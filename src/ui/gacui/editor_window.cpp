@@ -639,7 +639,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) { activation.Deactivate(); });
 	Listen(window.EnabledChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (spell_checker_dialog && spell_checker_dialog->IsOpen())
-			RefreshState();
+			RefreshState(false);
 		else
 			NotifyCommandChanged();
 		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { NotifyCommandChanged(); });

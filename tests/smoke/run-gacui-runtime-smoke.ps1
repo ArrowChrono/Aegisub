@@ -33,6 +33,11 @@ if (!$Worker) {
     foreach ($name in @('profile', 'profile/AppData/Roaming', 'profile/AppData/Local', 'temp')) {
         New-Item -ItemType Directory -Path (Join-Path $RunDirectory $name) -Force | Out-Null
     }
+    if ($Suite -eq 'workspace') {
+        New-Item -ItemType Directory -Path (Join-Path $RunDirectory 'profile/user/combined visual dictionaries') -Force | Out-Null
+        Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/spell-checker-dictionaries' -Destination (Join-Path $RunDirectory 'profile/user/dictionaries') -Recurse
+        Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/spell-checker-dictionaries-next' -Destination (Join-Path $RunDirectory 'profile/user/combined visual dictionaries/字典') -Recurse
+    }
     if ($Suite -in @('grid', 'editor', 'color-picker')) {
         if (!$FixtureDirectory) { throw 'The document smoke requires its repository fixture directory.' }
         $fixtures = (Resolve-Path -LiteralPath $FixtureDirectory).Path
@@ -410,6 +415,7 @@ try {
         'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
         'PASS WorkspaceWxMainToolbarInventoryAndDisabledNativeInput',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
+        'PASS WorkspaceCombinedPreferencesPreservesLiveDictionaryEngine',
         'PASS WorkspaceCombinedPreferencesApplyPreservesDraftAndPersistsEditableKeys',
         'PASS WorkspaceAppliedPreferencesVisualDragCommitsOneUndoRedo',
         'PASS WorkspaceAppliedPreferencesDetachedDialogReopenPreservesOwnerAndConfig',
@@ -417,7 +423,9 @@ try {
         'PASS WorkspaceAppliedPreferencesVideoSourceReopenRetainsVisualEditAndConfig',
         'PASS WorkspaceAppliedPreferencesVisualSaveAsPreservesSourceAndCheckpoint',
         'PASS WorkspaceAppliedPreferencesSavedVisualReopenRestoresContentAndPixels',
+        'PASS WorkspaceAppliedPreferencesSavedVisualReopenUsesNewDictionary',
         'PASS WorkspaceAppliedPreferencesReopenedVisualEditUndoRedoAndSave',
+        'PASS WorkspaceAppliedPreferencesContinuedEditUsesNewDictionary',
         'PASS WorkspaceExplicitEditorHeightSurvivesVideoZoom',
         'PASS WorkspaceEditorAreaPreferenceSurvivesMediaAndWindowChanges',
         'PASS WorkspaceExplicitEditorHeightPreservesNativeDividerRequests',
@@ -690,6 +698,18 @@ try {
             'PASS VideoSessionSceneChangeConfirmationCancelReplacementShutdownAndLateReplies',
             'PASS VideoSessionSceneChangeSourceReplacementAndShutdownWhileScanning'
         ) + @($expected[21..22])
+    }
+    if ($Suite -eq 'workspace') {
+        $capabilities = Get-Content -LiteralPath (Join-Path $outputPath 'combined-preferences-capabilities.txt')
+        if (($capabilities -join "`n") -ceq "dictionary_editable=0`nexpected_config_changes=2") {
+            $expected = @($expected | ForEach-Object {
+                if ($_ -cmatch '^PASS (WorkspaceCombinedPreferencesPreservesLiveDictionaryEngine|WorkspaceAppliedPreferencesSavedVisualReopenUsesNewDictionary|WorkspaceAppliedPreferencesContinuedEditUsesNewDictionary)$') {
+                    'SKIP ' + $Matches[1] + ' Hunspell unavailable'
+                } else { $_ }
+            })
+        } elseif (($capabilities -join "`n") -cne "dictionary_editable=1`nexpected_config_changes=3") {
+            throw 'Workspace dictionary capability evidence is missing or invalid.'
+        }
     }
     if (($lines -join "`n") -cne ($expected -join "`n")) {
         throw 'The process did not report every expected smoke assertion exactly once in order.'

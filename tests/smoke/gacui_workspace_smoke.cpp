@@ -14,6 +14,7 @@
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/scenechange_progress_dialog.h"
 #include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/spell_checker_dialog.h"
 #include "ui/gacui/styling_assistant_dialog.h"
 #include "ui/gacui/subtitle_properties_dialog.h"
 #include "ui/gacui/video_jump_dialog.h"
@@ -335,6 +336,7 @@ class AlignObservedDialogs final : public FakeDialogService {
 };
 
 constexpr auto InitialText = R"({\an7\pos(30,35)\fs40}MMMM)";
+constexpr auto DictionarySuffix = R"(\N{\fs12}😀 café wrng typo wrng)";
 
 void WriteFixtures() {
 	std::ofstream subtitles("workspace.ass", std::ios::binary);
@@ -360,6 +362,18 @@ Dialogue: 0,0:00:01.00,0:00:02.80,Default,,0,0,0,,{\an7\pos(30,110)\fs36\c&H00FF
 	Require(static_cast<bool>(subtitles), "Could not write the live-subtitle fixture");
 	subtitles.close();
 	std::filesystem::copy_file("workspace.ass", "replacement.ass", std::filesystem::copy_options::overwrite_existing);
+	{
+		std::ifstream input("workspace.ass", std::ios::binary);
+		std::ostringstream contents;
+		contents << input.rdbuf();
+		auto combined = contents.str();
+		auto const position = combined.find(InitialText);
+		Require(input && position != std::string::npos, "Could not read the combined dictionary fixture source");
+		combined.insert(position + std::string_view(InitialText).size(), DictionarySuffix);
+		std::ofstream output("combined-input.ass", std::ios::binary);
+		output << combined;
+		Require(static_cast<bool>(output), "Could not write the combined dictionary fixture");
+	}
 	std::ofstream video("workspace.y4m", std::ios::binary);
 	video << "YUV4MPEG2 W320 H180 F25:1 Ip A1:1 C420jpeg\n";
 	std::string luma(320 * 180, 16);
@@ -2958,6 +2972,24 @@ class WorkspaceSmoke {
 	void AppliedPreferencesVisualLifecycle() {
 		auto& editor = workspace->Editor();
 		auto& video = workspace->Video();
+		Require(video.IsCurrentFrameDrawn(), "Combined fixture setup requires the original actually drawn source");
+		auto const fixture_frame = video.CaptureFrameRgba();
+		Require(fixture_frame.width == 320 && fixture_frame.height == 180 && fixture_frame.rgba.size() == 320 * 180 * 4,
+				"Original fixture capture did not retain its natural source geometry");
+		std::string const initial_text = std::string(InitialText) + DictionarySuffix;
+		Click(VideoAction::Close);
+		Require(!video.Snapshot().loaded, "Combined fixture setup did not release the unrelated video association");
+		dialogs->open_path = "combined-input.ass";
+		NativeToolbarClick(editor.GetButton(EditorAction::Open));
+		queue.Until([&] { return !loader.IsLoading(); });
+		Require(document.ActiveText() == initial_text && document.RowCount() == 2,
+				"Combined workflow did not load its Unicode dictionary sentinels into the existing workspace");
+		dialogs->open_path = std::filesystem::absolute("workspace.y4m");
+		Click(VideoAction::Open);
+		queue.Until([&] { return video.Snapshot().loaded && video.Snapshot().subtitles_ready && !video.Snapshot().subtitles_pending; });
+		auto const initial_accepted = video.DebugAcceptedFrameCount();
+		video.Seek(0);
+		WaitFrame(initial_accepted, 0);
 		auto const panel = layout->GetVideoPanelView();
 		auto *const body = editor.GetTextEditor();
 		auto *const workspace_identity = workspace.get();
@@ -2990,7 +3022,12 @@ class WorkspaceSmoke {
 		auto& expected_root = static_cast<json::Object&>(expected_config);
 		static_cast<json::Object&>(static_cast<json::Object&>(expected_root.at("Subtitle")).at("Edit Box")).at("Display Height") = 640;
 		static_cast<json::Object&>(static_cast<json::Object&>(expected_root.at("Video")).at("Renderer")).at("Backend") = "libplacebo";
-		bool dictionary_available = false;
+#ifdef WITH_HUNSPELL
+		constexpr bool expected_dictionary_available = true;
+#else
+		constexpr bool expected_dictionary_available = false;
+#endif
+		bool dictionary_available = expected_dictionary_available;
 		std::string exact_applied_config, unrelated_config;
 		auto require_config = [&] {
 			Require(OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() == 640 &&
@@ -3044,12 +3081,68 @@ class WorkspaceSmoke {
 			input.Run(L"!KeyPress:Ctrl+A");
 			input.Run(value.Length() ? vl::WString(L"!Type:") + value : L"!KeyPress:Backspace");
 		};
-		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus the combined owner body");
-		io->Run(L"!KeyPress:Ctrl+Home");
-		for (int i = 0; i < 3; ++i)
-			io->Run(L"!KeyPress:Shift+Right");
-		auto const caret_begin = body->GetCaretBegin(), caret_end = body->GetCaretEnd();
-		auto const bookmark = document.TextSelection();
+		auto focus_body_start = [&] {
+			Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus the combined owner body");
+			io->Run(L"!KeyPress:Ctrl+Home");
+		};
+		auto open_spell = [&] {
+			for (auto const& [command, button] : editor.GetMainToolbarButtons())
+				if (command == "subtitle/spellcheck")
+					NativeToolbarClick(button);
+			auto *dialog = editor.GetSpellCheckerDialog();
+			Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetOpening(), "Native spell-check command did not open its real consumer");
+			return dialog;
+		};
+		std::ofstream dictionary_trace("combined-dictionary.tsv");
+		dictionary_trace << "phase\twindow\tword\tbegin\tend\trevision\tcommitted\tsource\tlanguage\tpath\n";
+		auto require_spell = [&](aegisub::gacui::SpellCheckerDialog& dialog, char const *word, int first, char const *phase) {
+			auto const last = first + 4;
+			auto const& selection = document.TextSelection();
+			auto *const native = dialog.GetWindow()->GetNativeWindow();
+			auto const handle = windows::GetWindowsForm(native)->GetWindowHandle();
+			Require(dialog.IsOpen() && native->GetParent() == window->GetNativeWindow() && GetWindow(handle, GW_OWNER) == owner_handle &&
+						dialog.GetWindow()->GetEnabled() == window->GetEnabled() && FromGac(dialog.GetControl("original")->GetText()) == word &&
+						OPT_GET("Tool/Spell Checker/Language")->GetString() == "en_US" && document.ActiveRow() == 0 &&
+						body->GetCaretBegin() == TextPos(0, first) && body->GetCaretEnd() == TextPos(0, last) &&
+						selection.insertion_point == last && selection.selection_start == first && selection.selection_end == last,
+					std::string(phase) + ": real dictionary consumer lost its word, UTF-16 bookmark, language or native owner");
+			dictionary_trace << phase << '\t' << handle << '\t' << word << '\t' << first << '\t' << last << '\t' << document.Revision() << '\t'
+							 << document.CommittedRevision() << '\t' << video.Snapshot().source_generation << "\ten_US\t" << OPT_GET("Path/Dictionary")->GetString() << '\n'
+							 << std::flush;
+			Require(static_cast<bool>(dictionary_trace), "Cannot retain real dictionary consumer evidence");
+		};
+		auto dictionary_case = [&](char const *name) {
+			if (dictionary_available)
+				Pass(name);
+			else
+				report << "SKIP " << name << " Hunspell unavailable\n"
+					   << std::flush;
+		};
+		aegisub::gacui::SpellCheckerDialog *old_spell = nullptr;
+		HWND old_spell_handle = nullptr;
+		constexpr int first_word = static_cast<int>(std::string_view(InitialText).size()) + 17;
+		if (dictionary_available) {
+			focus_body_start();
+			old_spell = open_spell();
+			old_spell_handle = windows::GetWindowsForm(old_spell->GetWindow()->GetNativeWindow())->GetWindowHandle();
+			require_spell(*old_spell, "wrng", first_word, "old-before-draft");
+			type(*old_spell->GetWindow(), old_spell->GetControl("replacement"), L"unapplied replacement Ω😀");
+		}
+		else {
+			focus_body_start();
+			for (int i = 0; i < 3; ++i)
+				io->Run(L"!KeyPress:Shift+Right");
+		}
+		auto require_old_spell = [&](char const *phase) {
+			if (!dictionary_available)
+				return;
+			Require(editor.GetSpellCheckerDialog() == old_spell && windows::GetWindowsForm(old_spell->GetWindow()->GetNativeWindow())->GetWindowHandle() == old_spell_handle &&
+						old_spell->GetControl("replacement")->GetText() == L"unapplied replacement Ω😀",
+					"Combined Preferences replaced the old spell-checker session or its pending replacement");
+			require_spell(*old_spell, "wrng", first_word, phase);
+		};
+		auto caret_begin = body->GetCaretBegin(), caret_end = body->GetCaretEnd();
+		auto bookmark = document.TextSelection();
 		auto const original_start = editor.GetStartEditor()->GetText(), original_end = editor.GetEndEditor()->GetText();
 		auto const original_actor = editor.GetActorEditor()->GetText(), original_layer = editor.GetLayerEditor()->GetText();
 		type(*window, editor.GetStartEditor(), L"0:00:00.10");
@@ -3057,6 +3150,10 @@ class WorkspaceSmoke {
 		type(*window, editor.GetActorEditor(), L"Pending combined actor Ω😀");
 		type(*window, editor.GetLayerEditor(), L"-");
 		Require(editor.HasDraft() && !editor.CanVisualEditInput(), "Native combined owner inputs did not create a protected draft");
+		Require(editor.GetStartEditor()->GetText() == L"0:00:00.10" && editor.GetEndEditor()->GetText() == L"0:00:00.80" &&
+					editor.GetActorEditor()->GetText() == L"Pending combined actor Ω😀" && editor.GetLayerEditor()->GetText() == L"-",
+				"Native owner draft inputs differ: " + FromGac(editor.GetStartEditor()->GetText()) + " | " + FromGac(editor.GetEndEditor()->GetText()) +
+					" | " + FromGac(editor.GetActorEditor()->GetText()) + " | " + FromGac(editor.GetLayerEditor()->GetText()));
 		auto require_owner = [&] {
 			Require(workspace.get() == workspace_identity && &workspace->Video() == &video &&
 						windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle() == owner_handle && document.Path() == original_path &&
@@ -3076,6 +3173,8 @@ class WorkspaceSmoke {
 			return dialog;
 		};
 		auto *preferences = open_preferences();
+		Require(editor.GetActorEditor()->GetText() == L"Pending combined actor Ω😀" && editor.GetLayerEditor()->GetText() == L"-",
+				"Opening modal Preferences with a live spell checker reset the protected metadata draft");
 		auto& preferences_host = *preferences->GetWindow();
 		auto const preference_generation = preferences->ShowGeneration();
 		auto page = [&](int index) {
@@ -3107,11 +3206,6 @@ class WorkspaceSmoke {
 		};
 		page(6);
 		dictionary_available = preferences->GetControl("dictionaryPath")->GetEnabled();
-#ifdef WITH_HUNSPELL
-		constexpr bool expected_dictionary_available = true;
-#else
-		constexpr bool expected_dictionary_available = false;
-#endif
 		Require(dictionary_available == expected_dictionary_available, "Dictionary editing capability differs from the independent build configuration");
 		if (dictionary_available) {
 			type(preferences_host, expose("dictionaryPath", "interface"), L"?user/combined visual dictionaries/字典");
@@ -3140,20 +3234,34 @@ class WorkspaceSmoke {
 		}
 		Require(choice->GetSelectedIndex() == 1 && canonical(read_config()) == config_before && preferences->GetControl("apply")->GetEnabled(),
 				"Combined native page edits did not remain one unpersisted valid draft");
+		require_old_spell("old-preferences-draft");
 		click(preferences_host, preferences->GetControl("apply"));
 		Require(preferences->ShowGeneration() == preference_generation && !preferences->GetControl("apply")->GetEnabled() && canonical(read_config()) == exact_applied_config,
 				"One combined Apply did not persist exactly the capability-supported literal options in the original dialog transaction");
 		require_config();
 		require_owner();
+		require_old_spell("old-applied");
 		Require(events() == original_events && document.Revision() == original_revision && document.CommittedRevision() == original_committed &&
 					!document.CanUndo() && !document.CanRedo() && !document.IsModified() && editor.HasDraft() &&
 					editor.GetStartEditor()->GetText() == L"0:00:00.10" && editor.GetEndEditor()->GetText() == L"0:00:00.80" &&
 					editor.GetActorEditor()->GetText() == L"Pending combined actor Ω😀" && editor.GetLayerEditor()->GetText() == L"-" &&
 					body->GetCaretBegin() == caret_begin && body->GetCaretEnd() == caret_end,
-				"Combined Apply committed, discarded or canonicalized the owner draft, text, history or native caret");
+				"Combined Apply changed owner draft/history: " + FromGac(editor.GetStartEditor()->GetText()) + " | " + FromGac(editor.GetEndEditor()->GetText()) +
+					" | " + FromGac(editor.GetActorEditor()->GetText()) + " | " + FromGac(editor.GetLayerEditor()->GetText()) +
+					" | events=" + std::to_string(events() == original_events) + " revision=" + std::to_string(document.Revision()) + "/" + std::to_string(original_revision) +
+					" committed=" + std::to_string(document.CommittedRevision()) + "/" + std::to_string(original_committed) + " dirty=" + std::to_string(document.IsModified()) +
+					" draft=" + std::to_string(editor.HasDraft()) + " undo=" + std::to_string(document.CanUndo()) + " redo=" + std::to_string(document.CanRedo()));
 		aegisub::gacui::smoke::CaptureWindow(preferences_host, "combined-preferences-applied.bmp");
+		page(6);
+		if (dictionary_available)
+			type(preferences_host, expose("dictionaryPath", "interface"), L"?user/discarded combined dictionaries/字典");
+		type(preferences_host, expose("editorPreferredHeight", "interface"), L"720");
+		Require(preferences->GetControl("apply")->GetEnabled() && canonical(read_config()) == exact_applied_config,
+				"Subsequent Preferences draft replaced the already applied configuration");
+		require_old_spell("old-post-apply-draft");
 		click(preferences_host, preferences->GetControl("cancel"));
 		Require(!preferences->IsOpen() && window->GetEnabled() && canonical(read_config()) == exact_applied_config, "Cancel after combined Apply changed its baseline or modality");
+		require_old_spell("old-cancelled");
 		NativeToolbarClick(panel.visual_tools[1]);
 		Require(!panel.visual_move->GetEnabled() && !editor.CanVisualEditInput() && events() == original_events &&
 					editor.GetStartEditor()->GetText() == L"0:00:00.10" && editor.GetEndEditor()->GetText() == L"0:00:00.80" &&
@@ -3165,6 +3273,25 @@ class WorkspaceSmoke {
 		type(*window, editor.GetLayerEditor(), original_layer);
 		Require(!editor.HasDraft() && editor.CanVisualEditInput() && events() == original_events && document.Revision() == original_revision,
 				"Explicit native restoration of owner inputs changed the document or left visual editing blocked");
+		if (dictionary_available) {
+			click(*old_spell->GetWindow(), old_spell->GetControl("ignore"));
+			require_spell(*old_spell, "typo", first_word + 5, "old-next-typo");
+			click(*old_spell->GetWindow(), old_spell->GetControl("ignore"));
+			require_spell(*old_spell, "wrng", first_word + 10, "old-next-wrng");
+			Require(windows::GetWindowsForm(old_spell->GetWindow()->GetNativeWindow())->GetWindowHandle() == old_spell_handle &&
+						events() == original_events && document.Revision() == original_revision && document.CommittedRevision() == original_committed &&
+						!document.IsModified() && !document.CanUndo() && !document.CanRedo(),
+					"Old-engine traversal replaced its native session or changed document history");
+			aegisub::gacui::smoke::CaptureWindow(*old_spell->GetWindow(), "combined-old-dictionary.bmp");
+			click(*old_spell->GetWindow(), old_spell->GetControl("cancel"));
+			Require(!old_spell->IsOpen() && !old_spell->GetWindow()->GetOpening(), "Old spell-checker Cancel did not complete its native close");
+			caret_begin = TextPos(0, first_word + 10);
+			caret_end = TextPos(0, first_word + 14);
+			bookmark = {.insertion_point = first_word + 14, .selection_start = first_word + 10, .selection_end = first_word + 14};
+			require_owner();
+			require_config();
+		}
+		dictionary_case("WorkspaceCombinedPreferencesPreservesLiveDictionaryEngine");
 		NativeToolbarClick(panel.visual_tools[0]);
 		std::ofstream trace("combined-preferences-visual.tsv");
 		trace << "phase\trevision\tcommitted\tsource\tframe_revision\tframe\tbackend\tlogical_width\tlogical_height\tupload\tdrawn\n";
@@ -3234,8 +3361,9 @@ class WorkspaceSmoke {
 		Require(!window->GetNativeWindow()->IsCapturing() && document.Revision() == original_revision + 1 && document.CommittedRevision() == original_committed + 1 && document.CanUndo() && !document.CanRedo(), "One visual pointer gesture did not commit exactly one history transaction and release capture");
 		auto const edited_text = document.ActiveText();
 		std::string const prefix = R"({\an7\fs40\pos()";
-		Require(edited_text.starts_with(prefix) && edited_text.ends_with(")}MMMM"), "Visual drag changed non-target ASS text or lost canonical override ordering");
-		std::istringstream coordinates(edited_text.substr(prefix.size(), edited_text.size() - prefix.size() - 6));
+		std::string const suffix = std::string(")}MMMM") + DictionarySuffix;
+		Require(edited_text.starts_with(prefix) && edited_text.ends_with(suffix), "Visual drag changed non-target ASS text or lost canonical override ordering");
+		std::istringstream coordinates(edited_text.substr(prefix.size(), edited_text.size() - prefix.size() - suffix.size()));
 		double x = 0, y = 0;
 		char comma = 0;
 		coordinates >> x >> comma >> y;
@@ -3244,7 +3372,7 @@ class WorkspaceSmoke {
 		Require(coordinates && coordinates.peek() == std::char_traits<char>::eof() && comma == ',' && x == std::round((30 + dx) * 1000) / 1000 && y == std::round((35 + dy) * 1000) / 1000,
 				"Visual drag ASS position does not match the independently observed native pointer delta at ASS serialization precision");
 		auto expected_events = original_events;
-		expected_events[0].replace(expected_events[0].size() - std::string_view(InitialText).size(), std::string_view(InitialText).size(), edited_text);
+		expected_events[0].replace(expected_events[0].size() - initial_text.size(), initial_text.size(), edited_text);
 		auto require_projection = [&](std::string const& expected) {
 			Require(FromGac(body->GetText()) == expected, "Combined visual history did not refresh the actual edit-box body");
 			auto *row = editor.GetGrid()->GetArranger()->GetVisibleStyle(0);
@@ -3273,7 +3401,7 @@ class WorkspaceSmoke {
 		Require(events() == original_events && document.Revision() == original_revision + 2 && document.CommittedRevision() == original_committed + 2 && !document.CanUndo() && document.CanRedo() && !document.IsModified(), "One native Undo did not restore the entire visual gesture and original history checkpoint");
 		require_owner();
 		require_config();
-		require_projection(InitialText);
+		require_projection(initial_text);
 		Require(rendered("single-undo", accepted_before) == before_pixels, "One native Undo failed to restore the original drawn subtitle pixels");
 		accepted_before = video.DebugAcceptedFrameCount();
 		NativeEditorMenuClick("Edit", EditorAction::Redo);
@@ -3401,7 +3529,7 @@ class WorkspaceSmoke {
 		Require(events() == original_events && document.IsModified() && !document.CanUndo() && document.CanRedo() &&
 					document.Revision() == save_revision + 2 && document.CommittedRevision() == save_committed + 1,
 				"One Undo after visual Save As did not cross the saved checkpoint without creating extra history");
-		require_saved_owner(InitialText);
+		require_saved_owner(initial_text);
 		Require(rendered("saved-checkpoint-undo") == before_pixels && read_bytes(saved_path) == saved_bytes, "Saved-checkpoint Undo changed disk or failed to restore original glyphs");
 		NativeEditorMenuClick("Edit", EditorAction::Redo);
 		Require(events() == expected_events && !document.IsModified() && document.CanUndo() && !document.CanRedo() &&
@@ -3425,6 +3553,46 @@ class WorkspaceSmoke {
 				"Saved-ASS reopen prompted for discard, replaced the existing associated video or restored obsolete glyphs");
 		require_disk(expected_events);
 		Pass("WorkspaceAppliedPreferencesSavedVisualReopenRestoresContentAndPixels");
+		auto consume_new_dictionary = [&](std::string const& text, bool at_end, char const *phase) {
+			if (!dictionary_available)
+				return;
+			auto const content = events();
+			auto const revision = document.Revision(), committed = document.CommittedRevision();
+			auto const undo = document.CanUndo(), redo = document.CanRedo(), modified = document.IsModified();
+			auto const disk = read_bytes(saved_path);
+			focus_body_start();
+			auto *current = open_spell();
+			auto const ascii_prefix = text.find(DictionarySuffix);
+			Require(ascii_prefix != std::string::npos, "Saved visual edit lost its independent dictionary sentinel suffix");
+			require_spell(*current, "typo", static_cast<int>(ascii_prefix) + 22, phase);
+			aegisub::gacui::smoke::CaptureWindow(*current->GetWindow(), std::string("combined-") + phase + ".bmp");
+			click(*current->GetWindow(), current->GetControl("cancel"));
+			Require(!current->IsOpen() && !current->GetWindow()->GetOpening(), "New spell-checker Cancel did not complete its native close");
+			auto const typo_start = static_cast<int>(ascii_prefix) + 22;
+			auto const& cancelled_selection = document.TextSelection();
+			Require(body->GetCaretBegin() == TextPos(0, typo_start) && body->GetCaretEnd() == TextPos(0, typo_start + 4) &&
+						cancelled_selection.insertion_point == typo_start + 4 && cancelled_selection.selection_start == typo_start && cancelled_selection.selection_end == typo_start + 4,
+					"New spell-checker Cancel changed its last native selection or UTF-16 bookmark");
+			focus_body_start();
+			if (at_end)
+				io->Run(L"!KeyPress:Ctrl+End");
+			auto const position = at_end ? ToGac(text).Length() : 0;
+			auto const& selection = document.TextSelection();
+			Require(events() == content && document.Revision() == revision && document.CommittedRevision() == committed &&
+						document.CanUndo() == undo && document.CanRedo() == redo && document.IsModified() == modified &&
+						document.Path() == saved_path && document.SelectedRows() == selected && metadata() == original_metadata &&
+						workspace.get() == workspace_identity && windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle() == owner_handle &&
+						video.Snapshot().source_generation == save_source && read_bytes(saved_path) == disk &&
+						body->GetCaretBegin() == TextPos(0, position) && body->GetCaretEnd() == TextPos(0, position) &&
+						selection.insertion_point == position && selection.selection_start == position && selection.selection_end == position,
+					"New dictionary consumer changed saved content, history, owner/source, disk or the restored UTF-16 bookmark");
+			require_projection(text);
+			require_disk(content);
+			require_config();
+		};
+		consume_new_dictionary(edited_text, false, "new-reopened-dictionary");
+		Require(rendered("new-reopened-consumer") == edited_pixels, "New dictionary session changed the reopened visual image");
+		dictionary_case("WorkspaceAppliedPreferencesSavedVisualReopenUsesNewDictionary");
 		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus the reopened visual subtitle body");
 		io->Run(L"!KeyPress:Ctrl+End");
 		auto require_end_caret = [&](std::string const& text) {
@@ -3465,6 +3633,9 @@ class WorkspaceSmoke {
 		require_config();
 		Require(rendered("continued-edit-saved") == continued_pixels, "Saving the continued Unicode edit changed its current subtitle image");
 		Pass("WorkspaceAppliedPreferencesReopenedVisualEditUndoRedoAndSave");
+		consume_new_dictionary(continued_text, true, "new-continued-dictionary");
+		Require(rendered("new-continued-consumer") == continued_pixels, "New dictionary session changed the continued visual image");
+		dictionary_case("WorkspaceAppliedPreferencesContinuedEditUsesNewDictionary");
 		Click(VideoAction::Close);
 		Require(!video.Snapshot().loaded && !workspace->IsVideoVisible(), "Combined cleanup did not close its unassociated video before reopening subtitles");
 		OPT_SET("Subtitle/Edit Box/Display Height")->SetInt(old_height);
@@ -3478,14 +3649,16 @@ class WorkspaceSmoke {
 		dialogs->open_path = "workspace.ass";
 		NativeToolbarClick(editor.GetButton(EditorAction::Open));
 		queue.Until([&] { return !loader.IsLoading(); });
-		Require(events() == original_events && !document.CanUndo() && !document.CanRedo(), "Explicit document reopen did not reset the fixture history for following independent scenarios");
+		auto fixture_events = original_events;
+		fixture_events[0].replace(fixture_events[0].size() - initial_text.size(), initial_text.size(), InitialText);
+		Require(events() == fixture_events && !document.CanUndo() && !document.CanRedo(), "Explicit document reopen did not reset the fixture history for following independent scenarios");
 		dialogs->open_path = "workspace.y4m";
 		Click(VideoAction::Open);
 		queue.Until([&] { return video.Snapshot().loaded && video.Snapshot().subtitles_ready && !video.Snapshot().subtitles_pending; });
 		auto const restored_accepted = video.DebugAcceptedFrameCount();
 		video.Seek(0);
 		WaitFrame(restored_accepted, 0);
-		Require(rendered("fixture-restored") == before_pixels, "Combined cleanup did not restore the original rendered subtitles before accepting the next scenario baseline");
+		Require(rendered("fixture-restored") == fixture_frame.rgba, "Combined cleanup did not restore the original rendered subtitles before accepting the next scenario baseline");
 		initial_pixels = Capture();
 		initial_surface = video.DebugSurfaceSnapshot();
 	}
@@ -5234,6 +5407,11 @@ class WorkspaceSmoke {
 		options.install_png_handler = false;
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the workspace runtime: " + error);
+#ifdef WITH_HUNSPELL
+		OPT_SET("Path/Dictionary")->SetString("?user/dictionaries");
+		OPT_SET("Tool/Spell Checker/Language")->SetString("en_US");
+		OPT_SET("Tool/Spell Checker/Skip Uppercase")->SetBool(true);
+#endif
 		OPT_SET("Audio/Display/Skia/Enabled")->SetBool(true);
 		OPT_SET("Path/Automation/Autoload")->SetString("");
 		OPT_SET("Video/Script Resolution Mismatch")->SetInt(0);

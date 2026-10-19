@@ -38,6 +38,17 @@ same language code. The scene also checks raw draft isolation, Apply/Cancel,
 whole-configuration changes, native ownership, pending replacement and document
 history, then restarts the fixture process against its saved profile.
 
+`gacui_workspace_smoke` joins those same real dictionaries to the combined
+Preferences Apply, native visual drag, Save As, ASS reopen and continued Unicode
+editing/save workflow. It proves old-session traversal after Apply and new-session
+consumption after reopen and continued Save, rather than only persisting a path.
+It also guards metadata drafts while modal Preferences disables/re-enables an
+owner with a live spell checker, and checks each spell-checker Cancel bookmark
+before explicitly repositioning the native caret. See
+[workflow acceptance](gacui-workflow-acceptance.md) for exact cases, the
+GacUI-specific enabled-state defect and retained evidence. This same-process
+workspace chain does not replace the separate restart tests above.
+
 `gacui_preferences_dictionary_process_e2e` exercises the actual headless runtime
 and option projection in fresh processes. It checks immediate persistence,
 lossless Unicode/token paths, the empty-string boundary, reset to the original
