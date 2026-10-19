@@ -358,6 +358,83 @@ function Entry-Stop {
     if($exit -ne 0) {throw 'Normal real-entry close returned a nonzero exit code.'}
     $session.Dispose();$script:session=$null;$script:base=$null
 }
+function Entry-NativePrompt($BeforeState,[string]$Title,[string]$ExpectedMessage,[string]$Artifact,[int[]]$Choices=@(),[int]$Choice=0,[scriptblock]$BeforeChoice=$null,[switch]$FollowedByPrompt,[ValidateRange(1,20)][int]$WaitSeconds=5) {
+    if($Artifact -cnotmatch '^[A-Za-z][A-Za-z0-9-]+$' -or [string]::IsNullOrWhiteSpace($Title)) {throw 'Native prompt evidence requires a safe artifact identifier and an exact title.'}
+    if(($Choices.Count -eq 0 -and $Choice -ne 0) -or
+        ($Choices.Count -gt 0 -and ($Choice -notin $Choices -or @($Choices | Sort-Object -Unique).Count -ne $Choices.Count -or @($Choices | Where-Object {$_ -le 0}).Count))) {throw 'Native prompt choice must identify one member of the exact expected button set.'}
+    if($BeforeState.process_id -ne $session.Process.Id -or $session.ValidateOwnedWindow($BeforeState.hwnd) -ne $BeforeState.hwnd) {throw 'Native prompt baseline does not identify the current process main window.'}
+    $proofPath=Join-Path $outputPath ($Artifact+'-native.json')
+    $proof=[ordered]@{process_id=$session.Process.Id;main_hwnd=$BeforeState.hwnd;expected_title=$Title;expected_message=$ExpectedMessage;expected_choices=@($Choices);requested_choice=$Choice;initial_wait_seconds=$WaitSeconds;windows=@();children=@();dialog=$null;uia=$null;message=$null;native_choices=@();choice_button=$null;before_choice_started=$false;before_choice_completed=$false;choice_queued=$false;dialog_closed=$false;followed_by_prompt=$FollowedByPrompt.IsPresent}
+    $deadline=[Diagnostics.Stopwatch]::StartNew();$dialog=$null;$buttons=@()
+    try {
+        do {
+            Check-Process
+            $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+            $proof.windows=$tops
+            $owners=@($tops | Where-Object {$_.Handle -eq $BeforeState.hwnd -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'VczhWindow' -and $_.Visible -and !$_.Enabled})
+            $dialogs=@($tops | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Visible})
+            if($owners.Count -eq 1 -and $dialogs.Count -eq 1 -and $dialogs[0].Enabled -and $dialogs[0].Owner -eq $BeforeState.hwnd -and $dialogs[0].Text -ceq $Title) {
+                $children=@([AttachmentShellInput]::Children($dialogs[0].Handle))
+                $proof.children=$children
+                $buttons=@($children | Where-Object {$_.Class -ceq 'Button' -and $_.ProcessId -eq $session.Process.Id -and $_.Parent -eq $dialogs[0].Handle -and $_.Visible})
+                $matches=if($Choices.Count){$buttons.Count -eq $Choices.Count -and (($buttons.Id | Sort-Object) -join ',') -ceq (($Choices | Sort-Object) -join ',')}else{$buttons.Count -eq 1}
+                if($matches -and !@($buttons | Where-Object {!$_.Enabled}).Count) {$dialog=$dialogs[0];$proof.owner_before=$owners[0];break}
+            }
+            Start-Sleep -Milliseconds 40
+        } while($deadline.Elapsed.TotalSeconds -lt $WaitSeconds)
+        $proof.dialog=$dialog
+        $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+        if(!$dialog) {throw "The exact owned native prompt and button set were not observed within $WaitSeconds seconds."}
+        $read=Invoke-IsolatedDesktopUia -Handle $dialog.Handle -Title $dialog.Text -Desktop $BeforeState.desktop_name -Artifact ($Artifact+'-message') -Action Read
+        $proof.uia=$read.observation
+        $messages=@($read.observation.Descendants | Where-Object {$_.ControlType -ceq 'ControlType.Text' -and !$_.Offscreen -and ![string]::IsNullOrWhiteSpace($_.Name)})
+        if($messages.Count -ne 1) {throw 'Owned native prompt lacks one complete visible semantic message.'}
+        $proof.message=$messages[0].Name
+        if($ExpectedMessage -and $proof.message.Replace("`r`n","`n") -cne $ExpectedMessage.Replace("`r`n","`n")) {throw 'Owned native prompt body differs from the complete expected message.'}
+        $semanticButtons=@($read.observation.Descendants | Where-Object {$_.ControlType -ceq 'ControlType.Button' -and $_.Enabled -and !$_.Offscreen -and $_.NativeWindowHandle -in $buttons.Handle})
+        if($semanticButtons.Count -ne $buttons.Count) {throw 'Owned native prompt button HWNDs do not match the visible UIA semantic button set.'}
+        foreach($button in $buttons) {
+            $semantic=@($semanticButtons | Where-Object {$_.NativeWindowHandle -eq $button.Handle})
+            if($semantic.Count -ne 1) {throw 'A native prompt button lacks a unique visible UIA semantic counterpart.'}
+            $proof.native_choices+= [ordered]@{native=$button;semantic=$semantic[0]}
+        }
+        $selected=if($Choices.Count){@($buttons | Where-Object {$_.Id -eq $Choice})}else{@($buttons[0])}
+        if($selected.Count -ne 1) {throw 'The requested native prompt choice is not unique.'}
+        $proof.choice_button=$selected[0]
+        $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+        if($BeforeChoice) {
+            $proof.before_choice_started=$true
+            $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+            $deadline.Restart()
+            $null=& $BeforeChoice
+            Check-Process
+            if($deadline.Elapsed.TotalSeconds -ge 5) {throw 'The native prompt before-choice action exceeded five seconds.'}
+            $proof.before_choice_completed=$true
+        }
+        $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+        $current=@($tops | Where-Object {$_.Handle -eq $dialog.Handle -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Visible -and $_.Enabled -and $_.Owner -eq $BeforeState.hwnd -and $_.Text -ceq $Title})
+        $currentButton=@([AttachmentShellInput]::Children($dialog.Handle) | Where-Object {$_.Handle -eq $selected[0].Handle -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'Button' -and $_.Parent -eq $dialog.Handle -and $_.Id -eq $selected[0].Id -and $_.Visible -and $_.Enabled})
+        if($current.Count -ne 1 -or $currentButton.Count -ne 1) {throw 'The verified native prompt or chosen direct-child button changed before input.'}
+        [AttachmentShellInput]::PostClick($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$dialog.Handle,$BeforeState.hwnd,$selected[0].Handle,$selected[0].Id)
+        $proof.choice_queued=$true
+        $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
+        $deadline.Restart()
+        do {
+            Check-Process
+            $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+            $proof.windows_after=$tops
+            $proof.dialog_closed=!@($tops | Where-Object {$_.Handle -eq $dialog.Handle}).Count
+            $owners=@($tops | Where-Object {$_.Handle -eq $BeforeState.hwnd -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'VczhWindow' -and $_.Visible})
+            $next=@($tops | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Visible})
+            if($proof.dialog_closed -and $owners.Count -eq 1 -and ($FollowedByPrompt -or ($owners[0].Enabled -and !$next.Count))) {
+                $proof.owner_after=$owners[0]
+                return $proof
+            }
+            Start-Sleep -Milliseconds 40
+        } while($deadline.Elapsed.TotalSeconds -lt 5)
+        throw 'Native prompt choice did not restore its required main-window/modal state within five seconds.'
+    } finally {$proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM}
+}
 $script:entryOverwriteSequence=0
 function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs,[switch]$Video,[switch]$ConfirmOverwrite) {
     if($ConfirmOverwrite -and (!$VisualWorkflow -or !$SaveAs -or $Cancel -or !$Path)) {throw 'Owned overwrite confirmation requires the visual workflow and an accepted Save As target.'}

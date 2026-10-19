@@ -59,9 +59,10 @@ The `-VisualWorkflow` mode runs
 real-entry restart acceptance gap left by the same-workspace batch in
 `c0e1ea1cc`. The initial eleven-case extension is recorded in `2471fe711` and
 the thirteen-case edited-filename cancellation/retry extension in `d0a91339a`.
-The current test-only follow-up adds a real Save As replacement failure,
-continued editing and retry of the same target. It does not establish a new
-product defect or change the earlier enabled-state defect history in `1f481f5e44`.
+The fifteen-case replacement-failure/retry extension is recorded in `c70abcdd7`.
+The current test-only follow-up adds external-file conflicts, close/save
+revalidation and recovery through a new Save As destination. It does not establish
+a new product defect or change the earlier enabled-state defect history in `1f481f5e44`.
 
 Process A opens a multi-event ASS and real generated video, starts an old-directory
 spell checker, applies dictionary/editor-height/renderer preferences, cancels a
@@ -72,12 +73,15 @@ visual result remains unsaved. The next Save As accepts native overwrite but
 fails when replacing a destination held without delete sharing. After the real
 error, continued editing and Undo/Redo, releasing that handle permits retry of
 the same target. Three Undos and three Redos traverse the saved checkpoint
-without changing disk bytes or introducing a failed-save transaction.
-Process A exits normally. Process B reuses the same isolated
-profile, opens the saved ASS, consumes libplacebo at construction time and the
+without changing disk bytes or introducing a failed-save transaction. The scene
+then introduces distinct local/external edits, declines reload and overwrite,
+rechecks an external replacement during close/save and cancels another close.
+It continues editing, recovers with Save As to a new file and traverses all five
+editing transactions before process A exits normally. Process B reuses the same
+isolated profile, opens the recovered ASS, consumes libplacebo at construction time and the
 new dictionary in a fresh spell-check session, then reopens the ASS, continues
 Unicode editing and performs Undo/Redo and ordinary Save before normal exit.
-The exact fifteen ordered assertions and their limits are recorded in
+The exact twenty ordered assertions and their limits are recorded in
 [workflow acceptance](gacui-workflow-acceptance.md).
 
 ### Edited-filename cancellation and retry
@@ -154,23 +158,83 @@ return to the clean fully edited checkpoint without changing saved bytes. This
 retains the earlier history coverage and rejects a spurious failed-save history
 transaction.
 
-Process A's final log is required to show exactly one filesystem error from
-`agi::fs::Rename` with `system:32`, ordered between exactly two document staging
-writes: failed replacement first and successful retry second. The error's
-message must match the observed native error text; `save-failure-proof.json`
+The fifteen-case batch required exactly one filesystem error from
+`agi::fs::Rename` with `system:32`, ordered between two document staging writes:
+failed replacement first and successful retry second. The current extension
+requires a third staging write for conflict-recovery Save As, and no additional
+write for rejected/raced saves. The error's message must match the observed
+native error text; `save-failure-proof.json`
 records their association. A generic error dialog, locked-file setup or absent
 temporary file alone does not establish the failure stage.
 
-Process B must reopen the saved ` Ж😀 界😀` content, consume the persisted
-libplacebo renderer and new dictionary, and preserve those edits before appending
-` Ω😀`. Independent UTF-16 end bookmarks relative to the serialized `MMMM`
-prefix are `prefix + 35` at cancellation, `prefix + 39` after the post-cancel
-edit, `prefix + 43` after the post-failure edit/retry and `prefix + 47` after
-process B's edit. This is a specific sharing-violation replacement/retry
-scenario with committed unsaved document text, not coverage of overwrite
+The replacement/retry boundary reaches saved ` Ж😀 界😀` content and an
+independent end bookmark of `prefix + 43`, after `prefix + 35` at cancellation
+and `prefix + 39` after the post-cancel edit. The current conflict/recovery chain
+below extends that body before process B reopens it. This is a specific
+sharing-violation replacement/retry scenario with committed unsaved document
+text, not coverage of overwrite
 cancellation, write/flush failures before replacement, other filesystem errors,
-I/O failure after applying an uncommitted editor draft, external conflicts or
-crash recovery.
+I/O failure after applying an uncommitted editor draft or crash recovery. Its
+historical result alone does not establish external-conflict handling.
+
+### External conflict, close protection and Save As recovery
+
+After the successful original save and its three-transaction history check,
+process A appends local ` Δ😀` to the first event. The test independently derives
+two valid external ASS versions from the saved bytes by appending only
+` External author first Ω😀` or ` External author second Ω😀` to the unique
+complete second event. Thus local and external edits concern distinct
+rows and are not interchangeable. The external writer replaces
+`combined-visual.ass` atomically from a sibling file; it does not edit the
+document through the application or synthesize watcher state.
+
+The native external-change reload prompt is declined. Native Ctrl+S then reaches
+the external-overwrite warning, also declined. At both boundaries the complete
+local document JSON, first-row body, path, dirty/history flags, UTF-16 bookmark,
+native owner and actual-drawn image must remain unchanged, while exact external
+and original-input bytes remain intact. Applied configuration bytes and the
+current process's source generation remain protected by the existing observers.
+
+The next native close request chooses Save. While the external-overwrite
+confirmation is still open, the test atomically installs the second external
+version, then chooses Yes. It requires the application error stating that the
+file changed while the save was pending and no file was written, plus one new
+external-version reload prompt which is declined. Exactly one of each prompt
+must appear; their scheduling order may differ, but duplicate or missing
+prompts fail. The original main window must stay open, return to its enabled
+state, and retain the same complete local document and image. The second
+external version must survive without a staging write or abandoned temporary.
+
+A subsequent close request chooses Cancel. Native typing then appends ` Λ😀`;
+one Undo/Redo preserves the retained local version and restores the continued
+edit without changing either external file bytes or document ownership. Save As
+chooses the previously nonexistent `recovered-visual.ass`, leaving
+`combined-visual.ass` as the external author's second version. An independent
+ASS comparison verifies all recovered events, Info, Styles and linked video;
+the recovered second event remains the local original, not the external text.
+
+Five Undos and five Redos traverse the local conflict edit, pre-conflict saved
+body, post-cancel body, visual-only body and original body, then return to the
+clean recovered checkpoint. Each stage checks full body/image, history flags,
+the recovered path, independent bookmarks where defined and stable saved bytes.
+The external second version, original input, cancelled candidate absence and
+staging cleanup are rechecked throughout. Refusing reload/save or close must not
+create a history entry.
+
+Process B opens the recovered ASS with all ` Ж😀 界😀 Δ😀 Λ😀` edits, consumes
+the persisted libplacebo renderer and new dictionary, reopens the recovered file,
+then adds ` Ω😀` and completes its existing Undo/Redo/Save chain. UTF-16 end
+bookmarks relative to the serialized `MMMM` prefix are 47 after local conflict
+editing, 51 after continued process-A editing/recovery and 55 after process B's
+final edit. The second external version remains unchanged through final exit.
+
+The complete process-A log must retain the prior unique Rename `system:32`
+failure and exactly three document staging writes in order: failed replacement,
+successful original-target retry and recovered Save As. The declined overwrite
+and close/save race must produce no additional staging write. This validates
+the specified refusal/revalidation/recovery chain only, not accepting an
+external reload or a stable external overwrite, merging changes, unrelated
+filesystem failures or recovery after a crash.
 
 ### Reproduction
 
@@ -224,9 +288,105 @@ the natural frame exports; the native capture requests/results and BMP files
 remain separate artifacts. Generated local paths are runtime evidence, not
 versioned scenario configuration.
 
-### Current write-failure/retry validation record
+### Current external-conflict/recovery validation record
 
-The final fifth Windows x64 `RelWithDebInfo` direct attempt passed all fifteen
+The canonical Windows x64 `RelWithDebInfo` direct run passed all twenty exact
+ordered cases in 51.031 seconds. `result.json` has an explicitly empty failures
+array, normal exit and two distinct `AegisubGac` processes exiting 0. Its
+twelve-request UIA helper exited normally with code 0, and 19 native captures
+were retained. The supervisor completed in 52.132 seconds within its unchanged
+310-second limit; individual HTTP requests retain their three-second timeout.
+Evidence is in
+`build-gacui-preferences-validation/artifacts/entry-external-conflict-final/gacui-entry-persistence-132be249e3b841d7a5c150c4acf3d9cf-profile Ω space`.
+The optional libplacebo smoke gate remains OFF; this is a direct runner pass,
+not a registered CTest pass.
+
+The final `save-failure-proof.json` contains staging writes at indices 111, 137
+and 203, with the unique `agi::fs::Rename` `system:32` failure at 112 matching
+the native message. Thus the refused overwrite and raced close/save add no
+staging write. `conflict-raced-prompt-order.json` records the actual sequence as
+the application error followed by the new-version reload prompt, which was
+declined. Recovered-file and external-version byte checks remain part of every
+history checkpoint and process-B save. The recovered bookmark is 77
+(`prefix 26 + 51`), and the final process-B bookmark is 81 (`26 + 55`).
+
+Six actual native full-composition captures were inspected: external reload
+declined, raced close/save with owner retained, close-cancel continued edit,
+recovery after five Undos/Redos, process-B reopen and final Save. They show dirty
+`combined-visual.ass*` with the expected local suffixes before recovery, clean
+`recovered-visual.ass` after recovery/reopen and the final
+` Ж😀 界😀 Δ😀 Λ😀 Ω😀` body. Each inspected main capture has 1,280 × 800 logical
+client dimensions and 1,600 × 1,000 physical pixels at 120 DPI. This is native
+composition inspection alongside the separately identity-linked natural RGBA
+checks, not a cross-renderer pixel-equality claim or multi-monitor DPI coverage.
+
+The canonical run's `verified-summary.json` binds base source `c70abcdd7`, the
+unchanged executable hash and this batch's key script hashes to the exact case
+list, shared profile, prompt/staging evidence, full local/external/recovered
+state checks, history, bookmarks, inspected captures and regression reports.
+This validation applies to that recorded binary and script revision, not to
+later unrelated parallel edits in the working tree.
+
+The preceding diagnostic run also completed all twenty cases with two zero-exit
+processes in 48.273 seconds, with a 49.340-second supervisor record. It did not
+fail and no CDB debugger was attached. Its directory is
+`build-gacui-preferences-validation/artifacts/entry-external-conflict-diagnostic/gacui-entry-persistence-30ce716341ae4cf2bf804664faddfa07-profile Ω space`.
+These two successful runs are bounded observations, not a stability guarantee
+or resolution of the retained failures:
+
+- The initial 39.883-second attempt completed nine cases, then failed a fixture
+  assumption requiring a four-W suffix although the independent second fixture
+  row contains three Ws. The corrected scenario appends the external marker to
+  that complete identified row rather than guessing its body. The failed run is
+  `build-gacui-preferences-validation/artifacts/entry-external-conflict/gacui-entry-persistence-cd6e5968f3f64815b92b2401de4772c2-profile Ω space`.
+- The next 33.322-second attempt completed eight cases, then its Controls HTTP
+  request hit the existing three-second timeout. The root cause remains unknown;
+  no product fix or timeout increase is claimed. Its evidence is
+  `build-gacui-preferences-validation/artifacts/entry-external-conflict-fixture/gacui-entry-persistence-dedae82db9294412a2c2d218f311f165-profile Ω space`.
+- The existing independent ExternalChanges scenario failed at `File.Replace`
+  after 13.644786 seconds, before reporting any completed assertion. The error
+  stated that the destination file could not be removed. Its root cause remains
+  unknown after the single bounded diagnostic replay below. The failed artifact is
+  `build-gacui-preferences-validation/artifacts/entry-external-conflict-regression/gacui-preferences-http-3653037adcf9436c84e6977edadaf6bd`.
+
+That diagnostic replay also failed at `File.Replace`, at the later call on line
+2067. It reached 34 ordered stages of 43 planned, ending at
+`DisabledAutomaticOverwriteRemainsPromptFree`; these are stage artifacts, not
+34 passing assertions. It produced no final assertions or fixture-result pass.
+Runner/worker exit was 1 with normal exit false: 53.440 seconds for the outer
+runner and 51.3367908 seconds for the result, including diagnostics. The sole
+noninvasive CDB attachment matched the live worker PID and exited 0 in 7.2777
+seconds under a 40-second cap. Its 40 File handles had no Name data, so it did
+not establish whether an `input.ass` handle existed or was absent. The 94
+post-error thread stacks likewise cannot identify the owner or root cause.
+The diagnostic copy, with instrumentation removed and newlines normalized,
+matches the `c70abcdd7` runner; the fixture executable hash was unchanged before
+and after. This is a completed bounded investigation with an unknown cause,
+not a fix or pass; no further replay is planned. Artifacts are retained in
+`build-gacui/artifacts/entry-external-conflict-diagnostic/gacui-preferences-http-a1edbf1f50de4d17be367e769e36e249`,
+with the verification record at
+`build-gacui/entry-external-conflict-diagnostic-verified.json`.
+
+Current trial-off native regressions passed 4/4 through CTest in 53.036 seconds:
+runtime 17, editor 33, workspace 52 and document-ops 14 exact ordered cases.
+All 116 cases matched their contracts, each supervisor exited 0 without timeout
+and each suite reported `STATUS passed` without unexpected lines. The complete
+inventory is `build-gacui/entry-external-conflict-native-regression.verified.json`.
+The independent baseline `gacui_entry_persistence_http_smoke` passed through
+CTest in 54.24 seconds (54.26 seconds total), with 31 unique assertions, 13
+expected CLI rejection records and both entry processes exiting 0. Its raw
+reports are `build-gacui-preferences-validation/entry-external-conflict-baseline.log`
+and `build-gacui-preferences-validation/entry-external-conflict-baseline.junit.xml`.
+Those expected CLI rejection records are not failed test cases; the separate
+ExternalChanges failure above is not included in this passing baseline.
+
+This batch changes no product C++ or vendor code, confirms no product defect and
+claims no new full C++ gate result. Neither historical results nor successful
+subsequent runs close the two currently unexplained failure causes.
+
+### Prior write-failure/retry batch: `c70abcdd7`
+
+That batch's final fifth Windows x64 `RelWithDebInfo` direct attempt passed all fifteen
 exact ordered cases in 41.386 seconds. `result.json` records an explicitly empty
 failures array, normal exit and two distinct `AegisubGac` processes with exit 0;
 the five-request UIA helper also exited normally with code 0. Evidence is retained
@@ -296,7 +456,7 @@ remaining recovery workflow. Corrections addressed the newly added test helpers,
 not product behavior; this is one final pass after four failed harness revisions,
 not five repeat passes or proof of every possible save-failure path.
 
-Independent current-source Windows `RelWithDebInfo` native regressions passed
+Independent Windows `RelWithDebInfo` native regressions for that batch passed
 4/4 through CTest in 48.384 seconds with the existing trial-off configuration:
 
 | Target | Exact ordered cases |
@@ -428,9 +588,9 @@ and zero failures in
 the historical base-entry C++ result below and is not a fresh run for the
 later follow-ups. The eleven-case batch covered normal shutdown/restart but not
 Save As cancellation; the thirteen-case batch added edited-filename cancellation
-and retry. Neither historical result validates the current fifteen-case
-replacement-failure scenario. External conflicts, detached-host restart,
-additional visual tools and automatic ASS highlighting remain outside its scope.
+and retry. Those historical results do not validate the current twenty-case
+external-conflict/recovery scenario. Detached-host restart, additional visual
+tools and automatic ASS highlighting remain outside its scope.
 
 ## Validation boundaries
 

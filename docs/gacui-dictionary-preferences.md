@@ -63,7 +63,7 @@ The cancellation/retry batch in `d0a91339a` also changes the native Save As
 filename, cancels without changing the unsaved visual state, appends ` Ж😀` and
 checks Undo/Redo before retrying Save As. Process B must retain that text and the
 same applied dictionary/renderer preferences before adding its ` Ω😀` suffix.
-The current fifteen-case follow-up retains that sequence and adds an accepted
+The fifteen-case batch in `c70abcdd7` retains that sequence and adds an accepted
 Save As whose final destination replacement is genuinely blocked by a handle
 without delete sharing. After the owned application error, process A appends
 ` 界😀`, checks Undo/Redo, releases the handle and retries the same destination.
@@ -73,6 +73,20 @@ violation to the native error and failed/successful staging writes. The final
 fifteen-case run passed that contract in 41.386 seconds with two distinct
 zero-exit entry processes. This validates the replacement-sharing-violation
 boundary, not every write failure or an uncommitted-draft Apply failure matrix.
+The current twenty-case extension additionally retains local ` Δ😀` while
+declining a real external reload and overwrite, then rechecks an independently
+changed external file during close/save. After refusing that raced save and
+cancelling a further close, it appends ` Λ😀` and recovers through Save As to
+`recovered-visual.ass`, keeping the external author's second version. Process B
+must reopen all local edits from that recovered file and still consume the
+persisted dictionary and renderer before adding ` Ω😀`. The canonical
+twenty-case direct run passed in 51.031 seconds with two distinct zero-exit
+processes; a preceding diagnostic run passed in 48.273 seconds. Six final native
+captures and the three-staging-write proof were inspected. Earlier fixture and Controls
+timeout attempts remain failed, and a separate existing ExternalChanges
+`File.Replace` failure repeated in its single bounded diagnostic replay. That
+completed investigation did not identify the owner/root cause and is not a fix
+or pass; later successful runs do not resolve the unknown failures.
 This is composition acceptance, not a new Hunspell reload-policy fix or a claim
 that an existing engine reloads automatically. The initial batch in `2471fe711`
 passed eleven cases in 42.150 seconds. The first `d0a91339a` follow-up run passed
@@ -83,8 +97,10 @@ regressions also passed. Before the final fifteen-case pass, the first
 harness failure preceded the writer, while two later failures came from a
 guessed error-button ID despite a real owned error dialog and unchanged sentinel;
 a fourth counted a nonclient title-bar button as another acknowledgement.
-All four are retained, not classified as product defects. Independent current
-native and HTTP regressions passed and supplement the combined chain. See
+All four are retained, not classified as product defects. Independent native
+and HTTP regressions for that batch passed. Current native regressions passed
+116 cases and the real-entry baseline passed 31 assertions; the independent
+ExternalChanges failure is reported separately. See
 [real-entry persistence](gacui-entry-persistence.md) for the prior batch's retained
 failed attempts, reproduction, build gates and the distinct offscreen-frame/native-capture
 evidence boundaries. The existing validation build's optional libplacebo smoke
