@@ -6,6 +6,9 @@ param(
     [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
+    [ValidateSet('opengl', 'libplacebo')] [string] $VideoRenderer = 'opengl',
+    [switch] $ExpectBackendFailure,
+    [switch] $RetireLostContext,
     [switch] $SceneChange,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
@@ -13,6 +16,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (($ExpectBackendFailure -or $RetireLostContext -or $VideoRenderer -ne 'opengl') -and $Suite -ne 'video') { throw 'Renderer variants require the video suite.' }
+if ($ExpectBackendFailure -and ($VideoRenderer -ne 'libplacebo' -or $RetireLostContext)) { throw 'Unavailable-backend validation requires libplacebo without context-retirement injection.' }
+
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt') -or !(Test-Path -LiteralPath 'tools/gui-resize-probe.ps1')) {
     throw 'Run the GacUI runtime smoke from the repository root.'
@@ -33,6 +39,15 @@ if (!$Worker) {
             Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $RunDirectory $name)
         }
     }
+    if ($ExpectBackendFailure) {
+        $isolatedRuntime = Join-Path $RunDirectory 'runtime-without-libplacebo'
+        New-Item -ItemType Directory -Path $isolatedRuntime | Out-Null
+        Copy-Item -LiteralPath $executablePath -Destination $isolatedRuntime
+        foreach ($dll in @(Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($executablePath)) -File -Filter '*.dll' | Where-Object Name -NotMatch 'placebo')) {
+            Copy-Item -LiteralPath $dll.FullName -Destination $isolatedRuntime
+        }
+        $executablePath = Join-Path $isolatedRuntime ([IO.Path]::GetFileName($executablePath))
+    }
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = Join-Path $PSHOME 'pwsh.exe'
     $start.WorkingDirectory = $repo
@@ -51,6 +66,16 @@ if (!$Worker) {
         $start.ArgumentList.Add($FixtureDirectory)
     }
     if ($SceneChange) { $start.ArgumentList.Add('-SceneChange') }
+    if ($Suite -eq 'video') {
+        $start.ArgumentList.Add('-VideoRenderer'); $start.ArgumentList.Add($VideoRenderer)
+        $start.Environment['AEGISUB_GACUI_VIDEO_RENDERER'] = $VideoRenderer
+        $null = $start.Environment.Remove('AEGISUB_GACUI_VIDEO_EXPECT_BACKEND_FAILURE')
+        if ($ExpectBackendFailure) { $start.Environment['AEGISUB_GACUI_VIDEO_EXPECT_BACKEND_FAILURE'] = '1' }
+        $null = $start.Environment.Remove('AEGISUB_GACUI_VIDEO_RETIRE_LOST_CONTEXT')
+        if ($RetireLostContext) { $start.Environment['AEGISUB_GACUI_VIDEO_RETIRE_LOST_CONTEXT'] = '1' }
+        if ($ExpectBackendFailure) { $start.ArgumentList.Add('-ExpectBackendFailure') }
+        if ($RetireLostContext) { $start.ArgumentList.Add('-RetireLostContext') }
+    }
     $start.Environment['APPDATA'] = Join-Path $RunDirectory 'profile/AppData/Roaming'
     $start.Environment['LOCALAPPDATA'] = Join-Path $RunDirectory 'profile/AppData/Local'
     $start.Environment['USERPROFILE'] = Join-Path $RunDirectory 'profile'
@@ -96,6 +121,9 @@ if (!$Worker) {
             isolated_desktop = $true
             global_input = $false
             compatibility_pipeline_forced = $CompatibilityPipeline.IsPresent
+            video_renderer = $VideoRenderer
+            expected_backend_failure = $ExpectBackendFailure.IsPresent
+            retire_lost_context = $RetireLostContext.IsPresent
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
     }
     Write-Output ('Smoke artifacts: ' + [IO.Path]::GetRelativePath($repo, $RunDirectory))
@@ -252,6 +280,12 @@ try {
         if ($exitCode -eq 0 -and $phaseIndex -ne $phases.Count) { throw 'The workspace did not complete all three isolated toolbar UIA observations.' }
     } else {
         $exitCode = $session.WaitForExit(($TimeoutSeconds - 10) * 1000)
+    }
+    if ($RetireLostContext) {
+        $markers = @(Get-Content -LiteralPath (Join-Path $outputPath 'video-context-retirement.txt'))
+        if ($exitCode -ne 86 -or ($markers -join "`n") -cne "before-retirement`nentered-terminate") { throw 'Lost-context retirement must reach the exact fail-fast boundary and exit 86.' }
+        [IO.File]::WriteAllText((Join-Path $outputPath 'video-result.txt'), "PASS CompositedSurfaceFailsFastWhenRetirementLosesContext`nSTATUS passed`n")
+        return
     }
     if ($exitCode -ne 0) { throw ('The runtime process exited with code ' + $exitCode) }
     $lines = @(Get-Content -LiteralPath (Join-Path $outputPath ($Suite + '-result.txt')))
@@ -592,6 +626,8 @@ try {
         'PASS VideoWindowControlsOpenSelectProviderSeekAndCloseRealMedia',
         'STATUS passed'
     ) } else { @(
+        'PASS CompositedSurfaceRejectsUnknownBackend',
+        'PASS CompositedSurfaceCapturesRawAndSubtitleFramesWithoutChangingPreview',
         'PASS CompositedSurfaceRendersDecodedFramesAndOverlay',
         'PASS CompositedSurfaceProducesOpaqueD2DPixels',
         'PASS CompositedSurfaceClearsRetainedPixels',
@@ -605,6 +641,7 @@ try {
         'PASS CompositedSurfaceReleasesBothDestructionOrders',
         'STATUS passed'
     ) }
+    if ($Suite -eq 'video' -and $ExpectBackendFailure) { $expected = @('PASS CompositedSurfaceRejectsUnavailableBackend', 'STATUS passed') }
     if ($Suite -eq 'video-session' -and $SceneChange) {
         $expected = @($expected[0..11]) + @(
             'PASS VideoSessionSceneChangeFrozenRequestStagingProgressAndCacheReuse',

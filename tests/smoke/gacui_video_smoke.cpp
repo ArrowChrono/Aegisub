@@ -22,6 +22,8 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -214,6 +216,7 @@ class CompositedSmoke {
 	GuiBoundsComposition *pane = nullptr;
 	std::unique_ptr<ResizeRepaint> pump;
 	std::unique_ptr<CompositedVideoSurface> surface;
+	std::string backend = std::getenv("AEGISUB_GACUI_VIDEO_RENDERER") ? std::getenv("AEGISUB_GACUI_VIDEO_RENDERER") : "opengl";
 	std::string failure;
 	bool completed = false;
 	bool checking_resize = false;
@@ -427,6 +430,11 @@ class CompositedSmoke {
 			Require(frame.data[offset] == 0, "Decoded fixture no longer exercises zero source alpha padding");
 		Tick();
 		CheckGlFrame(0);
+		Require(surface->DebugSnapshot().renderer_backend == backend, "The selected video renderer silently changed backend");
+		std::ofstream backend_report("video-backend.txt");
+		backend_report << "requested=" << backend << "\nactual=" << surface->DebugSnapshot().renderer_backend << '\n';
+		backend_report.close();
+		Require(static_cast<bool>(backend_report), "Could not record the actual video backend");
 		Present(1);
 		std::ranges::fill(frame.data, 0);
 		Tick();
@@ -455,6 +463,24 @@ class CompositedSmoke {
 			  {255, 0, 128}, "Premultiplied overlay over decoded video");
 		Pixel(pixels, state.width, state.height, view.x + 3 * view.width / 4, view.y + view.height / 4,
 			  {0, 255, 0}, "Video outside premultiplied overlay");
+		auto const before_capture = surface->DebugSnapshot();
+		auto raw = surface->CaptureFrameRgba(true);
+		auto subtitled = surface->CaptureFrameRgba(false);
+		Require(raw.width == 32 && raw.height == 16 && subtitled.width == 32 && subtitled.height == 16,
+				"Frame capture did not preserve natural source dimensions");
+		Pixel(raw.rgba, raw.width, raw.height, 8, 4, {255, 0, 0}, "Raw capture excluded subtitle overlay");
+		Pixel(subtitled.rgba, subtitled.width, subtitled.height, 8, 4, {255, 0, 128}, "Subtitled capture retained overlay");
+		Require(surface->DebugSnapshot().drawn_revision == before_capture.drawn_revision &&
+					surface->DebugSnapshot().present_count == before_capture.present_count,
+				"Frame capture submitted or invalidated the parent preview");
+		Require(surface->CaptureRgba() == pixels, "Frame capture changed the retained preview pixels");
+		Present(1, &overlay);
+		Tick();
+		auto resumed = surface->DebugSnapshot();
+		auto resumed_pixels = surface->CaptureRgba();
+		Pixel(resumed_pixels, resumed.width, resumed.height, resumed.viewport.x + 3 * resumed.viewport.width / 4,
+			  resumed.viewport.y + resumed.viewport.height / 4, {0, 0, 255}, "Preview restored its framebuffer after frame capture");
+		Pass("CompositedSurfaceCapturesRawAndSubtitleFramesWithoutChangingPreview");
 		Present(0);
 		Tick();
 		CheckGlFrame(0);
@@ -867,6 +893,35 @@ class CompositedSmoke {
 		Pass("CompositedSurfacePresentsDuringSystemSizingLoop");
 	}
 
+	void RetireLostContext() {
+		SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+		Present(0);
+		Tick();
+		CheckGlFrame(0);
+		std::vector<HWND> context_windows;
+		Require(EnumThreadWindows(GetCurrentThreadId(), [](HWND candidate, LPARAM state) -> BOOL {
+			std::array<wchar_t, 256> name{};
+			auto length = GetClassNameW(candidate, name.data(), static_cast<int>(name.size()));
+			if (std::wstring_view(name.data(), static_cast<std::size_t>(length)) == L"AegisubGacCompositedGLContext")
+				reinterpret_cast<std::vector<HWND> *>(state)->push_back(candidate);
+			return TRUE; }, reinterpret_cast<LPARAM>(&context_windows)) != 0, "Could not enumerate the smoke context window");
+		Require(context_windows.size() == 1, "Context-retirement smoke did not find exactly one owned native context window");
+		Require(DestroyWindow(context_windows.front()) != 0, "Could not invalidate the owned context window");
+		std::ofstream marker("video-context-retirement.txt");
+		marker << "before-retirement\n";
+		marker.close();
+		Require(static_cast<bool>(marker), "Could not persist the context-retirement marker");
+		std::set_terminate([] {
+			if (auto *output = std::fopen("video-context-retirement.txt", "a")) {
+				std::fputs("entered-terminate\n", output);
+				std::fclose(output);
+			}
+			std::_Exit(86);
+		});
+		surface.reset();
+		throw std::runtime_error("Retiring the invalidated context returned without fail-fast");
+	}
+
 	void ContextAndLifetime() {
 		ForeignContext foreign;
 		Present(1);
@@ -875,6 +930,11 @@ class CompositedSmoke {
 		foreign.Check();
 		CheckGlFrame(1);
 		foreign.Check();
+		for (bool raw : {true, false}) {
+			auto capture = surface->CaptureFrameRgba(raw);
+			foreign.Check();
+			Require(capture.width == 32 && capture.height == 16, "Natural frame capture lost dimensions with a foreign current context");
+		}
 		surface->Clear();
 		foreign.Check();
 		Tick();
@@ -883,7 +943,7 @@ class CompositedSmoke {
 		surface.reset();
 		foreign.Check();
 		Tick();
-		surface = std::make_unique<CompositedVideoSurface>(*window, *pane, ErrorHandler());
+		surface = std::make_unique<CompositedVideoSurface>(*window, *pane, ErrorHandler(), backend);
 		Present(0);
 		Tick();
 		CheckGlFrame(0);
@@ -894,7 +954,7 @@ class CompositedSmoke {
 			auto *area = new GuiBoundsComposition;
 			area->SetAlignmentToParent(Margin(0, 0, 0, 0));
 			auxiliary->GetContainerComposition()->AddChild(area);
-			auto detached = std::make_unique<CompositedVideoSurface>(*auxiliary, *area, ErrorHandler());
+			auto detached = std::make_unique<CompositedVideoSurface>(*auxiliary, *area, ErrorHandler(), backend);
 			detached->Present(MakeSourceFrameView(frame, provider->GetColorMetadata()), 0);
 			auxiliary->ShowDeactivated();
 			auxiliary->ForceCalculateSizeImmediately();
@@ -935,7 +995,65 @@ class CompositedSmoke {
 		pane = new GuiBoundsComposition;
 		pane->SetAlignmentToParent(Margin(0, 0, 0, 0));
 		clip->AddChild(pane);
-		surface = std::make_unique<CompositedVideoSurface>(*window, *pane, ErrorHandler());
+		provider->GetFrame(0, frame);
+		for (auto invalid : {"", "libplacebo-vulkan", "unknown"}) {
+			{
+				CompositedVideoSurface rejected(*window, *pane, ErrorHandler(), invalid);
+				rejected.Clear();
+				Require(!rejected.DebugSnapshot().failed && rejected.DebugSnapshot().renderer_backend.empty(),
+						"An unused invalid backend prevented creating or clearing the video host");
+				RequireThrows<std::invalid_argument>([&] { rejected.Present({}, 0); }, "Invalid input initialized a renderer");
+				Require(!rejected.DebugSnapshot().failed && rejected.DebugSnapshot().renderer_backend.empty(),
+						"Invalid input consumed the deferred backend initialization");
+				RequireThrows<std::invalid_argument>([&] { rejected.Present(MakeSourceFrameView(frame), 0); },
+													 "Unknown video renderer silently fell back");
+				Require(rejected.DebugSnapshot().failed && rejected.DebugSnapshot().renderer_backend.empty() &&
+							rejected.DebugSnapshot().frame_number == -1,
+						"Rejected backend did not leave a failed, uninitialized surface");
+				RequireThrows<std::runtime_error>([&] { rejected.Clear(); }, "Clear concealed a terminal backend failure");
+			}
+			Require(!pane->GetOwnedElement(), "Rejected renderer retained a compositor element");
+		}
+		if (std::getenv("AEGISUB_GACUI_VIDEO_EXPECT_BACKEND_FAILURE")) {
+			Require(backend == "libplacebo", "Unavailable-backend smoke must request libplacebo");
+			std::string rejected;
+			{
+				CompositedVideoSurface unavailable(*window, *pane, ErrorHandler(), backend);
+				unavailable.Clear();
+				Require(!unavailable.DebugSnapshot().failed && unavailable.DebugSnapshot().renderer_backend.empty(),
+						"Unavailable backend prevented opening an empty video host");
+				try {
+					unavailable.Present(MakeSourceFrameView(frame), 0);
+				}
+				catch (...) {
+					rejected = Describe(std::current_exception());
+				}
+				Require(rejected.find("libplacebo") != std::string::npos, "Unavailable renderer did not report a libplacebo failure");
+				Require(unavailable.DebugSnapshot().failed && unavailable.DebugSnapshot().renderer_backend.empty() &&
+							unavailable.DebugSnapshot().frame_number == -1,
+						"Unavailable backend published a successful renderer or frame");
+				RequireThrows<std::runtime_error>([&] { unavailable.Present(MakeSourceFrameView(frame), 0); },
+												  "Unavailable backend did not remain terminal");
+			}
+			Require(!pane->GetOwnedElement(), "Unavailable renderer retained a compositor element");
+			std::ofstream backend_report("video-backend.txt");
+			backend_report << "requested=" << backend << "\nrejected=" << rejected << '\n';
+			backend_report.close();
+			Require(static_cast<bool>(backend_report), "Could not record the rejected video backend");
+			Pass("CompositedSurfaceRejectsUnavailableBackend");
+			report << "STATUS passed\n"
+				   << std::flush;
+			return;
+		}
+		Pass("CompositedSurfaceRejectsUnknownBackend");
+		{
+			auto captured_backend = backend;
+			surface = std::make_unique<CompositedVideoSurface>(*window, *pane, ErrorHandler(), captured_backend);
+			captured_backend.assign("unknown");
+		}
+		surface->Clear();
+		Require(!surface->DebugSnapshot().failed && surface->DebugSnapshot().renderer_backend.empty(),
+				"The empty video host eagerly initialized its renderer");
 		pump = std::make_unique<ResizeRepaint>(*window, ErrorHandler());
 		auto *frame_probe = new GuiBoundsComposition;
 		frame_probe->SetExpectedBounds(Rect(Point(0, 0), Size(1, 1)));
@@ -967,6 +1085,8 @@ class CompositedSmoke {
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
 				Require(failure.empty(), failure);
+				if (std::getenv("AEGISUB_GACUI_VIDEO_RETIRE_LOST_CONTEXT"))
+					RetireLostContext();
 				DecodedAndOverlay();
 				NpotSourceAndDirtyOverlayEdges();
 				Resize();

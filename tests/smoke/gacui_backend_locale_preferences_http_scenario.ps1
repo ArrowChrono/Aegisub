@@ -8,7 +8,8 @@ $script:backendLocaleEnglish=@(
     'Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx sample-rate setting is preserved.',
     'Unavailable in this Windows GacUI target: PortAudio player and device enumeration are not linked. The saved wx device setting is preserved.',
     'Unavailable in this Windows GacUI target: OSS is not a registered audio player. The saved platform-specific device setting is preserved.',
-    'Unavailable as a selector: GacUI parent-composited video directly uses OpenGL renderers. It does not consume the wx renderer-backend option.',
+    'Video renderer (restart required)',
+    'Used on the next application start. Apply does not replace the current renderer.',
     'Unavailable as a selector: GacUI subtitle overlays require the libass premultiplied-overlay contract. Other subtitle providers are not wired to this lifetime.',
     'Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx compatibility setting is preserved.',
     'Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx runtime-library setting is preserved.',
@@ -23,7 +24,8 @@ $script:backendLocaleChinese=@(
     '此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 采样率设置。',
     '此 Windows GacUI 目标中不可用：未链接 PortAudio 播放器及设备枚举。保留已保存的 wx 设备设置。',
     '此 Windows GacUI 目标中不可用：OSS 不是已注册的音频播放器。保留已保存的平台专用设备设置。',
-    '不可作为选择器使用：GacUI 父级组合视频直接使用 OpenGL 渲染器，不使用 wx 渲染后端选项。',
+    '视频渲染器（需要重启）',
+    '下次启动应用时生效。应用设置不会替换当前渲染器。',
     '不可作为选择器使用：GacUI 字幕叠加要求 libass 预乘叠加契约，其他字幕提供器未接入此生命周期。',
     '此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 兼容性设置。',
     '此 GacUI 宿主中不可用：GacUI 启动时未注册 Avisynth 提供器工厂。保留已保存的 wx 运行库设置。',
@@ -44,8 +46,8 @@ function BackendLocale-Invariants($s) {
 }
 function BackendLocale-Texts($s) {
     $expected=$script:backendLocaleTexts
-    if($s.backend_locale.texts.Count -ne 13 -or $expected.Count -ne 13) {throw 'Startup locale requires exactly one caption and twelve actual tooltip labels.'}
-    for($i=0;$i -lt 13;$i++) {if($s.backend_locale.texts[$i] -cne $expected[$i]) {throw "Startup language actual UI property $i differs from its independent literal oracle."}}
+    if($s.backend_locale.texts.Count -ne 14 -or $expected.Count -ne 14) {throw 'Startup locale requires exactly two captions and twelve actual tooltip labels.'}
+    for($i=0;$i -lt 14;$i++) {if($s.backend_locale.texts[$i] -cne $expected[$i]) {throw "Startup language actual UI property $i differs from its independent literal oracle."}}
     foreach($key in @('title','apply','cancel','accept','files_label')) {
         if($s.backend_locale.$key -cne $script:backendLocaleLabels[$key]) {throw "Startup language actual $key text differs from its independent XML literal oracle."}
     }

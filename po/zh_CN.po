@@ -15689,3 +15689,19 @@ msgstr "将会在您的电脑上安装Aegisub {#BUILD_GIT_VERSION_STRING} 。%n%
 
 #~ msgid "&Forums"
 #~ msgstr "论坛(&F)…"
+
+#: ../src/ui/gacui/resources/preferences.xml
+msgid "Video renderer (restart required)"
+msgstr "视频渲染器（需要重启）"
+
+#: ../src/ui/gacui/resources/preferences.xml
+msgid "Used on the next application start. Apply does not replace the current renderer."
+msgstr "下次启动应用时生效。应用设置不会替换当前渲染器。"
+
+#: ../src/ui/gacui/composited_video_surface.cpp
+msgid "Unsupported GacUI video renderer"
+msgstr "不支持的 GacUI 视频渲染器"
+
+#: ../src/ui/gacui/composited_video_surface.cpp
+msgid "libplacebo video renderer support is not compiled into this build"
+msgstr "此构建未编译 libplacebo 视频渲染器支持"

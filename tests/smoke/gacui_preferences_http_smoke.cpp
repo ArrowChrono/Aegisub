@@ -4,6 +4,7 @@
 #include "AegisubPreferences.h"
 #include "AegisubSubtitleGridRow.h"
 #include "ui/gacui/dummy_video_dialog.h"
+#include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/audio_window.h"
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/audio_seconds_markers.h"
@@ -480,6 +481,15 @@ class Fixture final : public INativeControllerListener {
 			raw.write(reinterpret_cast<char const *>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
 		}
 #endif
+		if (&host == &owner && std::filesystem::exists("video-renderer-mode.txt") && workspace->Video().Snapshot().loaded) {
+			for (bool raw_frame : {true, false}) {
+				auto frame = workspace->Video().CaptureFrameRgba(raw_frame);
+				std::ofstream pixels("video-" + std::string(raw_frame ? "raw-" : "subtitles-") + std::to_string(next) + ".rgba", std::ios::binary);
+				pixels.write(reinterpret_cast<char const *>(frame.rgba.data()), static_cast<std::streamsize>(frame.rgba.size()));
+				pixels.close();
+				Require(static_cast<bool>(pixels), "Could not persist actual renderer frame pixels");
+			}
+		}
 		auto const size = host.GetNativeWindow()->GetClientSize();
 		capture_width = static_cast<int>(size.x.value);
 		capture_height = static_cast<int>(size.y.value);
@@ -1181,6 +1191,8 @@ class Fixture final : public INativeControllerListener {
 			case 202: return "audioBufferLatency";
 			case 203: return "audioBufferLength";
 			case 204: return "videoProvider";
+			case 205: return "videoRenderer";
+			case 206: return "subtitleProvider";
 			case 207: return "videoCacheMemory";
 			case 211: return "ffmsLogLevel";
 			case 212: return "ffmsVideoThreads";
@@ -1263,6 +1275,8 @@ class Fixture final : public INativeControllerListener {
 			}
 		}
 		bool open = preferences && preferences->GetWindow()->GetOpening();
+		if (open)
+			preferences->GetWindow()->ForceCalculateSizeImmediately();
 		if (open && (std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("character-counter-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")))
 			AttachNativeCapture(*preferences->GetWindow(), preferences_capture, preferences_capture_native);
 		auto *translation = editor->GetTranslationAssistant();
@@ -1722,6 +1736,14 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"body_navigation_keys":)" << body_navigation_keys << R"(,"grid_navigation_keys":)" << grid_navigation_keys << '}';
 
 		auto const& video_state = workspace->Video().Snapshot();
+		if (std::filesystem::exists("video-renderer-mode.txt")) {
+			auto const surface = workspace->Video().DebugSurfaceSnapshot();
+			output << R"(,"video_renderer":{"configured":)" << Json(OPT_GET("Video/Renderer/Backend")->GetString())
+				   << R"(,"actual":)" << Json(surface.renderer_backend) << R"(,"failed":)" << surface.failed
+				   << R"(,"width":)" << surface.width << R"(,"height":)" << surface.height
+				   << R"(,"upload_revision":)" << surface.upload_revision << R"(,"drawn_revision":)" << surface.drawn_revision
+				   << R"(,"frame":)" << surface.drawn_frame_number << R"(,"subtitle_provider":)" << Json(OPT_GET("Subtitle/Provider")->GetString()) << '}';
+		}
 		auto *dummy = workspace->Video().GetDummyDialog();
 		auto *jump = workspace->Video().GetJumpDialog();
 		bool dummy_open = dummy && dummy->GetWindow()->GetOpening();
@@ -2112,6 +2134,20 @@ class Fixture final : public INativeControllerListener {
 			auto *audio_skia = dynamic_cast<GuiSelectableButton *>(preferences->GetControl("audioSkiaEnabled"));
 			Require(audio_skia && audio_skia->GetRelatedControlHost() == preferences->GetWindow(), "Audio Skia preference must resolve its hosted native checkbox");
 			output << R"("audio_skia":{"selected":)" << audio_skia->GetSelected() << R"(,"enabled":)" << audio_skia->GetEnabled() << R"(},)";
+			if (std::filesystem::exists("video-renderer-mode.txt")) {
+				auto *renderer = dynamic_cast<GuiComboBoxListControl *>(preferences->GetControl("videoRenderer"));
+				Require(renderer && renderer->GetRelatedControlHost() == preferences->GetWindow(), "Renderer must expose its hosted native combo box");
+				auto *items = dynamic_cast<GuiTextList *>(renderer->GetContainedListControl());
+				Require(items, "Renderer choices must use the actual native text list");
+				output << R"("video_renderer":{"index":)" << renderer->GetSelectedIndex() << R"(,"text":)" << Json(Narrow(renderer->GetText()))
+					   << R"(,"enabled":)" << renderer->GetEnabled() << R"(,"subtitle_enabled":)" << preferences->GetControl("subtitleProvider")->GetEnabled() << R"(,"items":[)";
+				for (vint i = 0; i < items->GetItems().Count(); ++i) {
+					if (i)
+						output << ',';
+					output << Json(Narrow(items->GetItems()[i]->GetText()));
+				}
+				output << "]},";
+			}
 			output << R"("translation_skip_whitespace":)" << dynamic_cast<GuiSelectableButton *>(preferences->GetControl("translationSkipWhitespace"))->GetSelected() << ',';
 			output << R"("advanced_provider_choices":{)";
 			bool first_choice = true;
@@ -2398,6 +2434,8 @@ class Fixture final : public INativeControllerListener {
 					Require(label, "Backend locale owner must be its real GuiLabel");
 					if (std::string_view{name} == "previewLabel017")
 						output << Json(Narrow(label->GetText()));
+					else if (std::string_view{name} == "previewLabel205")
+						output << ',' << Json(Narrow(label->GetText()));
 					auto *tooltip = dynamic_cast<GuiLabel *>(label->GetTooltipControl());
 					Require(tooltip, "Backend locale help must be its real tooltip GuiLabel");
 					output << ',' << Json(Narrow(tooltip->GetText()));

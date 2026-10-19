@@ -1,3 +1,5 @@
+option(AEGISUB_GACUI_LIBPLACEBO_SMOKE "Run native GacUI renderer tests requiring the real libplacebo runtime" OFF)
+
 # Smoke / process tests. Included when WITH_SMOKE=ON.
 
 if(BUILD_TESTING)
@@ -1564,6 +1566,35 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             RUN_SERIAL TRUE
             TIMEOUT 75
         )
+        add_test(NAME gacui_video_unavailable_backend_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-video-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite video -VideoRenderer libplacebo -ExpectBackendFailure -TimeoutSeconds 60)
+        add_test(NAME gacui_video_lost_context_retirement_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-video-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite video -RetireLostContext -TimeoutSeconds 60)
+        set_tests_properties(gacui_video_unavailable_backend_smoke gacui_video_lost_context_retirement_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "smoke;gacui;video;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 75)
+        if(AEGISUB_GACUI_LIBPLACEBO_SMOKE)
+            if(NOT WITH_LIBPLACEBO)
+                message(FATAL_ERROR "AEGISUB_GACUI_LIBPLACEBO_SMOKE requires WITH_LIBPLACEBO and its runtime DLL")
+            endif()
+            add_test(NAME gacui_video_libplacebo_smoke
+                COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                    -Executable "$<TARGET_FILE:gacui-video-smoke>"
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Suite video -VideoRenderer libplacebo -TimeoutSeconds 60)
+            set_tests_properties(gacui_video_libplacebo_smoke PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "smoke;gacui;video;libplacebo;process;windows"
+                RUN_SERIAL TRUE TIMEOUT 75)
+        endif()
         foreach(video_pipeline IN ITEMS default compatibility)
             set(video_pipeline_arguments)
             if(video_pipeline STREQUAL "compatibility")
@@ -1862,6 +1893,17 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
     aegisub_stage_libass_runtime(gacui-preferences-http-smoke)
     aegisub_stage_xaudio2_runtime(gacui-preferences-http-smoke)
     if(BUILD_TESTING)
+        if(AEGISUB_GACUI_LIBPLACEBO_SMOKE)
+            add_test(NAME gacui_video_renderer_preferences_http_smoke
+                COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"
+                    -Executable $<TARGET_FILE:gacui-preferences-http-smoke>
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/video-renderer-preferences"
+                    -VideoRenderer -Port 8994)
+            set_tests_properties(gacui_video_renderer_preferences_http_smoke PROPERTIES
+                TIMEOUT 210 RUN_SERIAL TRUE LABELS "smoke;gacui;video;preferences;uia;libplacebo;process;windows"
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        endif()
         add_test(NAME gacui_preferences_http_smoke
             COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"

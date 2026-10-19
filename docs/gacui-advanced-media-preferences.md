@@ -13,6 +13,7 @@ from the wx source-guard inventory.
 | Advanced Audio | Buffer latency | New DirectSound/XAudio2 player; integer milliseconds, 1 through 1000 |
 | Advanced Audio | Buffer length | New DirectSound/XAudio2 player; integer buffer count, 1 through 100 |
 | Advanced Video | Video provider | Next video open captures the applied preference; factory fallback remains available |
+| Advanced Video | Video renderer | Next application start captures OpenGL or compiled libplacebo; no silent backend fallback |
 
 Apply persists the pending form without closing it; OK applies and closes.
 Cancel discards changes that have not been applied. Confirmed Restore Defaults
@@ -29,7 +30,8 @@ The buffer editors and their save/reset scope are enabled only when the target
 includes DirectSound or XAudio2.
 
 The current Gac subtitle preview requires the libass premultiplied overlay
-contract. Subtitles provider and Video renderer stay outside this increment.
+contract. Subtitles provider stays outside this increment. The video renderer
+selector now follows the [composited renderer contract](gacui-video-renderer-preferences.md).
 PortAudio/OSS device editors also remain outside the current Gac build's scope;
 no device names or unavailable backends are fabricated. Provider-specific
 conversion, decoding and cache options are separate follow-up work.

@@ -3,12 +3,16 @@
 #include "composited_gl_surface.h"
 #include "source_frame.h"
 #include "subtitle_overlay.h"
+#include "translation_service.h"
 #include "vector2d.h"
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include "legacy_gl_draw.h"
 #include "video_renderer_opengl.h"
+#ifdef WITH_LIBPLACEBO
+#include "video_renderer_placebo_gl.h"
+#endif
 #include "video_render_opengl_proc_loader.h"
 
 #include <libaegisub/scope_exit.h>
@@ -17,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cctype>
 #include <limits>
 #include <stdexcept>
 #include <optional>
@@ -84,7 +89,8 @@ void DrawOverscanLayer(RenderViewport const& viewport, float horizontal_percent,
 }
 
 class CompositedVideoSurface::Impl final {
-	std::unique_ptr<OpenGLVideoRenderer> renderer;
+	std::string const configured_backend;
+	std::unique_ptr<IVideoRenderer> renderer;
 	std::unique_ptr<OpenGLVideoRenderer> overlay_renderer;
 	CompositedVideoSurfaceSnapshot snapshot;
 	double source_aspect = 0.0;
@@ -177,17 +183,21 @@ class CompositedVideoSurface::Impl final {
 	}
 
 	public:
-	Impl(GuiWindow& window, GuiBoundsComposition& composition, std::function<void(std::exception_ptr)> report_error) {
+	Impl(GuiWindow& window, GuiBoundsComposition& composition, std::function<void(std::exception_ptr)> report_error,
+		 std::string_view renderer_backend)
+		: configured_backend(renderer_backend) {
 		surface = std::make_unique<CompositedGlSurface>(window, composition, CompositedGlCallbacks{
 																				 .render = [this](CompositedGlTarget const& target) { Render(target); },
 																				 .release_output = {},
-																				 .release_context = [this](bool) { overlay_renderer.reset(); renderer.reset(); },
+																				 .release_context = [this](bool current) noexcept {
+											 if (!current && (overlay_renderer || renderer))
+												 std::terminate();
+											 overlay_renderer.reset();
+											 renderer.reset(); },
 																				 .prepare = [this](CompositedGlLayout const& layout) { monitor_scale_x = layout.scale_x; monitor_scale = layout.scale_y; dpi_scale = scale_with_dpi ? monitor_scale : 1.0; },
 																			 },
 														std::move(report_error));
 		surface->WithCurrentContext([this] {
-			renderer = std::make_unique<OpenGLVideoRenderer>(true, false, false);
-			overlay_renderer = std::make_unique<OpenGLVideoRenderer>(false, true, false);
 			glGetIntegerv(GL_MAX_VIEWPORT_DIMS, maximum_viewport);
 			if (glGetError() != GL_NO_ERROR || maximum_viewport[0] <= 0 || maximum_viewport[1] <= 0)
 				throw std::runtime_error("Could not query OpenGL viewport limits");
@@ -199,10 +209,30 @@ class CompositedVideoSurface::Impl final {
 		if (!frame.IsValid() || frame.pixel_format != SourceFramePixelFormat::Bgra8 || frame_number < 0)
 			throw std::invalid_argument("Composited video requires a valid BGRA frame and nonnegative index");
 		surface->WithCurrentContext([&] {
+			if (!renderer) {
+				if (configured_backend != "opengl" && configured_backend != "libplacebo")
+					throw std::invalid_argument(_("Unsupported GacUI video renderer") + ": " + configured_backend);
+#ifdef WITH_LIBPLACEBO
+				if (configured_backend == "libplacebo")
+					renderer = std::make_unique<PlaceboRendererGL>();
+				else
+					renderer = std::make_unique<OpenGLVideoRenderer>(true, false, false);
+#else
+				if (configured_backend == "libplacebo")
+					throw std::runtime_error(_("libplacebo video renderer support is not compiled into this build"));
+				renderer = std::make_unique<OpenGLVideoRenderer>(true, false, false);
+#endif
+				overlay_renderer = std::make_unique<OpenGLVideoRenderer>(false, true, false);
+			}
 			try {
 				renderer->UploadFrame(frame);
 				overlay_renderer->UploadFrame(frame);
 				overlay_renderer->UploadOverlay(overlay);
+				if (snapshot.renderer_backend.empty()) {
+					snapshot.renderer_backend = renderer->GetDebugName();
+					std::ranges::transform(snapshot.renderer_backend, snapshot.renderer_backend.begin(),
+										   [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+				}
 			}
 			catch (...) {
 				snapshot.frame_number = -1;
@@ -315,7 +345,8 @@ class CompositedVideoSurface::Impl final {
 
 	void Clear() {
 		surface->Invalidate();
-		surface->WithCurrentContext([this] { renderer->Reset(); overlay_renderer->Reset(); });
+		if (renderer)
+			surface->WithCurrentContext([this] { renderer->Reset(); overlay_renderer->Reset(); });
 		snapshot.frame_number = -1;
 		content_transform = {};
 		source_aspect = 0;
@@ -462,8 +493,8 @@ class CompositedVideoSurface::Impl final {
 };
 
 CompositedVideoSurface::CompositedVideoSurface(GuiWindow& window, GuiBoundsComposition& composition,
-											   std::function<void(std::exception_ptr)> report_error)
-	: impl(std::make_unique<Impl>(window, composition, std::move(report_error))) {}
+											   std::function<void(std::exception_ptr)> report_error, std::string_view renderer_backend)
+	: impl(std::make_unique<Impl>(window, composition, std::move(report_error), renderer_backend)) {}
 CompositedVideoSurface::~CompositedVideoSurface() = default;
 void CompositedVideoSurface::Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay) { impl->Present(frame, frame_number, overlay); }
 void CompositedVideoSurface::RebindWindow(GuiWindow& window) { impl->RebindWindow(window); }

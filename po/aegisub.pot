@@ -15750,3 +15750,19 @@ msgstr ""
 msgid "This will install Aegisub {#BUILD_GIT_VERSION_STRING} on your computer.%n%nAegisub is covered by the GNU General Public License version 2. This means you may use the application for any purpose without charge, but that no warranties of any kind are given either.%n%nSee the Aegisub website for information on obtaining the source code."
 msgstr ""
 
+
+#: ../src/ui/gacui/resources/preferences.xml
+msgid "Video renderer (restart required)"
+msgstr ""
+
+#: ../src/ui/gacui/resources/preferences.xml
+msgid "Used on the next application start. Apply does not replace the current renderer."
+msgstr ""
+
+#: ../src/ui/gacui/composited_video_surface.cpp
+msgid "Unsupported GacUI video renderer"
+msgstr ""
+
+#: ../src/ui/gacui/composited_video_surface.cpp
+msgid "libplacebo video renderer support is not compiled into this build"
+msgstr ""

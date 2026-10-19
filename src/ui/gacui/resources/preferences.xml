@@ -136,6 +136,7 @@ prop SceneChangeAvailable : bool = false {}
 prop AudioProviderIndex : int = -1 {}
 prop AudioPlayerIndex : int = -1 {}
 prop VideoProviderIndex : int = -1 {}
+prop VideoRendererIndex : int = -1 {}
 prop AudioBufferAvailable : bool = false {}
 prop AudioBufferLatency : string = "" {}
 prop AudioBufferLength : string = "" {}
@@ -3535,16 +3536,20 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel205" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Video renderer")'>
+                                        <Label ref.Name="previewLabel205" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Video renderer (restart required)")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Unavailable as a selector: GacUI parent-composited video directly uses OpenGL renderers. It does not consume the wx renderer-backend option.")' />
+                                            <Label Text-bind='self.Localize("Used on the next application start. Apply does not replace the current renderer.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue205" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 203 ? self.PreviewValues[202] : self.Localize(&quot;Unavailable&quot;)">
+                                        <ComboBox ref.Name="previewValue205" SelectedIndex-bind="self.VideoRendererIndex">
+                                          <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.VideoRendererIndex != previewValue205.SelectedIndex) { self.VideoRendererIndex = previewValue205.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                          <att.ListControl>
+                                            <TextList />
+                                          </att.ListControl>
+                                        </ComboBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

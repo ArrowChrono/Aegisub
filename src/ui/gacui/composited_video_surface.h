@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -48,6 +49,7 @@ struct CompositedVideoSurfaceSnapshot {
 	bool visible = false;
 	bool failed = false;
 	std::string gl_version;
+	std::string renderer_backend;
 };
 
 // Experimental Windows adapter: the existing GL renderer writes a shared GPU
@@ -65,7 +67,8 @@ class CompositedVideoSurface final {
 	public:
 	CompositedVideoSurface(vl::presentation::controls::GuiWindow& window,
 						   vl::presentation::compositions::GuiBoundsComposition& composition,
-						   std::function<void(std::exception_ptr)> report_error);
+						   std::function<void(std::exception_ptr)> report_error,
+						   std::string_view renderer_backend = "opengl");
 	~CompositedVideoSurface();
 	CompositedVideoSurface(CompositedVideoSurface const&) = delete;
 	CompositedVideoSurface& operator=(CompositedVideoSurface const&) = delete;

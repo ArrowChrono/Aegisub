@@ -276,7 +276,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		this->container.AddChild(pane);
 	}
 	slider_keyframes = std::make_unique<VideoSliderKeyframes>(*seek, this->report_error);
-	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error);
+	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error, OPT_GET("Video/Renderer/Backend")->GetString());
 	RefreshOverscanMask();
 	overscan_connection = OPT_SUB("Video/Overscan Mask", &VideoWindow::RefreshOverscanMask, this);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{

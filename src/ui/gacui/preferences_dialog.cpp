@@ -635,6 +635,8 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"audioProvider", layout->audioProvider},
 			{"audioPlayer", layout->audioPlayer},
 			{"videoProvider", layout->videoProvider},
+			{"videoRenderer", layout->previewValue205},
+			{"subtitleProvider", layout->previewValue206},
 			{"audioBufferLatency", layout->audioBufferLatency->GetTextEditor()},
 			{"audioBufferLength", layout->audioBufferLength->GetTextEditor()},
 			{"audioBufferLatencyUp", layout->audioBufferLatency->GetIncreaseButton()},
@@ -1193,6 +1195,7 @@ void PreferencesDialog::CaptureAdvancedVideoDraft(PreferencesDraft& state) const
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	auto& options = state.options;
 	options.video_provider = ReadProviderChoice(layout->GetVideoProviderIndex(), video_provider_choices, baseline.video_provider);
+	options.video_renderer = ReadProviderChoice(layout->GetVideoRendererIndex(), video_renderer_choices, baseline.video_renderer);
 	options.ffms_log_level = layout->GetFFMSAvailable() ? ReadProviderChoice(layout->GetFFMSLogIndex(), ffms_log_choices, baseline.ffms_log_level) : baseline.ffms_log_level;
 	options.ffms_unsafe_seeking = layout->GetFFMSAvailable() ? layout->GetFFMSUnsafeSeeking() : baseline.ffms_unsafe_seeking;
 	options.scenechange_backend = layout->GetSceneChangeAvailable() ? ReadProviderChoice(layout->GetSceneChangeBackendIndex(), scenechange_backend_choices, baseline.scenechange_backend) : baseline.scenechange_backend;
@@ -1634,12 +1637,18 @@ void PreferencesDialog::Load() {
 	for (auto const& name : AudioPlayerFactory::GetClasses())
 		audio_player_choices.emplace_back(name, name);
 	video_provider_choices = VideoProviderFactory::GetChoices();
+	video_renderer_choices = {{"OpenGL", "opengl"}};
+#ifdef WITH_LIBPLACEBO
+	video_renderer_choices.emplace_back("libplacebo", "libplacebo");
+#endif
 	LoadProviderChoices(layout->audioProvider, audio_provider_choices, baseline.audio_provider);
 	LoadProviderChoices(layout->audioPlayer, audio_player_choices, baseline.audio_player);
 	LoadProviderChoices(layout->videoProvider, video_provider_choices, baseline.video_provider);
+	LoadProviderChoices(layout->previewValue205, video_renderer_choices, baseline.video_renderer);
 	layout->SetAudioProviderIndex(layout->audioProvider->GetSelectedIndex());
 	layout->SetAudioPlayerIndex(layout->audioPlayer->GetSelectedIndex());
 	layout->SetVideoProviderIndex(layout->videoProvider->GetSelectedIndex());
+	layout->SetVideoRendererIndex(layout->previewValue205->GetSelectedIndex());
 #if defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2)
 	layout->SetAudioBufferAvailable(true);
 #else
