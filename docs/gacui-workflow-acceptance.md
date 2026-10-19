@@ -37,6 +37,26 @@ as a finished feature. The new real-entry/process-restart scenario remains
 distinct from the same-process workspace acceptance below. It changes neither
 vendor code nor the supported tool/highlighter scope.
 
+## Real-entry long-document, metadata and adaptive-grid workflow
+
+The independent `-GridWorkflow` chain now closes the same-process composition
+gap between content-based column sizing and real long-document editing. Its
+ten ordered cases preserve one actual main window/grid while moving through
+320-row Unicode content, offscreen maxima deletion and history, three-row
+actor/style edits, pending timing, native splitters/resizes, Preferences font
+and time formats, normal Save As, complete saved-history traversal, document
+replacement and continued editing/Save/normal exit.
+
+The scene first exposed a numeric-label clipping defect introduced by
+`3044645c3`: the adaptive Line width omitted the native first-column template's
+unused icon reservation. The owning GacUI template now removes only that
+horizontal reservation while retaining the vertical row floor. The
+[grid workflow record](gacui-grid-column-layout.md#real-entry-workflow-acceptance)
+contains exact case-to-requirement evidence, final regressions, raw failures and
+the still-unresolved unexpected unsaved-dialog/HTTP-timeout observation.
+This does not establish cross-process column-width restoration, add visual
+tools/highlighting, extend save-error handling or resolve Win32 1175.
+
 ## Real-entry subtitle-provider workflow across two processes
 
 The independent `-SubtitleProviderWorkflow` chain closes the composition gap

@@ -227,6 +227,22 @@ class SubtitleGrid::Style final : public list::DetailListViewItemTemplate {
 	vl::Ptr<elements::GuiSolidBackgroundElement> cps_background;
 
 	protected:
+	void OnInitialize() override {
+		list::DetailListViewItemTemplate::OnInitialize();
+		auto *main_cell = textTable->GetSitedCell(0, 0);
+		auto *main_table = dynamic_cast<GuiTableComposition *>(main_cell->Children()[0]);
+		if (!main_table)
+			throw vl::Error(L"SubtitleGrid requires the detail template's main column table.");
+		auto *text_bounds = dynamic_cast<GuiBoundsComposition *>(main_table->GetSitedCell(0, 1)->Children()[0]);
+		if (!text_bounds)
+			throw vl::Error(L"SubtitleGrid requires the detail template's main text bounds.");
+		auto *image_cell = main_table->GetSitedCell(1, 0);
+		image_cell->SetPreferredMinSize(Size(0, image_cell->GetPreferredMinSize().y));
+		main_table->SetColumnOption(0, GuiCellOption::AbsoluteOption(0));
+		main_table->SetCellPadding(0);
+		text_bounds->SetAlignmentToParent(Margin(8, 0, 8, 0));
+	}
+
 	void OnRefresh() override {
 		list::DetailListViewItemTemplate::OnRefresh();
 		if (separators.empty()) {

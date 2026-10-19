@@ -1,6 +1,8 @@
 #ifndef AEGISUB_GACUI_ENTRY_WORKFLOW_OBSERVATION_H
 #define AEGISUB_GACUI_ENTRY_WORKFLOW_OBSERVATION_H
 
+#include "gacui_entry_grid_observation.h"
+
 #include "../../src/ui/gacui/composited_video_surface.h"
 #include "../../src/ui/gacui/preferences_options.h"
 #include "../../src/ui/gacui/subtitle_document.h"
@@ -50,6 +52,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object document_data;
 	json::Object ass_data;
 	json::Object video_data;
+	json::Object grid_data;
+	bool observe_grid = false;
 	CompositedVideoFrameImage frame;
 	std::string frame_filename;
 	try {
@@ -75,7 +79,12 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			auto const result = std::from_chars(text.data(), text.data() + text.size(), value);
 			return result.ec == std::errc{} && result.ptr == text.data() + text.size() && value > 0;
 		};
-		bool const parsed = static_cast<bool>(request >> sequence_text >> window_text) && !(request >> extra);
+		bool const parsed = static_cast<bool>(request >> sequence_text >> window_text);
+		if (request >> extra) {
+			observe_grid = extra == "grid";
+			if (!observe_grid || request >> extra)
+				throw std::runtime_error("Unknown workflow observation scope");
+		}
 		bool const valid_sequence = positive_integer(sequence_text, sequence);
 		bool const valid_window = positive_integer(window_text, window_id);
 		if (length > 128 || !parsed || !valid_sequence || !valid_window)
@@ -102,6 +111,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			throw std::runtime_error("Could not read the workflow observation desktop name");
 		desktop_name = agi::charset::ConvertW(std::wstring(desktop_text.c_str()));
 		capture_hwnd = reinterpret_cast<std::uintptr_t>(GetCapture());
+		if (observe_grid)
+			grid_data = ObserveEntryGrid(workspace.Editor(), document);
 
 		document_data["path"] = agi::fs::PathToString(document.Path());
 		document_data["revision"] = static_cast<json::Integer>(document.Revision());
@@ -274,6 +285,10 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		agi::JsonWriter::Write(document_data, output);
 		output << R"(,"ass":)";
 		agi::JsonWriter::Write(ass_data, output);
+		if (observe_grid) {
+			output << R"(,"grid":)";
+			agi::JsonWriter::Write(grid_data, output);
+		}
 		output << R"(,"video":)";
 		agi::JsonWriter::Write(video_data, output);
 	}

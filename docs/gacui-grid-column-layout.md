@@ -84,7 +84,143 @@ the complete grid is not a constant-memory structure. Removed names are evicted
 when their reference count reaches zero. Structural edits still rebuild the
 index and are not claimed to be incremental.
 
-## Verification
+## Real-entry workflow acceptance
+
+The independent `-GridWorkflow` scene exercises the actual `AegisubGac` entry,
+not a grid fixture standing in for an editor. It uses one isolated profile,
+one native main window and the same grid instance throughout. This is
+same-process editing and document replacement acceptance, not cross-process
+column-width persistence. It does not extend the save-error/recovery chain.
+
+The trial-only workflow observer accepts an optional third token, `grid`, while
+preserving the existing two-token request and document schema. It reads actual
+header/splitter/realized-row geometry, native label text and independently
+measured natural glyph widths, column ownership and sizing counters, editor
+fields and selection anchor. It neither edits the document nor sets widths.
+The input path still uses native Open, keyboard, mouse, Preferences and Save As
+operations through the existing AutomationService infrastructure.
+
+The generated 320-row ASS has Unicode/non-BMP bodies, three styles and a unique
+longest Style/Actor plus maximum numeric values on initially offscreen row 319.
+The scene checks complete live events/styles against an independent edit
+oracle, not just the currently visible text. Consecutive actor/style changes
+coalesce into one metadata history transaction under the existing editor
+contract; text, grouped metadata and applied timing are three transactions.
+
+| Requirement | Exact ordered case |
+| --- | --- |
+| Clean long document, bounded realization and offscreen metadata maxima | `EntryGridLongDocumentAndOffscreenMetadata` |
+| Delete the unique maxima, render three-digit rows and Undo/Redo/Undo with restored widths and selection | `EntryGridLongestDeletionRestoresSelectionAndColumns` |
+| Native navigation/wheel scrolling and Unicode/non-BMP typing, UTF-16 bookmark and no sizing scans/measurements | `EntryGridNavigationAndTextAvoidSizingWork` |
+| Native range selection, actor Enter/style combo edits on exactly three rows, incremental counters and grouped Undo/Redo | `EntryGridMultirowMetadataCommitsAndUndoRedo` |
+| Pending End-time draft plus native Style/Text splitter gestures and manual ownership | `EntryGridNativeManualSplittersPreserveOwnership` |
+| Four bounded narrow/wide native resize steps, intentional overflow and exact width round trips without document/draft/history/bookmark/anchor changes | `EntryGridBoundedResizeRoundTripsPreserveDocument` |
+| Native font Apply/Cancel and ASS/Exact/ASS changes retain manual widths and the pending timing draft | `EntryGridPreferencesFontAndTimeModePreserveManualWidths` |
+| Apply retained timing, normal Save As, complete ASS and original-input preservation, traverse all three history transactions through the saved checkpoint without changing disk | `EntryGridSaveAsPreservesCompleteAssAndHistory` |
+| Replace with a different document and return, recompute automatic columns, retain same-instance manual columns and start clean history | `EntryGridReplacementAndReturnRecomputeAutomaticColumns` |
+| Reopened Unicode edit, Undo/Redo, ordinary Save, complete ASS and normal exit | `EntryGridReopenedUnicodeUndoRedoSaveAndNormalExit` |
+
+### Reproduced numeric clipping and owning-layer correction
+
+The read-only scene first reproduced a product defect before any product
+change. Commit `3044645c3` introduced adaptive numeric widths based on 16 units
+of total text padding. The inherited native detail-list first-column template
+still reserved an unused icon slot and nested-table spacing, consuming 30 units.
+A 48-unit Line column therefore gave its label only 18 units, while the actual
+three-digit glyphs needed 25 regular or 29 bold units. The previous fixed
+65-unit Line width had hidden this in the representative 320-row document.
+
+The GacUI grid's own `Style::OnInitialize` now removes that unused horizontal
+icon allocation and nested cell spacing, and gives the first text label the
+same 8+8 horizontal padding as the other cells. It retains the icon cell's
+existing vertical minimum: removing that as well changed row-height behavior
+and was rejected by the native virtualization regression. This correction
+belongs to the GacUI template adapter, not the shared editor or `vendor/gacui`.
+Unexpected template structure remains an explicit invariant failure.
+
+### Current results and raw evidence
+
+Validation used Windows x64 `RelWithDebInfo`, the existing validation build and
+an observed 120 DPI (125%). The frozen final runtime is
+`build-gacui/entry-grid-evidence/runtime-final/`. The evidence index
+`build-gacui/entry-grid-evidence/acceptance.json` binds the parent revision,
+owned source changes and a small set of executable fingerprints to reports;
+`run-index.json` inventories intermediate failures as well as final passes.
+
+- The exact ten-case entry scene passed in **37.409 seconds**, with one normal
+  exit, an explicitly empty failure array and supervisor exit 0 without timeout.
+  Its raw directory is
+  `build-gacui/artifacts/entry-grid-workflow-final/gacui-entry-persistence-3322d7dd6cda42df90ad70b14a7bb31f-profile Ω space/`.
+  It retains sequenced `grid-*.json`, native Controls/input logs, complete ASS
+  snapshots, final-composition BMP/PNG images and native capture identity/DPI.
+- The native grid regression passed all **24** cases, including all four
+  `AdaptiveColumns*` cases, in
+  `build-gacui/artifacts/entry-grid-native-final/gacui-grid-d51a07f66cee4412a0c51b73552622e7/`.
+- Related final-runtime regressions are recorded in the evidence index:
+  `GridFont`, `GridDisplay`, `GridFocus`, the 24-case `CharacterCounter`, the
+  unchanged 24-case `VisualWorkflow` and 12-case `SubtitleProviderWorkflow`.
+  Their independent profiles do not substitute for the combined grid scene.
+- The final full C++ gate reports **2,899 tests, 2,877 passed, 22 skipped,
+  zero failures/errors**, with XML in
+  `build-dir/artifacts/entry-grid-cpp-final-fixed/gtest.xml`.
+  Changed C++ and the included observer were checked with the separate
+  `build-tidy` database; no owned new modernize/performance diagnostic was found.
+
+The counters establish which work was performed, not end-to-end latency or a
+performance benchmark. Reopening a document normally selects row zero and
+clears history/bookmarks; it does not restore the saved active row as a new
+column-layout feature. No column width is written to the profile.
+
+### Retained failures and unverified configurations
+
+All exploratory results remain under
+`build-gacui/artifacts/entry-grid-workflow/` and are indexed individually:
+
+- `4b294fac...`: the genuine pre-fix Line-label clipping failure.
+- `459a5641...`: the initial oracle incorrectly treated consecutive actor/style
+  edits as separate history transactions; it was corrected to the source
+  contract, not by weakening complete-ASS or checkpoint comparisons.
+- `ca600b85...`: a PowerShell array-expression precedence error in the splitter
+  driver; the coordinate addition was parenthesized.
+- `91810c83...`: the initial reopen oracle incorrectly expected saved row two
+  instead of the normal row-zero clean editor state.
+- `d660ff7d...`: after a font Apply/Cancel sequence, a Controls request exceeded
+  its original three-second deadline. Native failure inventory showed an owned
+  visible **Unsaved subtitle changes** dialog and a disabled main window, but
+  the requested input log contained no main-window close. The process was alive
+  and font 15 had persisted. **This stability observation is not fixed and its
+  root cause is unknown.** A later draft-bearing final scene did not reproduce
+  it; that is not evidence that it cannot recur. Optional failure-only
+  noninvasive stack collection uses `AEGISUB_GRID_FAILURE_CDB`, remains bounded
+  and cannot convert a failed scene to a pass. No stack was captured for this
+  earlier failure.
+- `3aa1937a...`: an intermediate ten-case pass is not the final acceptance
+  result, because the native grid regression subsequently rejected its removed
+  vertical row floor. The failed native result also remains under
+  `build-gacui/artifacts/entry-grid-native-regression/`.
+
+The independent `File.Replace` Win32 1175 observation remains reproduced with
+unknown root cause, not repaired or bypassed here. There were no unbounded
+retries, increased acceptance deadlines or excluded failure branches. Other
+DPI/platform/GPU configurations and cross-process manual-width restoration
+were not validated; the last is explicitly outside scope.
+
+Reproduction from the repository root, after building the trial-enabled entry:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
+  -Executable build-gacui-preferences-validation/RelWithDebInfo/AegisubGac.exe `
+  -ArtifactsRoot build-gacui/artifacts/entry-grid-workflow -Port 9001 -GridWorkflow
+# Or use the registered serial test in a configured trial build:
+ctest --test-dir build-gacui-preferences-validation -C RelWithDebInfo `
+  -R '^gacui_entry_grid_workflow_http_smoke$' --output-on-failure
+```
+
+The worker has an unchanged 300-second total deadline, a 310-second supervisor
+limit and a three-second HTTP request timeout. The registered CTest limit is
+325 seconds. A scene or HTTP timeout is a failure, not a request to retry input.
+
+## Initial column-layout verification
 
 Windows RelWithDebInfo was built for `AegisubGac`, `gacui-grid-smoke` and
 `gacui-preferences-http-smoke` using the existing validation build configuration.

@@ -51,6 +51,25 @@ route. It does not claim true Discord integration or Visual Tools support; the
 separate `-VisualWorkflow` extension below covers a specific native Drag chain.
 Validation results are retained in the bounded runner report and supervisor record.
 
+## Real-entry long-document and adaptive-grid workflow
+
+The independent `-GridWorkflow` mode runs the real entry with one profile,
+window and grid instance. It carries a 320-row Unicode ASS through offscreen
+maxima deletion/history, native multirow actor/style edits, a genuine timing
+draft, manual splitters, bounded resize and font/time-format changes, normal
+Save As, full saved-history traversal, document replacement/reopen and further
+Unicode editing/Save/normal exit. The runner requires ten exact ordered cases,
+an explicitly empty failure inventory and one normal process exit.
+
+The [grid acceptance record](gacui-grid-column-layout.md#real-entry-workflow-acceptance)
+contains the case matrix, reproduction, source-bound final results and raw
+evidence, including the reproduced numeric-label clipping correction and an
+unresolved font-sequence stability observation. The new read-only `grid`
+observation scope is opt-in; existing observation clients remain compatible.
+This scene adds neither column-width persistence across processes nor save
+exception branches. The old twenty-four-case save/recovery and twelve-case
+provider chains remain independent regressions, not ever-growing grid cases.
+
 ## Real-entry subtitle-provider editing workflow
 
 The independent `-SubtitleProviderWorkflow` mode exercises live subtitle-provider
