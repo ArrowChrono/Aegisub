@@ -1,11 +1,13 @@
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
+#include "gacui_window_capture.h"
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/scope_exit.h>
+#include <libaegisub/vfr.h>
 
 #include <GacUI.h>
 #include <GacUI.Windows.h>
@@ -22,6 +24,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -34,6 +37,7 @@ namespace {
 
 using aegisub::gacui::SubtitleDocument;
 using aegisub::gacui::SubtitleGrid;
+using aegisub::gacui::SubtitleGridSnapshot;
 namespace policy = aegisub::subtitle_grid_selection_policy;
 using namespace vl::presentation;
 using namespace vl::presentation::compositions;
@@ -68,6 +72,12 @@ class GridSmoke {
 	int sampled_scroll_frames = 0;
 	std::string scroll_frame_failure;
 	std::array<std::string, 3> fixture_bytes;
+	std::ofstream column_trace{"column-geometry.tsv"};
+	SubtitleGridSnapshot column_baseline;
+	SubtitleGridSnapshot long_columns;
+	SubtitleGridSnapshot short_columns;
+	std::array<int, 8> manual_widths{};
+	agi::vfr::Framerate column_framerate = agi::vfr::Framerate(25.0);
 	static constexpr int LargeRowCount = 10000;
 	static constexpr std::array<char const *, 3> FixtureNames{"unicode.ass", "empty.ass", "invalid.ass"};
 
@@ -539,8 +549,7 @@ class GridSmoke {
 			AfterRender([this] {
 				CheckViewportCoverage("wheel burst settled");
 				Pass("VirtualGridWheelFramesFillViewport");
-				completed = true;
-				window->Close();
+				AdaptiveColumns();
 			});
 		});
 	}
@@ -631,10 +640,421 @@ class GridSmoke {
 					Require(cells != nullptr, "The real detail control did not expose its cell provider");
 					Require(cells->GetText(0) == L"1" && cells->GetSubItem(0, 0) == L"2" && cells->GetSubItem(0, 1) == L"0:00:01.23" && cells->GetSubItem(0, 2) == L"0:00:04.56",
 							"The real detail control displayed incorrect row/layer/timing cells");
-					Require(cells->GetSubItem(0, 3) == L"注釈" && cells->GetSubItem(0, 4) == L"語り手" && cells->GetSubItem(0, 6) == LR"({\u1}你好 🌏\N日本語, café)",
+					Require(cells->GetSubItem(0, 4) == L"注釈" && cells->GetSubItem(0, 5) == L"語り手" && cells->GetSubItem(0, 6) == LR"({\u1}你好 🌏\N日本語, café)",
 							"The real detail control lost Unicode or literal ASS text");
 					Pass("VirtualGridReplacementClearsStaleRows");
 					RapidScrollCoverage();
+				});
+			});
+		});
+	}
+
+	void RequireNativeTextFits(GuiGraphicsComposition *node, elements::GuiSolidLabelElement& label, char const *message) {
+		auto natural = vl::Ptr(elements::GuiSolidLabelElement::Create());
+		natural->SetFont(label.GetFont());
+		natural->SetText(label.GetText());
+		natural->SetEllipse(false);
+		natural->SetWrapLine(false);
+		natural->SetMultiline(false);
+		auto *renderer = natural->GetRenderer();
+		Require(node->GetRenderTarget() != nullptr, "Native label oracle requires its attached render target");
+		renderer->SetRenderTarget(node->GetRenderTarget());
+		auto detach = agi::make_scope_exit([&] { renderer->SetRenderTarget(nullptr); });
+		auto const required = renderer->GetMinSize().x;
+		auto const actual = node->GetGlobalBounds().Width();
+		Require(label.GetText().Length() == 0 || required > 0, "Native label oracle did not measure nonempty text");
+		Require(actual >= required, std::string(message) + ": actual=" + std::to_string(actual) + ", required=" + std::to_string(required));
+	}
+
+	SubtitleGridSnapshot CheckColumns(char const *phase) {
+		auto snapshot = grid->DebugSnapshot();
+		auto *arranger = dynamic_cast<list::ListViewColumnItemArranger *>(grid->GetArranger());
+		Require(arranger && arranger->GetColumnButtons().Count() == 8, "Adaptive grid lost native headers");
+		auto const viewport = grid->GetContainerComposition()->GetGlobalBounds();
+		auto const available = std::max<vl::vint>(0, grid->GetViewSize().x - arranger->splitterWidth);
+		auto const total = std::accumulate(snapshot.column_widths.begin(), snapshot.column_widths.end(), std::int64_t{});
+		auto hwnd = vl::presentation::windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		auto const dpi = GetDpiForWindow(hwnd);
+		Require(dpi > 0, "Could not observe adaptive grid native DPI");
+		std::array<wchar_t const *, 8> titles{L"Line", L"Layer", L"Start", L"End", L"CPS", L"Style", L"Actor", L"Text"};
+		for (int column = 0; column < 8; ++column) {
+			auto *header = arranger->GetColumnButtons()[column];
+			auto const bounds = header->GetBoundsComposition()->GetGlobalBounds();
+			Require(header->GetText() == titles[column], "Native adaptive column order differs");
+			Require(bounds.Width() == snapshot.column_widths[column], "Native header and published adaptive width differ");
+			Require(snapshot.column_widths[column] > 0 && snapshot.column_minimums[column] > 0,
+					"An adaptive column disappeared instead of retaining its header");
+			if (!snapshot.manual_columns[column]) {
+				Require(snapshot.column_widths[column] >= snapshot.column_minimums[column], "Automatic column undercut its minimum");
+				std::vector<GuiGraphicsComposition *> pending{header->GetBoundsComposition()};
+				int captions = 0;
+				while (!pending.empty()) {
+					auto *node = pending.back();
+					pending.pop_back();
+					if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>(); label && label->GetText() == titles[column]) {
+						++captions;
+						RequireNativeTextFits(node, *label.Obj(), "Actual automatic header clips its full native title glyph extent");
+					}
+					for (auto *child : node->Children())
+						pending.push_back(child);
+				}
+				Require(captions == 1, "Automatic column has no unique realized native title label");
+			}
+			column_trace << phase << '\t' << column << '\t' << dpi << '\t' << available << '\t'
+						 << snapshot.column_widths[column] << '\t' << snapshot.column_minimums[column] << '\t'
+						 << snapshot.manual_columns[column] << '\t' << snapshot.metadata_scanned_rows << '\t'
+						 << snapshot.metadata_updated_rows << '\t' << snapshot.column_text_measurements << '\t'
+						 << snapshot.column_layout_publications << '\t' << bounds.x1 << '\t' << bounds.x2 << '\n';
+		}
+		if (!snapshot.manual_columns[7]) {
+			auto floor = total - snapshot.column_widths[7] + snapshot.column_minimums[7];
+			for (int column : {5, 6})
+				if (!snapshot.manual_columns[column])
+					floor -= snapshot.column_widths[column] - snapshot.column_minimums[column];
+			Require(total == std::max<std::int64_t>(floor, available), "Automatic Text left a gap or added unnecessary overflow");
+			if (total == available && grid->GetViewPosition().x == 0) {
+				auto const right = arranger->GetColumnButtons()[7]->GetBoundsComposition()->GetGlobalBounds().x2;
+				Require(right + arranger->splitterWidth == viewport.x2, "Native Text edge plus trailing splitter does not fill the viewport");
+			}
+		}
+		if (snapshot.visible_rows) {
+			auto *style = grid->GetArranger()->GetVisibleStyle(snapshot.first_visible_row);
+			Require(style, "Adaptive geometry has no first realized row");
+			std::vector<std::pair<GuiGraphicsComposition *, vl::Ptr<elements::GuiSolidLabelElement>>> labels;
+			std::vector<GuiGraphicsComposition *> pending{style};
+			while (!pending.empty()) {
+				auto *node = pending.back();
+				pending.pop_back();
+				if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>())
+					labels.emplace_back(node, label);
+				for (auto *child : node->Children())
+					pending.push_back(child);
+			}
+			std::ranges::sort(labels, {}, [](auto const& label) { return label.first->GetGlobalBounds().x1; });
+			Require(labels.size() == 8, "Adaptive row must retain all eight native labels");
+			for (int column = 0; column < 5; ++column) {
+				if (snapshot.manual_columns[column])
+					continue;
+				auto const& [node, label] = labels[column];
+				RequireNativeTextFits(node, *label.Obj(), "Actual numeric cell clips its full native glyph extent");
+			}
+		}
+		column_trace.flush();
+		Require(static_cast<bool>(column_trace), "Could not write adaptive grid geometry evidence");
+		return snapshot;
+	}
+
+	void AdaptiveColumns() {
+		Require(static_cast<bool>(column_trace), "Could not create adaptive grid geometry evidence");
+		column_trace << "phase\tcolumn\tdpi\tviewport\twidth\tminimum\tmanual\tscanned\tupdated\tmeasurements\tpublications\theader_left\theader_right\n";
+		std::ofstream fixture("columns.ass", std::ios::binary);
+		fixture << "[Script Info]\nScriptType: v4.00+\n[Events]\n";
+		for (int row = 0; row < LargeRowCount; ++row) {
+			if (row == 9000)
+				fixture << "Dialogue: 2147483647,9:59:58.00,9:59:59.99,最长字幕样式名前後漢字Ω,最长登场人物名語り手🌏,0,0,0,,字幕 café 🌏\n";
+			else
+				fixture << "Dialogue: 0,0:00:01.00," << (row == 1 ? "0:00:01.00" : "0:00:02.00")
+						<< ',' << (row % 2 ? "短" : "Default") << ',' << (row % 2 ? "甲" : "")
+						<< ",0,0,0,,AAAAAAAAAAAAAAAAAAAAAAAAA\n";
+		}
+		fixture.close();
+		Require(static_cast<bool>(fixture), "Could not write adaptive column fixture");
+		column_baseline = grid->DebugSnapshot();
+		document.Load("columns.ass");
+		grid->RefreshDocument();
+		auto font = grid->GetDisplayFont();
+		font.fontFamily = L"Tahoma";
+		font.size = 11;
+		grid->ApplyDisplayFont(font);
+		window->SetClientSize(Size(1700, 480));
+		AfterRender([this] {
+			long_columns = CheckColumns("long-offscreen");
+			Require(long_columns.metadata_scanned_rows - column_baseline.metadata_scanned_rows == static_cast<std::uint64_t>(LargeRowCount),
+					"Replacing the document did not scan exactly its metadata rows once");
+			Require(long_columns.column_text_measurements - column_baseline.column_text_measurements < 128,
+					"Repeated metadata names caused per-row native measurement");
+			Require(long_columns.first_visible_row == 0 && grid->GetArranger()->GetVisibleStyle(9000) == nullptr &&
+						long_columns.column_widths[5] > long_columns.column_minimums[5] && long_columns.column_widths[6] > long_columns.column_minimums[6],
+					"Offscreen long Unicode metadata did not influence automatic columns");
+			aegisub::gacui::smoke::CaptureWindow(*window, "columns-wide.bmp");
+			auto *first = grid->GetArranger()->GetVisibleStyle(0);
+			auto *second = grid->GetArranger()->GetVisibleStyle(1);
+			Require(first && second, "Longest numeric row check requires initial realized rows");
+			auto const pitch = second->GetGlobalBounds().y1 - first->GetGlobalBounds().y1;
+			Require(pitch > 0, "Longest numeric row check has no measured pitch");
+			grid->GetVerticalScroll()->SetPosition(9000 * pitch);
+			AfterRender([this] {
+				auto longest = CheckColumns("longest-numeric-row");
+				Require(longest.first_visible_row == 9000, "Native longest numeric row was not rendered at the viewport top");
+				Require(longest.metadata_scanned_rows == long_columns.metadata_scanned_rows &&
+							longest.column_text_measurements == long_columns.column_text_measurements,
+						"Rendering the offscreen numeric maximum rescanned or remeasured metadata");
+				grid->GetVerticalScroll()->SetPosition(0);
+				AfterRender([this] {
+					Require(CheckColumns("longest-numeric-return").first_visible_row == 0, "Longest numeric observation did not restore the initial viewport");
+					ResizeColumns(0);
+				});
+			});
+		});
+	}
+
+	void ResizeColumns(int step) {
+		static constexpr std::array sizes{960, 961, 720, 1700, 960, 961, 720, 1700};
+		if (std::cmp_equal(step, sizes.size())) {
+			auto current = CheckColumns("resize-roundtrip");
+			Require(current.column_widths == long_columns.column_widths, "Repeated native resize accumulated column drift");
+			Require(current.metadata_scanned_rows == long_columns.metadata_scanned_rows && current.metadata_updated_rows == long_columns.metadata_updated_rows &&
+						current.column_text_measurements == long_columns.column_text_measurements,
+					"Viewport-only resize rescanned or remeasured metadata");
+			Pass("AdaptiveColumnsMeasureAndResizeNativeGeometry");
+			ColumnNavigation();
+			return;
+		}
+		window->SetClientSize(Size(sizes[step], 480));
+		AfterRender([this, step] {
+			CheckColumns("resize");
+			ResizeColumns(step + 1);
+		});
+	}
+
+	void ColumnNavigation() {
+		column_baseline = grid->DebugSnapshot();
+		auto *first = grid->GetArranger()->GetVisibleStyle(0);
+		auto *second = grid->GetArranger()->GetVisibleStyle(1);
+		Require(first && second, "Adaptive navigation requires initial realized rows");
+		auto const pitch = second->GetGlobalBounds().y1 - first->GetGlobalBounds().y1;
+		Require(pitch > 0, "Adaptive navigation has no measured row pitch");
+		Mouse(3);
+		Key(VKEY::KEY_END);
+		Key(VKEY::KEY_HOME);
+		for (int row : {7000, 100, 9000, 4000, 0})
+			grid->GetVerticalScroll()->SetPosition(row * pitch);
+		grid->RefreshPalette();
+		grid->RefreshFrameHighlight();
+		Require(document.ApplyText("Changed body only 字幕 🌏"), "Text-only adaptive fixture edit failed");
+		grid->RefreshRows();
+		Require(document.MoveSelectedLines(false), "Adaptive order-only fixture edit failed");
+		grid->RefreshRows();
+		AfterRender([this] {
+			auto current = CheckColumns("navigation-text");
+			Require(current.metadata_scanned_rows == column_baseline.metadata_scanned_rows && current.metadata_updated_rows == column_baseline.metadata_updated_rows &&
+						current.column_text_measurements == column_baseline.column_text_measurements && current.column_layout_publications == column_baseline.column_layout_publications,
+					"Selection, scrolling, palette, frame highlight, text or order edit rebuilt adaptive metadata");
+			Require(current.column_widths == column_baseline.column_widths, "Navigation changed stable content widths");
+			Require(document.ActiveRow() == 1 && document.QueryRows(1, 1).rows.front().text == "Changed body only 字幕 🌏",
+					"Order-only edit did not preserve the moved row identity and content");
+			CheckVisibleState();
+			Pass("AdaptiveColumnsCacheIgnoresNavigationAndText");
+			ColumnMetadataHistory();
+		});
+	}
+
+	void ColumnMetadataHistory() {
+		document.SelectMouse(9000);
+		column_baseline = grid->DebugSnapshot();
+		Require(document.ApplyMetadata({.style = "Default", .actor = "甲"}), "Longest metadata edit failed");
+		grid->RefreshRows();
+		AfterRender([this] {
+			short_columns = CheckColumns("shortened-longest");
+			Require(short_columns.metadata_scanned_rows == column_baseline.metadata_scanned_rows &&
+						short_columns.metadata_updated_rows == column_baseline.metadata_updated_rows + 1,
+					"One-row metadata edit was not an exact incremental update");
+			Require(short_columns.column_text_measurements == column_baseline.column_text_measurements,
+					"Existing replacement metadata names were measured again");
+			Require(short_columns.column_widths[5] < long_columns.column_widths[5] && short_columns.column_widths[6] < long_columns.column_widths[6],
+					"Replacing the unique longest values retained stale maximum widths");
+			Require(document.Undo(), "Metadata Undo failed");
+			grid->RefreshRows();
+			AfterRender([this] {
+				auto restored = CheckColumns("undo-longest");
+				Require(restored.column_widths == long_columns.column_widths, "Metadata Undo did not restore automatic widths");
+				Require(document.ActiveRow() == 9000 && document.SelectedRows() == std::vector<int>{9000}, "Metadata Undo lost selection identity");
+				Require(document.DeleteSelectedLines(), "Longest row deletion failed");
+				grid->RefreshRows();
+				AfterRender([this] {
+					auto deleted = CheckColumns("deleted-longest");
+					Require(deleted.total_rows == LargeRowCount - 1 && deleted.column_widths[5] == short_columns.column_widths[5] &&
+								deleted.column_widths[6] == short_columns.column_widths[6] && deleted.column_widths[1] < long_columns.column_widths[1],
+							"Structural deletion retained the removed metadata or Layer maximum");
+					Require(document.Undo(), "Longest row deletion Undo failed");
+					grid->RefreshRows();
+					AfterRender([this] {
+						Require(CheckColumns("undo-delete").column_widths == long_columns.column_widths, "Deletion Undo did not restore metadata maxima");
+						Require(document.Redo(), "Longest row deletion Redo failed");
+						grid->RefreshRows();
+						AfterRender([this] {
+							Require(CheckColumns("redo-delete").total_rows == LargeRowCount - 1, "Deletion Redo failed to remove the row");
+							Require(document.Undo(), "Final deletion Undo failed");
+							grid->RefreshRows();
+							AfterRender([this] {
+								Require(CheckColumns("history-restored").column_widths == long_columns.column_widths, "History roundtrip retained stale adaptive widths");
+								Pass("AdaptiveColumnsTrackIncrementalMetadataAndHistory");
+								ColumnFontsAndManualWidths();
+							});
+						});
+					});
+				});
+			});
+		});
+	}
+
+	void DragColumn(int column, int delta) {
+		auto *arranger = dynamic_cast<list::ListViewColumnItemArranger *>(grid->GetArranger());
+		Require(arranger && arranger->GetColumnSplitters().Count() == 8, "Adaptive grid has no native splitters");
+		auto *splitter = arranger->GetColumnSplitters()[column];
+		auto const bounds = splitter->GetGlobalBounds();
+		auto const viewport = grid->GetContainerComposition()->GetGlobalBounds();
+		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= viewport.x1 && bounds.x2 <= viewport.x2 &&
+					bounds.y1 >= viewport.y1 && bounds.y2 <= viewport.y2,
+				"Column drag target is not inside its actual viewport");
+		auto before = grid->DebugSnapshot();
+		GuiMouseEventArgs down(splitter);
+		down.button = NativeMouseButton::Left;
+		down.left = true;
+		down.x = bounds.Width() / 2;
+		down.y = bounds.Height() / 2;
+		splitter->GetEventReceiver()->mouseDown.Execute(down);
+		Require(down.handled, "Native splitter did not accept mouse down");
+		auto move = down;
+		move.x += delta;
+		splitter->GetEventReceiver()->mouseMove.Execute(move);
+		auto up = move;
+		up.left = false;
+		splitter->GetEventReceiver()->mouseUp.Execute(up);
+		auto after = grid->DebugSnapshot();
+		Require(after.manual_columns[column] && (delta > 0 ? after.column_widths[column] > before.column_widths[column] : after.column_widths[column] < before.column_widths[column]),
+				"Native splitter did not resize and mark its column manual");
+	}
+
+	void ColumnFontsAndManualWidths() {
+		column_baseline = grid->DebugSnapshot();
+		auto font = grid->GetDisplayFont();
+		font.size = 27;
+		grid->ApplyDisplayFont(font);
+		aegisub::presentation::SubtitleGridDisplayOptions options;
+		options.time_display_mode = SubtitleTimeDisplayMode::Exact;
+		options.show_decimal_cps = true;
+		grid->SetDisplayOptions(options);
+		AfterRender([this] {
+			auto large = CheckColumns("large-exact-decimal");
+			Require(large.column_widths[0] > column_baseline.column_widths[0] && large.column_widths[2] > column_baseline.column_widths[2] &&
+						large.column_widths[4] > column_baseline.column_widths[4],
+					"Font and format growth did not enlarge numeric columns");
+			Require(large.metadata_scanned_rows == column_baseline.metadata_scanned_rows && large.metadata_updated_rows == column_baseline.metadata_updated_rows &&
+						large.column_text_measurements > column_baseline.column_text_measurements && large.column_text_measurements - column_baseline.column_text_measurements < 128,
+					"Font change scanned rows or failed to bound unique-name native measurements");
+			auto *cells = dynamic_cast<list::IListViewItemView *>(grid->GetItemProvider()->RequestView(list::IListViewItemView::Identifier));
+			Require(cells && cells->GetSubItem(2, 1) == L"0:00:01.000" && cells->GetSubItem(2, 3) == L"25.0", "Exact time or decimal CPS content was not displayed");
+			auto font = grid->GetDisplayFont();
+			font.size = 11;
+			grid->ApplyDisplayFont(font);
+			grid->SetDisplayOptions({});
+			AfterRender([this] {
+				Require(CheckColumns("font-format-roundtrip").column_widths == long_columns.column_widths, "Font/format roundtrip changed intrinsic widths");
+				DragColumn(0, 37);
+				AfterRender([this] {
+					DragColumn(5, 27);
+					AfterRender([this] {
+						DragColumn(7, -43);
+						AfterRender([this] {
+							auto manual = CheckColumns("manual-splitters");
+							Require(manual.manual_columns == std::array<bool, 8>{true, false, false, false, false, true, false, true},
+									"Resizing individual native splitters pinned unrelated automatic columns");
+							manual_widths = manual.column_widths;
+							column_baseline = manual;
+							aegisub::gacui::smoke::CaptureWindow(*window, "columns-manual.bmp");
+							auto font = grid->GetDisplayFont();
+							font.size = 27;
+							grid->ApplyDisplayFont(font);
+							aegisub::presentation::SubtitleGridDisplayOptions options;
+							options.time_display_mode = SubtitleTimeDisplayMode::Frame;
+							options.timecodes = &column_framerate;
+							options.show_decimal_cps = true;
+							grid->SetDisplayOptions(options);
+							window->SetClientSize(Size(1360, 480));
+							AfterRender([this] { ReplaceManualColumns(); });
+						});
+					});
+				});
+			});
+		});
+	}
+
+	void RequireManualColumns(char const *phase) {
+		auto current = CheckColumns(phase);
+		Require(current.manual_columns == std::array<bool, 8>{true, false, false, false, false, true, false, true},
+				"Manual column ownership changed after font, format, resize or document replacement");
+		for (int column : {0, 5, 7})
+			Require(current.column_widths[column] == manual_widths[column], "A manual width was silently replaced by automatic sizing");
+	}
+
+	void ReplaceManualColumns() {
+		RequireManualColumns("manual-large-frame-resize");
+		auto current = grid->DebugSnapshot();
+		Require(current.revision == column_baseline.revision && current.active_row == column_baseline.active_row && current.selected_rows == column_baseline.selected_rows &&
+					current.metadata_scanned_rows == column_baseline.metadata_scanned_rows,
+				"Layout changes modified document identity or scanned metadata");
+		auto *cells = dynamic_cast<list::IListViewItemView *>(grid->GetItemProvider()->RequestView(list::IListViewItemView::Identifier));
+		Require(cells && cells->GetSubItem(2, 1) == L"25" && cells->GetSubItem(2, 2) == L"49", "Frame time cells did not use loaded timecodes");
+		aegisub::presentation::SubtitleGridDisplayOptions options;
+		options.time_display_mode = SubtitleTimeDisplayMode::Frame;
+		options.timecodes = &column_framerate;
+		options.show_decimal_cps = true;
+		column_framerate = agi::vfr::Framerate(1000.0);
+		grid->SetDisplayOptions(options, true);
+		AfterRender([this, current, options] {
+			RequireManualColumns("manual-reloaded-timecodes");
+			auto reloaded = grid->DebugSnapshot();
+			auto *cells = dynamic_cast<list::IListViewItemView *>(grid->GetItemProvider()->RequestView(list::IListViewItemView::Identifier));
+			Require(cells && cells->GetSubItem(2, 1) == L"1000" && cells->GetSubItem(2, 2) == L"1999",
+					"Reloading the same timecodes object retained old frame text");
+			Require(reloaded.column_widths[2] > current.column_widths[2] && reloaded.column_widths[3] > current.column_widths[3],
+					"Reloading the same timecodes object did not resize longer frame values");
+			Require(reloaded.metadata_scanned_rows == current.metadata_scanned_rows && reloaded.metadata_updated_rows == current.metadata_updated_rows &&
+						reloaded.column_text_measurements == current.column_text_measurements,
+					"Timecode reload scanned rows or remeasured font glyphs");
+			column_framerate = agi::vfr::Framerate(25.0);
+			grid->SetDisplayOptions(options, true);
+			AfterRender([this, current] {
+				RequireManualColumns("manual-restored-timecodes");
+				auto restored = grid->DebugSnapshot();
+				auto *cells = dynamic_cast<list::IListViewItemView *>(grid->GetItemProvider()->RequestView(list::IListViewItemView::Identifier));
+				Require(cells && cells->GetSubItem(2, 1) == L"25" && cells->GetSubItem(2, 2) == L"49" &&
+							restored.column_widths[2] == current.column_widths[2] && restored.column_widths[3] == current.column_widths[3],
+						"Restoring the same timecodes object did not restore frame text and widths");
+				Require(restored.metadata_scanned_rows == current.metadata_scanned_rows && restored.metadata_updated_rows == current.metadata_updated_rows &&
+							restored.column_text_measurements == current.column_text_measurements,
+						"Restoring timecodes scanned rows or remeasured font glyphs");
+				ReplaceWithoutTimecodes();
+			});
+		});
+	}
+
+	void ReplaceWithoutTimecodes() {
+		aegisub::presentation::SubtitleGridDisplayOptions options;
+		options.time_display_mode = SubtitleTimeDisplayMode::Frame;
+		grid->SetDisplayOptions(options);
+		AfterRender([this] {
+			RequireManualColumns("manual-no-timecodes");
+			auto *cells = dynamic_cast<list::IListViewItemView *>(grid->GetItemProvider()->RequestView(list::IListViewItemView::Identifier));
+			Require(cells && cells->GetSubItem(2, 1) == L"" && cells->GetSubItem(2, 2) == L"", "Missing timecodes retained stale frame numbers");
+			grid->SetDisplayOptions({});
+			document.Load("unicode.ass");
+			grid->RefreshDocument();
+			AfterRender([this] {
+				RequireManualColumns("manual-replaced");
+				Require(grid->DebugSnapshot().total_rows == 6, "Replacement retained old row inventory");
+				document.Load("empty.ass");
+				grid->RefreshDocument();
+				AfterRender([this] {
+					RequireManualColumns("manual-empty");
+					auto empty = grid->DebugSnapshot();
+					Require(empty.total_rows == 0 && empty.visible_rows == 0 && empty.column_widths[1] == empty.column_minimums[1] &&
+								empty.column_widths[6] == empty.column_minimums[6],
+							"Empty document retained old Layer/Actor widths or rows");
+					Pass("AdaptiveColumnsPreserveManualWidthsAndFormatChanges");
+					completed = true;
+					window->Close();
 				});
 			});
 		});

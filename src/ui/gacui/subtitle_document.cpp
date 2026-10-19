@@ -53,19 +53,25 @@
 #include <utility>
 
 namespace aegisub::gacui {
-namespace {
 
-void BoundField(std::string& value) {
-	if (value.size() <= SubtitleDocument::MaxFieldBytes)
-		return;
+std::string SubtitleDocument::BoundGridField(std::string_view value) {
+	if (value.size() <= MaxFieldBytes)
+		return std::string(value);
 
 	constexpr auto ellipsis = "\xE2\x80\xA6";
-	std::size_t length = SubtitleDocument::MaxFieldBytes - 3;
+	std::size_t length = MaxFieldBytes - 3;
 	while (length > 0 && (static_cast<unsigned char>(value[length]) & 0xC0) == 0x80)
 		--length;
 	std::string bounded(value.data(), length);
 	bounded.append(ellipsis);
-	value.swap(bounded);
+	return bounded;
+}
+
+namespace {
+
+void BoundField(std::string& value) {
+	if (value.size() > SubtitleDocument::MaxFieldBytes)
+		value = SubtitleDocument::BoundGridField(value);
 }
 
 void ValidateUtf8(std::string_view text) {

@@ -1559,7 +1559,23 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 			output << columns->GetColumnSize(index);
 		}
-		output << R"(],"selected":[)";
+		output << R"(],"column_minimums":[)";
+		for (std::size_t index = 0; index < snapshot.column_minimums.size(); ++index) {
+			if (index)
+				output << ',';
+			output << snapshot.column_minimums[index];
+		}
+		output << R"(],"manual_columns":[)";
+		for (std::size_t index = 0; index < snapshot.manual_columns.size(); ++index) {
+			if (index)
+				output << ',';
+			output << snapshot.manual_columns[index];
+		}
+		output << R"(],"metadata_scanned_rows":)" << snapshot.metadata_scanned_rows
+			   << R"(,"metadata_updated_rows":)" << snapshot.metadata_updated_rows
+			   << R"(,"column_text_measurements":)" << snapshot.column_text_measurements
+			   << R"(,"column_layout_publications":)" << snapshot.column_layout_publications;
+		output << R"(,"selected":[)";
 		for (std::size_t index = 0; index < snapshot.selected_rows.size(); ++index) {
 			if (index)
 				output << ',';
@@ -1573,6 +1589,14 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << ']';
 		auto *column_arranger = dynamic_cast<list::ListViewColumnItemArranger *>(grid->GetArranger());
+		Require(column_arranger && column_arranger->GetColumnButtons().Count() == 8, "Actual grid must realize all eight native headers");
+		output << R"(,"header_titles":[)";
+		for (int index = 0; index < 8; ++index) {
+			if (index)
+				output << ',';
+			output << Json(Narrow(column_arranger->GetColumnButtons()[index]->GetText()));
+		}
+		output << ']';
 		auto header_bounds = column_arranger->GetColumnButtons()[0]->GetBoundsComposition()->GetGlobalBounds();
 		auto viewport_bounds = grid->GetContainerComposition()->GetGlobalBounds();
 		output << R"(,"viewport_bounds":[)" << viewport_bounds.x1 << ',' << viewport_bounds.y1 << ',' << viewport_bounds.x2 << ',' << viewport_bounds.y2 << ']';
@@ -1637,7 +1661,7 @@ class Fixture final : public INativeControllerListener {
 				rect_json("bounds", row_bounds);
 				rect_json("text_bounds", labels[7].text);
 				rect_json("left_bounds", background->Children()[1]->Children()[0]->GetGlobalBounds());
-				rect_json("cps_bounds", labels[6].cell);
+				rect_json("cps_bounds", labels[4].cell);
 				output << R"(,"vertical_lines":[)";
 				for (std::size_t i = 0; i < vertical_lines.size(); ++i) {
 					if (i)
@@ -1646,7 +1670,7 @@ class Fixture final : public INativeControllerListener {
 					output << '[' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << ']';
 				}
 				output << ']';
-				output << R"(,"cps_text":)" << Json(Narrow(labels[6].label->GetText()))
+				output << R"(,"cps_text":)" << Json(Narrow(labels[4].label->GetText()))
 					   << R"(,"line_sample":[)" << row_bounds.x2 - 16 << ',' << row_bounds.y2 - 1
 					   << R"(],"active_border_sample":[)" << row_bounds.x2 - 16 << ',' << row_bounds.y2 - 1 << "]}";
 			}

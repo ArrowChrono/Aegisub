@@ -251,6 +251,7 @@ if(GTEST_FOUND)
         src/playback_transport_policy.cpp
         src/grid_core/grid_layout.cpp
         src/grid_core/grid_layout.h
+        src/grid_core/subtitle_grid_columns.cpp
         src/grid_core/subtitle_grid_renderer_contract.cpp
         src/grid_core/windows_text_raster_policy.cpp
         src/video_controller_timer.cpp
@@ -282,6 +283,7 @@ if(GTEST_FOUND)
         tests/tests/format.cpp
         tests/tests/fs.cpp
         tests/tests/grid_layout_core.cpp
+        tests/tests/subtitle_grid_columns.cpp
         tests/tests/hotkey.cpp
         tests/tests/hotkey_config.cpp
         tests/tests/hotkey_migration.cpp

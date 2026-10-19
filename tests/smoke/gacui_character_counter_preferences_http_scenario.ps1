@@ -56,10 +56,16 @@ function CharacterCounter-Owner($State) {
         if($name -cnotin $State.PSObject.Properties.Name) {throw "Required Character Counter owner field '$name' is missing."}
     }
     if($null -eq $State.grid -or $State.styles -isnot [array] -or $State.attachments -isnot [array] -or $State.script_info_entries -isnot [array]) {throw 'Character Counter owner grid and complete array-valued styles, attachments and script-info entries must be explicitly observed.'}
-    foreach($name in @('document_ids','selected','columns')) {
+    foreach($name in @('document_ids','selected','columns','manual_columns')) {
         if($name -cnotin $State.grid.PSObject.Properties.Name) {throw "Required Character Counter native grid field '$name' is missing."}
     }
-    return [ordered]@{snapshot=(Backup-Snapshot $State);committed_revision=$State.committed_revision;styles=$State.styles;attachments=$State.attachments;event_times=$State.event_times;script_info=$State.script_info;script_info_entries=$State.script_info_entries;project_references=$State.project_references} | ConvertTo-Json -Depth 40 -Compress
+    Grid-Columns $State
+    $snapshot=(Backup-Snapshot $State) | ConvertFrom-Json -AsHashtable
+    $snapshot.manual_columns=@($State.grid.manual_columns)
+    foreach($column in @(4,7)) {
+        if(!$State.grid.manual_columns[$column]) {$snapshot.columns[$column]=$null}
+    }
+    return [ordered]@{snapshot=($snapshot | ConvertTo-Json -Depth 30 -Compress);committed_revision=$State.committed_revision;styles=$State.styles;attachments=$State.attachments;event_times=$State.event_times;script_info=$State.script_info;script_info_entries=$State.script_info_entries;project_references=$State.project_references} | ConvertTo-Json -Depth 40 -Compress
 }
 function CharacterCounter-Unchanged($State) {
     $actual=CharacterCounter-Owner $State

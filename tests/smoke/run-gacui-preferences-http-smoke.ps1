@@ -1240,8 +1240,16 @@ function Parameter-Key([string] $Field, [string] $Direction, [string] $Expected)
     return $state
 }
 
+function Grid-Columns($State) {
+    if ($State.grid.columns.Count -ne 8 -or $State.grid.column_minimums.Count -ne 8 -or $State.grid.manual_columns.Count -ne 8 -or
+        ($State.grid.header_titles -join ',') -cne 'Line,Layer,Start,End,CPS,Style,Actor,Text') { throw 'Actual grid must expose eight semantic headers, widths, minimums and manual-override flags in native order.' }
+    for ($column=0; $column -lt 8; $column++) {
+        if ($State.grid.columns[$column] -le 0 -or $State.grid.column_minimums[$column] -le 0 -or $State.grid.manual_columns[$column] -isnot [bool] -or
+            (!$State.grid.manual_columns[$column] -and $State.grid.columns[$column] -lt $State.grid.column_minimums[$column])) { throw 'Actual automatic grid column does not fit its positive measured header minimum.' }
+    }
+}
 function Grid-Font($State, [string] $Face, [int] $Pixels) {
-    if ($State.grid.columns.Count -ne 8 -or ($State.grid.columns[1..7] -join ',') -cne '60,110,110,130,120,65,600') { throw 'Grid must retain all eight native columns with the existing widths and a 65-pixel CPS column before Text.' }
+    Grid-Columns $State
     if ($State.grid.face -cne $Face -or $State.grid.size -ne $Pixels -or !$State.grid.rows.Count) { throw 'Actual grid display font differs from point-to-logical-pixel oracle.' }
     foreach ($row in $State.grid.rows) {
         if ($row.face -cne $Face -or $row.size -ne $Pixels -or $row.height -le 0 -or $row.bold -ne ($row.row -eq $State.active) -or $row.selected -ne ($row.row -in $State.grid.selected)) { throw 'Actual realized row font, active bold, selection or height differs.' }
@@ -1249,8 +1257,13 @@ function Grid-Font($State, [string] $Face, [int] $Pixels) {
 }
 function Grid-Unchanged($State, $Baseline) {
     Same-Draft $State $Baseline $script:gridEvents
+    Grid-Columns $State; Grid-Columns $Baseline
     if (($State.source_events -join ',') -cne ($Baseline.source_events -join ',') -or $State.source -cne 'input.ass' -or
-        ($State.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',') -or ($State.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or ($State.grid.columns -join ',') -cne ($Baseline.grid.columns -join ',')) { throw 'Font-only preference operation emitted document/selection events or altered source/selection/custom columns.' }
+        ($State.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',') -or ($State.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or
+        ($State.grid.manual_columns -join ',') -cne ($Baseline.grid.manual_columns -join ',')) { throw 'Grid preference operation emitted document/selection events or altered source/selection/manual column ownership.' }
+    for ($column=0; $column -lt 8; $column++) {
+        if ($Baseline.grid.manual_columns[$column] -and $State.grid.columns[$column] -ne $Baseline.grid.columns[$column]) { throw 'Grid preference operation changed an explicitly dragged column width.' }
+    }
 }
 function Grid-Scroll([int] $Amount) {
     $target = Resolve-Target 'grid'
@@ -2899,6 +2912,7 @@ function Run-GridFont {
         foreach ($child in $node.children) { $pending.Push($child) }
     }) | Sort-Object {$_.bounds.x1}
     if ($splitters.Count -ne 8) { throw 'Actual grid HTTP tree must expose eight native SizeWE header splitters.' }
+    $beforeDrag=Wait-State {param($s) $s.geometry_ready}; Grid-Columns $beforeDrag; $initialLineWidth=$beforeDrag.grid.columns[0]
     $splitter=$splitters[0].bounds
     $x=[int](($splitter.x1+$splitter.x2)/2); $y=[int](($splitter.y1+$splitter.y2)/2)
     $splitter | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-column-splitter.json') -Encoding utf8NoBOM
@@ -2906,7 +2920,7 @@ function Run-GridFont {
     $null=Request 'IO' $target.id "!LeftDown:$x,$y"
     $null=Request 'IO' $target.id "!MouseMove:$($x+35),$y"
     $null=Request 'IO' $target.id "!LeftUp:$($x+35),$y"
-    $s=Wait-State {param($s) $s.grid.columns[0] -ne 65}
+    $s=Wait-State {param($s) $s.geometry_ready -and $s.grid.manual_columns[0] -and $s.grid.columns[0] -gt $initialLineWidth}
     Grid-Scroll 12
     $s=Wait-State {param($s) $s.grid.first -ge 20 -and $s.grid.first -lt 130}
     Click 'body'; Key 'body' 'Ctrl+Home'; Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'
@@ -3028,6 +3042,7 @@ function Run-GridDisplay {
         foreach ($child in $node.children) { $pending.Push($child) }
     }) | Sort-Object {$_.bounds.x1}
     if ($splitters.Count -ne 8) { throw 'Actual grid HTTP tree must expose eight native SizeWE header splitters.' }
+    $beforeDrag=Wait-State {param($s) $s.geometry_ready}; Grid-Columns $beforeDrag; $initialLineWidth=$beforeDrag.grid.columns[0]
     $splitter=$splitters[0].bounds
     $x=[int](($splitter.x1+$splitter.x2)/2); $y=[int](($splitter.y1+$splitter.y2)/2)
     $splitter | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-column-splitter.json') -Encoding utf8NoBOM
@@ -3035,7 +3050,7 @@ function Run-GridDisplay {
     $null=Request 'IO' $target.id "!LeftDown:$x,$y"
     $null=Request 'IO' $target.id "!MouseMove:$($x+35),$y"
     $null=Request 'IO' $target.id "!LeftUp:$($x+35),$y"
-    $s=Wait-State {param($s) $s.grid.columns[0] -ne 65}
+    $s=Wait-State {param($s) $s.geometry_ready -and $s.grid.manual_columns[0] -and $s.grid.columns[0] -gt $initialLineWidth}
     Grid-Scroll 12; $s=Wait-State {param($s) $s.grid.first -ge 20 -and $s.grid.first -lt 130}
     Click 'body'; Key 'body' 'Ctrl+Home'; Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'; Key 'body' 'Shift+Right'
     Text 'start' '0:00:01.37'; Text 'end' '0:00:04.29'; Text 'actor' 'Pending Actor Ω'; Text 'effect' 'Pending Effect café'; Text 'layer' '-'; Text 'margin' 'oops'
@@ -3138,10 +3153,17 @@ function Grid-FocusSplitter([bool] $Expected, $Baseline) {
     $null=Request 'IO' $target.id "!LeftDown:$x,$y"
     $null=Request 'IO' $target.id "!MouseMove:$($x+35),$y"
     $null=Request 'IO' $target.id "!LeftUp:$($x+35),$y"
-    $s=Wait-State {param($s) $s.grid.columns[0] -gt $width -and $s.focus.grid -eq $Expected -and ($Expected -or $s.focus.body)}
+    $s=Wait-State {param($s) $s.geometry_ready -and $s.grid.manual_columns[0] -and $s.grid.columns[0] -gt $width -and $s.focus.grid -eq $Expected -and ($Expected -or $s.focus.body)}
     Same-Draft $s $Baseline $script:gridEvents
+    Grid-Columns $s; Grid-Columns $Baseline
     if (($s.source_events -join ',') -cne ($Baseline.source_events -join ',') -or ($s.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',') -or
-        ($s.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or ($s.grid.columns[1..7] -join ',') -cne ($Baseline.grid.columns[1..7] -join ',') -or $s.grid.first -ne $Baseline.grid.first) { throw 'Native splitter focus changed draft/document/selection/anchor or unrelated columns.' }
+        ($s.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or ($s.grid.columns[1..4] -join ',') -cne ($Baseline.grid.columns[1..4] -join ',') -or
+        ($s.grid.manual_columns[1..7] -join ',') -cne ($Baseline.grid.manual_columns[1..7] -join ',') -or
+        ($s.grid.viewport_bounds -join ',') -cne ($Baseline.grid.viewport_bounds -join ',') -or $s.grid.first -ne $Baseline.grid.first) { throw 'Native splitter focus changed draft/document/selection/anchor, numeric columns, manual ownership or viewport.' }
+    for ($column=1; $column -lt 8; $column++) {
+        if ($Baseline.grid.manual_columns[$column] -and $s.grid.columns[$column] -ne $Baseline.grid.columns[$column]) { throw 'Dragging Line changed another explicitly dragged column width.' }
+        if ($column -ge 5 -and !$Baseline.grid.manual_columns[$column] -and $s.grid.columns[$column] -gt $Baseline.grid.columns[$column]) { throw 'Growing Line expanded an automatic Style, Actor or Text column instead of sharing available space.' }
+    }
     return $s
 }
 function Grid-FocusDraftHeaders([bool] $Expected, $Baseline) {

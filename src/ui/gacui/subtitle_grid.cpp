@@ -3,9 +3,14 @@
 #include "AegisubSubtitleGridRow.h"
 
 #include "subtitle_document.h"
+#include "subtitle_grid_metrics.h"
+#include "ass_file.h"
 #include "options.h"
 #include "preferences_options.h"
 #include "grid_core/grid_layout.h"
+#include "grid_core/subtitle_grid_columns.h"
+
+#include <libaegisub/scope_exit.h>
 
 #include <algorithm>
 #include <array>
@@ -24,13 +29,24 @@ vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vint>(text.size())));
 }
 
+class ColumnArranger final : public list::ListViewColumnItemArranger {
+	public:
+	bool IsResizing() const { return splitterDragging; }
+};
 }
 
 class SubtitleGrid::Provider final : public list::ItemProviderBase, public list::IListViewItemView, public list::IColumnItemView {
 	SubtitleDocument& document;
 	presentation::SubtitleGridWindow cache;
 	presentation::SubtitleGridDisplayOptions display_options;
-	std::array<vint, 8> column_widths{65, 60, 110, 110, 130, 120, 65, 600};
+	grid::SubtitleGridWidths column_widths{32, 32, 32, 32, 32, 32, 32, 32};
+	grid::SubtitleGridWidths native_minimums{};
+	grid::SubtitleGridWidths intrinsic{};
+	grid::SubtitleGridWidths manual_widths{};
+	grid::SubtitleGridWidths header_padding{};
+	std::array<bool, 8> manual{};
+	bool metrics_dirty = true;
+	bool publishing_columns = false;
 	vl::collections::List<list::IColumnItemViewCallback *> column_callbacks;
 	int notified_rows;
 	int window_size = 32;
@@ -42,11 +58,87 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	}
 
 	public:
+	SubtitleGridMetrics metrics;
+	grid::SubtitleGridWidths minimums{};
+	std::uint64_t layout_publications = 0;
+	std::function<bool()> is_resizing;
 	std::function<void()> columns_changed;
 	using list::ItemProviderBase::AttachCallback;
 	using list::ItemProviderBase::DetachCallback;
 
-	explicit Provider(SubtitleDocument& document) : document(document), notified_rows(document.RowCount()) {}
+	explicit Provider(SubtitleDocument& document) : document(document), notified_rows(document.RowCount()) {
+		if (auto file = document.ReadOnlyFile())
+			metrics.Reset(*file);
+	}
+
+	void InvalidateMeasurements() {
+		metrics.InvalidateMeasurements();
+		native_minimums = {};
+		metrics_dirty = true;
+	}
+	void TimecodesChanged() {
+		metrics.InvalidateValues();
+		metrics_dirty = true;
+	}
+	void MetadataChanged(AssFileCommitDetails const& details) {
+		if (details.type == AssFile::COMMIT_NEW || (details.type & AssFile::COMMIT_DIAG_ADDREM))
+			metrics.Reset(*document.ReadOnlyFile());
+		else if (details.type & (AssFile::COMMIT_DIAG_META | AssFile::COMMIT_DIAG_TIME)) {
+			if (details.changed_lines.empty())
+				metrics.Reset(*document.ReadOnlyFile());
+			else
+				metrics.Update(details.changed_lines);
+		}
+		else
+			return;
+		metrics_dirty = true;
+	}
+	void UpdateColumns(FontProperties const& font, elements::IGuiGraphicsRenderTarget *target, int viewport_width, grid::SubtitleGridWidths const& padding) {
+		if (!target)
+			return;
+		if (metrics_dirty || header_padding != padding) {
+			std::array<vl::WString, 8> titles;
+			for (vint i = 0; i < 8; ++i)
+				titles[i] = GetColumnText(i);
+			intrinsic = metrics.Measure(font, target, display_options, titles, padding);
+			header_padding = padding;
+			minimums = metrics.Minimum();
+			metrics_dirty = false;
+		}
+		auto requested = intrinsic;
+		auto minimum = minimums;
+		for (std::size_t i = 0; i < requested.size(); ++i) {
+			minimum[i] = std::max(minimum[i], native_minimums[i]);
+			requested[i] = std::max(manual[i] ? manual_widths[i] : requested[i], native_minimums[i]);
+		}
+		auto widths = grid::AllocateSubtitleGridColumns(requested, minimum, manual, viewport_width);
+		if (widths == column_widths)
+			return;
+		column_widths = widths;
+		PublishColumns();
+	}
+	void PublishColumns() {
+		if (publishing_columns)
+			return;
+		publishing_columns = true;
+		auto reset = agi::make_scope_exit([this] { publishing_columns = false; });
+		++layout_publications;
+		for (auto column_callback : column_callbacks)
+			column_callback->OnColumnChanged(false);
+		publishing_columns = false;
+		reset.release();
+		if (columns_changed)
+			columns_changed();
+	}
+	void SnapshotColumns(SubtitleGridSnapshot& result) const {
+		result.column_widths = column_widths;
+		result.column_minimums = minimums;
+		result.manual_columns = manual;
+		result.metadata_scanned_rows = metrics.ScannedRows();
+		result.metadata_updated_rows = metrics.UpdatedRows();
+		result.column_text_measurements = metrics.TextMeasurements();
+		result.column_layout_publications = layout_publications;
+	}
 
 	void SetWindowSize(int rows) { window_size = std::clamp(rows, 1, SubtitleDocument::MaxWindowRows); }
 	// True when the cells have to be re-read for a different time display.
@@ -55,6 +147,8 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 			display_options.ignore_whitespace == value.ignore_whitespace && display_options.ignore_punctuation == value.ignore_punctuation &&
 			display_options.show_decimal_cps == value.show_decimal_cps && display_options.override_mode == value.override_mode && display_options.override_replacement == value.override_replacement)
 			return false;
+		if (display_options.time_display_mode != value.time_display_mode || display_options.timecodes != value.timecodes || display_options.show_decimal_cps != value.show_decimal_cps)
+			metrics_dirty = true;
 		display_options = value;
 		return true;
 	}
@@ -88,9 +182,9 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 			case 0: return vl::itow(row.layer);
 			case 1: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdStart, display_options));
 			case 2: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdEnd, display_options));
-			case 3: return ToGac(row.style);
-			case 4: return ToGac(row.actor);
-			case 5: return ToGac(presentation::FormatSubtitleGridCps(Cps(index), display_options.show_decimal_cps));
+			case 3: return ToGac(presentation::FormatSubtitleGridCps(Cps(index), display_options.show_decimal_cps));
+			case 4: return ToGac(row.style);
+			case 5: return ToGac(row.actor);
 			case 6: return ToGac(presentation::FormatSubtitleGridCell(row, presentation::SubtitleGridColumnIdText, display_options));
 			default: return {};
 		}
@@ -99,7 +193,7 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	vint GetDataColumn(vint index) override { return index + 1; }
 	vint GetColumnCount() override { return static_cast<vint>(column_widths.size()); }
 	vl::WString GetColumnText(vint index) override {
-		static constexpr std::array titles{N_("Line"), N_("Layer"), N_("Start"), N_("End"), N_("Style"), N_("Actor"), N_("CPS"), N_("Text")};
+		static constexpr std::array titles{N_("Line"), N_("Layer"), N_("Start"), N_("End"), N_("CPS"), N_("Style"), N_("Actor"), N_("Text")};
 		return Tr(titles.at(static_cast<std::size_t>(index)));
 	}
 	bool AttachCallback(list::IColumnItemViewCallback *value) override {
@@ -111,11 +205,18 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	bool DetachCallback(list::IColumnItemViewCallback *value) override { return column_callbacks.Remove(value); }
 	vint GetColumnSize(vint index) override { return column_widths.at(static_cast<std::size_t>(index)); }
 	void SetColumnSize(vint index, vint value) override {
-		column_widths.at(static_cast<std::size_t>(index)) = std::max<vint>(32, value);
-		for (auto column_callback : column_callbacks)
-			column_callback->OnColumnChanged(false);
-		if (columns_changed)
-			columns_changed();
+		auto column = static_cast<std::size_t>(index);
+		auto width = static_cast<int>(std::max<vint>(32, value));
+		if (!publishing_columns && is_resizing && is_resizing()) {
+			manual.at(column) = true;
+			manual_widths.at(column) = width;
+		}
+		else
+			native_minimums.at(column) = std::max(native_minimums.at(column), width);
+		if (column_widths.at(column) == width)
+			return;
+		column_widths.at(column) = width;
+		PublishColumns();
 	}
 	GuiMenu *GetDropdownPopup(vint) override { return nullptr; }
 	ColumnSortingState GetSortingState(vint) override { return ColumnSortingState::NotSorted; }
@@ -142,8 +243,8 @@ class SubtitleGrid::Style final : public list::DetailListViewItemTemplate {
 			}
 			cps_background = vl::Ptr(elements::GuiSolidBackgroundElement::Create());
 			cps_background->SetColor(Color(0, 0, 0, 0));
-			subItemCells[5]->SetOwnedElement(cps_background);
-			subItemTexts[5]->SetHorizontalAlignment(Alignment::Center);
+			subItemCells[3]->SetOwnedElement(cps_background);
+			subItemTexts[3]->SetHorizontalAlignment(Alignment::Center);
 		}
 	}
 
@@ -155,7 +256,7 @@ class SubtitleGrid::Style final : public list::DetailListViewItemTemplate {
 		for (auto const& line : separators)
 			line->SetColor(lines);
 		cps_background->SetColor(cps.highlighted ? Color(cps.background.r, cps.background.g, cps.background.b) : Color(0, 0, 0, 0));
-		subItemTexts[5]->SetColor(Color(cps.text.r, cps.text.g, cps.text.b));
+		subItemTexts[3]->SetColor(Color(cps.text.r, cps.text.g, cps.text.b));
 	}
 };
 
@@ -181,7 +282,9 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 	});
 	if (config::opt)
 		TypedControlTemplateObject(true)->SetColumnHeaderTemplate([](auto const&) { return new generated::SubtitleGridHeader; });
-	SetStyleAndArranger([](auto const&) { return new Style; }, vl::Ptr(new list::ListViewColumnItemArranger));
+	auto arranger = vl::Ptr(new ColumnArranger);
+	SetStyleAndArranger([](auto const&) { return new Style; }, arranger);
+	provider->is_resizing = [arranger] { return arranger->IsResizing(); };
 	// Release 1.4.1.2 installs its nonvirtual selection handlers in these three
 	// public events and no other handlers there. Replace them before clients can
 	// subscribe, preserving their compositions. Native scroll, focus, headers and
@@ -211,14 +314,57 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 			pending.push_back(child);
 	}
 	provider->columns_changed = [this] {
+		UpdateColumnLayout(static_cast<int>(GetViewSize().x));
 		for (auto *style : visibleStyles.Keys())
 			OnStyleInstalled(style->GetIndex(), style, true);
 		GetContainerComposition()->ForceCalculateSizeImmediately();
 	};
+	column_commit_connection = document.AddCommitDetailsListener([this](AssFileCommitDetails const& details) {
+		this->provider->MetadataChanged(details);
+		if (this->provider->RowCountChanged())
+			this->provider->RefreshDocument();
+		UpdateColumnLayout(static_cast<int>(GetViewSize().x));
+	});
 	RefreshPalette();
 }
 
-SubtitleGrid::~SubtitleGrid() = default;
+SubtitleGrid::~SubtitleGrid() {
+	column_commit_connection.Disconnect();
+	provider->columns_changed = {};
+	provider->is_resizing = {};
+}
+
+void SubtitleGrid::UpdateColumnLayout(int viewport_width) {
+	if (updating_columns)
+		return;
+	auto *arranger = dynamic_cast<ColumnArranger *>(GetArranger());
+	if (!arranger)
+		return;
+	updating_columns = true;
+	auto reset = agi::make_scope_exit([this] { updating_columns = false; });
+	grid::SubtitleGridWidths padding;
+	padding.fill(16);
+	auto const& headers = arranger->GetColumnButtons();
+	for (vint i = 0; i < headers.Count(); ++i)
+		padding.at(static_cast<std::size_t>(i)) = std::max(16, static_cast<int>(headers[i]->GetControlTemplateObject()->GetCachedMinSize().x));
+	provider->UpdateColumns(GetDisplayFont(), GetBoundsComposition()->GetRenderTarget(), std::max(0, viewport_width - static_cast<int>(arranger->splitterWidth)), padding);
+}
+
+void SubtitleGrid::UpdateDisplayFont() {
+	auto previous = GetDisplayFont();
+	GuiVirtualListView::UpdateDisplayFont();
+	if (previous != GetDisplayFont()) {
+		provider->InvalidateMeasurements();
+		UpdateColumnLayout(static_cast<int>(GetViewSize().x));
+	}
+}
+
+void SubtitleGrid::OnRenderTargetChanged(elements::IGuiGraphicsRenderTarget *target) {
+	provider->InvalidateMeasurements();
+	GuiVirtualListView::OnRenderTargetChanged(target);
+	if (target)
+		UpdateColumnLayout(static_cast<int>(GetViewSize().x));
+}
 
 void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 	auto const& selected = document.SelectedRows();
@@ -315,6 +461,7 @@ int SubtitleGrid::RealizedLineHeight() const {
 }
 
 void SubtitleGrid::UpdateView(Rect bounds) {
+	UpdateColumnLayout(static_cast<int>(bounds.Width()));
 	line_height = RealizedLineHeight();
 	auto layout = grid::CalculateGridLayout({.client_width = static_cast<int>(bounds.Width()),
 											 .client_height = static_cast<int>(bounds.Height()),
@@ -366,6 +513,9 @@ void SubtitleGrid::SetDisplayOptions(presentation::SubtitleGridDisplayOptions co
 	auto const options_changed = provider->SetDisplayOptions(options);
 	if (!options_changed && !(timecodes_changed && options.time_display_mode == SubtitleTimeDisplayMode::Frame))
 		return;
+	if (timecodes_changed)
+		provider->TimecodesChanged();
+	UpdateColumnLayout(static_cast<int>(GetViewSize().x));
 	for (auto *style : visibleStyles.Keys())
 		OnStyleInstalled(style->GetIndex(), style, true);
 	GetContainerComposition()->ForceCalculateSizeImmediately();
@@ -452,6 +602,7 @@ void SubtitleGrid::OnKey(GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 
 SubtitleGridSnapshot SubtitleGrid::DebugSnapshot() {
 	SubtitleGridSnapshot result;
+	provider->SnapshotColumns(result);
 	result.revision = document.Revision();
 	result.total_rows = document.RowCount();
 	result.cached_rows = provider->CachedRows();

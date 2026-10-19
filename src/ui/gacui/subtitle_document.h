@@ -27,6 +27,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -197,6 +198,7 @@ class SubtitleDocument {
 	public:
 	static constexpr int MaxWindowRows = 512;
 	static constexpr std::size_t MaxFieldBytes = 4096;
+	static std::string BoundGridField(std::string_view value);
 
 	SubtitleDocument();
 	~SubtitleDocument();

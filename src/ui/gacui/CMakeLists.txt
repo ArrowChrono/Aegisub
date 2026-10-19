@@ -41,6 +41,8 @@ add_library(aegisub_gacui_host STATIC
     ../../subtitle_match_report.cpp
     subtitle_loader.cpp
     subtitle_grid.cpp
+    subtitle_grid_metrics.cpp
+    ../../grid_core/subtitle_grid_columns.cpp
     editor_window.cpp
     ass_syntax_style.cpp
     color_picker_dialog.cpp

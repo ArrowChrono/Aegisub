@@ -4,7 +4,9 @@
 #include "presentation/subtitle_grid_display.h"
 
 #include <GacUI.h>
+#include <libaegisub/signal.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -25,6 +27,13 @@ struct SubtitleGridSnapshot {
 	std::vector<int> visible_row_indices;
 	std::vector<int> visible_selected_rows;
 	std::vector<int> selected_rows;
+	std::array<int, 8> column_widths{};
+	std::array<int, 8> column_minimums{};
+	std::array<bool, 8> manual_columns{};
+	std::uint64_t metadata_scanned_rows = 0;
+	std::uint64_t metadata_updated_rows = 0;
+	std::uint64_t column_text_measurements = 0;
+	std::uint64_t column_layout_publications = 0;
 };
 
 // GacUI owns only visible row compositions; SubtitleDocument owns selection.
@@ -38,10 +47,15 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	std::function<bool(int, int)> frame_visible;
 	int line_height = 24;
 	std::uint64_t restore_generation = 0;
+	agi::signal::Connection column_commit_connection;
+	bool updating_columns = false;
 
 	SubtitleGrid(SubtitleDocument& document, Provider *provider, std::function<void()> selection_changed);
 	void OnStyleInstalled(vl::vint item_index, ItemStyle *style, bool refresh_properties_only) override;
 	void UpdateView(vl::presentation::Rect bounds) override;
+	void OnRenderTargetChanged(vl::presentation::elements::IGuiGraphicsRenderTarget *target) override;
+	void UpdateDisplayFont() override;
+	void UpdateColumnLayout(int viewport_width);
 	void RefreshSelection();
 	void ApplyRowStyle(int row, ItemStyle *style);
 	int RealizedLineHeight() const;

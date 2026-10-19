@@ -370,6 +370,10 @@ try {
         'PASS VirtualGridReplacementClearsStaleRows',
         'PASS VirtualGridRapidScrollFillsViewport',
         'PASS VirtualGridWheelFramesFillViewport',
+        'PASS AdaptiveColumnsMeasureAndResizeNativeGeometry',
+        'PASS AdaptiveColumnsCacheIgnoresNavigationAndText',
+        'PASS AdaptiveColumnsTrackIncrementalMetadataAndHistory',
+        'PASS AdaptiveColumnsPreserveManualWidthsAndFormatChanges',
         'PASS InputSubtitleFilesRemainByteIdentical',
         'STATUS passed'
     ) } elseif ($Suite -eq 'editor') { @(
@@ -713,6 +717,32 @@ try {
     }
     if (($lines -join "`n") -cne ($expected -join "`n")) {
         throw 'The process did not report every expected smoke assertion exactly once in order.'
+    }
+    if ($Suite -eq 'grid') {
+        $geometry = @(Import-Csv -LiteralPath (Join-Path $outputPath 'column-geometry.tsv') -Delimiter "`t")
+        foreach ($phase in @('long-offscreen', 'longest-numeric-row', 'longest-numeric-return', 'resize-roundtrip', 'navigation-text', 'shortened-longest',
+                'undo-longest', 'deleted-longest', 'undo-delete', 'redo-delete', 'history-restored',
+                'large-exact-decimal', 'font-format-roundtrip', 'manual-splitters',
+                'manual-large-frame-resize', 'manual-reloaded-timecodes', 'manual-restored-timecodes',
+                'manual-no-timecodes', 'manual-replaced', 'manual-empty')) {
+            $rows = @($geometry | Where-Object phase -CEQ $phase)
+            if ($rows.Count -ne 8 -or ($rows.column -join ',') -cne '0,1,2,3,4,5,6,7') {
+                throw "Adaptive grid geometry is missing a complete native column observation for $phase."
+            }
+            foreach ($row in $rows) {
+                if ([int]$row.dpi -le 0 -or [int]$row.width -le 0 -or [int]$row.minimum -le 0) {
+                    throw "Adaptive grid geometry has invalid dimensions or an unobserved native DPI for $phase."
+                }
+            }
+        }
+        foreach ($name in @('columns-wide.bmp', 'columns-manual.bmp')) {
+            $bytes = [IO.File]::ReadAllBytes((Join-Path $outputPath $name))
+            if ($bytes.Length -le 54 -or $bytes[0] -ne 0x42 -or $bytes[1] -ne 0x4d -or
+                [BitConverter]::ToInt32($bytes,18) -le 0 -or [BitConverter]::ToInt32($bytes,22) -eq 0 -or
+                [BitConverter]::ToUInt32($bytes,2) -ne $bytes.Length) {
+                throw "Adaptive grid native capture $name is missing, incomplete, or invalid."
+            }
+        }
     }
 } finally {
     if ($null -ne $session) { $session.Dispose() }
