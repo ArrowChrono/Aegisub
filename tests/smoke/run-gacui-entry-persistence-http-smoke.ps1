@@ -13,6 +13,8 @@ $visualWorkflowCases=@(
     'EntryVisualPreferencesDraftApplyCancelPreserveOwnerAndSession',
     'EntryVisualOldSessionStillRejectsSecondWordAfterApply',
     'EntryVisualNativeDragCommitsOneUndoRedoWithDrawnPixels',
+    'EntryVisualSaveAsEditedCandidateCancelPreservesUnsavedState',
+    'EntryVisualCancelledSaveAsContinuedUnicodeUndoRedo',
     'EntryVisualSaveAsPreservesCompleteAssAndSavedCheckpoint',
     'EntryVisualFirstProcessExitsWithPersistedProfileAndDocument',
     'EntryVisualFreshProcessConsumesNewRendererAndSavedSource',
@@ -192,6 +194,22 @@ $checkedEnumeration=@"
 "@
 $shellSource=$shellSource.Replace($enumeration,$checkedEnumeration.TrimEnd())
 $startupObserver=@'
+    public static string ReadPath(IntPtr desktop,uint pid,long dialog,long owner,long edit) {
+        Validate(desktop,pid,dialog,owner,edit,"Edit",-1);
+        const int capacity=32768;
+        IntPtr buffer=Marshal.AllocHGlobal(capacity*2);
+        try {
+            UIntPtr copied;
+            if(SendMessageTimeoutW(new IntPtr(edit),0xD,new UIntPtr(capacity),buffer,2,1000,out copied)==IntPtr.Zero)
+                throw new TimeoutException("Native filename read exceeded one second or failed");
+            if(copied.ToUInt64()>=capacity-1) throw new InvalidOperationException("Native filename filled the bounded readback buffer");
+            string value=Marshal.PtrToStringUni(buffer);
+            if(value==null || (ulong)value.Length!=copied.ToUInt64())
+                throw new InvalidOperationException("Native filename readback was incomplete");
+            Validate(desktop,pid,dialog,owner,edit,"Edit",-1);
+            return value;
+        } finally {Marshal.FreeHGlobal(buffer);}
+    }
     public sealed class StartupModal {
         public long hwnd, owner, seen_ms, closed_ms;
         public uint process_id;

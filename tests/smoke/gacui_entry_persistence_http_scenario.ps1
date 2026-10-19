@@ -359,6 +359,8 @@ function Entry-Stop {
     $session.Dispose();$script:session=$null;$script:base=$null
 }
 function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs,[switch]$Video) {
+    $editedCancel=$Cancel -and $Path
+    if($editedCancel) {$main=Entry-Window (Entry-Tree);$mainHandle=$session.ValidateEntryWindow($main.windowId)}
     if($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} elseif($Video) {Entry-Menu 'Video' 'Open Video...'} else {Entry-Key 'Ctrl+O'}
     $deadline=[Diagnostics.Stopwatch]::StartNew();$shell=$null
     do {
@@ -378,12 +380,31 @@ function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$
         $tops | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath 'unexpected-picker.json') -Encoding utf8NoBOM
         throw 'A unique real file picker on the owned desktop was not observed.'
     }
-    if(!$Cancel) {[AttachmentShellInput]::TypePath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle,$Path)}
+    if($editedCancel) {
+        if($shell.owner.Handle -ne $mainHandle) {throw 'Cancelled filename edit must belong to the original main window.'}
+        $originalName=[AttachmentShellInput]::ReadPath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle)
+    }
+    if(!$Cancel -or $Path) {[AttachmentShellInput]::TypePath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle,$Path)}
+    if($editedCancel) {
+        $actualName=[AttachmentShellInput]::ReadPath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle)
+        if($actualName -cne $Path -or $actualName -ceq $originalName) {throw 'Cancel requires a changed, fully read-back native filename.'}
+        $proof=[ordered]@{process_id=$session.Process.Id;window_id=$main.windowId;dialog=$shell.dialog;owner_before=$shell.owner;edit_handle=$shell.edit.Handle;cancel_button=$shell.button;original_filename=$originalName;requested_filename=$Path;actual_filename=$actualName;dialog_closed=$false}
+        $proof | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outputPath ($phase+'-edited-cancel-picker.json')) -Encoding utf8NoBOM
+    }
     [AttachmentShellInput]::Click($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.button.Handle,$shell.button.Id)
     $deadline.Restart()
     do {
         Check-Process
-        if(!@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle) | Where-Object {$_.Handle -eq $shell.dialog.Handle -and $_.Visible}).Count) {return}
+        $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+        if(!@($tops | Where-Object {$_.Handle -eq $shell.dialog.Handle -and $_.Visible}).Count) {
+            if($editedCancel) {
+                $restored=@($tops | Where-Object {$_.Handle -eq $mainHandle -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'VczhWindow' -and $_.Visible -and $_.Enabled})
+                if($restored.Count -ne 1) {Start-Sleep -Milliseconds 40;continue}
+                $proof.owner_after=$restored[0];$proof.dialog_closed=$true
+                $proof | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outputPath ($phase+'-edited-cancel-picker.json')) -Encoding utf8NoBOM
+            }
+            return
+        }
         Start-Sleep -Milliseconds 40
     } while($deadline.Elapsed.TotalSeconds -lt 5)
     throw 'Real file picker did not close within five seconds.'

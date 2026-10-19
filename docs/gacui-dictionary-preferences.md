@@ -59,10 +59,18 @@ UTF-16 positions. After normal exit, process B opens the saved ASS and a fresh
 session must skip `wrng` and select `typo` from the persisted literal Unicode
 directory, without changing the clean document/history/source. Cancel preserves
 the selection before the same process reopens the ASS and continues editing.
-This is a new composition scenario, not a new Hunspell reload-policy fix or a
-claim that an existing engine reloads automatically. The final strengthened run
-passed its exact eleven cases in 42.150 seconds with two distinct zero-exit
-processes; see [real-entry persistence](gacui-entry-persistence.md) for retained
+The current cancellation/retry follow-up also changes the native Save As
+filename, cancels without changing the unsaved visual state, appends ` Ж😀` and
+checks Undo/Redo before retrying Save As. Process B must retain that text and the
+same applied dictionary/renderer preferences before adding its ` Ω😀` suffix.
+This is composition acceptance, not a new Hunspell reload-policy fix or a claim
+that an existing engine reloads automatically. The initial batch in `2471fe711`
+passed eleven cases in 42.150 seconds. The first current follow-up run passed
+thirteen exact ordered cases in 40.876 seconds with two distinct zero-exit
+processes. After the review-driven readback change, the final thirteen-case run
+passed in 39.787 seconds; the real-entry baseline and native runtime/editor/workspace
+regressions also passed. See
+[real-entry persistence](gacui-entry-persistence.md) for the prior batch's retained
 failed attempts, reproduction, build gates and the distinct offscreen-frame/native-capture
 evidence boundaries. The existing validation build's optional libplacebo smoke
 gate remains OFF, so this scene is invoked directly rather than counted as a

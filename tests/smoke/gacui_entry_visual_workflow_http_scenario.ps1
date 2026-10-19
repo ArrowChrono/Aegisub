@@ -1,6 +1,7 @@
 $script:workflowSequence=0
 $script:visualGeneration=$null
 $script:visualAppliedBytes=$null
+$script:visualCancelledPath=$null
 function Entry-Preferences {
     Entry-Key 'Alt+O'
     return Entry-Wait {param($t) @($t.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count -eq 1}
@@ -116,6 +117,7 @@ function Visual-Point($Video,[double]$X,[double]$Y) {
     return $point
 }
 function Visual-File([string]$Path,[string]$Body,[string]$Id) {
+    if($script:visualCancelledPath -and (Test-Path -LiteralPath $script:visualCancelledPath)) {throw 'The cancelled Save As candidate was created.'}
     $bytes=[IO.File]::ReadAllBytes($Path)
     $raw=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xfeff);$lines=$raw -split '\r?\n'
     $events=@($lines | Where-Object {$_ -match '^(Dialogue|Comment):'})
@@ -134,6 +136,10 @@ function Visual-File([string]$Path,[string]$Body,[string]$Id) {
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes($script:visualInput)) -cne $script:visualInputBytes) {throw 'Save As or continued save changed the original input bytes.'}
     [IO.File]::WriteAllBytes((Join-Path $outputPath ($Id+'.ass')),$bytes)
     return [Convert]::ToBase64String($bytes)
+}
+function Visual-NoSave([string]$Target) {
+    if((Test-Path -LiteralPath $Target) -or (Test-Path -LiteralPath $script:visualCancelledPath)) {throw 'Cancel or continued editing created a Save As destination before acceptance.'}
+    if([Convert]::ToBase64String([IO.File]::ReadAllBytes($script:visualInput)) -cne $script:visualInputBytes) {throw 'Cancel or continued editing changed the original input bytes.'}
 }
 function Entry-Scenario {
     $script:visualNextPath='?user/combined visual dictionaries/字典'
@@ -245,13 +251,54 @@ function Entry-Scenario {
     if((Visual-Pixels $redo.state) -cne $editedPixels) {throw 'One Redo did not restore committed subtitle pixels.'}
     $null=Visual-Tool 'None' 0
     Entry-Evidence 'EntryVisualNativeDragCommitsOneUndoRedoWithDrawnPixels' $redo.tree -Image
+    $prefix=$edited.IndexOf('MMMM',[StringComparison]::Ordinal)
+    Entry-ClickTarget (Visual-Body (Entry-Tree) $edited);Entry-Key 'Ctrl+End'
+    $beforeCancel=Visual-Wait 'before-save-cancel' {param($s,$t) $s.document.modified -and $s.document.can_undo -and !$s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    Visual-Bookmark $beforeCancel $edited ($prefix+35) ($prefix+35)
+    $candidate='cancelled visual Ω😀.ass';$script:visualCancelledPath=Join-Path $outputPath $candidate
+    Visual-NoSave $target
+    Entry-Picker $candidate -SaveAs -Cancel
+    $cancelled=Visual-Wait 'save-cancel' {param($s,$t) !$t.SubWindows.Count -and !$t.Popups.Count -and (Visual-Drawn $s 'opengl')}
+    Visual-Bookmark $cancelled $edited ($prefix+35) ($prefix+35)
+    if(($cancelled.state.document | ConvertTo-Json -Depth 8 -Compress) -cne ($beforeCancel.state.document | ConvertTo-Json -Depth 8 -Compress) -or
+        $cancelled.state.window_id -cne $beforeCancel.state.window_id -or $cancelled.state.hwnd -ne $beforeCancel.state.hwnd -or
+        $cancelled.state.capturing -or $cancelled.state.video.visual_mode -ne 0 -or $cancelled.state.video.frame_revision -ne $beforeCancel.state.video.frame_revision -or
+        (Visual-Pixels $cancelled.state) -cne $editedPixels) {throw 'Save As Cancel changed document identity, dirty checkpoint, history, bookmark, native owner or drawn content.'}
+    Visual-NoSave $target
+    Entry-Evidence 'EntryVisualSaveAsEditedCandidateCancelPreservesUnsavedState' $cancelled.tree -Image
+    Entry-ClickTarget (Visual-Body $cancelled.tree $edited);Entry-Key 'Ctrl+End'
+    $null=Entry-Request 'IO' $cancelled.state.window_id '!Type: Ж😀'
+    $savedBody=$edited+' Ж😀'
+    $retryEdit=Visual-Wait 'cancel-continued-edit' {param($s,$t) $s.document.modified -and $s.document.can_undo -and !$s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    Visual-Bookmark $retryEdit $savedBody ($prefix+39) ($prefix+39)
+    $savedPixels=Visual-Pixels $retryEdit.state
+    if($savedPixels -ceq $editedPixels -or $retryEdit.state.document.path -cne $visualInput -or $retryEdit.state.document.draft) {throw 'Post-cancel Unicode editing did not retain the unsaved original document and change drawn content.'}
+    Visual-NoSave $target
+    Entry-Key 'Ctrl+Z';$retryUndo=Visual-Wait 'cancel-continued-undo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    Visual-Bookmark $retryUndo $edited ($prefix+35) ($prefix+35)
+    if((Visual-Pixels $retryUndo.state) -cne $editedPixels) {throw 'Post-cancel Undo did not restore the still-unsaved visual result.'}
+    Visual-NoSave $target
+    Entry-Key 'Ctrl+Y';$retryRedo=Visual-Wait 'cancel-continued-redo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and !$s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    Visual-Bookmark $retryRedo $savedBody ($prefix+39) ($prefix+39)
+    if((Visual-Pixels $retryRedo.state) -cne $savedPixels) {throw 'Post-cancel Redo did not restore the complete Unicode edit.'}
+    Visual-NoSave $target
+    Entry-Evidence 'EntryVisualCancelledSaveAsContinuedUnicodeUndoRedo' $retryRedo.tree -Image
     Entry-Picker $target -SaveAs
     $saved=Visual-Wait 'save-as' {param($s,$t) !$s.document.modified -and $s.document.path -ceq $target -and (Visual-Drawn $s 'opengl')}
-    $disk=Visual-File $target $edited 'saved-visual'
-    Entry-Key 'Ctrl+Z';$checkpoint=Visual-Wait 'checkpoint-undo' {param($s,$t) $s.document.modified -and !$s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
-    $null=Visual-Body $checkpoint.tree $body
+    Visual-Bookmark $saved $savedBody ($prefix+39) ($prefix+39)
+    $disk=Visual-File $target $savedBody 'saved-visual'
+    Entry-Key 'Ctrl+Z';$checkpoint=Visual-Wait 'checkpoint-undo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    Visual-Bookmark $checkpoint $edited ($prefix+35) ($prefix+35)
+    if((Visual-File $target $savedBody 'saved-checkpoint-undo') -cne $disk -or (Visual-Pixels $checkpoint.state) -cne $editedPixels) {throw 'Undo across the retried save checkpoint changed disk or did not restore the visual result.'}
+    Entry-Key 'Ctrl+Z';$original=Visual-Wait 'checkpoint-visual-undo' {param($s,$t) $s.document.modified -and !$s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    $null=Visual-Body $original.tree $body
+    if((Visual-File $target $savedBody 'saved-checkpoint-visual-undo') -cne $disk -or (Visual-Pixels $original.state) -cne $initialPixels) {throw 'Second Undo did not exhaust history at original visual content without changing saved bytes.'}
+    Entry-Key 'Ctrl+Y';$visualRedo=Visual-Wait 'checkpoint-visual-redo' {param($s,$t) $s.document.modified -and $s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'opengl')}
+    $null=Visual-Body $visualRedo.tree $edited
+    if((Visual-File $target $savedBody 'saved-checkpoint-visual-redo') -cne $disk -or (Visual-Pixels $visualRedo.state) -cne $editedPixels) {throw 'First Redo did not restore the unsaved visual intermediate without changing saved bytes.'}
     Entry-Key 'Ctrl+Y';$saved=Visual-Wait 'checkpoint-redo' {param($s,$t) !$s.document.modified -and $s.document.can_undo -and !$s.document.can_redo -and (Visual-Drawn $s 'opengl')}
-    if((Visual-File $target $edited 'saved-checkpoint') -cne $disk -or (Visual-Pixels $saved.state) -cne $editedPixels) {throw 'Checkpoint Undo/Redo changed saved bytes or failed to restore the visual result.'}
+    Visual-Bookmark $saved $savedBody ($prefix+39) ($prefix+39)
+    if((Visual-File $target $savedBody 'saved-checkpoint') -cne $disk -or (Visual-Pixels $saved.state) -cne $savedPixels) {throw 'Checkpoint Undo/Redo changed saved bytes or failed to restore the complete retried save.'}
     Entry-Evidence 'EntryVisualSaveAsPreservesCompleteAssAndSavedCheckpoint' $saved.tree -Image
     Visual-ConfigValues;Entry-Stop
     if((Visual-ConfigBytes) -cne $appliedBytes) {throw 'Process A shutdown changed applied configuration bytes.'}
@@ -260,37 +307,37 @@ function Entry-Scenario {
     $null=Entry-Start 'second';Visual-ConfigValues;Entry-Picker $target
     $fresh=Visual-Wait 'fresh-process' {param($s,$t) !$s.document.loading -and $s.document.path -ceq $target -and (Visual-Drawn $s 'libplacebo')}
     $script:visualGeneration=$fresh.state.video.source_generation
-    $null=Visual-Body $fresh.tree $edited
+    $null=Visual-Body $fresh.tree $savedBody
     if($fresh.state.document.modified -or $fresh.state.document.can_undo -or $fresh.state.document.can_redo -or $fresh.state.document.draft) {throw 'Fresh process did not start a clean document history.'}
-    if((Visual-File $target $edited 'fresh-process-disk') -cne $disk) {throw 'Restart changed saved subtitle bytes.'}
+    if((Visual-File $target $savedBody 'fresh-process-disk') -cne $disk) {throw 'Restart changed saved subtitle bytes or lost the post-cancel edit.'}
     Entry-Evidence 'EntryVisualFreshProcessConsumesNewRendererAndSavedSource' $fresh.tree -Image
-    Entry-ClickTarget (Visual-Body $fresh.tree $edited);Entry-Key 'Ctrl+Home';Entry-Key 'Alt+K'
-    $prefix=$edited.IndexOf('MMMM',[StringComparison]::Ordinal);$wordStart=$prefix+26
-    $new=Visual-Word 'typo' $edited $wordStart ($wordStart+4);Visual-Pristine $new.state $fresh.state
+    Entry-ClickTarget (Visual-Body $fresh.tree $savedBody);Entry-Key 'Ctrl+Home';Entry-Key 'Alt+K'
+    $wordStart=$prefix+26
+    $new=Visual-Word 'typo' $savedBody $wordStart ($wordStart+4);Visual-Pristine $new.state $fresh.state
     Entry-CaptureImage 'fresh-session-new-dictionary' $new.tree 'Spell Checker'
-    $null=Visual-CloseSpell $edited $wordStart ($wordStart+4)
+    $null=Visual-CloseSpell $savedBody $wordStart ($wordStart+4)
     Entry-Evidence 'EntryVisualFreshDictionaryUsesPersistedDirectoryAndUtf16Bookmark' $new.tree -Image
     Entry-Picker $target
     $reopen=Visual-Wait 'reopen' {param($s,$t) !$s.document.loading -and $s.document.revision -gt $fresh.state.document.revision -and (Visual-Drawn $s 'libplacebo')}
-    Visual-Bookmark $reopen $edited 0 0
+    Visual-Bookmark $reopen $savedBody 0 0
     if($reopen.state.video.source_generation -ne $fresh.state.video.source_generation -or $reopen.state.document.modified -or $reopen.state.document.can_undo -or $reopen.state.document.can_redo) {throw 'Reopen reloaded the retained video or failed to reset history.'}
     $baselineB=Visual-Pixels $reopen.state
     Entry-Evidence 'EntryVisualReopenRetainsMediaAndStartsCleanHistory' $reopen.tree -Image
-    Entry-ClickTarget (Visual-Body $reopen.tree $edited);Entry-Key 'Ctrl+End'
+    Entry-ClickTarget (Visual-Body $reopen.tree $savedBody);Entry-Key 'Ctrl+End'
     $null=Entry-Request 'IO' $reopen.state.window_id '!Type: Ω😀'
-    $continued=$edited+' Ω😀'
+    $continued=$savedBody+' Ω😀'
     $live=Visual-Wait 'continued-edit' {param($s,$t) $s.document.modified -and $s.document.can_undo -and (Visual-Drawn $s 'libplacebo')}
-    Visual-Bookmark $live $continued ($prefix+39) ($prefix+39)
+    Visual-Bookmark $live $continued ($prefix+43) ($prefix+43)
     $continuedPixels=Visual-Pixels $live.state
     if($continuedPixels -ceq $baselineB) {throw 'Continued Unicode edit did not change real subtitle pixels.'}
     Entry-Key 'Ctrl+Z';$undo=Visual-Wait 'continued-undo' {param($s,$t) !$s.document.modified -and !$s.document.can_undo -and $s.document.can_redo -and (Visual-Drawn $s 'libplacebo')}
-    $null=Visual-Body $undo.tree $edited
+    $null=Visual-Body $undo.tree $savedBody
     if((Visual-Pixels $undo.state) -cne $baselineB) {throw 'Continued Undo did not restore reopened pixels.'}
     Entry-Key 'Ctrl+Y';$redo=Visual-Wait 'continued-redo' {param($s,$t) $s.document.modified -and !$s.document.can_redo -and (Visual-Drawn $s 'libplacebo')}
-    Visual-Bookmark $redo $continued ($prefix+39) ($prefix+39)
+    Visual-Bookmark $redo $continued ($prefix+43) ($prefix+43)
     if((Visual-Pixels $redo.state) -cne $continuedPixels) {throw 'Continued Redo changed expected pixels.'}
     Entry-Key 'Ctrl+S';$final=Visual-Wait 'continued-save' {param($s,$t) !$s.document.modified -and (Visual-Drawn $s 'libplacebo')}
-    Visual-Bookmark $final $continued ($prefix+39) ($prefix+39)
+    Visual-Bookmark $final $continued ($prefix+43) ($prefix+43)
     $finalDisk=Visual-File $target $continued 'continued-saved'
     Entry-Evidence 'EntryVisualContinuedUnicodeEditUndoRedoAndSave' $final.tree -Image
     Visual-ConfigValues;Entry-Stop

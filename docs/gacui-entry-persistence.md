@@ -57,19 +57,61 @@ The `-VisualWorkflow` mode runs
 `tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1` against the actual
 `AegisubGac` executable, not a preferences/workspace fixture. It addresses the
 real-entry restart acceptance gap left by the same-workspace batch in
-`c0e1ea1cc`; it does not establish a new product defect or change the earlier
-enabled-state defect history in `1f481f5e44`.
+`c0e1ea1cc`. The initial eleven-case extension is recorded in `2471fe711`; the
+current test-only follow-up adds edited-filename Save As cancellation and retry.
+Neither establishes a new product defect or changes the earlier enabled-state
+defect history in `1f481f5e44`.
 
 Process A opens a multi-event ASS and real generated video, starts an old-directory
 spell checker, applies dictionary/editor-height/renderer preferences, cancels a
 later draft and proves continued old-engine traversal. A native Drag commits one
-transaction; Undo/Redo, Save As and the saved checkpoint preserve the expected
-ASS and video. Process A exits normally. Process B reuses the same isolated
+transaction. After its Undo/Redo, the scene edits the native Save As filename
+and cancels, continues Unicode editing, and checks another Undo/Redo while the
+visual result remains unsaved. A retried Save As persists both edits; two
+Undos and two Redos traverse the saved checkpoint without changing disk bytes.
+Process A exits normally. Process B reuses the same isolated
 profile, opens the saved ASS, consumes libplacebo at construction time and the
 new dictionary in a fresh spell-check session, then reopens the ASS, continues
 Unicode editing and performs Undo/Redo and ordinary Save before normal exit.
-The exact eleven ordered assertions and their limits are recorded in
+The exact thirteen ordered assertions and their limits are recorded in
 [workflow acceptance](gacui-workflow-acceptance.md).
+
+### Edited-filename cancellation and retry
+
+Before the first successful Save As, the real native picker changes `input.ass`
+to the nonexistent `cancelled visual Ω😀.ass`. The helper validates the owned
+dialog, original main-window owner and filename Edit control, then performs one
+bounded `WM_GETTEXT` read into a fixed 32,768-unit UTF-16 buffer. The read is
+limited to one second; a result filling its available text capacity or a mismatch
+between the returned count and string length is rejected. There is no separate
+length-query/read interval and no retry before the changed filename is accepted
+as evidence.
+After native Cancel, that dialog must close and the same original main owner
+must be visible and enabled within the existing five-second limit.
+
+The fresh workflow observation compares the complete document JSON, including
+path, revisions, dirty/history flags and bookmark, with its pre-dialog state.
+The same native owner, source generation, frame revision and actual-drawn image
+must survive with no pointer capture or visual interaction pending. The
+cancelled candidate and retry destination must remain absent, and the original
+ASS bytes must remain untouched.
+
+Native typing appends ` Ж😀`; one Undo restores the still-dirty visual result,
+not a clean checkpoint, and one Redo restores the edit. Retrying Save As saves
+that complete body. The subsequent two-Undo/two-Redo traversal verifies both
+the original visual content and the intermediate visual-only edit as well as
+the clean saved result, retaining the prior visual/history coverage. Process B
+must reopen the post-cancel text and still consume the persisted renderer and
+dictionary, then append its existing ` Ω😀` suffix. Independent UTF-16 end
+bookmarks relative to the serialized `MMMM` prefix are `prefix + 35` before
+cancellation, `prefix + 39` after process A's edit and `prefix + 43` after
+process B's edit. The cancelled candidate remains absent through final exit.
+
+This closes the combined edited-filename cancellation path only. It does not
+exercise overwrite confirmation/cancellation, a real write failure, an external
+conflict or crash recovery, and it does not change product C++.
+
+### Reproduction
 
 Run from the repository root against an existing trial-enabled build with
 Hunspell and the required renderers available:
@@ -121,9 +163,62 @@ the natural frame exports; the native capture requests/results and BMP files
 remain separate artifacts. Generated local paths are runtime evidence, not
 versioned scenario configuration.
 
-### Extension validation record
+### Current cancellation/retry validation record
 
-The final strengthened Windows x64 `RelWithDebInfo` direct run passed all eleven
+The first current Windows x64 `RelWithDebInfo` direct run passed all thirteen
+exact ordered cases in 40.876 seconds, with an empty failures array and two
+distinct zero-exit `AegisubGac` processes. Its artifacts are retained in
+`build-gacui-preferences-validation/artifacts/entry-cancel-retry/gacui-entry-persistence-ee0d7c5c07744118ba38f6e2d37c58ea-profile Ω space`.
+`first-edited-cancel-picker.json` records the original `input.ass`, exact changed
+Unicode filename readback, closed dialog and same restored visible/enabled main
+owner. Ordered case JSON, workflow observations, native captures and saved ASS
+snapshots retain the cancellation, post-cancel edit and retried checkpoint
+evidence. Four native captures were inspected: cancellation retains the unchanged
+visual result and dirty `input.ass*`; continued typing shows ` Ж😀` while still
+dirty; process B opens the clean saved ` Ж😀` result; its final save contains
+` Ж😀 Ω😀`. The picker proof records the original disabled owner becoming the
+same enabled HWND after Cancel. These are native-capture inspection and owned
+window evidence, not cross-renderer byte equivalence.
+
+Independent review then identified a theoretical prefix-truncation race in the
+initial helper's separate filename-length query and text read. The helper now
+uses the single fixed-capacity read described above; this was not a reproduced
+runtime failure or product defect, and no retry or deadline was added. The
+40.876-second pass remains evidence for the initial helper version. The
+final-helper run passed all thirteen exact ordered cases in 39.787 seconds, with
+both distinct entry processes exiting 0, an empty failures array and normal UIA
+helper shutdown. Its retained directory is
+`build-gacui-preferences-validation/artifacts/entry-cancel-retry-final/gacui-entry-persistence-000a5c00e4864b6c88a95fa64af3b649-profile Ω space`.
+The four corresponding native captures from this final run were also inspected;
+they confirm the same dirty/cancelled, post-cancel, reopened and final-save
+outcomes described above. `verified-summary.json` binds the exact case list,
+native filename/owner evidence, shared profile, binary and key script hashes.
+These two runs exercised different helper revisions, not repeated attempts to
+obtain a pass for an unchanged version. No runtime failure occurred in this batch.
+
+Current-source related regressions passed through CTest:
+
+- `gacui_runtime_smoke`: all 17 ordered cases, including native Save cancellation
+  and overwrite rejection/cancellation/confirmation.
+- `gacui_editor_smoke`: all 33 ordered cases, including
+  `ModelFailedSaveRetainsPathDirtyHistoryAndSourceBytes`,
+  `EditorFailedCloseSavePreservesUnsavedAndExternalData` and
+  `EditorSaveAsCancelAndRecoveryPreserveCurrentDocument`.
+- `gacui_workspace_smoke`: all 52 ordered cases. These three native suites passed
+  3/3 in 40.580 seconds; complete inventories and supervisor records are retained
+  in `build-gacui/saveas-cancel-retry-native-regression.verified.json` and the
+  adjacent log/JUnit files.
+- `gacui_entry_persistence_http_smoke`: 1/1 in 58.81 seconds, with 31 assertions
+  and 13 expected CLI rejection records. The validation build retains
+  `entry-cancel-retry-baseline.log` and `entry-cancel-retry-baseline.xml`.
+
+The actual entry and affected smoke targets were rebuilt with their existing
+configurations. This batch changes tests and documentation, not product C++ or
+vendor code; it has no new full C++ gate result.
+
+### Prior initial real-entry batch: `2471fe711`
+
+That batch's final Windows x64 `RelWithDebInfo` direct run passed all eleven
 exact ordered cases in 42.150 seconds, with an empty failures array and two
 distinct `AegisubGac` processes exiting with code 0. Evidence is retained in
 `build-gacui-preferences-validation/artifacts/entry-visual-workflow-final/gacui-entry-persistence-01569c0898064f4986f91943319ccb4b-profile Ω space`.
@@ -141,7 +236,7 @@ four harness failures (DPI coordinate round-trip expectations, premature popup
 geometry, a rejected Return input token and an unfocused keyboard command) plus
 one complete 31.986-second pass under
 `build-gacui-preferences-validation/artifacts/entry-visual-workflow`.
-All failed runs remain evidence; no product defect was confirmed in this batch.
+All failed runs remain evidence; no product defect was confirmed in that batch.
 
 The retained native captures inspected for this run are
 `EntryVisualSaveAsPreservesCompleteAssAndSavedCheckpoint`,
@@ -156,14 +251,14 @@ visual inspection, not a strict cross-renderer pixel-equality test.
 profile, stable per-process source generations and OpenGL-only process A versus
 libplacebo-only process B observations; the two-request UIA helper also exits 0.
 
-The current trial-off `AegisubGac` and `gacui-workspace-smoke` build completed
+That batch's trial-off `AegisubGac` and `gacui-workspace-smoke` build completed
 with exit 0. The fresh `gacui_workspace_smoke` CTest passed 1/1 in 33.725 seconds,
 with all 52 exact ordered PASS markers, no SKIP markers and worker exit 0.
 Its verification record is
 `build-gacui/entry-visual-workflow-trial-off-workspace.verified.json`; the complete
 case output is retained in
 `build-gacui/artifacts/gacui-workspace-fee1882d4b9f4ada9eb497eba69fe800/workspace-result.txt`.
-Related current-source regressions passed 4/4 through CTest in 83.68 seconds:
+Related regressions for that batch passed 4/4 through CTest in 83.68 seconds:
 `gacui_entry_persistence_http_smoke`, `gacui_spell_checker_http_smoke`,
 `gacui_dictionary_preferences_http_smoke` and
 `gacui_preferences_dictionary_process_e2e`. Their complete output and JUnit
@@ -171,12 +266,15 @@ report are retained as `entry-visual-related-regressions.log` and
 `entry-visual-related-regressions.xml` in the validation build directory.
 The fresh base-entry report contains 31 unique assertions and its 13 expected
 CLI rejection records; those records are not failed test cases.
-The current full C++ gate records 2,889 discovered cases, 2,867 passed, 22 skipped
+That batch's full C++ gate records 2,889 discovered cases, 2,867 passed, 22 skipped
 and zero failures in
 `build-dir/artifacts/entry-visual-workflow-cpp-final`. This gate is separate from
-the historical base-entry C++ result below. Normal shutdown/restart is in scope;
-crash recovery, failed/cancelled Save As, external conflicts, detached-host
-restart, additional visual tools and automatic ASS highlighting are not.
+the historical base-entry C++ result below and is not a fresh run for the
+cancellation/retry follow-up. The eleven-case batch covered normal
+shutdown/restart but not Save As cancellation; the new thirteen-case scope above
+adds only edited-filename cancellation and retry. Write failures, external
+conflicts, detached-host restart, additional visual tools and automatic ASS
+highlighting remain outside that scope.
 
 ## Validation boundaries
 
