@@ -677,11 +677,48 @@ void PanelSmoke::Modes() {
 		for (std::size_t i = 0; i < saved.size(); ++i)
 			OPT_SET(option_names[i])->SetInt(saved[i]);
 	});
+	auto ready_popup = [&](GuiToolstripMenu *popup) {
+		auto *native = popup->GetNativeWindow();
+		Require(native && popup->GetOpening(), "CH input requires an open native popup");
+		auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+		popup->ForceCalculateSizeImmediately();
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		smoke::FlushOwnedWindowTasks(*popup);
+		popup->ForceCalculateSizeImmediately();
+		Require(popup->GetNativeWindow() == native && windows::GetWindowsForm(native)->GetWindowHandle() == handle && popup->GetOpening(), "CH popup identity changed while settling layout");
+		return handle;
+	};
+	auto require_target = [&](GuiToolstripMenu *popup, GuiControl *target, HWND handle) {
+		Require(target && target->GetRelatedControlHost() == popup && target->GetVisuallyEnabled() && target->GetBoundsComposition()->GetEventuallyVisible(), "CH target is not actionable in its owning popup");
+		auto *native = popup->GetNativeWindow();
+		Require(native && windows::GetWindowsForm(native)->GetWindowHandle() == handle && IsWindowVisible(handle) && IsWindowEnabled(handle), "CH target native owner is not ready");
+		auto const bounds = target->GetBoundsComposition()->GetGlobalBounds();
+		auto const first = native->Convert(bounds.LeftTop());
+		auto const last = native->Convert(bounds.RightBottom());
+		auto const center = native->Convert(Point(bounds.x1 + bounds.Width() / 2, bounds.y1 + bounds.Height() / 2));
+		RECT client{};
+		Require(GetClientRect(handle, &client), "Cannot inspect CH target native client bounds");
+		popup_diagnostics << "CH target hwnd=" << handle << " bounds=" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2
+						  << " native_bounds=" << first.x.value << ',' << first.y.value << ',' << last.x.value << ',' << last.y.value
+						  << " native_center=" << center.x.value << ',' << center.y.value << " client=" << client.left << ',' << client.top << ',' << client.right << ',' << client.bottom << '\n'
+						  << std::flush;
+		Require(bounds.Width() > 0 && bounds.Height() > 0 && first.x.value >= client.left && first.y.value >= client.top && last.x.value <= client.right && last.y.value <= client.bottom &&
+					center.x.value >= client.left && center.x.value < client.right && center.y.value >= client.top && center.y.value < client.bottom,
+				"CH target lies outside its actual native popup client");
+	};
+	auto drain_closed_popups = [](auto const& handles) {
+		for (auto handle : handles) {
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE) && !IsWindowVisible(handle), "CH popup close exceeded its finite native transaction bound");
+		}
+	};
 	auto open_options = [&] {
 		Click(panel.io, audio.GetButton(AudioAction::SpectrumOptions));
 		auto *menu = dynamic_cast<GuiToolstripMenu *>(GetOwnedPopup(panel.window));
 		Require(menu && menu->GetOpening() && menu->GetNativeWindow()->GetParent() == panel.window.GetNativeWindow(), "CH did not open its native owned popup");
-		menu->ForceCalculateSizeImmediately();
+		ready_popup(menu);
 		return menu;
 	};
 	auto group_at = [](GuiToolstripMenu *menu, int index) {
@@ -693,15 +730,20 @@ void PanelSmoke::Modes() {
 		std::ofstream("panel-mode-stage.txt", std::ios::app) << "select " << group_index << "," << value << "\n";
 		auto *menu = open_options();
 		auto *group = group_at(menu, group_index);
+		auto menu_handle = windows::GetWindowsForm(menu->GetNativeWindow())->GetWindowHandle();
+		require_target(menu, group, menu_handle);
 		smoke::OwnedKeyIo menu_io(*menu);
-		Click(menu_io, group);
+		auto const bounds = group->GetBoundsComposition()->GetGlobalBounds();
+		Mouse(menu_io, group->GetBoundsComposition(), L"!MouseMove:", static_cast<int>(bounds.Width() / 2), static_cast<int>(bounds.Height() / 2));
 		auto *submenu = group->GetToolstripSubMenu();
-		submenu->ForceCalculateSizeImmediately();
-		Require(submenu->GetOpening(), "Native CH group did not open its submenu");
+		Require(submenu->GetOpening() && submenu->GetNativeWindow()->GetParent() == menu->GetNativeWindow(), "Native CH hover did not open its owned submenu");
+		auto submenu_handle = ready_popup(submenu);
 		auto *choice = dynamic_cast<GuiToolstripButton *>(submenu->GetToolstripItems().Get(value));
 		Require(choice && choice->GetEnabled(), "Required CH choice is disabled");
+		require_target(submenu, choice, submenu_handle);
 		smoke::OwnedKeyIo choice_io(*submenu);
 		Click(choice_io, choice);
+		drain_closed_popups(std::array{submenu_handle, menu_handle});
 		Until([&] { return !menu->GetOpening() && !submenu->GetOpening(); }, "CH popup dismissal");
 		queue.Flush();
 		Require(OPT_GET(option_names[group_index])->GetInt() == value, "Native CH choice did not update its existing shared option");
@@ -713,7 +755,9 @@ void PanelSmoke::Modes() {
 		auto *mix = group_at(menu, 1)->GetToolstripSubMenu();
 		Require(!mix->GetToolstripItems().Get(1)->GetEnabled() && !mix->GetToolstripItems().Get(2)->GetEnabled() && !group_at(menu, 3)->GetEnabled(),
 				"s16/legacy CH options exposed inapplicable frequency-bin or frequency-curve controls");
+		auto handle = windows::GetWindowsForm(menu->GetNativeWindow())->GetWindowHandle();
 		menu->Hide();
+		drain_closed_popups(std::array{handle});
 		Until([&] { return !menu->GetOpening(); }, "close CH dependency check");
 	}
 	select_option(0, 1);
