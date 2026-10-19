@@ -241,7 +241,7 @@ class WorkspaceMediaCommands::Impl final {
 			BindItem(item, name, [this, name] { this->editor.ExecuteCommand(name); }, [this, name] { return this->editor.QueryCommand(name).enabled; });
 		}
 
-		editor.SetCommandChangedCallback([this] { RefreshMenus(); });
+		editor.SetCommandChangedCallback([this] { this->video.RefreshVisualToolState(); RefreshMenus(); });
 		BindItem(menu_view.media_items.at("app/about"), "app/about", [this] {
 			if (!about || !about->IsOpen())
 				about = std::make_unique<AboutDialog>();

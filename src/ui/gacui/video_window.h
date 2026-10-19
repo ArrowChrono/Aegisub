@@ -3,6 +3,7 @@
 #include "color_pick_result.h"
 #include "video_color_zoom.h"
 #include "video_session.h"
+#include "video_visual_tools.h"
 
 #include <GacUI.h>
 #include <libaegisub/signal.h>
@@ -17,6 +18,7 @@
 
 namespace aegisub::gacui {
 
+class SubtitleDocument;
 class SingleChoiceDialog;
 class SceneChangeProgressDialog;
 class VideoJumpDialog;
@@ -54,6 +56,10 @@ struct VideoPanelView {
 	vl::presentation::controls::GuiSinglelineTextBox *zoom_editor = nullptr;
 	vl::presentation::controls::GuiCustomControl *display = nullptr;
 	vl::presentation::controls::GuiScrollContainer *image_scroll = nullptr;
+	std::array<vl::presentation::controls::GuiSelectableButton *, 3> visual_tools{};
+	vl::presentation::controls::GuiSelectableButton *visual_move = nullptr;
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 4> visual_images{};
+	std::array<vl::presentation::controls::GuiLabel *, 4> visual_labels{};
 	std::array<vl::presentation::controls::GuiButton *, 9> buttons{};
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 5> images{};
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
@@ -64,6 +70,8 @@ struct VideoPanelView {
 // The window owns controls; this adapter owns the session and graphics resources.
 // Destroy it while AppRuntime dispatch and the GuiWindow are still alive.
 class VideoWindow {
+	friend class VideoVisualTools;
+	std::unique_ptr<VideoVisualTools> visual_tools;
 	class DpiListener;
 	std::unique_ptr<DpiListener> dpi_listener;
 	vl::presentation::controls::GuiWindow *window;
@@ -83,6 +91,8 @@ class VideoWindow {
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<agi::fs::path()> script_path;
 	std::function<void(std::exception_ptr)> report_error;
+	std::function<bool()> visual_edit_allowed;
+	std::function<void(bool)> visual_edit_applied;
 	std::unique_ptr<CompositedVideoSurface> surface;
 	std::unique_ptr<VideoSliderKeyframes> slider_keyframes;
 	agi::signal::Connection overscan_connection;
@@ -254,6 +264,15 @@ class VideoWindow {
 	void SeekTime(int milliseconds);
 	void JumpToLineBoundary(agi::vfr::Time mode);
 	void SetSubtitles(AssFile const *file);
+	void BindVisualTools(SubtitleDocument& document);
+	void SetVisualEditCallbacks(std::function<bool()> allowed, std::function<void(bool)> applied);
+	void RefreshVisualToolState();
+	void SetVisualTool(VideoVisualTool tool);
+	[[nodiscard]] VideoVisualTool GetVisualTool() const;
+	void ToggleVisualMove();
+	void FinishVisualInteraction();
+	[[nodiscard]] bool IsVisualSelectionUpdate() const;
+	[[nodiscard]] bool DebugVisualInteractionPending() const;
 	void SetScriptPathCallback(std::function<agi::fs::path()> callback) { script_path = std::move(callback); }
 	// Arms a one-shot colour sample on the display. The pane owns the pointer
 	// while the pick waits: it takes the focus that answers Escape, shows a

@@ -684,13 +684,40 @@ void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path
 		Require(panel.image_scroll && panel.tracks && panel.activity && !panel.tracks->GetVisible() && !panel.activity->GetVisible(),
 				"Settled XML video track or activity header still consumes image viewport space");
 		auto const viewport_bounds = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
-		Require(viewport_bounds.y1 == pane_bounds.y1 + 5,
-				"Settled XML video header did not collapse: viewport=" + std::to_string(viewport_bounds.y1) + " pane=" + std::to_string(pane_bounds.y1));
-		Require(display_bounds.y1 == viewport_bounds.y1 + 1,
-				"Actual video image does not follow the scroll viewport's one-DIP content border: display=" + std::to_string(display_bounds.y1) + " viewport=" + std::to_string(viewport_bounds.y1));
+		auto const collapsed_header_origin = pane_bounds.y1 + 5;
+		Require(viewport_bounds.y1 == collapsed_header_origin,
+				"Settled XML video header did not collapse above the image viewport");
+		vl::vint rail_right = pane_bounds.x1;
+		Rect previous;
+		bool first = true;
+		for (auto *button : panel.visual_tools) {
+			Require(button && button->GetVisible(), "The settled visual toolbar lost a declared XML command");
+			auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
+			Require(bounds.Width() >= 26 && bounds.Height() >= 26 && bounds.x1 == pane_bounds.x1 + 3 && bounds.y2 <= viewport_bounds.y2 &&
+						(first ? bounds.y1 == collapsed_header_origin : bounds.x1 == previous.x1 && bounds.x2 == previous.x2 && bounds.y1 == previous.y2 + 2),
+					"Settled XML visual tools did not form the wx-ordered vertical left rail: pane=" +
+						std::to_string(pane_bounds.x1) + "," + std::to_string(pane_bounds.y1) + "," + std::to_string(pane_bounds.x2) + "," + std::to_string(pane_bounds.y2) +
+						" bounds=" + std::to_string(bounds.x1) + "," + std::to_string(bounds.y1) + "," + std::to_string(bounds.x2) + "," + std::to_string(bounds.y2));
+			rail_right = std::max(rail_right, bounds.x2);
+			previous = bounds;
+			first = false;
+		}
+		Require(viewport_bounds.x1 == rail_right + 2 && viewport_bounds.x2 <= pane_bounds.x2,
+				"Settled XML image viewport did not follow the left visual rail's exact two-DIP gap");
+		bool const drag = Video().GetVisualTool() == aegisub::gacui::VideoVisualTool::Drag;
+		Require(panel.visual_move && panel.visual_move->GetVisible() == drag,
+				"The Drag-only position/move subtool has incorrect visibility");
+		if (drag) {
+			auto const bounds = panel.visual_move->GetBoundsComposition()->GetGlobalBounds();
+			Require(bounds.Width() >= 26 && bounds.Height() >= 26 && bounds.x1 == previous.x1 && bounds.x2 == rail_right &&
+						bounds.y1 >= previous.y2 + 2 && bounds.y2 == viewport_bounds.y2,
+					"The Drag position/move subtool did not occupy the separate bottom of the left rail");
+		}
+		Require(display_bounds.x1 == viewport_bounds.x1 + 1 && display_bounds.y1 == viewport_bounds.y1 + 1,
+				"Actual video image does not follow the scroll viewport's one-DIP content border");
 		std::ofstream header("video-header-geometry.tsv", std::ios::app);
 		header << path << '\t' << name << '\t' << pane_bounds.y1 << '\t' << viewport_bounds.y1 << '\t' << display_bounds.y1
-			   << '\t' << panel.tracks->GetVisible() << '\t' << panel.activity->GetVisible() << '\n';
+			   << '\t' << panel.tracks->GetVisible() << '\t' << panel.activity->GetVisible() << '\t' << collapsed_header_origin << '\t' << rail_right << '\t' << viewport_bounds.x1 << '\t' << drag << '\n';
 		Require(static_cast<bool>(header), "Settled video header geometry artifact was not written");
 	}
 }

@@ -1,0 +1,481 @@
+#include "video_visual_tools.h"
+
+#include "ass_dialogue.h"
+#include "ass_file.h"
+#include "ass_style.h"
+#include "composited_video_surface.h"
+#include "localization.h"
+#include "native_bitmaps.h"
+#include "libresrc/bitmap.h"
+#include "options.h"
+#include "subtitle_document.h"
+#include "threaded_ui_timer.h"
+#include "ui_timer.h"
+#include "video_window.h"
+#include "visual_ass_edit.h"
+
+#include <libaegisub/color.h>
+#include <libaegisub/scope_exit.h>
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace aegisub::gacui {
+
+VideoVisualTools::VideoVisualTools(VideoWindow& video, SubtitleDocument& document)
+	: video(video), document(document), revision(document.Revision()) {
+	auto timers = GetUiTimerHost();
+	if (!timers)
+		timers = CreateThreadedUiTimerHost();
+	timer = timers->CreateTimer([this] { this->video.RunAction([this] {
+											 try {
+												 Tick();
+											 }
+											 catch (...) {
+												 timer->Stop();
+												 throw;
+											 }
+										 }); });
+	connections.emplace_back(document.AddCommitDetailsListener([this](AssFileCommitDetails const& details) {
+		this->video.RunAction([this, &details] { DocumentChanged(details); });
+	}));
+	connections.emplace_back(document.AddSelectedSetChangedListener([this] { this->video.RunAction([this] { SelectionChanged(); }); }));
+	connections.emplace_back(document.AddActiveLineChangedListener([this] { this->video.RunAction([this] { SelectionChanged(); }); }));
+	video.session->SetSubtitles(document.ReadOnlyFile());
+	if (auto file = document.ReadOnlyFile())
+		file->GetResolution(ScriptResolutionType::PlayRes, video.script_width, video.script_height);
+	RefreshToolbar();
+}
+
+VideoVisualTools::~VideoVisualTools() {
+	timer->Stop();
+	for (auto& connection : connections)
+		connection.Disconnect();
+	ReleaseCapture();
+}
+
+visual_edit::Frame VideoVisualTools::CurrentFrame(int frame) const {
+	auto const& timecodes = video.Snapshot().summary.timecodes;
+	frame = std::max(0, frame);
+	return {.number = frame, .time_ms = timecodes.IsLoaded() ? timecodes.TimeAtFrame(frame) : 0};
+}
+
+visual_edit::Viewport VideoVisualTools::CurrentViewport() const {
+	auto const surface = video.surface->DebugSnapshot();
+	auto const area = video.display->GetCachedClientArea();
+	float const sx = surface.width > 0 ? static_cast<float>(area.Width()) / surface.width : 1.0f;
+	float const sy = surface.height > 0 ? static_cast<float>(area.Height()) / surface.height : 1.0f;
+	return {.video_position = {surface.viewport.x * sx, (surface.height - surface.viewport.y - surface.viewport.height) * sy},
+			.video_size = {std::max(1.0f, surface.viewport.width * sx), std::max(1.0f, surface.viewport.height * sy)},
+			.script_size = {video.script_width, video.script_height}};
+}
+
+void VideoVisualTools::Synchronize() {
+	if (synchronizing)
+		return;
+	synchronizing = true;
+	auto reset = agi::make_scope_exit([this] { synchronizing = false; });
+	revision = document.Revision();
+	if (auto file = document.ReadOnlyFile())
+		file->GetResolution(ScriptResolutionType::PlayRes, video.script_width, video.script_height);
+	if (!controller || !document.HasDocument() || !video.Snapshot().summary.timecodes.IsLoaded()) {
+		line_ids.clear();
+		return;
+	}
+	viewport = CurrentViewport();
+	auto lines = visual_edit::BuildLines(*document.ReadOnlyFile(), video.Snapshot().summary.timecodes, viewport.script_size);
+	line_ids.clear();
+	line_ids.reserve(lines.size());
+	for (auto const& line : lines)
+		line_ids.push_back(line.id);
+	std::set<int> selected;
+	for (int row : document.SelectedRows())
+		selected.insert(line_ids.at(row));
+	auto active = document.ActiveRow() >= 0 ? std::optional<int>(line_ids.at(document.ActiveRow())) : std::nullopt;
+	frame_number = std::max(0, video.Snapshot().displayed_frame);
+	controller->Reset(std::move(lines), std::move(selected), active, CurrentFrame(frame_number), viewport);
+	presentation.Reset();
+	pending_final = 0;
+	displayed.reset();
+	Publish(CaptureSnapshot());
+	RefreshToolbar();
+}
+
+void VideoVisualTools::SelectionChanged() {
+	if (own_selection || own_change || !controller || !video.Snapshot().summary.timecodes.IsLoaded())
+		return;
+	if (line_ids.size() != static_cast<std::size_t>(document.RowCount())) {
+		Synchronize();
+		return;
+	}
+	Finish();
+	std::set<int> selected;
+	for (int row : document.SelectedRows())
+		selected.insert(line_ids.at(row));
+	auto active = document.ActiveRow() >= 0 ? std::optional<int>(line_ids.at(document.ActiveRow())) : std::nullopt;
+	controller->SetSelection(std::move(selected), active);
+	revision = document.Revision();
+	if (!presentation.IsActive())
+		Publish(CaptureSnapshot());
+	RefreshToolbar();
+}
+
+void VideoVisualTools::DocumentChanged(AssFileCommitDetails const& details) {
+	bool const interrupted = preview;
+	video.RefreshTimeFields();
+	video.session->UpdateSubtitles(document.ReadOnlyFile(), details);
+	if (!own_change && preview) {
+		controller->FinishInteraction();
+		ReleaseCapture();
+		dirty = false;
+		video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
+																  .visual_interaction_id = presentation.InteractionId(),
+																  .force_current_frame_render = true,
+																  .visual_tool_snapshot = {}});
+		preview = false;
+	}
+	if (own_change)
+		return;
+	if (video.before_source_change)
+		video.before_source_change();
+	AssDialogue const *single = details.single_line;
+	auto changed = details.changed_lines;
+	if (changed.empty() && single)
+		changed = {&single, 1};
+	bool const indexed = line_ids.size() == static_cast<std::size_t>(document.RowCount()) && std::ranges::all_of(changed, [this](AssDialogue const *line) {
+							 return line->Row >= 0 && static_cast<std::size_t>(line->Row) < line_ids.size() && line_ids[line->Row] == line->Id;
+						 });
+	if (!interrupted && controller && indexed && details.type == AssFile::COMMIT_DIAG_TEXT && !changed.empty() && video.Snapshot().summary.timecodes.IsLoaded()) {
+		auto const& file = *document.ReadOnlyFile();
+		std::vector<visual_edit::Line> updates;
+		updates.reserve(changed.size());
+		for (auto const *line : changed) {
+			auto style = std::ranges::find(file.Styles, line->Style.get(), &AssStyle::name);
+			updates.push_back(visual_edit::ReadLine(*line, style == file.Styles.end() ? nullptr : &*style,
+													viewport.script_size, video.Snapshot().summary.timecodes));
+		}
+		controller->UpdateLines(updates);
+		revision = document.Revision();
+		presentation.Reset();
+		pending_final = 0;
+		displayed.reset();
+		Publish(CaptureSnapshot());
+		RefreshToolbar();
+	}
+	else
+		Synchronize();
+}
+
+void VideoVisualTools::SetMode(VideoVisualTool value) {
+	if (mode == value)
+		return;
+	Finish();
+	mode = value;
+	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(mode == VideoVisualTool::Drag ? visual_edit::Mode::Drag : visual_edit::Mode::RectClip);
+	line_ids.clear();
+	presentation.Reset();
+	displayed.reset();
+	pending_final = 0;
+	if (controller)
+		Synchronize();
+	else
+		Publish({});
+	RefreshToolbar();
+}
+
+std::shared_ptr<const VisualToolRenderSnapshot> VideoVisualTools::CaptureSnapshot() const {
+	if (!controller)
+		return {};
+	auto color = [](char const *name) {
+		auto const value = OPT_GET(name)->GetColor();
+		return static_cast<unsigned long>(value.r) | static_cast<unsigned long>(value.g) << 8 | static_cast<unsigned long>(value.b) << 16;
+	};
+	return controller->CaptureSnapshot(presentation.Context(), {.highlight_primary = color("Colour/Visual Tools/Highlight Primary"),
+																.highlight_secondary = color("Colour/Visual Tools/Highlight Secondary"),
+																.line_primary = color("Colour/Visual Tools/Lines Primary"),
+																.line_secondary = color("Colour/Visual Tools/Lines Secondary"),
+																.shaded_alpha = static_cast<float>(OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble())});
+}
+
+void VideoVisualTools::Schedule() {
+	if (!presentation_failed && !timer->IsRunning())
+		timer->StartRepeating(17);
+}
+
+void VideoVisualTools::Publish(std::shared_ptr<const VisualToolRenderSnapshot> snapshot) {
+	if (presentation_failed)
+		return;
+	video.surface->SetVisualToolSnapshot(snapshot);
+	pending = std::move(snapshot);
+	awaiting_draw = true;
+	RefreshToolbar();
+	Schedule();
+}
+
+void VideoVisualTools::Begin() {
+	if (preview)
+		return;
+	if (!presentation.Begin(++next_interaction, displayed))
+		throw std::logic_error(_("Visual interaction needs a matching presentation context"));
+	if (!video.session->BeginVisualPreview(document.ReadOnlyFile(), next_interaction))
+		throw std::logic_error(_("Visual preview requires a ready subtitle renderer"));
+	preview = true;
+	RefreshToolbar();
+	revision = document.Revision();
+	pending_final = 0;
+	Schedule();
+}
+
+void VideoVisualTools::ReleaseCapture() {
+	if (!captured)
+		return;
+	captured = false;
+	if (auto native = video.window->GetNativeWindow(); native && native->IsCapturing())
+		native->ReleaseCapture();
+}
+
+void VideoVisualTools::ApplyResult(visual_edit::Result const& result) {
+	if (result.selection_changed) {
+		std::vector<int> rows;
+		for (std::size_t row = 0; row < line_ids.size(); ++row)
+			if (controller->SelectedLines().contains(line_ids[row]))
+				rows.push_back(static_cast<int>(row));
+		int active = -1;
+		if (auto id = controller->ActiveLine()) {
+			auto found = std::ranges::find(line_ids, *id);
+			if (found == line_ids.end())
+				throw std::logic_error(_("Visual tool selected an unknown subtitle"));
+			active = static_cast<int>(found - line_ids.begin());
+		}
+		own_selection = true;
+		auto reset = agi::make_scope_exit([this] { own_selection = false; });
+		if (document.ApplyVisualSelection(std::move(rows), active) && video.visual_edit_applied)
+			video.visual_edit_applied(true);
+		revision = document.Revision();
+	}
+	if (result.interaction_began)
+		Begin();
+	if (result.capture == visual_edit::CaptureAction::Capture) {
+		auto native = video.window->GetNativeWindow();
+		if (!native)
+			throw std::logic_error(_("Visual tool capture requires a native window"));
+		if (!native->RequireCapture())
+			throw std::runtime_error(_("Could not capture visual tool pointer input"));
+		captured = true;
+	}
+	if (result.capture == visual_edit::CaptureAction::Release)
+		ReleaseCapture();
+	if (!controller->DraftChanges().empty()) {
+		if (!preview)
+			Begin();
+		dirty = true;
+		Schedule();
+	}
+	else if (preview && result.geometry_changed) {
+		dirty = true;
+		Schedule();
+	}
+	else if (result.geometry_changed && !presentation.IsActive())
+		Publish(CaptureSnapshot());
+	if (result.interaction_ended || (preview && !controller->IsInteracting()))
+		Finish();
+	if (result.toolbar_changed || result.selection_changed)
+		RefreshToolbar();
+}
+
+void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args) {
+	if (presentation_failed || !controller || !video.Snapshot().loaded || video.Snapshot().opening || !video.Snapshot().subtitles_ready || video.playback_active || video.IsDialogOpen())
+		return;
+	Tick(false, phase != visual_edit::PointerPhase::Release);
+	if ((phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) && (!CanEdit() || !presentation.Matches(displayed)))
+		return;
+	ApplyResult(controller->Pointer({.phase = phase, .position = {static_cast<float>(args.x), static_cast<float>(args.y)}, .left_down = args.left, .shift = args.shift, .control = args.ctrl, .alt = args.alt}, displayed.get()));
+	args.handled = true;
+}
+
+void VideoVisualTools::Leave() {
+	if (!controller || captured)
+		return;
+	ApplyResult(controller->Pointer({.phase = visual_edit::PointerPhase::Leave, .position = {}}, displayed.get()));
+}
+
+void VideoVisualTools::SubmitPreview() {
+	if (!preview || !dirty)
+		return;
+	auto snapshot = CaptureSnapshot();
+	if (!video.session->UpdateVisualPreview(controller->DraftChanges(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate,
+																		 .visual_interaction_id = presentation.InteractionId(),
+																		 .force_current_frame_render = true,
+																		 .visual_tool_snapshot = std::move(snapshot)}))
+		throw std::logic_error(_("Visual preview lost its subtitle baseline"));
+	dirty = false;
+}
+
+void VideoVisualTools::Finish() {
+	if (!controller)
+		return;
+	controller->FinishInteraction();
+	ReleaseCapture();
+	if (!preview)
+		return;
+	dirty = false;
+	own_change = true;
+	auto reset = agi::make_scope_exit([this] { own_change = false; });
+	bool const changed = !controller->DraftChanges().empty();
+	if (changed && (!CanEdit() || !document.ApplyVisualEdit(revision, controller->DraftChanges(),
+															(mode == VideoVisualTool::Drag ? _("positioning") : _("Clip"))))) {
+		video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
+																  .visual_interaction_id = presentation.InteractionId(),
+																  .force_current_frame_render = true,
+																  .visual_tool_snapshot = {}});
+		preview = false;
+		Synchronize();
+		return;
+	}
+	if (changed && video.visual_edit_applied)
+		video.visual_edit_applied(false);
+	revision = document.Revision();
+	controller->AcceptChanges();
+	video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
+															  .visual_interaction_id = presentation.InteractionId(),
+															  .force_current_frame_render = true,
+															  .visual_tool_snapshot = CaptureSnapshot()});
+	preview = false;
+	Schedule();
+	RefreshToolbar();
+}
+
+void VideoVisualTools::ToggleMove() {
+	Tick(false);
+	if (!controller || mode != VideoVisualTool::Drag || !video.Snapshot().subtitles_ready || !CanEdit() || presentation.IsActive() || !presentation.Matches(displayed))
+		return;
+	Finish();
+	ApplyResult(controller->ToggleMovePosition());
+	Finish();
+}
+
+void VideoVisualTools::InvalidateViewport() {
+	Finish();
+	Schedule();
+}
+
+void VideoVisualTools::SourceChanged() {
+	Finish();
+	generation = 0;
+	presentation.Reset();
+	displayed.reset();
+	pending_final = 0;
+	Publish({});
+}
+
+void VideoVisualTools::HostDestroying() {
+	Finish();
+	timer->Stop();
+}
+
+void VideoVisualTools::PresentationFailed() {
+	if (presentation_failed)
+		return;
+	presentation_failed = true;
+	timer->Stop();
+	ReleaseCapture();
+	video.session->CancelVisualPreview();
+	preview = false;
+	dirty = false;
+	awaiting_draw = false;
+	pending_final = 0;
+	pending.reset();
+	displayed.reset();
+	presentation.Reset();
+	video.surface->SetVisualToolSnapshot({});
+	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(mode == VideoVisualTool::Drag ? visual_edit::Mode::Drag : visual_edit::Mode::RectClip);
+	Synchronize();
+	RefreshToolbar();
+}
+
+void VideoVisualTools::Present(VideoRenderPacket const& packet) {
+	if (presentation_failed || generation != video.Snapshot().source_generation) {
+		presentation_failed = false;
+		generation = video.Snapshot().source_generation;
+		Synchronize();
+	}
+	if (!controller) {
+		video.surface->Present(packet, {});
+		return;
+	}
+	if (frame_number != packet.frame_number) {
+		Finish();
+		frame_number = packet.frame_number;
+		controller->SetFrame(CurrentFrame(frame_number));
+		presentation.Reset();
+		displayed.reset();
+		pending_final = 0;
+	}
+	auto snapshot = presentation.IsActive() ? presentation.Select(packet.visual_tool_snapshot) : CaptureSnapshot();
+	video.surface->Present(packet, snapshot);
+	pending = std::move(snapshot);
+	awaiting_draw = true;
+	pending_final = packet.delivery_class == VideoRenderDeliveryClass::VisualSubtitleFinal &&
+							presentation.MatchesActiveInteraction(packet.visual_interaction_id, packet.visual_tool_snapshot)
+						? packet.visual_interaction_id
+						: 0;
+	Schedule();
+}
+
+void VideoVisualTools::Tick(bool submit, bool check_capture) {
+	if (presentation_failed) {
+		timer->Stop();
+		return;
+	}
+	if (captured && check_capture) {
+		auto native = video.window->GetNativeWindow();
+		if (!native || !native->IsCapturing())
+			Finish();
+	}
+	auto const current = CurrentViewport();
+	if (controller && (current.video_position != viewport.video_position || current.video_size != viewport.video_size || current.script_size != viewport.script_size)) {
+		Finish();
+		viewport = current;
+		controller->SetViewport(viewport);
+		presentation.Reset();
+		pending_final = 0;
+		displayed.reset();
+		Publish(CaptureSnapshot());
+	}
+	auto const surface = video.surface->DebugSnapshot();
+	if (awaiting_draw && surface.drawn_frame_number >= 0 && surface.drawn_revision == surface.upload_revision && surface.drawn_visual_tool_snapshot == pending) {
+		displayed = std::move(pending);
+		awaiting_draw = false;
+		if (pending_final && presentation.OnFinalPresented(pending_final)) {
+			pending_final = 0;
+			Publish(CaptureSnapshot());
+		}
+		RefreshToolbar();
+	}
+	if (submit)
+		SubmitPreview();
+	if (!captured && !dirty && ((!awaiting_draw && !presentation.IsActive()) || !surface.visible || !video.Snapshot().loaded))
+		timer->Stop();
+}
+
+bool VideoVisualTools::CanEdit() const {
+	return !presentation_failed && (!video.visual_edit_allowed || video.visual_edit_allowed());
+}
+
+void VideoVisualTools::RefreshToolbar() {
+	for (std::size_t i = 0; i < video.panel.visual_tools.size(); ++i)
+		if (auto button = video.panel.visual_tools[i]) {
+			button->SetEnabled(true);
+			button->SetSelected(static_cast<std::size_t>(mode) == i);
+		}
+	if (auto button = video.panel.visual_move) {
+		button->SetVisible(mode == VideoVisualTool::Drag);
+		bool const has_move = controller && controller->ActiveLineHasMove();
+		if (button->GetSelected() != has_move)
+			SetBitmapImage(*video.panel.visual_images[3], has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move), 16);
+		button->SetEnabled(mode == VideoVisualTool::Drag && controller && controller->ActiveLine().has_value() && video.Snapshot().subtitles_ready && CanEdit() && !presentation.IsActive() && presentation.Matches(displayed));
+		button->SetSelected(has_move);
+	}
+}
+
+}

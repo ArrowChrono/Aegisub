@@ -1,0 +1,90 @@
+# GacUI visual tools: first batch
+
+## Scope
+
+The workspace places the supported main visual tools in a vertical rail to the
+left of the video, following the wx video panel: None, Drag, then rectangular
+Clip. The position/move subtool occupies the separate bottom of that rail and
+is visible only for Drag. Its icon shows the target conversion, while its
+selected state reflects whether the active line has a move. None is the default. Rotation, scaling, vector clip,
+measurement, motion tracking, and text-label drawing are outside this batch.
+
+The GacUI host adapts the shared CPU-side `visual_edit::Controller` and ASS
+editing helpers. The host retains selection, pointer capture, preview scheduling,
+toolbar state, and document-history ownership. The shared editing code owns the
+drag and rectangular-clip interaction rules and ASS tag interpretation.
+
+## Rendering and input
+
+The visual overlay is part of the existing composited video surface:
+
+```text
+BGRA source frame -> selected OpenGL or libplacebo video renderer
+                 -> independent OpenGL subtitle overlay
+                 -> overscan and immutable visual-tool snapshot
+                 -> shared D3D11 texture -> interop unlock
+                 -> GacUI parent composition draws the video and controls
+```
+
+The video backend preference selects the primary renderer when the surface is
+constructed. The subtitle overlay remains on the established OpenGL path. Both
+renderer choices retain the parent-composition presentation boundary described
+in [Composited Video](gacui-composited-video.md); visual tools add no visible
+child window, second swap chain, or normal-path CPU readback.
+
+Pointer input and tool geometry are in the video display's logical coordinates.
+The viewport transform accounts for the actual rendered viewport, pan, zoom,
+and independently scaled X/Y dimensions. Hit-testing uses the snapshot whose
+draw has completed. A pending snapshot is not interactive until the surface
+reports that exact snapshot as drawn. The presentation context associates
+subtitle packets and visual snapshots with the active frame and interaction.
+
+## Preview, commit, and lifetime
+
+- Pointer motion updates controller-owned draft values. It does not directly
+  mutate the committed subtitle document.
+- A host timer coalesces draft preview submissions. Preview packets carry an
+  interaction identity and immutable tool snapshot through the existing video
+  session and compositor.
+- Releasing an interaction applies its draft through the document's validated
+  visual-edit transaction, producing at most one undoable change. An empty
+  draft produces no document history entry.
+- Selection changes, document changes, frame changes, viewport changes, tool
+  changes, capture loss, and host shutdown are explicit synchronization or
+  interaction-finalization boundaries. Stale drafts must not overwrite a newer
+  document revision.
+- Terminal rendering errors discard preview state without automatically retrying.
+  The next explicit frame or subtitle operation restores the committed mirror
+  before accepting new packets.
+- Native pointer capture and timer callbacks are retired before their owning
+  video host dependencies. The video session owns subtitle preview delivery;
+  the visual controller does not own the source document or renderer.
+
+The position/move command is available only for Drag when an active subtitle
+line exists, editing is allowed, and the displayed snapshot matches the current
+presentation context. Toolbar selection is explicit because the XML buttons
+disable automatic selection. Tooltip controls remain declared in XML, and
+their text uses the host localization service.
+
+## Validation
+
+The registered `gacui_visual_tools_smoke` and
+`gacui_visual_tools_compatibility_smoke` scenarios exercise actual native input,
+completed snapshot identity, captured pixels, mixed-tag normalization,
+style/alignment/margin fallback, selection, undo/redo, stale drafts, capture
+loss, source replacement, and subtitle rebinding. The optional
+`gacui_visual_tools_libplacebo_smoke` runs the same behavior with the selected
+libplacebo renderer and rejects fallback. The document and video-session smoke
+scenarios cover atomic edits and preview ownership independently.
+
+Build the affected application, unit-test, and smoke targets using the existing
+build configuration, then run the registered scenarios. Keep generated reports
+under the build directory's artifacts area and report the exact tests and
+configuration actually run. Historical source-worktree results do not establish
+acceptance of a later integration.
+
+A DPI-message case does not establish acceptance across multiple physical
+monitors. Captured compositor pixels do not prove physical desktop presentation
+or support on every GPU, remote desktop, or non-Windows platform. The native
+throughput scenario does not measure end-to-end input latency or independently
+prove the timer's coalescing interval.

@@ -1801,8 +1801,8 @@ bool VideoDisplay::TryDrawSkiaOverlayPass(wxSize const& client_size) try {
 			}
 			// Overscan previously drew directly to the canvas before a fresh tool
 			// context was constructed. Preserve that state boundary in the recorder.
-			recorder.SetLineColour(*wxWHITE, 1.0f, 1);
-			recorder.SetFillColour(*wxWHITE, 1.0f);
+			recorder.SetLineColour(agi::Color{255, 255, 255}, 1.0f, 1);
+			recorder.SetFillColour(agi::Color{255, 255, 255}, 1.0f);
 			recorder.ClearInvert();
 		}
 		DrawVisualGuides(recorder);
@@ -2620,8 +2620,8 @@ void VideoDisplay::DrawOverscanMaskSkia(
 			.GetPoints(points);
 	}
 
-	draw_context.SetFillColour(wxColour(30, 70, 200, 128), 1.0f);
-	draw_context.SetLineColour(*wxBLACK, 0.0f, 1);
+	draw_context.SetFillColour(agi::Color{30, 70, 200, 127}, 1.0f);
+	draw_context.SetLineColour(agi::Color{}, 0.0f, 1);
 	draw_context.DrawMultiPolygon(
 		points,
 		{ 0 },

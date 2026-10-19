@@ -4,8 +4,8 @@
 #include "../../src/visual_guide_overlay.h"
 
 namespace {
-wxSize MeasureText(std::string const& text, VideoOverlayTextStyle const& style) {
-	return wxSize(static_cast<int>(text.size()) * style.size / 2, style.size + 4);
+VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) {
+	return VideoOverlayTextExtent(static_cast<int>(text.size()) * style.size / 2, style.size + 4);
 }
 
 VisualGuideViewport MakeViewport() {

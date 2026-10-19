@@ -31,8 +31,10 @@ std::array<vl::presentation::controls::GuiMenuButton *, 6> VideoContextMenu::Get
 WorkspaceLayout::WorkspaceLayout() {
 	BindLocalization(*this);
 	auto theme_factory = theme::GetCurrentTheme()->CreateStyle(theme::ThemeName::ToolstripButton);
-	for (auto *button : {videoAutoscroll, audioToggleLink, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleSpectrum, audioToggleMedusa}) {
-		auto const inset = button == videoAutoscroll ? Margin(4, 5, 4, 5) : Margin(4, 4, 4, 4);
+	for (auto *button : {videoVisualNone, videoVisualDrag, videoVisualClip, videoVisualMove, videoAutoscroll, audioToggleLink, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleSpectrum, audioToggleMedusa}) {
+		bool const visual = button == videoVisualNone || button == videoVisualDrag || button == videoVisualClip || button == videoVisualMove;
+		auto const inset = visual ? Margin(5, 5, 5, 5) : button == videoAutoscroll ? Margin(4, 5, 4, 5)
+																				   : Margin(4, 4, 4, 4);
 		button->SetControlTemplate([theme_factory, inset](vl::reflection::description::Value const& value) -> templates::GuiControlTemplate * {
 			auto *theme = dynamic_cast<templates::GuiToolstripButtonTemplate *>(theme_factory(value));
 			if (!theme)
@@ -94,6 +96,10 @@ VideoPanelView WorkspaceLayout::GetVideoPanelView() const {
 		.zoom_editor = videoZoomEditor,
 		.display = videoDisplay,
 		.image_scroll = videoViewport,
+		.visual_tools = {videoVisualNone, videoVisualDrag, videoVisualClip},
+		.visual_move = videoVisualMove,
+		.visual_images = {videoVisualImage0.Obj(), videoVisualImage1.Obj(), videoVisualImage2.Obj(), videoVisualImage3.Obj()},
+		.visual_labels = {videoVisualLabel0, videoVisualLabel1, videoVisualLabel2, videoVisualLabel3},
 		.buttons = {videoOpen, videoPrevious, videoNext, videoClose, videoCancelOpen, videoChooseTrack, videoPlay, videoPlayLine, videoStop},
 		.images = {videoImage0.Obj(), videoImage1.Obj(), videoImage2.Obj(), videoImage3.Obj(), videoImage4.Obj()},
 		.tracks = videoTracks,
@@ -368,8 +374,9 @@ Size WorkspaceLayout::GetRequestedVideoPaneSize(Size viewport) const {
 	auto const controls = videoContent->GetBoundsComposition()->GetCachedMinSize();
 	auto const pane = videoContent->GetBoundsComposition()->GetCachedBounds().GetSize();
 	auto const view = videoViewport->GetViewSize();
-	auto const padding = Size(pane.x - view.x, std::max(controls.y, pane.y - view.y));
-	return Size(std::max(VideoMinWidth, viewport.x + padding.x + 1), std::max(VideoMinHeight, viewport.y + padding.y + 1));
+	auto const padding = Size(pane.x - view.x, pane.y - view.y);
+	return Size(std::max({VideoMinWidth, controls.x, viewport.x + padding.x + 1}),
+				std::max({VideoMinHeight, controls.y, viewport.y + padding.y + 1}));
 }
 
 Size WorkspaceLayout::GetRequestedWorkspaceSize(Size viewport) const {

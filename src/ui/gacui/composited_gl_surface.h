@@ -27,6 +27,8 @@ struct CompositedGlTarget {
 struct CompositedGlLayout {
 	int width = 0;
 	int height = 0;
+	double logical_width = 0.0;
+	double logical_height = 0.0;
 	double scale_x = 1.0;
 	double scale_y = 1.0;
 	bool operator==(CompositedGlLayout const&) const = default;

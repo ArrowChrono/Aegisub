@@ -1,6 +1,10 @@
 #include "composited_video_surface.h"
 
 #include "composited_gl_surface.h"
+#include "gl_wrap.h"
+#include "video_overlay_draw_context_opengl.h"
+#include "video_render_packet.h"
+#include "visual_tool_render_snapshot.h"
 #include "source_frame.h"
 #include "subtitle_overlay.h"
 #include "translation_service.h"
@@ -93,6 +97,10 @@ class CompositedVideoSurface::Impl final {
 	std::unique_ptr<IVideoRenderer> renderer;
 	std::unique_ptr<OpenGLVideoRenderer> overlay_renderer;
 	CompositedVideoSurfaceSnapshot snapshot;
+	std::optional<VideoRenderPacket> uploaded_source;
+	std::shared_ptr<const VisualToolRenderSnapshot> visual_tool_snapshot;
+	std::shared_ptr<const VisualToolRenderSnapshot> rendered_visual_tool_snapshot;
+	int rendered_frame_number = -1;
 	double source_aspect = 0.0;
 	double aspect_override = 0.0;
 	double zoom = 0.0;
@@ -148,6 +156,28 @@ class CompositedVideoSurface::Impl final {
 		return layout.viewport_width <= maximum_viewport[0] && layout.viewport_height <= maximum_viewport[1];
 	}
 
+	[[nodiscard]] bool CanReuseSource(VideoRenderPacket const& packet) const {
+		if (!uploaded_source || !packet.allow_source_frame_upload_reuse || !uploaded_source->allow_source_frame_upload_reuse ||
+			packet.frame_number != uploaded_source->frame_number || packet.delivery_version.provider != uploaded_source->delivery_version.provider ||
+			(!packet.source_frame_storage && !packet.source_frame_owner) ||
+			packet.source_frame_storage != uploaded_source->source_frame_storage || packet.source_frame_owner != uploaded_source->source_frame_owner)
+			return false;
+		auto const& current = packet.source_frame;
+		auto const& previous = uploaded_source->source_frame;
+		auto const& geometry = current.geometry;
+		auto const& old_geometry = previous.geometry;
+		return current.output_mode == previous.output_mode && current.pixel_format == previous.pixel_format &&
+			   current.width == previous.width && current.height == previous.height && current.flipped == previous.flipped &&
+			   current.plane_count == previous.plane_count && SourceFrameFormatInfoEquals(current.format_info, previous.format_info) &&
+			   current.planes[0].data == previous.planes[0].data && current.planes[0].stride == previous.planes[0].stride &&
+			   current.planes[0].width == previous.planes[0].width && current.planes[0].height == previous.planes[0].height &&
+			   geometry.storage_width == old_geometry.storage_width && geometry.storage_height == old_geometry.storage_height &&
+			   geometry.visible_rect.x == old_geometry.visible_rect.x && geometry.visible_rect.y == old_geometry.visible_rect.y &&
+			   geometry.visible_rect.width == old_geometry.visible_rect.width && geometry.visible_rect.height == old_geometry.visible_rect.height &&
+			   geometry.rotation == old_geometry.rotation && geometry.display_vflip == old_geometry.display_vflip &&
+			   geometry.pixel_aspect_ratio == old_geometry.pixel_aspect_ratio;
+	}
+
 	void Render(CompositedGlTarget const& target) {
 		auto const aspect = AspectRatio();
 		if (fit_viewport && (snapshot.width != target.width || snapshot.height != target.height))
@@ -179,7 +209,23 @@ class CompositedVideoSurface::Impl final {
 				DrawOverscanLayer(viewport, aspect > 1.75 ? .035f : .033f, .035f, monitor_scale_x, monitor_scale);
 				glDisable(GL_BLEND);
 			}
+			if (visual_tool_snapshot) {
+				legacy_gl::ResetCompatibilityState();
+				glViewport(0, 0, target.width, target.height);
+				glMatrixMode(GL_PROJECTION);
+				glLoadIdentity();
+				glOrtho(0.0, snapshot.logical_width, snapshot.logical_height, 0.0, -1.0, 1.0);
+				glMatrixMode(GL_MODELVIEW);
+				glLoadIdentity();
+				glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+				OpenGLWrapper gl;
+				OpenGLVideoOverlayDrawContext draw(gl);
+				visual_tool_snapshot->Draw(draw);
+				glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+			}
 		}
+		rendered_visual_tool_snapshot = visual_tool_snapshot;
+		rendered_frame_number = snapshot.frame_number;
 	}
 
 	public:
@@ -194,7 +240,7 @@ class CompositedVideoSurface::Impl final {
 												 std::terminate();
 											 overlay_renderer.reset();
 											 renderer.reset(); },
-																				 .prepare = [this](CompositedGlLayout const& layout) { monitor_scale_x = layout.scale_x; monitor_scale = layout.scale_y; dpi_scale = scale_with_dpi ? monitor_scale : 1.0; },
+																				 .prepare = [this](CompositedGlLayout const& layout) { snapshot.logical_width = layout.logical_width; snapshot.logical_height = layout.logical_height; monitor_scale_x = layout.scale_x; monitor_scale = layout.scale_y; dpi_scale = scale_with_dpi ? monitor_scale : 1.0; },
 																			 },
 														std::move(report_error));
 		surface->WithCurrentContext([this] {
@@ -204,7 +250,7 @@ class CompositedVideoSurface::Impl final {
 		});
 	}
 
-	void Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay) {
+	void Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay, bool reuse_source = false) {
 		surface->Invalidate();
 		if (!frame.IsValid() || frame.pixel_format != SourceFramePixelFormat::Bgra8 || frame_number < 0)
 			throw std::invalid_argument("Composited video requires a valid BGRA frame and nonnegative index");
@@ -225,9 +271,13 @@ class CompositedVideoSurface::Impl final {
 				overlay_renderer = std::make_unique<OpenGLVideoRenderer>(false, true, false);
 			}
 			try {
-				renderer->UploadFrame(frame);
+				if (!reuse_source) {
+					renderer->UploadFrame(frame);
+					++snapshot.source_upload_count;
+				}
 				overlay_renderer->UploadFrame(frame);
 				overlay_renderer->UploadOverlay(overlay);
+				++snapshot.overlay_upload_count;
 				if (snapshot.renderer_backend.empty()) {
 					snapshot.renderer_backend = renderer->GetDebugName();
 					std::ranges::transform(snapshot.renderer_backend, snapshot.renderer_backend.begin(),
@@ -236,6 +286,8 @@ class CompositedVideoSurface::Impl final {
 			}
 			catch (...) {
 				snapshot.frame_number = -1;
+				uploaded_source.reset();
+				visual_tool_snapshot.reset();
 				renderer->Reset();
 				overlay_renderer->Reset();
 				throw;
@@ -251,6 +303,30 @@ class CompositedVideoSurface::Impl final {
 		source_height = GetSourceFrameDisplayOutputRect(frame.geometry).height;
 		if (source_height <= 0)
 			source_height = frame.height;
+		if (!reuse_source)
+			uploaded_source.reset();
+		visual_tool_snapshot.reset();
+	}
+
+	void Present(VideoRenderPacket const& packet, std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot) {
+		bool const reuse_source = CanReuseSource(packet);
+		Present(packet.source_frame, packet.frame_number, packet.has_subtitle_overlay ? &packet.subtitle_overlay : nullptr, reuse_source);
+		if (!reuse_source) {
+			uploaded_source = packet;
+			uploaded_source->subtitle_overlay_storage.reset();
+			uploaded_source->subtitle_overlay = {};
+			uploaded_source->has_subtitle_overlay = false;
+			uploaded_source->composited_frame_storage.reset();
+			uploaded_source->visual_tool_snapshot.reset();
+		}
+		visual_tool_snapshot = std::move(displayed_snapshot);
+	}
+
+	void SetVisualToolSnapshot(std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot) {
+		if (visual_tool_snapshot == displayed_snapshot)
+			return;
+		visual_tool_snapshot = std::move(displayed_snapshot);
+		surface->Invalidate();
 	}
 
 	bool TrySetZoom(double value, bool use_dpi) {
@@ -348,6 +424,10 @@ class CompositedVideoSurface::Impl final {
 		if (renderer)
 			surface->WithCurrentContext([this] { renderer->Reset(); overlay_renderer->Reset(); });
 		snapshot.frame_number = -1;
+		uploaded_source.reset();
+		visual_tool_snapshot.reset();
+		rendered_visual_tool_snapshot.reset();
+		rendered_frame_number = -1;
 		content_transform = {};
 		source_aspect = 0;
 		source_height = 0;
@@ -361,9 +441,14 @@ class CompositedVideoSurface::Impl final {
 		result.content_transform = content_transform;
 		result.width = state.width;
 		result.height = state.height;
+		result.scale_x = monitor_scale_x;
+		result.scale_y = monitor_scale;
+
 		result.upload_revision = state.content_revision;
 		result.drawn_revision = state.drawn_revision;
-		result.drawn_frame_number = state.drawn_revision == state.content_revision ? result.frame_number : -1;
+		bool const drawn = !state.failed && state.visible && state.drawn_revision == state.content_revision;
+		result.drawn_frame_number = drawn ? rendered_frame_number : -1;
+		result.drawn_visual_tool_snapshot = drawn && rendered_frame_number >= 0 ? rendered_visual_tool_snapshot : nullptr;
 		result.present_count = state.present_count;
 		result.visible = state.visible;
 		result.failed = state.failed;
@@ -497,6 +582,8 @@ CompositedVideoSurface::CompositedVideoSurface(GuiWindow& window, GuiBoundsCompo
 	: impl(std::make_unique<Impl>(window, composition, std::move(report_error), renderer_backend)) {}
 CompositedVideoSurface::~CompositedVideoSurface() = default;
 void CompositedVideoSurface::Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay) { impl->Present(frame, frame_number, overlay); }
+void CompositedVideoSurface::Present(VideoRenderPacket const& packet, std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot) { impl->Present(packet, std::move(displayed_snapshot)); }
+void CompositedVideoSurface::SetVisualToolSnapshot(std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot) { impl->SetVisualToolSnapshot(std::move(displayed_snapshot)); }
 void CompositedVideoSurface::RebindWindow(GuiWindow& window) { impl->RebindWindow(window); }
 void CompositedVideoSurface::ZoomContent(double zoom, double x, double y) { impl->ZoomContent(zoom, x, y); }
 void CompositedVideoSurface::PanContent(double dx, double dy) { impl->PanContent(dx, dy); }

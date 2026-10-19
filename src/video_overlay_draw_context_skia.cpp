@@ -21,12 +21,12 @@
 
 namespace {
 #ifdef AEGISUB_WITH_SKIA_VIDEO_TOOLS
-SkColor ToSkColor(wxColour const& colour, float alpha) {
+SkColor ToSkColor(agi::Color const& colour, float alpha) {
 	return SkColorSetARGB(
-		static_cast<U8CPU>(std::clamp(alpha, 0.0f, 1.0f) * colour.Alpha()),
-		colour.Red(),
-		colour.Green(),
-		colour.Blue());
+		static_cast<U8CPU>(std::clamp(alpha, 0.0f, 1.0f) * (255 - colour.a)),
+		colour.r,
+		colour.g,
+		colour.b);
 }
 #endif
 }
@@ -38,13 +38,13 @@ SkiaVideoOverlayDrawContext::SkiaVideoOverlayDrawContext(SkCanvas &canvas, SkCan
 , device_scale(std::max(1.0f, device_scale)) {
 }
 
-void SkiaVideoOverlayDrawContext::SetLineColour(wxColour const& colour, float alpha, int width) {
+void SkiaVideoOverlayDrawContext::SetLineColour(agi::Color const& colour, float alpha, int width) {
 	line_colour = colour;
 	line_alpha = alpha;
 	line_width = width;
 }
 
-void SkiaVideoOverlayDrawContext::SetFillColour(wxColour const& colour, float alpha) {
+void SkiaVideoOverlayDrawContext::SetFillColour(agi::Color const& colour, float alpha) {
 	fill_colour = colour;
 	fill_alpha = alpha;
 }
@@ -286,7 +286,7 @@ void SkiaVideoOverlayDrawContext::DrawTriangle(Vector2D p1, Vector2D p2, Vector2
 #endif
 }
 
-wxSize SkiaVideoOverlayDrawContext::MeasureText(std::string const& value, VideoOverlayTextStyle const& style) {
+VideoOverlayTextExtent SkiaVideoOverlayDrawContext::MeasureText(std::string const& value, VideoOverlayTextStyle const& style) {
 	return text_cache.MeasureText(value, style);
 }
 
@@ -294,7 +294,7 @@ void SkiaVideoOverlayDrawContext::DrawText(std::string const& value, int x, int 
 #ifdef AEGISUB_WITH_SKIA_VIDEO_TOOLS
 	if (invert && invert_canvas) {
 		VideoOverlayTextStyle invert_style = style;
-		invert_style.colour = *wxWHITE;
+		invert_style.colour = agi::Color{255, 255, 255};
 		text_cache.DrawText(*invert_canvas, value, x, y, invert_style);
 		return;
 	}

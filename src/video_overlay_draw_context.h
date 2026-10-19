@@ -9,15 +9,29 @@
 #include <string>
 #include <vector>
 
-#include <wx/colour.h>
-#include <wx/gdicmn.h>
+#include <libaegisub/color.h>
+
+inline agi::Color VideoOverlayColourFromRgb(unsigned long rgb) {
+	return {static_cast<unsigned char>(rgb), static_cast<unsigned char>(rgb >> 8), static_cast<unsigned char>(rgb >> 16)};
+}
+
+struct VideoOverlayTextExtent {
+	int width = 0;
+	int height = 0;
+
+	VideoOverlayTextExtent() = default;
+	VideoOverlayTextExtent(int width, int height) : width(width), height(height) {}
+	[[nodiscard]] int GetWidth() const { return width; }
+	[[nodiscard]] int GetHeight() const { return height; }
+	bool operator==(VideoOverlayTextExtent const&) const = default;
+};
 
 struct VideoOverlayTextStyle {
 	std::string face;
 	int size = 12;
 	bool bold = false;
 	bool italic = false;
-	wxColour colour = *wxWHITE;
+	agi::Color colour{255, 255, 255};
 	bool outline = true;
 };
 
@@ -25,8 +39,8 @@ class VideoOverlayDrawContext {
 public:
 	virtual ~VideoOverlayDrawContext() = default;
 
-	virtual void SetLineColour(wxColour const& colour, float alpha = 1.0f, int width = 1) = 0;
-	virtual void SetFillColour(wxColour const& colour, float alpha = 1.0f) = 0;
+	virtual void SetLineColour(agi::Color const& colour, float alpha = 1.0f, int width = 1) = 0;
+	virtual void SetFillColour(agi::Color const& colour, float alpha = 1.0f) = 0;
 	virtual void SetInvert() = 0;
 	virtual void ClearInvert() = 0;
 
@@ -39,6 +53,6 @@ public:
 	virtual void DrawCircle(Vector2D center, float radius) = 0;
 	virtual void DrawTriangle(Vector2D p1, Vector2D p2, Vector2D p3) = 0;
 
-	virtual wxSize MeasureText(std::string const& text, VideoOverlayTextStyle const& style) = 0;
+	virtual VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) = 0;
 	virtual void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) = 0;
 };

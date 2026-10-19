@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'visual-tools', 'visual-edit-document', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateSet('opengl', 'libplacebo')] [string] $VideoRenderer = 'opengl',
@@ -16,7 +16,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (($ExpectBackendFailure -or $RetireLostContext -or $VideoRenderer -ne 'opengl') -and $Suite -ne 'video') { throw 'Renderer variants require the video suite.' }
+if (($ExpectBackendFailure -or $RetireLostContext) -and $Suite -ne 'video') { throw 'Renderer failure injection requires the video suite.' }
+if ($VideoRenderer -ne 'opengl' -and $Suite -notin @('video', 'visual-tools')) { throw 'Renderer variants require the video or visual-tools suite.' }
 if ($ExpectBackendFailure -and ($VideoRenderer -ne 'libplacebo' -or $RetireLostContext)) { throw 'Unavailable-backend validation requires libplacebo without context-retirement injection.' }
 
 $repo = (Get-Location).Path
@@ -66,9 +67,11 @@ if (!$Worker) {
         $start.ArgumentList.Add($FixtureDirectory)
     }
     if ($SceneChange) { $start.ArgumentList.Add('-SceneChange') }
-    if ($Suite -eq 'video') {
+    if ($Suite -in @('video', 'visual-tools')) {
         $start.ArgumentList.Add('-VideoRenderer'); $start.ArgumentList.Add($VideoRenderer)
         $start.Environment['AEGISUB_GACUI_VIDEO_RENDERER'] = $VideoRenderer
+    }
+    if ($Suite -eq 'video') {
         $null = $start.Environment.Remove('AEGISUB_GACUI_VIDEO_EXPECT_BACKEND_FAILURE')
         if ($ExpectBackendFailure) { $start.Environment['AEGISUB_GACUI_VIDEO_EXPECT_BACKEND_FAILURE'] = '1' }
         $null = $start.Environment.Remove('AEGISUB_GACUI_VIDEO_RETIRE_LOST_CONTEXT')
@@ -81,7 +84,7 @@ if (!$Worker) {
     $start.Environment['USERPROFILE'] = Join-Path $RunDirectory 'profile'
     $start.Environment['TEMP'] = Join-Path $RunDirectory 'temp'
     $start.Environment['TMP'] = Join-Path $RunDirectory 'temp'
-    if ($Suite -in @('video', 'media-commands')) {
+    if ($Suite -in @('video', 'media-commands', 'visual-tools')) {
         $start.Environment['AEGISUB_OPENGL_FORCE_COMPATIBILITY_PIPELINE'] = $(if ($CompatibilityPipeline) { '1' } else { '0' })
     }
     $process = [Diagnostics.Process]::new()
@@ -414,6 +417,8 @@ try {
         'PASS WorkspaceEditorAreaPreferenceCoordinatesOriginalAndWrappedCommands',
         'PASS WorkspaceNativeRegisteredToolbarRoutesShareGuardsAndCommitEffects',
         'PASS WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership',
+        'PASS WorkspaceNativeXmlVisualToolsSelectModesToggleMoveAndUndo',
+        'PASS WorkspaceVisualToolsSynchronizeEditorGridSelectionAndPreserveDraft',
         'PASS WorkspaceNativeSingleChoiceInitialMinimumSurvivesDpiConversion',
         'PASS WorkspaceNativeSingleChoiceScrollReopenAndCompletion',
         'PASS WorkspaceNativeVideoToolbarStepsAndCommittedBoundariesPreserveDraft',
@@ -610,7 +615,35 @@ try {
         'PASS TimingControlsRenderFrameBoundariesAndPersistSnappedTiming',
         'PASS TimingControlsTimeByFrameAndFallBackWithoutMedia',
         'STATUS passed'
+    ) } elseif ($Suite -eq 'visual-edit-document') { @(
+        'PASS VisualFeatureSelectionPublishesOneNormalizedBookmark',
+        'PASS VisualEditCommitsMultipleRowsAsOneUndoEntry',
+        'PASS VisualEditRejectsStaleAndDuplicateBatchesAtomically',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'visual-tools') { @(
+        'PASS VisualToolsNativeMixedDragCommitsOneUndoAndRendersHandles',
+        'PASS VisualToolsNativeStyledFallbackUsesAlignmentAndDialogueMargins',
+        'PASS VisualToolsNativeMixedMotionDoubleClickKeepsCanonicalHandlesAndHistory',
+        'PASS VisualToolsNativeRectClipPreservesInverseAndOneUndo',
+        'PASS VisualToolsPanZoomAndSimulatedFractionalDpiKeepHitTestingAligned',
+        'PASS VisualToolsMixedTagReturnPreservesNormalizationAndExactUndo',
+        'PASS VisualToolsReturnToOriginRestoresLivePreviewWithoutHistory',
+        'PASS VisualToolsCaptureLossSwitchAndStaleDocumentRetireDrafts',
+        'PASS VisualToolsSubtitleRebindFinishesCapturedGestureBeforeSessionReset',
+        'PASS VisualToolsFinalAcknowledgementSurvivesSurfaceInvalidation',
+        'PASS VisualToolsFailedAndCancelledOpenPreserveOldHandles',
+        'PASS VisualToolsContinuousMultilinePreviewUsesIncrementalUpdatesAndCachedSource',
+        'STATUS passed'
     ) } elseif ($Suite -eq 'video-session') { @(
+        'PASS VideoSessionVisualPreviewCommitsFinalSnapshotWithoutSourceRedecode',
+        'PASS VideoSessionVisualPreviewCancellationRestoresCommittedPixels',
+        'PASS VideoSessionVisualPreviewStaleEditPreservesNewerCommittedPixels',
+        'PASS VideoSessionVisualPreviewStructuralReplacementRestoresCurrentRows',
+        'PASS VideoSessionVisualPreviewResumesAfterClearingSubtitles',
+        'PASS VideoSessionVisualPreviewRejectsInvalidBatchAtomically',
+        'PASS VideoSessionVisualPreviewCumulativeOmissionsRestoreCommittedPixels',
+        'PASS VideoSessionVisualPreviewRetiresDraftOnCloseAndReplacement',
+        'PASS VideoSessionVisualPreviewTerminalDiscardRestoresOwnedBaselineWithoutPublication',
         'PASS VideoSessionRawFramesFeedColorPicking',
         'PASS VideoSessionSelectsRealY4MFactoryAndSeeksDecodedPixels',
         'PASS VideoSessionSelectsFFmpegSourceAndSeeksRealAviContainer',
@@ -643,12 +676,12 @@ try {
     ) }
     if ($Suite -eq 'video' -and $ExpectBackendFailure) { $expected = @('PASS CompositedSurfaceRejectsUnavailableBackend', 'STATUS passed') }
     if ($Suite -eq 'video-session' -and $SceneChange) {
-        $expected = @($expected[0..11]) + @(
+        $expected = @($expected[0..20]) + @(
             'PASS VideoSessionSceneChangeFrozenRequestStagingProgressAndCacheReuse',
             'PASS VideoSessionSceneChangeCancellationManualOwnershipAndPublicationFailurePreserveCache',
             'PASS VideoSessionSceneChangeConfirmationCancelReplacementShutdownAndLateReplies',
             'PASS VideoSessionSceneChangeSourceReplacementAndShutdownWhileScanning'
-        ) + @($expected[12..13])
+        ) + @($expected[21..22])
     }
     if (($lines -join "`n") -cne ($expected -join "`n")) {
         throw 'The process did not report every expected smoke assertion exactly once in order.'

@@ -560,7 +560,8 @@ class EditorWindow {
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);
 	void SetAlignToVideoCallbacks(std::function<void()> execute, std::function<bool()> enabled);
 	[[nodiscard]] bool CanAlignToVideoInput() const;
-	void RefreshAfterVideoAlignment();
+	[[nodiscard]] bool CanVisualEditInput() const;
+	void RefreshAfterVideoAlignment(bool selection_changed = false);
 	void SetStopVideoCallback(std::function<void()> callback) { stop_video = std::move(callback); }
 	// Mounts the video pane's pick operations for a double-clicked colour button.
 	// The standalone edit box has none, and its buttons say so instead of going

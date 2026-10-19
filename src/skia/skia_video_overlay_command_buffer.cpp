@@ -9,13 +9,13 @@
 
 namespace {
 struct SetLineColourCommand {
-	wxColour colour;
+	agi::Color colour;
 	float alpha = 1.0f;
 	int width = 1;
 };
 
 struct SetFillColourCommand {
-	wxColour colour;
+	agi::Color colour;
 	float alpha = 1.0f;
 };
 
@@ -72,7 +72,7 @@ struct DrawTextCommand {
 	int x = 0;
 	int y = 0;
 	VideoOverlayTextStyle style;
-	wxSize measured;
+	VideoOverlayTextExtent measured;
 };
 
 using Command = std::variant<
@@ -89,11 +89,8 @@ using Command = std::variant<
 	DrawTriangleCommand,
 	DrawTextCommand>;
 
-bool SameColour(wxColour const& left, wxColour const& right) noexcept {
-	return left.Red() == right.Red()
-		&& left.Green() == right.Green()
-		&& left.Blue() == right.Blue()
-		&& left.Alpha() == right.Alpha();
+bool SameColour(agi::Color const& left, agi::Color const& right) noexcept {
+	return left.r == right.r && left.g == right.g && left.b == right.b && left.a == right.a;
 }
 
 bool SamePoint(Vector2D left, Vector2D right) noexcept {
@@ -542,14 +539,14 @@ SkiaVideoOverlayCommandBuffer SkiaVideoOverlayRecorder::TakeBuffer() noexcept {
 	return std::move(buffer);
 }
 
-void SkiaVideoOverlayRecorder::SetLineColour(wxColour const& colour, float alpha, int width) {
+void SkiaVideoOverlayRecorder::SetLineColour(agi::Color const& colour, float alpha, int width) {
 	line_colour = colour;
 	line_alpha = alpha;
 	line_width = width;
 	buffer.impl->commands.emplace_back(SetLineColourCommand { colour, alpha, width });
 }
 
-void SkiaVideoOverlayRecorder::SetFillColour(wxColour const& colour, float alpha) {
+void SkiaVideoOverlayRecorder::SetFillColour(agi::Color const& colour, float alpha) {
 	fill_colour = colour;
 	fill_alpha = alpha;
 	buffer.impl->commands.emplace_back(SetFillColourCommand { colour, alpha });
@@ -711,10 +708,10 @@ void SkiaVideoOverlayRecorder::DrawTriangle(Vector2D p1, Vector2D p2, Vector2D p
 	buffer.impl->IncludeContentBounds(invert, bounds);
 }
 
-wxSize SkiaVideoOverlayRecorder::MeasureText(
+VideoOverlayTextExtent SkiaVideoOverlayRecorder::MeasureText(
 	std::string const& text,
 	VideoOverlayTextStyle const& style) {
-	return text_measurer ? text_measurer(text, style) : wxSize{};
+	return text_measurer ? text_measurer(text, style) : VideoOverlayTextExtent{};
 }
 
 void SkiaVideoOverlayRecorder::DrawText(
@@ -722,9 +719,9 @@ void SkiaVideoOverlayRecorder::DrawText(
 	int x,
 	int y,
 	VideoOverlayTextStyle const& style) {
-	wxSize const measured = MeasureText(text, style);
+	VideoOverlayTextExtent const measured = MeasureText(text, style);
 	buffer.impl->commands.emplace_back(DrawTextCommand { text, x, y, style, measured });
-	if (!invert && !style.outline && style.colour.Alpha() == 0)
+	if (!invert && !style.outline && style.colour.a == 255)
 		return;
 	SkiaOverlayLogicalBounds bounds;
 	float const outline = style.outline ? 2.0f : 0.0f;

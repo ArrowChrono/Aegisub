@@ -5,6 +5,7 @@ add_library(aegisub_gacui_host STATIC
     row_clipboard.cpp
     paste_over_dialog.cpp
     subtitle_document.cpp
+    subtitle_document_visual_edit.cpp
     discord_presence_session.cpp
     periodic_autosave.cpp
     save_every_change.cpp
@@ -296,6 +297,9 @@ set_target_properties(aegisub_gacui_jump_layout PROPERTIES
 add_library(aegisub_gacui_video_surface STATIC
     video_jump_dialog.cpp
     composited_video_surface.cpp
+    video_visual_tools.cpp
+    ../../gl_wrap.cpp
+    ../../video_overlay_draw_context_opengl.cpp
     video_color_zoom.cpp
     video_window.cpp
     video_slider_keyframes.cpp

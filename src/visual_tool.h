@@ -90,6 +90,7 @@ class VisualToolBase {
 
 	/// Called when the file changes and the tool needs to resync from script state
 	virtual void OnFileChanged() { DoRefresh(); }
+	virtual void OnFileChanged(int, AssDialogue const *) { OnFileChanged(); }
 	/// Transient tools can request a refresh for external commits which the
 	/// generic active/displayed-line filter would otherwise ignore.
 	virtual bool ShouldRefreshOnAnyExternalCommit() const { return false; }

@@ -973,6 +973,80 @@ void PlaybackSmoke::DetachedVideoLifecycle() {
 	Require(workspace->MediaCommands().Execute("video/play") && secondary->GetOpening() && workspace->IsVideoDetached(), "Playing hidden detached video did not reveal its existing host");
 	WaitFrame(1);
 	Draw(1);
+	auto *layout = dynamic_cast<WorkspaceLayout *>(workspace->Editor().GetTextEditor()->GetParent()->GetParent());
+	Require(layout, "Tiny detached video lost its compiled layout ancestor");
+	auto const panel = layout->GetVideoPanelView();
+	auto& owner = workspace->Video().GetWindow();
+	Require(&owner == secondary && owner.GetOpening() && owner.GetNativeWindow(), "Tiny detached rail has the wrong native owner");
+	std::ofstream geometry("playback-detached-rail.tsv");
+	geometry << "mode\tcontrol\tclient\tbounds\teffective_clip\tvisible\tenabled\n";
+	auto require_rail = [&](std::size_t mode) {
+		auto const client = owner.GetNativeWindow()->Convert(owner.GetNativeWindow()->GetClientSize());
+		auto const host_min = owner.GetGraphicsHost()->GetMainComposition()->GetCachedMinSize();
+		auto const content_min = panel.content->GetBoundsComposition()->GetCachedMinSize();
+		geometry << "minimum\t" << mode << "\thost=" << host_min.x << ',' << host_min.y << "\tcontent=" << content_min.x << ',' << content_min.y << '\n'
+				 << std::flush;
+		std::string clipped;
+		auto contained = [&](char const *name, GuiControl *control) {
+			Require(control, "Tiny detached XML control is missing");
+			auto *composition = control->GetBoundsComposition();
+			auto const bounds = composition->GetGlobalBounds();
+			auto clip = bounds;
+			for (auto *ancestor = composition->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
+				auto const area = ancestor->GetGlobalBounds();
+				auto const margin = ancestor->GetInternalMargin();
+				clip.x1 = std::max(clip.x1, area.x1 + margin.left);
+				clip.y1 = std::max(clip.y1, area.y1 + margin.top);
+				clip.x2 = std::min(clip.x2, area.x2 - margin.right);
+				clip.y2 = std::min(clip.y2, area.y2 - margin.bottom);
+			}
+			clip.x1 = std::max(clip.x1, vl::vint{0});
+			clip.y1 = std::max(clip.y1, vl::vint{0});
+			clip.x2 = std::min(clip.x2, client.x);
+			clip.y2 = std::min(clip.y2, client.y);
+			geometry << mode << '\t' << name << '\t' << client.x << ',' << client.y << '\t'
+					 << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\t'
+					 << clip.x1 << ',' << clip.y1 << ',' << clip.x2 << ',' << clip.y2 << '\t'
+					 << control->GetVisible() << '\t' << control->GetEnabled() << '\n'
+					 << std::flush;
+			if (clipped.empty() && (control->GetRelatedControlHost() != &owner || !control->GetVisible() || !composition->GetEventuallyVisible() ||
+									bounds.Width() <= 0 || bounds.Height() <= 0 || clip != bounds))
+				clipped = name;
+			return bounds;
+		};
+		std::array<Rect, 3> main;
+		for (std::size_t index = 0; index < main.size(); ++index) {
+			main[index] = contained(index == 0 ? "none" : index == 1 ? "drag"
+																	 : "clip",
+									panel.visual_tools[index]);
+			Require(panel.visual_tools[index]->GetEnabled() && panel.visual_tools[index]->GetSelected() == (index == mode), "Tiny detached main rail lost its enabled or selected state");
+		}
+		for (auto const& [name, control] : std::array<std::pair<char const *, GuiControl *>, 6>{
+				 std::pair{"play", panel.play}, {"play-line", panel.play_line}, {"stop", panel.stop}, {"seek", panel.seek}, {"zoom", panel.zoom}, {"viewport", panel.image_scroll}})
+			contained(name, control);
+		bool const drag = mode == 1;
+		Require(panel.visual_move && panel.visual_move->GetVisible() == drag, "Tiny detached Drag subtool visibility differs from mode");
+		auto const subtool = drag ? contained("move-position", panel.visual_move) : Rect();
+		Require(static_cast<bool>(geometry), "Could not retain tiny detached rail geometry");
+		Require(clipped.empty(), "Tiny detached control is not fully visible through its actual ancestor/native-client clip: " + clipped);
+		Require(main[0].x1 == main[1].x1 && main[1].x1 == main[2].x1 && main[0].x2 == main[1].x2 && main[1].x2 == main[2].x2 &&
+					main[1].y1 == main[0].y2 + 2 && main[2].y1 == main[1].y2 + 2,
+				"Tiny detached main rail lost its exact vertical order or spacing");
+		auto const viewport = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
+		Require(viewport.x1 == main[2].x2 + 2 && viewport.y1 == main[0].y1 && (!drag || (subtool.x1 == main[2].x1 && subtool.x2 == main[2].x2 && subtool.y1 >= main[2].y2 + 2 && subtool.y2 == viewport.y2)),
+				"Tiny detached rail does not preserve the adjacent viewport and separate bottom Drag action");
+	};
+	require_rail(0);
+	native_click(secondary_io, panel.visual_tools[1]);
+	Draw(1);
+	Require(workspace->Video().GetVisualTool() == VideoVisualTool::Drag, "Tiny detached native Drag input did not select its mode");
+	require_rail(1);
+	native_click(secondary_io, panel.visual_tools[0]);
+	Draw(1);
+	Require(workspace->Video().GetVisualTool() == VideoVisualTool::None && document.Revision() == revision && document.SelectedRows() == selected &&
+				workspace->Video().Snapshot().source_generation == source.source_generation,
+			"Tiny detached mode input did not restore None without changing document or source ownership");
+	require_rail(0);
 	timers->Fire();
 	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
 	auto native_handle = native->GetWindowHandle();

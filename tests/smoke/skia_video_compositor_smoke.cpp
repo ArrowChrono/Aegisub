@@ -315,7 +315,7 @@ std::vector<unsigned char> RenderLineBatchScenario(
 		text_cache,
 		scenario.device_scale);
 	draw_context.SetLineColour(
-		wxColour(28, 190, 235),
+		agi::Color(28, 190, 235),
 		160.0f / 255.0f,
 		scenario.line_width);
 	if (scenario.invert_target)

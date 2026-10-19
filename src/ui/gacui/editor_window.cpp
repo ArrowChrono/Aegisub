@@ -588,6 +588,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		timing_inputs.push_back(std::make_unique<TimingTextInput>(*control, [this] { return time_display_mode; }, [this] { return !suppress_command_char; }));
 	Listen(start_editor->TextChanged, changed);
 	Listen(end_editor->TextChanged, changed);
+	Listen(duration_editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		if (!updating_editor)
+			NotifyCommandChanged();
+	});
 	for (auto *control : {start_editor, end_editor}) {
 		Listen(control->GetFocusableComposition()->GetEventReceiver()->keyDown,
 			   [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
@@ -926,8 +930,13 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 			CommitMetadataField(edit);
 		});
 	};
-	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]})
+	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]}) {
 		Listen(control->GetFocusableComposition()->GetEventReceiver()->keyDown, commit_text);
+		Listen(control->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			if (!updating_metadata)
+				NotifyCommandChanged();
+		});
+	}
 
 	// wx's spin controls carry wxSP_ARROW_KEYS and commit on the spinctrl event, so
 	// an arrow key steps the value and writes it at once rather than waiting for
@@ -1907,6 +1916,11 @@ bool EditorWindow::CanAlignToVideoInput() const {
 	return !loader.IsLoading() && document.ActiveLine() && !HasUncommittableInput() && !HasDraft();
 }
 
+bool EditorWindow::CanVisualEditInput() const {
+	auto const *line = document.ActiveLine();
+	return !loader.IsLoading() && line && !HasPendingEdits() &&
+		   duration_editor->GetText() == FormatDurationValue(line->Start.GetMillisecond(), line->End.GetMillisecond());
+}
 bool EditorWindow::CanRunAutomation() const {
 	return document.HasDocument() && !loader.IsLoading() && !HasUncommittableInput() && !HasDraft();
 }
@@ -1950,12 +1964,12 @@ std::pair<int, int> EditorWindow::GetAutomationSelection() const {
 	return {count(selection.selection_start), count(selection.selection_end)};
 }
 
-void EditorWindow::RefreshAfterVideoAlignment() {
+void EditorWindow::RefreshAfterVideoAlignment(bool selection_changed) {
 	refreshing_rows = true;
 	auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
-	grid->RefreshRows(false);
+	grid->RefreshRows(selection_changed);
 	LoadEditor();
-	RefreshState(false);
+	RefreshState(selection_changed);
 }
 
 void EditorWindow::RefreshGridFrameHighlight() {

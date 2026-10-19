@@ -14,42 +14,11 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
-/// @file visual_tool_clip.h
-/// @see visual_tool_clip.cpp
-/// @ingroup visual_ts
-///
+#pragma once
 
-#include "visual_feature.h"
-#include "visual_tool.h"
+#include "visual_tool_edit_adapter.h"
 
-/// VisualDraggableFeature with siblings
-struct ClipCorner final : public VisualDraggableFeature {
-	ClipCorner *horiz = nullptr; ///< Other corner on this corner's horizontal line
-	ClipCorner *vert = nullptr;  ///< Other corner on this corner's vertical line
-	ClipCorner() { type = DRAG_SMALL_CIRCLE; }
-};
-
-class VisualToolClip final : public VisualTool<ClipCorner> {
-	Vector2D cur_1;
-	Vector2D cur_2;
-
-	bool inverse = false; ///< Is this currently in iclip mode?
-
-	bool InitializeHold() override;
-	void UpdateHold() override;
-	void CommitHold();
-
-	void DoRefresh() override;
-	void SetFeaturePositions();
-
-	bool InitializeDrag(ClipCorner *feature) override { return true; }
-	void UpdateDrag(ClipCorner *feature) override;
-
-	void Draw() override;
-	bool SupportsOverlayContext() const override { return true; }
-	void DrawOverlay(VideoOverlayDrawContext &context) override;
-	std::shared_ptr<const VisualToolRenderSnapshot> CaptureRenderSnapshot(
-		std::shared_ptr<const VisualToolRenderContext> const& context) const override;
-public:
+class VisualToolClip final : public VisualToolEditAdapter {
+	public:
 	VisualToolClip(VideoDisplay *parent, agi::Context *context);
 };

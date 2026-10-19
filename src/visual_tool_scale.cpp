@@ -87,12 +87,12 @@ void DrawScaleOverlay(VideoOverlayDrawContext &context, ScaleOverlayState const&
 	Vector2D const y_p1(-scale_half_length.X(), minor_dim_offset);
 	Vector2D const y_p2(scale_half_length.X(), minor_dim_offset);
 
-	context.SetLineColour(line_color_primary, 1.f, 2);
+	context.SetLineColour(from_wx(line_color_primary), 1.f, 2);
 	video_overlay_helpers::DrawProjectedLine(context, x_p1, x_p2, base_point, overlay_scale, state.rx, state.ry, state.rz, state.perspective_z_scale);
 	video_overlay_helpers::DrawProjectedLine(context, y_p1, y_p2, base_point, overlay_scale, state.rx, state.ry, state.rz, state.perspective_z_scale);
 
-	context.SetLineColour(line_color_secondary, 1.f, 1);
-	context.SetFillColour(highlight_color, 0.3f);
+	context.SetLineColour(from_wx(line_color_secondary), 1.f, 1);
+	context.SetFillColour(from_wx(highlight_color), 0.3f);
 	context.DrawCircle(
 		video_overlay_helpers::ProjectScaledRotatedPoint(x_p1, base_point, overlay_scale, state.rx, state.ry, state.rz, state.perspective_z_scale),
 		video_overlay_helpers::ProjectCircleRadius(x_p1, 4.0f, base_point, overlay_scale, state.rx, state.ry, state.rz, state.perspective_z_scale));
@@ -107,8 +107,8 @@ void DrawScaleOverlay(VideoOverlayDrawContext &context, ScaleOverlayState const&
 		video_overlay_helpers::ProjectCircleRadius(y_p2, 4.0f, base_point, overlay_scale, state.rx, state.ry, state.rz, state.perspective_z_scale));
 
 	int const half_len = base_len / 2;
-	context.SetLineColour(line_color_secondary, 1.0f, 1);
-	context.SetFillColour(highlight_color, 0.3f);
+	context.SetLineColour(from_wx(line_color_secondary), 1.0f, 1);
+	context.SetFillColour(from_wx(highlight_color), 0.3f);
 	video_overlay_helpers::DrawProjectedQuad(
 		context,
 		Vector2D(half_len, -half_len),
@@ -123,9 +123,9 @@ void DrawScaleOverlay(VideoOverlayDrawContext &context, ScaleOverlayState const&
 		Vector2D(half_len, half_len + guide_size),
 		Vector2D(-half_len, half_len + guide_size),
 		base_point, overlay_scale, state.rx, state.ry, state.rz, state.perspective_z_scale);
-	context.SetFillColour(highlight_color, 0.0f);
+	context.SetFillColour(from_wx(highlight_color), 0.0f);
 
-	context.SetLineColour(line_color_secondary, 1.f, 2);
+	context.SetLineColour(from_wx(line_color_secondary), 1.f, 2);
 	video_overlay_helpers::DrawProjectedLine(context, Vector2D(half_len + guide_size, -half_len), Vector2D(half_len + guide_size + guide_size / 2, -half_len), base_point, overlay_scale, state.rx, state.ry, state.rz, state.perspective_z_scale);
 	video_overlay_helpers::DrawProjectedLine(context, Vector2D(half_len + guide_size, half_len), Vector2D(half_len + guide_size + guide_size / 2, half_len), base_point, overlay_scale, state.rx, state.ry, state.rz, state.perspective_z_scale);
 	video_overlay_helpers::DrawProjectedLine(context, Vector2D(-half_len, half_len + guide_size), Vector2D(-half_len, half_len + guide_size + guide_size / 2), base_point, overlay_scale, state.rx, state.ry, state.rz, state.perspective_z_scale);

@@ -24,8 +24,8 @@
 
 namespace {
 #ifdef AEGISUB_WITH_SKIA_VIDEO_TOOLS
-SkColor ToSkColor(wxColour const& colour) {
-	return SkColorSetARGB(colour.Alpha(), colour.Red(), colour.Green(), colour.Blue());
+SkColor ToSkColor(agi::Color const& colour) {
+	return SkColorSetARGB((255 - colour.a), colour.r, colour.g, colour.b);
 }
 
 SkFontStyle ToSkFontStyle(VideoOverlayTextStyle const& style) {
@@ -96,7 +96,7 @@ sk_sp<SkTypeface> SkiaTextLayoutCache::ResolveTypeface(VideoOverlayTextStyle con
 #endif
 }
 
-wxSize SkiaTextLayoutCache::MeasureText(std::string const& text, VideoOverlayTextStyle const& style) {
+VideoOverlayTextExtent SkiaTextLayoutCache::MeasureText(std::string const& text, VideoOverlayTextStyle const& style) {
 #ifdef AEGISUB_WITH_SKIA_VIDEO_TOOLS
 	// The recorder calls MeasureText once for the label placement and once again
 	// while recording DrawText. Colour / outline are deliberately excluded from
@@ -109,7 +109,7 @@ wxSize SkiaTextLayoutCache::MeasureText(std::string const& text, VideoOverlayTex
 		&& last_measured_key->font.italic == style.italic) {
 		return last_measured_size;
 	}
-	auto remember_measurement = [&](wxSize measured) {
+	auto remember_measurement = [&](VideoOverlayTextExtent measured) {
 		if (!last_measured_key)
 			last_measured_key.emplace();
 		last_measured_key->text = text;
@@ -123,7 +123,7 @@ wxSize SkiaTextLayoutCache::MeasureText(std::string const& text, VideoOverlayTex
 
 	auto typeface = ResolveTypeface(style);
 	if (!typeface)
-		return remember_measurement(wxSize(0, 0));
+		return remember_measurement(VideoOverlayTextExtent(0, 0));
 	SkFont font(typeface, style.size);
 	font.setEdging(SkFont::Edging::kAntiAlias);
 
@@ -137,7 +137,7 @@ wxSize SkiaTextLayoutCache::MeasureText(std::string const& text, VideoOverlayTex
 
 	SkFontMetrics metrics;
 	font.getMetrics(&metrics);
-	wxSize const measured(
+	VideoOverlayTextExtent const measured(
 		static_cast<int>(std::ceil(std::max(advance, bounds.width()))),
 		static_cast<int>(std::ceil(metrics.fDescent - metrics.fAscent)));
 
@@ -145,7 +145,7 @@ wxSize SkiaTextLayoutCache::MeasureText(std::string const& text, VideoOverlayTex
 #else
 	(void)text;
 	(void)style;
-	return wxSize();
+	return VideoOverlayTextExtent();
 #endif
 }
 

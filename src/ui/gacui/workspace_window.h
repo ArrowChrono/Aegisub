@@ -148,7 +148,6 @@ class WorkspaceWindow {
 	bool timecodes_changing = false;
 	std::optional<std::pair<std::int64_t, std::int64_t>> preserved_timing_range;
 
-	void UpdateSubtitles();
 	void ScheduleAutomaticSceneChange();
 	void QueueAutomaticSceneChange();
 	void RefreshAutomaticSceneChange();

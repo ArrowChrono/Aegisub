@@ -244,8 +244,8 @@ void VisualToolRotateXY::DrawOverlay(VideoOverlayDrawContext &context) {
 
 	DrawAllFeatures(context);
 
-	wxColour const line_color_primary = to_wx(line_color_primary_opt->GetColor());
-	wxColour const line_color_secondary = to_wx(line_color_secondary_opt->GetColor());
+	auto const line_color_primary = line_color_primary_opt->GetColor();
+	auto const line_color_secondary = line_color_secondary_opt->GetColor();
 	float const perspective_z_scale = video_overlay_helpers::GetLayoutResAdjustedPerspectiveZScale(script_res, layout_res);
 
 	static const int radius = 15;

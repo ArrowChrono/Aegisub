@@ -1,0 +1,981 @@
+#include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
+#include "app_runtime.h"
+#include "ass_dialogue.h"
+#include "ass_file.h"
+#include "options.h"
+#include "ui/gacui/composited_video_surface.h"
+#include "ui/gacui/runtime_host.h"
+#include "ui/gacui/subtitle_document.h"
+#include "ui/gacui/video_window.h"
+#include "visual_tool_drag_snapshot.h"
+
+#include <libaegisub/exception.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <numeric>
+#include <optional>
+#include <regex>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace aegisub::gacui::visual_tools_smoke {
+using namespace vl::presentation;
+using namespace vl::presentation::compositions;
+using namespace vl::presentation::controls;
+using namespace aegisub::gacui::smoke;
+using Clock = std::chrono::steady_clock;
+
+void Require(bool value, std::string_view message) {
+	if (!value)
+		throw std::runtime_error(std::string(message));
+}
+
+std::string Describe(std::exception_ptr const& error) {
+	try {
+		std::rethrow_exception(error);
+	}
+	catch (agi::Exception const& failure) {
+		return failure.GetMessage();
+	}
+	catch (std::exception const& failure) {
+		return failure.what();
+	}
+	catch (...) {
+		return "Unexpected non-standard visual-tools smoke exception";
+	}
+}
+
+std::vector<std::string> Texts(SubtitleDocument const& document) {
+	std::vector<std::string> result;
+	for (auto const& line : document.ReadOnlyFile()->Events)
+		result.push_back(line.Text.get());
+	return result;
+}
+
+std::vector<double> Tag(std::string const& text, std::string const& name) {
+	std::regex const expression("\\\\" + name + R"(\(([^)]*)\))");
+	std::smatch match;
+	Require(std::regex_search(text, match, expression), "The edited line lost its expected " + name + " tag: " + text);
+	std::vector<double> values;
+	std::string body = match[1];
+	std::size_t position = 0;
+	while (position < body.size()) {
+		std::size_t consumed = 0;
+		values.push_back(std::stod(body.substr(position), &consumed));
+		position += consumed;
+		if (position < body.size()) {
+			Require(body[position] == ',', "An edited visual tag contains an invalid separator");
+			++position;
+		}
+	}
+	return values;
+}
+
+void Near(std::vector<double> const& actual, std::vector<double> const& expected, double tolerance, std::string_view context) {
+	Require(actual.size() == expected.size(), std::string(context) + ": tag argument count changed");
+	for (std::size_t i = 0; i < actual.size(); ++i)
+		Require(std::abs(actual[i] - expected[i]) <= tolerance,
+				std::string(context) + ": argument " + std::to_string(i) + " expected " + std::to_string(expected[i]) + ", got " + std::to_string(actual[i]));
+}
+
+void WholeText(std::string const& actual, std::string const& tag, std::string const& expected) {
+	std::regex const expression("\\\\" + tag + R"(\([^)]*\))");
+	Require(std::regex_replace(actual, expression, "<edited>") == expected,
+			"A visual edit changed non-target ASS text, duplicated its tag, or lost the expected normalization: " + actual);
+}
+
+std::vector<std::string> Fixture() {
+	std::vector<std::string> lines{
+		R"({\pos(80,60)\org(70,50)\clip(30,20,280,160)}mixed position)",
+		R"({\move(120,70,220,100,0,1600)\org(110,60)\clip(20,15,300,170)}moving line)",
+		R"({\pos(180,100)\iclip(40,25,270,155)}inverse crop)",
+	};
+	for (int i = 3; i < 48; ++i)
+		lines.push_back("{\\pos(" + std::to_string(25 + (i % 8) * 35) + "," + std::to_string(90 + (i / 8) * 12) + ")}selected " + std::to_string(i));
+	for (int i = 48; i < 144; ++i)
+		lines.push_back("{\\pos(160,160)}unselected sentinel " + std::to_string(i));
+	std::ofstream subtitle("visual-tools-fixture.ass", std::ios::binary);
+	subtitle << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n[V4+ Styles]\n"
+				"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+				"Style: Default,Arial,10,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,7,10,10,10,1\n[Events]\n"
+				"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+	for (std::size_t i = 0; i < lines.size(); ++i)
+		subtitle << "Dialogue: " << i % 3 << ',' << (i < 48 ? "0:00:00.00,0:00:02.00" : "0:00:03.00,0:00:04.00") << ",Default,,0,0,0,," << lines[i] << '\n';
+	subtitle.close();
+	Require(static_cast<bool>(subtitle), "Could not finish the visual-tools subtitle fixture");
+	std::ofstream video("visual-tools.y4m", std::ios::binary);
+	video << "YUV4MPEG2 W320 H180 F25:1 Ip A1:1 C420jpeg\n";
+	for (int frame = 0; frame < 60; ++frame) {
+		video << "FRAME\n";
+		for (int plane = 0; plane < 3; ++plane) {
+			int const width = plane == 0 ? 320 : 160;
+			int const height = plane == 0 ? 180 : 90;
+			for (int y = 0; y < height; ++y)
+				for (int x = 0; x < width; ++x)
+					video.put(static_cast<char>(plane == 0 ? 40 + ((x / 20 + y / 20 + frame) % 2) * 30 : 128));
+		}
+	}
+	video.close();
+	Require(static_cast<bool>(video), "Could not finish the real Y4M video fixture");
+	return lines;
+}
+
+void WriteScenarioFixture(char const *filename, std::string_view events) {
+	std::ofstream output(filename, std::ios::binary);
+	output << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n[V4+ Styles]\n"
+			  "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+			  "Style: Default,Arial,10,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,7,10,10,10,1\n"
+			  "Style: Anchored,Arial,14,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,3,17,31,23,1\n[Events]\n"
+			  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+		   << events;
+	output.close();
+	Require(static_cast<bool>(output), "Could not finish the styled visual scenario fixture");
+}
+
+class Smoke final {
+	std::ofstream report{"visual-tools-result.txt"};
+	std::exception_ptr failure;
+	MainQueue queue{[this](std::exception_ptr const& error) { if (!failure) failure = error; }};
+	AppRuntime runtime;
+	SubtitleDocument document;
+	std::unique_ptr<GuiWindow> window;
+	std::unique_ptr<VideoWindow> video;
+	std::unique_ptr<OwnedKeyIo> input;
+	std::vector<std::function<void()>> pointer_disconnect;
+	Point delivered_pointer;
+	std::uint64_t pointer_event_count = 0;
+	std::ofstream pointer_trace{"visual-tools-pointer.tsv"};
+	std::ofstream state_trace{"visual-tools-state.tsv"};
+	std::vector<std::string> original;
+	std::string requested_backend;
+	bool completed = false;
+	Clock::time_point const suite_deadline = Clock::now() + std::chrono::seconds(150);
+
+	void TraceState(char const *stage, Point point) {
+		auto const surface = video->DebugSurfaceSnapshot();
+		auto const& session = video->Snapshot();
+		auto const *line = document.ActiveLine();
+		auto hit = surface.drawn_visual_tool_snapshot ? surface.drawn_visual_tool_snapshot->HitTest(Vector2D(static_cast<float>(point.x), static_cast<float>(point.y))) : std::nullopt;
+		state_trace << stage << '\t' << video->DebugAcceptedFrameCount() << '\t' << session.frame_revision << '\t' << session.keyframe_revision << '\t'
+					<< surface.upload_revision << '\t' << surface.drawn_revision << '\t' << session.frame_pending << '\t' << session.requested_frame << '\t' << session.displayed_frame << '\t'
+					<< document.Revision() << '\t' << video->DebugVisualInteractionPending() << '\t' << document.ActiveRow() << '\t' << (line ? line->Id : -1) << '\t'
+					<< point.x << '\t' << point.y << '\t' << static_cast<bool>(surface.drawn_visual_tool_snapshot) << '\t' << static_cast<bool>(hit) << '\t';
+		if (hit && hit->line_id)
+			state_trace << *hit->line_id;
+		else
+			state_trace << "none";
+		state_trace << '\t';
+		for (int row : document.SelectedRows())
+			state_trace << row << ',';
+		state_trace << '\t';
+		if (auto const *drag = dynamic_cast<VisualToolDragSnapshot const *>(surface.drawn_visual_tool_snapshot.get())) {
+			for (auto const& feature : drag->features)
+				if (line && feature.line_id == line->Id)
+					state_trace << feature.type << ':' << feature.pos.X() << ',' << feature.pos.Y() << ';';
+		}
+		state_trace << '\t' << document.ActiveText() << '\n'
+					<< std::flush;
+	}
+	void Check() {
+		Require(Clock::now() < suite_deadline, "The visual-tools scenario exceeded its non-resettable total deadline");
+		if (failure)
+			std::rethrow_exception(failure);
+		Require(!video->HasPresentationFailed(), "The real composited video surface failed");
+	}
+	void Tick() {
+		queue.Flush();
+		FlushOwnedWindowTasks(*window);
+		window->ForceCalculateSizeImmediately();
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		Check();
+	}
+	template <class Predicate>
+	void Until(Predicate done, std::string_view message) {
+		auto const deadline = std::min(suite_deadline, Clock::now() + std::chrono::seconds(10));
+		do {
+			Tick();
+			if (done())
+				return;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		} while (Clock::now() < deadline);
+		throw std::runtime_error(std::string(message));
+	}
+	void Settled(std::uint64_t accepted_before) {
+		TraceState("settled-begin", delivered_pointer);
+		try {
+			Until([&] { return video->DebugAcceptedFrameCount() > accepted_before && video->IsCurrentFrameDrawn(); },
+				  "The subtitle/tool render did not reach the real parent before its deadline");
+		}
+		catch (...) {
+			TraceState("settled-failed", delivered_pointer);
+			throw;
+		}
+		TraceState("settled-drawn", delivered_pointer);
+	}
+	void Pass(char const *name) {
+		Check();
+		report << "PASS " << name << '\n'
+			   << std::flush;
+	}
+	[[nodiscard]] Point PointAt(double x, double y) const {
+		auto const state = video->DebugSurfaceSnapshot();
+		auto const bounds = video->GetDisplayComposition()->GetGlobalBounds();
+		auto const area = video->GetDisplayComposition()->GetCachedClientArea();
+		std::ostringstream geometry;
+		geometry << "Visual input geometry does not describe the actual open native host and completed display allocation: opening=" << window->GetOpening()
+				 << " visible=" << state.visible << " pixels=" << state.width << ',' << state.height << " logical=" << state.logical_width << ',' << state.logical_height
+				 << " scale=" << state.scale_x << ',' << state.scale_y << " area=" << area.x1 << ',' << area.y1 << ',' << area.x2 << ',' << area.y2
+				 << " bounds=" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2
+				 << " viewport=" << state.viewport.x << ',' << state.viewport.y << ',' << state.viewport.width << ',' << state.viewport.height;
+		if (auto native = window->GetNativeWindow()) {
+			auto const client = native->GetClientSize();
+			geometry << " native_client=" << client.x.value << ',' << client.y.value;
+		}
+		Require(window->GetNativeWindow() && window->GetOpening() && state.visible && state.width > 0 && state.height > 0 &&
+					state.viewport.width > 0 && state.viewport.height > 0 && state.logical_width == area.Width() && state.logical_height == area.Height(),
+				geometry.str());
+		double const px = state.viewport.x + x * state.viewport.width / 320.0;
+		double const py = state.height - state.viewport.y - state.viewport.height + y * state.viewport.height / 180.0;
+		return {bounds.x1 + static_cast<vl::vint>(std::lround(px * state.logical_width / state.width)),
+				bounds.y1 + static_cast<vl::vint>(std::lround(py * state.logical_height / state.height))};
+	}
+	[[nodiscard]] std::array<double, 2> ScriptDelta(Point start, Point end) const {
+		auto const state = video->DebugSurfaceSnapshot();
+		auto const area = video->GetDisplayComposition()->GetCachedClientArea();
+		return {static_cast<double>(end.x - start.x) * 320 * state.width / (state.viewport.width * area.Width()),
+				static_cast<double>(end.y - start.y) * 180 * state.height / (state.viewport.height * area.Height())};
+	}
+	void Mouse(wchar_t const *action, Point point) {
+		input->Run(vl::WString(action) + vl::itow(point.x) + L"," + vl::itow(point.y));
+		Check();
+		TraceState(vl::wtoa(vl::WString(action)).Buffer(), delivered_pointer);
+		auto const state = video->DebugSurfaceSnapshot();
+		auto const area = video->GetDisplayComposition()->GetCachedClientArea();
+		pointer_trace << vl::wtoa(vl::WString(action)).Buffer() << '\t' << point.x << '\t' << point.y << '\t'
+					  << delivered_pointer.x << '\t' << delivered_pointer.y << '\t' << pointer_event_count << '\t'
+					  << area.Width() << '\t' << area.Height() << '\t' << state.width << '\t' << state.height << '\t'
+					  << state.viewport.width << '\t' << state.viewport.height << '\n'
+					  << std::flush;
+	}
+	std::array<double, 2> Drag(double x1, double y1, double x2, double y2, bool release = true) {
+		Mouse(L"!MouseMove:", PointAt(x1, y1));
+		auto const ready_deadline = std::min(suite_deadline, Clock::now() + std::chrono::seconds(10));
+		for (;;) {
+			Tick();
+			auto const surface = video->DebugSurfaceSnapshot();
+			if (surface.drawn_revision == surface.upload_revision && surface.drawn_visual_tool_snapshot &&
+				surface.drawn_visual_tool_snapshot->HitTest(Vector2D(static_cast<float>(delivered_pointer.x), static_cast<float>(delivered_pointer.y))))
+				break;
+			Require(Clock::now() < ready_deadline, "The intended visual handle was not actually drawn under the delivered pointer before its deadline");
+		}
+		TraceState("pre-press-drawn-handle", delivered_pointer);
+		auto const event_count = pointer_event_count;
+		Mouse(L"!LeftDown:", PointAt(x1, y1));
+		Require(pointer_event_count > event_count, "Native visual press did not reach the display event receiver");
+		auto const actual_start = delivered_pointer;
+		Require(window->GetNativeWindow()->IsCapturing(), "Native visual pointer press did not acquire capture");
+		Require(video->DebugVisualInteractionPending(), "Native capture was acquired but the visual tool did not accept the pointer press");
+		Mouse(L"!MouseMove:", PointAt(x2, y2));
+		if (release) {
+			Mouse(L"!LeftUp:", PointAt(x2, y2));
+			Require(!window->GetNativeWindow()->IsCapturing(), "Native visual release retained capture");
+		}
+		return ScriptDelta(actual_start, delivered_pointer);
+	}
+	void Reset(std::vector<int> selection = {0, 1, 2}) {
+		video->SetVisualTool(VideoVisualTool::None);
+		auto const accepted = video->DebugAcceptedFrameCount();
+		document.Load("visual-tools-fixture.ass");
+		document.ApplyAutomationSelection(std::move(selection), 0);
+		video->Seek(0);
+		Settled(accepted);
+		Require(Texts(document) == original && !document.CanUndo(), "Loading a scenario did not reset the document baseline");
+	}
+	void CheckOtherRows(std::size_t begin) {
+		auto const current = Texts(document);
+		Require(current.size() == original.size(), "A visual edit changed the event count");
+		for (std::size_t i = begin; i < current.size(); ++i)
+			Require(current[i] == original[i], "A visual edit altered an unselected row " + std::to_string(i));
+	}
+	void History(std::vector<std::string> const& expected, char const *artifact) {
+		document.SaveAs(std::string(artifact) + ".ass");
+		auto const revision = document.Revision();
+		auto const committed_revision = document.CommittedRevision();
+		auto const selected = document.SelectedRows();
+		auto const active = document.ActiveRow();
+		auto const caret = document.TextSelection();
+		auto require_bookmark = [&] {
+			auto const current = document.TextSelection();
+			Require(document.SelectedRows() == selected && document.ActiveRow() == active && current.insertion_point == caret.insertion_point &&
+						current.selection_start == caret.selection_start && current.selection_end == caret.selection_end,
+					"Visual history changed the selected rows, active row, or complete caret bookmark");
+		};
+		auto accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == original && !document.CanUndo(), "One Undo did not restore all gesture rows and its exact history baseline");
+		Require(document.Revision() == revision + 1 && document.CommittedRevision() == committed_revision + 1 && document.CanRedo(), "Undo did not publish exactly one restored visual-edit revision");
+		require_bookmark();
+		Settled(accepted);
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Redo() && Texts(document) == expected && !document.CanRedo(), "One Redo did not restore the complete gesture");
+		Require(document.Revision() == revision + 2 && document.CommittedRevision() == committed_revision + 2 && !document.IsModified(), "Redo did not restore the saved visual-edit checkpoint in exactly one revision");
+		require_bookmark();
+		Settled(accepted);
+		CaptureWindow(*window, std::string(artifact) + ".bmp");
+	}
+	void RenderedHandles() {
+		video->SetVisualTool(VideoVisualTool::None);
+		Tick();
+		auto const plain = video->CaptureRgba();
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		auto const drawn = video->CaptureRgba();
+		auto const state = video->DebugSurfaceSnapshot();
+		Require(video->IsCurrentFrameDrawn() && state.drawn_revision == state.upload_revision && state.drawn_frame_number == video->Snapshot().displayed_frame &&
+					dynamic_cast<VisualToolDragSnapshot const *>(state.drawn_visual_tool_snapshot.get()),
+				"Handle pixels do not belong to the matching actually drawn Drag snapshot and displayed frame");
+		auto const projected = PointAt(80, 60);
+		auto const bounds = video->GetDisplayComposition()->GetGlobalBounds();
+		auto const hit = state.drawn_visual_tool_snapshot->HitTest(Vector2D(static_cast<float>(projected.x - bounds.x1), static_cast<float>(projected.y - bounds.y1)));
+		Require(hit && hit->line_id && *hit->line_id == document.ActiveLine()->Id,
+				"The independently projected handle pixels and drawn hit-test snapshot address different subtitle identities");
+		Require(plain.size() == drawn.size() && drawn.size() == static_cast<std::size_t>(state.width) * state.height * 4,
+				"Tool comparison did not capture the allocated real surface");
+		auto const center_x = state.viewport.x + 80 * state.viewport.width / 320;
+		auto const center_y = state.height - state.viewport.y - state.viewport.height + 60 * state.viewport.height / 180;
+		int changed = 0;
+		for (int y = std::max(0, center_y - 10); y < std::min(state.height, center_y + 11); ++y)
+			for (int x = std::max(0, center_x - 10); x < std::min(state.width, center_x + 11); ++x) {
+				auto const pixel = (static_cast<std::size_t>(y) * state.width + x) * 4;
+				if (!std::equal(plain.begin() + pixel, plain.begin() + pixel + 3, drawn.begin() + pixel))
+					++changed;
+			}
+		Require(changed >= 12, "Enabling Drag did not draw its handle at the independently projected script position");
+		CaptureWindow(*window, "visual-tools-handles.bmp");
+	}
+	void DrawnStartAt(int row, double x, double y, std::vector<unsigned char> const *plain = nullptr) {
+		auto const state = video->DebugSurfaceSnapshot();
+		Require(video->IsCurrentFrameDrawn() && state.drawn_revision == state.upload_revision && state.drawn_frame_number == video->Snapshot().displayed_frame &&
+					dynamic_cast<VisualToolDragSnapshot const *>(state.drawn_visual_tool_snapshot.get()),
+				"An independently expected start handle has no matching completed Drag draw");
+		auto const point = PointAt(x, y);
+		auto const bounds = video->GetDisplayComposition()->GetGlobalBounds();
+		auto const hit = state.drawn_visual_tool_snapshot->HitTest(Vector2D(static_cast<float>(point.x - bounds.x1), static_cast<float>(point.y - bounds.y1)));
+		auto const& line = *std::next(document.ReadOnlyFile()->Events.begin(), row);
+		Require(hit && hit->line_id && *hit->line_id == line.Id && hit->type == DRAG_BIG_SQUARE,
+				"The drawn start handle did not match its independently projected script position and subtitle identity");
+		if (!plain)
+			return;
+		auto const drawn = video->CaptureRgba();
+		Require(plain->size() == drawn.size() && drawn.size() == static_cast<std::size_t>(state.width) * state.height * 4,
+				"Styled handle pixel comparison used different real surface allocations");
+		auto const px = static_cast<int>(std::lround(state.viewport.x + x * state.viewport.width / 320));
+		auto const py = static_cast<int>(std::lround(state.height - state.viewport.y - state.viewport.height + y * state.viewport.height / 180));
+		int changed = 0;
+		for (int yy = std::max(0, py - 10); yy < std::min(state.height, py + 11); ++yy)
+			for (int xx = std::max(0, px - 10); xx < std::min(state.width, px + 11); ++xx) {
+				auto const offset = (static_cast<std::size_t>(yy) * state.width + xx) * 4;
+				if (!std::equal(plain->begin() + offset, plain->begin() + offset + 3, drawn.begin() + offset))
+					++changed;
+			}
+		Require(changed >= 12, "No real Drag handle pixels were drawn near the independently expected style/margin anchor");
+	}
+	void StyledFallbackDrag() {
+		WriteScenarioFixture("visual-tools-styled.ass",
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Anchored,Speaker A,0,0,0,,{\\bord2}style fallback\n"
+							 "Dialogue: 1,0:00:00.00,0:00:02.00,Anchored,Speaker B,41,0,35,,{\\an7\\i1}dialogue upper-left\n"
+							 "Dialogue: 2,0:00:00.00,0:00:02.00,Anchored,Speaker C,0,71,0,,dialogue right margin\n"
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,Sentinel,0,0,0,,{\\an5\\b1}unselected sentinel\n");
+		std::vector<std::string> const before{R"({\bord2}style fallback)", R"({\an7\i1}dialogue upper-left)", "dialogue right margin", R"({\an5\b1}unselected sentinel)"};
+		video->SetVisualTool(VideoVisualTool::None);
+		auto accepted = video->DebugAcceptedFrameCount();
+		document.Load("visual-tools-styled.ass");
+		document.ApplyAutomationSelection({0, 1, 2}, 0);
+		video->Seek(0);
+		Settled(accepted);
+		Require(Texts(document) == before && !document.CanUndo() && !document.IsModified(), "The styled fallback fixture did not load its exact baseline");
+		auto const plain = video->CaptureRgba();
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		DrawnStartAt(0, 289, 157, &plain);
+		DrawnStartAt(1, 41, 35, &plain);
+		DrawnStartAt(2, 249, 157, &plain);
+		CaptureWindow(*window, "visual-tools-styled-anchors.bmp");
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		accepted = video->DebugAcceptedFrameCount();
+		auto const delta = Drag(289, 157, 277, 145);
+		Settled(accepted);
+		auto const result = Texts(document);
+		Near(Tag(result[0], "pos"), {289 + delta[0], 157 + delta[1]}, 0.002, "Inherited bottom-right style anchor");
+		Near(Tag(result[1], "pos"), {41 + delta[0], 35 + delta[1]}, 0.002, "Dialogue margins and alignment override");
+		Near(Tag(result[2], "pos"), {249 + delta[0], 157 + delta[1]}, 0.002, "Dialogue right margin with inherited vertical margin");
+		WholeText(result[0], "pos", R"({\bord2<edited>}style fallback)");
+		WholeText(result[1], "pos", R"({\an7\i1<edited>}dialogue upper-left)");
+		WholeText(result[2], "pos", "{<edited>}dialogue right margin");
+		Require(result[3] == before[3] && document.Revision() == revision + 1 && document.SelectedRows() == selected && document.ActiveRow() == 0,
+				"Styled multiline Drag changed an unselected row, selection, or transaction count");
+		auto require_metadata = [&] {
+			int row = 0;
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				std::array<int, 3> const margins = row == 1 ? std::array{41, 0, 35} : row == 2 ? std::array{0, 71, 0}
+																							   : std::array{0, 0, 0};
+				Require(line.Row == row && line.Margin == margins && line.Style.get() == (row < 3 ? "Anchored" : "Default") && line.Start.GetMillisecond() == 0 && line.End.GetMillisecond() == 2000,
+						"Styled visual editing or history changed non-text style, margin, timing, or row metadata");
+				++row;
+			}
+		};
+		require_metadata();
+		document.SaveAs("visual-tools-styled-output.ass");
+		Require(document.Revision() == revision + 2 && !document.IsModified(), "Saving the styled edit did not publish exactly one saved checkpoint revision");
+		auto const saved_revision = document.Revision();
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == before && !document.CanUndo() && document.SelectedRows() == selected && document.ActiveRow() == 0,
+				"One Undo did not restore every styled row and selection bookmark");
+		Require(document.Revision() == saved_revision + 1, "Styled Undo did not publish exactly one restored document revision");
+		require_metadata();
+		Settled(accepted);
+		DrawnStartAt(0, 289, 157);
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Redo() && Texts(document) == result && !document.CanRedo() && !document.IsModified() && document.Revision() == saved_revision + 2,
+				"One Redo did not restore the exact styled multiline edit and saved checkpoint");
+		require_metadata();
+		Settled(accepted);
+		CaptureWindow(*window, "visual-tools-styled-drag.bmp");
+		Pass("VisualToolsNativeStyledFallbackUsesAlignmentAndDialogueMargins");
+		Reset();
+	}
+	void MixedMotionDoubleClick() {
+		WriteScenarioFixture("visual-tools-mixed-motion.ass",
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(80,60)\\move(120,70,220,100,0,1600)\\org(70,50)\\bord2}mixed motion\n"
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(30,140)}untouched sentinel\n");
+		std::vector<std::string> const before{R"({\pos(80,60)\move(120,70,220,100,0,1600)\org(70,50)\bord2}mixed motion)", R"({\pos(30,140)}untouched sentinel)"};
+		video->SetVisualTool(VideoVisualTool::None);
+		auto accepted = video->DebugAcceptedFrameCount();
+		document.Load("visual-tools-mixed-motion.ass");
+		document.ApplyAutomationSelection({0}, 0);
+		video->Seek(0);
+		Settled(accepted);
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		DrawnStartAt(0, 80, 60);
+		auto const revision = document.Revision();
+		auto const surface = video->DebugSurfaceSnapshot();
+		auto const area = video->GetDisplayComposition()->GetCachedClientArea();
+		accepted = video->DebugAcceptedFrameCount();
+		Mouse(L"!LeftDbClick:", PointAt(160, 125));
+		double const dx = (delivered_pointer.x * static_cast<double>(surface.width) / area.Width() - surface.viewport.x) * 320 / surface.viewport.width - 80;
+		double const dy = (delivered_pointer.y * static_cast<double>(surface.height) / area.Height() - (surface.height - surface.viewport.y - surface.viewport.height)) * 180 / surface.viewport.height - 60;
+		Until([&] { return document.Revision() == revision + 1 && video->DebugAcceptedFrameCount() > accepted && video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending(); },
+			  "Native double-click did not commit and present its discrete mixed-motion edit");
+		auto const doubled = Texts(document);
+		Near(Tag(doubled[0], "move"), {120 + dx, 70 + dy, 220 + dx, 100 + dy, 0, 1600}, 0.002, "Double-click translates both motion endpoints");
+		Near(Tag(doubled[0], "org"), {70 + dx, 50 + dy}, 0.002, "Double-click translates explicit origin");
+		Require(doubled[0].find("\\pos(") == std::string::npos && doubled[1] == before[1], "Double-click retained mutually exclusive position or changed another row");
+		std::regex const move_tag(R"(\\move\([^)]*\))");
+		std::regex const origin_tag(R"(\\org\([^)]*\))");
+		auto normalized_text = [&](std::string const& text) {
+			return std::regex_replace(std::regex_replace(text, move_tag, "<move>"), origin_tag, "<org>");
+		};
+		Require(normalized_text(doubled[0]) == "{\\bord2<move><org>}mixed motion",
+				"Double-click changed non-target ASS or lost exact move/origin normalization");
+		DrawnStartAt(0, 120 + dx, 70 + dy);
+		CaptureWindow(*window, "visual-tools-double-click-normalized.bmp");
+		accepted = video->DebugAcceptedFrameCount();
+		auto const next_delta = Drag(120 + dx, 70 + dy, 126 + dx, 74 + dy);
+		Settled(accepted);
+		auto const dragged = Texts(document);
+		Near(Tag(dragged[0], "move"), {120 + dx + next_delta[0], 70 + dy + next_delta[1], 220 + dx, 100 + dy, 0, 1600}, 0.002, "Drag following normalized mixed-motion double-click");
+		Near(Tag(dragged[0], "org"), {70 + dx, 50 + dy}, 0.002, "Subsequent start drag preserves translated origin");
+		Require(normalized_text(dragged[0]) == "{\\bord2<org><move>}mixed motion", "The subsequent start drag changed non-target ASS text or exact tag normalization");
+		Require(dragged[1] == before[1] && document.Revision() == revision + 2 && !window->GetNativeWindow()->IsCapturing(), "The following drag changed another row, transaction count, or capture ownership");
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == doubled && document.Undo() && Texts(document) == before && !document.CanUndo(),
+				"Double-click and following drag did not retain two exact independent Undo boundaries");
+		Require(document.Redo() && Texts(document) == doubled && document.Redo() && Texts(document) == dragged && !document.CanRedo(),
+				"Redo did not restore both complete mixed-motion transactions");
+		Settled(accepted);
+		DrawnStartAt(0, 120 + dx + next_delta[0], 70 + dy + next_delta[1]);
+		document.SaveAs("visual-tools-double-click-output.ass");
+		CaptureWindow(*window, "visual-tools-double-click-following-drag.bmp");
+		Pass("VisualToolsNativeMixedMotionDoubleClickKeepsCanonicalHandlesAndHistory");
+		Reset();
+	}
+	void MixedDrag() {
+		Reset();
+		RenderedHandles();
+		auto const accepted = video->DebugAcceptedFrameCount();
+		auto const delta = Drag(80, 60, 104, 72);
+		Settled(accepted);
+		auto const result = Texts(document);
+		Near(Tag(result[0], "pos"), {80 + delta[0], 60 + delta[1]}, 0.002, "Selected static position");
+		Near(Tag(result[1], "move"), {120 + delta[0], 70 + delta[1], 220, 100, 0, 1600}, 0.002, "Only selected move start");
+		Near(Tag(result[2], "pos"), {180 + delta[0], 100 + delta[1]}, 0.002, "Second selected static position");
+		Near(Tag(result[0], "org"), {70, 50}, 0, "Unselected origin");
+		Near(Tag(result[1], "org"), {110, 60}, 0, "Unselected moving origin");
+		Near(Tag(result[2], "iclip"), {40, 25, 270, 155}, 0, "Unchanged inverse clip");
+		WholeText(result[0], "pos", R"({\org(70,50)\clip(30,20,280,160)<edited>}mixed position)");
+		WholeText(result[1], "move", R"({\org(110,60)\clip(20,15,300,170)<edited>}moving line)");
+		WholeText(result[2], "pos", R"({\iclip(40,25,270,155)<edited>}inverse crop)");
+		CheckOtherRows(3);
+		History(result, "visual-tools-mixed-drag");
+		Pass("VisualToolsNativeMixedDragCommitsOneUndoAndRendersHandles");
+	}
+	void RectClip() {
+		Reset();
+		video->SetVisualTool(VideoVisualTool::RectClip);
+		Tick();
+		auto const accepted = video->DebugAcceptedFrameCount();
+		auto const delta = Drag(30, 20, 48, 32);
+		Settled(accepted);
+		auto const result = Texts(document);
+		Near(Tag(result[0], "clip"), {30 + delta[0], 20 + delta[1], 280, 160}, 0.002, "Active rectangle corner");
+		Near(Tag(result[1], "clip"), {30 + delta[0], 20 + delta[1], 280, 160}, 0.002, "Selected regular clip");
+		Near(Tag(result[2], "iclip"), {30 + delta[0], 20 + delta[1], 280, 160}, 0.002, "Selected inverse clip retains polarity");
+		Require(result[2].find("\\clip(") == std::string::npos && result[0].find("\\iclip(") == std::string::npos,
+				"Rectangular clipping introduced mutually exclusive tags");
+		Near(Tag(result[1], "move"), {120, 70, 220, 100, 0, 1600}, 0, "Clip edit preserves motion");
+		WholeText(result[0], "clip", R"({\pos(80,60)\org(70,50)<edited>}mixed position)");
+		WholeText(result[1], "clip", R"({\move(120,70,220,100,0,1600)\org(110,60)<edited>}moving line)");
+		WholeText(result[2], "iclip", R"({\pos(180,100)<edited>}inverse crop)");
+		CheckOtherRows(3);
+		History(result, "visual-tools-rect-clip");
+		Pass("VisualToolsNativeRectClipPreservesInverseAndOneUndo");
+	}
+	void TransformAndDpi() {
+		Reset({0});
+		video->SetVisualTool(VideoVisualTool::Drag);
+		OPT_SET("Video/Scroll Action")->SetInt(ZOOM_VIDEO);
+		auto const center = PointAt(160, 90);
+		Mouse(L"!MouseMove:", center);
+		input->Run(L"!MouseWheelUp:2");
+		Tick();
+		Require(video->DebugSurfaceSnapshot().content_transform.zoom > 1, "Video wheel did not zoom actual content");
+		Mouse(L"!MiddleDown:", center);
+		Mouse(L"!MouseMove:", Point(center.x + 16, center.y + 8));
+		Mouse(L"!MiddleUp:", Point(center.x + 16, center.y + 8));
+		Tick();
+		auto transformed = video->DebugSurfaceSnapshot();
+		Require(transformed.content_transform.pan_x != 0 && transformed.content_transform.pan_y != 0, "Native middle drag did not pan the actual viewport");
+		auto hwnd = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		RECT bounds{};
+		Require(GetWindowRect(hwnd, &bounds) != 0, "Cannot read the owned DPI test window");
+		auto const old_dpi = GetDpiForWindow(hwnd);
+		auto restore = agi::make_scope_exit([&] { SendMessageW(hwnd, WM_DPICHANGED, MAKELONG(old_dpi, old_dpi), reinterpret_cast<LPARAM>(&bounds)); });
+		TraceState("before-dpi", delivered_pointer);
+		SendMessageW(hwnd, WM_DPICHANGED, MAKELONG(120, 120), reinterpret_cast<LPARAM>(&bounds));
+		Tick();
+		auto const conversion = window->GetNativeWindow()->Convert(Point(100, 100));
+		Require(conversion.x.value == 125 && conversion.y.value == 125, "Simulated fractional-DPI notification did not affect native coordinate conversion");
+		TraceState("after-dpi", delivered_pointer);
+		auto const accepted = video->DebugAcceptedFrameCount();
+		auto const delta = Drag(80, 60, 96, 68);
+		Settled(accepted);
+		Near(Tag(document.ActiveText(), "pos"), {80 + delta[0], 60 + delta[1]}, 0.002, "Pan/zoom/fractional-DPI drag");
+		CaptureWindow(*window, "visual-tools-simulated-dpi-120.bmp");
+		auto const state = video->DebugSurfaceSnapshot();
+		std::ofstream geometry("visual-tools-simulated-dpi-120.json");
+		geometry << R"({"simulated_native_dpi":120,"actual_os_dpi":)" << GetDpiForWindow(hwnd)
+				 << ",\"surface\":[" << state.width << ',' << state.height << "],\"scale\":[" << state.scale_x << ',' << state.scale_y
+				 << "],\"pan\":[" << state.content_transform.pan_x << ',' << state.content_transform.pan_y << "],\"zoom\":" << state.content_transform.zoom << "}\n";
+		Require(static_cast<bool>(geometry), "Cannot write simulated-DPI evidence");
+		SendMessageW(hwnd, WM_DPICHANGED, MAKELONG(old_dpi, old_dpi), reinterpret_cast<LPARAM>(&bounds));
+		restore.release();
+		video->ExecuteContextCommand("video/pan_reset");
+		Tick();
+		Pass("VisualToolsPanZoomAndSimulatedFractionalDpiKeepHitTestingAligned");
+	}
+	void ReturnToOrigin() {
+		auto const normalized = std::string(R"({\org(70,50)\clip(30,20,280,160)\pos(80,60)}mixed position)");
+		for (int scenario = 0; scenario < 3; ++scenario) {
+			auto const mode = scenario < 2 ? VideoVisualTool::Drag : VideoVisualTool::RectClip;
+			Reset({0});
+			bool const prepared = scenario == 1;
+			if (prepared) {
+				auto const accepted = video->DebugAcceptedFrameCount();
+				Require(document.ApplyText(normalized), "Could not prepare the canonical position-last empty-draft scenario");
+				Settled(accepted);
+			}
+			auto const baseline_text = Texts(document);
+			video->SetVisualTool(mode);
+			Tick();
+			auto const baseline = video->CaptureFrameRgba().rgba;
+			auto const revision = document.Revision();
+			auto accepted = video->DebugAcceptedFrameCount();
+			auto const start = mode == VideoVisualTool::Drag ? PointAt(80, 60) : PointAt(30, 20);
+			auto const moved = mode == VideoVisualTool::Drag ? PointAt(104, 72) : PointAt(120, 100);
+			auto const *name = scenario == 0 ? "drag-normalization" : scenario == 1 ? "drag-canonical"
+																					: "clip";
+			Mouse(L"!MouseMove:", start);
+			Mouse(L"!LeftDown:", start);
+			Mouse(L"!MouseMove:", moved);
+			Settled(accepted);
+			Require(window->GetNativeWindow()->IsCapturing() && document.Revision() == revision && document.CanUndo() == prepared && Texts(document) == baseline_text,
+					"Moving away from the origin committed or prematurely ended the preview");
+			Require(video->CaptureFrameRgba().rgba != baseline, "Moving away did not change real subtitle pixels before the return-to-origin test");
+			CaptureWindow(*window, std::string("visual-tools-return-") + name + "-away.bmp");
+			accepted = video->DebugAcceptedFrameCount();
+			Mouse(L"!MouseMove:", start);
+			Settled(accepted);
+			Require(video->CaptureFrameRgba().rgba == baseline, "Returning an active pointer to its origin left stale subtitle preview pixels");
+			Require(window->GetNativeWindow()->IsCapturing() && document.Revision() == revision && document.CanUndo() == prepared && Texts(document) == baseline_text,
+					"Restoring the origin mutated the document/history or lost the active pointer");
+			CaptureWindow(*window, std::string("visual-tools-return-") + name + "-restored.bmp");
+			accepted = video->DebugAcceptedFrameCount();
+			Mouse(L"!LeftUp:", start);
+			Settled(accepted);
+			Require(!window->GetNativeWindow()->IsCapturing(), "Releasing a restored gesture retained native capture");
+			if (scenario == 0) {
+				Require(document.Revision() == revision + 1 && document.ActiveText() == normalized,
+						"Mixed-tag return did not preserve the existing override-normalization behavior");
+				Require(document.Undo() && Texts(document) == original && !document.CanUndo(), "One Undo did not restore the exact pre-normalization mixed-tag text");
+				Pass("VisualToolsMixedTagReturnPreservesNormalizationAndExactUndo");
+			}
+			else {
+				Require(document.Revision() == revision && document.CanUndo() == prepared && Texts(document) == baseline_text,
+						"Releasing a genuinely empty visual draft introduced a history entry");
+				if (prepared)
+					Require(document.Undo() && Texts(document) == original && !document.CanUndo(), "The canonical no-op gesture added history above its one preparation transaction");
+			}
+		}
+		Pass("VisualToolsReturnToOriginRestoresLivePreviewWithoutHistory");
+	}
+	void Retirement() {
+		Reset({0});
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		auto accepted = video->DebugAcceptedFrameCount();
+		auto const capture_delta = Drag(80, 60, 92, 66, false);
+		Require(Texts(document) == original && !document.CanUndo(), "A live preview mutated committed subtitle text/history");
+		window->GetNativeWindow()->ReleaseCapture();
+		Tick();
+		Mouse(L"!LeftUp:", PointAt(92, 66));
+		Settled(accepted);
+		Near(Tag(document.ActiveText(), "pos"), {80 + capture_delta[0], 60 + capture_delta[1]}, 0.002, "Capture-loss final commit");
+		Require(document.Undo() && Texts(document) == original && !document.CanUndo(), "Capture loss did not commit exactly one undo transaction");
+		Reset({0});
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		accepted = video->DebugAcceptedFrameCount();
+		auto const switch_delta = Drag(80, 60, 94, 67, false);
+		video->SetVisualTool(VideoVisualTool::RectClip);
+		Mouse(L"!LeftUp:", PointAt(94, 67));
+		Settled(accepted);
+		Near(Tag(document.ActiveText(), "pos"), {80 + switch_delta[0], 60 + switch_delta[1]}, 0.002, "Tool-switch final commit");
+		Require(video->GetVisualTool() == VideoVisualTool::RectClip && !window->GetNativeWindow()->IsCapturing(), "Tool switch retained stale native capture");
+		Reset({0});
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		Drag(80, 60, 100, 70, false);
+		auto const external = std::string(R"({\pos(45,35)}external edit wins)");
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.ApplyText(external), "Could not publish the external document mutation");
+		Mouse(L"!MouseMove:", PointAt(110, 80));
+		Mouse(L"!LeftUp:", PointAt(110, 80));
+		Settled(accepted);
+		Require(document.ActiveText() == external && !window->GetNativeWindow()->IsCapturing(), "A stale visual draft overwrote a newer document edit or retained capture");
+		Require(document.Undo() && Texts(document) == original && !document.CanUndo(), "Stale visual draft introduced a hidden extra history transaction");
+		CaptureWindow(*window, "visual-tools-retired-drafts.bmp");
+		Pass("VisualToolsCaptureLossSwitchAndStaleDocumentRetireDrafts");
+	}
+	void SubtitleRebind() {
+		Reset({0});
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		auto accepted = video->DebugAcceptedFrameCount();
+		auto const delta = Drag(80, 60, 100, 70, false);
+		Settled(accepted);
+		Require(window->GetNativeWindow()->IsCapturing() && video->DebugVisualInteractionPending() &&
+					document.Revision() == revision && Texts(document) == original && !document.CanUndo(),
+				"The subtitle-rebind scenario did not establish a captured uncommitted visual preview");
+		accepted = video->DebugAcceptedFrameCount();
+		video->SetSubtitles(document.ReadOnlyFile());
+		Require(!window->GetNativeWindow()->IsCapturing() && document.Revision() == revision + 1 && document.SelectedRows() == selected,
+				"Rebinding subtitles did not synchronously finish the owning visual gesture before resetting its session");
+		Near(Tag(document.ActiveText(), "pos"), {80 + delta[0], 60 + delta[1]}, 0.002, "Subtitle-rebind final position");
+		WholeText(document.ActiveText(), "pos", R"({\org(70,50)\clip(30,20,280,160)<edited>}mixed position)");
+		CheckOtherRows(1);
+		Until([&] { return video->DebugAcceptedFrameCount() > accepted && video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending(); },
+			  "Rebinding subtitles left an unacknowledged visual transaction after the committed frame was drawn");
+		auto const result = Texts(document);
+		Mouse(L"!LeftUp:", PointAt(100, 70));
+		Require(Texts(document) == result && document.Revision() == revision + 1 && !window->GetNativeWindow()->IsCapturing(),
+				"The late release after subtitle rebind changed the completed gesture or reacquired capture");
+		History(result, "visual-tools-subtitle-rebind");
+		Pass("VisualToolsSubtitleRebindFinishesCapturedGestureBeforeSessionReset");
+	}
+	void FinalAcknowledgementAfterInvalidation() {
+		Reset({0});
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		auto accepted = video->DebugAcceptedFrameCount();
+		auto const delta = Drag(80, 60, 104, 72, false);
+		Settled(accepted);
+		Require(video->DebugVisualInteractionPending(), "The active visual gesture has no presentation transaction");
+		auto const frame_revision = video->Snapshot().frame_revision;
+		auto const old_overscan = OPT_GET("Video/Overscan Mask")->GetBool();
+		bool final_uploaded = false;
+		bool invalidated_before_draw = false;
+		auto restore = agi::make_scope_exit([&] {
+			video->SetStateChangedCallback({});
+			OPT_SET("Video/Overscan Mask")->SetBool(old_overscan);
+		});
+		video->SetStateChangedCallback([&] {
+			if (final_uploaded || video->Snapshot().frame_revision <= frame_revision)
+				return;
+			final_uploaded = true;
+			auto const uploaded = video->DebugSurfaceSnapshot();
+			bool const was_pending = video->DebugVisualInteractionPending();
+			OPT_SET("Video/Overscan Mask")->SetBool(!old_overscan);
+			auto const invalidated = video->DebugSurfaceSnapshot();
+			invalidated_before_draw = was_pending && uploaded.drawn_revision != uploaded.upload_revision &&
+									  invalidated.upload_revision > uploaded.upload_revision;
+		});
+		Mouse(L"!LeftUp:", PointAt(104, 72));
+		Until([&] { return final_uploaded && video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending(); },
+			  "Final acknowledgement remained active after an unrelated pre-draw surface invalidation");
+		Require(invalidated_before_draw, "The deterministic Final callback did not invalidate a genuinely undrawn upload");
+		Require(video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot != nullptr, "Final acknowledgement did not preserve the snapshot identity of the actual completed draw");
+		auto const first_result = Texts(document);
+		Near(Tag(first_result[0], "pos"), {80 + delta[0], 60 + delta[1]}, 0.002, "First acknowledged gesture");
+		video->SetStateChangedCallback({});
+		accepted = video->DebugAcceptedFrameCount();
+		auto const first_position = Tag(first_result[0], "pos");
+		auto const next_delta = Drag(first_position[0], first_position[1], first_position[0] + 8, first_position[1] + 4);
+		Settled(accepted);
+		Until([&] { return !video->DebugVisualInteractionPending(); }, "The gesture following invalidated Final did not finish");
+		Near(Tag(document.ActiveText(), "pos"), {first_position[0] + next_delta[0], first_position[1] + next_delta[1]}, 0.002, "Gesture following invalidated Final");
+		CaptureWindow(*window, "visual-tools-final-invalidated.bmp");
+		Require(document.Undo() && Texts(document) == first_result, "The second gesture did not retain its independent undo boundary");
+		Require(document.Undo() && Texts(document) == original && !document.CanUndo(), "Final invalidation introduced an extra transaction");
+		Pass("VisualToolsFinalAcknowledgementSurvivesSurfaceInvalidation");
+	}
+	void FailedAndCancelledOpen() {
+		for (bool cancel : {false, true}) {
+			Reset({0});
+			video->SetVisualTool(VideoVisualTool::Drag);
+			Tick();
+			auto const source = video->Snapshot().source_generation;
+			auto const old_pixels = video->CaptureRgba();
+			if (cancel) {
+				video->Open("visual-tools.y4m", "YUV4MPEG");
+				Require(video->Snapshot().opening, "The cancellation scenario did not begin an asynchronous open");
+				video->CancelOpen();
+			}
+			else {
+				Require(!std::filesystem::exists("missing-visual-tools.y4m"), "The absent-source fixture unexpectedly exists");
+				video->Open("missing-visual-tools.y4m", "YUV4MPEG");
+			}
+			Until([&] { return !video->Snapshot().opening; }, "Failed/cancelled replacement did not retire the pending open");
+			Require(video->Snapshot().last_open.status == (cancel ? media_open::OpenStatus::Cancelled : media_open::OpenStatus::FileNotFound),
+					"The replacement did not reach its intended failed/cancelled result");
+			Require(video->Snapshot().loaded && video->Snapshot().source_generation == source && video->Snapshot().displayed_frame == 0 &&
+						video->GetVisualTool() == VideoVisualTool::Drag && video->CaptureRgba() == old_pixels,
+					"Failed/cancelled replacement discarded the old video or its visible tool handles");
+			auto accepted = video->DebugAcceptedFrameCount();
+			auto const delta = Drag(80, 60, 96, 68);
+			Settled(accepted);
+			Near(Tag(document.ActiveText(), "pos"), {80 + delta[0], 60 + delta[1]}, 0.002, "Retained source remains interactively editable");
+			CaptureWindow(*window, cancel ? "visual-tools-cancelled-open.bmp" : "visual-tools-failed-open.bmp");
+			accepted = video->DebugAcceptedFrameCount();
+			Require(document.Undo() && Texts(document) == original && !document.CanUndo(), "Retained source drag lost its single undo transaction");
+			Settled(accepted);
+		}
+		Pass("VisualToolsFailedAndCancelledOpenPreserveOldHandles");
+	}
+	void ContinuousPreview() {
+		std::vector<int> selected(48);
+		std::iota(selected.begin(), selected.end(), 0);
+		Reset(std::move(selected));
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		auto const baseline = video->DebugSurfaceSnapshot();
+		auto const session_baseline = video->Snapshot();
+		auto const revision = document.Revision();
+		std::ofstream timings("visual-tools-drag-latency.csv");
+		timings << "sample,native_dispatch_and_tick_ms\n";
+		std::vector<double> milliseconds;
+		Mouse(L"!LeftDown:", PointAt(80, 60));
+		auto const actual_start = delivered_pointer;
+		for (int sample = 1; sample <= 120; ++sample) {
+			auto const start = Clock::now();
+			Mouse(L"!MouseMove:", PointAt(80 + sample / 5.0, 60 + sample / 10.0));
+			Tick();
+			auto const elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+			milliseconds.push_back(elapsed);
+			timings << sample << ',' << elapsed << '\n';
+			Require(document.Revision() == revision && !document.CanUndo() && Texts(document) == original, "Continuous visual preview committed before pointer release");
+		}
+		auto const accepted = video->DebugAcceptedFrameCount();
+		Mouse(L"!LeftUp:", PointAt(104, 72));
+		auto const delta = ScriptDelta(actual_start, delivered_pointer);
+		Settled(accepted);
+		auto const result = Texts(document);
+		for (int row = 0; row < 48; ++row) {
+			auto const tag = row == 1 ? "move" : "pos";
+			auto expected = Tag(original[row], tag);
+			expected[0] += delta[0];
+			expected[1] += delta[1];
+			Near(Tag(result[row], tag), expected, 0.002, "Continuous drag row " + std::to_string(row));
+			if (row >= 3)
+				WholeText(result[row], tag, "{<edited>}selected " + std::to_string(row));
+		}
+		WholeText(result[0], "pos", R"({\org(70,50)\clip(30,20,280,160)<edited>}mixed position)");
+		WholeText(result[1], "move", R"({\org(110,60)\clip(20,15,300,170)<edited>}moving line)");
+		WholeText(result[2], "pos", R"({\iclip(40,25,270,155)<edited>}inverse crop)");
+		CheckOtherRows(48);
+		auto const final = video->DebugSurfaceSnapshot();
+		auto const session_final = video->Snapshot();
+		Require(final.source_upload_count == baseline.source_upload_count, "Subtitle-only continuous drag reuploaded unchanged decoded source pixels");
+		Require(final.overlay_upload_count > baseline.overlay_upload_count, "Continuous drag did not upload any real subtitle preview");
+		Require(session_final.subtitle_full_sync_count == session_baseline.subtitle_full_sync_count, "Continuous drag performed a full subtitle synchronization");
+		Require(session_final.subtitle_incremental_sync_count > session_baseline.subtitle_incremental_sync_count &&
+					session_final.subtitle_incremental_row_count >= session_baseline.subtitle_incremental_row_count + 48,
+				"Continuous drag did not exercise exact incremental row synchronization");
+		std::ranges::sort(milliseconds);
+		std::ofstream metrics("visual-tools-performance.json");
+		metrics << R"({"samples":120,"selected_rows":48,"document_rows":144,"dispatch_tick_ms":{"median":)" << milliseconds[60]
+				<< ",\"p95\":" << milliseconds[113] << ",\"maximum\":" << milliseconds.back() << "},\"source_uploads\":" << final.source_upload_count - baseline.source_upload_count
+				<< ",\"overlay_uploads\":" << final.overlay_upload_count - baseline.overlay_upload_count << ",\"full_syncs\":" << session_final.subtitle_full_sync_count - session_baseline.subtitle_full_sync_count
+				<< ",\"incremental_syncs\":" << session_final.subtitle_incremental_sync_count - session_baseline.subtitle_incremental_sync_count
+				<< ",\"incremental_rows\":" << session_final.subtitle_incremental_row_count - session_baseline.subtitle_incremental_row_count << "}\n";
+		timings.close();
+		metrics.close();
+		Require(static_cast<bool>(timings) && static_cast<bool>(metrics), "Cannot write complete performance evidence");
+		History(result, "visual-tools-continuous");
+		Pass("VisualToolsContinuousMultilinePreviewUsesIncrementalUpdatesAndCachedSource");
+	}
+
+	public:
+	~Smoke() {
+		for (auto& disconnect : pointer_disconnect)
+			disconnect();
+	}
+	void Run() {
+		RequireIsolatedKeyDesktop();
+		Require(static_cast<bool>(report), "Cannot create visual-tools report");
+		state_trace << "stage\taccepted\tframe_revision\tcontent_revision\tupload_revision\tdrawn_revision\tframe_pending\trequested_frame\tdisplayed_frame\tdocument_revision\tvisual_pending\tactive_row\tactive_id\tlocal_x\tlocal_y\tdrawn_snapshot\thit\thit_line\tselected_rows\tactive_features\ttext\n";
+		original = Fixture();
+		auto const profile = std::filesystem::current_path() / "profile";
+		std::filesystem::create_directories(profile / "user");
+		std::filesystem::create_directories(profile / "local");
+		AppRuntimeInitOptions options;
+		options.shell_mode = RuntimeShellMode::Gui;
+		options.path_overrides.user_directory = std::make_shared<agi::fs::path>(profile / "user");
+		options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
+		options.path_overrides.allow_portable_config = false;
+		options.main_queue_hooks = queue.Hooks();
+		options.ui_timer_host = CreateUiTimerHost([this](std::exception_ptr const& error) { if (!failure) failure = error; });
+		options.initialize_commands = false;
+		options.initialize_ui_locale = false;
+		options.register_automation_script_factory = false;
+		options.warm_subtitles_provider_font_cache = false;
+		options.register_export_filters = false;
+		options.install_png_handler = false;
+		std::string error;
+		Require(runtime.Initialize(std::move(options), error), "Cannot initialize visual-tools runtime: " + error);
+		auto const *backend = std::getenv("AEGISUB_GACUI_VIDEO_RENDERER");
+		requested_backend = backend ? backend : "opengl";
+		Require(requested_backend == "opengl" || requested_backend == "libplacebo", "The visual-tools smoke requested an unsupported video renderer");
+		OPT_SET("Video/Renderer/Backend")->SetString(requested_backend);
+		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+		window->SetText(L"Visual tools smoke");
+		window->SetClientSize(Size(900, 720));
+		video = std::make_unique<VideoWindow>(*window, nullptr, [this](std::exception_ptr const& error) { if (!failure) failure = error; });
+		input = std::make_unique<OwnedKeyIo>(*window);
+		auto observe = [this](auto& event) {
+			auto handler = event.AttachLambda([this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+				delivered_pointer = Point(args.x, args.y);
+				++pointer_event_count;
+			});
+			pointer_disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
+		};
+		auto *receiver = video->GetDisplayComposition()->GetEventReceiver();
+		observe(receiver->mouseDown);
+		observe(receiver->mouseMove);
+		observe(receiver->mouseUp);
+		pointer_trace << "action\trequested_x\trequested_y\tlocal_x\tlocal_y\tevents\tlogical_width\tlogical_height\tfbo_width\tfbo_height\tviewport_width\tviewport_height\n";
+		document.Load("visual-tools-fixture.ass");
+		video->BindVisualTools(document);
+		GetApplication()->DelayExecuteInMainThread([this] {
+			try {
+				video->Open("visual-tools.y4m", "YUV4MPEG");
+				Until([&] { return video->Snapshot().loaded && video->Snapshot().displayed_frame == 0 && video->IsCurrentFrameDrawn() && video->DebugSurfaceSnapshot().overlay_upload_count > 0; }, "Real video provider did not open and draw the fixture");
+				Require(video->DebugSurfaceSnapshot().renderer_backend == requested_backend, "The visual-tools surface silently substituted the requested main video renderer");
+				std::ofstream backend_report("visual-tools-backend.txt");
+				backend_report << "requested=" << requested_backend << "\nactual=" << video->DebugSurfaceSnapshot().renderer_backend << '\n';
+				backend_report.close();
+				Require(static_cast<bool>(backend_report), "Cannot retain the actual visual-tools video backend evidence");
+				MixedDrag();
+				StyledFallbackDrag();
+				MixedMotionDoubleClick();
+				RectClip();
+				TransformAndDpi();
+				ReturnToOrigin();
+				Retirement();
+				SubtitleRebind();
+				FinalAcknowledgementAfterInvalidation();
+				FailedAndCancelledOpen();
+				ContinuousPreview();
+				completed = true;
+			}
+			catch (...) {
+				if (!failure)
+					failure = std::current_exception();
+				try {
+					CaptureWindow(*window, "visual-tools-failure.bmp");
+				}
+				catch (...) {
+					std::ofstream("visual-tools-failure-capture.txt") << Describe(std::current_exception()) << '\n';
+				}
+			}
+			window->Close();
+		},
+												   0);
+		GetApplication()->Run(window.get());
+		Check();
+		Require(completed, "Visual-tools smoke closed before all scenarios completed");
+		for (auto& disconnect : pointer_disconnect)
+			disconnect();
+		pointer_disconnect.clear();
+		input.reset();
+		video.reset();
+		window.reset();
+		queue.Flush();
+		runtime.Shutdown();
+		report << "STATUS passed\n"
+			   << std::flush;
+	}
+};
+}
+
+void GuiMain() {
+	using namespace aegisub::gacui::visual_tools_smoke;
+	try {
+		Smoke smoke;
+		smoke.Run();
+	}
+	catch (...) {
+		std::ofstream("visual-tools-result.txt", std::ios::app) << "STATUS failed\n"
+																<< Describe(std::current_exception()) << '\n';
+	}
+}

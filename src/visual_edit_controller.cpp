@@ -1,0 +1,692 @@
+// Copyright (c) 2011, 2013, Thomas Goyne <plorkyeran@aegisub.org>
+//
+// Permission to use, copy, modify, and distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+// ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+// ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+// OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+//
+// Aegisub Project http://www.aegisub.org/
+
+#include "visual_edit_controller.h"
+
+#include "video_overlay_draw_context.h"
+#include "visual_ass_edit.h"
+#include "visual_feature.h"
+#include "visual_frame_visibility_index.h"
+#include "visual_tool_drag_snapshot.h"
+
+#include <libaegisub/format.h>
+
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace aegisub::visual_edit {
+namespace {
+using Key = std::tuple<int, int, size_t>;
+constexpr int NoLine = std::numeric_limits<int>::min();
+
+Key MakeKey(VisualToolFeatureKey const& key) {
+	return {key.line_id.value_or(NoLine), key.type, key.line_id ? 0 : key.index};
+}
+
+class ClipSnapshot final : public VisualToolRenderSnapshot {
+	public:
+	std::array<Vector2D, 4> points;
+	std::array<unsigned long, 4> fills;
+	Vector2D video_position;
+	Vector2D video_size;
+	Style style;
+	bool inverse = false;
+
+	using VisualToolRenderSnapshot::VisualToolRenderSnapshot;
+
+	[[nodiscard]] std::optional<VisualToolFeatureKey> HitTest(Vector2D const& point) const override {
+		std::optional<VisualToolFeatureKey> hit;
+		for (size_t i = 0; i < points.size(); ++i) {
+			VisualDraggableFeature marker;
+			marker.pos = points[i];
+			marker.type = DRAG_SMALL_CIRCLE;
+			if (marker.IsMouseOver(point))
+				hit = VisualToolFeatureKey{.type = DRAG_SMALL_CIRCLE, .index = i};
+		}
+		return hit;
+	}
+
+	void Draw(VideoOverlayDrawContext& target) const override {
+		target.SetLineColour(VideoOverlayColourFromRgb(style.line_secondary), 1, 1);
+		for (size_t i = 0; i < points.size(); ++i) {
+			target.SetFillColour(VideoOverlayColourFromRgb(fills[i]), 0.3f);
+			VisualDraggableFeature marker;
+			marker.pos = points[i];
+			marker.type = DRAG_SMALL_CIRCLE;
+			marker.Draw(target);
+		}
+		target.SetLineColour(VideoOverlayColourFromRgb(style.line_primary), 1, 2);
+		target.SetFillColour(VideoOverlayColourFromRgb(style.line_primary), 0);
+		target.DrawRectangle(points.front(), points.back());
+		target.SetLineColour(agi::Color{}, 0);
+		target.SetFillColour(agi::Color{}, style.shaded_alpha);
+		if (inverse)
+			target.DrawRectangle(points.front(), points.back());
+		else {
+			auto minimum = points.front().Min(points.back());
+			auto maximum = points.front().Max(points.back());
+			auto edge = video_position + video_size;
+			target.DrawRectangle(video_position, Vector2D(edge, minimum));
+			target.DrawRectangle(Vector2D(video_position, maximum), edge);
+			target.DrawRectangle(Vector2D(video_position, minimum), Vector2D(minimum, maximum));
+			target.DrawRectangle(Vector2D(maximum, minimum), Vector2D(edge, maximum));
+		}
+	}
+};
+}
+
+struct Controller::Impl {
+	struct Feature {
+		Key key;
+		Vector2D position;
+		Vector2D start;
+		std::optional<Key> parent;
+		int time = 0;
+		int layer = 0;
+	};
+
+	Mode mode;
+	std::vector<Line> lines;
+	std::unordered_map<int, size_t> line_index;
+	std::unordered_map<int, std::string> originals;
+	visual_frame_visibility::Index<Line> visibility;
+	std::vector<Feature> features;
+	std::map<Key, size_t> feature_index;
+	std::set<Key> picked;
+	std::set<int> selected;
+	std::set<int> double_click_selection;
+	std::optional<int> active;
+	std::optional<Key> hovered;
+	std::optional<Key> primary;
+	Frame frame;
+	Viewport viewport;
+	Vector2D drag_start;
+	bool dragging = false;
+	bool holding = false;
+	bool prepared = false;
+	std::optional<Key> prepared_feature;
+	bool selection_changed_on_press = false;
+	std::set<int> dirty;
+	std::map<int, VisualTextEdit> drafts;
+	std::vector<VisualTextEdit> incremental;
+	std::vector<VisualTextEdit> cumulative;
+
+	explicit Impl(Mode mode) : mode(mode) {}
+
+	Line& GetLine(int id) { return lines.at(line_index.at(id)); }
+	[[nodiscard]] Line const& GetLine(int id) const { return lines.at(line_index.at(id)); }
+	Feature& GetFeature(Key const& key) { return features.at(feature_index.at(key)); }
+	[[nodiscard]] Feature const& GetFeature(Key const& key) const { return features.at(feature_index.at(key)); }
+	[[nodiscard]] Vector2D ToCanvas(Vector2D point) const { return point * viewport.video_size / viewport.script_size + viewport.video_position; }
+	[[nodiscard]] Vector2D ToScript(Vector2D point) const { return (point - viewport.video_position) * viewport.script_size / viewport.video_size; }
+	[[nodiscard]] bool ActiveVisible() const {
+		return active && visibility.Visible().count(const_cast<Line *>(&GetLine(*active))) != 0;
+	}
+
+	void ReindexFeatures() {
+		feature_index.clear();
+		for (size_t i = 0; i < features.size(); ++i)
+			feature_index.emplace(features[i].key, i);
+		std::erase_if(picked, [&](auto const& key) { return !feature_index.contains(key); });
+		if (hovered && !feature_index.contains(*hovered))
+			hovered.reset();
+		if (primary && !feature_index.contains(*primary))
+			primary.reset();
+	}
+
+	void AddLineFeatures(Line const& line) {
+		Key start{line.id, DRAG_BIG_SQUARE, 0};
+		Key end{line.id, DRAG_BIG_CIRCLE, 0};
+		features.push_back({.key = start, .position = ToCanvas(line.position), .start = {}, .parent = line.move ? std::optional<Key>(end) : std::nullopt, .time = line.move ? line.move->start_ms : 0, .layer = 0});
+		if (selected.contains(line.id))
+			picked.insert(start);
+		if (line.move)
+			features.push_back({.key = end, .position = ToCanvas(line.move->end), .start = {}, .parent = start, .time = line.move->end_ms, .layer = 1});
+		if (line.origin)
+			features.push_back({.key = {line.id, DRAG_BIG_TRIANGLE, 0}, .position = ToCanvas(*line.origin), .start = {}, .parent = start, .time = 0, .layer = -1});
+	}
+
+	void SetClipFeatures(Vector2D first, Vector2D second) {
+		std::array<Vector2D, 4> positions{first, Vector2D(second, first), Vector2D(first, second), second};
+		if (features.empty()) {
+			for (size_t i = 0; i < positions.size(); ++i)
+				features.push_back({.key = {NoLine, DRAG_SMALL_CIRCLE, i}, .position = positions[i], .start = {}, .parent = {}, .time = 0, .layer = 0});
+			ReindexFeatures();
+		}
+		else
+			for (size_t i = 0; i < positions.size(); ++i)
+				features[i].position = positions[i];
+	}
+
+	void RebuildFeatures() {
+		features.clear();
+		picked.clear();
+		if (mode == Mode::Drag) {
+			for (auto const& line : lines)
+				if (visibility.Visible().contains(const_cast<Line *>(&line)))
+					AddLineFeatures(line);
+		}
+		else if (ActiveVisible()) {
+			auto const& clip = GetLine(*active).clip;
+			SetClipFeatures(ToCanvas(clip.first), ToCanvas(clip.second));
+		}
+		ReindexFeatures();
+	}
+
+	void SetSelection(std::set<int> value, std::optional<int> active_line) {
+		if (selected == value && active == active_line)
+			return;
+		for (auto const& feature : features) {
+			auto id = std::get<0>(feature.key);
+			if (selected.contains(id) && !value.contains(id))
+				picked.erase(feature.key);
+			else if (!selected.contains(id) && value.contains(id) && std::get<1>(feature.key) == DRAG_BIG_SQUARE)
+				picked.insert(feature.key);
+		}
+		bool active_changed = active != active_line;
+		selected = std::move(value);
+		active = active_line;
+		if (active_changed && mode == Mode::RectClip)
+			RebuildFeatures();
+	}
+
+	void BeginOperation() {
+		incremental.clear();
+		dirty.clear();
+	}
+	void Write(Line& line, std::string const& tag, std::string const& value) {
+		auto text = SetOverride(line.text, tag, value);
+		if (text != line.text) {
+			line.text = std::move(text);
+			dirty.insert(line.id);
+		}
+	}
+	void EndOperation() {
+		if (dirty.empty())
+			return;
+		for (int id : dirty) {
+			auto const& line = GetLine(id);
+			VisualTextEdit edit{.id = id, .row = line.row, .original_text = originals.at(id), .text = line.text};
+			incremental.push_back(edit);
+			if (edit.text == edit.original_text)
+				drafts.erase(id);
+			else
+				drafts.insert_or_assign(id, std::move(edit));
+		}
+		auto row_less = [](auto const& left, auto const& right) { return left.row < right.row; };
+		std::ranges::sort(incremental, row_less);
+		cumulative.clear();
+		cumulative.reserve(drafts.size());
+		for (auto const& [id, edit] : drafts)
+			cumulative.push_back(edit);
+		std::ranges::sort(cumulative, row_less);
+	}
+
+	void SelectFeature(Key key, bool clear, Result& result) {
+		if (clear)
+			picked.clear();
+		picked.insert(key);
+		int id = std::get<0>(key);
+		if (id == NoLine)
+			return;
+		auto new_selection = clear ? std::set<int>{id} : selected;
+		new_selection.insert(id);
+		if (new_selection != selected) {
+			selected = std::move(new_selection);
+			result.selection_changed = true;
+		}
+	}
+	void RemoveFeature(Key key, Result& result) {
+		if (!picked.erase(key))
+			return;
+		int id = std::get<0>(key);
+		if (id == NoLine || selected.size() <= 1)
+			return;
+		for (auto const& feature : picked)
+			if (std::get<0>(feature) == id)
+				return;
+		selected.erase(id);
+		if (active == id)
+			active = *selected.begin();
+		result.selection_changed = true;
+	}
+
+	std::optional<Key> HitTest(Vector2D point, VisualToolRenderSnapshot const *displayed) const {
+		if (displayed) {
+			auto hit = displayed->HitTest(point);
+			if (!hit)
+				return {};
+			auto key = MakeKey(*hit);
+			return feature_index.contains(key) ? std::optional<Key>(key) : std::nullopt;
+		}
+		int max_layer = std::numeric_limits<int>::min();
+		std::optional<Key> hit;
+		for (auto const& feature : features) {
+			VisualDraggableFeature marker;
+			marker.type = static_cast<DraggableFeatureType>(std::get<1>(feature.key));
+			marker.pos = feature.position;
+			if (feature.layer >= max_layer && marker.IsMouseOver(point)) {
+				hit = feature.key;
+				max_layer = feature.layer;
+			}
+		}
+		return hit;
+	}
+
+	void WriteDrag() {
+		std::set<int> moved;
+		for (auto const& key : picked)
+			moved.insert(std::get<0>(key));
+		for (int id : moved) {
+			auto& line = GetLine(id);
+			Key start_key{id, DRAG_BIG_SQUARE, 0};
+			Key end_key{id, DRAG_BIG_CIRCLE, 0};
+			Key origin_key{id, DRAG_BIG_TRIANGLE, 0};
+			if (picked.contains(start_key) || picked.contains(end_key)) {
+				auto const& start = GetFeature(start_key);
+				line.position = ToScript(start.position);
+				if (line.move) {
+					auto const& end = GetFeature(end_key);
+					line.move = Move{.start = line.position, .end = ToScript(end.position), .start_ms = start.time, .end_ms = end.time};
+					Write(line, "\\move", agi::format("(%s,%s,%d,%d)", line.move->start.Str(), line.move->end.Str(), start.time, end.time));
+				}
+				else
+					Write(line, "\\pos", line.position.PStr());
+			}
+			if (picked.contains(origin_key)) {
+				line.origin = ToScript(GetFeature(origin_key).position);
+				Write(line, "\\org", line.origin->PStr());
+			}
+		}
+	}
+
+	void WriteClip() {
+		auto first = ToScript(features.front().position.Min(features.back().position));
+		auto second = ToScript(features.front().position.Max(features.back().position));
+		auto value = agi::format("(%s,%s)", first.Str(), second.Str());
+		for (int id : selected) {
+			auto& line = GetLine(id);
+			bool inverse = line.clip.inverse;
+			line.clip = {.first = first, .second = second, .inverse = inverse};
+			Write(line, inverse ? "\\iclip" : "\\clip", value);
+		}
+	}
+
+	void MoveFeatures(Vector2D position, bool shift) {
+		auto delta = position - drag_start;
+		if (shift)
+			delta = delta.SingleAxis();
+		for (auto const& key : picked) {
+			auto& feature = GetFeature(key);
+			feature.position = feature.start + delta;
+		}
+		if (mode == Mode::Drag)
+			WriteDrag();
+		else {
+			for (auto const& key : picked) {
+				auto i = std::get<2>(key);
+				features[i ^ 1].position = Vector2D(features[i ^ 1].position, features[i].position);
+				features[i ^ 2].position = Vector2D(features[i].position, features[i ^ 2].position);
+			}
+			WriteClip();
+		}
+	}
+
+	void MoveHold(Vector2D position) {
+		auto edge = viewport.video_position + viewport.video_size;
+		SetClipFeatures(viewport.video_position.Max(edge.Min(drag_start)), viewport.video_position.Max(edge.Min(position)));
+		WriteClip();
+	}
+
+	Result BeginPress() {
+		if (!prepared)
+			return {};
+		prepared = false;
+		if (prepared_feature && feature_index.contains(*prepared_feature)) {
+			hovered = prepared_feature;
+			if (mode == Mode::Drag) {
+				primary = hovered;
+				if (std::get<1>(*hovered) != DRAG_BIG_TRIANGLE) {
+					int id = std::get<0>(*hovered);
+					int change = frame.time_ms - GetLine(id).start_ms - GetFeature(*hovered).time;
+					for (auto const& key : picked)
+						GetFeature(key).time += change;
+				}
+			}
+			for (auto const& key : picked)
+				GetFeature(key).start = GetFeature(key).position;
+			dragging = true;
+		}
+		else if (!prepared_feature && mode == Mode::RectClip && ActiveVisible())
+			holding = true;
+		bool began = dragging || holding;
+		return {.capture = began ? CaptureAction::Capture : CaptureAction::None, .interaction_began = began, .geometry_changed = true};
+	}
+	void DoubleClick(Vector2D position, Result& result) {
+		if (mode != Mode::Drag || !ActiveVisible())
+			return;
+		if (selected != double_click_selection) {
+			SetSelection(double_click_selection, active);
+			result.selection_changed = true;
+		}
+		double_click_selection.clear();
+		auto delta = ToScript(position) - (primary ? ToScript(GetFeature(*primary).position) : GetLine(*active).position);
+		for (int id : selected) {
+			auto& line = GetLine(id);
+			line.position = line.position + delta;
+			if (line.move) {
+				auto& move = *line.move;
+				move.start = move.start + delta;
+				move.end = move.end + delta;
+				Write(line, "\\move", move.start_ms > 0 || move.end_ms > 0 ? agi::format("(%s,%s,%d,%d)", move.start.Str(), move.end.Str(), move.start_ms, move.end_ms) : agi::format("(%s,%s)", move.start.Str(), move.end.Str()));
+			}
+			else
+				Write(line, "\\pos", line.position.PStr());
+			if (line.origin) {
+				line.origin = *line.origin + delta;
+				Write(line, "\\org", line.origin->PStr());
+			}
+			RefreshGeometryFromText(line, viewport.script_size);
+		}
+		RebuildFeatures();
+		primary.reset();
+		hovered.reset();
+		result.geometry_changed = true;
+	}
+};
+
+Controller::Controller(Mode mode) : impl(std::make_unique<Impl>(mode)) {}
+Controller::~Controller() = default;
+
+void Controller::Reset(std::vector<Line> lines, std::set<int> selected, std::optional<int> active, Frame frame, Viewport viewport) {
+	auto mode = impl->mode;
+	impl = std::make_unique<Impl>(mode);
+	impl->lines = std::move(lines);
+	impl->selected = std::move(selected);
+	impl->active = active;
+	impl->frame = frame;
+	impl->viewport = viewport;
+	std::vector<visual_frame_visibility::Interval<Line>> intervals;
+	intervals.reserve(impl->lines.size());
+	for (size_t i = 0; i < impl->lines.size(); ++i) {
+		auto& line = impl->lines[i];
+		if (!impl->line_index.emplace(line.id, i).second)
+			throw std::invalid_argument("Duplicate visual line identity");
+		impl->originals.emplace(line.id, line.text);
+		intervals.push_back({.first_frame = line.first_frame, .last_frame = line.last_frame, .line = &line});
+	}
+	impl->visibility.Rebuild(intervals, frame.number);
+	impl->RebuildFeatures();
+}
+
+void Controller::SetFrame(Frame frame) {
+	if (IsInteracting())
+		throw std::logic_error("Finish visual interaction before changing frame");
+	std::vector<Line *> entered;
+	std::vector<Line *> exited;
+	bool was_active_visible = impl->ActiveVisible();
+	impl->visibility.Advance(impl->frame.number, frame.number, entered, exited);
+	impl->frame = frame;
+	if (impl->mode == Mode::RectClip) {
+		if (was_active_visible != impl->ActiveVisible())
+			impl->RebuildFeatures();
+	}
+	else if (!entered.empty() || !exited.empty()) {
+		std::unordered_set<int> removed;
+		for (auto line : exited)
+			removed.insert(line->id);
+		std::erase_if(impl->features, [&](auto const& feature) { return removed.contains(std::get<0>(feature.key)); });
+		for (auto line : entered)
+			impl->AddLineFeatures(*line);
+		std::stable_sort(impl->features.begin(), impl->features.end(), [&](auto const& left, auto const& right) { return impl->GetLine(std::get<0>(left.key)).row < impl->GetLine(std::get<0>(right.key)).row; });
+		impl->ReindexFeatures();
+	}
+}
+
+void Controller::UpdateLines(std::span<Line const> replacements) {
+	auto& s = *impl;
+	if (IsInteracting() || !s.drafts.empty())
+		throw std::logic_error("Finish or discard visual drafts before replacing lines");
+	std::unordered_set<int> ids;
+	bool timing_changed = false;
+	for (auto const& line : replacements) {
+		auto found = s.line_index.find(line.id);
+		if (found == s.line_index.end() || s.lines[found->second].row != line.row || !ids.insert(line.id).second)
+			throw std::invalid_argument("Visual line update identity mismatch");
+		auto const& old = s.lines[found->second];
+		timing_changed |= old.first_frame != line.first_frame || old.last_frame != line.last_frame;
+	}
+	auto picked = s.picked;
+	std::unordered_set<int> previously_visible;
+	for (auto const& feature : s.features)
+		previously_visible.insert(std::get<0>(feature.key));
+	for (auto const& line : replacements) {
+		s.GetLine(line.id) = line;
+		s.originals.at(line.id) = line.text;
+	}
+	if (timing_changed) {
+		std::vector<visual_frame_visibility::Interval<Line>> intervals;
+		intervals.reserve(s.lines.size());
+		for (auto& line : s.lines)
+			intervals.push_back({.first_frame = line.first_frame, .last_frame = line.last_frame, .line = &line});
+		s.visibility.Rebuild(intervals, s.frame.number);
+	}
+	if (s.mode == Mode::RectClip) {
+		if (s.active && ids.contains(*s.active)) {
+			s.RebuildFeatures();
+			s.picked = std::move(picked);
+			s.ReindexFeatures();
+		}
+	}
+	else {
+		std::erase_if(s.features, [&](auto const& feature) { return ids.contains(std::get<0>(feature.key)); });
+		for (auto const& replacement : replacements) {
+			auto& line = s.GetLine(replacement.id);
+			if (s.visibility.Visible().contains(&line)) {
+				s.AddLineFeatures(line);
+				Key start{line.id, DRAG_BIG_SQUARE, 0};
+				if (previously_visible.contains(line.id) && !picked.contains(start))
+					s.picked.erase(start);
+			}
+		}
+		std::ranges::stable_sort(s.features, [&](auto const& left, auto const& right) {
+			return s.GetLine(std::get<0>(left.key)).row < s.GetLine(std::get<0>(right.key)).row;
+		});
+		s.ReindexFeatures();
+	}
+	s.incremental.clear();
+}
+void Controller::SetViewport(Viewport viewport) {
+	if (IsInteracting())
+		throw std::logic_error("Finish visual interaction before changing viewport");
+	for (auto& feature : impl->features)
+		feature.position = impl->ToScript(feature.position) * viewport.video_size / viewport.script_size + viewport.video_position;
+	impl->viewport = viewport;
+}
+
+void Controller::SetSelection(std::set<int> selected, std::optional<int> active) { impl->SetSelection(std::move(selected), active); }
+
+Result Controller::Pointer(PointerInput const& input, VisualToolRenderSnapshot const *displayed_snapshot, bool defer_begin) {
+	auto& s = *impl;
+	s.BeginOperation();
+	Result result;
+	if (input.phase == PointerPhase::Leave) {
+		if (!s.dragging)
+			s.hovered.reset();
+		result.geometry_changed = true;
+		return result;
+	}
+	if (!s.dragging) {
+		auto hovered = s.HitTest(input.position, displayed_snapshot);
+		result.geometry_changed = s.hovered != hovered;
+		s.hovered = hovered;
+	}
+	if (s.dragging) {
+		bool moved = s.hovered && s.GetFeature(*s.hovered).position != s.GetFeature(*s.hovered).start;
+		if (input.left_down || (input.phase == PointerPhase::Release && (input.position != s.drag_start || moved))) {
+			s.MoveFeatures(input.position, input.shift);
+			result.geometry_changed = true;
+		}
+		if (!input.left_down) {
+			if (s.hovered && s.GetFeature(*s.hovered).position == s.GetFeature(*s.hovered).start && !s.selection_changed_on_press) {
+				if (input.control)
+					s.RemoveFeature(*s.hovered, result);
+				else
+					s.SelectFeature(*s.hovered, true, result);
+			}
+			s.dragging = false;
+			s.hovered.reset();
+			result.capture = CaptureAction::Release;
+			result.interaction_ended = true;
+		}
+	}
+	else if (s.holding) {
+		s.MoveHold(input.position);
+		result.geometry_changed = true;
+		if (!input.left_down) {
+			s.holding = false;
+			result.capture = CaptureAction::Release;
+			result.interaction_ended = true;
+		}
+	}
+	else if (input.phase == PointerPhase::Press) {
+		s.drag_start = input.position;
+		s.double_click_selection = s.selected;
+		if (s.hovered) {
+			s.selection_changed_on_press = !s.picked.contains(*s.hovered);
+			if (s.selection_changed_on_press)
+				s.SelectFeature(*s.hovered, !input.control, result);
+			s.double_click_selection = s.selected;
+			int id = std::get<0>(*s.hovered);
+			if (id != NoLine && s.active != id) {
+				s.active = id;
+				result.selection_changed = true;
+				result.toolbar_changed = true;
+			}
+		}
+		else {
+			if (!input.alt && s.features.size() > 1 && s.active) {
+				s.picked.clear();
+				if (s.selected != std::set<int>{*s.active})
+					result.selection_changed = true;
+				s.selected = {*s.active};
+			}
+		}
+		s.prepared = true;
+		s.prepared_feature = s.hovered;
+		if (!defer_begin) {
+			auto begin = s.BeginPress();
+			result.capture = begin.capture;
+			result.interaction_began = begin.interaction_began;
+		}
+		result.geometry_changed = true;
+	}
+	if (input.phase == PointerPhase::DoubleClick)
+		s.DoubleClick(input.position, result);
+	s.EndOperation();
+	return result;
+}
+
+Result Controller::BeginPreparedPress() { return impl->BeginPress(); }
+
+Result Controller::ToggleMovePosition() {
+	auto& s = *impl;
+	s.BeginOperation();
+	if (s.mode != Mode::Drag || IsInteracting())
+		return {};
+	for (int id : s.selected) {
+		auto& line = s.GetLine(id);
+		if (line.move) {
+			line.position = line.move->start;
+			line.move.reset();
+			s.Write(line, "\\pos", line.position.PStr());
+		}
+		else {
+			line.move = Move{.start = line.position, .end = line.position, .start_ms = line.position_to_move_start_ms, .end_ms = line.position_to_move_end_ms};
+			s.Write(line, "\\move", agi::format("(%s,%s,%d,%d)", line.position.Str(), line.position.Str(), line.move->start_ms, line.move->end_ms));
+		}
+		RefreshGeometryFromText(line, s.viewport.script_size);
+	}
+	s.RebuildFeatures();
+	s.primary.reset();
+	s.hovered.reset();
+	s.EndOperation();
+	return {.geometry_changed = true, .toolbar_changed = true};
+}
+
+Result Controller::FinishInteraction() {
+	impl->BeginOperation();
+	bool active = IsInteracting();
+	impl->dragging = false;
+	impl->holding = false;
+	impl->prepared = false;
+	impl->hovered.reset();
+	return {.capture = active ? CaptureAction::Release : CaptureAction::None, .interaction_ended = active, .geometry_changed = active};
+}
+
+void Controller::AcceptChanges() {
+	if (IsInteracting())
+		throw std::logic_error("Finish visual interaction before accepting changes");
+	for (auto const& [id, edit] : impl->drafts)
+		impl->originals.at(id) = edit.text;
+	impl->drafts.clear();
+	impl->cumulative.clear();
+	impl->incremental.clear();
+}
+
+bool Controller::IsInteracting() const noexcept { return impl->dragging || impl->holding; }
+std::set<int> const& Controller::SelectedLines() const noexcept { return impl->selected; }
+std::optional<int> Controller::ActiveLine() const noexcept { return impl->active; }
+bool Controller::ActiveLineHasMove() const noexcept { return impl->ActiveVisible() && impl->GetLine(*impl->active).move.has_value(); }
+std::span<const VisualTextEdit> Controller::IncrementalChanges() const noexcept { return impl->incremental; }
+std::span<const VisualTextEdit> Controller::DraftChanges() const noexcept { return impl->cumulative; }
+
+std::shared_ptr<const VisualToolRenderSnapshot> Controller::CaptureSnapshot(std::shared_ptr<const VisualToolRenderContext> const& context, Style const& style) const {
+	auto const& s = *impl;
+	auto fill = [&](Impl::Feature const& feature) {
+		return s.hovered == feature.key ? style.highlight_secondary : s.picked.contains(feature.key) ? style.line_primary
+																									 : style.highlight_primary;
+	};
+	if (s.mode == Mode::Drag) {
+		auto snapshot = std::make_shared<VisualToolDragSnapshot>(context);
+		snapshot->grid_colour = style.line_secondary;
+		snapshot->line_colour = style.line_primary;
+		snapshot->features.reserve(s.features.size());
+		for (auto const& feature : s.features)
+			snapshot->features.push_back({.type = static_cast<DraggableFeatureType>(std::get<1>(feature.key)), .pos = feature.position, .parent = feature.parent ? std::optional<Vector2D>(s.GetFeature(*feature.parent).position) : std::nullopt, .fill_colour = fill(feature), .line_id = std::get<0>(feature.key), .layer = feature.layer});
+		return snapshot;
+	}
+	if (!s.ActiveVisible())
+		return {};
+	auto snapshot = std::make_shared<ClipSnapshot>(context);
+	snapshot->style = style;
+	snapshot->video_position = s.viewport.video_position;
+	snapshot->video_size = s.viewport.video_size;
+	snapshot->inverse = s.GetLine(*s.active).clip.inverse;
+	for (size_t i = 0; i < 4; ++i) {
+		snapshot->points[i] = s.features[i].position;
+		snapshot->fills[i] = fill(s.features[i]);
+	}
+	return snapshot;
+}
+
+}

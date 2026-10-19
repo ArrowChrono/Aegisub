@@ -134,6 +134,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	if (!background_runners)
 		background_runners = CreateBackgroundRunnerFactory(window, timeline_activation.GetLifetime());
 	editor = std::make_unique<EditorWindow>(window, document, loader, files, std::move(interactions), this->report_error, layout->GetEditorMount(), clipboard, std::move(hotkeys), background_runners, layout->GetEditorMounts());
+	video->SetVisualEditCallbacks([this] { return editor->CanVisualEditInput() && !editor->CommandsBlocked(); },
+								  [this](bool selection_changed) { editor->RefreshAfterVideoAlignment(selection_changed); });
 	autosave = std::make_unique<PeriodicAutosave>(document, timers, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
 	discord_presence = std::make_unique<DiscordPresenceSession>(document, timers, std::move(discord_endpoint));
 	editor->SetDiscordStatusProvider([this] { return GetDiscordStatus(); });
@@ -148,7 +150,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 							  [this] { video->CancelColorPick(); });
 	audio->SetTimingCallbacks([this] { return editor->GetTimingRange(); },
 							  [this](auto start, auto end) { return editor->SetTimingDraft(start, end); });
-	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); RefreshAudioMarkers(); });
+	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); RefreshAudioMarkers(); video->RefreshVisualToolState(); });
 	audio->SetTimingEditCallback([this](AudioTimingEdit const& edit) { return editor->SetAudioTimingDraft(edit, audio_marker_rows); });
 	playback = std::make_unique<PlaybackController>(*video, *audio, std::move(now), std::move(timers));
 	editor->SetStylingAssistantMedia([this] { return StylingAssistantMedia{
@@ -271,7 +273,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		RefreshVideoSize();
 	});
 	audio->SetStateChangedCallback([this] { RefreshMediaVisibility(); QueueAssociatedTimelineFiles(); });
-	connections.emplace_back(document.AddContentChangedListener([this] { UpdateSubtitles(); }));
+	video->BindVisualTools(document);
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { SeekActiveLine(); }));
 	video->SetOpenedCallback([this] {
 		ScheduleVideoProperties();
@@ -289,7 +291,6 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	RefreshAudioMarkers();
 	for (auto const *option : {"Audio/Inactive Lines Display Mode", "Audio/Display/Draw/Inactive Comments", "Audio/Display/Draw/Keyframes in Dialogue Mode"})
 		connections.emplace_back(OPT_SUB(option, &WorkspaceWindow::RefreshAudioMarkers, this));
-	UpdateSubtitles();
 	connections.emplace_back(document.AddContentChangedListener([this] { ScheduleAssociatedTimelineFiles(); }));
 	ScheduleAssociatedTimelineFiles();
 	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
@@ -763,6 +764,7 @@ std::string WorkspaceWindow::GetDiscordStatus() const {
 }
 
 WorkspaceWindow::~WorkspaceWindow() {
+	video->SetVisualEditCallbacks({}, {});
 	editor->SetDiscordStatusProvider({});
 	discord_presence->Shutdown();
 	external_file_changes.reset();
@@ -1451,19 +1453,9 @@ void WorkspaceWindow::RefreshAudioMarkers() {
 	audio->SetSnapPoints(std::move(points));
 }
 
-void WorkspaceWindow::UpdateSubtitles() {
-	video->RefreshTimeFields();
-	try {
-		video->SetSubtitles(document.ReadOnlyFile());
-	}
-	catch (...) {
-		report_error(std::current_exception());
-	}
-}
-
 void WorkspaceWindow::SeekActiveLine() {
 	video->RefreshTimeFields();
-	if (preserving_media_reload || !OPT_GET("Video/Subtitle Sync")->GetBool())
+	if (preserving_media_reload || video->IsVisualSelectionUpdate() || !OPT_GET("Video/Subtitle Sync")->GetBool())
 		return;
 	try {
 		playback->Stop();

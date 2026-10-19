@@ -497,7 +497,7 @@ if(WIN32)
         )
         target_compile_features(skia-video-compositor-smoke PRIVATE cxx_std_20)
         target_include_directories(skia-video-compositor-smoke PRIVATE src)
-        target_link_libraries(skia-video-compositor-smoke PRIVATE unofficial::skia::skia OpenGL::GL aegisub_wx_host_dependencies)
+        target_link_libraries(skia-video-compositor-smoke PRIVATE libaegisub unofficial::skia::skia OpenGL::GL aegisub_wx_host_dependencies)
     endif()
 
     if(WITH_SKIA_AUDIO_DISPLAY)
@@ -555,6 +555,8 @@ if(WIN32)
             src/async_video_trace.cpp
             src/gl_text.cpp
             src/gl_wrap.cpp
+            src/gl_wrap_wx.cpp
+            src/video_overlay_draw_context_opengl.cpp
             src/video_overlay_draw_context_legacy_gl.cpp
             src/video_renderer_opengl.cpp
             src/video_renderer_opengl_tile.cpp
@@ -1043,6 +1045,17 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     if(WITH_SCENECHANGE)
         list(APPEND _gacui_scenechange_smoke_args -SceneChange)
     endif()
+    add_executable(gacui-visual-tools-smoke WIN32 EXCLUDE_FROM_ALL tests/smoke/gacui_visual_tools_smoke.cpp)
+    target_compile_features(gacui-visual-tools-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-visual-tools-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-visual-tools-smoke PRIVATE aegisub_gacui_video_surface aegisub_core_features)
+    aegisub_stage_libass_runtime(gacui-visual-tools-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-visual-tools-smoke)
+    add_executable(gacui-visual-edit-document-smoke WIN32 EXCLUDE_FROM_ALL tests/smoke/gacui_visual_edit_document_smoke.cpp)
+    target_compile_features(gacui-visual-edit-document-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-visual-edit-document-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-visual-edit-document-smoke PRIVATE aegisub_gacui_host)
+    aegisub_stage_xaudio2_runtime(gacui-visual-edit-document-smoke)
     add_executable(gacui-video-session-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_video_session_smoke.cpp
     )
@@ -1509,6 +1522,27 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             RUN_SERIAL TRUE
             TIMEOUT 135
         )
+        foreach(_suite IN ITEMS visual-tools visual-edit-document)
+            string(REPLACE "-" "_" _suite_name "${_suite}")
+            add_test(NAME gacui_${_suite_name}_smoke
+                COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                    -Executable "$<TARGET_FILE:gacui-${_suite}-smoke>"
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Suite ${_suite} -TimeoutSeconds 180)
+            set_tests_properties(gacui_${_suite_name}_smoke PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "smoke;gacui;visual-tools;process;windows"
+                RUN_SERIAL TRUE TIMEOUT 195)
+        endforeach()
+        add_test(NAME gacui_visual_tools_compatibility_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-visual-tools-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite visual-tools -CompatibilityPipeline -TimeoutSeconds 180)
+        set_tests_properties(gacui_visual_tools_compatibility_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "smoke;gacui;visual-tools;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 195)
         add_test(NAME gacui_video_session_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
@@ -1594,6 +1628,15 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             set_tests_properties(gacui_video_libplacebo_smoke PROPERTIES
                 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "smoke;gacui;video;libplacebo;process;windows"
                 RUN_SERIAL TRUE TIMEOUT 75)
+            add_test(NAME gacui_visual_tools_libplacebo_smoke
+                COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                    -Executable "$<TARGET_FILE:gacui-visual-tools-smoke>"
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Suite visual-tools -VideoRenderer libplacebo -TimeoutSeconds 180)
+            set_tests_properties(gacui_visual_tools_libplacebo_smoke PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" LABELS "smoke;gacui;visual-tools;libplacebo;process;windows"
+                RUN_SERIAL TRUE TIMEOUT 195)
         endif()
         foreach(video_pipeline IN ITEMS default compatibility)
             set(video_pipeline_arguments)

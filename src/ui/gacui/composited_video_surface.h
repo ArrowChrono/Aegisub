@@ -14,6 +14,8 @@
 
 struct SourceFrame;
 struct SubtitleOverlay;
+struct VideoRenderPacket;
+class VisualToolRenderSnapshot;
 
 namespace vl::presentation::controls {
 class GuiWindow;
@@ -34,6 +36,12 @@ struct CompositedVideoSurfaceSnapshot {
 	// Dimensions and viewport of the last allocated shared output texture.
 	int width = 0;
 	int height = 0;
+	double logical_width = 0.0;
+	double logical_height = 0.0;
+	double scale_x = 1.0;
+	double scale_y = 1.0;
+	std::uint64_t source_upload_count = 0;
+	std::uint64_t overlay_upload_count = 0;
 	RenderViewport viewport;
 	RenderViewport base_viewport;
 	VideoDisplayContentTransform content_transform;
@@ -44,6 +52,7 @@ struct CompositedVideoSurfaceSnapshot {
 	std::uint64_t upload_revision = 0;
 	std::uint64_t drawn_revision = 0;
 	int drawn_frame_number = -1;
+	std::shared_ptr<const VisualToolRenderSnapshot> drawn_visual_tool_snapshot;
 	// DrawBitmap submissions, not successful parent swap-chain presentations.
 	uint64_t present_count = 0;
 	bool visible = false;
@@ -76,6 +85,8 @@ class CompositedVideoSurface final {
 	// Views are borrowed until the synchronous uploads finish. A null overlay
 	// clears the previous subtitles. Uploads request, but do not force, a render.
 	void Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay = nullptr);
+	void Present(VideoRenderPacket const& packet, std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot);
+	void SetVisualToolSnapshot(std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot);
 	void Clear();
 	void SetZoom(double zoom, bool scale_with_dpi);
 	void SetAspectRatio(double ratio);

@@ -170,8 +170,14 @@ class VideoWindow::DpiListener final : public INativeWindowListener {
 		if (!preparing)
 			video.RefreshZoom();
 	}
-	void LostFocus() override { video.EndPanDrag(); }
-	void Destroying() override { video.EndPanDrag(); }
+	void LostFocus() override {
+		video.EndPanDrag();
+		video.RunAction([this] { video.FinishVisualInteraction(); });
+	}
+	void Destroying() override {
+		video.EndPanDrag();
+		video.RunAction([this] { if (video.visual_tools) video.visual_tools->HostDestroying(); });
+	}
 	void Destroyed() override { native = nullptr; }
 };
 
@@ -194,6 +200,18 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			SetBitmapImage(*panel.images[i], images[i], 16);
 		for (auto *control : std::array<GuiControl *, 10>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles, panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom})
 			InstallTooltip(control, control->GetTooltipControl());
+		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_move_conv_move)};
+		auto const visual_text = std::array{_("None"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Toggle between \\move and \\pos")};
+		for (std::size_t i = 0; i < visual_images.size(); ++i) {
+			SetBitmapImage(*panel.visual_images[i], visual_images[i], 16);
+			panel.visual_labels[i]->SetText(ToGac(visual_text[i]));
+			auto button = i < 3 ? panel.visual_tools[i] : panel.visual_move;
+			InstallTooltip(button, button->GetTooltipControl());
+			windows::SetWindowsUIAutomationLabel(button, panel.visual_labels[i]);
+			Listen(button->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {
+				RunAction([this, i] { if (i < 3) SetVisualTool(static_cast<VideoVisualTool>(i)); else ToggleVisualMove(); });
+			});
+		}
 		panel.zoom->SetSelectedIndex(std::clamp<std::int64_t>(OPT_GET("Video/Default Zoom")->GetInt(), 0, 23));
 		zoom_value = (panel.zoom->GetSelectedIndex() + 1) * .125;
 		panel.zoom_editor->SetText(panel.zoom->GetText());
@@ -276,7 +294,10 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		this->container.AddChild(pane);
 	}
 	slider_keyframes = std::make_unique<VideoSliderKeyframes>(*seek, this->report_error);
-	surface = std::make_unique<CompositedVideoSurface>(window, *display, this->report_error, OPT_GET("Video/Renderer/Backend")->GetString());
+	surface = std::make_unique<CompositedVideoSurface>(window, *display, [this](std::exception_ptr const& error) {
+		if (visual_tools)
+			visual_tools->PresentationFailed();
+		this->report_error(error); }, OPT_GET("Video/Renderer/Backend")->GetString());
 	RefreshOverscanMask();
 	overscan_connection = OPT_SUB("Video/Overscan Mask", &VideoWindow::RefreshOverscanMask, this);
 	session = std::make_unique<VideoSession>(VideoSessionCallbacks{
@@ -296,12 +317,11 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 				opening_path.clear();
 			Refresh(state);
 			if (opened && on_opened) on_opened(); },
-												 .on_frame_ready = [this](VideoRenderPacket packet, double) {
+												 .on_frame_ready = [this](VideoRenderPacket const& packet, double) {
 			// Packet ownership lasts through the synchronous GL upload. Only this
 			// UI-thread consumer touches graphics; the parent still owns presentation.
 			auto const previous_size = surface->GetSourceDisplaySize();
-			surface->Present(packet.source_frame, packet.frame_number,
-				packet.has_subtitle_overlay ? &packet.subtitle_overlay : nullptr);
+			if (visual_tools) visual_tools->Present(packet); else surface->Present(packet, {});
 			if (auto generation = session->Snapshot().source_generation; generation != aspect_generation) {
 				EndPanDrag();
 				surface->ResetContentTransform();
@@ -314,9 +334,10 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			if (previous_size != surface->GetSourceDisplaySize()) RefreshViewportSize(); },
 												 .on_error = [this](std::string const& message) {
 			video_error = message;
+			if (visual_tools) visual_tools->PresentationFailed();
 			Refresh(session->Snapshot()); },
 												 .on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); },
-												 .on_timecodes_changing = [this] { if (before_timecodes_change) before_timecodes_change(); },
+												 .on_timecodes_changing = [this] { if (visual_tools) visual_tools->SourceChanged(); if (before_timecodes_change) before_timecodes_change(); },
 												 .on_scenechange_confirmation = [this](bool cache_exists, auto const& reply) { RequestSceneChangeConfirmation(cache_exists, reply); },
 											 },
 											 std::move(source_factory));
@@ -337,7 +358,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		});
 	}
 	if (panel.display) {
-		Listen(display->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshDetachedZoom(); });
+		Listen(display->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshDetachedZoom(); if (visual_tools) visual_tools->InvalidateViewport(); });
 		if (panel.image_scroll)
 			Listen(panel.image_scroll->TypedControlTemplateObject(true)->GetContainerComposition()->CachedBoundsChanged,
 				   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshCanvasSize(); });
@@ -379,6 +400,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		mouse_position = Point(args.x, args.y);
 		if (args.button == NativeMouseButton::Middle && !args.handled && !color_pick &&
 			Snapshot().loaded && !Snapshot().opening && !IsDialogOpen() && !choice_reply) {
+			FinishVisualInteraction();
 			pan_drag_position = Point(args.x, args.y);
 			this->window->GetGraphicsHost()->SetFocus(display);
 			args.handled = true;
@@ -404,6 +426,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		// lands on a pixel answers with that pixel even if the finger drifts.
 		if (color_pick)
 			RunAction([this, x = args.x, y = args.y] { SampleColorPick(x, y); });
+		else if (visual_tools)
+			RunAction([this, &args] { visual_tools->Pointer(visual_edit::PointerPhase::Press, args); });
 		args.handled = true;
 	});
 	Listen(display->GetEventReceiver()->mouseMove, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
@@ -415,21 +439,30 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			else {
 				auto delta = Point(args.x - pan_drag_position->x, args.y - pan_drag_position->y);
 				pan_drag_position = Point(args.x, args.y);
-				RunAction([this, delta] { surface->PanContent(delta.x, delta.y); });
+				RunAction([this, delta] { surface->PanContent(delta.x, delta.y); if (visual_tools) visual_tools->InvalidateViewport(); });
 				args.handled = true;
 				return;
 			}
 		}
 		// The magnifier is only ever the pick's companion: outside the armed mode the
 		// pointer belongs to the transport controls and nothing is drawn.
-		if (!color_pick)
+		if (!color_pick) {
+			if (visual_tools)
+				RunAction([this, &args] { visual_tools->Pointer(visual_edit::PointerPhase::Move, args); });
 			return;
+		}
 		RunAction([this, x = args.x, y = args.y] { ShowColorZoom(x, y); });
 	});
 	Listen(display->GetEventReceiver()->mouseUp, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		mouse_position = Point(args.x, args.y);
 		if (args.button == NativeMouseButton::Middle)
 			EndPanDrag();
+		else if (args.button == NativeMouseButton::Left && !color_pick && visual_tools)
+			RunAction([this, &args] { visual_tools->Pointer(visual_edit::PointerPhase::Release, args); });
+	});
+	Listen(display->GetEventReceiver()->mouseDoubleClick, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		if (args.button == NativeMouseButton::Left && !color_pick && visual_tools)
+			RunAction([this, &args] { visual_tools->Pointer(visual_edit::PointerPhase::DoubleClick, args); });
 	});
 	Listen(display->GetEventReceiver()->verticalWheel, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { HandleWheel(args, false); });
 	Listen(display->GetEventReceiver()->horizontalWheel, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { HandleWheel(args, true); });
@@ -438,6 +471,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			EndPanDrag();
 		if (color_pick)
 			color_zoom->Hide();
+		else if (visual_tools)
+			RunAction([this] { visual_tools->Leave(); });
 	});
 	Listen(display->GetEventReceiver()->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 		if (args.code != VKEY::KEY_ESCAPE || args.ctrl || args.alt || args.shift || args.osSuper)
@@ -456,8 +491,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	listen_button(VideoAction::Next, [this] { if (execute_context_command) execute_context_command("video/frame/next"); else Seek(Snapshot().requested_frame + 1); });
 	listen_button(VideoAction::Close, [this] { Close(); });
 	listen_button(VideoAction::CancelOpen, [this] { CancelOpen(); });
-	listen_button(VideoAction::Play, [this] { if (on_play && !Snapshot().scenechange_pending) on_play(); });
-	listen_button(VideoAction::PlayLine, [this] { if (on_play_line && !Snapshot().scenechange_pending) on_play_line(); });
+	listen_button(VideoAction::Play, [this] { FinishVisualInteraction(); if (on_play && !Snapshot().scenechange_pending) on_play(); });
+	listen_button(VideoAction::PlayLine, [this] { FinishVisualInteraction(); if (on_play_line && !Snapshot().scenechange_pending) on_play_line(); });
 	listen_button(VideoAction::Stop, [this] { if (on_stop) on_stop(); });
 	listen_button(VideoAction::ChooseTrack, [this] {
 		if (!choice_reply || tracks->GetSelectedIndex() < 0)
@@ -494,6 +529,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	RunAction([this] { FinishVisualInteraction(); });
+	visual_tools.reset();
 	scenechange_activation.Deactivate();
 	scenechange_dialog.reset();
 	EndPanDrag();
@@ -511,6 +548,7 @@ VideoWindow::~VideoWindow() {
 }
 
 void VideoWindow::RebindWindow(GuiWindow& owner) {
+	FinishVisualInteraction();
 	EndPanDrag();
 	aspect_dialog.reset();
 	details_dialog.reset();
@@ -572,8 +610,11 @@ bool VideoWindow::ExecuteContextCommand(std::string_view name) {
 }
 
 void VideoWindow::ResetPan() {
+	FinishVisualInteraction();
 	EndPanDrag();
 	surface->ResetContentTransform();
+	if (visual_tools)
+		visual_tools->InvalidateViewport();
 }
 
 void VideoWindow::EndPanDrag() {
@@ -592,6 +633,7 @@ void VideoWindow::HandleWheel(GuiMouseEventArgs& args, bool horizontal) {
 		return;
 	args.handled = true;
 	RunAction([this, &args, horizontal, steps] {
+		FinishVisualInteraction();
 		if (detached_viewport) {
 			if (!SetZoom(AdvanceDetachedVideoZoomByWheel(zoom_value, steps, 24)))
 				throw std::invalid_argument(_("Video zoom exceeds the current OpenGL viewport limits"));
@@ -611,6 +653,8 @@ void VideoWindow::HandleWheel(GuiMouseEventArgs& args, bool horizontal) {
 			case ZOOM_VIDEO_REV:
 			case ZOOM_VIDEO:
 				surface->ZoomContent(surface->DebugSnapshot().content_transform.zoom * (1 + direction * kVideoZoomStep * steps), args.x, args.y);
+				if (visual_tools)
+					visual_tools->InvalidateViewport();
 				break;
 			case PAN_VIDEO:
 			case PAN_VIDEO_SWAP: {
@@ -618,6 +662,8 @@ void VideoWindow::HandleWheel(GuiMouseEventArgs& args, bool horizontal) {
 				double const x = horizontal ? -distance : 0.0;
 				double const y = horizontal ? 0.0 : distance;
 				surface->PanContent(action == PAN_VIDEO_SWAP ? y : x, action == PAN_VIDEO_SWAP ? x : y);
+				if (visual_tools)
+					visual_tools->InvalidateViewport();
 				break;
 			}
 			default: break;
@@ -626,6 +672,7 @@ void VideoWindow::HandleWheel(GuiMouseEventArgs& args, bool horizontal) {
 }
 
 void VideoWindow::ShowContextMenu(vl::vint x, vl::vint y) {
+	FinishVisualInteraction();
 	if (!Snapshot().loaded)
 		return;
 	mouse_position = Point(x, y);
@@ -763,6 +810,7 @@ void VideoWindow::DismissChoice() {
 }
 
 void VideoWindow::GenerateSceneChangeKeyframes(bool reuse_cache) {
+	FinishVisualInteraction();
 	auto const& state = Snapshot();
 	if (!state.loaded || state.opening || !state.scenechange_available || state.scenechange_pending || IsDialogOpen())
 		return;
@@ -998,6 +1046,7 @@ void VideoWindow::Open() {
 }
 
 void VideoWindow::Open(agi::fs::path path, std::string preferred_provider) {
+	FinishVisualInteraction();
 	++scenechange_generation;
 	if (scenechange_dialog)
 		scenechange_dialog->Close();
@@ -1013,6 +1062,8 @@ void VideoWindow::Open(agi::fs::path path, std::string preferred_provider) {
 }
 
 void VideoWindow::Close() {
+	if (visual_tools)
+		visual_tools->SourceChanged();
 	++scenechange_generation;
 	if (scenechange_dialog)
 		scenechange_dialog->Close();
@@ -1081,6 +1132,7 @@ void VideoWindow::ShowJumpTo(GuiWindow& owner) {
 }
 
 void VideoWindow::Seek(int frame) {
+	FinishVisualInteraction();
 	if (Snapshot().scenechange_pending)
 		return;
 	video_error.clear();
@@ -1091,6 +1143,7 @@ void VideoWindow::Seek(int frame) {
 }
 
 void VideoWindow::SeekForPlayback(int frame) {
+	FinishVisualInteraction();
 	if (Snapshot().scenechange_pending)
 		return;
 	video_error.clear();
@@ -1122,6 +1175,8 @@ void VideoWindow::JumpToLineBoundary(agi::vfr::Time mode) {
 }
 
 void VideoWindow::SetSubtitles(AssFile const *file) {
+	if (visual_tools)
+		visual_tools->SourceChanged();
 	if (file)
 		file->GetResolution(ScriptResolutionType::PlayRes, script_width, script_height);
 	if (before_source_change)
@@ -1129,7 +1184,50 @@ void VideoWindow::SetSubtitles(AssFile const *file) {
 	session->SetSubtitles(file);
 }
 
+void VideoWindow::BindVisualTools(SubtitleDocument& document) {
+	FinishVisualInteraction();
+	visual_tools = std::make_unique<VideoVisualTools>(*this, document);
+}
+
+void VideoWindow::SetVisualEditCallbacks(std::function<bool()> allowed, std::function<void(bool)> applied) {
+	FinishVisualInteraction();
+	visual_edit_allowed = std::move(allowed);
+	visual_edit_applied = std::move(applied);
+	RefreshVisualToolState();
+}
+
+void VideoWindow::RefreshVisualToolState() {
+	if (visual_tools)
+		visual_tools->RefreshToolbar();
+}
+void VideoWindow::SetVisualTool(VideoVisualTool tool) {
+	if (visual_tools)
+		visual_tools->SetMode(tool);
+}
+
+VideoVisualTool VideoWindow::GetVisualTool() const {
+	return visual_tools ? visual_tools->GetMode() : VideoVisualTool::None;
+}
+
+void VideoWindow::ToggleVisualMove() {
+	if (visual_tools)
+		visual_tools->ToggleMove();
+}
+
+void VideoWindow::FinishVisualInteraction() {
+	if (visual_tools)
+		visual_tools->Finish();
+}
+
+bool VideoWindow::IsVisualSelectionUpdate() const {
+	return visual_tools && visual_tools->IsSelectionUpdate();
+}
+bool VideoWindow::DebugVisualInteractionPending() const {
+	return visual_tools && visual_tools->IsPresentationPending();
+}
+
 bool VideoWindow::BeginColorPick(VideoColorPickCallback on_result) {
+	FinishVisualInteraction();
 	EndPanDrag();
 	auto const& state = Snapshot();
 	auto const surface = DebugSurfaceSnapshot();
@@ -1305,6 +1403,7 @@ void VideoWindow::RefreshAutoscroll() {
 }
 
 void VideoWindow::RefreshZoom() {
+	FinishVisualInteraction();
 	RunAction([this] {
 		surface->SetZoom(zoom_value, OPT_GET("Video/Scale with DPI")->GetBool());
 		RefreshViewportSize();
@@ -1328,6 +1427,7 @@ void VideoWindow::CommitZoomInput() {
 }
 
 bool VideoWindow::SetZoom(double zoom) {
+	FinishVisualInteraction();
 	if (!Snapshot().loaded || Snapshot().opening || !std::isfinite(zoom) || zoom <= 0.0 ||
 		!surface->TrySetZoom(zoom, OPT_GET("Video/Scale with DPI")->GetBool()))
 		return false;
@@ -1367,6 +1467,8 @@ void VideoWindow::RefreshZoomText() {
 }
 
 void VideoWindow::RefreshViewportSize() {
+	if (visual_tools)
+		visual_tools->InvalidateViewport();
 	RefreshCanvasSize();
 	if (on_viewport_size_changed)
 		on_viewport_size_changed();
@@ -1411,6 +1513,7 @@ void VideoWindow::RefreshDetachedZoom() {
 }
 
 void VideoWindow::SetDetachedViewport(bool detached) {
+	FinishVisualInteraction();
 	EndPanDrag();
 	if (detached_viewport == detached)
 		return;
@@ -1507,6 +1610,8 @@ void VideoWindow::SetTransportCallbacks(std::function<void()> play, std::functio
 }
 
 void VideoWindow::SetPlaybackStatus(std::string const& text, bool active, bool has_range) {
+	if (active && !playback_active)
+		FinishVisualInteraction();
 	transport_status->SetText(ToGac(text));
 	playback_active = active;
 	playback_has_range = has_range;

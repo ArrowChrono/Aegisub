@@ -10,6 +10,7 @@
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
 #include "search_replace_types.h"
+#include "visual_text_edit.h"
 
 #include <libaegisub/color.h>
 #include <libaegisub/fs_fwd.h>
@@ -23,6 +24,7 @@
 #include <memory>
 #include <map>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -234,6 +236,8 @@ class SubtitleDocument {
 	// Borrowed until the next document mutation. Media consumers copy into their
 	// existing worker-owned snapshots; they never mutate this document.
 	[[nodiscard]] AssFile const *ReadOnlyFile() const { return file.get(); }
+	bool ApplyVisualEdit(presentation::Revision expected_revision, std::span<VisualTextEdit const> edits, std::string const& description);
+	bool ApplyVisualSelection(std::vector<int> selected, int active);
 	bool RunAutomation(presentation::Revision expected_revision, std::function<void(AssFile&)> const& run);
 	bool ApplyAutomationSelection(std::vector<int> selected, int active);
 	[[nodiscard]] std::string AutomationScriptReferences() const;

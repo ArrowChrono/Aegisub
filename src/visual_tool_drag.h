@@ -14,77 +14,22 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
-/// @file visual_tool_drag.h
-/// @see visual_tool_drag.cpp
-/// @ingroup visual_ts
-///
+#pragma once
 
-#include "visual_feature.h"
-#include "visual_frame_visibility_index.h"
-#include "visual_tool.h"
+#include "visual_tool_edit_adapter.h"
 
-/// @class VisualToolDragDraggableFeature
-/// @brief VisualDraggableFeature with a time value
-class VisualToolDragDraggableFeature final : public VisualDraggableFeature {
-public:
-	int time = 0;
-	VisualToolDragDraggableFeature *parent = nullptr;
-};
-
-class wxBitmapButton;
 class wxCommandEvent;
 class wxToolBar;
 
-/// @class VisualToolDrag
-/// @brief Moveable features for the positions of each visible line
-class VisualToolDrag final : public VisualTool<VisualToolDragDraggableFeature> {
-	/// The subtoolbar for the move/pos conversion button
+class VisualToolDrag final : public VisualToolEditAdapter {
 	wxToolBar *toolbar = nullptr;
 	int move_pos_button = -1;
-	/// The feature last clicked on for the double-click handler
-	/// Equal to curFeature during drags; possibly different at all other times
-	/// nullptr if no features have been clicked on or the last clicked on one no
-	/// longer exists
-	Feature *primary = nullptr;
-	/// The last announced selection set
-	std::set<AssDialogue *> selection;
-	aegisub::visual_frame_visibility::Index<AssDialogue> frame_visibility;
-	bool frame_visibility_valid = false;
-	int frame_visibility_frame = -1;
-
-	/// When the button is pressed, will it convert the line to a move (vs. from
-	/// move to pos)? Used to avoid changing the button's icon unnecessarily
 	bool button_is_move = false;
 
-	/// @brief Create the features for a line
-	/// @param diag Line to create the features for
-	/// @param pos Insertion point in the feature list
-	void MakeFeatures(AssDialogue *diag, feature_list::iterator pos);
-	void MakeFeatures(AssDialogue *diag);
-	void RebuildFrameVisibility();
-	void RemoveFeatures(std::vector<AssDialogue *> const& lines);
-	void AddFeatures(std::vector<AssDialogue *> lines);
+	void UpdateToolbar() override;
+	void OnSubTool(wxCommandEvent& event);
 
-	void OnSelectedSetChanged();
-
-	void OnFrameChanged() override;
-	void OnFileChanged() override;
-	void OnLineChanged() override;
-	void OnCoordinateSystemsChanged() override { OnFileChanged(); }
-
-	bool InitializeDrag(Feature *feature) override;
-	void UpdateDrag(Feature *feature) override;
-	void Draw() override;
-	bool SupportsOverlayContext() const override { return true; }
-	void DrawOverlay(VideoOverlayDrawContext &context) override;
-	void OnDoubleClick() override;
-
-	/// Set the pos/move button to the correct icon based on the active line
-	void UpdateToggleButtons();
-	void OnSubTool(wxCommandEvent &event);
-public:
+	public:
 	VisualToolDrag(VideoDisplay *parent, agi::Context *context);
-	void SetToolbar(wxToolBar *tb) override;
-	std::shared_ptr<const VisualToolRenderSnapshot> CaptureRenderSnapshot(
-		std::shared_ptr<const VisualToolRenderContext> const& context) const override;
+	void SetToolbar(wxToolBar *toolbar) override;
 };

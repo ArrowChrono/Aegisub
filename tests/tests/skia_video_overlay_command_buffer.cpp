@@ -4,13 +4,13 @@
 #include "../../src/video_overlay_helpers.h"
 
 namespace {
-wxSize MeasureTestText(std::string const& text, VideoOverlayTextStyle const& style) {
-	return wxSize(static_cast<int>(text.size()) * style.size / 2, style.size + 4);
+VideoOverlayTextExtent MeasureTestText(std::string const& text, VideoOverlayTextStyle const& style) {
+	return VideoOverlayTextExtent(static_cast<int>(text.size()) * style.size / 2, style.size + 4);
 }
 
 SkiaVideoOverlayCommandBuffer RecordLine(float x) {
 	SkiaVideoOverlayRecorder recorder(MeasureTestText, 1.0f);
-	recorder.SetLineColour(*wxWHITE, 1.0f, 2);
+	recorder.SetLineColour(agi::Color(255, 255, 255), 1.0f, 2);
 	recorder.DrawLine(Vector2D(x, 10.0f), Vector2D(x + 20.0f, 30.0f));
 	return recorder.TakeBuffer();
 }
@@ -18,8 +18,8 @@ SkiaVideoOverlayCommandBuffer RecordLine(float x) {
 
 TEST(skia_video_overlay_command_buffer, replay_preserves_owned_commands_exactly) {
 	SkiaVideoOverlayRecorder recorder(MeasureTestText, 2.0f);
-	recorder.SetLineColour(wxColour(10, 20, 30, 200), 0.75f, 3);
-	recorder.SetFillColour(wxColour(40, 50, 60, 220), 0.5f);
+	recorder.SetLineColour(agi::Color(10, 20, 30, 55), 0.75f, 3);
+	recorder.SetFillColour(agi::Color(40, 50, 60, 35), 0.5f);
 	recorder.DrawLine(Vector2D(1.0f, 2.0f), Vector2D(3.0f, 4.0f));
 	float lines[] = { 1.0f, 2.0f, 5.0f, 6.0f };
 	recorder.DrawLines(2, lines, 2);
@@ -90,7 +90,7 @@ TEST(skia_video_overlay_command_buffer, equivalent_content_reuses_only_exact_com
 
 TEST(skia_video_overlay_command_buffer, invert_and_normal_bounds_are_independent) {
 	SkiaVideoOverlayRecorder recorder(MeasureTestText, 1.0f);
-	recorder.SetLineColour(*wxWHITE, 1.0f, 2);
+	recorder.SetLineColour(agi::Color(255, 255, 255), 1.0f, 2);
 	recorder.DrawLine(Vector2D(10.0f, 20.0f), Vector2D(30.0f, 40.0f));
 	recorder.SetInvert();
 	recorder.DrawLine(Vector2D(100.0f, 120.0f), Vector2D(130.0f, 140.0f));
@@ -106,8 +106,8 @@ TEST(skia_video_overlay_command_buffer, invert_and_normal_bounds_are_independent
 
 TEST(skia_video_overlay_command_buffer, inverse_multi_polygon_uses_full_video_bounds) {
 	SkiaVideoOverlayRecorder recorder(MeasureTestText, 1.0f);
-	recorder.SetFillColour(*wxWHITE, 1.0f);
-	recorder.SetLineColour(*wxBLACK, 0.0f, 1);
+	recorder.SetFillColour(agi::Color(255, 255, 255), 1.0f);
+	recorder.SetLineColour(agi::Color(0, 0, 0), 0.0f, 1);
 	recorder.DrawMultiPolygon(
 		{ 40.0f, 40.0f, 50.0f, 40.0f, 50.0f, 50.0f },
 		{ 0 },

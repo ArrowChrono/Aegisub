@@ -7,15 +7,18 @@
 #include "ui_services.h"
 #include "video_render_packet.h"
 #include "video_session_core_ops.h"
+#include "visual_text_edit.h"
 
 #include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
 class AssFile;
+struct AssFileCommitDetails;
 class VideoProvider;
 namespace agi {
 class BackgroundRunner;
@@ -76,6 +79,9 @@ struct VideoSessionSnapshot {
 	int displayed_frame = -1;
 	std::string selected_provider;
 	std::string decoder_name;
+	std::uint64_t subtitle_full_sync_count = 0;
+	std::uint64_t subtitle_incremental_sync_count = 0;
+	std::uint64_t subtitle_incremental_row_count = 0;
 	bool subtitles_pending = false;
 	bool subtitles_ready = false;
 	std::string subtitles_error;
@@ -146,10 +152,17 @@ class VideoSession {
 	// targets coalesce and the latest target is requested after acceptance.
 	void RequestPlaybackFrame(int frame);
 	void CancelPlaybackFrames();
-	// Copies the document before returning; nullptr clears the overlay. The
-	// latest snapshot survives video replacement. Font/renderer initialization
-	// runs on the owned worker, while edits use AsyncVideoProvider's content gate.
+	// Copies payload before returning; nullptr clears the overlay. Updates require
+	// live document/row identities to reject stale edits; cancellation and close
+	// use only owned payload so the source may already be destroyed. The latest
+	// snapshot survives video replacement; renderer initialization gets an
+	// independent worker snapshot while edits use the provider's content gate.
 	void SetSubtitles(AssFile const *subtitles);
+	void UpdateSubtitles(AssFile const *document, AssFileCommitDetails const& details, VideoSubtitleUpdateOptions options = {});
+	bool BeginVisualPreview(AssFile const *document, std::uint64_t interaction_id);
+	bool UpdateVisualPreview(std::span<VisualTextEdit const> cumulative_edits, VideoSubtitleUpdateOptions options);
+	void EndVisualPreview(AssFile const *document, VideoSubtitleUpdateOptions options);
+	void CancelVisualPreview();
 	void CancelOpen();
 	void Close();
 	// Idempotent terminal shutdown. Joins workers without requiring UI callbacks;

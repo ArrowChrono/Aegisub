@@ -951,7 +951,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           <Button ref.Name="videoCancelOpen" Visible="false"/>
                           <Label ref.Name="videoStatus" Visible="false"/>
                           <Label ref.Name="videoTransportStatus" Visible="false"/>
-                          <Table BorderVisible="false" CellPadding="2" AlignmentToParent="left:3 top:3 right:3 bottom:3">
+                          <Table BorderVisible="false" CellPadding="2" AlignmentToParent="left:3 top:3 right:3 bottom:3" MinSizeLimitation="LimitToElementAndChildren">
                             <att.Rows>
                               <CellOption>composeType:MinSize</CellOption>
                               <CellOption>composeType:Percentage percentage:1.0</CellOption>
@@ -989,12 +989,62 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                               </Label>
                             </Cell>
                             <Cell Site="row:1 column:0">
-                              <ScrollContainer ref.Name="videoViewport" ExtendToFullWidth="false" ExtendToFullHeight="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
-                                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
-                                <CustomControl ref.Name="videoDisplay">
-                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                </CustomControl>
-                              </ScrollContainer>
+                              <ez:Layout Padding="2" Border="false">
+                                <ez:Left>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualNone" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoVisualImage0" Stretch="true" Enabled-bind="videoVisualNone.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl>
+                                        <Label ref.Name="videoVisualLabel0"/>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualDrag" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoVisualImage1" Stretch="true" Enabled-bind="videoVisualDrag.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl>
+                                        <Label ref.Name="videoVisualLabel1"/>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualClip" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoVisualImage2" Stretch="true" Enabled-bind="videoVisualClip.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl>
+                                        <Label ref.Name="videoVisualLabel2"/>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Bottom>
+                                    <ToolstripButton ref.Name="videoVisualMove" AutoSelection="false" Enabled="false" Visible="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoVisualImage3" Stretch="true" Enabled-bind="videoVisualMove.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl>
+                                        <Label ref.Name="videoVisualLabel3"/>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Bottom>
+                                </ez:Left>
+                                <ez:Fill>
+                                  <ScrollContainer ref.Name="videoViewport" ExtendToFullWidth="false" ExtendToFullHeight="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
+                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                    <CustomControl ref.Name="videoDisplay">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                    </CustomControl>
+                                  </ScrollContainer>
+                                </ez:Fill>
+                              </ez:Layout>
                             </Cell>
                             <Cell Site="row:2 column:0">
                               <HTracker ref.Name="videoSeek" PageSize="0" SmallMove="1">

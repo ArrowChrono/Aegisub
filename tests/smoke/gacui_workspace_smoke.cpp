@@ -1474,6 +1474,18 @@ class WorkspaceSmoke {
 		jump(6, 24, "vfr-start-committed");
 		aegisub::gacui::smoke::CaptureWindow(*window, "main-toolbar-video-vfr-draft.bmp");
 		workspace->SetVideoDetached(true);
+		RequireVisualRail(*workspace->GetDetachedVideoWindow(), 0, "detached-navigation");
+		{
+			auto& detached = *workspace->GetDetachedVideoWindow();
+			aegisub::gacui::smoke::OwnedKeyIo detached_io(detached);
+			auto const panel = layout->GetVideoPanelView();
+			for (std::size_t mode : {1u, 2u, 0u}) {
+				auto const bounds = panel.visual_tools[mode]->GetBoundsComposition()->GetGlobalBounds();
+				detached_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+				Require(video.GetVisualTool() == static_cast<aegisub::gacui::VideoVisualTool>(mode), "Detached native rail input did not select its visual mode");
+				RequireVisualRail(detached, mode, "detached-mode-" + std::to_string(mode));
+			}
+		}
 		workspace->MediaCommands().RefreshState();
 		parity(4, false);
 		parity(5, false);
@@ -2929,6 +2941,75 @@ class WorkspaceSmoke {
 		Pass("WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels");
 	}
 
+	void RequireVisualRail(GuiWindow& owner, std::size_t mode, std::string const& stage) {
+		owner.ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(owner);
+		owner.ForceCalculateSizeImmediately();
+		auto const view = layout->GetVideoPanelView();
+		Require(view.content && view.image_scroll && view.visual_move && view.content->GetRelatedControlHost() == &owner &&
+					view.image_scroll->GetRelatedControlHost() == &owner && !view.tracks->GetVisible() && !view.activity->GetVisible(),
+				stage + ": visual rail is not owned by the actual settled video host");
+		auto const pane = view.content->GetContainerComposition()->GetGlobalBounds();
+		auto const viewport = view.image_scroll->GetBoundsComposition()->GetGlobalBounds();
+		auto const image = view.display->GetBoundsComposition()->GetGlobalBounds();
+		std::ofstream trace("video-panel-visual-rail.tsv", std::ios::app);
+		trace << stage << "\tpane\t" << pane.x1 << ',' << pane.y1 << ',' << pane.x2 << ',' << pane.y2
+			  << "\tviewport\t" << viewport.x1 << ',' << viewport.y1 << ',' << viewport.x2 << ',' << viewport.y2 << '\n'
+			  << std::flush;
+		Require(viewport.Width() > 0 && viewport.Height() > 0 && viewport.y1 == pane.y1 + 5 && viewport.x2 <= pane.x2 && viewport.y2 <= pane.y2,
+				stage + ": left visual rail added a top toolbar or clipped the image viewport");
+		Rect previous;
+		for (std::size_t index = 0; index < view.visual_tools.size(); ++index) {
+			auto *button = view.visual_tools[index];
+			Require(button && button->GetRelatedControlHost() == &owner && button->GetVisible() && button->GetBoundsComposition()->GetEventuallyVisible() &&
+						button->GetSelected() == (index == mode),
+					stage + ": None/Drag/RectClip rail buttons lost visibility, native ownership, or exclusive selected state");
+			auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
+			trace << stage << "\tmain\t" << index << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\n'
+				  << std::flush;
+			Require(bounds.Width() >= 26 && bounds.Height() >= 26 && bounds.x1 == pane.x1 + 3 && bounds.y2 <= viewport.y2 &&
+						(index == 0 ? bounds.y1 == viewport.y1 : bounds.x1 == previous.x1 && bounds.x2 == previous.x2 && bounds.y1 == previous.y2 + 2),
+					stage + ": main visual tools are not vertically ordered in a nonoverlapping left rail: index=" + std::to_string(index) +
+						" bounds=" + std::to_string(bounds.x1) + "," + std::to_string(bounds.y1) + "," + std::to_string(bounds.x2) + "," + std::to_string(bounds.y2) +
+						" previous=" + std::to_string(previous.x1) + "," + std::to_string(previous.y1) + "," + std::to_string(previous.x2) + "," + std::to_string(previous.y2) +
+						" pane=" + std::to_string(pane.x1) + "," + std::to_string(pane.y1) + "," + std::to_string(pane.x2) + "," + std::to_string(pane.y2) +
+						" viewport=" + std::to_string(viewport.x1) + "," + std::to_string(viewport.y1) + "," + std::to_string(viewport.x2) + "," + std::to_string(viewport.y2));
+			previous = bounds;
+		}
+		Require(viewport.x1 == previous.x2 + 2 && image.x1 == viewport.x1 + 1 && image.y1 == viewport.y1 + 1,
+				stage + ": visual rail/image viewport gap or one-DIP image border differs from its declared layout");
+		bool const drag = mode == 1;
+		Require(view.visual_move->GetRelatedControlHost() == &owner && view.visual_move->GetVisible() == drag,
+				stage + ": position/move subtool is not restricted to Drag in its owning host");
+		if (drag) {
+			auto const bounds = view.visual_move->GetBoundsComposition()->GetGlobalBounds();
+			Require(view.visual_move->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() >= 26 && bounds.Height() >= 26 &&
+						bounds.x1 == previous.x1 && bounds.x2 == previous.x2 && bounds.y1 >= previous.y2 + 2 && bounds.y2 == viewport.y2,
+					stage + ": Drag subtool is not separate from the top modes and bottom-aligned with the image viewport");
+		}
+		else
+			Require(!view.visual_move->GetEnabled(), stage + ": hidden non-Drag subtool remains enabled");
+		if (&owner == window.get()) {
+			auto const content_minimum = view.content->GetBoundsComposition()->GetCachedMinSize();
+			auto const content_size = view.content->GetBoundsComposition()->GetCachedBounds().GetSize();
+			auto const view_size = view.image_scroll->GetViewSize();
+			auto const requested = layout->GetRequestedVideoPaneSize(Size(640, 480));
+			Size const expected(std::max({vl::vint{360}, content_minimum.x, vl::vint{640} + content_size.x - view_size.x + 1}),
+								std::max({vl::vint{320}, content_minimum.y, vl::vint{480} + content_size.y - view_size.y + 1}));
+			trace << stage << "\trequested-pane\t" << requested.x << ',' << requested.y << "\texpected\t" << expected.x << ',' << expected.y
+				  << "\tminimum\t" << content_minimum.x << ',' << content_minimum.y << "\tcontent\t" << content_size.x << ',' << content_size.y
+				  << "\tview\t" << view_size.x << ',' << view_size.y << '\n'
+				  << std::flush;
+			Require(requested == expected,
+					stage + ": requested main video pane double-counts the visual rail minimum as viewport decoration: requested=" +
+						std::to_string(requested.x) + "," + std::to_string(requested.y) + " expected=" + std::to_string(expected.x) + "," + std::to_string(expected.y));
+		}
+		trace << stage << '\t' << mode << '\t' << pane.x1 << ',' << pane.y1 << ',' << pane.x2 << ',' << pane.y2
+			  << '\t' << previous.x1 << ',' << previous.y1 << ',' << previous.x2 << ',' << previous.y2
+			  << '\t' << viewport.x1 << ',' << viewport.y1 << ',' << viewport.x2 << ',' << viewport.y2 << '\t' << view.visual_move->GetVisible() << '\n';
+		Require(static_cast<bool>(trace), stage + ": cannot write visual rail geometry evidence");
+	}
+
 	void VideoPanelControls() {
 		auto const view = layout->GetVideoPanelView();
 		auto const revision = document.Revision();
@@ -3060,9 +3141,213 @@ class WorkspaceSmoke {
 		Require(view.zoom->GetBoundsComposition()->GetGlobalBounds().y1 == toolbar_y,
 				"Wide video pane did not keep the wx controls in one row");
 		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-wide.bmp");
+		RequireVisualRail(*window, 0, "wide-none");
 		layout->GetMediaTable()->SetColumnOption(0, GuiCellOption::AbsoluteOption(original_width));
 		window->SetClientSize(original_size);
 		Require(Capture() == initial_pixels, "Returning from wide video layout did not restore the retained frame");
+		auto const visual_revision = document.Revision();
+		auto const visual_had_undo = document.CanUndo();
+		auto& visual_editor = workspace->Editor();
+		auto const hide_overrides = OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt();
+		auto restore_tags = agi::make_scope_exit([&] { OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(hide_overrides); });
+		OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(0);
+		auto require_visual_ui = [&](int row, std::string const& expected, std::string const& stage) {
+			auto const body = FromGac(visual_editor.GetTextEditor()->GetText());
+			auto *realized = visual_editor.GetGrid()->GetArranger()->GetVisibleStyle(row);
+			std::vector<GuiGraphicsComposition *> pending;
+			if (realized)
+				pending.push_back(realized);
+			std::vector<std::string> labels;
+			bool found = false;
+			while (!pending.empty()) {
+				auto *node = pending.back();
+				pending.pop_back();
+				if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>()) {
+					auto value = FromGac(label->GetText());
+					found = found || value == expected;
+					labels.push_back(std::move(value));
+				}
+				for (auto *child : node->Children())
+					pending.push_back(child);
+			}
+			std::ofstream trace("video-panel-visual-ui.tsv", std::ios::app);
+			trace << stage << "\trow=" << row << "\tactive=" << document.ActiveRow() << "\trevision=" << document.Revision()
+				  << "\texpected=" << expected << "\tmodel=" << document.ActiveText() << "\tbody=" << body << "\terrors=" << errors.size();
+			if (!errors.empty())
+				trace << "\tlast-error=" << errors.back();
+			for (auto const& label : labels)
+				trace << "\tlabel=" << label;
+			trace << '\n'
+				  << std::flush;
+			Require(body == expected, stage + ": actual edit-box body differs from the independently expected visual-edit text");
+			Require(realized != nullptr, stage + ": subtitle grid row is not actually realized");
+			Require(found, stage + ": realized subtitle grid text did not refresh with the visual edit");
+		};
+		std::ofstream visual_trace{"video-panel-visual-toolbar.tsv"};
+		visual_trace << "stage\tmode\tmove_enabled\tpending\trevision\tframe_revision\n";
+		for (std::size_t mode : {1u, 2u, 0u, 1u}) {
+			Require(view.visual_tools[mode] && view.visual_tools[mode]->GetEnabled(), "Compiled XML visual-tool button is missing or disabled for loaded media");
+			NativeToolbarClick(view.visual_tools[mode]);
+			Require(workspace->Video().GetVisualTool() == static_cast<aegisub::gacui::VideoVisualTool>(mode), "Native XML toolbar click did not select the requested visual mode");
+			for (std::size_t index = 0; index < view.visual_tools.size(); ++index)
+				Require(view.visual_tools[index]->GetSelected() == (index == mode), "XML visual-tool buttons did not keep mutually exclusive selected state");
+			if (mode != 1)
+				Require(!view.visual_move->GetEnabled(), "Non-Drag XML mode enabled the move/position toggle");
+			RequireVisualRail(*window, mode, "narrow-mode-" + std::to_string(mode));
+			aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-visual-mode-" + std::to_string(mode) + ".bmp");
+			auto const ready_deadline = Clock::now() + std::chrono::seconds(5);
+			while (mode == 1 && !view.visual_move->GetEnabled()) {
+				Require(Clock::now() < ready_deadline, "XML Drag mode never enabled move/position after its actual snapshot was drawn");
+				queue.Flush();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+				GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			}
+			visual_trace << "mode-ready\t" << mode << '\t' << view.visual_move->GetEnabled() << '\t' << workspace->Video().DebugVisualInteractionPending()
+						 << '\t' << document.Revision() << '\t' << workspace->Video().Snapshot().frame_revision << '\n'
+						 << std::flush;
+		}
+		Require(document.Revision() == visual_revision && document.ActiveText() == InitialText && document.SelectedRows() == selected,
+				"Selecting visual-tool modes changed subtitle content/history or row selection");
+		auto before_toggle = workspace->Video().DebugAcceptedFrameCount();
+		NativeToolbarClick(view.visual_move);
+		visual_trace << "toggle-click\t1\t" << view.visual_move->GetEnabled() << '\t' << workspace->Video().DebugVisualInteractionPending()
+					 << '\t' << document.Revision() << '\t' << workspace->Video().Snapshot().frame_revision << '\n'
+					 << std::flush;
+		Require(document.Revision() == visual_revision + 1 && document.ActiveText().find("\\move(30,35,30,35,") != std::string::npos &&
+					document.ActiveText().find("\\pos(") == std::string::npos && document.SelectedRows() == selected,
+				"One native click of the enabled XML move toggle did not synchronously replace position with a timed move in one transaction");
+		require_visual_ui(0, document.ActiveText(), "visual-toggle");
+		WaitFrame(before_toggle, 0);
+		Require(view.visual_move->GetSelected(), "The Drag position/move subtool did not reflect the committed move mode");
+		RequireVisualRail(*window, 1, "narrow-move");
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-visual-move.bmp");
+		auto const before_undo = workspace->Video().DebugAcceptedFrameCount();
+		Require(window->GetGraphicsHost()->SetFocus(visual_editor.GetTextEditor()->GetFocusableComposition()), "Could not focus the real edit box for native Undo");
+		io->Run(L"!KeyPress:Ctrl+Z");
+		Require(document.ActiveText() == InitialText && document.CanUndo() == visual_had_undo,
+				"One native Undo did not reverse the XML move toggle and restore its original history boundary");
+		require_visual_ui(0, InitialText, "visual-toggle-undo");
+		visual_trace << "undo-applied\t1\t" << view.visual_move->GetEnabled() << '\t' << workspace->Video().DebugVisualInteractionPending()
+					 << '\t' << document.Revision() << '\t' << workspace->Video().Snapshot().frame_revision << '\n'
+					 << std::flush;
+		WaitFrame(before_undo, 0);
+		Require(!view.visual_move->GetSelected(), "Undo did not restore the Drag position/move subtool's position mode");
+		NativeToolbarClick(view.visual_tools[0]);
+		Require(workspace->Video().GetVisualTool() == aegisub::gacui::VideoVisualTool::None && !view.visual_move->GetEnabled() &&
+					document.SelectedRows() == selected && Capture() == initial_pixels,
+				"Restoring None after XML visual-tool verification did not restore the original video, selection, and toggle guard");
+		Pass("WorkspaceNativeXmlVisualToolsSelectModesToggleMoveAndUndo");
+		NativeToolbarClick(view.visual_tools[1]);
+		auto const before_second_frame = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(25);
+		WaitFrame(before_second_frame, 25);
+		Capture();
+		Require(document.ActiveRow() == 0, "Seeking to the second line unexpectedly changed the active document row");
+		auto visual_point = [&](double x, double y) {
+			auto const surface = workspace->Video().DebugSurfaceSnapshot();
+			auto const area = view.display->GetBoundsComposition()->GetCachedClientArea();
+			auto const bounds = view.display->GetBoundsComposition()->GetGlobalBounds();
+			return Point(bounds.x1 + static_cast<vl::vint>(std::lround((surface.viewport.x + x * surface.viewport.width / 320.0) * area.Width() / surface.width)),
+						 bounds.y1 + static_cast<vl::vint>(std::lround((surface.height - surface.viewport.y - surface.viewport.height + y * surface.viewport.height / 180.0) * area.Height() / surface.height)));
+		};
+		auto visual_mouse = [&](wchar_t const *action, Point point) {
+			io->Run(vl::WString(action) + vl::itow(point.x) + L"," + vl::itow(point.y));
+		};
+		auto const second_raw = std::string(R"({\an7\pos(30,110)\fs36\c&H00FF00&}WWW)");
+		auto const second_text = std::string(R"({\an7\fs36\c&H00FF00&\pos(30,110)}WWW)");
+		auto const selection_had_undo = document.CanUndo();
+		auto const selection_modified = document.IsModified();
+		Require(std::next(document.ReadOnlyFile()->Events.begin())->Text.get() == second_raw,
+				"Visual row-selection fixture did not preserve its original mixed-tag ordering");
+		visual_mouse(L"!MouseMove:", visual_point(30, 110));
+		visual_mouse(L"!LeftClick:", visual_point(30, 110));
+		Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>{1}, "Clicking the visible second video feature did not select its actual subtitle row");
+		require_visual_ui(1, second_text, "visual-select-second-row");
+		Require(window->GetGraphicsHost()->SetFocus(visual_editor.GetTextEditor()->GetFocusableComposition()), "Could not focus the visually selected row's actual edit box");
+		io->Run(L"!KeyPress:Ctrl+End");
+		io->Run(L"!Type:!");
+		Require(document.ActiveText() == second_text + "!" && document.ReadOnlyFile()->Events.front().Text.get() == InitialText,
+				"Typing after a visual row selection overwrote another row or reused the previous row's stale text");
+		require_visual_ui(1, second_text + "!", "visual-selected-row-typing");
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-visual-selection-editor.bmp");
+		io->Run(L"!KeyPress:Ctrl+Z");
+		Require(document.ActiveText() == second_text, "Native Undo did not restore typing in the visually selected row");
+		require_visual_ui(1, second_text, "visual-selected-row-typing-undo");
+		io->Run(L"!KeyPress:Ctrl+Z");
+		Require(document.ReadOnlyFile()->Events.front().Text.get() == InitialText &&
+					std::next(document.ReadOnlyFile()->Events.begin())->Text.get() == second_raw &&
+					document.CanUndo() == selection_had_undo && document.IsModified() == selection_modified,
+				"One additional native Undo did not restore the exact mixed-tag text and checkpoint before visual selection normalization");
+		NativeGridSelectRow(0);
+		queue.Until([&] { return workspace->Video().Snapshot().displayed_frame == 0 && !workspace->Video().Snapshot().frame_pending; });
+		Capture();
+		auto const draft_revision = document.Revision();
+		Require(visual_editor.SetTimingDraft(100, 800), "Could not prepare a real staged timing input for visual-tool refusal");
+		auto const draft_start = visual_editor.GetStartEditor()->GetText();
+		auto const draft_end = visual_editor.GetEndEditor()->GetText();
+		visual_mouse(L"!LeftDown:", visual_point(30, 35));
+		visual_mouse(L"!MouseMove:", visual_point(45, 45));
+		visual_mouse(L"!LeftUp:", visual_point(45, 45));
+		Require(visual_editor.HasDraft() && visual_editor.GetStartEditor()->GetText() == draft_start && visual_editor.GetEndEditor()->GetText() == draft_end &&
+					document.Revision() == draft_revision && document.ActiveText() == InitialText && document.SelectedRows() == selected,
+				"Visual pointer input consumed staged timing, changed its document, or discarded its selection");
+		visual_editor.DiscardDraft();
+		auto const before_actor_frame = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(25);
+		WaitFrame(before_actor_frame, 25);
+		Capture();
+		auto *actor = visual_editor.GetActorEditor();
+		auto const original_actor = actor->GetText();
+		auto const metadata_revision = document.Revision();
+		auto const metadata_undo = document.CanUndo();
+		auto const metadata_redo = document.CanRedo();
+		Require(window->GetGraphicsHost()->SetFocus(actor->GetFocusableComposition()), "Could not focus the actual Actor editor");
+		io->Run(L"!KeyPress:Ctrl+A");
+		io->Run(L"!Type:Uncommitted visual actor");
+		Require(actor->GetText() == L"Uncommitted visual actor" && !visual_editor.CanVisualEditInput() && !view.visual_move->GetEnabled(),
+				"A pending Actor edit did not immediately disable visual editing and the XML move toggle");
+		visual_mouse(L"!MouseMove:", visual_point(30, 110));
+		visual_mouse(L"!LeftClick:", visual_point(30, 110));
+		NativeToolbarClick(view.visual_move);
+		Require(document.ActiveRow() == 0 && document.SelectedRows() == selected && document.Revision() == metadata_revision &&
+					document.CanUndo() == metadata_undo && document.CanRedo() == metadata_redo && document.ActiveText() == InitialText &&
+					actor->GetText() == L"Uncommitted visual actor" && ToGac(document.ActiveLine()->Actor.get()) == original_actor,
+				"Visual selection or toggle committed, discarded, or redirected pending Actor input");
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-visual-pending-actor.bmp");
+		Require(window->GetGraphicsHost()->SetFocus(actor->GetFocusableComposition()), "Could not restore focus to pending Actor input");
+		io->Run(L"!KeyPress:Ctrl+A");
+		io->Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_BACK));
+		if (original_actor.Length())
+			io->Run(vl::WString(L"!Type:") + original_actor);
+		Require(actor->GetText() == original_actor && visual_editor.CanVisualEditInput() && document.Revision() == metadata_revision,
+				"Restoring Actor input did not restore visual edit readiness without changing history");
+		auto *duration = visual_editor.GetDurationEditor();
+		auto const original_duration = duration->GetText();
+		auto const original_start_ms = document.ActiveLine()->Start.GetMillisecond();
+		auto const original_end_ms = document.ActiveLine()->End.GetMillisecond();
+		Require(window->GetGraphicsHost()->SetFocus(duration->GetFocusableComposition()), "Could not focus the actual Duration editor");
+		io->Run(L"!KeyPress:Ctrl+A");
+		io->Run(L"!Type:0:00:01.50");
+		Require(duration->GetText() == L"0:00:01.50" && duration->GetText() != original_duration && !visual_editor.CanVisualEditInput() && !view.visual_move->GetEnabled(),
+				"A non-Enter Duration edit did not disable visual editing and the move toggle");
+		visual_mouse(L"!LeftClick:", visual_point(30, 110));
+		Require(document.ActiveRow() == 0 && document.SelectedRows() == selected && document.Revision() == metadata_revision &&
+					document.CanUndo() == metadata_undo && document.CanRedo() == metadata_redo && document.ActiveLine()->Start.GetMillisecond() == original_start_ms &&
+					document.ActiveLine()->End.GetMillisecond() == original_end_ms && duration->GetText() == L"0:00:01.50",
+				"Visual input consumed the pending Duration or changed its model, selection, or history");
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-visual-pending-duration.bmp");
+		Require(window->GetGraphicsHost()->SetFocus(duration->GetFocusableComposition()), "Could not restore focus to pending Duration input");
+		io->Run(L"!KeyPress:Ctrl+A");
+		io->Run(vl::WString(L"!Type:") + original_duration);
+		Require(duration->GetText() == original_duration && visual_editor.CanVisualEditInput() && view.visual_move->GetEnabled() && document.Revision() == metadata_revision,
+				"Restoring canonical Duration did not reenable visual editing without a commit");
+		auto const before_actor_restore = workspace->Video().DebugAcceptedFrameCount();
+		workspace->Video().Seek(0);
+		WaitFrame(before_actor_restore, 0);
+		NativeToolbarClick(view.visual_tools[0]);
+		Require(Capture() == initial_pixels && !visual_editor.HasDraft() && document.ActiveText() == InitialText,
+				"Visual integration checks did not restore the original editor, frame, and draft state");
+		Pass("WorkspaceVisualToolsSynchronizeEditorGridSelectionAndPreserveDraft");
 	}
 
 	void VideoInputInteraction() {

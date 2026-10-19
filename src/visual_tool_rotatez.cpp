@@ -237,8 +237,8 @@ void VisualToolRotateZ::DrawOverlay(VideoOverlayDrawContext &context) {
 	if (radius < 50)
 		radius = 50;
 
-	context.SetLineColour(line_color_secondary, 1.0f, 1);
-	context.SetFillColour(highlight_color, 0.3f);
+	context.SetLineColour(from_wx(line_color_secondary), 1.0f, 1);
+	context.SetFillColour(from_wx(highlight_color), 0.3f);
 	DrawProjectedAnnulus(context, org->pos, scale, rotation_x, rotation_y, radius + 4, radius - 4, 0.0f, 0.0f, perspective_z_scale);
 
 	int const markers = 6;
@@ -250,8 +250,8 @@ void VisualToolRotateZ::DrawOverlay(VideoOverlayDrawContext &context) {
 	}
 
 	Vector2D const angle_vec = Vector2D::FromAngle(angle * deg2rad);
-	context.SetLineColour(line_color_primary, 1.0f, 2);
-	context.SetFillColour(line_color_primary, 0.0f);
+	context.SetLineColour(from_wx(line_color_primary), 1.0f, 2);
+	context.SetFillColour(from_wx(line_color_primary), 0.0f);
 	video_overlay_helpers::DrawProjectedLine(context, angle_vec * -radius, angle_vec * radius, org->pos, scale, rotation_x, rotation_y, 0.0f, perspective_z_scale);
 
 	if (org->pos != pos) {
@@ -260,8 +260,8 @@ void VisualToolRotateZ::DrawOverlay(VideoOverlayDrawContext &context) {
 		video_overlay_helpers::DrawProjectedLine(context, rotated_pos - angle_vec * 20, rotated_pos + angle_vec * 20, org->pos, scale, rotation_x, rotation_y, 0.0f, perspective_z_scale);
 	}
 
-	context.SetLineColour(line_color_secondary, 1.0f, 1);
-	context.SetFillColour(highlight_color, 0.3f);
+	context.SetLineColour(from_wx(line_color_secondary), 1.0f, 1);
+	context.SetFillColour(from_wx(highlight_color), 0.3f);
 	context.DrawCircle(
 		video_overlay_helpers::ProjectScaledRotatedPoint(angle_vec * radius, org->pos, scale, rotation_x, rotation_y, 0.0f, perspective_z_scale),
 		video_overlay_helpers::ProjectCircleRadius(angle_vec * radius, 4.0f, org->pos, scale, rotation_x, rotation_y, 0.0f, perspective_z_scale));
@@ -270,8 +270,8 @@ void VisualToolRotateZ::DrawOverlay(VideoOverlayDrawContext &context) {
 		video_overlay_helpers::ProjectCircleRadius(angle_vec * -radius, 4.0f, org->pos, scale, rotation_x, rotation_y, 0.0f, perspective_z_scale));
 
 	if (mouse_pos && (mouse_pos - org->pos).SquareLen() > 100) {
-		context.SetLineColour(line_color_secondary, 1.0f, 1);
-		context.SetFillColour(line_color_secondary, 0.0f);
+		context.SetLineColour(from_wx(line_color_secondary), 1.0f, 1);
+		context.SetFillColour(from_wx(line_color_secondary), 0.0f);
 		context.DrawLine(org->pos, mouse_pos);
 	}
 }

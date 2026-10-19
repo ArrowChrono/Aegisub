@@ -41,12 +41,12 @@ class SkiaTextLayoutCache {
 	// last-value cache covers that hot path without periodically clearing a large
 	// hash table as labels change during interaction.
 	std::optional<TextMeasureKey> last_measured_key;
-	wxSize last_measured_size;
+	VideoOverlayTextExtent last_measured_size;
 #endif
 
 	sk_sp<SkTypeface> ResolveTypeface(VideoOverlayTextStyle const& style);
 
-public:
-	wxSize MeasureText(std::string const& text, VideoOverlayTextStyle const& style);
-	void DrawText(SkCanvas &canvas, std::string const& text, int x, int y, VideoOverlayTextStyle const& style);
+	public:
+	VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style);
+	void DrawText(SkCanvas& canvas, std::string const& text, int x, int y, VideoOverlayTextStyle const& style);
 };

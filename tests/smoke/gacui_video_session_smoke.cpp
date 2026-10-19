@@ -1,5 +1,9 @@
 #include "gacui_owned_io.h"
 #include "app_runtime.h"
+#include "ass_dialogue.h"
+#include "ass_file.h"
+#include "visual_text_edit.h"
+#include "visual_tool_render_snapshot.h"
 #include "include/aegisub/video_provider.h"
 #include "scenechange_keyframe_cache.h"
 #include "ui/gacui/composited_video_surface.h"
@@ -31,6 +35,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -417,6 +422,254 @@ class SessionSmoke {
 				"Opening did not install the requested video and its first frame: " + state.last_open.error);
 	}
 
+	void VisualPreviewTransactions() {
+		class Snapshot final : public VisualToolRenderSnapshot {
+			public:
+			Snapshot() : VisualToolRenderSnapshot(std::make_shared<VisualToolRenderContext>()) {}
+			void Draw(VideoOverlayDrawContext&) const override {}
+		};
+		auto drawing = [](char const *color) { return std::string(R"({\an7\pos(0,0)\bord0\shad0\1c&H)") + color + "&\\p1}m 0 0 l 8 0 8 4 0 4"; };
+		AssFile document;
+		document.LoadDefault();
+		document.SetScriptInfo("PlayResX", "8");
+		document.SetScriptInfo("PlayResY", "4");
+		auto& line = document.Events.front();
+		line.Row = 0;
+		line.Text = drawing("FF0000");
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		VideoSession session(observer.Callbacks(), [decode](auto const&, auto, auto const&) {
+			return std::make_unique<ScriptedProvider>(decode);
+		});
+		session.SetSubtitles(&document);
+		session.Open("visual-preview.scripted");
+		WaitOpened(session, "visual-preview.scripted");
+		Require(session.Snapshot().subtitles_ready && observer.errors.empty(), "The visual-preview subtitle renderer did not initialize");
+		auto pixels = [&] { return BakePacketForCpuReadback(observer.frames.back())->data; };
+		auto const initial = pixels();
+		auto const decoded = decode->Decoded();
+		auto snapshot = std::make_shared<Snapshot>();
+		std::vector<VisualTextEdit> edits{{.id = line.Id, .row = 0, .original_text = line.Text.get(), .text = drawing("00FF00")}};
+		Require(session.BeginVisualPreview(&document, 101), "A valid visual preview did not begin");
+		Require(!session.BeginVisualPreview(&document, 102), "A second visual interaction replaced an active preview");
+		Require(session.UpdateVisualPreview(edits, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = 101, .visual_tool_snapshot = snapshot}), "A valid visual preview was rejected");
+		queue.Until([&] { return observer.frames.back().visual_interaction_id == 101; });
+		Require(observer.frames.back().delivery_class == VideoRenderDeliveryClass::VisualSubtitleIntermediate && observer.frames.back().visual_tool_snapshot == snapshot, "The preview packet lost its tool snapshot or interaction identity");
+		auto const preview = pixels();
+		Require(initial != preview && line.Text.get() == edits[0].original_text, "The visual preview did not change rendered pixels without changing the document");
+		line.Text = edits[0].text;
+		AssDialogue const *changed[] = {&line};
+		session.UpdateSubtitles(&document, {.type = AssFile::COMMIT_DIAG_TEXT, .single_line = &line, .changed_lines = changed});
+		session.EndVisualPreview(&document, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal, .visual_interaction_id = 101, .visual_tool_snapshot = snapshot});
+		queue.Until([&] { return observer.frames.back().delivery_class == VideoRenderDeliveryClass::VisualSubtitleFinal; });
+		Require(observer.frames.back().visual_interaction_id == 101 && observer.frames.back().visual_tool_snapshot == snapshot && pixels() == preview, "The committed final frame lost its matching preview geometry or pixels");
+		Require(decode->Decoded() == decoded, "Subtitle-only visual updates decoded the unchanged source frame again");
+		Pass("VideoSessionVisualPreviewCommitsFinalSnapshotWithoutSourceRedecode");
+
+		auto const committed = pixels();
+		edits[0].original_text = line.Text.get();
+		edits[0].text = drawing("0000FF");
+		Require(session.BeginVisualPreview(&document, 103) && session.UpdateVisualPreview(edits, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = 103}), "The cancellation preview did not start");
+		queue.Until([&] { return observer.frames.back().visual_interaction_id == 103; });
+		Require(pixels() != committed, "The cancellation preview never rendered its draft");
+		session.EndVisualPreview(&document, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal, .visual_interaction_id = 103});
+		queue.Until([&] { return observer.frames.back().visual_interaction_id == 103 && observer.frames.back().delivery_class == VideoRenderDeliveryClass::VisualSubtitleFinal; });
+		Require(pixels() == committed && line.Text.get() == edits[0].original_text, "Cancelling the preview did not restore the current committed document");
+		Pass("VideoSessionVisualPreviewCancellationRestoresCommittedPixels");
+
+		Require(session.BeginVisualPreview(&document, 104) && session.UpdateVisualPreview(edits, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = 104}), "The stale preview did not start");
+		line.Text = drawing("FFFFFF");
+		session.UpdateSubtitles(&document, {.type = AssFile::COMMIT_DIAG_TEXT, .single_line = &line, .changed_lines = changed});
+		Require(!session.UpdateVisualPreview(edits, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = 104}), "A stale visual edit overwrote a newer committed line");
+		session.EndVisualPreview(&document, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal, .visual_interaction_id = 104});
+		queue.Until([&] { return observer.frames.back().visual_interaction_id == 104 && observer.frames.back().delivery_class == VideoRenderDeliveryClass::VisualSubtitleFinal; });
+		auto const after_external = pixels();
+		Require(after_external != committed && line.Text.get() == drawing("FFFFFF"), "Ending a stale preview restored an obsolete original text");
+		auto const accepted = observer.frames.size();
+		session.SetSubtitles(&document);
+		queue.Until([&] { return observer.frames.size() > accepted; });
+		Require(pixels() == after_external && observer.errors.empty(), "The stale preview final frame differs from a fresh render of the current document");
+		Pass("VideoSessionVisualPreviewStaleEditPreservesNewerCommittedPixels");
+		Require(session.BeginVisualPreview(&document, 105), "The structural replacement preview did not start");
+		auto const full_syncs = session.Snapshot().subtitle_full_sync_count;
+		{
+			AssFile replacement(document);
+			replacement.Events.front().Text = drawing("FFFF00");
+			document.swap(replacement);
+		}
+		session.EndVisualPreview(&document, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal, .visual_interaction_id = 105});
+		queue.Until([&] { return observer.frames.back().visual_interaction_id == 105; });
+		Require(pixels() != after_external && session.Snapshot().subtitle_full_sync_count == full_syncs + 1, "Ending a preview after structural replacement did not reload the current document");
+		Pass("VideoSessionVisualPreviewStructuralReplacementRestoresCurrentRows");
+		auto const before_clear = observer.frames.size();
+		session.SetSubtitles(nullptr);
+		queue.Until([&] { return observer.frames.size() > before_clear; });
+		Require(!session.Snapshot().subtitles_ready, "Clearing subtitles retained a ready document preview");
+		auto const before_restore = observer.frames.size();
+		session.SetSubtitles(&document);
+		queue.Until([&] { return observer.frames.size() > before_restore; });
+		Require(session.Snapshot().subtitles_ready && session.BeginVisualPreview(&document, 106), "Reusing the installed renderer after clearing subtitles did not restore visual tools");
+		session.EndVisualPreview(&document, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal, .visual_interaction_id = 106});
+		queue.Until([&] { return observer.frames.back().visual_interaction_id == 106; });
+		Pass("VideoSessionVisualPreviewResumesAfterClearingSubtitles");
+		auto half_drawing = [](char const *color, int x) { return std::string("{\\an7\\pos(") + std::to_string(x) + R"(,0)\bord0\shad0\1c&H)" + color + "&\\p1}m 0 0 l 4 0 4 4 0 4"; };
+		auto& first = document.Events.front();
+		first.Text = half_drawing("FF0000", 0);
+		auto added = std::make_unique<AssDialogue>();
+		added->Row = 1;
+		added->Text = half_drawing("00FF00", 4);
+		document.Events.push_back(*added.release());
+		auto& second = document.Events.back();
+		auto const before_pair = observer.frames.size();
+		session.UpdateSubtitles(&document, {.type = AssFile::COMMIT_DIAG_ADDREM, .single_line = nullptr, .changed_lines = {}});
+		queue.Until([&] { return observer.frames.size() > before_pair; });
+		auto const pair_baseline = pixels();
+		auto region = [](Bytes const& bytes, int from, int to) {
+			Bytes result;
+			for (int y = 0; y < 4; ++y)
+				result.insert(result.end(), bytes.begin() + y * 32 + from * 4, bytes.begin() + y * 32 + to * 4);
+			return result;
+		};
+		std::vector<VisualTextEdit> pair{
+			{.id = first.Id, .row = first.Row, .original_text = first.Text.get(), .text = half_drawing("0000FF", 0)},
+			{.id = second.Id, .row = second.Row, .original_text = second.Text.get(), .text = half_drawing("FFFFFF", 4)}};
+		Require(session.BeginVisualPreview(&document, 107), "The cumulative multi-row preview did not start");
+		auto publish_pair = [&](std::span<VisualTextEdit const> cumulative) {
+			auto const before = observer.frames.size();
+			Require(session.UpdateVisualPreview(cumulative, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = 107, .visual_tool_snapshot = snapshot}), "A valid cumulative preview batch was rejected");
+			queue.Until([&] { return observer.frames.size() > before; });
+			Require(observer.frames.back().visual_interaction_id == 107 && observer.frames.back().visual_tool_snapshot == snapshot, "The cumulative preview lost its packet identity");
+		};
+		publish_pair(pair);
+		auto const both = pixels();
+		Require(region(both, 0, 4) != region(pair_baseline, 0, 4) && region(both, 4, 8) != region(pair_baseline, 4, 8), "The two-row preview did not change both visible subtitle regions");
+		auto invalid = pair;
+		invalid.front().text = half_drawing("00FFFF", 0);
+		++invalid.back().id;
+		auto const submissions = session.Snapshot().subtitle_incremental_sync_count;
+		Require(!session.UpdateVisualPreview(invalid, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = 107}), "An invalid final target accepted the first row of a preview batch");
+		invalid = pair;
+		invalid.front().text = half_drawing("00FFFF", 0);
+		invalid.push_back(pair.back());
+		bool duplicate_rejected = false;
+		try {
+			session.UpdateVisualPreview(invalid, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = 107});
+		}
+		catch (std::invalid_argument const&) {
+			duplicate_rejected = true;
+		}
+		Require(duplicate_rejected && !session.UpdateVisualPreview(pair, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = 999}), "A duplicate target or foreign interaction identity was accepted");
+		Require(session.Snapshot().subtitle_incremental_sync_count == submissions, "A rejected preview batch published partially validated rows");
+		session.Seek(1);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 1; });
+		Require(pixels() == both && first.Text.get() == pair[0].original_text && second.Text.get() == pair[1].original_text, "A rejected preview batch changed rendered or committed subtitles");
+		Pass("VideoSessionVisualPreviewRejectsInvalidBatchAtomically");
+		publish_pair(std::span<VisualTextEdit const>(pair).subspan(1));
+		auto const only_second = pixels();
+		AssFile expected(document);
+		expected.Events.back().Text = pair[1].text;
+		Observer reference_observer;
+		auto reference_decode = std::make_shared<DecodeControl>();
+		VideoSession reference(reference_observer.Callbacks(), [reference_decode](auto const&, auto, auto const&) {
+			return std::make_unique<ScriptedProvider>(reference_decode);
+		});
+		reference.SetSubtitles(&expected);
+		reference.Open("visual-preview-full-reference.scripted");
+		WaitOpened(reference, "visual-preview-full-reference.scripted");
+		reference.Seek(session.Snapshot().displayed_frame);
+		queue.Until([&] { return reference.Snapshot().displayed_frame == session.Snapshot().displayed_frame; });
+		auto const only_second_reference = BakePacketForCpuReadback(reference_observer.frames.back())->data;
+		auto const before_committed_reference = reference_observer.frames.size();
+		reference.SetSubtitles(&document);
+		queue.Until([&] { return reference_observer.frames.size() > before_committed_reference; });
+		auto const committed_reference = BakePacketForCpuReadback(reference_observer.frames.back())->data;
+		Require(reference_observer.errors.empty(), "The independent full-render reference reported an error");
+		reference.Shutdown();
+		queue.Flush();
+		Require(only_second == only_second_reference, "Removing one cumulative draft row differs from an independent full render of the remaining draft");
+		Require(only_second != committed_reference && only_second != both && first.Text.get() == pair[0].original_text && second.Text.get() == pair[1].original_text, "Removing one cumulative draft row lost the remaining draft or changed committed subtitles");
+		publish_pair({});
+		Require(pixels() == committed_reference && first.Text.get() == pair[0].original_text && second.Text.get() == pair[1].original_text, "An empty cumulative draft did not restore all committed pixels without modifying the document");
+		session.EndVisualPreview(&document, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal, .visual_interaction_id = 107, .visual_tool_snapshot = snapshot});
+		queue.Until([&] { return observer.frames.back().visual_interaction_id == 107 && observer.frames.back().delivery_class == VideoRenderDeliveryClass::VisualSubtitleFinal; });
+		Require(pixels() == committed_reference && observer.errors.empty(), "The empty cumulative draft did not finalize the committed frame");
+		Pass("VideoSessionVisualPreviewCumulativeOmissionsRestoreCommittedPixels");
+		auto owned_document = std::make_unique<AssFile>(document);
+		auto const before_owned = observer.frames.size();
+		session.SetSubtitles(owned_document.get());
+		queue.Until([&] { return observer.frames.size() > before_owned; });
+		auto begin_lifecycle_draft = [&](AssFile const *source, std::uint64_t id) {
+			auto const& target = source->Events.front();
+			std::vector<VisualTextEdit> draft{{.id = target.Id, .row = target.Row, .original_text = target.Text.get(), .text = half_drawing("0000FF", 0)}};
+			Require(session.BeginVisualPreview(source, id) && session.UpdateVisualPreview(draft, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = id}), "A lifecycle preview could not start with a fresh interaction identity");
+			queue.Until([&] { return observer.frames.back().visual_interaction_id == id; });
+			Require(pixels() != pair_baseline, "The lifecycle scenario did not present its draft before retiring the provider");
+		};
+		begin_lifecycle_draft(owned_document.get(), 201);
+		session.Close();
+		session.Open("visual-preview-reopened.scripted");
+		WaitOpened(session, "visual-preview-reopened.scripted");
+		Require(pixels() == pair_baseline && observer.frames.back().visual_interaction_id == 0, "Close and reopen retained draft pixels or the retired interaction identity");
+		begin_lifecycle_draft(owned_document.get(), 202);
+		owned_document.reset();
+		session.Close();
+		session.Open("visual-preview-owned-baseline.scripted");
+		WaitOpened(session, "visual-preview-owned-baseline.scripted");
+		Require(pixels() == pair_baseline && observer.frames.back().visual_interaction_id == 0, "Closing after the source document was destroyed did not restore the session-owned committed baseline");
+		auto const before_rebind = observer.frames.size();
+		session.SetSubtitles(&document);
+		queue.Until([&] { return observer.frames.size() > before_rebind; });
+		begin_lifecycle_draft(&document, 203);
+		session.Open("visual-preview-direct-replacement.scripted");
+		WaitOpened(session, "visual-preview-direct-replacement.scripted");
+		Require(pixels() == pair_baseline && session.BeginVisualPreview(&document, 204), "Replacing video without Close retained the prior draft or active interaction");
+		session.EndVisualPreview(&document, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal, .visual_interaction_id = 204});
+		queue.Until([&] { return observer.frames.back().visual_interaction_id == 204; });
+		Pass("VideoSessionVisualPreviewRetiresDraftOnCloseAndReplacement");
+		auto discarded_document = std::make_unique<AssFile>(document);
+		auto const before_discard_bind = observer.frames.size();
+		session.SetSubtitles(discarded_document.get());
+		queue.Until([&] { return observer.frames.size() > before_discard_bind; });
+		begin_lifecycle_draft(discarded_document.get(), 205);
+		queue.Flush();
+		auto const& queued_target = discarded_document->Events.front();
+		std::vector<VisualTextEdit> queued_draft{{.id = queued_target.Id, .row = queued_target.Row, .original_text = queued_target.Text.get(), .text = half_drawing("FFFFFF", 0)}};
+		Require(session.UpdateVisualPreview(queued_draft, {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleIntermediate, .visual_interaction_id = 205, .visual_tool_snapshot = snapshot}),
+				"Could not queue the undelivered terminal-preview completion");
+		queue.WaitForPost();
+		auto const before_discard = session.Snapshot();
+		auto const before_discard_frames = observer.frames.size();
+		auto const before_discard_decode = decode->Decoded();
+		discarded_document.reset();
+		session.CancelVisualPreview();
+		session.CancelVisualPreview();
+		queue.Flush();
+		auto const discarded = session.Snapshot();
+		Require(observer.frames.size() == before_discard_frames && discarded.frame_revision == before_discard.frame_revision &&
+					!discarded.frame_pending && !discarded.playback_request_pending && discarded.desired_playback_frame == -1 &&
+					discarded.subtitle_full_sync_count == before_discard.subtitle_full_sync_count &&
+					discarded.subtitle_incremental_sync_count == before_discard.subtitle_incremental_sync_count &&
+					discarded.subtitle_incremental_row_count == before_discard.subtitle_incremental_row_count && decode->Decoded() == before_discard_decode,
+				"Terminal preview discard submitted rendering, synchronization, or publication while retiring its destroyed source");
+		session.Seek(1);
+		queue.Until([&] { return session.Snapshot().displayed_frame == 1 && observer.frames.size() > before_discard_frames; });
+		Require(pixels() == pair_baseline && observer.frames.back().visual_interaction_id == 0 && !observer.frames.back().visual_tool_snapshot &&
+					session.Snapshot().subtitle_full_sync_count == before_discard.subtitle_full_sync_count + 1 &&
+					session.Snapshot().subtitle_incremental_sync_count == before_discard.subtitle_incremental_sync_count,
+				"An explicit Seek after terminal discard did not resynchronize the owned committed baseline without retired preview identity");
+		session.Open("visual-preview-discard-replacement.scripted");
+		WaitOpened(session, "visual-preview-discard-replacement.scripted");
+		Require(pixels() == pair_baseline && observer.frames.back().visual_interaction_id == 0 && !observer.frames.back().visual_tool_snapshot && observer.errors.empty(),
+				"Replacing video after terminal discard retained draft pixels, snapshot, or the retired interaction identity");
+		auto const before_discard_rebind = observer.frames.size();
+		session.SetSubtitles(&document);
+		queue.Until([&] { return observer.frames.size() > before_discard_rebind; });
+		Require(session.BeginVisualPreview(&document, 206), "Terminal discard left an interaction active after explicit source replacement");
+		session.CancelVisualPreview();
+		session.Shutdown();
+		queue.Flush();
+		Pass("VideoSessionVisualPreviewTerminalDiscardRestoresOwnedBaselineWithoutPublication");
+	}
 	// Sampling a colour out of the video reads the frame the provider decoded, not
 	// the one the surface holds, so the session has to hand out storage geometry
 	// and an on-demand raw BGRA frame for any frame number.
@@ -1106,6 +1359,7 @@ class SessionSmoke {
 		options.install_png_handler = false;
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the isolated video-session runtime: " + error);
+		VisualPreviewTransactions();
 		RawFramesFeedColorPicking();
 		RealFactoryFormats();
 		ProgressCancellationAndFailure();

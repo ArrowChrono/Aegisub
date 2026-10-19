@@ -19,6 +19,7 @@
 /// @ingroup visual_ts
 
 #include "visual_tool.h"
+#include "visual_ass_edit.h"
 
 #include "ass_compat.h"
 #include "ass_dialogue.h"
@@ -36,9 +37,7 @@
 #include "video_controller.h"
 #include "video_display.h"
 #include "video_overlay_draw_context.h"
-#include "visual_tool_clip.h"
 #include "visual_tool_commit_policy.h"
-#include "visual_tool_drag.h"
 #include "visual_tool_render_snapshot.h"
 #include "visual_tool_vector_clip.h"
 
@@ -214,7 +213,7 @@ void VisualToolBase::OnCommit(int type, AssDialogue const* changed) {
 
 	if (needs_file_refresh) {
 		active_line = new_active_line;
-		OnFileChanged();
+		OnFileChanged(type, changed);
 		needs_render = true;
 	}
 
@@ -634,7 +633,7 @@ void VisualTool<FeatureType>::DrawAllFeatures() {
 template<class FeatureType>
 void VisualTool<FeatureType>::DrawAllFeatures(VideoOverlayDrawContext &context) {
 	wxColour const grid_color = to_wx(line_color_secondary_opt->GetColor());
-	context.SetLineColour(grid_color, 1.0f, 1);
+	context.SetLineColour(from_wx(grid_color), 1.0f, 1);
 	wxColour const base_fill = to_wx(highlight_color_primary_opt->GetColor());
 	wxColour const active_fill = to_wx(highlight_color_secondary_opt->GetColor());
 	wxColour const alt_fill = to_wx(line_color_primary_opt->GetColor());
@@ -644,7 +643,7 @@ void VisualTool<FeatureType>::DrawAllFeatures(VideoOverlayDrawContext &context) 
 			fill = active_fill;
 		else if (sel_features.count(&feature))
 			fill = alt_fill;
-		context.SetFillColour(fill, 0.3f);
+		context.SetFillColour(from_wx(fill), 0.3f);
 		feature.Draw(context);
 	}
 }
@@ -710,92 +709,26 @@ static param_vec find_tag(std::vector<std::unique_ptr<AssDialogueBlock>>& blocks
 	return nullptr;
 }
 
-// Get a Vector2D from the given tag parameters, or Vector2D::Bad() if they are not valid
-static Vector2D vec_or_bad(param_vec tag, size_t x_idx, size_t y_idx) {
-	if (!tag ||
-		tag->size() <= x_idx || tag->size() <= y_idx ||
-		(*tag)[x_idx].omitted || (*tag)[y_idx].omitted)
-	{
-		return Vector2D();
-	}
-	return Vector2D((*tag)[x_idx].Get<float>(), (*tag)[y_idx].Get<float>());
-}
-
 Vector2D VisualToolBase::GetLinePosition(AssDialogue *diag) {
-	auto blocks = diag->ParseTags();
-
-	if (Vector2D ret = vec_or_bad(find_tag(blocks, "\\pos"), 0, 1)) return ret;
-	if (Vector2D ret = vec_or_bad(find_tag(blocks, "\\move"), 0, 1)) return ret;
-
-	// Get default position
-	auto margin = diag->Margin;
-	int align = 2;
-
-	auto core = c->GetCore();
-	if (AssStyle *style = core.ass->GetStyle(diag->Style)) {
-		align = style->alignment;
-		for (int i = 0; i < 3; i++) {
-			if (margin[i] == 0)
-				margin[i] = style->Margin[i];
-		}
-	}
-
-	param_vec align_tag;
-	int ovr_align = 0;
-	if ((align_tag = find_tag(blocks, "\\an")))
-		ovr_align = (*align_tag)[0].Get<int>(ovr_align);
-	else if ((align_tag = find_tag(blocks, "\\a")))
-		ovr_align = AssCompat::NormalizeLegacyAssAlignment(
-			(*align_tag)[0].Get<int>(0), 0);
-
-	if (ovr_align > 0 && ovr_align <= 9)
-		align = ovr_align;
-
-	// Alignment type
-	int hor = (align - 1) % 3;
-	int vert = (align - 1) / 3;
-
-	// Calculate positions
-	int x, y;
-	if (hor == 0)
-		x = margin[0];
-	else if (hor == 1)
-		x = (script_res.X() + margin[0] - margin[1]) / 2;
-	else
-		x = script_res.X() - margin[1];
-
-	if (vert == 0)
-		y = script_res.Y() - margin[2];
-	else if (vert == 1)
-		y = script_res.Y() / 2;
-	else
-		y = margin[2];
-
-	return Vector2D(x, y);
+	return aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res).position;
 }
 
 Vector2D VisualToolBase::GetLineOrigin(AssDialogue *diag) {
-	auto blocks = diag->ParseTags();
-	return vec_or_bad(find_tag(blocks, "\\org"), 0, 1);
+	return aegisub::visual_edit::ReadLine(*diag, nullptr, script_res).origin.value_or(Vector2D{});
 }
 
-bool VisualToolBase::GetLineMove(AssDialogue *diag, Vector2D &p1, Vector2D &p2, int &t1, int &t2) {
-	auto blocks = diag->ParseTags();
-
-	param_vec tag = find_tag(blocks, "\\move");
-	if (!tag)
+bool VisualToolBase::GetLineMove(AssDialogue *diag, Vector2D& p1, Vector2D& p2, int& t1, int& t2) {
+	auto move = aegisub::visual_edit::ReadLine(*diag, nullptr, script_res).move;
+	if (!move)
 		return false;
-
-	p1 = vec_or_bad(tag, 0, 1);
-	p2 = vec_or_bad(tag, 2, 3);
-	// VSFilter actually defaults to -1, but it uses <= 0 to check for default and 0 seems less bug-prone
-	t1 = (*tag)[4].Get<int>(0);
-	t2 = (*tag)[5].Get<int>(0);
-
-	return p1 && p2;
+	p1 = move->start;
+	p2 = move->end;
+	t1 = move->start_ms;
+	t2 = move->end_ms;
+	return true;
 }
 
-void VisualToolBase::GetLineRotation(AssDialogue *diag, float &rx, float &ry, float &rz) {
+void VisualToolBase::GetLineRotation(AssDialogue *diag, float& rx, float& ry, float& rz) {
 	rx = ry = rz = 0.f;
 
 	auto core = c->GetCore();
@@ -844,27 +777,14 @@ void VisualToolBase::GetLineScale(AssDialogue *diag, Vector2D &scale) {
 	scale = Vector2D(x, y);
 }
 
-void VisualToolBase::GetLineClip(AssDialogue *diag, Vector2D &p1, Vector2D &p2, bool &inverse) {
-	inverse = false;
-
-	auto blocks = diag->ParseTags();
-	param_vec tag = find_tag(blocks, "\\iclip");
-	if (tag)
-		inverse = true;
-	else
-		tag = find_tag(blocks, "\\clip");
-
-	if (tag && tag->size() == 4) {
-		p1 = vec_or_bad(tag, 0, 1);
-		p2 = vec_or_bad(tag, 2, 3);
-	}
-	else {
-		p1 = Vector2D(0, 0);
-		p2 = script_res - 1;
-	}
+void VisualToolBase::GetLineClip(AssDialogue *diag, Vector2D& p1, Vector2D& p2, bool& inverse) {
+	auto clip = aegisub::visual_edit::ReadLine(*diag, nullptr, script_res).clip;
+	p1 = clip.first;
+	p2 = clip.second;
+	inverse = clip.inverse;
 }
 
-std::string VisualToolBase::GetLineVectorClip(AssDialogue *diag, int &scale, bool &inverse) {
+std::string VisualToolBase::GetLineVectorClip(AssDialogue *diag, int& scale, bool& inverse) {
 	auto blocks = diag->ParseTags();
 
 	scale = 1;
@@ -927,40 +847,14 @@ void VisualToolBase::ScheduleInteractionRender() {
 	}
 }
 
-void VisualToolBase::SetOverride(AssDialogue* line, std::string const& tag, std::string const& value) {
-	if (!line) return;
+void VisualToolBase::SetOverride(AssDialogue *line, std::string const& tag, std::string const& value) {
+	if (!line)
+		return;
 
 	perf_trace::VideoUiDurationScope override_trace("visual_tool.override");
 	std::string const original_text = line->Text.get();
 
-	std::string removeTag;
-	if (tag == "\\1c") removeTag = "\\c";
-	else if (tag == "\\frz") removeTag = "\\fr";
-	else if (tag == "\\pos") removeTag = "\\move";
-	else if (tag == "\\move") removeTag = "\\pos";
-	else if (tag == "\\clip") removeTag = "\\iclip";
-	else if (tag == "\\iclip") removeTag = "\\clip";
-
-	// Get block at start
-	auto blocks = line->ParseTags();
-	AssDialogueBlock *block = blocks.front().get();
-
-	if (block->GetType() == AssBlockType::OVERRIDE) {
-		auto ovr = static_cast<AssDialogueBlockOverride*>(block);
-		// Remove old of same
-		for (size_t i = 0; i < ovr->Tags.size(); i++) {
-			std::string const& name = ovr->Tags[i].Name;
-			if (tag == name || removeTag == name) {
-				ovr->Tags.erase(ovr->Tags.begin() + i);
-				i--;
-			}
-		}
-		ovr->AddTag(tag + value);
-
-		line->UpdateText(blocks);
-	}
-	else
-		line->Text = "{" + tag + value + "}" + line->Text.get();
+	line->Text = aegisub::visual_edit::SetOverride(original_text, tag, value);
 
 	bool const text_changed = original_text != line->Text.get();
 	if (override_trace.IsActive())
@@ -974,6 +868,4 @@ void VisualToolBase::SetOverride(AssDialogue* line, std::string const& tag, std:
 
 // If only export worked
 template class VisualTool<VisualDraggableFeature>;
-template class VisualTool<ClipCorner>;
-template class VisualTool<VisualToolDragDraggableFeature>;
 template class VisualTool<VisualToolVectorClipDraggableFeature>;

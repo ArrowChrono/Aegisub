@@ -392,8 +392,8 @@ class CompositedGlSurface::Impl final {
 		auto const bottom = std::max(top + 1, static_cast<int>(args.bounds.y2 * dpi_y / 96.0));
 		auto width = right - left;
 		auto height = bottom - top;
-		CompositedGlLayout layout{.width = width, .height = height, .scale_x = dpi_x / 96.0, .scale_y = dpi_y / 96.0};
-		if (last_layout && (last_layout->scale_x != layout.scale_x || last_layout->scale_y != layout.scale_y)) {
+		CompositedGlLayout layout{.width = width, .height = height, .logical_width = static_cast<double>(args.bounds.Width()), .logical_height = static_cast<double>(args.bounds.Height()), .scale_x = dpi_x / 96.0, .scale_y = dpi_y / 96.0};
+		if (last_layout && (last_layout->scale_x != layout.scale_x || last_layout->scale_y != layout.scale_y || last_layout->logical_width != layout.logical_width || last_layout->logical_height != layout.logical_height)) {
 			InvalidateDraw();
 			dirty = true;
 		}

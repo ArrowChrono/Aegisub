@@ -19,10 +19,10 @@ class SkiaVideoOverlayDrawContext final : public VideoOverlayDrawContext {
 	SkiaTextLayoutCache &text_cache;
 	float device_scale = 1.0f;
 
-	wxColour line_colour = *wxWHITE;
+	agi::Color line_colour = agi::Color{255, 255, 255};
 	float line_alpha = 1.0f;
 	int line_width = 1;
-	wxColour fill_colour = *wxWHITE;
+	agi::Color fill_colour = agi::Color{255, 255, 255};
 	float fill_alpha = 1.0f;
 	bool invert = false;
 
@@ -41,8 +41,8 @@ class SkiaVideoOverlayDrawContext final : public VideoOverlayDrawContext {
 public:
 	SkiaVideoOverlayDrawContext(SkCanvas &canvas, SkCanvas *invert_canvas, SkiaTextLayoutCache &text_cache, float device_scale);
 
-	void SetLineColour(wxColour const& colour, float alpha = 1.0f, int width = 1) override;
-	void SetFillColour(wxColour const& colour, float alpha = 1.0f) override;
+	void SetLineColour(agi::Color const& colour, float alpha = 1.0f, int width = 1) override;
+	void SetFillColour(agi::Color const& colour, float alpha = 1.0f) override;
 	void SetInvert() override;
 	void ClearInvert() override;
 
@@ -55,6 +55,6 @@ public:
 	void DrawCircle(Vector2D center, float radius) override;
 	void DrawTriangle(Vector2D p1, Vector2D p2, Vector2D p3) override;
 
-	wxSize MeasureText(std::string const& text, VideoOverlayTextStyle const& style) override;
+	VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) override;
 	void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) override;
 };

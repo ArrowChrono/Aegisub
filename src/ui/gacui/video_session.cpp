@@ -2,12 +2,14 @@
 #include "localization.h"
 
 #include "ass_file.h"
+#include "ass_dialogue.h"
 #include "async_video_provider.h"
 #include "include/aegisub/subtitles_provider.h"
 #include "include/aegisub/video_provider.h"
 #include "ui_dispatch.h"
 #include "video_provider_manager.h"
 #include "video_session_ops.h"
+#include "video_subtitle_update_policy.h"
 #include "scenechange_keyframe_cache.h"
 
 #include <libaegisub/access.h>
@@ -183,7 +185,20 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::shared_ptr<KeyPointOperation> current_keypoint;
 	std::optional<VideoRenderDeliveryVersion> accepted_frame_version;
 	bool shut_down = false;
-	std::shared_ptr<AssFile> subtitles;
+	struct SubtitleRow {
+		AssDialogue const *source;
+		int source_id;
+		AssDialogue *mirror;
+	};
+	std::unique_ptr<AssFile> subtitles;
+	AssFile const *subtitle_source = nullptr;
+	std::vector<SubtitleRow> subtitle_rows;
+	std::uint64_t visual_interaction_id = 0;
+	std::vector<AssDialogueBase> visual_preview_rows;
+	std::vector<std::size_t> deferred_subtitle_rows;
+	bool deferred_full_subtitle_sync = false;
+	bool subtitle_sync_required = false;
+	VideoSubtitleUpdateOptions latest_subtitle_options;
 	bool subtitles_enabled = false;
 	bool renderer_installed = false;
 	std::shared_ptr<const TransientFontSet> renderer_fonts;
@@ -519,14 +534,27 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		Notify();
 	}
 
-	void ApplySubtitles() {
-		if (provider && subtitles) {
-			snapshot.frame_pending = true;
-			snapshot.playback_request_pending = false;
-			provider->LoadSubtitles(subtitles.get(), {.force_current_frame_render = true});
+	void ApplySubtitles(std::span<AssDialogue const *const> changed = {}, bool full = true, VideoSubtitleUpdateOptions options = {}) {
+		options.force_current_frame_render = true;
+		latest_subtitle_options = options;
+		if (!provider || !subtitles)
+			return;
+		snapshot.frame_pending = true;
+		snapshot.playback_request_pending = false;
+		if (full || subtitle_sync_required || subtitle_rows.empty()) {
+			provider->LoadSubtitles(subtitles.get(), std::move(options));
+			++snapshot.subtitle_full_sync_count;
 		}
+		else {
+			AssDialogue const *first[] = {subtitle_rows.front().mirror};
+			if (changed.empty())
+				changed = first;
+			provider->UpdateSubtitles(subtitles.get(), changed, std::move(options));
+			++snapshot.subtitle_incremental_sync_count;
+			snapshot.subtitle_incremental_row_count += changed.size();
+		}
+		subtitle_sync_required = false;
 	}
-
 	void RunRenderer(std::shared_ptr<RendererOperation> const& operation) {
 		std::string error;
 		bool installed = false;
@@ -583,14 +611,17 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			owner->snapshot.subtitles_error = error.empty() ? "" : FormatTr("Subtitle preview unavailable: {}", error);
 			// Edits may have arrived during font discovery. Load only the
 			// newest owned snapshot and supersede any pre-installation packet.
-			owner->ApplySubtitles();
+			if (!owner->subtitle_sync_required)
+				owner->ApplySubtitles({}, true, owner->latest_subtitle_options);
 			if (!error.empty() && owner->callbacks.on_error)
 				owner->callbacks.on_error(owner->snapshot.subtitles_error);
 			if (!owner->shut_down && owner->accepted_generation == operation->generation) {
-				if (owner->snapshot.desired_playback_frame >= 0)
-					owner->QueuePlaybackFrame();
-				else
-					owner->RequestFrame(owner->snapshot.requested_frame);
+				if (!owner->subtitle_sync_required) {
+					if (owner->snapshot.desired_playback_frame >= 0)
+						owner->QueuePlaybackFrame();
+					else
+						owner->RequestFrame(owner->snapshot.requested_frame);
+				}
 				owner->Notify();
 			}
 		});
@@ -600,14 +631,16 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (!provider || !subtitles_enabled)
 			return;
 		auto fonts = subtitles->GetTransientFonts();
-		if (renderer_fonts == fonts && (renderer_installed || current_renderer || !snapshot.subtitles_error.empty()))
+		if (renderer_fonts == fonts && (renderer_installed || current_renderer || !snapshot.subtitles_error.empty())) {
+			snapshot.subtitles_ready = renderer_installed;
 			return;
+		}
 		if (current_renderer)
 			current_renderer->cancellation.request_stop();
 		auto operation = std::make_shared<RendererOperation>();
 		operation->provider = provider.get();
 		operation->generation = accepted_generation;
-		operation->subtitles = subtitles;
+		operation->subtitles = std::make_shared<AssFile>(*subtitles);
 		current_renderer = operation;
 		renderer_fonts = std::move(fonts);
 		renderer_installed = false;
@@ -621,22 +654,32 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		work_changed.notify_one();
 	}
 
-	void SetSubtitles(AssFile const *document) {
-		if (shut_down)
-			throw std::logic_error("The video session has shut down");
-		subtitles = document ? std::make_shared<AssFile>(*document) : std::make_shared<AssFile>();
+	void ReplaceSubtitleMirror(AssFile const *document) {
+		auto replacement = document ? std::make_unique<AssFile>(*document) : std::make_unique<AssFile>();
+		std::vector<SubtitleRow> rows;
+		if (document) {
+			auto mirror = replacement->Events.begin();
+			for (auto const& source : document->Events) {
+				mirror->Row = static_cast<int>(rows.size());
+				rows.push_back({.source = &source, .source_id = source.Id, .mirror = &*mirror++});
+			}
+		}
+		subtitles = std::move(replacement);
+		subtitle_rows = std::move(rows);
+		subtitle_source = document;
 		subtitles_enabled = document != nullptr;
 		if (!subtitles_enabled) {
 			if (current_renderer)
 				current_renderer->cancellation.request_stop();
 			current_renderer.reset();
 			snapshot.subtitles_pending = false;
+			snapshot.subtitles_ready = false;
 			snapshot.subtitles_error.clear();
 		}
 		PrepareRenderer();
-		// LoadSubtitles increments the existing content version synchronously,
-		// so an old overlay already queued for the UI is rejected immediately.
-		ApplySubtitles();
+	}
+
+	void FinishSubtitleUpdate() {
 		if (snapshot.desired_playback_frame >= 0)
 			QueuePlaybackFrame();
 		else if (snapshot.displayed_frame < 0)
@@ -644,18 +687,237 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		Notify();
 	}
 
+	void SetSubtitles(AssFile const *document) {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		visual_interaction_id = 0;
+		visual_preview_rows.clear();
+		deferred_subtitle_rows.clear();
+		deferred_full_subtitle_sync = false;
+		ReplaceSubtitleMirror(document);
+		ApplySubtitles();
+		FinishSubtitleUpdate();
+	}
+
+	bool MatchesSubtitleRow(AssDialogue const *line) const {
+		if (!line || line->Row < 0 || static_cast<std::size_t>(line->Row) >= subtitle_rows.size())
+			return false;
+		auto const& row = subtitle_rows[static_cast<std::size_t>(line->Row)];
+		return row.source == line && row.source_id == line->Id;
+	}
+
+	bool MatchesSubtitleStructure(AssFile const *document) const {
+		if (!document || document != subtitle_source)
+			return false;
+		std::size_t index = 0;
+		for (auto const& line : document->Events) {
+			if (index >= subtitle_rows.size() || subtitle_rows[index].source != &line || subtitle_rows[index].source_id != line.Id)
+				return false;
+			++index;
+		}
+		return index == subtitle_rows.size();
+	}
+	void CopySubtitleRow(std::size_t index) {
+		auto const& row = subtitle_rows[index];
+		auto const id = row.mirror->Id;
+		static_cast<AssDialogueBase&>(*row.mirror) = static_cast<AssDialogueBase const&>(*row.source);
+		row.mirror->Id = id;
+		row.mirror->Row = static_cast<int>(index);
+	}
+
+	void UpdateSubtitles(AssFile const *document, AssFileCommitDetails const& details, VideoSubtitleUpdateOptions options) {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		auto changed = details.changed_lines;
+		AssDialogue const *single[] = {details.single_line};
+		if (changed.empty() && details.single_line)
+			changed = single;
+		bool const incremental = document && document == subtitle_source && video_subtitle_update_policy::SelectUpdateMode(details.type, changed) == video_subtitle_update_policy::UpdateMode::IncrementalLines && std::ranges::all_of(changed, [this](auto *line) { return MatchesSubtitleRow(line); });
+		if (visual_interaction_id) {
+			deferred_full_subtitle_sync |= !incremental;
+			if (!incremental) {
+				ReplaceSubtitleMirror(document);
+				visual_preview_rows.clear();
+				deferred_subtitle_rows.clear();
+			}
+			else {
+				deferred_subtitle_rows.reserve(deferred_subtitle_rows.size() + changed.size());
+				for (auto const *line : changed) {
+					auto const index = static_cast<std::size_t>(line->Row);
+					auto baseline = std::ranges::lower_bound(visual_preview_rows, line->Row, {}, &AssDialogueBase::Row);
+					auto const draft = subtitle_rows[index].mirror->Text;
+					CopySubtitleRow(index);
+					if (baseline != visual_preview_rows.end() && baseline->Row == line->Row) {
+						*baseline = static_cast<AssDialogueBase const&>(*subtitle_rows[index].mirror);
+						subtitle_rows[index].mirror->Text = draft;
+					}
+					deferred_subtitle_rows.push_back(index);
+				}
+			}
+			return;
+		}
+		if (!incremental) {
+			ReplaceSubtitleMirror(document);
+			ApplySubtitles({}, true, std::move(options));
+		}
+		else {
+			std::vector<AssDialogue const *> mirrored;
+			mirrored.reserve(changed.size());
+			for (auto const *line : changed) {
+				auto const index = static_cast<std::size_t>(line->Row);
+				CopySubtitleRow(index);
+				mirrored.push_back(subtitle_rows[index].mirror);
+			}
+			ApplySubtitles(mirrored, false, std::move(options));
+		}
+		FinishSubtitleUpdate();
+	}
+
+	bool BeginVisualPreview(AssFile const *document, std::uint64_t interaction_id) {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		if (visual_interaction_id || subtitle_sync_required || !interaction_id || !document || document != subtitle_source || !provider || !renderer_installed || snapshot.subtitles_pending)
+			return false;
+		visual_interaction_id = interaction_id;
+		visual_preview_rows.clear();
+		deferred_subtitle_rows.clear();
+		deferred_full_subtitle_sync = false;
+		return true;
+	}
+
+	bool UpdateVisualPreview(std::span<VisualTextEdit const> cumulative_edits, VideoSubtitleUpdateOptions options) {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		if (!visual_interaction_id || options.visual_interaction_id != visual_interaction_id || deferred_full_subtitle_sync)
+			return false;
+		std::vector<std::pair<std::size_t, boost::flyweight<std::string>>> prepared;
+		prepared.reserve(cumulative_edits.size());
+		for (auto const& edit : cumulative_edits) {
+			if (edit.row < 0 || static_cast<std::size_t>(edit.row) >= subtitle_rows.size())
+				return false;
+			auto const& row = subtitle_rows[static_cast<std::size_t>(edit.row)];
+			auto baseline = std::ranges::lower_bound(visual_preview_rows, edit.row, {}, &AssDialogueBase::Row);
+			auto const& committed = baseline != visual_preview_rows.end() && baseline->Row == edit.row ? *baseline : static_cast<AssDialogueBase const&>(*row.mirror);
+			if (row.source_id != edit.id || committed.Text.get() != edit.original_text)
+				return false;
+			prepared.emplace_back(static_cast<std::size_t>(edit.row), edit.text);
+		}
+		std::ranges::sort(prepared, {}, [](auto const& edit) { return edit.first; });
+		if (std::ranges::adjacent_find(prepared, [](auto const& left, auto const& right) { return left.first == right.first; }) != prepared.end())
+			throw std::invalid_argument("A visual preview cannot target the same subtitle row twice");
+		std::vector<AssDialogueBase> next_baselines;
+		next_baselines.reserve(prepared.size());
+		for (auto const& [index, text] : prepared) {
+			auto baseline = std::ranges::lower_bound(visual_preview_rows, static_cast<int>(index), {}, &AssDialogueBase::Row);
+			next_baselines.push_back(baseline != visual_preview_rows.end() && std::cmp_equal(baseline->Row, index) ? *baseline : static_cast<AssDialogueBase const&>(*subtitle_rows[index].mirror));
+		}
+		std::vector<AssDialogue const *> changed;
+		changed.reserve(visual_preview_rows.size() + prepared.size());
+		auto next = prepared.begin();
+		for (auto const& baseline : visual_preview_rows) {
+			auto const index = static_cast<std::size_t>(baseline.Row);
+			while (next != prepared.end() && next->first < index)
+				++next;
+			if (next != prepared.end() && next->first == index)
+				continue;
+			auto *line = subtitle_rows[index].mirror;
+			if (line->Text != baseline.Text) {
+				static_cast<AssDialogueBase&>(*line) = baseline;
+				changed.push_back(line);
+			}
+		}
+		for (auto const& [index, text] : prepared) {
+			auto *line = subtitle_rows[index].mirror;
+			if (line->Text != text) {
+				line->Text = text;
+				changed.push_back(line);
+			}
+		}
+		visual_preview_rows = std::move(next_baselines);
+		std::ranges::sort(changed, {}, [](auto const *line) { return line->Row; });
+		auto const duplicates = std::ranges::unique(changed);
+		changed.erase(duplicates.begin(), duplicates.end());
+		ApplySubtitles(changed, false, std::move(options));
+		return true;
+	}
+
+	void RetireVisualPreview(bool publish) {
+		if (!visual_interaction_id)
+			return;
+		std::vector<AssDialogue const *> changed;
+		changed.reserve(visual_preview_rows.size() + deferred_subtitle_rows.size());
+		for (auto const& baseline : visual_preview_rows) {
+			auto *line = subtitle_rows[static_cast<std::size_t>(baseline.Row)].mirror;
+			static_cast<AssDialogueBase&>(*line) = baseline;
+			changed.push_back(line);
+		}
+		for (auto index : deferred_subtitle_rows)
+			changed.push_back(subtitle_rows[index].mirror);
+		std::ranges::sort(changed, {}, [](auto const *line) { return line->Row; });
+		auto const duplicates = std::ranges::unique(changed);
+		changed.erase(duplicates.begin(), duplicates.end());
+		bool const full = deferred_full_subtitle_sync;
+		visual_interaction_id = 0;
+		visual_preview_rows.clear();
+		deferred_subtitle_rows.clear();
+		deferred_full_subtitle_sync = false;
+		latest_subtitle_options = {};
+		if (publish)
+			ApplySubtitles(changed, full);
+	}
+	void CancelVisualPreview() {
+		if (provider)
+			provider->CancelPendingFrameRequests();
+		RetireVisualPreview(false);
+		latest_subtitle_options = {};
+		subtitle_sync_required = provider && subtitles;
+		snapshot.frame_pending = false;
+		snapshot.playback_request_pending = false;
+		snapshot.desired_playback_frame = -1;
+	}
+	void EndVisualPreview(AssFile const *document, VideoSubtitleUpdateOptions options) {
+		if (shut_down)
+			throw std::logic_error("The video session has shut down");
+		if (!visual_interaction_id)
+			return;
+		if (options.visual_interaction_id != visual_interaction_id)
+			throw std::invalid_argument("A visual preview must end with its own interaction identity");
+		bool const full = deferred_full_subtitle_sync || !MatchesSubtitleStructure(document);
+		std::vector<AssDialogue const *> changed;
+		if (full)
+			ReplaceSubtitleMirror(document);
+		else {
+			deferred_subtitle_rows.reserve(deferred_subtitle_rows.size() + visual_preview_rows.size());
+			for (auto const& baseline : visual_preview_rows)
+				deferred_subtitle_rows.push_back(static_cast<std::size_t>(baseline.Row));
+			std::ranges::sort(deferred_subtitle_rows);
+			auto const duplicates = std::ranges::unique(deferred_subtitle_rows);
+			deferred_subtitle_rows.erase(duplicates.begin(), duplicates.end());
+			changed.reserve(deferred_subtitle_rows.size());
+			for (auto index : deferred_subtitle_rows) {
+				CopySubtitleRow(index);
+				changed.push_back(subtitle_rows[index].mirror);
+			}
+		}
+		visual_interaction_id = 0;
+		visual_preview_rows.clear();
+		deferred_subtitle_rows.clear();
+		deferred_full_subtitle_sync = false;
+		ApplySubtitles(changed, full, std::move(options));
+		FinishSubtitleUpdate();
+	}
 	AsyncVideoProviderEventSink EventSink(std::uint64_t generation) {
 		auto weak = weak_from_this();
 		AsyncVideoProviderEventSink sink;
 		sink.on_frame_ready = [weak, generation](VideoRenderPacket packet, double time) {
 			auto owner = weak.lock();
-			if (!owner || owner->shut_down || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || !owner->provider->IsCurrent(packet, owner->snapshot.requested_frame))
+			if (!owner || owner->shut_down || owner->subtitle_sync_required || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || !owner->provider->IsCurrent(packet, owner->snapshot.requested_frame))
 				return;
 			auto frame = packet.frame_number;
 			auto version = packet.delivery_version;
 			if (owner->callbacks.on_frame_ready)
 				owner->callbacks.on_frame_ready(std::move(packet), time);
-			if (owner->shut_down || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || owner->snapshot.requested_frame != frame || !owner->provider->IsCurrent(version))
+			if (owner->shut_down || owner->subtitle_sync_required || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || owner->snapshot.requested_frame != frame || !owner->provider->IsCurrent(version))
 				return;
 			owner->snapshot.displayed_frame = frame;
 			owner->accepted_frame_version = version;
@@ -668,7 +930,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				owner->Notify();
 		};
 		sink.on_video_error = [weak, generation](std::string const& error) {
-			if (auto owner = weak.lock(); owner && !owner->shut_down && owner->accepted_generation == generation) {
+			if (auto owner = weak.lock(); owner && !owner->shut_down && !owner->subtitle_sync_required && owner->accepted_generation == generation) {
 				owner->CancelPlaybackFrames();
 				owner->snapshot.frame_pending = false;
 				owner->snapshot.last_frame_error = error;
@@ -819,6 +1081,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void Open(agi::fs::path path, std::string preferred_provider) {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
+		RetireVisualPreview(true);
 		CancelKeyPointRange();
 		if (current_open)
 			current_open->cancellation.request_stop();
@@ -916,6 +1179,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void RequestFrame(int frame) {
 		if (!provider || shut_down)
 			return;
+		if (subtitle_sync_required)
+			ApplySubtitles();
 		snapshot.requested_frame = std::clamp(frame, 0, snapshot.frame_count - 1);
 		snapshot.frame_pending = true;
 		snapshot.last_frame_error.clear();
@@ -951,6 +1216,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	bool QueuePlaybackFrame() {
 		if (!provider || shut_down || snapshot.subtitles_pending || snapshot.desired_playback_frame < 0 || snapshot.playback_request_pending)
 			return false;
+		if (subtitle_sync_required)
+			ApplySubtitles();
 		if (!snapshot.frame_pending && snapshot.displayed_frame == snapshot.desired_playback_frame && accepted_frame_version && provider->IsCurrent(*accepted_frame_version))
 			return false;
 		snapshot.playback_request_pending = true;
@@ -996,6 +1263,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	void Close() {
+		RetireVisualPreview(false);
 		if (current_open)
 			current_open->cancellation.request_stop();
 		current_open.reset();
@@ -1137,6 +1405,36 @@ void VideoSession::SetSubtitles(AssFile const *subtitles) {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	owner->SetSubtitles(subtitles);
+}
+
+void VideoSession::UpdateSubtitles(AssFile const *document, AssFileCommitDetails const& details, VideoSubtitleUpdateOptions options) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->UpdateSubtitles(document, details, std::move(options));
+}
+
+bool VideoSession::BeginVisualPreview(AssFile const *document, std::uint64_t interaction_id) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	return owner->BeginVisualPreview(document, interaction_id);
+}
+
+bool VideoSession::UpdateVisualPreview(std::span<VisualTextEdit const> edits, VideoSubtitleUpdateOptions options) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	return owner->UpdateVisualPreview(edits, std::move(options));
+}
+
+void VideoSession::EndVisualPreview(AssFile const *document, VideoSubtitleUpdateOptions options) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->EndVisualPreview(document, std::move(options));
+}
+
+void VideoSession::CancelVisualPreview() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->CancelVisualPreview();
 }
 
 void VideoSession::CancelOpen() {
