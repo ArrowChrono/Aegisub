@@ -1,43 +1,99 @@
-function Invoke-IsolatedDesktopUia([long] $Handle, [string] $Title, [string] $Desktop, [string] $Artifact,
-    [string] $Action='Read', [string] $Name='', [string] $Value='', [string] $Label='', [string] $Group='') {
+$script:isolatedUiaClient=$null
+$script:isolatedUiaStderr=$null
+$script:isolatedUiaSequence=0
+function Start-IsolatedDesktopUia {
+    if($script:isolatedUiaClient) {return}
     $start=[Diagnostics.ProcessStartInfo]::new('powershell.exe')
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true
-    $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+    $start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+    $start.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
+    $start.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
+    $start.StandardErrorEncoding=[Text.UTF8Encoding]::new($false)
+    $command="& '"+(Join-Path $repo 'tests/smoke/run-gacui-isolated-desktop-uia-client.ps1').Replace("'","''")+"'"
+    foreach($arg in @('-NoProfile','-NonInteractive','-Mta','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))) {$start.ArgumentList.Add($arg)}
+    $process=[Diagnostics.Process]::new();$process.StartInfo=$start
+    $started=$false
+    try {
+        if(!$process.Start()) {throw 'Isolated-desktop UIA client did not start.'}
+        $started=$true
+        $script:isolatedUiaStderr=$process.StandardError.ReadToEndAsync()
+        $script:isolatedUiaClient=$process
+    } catch {
+        try {
+            if($started -and !$process.HasExited) {
+                $process.Kill($true)
+                if(!$process.WaitForExit(2000)) {throw 'Partially started UIA client did not terminate.'}
+            }
+        } finally {$process.Dispose()}
+        throw
+    }
+}
+function Stop-IsolatedDesktopUia([switch] $Abort) {
+    if(!$script:isolatedUiaClient) {return}
+    $process=$script:isolatedUiaClient
+    $lifecycle=[ordered]@{process_id=$process.Id;requests=$script:isolatedUiaSequence;aborted=$Abort.IsPresent;timed_out=$false;exit_code=$null;output_drained=$false;normal_exit=$false}
+    try {
+        if(!$process.HasExited) {
+            if($Abort) {$process.Kill($true)} else {$process.StandardInput.Close()}
+            if(!$process.WaitForExit(2000)) {
+                $lifecycle.timed_out=$true
+                $process.Kill($true)
+                if(!$process.WaitForExit(2000)) {throw 'UIA client did not terminate after its bounded shutdown.'}
+            }
+        }
+        $lifecycle.exit_code=$process.ExitCode
+        if(!$script:isolatedUiaStderr.Wait(2000)) {throw 'Exited UIA client stderr did not drain within two seconds.'}
+        $script:isolatedUiaStderr.GetAwaiter().GetResult() | Set-Content (Join-Path $outputPath 'uia-client.stderr.log') -Encoding utf8NoBOM
+        $lifecycle.output_drained=$true
+        if(!$Abort -and ($lifecycle.timed_out -or $process.ExitCode -ne 0)) {throw 'UIA client failed normal bounded shutdown.'}
+        $lifecycle.normal_exit=!$Abort -and !$lifecycle.timed_out -and $process.ExitCode -eq 0
+        return $lifecycle
+    } finally {
+        $lifecycle | ConvertTo-Json | Set-Content (Join-Path $outputPath 'uia-client-process.json') -Encoding utf8NoBOM
+        $process.Dispose();$script:isolatedUiaClient=$null;$script:isolatedUiaStderr=$null
+    }
+}
+function Invoke-IsolatedDesktopUia([long] $Handle, [string] $Title, [string] $Desktop, [string] $Artifact,
+    [string] $Action='Read', [string] $Name='', [string] $Value='', [string] $Label='', [string] $Group='') {
+    Check-Process
+    $elapsed=[Diagnostics.Stopwatch]::StartNew()
+    Start-IsolatedDesktopUia
+    $process=$script:isolatedUiaClient
     $parameters=[ordered]@{NativeWindowHandle=[string]$Handle;ExpectedProcessId=[string]$session.Process.Id;
         DesktopName=$Desktop;ExpectedWindowName=$Title;OutputPath=(Join-Path $outputPath "$Artifact.json");
         Action=$Action;Name=$Name;Value=$Value;Label=$Label;Group=$Group}
-    $literal={param([string] $Text) "'"+$Text.Replace("'","''")+"'"}
-    $command='& '+(& $literal (Join-Path $repo 'tests/smoke/assert-gacui-isolated-desktop-uia.ps1'))
-    foreach($parameter in $parameters.GetEnumerator()) {$command+=' -'+$parameter.Key+' '+(& $literal ([string]$parameter.Value))}
-    foreach($arg in @('-NoProfile','-NonInteractive','-Mta','-EncodedCommand',[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command)))) {$start.ArgumentList.Add($arg)}
-    $client=[Diagnostics.Process]::new();$client.StartInfo=$start
-    $invocation=[ordered]@{action=$Action;parameters=$parameters;arguments=@($start.ArgumentList);started=$false;process_id=$null;timed_out=$false;has_exited=$false;exit_code=$null;output_drained=$false}
+    $script:isolatedUiaSequence++
+    $invocation=[ordered]@{action=$Action;parameters=$parameters;sequence=$script:isolatedUiaSequence;process_id=$process.Id;timed_out=$false;has_exited=$false;exit_code=$null;acknowledged=$false}
     try {
-        if(!$client.Start()) {throw 'Isolated-desktop UIA client did not start.'}
-        $invocation.started=$true;$invocation.process_id=$client.Id
         $invocation | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath "$Artifact.invocation.json") -Encoding utf8NoBOM
-        $stdout=$client.StandardOutput.ReadToEndAsync();$stderr=$client.StandardError.ReadToEndAsync()
-        if(!$client.WaitForExit(10000)) {
-            $invocation.timed_out=$true
-            $client.Kill($true)
-            if(!$client.WaitForExit(2000)) {throw 'Timed-out UIA client did not terminate.'}
+        $request=@{sequence=$script:isolatedUiaSequence;parameters=$parameters} | ConvertTo-Json -Depth 4 -Compress
+        $write=$process.StandardInput.WriteLineAsync($request)
+        if(!$write.Wait([Math]::Max(0,10000-[int]$elapsed.ElapsedMilliseconds))) {$invocation.timed_out=$true}
+        if(!$invocation.timed_out) {
+            $write.GetAwaiter().GetResult()
+            $response=$process.StandardOutput.ReadLineAsync()
+            if(!$response.Wait([Math]::Max(0,10000-[int]$elapsed.ElapsedMilliseconds))) {$invocation.timed_out=$true}
         }
-        if(![Threading.Tasks.Task]::WhenAll([Threading.Tasks.Task[]]@($stdout,$stderr)).Wait(2000)) {throw 'Exited UIA client output did not drain within two seconds.'}
-        $invocation.output_drained=$true
-        $stdout.GetAwaiter().GetResult() | Set-Content (Join-Path $outputPath "$Artifact.stdout.log") -Encoding utf8NoBOM
-        $stderr.GetAwaiter().GetResult() | Set-Content (Join-Path $outputPath "$Artifact.stderr.log") -Encoding utf8NoBOM
-        if($invocation.timed_out) {throw 'Isolated-desktop UIA client exceeded ten seconds.'}
-        if($client.ExitCode -ne 0) {throw "Isolated-desktop UIA $Action failed; inspect $Artifact evidence."}
+        if($invocation.timed_out) {
+            $process.Kill($true)
+            if(!$process.WaitForExit(2000)) {throw 'Timed-out UIA client did not terminate.'}
+            throw 'Isolated-desktop UIA request exceeded ten seconds.'
+        }
+        $line=$response.GetAwaiter().GetResult()
+        $line | Set-Content (Join-Path $outputPath "$Artifact.stdout.log") -Encoding utf8NoBOM
+        if($null -eq $line) {throw "Isolated-desktop UIA $Action failed; inspect $Artifact and uia-client.stderr.log evidence."}
+        $ack=$line | ConvertFrom-Json
+        if($ack.sequence -ne $script:isolatedUiaSequence -or $ack.status -cne 'passed') {throw 'UIA client response does not match the current operation.'}
+        $invocation.acknowledged=$true
         $report=Get-Content -Raw (Join-Path $outputPath "$Artifact.json") | ConvertFrom-Json
         if($report.status -cne 'passed') {throw 'UIA report did not confirm its concrete assertions.'}
+        Check-Process
         return $report
     } finally {
-        if($invocation.started) {
-            $invocation.has_exited=$client.HasExited
-            if($client.HasExited) {$invocation.exit_code=$client.ExitCode}
-        }
+        $invocation.elapsed_ms=$elapsed.Elapsed.TotalMilliseconds
+        $invocation.has_exited=$process.HasExited
+        if($process.HasExited) {$invocation.exit_code=$process.ExitCode}
         $invocation | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath "$Artifact.invocation.json") -Encoding utf8NoBOM
-        $client.Dispose()
     }
 }
 function Invoke-PreferencesUia([string] $Action, [string] $Name='', [string] $Value='', [string] $Label='', [switch] $Owner, [string] $Group='') {

@@ -11,13 +11,16 @@ param(
     [string] $Group
 )
 $ErrorActionPreference='Stop'
+$clock=[Diagnostics.Stopwatch]::StartNew()
 $result=[ordered]@{status='failed';native_window_handle=$NativeWindowHandle;expected_process_id=$ExpectedProcessId;expected_desktop_name=$DesktopName;expected_window_name=$ExpectedWindowName;action=$Action;name=$Name;value=$Value;label=$Label;group=$Group;observation=$null;error=$null}
+$result.timings=[ordered]@{setup_ms=$null;observation_ms=$null;total_ms=$null}
 try {
-    Add-Type -AssemblyName UIAutomationClient
-    Add-Type -AssemblyName UIAutomationTypes
-    Add-Type -AssemblyName WindowsBase
-    $references=@([System.Windows.Automation.AutomationElement].Assembly.Location,[System.Windows.Automation.TreeScope].Assembly.Location,[System.Windows.Threading.Dispatcher].Assembly.Location)
-    Add-Type -ReferencedAssemblies $references -TypeDefinition @'
+    if(-not ('IsolatedDesktopUia' -as [type])) {
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        Add-Type -AssemblyName WindowsBase
+        $references=@([System.Windows.Automation.AutomationElement].Assembly.Location,[System.Windows.Automation.TreeScope].Assembly.Location,[System.Windows.Threading.Dispatcher].Assembly.Location)
+        Add-Type -ReferencedAssemblies $references -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -402,6 +405,8 @@ public static class IsolatedDesktopUia {
     }
 }
 '@
+    }
+    $result.timings.setup_ms=$clock.Elapsed.TotalMilliseconds
     $result.observation=[IsolatedDesktopUia]::Read($NativeWindowHandle,$ExpectedProcessId,$DesktopName,$ExpectedWindowName,$Action,$Name,$Value,$Label,$Group)
     if($null -eq $result.observation) {throw 'The owned UIA tree observation is missing.'}
     $result.status='passed'
@@ -410,5 +415,7 @@ public static class IsolatedDesktopUia {
     $result.error=$_.Exception.ToString()
     throw
 } finally {
+    $result.timings.total_ms=$clock.Elapsed.TotalMilliseconds
+    if($null -ne $result.timings.setup_ms) {$result.timings.observation_ms=$result.timings.total_ms-$result.timings.setup_ms}
     $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
 }

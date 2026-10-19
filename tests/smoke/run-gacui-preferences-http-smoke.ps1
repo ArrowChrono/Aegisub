@@ -4341,12 +4341,19 @@ try {
     $result.status = 'passed'; $result.normal_exit = $true
 } catch { $result.error = $_.Exception.ToString(); throw }
 finally {
-    $result.elapsed_ms = $watch.Elapsed.TotalMilliseconds
-    $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
-    if ($AudioParameters -and $result.status -ceq 'passed' -and ($result.case_count -ne $result.expected_case_count -or $result.assertions.Count -ne $result.expected_case_count -or @($result.case_ids | Sort-Object -Unique).Count -ne $result.expected_case_count)) { throw 'AudioParameters report omitted, duplicated or malformed planned cases.' }
-    $parsedResult = [IO.File]::ReadAllText((Join-Path $outputPath 'result.json')) | ConvertFrom-Json
-    if ($parsedResult.status -ceq 'passed' -and (!$parsedResult.normal_exit -or $parsedResult.assertions.Count -eq 0)) { throw 'Passed report requires normal fixture exit and concrete assertions.' }
-    Stop-DiscordPeer
-    $client.Dispose()
-    if ($session) { $session.Dispose() }
+    try {
+        if($script:isolatedUiaClient) {$result.uia_client=Stop-IsolatedDesktopUia -Abort:($result.status -cne 'passed')}
+    } catch {
+        $result.status='failed';$result.error=$_.Exception.ToString()
+        throw
+    } finally {
+        $result.elapsed_ms = $watch.Elapsed.TotalMilliseconds
+        $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
+        if ($AudioParameters -and $result.status -ceq 'passed' -and ($result.case_count -ne $result.expected_case_count -or $result.assertions.Count -ne $result.expected_case_count -or @($result.case_ids | Sort-Object -Unique).Count -ne $result.expected_case_count)) { throw 'AudioParameters report omitted, duplicated or malformed planned cases.' }
+        $parsedResult = [IO.File]::ReadAllText((Join-Path $outputPath 'result.json')) | ConvertFrom-Json
+        if ($parsedResult.status -ceq 'passed' -and (!$parsedResult.normal_exit -or $parsedResult.assertions.Count -eq 0)) { throw 'Passed report requires normal fixture exit and concrete assertions.' }
+        Stop-DiscordPeer
+        $client.Dispose()
+        if ($session) { $session.Dispose() }
+    }
 }
