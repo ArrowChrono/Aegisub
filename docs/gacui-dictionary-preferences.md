@@ -73,7 +73,7 @@ violation to the native error and failed/successful staging writes. The final
 fifteen-case run passed that contract in 41.386 seconds with two distinct
 zero-exit entry processes. This validates the replacement-sharing-violation
 boundary, not every write failure or an uncommitted-draft Apply failure matrix.
-The current twenty-case extension additionally retains local ` Δ😀` while
+The twenty-case batch at `e795cbcde` additionally retains local ` Δ😀` while
 declining a real external reload and overwrite, then rechecks an independently
 changed external file during close/save. After refusing that raced save and
 cancelling a further close, it appends ` Λ😀` and recovers through Save As to
@@ -87,6 +87,33 @@ timeout attempts remain failed, and a separate existing ExternalChanges
 `File.Replace` failure repeated in its single bounded diagnostic replay. That
 completed investigation did not identify the owner/root cause and is not a fix
 or pass; later successful runs do not resolve the unknown failures.
+The current twenty-four-case extension adds a genuine End-time draft without
+Enter, close/save application followed by real replacement failure, independent
+timing/text Undo/Redo, ` Ψ😀` continuation and unlocked Ctrl+S retry before
+process B starts. Its fresh spell-check session must still consume the persisted
+directory while the reopened body and End/Duration `.87` survive. Metadata and
+Duration fields remain Enter-committed; this timing-only scenario does not change
+their semantics or Hunspell reload policy. After integration onto `4db8ba7d9`,
+the canonical script run from the original checkout against rebuilt clean
+isolated binaries passed all twenty-four cases in 69.778 seconds. Six native
+compositions confirmed timing/body persistence. Integrated regressions passed
+5/5 CTest targets in 111.435 seconds (116 exact ordered native cases, 31 exact
+ordered baseline assertions and 13 expected CLI rejection records), and
+independent raw review found no actionable issue. The integrated canonical
+scenario ran once and passed; neither it nor those regressions validates
+unrelated dirty product changes in the original checkout. The prior isolated
+`e795cbcde` canonical run passed
+all twenty-four cases in 53.881 seconds, after a deployment-only correction for
+missing ignored libass runtime files; the first 23.512-second zero-case failure
+is retained. Six native compositions and the five-stage/two-Rename-error proof
+were inspected and bound in that prior canonical verified summary. Its isolated
+regressions passed 5/5 CTest targets in 166.642 seconds, covering 116 exact
+ordered native cases and 31 exact ordered baseline assertions with 13 expected
+CLI rejection records. They are not a full C++ unit gate or validation of
+another checkout's product edits. The separate finite File.Replace investigation
+finished with a repeated failure, diagnostic-startup failure and a later
+instrumented pass; its owner/root cause remains unknown, not repaired by that
+timing-changing pass.
 This is composition acceptance, not a new Hunspell reload-policy fix or a claim
 that an existing engine reloads automatically. The initial batch in `2471fe711`
 passed eleven cases in 42.150 seconds. The first `d0a91339a` follow-up run passed
@@ -98,7 +125,7 @@ harness failure preceded the writer, while two later failures came from a
 guessed error-button ID despite a real owned error dialog and unchanged sentinel;
 a fourth counted a nonclient title-bar button as another acknowledgement.
 All four are retained, not classified as product defects. Independent native
-and HTTP regressions for that batch passed. Current native regressions passed
+and HTTP regressions for that batch passed. The twenty-case batch's native regressions passed
 116 cases and the real-entry baseline passed 31 assertions; the independent
 ExternalChanges failure is reported separately. See
 [real-entry persistence](gacui-entry-persistence.md) for the prior batch's retained

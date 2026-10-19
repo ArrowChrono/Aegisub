@@ -9,9 +9,10 @@ Independent module tests do not establish that their operations compose in one
 workspace. The same-workspace batch is recorded in `c0e1ea1cc`; `2471fe711`
 records the initial eleven-case real-entry extension and `d0a91339a` records the
 thirteen-case edited-filename cancellation/retry extension. `c70abcdd7` records
-the fifteen-case destination-replacement failure/retry batch. The current
-twenty-case follow-up adds external-file conflicts, close/save revalidation and
-recovery to a new ASS destination in that same process-lifecycle chain.
+the fifteen-case destination-replacement failure/retry batch. The twenty-case
+external-conflict/recovery batch is recorded at `e795cbcde`. The current twenty-four-case
+follow-up adds an uncommitted End-time draft, close/save application followed by
+real replacement failure, continued editing and retry in the same lifecycle.
 These are acceptance gaps, not new confirmed product defects.
 
 | Boundary | Classification | Evidence or remaining work |
@@ -25,7 +26,8 @@ These are acceptance gaps, not new confirmed product defects.
 | Preferences, real dictionary consumption, native Drag, saved ASS and continued Unicode editing through the real entry and process restart | Existing acceptance from `2471fe711`, extended below | `run-gacui-entry-persistence-http-smoke.ps1 -VisualWorkflow` retains the original eleven cases in two actual `AegisubGac` processes using one isolated profile. It is not a claim that every first-batch tool or detached-host combination has been exercised across restart. |
 | Edit a nonexistent Save As filename, Cancel, continue Unicode editing and retry Save As in that chain | Existing acceptance from `d0a91339a` | The thirteen-case batch requires complete native filename readback, restored original owner and unchanged unsaved document/history/bookmark/drawn content. It carries the post-cancel edit through retry, history, restart and final Save. Its results are not evidence for a real writer failure. |
 | Accept native overwrite, fail real destination replacement, continue editing and retry the same target before process B reopens it | Existing acceptance from `c70abcdd7` | That fifteen-case run passed in 41.386 seconds. A read handle without delete sharing blocks final `agi::fs::Rename`, not the native picker or staging write. Its one `system:32` error/two-stage proof and failed-helper history remain historical evidence, not a pass for the new conflict extension. |
-| Decline external reload/save, recheck a changing file during close/save, keep editing and recover through Save As | Twenty-case runtime chain passed in the specified configuration | The canonical run passed all twenty exact ordered cases in 51.031 seconds. Five added cases preserve local/external versions, require one no-file-written error and one new-version reload prompt, recover all five editing transactions to `recovered-visual.ass` and reopen it in process B. Retained earlier failures and final artifact inspection are recorded below. |
+| Decline external reload/save, recheck a changing file during close/save, keep editing and recover through Save As | Existing twenty-case acceptance from `e795cbcde` | That run passed all twenty exact ordered cases in 51.031 seconds. Its five added cases and retained failures remain historical evidence, not a pass for the timing-draft extension. |
+| Apply a real End-time draft on close/save, retain the applied transaction after failed replacement, continue editing and retry | Twenty-four-case runtime chain passed with rebuilt integrated source | The canonical run from the original checkout against clean isolated `4db8ba7d9` binaries passed in 69.778 seconds. The earlier `e795cbcde` run took 53.881 seconds. Both cover the genuine draft/applied timing boundary, separate timing/text history, seven-transaction recovery and persisted timing in process B; neither validates unrelated dirty product changes. |
 | Physical multi-monitor DPI, other GPU/driver combinations, other platforms and build capabilities | Unverified configurations | Simulated fractional-DPI tests and one Windows renderer configuration do not establish those environments. |
 | Rotation, scaling, vector clip, measurement, motion tracking and text-label drawing | Outside first-batch scope | See [Visual Tools scope](gacui-visual-tools.md). The separate Skia visual-tools implementation remains outside current maintenance; this does not exclude the supported GacUI Drag/rectangular-Clip tools. |
 
@@ -60,11 +62,15 @@ count alone is insufficient.
 | `EntryVisualCloseSaveRechecksExternalFileAndRetainsOwner` | Request native close and choose Save. While its external-overwrite warning is open, atomically install `External author second Ω😀`, then choose Yes. Require exactly one no-file-written error and one new-version reload prompt, declining reload; their scheduling order may differ. The same main window stays open and the local state plus second external version survive. |
 | `EntryVisualConflictCloseCancelContinuedUnicodeUndoRedo` | A further close request chooses Cancel and retains all state. Append local ` Λ😀`; one Undo/Redo restores the exact retained/conflict-continued text, independent bookmark and drawn image without changing external bytes. |
 | `EntryVisualConflictSaveAsRecoversCompleteHistoryAndExternalBytes` | Save As to previously nonexistent `recovered-visual.ass`. Five Undos reach the original document and five Redos return through every editing transaction to the clean recovered checkpoint. Complete recovered ASS/disk bytes, external second-version bytes, source/configuration and stage-specific images/bookmarks stay correct. |
-| `EntryVisualFirstProcessExitsWithPersistedProfileAndDocument` | Process A exits normally with applied configuration bytes unchanged. Its log must contain exactly three document staging writes: failed replacement, successful original retry and recovered Save As. The unique `agi::fs::Rename` `system:32` error lies between the first two and matches the native message; rejected/raced saves introduce no additional staging write. |
-| `EntryVisualFreshProcessConsumesNewRendererAndSavedSource` | Process B opens `recovered-visual.ass` from the same profile, loads its associated video and actually draws frame 0 using libplacebo. Its full body, including ` Ж😀 界😀 Δ😀 Λ😀`, and disk bytes match the recovered result; its document/history/draft state is clean and the external second version remains untouched. |
+| `EntryVisualPendingTimingDraftDoesNotCommitBeforeClose` | Type End `0:00:00.87` without Enter into the actual ordered native timing controls. End displays `.87` while Duration remains `.99`; only the draft flag changes. The recovered document stays clean with unchanged revisions/history, body/bookmark, disk bytes, owner and drawn image. |
+| `EntryVisualCloseSaveWriteFailureRetainsAppliedTimingAndOwner` | Lock the recovered destination without delete sharing, request close and choose Save. After the real owned Rename error, retain the same owner, exactly one applied timing transaction, dirty document and no remaining draft. End and Duration both display `.87`, while disk still contains `.99` and the body/bookmark is unchanged. |
+| `EntryVisualFailedTimingSaveContinuedUnicodeUndoRedo` | Undo/Redo the applied timing back to the old clean `.99` checkpoint and forward to dirty `.87`, then append ` Ψ😀`. Two Undos/two Redos distinguish timing and text transactions while the destination remains locked and unchanged; native timing, body/bookmark and corresponding images must match at each stage. |
+| `EntryVisualTimingSaveRetryPreservesCompleteHistory` | Release the handle and retry ordinary Save with Ctrl+S. Verify full ASS with explicit End `.87`, then seven Undos/seven Redos through all prior edits, applied timing and continued text to the clean final checkpoint. Disk, external-version bytes, source/configuration and stage-specific timing/body/bookmark/image remain correct. |
+| `EntryVisualFirstProcessExitsWithPersistedProfileAndDocument` | Process A exits normally with applied configuration bytes unchanged. Its log must contain exactly five staging writes and two Rename `system:32` errors in order `S0 E0 S1 S2 S3 E1 S4`: initial failure/retry, conflict recovery and timing-draft failure/retry. Both errors match their owned native messages; rejected/raced saves introduce no additional staging write. |
+| `EntryVisualFreshProcessConsumesNewRendererAndSavedSource` | Process B opens `recovered-visual.ass` from the same profile, loads its associated video and draws frame 0 using libplacebo. Full body including ` Ж😀 界😀 Δ😀 Λ😀 Ψ😀`, End/Duration `.87` and disk bytes match the saved result; history/draft state is clean and the external second version stays untouched. |
 | `EntryVisualFreshDictionaryUsesPersistedDirectoryAndUtf16Bookmark` | A new real spell-check session skips `wrng` and selects `typo` using the persisted directory; its native/document UTF-16 bookmark accounts for the serialized visual prefix and non-BMP text. Cancel preserves that bookmark. |
-| `EntryVisualReopenRetainsMediaAndStartsCleanHistory` | Reopening the saved ASS advances the document revision, resets the bookmark/history and retains the current process's associated-video source generation. |
-| `EntryVisualContinuedUnicodeEditUndoRedoAndSave` | Append ` Ω😀` after retained ` Ж😀 界😀 Δ😀 Λ😀` through native body input, require the independent collapsed UTF-16 bookmark and changed subtitle image, then Undo/Redo and ordinary Save to the recovered file. Complete ASS content matches the independent fixture-derived oracle while external second-version bytes remain unchanged. |
+| `EntryVisualReopenRetainsMediaAndStartsCleanHistory` | Reopening the saved ASS advances document revision, resets bookmark/history, retains the current video-source generation and displays persisted End/Duration `.87`. |
+| `EntryVisualContinuedUnicodeEditUndoRedoAndSave` | Append ` Ω😀` after retained ` Ж😀 界😀 Δ😀 Λ😀 Ψ😀`, require the independent collapsed UTF-16 bookmark and changed subtitle image, then Undo/Redo and ordinary Save with timing still `.87`. Full ASS matches the explicit-end oracle while external second-version bytes stay unchanged. |
 | `EntryVisualBothProcessesExitWithFinalDiskAndProfileIntact` | Process B exits normally; applied configuration bytes, final recovered ASS bytes, external second-version bytes and untouched original input survive, and the cancelled candidate is still absent. |
 
 The two cancellation cases follow native Drag; the two failure cases follow
@@ -74,9 +80,11 @@ process A exits. None runs in an independent fixture. Relative to the serialized
 `MMMM` prefix offset, the end bookmark is `prefix + 35` at cancellation,
 `prefix + 39` after the post-cancel edit, `prefix + 43` after the post-failure
 edit/retry, `prefix + 47` after local conflict editing, `prefix + 51` after
-continued process-A editing/recovery and `prefix + 55` after process B's final
-edit. The original one-gesture and three-transaction checkpoint cases remain;
-the recovery checkpoint additionally traverses all five editing transactions.
+continued process-A editing/recovery, `prefix + 55` after post-timing-failure
+` Ψ😀` and `prefix + 59` after process B's final edit. The timing draft and its
+application keep the prior bookmark (`prefix + 51`); for prefix 26 these are
+77, 81 and 85 respectively. The original one-, three- and five-transaction
+checks remain, followed by the seven-transaction checkpoint.
 
 Every asynchronous video checkpoint requires the expected current process,
 source generation, actual display host, renderer and drawn frame identity, not
@@ -88,7 +96,48 @@ native final-composition BMP captures retain window identity, DPI and client
 dimensions for visual inspection. See [real-entry persistence](gacui-entry-persistence.md)
 for the observation boundary, build gates, reproduction and retained artifacts.
 
-The canonical Windows x64 `RelWithDebInfo` direct run passed all twenty exact
+The post-integration canonical run used rebuilt clean isolated `4db8ba7d9`
+binaries and the script in the original checkout. It passed all twenty-four
+cases in 69.778 seconds, with two zero-exit entry processes and a 76.463-second
+supervisor result under unchanged limits. The five stages are 49/53/63/74/83
+and two Rename errors 50/75; six native compositions were inspected. Fresh
+integrated regressions passed 5/5 CTest targets in 111.435 seconds: 116 exact
+ordered native cases and 31 exact ordered baseline assertions, with 13 expected
+exit-2/zero-window CLI rejections. Independent raw review found no actionable
+issue, and the integrated verified summary binds the evidence. The canonical
+scenario ran once and passed; this is not a full C++ unit gate or validation of
+the original checkout's unrelated dirty product code. See the compact
+post-integration record in [entry persistence](gacui-entry-persistence.md).
+
+The prior isolated `e795cbcde` Windows x64 `RelWithDebInfo` run passed all twenty-four
+exact ordered cases in 53.881 seconds, with two distinct zero-exit entry
+processes, empty failures and a normal fourteen-request UIA helper exit.
+Five staging writes at 108/134/200/255/300 and two Rename `system:32` errors at
+109/256 prove the required sequence; both messages match their native errors.
+Six actual native compositions were inspected, including the genuine pending
+End `.87` / Duration `.99` boundary and persisted `.87` / `.87` after failure,
+retry and process-B reopen/save.
+
+The first isolated run failed before any case completed because ignored libass
+runtime files were missing from deployment. Copying the existing six runtime
+DLLs and CSRI directory corrected deployment only; configuration and built
+binaries did not change. That 23.512-second failure remains retained. A deployed
+diagnostic-copy run passed in 56.389 seconds with no CDB attachment before the
+prior canonical run; neither pass is a stability guarantee. That batch's regressions in the
+same isolated trial-ON configuration passed 5/5 serial CTest targets in 166.642
+seconds: 116 exact ordered native cases and 31 exact ordered baseline assertions,
+plus 13 expected exit-2/zero-window CLI rejections. This is not a new full C++
+unit gate and does not cover unrelated product changes in another checkout.
+The independent File.Replace investigation completed
+three finite attempts: a repeated Win32 1175 failure, a diagnostic-startup
+failure and a 43-case pass under timing-changing native instrumentation. The
+blocking owner/failing NTSTATUS remain unknown, with no product fix or ordinary
+untraced-pass claim. See the entry document for the original-checkout report and
+limitations. This timing-only batch changes no product commit semantics: metadata
+and Duration remain Enter-committed, while invalid drafts, other I/O failure
+classes and crash recovery remain separate boundaries.
+
+The canonical Windows x64 `RelWithDebInfo` run recorded at `e795cbcde` passed all twenty exact
 ordered cases in 51.031 seconds, with two distinct zero-exit entry processes,
 an empty failures array and normal twelve-request UIA helper exit. It retained
 19 native captures, with six key native compositions independently inspected.
@@ -110,7 +159,7 @@ only post-error stacks; the owner/root cause remain unknown, with no fix or
 further replay claimed. None is erased or relabelled as passed by subsequent
 successful runs.
 
-Current native regressions passed 4/4 with 116 exact ordered cases in 53.036
+That batch's native regressions passed 4/4 with 116 exact ordered cases in 53.036
 seconds, and the real-entry baseline passed 31 assertions through CTest in
 54.24 seconds. See [real-entry persistence](gacui-entry-persistence.md) for raw
 reports, retained attempts and the canonical `verified-summary.json` version
@@ -169,7 +218,7 @@ has 2,889 discovered cases, 2,867 passed,
 22 explicitly skipped and zero failures; its discovery/result reconciliation is
 retained in `build-dir/artifacts/entry-visual-workflow-cpp-final`. That independent
 gate is not a new run for either later follow-up or a substitute for the
-current twenty-case behavioral run.
+current twenty-four-case behavioral run.
 
 ## Real dictionary consumers and modal drafts
 
@@ -296,10 +345,10 @@ The same-workspace batch validates the successful ASS persistence path. The
 real-entry scenario extends that path across normal process shutdown/restart
 and edited-filename cancellation. The prior replacement-failure batch covers a
 real final-replacement sharing violation followed by same-target retry in the
-specified Windows configuration. Current external reload/save
+specified Windows configuration. The twenty-case external reload/save
 rejection, close/save revalidation and new-destination recovery passed as
 one extended runtime chain. Accepting an external reload/discard, accepting a stable
-external overwrite, other filesystem failure classes, I/O failure after applying
-an uncommitted editor draft, crash recovery and detached-host restart remain
+external overwrite, other filesystem failure classes, metadata/Duration draft
+application, invalid timing drafts, crash recovery and detached-host restart remain
 outside this combined acceptance. Separate editor failure tests are not promoted
 to passes for those combinations.

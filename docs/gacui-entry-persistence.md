@@ -60,8 +60,9 @@ real-entry restart acceptance gap left by the same-workspace batch in
 `c0e1ea1cc`. The initial eleven-case extension is recorded in `2471fe711` and
 the thirteen-case edited-filename cancellation/retry extension in `d0a91339a`.
 The fifteen-case replacement-failure/retry extension is recorded in `c70abcdd7`.
-The current test-only follow-up adds external-file conflicts, close/save
-revalidation and recovery through a new Save As destination. It does not establish
+The twenty-case external-conflict/recovery batch is recorded at `e795cbcde`. The
+current test-only follow-up adds an End-time draft applied by close/save, real
+replacement failure after application, continued editing and retry. It does not establish
 a new product defect or change the earlier enabled-state defect history in `1f481f5e44`.
 
 Process A opens a multi-event ASS and real generated video, starts an old-directory
@@ -77,11 +78,15 @@ without changing disk bytes or introducing a failed-save transaction. The scene
 then introduces distinct local/external edits, declines reload and overwrite,
 rechecks an external replacement during close/save and cancels another close.
 It continues editing, recovers with Save As to a new file and traverses all five
-editing transactions before process A exits normally. Process B reuses the same
+editing transactions. A genuine End-time draft then remains uncommitted until
+close/save applies it; a locked destination forces real replacement failure.
+The applied timing survives, continued text becomes a separate transaction and
+unlocked Ctrl+S plus seven-history traversal finish before process A exits.
+Process B reuses the same
 isolated profile, opens the recovered ASS, consumes libplacebo at construction time and the
 new dictionary in a fresh spell-check session, then reopens the ASS, continues
 Unicode editing and performs Undo/Redo and ordinary Save before normal exit.
-The exact twenty ordered assertions and their limits are recorded in
+The exact twenty-four ordered assertions and their limits are recorded in
 [workflow acceptance](gacui-workflow-acceptance.md).
 
 ### Edited-filename cancellation and retry
@@ -160,9 +165,10 @@ transaction.
 
 The fifteen-case batch required exactly one filesystem error from
 `agi::fs::Rename` with `system:32`, ordered between two document staging writes:
-failed replacement first and successful retry second. The current extension
-requires a third staging write for conflict-recovery Save As, and no additional
-write for rejected/raced saves. The error's message must match the observed
+failed replacement first and successful retry second. The twenty-case extension
+retained a third staging write for conflict-recovery Save As. The current timing
+extension adds its failed/successful writes and a second Rename error, with no
+additional write for rejected/raced saves. Each error's message must match its observed
 native error text; `save-failure-proof.json`
 records their association. A generic error dialog, locked-file setup or absent
 temporary file alone does not establish the failure stage.
@@ -226,15 +232,61 @@ the persisted libplacebo renderer and new dictionary, reopens the recovered file
 then adds ` Ω😀` and completes its existing Undo/Redo/Save chain. UTF-16 end
 bookmarks relative to the serialized `MMMM` prefix are 47 after local conflict
 editing, 51 after continued process-A editing/recovery and 55 after process B's
-final edit. The second external version remains unchanged through final exit.
+final edit in that twenty-case batch. The timing extension below inserts another
+process-A edit before process B; the second external version remains unchanged
+through final exit.
 
-The complete process-A log must retain the prior unique Rename `system:32`
-failure and exactly three document staging writes in order: failed replacement,
+The twenty-case process-A log retained one Rename `system:32` failure and three
+document staging writes in order: failed replacement,
 successful original-target retry and recovered Save As. The declined overwrite
 and close/save race must produce no additional staging write. This validates
 the specified refusal/revalidation/recovery chain only, not accepting an
 external reload or a stable external overwrite, merging changes, unrelated
 filesystem failures or recovery after a crash.
+
+### Pending timing draft, failed close/save and retry
+
+After the existing five-edit recovery checkpoint, the native End textbox is
+changed from `0:00:00.99` to `0:00:00.87` without Enter. The oracle identifies
+the actual three visible single-line controls by their common row and left-to-right
+Start/End/Duration order. Before close, Start is zero, End shows `.87` and
+Duration still shows `.99`; the document remains clean with identical revisions,
+history, body/bookmark, saved bytes, owner and frame-zero image, except that the
+draft flag is true. This is not a precommitted timing edit presented as a draft.
+
+A read handle denying delete sharing protects `recovered-visual.ass`. Native
+close followed by Yes applies the valid timing draft before the real Rename
+failure. After the owned error is acknowledged, the same main window stays open;
+the draft is cleared and exactly one timing transaction remains applied/dirty.
+Both End and Duration now show `.87`, while destination bytes still contain `.99`
+and the body/bookmark remains unchanged. Undo reaches the previous clean `.99`
+checkpoint; Redo restores dirty `.87`. External-version bytes, source/configuration
+and the unchanged frame-zero subtitle image remain protected.
+
+Native body input appends ` Ψ😀`. Two Undos/two Redos separately traverse that
+text edit and the applied timing while the destination remains locked. After
+unlocking, ordinary Ctrl+S persists the full ASS with an explicit `.87` end-time
+oracle; the oracle defaults to `.99` for earlier scenes rather than deriving
+expected timing from application state. Seven Undos/seven Redos then cover the
+original five edits, timing and continued text, with native timing controls,
+history flags, body/bookmark, images and saved bytes checked at every stage.
+The timing draft/application keeps bookmark `prefix + 51`; the extra text moves
+it to `prefix + 55`, and process B's existing ` Ω😀` edit ends at `prefix + 59`
+(77, 81 and 85 when the serialized prefix is 26). Process B must open and reopen
+with End/Duration `.87`, the complete body, fresh history and persisted renderer
+and dictionary; all later saves retain that timing.
+
+The final process-A evidence must contain five staging writes and two matching
+Rename `system:32` errors in exact order `S0 E0 S1 S2 S3 E1 S4`: initial failed
+replacement/retry, conflict-recovery Save As, then timing-draft failure/retry.
+The two native errors must match their respective log records. No failed-save
+history transaction or abandoned staging file is accepted.
+
+This adds timing-only acceptance, not a product semantic change. Metadata and
+Duration fields retain their explicit Enter-commit contract; Save is not
+redefined to consume those drafts. See [UI alignment](gacui-ui-alignment.md).
+Invalid timing drafts, metadata/Duration draft application, other filesystem
+failure classes, crashes and additional platforms remain separate boundaries.
 
 ### Reproduction
 
@@ -288,9 +340,169 @@ the natural frame exports; the native capture requests/results and BMP files
 remain separate artifacts. Generated local paths are runtime evidence, not
 versioned scenario configuration.
 
-### Current external-conflict/recovery validation record
+### Current post-integration validation: `4db8ba7d9`
 
-The canonical Windows x64 `RelWithDebInfo` direct run passed all twenty exact
+The six targets were rebuilt from clean isolated source
+`4db8ba7d94de8c2a0c888355f4c65d38e840a4ff` plus this batch's test changes in
+376.458 seconds with exit 0. The canonical script then ran from the original
+checkout against that isolated build, not against the original checkout's
+unrelated dirty product code. All twenty-four cases passed in 69.778 seconds,
+with an empty failures array, the same isolated profile and two distinct entry
+processes exiting 0. The supervisor completed in 76.463 seconds with exit 0;
+the 300/310-second worker/supervisor limits and three-second HTTP request limit
+were unchanged. This is a direct visual-workflow result, not a CTest pass.
+
+The following artifact path is relative to the original checkout:
+`build-gacui-preferences-validation/artifacts/entry-timing-draft-integrated/gacui-entry-persistence-2f400c50db4344a083a9e798cb2a8aad-profile Ω space`.
+Its five staging writes are 49/53/63/74/83, with Rename `system:32` errors at
+50/75 in the required order. Observation 52 records a clean draft at revisions
+40/38 and bookmark 77; observation 53 retains exactly one applied timing
+transaction at revisions 41/39, dirty with no draft, in the same owner at
+bookmark 77. Observation 61 is the clean retry at 81, observations 62–75 cover
+seven Undos/seven Redos, and final observation 85 is clean at bookmark 85.
+
+Six actual native full-composition captures were inspected: pending End `.87`
+with Duration/grid `.99`; applied failure at `.87`/`.87` with dirty state;
+continued ` Ψ😀` and clean retry; and clean process-B reopen/final ` Ω😀` save
+with timing retained. These remain distinct from offscreen RGBA comparisons.
+The fresh integrated regression run passed all five serial CTest targets in
+111.435 seconds under a 600-second outer deadline, with no failures, skips or
+timeouts. Its native suites matched 17 runtime, 33 editor, 52 workspace and 14
+document-ops cases in exact order (116 total). The baseline matched 31 raw
+assertions in exact order; all 13 intentional CLI rejections returned exit 2
+with zero visible windows, both ordinary launches exited 0 and the portable
+launch exited 0. Binary hashes remained unchanged across these runs. This is
+not a full C++ unit gate, and the twenty-four-case workflow remains a direct
+runner result rather than one of those CTest targets.
+
+Regression paths are relative to the isolated worktree:
+`build-dir/artifacts/entry-save-integrated-regressions-20261020-003001/verified-results.json`,
+with the sibling JUnit, log and supervisor files and linked raw child reports.
+The integrated artifact directory in the original checkout contains
+`verified-summary.json`, binding the exact cases, binary/script hashes, profile,
+native observations, errors, log and disk evidence. Independent raw review found
+no actionable issue in the new cases after checking 592 HTTP records, 99 runtime
+records, 20 new history input actions, 14 seven-transaction observations, seven
+prior and fourteen new disk snapshots, and complete ASS/configuration matches.
+These are evidence counts, not additional test passes. The three PowerShell
+dependencies were byte-identical across checkouts. The isolated fixture differed
+only by CRLF versus LF; the executed input matched the original-checkout fixture
+bytes. The integrated canonical scenario ran once and passed.
+
+Recorded evidence applies only to the clean isolated source/binaries and
+current scripts; it does not validate the original checkout's unrelated dirty
+C++ changes. The independent File.Replace findings remain bound to the earlier
+`e795cbcde` investigation, not a claimed fix in this revision.
+
+### Prior isolated timing-draft/retry validation: `e795cbcde`
+
+The prior validation used the isolated worktree based on
+`e795cbcde66c53e74a37ddb1ae2c915fc9d78100`, built with Visual Studio 18 x64
+`RelWithDebInfo`, trial/Hunspell/libplacebo enabled and the optional libplacebo
+smoke-registration gate OFF. The initial build completed in 433.4 seconds with
+exit 0, without changing configuration. The first runtime attempt failed at
+initial presentation after 23.512 seconds, before any case completed, because
+the isolated deployment omitted ignored libass runtime files. Its retained run is
+`build-dir/artifacts/entry-timing-draft-first/gacui-entry-persistence-b6ed390e8deb4136a807f0b3be5a241d-profile Ω space`.
+The existing deployment's six runtime DLLs and CSRI directory were then copied;
+`build-dir/runtime-deployment.json` records the matching libass hash and confirms
+that configuration was unchanged and no binaries were rebuilt for this deployment
+correction. This is not a product fix or a passing first attempt.
+
+After correction, the diagnostic-copy run completed all twenty-four cases in
+56.389 seconds with two entry processes exiting 0; no CDB trigger fired. It is
+retained in
+`build-dir/artifacts/entry-timing-draft-deployed/gacui-entry-persistence-a16ea8ce3a6b4401bb1e585ebbd9ed69-profile Ω space`.
+The canonical direct run then passed all twenty-four exact ordered cases in
+53.881 seconds with an explicitly empty failures array, normal exit and two
+distinct zero-exit entry processes. Its fourteen-request UIA helper exited
+normally, and 23 native captures were retained. The supervisor completed in
+54.902 seconds. The canonical run is
+`build-dir/artifacts/entry-timing-draft-final/gacui-entry-persistence-f8a45fa74aad4a0c87e407c859bfcefb-profile Ω space`.
+The smoke-registration gate remains OFF, so this is a direct runner result, not
+a registered CTest pass. The diagnostic and canonical passes are bounded
+observations, not a stability guarantee.
+
+The canonical `save-failure-proof.json` records staging writes
+108/134/200/255/300 and Rename `system:32` errors 109/256 in the required
+`S0 E0 S1 S2 S3 E1 S4` order, with both native error texts matching their log
+records. Observation 51 shows revision 40 / committed revision 38, clean state,
+draft true and bookmark 77. Observation 52 shows exactly one applied timing
+transaction: revision 41 / committed revision 39, dirty state, draft false and
+the same owner/bookmark 77. Observation 60 is the clean retry at bookmark 81;
+process B's final observation 83 is clean at bookmark 85.
+
+Six actual native full-composition captures were inspected: the four new timing
+cases, fresh process-B reopen and final Save. Their 1,600 × 1,000 physical pixels
+at 120 DPI show pending End `.87` with Duration/grid `.99`, applied/failure
+End/Duration/grid `.87`, dirty state before retry and clean state after retry
+and restart, with ` Ψ😀 Ω😀` retained at completion. This remains separate from
+the actual-drawn-identity-linked natural RGBA comparisons; it is not a claim of
+cross-renderer byte equivalence or broader DPI coverage.
+
+The canonical run's `verified-summary.json` binds the base source, executable
+and key script hashes, runtime deployment, shared profile and exact ordered
+case list to the draft/applied/retry/final states, both native errors, five
+staging writes, seven-transaction history and inspected captures.
+
+Fresh regression validation in the same isolated trial-ON configuration passed
+5/5 CTest targets serially in 166.642 seconds, with no failures, skips or
+timeouts and a 600-second outer deadline. The four native suites matched all
+116 exact ordered cases: runtime 17, editor 33, workspace 52 and document-ops
+14. The real-entry baseline matched all 31 raw assertions in exact source order;
+its 13 expected CLI rejections returned exit 2 with zero visible windows, both
+ordinary entry launches exited 0 and the portable launch exited 0. Expected
+rejection records are not failed test cases.
+
+The four native targets' build completed in 79.9 seconds with exit 0; its log is
+`build-dir/build-native-regressions.log`. The regression evidence directory is
+`build-dir/artifacts/entry-save-regressions-20261019-232441`, containing
+`verified-results.json`, the reproducible `verify-results.ps1`,
+`ctest-junit.xml`, `stdout.log`, `ctest.log`, `supervisor.json` and links to the
+child raw reports. These results bind the recorded isolated source, binaries,
+scripts and deployment; they do not validate separately modified product files
+in another checkout. The five CTest passes are not a full C++ unit-test gate,
+and the twenty-four-case visual workflow remains a separately invoked direct
+runner result. This timing-only extension changes tests and documentation, not
+product C++ or metadata/Duration commit semantics.
+
+The independent File.Replace investigation is complete; its evidence paths in
+this paragraph are relative to the original checkout, not the isolated worktree
+used for the canonical timing run. The final report is
+`build-gacui/entry-replace-owner-final-investigation.json`. Its explicitly revised
+finite budget allowed three total attempts, all retained rather than resetting
+the count:
+
+- Scene 1 failed in 24.350 seconds at the original managed `File.Replace`, with
+  Win32 1175 / HRESULT `0x80070497`. The same-method capture took 12.503 ms and
+  queried 1,127 fixture and 646 worker handles without finding a queryable
+  ASS name. Failed duplicate/name queries were not counted; transient handles,
+  other processes and filters remain unobserved. This does not prove absence of
+  an interfering handle or identify its owner.
+- Scene 2 failed during diagnostic startup in 2.430 seconds: `ReadAllText`
+  collided with an active redirected-log writer, so no fixture/business scene
+  ran. CDB subsequently saw the worker terminating. The diagnostic reader was
+  corrected to use `FileShare.ReadWrite | FileShare.Delete`; a live-writer
+  contract check passed in 5.399 seconds under a ten-second cap before the
+  explicitly authorized third attempt.
+- Scene 3 completed under native instrumentation in 89.480 seconds with normal
+  exit and all 43 exact ordered cases. Its trace pairs all 58
+  `NtSetInformationFile` entries/returns with success, including 57
+  `ReplaceFileExInternal` call chains. Debugger timing was altered and the
+  original failure did not recur: this is not an ordinary untraced-pass claim,
+  stability guarantee or product fix.
+
+The blocking owner and failing native NTSTATUS remain unknown. Mixed small-probe
+and matrix results are retained and do not establish a `FILE_READ_ATTRIBUTES`
+root cause. Commit `65ae9211fe16b602c318b56c80f80faa617d0059` introduced the
+fixture's Replace operation, not a proven defect origin. The investigation made
+no tracked product/vendor change or system-wide capture; all owned PIDs closed.
+Its successful instrumented attempt does not repair or invalidate any preserved
+failure.
+
+### Prior external-conflict/recovery batch: `e795cbcde`
+
+That batch's canonical Windows x64 `RelWithDebInfo` direct run passed all twenty exact
 ordered cases in 51.031 seconds. `result.json` has an explicitly empty failures
 array, normal exit and two distinct `AegisubGac` processes exiting 0. Its
 twelve-request UIA helper exited normally with code 0, and 19 native captures
@@ -367,7 +579,7 @@ not a fix or pass; no further replay is planned. Artifacts are retained in
 with the verification record at
 `build-gacui/entry-external-conflict-diagnostic-verified.json`.
 
-Current trial-off native regressions passed 4/4 through CTest in 53.036 seconds:
+That batch's trial-off native regressions passed 4/4 through CTest in 53.036 seconds:
 runtime 17, editor 33, workspace 52 and document-ops 14 exact ordered cases.
 All 116 cases matched their contracts, each supervisor exited 0 without timeout
 and each suite reported `STATUS passed` without unexpected lines. The complete
@@ -588,8 +800,8 @@ and zero failures in
 the historical base-entry C++ result below and is not a fresh run for the
 later follow-ups. The eleven-case batch covered normal shutdown/restart but not
 Save As cancellation; the thirteen-case batch added edited-filename cancellation
-and retry. Those historical results do not validate the current twenty-case
-external-conflict/recovery scenario. Detached-host restart, additional visual
+and retry. Those historical results do not validate the current twenty-four-case
+timing-draft/retry scenario. Detached-host restart, additional visual
 tools and automatic ASS highlighting remain outside its scope.
 
 ## Validation boundaries
