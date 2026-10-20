@@ -51,6 +51,150 @@ route. It does not claim true Discord integration or Visual Tools support; the
 separate `-VisualWorkflow` extension below covers a specific native Drag chain.
 Validation results are retained in the bounded runner report and supervisor record.
 
+## Preferences opening and actionable-layout readiness
+
+The retained provider failure under
+`build-gacui/artifacts/entry-observation-regression-subtitleproviderworkflow/`
+failed before its first case: `Visible caption 'OK' was not unique (found 0).`
+Requests 15 and 16 both contain exactly one Preferences window with the same
+Controls identity and a positive 520-by-720 root. Each contains one OK, Cancel
+and Apply label, but all three labels and their Button compositions have
+zero-size bounds at `(7,36)`. The two Controls requests started about 1.125
+seconds apart. There was no attempted OK click: semantic target lookup rejected
+the zero allocation. The native inventory identifies the visible Preferences
+HWND owned by the original disabled main window. The original instant has no
+native client rectangle or screenshot; neither is inferred retrospectively.
+
+### Root cause and correction
+
+This is a **real-entry readiness-contract defect**, not evidence that a missing
+caption, localization mismatch, coordinate offset or Preferences layout
+algorithm caused the failure. Base opener commit `6134f79ce` introduced a
+title/count-only predicate. The active visual/provider override in
+`2471fe711` repeated it. That predicate accepted the first snapshot, while the
+following click required positive child geometry that had not been established.
+
+The framework's `GetOpening()` reports native visibility. Controls includes an
+ordinary subwindow on that basis and serializes `GetGlobalBounds()` from cached
+composition allocations. `DumpTreeAsync` queues serialization on the UI thread;
+it is not a layout/render barrier. Native resize and render processing update
+layout separately. The historical Controls values therefore faithfully expose
+an unallocated footer; they are not a fabricated visible-caption observation.
+The exact scheduler event delayed in that old run, and whether it would later
+recover, remain unknown. No product or vendor change is justified by that gap.
+
+Both openers now use `Entry-WaitPreferences`. One opening input is followed only
+by bounded read-only observations. Before returning, the helper requires:
+
+- one Preferences Controls window and one visible, enabled, same-process native
+  HWND, owned by the actual disabled main HWND;
+- stable Controls identity and native HWND throughout this opening;
+- unique OK/Cancel/Apply labels with one actual Button ancestor each;
+- positive label and Button allocations, completely contained in their own
+  ancestor clip chains, the Controls window and the actual native client.
+
+The observer reads the native client under a temporary per-monitor-v2 DPI
+context, restores the original context in `finally`, and applies the existing
+framework's integer native-size conversion. A Button is checked against its
+ancestors, not against padded descendants surrounding its label. Foreign,
+duplicate or replaced windows fail rather than being retried. Observation
+failures remain errors. The original five-second wait, 40-ms read-only sampling
+interval, three-second HTTP request timeout and finite scene deadline are
+unchanged. There is no repeated opening/click, fixed startup delay, forced
+layout or geometry tolerance.
+
+### Bounded diagnostics and real-entry acceptance
+
+The diagnostic budget was declared before launching: at most three entry
+processes and four Preferences openings per process. All three launches and
+their original failures are retained under
+`build-gacui/entry-preferences-ready-evidence/` and the corresponding
+`build-gacui/artifacts/entry-preferences-ready-diagnostic*` directories.
+
+1. The first new native observer incorrectly read a DPI-virtualized client from
+   the DPI-unaware PowerShell thread, then converted it again. It rejected
+   completed layout and hit the unchanged five-second limit. This was an
+   observation error in the new diagnostic, not a second product reproduction.
+   The corrected per-monitor read obtains 650-by-900 physical pixels at 120 DPI,
+   corresponding to the actual 520-by-720 logical client.
+2. The second diagnostic observed zero footer geometry followed by fully
+   allocated geometry in the **same HWND**, then completed six cases, including
+   immediate clean and dirty/draft OK and font Apply/Cancel. A later Controls
+   request after the Save As menu click timed out. The main process was alive;
+   no native picker was in its failure inventory. That independent HTTP/native
+   interaction failure remains **root cause unknown**, not fixed or reclassified
+   as File.Replace 1175.
+3. The final diagnostic added bounded CDB capture on failure before process
+   disposal. It completed all eight cases and exited normally, so CDB was not
+   invoked and no debugger stack or dump is claimed. Its first opening again
+   records zero-size footer labels followed by allocated labels under the same
+   HWND, plus the real Preferences final-composition image. This does not erase
+   the second diagnostic's unrelated failure. No further diagnostic entry was
+   launched.
+
+The independent `-ObservationWorkflow` now requires these two cases before the
+six mailbox/font/editing cases documented below:
+
+| Requirement | Evidence |
+| --- | --- |
+| First real opening reaches actual native-contained footer targets, accepts OK immediately, and preserves clean full ASS/history in the same main/grid | `EntryObservationFirstPreferencesReadyAcceptsImmediateOk` |
+| Reopen and immediately accept OK while retaining dirty Unicode history, pending End-time draft, complete ASS, selection and UTF-16 bookmark | `EntryObservationReopenedPreferencesOkPreservesDirtyDraftHistory` |
+
+`preferences-readiness.jsonl` retains each sampled Controls sequence, native
+HWND/owner, DPI, physical/logical client, footer allocations and ancestor bounds.
+The original full Controls responses remain available beside it. The evidence
+directory also contains the original-failure replay (old title predicate true,
+new geometry predicate false on both snapshots), source/runtime identity,
+build logs, diagnostic analyses, independent review resolution and run index.
+The final immediate-OK cases queue input directly from the opener's returned
+Controls tree, without a capture or another Controls snapshot in between. In
+the final scene, sequence 9 rejects `(7,36)-(7,36)`, sequence 10 accepts the
+allocated footer in the same HWND, and sequence 11 queues the actual OK click.
+The dirty/draft reopening similarly accepts sequence 29 and clicks at 30.
+The Preferences capture belongs to the later font-edit opening, not an
+incidental settling step before the immediate-OK checks.
+
+The tested native runtime was rebuilt from committed product source
+`52d1f7a39`, not reused from the older frozen grid runtime. Configuration is
+Windows x64 `RelWithDebInfo`, Automation trial and CSRI enabled, at 120 DPI
+(125%). `runtime.json` binds the executable to its key binary fingerprint and
+build log. This task changes only the client scripts and documentation; no
+C++ source, product behavior, option defaults or vendor files change. The
+final helper also has an independent source review with its ancestor-ownership
+finding corrected before final validation.
+
+| Actual runner scene | Result | Worker duration |
+| --- | --- | --- |
+| `-ObservationWorkflow`, final returned-tree immediate OK, font/draft/history, continued editing, full save and normal exit | **8/8 passed** | 20.685 s |
+| `-SubtitleProviderWorkflow`, actual provider/render/edit/save/restart chain | **12/12 passed** | 49.785 s |
+| `-VisualWorkflow`, existing visual/edit/save/restart chain | **24/24 passed** | 66.315 s |
+| Base entry persistence | **31/31 passed**, including 13 expected CLI startup rejections with exit 2 and no visible window | 63.843 s |
+| `-GridWorkflow` | **Failed after 8/10 cases**; not rerun unchanged | 34.604 s |
+
+The grid failure occurs after the complete Save As/history case, on returning
+from another document to the saved ASS. Its fresh `grid-58-saved-reopened.json`
+already reports the correct document path, event list and 320 rows, but the
+native body and `grid.fields.body.text` still contain the earlier text without
+the appended Unicode, and the body is disabled. Controls 270/271 agree with
+that body. The existing path/row-count wait has returned before the expected
+editor state is available. There is no Preferences opening at this boundary.
+Whether this represents a transient incomplete document binding or a product
+defect is **not established**; its root cause remains outside this fix. The
+failure, full state and original requests remain indexed, and the scene is not
+repeated to replace it with a green result. Consequently, **the related
+regression batch is not all green** even though the focused Preferences
+acceptance and the other three final regressions passed.
+
+All eleven task runs, including three diagnostics, pre-review checks and final
+checks, are retained in `run-index.json`. Review-driven final validation is
+separate from the diagnostic budget; no fourth diagnostic entry was launched.
+No failures were removed, deadlines widened or assertions weakened. The
+independent File.Replace 1175 stability issue remains reproduced with unknown
+root cause and untouched. Other platforms and DPI settings, arbitrary native
+window races, and the separate document-binding/HTTP failures are not claimed
+validated or fixed. No full C++ unit gate or clang-tidy run is claimed for this
+script-only change.
+
 ## Real-entry long-document and adaptive-grid workflow
 
 The independent `-GridWorkflow` mode runs the real entry with one profile,
@@ -137,7 +281,8 @@ The trial producer's fail-fast publication and shutdown policy remain intact.
 The independent `-ObservationWorkflow` scene retains dirty Unicode/non-BMP
 history and a genuine End-time draft through native font Apply/Cancel, then
 checks Cancel-only configuration preservation, continued editing, Undo/Redo,
-normal Save As/Save and normal exit. It requires these six exact ordered cases:
+normal Save As/Save and normal exit. At the mailbox closeout it required these
+six exact ordered cases; the readiness closeout above prepends two more:
 
 | Requirement | Evidence |
 | --- | --- |
@@ -185,7 +330,9 @@ was too strict for the existing shared-profile restart contract; the final
 guard above preserves that boundary while still rejecting unknown owners.
 An intermediate provider run stopped before its first case because Preferences
 had no visible `OK` caption at the sampled readiness point. That separate
-readiness failure is retained and is not claimed fixed by mailbox ownership.
+readiness failure is retained and is not claimed fixed by mailbox ownership;
+its later investigation and correction are documented in the readiness section
+above.
 After the protocol correction the complete final provider chain passed; it
 does not prove that the earlier readiness observation cannot recur. The first
 six-case pass (18.272 seconds) and earlier regression results remain indexed,

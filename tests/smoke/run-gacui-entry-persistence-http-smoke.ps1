@@ -120,6 +120,8 @@ if(!$Worker) {
     if($report.status -cne 'passed' -or !$report.normal_exit -or $report.launches.Count -ne $(if($GridWorkflow -or $ObservationWorkflow){1}else{2}) -or @($report.launches | Where-Object {$_.exit_code -ne 0}).Count) {throw 'The report lacks the expected completed real entry launches.'}
     if($ObservationWorkflow) {
         $expected=@(
+            'EntryObservationFirstPreferencesReadyAcceptsImmediateOk',
+            'EntryObservationReopenedPreferencesOkPreservesDirtyDraftHistory',
             'EntryObservationDirtyDocumentAndOldSnapshot',
             'EntryObservationFontApplyCancelUsesFreshHandoff',
             'EntryObservationRetiredSnapshotAndFreshMailboxStayDistinct',
@@ -227,6 +229,19 @@ $guard=@'
         uint dpi=GetDpiForWindow(new IntPtr(ValidateOwnedWindow(handleValue)));
         if(dpi==0) throw new InvalidOperationException("Owned window DPI is unavailable");
         return dpi;
+    }
+    public Rect OwnedClientBounds(long handleValue) {
+        var window=new IntPtr(ValidateOwnedWindow(handleValue));
+        var previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        if(previous==IntPtr.Zero) throw new InvalidOperationException("Could not observe physical client bounds in a per-monitor DPI context");
+        try {
+            Rect bounds;
+            if(GetClientRect(window,out bounds)==0) throw new InvalidOperationException("Owned window client bounds are unavailable");
+            ValidateOwnedWindow(handleValue);
+            return bounds;
+        } finally {
+            if(SetThreadDpiAwarenessContext(previous)==IntPtr.Zero) throw new InvalidOperationException("Could not restore the observer DPI context");
+        }
     }
     public static int CaptureColorLowerBound(string path) {
         var data=File.ReadAllBytes(path);

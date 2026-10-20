@@ -5,7 +5,7 @@ $script:visualCancelledPath=$null
 $script:visualConflict=$null
 function Entry-Preferences {
     Entry-Key 'Alt+O'
-    return Entry-Wait {param($t) @($t.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count -eq 1}
+    return Entry-WaitPreferences
 }
 function Visual-Observe([string]$Id) {
     $tree=Entry-Tree;$main=Entry-Window $tree

@@ -122,9 +122,63 @@ function Entry-Key([string]$Key,[string]$Title='') {
     $window=Entry-Window (Entry-Tree) $Title
     $null=Entry-Request 'IO' $window.windowId ("!KeyPress:"+$Key)
 }
+function Entry-PreferencesGeometry($Window,$NativeBounds) {
+    $nodes=@(Entry-Nodes $Window)
+    $footer=@();$ready=$true
+    foreach($caption in @('OK','Cancel','Apply')) {
+        $labels=@($nodes | Where-Object {(Entry-NodeText $_.node) -ceq $caption})
+        if($labels.Count -gt 1) {throw 'Preferences footer caption is not unique.'}
+        if(!$labels.Count) {$ready=$false;$footer+=@{caption=$caption;present=$false};continue}
+        $label=$labels[0];$buttons=@($label.ancestors | Where-Object {$_.control -ceq 'Button'})
+        if($buttons.Count -ne 1) {throw 'Preferences footer label must belong to exactly one Button.'}
+        $button=$buttons[0];$contained=$true
+        foreach($target in @($label.node,$button)) {
+            $clips=@($Window.bounds,$NativeBounds)
+            foreach($ancestor in $label.ancestors) {
+                if([object]::ReferenceEquals($target,$ancestor)) {break}
+                $clips+= $ancestor.bounds
+            }
+            foreach($bounds in $clips) {
+                if(!(Entry-Visible $target ([pscustomobject]@{bounds=$bounds}))) {$contained=$false}
+            }
+        }
+        if(!$contained) {$ready=$false}
+        $footer+=@{caption=$caption;present=$true;label=$label.node.bounds;button=$button.bounds;ancestors=@($label.ancestors | ForEach-Object {$_.bounds});contained=$contained}
+    }
+    return [pscustomobject]@{ready=$ready;window_id=$Window.windowId;window_bounds=$Window.bounds;native_client_logical=$NativeBounds;footer=$footer}
+}
+function Entry-ObservePreferences($Tree) {
+    $windows=@($Tree.SubWindows | Where-Object {$_.title -ceq 'Preferences'})
+    if($windows.Count -gt 1) {throw 'Preferences opened more than one native window.'}
+    if(!$windows.Count) {return $null}
+    $window=Entry-Window $Tree 'Preferences'
+    $main=$session.ValidateEntryWindow([string]$Tree.MainWindow.windowId)
+    $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle) | Where-Object {$_.ProcessId -eq $session.Process.Id})
+    $native=@($tops | Where-Object {$_.Text -ceq 'Preferences' -and $_.Visible})
+    $owner=@($tops | Where-Object {$_.Handle -eq $main})
+    if($native.Count -ne 1 -or $native[0].Owner -ne $main -or $native[0].Class -cne 'VczhWindow' -or !$native[0].Enabled -or $owner.Count -ne 1 -or $owner[0].Enabled) {throw 'Preferences native modal owner/identity contract failed.'}
+    $physical=$session.OwnedClientBounds($native[0].Handle);$dpi=$session.OwnedWindowDpi($native[0].Handle)
+    $logical=[pscustomobject]@{x1=0;y1=0;x2=[long][Math]::Truncate([long]$physical.Right*96/$dpi);y2=[long][Math]::Truncate([long]$physical.Bottom*96/$dpi)}
+    $sample=Entry-PreferencesGeometry $window $logical
+    $sample | Add-Member -NotePropertyMembers @{process_id=$session.Process.Id;hwnd=$native[0].Handle;owner=$main;native_client_physical=$physical;dpi=$dpi;controls_sequence=$sequence}
+    $null=$session.ValidateOwnedWindow($native[0].Handle)
+    $sample | ConvertTo-Json -Depth 8 -Compress | Add-Content (Join-Path $outputPath 'preferences-readiness.jsonl') -Encoding utf8NoBOM
+    return $sample
+}
+function Entry-WaitPreferences {
+    $identity=@{window=$null;hwnd=$null}
+    return Entry-Wait {
+        param($tree)
+        $sample=Entry-ObservePreferences $tree
+        if(!$sample) {return $false}
+        if($null -eq $identity.window) {$identity.window=$sample.window_id;$identity.hwnd=$sample.hwnd}
+        elseif($identity.window -cne $sample.window_id -or $identity.hwnd -ne $sample.hwnd) {throw 'Preferences changed native window identity while awaiting its initial layout.'}
+        return $sample.ready
+    }
+}
 function Entry-Preferences {
     Entry-Key 'Ctrl+Shift+P'
-    return Entry-Wait {param($tree) @($tree.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count -eq 1}
+    return Entry-WaitPreferences
 }
 function Entry-Page([string]$Page) {
     $ready=Entry-Wait {

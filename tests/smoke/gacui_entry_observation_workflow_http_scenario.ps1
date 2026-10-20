@@ -16,18 +16,31 @@ function Entry-Scenario {
     $initial=Grid-Wait 'observation-initial' {param($s) $s.grid.total_rows -eq 120 -and $s.grid.visible_rows -gt 0}
     $script:gridIdentity=@{instance=$initial.state.grid.instance;hwnd=$initial.state.hwnd;window=$initial.state.window_id}
     Grid-Content $initial $events 0 @(0);$body=$events[0].Split(',',10)[9]
+    $preferences=Entry-Preferences
+    Entry-ClickTarget (Entry-Caption (Entry-Window $preferences 'Preferences') 'OK')
+    $null=Entry-Wait {param($tree) !@($tree.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count}
+    $clean=Grid-Observe 'preferences-first-ok';Grid-PreserveEditor $clean $initial;Grid-Content $clean $events 0 @(0)
+    if($clean.state.document.modified -or $clean.state.document.can_undo) {throw 'First Preferences OK changed clean document history.'}
+    Entry-Evidence 'EntryObservationFirstPreferencesReadyAcceptsImmediateOk' $clean.tree
     Entry-ClickTarget (Grid-Field $initial 'body');Entry-Key 'Ctrl+End';$null=Entry-Request 'IO' $initial.state.window_id '!Type: Ж😀'
     Grid-EditEvent $events 0 9 ($body+' Ж😀');$edited=Grid-Wait 'observation-dirty' {param($s) $s.document.modified}
     Visual-Bookmark $edited ($body+' Ж😀') ($body.Length+4) ($body.Length+4)
     Entry-TypeTarget (Grid-Field $edited 'end') '0:00:02.87';$draft=Grid-Wait 'observation-draft' {param($s) $s.document.draft};Grid-Content $draft $events 0 @(0)
     if(!$draft.state.document.can_undo -or $draft.state.grid.fields.end.text -cne '0:00:02.87') {throw 'Observer workflow lacks real dirty history and pending timing.'}
+    $preferences=Entry-Preferences;Entry-ClickTarget (Entry-Caption (Entry-Window $preferences 'Preferences') 'OK')
+    $null=Entry-Wait {param($tree) !@($tree.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count}
+    $afterOk=Grid-Observe 'preferences-dirty-ok';Grid-PreserveEditor $afterOk $draft;Grid-Content $afterOk $events 0 @(0)
+    Visual-Bookmark $afterOk ($body+' Ж😀') ($body.Length+4) ($body.Length+4)
+    Entry-Evidence 'EntryObservationReopenedPreferencesOkPreservesDirtyDraftHistory' $afterOk.tree -Image
+    $draft=$afterOk
     Entry-Evidence 'EntryObservationDirtyDocumentAndOldSnapshot' $draft.tree -Image
     $resultPath=Join-Path $outputPath 'profile/artifacts/workflow.result'
     $archive=Join-Path $outputPath 'retired-observation.json';[IO.File]::WriteAllBytes($archive,[IO.File]::ReadAllBytes($resultPath));$pinned=[IO.File]::OpenRead($archive)
     try {
         $old=Observation-PinnedRead $pinned;$oldState=$old|ConvertFrom-Json
         if($oldState.sequence -ne $draft.state.sequence) {throw 'Pinned reader did not open the expected old observation.'}
-        $null=Entry-Preferences;Entry-Page 'Interface';Entry-Form 'Font Size (pt)' '15';Entry-Click 'Apply' 'Preferences';$null=Entry-ClosePreferences
+        $preferences=Entry-Preferences;Entry-CaptureImage 'preferences-ready' $preferences 'Preferences'
+        Entry-Page 'Interface';Entry-Form 'Font Size (pt)' '15';Entry-Click 'Apply' 'Preferences';$null=Entry-ClosePreferences
         $font=Grid-Wait 'observation-font-applied' {param($s) $s.grid.font_size -eq 20}
         Grid-PreserveEditor $font $draft;Grid-Content $font $events 0 @(0)
         if($font.state.sequence -le $oldState.sequence -or $font.state.grid.text_measurements -le $draft.state.grid.text_measurements) {throw 'Native font change did not produce a fresh observation.'}

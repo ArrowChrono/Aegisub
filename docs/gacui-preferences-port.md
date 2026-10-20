@@ -117,6 +117,19 @@ The left tree and right page tracks are isolated from the footer in nested XML
 layouts. Restore Defaults is on the left; OK, Cancel, Apply, and Help are on the
 right. The dialog is resizable. Help retains the wx Options-page mapping.
 
+The real-entry opener must not treat native visibility or a positive window
+extent as completed layout. Its shared readiness boundary requires unique
+OK/Cancel/Apply labels and their actual Button compositions to have positive
+allocations, fully inside their respective ancestors, the Controls window and
+the independently observed native client. The native window must retain the
+same identity and its modal relationship with the original main window.
+`GetClientRect` is read in a temporary per-monitor DPI context and converted
+using the framework's native-size conversion; the observer restores its thread
+context and never forces layout. The existing five-second observation and
+whole-scene deadlines remain unchanged. See the real-entry persistence
+document's Preferences readiness section for the historical failure,
+introducing commits, bounded diagnostics and acceptance limits.
+
 ## Foundational editable option scope and activation (historical)
 
 No option key or configuration default is added or changed. Existing values,
