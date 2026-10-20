@@ -4,9 +4,11 @@ The [migration master ledger](gacui-migration-ledger.md#scope-and-status) is the
 canonical current inventory and
 [priority/dependency index](gacui-migration-ledger.md#next-work-and-dependencies).
 This topic records menu ownership and its retained acceptance evidence, not
-full tool coverage. The source audit is `a69b80fc5`, after semantic merge
-`a953b8c9e` with exp through `ee5e16ce8`; no fresh runtime/tests were run for
-this documentation audit.
+full tool coverage. The original source audit was `a69b80fc5`, after semantic
+merge `a953b8c9e` with exp through `ee5e16ce8`. The subsequent TOOL-02/09
+implementation and real-entry acceptance are recorded in the
+[tools composition](gacui-tools-workflow.md); the older native menu evidence
+below retains its original scope.
 
 The redundant workspace Tools menu has been removed from the compiled XML. Its
 actions are mounted directly in the regular File, Edit and Subtitle menus, rather
@@ -41,10 +43,13 @@ for this gap and older Join/Swap/Select All/split/recombine/selection gaps.
 Default XML-menu coverage is distinct from registration and toolbar coverage:
 Select Lines (`tool/line/select`) is registered without a default menu entry;
 Timing Post-Processor (`tool/time/postprocess`) works from the toolbar but has
-no default Timing-menu leaf. Grouped replacement reporting needs a Gac report
-frontend; its shared replacement implementation already exists. Font Usage
-Inventory exists in shared code, normal CLI and wx, but has no Gac UI and is
-not the existing font collector/audit. See
+no default Timing-menu leaf. TOOL-02 now supplies per-subtitle-line replacement
+reports through the existing Find and Replace entry, retaining Find's
+per-occurrence contract. TOOL-09 mounts `tool/font_usage_inventory` at
+File > Font Usage List, immediately after Font Collector; its modeless saved-file
+inventory reuses the shared engine and remains separate from the active document
+and existing font collector/audit. The shared normal CLI is not an AegisubGac
+entry. See the [real-entry composition](gacui-tools-workflow.md) and
 [recent exp increments](gacui-migration-ledger.md#recent-exp-increments).
 
 ## Standalone compatibility

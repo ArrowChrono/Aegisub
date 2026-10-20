@@ -91,6 +91,18 @@ callback or background scan borrows the subtitle document. System-global topmost
 
 ## Validation status
 
+The [current-source completion recheck](gacui-tools-workflow.md#current-source-completion-recheck-2026-10-20)
+found no omitted worktree implementation or missing real-entry/XML/CMake wiring.
+The rebuilt real entry passed the unchanged 12-case two-process combination once;
+all eight related GUI targets then passed serially, including the independently
+corrected Font Audit. The accepted-busy close/reopen and focus-publication checks
+retain their exact source generations and usage oracles. This does not add
+resolved-font, font-catalog, non-English inventory, DPI or native clipboard
+coverage to the limits recorded in that workflow.
+
+The following focused/CLI counts are the original integration receipts, not new
+executions in the documentation-only completion recheck.
+
 The six new watcher cases cover backend injection before discovery, subscription
 coverage reconciliation, source replacement teardown, visible unavailable/rearm
 behavior, precise child paths and queued Reset/rebind expiry. The native source

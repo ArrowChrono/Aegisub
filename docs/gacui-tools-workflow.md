@@ -38,7 +38,64 @@ lifecycle and reconciliation are described in
 
 ## Current validation result
 
-**Complete two-process composition: accepted in the seventh bounded attempt.**
+### Current-source completion recheck (2026-10-20)
+
+The completion audit starts at `b56552069` and checks integrated source
+`358e628a8`, including the independent Font Audit safety correction
+`4322775f4` and audio-test synchronization correction `358e628a8`. TOOL-02 is
+recorded by `3e76250b3`; TOOL-09 and the common real-entry scenario are recorded
+by `10ce06ddc`. Both original attached worktrees are clean, including their
+indexes, and their committed implementation is included in the central tree.
+No uncommitted tool implementation was left behind. Submodule status is outside
+that worktree cleanliness check.
+
+No implementation or shared-entry gap was found within this contract. Both hosts
+prepare the same replacement-line aggregation before mutation. The Gac inventory
+calls the shared scanner with owned sources/options rather than borrowing the
+subtitle document. Its actual File-menu item, workspace command mapping,
+editor-owned modeless instance and generated XML/CMake linkage are present.
+The non-wx-grid name/status layout remains intentional. Two active overview
+documents still described these frontends as missing; those statements are now
+reconciled without extending their unrelated menu/roadmap claims.
+
+The current producer was rebuilt before one new complete real-entry run. All
+12 ordered cases below passed in **102.48 seconds**, using the same profile and
+first main window for the continuous document workflow, including its explicit
+rebind, before a distinct second process. Both processes exited normally, with
+exit code zero; the supervisor also exited zero without timeout. The raw run is
+`build-gacui-preferences-validation/artifacts/entry-tools-workflow/gacui-entry-persistence-885379f2ad044e85811517f48abcb792-profile Ω space/`.
+The actual busy-close chain is sequence 120 -> 121 -> 133, retaining the inventory
+instance and publishing the exact 196608/24 usage totals. The subsequent
+busy/user-focus chain is 145 -> 147 -> 150, with threshold text and publication
+both 6 after typing without refocusing.
+
+The eight related GUI CTests then passed **serially**: full search, continuation,
+Chinese status, grouped search, collector, corrected Font Audit, workspace and
+editor. This is a new eight-of-eight result, not a relabeling of the historical
+seven-of-eight report below. Automation-enabled and ordinary Gac entries both
+built in their preserved Windows x64 RelWithDebInfo configurations. The complete
+tools run used English UI and 120 DPI; the separate Chinese search lane does not
+establish a localized inventory run.
+
+No C++ or test source changed in this recheck. The already completed, exact
+current-source C++ gate was verified and reused, not rerun: 2936 cases,
+2914 passed, 22 configuration skips and zero failures, including 48 completed
+report/watcher contract cases. Its original XML remains
+`build-dir/artifacts/audio-cache-preemption/gac-full-cpp-accepted.xml`.
+Historical normal-CLI and focused watcher receipts remain separate, not newly
+executed results. No scenario, timeout, assertion or corpus was changed to obtain
+this recheck's passes.
+
+The recheck index is
+`build-gacui-preferences-validation/artifacts/tool02-tool09-recheck/final-validation.json`.
+It binds the audited source, both worktree checks, exact cases, current producer
+fingerprints, `combined.xml`, `related-gui.xml`, original request/response state,
+the reused C++ gate and primary review of three current original PNGs. All
+earlier failed attempts and the scope limits below remain intact.
+
+### Historical integration acceptance
+
+**Original complete two-process composition: accepted in the seventh bounded attempt.**
 `gacui_entry_tools_workflow_http_smoke` passed in 110.83 seconds on Windows x64,
 RelWithDebInfo, 125% scaling and English UI. Its raw run is
 `build-gacui-preferences-validation/artifacts/entry-tools-workflow/gacui-entry-persistence-6b9bde9976ee404b97fc68954e0e3260-profile Ω space/`.

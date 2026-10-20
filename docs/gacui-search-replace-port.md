@@ -348,7 +348,7 @@ modified/Undo/Redo state and usable predecessor Find report. It retains
 report construction fails; it does not claim correct overlapping normalized
 replacement support or a shared matcher repair.
 
-### Central TOOL-02 verification completed so far
+### Original central TOOL-02 verification
 
 The actual `b56552069` baseline was built and its original full native search
 scenario passed before the frontend change. It retained the old per-hit reports;
@@ -395,6 +395,15 @@ All observed failures remain available; they were not discarded or relabeled:
 
 No timeout, retry budget or behavior oracle was relaxed for these corrections.
 The successful full/grouped rerun is separate evidence from those failed runs.
+
+The [current-source completion recheck](gacui-tools-workflow.md#current-source-completion-recheck-2026-10-20)
+subsequently rebuilt the integrated entry and search producer from `358e628a8`.
+The unchanged 12-case real-entry TOOL-02/09 combination and all eight related GUI
+targets passed serially, including all four search lanes and the independently
+corrected Font Audit. Both original tool worktrees are clean and fully integrated;
+no replacement-report implementation change or new test was needed. That current
+producer binding does not replace the historical failures, NFC-overlap rejection
+boundary, original search baseline or platform/visual limits recorded here.
 
 The frontend root-cause chain remains `6543ba553` importing the per-hit
 `c53971b9b` / `38aae62dc` shape without the wx `436c44b40` aggregation. The separately
