@@ -109,11 +109,14 @@ modernize/performance warnings. The configured shared C++ suite produced 2936
 cases: 2914 passed, 22 configuration skips, zero failures in its accepted XML.
 This does not erase an earlier, pre-edit failure in
 `lagi_audio_display.spectrum_analysis_cache_visible_miss_preempts_remaining_prefetch_batch`:
-that unrelated audio scheduling failure remains recorded, with root cause
-unknown and no claim of repair. An invalid direct-test invocation without the
+that unrelated audio scheduling failure remains recorded. Its cause was unknown
+at the time of this Font Audit acceptance; the separate
+[cache preemption investigation](audio-known-issues.md#legacy-cache-preemption-test-synchronization-2026-10-20)
+subsequently reproduced and corrected the test synchronization defect without
+changing production cache behavior. An invalid direct-test invocation without the
 required generated-fixture working directory is also preserved and excluded
 from accepted evidence. The shared test binary/dependencies are unchanged by
-this Gac-only correction.
+the Font Audit correction.
 
 The following older result is historical, not a renewal of its eight-name
 oracle. Central integration built the production host and dedicated HTTP fixture in
