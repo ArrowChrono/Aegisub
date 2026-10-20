@@ -187,6 +187,8 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	result["folding"] = std::move(folding);
 	json::Object commands;
 	for (auto const *name : {"grid/fold/create", "grid/fold/toggle", "grid/fold/expand", "grid/fold/collapse", "grid/fold/clear", "grid/fold/expand/all", "grid/fold/collapse/all", "grid/fold/clear/all",
+							 "grid/sort/text", "grid/sort/text_stripped", "grid/sort/text_length", "grid/sort/text_stripped_length",
+							 "grid/sort/text/selected", "grid/sort/text_stripped/selected", "grid/sort/text_length/selected", "grid/sort/text_stripped_length/selected",
 							 "time/continuous/start", "time/continuous/end", "time/lead/both",
 							 "edit/line/recombine", "edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks",
 							 "grid/swap", "subtitle/select/all", "edit/line/split/by_whitespace"}) {

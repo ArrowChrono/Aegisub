@@ -1,0 +1,91 @@
+[Script Info]
+ScriptType: v4.00+
+Title: Sorting 日本語 Ω
+PlayResX: 320
+PlayResY: 180
+LayoutResX: 320
+LayoutResY: 180
+YCbCr Matrix: TV.601
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,30,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,7,0,0,0,1
+Style: Note,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,人物 0,11,21,31,fx0,{=0}z
+Dialogue: 1,0:00:01.00,0:00:02.00,Note,人物 1,12,22,32,fx1,{\b1}Alpha
+Dialogue: 2,0:00:02.00,0:00:03.00,Default,人物 2,13,23,33,fx2,same
+Dialogue: 0,0:00:03.00,0:00:04.00,Note,人物 3,14,24,34,fx3,{=0=1}A
+Dialogue: 1,0:00:04.00,0:00:05.00,Default,人物 4,15,25,35,fx4,{\p1}m 0 0 l 10 10{\p0}B
+Dialogue: 2,0:00:05.00,0:00:06.00,Note,人物 5,16,26,36,fx5,{=2}ΩΩΩΩΩΩΩΩΩΩΩΩΩΩΩΩΩΩΩΩ
+Dialogue: 0,0:00:06.00,0:00:07.00,Default,人物 6,17,27,37,fx6,a\Nb
+Dialogue: 1,0:00:07.00,0:00:08.00,Note,人物 7,18,28,38,fx7,a\hb
+Dialogue: 2,0:00:08.00,0:00:09.00,Default,人物 8,19,29,39,fx8,é
+Dialogue: 0,0:00:09.00,0:00:10.00,Note,人物 9,20,30,40,fx9,😀
+Dialogue: 1,0:00:10.00,0:00:11.00,Default,人物 10,21,31,41,fx10,{\i1}same
+Comment: 2,0:00:11.00,0:00:12.00,Note,人物 11,22,32,42,fx11,same
+Dialogue: 0,0:00:12.00,0:00:13.00,Default,人物 12,23,33,43,fx12,café 😀
+Dialogue: 1,0:00:13.00,0:00:14.00,Note,人物 13,24,34,44,fx13,{comment}
+Dialogue: 2,0:00:14.00,0:00:15.00,Default,人物 14,25,35,45,fx14,你好
+Dialogue: 0,0:00:15.00,0:00:16.00,Note,人物 15,26,36,46,fx15,العربية
+Dialogue: 1,0:00:16.00,0:00:17.00,Default,人物 16,27,37,47,fx16,{\i1}東京
+Dialogue: 2,0:00:17.00,0:00:18.00,Note,人物 17,28,38,48,fx17,{unclosed
+Dialogue: 0,0:00:18.00,0:00:19.00,Default,人物 18,29,39,49,fx18,x{\p1}m 0 0{\p0}y
+Dialogue: 1,0:00:19.00,0:00:20.00,Note,人物 19,30,40,50,fx19,ab
+Dialogue: 2,0:00:20.00,0:00:21.00,Default,人物 20,31,41,51,fx20,{\b1}
+Dialogue: 0,0:00:21.00,0:00:22.00,Note,人物 21,32,42,52,fx21,a\nb
+Dialogue: 1,0:00:22.00,0:00:23.00,Default,人物 22,33,43,53,fx22,{\i1}same
+Dialogue: 2,0:00:23.00,0:00:24.00,Note,人物 23,34,44,54,fx23,かな
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 24,11,21,31,fx24,𠮷 supplementary tail 日本語 Ω 24
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 25,11,21,31,fx25,𠮷 supplementary tail 日本語 Ω 25
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 26,11,21,31,fx26,𠮷 supplementary tail 日本語 Ω 26
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 27,11,21,31,fx27,𠮷 supplementary tail 日本語 Ω 27
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 28,11,21,31,fx28,𠮷 supplementary tail 日本語 Ω 28
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 29,11,21,31,fx29,𠮷 supplementary tail 日本語 Ω 29
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 30,11,21,31,fx30,{=3}𠮷 supplementary tail 日本語 Ω 30
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 31,11,21,31,fx31,𠮷 supplementary tail 日本語 Ω 31
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 32,11,21,31,fx32,𠮷 supplementary tail 日本語 Ω 32
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 33,11,21,31,fx33,{=4}𠮷 supplementary tail 日本語 Ω 33
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 34,11,21,31,fx34,𠮷 supplementary tail 日本語 Ω 34
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 35,11,21,31,fx35,𠮷 supplementary tail 日本語 Ω 35
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 36,11,21,31,fx36,𠮷 supplementary tail 日本語 Ω 36
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 37,11,21,31,fx37,𠮷 supplementary tail 日本語 Ω 37
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 38,11,21,31,fx38,𠮷 supplementary tail 日本語 Ω 38
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 39,11,21,31,fx39,𠮷 supplementary tail 日本語 Ω 39
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 40,11,21,31,fx40,𠮷 supplementary tail 日本語 Ω 40
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 41,11,21,31,fx41,𠮷 supplementary tail 日本語 Ω 41
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 42,11,21,31,fx42,𠮷 supplementary tail 日本語 Ω 42
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 43,11,21,31,fx43,𠮷 supplementary tail 日本語 Ω 43
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 44,11,21,31,fx44,𠮷 supplementary tail 日本語 Ω 44
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 45,11,21,31,fx45,𠮷 supplementary tail 日本語 Ω 45
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 46,11,21,31,fx46,𠮷 supplementary tail 日本語 Ω 46
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 47,11,21,31,fx47,𠮷 supplementary tail 日本語 Ω 47
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 48,11,21,31,fx48,𠮷 supplementary tail 日本語 Ω 48
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 49,11,21,31,fx49,𠮷 supplementary tail 日本語 Ω 49
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 50,11,21,31,fx50,𠮷 supplementary tail 日本語 Ω 50
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 51,11,21,31,fx51,𠮷 supplementary tail 日本語 Ω 51
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 52,11,21,31,fx52,𠮷 supplementary tail 日本語 Ω 52
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 53,11,21,31,fx53,𠮷 supplementary tail 日本語 Ω 53
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 54,11,21,31,fx54,𠮷 supplementary tail 日本語 Ω 54
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 55,11,21,31,fx55,𠮷 supplementary tail 日本語 Ω 55
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 56,11,21,31,fx56,𠮷 supplementary tail 日本語 Ω 56
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 57,11,21,31,fx57,𠮷 supplementary tail 日本語 Ω 57
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 58,11,21,31,fx58,𠮷 supplementary tail 日本語 Ω 58
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 59,11,21,31,fx59,𠮷 supplementary tail 日本語 Ω 59
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 60,11,21,31,fx60,𠮷 supplementary tail 日本語 Ω 60
+Dialogue: 1,0:02:00.00,0:02:01.00,Default,人物 61,11,21,31,fx61,𠮷 supplementary tail 日本語 Ω 61
+Dialogue: 2,0:02:00.00,0:02:01.00,Default,人物 62,11,21,31,fx62,𠮷 supplementary tail 日本語 Ω 62
+Dialogue: 0,0:02:00.00,0:02:01.00,Default,人物 63,11,21,31,fx63,𠮷 supplementary tail 日本語 Ω 63
+[Graphics]
+filename: sorting-payload.bin
+!!!!
+
+[Aegisub Extradata]
+Data: 0,folding-workflow/unrelated,eretained payload Ω
+Data: 1,_aegi_folddata,e0;1;101
+Data: 2,_aegi_folddata,e1;1;101
+Data: 3,_aegi_folddata,e0;1;202
+Data: 4,_aegi_folddata,e1;1;202

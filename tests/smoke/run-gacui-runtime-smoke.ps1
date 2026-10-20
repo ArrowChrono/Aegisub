@@ -589,6 +589,7 @@ try {
         'PASS DocumentPersistedFoldQueryRowsUsesDisplayExtentAndSourceIdentity',
         'PASS DocumentDuplicateUsesFreshRunCopiesAndSharedHistory',
         'PASS DocumentMovePreservesIdentityBookmarksAndBoundaryNoOps',
+        'PASS DocumentTextSortIncludesHiddenSourcesAndPreservesLiveAnchors',
         'PASS DocumentSortUsesStableKeysAndSelectedRunScope',
         'PASS DocumentJoinModesRetainFirstIdentityFieldsAndSharedHistory',
         'PASS RecombineAbsentEmptySingletonAndNoOpPreserveHistory',
@@ -601,6 +602,7 @@ try {
         'PASS DocumentSwapMovesTwoSourceIdsAndRestoresFoldedHistory',
         'PASS DocumentSelectAllIncludesHiddenSourcesWithoutContentHistory',
         'PASS DocumentWhitespaceSplitPreservesUnicodeMetadataIdsAndFolding',
+        'PASS DocumentTextSortRefusesValidTimingDraftWithoutImplicitApplyOrDiscard',
         'PASS DocumentRowsMenuRoutesCommandsAndPreservesDraftGuards',
         'PASS DocumentReorderRefreshesNativeCellsAndLiveOverlay',
         'STATUS passed'

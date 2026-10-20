@@ -174,6 +174,10 @@ AssFile::CompFunc SortComparator(SubtitleSortKey key) {
 		case SubtitleSortKey::Actor: return AssFile::CompActor;
 		case SubtitleSortKey::Effect: return AssFile::CompEffect;
 		case SubtitleSortKey::Layer: return AssFile::CompLayer;
+		case SubtitleSortKey::Text: return AssFile::CompText;
+		case SubtitleSortKey::TextStripped: return AssFile::CompTextStripped;
+		case SubtitleSortKey::TextLength: return AssFile::CompTextLength;
+		case SubtitleSortKey::TextStrippedLength: return AssFile::CompTextStrippedLength;
 	}
 	throw agi::InvalidInputException("Unknown subtitle sort key");
 }

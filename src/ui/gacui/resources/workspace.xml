@@ -236,6 +236,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           <MenuItemButton ref.Name="subtitleSortAllActor" Text-bind="self.Localize(&quot;Actor Name&quot;)" Alt="A" AutoSelection="false"/>
                           <MenuItemButton ref.Name="subtitleSortAllEffect" Text-bind="self.Localize(&quot;Effect&quot;)" Alt="E" AutoSelection="false"/>
                           <MenuItemButton ref.Name="subtitleSortAllLayer" Text-bind="self.Localize(&quot;Layer&quot;)" Alt="L" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllText" Text-bind="self.Localize(&quot;Text&quot;)" Alt="X" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllTextStripped" Text-bind="self.Localize(&quot;Stripped Text&quot;)" Alt="P" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllTextLength" Text-bind="self.Localize(&quot;Text by Length&quot;)" Alt="N" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortAllTextStrippedLength" Text-bind="self.Localize(&quot;Stripped Text by Length&quot;)" Alt="H" AutoSelection="false"/>
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuItemButton ref.Name="subtitleSortSelected" Text-bind="self.Localize(&quot;Sort selected lines&quot;)">
@@ -246,6 +250,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           <MenuItemButton ref.Name="subtitleSortSelectedActor" Text-bind="self.Localize(&quot;Actor Name&quot;)" Alt="A" AutoSelection="false"/>
                           <MenuItemButton ref.Name="subtitleSortSelectedEffect" Text-bind="self.Localize(&quot;Effect&quot;)" Alt="E" AutoSelection="false"/>
                           <MenuItemButton ref.Name="subtitleSortSelectedLayer" Text-bind="self.Localize(&quot;Layer&quot;)" Alt="L" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedText" Text-bind="self.Localize(&quot;Text&quot;)" Alt="X" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedTextStripped" Text-bind="self.Localize(&quot;Stripped Text&quot;)" Alt="P" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedTextLength" Text-bind="self.Localize(&quot;Text by Length&quot;)" Alt="N" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleSortSelectedTextStrippedLength" Text-bind="self.Localize(&quot;Stripped Text by Length&quot;)" Alt="H" AutoSelection="false"/>
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuSplitter/>

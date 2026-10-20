@@ -170,7 +170,7 @@ struct EditorMounts {
 	std::array<vl::presentation::controls::GuiButton *, 29> toolbar_buttons{};
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 29> toolbar_images{};
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
-	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 6>, 2> sort_buttons{};
+	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 10>, 2> sort_buttons{};
 };
 
 // A single-window editor adapter. The native window owns its controls; the
@@ -301,7 +301,7 @@ class EditorWindow {
 	std::vector<agi::signal::Connection> document_connections;
 	vl::presentation::controls::GuiToolstripButton *rows_menu = nullptr;
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
-	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 6>, 2> sort_buttons{};
+	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 10>, 2> sort_buttons{};
 	vl::presentation::controls::GuiLabel *status = nullptr;
 	vl::presentation::controls::GuiLabel *summary = nullptr;
 	vl::presentation::controls::GuiMultilineTextBox *editor = nullptr;

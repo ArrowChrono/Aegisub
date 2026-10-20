@@ -361,7 +361,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 				 std::pair{SubtitleSortKey::Style, Tr("Style")},
 				 std::pair{SubtitleSortKey::Actor, Tr("Actor")},
 				 std::pair{SubtitleSortKey::Effect, Tr("Effect")},
-				 std::pair{SubtitleSortKey::Layer, Tr("Layer")}}) {
+				 std::pair{SubtitleSortKey::Layer, Tr("Layer")},
+				 std::pair{SubtitleSortKey::Text, Tr("Text")},
+				 std::pair{SubtitleSortKey::TextStripped, Tr("Stripped Text")},
+				 std::pair{SubtitleSortKey::TextLength, Tr("Text by Length")},
+				 std::pair{SubtitleSortKey::TextStrippedLength, Tr("Stripped Text by Length")}}) {
 			auto *item = mounts.sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key));
 			if (!item) {
 				item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
@@ -369,7 +373,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 				sort_menu->GetToolstripSubMenu()->GetToolstripItems().Add(item);
 			}
 			sort_buttons.at(selected_only ? 1 : 0).at(static_cast<std::size_t>(key)) = item;
-			static constexpr std::array names{"start", "end", "style", "actor", "effect", "layer"};
+			static constexpr std::array names{"start", "end", "style", "actor", "effect", "layer", "text", "text_stripped", "text_length", "text_stripped_length"};
 			BindCommand(std::string("grid/sort/") + names.at(static_cast<std::size_t>(key)) + (selected_only ? "/selected" : ""), item, [this, key, selected_only] { SortLines(key, selected_only); }, true);
 		}
 	}
@@ -1658,7 +1662,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	for (auto& [name, entry] : commands)
 		if (name.starts_with("grid/sort/")) {
 			bool const selected_only = name.ends_with("/selected");
-			bool const sort_enabled = row_operations && (selected_only ? selected.size() > 1 : document.RowCount() > 1);
+			bool const sort_enabled = row_operations && !HasDraft() && (selected_only ? selected.size() > 1 : document.RowCount() > 1);
 			entry.enabled = flag(sort_enabled);
 		}
 	RefreshHistoryState();
@@ -1681,7 +1685,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	GetButton(EditorAction::MoveUp)->SetEnabled(row_operations && !selected.empty() && std::cmp_greater_equal(selected.back(), selected.size()));
 	GetButton(EditorAction::MoveDown)->SetEnabled(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
 	for (bool selected_only : {false, true}) {
-		bool const enabled = row_operations && (selected_only ? selected.size() > 1 : document.RowCount() > 1);
+		bool const enabled = row_operations && !HasDraft() && (selected_only ? selected.size() > 1 : document.RowCount() > 1);
 		auto const index = selected_only ? 1 : 0;
 		sort_menus.at(index)->SetEnabled(enabled);
 		for (auto *item : sort_buttons.at(index))
@@ -3054,7 +3058,7 @@ bool EditorWindow::MoveSelectedLines(bool up) {
 }
 
 bool EditorWindow::SortLines(SubtitleSortKey key, bool selected_only) {
-	if (loader.IsLoading() || HasUncommittableInput() || !document.SortLines(key, selected_only))
+	if (loader.IsLoading() || HasDraft() || HasUncommittableInput() || !document.SortLines(key, selected_only))
 		return false;
 	SetActivity(selected_only ? Tr("Sorted each selected block; unselected lines stay in place.") : Tr("Sorted all lines."));
 	RefreshRows(true);

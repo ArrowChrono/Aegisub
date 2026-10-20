@@ -226,9 +226,13 @@ Dialogue: 2,0:00:01.00,0:00:02.00,StyleA,First,11,12,13,,)"
 	Require(static_cast<bool>(video), "Cannot create document-operations video");
 }
 
-constexpr std::array SortKeys{SubtitleSortKey::Start, SubtitleSortKey::End, SubtitleSortKey::Style, SubtitleSortKey::Actor, SubtitleSortKey::Effect, SubtitleSortKey::Layer};
-constexpr std::array<std::array<int, 6>, 6> SortedAll{{{1, 4, 3, 0, 2, 5}, {2, 5, 1, 4, 0, 3}, {2, 4, 0, 3, 1, 5}, {1, 5, 2, 3, 0, 4}, {2, 5, 0, 3, 1, 4}, {3, 5, 1, 4, 0, 2}}};
-constexpr std::array<std::array<int, 6>, 6> SortedRuns{{{1, 0, 2, 4, 3, 5}, {1, 0, 2, 5, 4, 3}, {0, 1, 2, 4, 3, 5}, {1, 0, 2, 5, 3, 4}, {0, 1, 2, 5, 3, 4}, {1, 0, 2, 3, 5, 4}}};
+constexpr std::array SortKeys{SubtitleSortKey::Start, SubtitleSortKey::End, SubtitleSortKey::Style, SubtitleSortKey::Actor, SubtitleSortKey::Effect, SubtitleSortKey::Layer, SubtitleSortKey::Text, SubtitleSortKey::TextStripped, SubtitleSortKey::TextLength, SubtitleSortKey::TextStrippedLength};
+constexpr std::array<std::array<int, 6>, 10> SortedAll{{{1, 4, 3, 0, 2, 5}, {2, 5, 1, 4, 0, 3}, {2, 4, 0, 3, 1, 5}, {1, 5, 2, 3, 0, 4}, {2, 5, 0, 3, 1, 4}, {3, 5, 1, 4, 0, 2}, {4, 2, 0, 3, 5, 1}, {4, 5, 2, 0, 3, 1}, {1, 4, 2, 0, 3, 5}, {0, 1, 3, 5, 2, 4}}};
+constexpr std::array<std::array<int, 6>, 10> SortedRuns{{{1, 0, 2, 4, 3, 5}, {1, 0, 2, 5, 4, 3}, {0, 1, 2, 4, 3, 5}, {1, 0, 2, 5, 3, 4}, {0, 1, 2, 5, 3, 4}, {1, 0, 2, 3, 5, 4}, {0, 1, 2, 4, 3, 5}, {0, 1, 2, 4, 5, 3}, {1, 0, 2, 4, 3, 5}, {0, 1, 2, 3, 5, 4}}};
+
+char const *SortFixture(SubtitleSortKey key) {
+	return key < SubtitleSortKey::Text ? "row-order.ass" : "row-text-sort.ass";
+}
 
 void RowOrderFixtures() {
 	auto fixture = ReadBytes("document.ass");
@@ -256,6 +260,17 @@ void RowOrderFixtures() {
 	auto joining = ReadAssFileForCore("row-order.ass", "UTF-8");
 	joining.Events.front().End = 4000;
 	WriteAssFileForCore(&joining, "row-join.ass", agi::vfr::Framerate(), "UTF-8", options);
+	auto text_order = ReadAssFileForCore("row-order.ass", "UTF-8");
+	constexpr std::array texts{"{\\b1}\xE7\x8C\xAB", "\xF0\x9F\x99\x82", R"(a\Nb)", "{\\b1}\xE7\x8C\xAB", "AA", R"({\p1}m 0 0 l 1 1{\p0}Z)"};
+	std::size_t text_row = 0;
+	for (auto& line : text_order.Events) {
+		line.Text = texts[text_row];
+		line.Comment = text_row == 3;
+		++text_row;
+	}
+	WriteAssFileForCore(&text_order, "row-text-sort.ass", agi::vfr::Framerate(), "UTF-8", options);
+	Require(text_order.Folding().Create(text_order, 0, 1, true), "Cannot prepare text-sort hidden-source fold");
+	WriteAssFileForCore(&text_order, "row-text-sort-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
 	std::ofstream overlay("row-order-overlay.ass", std::ios::binary);
 	overlay << header
 			<< "Dialogue: 0,0:00:01.00,0:00:06.00,Default,Zulu,0,0,0,,{\\an7\\pos(40,40)\\bord0\\shad0\\1c&H0000FF&\\p1}m 0 0 l 80 0 80 60 0 60\n"
@@ -463,7 +478,7 @@ class DocumentOpsSmoke {
 		Require(parent && parent->GetEnabled() && parent->GetText() == (selected_only ? L"Sort selected lines" : L"Sort all lines"), "Sort scope is wired to the wrong actual Subtitle submenu");
 		parent->SetSubMenuOpening(true);
 		parent->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
-		Require(parent->GetSubMenuOpening() && parent->GetToolstripSubMenu()->GetOpening() && parent->GetToolstripSubMenu()->GetToolstripItems().Count() == 6 && parent->GetToolstripSubMenu()->GetToolstripItems()[static_cast<vl::vint>(key)] == command, "Sort command accessor does not identify its visible native menu item");
+		Require(parent->GetSubMenuOpening() && parent->GetToolstripSubMenu()->GetOpening() && parent->GetToolstripSubMenu()->GetToolstripItems().Count() == static_cast<vl::vint>(SortKeys.size()) && parent->GetToolstripSubMenu()->GetToolstripItems()[static_cast<vl::vint>(key)] == command, "Sort command accessor does not identify its visible native menu item");
 		Click(command);
 		root->SetSubMenuOpening(false);
 		DrainPopupCloses(root);
@@ -1222,10 +1237,11 @@ void DocumentOpsSmoke::ModelSort() {
 	for (std::size_t key = 0; key < SortKeys.size(); ++key)
 		for (bool selected_only : {false, true}) {
 			SubtitleDocument model;
-			model.Load("row-order.ass");
+			model.Load(SortFixture(SortKeys[key]));
 			auto original = Lines(model);
 			SelectRows(model, {0, 1, 3, 4, 5}, selected_only ? 2 : 1);
-			SubtitleTextSelection caret{.insertion_point = 4, .selection_start = 1, .selection_end = 4};
+			int const caret_end = key >= 6 && !selected_only ? 2 : 4;
+			SubtitleTextSelection caret{.insertion_point = caret_end, .selection_start = 1, .selection_end = caret_end};
 			model.SetTextSelection(caret);
 			auto order = selected_only ? SortedRuns[key] : SortedAll[key];
 			auto expected = Reordered(original, order);
@@ -1246,6 +1262,45 @@ void DocumentOpsSmoke::ModelSort() {
 			Bookmark(model, selected_only ? 2 : 1, {0, 1, 3, 4, 5}, caret);
 			Require(model.Redo() && Lines(model) == expected, "Sort Redo changed stable tied identities");
 		}
+	for (std::size_t key = 6; key < SortKeys.size(); ++key)
+		for (bool selected_only : {false, true}) {
+			SubtitleDocument folded;
+			folded.Load("row-text-sort-fold.ass");
+			auto const original = Lines(folded);
+			if (selected_only)
+				Require(folded.ApplyVisualSelection({0, 1, 3, 4, 5}, 2), "Cannot select hidden text-sort source rows");
+			else {
+				folded.SelectMouse(0);
+				folded.SelectMouse(3, {.shift = true});
+			}
+			auto const selected = folded.SelectedRows();
+			int const active = folded.ActiveRow();
+			int const anchor = folded.AnchorRow();
+			Require(folded.DisplayRowCount() == 5 && std::ranges::none_of(folded.QueryRows(0, 6).rows, [](auto const& row) { return row.row_index == 1; }), "Text-sort source member was not hidden before sorting");
+			SubtitleTextSelection caret{.insertion_point = 4, .selection_start = 1, .selection_end = 4};
+			folded.SetTextSelection(caret);
+			auto const& order = selected_only ? SortedRuns[key] : SortedAll[key];
+			auto const expected = Reordered(original, order);
+			auto position = [&](int source) { return static_cast<int>(std::ranges::find(order, source) - order.begin()); };
+			std::vector<int> expected_selected;
+			for (std::size_t row = 0; row < order.size(); ++row)
+				if (std::ranges::find(selected, order[row]) != selected.end())
+					expected_selected.push_back(static_cast<int>(row));
+			Require(folded.SortLines(SortKeys[key], selected_only) && Lines(folded) == expected, "Collapsed projection omitted a hidden source from text sorting");
+			Require(folded.ActiveRow() == position(active) && folded.AnchorRow() == position(anchor) && folded.SelectedRows() == expected_selected && folded.TextSelection().insertion_point == 4 && folded.TextSelection().selection_start == 1 && folded.TextSelection().selection_end == 4, "Text sort replaced source selection, live Shift anchor or active caret identity");
+			bool const keeps_fold = key == 9 || (selected_only && key != 8);
+			auto const groups = folded.FoldGroups();
+			Require(groups.size() == (keeps_fold ? 1u : 0u) && folded.DisplayRowCount() == (keeps_fold ? 5 : 6), "Text sort retained broken fold membership or removed an unchanged collapsed fold");
+			if (keeps_fold)
+				Require(groups[0].start == 0 && groups[0].end == 1 && groups[0].collapsed, "Text sort changed surviving fold boundaries or collapsed state");
+			auto const projection = folded.QueryRows(0, 6);
+			for (auto const& row : projection.rows)
+				Require(row.line_id == expected[static_cast<std::size_t>(row.row_index)].id && (!keeps_fold || row.row_index != 1), "Text-sort display projection retained a stale source identity or hidden member");
+			Require(folded.Undo() && Lines(folded) == original && folded.FoldGroups().size() == 1 && folded.DisplayRowCount() == 5 && !folded.IsModified() && !folded.CanUndo(), "Text-sort Undo did not restore complete hidden-source content and fold history once");
+			Bookmark(folded, active, selected, caret);
+			Require(folded.Redo() && Lines(folded) == expected && folded.FoldGroups().size() == groups.size() && folded.DisplayRowCount() == (keeps_fold ? 5 : 6), "Text-sort Redo changed source IDs, order or fold repair");
+		}
+	Pass("DocumentTextSortIncludesHiddenSourcesAndPreservesLiveAnchors");
 	SubtitleDocument model;
 	model.Load("row-order.ass");
 	SelectRows(model, {0, 2, 4}, 2);
@@ -1404,7 +1459,7 @@ void DocumentOpsSmoke::RowMenuAndGuards() {
 			Require(!workspace->Editor().GetSortButton(key, selected_only)->GetEnabled(), "Single-row document enabled a sort submenu item");
 	for (std::size_t key = 0; key < SortKeys.size(); ++key)
 		for (bool selected_only : {false, true}) {
-			OpenDocument("row-order.ass", 75);
+			OpenDocument(SortFixture(SortKeys[key]), 75);
 			auto original = Lines(document);
 			Select(0);
 			for (int row : {1, 3, 4, 5})
@@ -1432,6 +1487,29 @@ void DocumentOpsSmoke::RowMenuAndGuards() {
 			Grid(6, active, selected);
 			Require(Lines(document) == expected, "Native sort Redo did not restore sorted cells");
 		}
+	for (std::size_t key = 6; key < SortKeys.size(); ++key)
+		for (bool selected_only : {false, true}) {
+			OpenDocument("row-text-sort.ass", 75);
+			Select(0);
+			Select(1, true);
+			Select(3, true);
+			Select(4, true);
+			Select(5, true);
+			Select(2, false, false, true);
+			auto& editor = workspace->Editor();
+			editor.GetTextEditor()->SetCaret(TextPos(0, 1), TextPos(0, 4));
+			editor.GetStartEditor()->SetText(L"0:00:01.20");
+			auto const original = Lines(document);
+			auto const revision = document.Revision();
+			Require(editor.HasDraft() && !document.CanUndo(), "Valid timing-draft sort fixture unexpectedly committed input");
+			bool const enabled = editor.GetSortButton(SortKeys[key], selected_only)->GetEnabled();
+			bool const sorted = editor.SortLines(SortKeys[key], selected_only);
+			Require(!enabled && !sorted, "Text sort implicitly discarded or applied a valid pending timing draft");
+			Require(Lines(document) == original && document.Revision() == revision && !document.IsModified() && !document.CanUndo() && editor.HasDraft() && editor.GetStartEditor()->GetText() == L"0:00:01.20" && editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 1) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 4), "Refused text sort changed valid timing draft, caret, content or history");
+			Grid(6, 2, {0, 1, 3, 4, 5});
+			Click(EditorAction::Discard);
+		}
+	Pass("DocumentTextSortRefusesValidTimingDraftWithoutImplicitApplyOrDiscard");
 	OpenDocument("many-lines.ass");
 	Select(119);
 	workspace->Editor().GetGrid()->EnsureItemVisible(119);

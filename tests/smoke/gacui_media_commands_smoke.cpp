@@ -774,7 +774,7 @@ void MediaSmoke::EditorMenus() {
 		view_owner = dynamic_cast<WorkspaceLayout *>(control);
 	Require(view_owner, "XML editor menu inventory has no generated workspace view");
 	auto const view = view_owner->GetMenuView();
-	Require(view.editor_items.size() == 70 && view.editor_items.contains("edit/line/recombine") && view.editor_items.contains("time/continuous/start") && view.editor_items.contains("time/continuous/end") && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options") && view.editor_items.contains("tool/export") && view.editor_items.contains("tool/font_portability_audit") && view.editor_items.contains("app/log") && view.editor_items.contains("tool/translation_assistant") && view.editor_items.contains("tool/resampleres") && view.editor_items.contains("subtitle/spellcheck") && view.editor_items.contains("time/shift") && view.editor_items.contains("time/snap/scene") && view.editor_items.contains("time/frame/current"), "XML editor menu view lost its bound command inventory: " + std::to_string(view.editor_items.size()));
+	Require(view.editor_items.size() == 78 && view.editor_items.contains("edit/line/recombine") && view.editor_items.contains("time/continuous/start") && view.editor_items.contains("time/continuous/end") && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options") && view.editor_items.contains("tool/export") && view.editor_items.contains("tool/font_portability_audit") && view.editor_items.contains("app/log") && view.editor_items.contains("tool/translation_assistant") && view.editor_items.contains("tool/resampleres") && view.editor_items.contains("subtitle/spellcheck") && view.editor_items.contains("time/shift") && view.editor_items.contains("time/snap/scene") && view.editor_items.contains("time/frame/current"), "XML editor menu view lost its bound command inventory: " + std::to_string(view.editor_items.size()));
 	for (auto const& [command, item] : view.editor_items)
 		Require(Commands().GetMenuItem(command) == item, "An XML editor menu command is bound to the wrong generated control");
 	std::ofstream layout("editor-menu-layout.tsv");
@@ -823,6 +823,10 @@ void MediaSmoke::EditorMenus() {
 		DrainClose(*popup);
 	}
 	Require(disabled == std::vector<std::string>{"File/Open Subtitles with Charset...", "File/Open Subtitles from Video", "File/Open Autosaved Subtitles...", "File/Attachments..."} && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
+	for (auto const *key : {"text", "text_stripped", "text_length", "text_stripped_length"}) {
+		for (auto const *scope : {"", "/selected"})
+			Require(view.editor_items.contains(std::string("grid/sort/") + key + scope), "XML editor menu omitted a text-sort key or scope");
+	}
 	auto const active_id = document.ActiveLine()->Id;
 	EditorLeaf("grid/sort/start", "editor-menu-subtitle");
 	auto sorted = document.QueryRows(0, 3).rows;

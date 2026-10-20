@@ -63,7 +63,11 @@ enum class SubtitleSortKey { Start,
 							 Style,
 							 Actor,
 							 Effect,
-							 Layer };
+							 Layer,
+							 Text,
+							 TextStripped,
+							 TextLength,
+							 TextStrippedLength };
 
 enum class SubtitleFoldAction { Create,
 								Toggle,

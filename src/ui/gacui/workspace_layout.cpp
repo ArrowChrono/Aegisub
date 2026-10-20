@@ -167,8 +167,8 @@ EditorMounts WorkspaceLayout::GetEditorMounts() const {
 	mounts.toolbar_buttons = {mainButton0, mainButton1, mainButton2, mainButton3, mainButton4, mainButton5, mainButton6, mainButton7, mainButton8, mainButton9, mainButton10, mainButton11, mainButton12, mainButton13, mainButton14, mainButton15, mainButton16, mainButton17, mainButton18, mainButton19, mainButton20, mainButton21, mainButton22, mainButton23, mainButton24, mainButton25, mainButton26, mainButton27, mainButton28};
 	mounts.toolbar_images = {mainImage0.Obj(), mainImage1.Obj(), mainImage2.Obj(), mainImage3.Obj(), mainImage4.Obj(), mainImage5.Obj(), mainImage6.Obj(), mainImage7.Obj(), mainImage8.Obj(), mainImage9.Obj(), mainImage10.Obj(), mainImage11.Obj(), mainImage12.Obj(), mainImage13.Obj(), mainImage14.Obj(), mainImage15.Obj(), mainImage16.Obj(), mainImage17.Obj(), mainImage18.Obj(), mainImage19.Obj(), mainImage20.Obj(), mainImage21.Obj(), mainImage22.Obj(), mainImage23.Obj(), mainImage24.Obj(), mainImage25.Obj(), mainImage26.Obj(), mainImage27.Obj(), mainImage28.Obj()};
 	mounts.sort_menus = {subtitleSortAll, subtitleSortSelected};
-	mounts.sort_buttons[0] = {subtitleSortAllStart, subtitleSortAllEnd, subtitleSortAllStyle, subtitleSortAllActor, subtitleSortAllEffect, subtitleSortAllLayer};
-	mounts.sort_buttons[1] = {subtitleSortSelectedStart, subtitleSortSelectedEnd, subtitleSortSelectedStyle, subtitleSortSelectedActor, subtitleSortSelectedEffect, subtitleSortSelectedLayer};
+	mounts.sort_buttons[0] = {subtitleSortAllStart, subtitleSortAllEnd, subtitleSortAllStyle, subtitleSortAllActor, subtitleSortAllEffect, subtitleSortAllLayer, subtitleSortAllText, subtitleSortAllTextStripped, subtitleSortAllTextLength, subtitleSortAllTextStrippedLength};
+	mounts.sort_buttons[1] = {subtitleSortSelectedStart, subtitleSortSelectedEnd, subtitleSortSelectedStyle, subtitleSortSelectedActor, subtitleSortSelectedEffect, subtitleSortSelectedLayer, subtitleSortSelectedText, subtitleSortSelectedTextStripped, subtitleSortSelectedTextLength, subtitleSortSelectedTextStrippedLength};
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Apply)] = editApply;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Discard)] = editDiscard;
 	mounts.panel = {
@@ -268,12 +268,20 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"grid/sort/actor", subtitleSortAllActor},
 						 {"grid/sort/effect", subtitleSortAllEffect},
 						 {"grid/sort/layer", subtitleSortAllLayer},
+						 {"grid/sort/text", subtitleSortAllText},
+						 {"grid/sort/text_stripped", subtitleSortAllTextStripped},
+						 {"grid/sort/text_length", subtitleSortAllTextLength},
+						 {"grid/sort/text_stripped_length", subtitleSortAllTextStrippedLength},
 						 {"grid/sort/start/selected", subtitleSortSelectedStart},
 						 {"grid/sort/end/selected", subtitleSortSelectedEnd},
 						 {"grid/sort/style/selected", subtitleSortSelectedStyle},
 						 {"grid/sort/actor/selected", subtitleSortSelectedActor},
 						 {"grid/sort/effect/selected", subtitleSortSelectedEffect},
 						 {"grid/sort/layer/selected", subtitleSortSelectedLayer},
+						 {"grid/sort/text/selected", subtitleSortSelectedText},
+						 {"grid/sort/text_stripped/selected", subtitleSortSelectedTextStripped},
+						 {"grid/sort/text_length/selected", subtitleSortSelectedTextLength},
+						 {"grid/sort/text_stripped_length/selected", subtitleSortSelectedTextStrippedLength},
 						 {"grid/move/up", subtitleMoveUp},
 						 {"grid/move/down", subtitleMoveDown},
 						 {"gacui/tool/check-fonts", subtitleCheckFonts},

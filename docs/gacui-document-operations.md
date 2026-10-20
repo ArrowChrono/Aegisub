@@ -174,7 +174,8 @@ Move uses the existing `subtitle_grid_ops::MoveSelectionUp/Down` operations.
 Selected runs cross one adjacent unselected row in the requested direction;
 runs already against the corresponding boundary stay in place while other runs
 can move. Sorting uses the existing `AssFile` Start, End, Style, Actor, Effect
-and Layer comparators, without introducing locale-aware or secondary-key rules.
+and Layer comparators, plus the [EDIT-05 text/length keys](gacui-text-sorting.md),
+without introducing locale-aware or secondary-key rules.
 Equal keys retain their relative order. **Sort selected blocks** sorts each
 contiguous selected block independently; it does not gather selected lines
 across unselected gaps. **Sort all lines** explicitly sorts the whole document.
@@ -198,14 +199,18 @@ a separate limitation, not an implied result of live-anchor preservation.
 
 A **Rows** dropdown occupies the remaining top-toolbar space. Its commands are
 Duplicate selected lines, Move selected lines up/down, Sort all lines and Sort
-selected blocks; the two sort submenus expose the six existing keys. No toolbar
-row or larger preferred window minimum is added. These actions use explicit
+selected blocks; the two sort submenus now expose ten keys (the original six
+plus EDIT-05). No toolbar row or larger preferred window minimum is added. These actions use explicit
 menu commands rather than taking ordinary clipboard or text-navigation keys
 away from the text editor.
 
-Both menu availability and public action methods enforce the existing pending
-load and unapplied text/timing-draft guards. They neither apply nor discard a
-draft implicitly. Reorders refresh actual native detail cells and selected/active
+Menu availability and public actions refuse pending loads and invalid or
+incomplete editor input. Sorting additionally refuses any unapplied timing
+draft; explicit Apply/Enter or Discard is required, with no implicit transition.
+Body text is live rather than a separate pending draft. The
+[EDIT-05 record](gacui-text-sorting.md) documents the restored sort guard and
+current native acceptance; the original six-key evidence below is historical.
+Reorders refresh actual native detail cells and selected/active
 styles without a row-count reset; duplication uses the existing count-change
 notification path. Selection identity remains authoritative in the document.
 
