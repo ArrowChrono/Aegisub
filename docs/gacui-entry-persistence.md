@@ -198,6 +198,69 @@ window races, and the separate document-binding/HTTP failures are not claimed
 validated or fixed. No full C++ unit gate or clang-tidy run is claimed for this
 script-only change.
 
+## Retained Save As HTTP timeout: bounded phase investigation
+
+The Save As HTTP failure retained from the Preferences-readiness batch is
+**unresolved**, not a repaired save defect or an established test-readiness
+defect. In `build-gacui/artifacts/entry-preferences-ready-diagnostic2/`, menu
+input request 99 is followed by Controls request 100, which hits the existing
+three-second HTTP timeout. The destination is absent and the original main
+window remains visible, enabled and dirty. The failure inventory has no visible
+native picker, but does not establish whether that picker previously opened
+or whether its native API had returned. There is no failure-time stack or dump.
+
+An earlier retained Controls timeout in
+`build-gacui-preferences-validation/artifacts/entry-external-conflict-fixture/`
+also follows the Save As menu operation (requests 228/229). Its already-existing
+saved file cannot establish the outcome of the later failing operation.
+Neither retained snapshot establishes a common root cause. Historical/current
+`Entry-Picker` function-body comparison in
+`build-gacui/entry-save-stability-triage/http-boundary-source.json` establishes
+that the observation failure's Controls request follows the picker helper,
+rather than proving that the picker never opened.
+
+A separate investigation based on `7eda1f659` predeclared a maximum of **two
+diagnostic launches**, with no new File.Replace runs. Temporary read-only
+instrumentation recorded the native dialog call/return, editor Save entry,
+document SaveAs entry, staging write, rename, saved-signal return and final
+editor refresh. The isolated runner retained the original HTTP and scenario
+timeouts and would capture owned-process CDB thread stacks and a dump before
+disposal on failure. It added no product fallback, input retry or settling delay.
+
+| Actual diagnostic scene | Result | Worker duration |
+| --- | --- | --- |
+| Existing `-ObservationWorkflow`, including font Apply/Cancel, Unicode history, timing draft, Save As and continued editing | 8/8 cases, normal exit; timeout not reproduced | 19.821 s |
+| Distinct existing `-VisualWorkflow`, including real media, Drag, full ASS save/history and cross-process continued editing | 24/24 cases, both normal exits; timeout not reproduced | 59.359 s |
+
+These are **instrumented diagnostic results, not acceptance of a fix**.
+The second scene's native accept-call return precedes the native dialog API
+return by about 31 ms for the accepted recovery save, and the destination is
+still absent at accept-call return. Thus native button-input completion is not
+save completion. The observed successful recovery save then reaches staging,
+rename and the final editor refresh; its tick values do not establish
+zero-duration file operations. This timing evidence does not explain the
+retained three-second stall and does not justify changing a readiness predicate
+or increasing the HTTP timeout.
+
+The complete plan, exact case names, request/response counts, phase records,
+runner, instrumentation patch and matching diagnostic executable/PDB are
+indexed under `build-gacui/entry-save-phase-investigation/`; raw runs are under
+`build-gacui/artifacts/entry-save-phase-diagnostic1/` and
+`build-gacui/artifacts/entry-save-phase-diagnostic2/`. Both runs had empty
+failure inventories, so CDB was not invoked and no dump was generated. All
+owned target processes exited. Temporary source instrumentation was removed
+and the original native target rebuilt; no product or test-contract fix is
+included. `conclusion.json` retains null root-cause and introducing-commit
+fields, and `restored-runtime.json` distinguishes the rebuilt uninstrumented
+runtime from the diagnostic runtime. The restored runtime was not launched
+again to obtain another passing result.
+
+The two-launch budget is exhausted. Further work needs new failure-time
+evidence that distinguishes native-dialog teardown, save execution, UI queueing
+and HTTP response delivery, not another unchanged successful replay. The
+independent managed ExternalChanges `File.Replace` 1175 remains reproduced
+with an unknown root cause; this investigation neither reruns nor resolves it.
+
 ## Real-entry long-document and adaptive-grid workflow
 
 The independent `-GridWorkflow` mode runs the real entry with one profile,
