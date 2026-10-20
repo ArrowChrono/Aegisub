@@ -13,6 +13,7 @@
 #include "resample_dialog.h"
 #include "video_property_update.h"
 #include "font_collector_dialog.h"
+#include "font_usage_inventory_dialog.h"
 #include "font_portability_audit_dialog.h"
 #include "shift_times_dialog.h"
 #include "select_lines_dialog.h"
@@ -500,6 +501,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	RegisterCommand("tool/font_portability_audit", nullptr, [this] { ShowFontPortabilityAudit(0); });
 	RegisterCommand("tool/font_collector/normalize", nullptr, [this] { ShowFontPortabilityAudit(1); });
 	RegisterCommand("tool/font_variant_audit", nullptr, [this] { ShowFontPortabilityAudit(2); });
+	RegisterCommand("tool/font_usage_inventory", nullptr, [this] { ShowFontUsageInventory(); });
 	if (auto *copier_button = mounts.toolbar_buttons[25])
 		BindCommand("tool/time/kanji", copier_button, [this] { ShowKaraokeCopier(); });
 	else
@@ -1461,6 +1463,7 @@ EditorWindow::~EditorWindow() {
 	subtitle_properties_dialog.reset();
 	resample_dialog.reset();
 	font_collector_dialog.reset();
+	font_usage_inventory_dialog.reset();
 	font_portability_audit_dialog.reset();
 	shift_times_dialog.reset();
 	paste_over_dialog.reset();
@@ -1595,6 +1598,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	for (auto const *name : {"tool/font_portability_audit", "tool/font_variant_audit", "tool/font_collector/normalize"})
 		commands.at(name).enabled = flag(loaded && !loading && !invalid_timing && !HasDraft());
 	commands.at("tool/font_collector").enabled = flag(loaded && !loading);
+	commands.at("tool/font_usage_inventory").enabled = flag(!loading);
 	if (auto *collector_button = commands.at("tool/font_collector").button)
 		collector_button->SetEnabled(loaded && !loading && !CommandsBlocked());
 	if (auto *resample_button = commands.at("tool/resampleres").button)
@@ -2655,6 +2659,14 @@ void EditorWindow::ShowFontCollector() {
 		return;
 	font_collector_dialog = std::make_unique<FontCollectorDialog>(std::make_shared<AssFile>(*document.ReadOnlyFile()), document.Path(), [this] { RefreshState(); });
 	font_collector_dialog->Show(window);
+}
+
+void EditorWindow::ShowFontUsageInventory() {
+	if (loader.IsLoading() || CommandsBlocked())
+		return;
+	if (!font_usage_inventory_dialog)
+		font_usage_inventory_dialog = std::make_unique<FontUsageInventoryDialog>(report_error);
+	font_usage_inventory_dialog->Show(window);
 }
 
 bool EditorWindow::ExecuteTranslationHostCommand(std::string const& name, bool repeat) {

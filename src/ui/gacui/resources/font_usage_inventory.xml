@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubFontUsageInventory</Text><Text name="CppResource">AegisubFontUsageInventoryResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs">
+    <Instance name="FontUsageInventoryResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::FontUsageInventoryWindow">
+      <ref.Members><![CDATA[
+static func DefaultLocalize(text:string):string { return text; }
+var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+]]></ref.Members>
+      <Window ref.Name="self" Text-bind='self.Localize("Font Usage List")' Font="size:12" ClientSize="x:600 y:560" MaximizedBox="false" MinimizedBox="false" SizeBox="true">
+        <att.BoundsComposition-set PreferredMinSize="x:360 y:240" MinSizeLimitation="LimitToElementAndChildren"/>
+        <ez:Layout Padding="6" Border="true">
+          <ez:Top><DocumentLabel ref.Name="source" EditMode="Selectable" Behavior="wrapLine:true paragraphPadding:false doubleLineBreaksBetweenParagraph:false" Text-bind='self.Localize("No source selected")'/></ez:Top>
+          <ez:Top>
+            <ez:Left><Button ref.Name="choose" Text-bind='self.Localize("Choose directory...")'/></ez:Left>
+            <ez:Left><Button ref.Name="files" Text-bind='self.Localize("Choose ASS files...")'/></ez:Left>
+          </ez:Top>
+          <ez:Top>
+            <ez:Left><CheckBox ref.Name="recursive" Text-bind='self.Localize("Recursive subdirectories")'/></ez:Left>
+            <ez:Fill/>
+          </ez:Top>
+          <ez:Top>
+            <ez:Left><Label Text-bind='self.Localize("Low-frequency threshold")'/></ez:Left>
+            <ez:Left><SinglelineTextBox ref.Name="threshold" AcceptTabInput="false"><att.BoundsComposition-set PreferredMinSize="x:90 y:26"/></SinglelineTextBox></ez:Left>
+            <ez:Left><Button ref.Name="decrease" Text="−"><att.BoundsComposition-set PreferredMinSize="x:26 y:26"/></Button></ez:Left>
+            <ez:Left><Button ref.Name="increase" Text="+"><att.BoundsComposition-set PreferredMinSize="x:26 y:26"/></Button></ez:Left>
+          </ez:Top>
+          <ez:Fill>
+            <ScrollContainer ref.Name="records" ExtendToFullWidth="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
+              <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+              <Stack ref.Name="rows" Direction="Vertical" Padding="3" AlignmentToParent="left:0 top:0 right:0 bottom:-1" MinSizeLimitation="LimitToElementAndChildren"><StackItem ref.Name="statusItem"><DocumentLabel ref.Name="status" EditMode="Selectable" Behavior="wrapLine:true paragraphPadding:false doubleLineBreaksBetweenParagraph:false"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/></DocumentLabel></StackItem></Stack>
+            </ScrollContainer>
+          </ez:Fill>
+          <ez:Bottom>
+            <ez:Left><Button ref.Name="copyNames" Text-bind='self.Localize("Copy font names list")'/></ez:Left>
+            <ez:Left><Button ref.Name="copyFull" Text-bind='self.Localize("Copy full list")'/></ez:Left>
+            <ez:Fill/>
+            <ez:Right><Button ref.Name="close" Text-bind='self.Localize("Close")'/></ez:Right>
+          </ez:Bottom>
+        </ez:Layout>
+      </Window>
+    </Instance></Instance>
+    <Instance name="FontUsageInventoryRowResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::FontUsageInventoryRow">
+      <CustomControl ref.Name="self">
+        <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <ez:Layout Padding="4" Border="false">
+          <ez:Column CellOption="composeType:Percentage percentage:2"><ez:Row>
+            <DocumentLabel ref.Name="name" EditMode="Selectable" Behavior="wrapLine:true paragraphPadding:false doubleLineBreaksBetweenParagraph:false" AcceptTabInput="false"/>
+          </ez:Row></ez:Column>
+          <ez:Column CellOption="composeType:Percentage percentage:1"><ez:Row>
+            <DocumentLabel ref.Name="summary" EditMode="Selectable" Behavior="wrapLine:true paragraphPadding:false doubleLineBreaksBetweenParagraph:false" AcceptTabInput="false"/>
+          </ez:Row></ez:Column>
+        </ez:Layout>
+      </CustomControl>
+    </Instance></Instance>
+    <Instance name="FontUsageInventoryMenuResource"><Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::FontUsageInventoryMenu">
+      <CustomControl ref.Name="self"><ToolstripMenu ref.Name="popup">
+        <MenuItemButton ref.Name="copy"/><MenuItemButton ref.Name="selectAll"/>
+        <MenuSplitter/>
+        <MenuItemButton ref.Name="copyNames"/><MenuItemButton ref.Name="copyFull"/>
+      </ToolstripMenu></CustomControl>
+    </Instance></Instance>
+  </Folder>
+</Resource>

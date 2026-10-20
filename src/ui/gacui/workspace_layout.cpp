@@ -221,6 +221,7 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"subtitle/save/as", fileSaveAs},
 						 {"subtitle/properties", fileUnbound4},
 						 {"tool/font_collector", fileUnbound6},
+						 {"tool/font_usage_inventory", fontUsageInventory},
 						 {"tool/font_portability_audit", fontPortabilityAudit},
 						 {"tool/export", fileUnbound3},
 						 {"tool/style/manager", subtitleUnbound0},

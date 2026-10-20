@@ -39,8 +39,9 @@ bool SameOrBelow(agi::fs::path const& path, agi::fs::path const& root) {
 }
 
 FontUsageInventoryWatcher::FontUsageInventoryWatcher(std::function<void()> changed,
-													 std::function<void(std::string const&)> error)
-	: debounce(std::make_unique<MainThreadTimer>([this] { Flush(); })), deadline(std::make_unique<MainThreadTimer>([this] { Flush(); })), changed(std::move(changed)), error(std::move(error)) {
+													 std::function<void(std::string const&)> error,
+													 std::function<std::unique_ptr<FileSystemWatcherBackend>()> create_backend)
+	: debounce(std::make_unique<MainThreadTimer>([this] { Flush(); })), deadline(std::make_unique<MainThreadTimer>([this] { Flush(); })), changed(std::move(changed)), error(std::move(error)), create_backend(std::move(create_backend)) {
 }
 
 FontUsageInventoryWatcher::~FontUsageInventoryWatcher() { Stop(); }
@@ -85,7 +86,7 @@ bool FontUsageInventoryWatcher::Reconcile() {
 	available = true;
 	for (auto const& [key, path] : desired) {
 		if (subscriptions.contains(key)) continue;
-		auto backend = CreateWxFileSystemWatcherBackend();
+		auto backend = create_backend();
 		if (backend && backend->WatchDirectory(path, this)) {
 			subscriptions.emplace(key, std::move(backend));
 			modified = true;

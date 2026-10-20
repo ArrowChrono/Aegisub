@@ -231,6 +231,7 @@ if(GTEST_FOUND)
         src/translation_service.cpp
         src/ui_services.cpp
         src/watched_file_core.cpp
+        src/font_usage_inventory_watcher.cpp
         src/watched_file_wx.cpp
         src/project_session_ops.cpp
         src/subtitle_character_markers.cpp
@@ -392,6 +393,7 @@ if(GTEST_FOUND)
         tests/tests/type_name.cpp
         tests/tests/ui_dispatch.cpp
         tests/tests/watched_file.cpp
+        tests/tests/font_usage_inventory_watcher.cpp
         tests/tests/reload_external_changes_policy.cpp
         tests/tests/ui_timer.cpp
         tests/tests/ui_deadline_timer.cpp
@@ -460,7 +462,7 @@ if(GTEST_FOUND)
     )
     add_executable(gtest-run EXCLUDE_FROM_ALL ${AEGISUB_GTEST_SOURCES})
     if(WIN32)
-        target_sources(gtest-run PRIVATE src/watched_file_win.cpp)
+        target_sources(gtest-run PRIVATE tests/tests/watched_file_native_win.cpp)
     endif()
     if(WITH_DISCORD_PRESENCE)
         target_sources(gtest-run PRIVATE tests/tests/discord_presence.cpp)

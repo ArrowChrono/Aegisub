@@ -2,6 +2,7 @@
 #define AEGISUB_GACUI_ENTRY_WORKFLOW_OBSERVATION_H
 
 #include "gacui_entry_grid_observation.h"
+#include "gacui_entry_tools_observation.h"
 
 #include "../../src/ui/gacui/composited_video_surface.h"
 #include "../../src/ui/gacui/preferences_options.h"
@@ -54,6 +55,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object ass_data;
 	json::Object video_data;
 	json::Object grid_data;
+	json::Object tools_data;
 	bool observe_grid = false;
 	CompositedVideoFrameImage frame;
 	std::string frame_filename;
@@ -112,8 +114,10 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			throw std::runtime_error("Could not read the workflow observation desktop name");
 		desktop_name = agi::charset::ConvertW(std::wstring(desktop_text.c_str()));
 		capture_hwnd = reinterpret_cast<std::uintptr_t>(GetCapture());
-		if (observe_grid)
+		if (observe_grid) {
 			grid_data = ObserveEntryGrid(workspace.Editor(), document);
+			tools_data = ObserveEntryTools(workspace.Editor());
+		}
 
 		document_data["path"] = agi::fs::PathToString(document.Path());
 		document_data["revision"] = static_cast<json::Integer>(document.Revision());
@@ -323,6 +327,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		if (observe_grid) {
 			output << R"(,"grid":)";
 			agi::JsonWriter::Write(grid_data, output);
+			output << R"(,"tools":)";
+			agi::JsonWriter::Write(tools_data, output);
 		}
 		output << R"(,"video":)";
 		agi::JsonWriter::Write(video_data, output);

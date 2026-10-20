@@ -1,0 +1,26 @@
+[Script Info]
+ScriptType: v4.00+
+Title: Entry tools composition Ω
+PlayResX: 640
+PlayResY: 360
+LayoutResX: 640
+LayoutResY: 360
+YCbCr Matrix: TV.601
+ScaledBorderAndShadow: yes
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Tools Base Missing C8F4D7A21,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,10,11,12,1
+Style: Note,Tools Base Missing C8F4D7A21,18,&H0000FFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,7,13,14,15,1
+Style: Unused,Tools Unused Missing D8F4D7A21,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 2,0:00:01.00,0:00:02.00,Default,Alpha Ω,11,22,33,fx-a,{\fnTools Missing A8F4D7A21}Alpha Ω{\fnTools Missing A8F4D7A21} café 😀
+Dialogue: 4,0:00:02.00,0:00:02.90,Note,Base actor,17,18,19,banner,Base é 日本語 مرحبا
+Dialogue: 7,0:00:03.00,0:00:04.00,Default,Beta 😀,21,22,23,fx-b,{\fnTools Missing A8F4D7A21}日本語{\fnTools Missing A8F4D7A21} é{\fnTools Missing A8F4D7A21} مرحبا
+Comment: 8,0:00:04.00,0:00:05.00,Unused,Comment actor,31,32,33,comment,{\fnTools Missing A8F4D7A21}Preserve comment Ω
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,Empty actor,0,0,0,empty,
+Dialogue: 1,0:00:06.00,0:00:07.00,Unused,Tags actor,1,2,3,tags,{\fnTools Unused Missing D8F4D7A21\b1}
+Dialogue: 3,0:00:07.00,0:00:08.00,Default,Drawing actor,4,5,6,drawing,{\fnTools Unused Missing D8F4D7A21\p1}m 0 0 l 10 0 10 10{\p0}

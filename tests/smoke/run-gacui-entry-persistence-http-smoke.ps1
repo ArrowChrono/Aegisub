@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$ToolsWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
@@ -8,8 +8,22 @@ $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugger).Path}
 if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
-$workerTimeout=$(if($StructuralWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$workerTimeout=$(if($StructuralWorkflow -or $ToolsWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$toolsWorkflowCases=@(
+    'EntryToolsInitialCompleteSourceAndRealModelessEntrypoints',
+    'EntryToolsDiskInventoryExactOracleAndIndependentOwner',
+    'EntryToolsReplaceAllAggregatesEveryOccurrencePerSubtitleRow',
+    'EntryToolsUnsavedReplacementPreservesDiskInventoryAndSources',
+    'EntryToolsNormalSavePublishesFreshWatcherInventory',
+    'EntryToolsReportNavigationAndOwnedClipboardFormats',
+    'EntryToolsUndoRestoresOriginalNavigationAndRedoMarksReportStale',
+    'EntryToolsDocumentRebindPreservesIndependentInventorySources',
+    'EntryToolsUnavailableSourceDisablesOldCopyAndWatcherRecovers',
+    'EntryToolsNormalToolCloseReopenAndFirstNormalExit',
+    'EntryToolsSameProfileRestartSavedContentCleanHistory',
+    'EntryToolsRestartRealFindAllUndoSaveAndBothNormalExits'
+)
 $structuralWorkflowCases=@(
     'EntryStructuralInitialMultilingualFoldedSourceAndCompleteAss',
     'EntryStructuralDefaultSelectAllIncludesHiddenAndOffscreenRowsButPreservesTextInput',
@@ -131,6 +145,7 @@ if(!$Worker) {
     if($ObservationWorkflow) {$start.ArgumentList.Add('-ObservationWorkflow')}
     if($FoldingWorkflow) {$start.ArgumentList.Add('-FoldingWorkflow')}
     if($StructuralWorkflow) {$start.ArgumentList.Add('-StructuralWorkflow')}
+    if($ToolsWorkflow) {$start.ArgumentList.Add('-ToolsWorkflow')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
     $start.Environment['APPDATA']=Join-Path $RunDirectory 'os-profile/AppData/Roaming'
@@ -186,6 +201,18 @@ if(!$Worker) {
         )
         if($report.scenario -cne 'real-entry-grid-workflow' -or $report.assertions -isnot [array] -or
             ($report.assertions -join "`n") -cne ($expected -join "`n") -or $report.failures -isnot [array] -or $report.failures.Count -ne 0) {throw 'Grid workflow lacks its exact ordered cases and explicit empty failure inventory.'}
+    }
+    if($ToolsWorkflow) {
+        if($report.scenario -cne 'real-entry-tools-workflow' -or $report.assertions -isnot [array] -or
+            ($report.assertions -join "`n") -cne ($toolsWorkflowCases -join "`n") -or
+            $report.failures -isnot [array] -or $report.failures.Count -ne 0 -or
+            $report.launches -isnot [array] -or $report.launches.Count -ne 2 -or
+            @($report.launches.process_id | Sort-Object -Unique).Count -ne 2) {throw 'Tools workflow lacks its exact ordered cases, empty failures or two owned normal exits.'}
+        for($i=0;$i -lt 2;$i++) {
+            $launch=$report.launches[$i]
+            if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0 -or
+                $launch.phase -cne @('tools-first','tools-second')[$i]) {throw 'Tools workflow exits lack typed process identities, exact phases or integer zero exit codes.'}
+        }
     }
     if($StructuralWorkflow) {
         $expectedCommands=@('subtitle/select/all','grid/swap','edit/line/join/concatenate','edit/line/join/with_line_breaks','edit/line/join/keep_first','edit/line/join/as_karaoke','edit/line/split/by_whitespace')
@@ -502,6 +529,10 @@ if($FoldingWorkflow -or $StructuralWorkflow) {
 if($StructuralWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_structural_editing_http_scenario.ps1')
     $result.scenario='real-entry-structural-editing'
+}
+if($ToolsWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_tools_workflow_http_scenario.ps1')
+    $result.scenario='real-entry-tools-workflow'
 }
 . (Join-Path $repo 'tests/smoke/gacui_entry_failure_diagnostics.ps1')
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}

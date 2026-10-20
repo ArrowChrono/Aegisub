@@ -27,17 +27,20 @@ does not imply an unimplemented route. `tool/assdraw` remains outside the port.
 karaoke timing copier `tool/time/kanji`.
 
 The current semantic exp integration adds shared/wx capabilities but does not
-automatically add Gac toolbar commands. In particular,
-`tool/font_usage_inventory` exists in shared code, the normal CLI and wx, but
-has no Gac UI. It is not the existing Gac font collector or font
-portability/variant audit. This document does not infer a new all-commands
+automatically add Gac toolbar commands. The subsequent TOOL-09 batch supplies
+`tool/font_usage_inventory` through File -> Font Usage List, immediately after
+Font Collector. Its modeless saved-ASS inventory uses XML selectable name/status
+rows, not a wx table. It remains distinct from the collector and portability/
+variant audit, and does not add the normal CLI to `AegisubGac`.
+See the [frontend contract](gacui-font-usage-inventory.md) and
+[real-entry composition](gacui-tools-workflow.md). This does not infer an all-commands
 completion percentage from the toolbar inventory.
 
 See [Lua ownership and acceptance](gacui-automation-port.md),
 [key-point alignment](gacui-align-to-video.md), [Commands Bar](gacui-commands-bar.md)
 and the [recent-exp inventory](gacui-migration-ledger.md#recent-exp-increments).
-The current source audit is `a69b80fc5`, following semantic merge `a953b8c9e`
-with exp through `ee5e16ce8`. This documentation audit ran no fresh runtime or
+The earlier source audit was `a69b80fc5`, following semantic merge `a953b8c9e`
+with exp through `ee5e16ce8`. That earlier documentation audit ran no fresh runtime or
 tests. Validation records below remain historical and source-bound, not a
 full-parity claim for the merge or latest HEAD.
 
@@ -49,9 +52,9 @@ creating separate document operations.
 Reachability still differs by surface: Select Lines (`tool/line/select`) is
 registered but absent from the default XML menu. Timing Post-Processor
 (`tool/time/postprocess`) has its working toolbar route but no default
-Timing-menu leaf. Grouped replacement reporting lacks the Gac report frontend,
-not the shared replacement engine. These are not evidence that the underlying
-tools are wholly absent.
+Timing-menu leaf. TOOL-02 now supplies grouped replacement reports with full
+final fields and multiple ranges; Find reports retain per-match rows. These
+remaining reachability gaps are not evidence that the underlying tools are absent.
 
 Preferences close posts only command-state notification after modal completion.
 It must not refresh committed metadata over pending actor/effect/layer/margin

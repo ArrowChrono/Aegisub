@@ -69,6 +69,7 @@ add_library(aegisub_gacui_host STATIC
     scenechange_progress_dialog.cpp
     font_check.cpp
     font_collector_dialog.cpp
+    font_usage_inventory_dialog.cpp
     font_portability_audit_dialog.cpp
     subtitle_document_font_audit.cpp
     video_session.cpp
@@ -138,6 +139,14 @@ target_compile_options(aegisub_gacui_collector_layout PRIVATE /W3 /bigobj /utf-8
 set_target_properties(aegisub_gacui_collector_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_collector_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_collector_layout>)
+
+add_library(aegisub_gacui_font_usage_inventory_layout OBJECT)
+target_link_libraries(aegisub_gacui_font_usage_inventory_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_font_usage_inventory_layout resources/font_usage_inventory.xml AegisubFontUsageInventory)
+target_compile_options(aegisub_gacui_font_usage_inventory_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_font_usage_inventory_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_font_usage_inventory_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_font_usage_inventory_layout>)
 
 add_library(aegisub_gacui_scenechange_progress_layout OBJECT)
 target_link_libraries(aegisub_gacui_scenechange_progress_layout PUBLIC aegisub_gacui_runtime)

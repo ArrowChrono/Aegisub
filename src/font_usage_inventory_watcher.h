@@ -19,6 +19,7 @@ class FontUsageInventoryWatcher final : private FileSystemWatcherListener {
 	std::unique_ptr<MainThreadTimer> deadline;
 	std::function<void()> changed;
 	std::function<void(std::string const&)> error;
+	std::function<std::unique_ptr<FileSystemWatcherBackend>()> create_backend;
 	bool recursive = false;
 	bool pending = false;
 	bool available = true;
@@ -33,7 +34,8 @@ class FontUsageInventoryWatcher final : private FileSystemWatcherListener {
 	void OnFileSystemWatchError(std::string const& message) override;
 
 	public:
-	FontUsageInventoryWatcher(std::function<void()> changed, std::function<void(std::string const&)> error);
+	FontUsageInventoryWatcher(std::function<void()> changed, std::function<void(std::string const&)> error,
+							  std::function<std::unique_ptr<FileSystemWatcherBackend>()> create_backend = CreateWxFileSystemWatcherBackend);
 	~FontUsageInventoryWatcher();
 	void SetSources(std::vector<agi::fs::path> const& inputs, bool recursive);
 	bool UpdateDirectories(std::vector<agi::fs::path> const& directories);

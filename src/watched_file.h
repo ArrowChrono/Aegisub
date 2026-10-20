@@ -39,6 +39,9 @@ public:
 std::unique_ptr<FileSystemWatcherBackend> CreateDefaultFileSystemWatcherBackend();
 std::unique_ptr<FileSystemWatcherBackend> CreateNullFileSystemWatcherBackend();
 std::unique_ptr<FileSystemWatcherBackend> CreateWxFileSystemWatcherBackend();
+#ifdef _WIN32
+std::unique_ptr<FileSystemWatcherBackend> CreateWinFileSystemWatcherBackend();
+#endif
 
 class WatchedFile final : private FileSystemWatcherListener {
 	std::unique_ptr<FileSystemWatcherBackend> backend;

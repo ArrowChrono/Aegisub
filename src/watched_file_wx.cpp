@@ -4,9 +4,7 @@
 
 #include "watched_file.h"
 
-#ifdef _WIN32
-std::unique_ptr<FileSystemWatcherBackend> CreateWinFileSystemWatcherBackend();
-#else
+#ifndef _WIN32
 #include "compat.h"
 
 #include <libaegisub/fs.h>

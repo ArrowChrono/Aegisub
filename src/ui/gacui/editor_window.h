@@ -54,6 +54,7 @@ class ExportDialog;
 struct AutomationExportContext;
 class ResampleDialog;
 class FontCollectorDialog;
+class FontUsageInventoryDialog;
 class FontPortabilityAuditDialog;
 class ShiftTimesDialog;
 class SelectLinesDialog;
@@ -267,7 +268,9 @@ class EditorWindow {
 	std::unique_ptr<ResampleDialog> resample_dialog;
 	void ShowResample();
 	std::unique_ptr<FontCollectorDialog> font_collector_dialog;
+	std::unique_ptr<FontUsageInventoryDialog> font_usage_inventory_dialog;
 	void ShowFontCollector();
+	void ShowFontUsageInventory();
 	std::unique_ptr<FontPortabilityAuditDialog> font_portability_audit_dialog;
 	void ShowFontPortabilityAudit(int filter);
 	std::unique_ptr<ShiftTimesDialog> shift_times_dialog;
@@ -560,6 +563,7 @@ class EditorWindow {
 	[[nodiscard]] SubtitlePropertiesDialog *GetSubtitlePropertiesDialog() const { return subtitle_properties_dialog.get(); }
 	[[nodiscard]] ResampleDialog *GetResampleDialog() const { return resample_dialog.get(); }
 	[[nodiscard]] FontCollectorDialog *GetFontCollectorDialog() const { return font_collector_dialog.get(); }
+	[[nodiscard]] FontUsageInventoryDialog *GetFontUsageInventoryDialog() const { return font_usage_inventory_dialog.get(); }
 	[[nodiscard]] FontPortabilityAuditDialog *GetFontPortabilityAuditDialog() const { return font_portability_audit_dialog.get(); }
 	[[nodiscard]] ShiftTimesDialog *GetShiftTimesDialog() const { return shift_times_dialog.get(); }
 	void SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback);

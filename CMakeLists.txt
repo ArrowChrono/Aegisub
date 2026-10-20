@@ -1055,6 +1055,7 @@ set(AEGISUB_CORE_SOURCES
     src/font_collector_core.cpp
     src/font_collector_unicode.cpp
     src/font_usage_inventory.cpp
+    src/font_usage_inventory_watcher.cpp
     src/fontcollector_cli_encoding.cpp
     src/ass_font_state.cpp
     src/font_face_selection.cpp
@@ -1103,6 +1104,9 @@ set(AEGISUB_CORE_SOURCES
 )
 
 add_library(aegisub_core STATIC ${AEGISUB_CORE_SOURCES})
+if(WIN32)
+    target_sources(aegisub_core PRIVATE src/watched_file_win.cpp)
+endif()
 add_dependencies(aegisub_core aegisub_generated_resources)
 target_sources(aegisub_core PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.h"
@@ -1466,7 +1470,6 @@ add_executable(Aegisub WIN32
     src/video_overlay_draw_context_legacy_gl.h
     src/video_box.cpp
     src/watched_file_wx.cpp
-    src/font_usage_inventory_watcher.cpp
     src/dialog_font_usage_inventory.cpp
     src/video_controller_timer.cpp
     src/video_controller.cpp
@@ -1525,9 +1528,6 @@ add_executable(Aegisub WIN32
     ${AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES}
 )
 add_dependencies(Aegisub aegisub_generated_resources)
-if(WIN32)
-    target_sources(Aegisub PRIVATE src/watched_file_win.cpp)
-endif()
 if(WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY)
     if(NOT WITH_SKIA_AUDIO_DISPLAY)
         target_sources(Aegisub PRIVATE

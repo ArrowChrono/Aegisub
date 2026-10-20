@@ -208,7 +208,8 @@ one composition workflow. It used parallel file ownership and independent
 reviews, not competing feature worktrees over those same files. Builds and
 native desktop use have explicit owners.
 
-After this accepted integration point, two useful independent worktrees are:
+The follow-up TOOL-02/TOOL-09 batch used two independent worktrees based on
+this integration point, `b56552069`:
 
 - **TOOL-02 replacement-report aggregation:** own the search-results data/UI
   files and existing shared per-subtitle-line report consumer; no second
@@ -216,9 +217,11 @@ After this accepted integration point, two useful independent worktrees are:
 - **TOOL-09 font-usage inventory frontend:** own new dialog/resources and the
   already imported inventory/watch engine consumer; no second font scanner.
 
-Use the delivered integration commit as the common base. One integrator should
-serialize shared `editor_window`, workspace XML and CMake wiring; GUI acceptance
-still needs exclusive execution. EDIT-05 text/length sorting and FILE-02 input
+One integrator owned shared `editor_window`, workspace XML and CMake wiring;
+GUI acceptance was serialized. The [real-entry tools composition](gacui-tools-workflow.md)
+records the shared-session Save/watcher/history boundaries and same-profile
+two-process restart instead of substituting separate feature passes.
+EDIT-05 text/length sorting and FILE-02 input
 adoption touch the same document/editor boundaries and should not overlap this
 structural-editing implementation in separate worktrees.
 

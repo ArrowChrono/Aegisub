@@ -1,4 +1,5 @@
 #include "watched_file.h"
+#include <libaegisub/dispatch.h>
 
 #include <libaegisub/fs.h>
 #include <libaegisub/log.h>
@@ -16,18 +17,12 @@
 #include <utility>
 #include <variant>
 
-#include <wx/app.h>
-#include <wx/event.h>
-#include <wx/thread.h>
-
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 
 namespace {
-wxDEFINE_EVENT(EVT_NATIVE_FILE_WATCH, wxThreadEvent);
-
 using Notification = std::variant<FileSystemWatchEvent, std::string>;
 using KernelHandle = agi::scoped_holder<HANDLE, decltype(&CloseHandle)>;
 
@@ -37,8 +32,10 @@ class WindowsFileSystemWatcherBackend final : public FileSystemWatcherBackend {
 		DWORD code;
 	};
 
-	wxEvtHandler events;
-	FileSystemWatcherListener *listener = nullptr;
+	struct DeliveryState {
+		FileSystemWatcherListener *listener = nullptr;
+	};
+	std::shared_ptr<DeliveryState> delivery;
 	agi::fs::path directory;
 	KernelHandle directory_handle{nullptr, CloseHandle};
 	KernelHandle completion_event{nullptr, CloseHandle};
@@ -53,22 +50,19 @@ class WindowsFileSystemWatcherBackend final : public FileSystemWatcherBackend {
 			   " (Windows error " + std::to_string(code) + "): " + agi::util::ErrorString(static_cast<int>(code));
 	}
 
-	void Queue(Notification const& notification) {
-		auto event = std::make_unique<wxThreadEvent>(EVT_NATIVE_FILE_WATCH);
-		event->SetPayload(notification);
-		wxQueueEvent(&events, event.release());
-	}
-
-	void OnNotification(wxThreadEvent& event) {
-		assert(wxIsMainThread());
-		auto *current_listener = listener;
-		if (!current_listener) return;
-		auto notification = event.GetPayload<Notification>();
-		if (auto *error = std::get_if<std::string>(&notification)) {
-			current_listener->OnFileSystemWatchError(*error);
-			return;
-		}
-		current_listener->OnFileSystemWatchEvent(std::get<FileSystemWatchEvent>(notification));
+	void Queue(Notification notification) {
+		auto weak = std::weak_ptr<DeliveryState>(delivery);
+		agi::dispatch::Main().Async([weak, notification = std::move(notification)] {
+			auto state = weak.lock();
+			if (!state || !state->listener) return;
+			assert(agi::dispatch::IsMainThread());
+			auto *current_listener = state->listener;
+			if (auto const *error = std::get_if<std::string>(&notification)) {
+				current_listener->OnFileSystemWatchError(*error);
+				return;
+			}
+			current_listener->OnFileSystemWatchEvent(std::get<FileSystemWatchEvent>(notification));
+		});
 	}
 
 	std::optional<ReadFailure> StartRead() {
@@ -246,8 +240,7 @@ class WindowsFileSystemWatcherBackend final : public FileSystemWatcherBackend {
 
 	public:
 	WindowsFileSystemWatcherBackend() {
-		assert(wxIsMainThread());
-		events.Bind(EVT_NATIVE_FILE_WATCH, &WindowsFileSystemWatcherBackend::OnNotification, this);
+		assert(agi::dispatch::IsMainThread());
 	}
 
 	~WindowsFileSystemWatcherBackend() override {
@@ -283,15 +276,16 @@ class WindowsFileSystemWatcherBackend final : public FileSystemWatcherBackend {
 			LOG_E("file/watcher") << WindowsError(error->action, error->code);
 			return false;
 		}
-		listener = new_listener;
+		delivery = std::make_shared<DeliveryState>();
+		delivery->listener = new_listener;
 		worker = std::jthread([this] { Run(); });
 		rollback.release();
 		return true;
 	}
 
 	void Reset() override {
-		assert(wxIsMainThread());
-		listener = nullptr;
+		assert(agi::dispatch::IsMainThread());
+		if (delivery) delivery->listener = nullptr;
 		if (stop_event && !SetEvent(stop_event)) {
 			auto const code = GetLastError();
 			LOG_E("file/watcher") << WindowsError("SetEvent stop", code);
@@ -301,9 +295,7 @@ class WindowsFileSystemWatcherBackend final : public FileSystemWatcherBackend {
 			worker.join();
 		else
 			CancelPending();
-		if (wxTheApp)
-			wxTheApp->RemovePendingEventHandler(&events);
-		events.DeletePendingEvents();
+		delivery.reset();
 		directory_handle = nullptr;
 		completion_event = nullptr;
 		stop_event = nullptr;
