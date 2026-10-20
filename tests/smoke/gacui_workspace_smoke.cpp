@@ -3833,8 +3833,10 @@ class WorkspaceSmoke {
 		NativeToolbarClick(view.autoscroll);
 		Require(OPT_GET("Video/Subtitle Sync")->GetBool() && view.autoscroll->GetSelected(), "Video autoscroll did not restore its shared option");
 		before = workspace->Video().DebugAcceptedFrameCount();
-		row_event.itemIndex = 0;
-		grid->ItemLeftButtonDown.Execute(row_event);
+		GuiItemMouseEventArgs first_row_event(grid->GetBoundsComposition());
+		first_row_event.itemIndex = 0;
+		first_row_event.left = true;
+		grid->ItemLeftButtonDown.Execute(first_row_event);
 		WaitFrame(before, 0);
 		Require(document.ActiveText() == InitialText && !document.IsModified(), "Autoscroll/selection commands changed subtitle content");
 		auto const revision_after_selection = document.Revision();
