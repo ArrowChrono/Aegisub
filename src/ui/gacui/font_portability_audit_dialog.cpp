@@ -90,6 +90,8 @@ std::string NameReasonText(std::string const& reason) {
 		return _("Replace the English Win32 family name with its localized form.");
 	if (reason == "win32_family_alias")
 		return _("Replace this confirmed Win32 family alias with the selected target name.");
+	if (reason == "font_state_preservation_unproven")
+		return _("Font selection cannot be proven unchanged for all affected text; report only, not applied automatically.");
 	return reason;
 }
 
@@ -179,6 +181,8 @@ std::string VariantReasonText(std::string const& reason) {
 		return _("The active font backend synthesizes this requested variant.");
 	if (reason == "noncanonical_variant")
 		return _("The selected backend result cannot be represented safely as an RBIZ fix.");
+	if (reason == "font_state_preservation_unproven")
+		return _("Font selection cannot be proven unchanged for all affected text; report only, not applied automatically.");
 	if (reason == "variant_profile_unavailable")
 		return _("The installed family has no reliable variant profile for this request.");
 	if (reason == "font_family_catalog_unavailable")
@@ -287,6 +291,11 @@ FontFamilyCatalog const& FontPortabilityAuditDialog::CurrentCatalog() const {
 	static FontFamilyCatalog const empty;
 	return catalog ? *catalog : empty;
 }
+FontPortabilityAuditPlan FontPortabilityAuditDialog::BuildPlan() const {
+	auto resolver = CreatePlatformFontVariantResolver();
+	auto profiles = MakeLiveProfileProvider(*resolver, CurrentCatalog());
+	return BuildFontPortabilityAuditPlan(*snapshot, CurrentCatalog(), CurrentOptions(), {}, profiles);
+}
 void FontPortabilityAuditDialog::BuildInitialPlan() {
 	auto detached = std::make_shared<AssFile>();
 	auto const& source = *document.ReadOnlyFile();
@@ -303,21 +312,21 @@ void FontPortabilityAuditDialog::BuildInitialPlan() {
 	snapshot = std::move(detached);
 	expected_revision = document.Revision();
 	catalog = font_family_catalog_cache::TryGetSnapshot();
-	auto resolver = CreatePlatformFontVariantResolver();
-	plan = BuildFontPortabilityAuditPlan(*snapshot, CurrentCatalog(), CurrentOptions(), {}, MakeLiveProfileProvider(*resolver, CurrentCatalog()));
+	plan = BuildPlan();
 	selection.Reset(plan, CurrentFilter());
 	RebuildVisibleFindings();
 }
 void FontPortabilityAuditDialog::RebuildNames() {
-	plan.options.name_target = CurrentOptions().name_target;
-	plan.names = BuildFontNameNormalizationPlan(*snapshot, CurrentCatalog(), plan.options.name_target);
+	auto rebuilt = BuildPlan();
+	plan.options.name_target = rebuilt.options.name_target;
+	plan.names = std::move(rebuilt.names);
 	selection.ResetNames(plan.names, Includes(CurrentFilter(), true));
 	RebuildVisibleFindings();
 }
 void FontPortabilityAuditDialog::RebuildVariants() {
-	plan.options.variant = CurrentOptions().variant;
-	auto resolver = CreatePlatformFontVariantResolver();
-	plan.variants = BuildFontVariantAuditPlan(*snapshot, CurrentCatalog(), plan.options.variant, {}, MakeLiveProfileProvider(*resolver, CurrentCatalog()));
+	auto rebuilt = BuildPlan();
+	plan.options.variant = rebuilt.options.variant;
+	plan.variants = std::move(rebuilt.variants);
 	selection.ResetVariants(plan.variants, Includes(CurrentFilter(), false));
 	RebuildVisibleFindings();
 }

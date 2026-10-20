@@ -85,7 +85,7 @@ baseline; the relevant audit implementation and fixtures have no task diff.
 The existing Gac name-target rebuild also bypasses that combined preflight,
 although final Apply retains its global safety gate. This separate audit issue
 was recorded, not silently fixed, relaxed or folded into either TOOL commit.
-Later language-toggle/variant/Apply/Undo/Save audit paths were not reached.
+Later language-toggle/variant/Apply/Undo/Save audit paths were not reached in that run. The subsequent independent [Font Audit safety-entry correction](gacui-font-audit.md#safety-integration-correction) and its [native regression record](gacui-font-audit-native.md) supersede the open audit gap, not the historical seven-of-eight result above.
 
 Both ordinary and automation-enabled Gac entries and the normal wx/test targets
 built successfully. Changed C++ translation units were analyzed with the separate

@@ -1,109 +1,131 @@
 # Font audit native scenario
 
-Central native verification passed on 2026-10-08 in RelWithDebInfo x64.
-Fresh evidence is in
-`build-gacui/artifacts/gacui-font-audit-http-98716f7ae23e48f48e16c5e63e744868`.
-The result records four representative scenario groups and normal integer-zero
-process exit. Original generated-dialog captures were reviewed by the integrator;
-parser/diff checks were not used as substitutes for native or visual evidence.
+## Current safety-entry verification (2026-10-20)
 
-## Reproduction after integration
+The strengthened native scenario passed all **13 exact cases** in
+**19.55 seconds**, with a normal integer-zero process exit, in Windows x64
+RelWithDebInfo. Accepted raw evidence is in
+`build-gacui-preferences-validation/artifacts/font-audit-safety/accepted/gacui-font-audit-http-96131b83a5a04d9b8992f926579871d8/`.
+The parent is `10ce06ddc`; this verification covers the subsequent isolated
+Font Audit safety-entry correction, not the earlier TOOL-02/09 run.
 
-From the repository root, configure the established Gac automation build with
-`AEGISUB_GACUI_AUTOMATION_TRIAL=ON` without changing the existing configuration.
-Build `gacui-font-audit-http-smoke`, then run the CTest test
-`gacui_font_audit_http_smoke`, or run
-`tests/smoke/run-gacui-font-audit-http-smoke.ps1` with `-Executable` and
-`-ArtifactsRoot` set to repository-relative build output directories.
+The actual generated Gac dialog, Workspace File menu and guarded Editor commands
+run on the existing private inactive desktop. HTTP native IO identifies the
+actual window by title and exact control-tree bounds. No global input or system
+clipboard is used. Names and Variants use fixture-only owner buttons to invoke
+the production commands; All uses the actual production File menu leaf. This is
+real native GUI verification in an owned fixture, not a separate launch of the
+normal program entry and not a mocked font plan.
 
-The supervisor uses the existing private, inactive desktop helper. It never
-uses global input or the real clipboard. The worker deadline is 105 seconds;
-ordinary observations and HTTP requests have five-second deadlines; the first
-startup and first full catalog scan have explicit 20-second deadlines. The
-outer process has a 115-second wait and finite three-second shutdown waits;
-CTest has a 135-second total timeout. A timeout fails, not retries indefinitely.
-These source budgets account for fresh installed-font enumeration, several
-live four-role profile scans, target changes, stale rescan, explicit-option
-rescan, a real nested notification loop and full multilevel Undo/Redo. They
-are not measurements or adjustments made to conceal an observed failure.
+### Exact case matrix
 
-## Actual native fonts, without system installation
+| Case | Distinguishing checks |
+| --- | --- |
+| `Names_initial_shared_safe_plan` | Ten name and nine variant findings checked individually by source identity, safe, reason and selected; actual checklist, summary and each Details row |
+| `Names_checklist_rejects_unsafe_and_selects_safe` | Native Space reaches the actual ItemChecked event; unsafe remains unchecked, safe can be selected; Clear/Select Safe |
+| `Names_language_rebuild_preserves_safe_contract` | Localized and English target changes retain each safe/reason/selected value, actual Details and unchanged document/history |
+| `Names_cancel_preserves_document` | Escape, owner restoration, exact complete document and unchanged history |
+| `All_rebuild_preserves_other_selection` | Both option rebuilds use safe plans without resetting the other category's manually cleared/selected state |
+| `Names_stale_apply_rejects_and_rebuilds` | A genuine external actor edit makes Apply stale; actual SDK error window, capture and OK dismissal; refreshed safe plan |
+| `Names_apply_undo_redo_exact_document` | Only the three approved override names change; one audit transaction, two-level Undo/Redo distinguishes the external edit; row selection retained |
+| `File_menu_all_cancel_preserves_document` | Native production File-menu route and cancellation preserve the full document |
+| `Variants_permission_rebuild_shared_safe_plan` | Native unsafe variant check is rejected; default implicit pin and opt-in explicit pin checked individually; actual Details before/after permission change |
+| `Variants_apply_undo_redo_exact_document` | Only the two approved span pins change; all style fields, numeric weight and transformed state remain literal-preserved; complete Undo/Redo |
+| `Invalid_input_and_post_apply_reopen` | Invalid timing blocks opening; corrected input allows reopen; applied pins do not recur as safe findings |
+| `Save_via_editor_command_exact_document` | Native owner button invokes actual `subtitle/save`; revision advances by exactly one saved checkpoint, committed revision and selection stay unchanged; complete disk literal and modified=false |
+| `Normal_exit_private_font_lifetime` | Normal process exit, five original audit captures plus stale-error capture, successful FR_PRIVATE registration/unregistration and final saved artifact |
+
+The runner has fixed per-finding oracles, including `current_name`,
+`recommended_name`, source kind/entry/override/style/comment, safe and reason.
+Actual checklist checked values are observed separately from selection data.
+Details assert the literal category, source, family/current/recommended name,
+status, complete Reason and exact Rule; one row cannot accidentally pass by
+showing another row with the same safety reason.
+
+### Preserved failures and regression value
+
+The four-run primary budget was not reset; all attempts remain under
+`artifacts/font-audit-safety`:
+
+1. `diagnostic/gacui-font-audit-http-b4a74dd9e9b7484a81e342a8934b501b/`:
+   unchanged production code with read-only finding observations confirmed the
+   old first-open eight-selection oracle was stale, not evidence of missing Arial.
+2. `red/gacui-font-audit-http-266faf25d6b746c7b14718710796878c/`:
+   targeted counterfactual retained the actual old low-level rebuild while adding
+   only the readable Reason mapping. Initial analysis and native unsafe-name
+   rejection passed; `Names_language_rebuild_preserves_safe_contract` then failed
+   exactly at finding 0: expected safe=false, observed true. Localized rebuild
+   reselected eight candidates. `targeted-red.patch` records this source/test
+   variant; it is not described as a pristine parent-revision run.
+3. `green/gacui-font-audit-http-a7ac23a8b1114ea1b9d405c63d297f9a/`:
+   unified safe-entry code passed the first eleven cases. The new Save oracle
+   incorrectly expected no document revision change. Existing `SaveAs` publishes
+   one saved checkpoint without a new committed edit; raw revision 12 to 13,
+   unchanged entries and exact disk data confirmed that contract. Only this
+   oracle was corrected to exact +1, with additional unchanged committed-revision
+   and selection checks. No production Save code or content assertion was relaxed.
+4. The accepted run above passed all thirteen cases. The language defect's
+   distinguishing assertion is unchanged from the red run; later Save checks and
+   one read-only observation were corrected before final acceptance.
+
+## Reproduction
+
+From the repository root, preserve the established Gac automation build's
+configuration (`AEGISUB_GACUI_AUTOMATION_TRIAL=ON`):
+
+```powershell
+cmake --build build-gacui-preferences-validation --config RelWithDebInfo --target gacui-font-audit-http-smoke --parallel
+ctest --test-dir build-gacui-preferences-validation -C RelWithDebInfo -R '^gacui_font_audit_http_smoke$' --output-on-failure
+```
+
+Alternatively run `tests/smoke/run-gacui-font-audit-http-smoke.ps1` with
+`-Executable` and `-ArtifactsRoot` set to repository-relative build outputs.
+The worker retains its immutable 105-second total deadline, five-second HTTP and
+ordinary observation limits, explicit 20-second first-start/first-catalog limits,
+115-second outer wait and finite shutdown waits. CTest has a 135-second total
+limit. A timeout fails; no global timeout increase or retry loop masks failure.
+
+## Actual native fonts and conservative literals
 
 Actual Windows Arial and Courier New must resolve to their canonical names.
-Their complete installed RBIZ families do not reliably produce a safe implicit
-variant fix. Variant mutation therefore uses the existing real repository
-`tests/fixtures/gdi-fonts/bold.ttf` as an enumerated process-private font, not
-an injected catalog or fabricated resolver profile. Only its Bold face is
-registered with `AddFontResourceExW(FR_PRIVATE)` before AppRuntime/catalog
-initialization. It is removed with `RemoveFontResourceExW(FR_PRIVATE)` after
-runtime shutdown; failed registration/unregistration fails the trial. A RAII
-fallback removes it on exceptional fixture teardown, and process termination
-also retires private registration. No system-wide install/uninstall occurs.
-
-The fixture SHA256 is
+The existing `tests/fixtures/gdi-fonts/bold.ttf` is registered with
+`AddFontResourceExW(FR_PRIVATE)` before runtime/catalog initialization and removed
+with `RemoveFontResourceExW(FR_PRIVATE)` after runtime shutdown. Both results
+are checked. No system-wide install/uninstall occurs, and no catalog or resolver
+profile is fabricated. The existing fixture SHA256 is
 `469d463d1ec240ef78606ba57fe6b89da58734fbcdb239628e25364ad07bcf2f`.
-The runner copies and verifies these exact bytes and emits `font-manifest.json`.
-Successful native completion must emit `private-font-lifetime.json` confirming
-registration and unregistration. Safe fixes must arise from the production
-catalog and observed GDI resolver; absent prerequisites fail explicitly.
 
-## Native coverage
+`font_audit.ass.in` has ten events and four styles, noncontiguous selection,
+vertical names, Unicode, comments, drawings, font transforms, empty resets,
+missing family/style, explicit variants and numeric weight. The active
+`font_audit_stale_before_expected.txt`, `font_audit_stale_names_expected.txt` and
+`font_audit_stale_variants_expected.txt` are complete literal style/event oracles,
+not expected data generated by executing the candidate implementation.
 
-The ten-event, four-style ASS fixture includes noncontiguous selection,
-vertical names, Unicode, comments, drawings, nested transform font tags,
-empty font resets, missing families/style, explicit bold/italic, numeric weight,
-and complete unrelated timing/metadata/color/geometry style fields.
+Only the event-0 Courier New override, event-2 Arial override and comment-event-3
+Courier New override are safe name changes in this environment. Default and
+Vertical style names, both event-4 names, the unproven raw vertical alias and
+missing names remain unchanged. The unresolved `AbsentStyle` event blocks
+style-changing global preservation, including the BoldOnly style pin. The default
+safe variant is the event-6 implicit span; explicit permission adds event-7's
+replacement of `\b0` with `\b1`. Numeric weight and font transforms remain
+report-only. These are shared-core results for this representative document,
+not GUI-specific safety rules or a claim that all vertical names are unsafe.
 
-Native HTTP input operates generated dialog controls. Fixture-only owner
-buttons invoke the guarded Normalize and Variants production commands. All
-uses native clicks on the actual production Workspace File menu and its audit
-popup item; popup/message targets are verified against the real HTTP control
-tree using native title plus exact composition bounds, not guessed IDs.
+## Raw artifacts and limits
 
-Names covers safe checklist toggling, Clear/Select Safe, Localized/English
-rebuild, Escape/cancel/reopen and atomic style/override application. A native
-F9 gesture intentionally performs one fixture-only external actor transaction on the three selected rows
-while the audit is open. Native Apply must display the production stale error
-through the actual SDK-created notification window. The runner captures that
-window, clicks its actual OK control, requires notification return and plan
-refresh, then applies again successfully. Full literal two-level Undo/Redo
-separates the external actor edit from the font transaction.
+A successful run includes thirteen `case-*.json` receipts, per-row Details
+receipts, ordered `state-*.json`, `requests.jsonl` and original HTTP responses,
+`fixture-result.txt`, `state.json`, saved `input.ass` and copied `final.ass`,
+`font-manifest.json`, `private-font-lifetime.json`, `result.json`, `supervisor.json`,
+logs, five `audit-*.png` originals and `message-1.bmp`. The integrator reviews
+original pixels separately from data assertions.
 
-Variants requires exactly two default safe pins (a BoldOnly style and an
-implicit explicit-font span). An explicit `\b0` span remains review-only until
-Allow replacing explicit overrides is checked; it then supplies the third safe
-pin. Native Apply must set the style Bold field, insert a local `\b1` block,
-and replace the eligible explicit `\b0` with `\b1`. Numeric `\b550` and a
-transformed font span remain report-only and byte-preserved. Full literal
-Undo/Redo verifies the entire document, not only changed text. Reopen confirms
-already-applied fixes do not recur. Invalid owner timing blocks opening audit.
-
-`font_audit.ass.in` is the complete input. The checked-in names/variants and
-stale-before/stale-names/stale-variants expected files are independent complete
-style/event literal oracles. Their entries follow the existing shared wx audit
-contract: variant style pins serialize Bold as `-1`; a missing explicit bit
-is inserted in its own override block immediately before the selected plain
-span; an eligible explicit bit after the target font is replaced in place.
-They were not obtained by executing the candidate implementation or its output.
-The saved final ASS must exactly match the stale-variants literal oracle.
-
-Successful native runs must produce five `audit-*.png` dialog captures, an
-actual `message-1.bmp` stale-error capture, ordered `state-*.json` observations,
-`requests.jsonl` and HTTP response files, `fixture-result.txt`, `state.json`,
-`final.ass`, `font-manifest.json`, `private-font-lifetime.json`, `result.json`,
-`supervisor.json`, and process logs in a fresh build/artifacts run directory.
-Only a completed native run with these artifacts supports a behavioral pass.
-
-## Still unverified boundaries
-
-The original source-lane checkpoint had not yet been compiled or run. It is
-superseded by the dated central verification at this document's opening and
-the [font-audit validation record](gacui-font-audit.md); it is not a current
-blanket absence of compiler/static/native-visual evidence. Font-install/remove
-mid-dialog revalidation and owner teardown while deferred modal completion is
-queued remain unverified. The [migration ledger](gacui-migration-ledger.md#tools-dialogs-scripts-and-export)
-does not renew those runs for a new source/configuration. SDK
-notification windows are the existing process-owned trial substitution for
-message-box creation, still actually displayed and dismissed with native IO;
-no notification result is preprogrammed or auto-accepted. These limits must
-remain distinct from completed integrated native evidence.
+The evidence index is
+`build-gacui-preferences-validation/artifacts/font-audit-safety/final-validation.json`.
+The older 2026-10-08 record is historical; it cannot override the imported
+conservative policy or serve as current acceptance. Font install/remove during
+an open dialog, deferred owner teardown, other DPI/platform configurations and
+accessibility matrices remain unverified. SDK notification creation uses the
+existing owned substitution, but the window is actually displayed, captured and
+dismissed with native IO; no result is preprogrammed or auto-accepted.

@@ -151,7 +151,7 @@ class Fixture final : public INativeControllerListener {
 	GuiToolstripButton *file_menu = nullptr;
 	std::map<std::string, GuiButton *> commands;
 	GuiWindow *hooked = nullptr;
-	int sequence = 0, generation = 0, captures = 0, external_edits = 0;
+	int sequence = 0, generation = 0, captures = 0, external_edits = 0, audit_check_events = 0;
 	bool running = false, observing = false;
 	void Target(std::ostream& out, char const *name, GuiWindow& host, GuiControl *control) {
 		auto *node = control->GetBoundsComposition();
@@ -166,6 +166,11 @@ class Fixture final : public INativeControllerListener {
 			return;
 		hooked = &host;
 		++generation;
+		auto *dialog = editor->GetFontPortabilityAuditDialog();
+		Require(dialog && dialog->GetWindow() == &host, "Observed checklist belongs to a different font audit window");
+		auto *checklist = dynamic_cast<GuiTextList *>(dialog->GetControl("findings"));
+		Require(checklist, "Observed font audit has no native checklist");
+		checklist->ItemChecked.AttachLambda([this](auto *, auto&) { ++audit_check_events; });
 		host.WindowClosed.AttachLambda([this](auto *, auto&) { hooked = nullptr; });
 		host.GetBoundsComposition()->GetEventReceiver()->keyUp.AttachLambda([this, host = &host](auto *, GuiKeyEventArgs& args) {
 			if (args.code == VKEY::KEY_F9 && !args.ctrl && !args.alt && !args.shift && !args.osSuper && !args.handled) {
@@ -203,7 +208,8 @@ class Fixture final : public INativeControllerListener {
 			<< R"(,"message_returned":)" << dialogs.returned << R"(,"message_ok_clicked":)" << dialogs.ok_clicked << R"(,"message_captures":)" << dialogs.captures.size()
 			<< R"(,"external_edits":)" << external_edits << R"(,"menu_open":)" << (menu_open ? "true" : "false") << R"(,"open":)" << (open ? "true" : "false") << R"(,"pending":)" << (dialog && dialog->IsOpen() && !open ? "true" : "false")
 			<< R"(,"geometry_ready":)" << (ready ? "true" : "false") << R"(,"owner_enabled":)" << (owner.GetEnabled() ? "true" : "false")
-			<< R"(,"generation":)" << generation << R"(,"captures":)" << captures << R"(,"revision":)" << document.Revision()
+			<< R"(,"generation":)" << generation << R"(,"captures":)" << captures << R"(,"audit_check_events":)" << audit_check_events << R"(,"revision":)" << document.Revision()
+			<< R"(,"committed_revision":)" << document.CommittedRevision()
 			<< R"(,"can_undo":)" << (document.CanUndo() ? "true" : "false") << R"(,"can_redo":)" << (document.CanRedo() ? "true" : "false")
 			<< R"(,"modified":)" << (document.IsModified() ? "true" : "false") << R"(,"active":)" << document.ActiveRow()
 			<< R"(,"body":)" << Json(Narrow(editor->GetTextEditor()->GetText())) << R"(,"start":)" << Json(Narrow(editor->GetStartEditor()->GetText()))
@@ -240,6 +246,45 @@ class Fixture final : public INativeControllerListener {
 					out << ',';
 				first = false;
 				out << Json(row);
+			}
+			auto const& plan = dialog->Plan();
+			auto const& selection = dialog->Selection();
+			out << R"(],"name_target":)" << Json(plan.options.name_target == FontNameNormalizationTarget::Localized ? "localized" : "english")
+				<< R"(,"allow_explicit":)" << (plan.options.variant.allow_replace_explicit ? "true" : "false")
+				<< R"(,"details_control_text":)" << Json(Narrow(dialog->GetControl("details")->GetText()))
+				<< R"(,"summary_control_text":)" << Json(Narrow(dialog->GetControl("summary")->GetText()))
+				<< R"(,"name_findings":[)";
+			for (std::size_t index = 0; index < plan.names.changes.size(); ++index) {
+				if (index)
+					out << ',';
+				auto const& change = plan.names.changes[index];
+				out << R"({"kind":)" << Json(change.source.kind == FontNameSourceKind::Style ? "style" : "override")
+					<< R"(,"entry_index":)" << change.source.entry_index << R"(,"override_index":)" << change.source.override_index
+					<< R"(,"style":)" << Json(change.source.style) << R"(,"comment":)" << (change.source.comment ? "true" : "false")
+					<< R"(,"current_name":)" << Json(change.current_name) << R"(,"recommended_name":)" << Json(change.recommended_name)
+					<< R"(,"safe":)" << (change.safe_to_apply ? "true" : "false") << R"(,"reason":)" << Json(change.reason_code)
+					<< R"(,"selected":)" << (selection.IsNameSelected(index) ? "true" : "false") << '}';
+			}
+			out << R"(],"variant_findings":[)";
+			for (std::size_t index = 0; index < plan.variants.findings.size(); ++index) {
+				if (index)
+					out << ',';
+				auto const& finding = plan.variants.findings[index];
+				out << R"({"kind":)" << Json(finding.source.kind == FontVariantAuditSourceKind::Style ? "style" : "override")
+					<< R"(,"entry_index":)" << finding.source.entry_index << R"(,"override_index":)" << finding.source.fn_override_index
+					<< R"(,"style":)" << Json(finding.source.style) << R"(,"comment":)" << (finding.source.comment ? "true" : "false")
+					<< R"(,"in_transform":)" << (finding.source.in_transform ? "true" : "false") << R"(,"family":)" << Json(finding.family)
+					<< R"(,"safe":)" << (finding.safe_to_apply ? "true" : "false") << R"(,"reason":)" << Json(finding.reason_code)
+					<< R"(,"selected":)" << (selection.IsVariantSelected(index) ? "true" : "false") << '}';
+			}
+			auto *checklist = dynamic_cast<GuiTextList *>(dialog->GetControl("findings"));
+			Require(checklist, "Font audit findings are not a native checklist");
+			out << R"(],"finding_selected_index":)" << checklist->GetSelectedItemIndex() << R"(,"checklist":[)";
+			for (vint index = 0; index < checklist->GetItems().Count(); ++index) {
+				if (index)
+					out << ',';
+				auto const& item = checklist->GetItems().Get(index);
+				out << R"({"text":)" << Json(Narrow(item->GetText())) << R"(,"checked":)" << (item->GetChecked() ? "true" : "false") << '}';
 			}
 			out << R"(],"controls":{)";
 			first = true;
@@ -354,7 +399,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		Require(file_menu && workspace->MediaCommands().GetMenuItem("tool/font_portability_audit"), "Production File audit menu is absent");
 		int x = 10;
-		for (auto name : {"openNames", "openAll", "openVariants", "undo", "redo", "finish"}) {
+		for (auto name : {"openNames", "openAll", "openVariants", "undo", "redo", "save", "finish"}) {
 			auto *button = new GuiButton(theme::ThemeName::Button);
 			button->SetText(Wide(name));
 			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 850), Size(120, 32)));
@@ -367,7 +412,8 @@ class Fixture final : public INativeControllerListener {
 		commands["openVariants"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("tool/font_variant_audit"); });
 		commands["undo"]->Clicked.AttachLambda([this](auto *, auto&) { editor->Undo(); });
 		commands["redo"]->Clicked.AttachLambda([this](auto *, auto&) { editor->Redo(); });
-		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { document.SaveAs("final.ass"); owner.Close(); });
+		commands["save"]->Clicked.AttachLambda([this](auto *, auto&) { editor->ExecuteCommand("subtitle/save"); });
+		commands["finish"]->Clicked.AttachLambda([this](auto *, auto&) { owner.Close(); });
 		owner.WindowReadyToClose.AttachLambda([this](auto *, auto&) { running = false; editor = nullptr; workspace.reset(); activation.Deactivate(); loader.CancelAndWait(); queue.Flush(); });
 		GetCurrentController()->CallbackService()->InstallListener(this);
 		auto cleanup = agi::make_scope_exit([this] { running = false; GetCurrentController()->CallbackService()->UninstallListener(this); });

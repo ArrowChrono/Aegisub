@@ -44,6 +44,7 @@ class FontPortabilityAuditDialog {
 	}
 	FontPortabilityAuditOptions CurrentOptions() const;
 	FontFamilyCatalog const& CurrentCatalog() const;
+	[[nodiscard]] FontPortabilityAuditPlan BuildPlan() const;
 	void BuildInitialPlan();
 	void RebuildNames();
 	void RebuildVariants();
