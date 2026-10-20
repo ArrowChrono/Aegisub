@@ -20,14 +20,14 @@ function Entry-FailureArtifacts($Exception) {
 }
 function Grid-Observe([string]$Id) {
     $main=Entry-Window (Entry-Tree);$script:gridSequence++
-    $directory=Join-Path $outputPath 'profile/artifacts';$temporary=Join-Path $directory 'workflow.request.tmp';$request=Join-Path $directory 'workflow.request'
-    if(Test-Path $request) {throw 'Previous grid observation request was not consumed.'}
-    [IO.File]::WriteAllText($temporary,"$gridSequence $($main.windowId) grid");[IO.File]::Move($temporary,$request)
+    $directory=Join-Path $outputPath 'profile/artifacts'
+    Entry-SubmitWorkflowObservation $gridSequence $main.windowId -Grid
     $deadline=[Diagnostics.Stopwatch]::StartNew()
     do {
         Check-Process;$tree=Entry-Tree;$path=Join-Path $directory 'workflow.result'
         if(Test-Path $path) {
             $s=[IO.File]::ReadAllText($path)|ConvertFrom-Json
+            if($s.sequence -ne $gridSequence) {throw 'Grid observation published a stale or foreign sequence.'}
             if($s.sequence -eq $gridSequence) {
                 $s|ConvertTo-Json -Depth 22|Set-Content (Join-Path $outputPath ("grid-$gridSequence-$Id.json")) -Encoding utf8NoBOM
                 if(!$s.success -or $s.error -or !$s.grid -or $s.window_id -cne $main.windowId -or $s.process_id -ne $session.Process.Id -or $s.hwnd -ne $session.ValidateEntryWindow($main.windowId)) {throw ('Fresh owned grid observation failed: '+$s.error)}

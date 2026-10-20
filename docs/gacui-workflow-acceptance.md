@@ -53,7 +53,11 @@ unused icon reservation. The owning GacUI template now removes only that
 horizontal reservation while retaining the vertical row floor. The
 [grid workflow record](gacui-grid-column-layout.md#real-entry-workflow-acceptance)
 contains exact case-to-requirement evidence, final regressions, raw failures and
-the still-unresolved unexpected unsaved-dialog/HTTP-timeout observation.
+the initially unresolved unexpected unsaved-dialog/HTTP-timeout observation.
+The follow-up [mailbox ownership acceptance](gacui-entry-persistence.md#observation-mailbox-ownership-after-font-applycancel)
+identifies that observation-protocol defect and its introducing commit,
+preserves the bounded diagnostic failures, and verifies the corrected handoff
+with dirty history, pending timing and continued editing through normal exit.
 This does not establish cross-process column-width restoration, add visual
 tools/highlighting, extend save-error handling or resolve Win32 1175.
 

@@ -64,11 +64,154 @@ an explicitly empty failure inventory and one normal process exit.
 The [grid acceptance record](gacui-grid-column-layout.md#real-entry-workflow-acceptance)
 contains the case matrix, reproduction, source-bound final results and raw
 evidence, including the reproduced numeric-label clipping correction and an
-unresolved font-sequence stability observation. The new read-only `grid`
+font-sequence observation, subsequently diagnosed below. The new read-only `grid`
 observation scope is opt-in; existing observation clients remain compatible.
 This scene adds neither column-width persistence across processes nor save
 exception branches. The old twenty-four-case save/recovery and twelve-case
 provider chains remain independent regressions, not ever-growing grid cases.
+
+## Observation mailbox ownership after font Apply/Cancel
+
+The unexpected **Unsaved subtitle changes** dialog retained from the grid batch
+is an observation-protocol defect, not a demonstrated font Apply/Cancel product
+defect. Commit `2471fe711` introduced both sides of the incompatible lifecycle:
+the trial entry atomically replaces `workflow.result`, while its client keeps
+opening that same previous result during the next request's publication window.
+The grid observer later reused this behavior.
+
+### Trigger chain and evidence
+
+The original `d660ff7d...` failure retains a successful published sequence 37
+and a **complete, successful sequence 38** in `workflow.result.tmp`, already
+reporting the applied font size 20. Thus the font application and observation
+construction finished; the next publication did not. That original artifact
+does not contain the native publication error code or a debugger stack, and
+those missing fields have not been invented retrospectively.
+
+One controlled real-entry reproduction held the old result open using the
+original `File.OpenRead` sharing contract across native font Apply/Cancel and
+the next observation. It reproduced the HTTP timeout and the exact owned
+unsaved dialog. Noninvasive CDB with the matching frozen executable/PDB showed
+`EditorWindow::ConfirmDiscardChanges`, the editor's `WindowClosing` callback,
+native `BeforeClosing` and `MessageBoxW` on the UI thread. This is a real main
+window close transaction, not Preferences Cancel asking to discard the file.
+
+The source completes the chain: failure of the observer's `MoveFileExW`
+publication throws; the existing trial capture timer catch reports the failure
+and calls the main window's `Close`; a dirty document then legitimately enters
+its normal unsaved-changes confirmation. The native modal blocks Controls
+service progress, causing the client's original three-second request timeout.
+The ordinary UI font consumer, Cancel handler and ASS writer are unchanged.
+
+A separate bounded native filesystem experiment reproduced failed
+`MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` publication with an open old
+result and successful publication with no reader. The observed error was **5**,
+not an inferred 32 or 1175. A predeclared two-by-four matrix also rejected a
+sharing-only candidate: on the tested NTFS volume, adding delete sharing did
+not make replacement of the open destination succeed. The final correction
+therefore fixes ownership, rather than relying on broader sharing flags,
+retries or ignoring publication errors. These are observation-file probes,
+not new ASS-save failure branches.
+
+### Corrected single-consumer handoff
+
+`Entry-SubmitWorkflowObservation` is shared by the visual/provider and grid
+clients. Before publishing a new request, it reads and closes the completed
+previous result, verifies its sequence/process/window identity, and consumes
+that mailbox file. A result left by the preceding process is accepted only
+when that exact PID has a recorded normal exit; a live/unknown foreign owner
+is rejected. Only then does it publish the next request. Once a result
+appears, the client requires the exact current sequence; a stale or foreign
+result now fails immediately instead of being polled while the producer tries
+to replace it. Each accepted observation is still archived as case evidence.
+
+The handoff is the same ownership principle already used by native capture
+requests: one outstanding request, no old mailbox reader during publication,
+and no partial result accepted. It is not an extra delay, a retry, a swallowed
+error or a change to save/close protection. `workflow-handoffs.jsonl` records
+the retired sequence and actual result-path absence before every request.
+The trial producer's fail-fast publication and shutdown policy remain intact.
+
+### Real-entry acceptance and bounded diagnostics
+
+The independent `-ObservationWorkflow` scene retains dirty Unicode/non-BMP
+history and a genuine End-time draft through native font Apply/Cancel, then
+checks Cancel-only configuration preservation, continued editing, Undo/Redo,
+normal Save As/Save and normal exit. It requires these six exact ordered cases:
+
+| Requirement | Evidence |
+| --- | --- |
+| Real dirty history, pending timing, complete ASS and UTF-16 bookmark | `EntryObservationDirtyDocumentAndOldSnapshot` |
+| Apply font 15, Cancel Preferences, receive a fresh result in the same main/grid without losing draft/history | `EntryObservationFontApplyCancelUsesFreshHandoff` |
+| Retire the prior sequence before the next request, preserve an independently archived old snapshot and read the fresh live mailbox | `EntryObservationRetiredSnapshotAndFreshMailboxStayDistinct` |
+| Cancel a further unapplied font edit without changing applied font, profile bytes or editor state | `EntryObservationCancelOnlyPreservesDraftAndProfile` |
+| Apply retained timing, save full ASS, continue Unicode editing and Undo/Redo/Save without premature disk changes | `EntryObservationContinuedEditUndoRedoSave` |
+| Normal process exit, final complete ASS and original input byte preservation | `EntryObservationNormalExitAndSourcePreservation` |
+
+The final fixed scene passed **6/6 in 18.110 seconds**, with supervisor exit 0,
+no timeout and one normal entry exit. Raw evidence is under
+`build-gacui/artifacts/entry-observation-accepted-observationworkflow/gacui-entry-persistence-1fc62119d4ab461cbe6127c619bf2e50-profile Ω space/`.
+It includes the mailbox trace, retired snapshot, sequenced grid observations,
+native Controls/input/capture records and complete saved ASS snapshots.
+The evidence index is `build-gacui/entry-observation-evidence/acceptance.json`.
+
+| Related regression | Actual result |
+| --- | --- |
+| `-GridWorkflow` | 10/10, 40.277 seconds, normal exit |
+| `-VisualWorkflow` | 24/24, 63.015 seconds, two normal exits |
+| `-SubtitleProviderWorkflow` | 12/12, 50.225 seconds, two normal exits |
+| Base entry | 31 recorded cases, 57.992 seconds, normal exit including the portable branch |
+| `-GridFont` | Complete existing font scenario, 24.417 seconds, normal exit |
+
+The final mailbox traces contain 14, 64, 83 and 77 requests for the new,
+grid, visual and provider chains respectively, with no old result present
+before any next request. The two restart chains each include one explicitly
+verified exited-owner handoff, not an allowance for arbitrary foreign PIDs.
+
+The diagnostic budget was **three entry launches**, with no reset or unforced
+repeat-until-pass loop. Launch 1 reproduced the defect and captured CDB stacks.
+Launch 2 failed before its first case because live debugger attach delayed a
+Controls request. Launch 3 reached the dirty-state case but its debugger-log
+reader conflicted with the live log writer; its readiness barrier expired.
+A same-PID continuation found that target already gone and did not launch a new
+target. Those two debugger-instrumentation failures remain failures, not product
+reproductions or passes. No further diagnostic entry was launched. The rejected
+sharing-only experiments and all debugger logs also remain in the evidence
+directory; the later acceptance is a distinct post-correction run.
+
+An intermediate visual regression reached 19 cases and then rejected the
+preceding normally exited process's final result. The first identity guard
+was too strict for the existing shared-profile restart contract; the final
+guard above preserves that boundary while still rejecting unknown owners.
+An intermediate provider run stopped before its first case because Preferences
+had no visible `OK` caption at the sampled readiness point. That separate
+readiness failure is retained and is not claimed fixed by mailbox ownership.
+After the protocol correction the complete final provider chain passed; it
+does not prove that the earlier readiness observation cannot recur. The first
+six-case pass (18.272 seconds) and earlier regression results remain indexed,
+rather than being substituted for the final source-bound batch.
+
+Related regressions use the same frozen Windows x64 `RelWithDebInfo` runtime
+from the parent grid batch and the corrected client scripts. No C++ source or
+binary was changed for this fix; concurrent product edits in the working tree
+are excluded from its validation and commit. The tested environment is 120 DPI
+(125%); other platforms, DPI settings and arbitrary multi-consumer access to
+this single-consumer trial mailbox were not validated. The independent
+`File.Replace` Win32 1175 issue remains outside this correction, reproduced with
+unknown root cause.
+
+Reproduce from the repository root with the configured trial entry:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
+  -Executable build-gacui-preferences-validation/RelWithDebInfo/AegisubGac.exe `
+  -ArtifactsRoot build-gacui/artifacts/entry-observation-workflow `
+  -Port 9010 -ObservationWorkflow
+```
+
+The registered serial test is `gacui_entry_observation_workflow_http_smoke`.
+The existing 300-second worker, 310-second supervisor, three-second HTTP and
+325-second CTest deadlines are unchanged.
 
 ## Real-entry subtitle-provider editing workflow
 

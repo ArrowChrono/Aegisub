@@ -27,6 +27,27 @@ function Entry-Request([string]$Operation,[string]$WindowId='',[string]$Command=
     } finally {if($response) {$response.Dispose()}}
 }
 function Entry-Tree {return (Entry-Request 'Controls') | ConvertFrom-Json}
+function Entry-SubmitWorkflowObservation([long]$Sequence,[string]$WindowId,[switch]$Grid) {
+    $directory=Join-Path $outputPath 'profile/artifacts'
+    $temporary=Join-Path $directory 'workflow.request.tmp';$request=Join-Path $directory 'workflow.request';$response=Join-Path $directory 'workflow.result'
+    if((Test-Path -LiteralPath $request) -or (Test-Path -LiteralPath $temporary)) {throw 'Previous workflow observation request was not consumed.'}
+    $retired=$null;$retiredProcess=$null;$retiredExited=$false
+    if(Test-Path -LiteralPath $response) {
+        $previous=[IO.File]::ReadAllText($response)|ConvertFrom-Json
+        $sameProcess=$previous.process_id -eq $session.Process.Id
+        $priorExits=@($result.launches|Where-Object {$_.process_id -eq $previous.process_id -and $_.exit_code -eq 0})
+        if($previous.sequence -ne $Sequence-1 -or (!$sameProcess -and $priorExits.Count -ne 1) -or ($sameProcess -and $previous.window_id -cne $WindowId)) {throw 'Previous workflow result differs from the completed owned request.'}
+        $retired=$previous.sequence
+        $retiredProcess=$previous.process_id;$retiredExited=!$sameProcess
+        Remove-Item -LiteralPath $response
+    }
+    $resultPresent=Test-Path -LiteralPath $response
+    [ordered]@{request_sequence=$Sequence;retired_sequence=$retired;retired_process_id=$retiredProcess;retired_owner_exited=$retiredExited;process_id=$session.Process.Id;window_id=$WindowId;result_exists_before_request=$resultPresent}|ConvertTo-Json -Compress|Add-Content (Join-Path $outputPath 'workflow-handoffs.jsonl') -Encoding utf8NoBOM
+    if($resultPresent) {throw 'Workflow result ownership was not handed back before the next request.'}
+    $scope=if($Grid){' grid'}else{''}
+    [IO.File]::WriteAllText($temporary,"$Sequence $WindowId$scope")
+    [IO.File]::Move($temporary,$request)
+}
 function Entry-Wait([scriptblock]$Predicate,[switch]$Starting) {
     $deadline=[Diagnostics.Stopwatch]::StartNew()
     do {

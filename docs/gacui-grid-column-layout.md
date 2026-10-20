@@ -188,9 +188,12 @@ All exploratory results remain under
   its original three-second deadline. Native failure inventory showed an owned
   visible **Unsaved subtitle changes** dialog and a disabled main window, but
   the requested input log contained no main-window close. The process was alive
-  and font 15 had persisted. **This stability observation is not fixed and its
-  root cause is unknown.** A later draft-bearing final scene did not reproduce
-  it; that is not evidence that it cannot recur. Optional failure-only
+  and font 15 had persisted. At the end of the initial grid batch its root cause
+  was unknown; a later passing scene did not establish a fix. The subsequent
+  [observation-mailbox investigation](gacui-entry-persistence.md#observation-mailbox-ownership-after-font-applycancel)
+  reproduced the publication/read overlap, captured the actual main-close
+  confirmation in CDB and corrected the client handoff introduced in
+  `2471fe711`, without changing the font product code. Optional failure-only
   noninvasive stack collection uses `AEGISUB_GRID_FAILURE_CDB`, remains bounded
   and cannot convert a failed scene to a pass. No stack was captured for this
   earlier failure.

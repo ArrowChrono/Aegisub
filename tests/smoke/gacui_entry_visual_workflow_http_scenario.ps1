@@ -11,10 +11,7 @@ function Visual-Observe([string]$Id) {
     $tree=Entry-Tree;$main=Entry-Window $tree
     $script:workflowSequence++
     $directory=Join-Path $outputPath 'profile/artifacts'
-    $temporary=Join-Path $directory 'workflow.request.tmp';$request=Join-Path $directory 'workflow.request'
-    if(Test-Path -LiteralPath $request) {throw 'Previous workflow request was not consumed.'}
-    [IO.File]::WriteAllText($temporary,"$workflowSequence $($main.windowId)")
-    [IO.File]::Move($temporary,$request)
+    Entry-SubmitWorkflowObservation $workflowSequence $main.windowId
     $deadline=[Diagnostics.Stopwatch]::StartNew()
     do {
         Check-Process
@@ -22,6 +19,7 @@ function Visual-Observe([string]$Id) {
         $path=Join-Path $directory 'workflow.result'
         if(Test-Path -LiteralPath $path) {
             $sample=[IO.File]::ReadAllText($path) | ConvertFrom-Json
+            if($sample.sequence -ne $workflowSequence) {throw 'Workflow observation published a stale or foreign sequence.'}
             if($sample.sequence -eq $workflowSequence) {
                 $sample | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $outputPath ("observation-$workflowSequence-$Id.json")) -Encoding utf8NoBOM
                 if(!$sample.success -or $sample.error -or $sample.window_id -cne $main.windowId -or
