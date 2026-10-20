@@ -1536,6 +1536,75 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorNextLineButtonCommitsDraftAndAdvances");
 	}
 
+	void EditorStructuralCommandsRespectSelectionDraftAndTextInput() {
+		Open("style-toggle.ass");
+		PumpCompletion();
+		auto const click_row = [&](int row, bool ctrl = false) {
+			GuiItemMouseEventArgs args(editor->GetGrid()->GetBoundsComposition());
+			args.itemIndex = row;
+			args.left = true;
+			args.ctrl = ctrl;
+			editor->GetGrid()->ItemLeftButtonDown.Execute(args);
+		};
+		click_row(0);
+		auto const revision = ui_document.Revision();
+		auto const committed_revision = ui_document.CommittedRevision();
+		auto const first_id = ui_document.ActiveLine()->Id;
+		for (auto const *name : {"edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks", "grid/swap"}) {
+			Require(editor->QueryCommand(name).exists && !editor->QueryCommand(name).enabled,
+					"A structural command was missing or enabled for only one selected row");
+			Require(editor->ExecuteCommand(name) && ui_document.Revision() == revision && !ui_document.CanUndo(),
+					"A rejected structural command changed the document or its history");
+		}
+		auto *body = editor->GetTextEditor();
+		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus the body for native Select All");
+		aegisub::gacui::smoke::OwnedKeyIo(*window).Run(L"!KeyPress:Ctrl+A");
+		Require(ui_document.SelectedRows() == std::vector<int>{0} && ui_document.Revision() == revision &&
+					body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, body->GetText().Length()),
+				"Native body Ctrl-A selected subtitle rows or failed to select its text");
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetGrid()->GetFocusableComposition()), "Cannot focus the grid for row Select All");
+		aegisub::gacui::smoke::OwnedKeyIo(*window).Run(L"!KeyPress:Ctrl+A");
+		Require(ui_document.SelectedRows() == std::vector<int>({0, 1, 2}) && ui_document.ActiveLine()->Id == first_id &&
+					ui_document.Revision() == revision + 1 && ui_document.CommittedRevision() == committed_revision &&
+					!ui_document.CanUndo() && !ui_document.CanRedo() && !ui_document.IsModified(),
+				"Grid Ctrl-A did not select every source row while preserving the active row and clean history");
+		Require(!editor->QueryCommand("grid/swap").enabled && editor->QueryCommand("edit/line/join/with_line_breaks").enabled,
+				"Swap or Join used the wrong selected-row count guard");
+		click_row(0);
+		click_row(2, true);
+		auto const third_id = ui_document.ActiveLine()->Id;
+		Require(editor->ExecuteCommand("grid/swap") && ui_document.QueryRows(0, 3).rows.front().text == "Third row" &&
+					ui_document.ActiveLine()->Id == third_id && ui_document.SelectedRows() == std::vector<int>({0, 2}),
+				"Swap did not preserve source selection and active identity across a noncontiguous reorder");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveLine()->Id == third_id && ui_document.ActiveRow() == 2 && !ui_document.IsModified(),
+				"Swap Undo did not restore the source selection and clean checkpoint");
+		Click(EditorAction::Redo);
+		Click(EditorAction::Undo);
+		click_row(2);
+		std::string const split_text = "甲\xc2\xa0乙\t🌏";
+		SetBody(split_text);
+		editor->GetStartEditor()->SetText(L"0:00:07.50");
+		Require(editor->HasDraft() && ui_document.TimingRange(2)->first == 7000,
+				"The pending split timing was committed before the structural operation");
+		Require(editor->ExecuteCommand("edit/line/split/by_whitespace") && ui_document.RowCount() == 5 &&
+					ui_document.ActiveLine()->Id == third_id && ui_document.SelectedRows() == std::vector<int>({2, 3, 4}) && !editor->HasDraft(),
+				"Unicode splitting did not reset the pending timing, preserve the active source or select every fragment");
+		auto const split_rows = ui_document.QueryRows(2, 3).rows;
+		Require(split_rows[0].text == "甲" && split_rows[1].text == "乙" && split_rows[2].text == "🌏" &&
+					ui_document.TimingRange(2)->first == 7000 && ui_document.TimingRange(3) == ui_document.TimingRange(2) &&
+					ui_document.TimingRange(4) == ui_document.TimingRange(2),
+				"Unicode whitespace fragments lost their exact text or original timing");
+		Click(EditorAction::Undo);
+		Require(ui_document.RowCount() == 3 && ui_document.ActiveText() == split_text && ui_document.SelectedRows() == std::vector<int>{2},
+				"A single split Undo did not restore its selected original and live body");
+		Click(EditorAction::Redo);
+		Require(ui_document.RowCount() == 5 && ui_document.ActiveLine()->Id == third_id,
+				"Split Redo did not restore the fragment transaction and original active identity");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorStructuralCommandsRespectSelectionDraftAndTextInput");
+	}
+
 	// wx hands Enter in the dialogue body to create-and-advance and leaves the
 	// line break to a typed \N, so the key has to reach the hotkey table while
 	// every single-line field keeps its own Enter commit.
@@ -1885,7 +1954,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		window = std::make_unique<GuiWindow>(vl::presentation::theme::ThemeName::Window);
 		window->SetText(L"AegisubGac editor smoke");
 		window->SetClientSize(Size(960, 640));
-		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, nullptr, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
+		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, nullptr, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Grid":{"subtitle/select/all":["Ctrl-A"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
 				AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges();
@@ -1901,6 +1970,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorDurationFieldMovesEachSelectedRowEnd();
 				EditorShowOriginalRowEditsAndRestoresTheInitialText();
 				EditorNextLineButtonCommitsDraftAndAdvances();
+				EditorStructuralCommandsRespectSelectionDraftAndTextInput();
 				EditorEnterInBodyCreatesAndAdvances();
 				AssSyntaxProjectionPreservesDocumentAndRendersColors();
 				EditorColorButtonAppliesThroughThePicker();

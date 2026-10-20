@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -1439,6 +1440,98 @@ bool SubtitleDocument::DuplicateSelectedLines() {
 	return true;
 }
 
+bool SubtitleDocument::JoinSelectedLines(subtitle_edit_ops::JoinMode mode) {
+	if (selected_rows.size() < 2)
+		return false;
+	RetireFontPreview();
+	auto *first = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(selected_rows.front())]);
+	AssDialogue prepared(static_cast<AssDialogueBase const&>(*first));
+	std::vector<AssDialogue *> selection{&prepared};
+	selection.reserve(selected_rows.size());
+	std::set<AssDialogue *> removed;
+	for (std::size_t index = 1; index < selected_rows.size(); ++index) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(selected_rows[index])]);
+		selection.push_back(line);
+		removed.insert(line);
+	}
+	subtitle_edit_ops::JoinSelectionIntoFirst(selection, mode);
+	int const previous_active_id = ActiveLine() ? ActiveLine()->Id : -1;
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	auto deleted = subtitle_editor_ops::DeleteSelectedLines(file->Events, removed);
+	first->Text = prepared.Text;
+	first->End = prepared.End;
+	RebuildRows();
+	active_row = first->Row;
+	anchor_row = active_row;
+	selected_rows.assign(1, active_row);
+	text_selection = {};
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL,
+				 mode == subtitle_edit_ops::JoinMode::Karaoke ? _("join as karaoke") : _("join lines"));
+	if (previous_active_id != first->Id)
+		active_line_changed();
+	return true;
+}
+
+bool SubtitleDocument::SplitSelectedLinesByWhitespace() {
+	if (selected_rows.empty())
+		return false;
+	RetireFontPreview();
+	struct PreparedSplit {
+		AssDialogue *line;
+		AssDialogueBase first;
+		std::vector<std::unique_ptr<AssDialogue>> fragments;
+	};
+	std::vector<PreparedSplit> prepared;
+	prepared.reserve(selected_rows.size());
+	std::size_t fragment_count = 0;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+		auto parts = subtitle_edit_ops::SplitTextByWhitespace(line->Text.get());
+		if (parts.size() < 2)
+			continue;
+		if (parts.size() - 1 > static_cast<std::size_t>(std::numeric_limits<int>::max()) - rows.size() - fragment_count)
+			throw std::length_error(_("Subtitle document has too many rows"));
+		fragment_count += parts.size() - 1;
+		auto& split = prepared.emplace_back(PreparedSplit{.line = line, .first = static_cast<AssDialogueBase const&>(*line)});
+		split.first.Text = std::move(parts.front());
+		split.fragments.reserve(parts.size() - 1);
+		for (std::size_t index = 1; index < parts.size(); ++index) {
+			auto fragment = std::make_unique<AssDialogue>(*line);
+			SubtitleGridFolding::StripMarkers(*file, *fragment);
+			fragment->Text = std::move(parts[index]);
+			split.fragments.push_back(std::move(fragment));
+		}
+	}
+	if (prepared.empty())
+		return false;
+	rows.reserve(rows.size() + fragment_count);
+	selected_rows.reserve(selected_rows.size() + fragment_count);
+	auto bookmark = CaptureBookmark();
+	bookmark.selected_line_ids.reserve(bookmark.selected_line_ids.size() + fragment_count);
+	auto const *anchor = anchor_row < 0 ? nullptr : rows[static_cast<std::size_t>(anchor_row)];
+	for (auto const& split : prepared) {
+		for (auto const& fragment : split.fragments)
+			bookmark.selected_line_ids.push_back(fragment->Id);
+		if (split.line->Id == bookmark.active_line_id)
+			bookmark.insertion_point = bookmark.selection_start = bookmark.selection_end = 0;
+	}
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	for (auto& split : prepared) {
+		auto position = std::next(file->Events.iterator_to(*split.line));
+		for (auto& fragment : split.fragments) {
+			file->Events.insert(position, *fragment);
+			fragment.release();
+		}
+		static_cast<AssDialogueBase&>(*split.line) = std::move(split.first);
+	}
+	RestoreBookmark(bookmark);
+	anchor_row = anchor ? anchor->Row : -1;
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL, _("split lines by whitespace"));
+	return true;
+}
+
 subtitle_clipboard::Data SubtitleDocument::CopySelectedLines(agi::vfr::Framerate const& fps) {
 	if (selected_rows.empty())
 		return {};
@@ -1547,6 +1640,24 @@ bool SubtitleDocument::MoveSelectedLines(bool up) {
 	RestoreBookmark(bookmark);
 	anchor_row = anchor ? anchor->Row : -1;
 	RecordChange({}, AssFile::COMMIT_ORDER, _("move lines"));
+	return true;
+}
+
+bool SubtitleDocument::SwapSelectedLines() {
+	if (selected_rows.size() != 2)
+		return false;
+	RetireFontPreview();
+	std::set<AssDialogue *> selection;
+	for (int row : selected_rows)
+		selection.insert(const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]));
+	auto const bookmark = CaptureBookmark();
+	auto const *anchor = anchor_row < 0 ? nullptr : rows[static_cast<std::size_t>(anchor_row)];
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	subtitle_grid_ops::SwapSelection(selection);
+	RestoreBookmark(bookmark);
+	anchor_row = anchor ? anchor->Row : -1;
+	RecordChange({}, AssFile::COMMIT_ORDER, _("swap lines"));
 	return true;
 }
 
@@ -1868,6 +1979,16 @@ void SubtitleDocument::ApplySelection(subtitle_grid_selection_policy::SelectionP
 		if (active_changed)
 			active_line_changed();
 	}
+}
+
+void SubtitleDocument::SelectAllLines() {
+	if (!file)
+		return;
+	std::vector<int> selection;
+	selection.reserve(rows.size());
+	for (int row = 0; row < RowCount(); ++row)
+		selection.push_back(row);
+	ApplySelection({.handled = true, .set_selection = true, .anchor_row = anchor_row, .selected_rows = std::move(selection)});
 }
 
 subtitle_grid_selection_policy::SelectionPlan SubtitleDocument::SelectMouse(

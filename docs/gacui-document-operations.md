@@ -6,14 +6,17 @@ canonical current inventory and priority index; its
 includes older unported commands as well as
 [recent exp increments](gacui-migration-ledger.md#recent-exp-increments).
 This topic retains the operation contracts, historical failures and acceptance
-below. The current source audit is `a69b80fc5`; no new runtime/test run was made
-for this documentation reconciliation.
+below. The source-only reconciliation baseline was `a69b80fc5`. The subsequent
+[core structural-editing batch](gacui-structural-editing.md), based on
+`1ef4b9d43`, owns its separate implementation and validation receipts.
 
 Gac has six sort keys (Start, End, Style, Actor, Effect and Layer), not the four
 additional Text, Stripped Text, raw-length and rendered-character-count keys.
 All four Join modes (concatenate, keep first, karaoke and ASS line breaks),
-Swap, row Select All, frame/cursor splits, whitespace split and Recombine
-remain missing Gac commands. Selection history and wx return-anchor behavior
+Swap, whole-document row Select All and Unicode-whitespace split now use the
+existing source identities, shared helpers, history and folding owner through
+real default Subtitle menu entries. Frame/cursor splits and Recombine remain
+missing Gac commands. Selection history and wx return-anchor behavior
 are separate older gaps; the live Shift-selection anchor described below does
 not implement them. [Folded grid](gacui-folded-grid.md) is implemented by
 `a69b80fc5` with scoped Windows 125% acceptance, not a remaining row-projection

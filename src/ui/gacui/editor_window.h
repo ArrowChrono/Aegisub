@@ -490,6 +490,10 @@ class EditorWindow {
 	bool InsertLine(bool before);
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
+	bool JoinSelectedLines(subtitle_edit_ops::JoinMode mode);
+	bool SwapSelectedLines();
+	bool SplitSelectedLinesByWhitespace();
+	bool SelectAllLines();
 	bool CopyLines();
 	bool CutLines();
 	bool PasteLines();

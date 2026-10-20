@@ -11,6 +11,7 @@
 #include "ass_io_core.h"
 #include "ass_style.h"
 #include "subtitle_grid_folding.h"
+#include "subtitle_edit_ops.h"
 #include "include/aegisub/audio_player.h"
 #include "options.h"
 #include "ui/gacui/composited_video_surface.h"
@@ -250,11 +251,29 @@ void RowOrderFixtures() {
 	AssWriteOptions options;
 	options.write_extradata = true;
 	WriteAssFileForCore(&folded, "row-order-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
+	auto joining = ReadAssFileForCore("row-order.ass", "UTF-8");
+	joining.Events.front().End = 4000;
+	WriteAssFileForCore(&joining, "row-join.ass", agi::vfr::Framerate(), "UTF-8", options);
 	std::ofstream overlay("row-order-overlay.ass", std::ios::binary);
 	overlay << header
 			<< "Dialogue: 0,0:00:01.00,0:00:06.00,Default,Zulu,0,0,0,,{\\an7\\pos(40,40)\\bord0\\shad0\\1c&H0000FF&\\p1}m 0 0 l 80 0 80 60 0 60\n"
 			<< "Dialogue: 0,0:00:01.00,0:00:06.00,Default,Alpha,0,0,0,,{\\an7\\pos(40,40)\\bord0\\shad0\\1c&HFF0000&\\p1}m 0 0 l 80 0 80 60 0 60\n";
 	Require(static_cast<bool>(overlay), "Cannot write order-sensitive vector subtitle fixture");
+	std::ofstream whitespace("row-whitespace.ass", std::ios::binary);
+	whitespace << header
+			   << "Comment: 3,0:00:03.00,0:00:08.00,StyleA,Words,11,12,13,kept, \tAlpha\xC2\xA0"
+				  "Beta\xE3\x80\x80{\\i1}G\\Ntail \t\n"
+			   << "Dialogue: 4,0:00:01.00,0:00:06.00,StyleB,Blank,21,22,23,blank, \t \n"
+			   << "Dialogue: 5,0:00:02.00,0:00:07.00,Default,Other,31,32,33,other,{\\b1}X\xE2\x80\xAFY\n"
+			   << "Dialogue: 6,0:00:04.00,0:00:09.00,StyleA,Active,41,42,43,active,solo\n"
+			   << "Dialogue: 7,0:00:05.00,0:00:10.00,StyleB,Escape,51,52,53,escape, \\N \n";
+	Require(static_cast<bool>(whitespace), "Cannot write Unicode-whitespace fixture");
+	whitespace.close();
+	auto split_fold = ReadAssFileForCore("row-whitespace.ass", "UTF-8");
+	auto split_data = split_fold.AddExtradata("document-ops-test", "keep payload");
+	split_fold.Events.front().ExtradataIds = std::vector<uint32_t>{split_data};
+	Require(split_fold.Folding().Create(split_fold, 0, 1, true), "Cannot prepare split fold boundaries");
+	WriteAssFileForCore(&split_fold, "row-whitespace-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
 }
 
 std::vector<LineState> Reordered(std::vector<LineState> const& original, std::array<int, 6> const& order) {
@@ -561,6 +580,10 @@ class DocumentOpsSmoke {
 	void ModelDuplicate();
 	void ModelMove();
 	void ModelSort();
+	void ModelJoin();
+	void ModelSwap();
+	void ModelSelectAll();
+	void ModelWhitespaceSplit();
 	void RowMenuAndGuards();
 	void ReorderMedia();
 
@@ -1240,6 +1263,139 @@ void DocumentOpsSmoke::ModelSort() {
 	Pass("DocumentSortUsesStableKeysAndSelectedRunScope");
 }
 
+void DocumentOpsSmoke::ModelJoin() {
+	using aegisub::subtitle_edit_ops::JoinMode;
+	constexpr std::array modes{JoinMode::Concatenate, JoinMode::KeepFirst, JoinMode::Karaoke, JoinMode::WithLineBreaks};
+	constexpr std::array texts{"order-0 order-1 order-5", "order-0", R"({\k100}order-0{\k500}order-1{\k100}order-5)", R"(order-0\Norder-1\Norder-5)"};
+	SubtitleDocument absent;
+	Require(!absent.JoinSelectedLines(JoinMode::Concatenate) && absent.Revision() == 0, "Absent-document Join created history");
+	for (std::size_t mode = 0; mode < modes.size(); ++mode) {
+		SubtitleDocument model;
+		model.Load("row-join.ass");
+		auto original = Lines(model);
+		auto revision = model.Revision();
+		Require(!model.JoinSelectedLines(modes[mode]) && model.Revision() == revision && !model.CanUndo(), "Singleton Join changed content or history");
+		SelectRows(model, {0, 1, 5}, 4);
+		SubtitleTextSelection caret{.insertion_point = 4, .selection_start = 1, .selection_end = 4};
+		model.SetTextSelection(caret);
+		revision = model.Revision();
+		auto merged = original[0];
+		merged.text = texts[mode];
+		merged.end = 6000;
+		auto expected = std::vector<LineState>{merged, original[2], original[3], original[4]};
+		Require(model.JoinSelectedLines(modes[mode]) && Lines(model) == expected && model.Revision() == revision + 1 && model.IsModified(), "Join changed first-row start/metadata/identity, retained removed rows or used the wrong text mode");
+		Bookmark(model, 0, {0});
+		auto path = "joined-" + std::to_string(mode) + ".ass";
+		model.SaveAs(path);
+		SubtitleDocument disk;
+		disk.Load(path);
+		auto persisted = Lines(disk);
+		Require(persisted.size() == expected.size(), "Join save/reopen lost rows");
+		for (std::size_t row = 0; row < persisted.size(); ++row)
+			persisted[row].id = expected[row].id;
+		Require(persisted == expected && model.Undo() && Lines(model) == original && model.IsModified() && !model.CanUndo(), "Join persistence or one-step Undo changed content");
+		Bookmark(model, 4, {0, 1, 5}, caret);
+		Require(model.Redo() && Lines(model) == expected && !model.IsModified(), "Join Redo lost the first ID or saved checkpoint");
+		Bookmark(model, 0, {0});
+	}
+	Pass("DocumentJoinModesRetainFirstIdentityFieldsAndSharedHistory");
+}
+
+void DocumentOpsSmoke::ModelSwap() {
+	SubtitleDocument model;
+	Require(!model.SwapSelectedLines() && model.Revision() == 0, "Absent-document Swap created history");
+	model.Load("row-order-fold.ass");
+	auto original = Lines(model);
+	auto revision = model.Revision();
+	Require(!model.SwapSelectedLines() && model.Revision() == revision && !model.CanUndo(), "Singleton Swap changed content or history");
+	SelectRows(model, {0, 4}, 4);
+	SubtitleTextSelection caret{.insertion_point = 4, .selection_start = 1, .selection_end = 4};
+	model.SetTextSelection(caret);
+	auto expected = original;
+	std::swap(expected[0], expected[4]);
+	revision = model.Revision();
+	Require(model.SwapSelectedLines() && Lines(model) == expected && model.Revision() == revision + 1 && model.FoldGroups().empty(), "Swap did not move exact source identities or repair broken fold boundaries");
+	Bookmark(model, 0, {0, 4}, caret);
+	Require(model.Undo() && Lines(model) == original && model.FoldGroups().size() == 1 && model.FoldGroups()[0].collapsed && !model.IsModified(), "Swap Undo did not restore IDs and collapsed fold markers");
+	Bookmark(model, 4, {0, 4}, caret);
+	Require(model.Redo() && Lines(model) == expected && model.FoldGroups().empty(), "Swap Redo changed row identity or fold repair");
+	Bookmark(model, 0, {0, 4}, caret);
+	SelectRows(model, {0, 2, 4}, 2);
+	revision = model.Revision();
+	Require(!model.SwapSelectedLines() && Lines(model) == expected && model.Revision() == revision, "Swap accepted more than exactly two source rows");
+	Pass("DocumentSwapMovesTwoSourceIdsAndRestoresFoldedHistory");
+}
+
+void DocumentOpsSmoke::ModelSelectAll() {
+	SubtitleDocument model;
+	model.SelectAllLines();
+	Require(model.Revision() == 0 && model.SelectedRows().empty(), "Absent-document Select All changed state");
+	model.Load("row-order-fold.ass");
+	model.SelectMouse(2);
+	model.SelectMouse(4, {.shift = true});
+	auto const original = Lines(model);
+	auto const revision = model.Revision();
+	auto const committed = model.CommittedRevision();
+	SubtitleTextSelection caret{.insertion_point = 4, .selection_start = 1, .selection_end = 4};
+	model.SetTextSelection(caret);
+	int selected = 0;
+	agi::signal::Connection connection = model.AddSelectedSetChangedListener([&] { ++selected; });
+	model.SelectAllLines();
+	Require(model.SelectedRows() == std::vector<int>{0, 1, 2, 3, 4, 5} && model.ActiveRow() == 4 && model.AnchorRow() == 2 && model.TextSelection().selection_start == 1 && model.TextSelection().selection_end == 4 && model.DisplayRowCount() == 5 && model.FoldGroups()[0].collapsed, "Select All omitted a hidden source row or changed live active/anchor/caret/folds");
+	Require(Lines(model) == original && model.Revision() == revision + 1 && model.CommittedRevision() == committed && !model.IsModified() && !model.CanUndo() && selected == 1, "Select All edited content/history or failed to publish selection once");
+	model.SelectAllLines();
+	Require(model.Revision() == revision + 1 && selected == 1, "Repeated Select All published a spurious edit");
+	Pass("DocumentSelectAllIncludesHiddenSourcesWithoutContentHistory");
+}
+
+void DocumentOpsSmoke::ModelWhitespaceSplit() {
+	SubtitleDocument model;
+	Require(!model.SplitSelectedLinesByWhitespace() && model.Revision() == 0, "Absent-document whitespace split created history");
+	model.Load("row-whitespace.ass");
+	auto original = Lines(model);
+	SelectRows(model, {1, 3, 4}, 3);
+	auto revision = model.Revision();
+	Require(!model.SplitSelectedLinesByWhitespace() && Lines(model) == original && model.Revision() == revision && !model.CanUndo(), "Whitespace-only/single-token/ASS escape rows were trimmed or split");
+	model.Load("row-whitespace-fold.ass");
+	original = Lines(model);
+	Require(model.ApplyVisualSelection({0, 1, 2, 4}, 3), "Could not prepare hidden-source split selection");
+	SubtitleTextSelection caret{.insertion_point = 3, .selection_start = 1, .selection_end = 3};
+	model.SetTextSelection(caret);
+	revision = model.Revision();
+	Require(model.SplitSelectedLinesByWhitespace() && model.RowCount() == 8 && model.Revision() == revision + 1, "Unicode whitespace split did not insert exactly the nonempty fragments in one transaction");
+	auto after = Lines(model);
+	constexpr std::array sources{0, 0, 0, 1, 2, 2, 3, 4};
+	constexpr std::array texts{"Alpha", "Beta", R"({\i1}G\Ntail)", "", R"({\b1}X)", "Y", "", ""};
+	for (std::size_t row = 0; row < after.size(); ++row) {
+		auto expected = original[sources[row]];
+		expected.id = after[row].id;
+		if (sources[row] == 0 || sources[row] == 2)
+			expected.text = texts[row];
+		Require(after[row] == expected, "Whitespace split changed fragment timing/metadata or UTF-8/ASS text bytes");
+		for (std::size_t previous = 0; previous < row; ++previous)
+			Require(after[row].id != after[previous].id, "Whitespace fragments share a dialogue identity");
+	}
+	for (auto const [row, source] : std::array<std::pair<int, int>, 5>{{{0, 0}, {3, 1}, {4, 2}, {6, 3}, {7, 4}}})
+		Require(after[row].id == original[source].id, "Whitespace split replaced an original dialogue identity");
+	for (int row : {1, 2, 5})
+		Require(std::ranges::none_of(original, [&](auto const& line) { return line.id == after[row].id; }), "Whitespace fragment reused an original ID");
+	Bookmark(model, 6, {0, 1, 2, 3, 4, 5, 7}, caret);
+	auto const groups = model.FoldGroups();
+	Require(groups.size() == 1 && groups[0].start == 0 && groups[0].end == 3 && groups[0].collapsed, "Whitespace fragments cloned fold markers or failed to remain inside original boundaries");
+	auto line = model.ReadOnlyFile()->Events.begin();
+	for (int row = 0; row <= 2; ++row, ++line) {
+		auto const extra = model.ReadOnlyFile()->GetExtradata(line->ExtradataIds);
+		Require(std::ranges::any_of(extra, [](auto const& entry) { return entry.key == "document-ops-test" && entry.value == "keep payload"; }), "Whitespace fragment discarded unrelated extradata");
+		if (row != 0)
+			Require(extra.size() == 1, "Fresh whitespace fragment retained copied fold markers");
+	}
+	Require(model.Undo() && Lines(model) == original && !model.IsModified() && !model.CanUndo(), "Whitespace split Undo failed to restore all source fields once");
+	Bookmark(model, 3, {0, 1, 2, 4}, caret);
+	Require(model.Redo() && Lines(model) == after && model.FoldGroups()[0].end == 3, "Whitespace split Redo lost fragment IDs or fold membership");
+	Bookmark(model, 6, {0, 1, 2, 3, 4, 5, 7}, caret);
+	Pass("DocumentWhitespaceSplitPreservesUnicodeMetadataIdsAndFolding");
+}
+
 void DocumentOpsSmoke::RowMenuAndGuards() {
 	for (auto key : SortKeys)
 		for (bool selected_only : {false, true})
@@ -1423,6 +1579,10 @@ void DocumentOpsSmoke::Run() {
 			ModelDuplicate();
 			ModelMove();
 			ModelSort();
+			ModelJoin();
+			ModelSwap();
+			ModelSelectAll();
+			ModelWhitespaceSplit();
 			RowMenuAndGuards();
 			ReorderMedia();
 			Require(errors.size() == 2 && dialogs->decisions.empty(), "Document smoke emitted an unexpected error or skipped a scripted dirty-document prompt");

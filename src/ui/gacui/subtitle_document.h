@@ -7,6 +7,7 @@
 #include "presentation/presentation_contract.h"
 #include "presentation/subtitle_grid_display.h"
 #include "subtitle_clipboard.h"
+#include "subtitle_edit_ops.h"
 #include "subtitle_grid_folding.h"
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
@@ -357,6 +358,8 @@ class SubtitleDocument {
 	bool InsertLine(bool before);
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
+	bool JoinSelectedLines(subtitle_edit_ops::JoinMode mode);
+	bool SplitSelectedLinesByWhitespace();
 	// Clipboard transport belongs to the host. Copy has no history/content
 	// effects; Paste inserts before active, or at end of a loaded empty file.
 	[[nodiscard]] subtitle_clipboard::Data CopySelectedLines(agi::vfr::Framerate const& fps);
@@ -372,10 +375,12 @@ class SubtitleDocument {
 	// the existing history bookmark's active-row anchor fallback.
 	// No-op reorders leave history, dirty state and revision unchanged.
 	bool MoveSelectedLines(bool up);
+	bool SwapSelectedLines();
 	bool SortLines(SubtitleSortKey key, bool selected_only);
 	bool ApplyScriptProperties(SubtitleScriptProperties const& properties);
 	std::size_t SelectLines(SearchReplaceSettings const& settings, bool invert, bool dialogue, bool comments, SelectLinesAction action);
 	void SelectVisibleLines(int frame, agi::vfr::Framerate const& fps);
+	void SelectAllLines();
 	[[nodiscard]] AssDialogue const *SpellCheckLine(int row) const;
 	bool ApplySpellCheckReplacement(presentation::Revision expected_revision, int expected_line_id,
 		std::string const& expected_text, std::size_t start, std::size_t length, std::string const& replacement,

@@ -252,9 +252,17 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="subtitleMoveDown" Text-bind="self.Localize(&quot;Move line down&quot;)" Alt="" AutoSelection="false" ShortcutText="Alt-Down"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="subtitleCheckFonts" Text-bind="self.Localize(&quot;Check fonts for missing glyphs...&quot;)" Alt="" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound5" Text-bind="self.Localize(&quot;Join Lines&quot;)" Alt="J" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound6" Text-bind="self.Localize(&quot;Swap Lines&quot;)" Alt="" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="subtitleUnbound7" Text-bind="self.Localize(&quot;Select All&quot;)" Alt="A" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="subtitleSplitWhitespace" Text-bind="self.Localize(&quot;Split lines by whitespace&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleJoin" Text-bind="self.Localize(&quot;Join Lines&quot;)" Alt="J">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="subtitleJoinConcatenate" Text-bind="self.Localize(&quot;Concatenate&quot;)" Alt="C" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleJoinLineBreaks" Text-bind="self.Localize(&quot;With \\N&quot;)" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleJoinKeepFirst" Text-bind="self.Localize(&quot;Keep First&quot;)" Alt="F" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleJoinKaraoke" Text-bind="self.Localize(&quot;As Karaoke&quot;)" Alt="K" AutoSelection="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="subtitleSwap" Text-bind="self.Localize(&quot;Swap Lines&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleSelectAll" Text-bind="self.Localize(&quot;Select All&quot;)" Alt="A" AutoSelection="false" ShortcutText="Ctrl-A"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
                   <MenuBarButton ref.Name="timingMenu" Text-bind="self.Localize(&quot;Timing&quot;)" Alt="T">

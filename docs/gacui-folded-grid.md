@@ -17,6 +17,11 @@ fold codec, change the shared folding algorithm or modify vendored GacUI.
 The [adaptive column contract](gacui-grid-column-layout.md) continues to own the
 eight content columns.
 
+The later [core structural-editing batch](gacui-structural-editing.md) adds
+Join, Swap, whole-document source selection and Unicode split consumers of
+this same projection and history. It records its own combined workflow;
+the original 14-case evidence below is not reused as proof of those commands.
+
 ## Source and display identity
 
 The document remains the authority for source rows and stable dialogue IDs.

@@ -407,6 +407,7 @@ try {
         'PASS EditorDurationFieldMovesEachSelectedRowEnd',
         'PASS EditorShowOriginalRowEditsAndRestoresTheInitialText',
         'PASS EditorNextLineButtonCommitsDraftAndAdvances',
+        'PASS EditorStructuralCommandsRespectSelectionDraftAndTextInput',
         'PASS EditorEnterInBodyCreatesAndAdvances',
         'PASS AssSyntaxProjectionPreservesDocumentAndRendersColors',
         'PASS EditorColorButtonAppliesThroughThePicker',
@@ -589,6 +590,10 @@ try {
         'PASS DocumentDuplicateUsesFreshRunCopiesAndSharedHistory',
         'PASS DocumentMovePreservesIdentityBookmarksAndBoundaryNoOps',
         'PASS DocumentSortUsesStableKeysAndSelectedRunScope',
+        'PASS DocumentJoinModesRetainFirstIdentityFieldsAndSharedHistory',
+        'PASS DocumentSwapMovesTwoSourceIdsAndRestoresFoldedHistory',
+        'PASS DocumentSelectAllIncludesHiddenSourcesWithoutContentHistory',
+        'PASS DocumentWhitespaceSplitPreservesUnicodeMetadataIdsAndFolding',
         'PASS DocumentRowsMenuRoutesCommandsAndPreservesDraftGuards',
         'PASS DocumentReorderRefreshesNativeCellsAndLiveOverlay',
         'STATUS passed'

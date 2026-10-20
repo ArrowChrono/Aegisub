@@ -546,6 +546,20 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("subtitle/insert/after", GetButton(EditorAction::InsertAfter), [this] { InsertLine(false); }, true);
 	BindCommand("edit/line/delete", GetButton(EditorAction::Delete), [this] { DeleteSelectedLines(); }, true);
 	BindCommand("edit/line/duplicate", GetButton(EditorAction::Duplicate), [this] { DuplicateSelectedLines(); }, true);
+	RegisterCommand("edit/line/join/concatenate", nullptr, [this] { JoinSelectedLines(subtitle_edit_ops::JoinMode::Concatenate); }, true);
+	RegisterCommand("edit/line/join/keep_first", nullptr, [this] { JoinSelectedLines(subtitle_edit_ops::JoinMode::KeepFirst); }, true);
+	RegisterCommand("edit/line/join/as_karaoke", nullptr, [this] { JoinSelectedLines(subtitle_edit_ops::JoinMode::Karaoke); }, true);
+	RegisterCommand("edit/line/join/with_line_breaks", nullptr, [this] { JoinSelectedLines(subtitle_edit_ops::JoinMode::WithLineBreaks); }, true);
+	RegisterCommand("grid/swap", nullptr, [this] { SwapSelectedLines(); }, true);
+	RegisterCommand("edit/line/split/by_whitespace", nullptr, [this] { SplitSelectedLinesByWhitespace(); }, true);
+	RegisterCommand("subtitle/select/all", nullptr, [this] { SelectAllLines(); }, true);
+	SetCommandDisplayName("edit/line/join/concatenate", Tr("Concatenate"));
+	SetCommandDisplayName("edit/line/join/keep_first", Tr("Keep First"));
+	SetCommandDisplayName("edit/line/join/as_karaoke", Tr("As Karaoke"));
+	SetCommandDisplayName("edit/line/join/with_line_breaks", Tr("Join with \\N"));
+	SetCommandDisplayName("grid/swap", Tr("Swap Lines"));
+	SetCommandDisplayName("edit/line/split/by_whitespace", Tr("Split lines by whitespace"));
+	SetCommandDisplayName("subtitle/select/all", Tr("Select All"));
 	BindCommand("grid/move/up", GetButton(EditorAction::MoveUp), [this] { MoveSelectedLines(true); }, true);
 	BindCommand("grid/move/down", GetButton(EditorAction::MoveDown), [this] { MoveSelectedLines(false); }, true);
 	for (auto const& spec : FoldCommands) {
@@ -1597,6 +1611,11 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("subtitle/insert/after").enabled = flag(!loading && !invalid_timing && document.ActiveLine());
 	commands.at("edit/line/delete").enabled = flag(!loading && !invalid_timing && !selected.empty());
 	commands.at("edit/line/duplicate").enabled = flag(row_operations && !selected.empty());
+	for (auto const *name : {"edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks"})
+		commands.at(name).enabled = flag(row_operations && selected.size() > 1);
+	commands.at("grid/swap").enabled = flag(row_operations && selected.size() == 2);
+	commands.at("edit/line/split/by_whitespace").enabled = flag(row_operations && !selected.empty());
+	commands.at("subtitle/select/all").enabled = flag(row_operations && document.RowCount() > 0);
 	commands.at("grid/move/up").enabled = flag(row_operations && !selected.empty() && std::cmp_greater_equal(selected.back(), selected.size()));
 	commands.at("grid/move/down").enabled = flag(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
 	for (auto const& spec : FoldCommands)
@@ -2483,6 +2502,42 @@ bool EditorWindow::DuplicateSelectedLines() {
 		return false;
 	SetActivity(Tr("Duplicated selected lines. Undo restores the previous selection."));
 	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::JoinSelectedLines(subtitle_edit_ops::JoinMode mode) {
+	if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput() || !document.JoinSelectedLines(mode))
+		return false;
+	SetActivity(Tr("Joined selected lines. Undo restores the lines and selection."));
+	RefreshRows(document.SourceToDisplayRow(document.ActiveRow()) >= 0);
+	return true;
+}
+
+bool EditorWindow::SwapSelectedLines() {
+	if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput() || !document.SwapSelectedLines())
+		return false;
+	SetActivity(Tr("Swapped selected lines. Undo restores their order and selection."));
+	RefreshRows(document.SourceToDisplayRow(document.ActiveRow()) >= 0);
+	return true;
+}
+
+bool EditorWindow::SplitSelectedLinesByWhitespace() {
+	if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput() || !document.SplitSelectedLinesByWhitespace())
+		return false;
+	SetActivity(Tr("Split selected lines by whitespace. Undo restores the lines and selection."));
+	RefreshRows(document.SourceToDisplayRow(document.ActiveRow()) >= 0);
+	return true;
+}
+
+bool EditorWindow::SelectAllLines() {
+	if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput() || !document.HasDocument() || document.RowCount() == 0)
+		return false;
+	document.SelectAllLines();
+	SetActivity(Tr("Selected all subtitle lines, including hidden fold members."));
+	refreshing_rows = true;
+	auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+	grid->RefreshRows(false);
+	RefreshState(false);
 	return true;
 }
 
