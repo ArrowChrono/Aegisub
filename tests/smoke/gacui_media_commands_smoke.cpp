@@ -594,10 +594,38 @@ std::vector<unsigned char> MediaSmoke::Draw(int frame) {
 	auto surface = Video().DebugSurfaceSnapshot();
 	auto pixels = Video().CaptureRgba();
 	Require(surface.visible && surface.width > 0 && surface.height > 0 && pixels.size() == static_cast<std::size_t>(surface.width) * surface.height * 4 && surface.drawn_frame_number == frame && surface.drawn_revision == surface.upload_revision && Video().IsCurrentFrameDrawn(), "Media step did not draw its current composited upload");
+	auto const video_before = Video().Snapshot();
+	auto const accepted_before = Video().DebugAcceptedFrameCount();
+	auto const image = Video().CaptureFrameRgba(false);
+	auto const surface_after = Video().DebugSurfaceSnapshot();
+	auto const& video_after = Video().Snapshot();
+	Require(video_after.source_generation == video_before.source_generation && video_after.frame_revision == video_before.frame_revision && video_after.subtitle_renderer_revision == video_before.subtitle_renderer_revision && video_after.displayed_frame == video_before.displayed_frame && video_after.requested_frame == video_before.requested_frame && Video().DebugAcceptedFrameCount() == accepted_before &&
+				surface_after.frame_number == surface.frame_number && surface_after.drawn_frame_number == surface.drawn_frame_number && surface_after.upload_revision == surface.upload_revision && surface_after.drawn_revision == surface.drawn_revision && surface_after.source_upload_count == surface.source_upload_count && surface_after.overlay_upload_count == surface.overlay_upload_count && surface_after.drawn_visual_tool_snapshot == surface.drawn_visual_tool_snapshot && surface_after.present_count == surface.present_count && surface_after.width == surface.width && surface_after.height == surface.height && surface_after.viewport.x == surface.viewport.x && surface_after.viewport.y == surface.viewport.y && surface_after.viewport.width == surface.viewport.width && surface_after.viewport.height == surface.viewport.height && Video().IsCurrentFrameDrawn(),
+			"Natural media capture changed its actually drawn frame or renderer identity");
+	Require(image.width == video_before.width && image.height == video_before.height && image.width > 0 && image.height > 0 && image.rgba.size() == static_cast<std::size_t>(image.width) * image.height * 4, "Natural media capture changed accepted source dimensions");
+	std::size_t raw_zero = 0, raw_opaque = 0;
+	for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) {
+		raw_zero += pixels[alpha] == 0;
+		raw_opaque += pixels[alpha] == 255;
+	}
+	auto const& actual_provider = video_before.subtitles_provider;
+	auto const mode = actual_provider == "libass" ? "PremultipliedOverlay" : actual_provider.starts_with("CSRI/") ? "CompatibilityFrameOnly"
+																												  : "unclassified";
+	std::ofstream evidence("media-capture-contract.tsv", std::ios::app);
+	evidence << "frame=" << surface.drawn_frame_number << "\tsource_generation=" << video_before.source_generation << "\tupload=" << surface.upload_revision << "\tdrawn=" << surface.drawn_revision
+			 << "\trequested_provider=" << OPT_GET("Subtitle/Provider")->GetString() << "\tactual_provider=" << actual_provider << "\trender_mode_by_actual_provider_contract=" << mode
+			 << "\traw_pixels=" << pixels.size() / 4 << "\traw_alpha_zero=" << raw_zero << "\traw_alpha_opaque=" << raw_opaque << "\traw_alpha_other=" << pixels.size() / 4 - raw_zero - raw_opaque
+			 << "\tnatural=" << image.width << ',' << image.height << '\n';
+	Require(static_cast<bool>(evidence), "Media capture contract evidence was not written");
 	auto at = (static_cast<std::size_t>(surface.height / 2) * surface.width + surface.width / 2) * 4;
 	auto expected = Color(frame);
+	for (std::size_t channel = 0; channel < 3; ++channel)
+		Require(std::abs(static_cast<int>(pixels.at(at + channel)) - expected[channel]) <= 1, "Raw media step RGB differs at frame=" + std::to_string(frame) + " channel=" + std::to_string(channel) + " expected=" + std::to_string(expected[channel]) + " actual=" + std::to_string(pixels.at(at + channel)));
+	auto const natural_at = (static_cast<std::size_t>(image.height / 2) * image.width + image.width / 2) * 4;
 	for (std::size_t channel = 0; channel < 4; ++channel)
-		Require(std::abs(static_cast<int>(pixels.at(at + channel)) - expected[channel]) <= 1, "Media step pixels disagree with independent frame-color oracle");
+		Require(std::abs(static_cast<int>(image.rgba.at(natural_at + channel)) - expected[channel]) <= (channel == 3 ? 0 : 1), "Natural media step RGBA differs at frame=" + std::to_string(frame) + " channel=" + std::to_string(channel) + " expected=" + std::to_string(expected[channel]) + " actual=" + std::to_string(image.rgba.at(natural_at + channel)));
+	for (std::size_t alpha = 3; alpha < image.rgba.size(); alpha += 4)
+		Require(image.rgba[alpha] == 255, "Natural media capture is not opaque at frame=" + std::to_string(frame) + " pixel=" + std::to_string(alpha / 4) + " expected=255 actual=" + std::to_string(image.rgba[alpha]));
 	return pixels;
 }
 void MediaSmoke::Draft() {

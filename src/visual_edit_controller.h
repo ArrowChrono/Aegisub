@@ -5,6 +5,7 @@
 #include "visual_tool_render_snapshot.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -83,6 +84,20 @@ struct Result {
 	bool toolbar_changed = false;
 };
 
+enum class OverrideIntent : std::uint8_t { Translation,
+										   Endpoint,
+										   Origin };
+
+struct OverrideEdit {
+	int id;
+	std::string tag;
+	std::string value;
+	OverrideIntent intent;
+	Vector2D translation{0, 0};
+};
+
+using OverridePlanner = std::function<std::optional<std::vector<VisualTextEdit>>(std::span<OverrideEdit const>)>;
+
 struct Style {
 	unsigned long highlight_primary = 0;
 	unsigned long highlight_secondary = 0;
@@ -108,8 +123,8 @@ class Controller final {
 	void SetViewport(Viewport viewport);
 	void SetSelection(std::set<int> selected, std::optional<int> active);
 
-	Result Pointer(PointerInput const& input, VisualToolRenderSnapshot const *displayed_snapshot = nullptr, bool defer_begin = false);
-	Result BeginPreparedPress();
+	Result Pointer(PointerInput const& input, VisualToolRenderSnapshot const *displayed_snapshot = nullptr, bool defer_begin = false, OverridePlanner const& planner = {});
+	Result BeginPreparedPress(bool preserve_move_times = false, OverridePlanner const& planner = {});
 	Result ToggleMovePosition();
 	Result FinishInteraction();
 	void AcceptChanges();
@@ -118,6 +133,7 @@ class Controller final {
 	[[nodiscard]] std::set<int> const& SelectedLines() const noexcept;
 	[[nodiscard]] std::optional<int> ActiveLine() const noexcept;
 	[[nodiscard]] bool ActiveLineHasMove() const noexcept;
+	[[nodiscard]] std::vector<int> SelectedMoveLines() const;
 	[[nodiscard]] std::span<const VisualTextEdit> IncrementalChanges() const noexcept;
 	[[nodiscard]] std::span<const VisualTextEdit> DraftChanges() const noexcept;
 	[[nodiscard]] std::shared_ptr<const VisualToolRenderSnapshot> CaptureSnapshot(

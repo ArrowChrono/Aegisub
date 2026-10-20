@@ -257,3 +257,101 @@ TEST(visual_edit_controller, incremental_line_update_preserves_other_selection_a
 	EXPECT_EQ(second.text, controller.DraftChanges()[1].original_text);
 	EXPECT_EQ("{\\b1\\pos(100,110)}B", controller.DraftChanges()[1].text);
 }
+
+TEST(visual_edit_controller, optional_override_planner_rejects_entire_batch_and_restores_last_valid_features) {
+	auto first = MakeLine(1, 0, R"({\pos(20,30)\org(10,10)}A)", {20, 30});
+	first.origin = Vector2D(10, 10);
+	auto second = MakeLine(2, 1, R"({\pos(100,120)}B)", {100, 120});
+	Controller controller(Mode::Drag);
+	controller.Reset({first, second}, {1, 2}, 1, {.number = 12, .time_ms = 500}, Canvas());
+	int calls = 0;
+	OverridePlanner planner = [&](std::span<OverrideEdit const> edits) -> std::optional<std::vector<VisualTextEdit>> {
+		EXPECT_EQ(2u, edits.size());
+		for (auto const& edit : edits) {
+			EXPECT_EQ(OverrideIntent::Translation, edit.intent);
+			EXPECT_EQ("\\pos", edit.tag);
+		}
+		if (++calls > 1)
+			return std::nullopt;
+		EXPECT_EQ(Vector2D(10, 20), edits[0].translation);
+		return std::vector<VisualTextEdit>{
+			{.id = 1, .row = 0, .original_text = first.text, .text = R"({\pos(30,50)\org(20,30)}A)"},
+			{.id = 2, .row = 1, .original_text = second.text, .text = R"({\pos(110,140)}B)"}};
+	};
+	controller.Pointer(Input(PointerPhase::Press, {20, 30}, true), nullptr, false, planner);
+	controller.Pointer(Input(PointerPhase::Move, {30, 50}, true), nullptr, false, planner);
+	ASSERT_EQ(2u, controller.DraftChanges().size());
+	EXPECT_EQ(R"({\pos(30,50)\org(20,30)}A)", controller.DraftChanges()[0].text);
+	controller.Pointer(Input(PointerPhase::Move, {60, 80}, true), nullptr, false, planner);
+	EXPECT_TRUE(controller.IsInteracting());
+	EXPECT_TRUE(controller.IncrementalChanges().empty());
+	ASSERT_EQ(2u, controller.DraftChanges().size());
+	EXPECT_EQ(R"({\pos(30,50)\org(20,30)}A)", controller.DraftChanges()[0].text);
+	EXPECT_EQ(R"({\pos(110,140)}B)", controller.DraftChanges()[1].text);
+	auto snapshot = std::dynamic_pointer_cast<VisualToolDragSnapshot const>(controller.CaptureSnapshot({}, {}));
+	ASSERT_TRUE(snapshot);
+	ASSERT_EQ(3u, snapshot->features.size());
+	EXPECT_EQ(Vector2D(30, 50), snapshot->features[0].pos);
+	EXPECT_EQ(Vector2D(20, 30), snapshot->features[1].pos);
+	EXPECT_EQ(Vector2D(110, 140), snapshot->features[2].pos);
+	controller.Pointer(Input(PointerPhase::Release, {60, 80}), nullptr, false, planner);
+	EXPECT_FALSE(controller.IsInteracting());
+	EXPECT_TRUE(controller.IncrementalChanges().empty());
+	EXPECT_EQ(3, calls);
+}
+
+TEST(visual_edit_controller, planned_double_click_includes_invisible_rows_and_keeps_source_on_rejection) {
+	auto first = MakeLine(1, 0, R"({\pos(20,30)}A)", {20, 30});
+	auto second = MakeLine(2, 1, R"({\move(100,120,140,160,10,90)\org(90,100)}B)", {100, 120});
+	second.move = Move{.start = {100, 120}, .end = {140, 160}, .start_ms = 10, .end_ms = 90};
+	second.origin = Vector2D(90, 100);
+	second.first_frame = 80;
+	Controller controller(Mode::Drag);
+	controller.Reset({first, second}, {1, 2}, 1, {.number = 12, .time_ms = 500}, Canvas());
+	bool accept = false;
+	OverridePlanner planner = [&](std::span<OverrideEdit const> edits) -> std::optional<std::vector<VisualTextEdit>> {
+		EXPECT_EQ(3u, edits.size());
+		for (auto const& edit : edits) {
+			EXPECT_EQ(OverrideIntent::Translation, edit.intent);
+			EXPECT_EQ(Vector2D(30, 40), edit.translation);
+		}
+		if (!accept)
+			return std::nullopt;
+		return std::vector<VisualTextEdit>{
+			{.id = 1, .row = 0, .original_text = first.text, .text = R"({\pos(50,70)}A)"},
+			{.id = 2, .row = 1, .original_text = second.text, .text = R"({\move(130,160,170,200,10,90)\org(120,140)}B)"}};
+	};
+	controller.Pointer(Input(PointerPhase::Press, {200, 200}, true));
+	controller.Pointer(Input(PointerPhase::Release, {200, 200}));
+	controller.Pointer(Input(PointerPhase::DoubleClick, {50, 70}), nullptr, false, planner);
+	EXPECT_TRUE(controller.DraftChanges().empty());
+	auto rejected = std::dynamic_pointer_cast<VisualToolDragSnapshot const>(controller.CaptureSnapshot({}, {}));
+	ASSERT_TRUE(rejected);
+	ASSERT_EQ(1u, rejected->features.size());
+	EXPECT_EQ(Vector2D(20, 30), rejected->features[0].pos);
+	accept = true;
+	controller.Pointer(Input(PointerPhase::Press, {200, 200}, true));
+	controller.Pointer(Input(PointerPhase::Release, {200, 200}));
+	controller.Pointer(Input(PointerPhase::DoubleClick, {50, 70}), nullptr, false, planner);
+	ASSERT_EQ(2u, controller.DraftChanges().size());
+	EXPECT_EQ(first.text, controller.DraftChanges()[0].original_text);
+	EXPECT_EQ(R"({\pos(50,70)}A)", controller.DraftChanges()[0].text);
+	EXPECT_EQ(second.text, controller.DraftChanges()[1].original_text);
+	EXPECT_EQ(R"({\move(130,160,170,200,10,90)\org(120,140)}B)", controller.DraftChanges()[1].text);
+}
+
+TEST(visual_edit_controller, prepared_press_can_preserve_times_for_all_selected_move_rows) {
+	auto first = MakeLine(1, 0, R"({\move(20,30,60,70,10,100)}A)", {20, 30});
+	first.move = Move{.start = {20, 30}, .end = {60, 70}, .start_ms = 10, .end_ms = 100};
+	auto second = MakeLine(2, 1, R"({\move(100,120,160,170,40,140)\clip(0,0,20,20)}B)", {100, 120});
+	second.move = Move{.start = {100, 120}, .end = {160, 170}, .start_ms = 40, .end_ms = 140};
+	Controller controller(Mode::Drag);
+	controller.Reset({first, second}, {1, 2}, 1, {.number = 12, .time_ms = 500}, Canvas());
+	controller.Pointer(Input(PointerPhase::Press, {20, 30}, true), nullptr, true);
+	EXPECT_EQ((std::vector<int>{1, 2}), controller.SelectedMoveLines());
+	controller.BeginPreparedPress(true);
+	controller.Pointer(Input(PointerPhase::Release, {30, 50}));
+	ASSERT_EQ(2u, controller.DraftChanges().size());
+	EXPECT_EQ(R"({\move(30,50,60,70,10,100)}A)", controller.DraftChanges()[0].text);
+	EXPECT_EQ(R"({\clip(0,0,20,20)\move(110,140,160,170,40,140)}B)", controller.DraftChanges()[1].text);
+}

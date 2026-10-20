@@ -33,6 +33,55 @@ need variants or revertible previews use the typed selection and hook overload.
 A commit hook applies the selection once; the completion callback runs after the
 owner's modal state is restored and must not apply it again.
 
+## Same-family manual intent
+
+The semantic exp integration carries the shared face/weight/italic intent
+contract from `4c1e5b197` into the Gac chooser. Selecting a family deliberately
+and actually changing the family are separate events: an explicit list choice
+can authorize a face change without discarding a user's manual Bold/Italic
+choice when the committed name and resolved family identity remain the same.
+
+The original Gac chooser, introduced by `9cd99e393`, unconditionally treated a
+list choice as a family change. It cleared manual variant intent even when the
+controls still displayed the user's values. The document's explicit-override
+protection then restored a selected line's original `\b650\i1`, while another
+selected line retained `\b1\i0`. This was a real chooser/document defect, not a
+control-observation mismatch or a Save As failure.
+
+The chooser now compares both the committed raw name and family identity. A
+missing old identity, as after typed input or catalog readiness, is resolved
+only through the catalog's unique-family lookup at this comparison boundary.
+Ambiguous aliases remain unresolved; explicitly choosing a concrete identity
+still counts as a real change. Raw spelling is not normalized and a match-list
+first candidate is not used as proof of uniqueness.
+
+The existing native smoke now includes
+`CustomFontSameFamilyReselectionPreservesManualVariantsAndCancel`. It retains
+both list-first and typed-known-family/blur/manual-variant/list-reselection
+sequences. Each checks independent exact text for all three rows, complete ASS
+metadata, clean preview history, explicit-variant protection and Cancel's
+single rollback/completion with restored bookmark fields. This case does not
+claim general UTF-16 conversion coverage for a surrogate pair before the caret.
+
+Two bounded pre-fix runs retained the distinct entry failures, without changing
+their text or state oracles after the corresponding implementation fix:
+
+- `font-red-ctest.xml`: list-first reselection restored protected variants while
+  the controls still showed Bold on and Italic off.
+- `font-typed-red-ctest.xml`: the list-first path then succeeded, but typed
+  `Courier New` followed by blur and same-family list selection exposed the
+  missing-old-ID path. Its controls again showed the manual values while the
+  explicit row reverted.
+
+These logs and the raw `font-picker-*-state.txt`, live ASS and native BMP
+captures are retained under
+`build-gacui/artifacts/exp-merge-roadmap-20261020` and the run directories named
+by its CTest logs. The frozen-source selected regression report is
+`gac-reconciled-ctest.xml` in that artifact directory; its font-picker entry runs both
+sequences with the unchanged final oracles.
+No additional visual tool, automatic highlighting or save-error branch is part
+of this correction.
+
 ## Reproduce native acceptance
 
 Configure the GacUI host and process-test targets with `WITH_GACUI=ON` and

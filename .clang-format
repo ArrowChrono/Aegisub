@@ -4,8 +4,11 @@
 # name ("int *p"), references bound to the type ("std::string const& s").
 #
 # ColumnLimit is 0 on purpose: the codebase contains many long lines and
-# the formatter should only normalize whitespace without reflowing
-# existing code. New code is expected to keep lines reasonably short.
+# reflowing them would churn history. Known cost (no clang-format option
+# avoids it): manually wrapped long expressions (if conditions, ternaries,
+# ctor init lists) get joined into one line when their lines are
+# reformatted — avoid --lines ranges covering untouched wrapped lines.
+# New code is expected to keep lines reasonably short.
 #
 # Line endings are derived per file (DeriveLineEnding) so the CRLF files
 # in this repository keep their CRLF endings.
@@ -34,6 +37,15 @@ BraceWrapping:
   IndentBraces: false
 PointerAlignment: Right
 ReferenceAlignment: Left
+# The codebase relies on single-line if statements (~729 in src) and
+# single-line loop bodies (~35); splitting them would churn every
+# changed-line reformat.
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+# Leave preserves existing comment spacing; Never/Consecutive would rewrite
+# neighbouring lines, breaking the format-only-changed-lines workflow.
+AlignTrailingComments:
+  Kind: Leave
 NamespaceIndentation: None
 AllowShortCaseLabelsOnASingleLine: true
 SortIncludes: Never

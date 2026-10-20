@@ -472,7 +472,8 @@
 		},
 		"Highlight" : {
 			"Syntax" : true,
-			"Color Swatches" : true
+			"Color Swatches" : true,
+			"Color Swatches Click to Edit" : false
 		},
 		"Provider" : "libass",
 		"Show Original": false,
@@ -541,6 +542,10 @@
 		"Fonts Collector" : {
 			"Action" : 0,
 			"Matcher" : 0
+		},
+		"Font Usage Inventory" : {
+			"Recursive" : false,
+			"Low Frequency Threshold" : 5
 		},
 		"Import" : {
 			"Text" : {
@@ -679,12 +684,15 @@
 				"Rotate Step Large" : 15.0,
 				"Scale Step" : 1.0,
 				"Scale Step Large" : 10.0,
+				"Shear Step" : 0.01,
+				"Shear Step Large" : 0.1,
 				"Origin Step" : 1.0,
 				"Origin Step Large" : 10.0,
 				"Perspective Step" : 1.0,
 				"Perspective Step Large" : 10.0
 			},
 			"Perspective" : {
+				"Best Fit" : false,
 				"Decimal Places" : 4,
 				"Shape Tolerance" : 0.1,
 				"Fax Frz Only" : false,

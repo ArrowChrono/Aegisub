@@ -756,7 +756,7 @@ std::optional<std::pair<std::string, int>> SubtitleDocument::EffectiveFontAtCare
 	return EffectiveFontAt(*file, parsed, raw_start, style ? *style : fallback_style);
 }
 
-std::optional<FontFaceDialogSelection> SubtitleDocument::EffectiveFontSelectionAtCaret(FontFamilySelectionModel const& model) const {
+std::optional<FontFaceDialogSelection> SubtitleDocument::EffectiveFontSelectionAtCaret(FontFamilySelectionModel const&) const {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active || selected_rows.empty())
 		return std::nullopt;
@@ -766,7 +766,7 @@ std::optional<FontFaceDialogSelection> SubtitleDocument::EffectiveFontSelectionA
 	int const raw = ByteOffsetOf(active->Text.get(), text_selection.selection_start);
 	auto request = EffectiveFontRequestAt(*file, parsed, raw, style ? *style : fallback);
 	FontFaceDialogSelection result;
-	result.face_name = model.PreferredName(request.family);
+	result.face_name = request.family;
 	result.point_size = static_cast<int>(std::lround(request.height));
 	result.charset = request.charset;
 	result.effective_weight = request.effective_weight;
@@ -899,14 +899,14 @@ bool SubtitleDocument::ApplyFontSelection(FontFaceDialogSelection const& selecti
 		}
 		int shift = 0;
 		auto tag = [&](char const *name, std::string const& value) { shift += parsed.set_tag(name, value, position.plain, position.raw + shift); };
-		if (ShouldWriteFontFace(request.family, model.PreferredName(request.family), request.has_explicit_family, selection.face_name))
+		if (ShouldWriteFontFace(request.family, selection.face_name, selection.face_modified))
 			tag("\\fn", selection.face_name);
 		if (static_cast<int>(std::lround(request.height)) != selection.point_size)
 			tag("\\fs", std::to_string(selection.point_size));
-		if (reliable && (!request.has_explicit_bold || selection.allow_replace_explicit) && weight != request.effective_weight)
+		if (reliable && (!request.has_explicit_bold || selection.allow_replace_explicit || selection.weight_modified) && weight != request.effective_weight)
 			tag("\\b", weight == 400 ? "0" : weight == 700 ? "1"
 														   : std::to_string(weight));
-		if (reliable && (!request.has_explicit_italic || selection.allow_replace_explicit) && italic != request.italic)
+		if (reliable && (!request.has_explicit_italic || selection.allow_replace_explicit || selection.italic_modified) && italic != request.italic)
 			tag("\\i", std::to_string(italic));
 		if (current_underline != selection.underline)
 			tag("\\u", std::to_string(selection.underline));

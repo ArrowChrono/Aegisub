@@ -264,7 +264,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     }
     void Capture(nint window, string label)
     {
-        isolation.VerifyWindow(window, app!); ScreenCapture.SaveWindowPng(AutomationElement.FromHandle(window), Path.Combine(artifacts, label + ".png"));
+        isolation.VerifyWindow(window, app!); ScreenCapture.SaveWindowPng(window, Path.Combine(artifacts, label + ".png"));
     }
     void Dump(string label)
     {

@@ -129,6 +129,7 @@ struct Controller::Impl {
 	std::map<int, VisualTextEdit> drafts;
 	std::vector<VisualTextEdit> incremental;
 	std::vector<VisualTextEdit> cumulative;
+	std::map<int, Line> planned_sources;
 
 	explicit Impl(Mode mode) : mode(mode) {}
 
@@ -292,10 +293,78 @@ struct Controller::Impl {
 		return hit;
 	}
 
-	void WriteDrag() {
+	void CapturePlannedSources() {
+		for (int id : selected)
+			planned_sources.try_emplace(id, GetLine(id));
+	}
+
+	bool ApplyPlannedOverrides(std::span<OverrideEdit const> writes, OverridePlanner const& planner) {
+		if (writes.empty())
+			return true;
+		auto planned = planner(writes);
+		if (!planned)
+			return false;
+		std::set<int> expected;
+		for (auto const& write : writes)
+			expected.insert(write.id);
+		std::set<int> received;
+		for (auto const& edit : *planned) {
+			if (!expected.contains(edit.id) || !received.insert(edit.id).second || edit.row != GetLine(edit.id).row || edit.original_text != originals.at(edit.id))
+				throw std::logic_error("Visual override planner returned an inconsistent batch");
+		}
+		if (received != expected)
+			throw std::logic_error("Visual override planner omitted a selected line");
+		for (auto const& edit : *planned) {
+			auto& line = GetLine(edit.id);
+			auto projected = planned_sources.at(edit.id);
+			if (edit.text != projected.text) {
+				projected.text = edit.text;
+				RefreshGeometryFromText(projected, viewport.script_size);
+				if (std::ranges::none_of(writes, [&](auto const& write) { return write.id == edit.id && (write.tag == "\\pos" || write.tag == "\\move"); }))
+					projected.position = planned_sources.at(edit.id).position;
+			}
+			if (line.text != edit.text)
+				dirty.insert(edit.id);
+			line = std::move(projected);
+			for (auto& feature : features) {
+				if (std::get<0>(feature.key) != edit.id)
+					continue;
+				switch (std::get<1>(feature.key)) {
+					case DRAG_BIG_SQUARE: feature.position = ToCanvas(line.position); break;
+					case DRAG_BIG_CIRCLE: feature.position = ToCanvas(line.move.value().end); break;
+					case DRAG_BIG_TRIANGLE: feature.position = ToCanvas(line.origin.value()); break;
+					default: throw std::logic_error("Unexpected feature in planned drag");
+				}
+			}
+		}
+		return true;
+	}
+
+	bool WriteDrag(OverridePlanner const& planner) {
 		std::set<int> moved;
 		for (auto const& key : picked)
 			moved.insert(std::get<0>(key));
+		if (planner) {
+			std::vector<OverrideEdit> writes;
+			for (int id : moved) {
+				auto const& line = GetLine(id);
+				Key start_key{id, DRAG_BIG_SQUARE, 0};
+				Key end_key{id, DRAG_BIG_CIRCLE, 0};
+				Key origin_key{id, DRAG_BIG_TRIANGLE, 0};
+				if (picked.contains(start_key) || picked.contains(end_key)) {
+					auto const& start = GetFeature(start_key);
+					if (line.move) {
+						auto const& end = GetFeature(end_key);
+						writes.push_back({.id = id, .tag = "\\move", .value = agi::format("(%s,%s,%d,%d)", ToScript(start.position).Str(), ToScript(end.position).Str(), start.time, end.time), .intent = OverrideIntent::Endpoint});
+					}
+					else
+						writes.push_back({.id = id, .tag = "\\pos", .value = ToScript(start.position).PStr(), .intent = OverrideIntent::Translation, .translation = ToScript(start.position) - planned_sources.at(id).position});
+				}
+				if (picked.contains(origin_key))
+					writes.push_back({.id = id, .tag = "\\org", .value = ToScript(GetFeature(origin_key).position).PStr(), .intent = OverrideIntent::Origin});
+			}
+			return ApplyPlannedOverrides(writes, planner);
+		}
 		for (int id : moved) {
 			auto& line = GetLine(id);
 			Key start_key{id, DRAG_BIG_SQUARE, 0};
@@ -317,6 +386,7 @@ struct Controller::Impl {
 				Write(line, "\\org", line.origin->PStr());
 			}
 		}
+		return true;
 	}
 
 	void WriteClip() {
@@ -331,16 +401,27 @@ struct Controller::Impl {
 		}
 	}
 
-	void MoveFeatures(Vector2D position, bool shift) {
+	void MoveFeatures(Vector2D position, bool shift, OverridePlanner const& planner) {
 		auto delta = position - drag_start;
 		if (shift)
 			delta = delta.SingleAxis();
+		std::vector<Vector2D> previous_positions;
+		if (planner) {
+			previous_positions.reserve(picked.size());
+			for (auto const& key : picked)
+				previous_positions.push_back(GetFeature(key).position);
+		}
 		for (auto const& key : picked) {
 			auto& feature = GetFeature(key);
 			feature.position = feature.start + delta;
 		}
-		if (mode == Mode::Drag)
-			WriteDrag();
+		if (mode == Mode::Drag) {
+			if (!WriteDrag(planner)) {
+				size_t i = 0;
+				for (auto const& key : picked)
+					GetFeature(key).position = previous_positions.at(i++);
+			}
+		}
 		else {
 			for (auto const& key : picked) {
 				auto i = std::get<2>(key);
@@ -357,15 +438,17 @@ struct Controller::Impl {
 		WriteClip();
 	}
 
-	Result BeginPress() {
+	Result BeginPress(bool preserve_move_times = false, bool planned = false) {
 		if (!prepared)
 			return {};
 		prepared = false;
+		if (planned)
+			CapturePlannedSources();
 		if (prepared_feature && feature_index.contains(*prepared_feature)) {
 			hovered = prepared_feature;
 			if (mode == Mode::Drag) {
 				primary = hovered;
-				if (std::get<1>(*hovered) != DRAG_BIG_TRIANGLE) {
+				if (std::get<1>(*hovered) != DRAG_BIG_TRIANGLE && !preserve_move_times) {
 					int id = std::get<0>(*hovered);
 					int change = frame.time_ms - GetLine(id).start_ms - GetFeature(*hovered).time;
 					for (auto const& key : picked)
@@ -381,7 +464,7 @@ struct Controller::Impl {
 		bool began = dragging || holding;
 		return {.capture = began ? CaptureAction::Capture : CaptureAction::None, .interaction_began = began, .geometry_changed = true};
 	}
-	void DoubleClick(Vector2D position, Result& result) {
+	void DoubleClick(Vector2D position, Result& result, OverridePlanner const& planner) {
 		if (mode != Mode::Drag || !ActiveVisible())
 			return;
 		if (selected != double_click_selection) {
@@ -390,22 +473,41 @@ struct Controller::Impl {
 		}
 		double_click_selection.clear();
 		auto delta = ToScript(position) - (primary ? ToScript(GetFeature(*primary).position) : GetLine(*active).position);
-		for (int id : selected) {
-			auto& line = GetLine(id);
-			line.position = line.position + delta;
-			if (line.move) {
-				auto& move = *line.move;
-				move.start = move.start + delta;
-				move.end = move.end + delta;
-				Write(line, "\\move", move.start_ms > 0 || move.end_ms > 0 ? agi::format("(%s,%s,%d,%d)", move.start.Str(), move.end.Str(), move.start_ms, move.end_ms) : agi::format("(%s,%s)", move.start.Str(), move.end.Str()));
+		if (planner) {
+			CapturePlannedSources();
+			std::vector<OverrideEdit> writes;
+			for (int id : selected) {
+				auto const& line = GetLine(id);
+				if (line.move) {
+					auto const& move = *line.move;
+					writes.push_back({.id = id, .tag = "\\move", .value = move.start_ms > 0 || move.end_ms > 0 ? agi::format("(%s,%s,%d,%d)", (move.start + delta).Str(), (move.end + delta).Str(), move.start_ms, move.end_ms) : agi::format("(%s,%s)", (move.start + delta).Str(), (move.end + delta).Str()), .intent = OverrideIntent::Translation, .translation = delta});
+				}
+				else
+					writes.push_back({.id = id, .tag = "\\pos", .value = (line.position + delta).PStr(), .intent = OverrideIntent::Translation, .translation = delta});
+				if (line.origin)
+					writes.push_back({.id = id, .tag = "\\org", .value = (*line.origin + delta).PStr(), .intent = OverrideIntent::Translation, .translation = delta});
 			}
-			else
-				Write(line, "\\pos", line.position.PStr());
-			if (line.origin) {
-				line.origin = *line.origin + delta;
-				Write(line, "\\org", line.origin->PStr());
+			if (!ApplyPlannedOverrides(writes, planner))
+				return;
+		}
+		else {
+			for (int id : selected) {
+				auto& line = GetLine(id);
+				line.position = line.position + delta;
+				if (line.move) {
+					auto& move = *line.move;
+					move.start = move.start + delta;
+					move.end = move.end + delta;
+					Write(line, "\\move", move.start_ms > 0 || move.end_ms > 0 ? agi::format("(%s,%s,%d,%d)", move.start.Str(), move.end.Str(), move.start_ms, move.end_ms) : agi::format("(%s,%s)", move.start.Str(), move.end.Str()));
+				}
+				else
+					Write(line, "\\pos", line.position.PStr());
+				if (line.origin) {
+					line.origin = *line.origin + delta;
+					Write(line, "\\org", line.origin->PStr());
+				}
+				RefreshGeometryFromText(line, viewport.script_size);
 			}
-			RefreshGeometryFromText(line, viewport.script_size);
 		}
 		RebuildFeatures();
 		primary.reset();
@@ -525,7 +627,7 @@ void Controller::SetViewport(Viewport viewport) {
 
 void Controller::SetSelection(std::set<int> selected, std::optional<int> active) { impl->SetSelection(std::move(selected), active); }
 
-Result Controller::Pointer(PointerInput const& input, VisualToolRenderSnapshot const *displayed_snapshot, bool defer_begin) {
+Result Controller::Pointer(PointerInput const& input, VisualToolRenderSnapshot const *displayed_snapshot, bool defer_begin, OverridePlanner const& planner) {
 	auto& s = *impl;
 	s.BeginOperation();
 	Result result;
@@ -543,7 +645,7 @@ Result Controller::Pointer(PointerInput const& input, VisualToolRenderSnapshot c
 	if (s.dragging) {
 		bool moved = s.hovered && s.GetFeature(*s.hovered).position != s.GetFeature(*s.hovered).start;
 		if (input.left_down || (input.phase == PointerPhase::Release && (input.position != s.drag_start || moved))) {
-			s.MoveFeatures(input.position, input.shift);
+			s.MoveFeatures(input.position, input.shift, planner);
 			result.geometry_changed = true;
 		}
 		if (!input.left_down) {
@@ -594,19 +696,19 @@ Result Controller::Pointer(PointerInput const& input, VisualToolRenderSnapshot c
 		s.prepared = true;
 		s.prepared_feature = s.hovered;
 		if (!defer_begin) {
-			auto begin = s.BeginPress();
+			auto begin = s.BeginPress(false, static_cast<bool>(planner));
 			result.capture = begin.capture;
 			result.interaction_began = begin.interaction_began;
 		}
 		result.geometry_changed = true;
 	}
 	if (input.phase == PointerPhase::DoubleClick)
-		s.DoubleClick(input.position, result);
+		s.DoubleClick(input.position, result, planner);
 	s.EndOperation();
 	return result;
 }
 
-Result Controller::BeginPreparedPress() { return impl->BeginPress(); }
+Result Controller::BeginPreparedPress(bool preserve_move_times, OverridePlanner const& planner) { return impl->BeginPress(preserve_move_times, static_cast<bool>(planner)); }
 
 Result Controller::ToggleMovePosition() {
 	auto& s = *impl;
@@ -651,12 +753,22 @@ void Controller::AcceptChanges() {
 	impl->drafts.clear();
 	impl->cumulative.clear();
 	impl->incremental.clear();
+	impl->planned_sources.clear();
 }
 
 bool Controller::IsInteracting() const noexcept { return impl->dragging || impl->holding; }
 std::set<int> const& Controller::SelectedLines() const noexcept { return impl->selected; }
 std::optional<int> Controller::ActiveLine() const noexcept { return impl->active; }
 bool Controller::ActiveLineHasMove() const noexcept { return impl->ActiveVisible() && impl->GetLine(*impl->active).move.has_value(); }
+std::vector<int> Controller::SelectedMoveLines() const {
+	if (impl->mode != Mode::Drag)
+		return {};
+	std::set<int> selected;
+	for (auto const& key : impl->picked)
+		if (std::get<1>(key) != DRAG_BIG_TRIANGLE && impl->GetLine(std::get<0>(key)).move)
+			selected.insert(std::get<0>(key));
+	return {selected.begin(), selected.end()};
+}
 std::span<const VisualTextEdit> Controller::IncrementalChanges() const noexcept { return impl->incremental; }
 std::span<const VisualTextEdit> Controller::DraftChanges() const noexcept { return impl->cumulative; }
 

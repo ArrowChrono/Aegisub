@@ -45,6 +45,28 @@ This distinguishes subtitle edits from frame identity without relying on a
 particular font or a tiny glyph's raster pixel count. Apply/Undo/Redo assertions
 also retain exact document identity, timing, selection and history checks.
 
+Framebuffer diagnostics and frame export have different alpha contracts. The
+native workflow keeps the actual configured subtitle provider, checks completed
+viewport RGB against the independent fixture and vector-rectangle colors, and
+also checks natural-size composed RGBA with strictly opaque alpha. Capture must
+not change the source, accepted/drawn frame or subtitle revision. Requested and
+actual subtitle providers and aggregated raw-alpha values are retained in each
+run; a requested name or provider fallback is not an activation result. See the
+[opaque capture boundary](gacui-composited-video.md#opaque-frame-capture-boundary).
+
+The UI-1 resize oracle distinguishes actual content overflow from an all-fit
+grid using measured row bounds and the current viewport. Overflow requires an
+enabled scrollbar with a current page size; all-fit requires disabled scrolling,
+zero position and every document row realized and contained. The compiled GacUI
+scroll owner deliberately retains historical PageSize/TotalSize when disabled.
+The unconditional page-size equality introduced by `070e221ca` was therefore a
+test-contract error, not evidence of a product layout failure. The corrected
+check keeps exact visible-row coverage, continuous indexes, history and pixels;
+it adds no delay, tolerance or retry. The retained failing run and the complete
+12-case corrected workflow are recorded in `gac-reconciled-ctest.xml` and
+`workflow-final-ctest.xml` under
+`build-gacui/artifacts/exp-merge-roadmap-20261020/`.
+
 ## Combined workflow boundaries
 
 - Native subtitle selection must itself reach the asynchronous seek path; a

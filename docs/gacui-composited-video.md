@@ -75,6 +75,21 @@ implementation, premultiplied subtitle overlay data, normal draw path, or add a
 per-frame CPU copy. A raw video-window snapshot still decodes the subtitle-free
 source separately; normalizing alpha does not remove baked CSRI subtitles.
 
+This opaque export contract does not redefine diagnostic `CaptureRgba()`: that
+API retains the last completed output framebuffer's original fourth byte.
+Native presentation ignores that channel, so zero CSRI padding is not evidence
+of invisible RGB content. Native workflow checks must keep exact drawn-frame
+and viewport identities plus independent RGB checks on this raw output, and
+check full RGBA/opaque alpha separately on the same frame's natural-size export.
+Changing raw readback to hide its padding would erase useful diagnostic data.
+
+The 2026-10-20 integration exposed old smoke assumptions left behind by
+`4db8ba7d94`, which removed the earlier forced-libass renderer. The corrected
+media oracles retain the configured actual CSRI coverage and record requested
+versus activated provider names and raw-alpha statistics. They do not claim that
+the unavailable requested `CSRI/xy-vsfilter_aegisub` loaded when the installed
+renderer actually selected was `CSRI/pf-xy-vsfilter_textsub`.
+
 The failing bounded run is retained at
 `build-gacui/artifacts/subtitle-provider/gacui-preferences-http-7754e35500ed48fb96d08e8f59d53308/`.
 Its `result.json` records `CSRI/pf-xy-vsfilter_textsub` and the failure

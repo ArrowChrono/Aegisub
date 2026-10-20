@@ -178,7 +178,12 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		selection.effective_weight = 700;
 	implicit_base_weight = selection.effective_weight;
 	implicit_base_italic = selection.italic;
+	initial_face_name = selection.face_name;
 	committed_family = selection.face_name;
+	if (!selection.selected_family_id)
+		if (auto const *record = this->model->ResolveRecord(selection.face_name))
+			selection.selected_family_id = record->id;
+	committed_family_id = selection.selected_family_id;
 	face->LoadTextAndClearUndoRedo(ToWide(selection.face_name));
 	size->LoadTextAndClearUndoRedo(vl::itow(std::clamp(selection.point_size, 0, 10000)));
 	bold->SetSelected(selection.bold);
@@ -206,8 +211,11 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		bool changed = selection.face_name != committed_family;
 		committed_family = selection.face_name;
 		if (changed) {
+			committed_family_id = selection.selected_family_id;
 			family_changed = true;
 			selection.variant_modified = false;
+			selection.weight_modified = false;
+			selection.italic_modified = false;
 		}
 		SyncControls(changed);
 		QueuePreview();
@@ -229,6 +237,8 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		selection.bold = choice.weight == 700;
 		selection.italic = choice.italic;
 		selection.variant_modified = true;
+		selection.weight_modified = true;
+		selection.italic_modified = true;
 		selection.implicit_variant_pinned = false;
 		SyncControls(false);
 		QueuePreview();
@@ -239,6 +249,8 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 				return;
 			if (control == bold || control == italic) {
 				selection.variant_modified = true;
+				selection.weight_modified |= control == bold;
+				selection.italic_modified |= control == italic;
 				selection.implicit_variant_pinned = false;
 				if (control == bold)
 					selection.effective_weight = bold->GetSelected() ? 700 : 400;
@@ -333,6 +345,7 @@ void FontPickerDialog::AdoptReadyCatalog() {
 	syncing = true;
 	family_changed = false;
 	selection.selected_family_id.reset();
+	committed_family_id.reset();
 	family_combo->SetSelectedIndex(-1);
 	families->GetItems().Clear();
 	for (auto const& choice : model->choices)
@@ -357,13 +370,24 @@ void FontPickerDialog::CommitFamilyChoice(vl::vint index) {
 	bool const want_vertical = vertical->GetSelected() && model->SupportsVerticalWriting(item.family_id, item.label);
 	selection.face_name = model->UsesCompactVerticalToggle() ? FontFamilyCatalog::JoinVerticalPrefix(want_vertical, item.label) : item.label;
 	selection.selected_family_id = item.family_id ? std::make_optional(item.family_id) : std::nullopt;
+	auto effective_committed_id = committed_family_id;
+	if (!effective_committed_id)
+		if (auto const *record = model->ResolveRecord(committed_family))
+			effective_committed_id = record->id;
+	bool const changed = selection.face_name != committed_family || selection.selected_family_id != effective_committed_id;
 	syncing = true;
 	face->SetText(ToWide(selection.face_name));
 	syncing = false;
 	committed_family = selection.face_name;
-	family_changed = true;
-	selection.variant_modified = false;
-	SyncControls(true);
+	committed_family_id = selection.selected_family_id;
+	face_selected = true;
+	if (changed) {
+		family_changed = true;
+		selection.variant_modified = false;
+		selection.weight_modified = false;
+		selection.italic_modified = false;
+	}
+	SyncControls(changed);
 	QueuePreview();
 }
 
@@ -469,13 +493,13 @@ std::optional<FontFaceDialogSelection> FontPickerDialog::ReadSelection(FontFamil
 	if (value.face_name.empty() || !size_spinner->GetValid())
 		return std::nullopt;
 	value.point_size = static_cast<int>(size_spinner->GetParsedValue().Value());
-	if (current_model.catalog && !value.selected_family_id && !current_model.ResolveRecord(value.face_name)) {
+	value.face_modified = face_selected || value.face_name != initial_face_name;
+	if (value.face_modified && current_model.catalog && !value.selected_family_id && !current_model.ResolveRecord(value.face_name)) {
 		auto named = current_model.catalog->ResolveInformationalName(value.face_name);
 		if (named.family && named.variant_role != FontVariantRole::Unknown) {
 			auto const *record = current_model.catalog->Find(*named.family);
 			if (record) {
 				value.selected_family_id = record->id;
-				value.face_name = FontFamilyCatalog::JoinVerticalPrefix(!FontFamilyCatalog::SplitVerticalPrefix(value.face_name).first.empty(), current_model.catalog->PreferredWriteName(*record, current_model.prefer_localized));
 				value.effective_weight = named.variant_role == FontVariantRole::Bold || named.variant_role == FontVariantRole::BoldItalic ? 700 : 400;
 				value.bold = value.effective_weight == 700;
 				value.italic = named.variant_role == FontVariantRole::Italic || named.variant_role == FontVariantRole::BoldItalic;
@@ -568,7 +592,10 @@ void FontPickerDialog::Accept() {
 	if (changed) {
 		family_changed = true;
 		selection.variant_modified = false;
+		selection.weight_modified = false;
+		selection.italic_modified = false;
 		committed_family = selection.face_name;
+		committed_family_id = selection.selected_family_id;
 		SyncControls(true);
 	}
 	auto current_model = model;

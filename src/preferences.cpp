@@ -446,9 +446,11 @@ void BuildGeneralPage(OptionPage *p) {
 		_("Prefer localized font family names"),
 		"Subtitle/Font/Prefer Localized Family Names");
 	prefer_localized->SetToolTip(_(
-		"When enabled, Style Editor and \\fn selectors display and write the "
-		"system-localized family name. Both Style Editor and the \\fn Select Font "
-		"command use Aegisub's custom font selectors. When disabled, both prefer "
+		"When enabled, font lists in Style Editor and \\fn selectors use the "
+		"system-localized family name. Existing font names are preserved unless "
+		"you edit the name or select a font from the list. Both Style Editor and "
+		"the \\fn Select Font command use Aegisub's custom font selectors. "
+		"When disabled, the lists prefer "
 		"validated English Win32 family "
 		"names, falling back when unavailable (localized catalog name, or the "
 		"enumerator list if the catalog is not ready), for better "
@@ -736,6 +738,12 @@ void BuildVisualToolsPage(OptionPage *p) {
 	auto *fit_text = binder->AddBool(_("Fit Text"), "Tool/Visual/Perspective/Fit Text");
 	fit_text->SetHelpString(_(
 		"Scale text to fit the target quadrilateral"));
+	auto *best_fit = binder->AddBool(
+		_("Best Fit (No Reduction)"),
+		"Tool/Visual/Perspective/Best Fit");
+	best_fit->SetHelpString(_(
+		"Choose the best geometric fit without reducing tags. Only Fit Text and Decimal Places apply; "
+		"Fax + Frz Only, Shape Tolerance, and held edges are ignored without changing their saved values."));
 	auto *fax_frz_only = binder->AddBool(
 		_("Fax + Frz Only"),
 		"Tool/Visual/Perspective/Fax Frz Only");
@@ -747,19 +755,32 @@ void BuildVisualToolsPage(OptionPage *p) {
 		0, 6);
 	perspective_decimals->SetHelpString(_(
 		"Maximum digits after the decimal point in generated Perspective tags. "
-		"The default is 4. Use 0 for integers. Tags still use the shortest "
-		"digits that fit, so lowering this only trades precision."));
+		"The default is 4. Use 0 for integers. Best Fit keeps the allowed precision; "
+		"otherwise tags use the shortest digits that fit."));
 	auto *perspective_shape_tolerance = binder->AddDouble(
 		_("Shape tolerance (pixels)"),
 		"Tool/Visual/Perspective/Shape Tolerance", 0.001, 100, 0.1, 3);
 	perspective_shape_tolerance->SetHelpString(_(
 		"Allow simpler tags when the shape differs by at most this many output pixels. "
 		"Fit Text still controls scaling; anchored edges and decimal precision keep their own limits."));
+	auto update_perspective_enable = [grid, best_fit, fax_frz_only, perspective_shape_tolerance]() {
+		bool const enabled = !best_fit->GetValue().GetBool();
+		grid->EnableProperty(fax_frz_only, enabled);
+		grid->EnableProperty(perspective_shape_tolerance, enabled);
+	};
+	update_perspective_enable();
+	grid->Bind(wxEVT_PG_CHANGED, [best_fit, update_perspective_enable](wxPropertyGridEvent& evt) {
+		if (evt.GetProperty() == best_fit)
+			update_perspective_enable();
+		evt.Skip();
+	});
 	binder->AddCategory(_("Nudge"));
 	binder->AddDouble(_("Rotate step (degrees)"), "Tool/Visual/Nudge/Rotate Step", 0.01, 180, 0.1, 2);
 	binder->AddDouble(_("Rotate large step (degrees)"), "Tool/Visual/Nudge/Rotate Step Large", 0.01, 180, 0.1, 2);
 	binder->AddDouble(_("Scale step (percent)"), "Tool/Visual/Nudge/Scale Step", 0.01, 100, 0.1, 2);
 	binder->AddDouble(_("Scale large step (percent)"), "Tool/Visual/Nudge/Scale Step Large", 0.01, 100, 0.1, 2);
+	binder->AddDouble(_("Shear step"), "Tool/Visual/Nudge/Shear Step", 0.001, 10, 0.01, 3);
+	binder->AddDouble(_("Shear large step"), "Tool/Visual/Nudge/Shear Step Large", 0.001, 10, 0.01, 3);
 	binder->AddDouble(_("Origin step (pixels)"), "Tool/Visual/Nudge/Origin Step", 0.01, 1000, 0.1, 2);
 	binder->AddDouble(_("Origin large step (pixels)"), "Tool/Visual/Nudge/Origin Step Large", 0.01, 1000, 0.1, 2);
 	binder->AddDouble(_("Perspective quad step (pixels)"), "Tool/Visual/Nudge/Perspective Step", 0.01, 1000, 0.1, 2);
@@ -786,6 +807,7 @@ void BuildInterfacePage(OptionPage *p) {
 #ifdef WITH_WXSTC
 	binder->AddBool(_("Enable syntax highlighting"), "Subtitle/Highlight/Syntax");
 	binder->AddBool(_("Show color swatches on color tags"), "Subtitle/Highlight/Color Swatches");
+	binder->AddBool(_("Click color swatches to open color picker"), "Subtitle/Highlight/Color Swatches Click to Edit");
 #ifdef __WXMSW__
 	// Opt-in only: historical default-on DirectWrite was reverted on Win10.
 	binder->AddBool(_("Use DirectWrite for styled edit box (experimental)"), "Subtitle/Edit Box/Use DirectWrite");

@@ -574,7 +574,7 @@ class Scenario {
 							report << "PASS CustomFontSaveSnapshotsPreserveDirtyPermanentStateAndDetachFromLaterEdits\n"
 								   << std::flush;
 							SnapshotReplacementBoundaries();
-							OwnerTeardown(0);
+							SameFamilyReselection();
 						});
 					});
 				});
@@ -608,6 +608,89 @@ class Scenario {
 		CheckSnapshot(*snapshot, PristineTexts(), "font-adopted-save-snapshot");
 		report << "PASS CustomFontSaveSnapshotDocumentReplacementAndEmptyBoundary\n"
 			   << std::flush;
+	}
+	void SameFamilyReselection() {
+		document.Load("font-fixture.ass");
+		document.SelectMouse(0);
+		document.SelectMouse(1, {.shift = true});
+		document.SelectMouse(0, {.ctrl = true});
+		document.SelectMouse(0, {.ctrl = true});
+		document.SetTextSelection(initial_selection);
+		Open();
+		List(picker->GetFamilyList(), 0);
+		Later([this] {
+			CheckHistoryClean();
+			Require(Texts(document)[0] == original[0] && Texts(document)[2] == original[2] && !picker->GetReplaceExplicitControl()->GetSelected(), "Family-only selection changed protected explicit variants or an unselected row");
+			Click(picker->GetBoldControl());
+			Click(picker->GetItalicControl());
+			Later([this] {
+				auto const expected = std::vector<std::string>{"{\\b1\\i0}你好 🌏\\N日本語, café", "{\\rReset\\fnArial\\fs24\\b1\\i0}second 😀 line", "unselected unchanged"};
+				Require(picker->GetBoldControl()->GetSelected() && !picker->GetItalicControl()->GetSelected() && Texts(document) == expected, "Manual Bold and Italic did not replace only their selected explicit variants");
+				CheckHistoryClean();
+				List(picker->GetFamilyList(), 0);
+				Later([this, expected] {
+					std::ofstream("font-picker-same-family-state.txt") << "face=" << Narrow(picker->GetFaceEditor()->GetText()) << " bold=" << picker->GetBoldControl()->GetSelected() << " italic=" << picker->GetItalicControl()->GetSelected() << " replace=" << picker->GetReplaceExplicitControl()->GetSelected() << '\n';
+					WriteSnapshot(*document.ReadOnlyFile(), "font-picker-same-family-live.ass");
+					smoke::CaptureAllocation(*picker->GetWindow(), "font-picker-same-family-reselection.bmp");
+					Require(picker->GetFaceEditor()->GetText() == L"Arial" && picker->GetBoldControl()->GetSelected() && !picker->GetItalicControl()->GetSelected() && !picker->GetReplaceExplicitControl()->GetSelected(), "Same-family reselection discarded manual Bold or Italic intent");
+					Require(Texts(document) == expected, "Same-family reselection rewrote the manual preview or an unselected row");
+					CheckSnapshot(*document.ReadOnlyFile(), expected, "font-same-family-manual-preview");
+					CheckHistoryClean();
+					auto const commits_before = commits, reverts_before = reverts, completions_before = completions;
+					Click(picker->GetButton(FontPickerAction::Cancel));
+					Later([this, commits_before, reverts_before, completions_before] {
+						Require(commits == commits_before && reverts == reverts_before + 1 && completions == completions_before + 1 && !accepted && Texts(document) == original, "Cancel after same-family reselection did not restore every selected and unselected line exactly once");
+						Require(document.CommittedRevision() == preview_committed_revision && document.TextSelection().insertion_point == initial_selection.insertion_point && document.TextSelection().selection_start == initial_selection.selection_start && document.TextSelection().selection_end == initial_selection.selection_end, "Same-family Cancel changed permanent history or UTF-16 bookmark");
+						CheckHistoryClean();
+						CheckSnapshot(*document.ReadOnlyFile(), original, "font-same-family-cancelled");
+						picker.reset();
+						TypedFamilyReselection();
+					});
+				});
+			});
+		});
+	}
+	void TypedFamilyReselection() {
+		Open();
+		Text(picker->GetFaceEditor(), L"Courier New");
+		if (picker->GetFamilyCombo()->GetSubMenuOpening()) {
+			smoke::OwnedKeyIo(*picker->GetWindow()).Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+			DrainPopup(picker->GetFamilyCombo());
+		}
+		Click(picker->GetSizeEditor());
+		Later([this] {
+			Require(picker->GetFaceEditor()->GetText() == L"Courier New" && !picker->GetFamilyCombo()->GetSubMenuOpening() && Texts(document)[0].find("\\b650\\i1") != std::string::npos && Texts(document)[2] == original[2] && !picker->GetReplaceExplicitControl()->GetSelected(), "Typed known family blur changed protected explicit variants or an unselected row");
+			CheckHistoryClean();
+			Click(picker->GetBoldControl());
+			Click(picker->GetItalicControl());
+			Later([this] {
+				auto const expected = std::vector<std::string>{"{\\b1\\i0\\fnCourier New}你好 🌏\\N日本語, café", "{\\rReset\\fs24\\b1\\i0}second 😀 line", "unselected unchanged"};
+				Require(picker->GetBoldControl()->GetSelected() && !picker->GetItalicControl()->GetSelected() && Texts(document) == expected, "Typed family manual Bold and Italic did not replace their selected explicit variants");
+				CheckHistoryClean();
+				List(picker->GetFamilyList(), 1);
+				Later([this, expected] {
+					std::ofstream("font-picker-typed-family-state.txt") << "face=" << Narrow(picker->GetFaceEditor()->GetText()) << " bold=" << picker->GetBoldControl()->GetSelected() << " italic=" << picker->GetItalicControl()->GetSelected() << " replace=" << picker->GetReplaceExplicitControl()->GetSelected() << '\n';
+					WriteSnapshot(*document.ReadOnlyFile(), "font-picker-typed-family-live.ass");
+					smoke::CaptureAllocation(*picker->GetWindow(), "font-picker-typed-family-reselection.bmp");
+					Require(picker->GetFaceEditor()->GetText() == L"Courier New" && picker->GetBoldControl()->GetSelected() && !picker->GetItalicControl()->GetSelected() && !picker->GetReplaceExplicitControl()->GetSelected(), "Typed same-family list selection discarded manual Bold or Italic intent");
+					Require(Texts(document) == expected, "Typed same-family list selection rewrote the manual preview or an unselected row");
+					CheckSnapshot(*document.ReadOnlyFile(), expected, "font-typed-family-manual-preview");
+					CheckHistoryClean();
+					auto const commits_before = commits, reverts_before = reverts, completions_before = completions;
+					Click(picker->GetButton(FontPickerAction::Cancel));
+					Later([this, commits_before, reverts_before, completions_before] {
+						Require(commits == commits_before && reverts == reverts_before + 1 && completions == completions_before + 1 && !accepted && Texts(document) == original, "Cancel after typed family reselection did not restore every selected and unselected line exactly once");
+						Require(document.CommittedRevision() == preview_committed_revision && document.TextSelection().insertion_point == initial_selection.insertion_point && document.TextSelection().selection_start == initial_selection.selection_start && document.TextSelection().selection_end == initial_selection.selection_end, "Typed same-family Cancel changed permanent history or UTF-16 bookmark");
+						CheckHistoryClean();
+						CheckSnapshot(*document.ReadOnlyFile(), original, "font-typed-family-cancelled");
+						report << "PASS CustomFontSameFamilyReselectionPreservesManualVariantsAndCancel\n"
+							   << std::flush;
+						picker.reset();
+						OwnerTeardown(0);
+					});
+				});
+			});
+		});
 	}
 	void OwnerTeardown(int mode) {
 		editor_document.Load("font-fixture.ass");

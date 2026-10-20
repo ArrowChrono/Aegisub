@@ -295,6 +295,7 @@ if(GTEST_FOUND)
         tests/tests/keyframe.cpp
         tests/tests/line_iterator.cpp
         tests/tests/line_wrap.cpp
+        tests/tests/log.cpp
         tests/tests/locale_choice.cpp
         tests/tests/locale_pick.cpp
         tests/tests/lsmas_native_api_version.cpp
@@ -458,6 +459,9 @@ if(GTEST_FOUND)
         ${_libaegisub_sources}
     )
     add_executable(gtest-run EXCLUDE_FROM_ALL ${AEGISUB_GTEST_SOURCES})
+    if(WIN32)
+        target_sources(gtest-run PRIVATE src/watched_file_win.cpp)
+    endif()
     if(WITH_DISCORD_PRESENCE)
         target_sources(gtest-run PRIVATE tests/tests/discord_presence.cpp)
         target_link_libraries(gtest-run PRIVATE aegisub_discord_presence)
@@ -719,7 +723,7 @@ if(GTEST_FOUND)
     endif()
     target_link_libraries(gtest-run PRIVATE aegisub_app_runtime aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" "Iconv::Iconv" pugixml::pugixml "ZLIB::ZLIB" "Boost::locale" aegisub_wx_host_dependencies)
     target_include_directories(gtest-run PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc")
-    target_include_directories(gtest-run PRIVATE "${PROJECT_SOURCE_DIR}/vendor")
+    target_include_directories(gtest-run PRIVATE "${PROJECT_SOURCE_DIR}/vendor" "${PROJECT_SOURCE_DIR}/vendor/lsmasnative")
     aegisub_enable_highway(gtest-run)
     if(WIN32)
         target_link_libraries(gtest-run PRIVATE Psapi)
@@ -777,12 +781,17 @@ if(GTEST_FOUND)
     target_compile_features(font-collector-state-test PRIVATE cxx_std_20)
     target_compile_definitions(font-collector-state-test PRIVATE CMAKE_BUILD)
     target_link_libraries(font-collector-state-test PRIVATE
-        aegisub_core
+        aegisub_app_runtime
         libaegisub
         luajit
         "GTest::GTest"
         "GTest::Main"
     )
+    if(WIN32)
+        target_link_libraries(font-collector-state-test PRIVATE
+            aegisub_wx_host_dependencies
+        )
+    endif()
     if(BUILD_TESTING)
         add_test(
             NAME font_collector_state

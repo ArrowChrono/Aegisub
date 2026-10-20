@@ -79,8 +79,11 @@
         "video/tool/scale",
         "video/tool/clip",
         "video/tool/vector_clip",
+        "video/tool/shear",
         "video/tool/measure",
         "video/tool/motion_track",
+        "",
+        "video/tool/geometry_linking",
         "",
         "help/video"
     ]

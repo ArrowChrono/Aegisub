@@ -77,6 +77,17 @@ loss, source replacement, and subtitle rebinding. The optional
 libplacebo renderer and rejects fallback. The document and video-session smoke
 scenarios cover atomic edits and preview ownership independently.
 
+The continuous-drag source-upload reuse case specifically requires actual
+`libass` with `PremultipliedOverlay`. It switches only that final case and waits
+for its new renderer and current frame to be drawn before taking counter
+baselines. Earlier provider-neutral cases retain their configured provider.
+The shader and forced GL compatibility-pipeline variants still execute all
+120 samples, 48 selected rows and incremental-sync/history assertions. GL
+compatibility-pipeline coverage is not CSRI coverage: CSRI uses baked frames and
+intentionally disables decoded-source upload reuse. The integration retains the
+original failed counters rather than treating that intended reupload as a
+product regression or relaxing the reuse assertion.
+
 Build the affected application, unit-test, and smoke targets using the existing
 build configuration, then run the registered scenarios. Keep generated reports
 under the build directory's artifacts area and report the exact tests and

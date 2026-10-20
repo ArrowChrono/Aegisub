@@ -28,6 +28,7 @@ class VisualToolDrag final : public VisualToolEditAdapter {
 
 	void UpdateToolbar() override;
 	void OnSubTool(wxCommandEvent& event);
+	bool SupportsGeometryLinking() const override { return true; }
 
 	public:
 	VisualToolDrag(VideoDisplay *parent, agi::Context *context);

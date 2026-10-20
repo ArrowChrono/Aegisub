@@ -23,7 +23,7 @@ namespace config = aegisub::hotkey_config;
 std::vector<std::string> CompletedMigrations() {
 	std::vector<std::string> result{
 		"seed", "cj", "7035", "7070", "edit/line/duplicate/shift_back",
-		"grid/selection/history", "lua/code-edit-box/open-workspace", "visual_tool_nudge", "visual_tool_nudge_alt_large", "duplicate -> split"};
+		"grid/selection/history", "lua/code-edit-box/open-workspace", "visual_tool_nudge", "visual_tool_nudge_alt_large", "visual_tool_shear", "duplicate -> split"};
 #ifdef __APPLE__
 	result.emplace_back("app/minimize");
 #endif
@@ -230,8 +230,8 @@ TEST_F(hotkey_config, visual_upgrade_preserves_conflicts_custom_keys_and_custom_
 	EXPECT_EQ(4U, hotkeys->GetHotkeyMap().size());
 	EXPECT_EQ("video/tool/nudge/left/large", hotkeys->ScanExact("Visual Scale", "Shift-Left"));
 	EXPECT_EQ("custom/alt", hotkeys->ScanExact("Visual Scale", "Alt-Left"));
-	EXPECT_TRUE(hotkeys->ScanExact("Custom", "Shift-Right").empty());
-	EXPECT_EQ("video/tool/nudge/right/large", hotkeys->ScanExact("Custom", "Alt-Right"));
+	EXPECT_EQ("video/tool/nudge/right/large", hotkeys->ScanExact("Custom", "Shift-Right"));
+	EXPECT_TRUE(hotkeys->ScanExact("Custom", "Alt-Right").empty());
 	EXPECT_EQ("video/tool/nudge/up/large", hotkeys->ScanExact("Visual Rotate Z", "Ctrl-Up"));
 	EXPECT_TRUE(hotkeys->ScanExact("Visual Rotate Z", "Alt-Up").empty());
 	EXPECT_EQ("visual_tool_nudge_alt_large", options.Get("App/Hotkey Migrations")->GetListString().back());

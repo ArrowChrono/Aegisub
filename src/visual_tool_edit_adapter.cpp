@@ -121,6 +121,27 @@ void VisualToolEditAdapter::OnFrameChanged() {
 	UpdateToolbar();
 }
 
+std::optional<std::vector<VisualTextEdit>> VisualToolEditAdapter::PlanOverrides(std::span<OverrideEdit const> edits) {
+	for (auto const& edit : edits) {
+		auto *line = lines.at(edit.id);
+		CaptureGeometrySnapshot(line);
+		switch (edit.intent) {
+			case OverrideIntent::Translation: SetGeometryEditKind(GeometryEditKind::Translation, edit.translation); break;
+			case OverrideIntent::Endpoint: SetGeometryEditKind(GeometryEditKind::Endpoint); break;
+			case OverrideIntent::Origin: SetGeometryEditKind(GeometryEditKind::Affine); break;
+		}
+		QueueGeometryOverride(line, edit.tag, edit.value);
+	}
+	auto planned = PlanGeometryEdit();
+	if (!planned)
+		return std::nullopt;
+	std::vector<VisualTextEdit> result;
+	result.reserve(planned->size());
+	for (auto const& [line, text] : *planned)
+		result.push_back({.id = line->Id, .row = line->Row, .original_text = geometry_snapshots.at(line).source->Text.get(), .text = text});
+	return result;
+}
+
 void VisualToolEditAdapter::ApplyResult(Result const& result, wxString message, bool focus) {
 	auto core = c->GetCore();
 	if (result.interaction_ended) {
@@ -169,6 +190,7 @@ void VisualToolEditAdapter::ApplyResult(Result const& result, wxString message, 
 	if (!controller.IsInteracting()) {
 		controller.AcceptChanges();
 		command_session.ResetCommitId();
+		ReportGeometryError();
 	}
 	if (result.toolbar_changed)
 		UpdateToolbar();
@@ -198,9 +220,25 @@ void VisualToolEditAdapter::OnMouseEvent(wxMouseEvent& event) {
 	mouse_pos = {point.x, point.y};
 	PointerInput input{.phase = phase, .position = mouse_pos, .left_down = event.LeftIsDown(), .shift = event.ShiftDown(), .control = event.CmdDown(), .alt = event.AltDown()};
 	auto displayed = parent->GetToolPresentationSnapshot();
-	ApplyResult(controller.Pointer(input, displayed.get(), phase == PointerPhase::Press), phase == PointerPhase::DoubleClick ? _("positioning") : wxString{});
-	if (phase == PointerPhase::Press)
-		ApplyResult(controller.BeginPreparedPress());
+	OverridePlanner planner;
+	if (GeometryLinkingEnabled()) {
+		planner = [this](std::span<OverrideEdit const> edits) { return PlanOverrides(edits); };
+		if (phase == PointerPhase::DoubleClick)
+			BeginGeometryGesture();
+	}
+	ApplyResult(controller.Pointer(input, displayed.get(), phase == PointerPhase::Press, planner), phase == PointerPhase::DoubleClick ? _("positioning") : wxString{});
+	if (phase == PointerPhase::Press) {
+		bool preserve_move_times = false;
+		if (planner) {
+			drag_start = mouse_pos;
+			BeginGeometryGesture(true);
+			for (int id : controller.SelectedMoveLines()) {
+				auto const& snapshot = geometry_snapshots.at(lines.at(id));
+				preserve_move_times |= snapshot.geometry.HasClip() || snapshot.geometry.HasOrigin();
+			}
+		}
+		ApplyResult(controller.BeginPreparedPress(preserve_move_times, planner));
+	}
 }
 
 void VisualToolEditAdapter::OnMouseCaptureLost(wxMouseCaptureLostEvent&) {

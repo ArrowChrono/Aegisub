@@ -59,9 +59,12 @@ class FontPickerDialog {
 	std::optional<FontFaceDialogSelection> result;
 	bool open = false, closing = false, pending = false, syncing = false, preview_dirty = false, preview_pending = false, family_changed = false;
 	bool accepting = false;
+	bool face_selected = false;
 	int implicit_base_weight = 400;
 	bool implicit_base_italic = false;
+	std::string initial_face_name;
 	std::string committed_family;
+	std::optional<FontFamilyId> committed_family_id;
 	void MatchFamilies(bool opening = false);
 	void AdoptReadyCatalog();
 	void CommitFamilyChoice(vl::vint index);

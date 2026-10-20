@@ -115,17 +115,16 @@ void TextSelectionController::SetInsertionPoint(long position) {
 
 void TextSelectionController::SetSelection(long start, long end) {
 	changing = true;
-	if (selection_start != start || selection_end != end) {
-		selection_start = start;
-		selection_end = end;
-		if (ctrl_te) {
-			long tmp_start = -1, tmp_end = -1;
+	selection_start = start;
+	selection_end = end;
+	if (ctrl_te) {
+		long tmp_start = -1, tmp_end = -1;
 #ifdef WITH_WXSTC
-			if (use_stc) {
-				tmp_start = start;
-				tmp_end = end;
-			}
-			else {
+		if (use_stc) {
+			tmp_start = start;
+			tmp_end = end;
+		}
+		else {
 #endif
 				// Convert UTF-8 position to wxTextEdit position
 				long last_position = ctrl_te->GetLastPosition();
@@ -148,10 +147,9 @@ void TextSelectionController::SetSelection(long start, long end) {
 					tmp_end = last_position;
 				}
 #ifdef WITH_WXSTC
-			}
-#endif
-			ctrl_te->SetSelection(tmp_start, tmp_end);
 		}
+#endif
+		ctrl_te->SetSelection(tmp_start, tmp_end);
 	}
 	changing = false;
 	AnnounceSelectionChanged();

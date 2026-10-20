@@ -512,9 +512,9 @@ class DocumentOpsSmoke {
 			RenderedLabels(style, actual);
 			std::vector<std::string> expected{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text};
 			Require(actual.size() == 8, "Actual native structural row does not expose exactly eight cells");
-			Require(std::vector<std::string>{actual[0], actual[1], actual[2], actual[3], actual[4], actual[5], actual[7]} == expected, "Actual native row cells retained stale text/timing/style after a structural edit");
+			Require(std::vector<std::string>{actual[0], actual[1], actual[2], actual[3], actual[5], actual[6], actual[7]} == expected, "Actual native row cells retained stale text/timing/style after a structural edit");
 			if (!expected_cps.empty())
-				Require(actual[6] == expected_cps.at(static_cast<std::size_t>(row)), "Actual native CPS disagrees with independent literal structural row expectations");
+				Require(actual[4] == expected_cps.at(static_cast<std::size_t>(row)), "Actual native CPS disagrees with independent literal structural row expectations");
 			if (std::ranges::find(selected, row) != selected.end())
 				visible_selected.push_back(row);
 		}

@@ -341,6 +341,15 @@ target_compile_features(provider-manager-registry-smoke PRIVATE cxx_std_20)
 target_compile_definitions(provider-manager-registry-smoke PRIVATE CMAKE_BUILD)
 target_link_libraries(provider-manager-registry-smoke PRIVATE aegisub_core libaegisub luajit)
 
+if(HAVE_LSMASNATIVE)
+    add_executable(lsmas-provider-smoke EXCLUDE_FROM_ALL
+        tests/smoke/lsmas_provider_smoke.cpp)
+    target_compile_features(lsmas-provider-smoke PRIVATE cxx_std_20)
+    target_compile_definitions(lsmas-provider-smoke PRIVATE CMAKE_BUILD)
+    target_include_directories(lsmas-provider-smoke PRIVATE "${PROJECT_SOURCE_DIR}/vendor/lsmasnative")
+    target_link_libraries(lsmas-provider-smoke PRIVATE aegisub_core libaegisub luajit)
+endif()
+
 if(HAVE_LSMASNATIVE AND HAVE_SCENECHANGE)
     set(AEGISUB_SCENECHANGE_SMOKE_VIDEO "" CACHE FILEPATH
         "Optional media fixture used by the LsmasNative/SceneChange integration smoke")
@@ -538,6 +547,16 @@ if(WIN32)
     target_compile_definitions(scene-cache-playback-smoke PRIVATE CMAKE_BUILD NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(scene-cache-playback-smoke PRIVATE OpenGL::GL)
 
+    add_executable(video-presenter-d3d11-smoke EXCLUDE_FROM_ALL
+        tests/smoke/opengl_presenter_d3d11_smoke.cpp
+        src/opengl_presenter_d3d11.cpp
+    )
+    target_compile_definitions(video-presenter-d3d11-smoke PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_features(video-presenter-d3d11-smoke PRIVATE cxx_std_20)
+    find_path(OPENGL_REGISTRY_INCLUDE_DIR NAMES GL/glext.h REQUIRED)
+    target_include_directories(video-presenter-d3d11-smoke PRIVATE "${OPENGL_REGISTRY_INCLUDE_DIR}")
+    target_link_libraries(video-presenter-d3d11-smoke PRIVATE OpenGL::GL d3d11 dxgi)
+
     add_executable(scene-cache-subtitle-commit-smoke EXCLUDE_FROM_ALL
         tests/smoke/scene_cache_subtitle_commit_smoke.cpp
         src/ass_dialogue.cpp
@@ -621,6 +640,7 @@ if(WITH_SKIA_SUBTITLE_GRID)
         tests/smoke/perf_trace_audio_stub.cpp
         src/skia_grid_renderer.cpp
         src/skia_grid_text_backend_skshaper.cpp
+        src/grid_core/subtitle_grid_renderer_contract.cpp
     )
     if(WIN32)
         target_sources(skia-grid-raster-smoke PRIVATE

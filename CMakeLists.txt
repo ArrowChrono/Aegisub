@@ -413,13 +413,33 @@ endif()
 # These find_package calls and the highway helper are hoisted here so they are
 # available before aegisub_core is defined below, and remain valid for Aegisub.
 find_package(ass REQUIRED)
+if(Ragbag_INCLUDE_DIR AND NOT IS_ABSOLUTE "${Ragbag_INCLUDE_DIR}")
+    get_filename_component(Ragbag_INCLUDE_DIR "${Ragbag_INCLUDE_DIR}"
+        ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+    set(Ragbag_INCLUDE_DIR "${Ragbag_INCLUDE_DIR}" CACHE PATH
+        "Include root containing ragbag/subtitle_plugin_api.h" FORCE)
+endif()
+find_path(Ragbag_INCLUDE_DIR
+    NAMES ragbag/subtitle_plugin_api.h
+    HINTS "${CMAKE_SOURCE_DIR}/include"
+    DOC "Include root containing ragbag/subtitle_plugin_api.h"
+)
+if(NOT Ragbag_INCLUDE_DIR
+   OR NOT EXISTS "${Ragbag_INCLUDE_DIR}/ragbag/subtitle_plugin_api.h")
+    message(FATAL_ERROR
+        "The RagBag decoder ABI header ragbag/subtitle_plugin_api.h is required. "
+        "Set -DRagbag_INCLUDE_DIR=<include-root> to the directory containing it; "
+        "relative paths are resolved from the source root."
+    )
+endif()
 message(STATUS "Found libass headers: ${ass_INCLUDE_DIR}")
 if(ass_RUNTIME_LIBRARY)
     message(STATUS "Found libass runtime for staging: ${ass_RUNTIME_LIBRARY}")
 else()
     message(STATUS "libass runtime not provided; the provider will be unavailable unless a runtime is installed at deployment time")
 endif()
-find_package(Boost CONFIG REQUIRED COMPONENTS container locale regex spirit)
+# Spirit is header-only and some Linux distributions do not ship its component config.
+find_package(Boost CONFIG REQUIRED COMPONENTS container locale regex)
 find_package(hwy REQUIRED CONFIG)
 # Boost::regex needs ICU on Boost < 1.76.0 without the dedicated regex_icu target.
 if(TARGET Boost::regex_icu)
@@ -434,6 +454,28 @@ find_package(ZLIB REQUIRED)
 find_package(Iconv REQUIRED)
 find_package(pugixml CONFIG REQUIRED)
 find_package(CLI11 CONFIG REQUIRED)
+option(AEGISUB_PREFER_STATIC_DEPS "Prefer available static dependency targets" OFF)
+if(AEGISUB_PREFER_STATIC_DEPS)
+    if(TARGET ICU::in AND TARGET ICU::dt)
+        set_property(TARGET ICU::in APPEND PROPERTY INTERFACE_LINK_LIBRARIES ICU::uc ICU::dt)
+        set_property(TARGET ICU::uc APPEND PROPERTY INTERFACE_LINK_LIBRARIES ICU::dt)
+    endif()
+    if(TARGET pugixml::static)
+        set_property(TARGET pugixml::pugixml PROPERTY
+            INTERFACE_LINK_LIBRARIES pugixml::static)
+    endif()
+    # Debian Boost exports bare ICU names; use the selected ICU targets.
+    foreach(_boost_icu_target Boost::locale Boost::regex)
+        get_target_property(_boost_locale_deps ${_boost_icu_target} INTERFACE_LINK_LIBRARIES)
+        if(_boost_locale_deps)
+            list(TRANSFORM _boost_locale_deps REPLACE "^icudata$" "ICU::dt")
+            list(TRANSFORM _boost_locale_deps REPLACE "^icui18n$" "ICU::in")
+            list(TRANSFORM _boost_locale_deps REPLACE "^icuuc$" "ICU::uc")
+            set_property(TARGET ${_boost_icu_target} PROPERTY
+                INTERFACE_LINK_LIBRARIES "${_boost_locale_deps}")
+        endif()
+    endforeach()
+endif()
 option(WITH_LIBPLACEBO "Enable optional runtime-loaded libplacebo renderer support" ON)
 set(HAVE_LIBPLACEBO OFF)
 if(WITH_LIBPLACEBO)
@@ -667,7 +709,8 @@ set_target_properties(aegisub_bitmaps PROPERTIES
 )
 
 add_subdirectory("vendor/csri")
-target_sources(csri PRIVATE src/csri_native_library_bridge.cpp)
+target_sources(csri PRIVATE src/csri_native_library_bridge.cpp src/csri_renderer_discovery.cpp)
+target_link_libraries(csri PRIVATE libaegisub)
 target_include_directories(csri PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/libaegisub/include")
 target_compile_features(csri PRIVATE cxx_std_20)
 if(WITH_CSRI)
@@ -720,7 +763,6 @@ set(AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES
     src/automation_process_supervisor.cpp
     src/automation_scenario.cpp
     src/automation_scenario_runner.cpp
-    src/fontcollector_cli_encoding.cpp
     src/headless_service_output.cpp
     src/headless_process_entry.cpp
     src/headless_runtime_bootstrap.cpp
@@ -1009,11 +1051,11 @@ set(AEGISUB_CORE_SOURCES
     src/automation/lua_language_server.cpp
     src/automation/lua_language_server_process.cpp
     src/automation/engine/automation_engine_registry.cpp
-    # CSRI bridge (renderer discovery + native library bridge)
-    src/csri_renderer_discovery.cpp
     # Fonts (cross-platform core)
     src/font_collector_core.cpp
     src/font_collector_unicode.cpp
+    src/font_usage_inventory.cpp
+    src/fontcollector_cli_encoding.cpp
     src/ass_font_state.cpp
     src/font_face_selection.cpp
     src/font_family_catalog.cpp
@@ -1168,6 +1210,7 @@ target_link_libraries(aegisub_core PRIVATE luajit)
 # and would force Static Core C API consumers to provide ass::headers.
 target_include_directories(aegisub_core PRIVATE
     $<BUILD_INTERFACE:${ass_INCLUDE_DIR}>
+    "$<BUILD_INTERFACE:${Ragbag_INCLUDE_DIR}>"
 )
 target_link_libraries(aegisub_core PRIVATE aegisub_core_features "Boost::headers" "Boost::container" "Boost::locale" ${AEGISUB_REGEX_TARGET})
 target_link_libraries(aegisub_core PRIVATE pugixml::pugixml)
@@ -1423,6 +1466,8 @@ add_executable(Aegisub WIN32
     src/video_overlay_draw_context_legacy_gl.h
     src/video_box.cpp
     src/watched_file_wx.cpp
+    src/font_usage_inventory_watcher.cpp
+    src/dialog_font_usage_inventory.cpp
     src/video_controller_timer.cpp
     src/video_controller.cpp
     src/video_color_zoom_preview.cpp
@@ -1447,6 +1492,7 @@ add_executable(Aegisub WIN32
     src/visual_tool_rotatexy.cpp
     src/visual_tool_rotatez.cpp
     src/visual_tool_scale.cpp
+    src/visual_tool_shear.cpp
     src/visual_tool_vector_clip.cpp
     # src/watched_file.cpp  ← split into watched_file_core.cpp (core) and watched_file_wx.cpp (exe)
     # --- Files moved back from aegisub_core (wx-coupled public APIs) ---
@@ -1479,6 +1525,9 @@ add_executable(Aegisub WIN32
     ${AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES}
 )
 add_dependencies(Aegisub aegisub_generated_resources)
+if(WIN32)
+    target_sources(Aegisub PRIVATE src/watched_file_win.cpp)
+endif()
 if(WITH_SKIA_VIDEO_TOOLS OR WITH_SKIA_AUDIO_DISPLAY)
     if(NOT WITH_SKIA_AUDIO_DISPLAY)
         target_sources(Aegisub PRIVATE
@@ -1550,6 +1599,10 @@ endif()
 # aegisub_core carries the framework-agnostic core (PUBLIC libaegisub + boost/...).
 # libass is runtime-loaded (headers via BUILD_INTERFACE only); see aegisub_stage_libass_runtime.
 target_link_libraries(Aegisub PRIVATE ${CMAKE_DL_LIBS} aegisub_app_runtime aegisub_bitmaps aegisub_features luajit CLI11::CLI11)
+if(WIN32)
+    target_sources(Aegisub PRIVATE src/opengl_presenter_d3d11.cpp)
+    target_link_libraries(Aegisub PRIVATE d3d11 dxgi)
+endif()
 if(WITH_DISCORD_PRESENCE)
     target_sources(Aegisub PRIVATE src/discord_presence.cpp)
     target_compile_definitions(Aegisub PRIVATE WITH_DISCORD_PRESENCE=1)
@@ -1745,7 +1798,8 @@ if(AEGISUB_BUILD_WX_HOST)
 find_package(wxWidgets REQUIRED adv base core gl propgrid stc)
 option(WITH_WXSTC "Enable wxStyledTextCtrl support" ON)
 function(aegisub_enable_wx_utf8_guard target_name)
-    if(TARGET ${target_name})
+    # wxStyledTextCtrl 3.2 uses narrow default names in its public header.
+    if(TARGET ${target_name} AND NOT wxWidgets_VERSION_STRING VERSION_LESS "3.3")
         target_compile_definitions(${target_name} PRIVATE "wxNO_IMPLICIT_WXSTRING_ENCODING")
     endif()
 endfunction()

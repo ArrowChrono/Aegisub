@@ -5,9 +5,9 @@ set -e
 
 maybe_append() {
   while read -r msg; do
-    msgfile=$(echo $msg | cut -d'|' -f1)
-    msgline=$(echo $msg | cut -d'|' -f2)
-    msgid=$(echo $msg | cut -d'|' -f3-)
+    msgfile=$(printf '%s\n' "$msg" | cut -d'|' -f1)
+    msgline=$(printf '%s\n' "$msg" | cut -d'|' -f2)
+    msgid=$(printf '%s\n' "$msg" | cut -d'|' -f3-)
 
     if ! grep -Fq "msgid $msgid" aegisub.pot; then
       printf "\n#: %s:%s\nmsgid %s\nmsgstr \"\"\n\n" \
@@ -68,7 +68,7 @@ do
     | maybe_append
 done
 
-for i in $(cat LINGUAS)
+for i in $(sed 's/\r$//' LINGUAS)
 do
   # Run msgmerge twice to workaround https://savannah.gnu.org/bugs/?58778
   msgmerge --update --backup=none --no-fuzzy-matching --sort-by-file $i.po aegisub.pot

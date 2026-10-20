@@ -67,6 +67,9 @@ class AsyncVideoProvider;
 class VideoColorZoomPreview;
 class OpenGLText;
 class OpenGLTextTextureDeleter;
+#ifdef _WIN32
+class OpenGLPresenterD3D11;
+#endif
 #ifdef AEGISUB_WITH_SKIA_VIDEO_TOOLS
 class SkiaSurfaceProvider;
 class SkiaTextLayoutCache;
@@ -83,6 +86,7 @@ struct VisualGuideViewport;
 class VisualToolBase;
 class UiDeadlineTimer;
 enum class VisualScaleAxis;
+enum class VisualShearAxis;
 enum class VisualNudgeMagnitude;
 class wxComboBox;
 class wxTextCtrl;
@@ -184,6 +188,7 @@ class VideoDisplay final : public wxGLCanvas {
 
 	/// The active visual typesetting tool
 	std::unique_ptr<VisualToolBase> tool;
+	bool geometry_linking = false;
 	/// Text cache shared by persistent visual-guide labels on the legacy path.
 	std::unique_ptr<OpenGLText> visualGuideText;
 	/// Only this display releases text textures, with its own GL context current.
@@ -193,6 +198,10 @@ class VideoDisplay final : public wxGLCanvas {
 
 	/// The OpenGL context for this display
 	std::unique_ptr<wxGLContext> glContext;
+#ifdef _WIN32
+	std::unique_ptr<OpenGLPresenterD3D11> dxgi_presenter;
+	bool dxgi_presentation_attempted = false;
+#endif
 	/// Trace-only presentation configuration, sampled once per activated context.
 	bool presentation_configuration_traced = false;
 
@@ -475,6 +484,11 @@ public:
 	std::optional<wxPoint> MapScreenToVideoPixel(wxPoint screen_pos) const;
 
 	void SetTool(std::unique_ptr<VisualToolBase> new_tool);
+	bool GeometryLinkingEnabled() const { return geometry_linking; }
+	void ToggleGeometryLinking() {
+		if (!IsVisualToolInteracting())
+			geometry_linking = !geometry_linking;
+	}
 	/// Bind legacy text resource lifetime to this display's GL context.
 	std::unique_ptr<OpenGLText> CreateTextRenderer();
 	bool IsVisualToolInteracting() const noexcept;
@@ -489,6 +503,8 @@ public:
 	bool CanNormalizeScaleTool(VisualScaleAxis axis) const;
 	/// Normalize every selected line on one axis using the current Scale tool.
 	bool NormalizeScaleTool(VisualScaleAxis axis);
+	bool CanResetShearTool(VisualShearAxis axis) const;
+	bool ResetShearTool(VisualShearAxis axis);
 	/// Whether the Measure tool's Perspective submode can Apply right now.
 	bool CanApplyMeasurePerspective() const;
 	/// Apply the Measure tool's Perspective target to the active line.

@@ -268,6 +268,7 @@ AssDialogue *paste_over(wxWindow *parent, std::vector<bool>& pasteOverOptions, A
 // The tag-writing and position helpers moved to subtitle_edit_ops so both hosts
 // edit overrides through one implementation of reset shadowing and targeting.
 using aegisub::subtitle_edit_ops::ApplyColorTag;
+using aegisub::subtitle_edit_ops::CaptureOverridePosition;
 using aegisub::subtitle_edit_ops::CharacterPos;
 using aegisub::subtitle_edit_ops::ColorEditTarget;
 using aegisub::subtitle_edit_ops::NormalizePos;
@@ -282,27 +283,15 @@ void update_lines(const agi::Context *c, std::string const& undo_msg, Func&& f) 
 	const auto active_line = core.selectionController->GetActiveLine();
 	const int sel_start = core.textSelectionController->GetSelectionStart();
 	const int sel_end = core.textSelectionController->GetSelectionEnd();
-	const int norm_sel_start = NormalizePos(active_line->Text, sel_start);
-	const int norm_sel_end = NormalizePos(active_line->Text, sel_end);
-	const size_t sel_start_chars = CharacterPos(active_line->Text, sel_start);
-	const size_t sel_end_chars = CharacterPos(active_line->Text, sel_end);
+	auto const start_position = CaptureOverridePosition(active_line->Text, sel_start);
+	auto const end_position = CaptureOverridePosition(active_line->Text, sel_end);
 	int active_sel_shift = 0;
 
 	for (const auto line : core.selectionController->GetSelectedSet()) {
-		int line_sel_start = sel_start;
-		int line_sel_end = sel_end;
-		int line_norm_sel_start = norm_sel_start;
-		int line_norm_sel_end = norm_sel_end;
-		if (line != active_line) {
-			auto start = RemapPosForLine(line, sel_start_chars);
-			auto end = RemapPosForLine(line, sel_end_chars);
-			line_sel_start = start.raw;
-			line_sel_end = end.raw;
-			line_norm_sel_start = start.plain;
-			line_norm_sel_end = end.plain;
-		}
+		auto const start = start_position.ForLine(*line, line == active_line);
+		auto const end = end_position.ForLine(*line, line == active_line);
 
-		int shift = f(line, line_sel_start, line_sel_end, line_norm_sel_start, line_norm_sel_end);
+		int shift = f(line, start.raw, end.raw, start.plain, end.plain);
 		if (line == active_line)
 			active_sel_shift = shift;
 	}
@@ -350,8 +339,7 @@ PreparedColorEdit PrepareColorEdit(agi::Context *c, ColorEditTarget target) {
 	const auto active_line = core.selectionController->GetActiveLine();
 	const int sel_start = core.textSelectionController->GetSelectionStart();
 	const int sel_end = core.textSelectionController->GetSelectionEnd();
-	const int norm_sel_start = NormalizePos(active_line->Text, sel_start);
-	const size_t sel_start_chars = CharacterPos(active_line->Text, sel_start);
+	auto const start_position = CaptureOverridePosition(active_line->Text, sel_start);
 
 	PreparedColorEdit edit;
 	edit.target = target;
@@ -365,13 +353,9 @@ PreparedColorEdit PrepareColorEdit(agi::Context *c, ColorEditTarget target) {
 		return aegisub::ass_style_resolution::ResolveResetStyle(*core.ass, std::string(name));
 	};
 	for (auto line : core.selectionController->GetSelectedSet()) {
-		int line_sel_start = sel_start;
-		int line_norm_sel_start = norm_sel_start;
-		if (line != active_line) {
-			auto start = RemapPosForLine(line, sel_start_chars);
-			line_sel_start = start.raw;
-			line_norm_sel_start = start.plain;
-		}
+		auto const start = start_position.ForLine(*line, line == active_line);
+		int const line_sel_start = start.raw;
+		int const line_norm_sel_start = start.plain;
 
 		AssStyle const* const style = core.ass->GetStyle(line->Style);
 		AssStyle const& event_style = style ? *style : fallback_style;
@@ -814,8 +798,6 @@ struct edit_font final : public Command {
 
 		struct line_font_state {
 			FontFaceDialogSelection displayed;
-			std::string stored_face_name;
-			bool has_explicit_face_override = false;
 			bool valid = true;
 		};
 
@@ -847,10 +829,8 @@ struct edit_font final : public Command {
 			auto const& request = evaluator.Request();
 
 			line_font_state state;
-			state.stored_face_name = request.family;
-			state.has_explicit_face_override = request.has_explicit_family;
 			state.valid = request.valid;
-			state.displayed.face_name = font_model.PreferredName(state.stored_face_name);
+			state.displayed.face_name = request.family;
 			state.displayed.point_size = static_cast<int>(std::lround(request.height));
 			state.displayed.charset = request.charset;
 			state.displayed.effective_weight = request.effective_weight;
@@ -973,10 +953,12 @@ struct edit_font final : public Command {
 			}
 
 			auto may_write_weight = [&](line_font_state const& startfont) {
-				return !startfont.displayed.has_explicit_weight || allow_replace_explicit;
+				return !startfont.displayed.has_explicit_weight || allow_replace_explicit ||
+					   selected.weight_modified;
 			};
 			auto may_write_italic = [&](line_font_state const& startfont) {
-				return !startfont.displayed.has_explicit_italic || allow_replace_explicit;
+				return !startfont.displayed.has_explicit_italic || allow_replace_explicit ||
+					   selected.italic_modified;
 			};
 
 			struct line_variant_selection {
@@ -1089,10 +1071,9 @@ struct edit_font final : public Command {
 				};
 
 				if (ShouldWriteFontFace(
-						startfont.stored_face_name,
 						startfont.displayed.face_name,
-						startfont.has_explicit_face_override,
-						selected.face_name))
+						selected.face_name,
+						selected.face_modified))
 					do_set_tag("\\fn", selected.face_name);
 				if (selected.point_size != startfont.displayed.point_size)
 					do_set_tag("\\fs", std::to_string(selected.point_size));
@@ -1386,6 +1367,17 @@ struct edit_line_join_concatenate final : public validate_sel_multiple {
 	}
 };
 
+struct edit_line_join_with_line_breaks final : public validate_sel_multiple {
+	CMD_NAME("edit/line/join/with_line_breaks")
+	STR_MENU("With \\N")
+	STR_DISP("Join with \\N")
+	STR_HELP("Join selected lines in a single one, inserting \\N between lines")
+
+	void operator()(agi::Context *c) override {
+		combine_lines(c, aegisub::subtitle_edit_ops::JoinMode::WithLineBreaks, from_wx(_("join lines")));
+	}
+};
+
 struct edit_line_join_keep_first final : public validate_sel_multiple {
 	CMD_NAME("edit/line/join/keep_first")
 	STR_MENU("Keep &First")
@@ -1616,6 +1608,41 @@ struct edit_line_split_by_karaoke final : public validate_sel_nonempty {
 	}
 };
 
+struct edit_line_split_by_whitespace final : public validate_sel_nonempty {
+	CMD_NAME("edit/line/split/by_whitespace")
+	STR_MENU("Split lines by whitespace")
+	STR_DISP("Split lines by whitespace")
+	STR_HELP("Split selected lines at spaces, tabs and other whitespace, preserving times")
+
+	void operator()(agi::Context *c) override {
+		auto core = c->GetCore();
+		auto const sel = core.selectionController->GetSortedSelection();
+		auto *active = core.selectionController->GetActiveLine();
+		Selection new_sel(sel.begin(), sel.end());
+		bool changed = false;
+		for (auto *line : sel) {
+			auto parts = aegisub::subtitle_edit_ops::SplitTextByWhitespace(line->Text.get());
+			if (parts.size() < 2) continue;
+
+			auto const insert_pos = std::next(core.ass->iterator_to(*line));
+			for (size_t i = 1; i < parts.size(); ++i) {
+				auto new_line = std::make_unique<AssDialogue>(*line);
+				SubtitleGridFolding::StripMarkers(*core.ass, *new_line);
+				new_line->Text = std::move(parts[i]);
+				new_sel.insert(new_line.get());
+				core.ass->Events.insert(insert_pos, *new_line);
+				new_line.release();
+			}
+			line->Text = std::move(parts.front());
+			changed = true;
+		}
+		if (!changed) return;
+
+		core.ass->Commit(from_wx(_("split lines by whitespace")), AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL);
+		core.selectionController->SetSelectionAndActive(std::move(new_sel), active);
+	}
+};
+
 void split_lines(agi::Context *c, AssDialogue *&n1, AssDialogue *&n2) {
 	auto core = c->GetCore();
 	int pos = core.textSelectionController->GetSelectionStart();
@@ -1825,11 +1852,13 @@ namespace cmd {
 		reg(agi::make_unique<edit_line_duplicate_shift_back>());
 		reg(agi::make_unique<edit_line_join_as_karaoke>());
 		reg(agi::make_unique<edit_line_join_concatenate>());
+		reg(agi::make_unique<edit_line_join_with_line_breaks>());
 		reg(agi::make_unique<edit_line_join_keep_first>());
 		reg(agi::make_unique<edit_line_paste>());
 		reg(agi::make_unique<edit_line_paste_over>());
 		reg(agi::make_unique<edit_line_recombine>());
 		reg(agi::make_unique<edit_line_split_by_karaoke>());
+		reg(agi::make_unique<edit_line_split_by_whitespace>());
 		reg(agi::make_unique<edit_line_split_estimate>());
 		reg(agi::make_unique<edit_line_split_preserve>());
 		reg(agi::make_unique<edit_line_split_video>());

@@ -328,6 +328,7 @@ try {
         'PASS CustomFontReentrantPreviewCloseNeverCommits',
         'PASS CustomFontSaveSnapshotsPreserveDirtyPermanentStateAndDetachFromLaterEdits',
         'PASS CustomFontSaveSnapshotDocumentReplacementAndEmptyBoundary',
+        'PASS CustomFontSameFamilyReselectionPreservesManualVariantsAndCancel',
         'PASS CustomFontEditorOwnerTeardownPreservesPreviewAndPendingCommit',
         'STATUS passed'
     ) } elseif ($Suite -eq 'style-editor') { @(

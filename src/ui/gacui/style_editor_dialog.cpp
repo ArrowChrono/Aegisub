@@ -384,7 +384,7 @@ GuiControl *StyleEditorDialog::GetControl(std::string_view name) const {
 void StyleEditorDialog::LoadControls() {
 	syncing = true;
 	Text(*this, "name")->SetText(Wide(work.name));
-	Text(*this, "family")->SetText(Wide(font_model.PreferredName(work.font)));
+	Text(*this, "family")->SetText(Wide(work.font));
 	committed_family = Narrow(Text(*this, "family")->GetText());
 	if (auto const *record = font_model.ResolveRecord(committed_family))
 		selected_family_id = record->id;

@@ -29,6 +29,7 @@ class VisualToolEditAdapter : public VisualToolBase {
 	void SynchronizeSelection();
 	void ApplyResult(aegisub::visual_edit::Result const& result, wxString message = {}, bool focus = true);
 	void FinishCurrentInteraction();
+	std::optional<std::vector<VisualTextEdit>> PlanOverrides(std::span<aegisub::visual_edit::OverrideEdit const> edits);
 	void OnFrameChanged() override;
 	void OnFileChanged() override;
 	void OnFileChanged(int type, AssDialogue const *changed) override;

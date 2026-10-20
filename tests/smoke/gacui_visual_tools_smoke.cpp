@@ -12,6 +12,7 @@
 
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/log.h>
 #include <libaegisub/scope_exit.h>
 
 #include <algorithm>
@@ -26,6 +27,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <regex>
@@ -150,6 +152,39 @@ void WriteScenarioFixture(char const *filename, std::string_view events) {
 	Require(static_cast<bool>(output), "Could not finish the styled visual scenario fixture");
 }
 
+struct SubtitleActivation {
+	std::uint64_t sequence = 0;
+	std::int64_t time = 0;
+	std::string message;
+};
+
+class SubtitleActivationState final {
+	mutable std::mutex mutex;
+	SubtitleActivation latest;
+
+	public:
+	void Observe(agi::log::SinkMessage const& message) {
+		if (!message.section || std::string_view(message.section) != "subtitle/provider/use")
+			return;
+		std::scoped_lock lock(mutex);
+		++latest.sequence;
+		latest.time = message.time;
+		latest.message = message.message;
+	}
+	SubtitleActivation Latest() const {
+		std::scoped_lock lock(mutex);
+		return latest;
+	}
+};
+
+class SubtitleActivationEmitter final : public agi::log::Emitter {
+	std::shared_ptr<SubtitleActivationState> state;
+
+	public:
+	explicit SubtitleActivationEmitter(std::shared_ptr<SubtitleActivationState> state) : state(std::move(state)) {}
+	void log(agi::log::SinkMessage const& message) override { state->Observe(message); }
+};
+
 class Smoke final {
 	std::ofstream report{"visual-tools-result.txt"};
 	std::exception_ptr failure;
@@ -166,6 +201,7 @@ class Smoke final {
 	std::ofstream state_trace{"visual-tools-state.tsv"};
 	std::vector<std::string> original;
 	std::string requested_backend;
+	std::shared_ptr<SubtitleActivationState> subtitle_activation = std::make_shared<SubtitleActivationState>();
 	bool completed = false;
 	Clock::time_point const suite_deadline = Clock::now() + std::chrono::seconds(150);
 
@@ -808,6 +844,52 @@ class Smoke final {
 		Reset(std::move(selected));
 		video->SetVisualTool(VideoVisualTool::Drag);
 		Tick();
+		auto const previous_request = OPT_GET("Subtitle/Provider")->GetString();
+		auto const previous_session = video->Snapshot();
+		auto const previous_surface = video->DebugSurfaceSnapshot();
+		auto const previous_accepted = video->DebugAcceptedFrameCount();
+		auto const previous_activation = subtitle_activation->Latest();
+		std::string const libass_activation = "Activated subtitles provider: libass (mode=PremultipliedOverlay)";
+		Require(previous_activation.sequence > 0, "The visual-tools provider activation observer did not observe the current renderer");
+		Require(previous_session.subtitles_ready && !previous_session.subtitles_pending && previous_activation.message.starts_with("Activated subtitles provider: " + previous_session.subtitles_provider + " (mode="),
+				"The latest subtitle activation does not identify the currently installed renderer");
+		bool const already_libass = previous_request == "libass" && previous_session.subtitles_ready && !previous_session.subtitles_pending && previous_session.subtitles_provider == "libass";
+		Require(!already_libass || previous_activation.message == libass_activation, "The current libass renderer has no matching latest PremultipliedOverlay activation");
+		std::ofstream provider_evidence("visual-tools-continuous-provider.tsv");
+		provider_evidence << "stage\trequested\tactual\tcapability\tactivation_sequence\tactivation_time\tactivation_message\tsource_generation\trenderer_revision\taccepted\tframe_revision\trequested_frame\tdisplayed_frame\tupload_revision\tdrawn_revision\tdrawn_frame\tframe_pending\tsubtitles_pending\tsource_uploads\toverlay_uploads\n";
+		auto record_provider = [&](char const *stage) {
+			auto const& session = video->Snapshot();
+			auto const surface = video->DebugSurfaceSnapshot();
+			auto const activation = subtitle_activation->Latest();
+			auto const mode = activation.message.rfind(" (mode=");
+			Require(mode != std::string::npos && activation.message.ends_with(')'), "The latest provider activation did not expose its rendering capability");
+			provider_evidence << stage << '\t' << OPT_GET("Subtitle/Provider")->GetString() << '\t' << session.subtitles_provider << '\t'
+							  << activation.message.substr(mode + 7, activation.message.size() - mode - 8) << '\t' << activation.sequence << '\t' << activation.time << '\t' << activation.message << '\t'
+							  << session.source_generation << '\t' << session.subtitle_renderer_revision << '\t' << video->DebugAcceptedFrameCount() << '\t' << session.frame_revision << '\t'
+							  << session.requested_frame << '\t' << session.displayed_frame << '\t' << surface.upload_revision << '\t' << surface.drawn_revision << '\t' << surface.drawn_frame_number << '\t'
+							  << session.frame_pending << '\t' << session.subtitles_pending << '\t' << surface.source_upload_count << '\t' << surface.overlay_upload_count << '\n'
+							  << std::flush;
+			Require(static_cast<bool>(provider_evidence), "Cannot retain the continuous-preview provider and drawn identity evidence");
+		};
+		record_provider("before-libass-request");
+		OPT_SET("Subtitle/Provider")->SetString("libass");
+		Until([&] {
+			auto const& session = video->Snapshot();
+			auto const surface = video->DebugSurfaceSnapshot();
+			auto const activation = subtitle_activation->Latest();
+			Require(session.source_generation == previous_session.source_generation && session.requested_frame == previous_session.requested_frame && surface.renderer_backend == previous_surface.renderer_backend,
+					"Selecting the overlay-capable subtitle renderer changed the video source, current frame, or video backend");
+			bool const renderer_identity = already_libass
+											   ? session.subtitle_renderer_revision == previous_session.subtitle_renderer_revision && activation.sequence == previous_activation.sequence
+											   : session.subtitle_renderer_revision > previous_session.subtitle_renderer_revision && activation.sequence > previous_activation.sequence &&
+													 video->DebugAcceptedFrameCount() > previous_accepted && session.frame_revision > previous_session.frame_revision && surface.upload_revision > previous_surface.upload_revision;
+			return renderer_identity && activation.message == libass_activation && session.subtitles_ready && !session.subtitles_pending && session.subtitles_provider == "libass" &&
+				   !session.frame_pending && session.displayed_frame == session.requested_frame && video->IsCurrentFrameDrawn() && surface.drawn_revision == surface.upload_revision &&
+				   surface.drawn_frame_number == session.displayed_frame;
+		},
+			  "The requested libass PremultipliedOverlay renderer did not actually draw the current frame before the continuous-preview baseline");
+		record_provider("libass-drawn-baseline");
+		auto const baseline_activation = subtitle_activation->Latest();
 		auto const baseline = video->DebugSurfaceSnapshot();
 		auto const session_baseline = video->Snapshot();
 		auto const revision = document.Revision();
@@ -845,6 +927,9 @@ class Smoke final {
 		CheckOtherRows(48);
 		auto const final = video->DebugSurfaceSnapshot();
 		auto const session_final = video->Snapshot();
+		Require(OPT_GET("Subtitle/Provider")->GetString() == "libass" && session_final.subtitles_provider == "libass" && session_final.subtitle_renderer_revision == session_baseline.subtitle_renderer_revision &&
+					subtitle_activation->Latest().sequence == baseline_activation.sequence,
+				"Continuous drag changed its actual overlay-capable subtitle renderer");
 		Require(final.source_upload_count == baseline.source_upload_count, "Subtitle-only continuous drag reuploaded unchanged decoded source pixels");
 		Require(final.overlay_upload_count > baseline.overlay_upload_count, "Continuous drag did not upload any real subtitle preview");
 		Require(session_final.subtitle_full_sync_count == session_baseline.subtitle_full_sync_count, "Continuous drag performed a full subtitle synchronization");
@@ -862,6 +947,7 @@ class Smoke final {
 		metrics.close();
 		Require(static_cast<bool>(timings) && static_cast<bool>(metrics), "Cannot write complete performance evidence");
 		History(result, "visual-tools-continuous");
+		record_provider("continuous-history-complete");
 		Pass("VisualToolsContinuousMultilinePreviewUsesIncrementalUpdatesAndCachedSource");
 	}
 
@@ -893,6 +979,12 @@ class Smoke final {
 		options.install_png_handler = false;
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Cannot initialize visual-tools runtime: " + error);
+		Require(agi::log::log, "The visual-tools runtime did not initialize its provider activation log");
+		auto observer = std::make_unique<SubtitleActivationEmitter>(subtitle_activation);
+		auto *observer_pointer = observer.get();
+		auto *log = agi::log::log;
+		log->Subscribe(std::move(observer));
+		auto stop_observing = agi::make_scope_exit([log, observer_pointer] { log->Unsubscribe(observer_pointer); });
 		auto const *backend = std::getenv("AEGISUB_GACUI_VIDEO_RENDERER");
 		requested_backend = backend ? backend : "opengl";
 		Require(requested_backend == "opengl" || requested_backend == "libplacebo", "The visual-tools smoke requested an unsupported video renderer");
@@ -961,6 +1053,8 @@ class Smoke final {
 		video.reset();
 		window.reset();
 		queue.Flush();
+		log->Unsubscribe(observer_pointer);
+		stop_observing.release();
 		runtime.Shutdown();
 		report << "STATUS passed\n"
 			   << std::flush;

@@ -836,15 +836,44 @@ void WorkflowSmoke::WaitFrame(int frame, std::uint64_t after) {
 }
 void WorkflowSmoke::Pixel(std::vector<unsigned char> const& pixels, int source_x, int source_y, std::array<unsigned char, 4> expected) {
 	auto surface = Video().DebugSurfaceSnapshot();
+	auto const video_before = Video().Snapshot();
+	auto const accepted_before = Video().DebugAcceptedFrameCount();
 	auto const& view = surface.viewport;
 	int x = view.x + source_x * view.width / 320;
 	int y = surface.height - view.y - view.height + source_y * view.height / 180;
 	Require(x >= 0 && x < surface.width && y >= 0 && y < surface.height, "Source pixel oracle mapped outside the actual composited viewport");
+	Require(pixels.size() == static_cast<std::size_t>(surface.width) * surface.height * 4, "Raw real-media capture does not cover its actual framebuffer");
+	auto const image = Video().CaptureFrameRgba(false);
+	auto const surface_after = Video().DebugSurfaceSnapshot();
+	auto const& video_after = Video().Snapshot();
+	Require(video_after.source_generation == video_before.source_generation && video_after.frame_revision == video_before.frame_revision && video_after.subtitle_renderer_revision == video_before.subtitle_renderer_revision && video_after.displayed_frame == video_before.displayed_frame && video_after.requested_frame == video_before.requested_frame && Video().DebugAcceptedFrameCount() == accepted_before &&
+				surface_after.frame_number == surface.frame_number && surface_after.drawn_frame_number == surface.drawn_frame_number && surface_after.upload_revision == surface.upload_revision && surface_after.drawn_revision == surface.drawn_revision && surface_after.source_upload_count == surface.source_upload_count && surface_after.overlay_upload_count == surface.overlay_upload_count && surface_after.drawn_visual_tool_snapshot == surface.drawn_visual_tool_snapshot && surface_after.present_count == surface.present_count && surface_after.width == surface.width && surface_after.height == surface.height && surface_after.viewport.x == view.x && surface_after.viewport.y == view.y && surface_after.viewport.width == view.width && surface_after.viewport.height == view.height && Video().IsCurrentFrameDrawn(),
+			"Natural real-media capture changed its actually drawn frame or renderer identity");
+	Require(image.width == 320 && image.height == 180 && image.width == video_before.width && image.height == video_before.height && image.rgba.size() == static_cast<std::size_t>(image.width) * image.height * 4, "Natural real-media capture changed independent source dimensions");
+	std::size_t raw_zero = 0, raw_opaque = 0;
+	for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) {
+		raw_zero += pixels[alpha] == 0;
+		raw_opaque += pixels[alpha] == 255;
+	}
+	auto const& actual_provider = video_before.subtitles_provider;
+	auto const mode = actual_provider == "libass" ? "PremultipliedOverlay" : actual_provider.starts_with("CSRI/") ? "CompatibilityFrameOnly"
+																												  : "unclassified";
+	std::ofstream evidence("real-video-capture-contract.tsv", std::ios::app);
+	evidence << "frame=" << surface.drawn_frame_number << "\tsource_generation=" << video_before.source_generation << "\tupload=" << surface.upload_revision << "\tdrawn=" << surface.drawn_revision
+			 << "\trequested_provider=" << OPT_GET("Subtitle/Provider")->GetString() << "\tactual_provider=" << actual_provider << "\trender_mode_by_actual_provider_contract=" << mode
+			 << "\traw_pixels=" << pixels.size() / 4 << "\traw_alpha_zero=" << raw_zero << "\traw_alpha_opaque=" << raw_opaque << "\traw_alpha_other=" << pixels.size() / 4 - raw_zero - raw_opaque
+			 << "\tnatural=" << image.width << ',' << image.height << "\tsample=" << source_x << ',' << source_y << '\n';
+	Require(static_cast<bool>(evidence), "Real-media capture contract evidence was not written");
 	auto offset = (static_cast<std::size_t>(y) * surface.width + x) * 4;
+	for (std::size_t channel = 0; channel < 3; ++channel)
+		Require(std::abs(static_cast<int>(pixels.at(offset + channel)) - expected[channel]) <= 1, "Actual raw real-media RGB differs at source(" + std::to_string(source_x) + "," + std::to_string(source_y) + ") channel=" + std::to_string(channel) + " expected=" + std::to_string(expected[channel]) + " actual=" + std::to_string(pixels.at(offset + channel)));
+	auto const natural_offset = (static_cast<std::size_t>(source_y) * image.width + source_x) * 4;
 	for (std::size_t channel = 0; channel < 4; ++channel) {
 		int tolerance = channel == 3 ? 0 : 1;
-		Require(std::abs(static_cast<int>(pixels.at(offset + channel)) - expected[channel]) <= tolerance, "Actual real-media RGBA differs at source(" + std::to_string(source_x) + "," + std::to_string(source_y) + ") channel=" + std::to_string(channel) + " expected=" + std::to_string(expected[channel]) + " actual=" + std::to_string(pixels.at(offset + channel)));
+		Require(std::abs(static_cast<int>(image.rgba.at(natural_offset + channel)) - expected[channel]) <= tolerance, "Actual natural real-media RGBA differs at source(" + std::to_string(source_x) + "," + std::to_string(source_y) + ") channel=" + std::to_string(channel) + " expected=" + std::to_string(expected[channel]) + " actual=" + std::to_string(image.rgba.at(natural_offset + channel)));
 	}
+	for (std::size_t alpha = 3; alpha < image.rgba.size(); alpha += 4)
+		Require(image.rgba[alpha] == 255, "Natural real-media capture is not opaque at pixel=" + std::to_string(alpha / 4) + " expected=255 actual=" + std::to_string(image.rgba[alpha]));
 }
 std::vector<unsigned char> WorkflowSmoke::Draw(int frame, bool replacement) {
 	for (int phase = 0; phase < 3; ++phase) {
@@ -1769,7 +1798,7 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	geometry << "capture\tdpi\tregion\tx1\ty1\tx2\ty2\n";
 	std::ofstream("status-fields.tsv") << "capture\tdpi\tfield\ttext\tfield_x1\tfield_y1\tfield_x2\tfield_y2\tlabel_x1\tlabel_y1\tlabel_x2\tlabel_y2\tminimum_w\tminimum_h\trows\tactive\trange_anchor\tselected\trevision\tundo\tredo\tmodified\tdraft\txml_path\n";
 	std::ofstream grid_probe("ui1-grid.tsv");
-	grid_probe << "capture\tphase\tclient_h\tgrid_h\tcontainer_h\tview_h\tvisible\trealized\tfirst\tlast\tfirst_y\tlast_y\tscroll_page\tscroll_total\n";
+	grid_probe << "capture\tphase\tclient_h\tgrid_h\tcontainer_h\tview_h\tvisible\trealized\tfirst\tlast\tfirst_y\tlast_y\tscroll_page\tscroll_total\tscroll_enabled\tscroll_visible\tscroll_position\tviewport_y1\tviewport_y2\trow_h\ttotal_rows\n";
 	auto observe_grid = [&](std::string const& name, char const *phase) {
 		auto *grid = Editor().GetGrid();
 		auto const snapshot = grid->DebugSnapshot();
@@ -1777,13 +1806,17 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 		auto const last = snapshot.visible_row_indices.empty() ? -1 : snapshot.visible_row_indices.back();
 		auto *first_style = grid->GetArranger()->GetVisibleStyle(first);
 		auto *last_style = grid->GetArranger()->GetVisibleStyle(last);
+		auto const viewport = grid->GetContainerComposition()->GetGlobalBounds();
+		auto *scroll = grid->GetVerticalScroll();
 		grid_probe << name << '\t' << phase << '\t' << window->GetClientSize().y << '\t'
 				   << grid->GetBoundsComposition()->GetGlobalBounds().Height() << '\t'
 				   << grid->GetContainerComposition()->GetGlobalBounds().Height() << '\t'
 				   << grid->GetViewSize().y << '\t' << snapshot.visible_rows << '\t' << snapshot.realized_rows << '\t'
 				   << first << '\t' << last << '\t' << (first_style ? first_style->GetGlobalBounds().y1 : -1) << '\t'
 				   << (last_style ? last_style->GetGlobalBounds().y2 : -1) << '\t'
-				   << grid->GetVerticalScroll()->GetPageSize() << '\t' << grid->GetVerticalScroll()->GetTotalSize() << '\n';
+				   << scroll->GetPageSize() << '\t' << scroll->GetTotalSize() << '\t' << scroll->GetEnabled() << '\t'
+				   << scroll->GetVisible() << '\t' << scroll->GetPosition() << '\t' << viewport.y1 << '\t' << viewport.y2 << '\t'
+				   << (first_style ? first_style->GetGlobalBounds().Height() : -1) << '\t' << document.RowCount() << '\n';
 	};
 	auto record = [&](std::string const& name) {
 		observe_grid(name, "before-layout");
@@ -1856,9 +1889,16 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 		Require(first.Height() > 0 && first.y1 < viewport.y2,
 				"UI-1 capture has no measurable subtitle row viewport");
 		auto const expected_rows = std::min<vl::vint>(document.RowCount(), (viewport.y2 - first.y1 + first.Height() - 1) / first.Height());
-		Require(rows.visible_rows == expected_rows && grid->GetVerticalScroll()->GetPageSize() == grid->GetViewSize().y &&
-					last.y2 >= std::min(viewport.y2, first.y1 + document.RowCount() * first.Height()),
-				"UI-1 capture used stale grid arrangement or scroll geometry after resize");
+		auto const content_bottom = first.y1 + document.RowCount() * first.Height();
+		Require(rows.visible_rows == expected_rows && last.y2 >= std::min(viewport.y2, content_bottom),
+				"UI-1 capture used stale grid arrangement after resize");
+		auto *scroll = grid->GetVerticalScroll();
+		if (content_bottom > viewport.y2)
+			Require(scroll->GetEnabled() && scroll->GetPageSize() == grid->GetViewSize().y && scroll->GetTotalSize() > scroll->GetPageSize(),
+					"UI-1 overflowing grid retained stale enabled scroll geometry after resize");
+		else
+			Require(!scroll->GetEnabled() && scroll->GetPosition() == 0 && rows.visible_rows == document.RowCount() && rows.realized_rows == document.RowCount() && first.y1 >= viewport.y1 && last.y2 <= viewport.y2,
+					"UI-1 all-fit grid did not disable scrolling and contain every realized row");
 		for (int row = 0; row < rows.visible_rows; ++row)
 			Require(rows.visible_row_indices[static_cast<std::size_t>(row)] == row,
 					"UI-1 capture skipped a visible subtitle row");
