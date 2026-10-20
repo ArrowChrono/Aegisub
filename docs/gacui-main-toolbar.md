@@ -1,10 +1,38 @@
 # Main toolbar command bindings
 
-The 29 wx main-toolbar commands retain their existing XML order, eight separators,
-icons and tooltip text. 27 of the 29 routes are implemented: 22 Editor commands
-and five Media commands, including Video Jump. Properties, Attachments, Styling
-Assistant, Preferences, Video Jump, Snap to Scene and Shift to Current Frame no
-longer remain dead toolbar entries.
+The retained 29-command main toolbar keeps its XML order, eight separators,
+icons and tooltip text. The earlier 27-of-29 registration count predates the
+shared Lua host and is not current coverage. Properties, Attachments, Styling
+Assistant, Translation Assistant, Preferences, Video Jump, Snap to Scene and
+Shift to Current Frame have routes; the Automation button also has its real
+Manager/rescan/reload adapter. A registered route and its enabled state are
+different from full-workflow or cross-platform acceptance.
+
+## Current route reconciliation (2026-10-20)
+
+`MainToolbarCommands` in `src/ui/gacui/editor_window.cpp` retains the command
+inventory used with the XML mounts.
+Editor/media routes use their existing command-state guards. `am/meta` is owned
+by `WorkspaceWindow`: ordinary activation opens the Lua Manager, Ctrl rescans
+autoload, and Ctrl+Shift rescans and reloads scripts. Initialization, busy/modal
+state and owner lifetime still govern availability; an initially disabled button
+does not imply an unimplemented route. `tool/assdraw` remains outside the port.
+`time/align` is the implemented key-point alignment route, not the distinct
+karaoke timing copier `tool/time/kanji`.
+
+The current semantic exp integration adds shared/wx capabilities but does not
+automatically add Gac toolbar commands. In particular, the new wx
+`tool/font_usage_inventory` frontend is not the existing Gac font collector or
+font portability/variant audit. This document does not infer a new all-commands
+completion percentage from the toolbar inventory.
+
+See [Lua ownership and acceptance](gacui-automation-port.md),
+[key-point alignment](gacui-align-to-video.md), [Commands Bar](gacui-commands-bar.md)
+and the [current roadmap matrix](gacui-probe-progress.md#current-roadmap-reconciliation).
+This source-only reconciliation uses the previous Gac parent `d216071aa` plus exp
+`ee5e16ce8`, integrated by the companion semantic merge. Its selected regression
+evidence is recorded separately; the validation records below remain historical
+and source-bound, not a full-parity claim for the merge.
 
 Existing Translation Assistant, Resample, Spell Checker and Shift Times XML menu
 placeholders also route through their existing command registrations. Menu,
@@ -44,7 +72,10 @@ Ctrl+1 and pending timing preservation. Real grid clicks prepare the active line
 and require the edit-box text to match that committed line. Screenshots and
 `main-toolbar-video-navigation.tsv` are produced by the workspace scenario.
 
-Two routes remain disabled: Automation metadata and ASSDraw. Key-point timing alignment is documented in `gacui-align-to-video.md`.
+At this video-navigation checkpoint, Automation metadata and ASSDraw were
+the two disabled routes. The later Lua host supersedes the `am/meta` finding;
+ASSDraw remains outside the port. Key-point timing alignment is documented in
+[its topic](gacui-align-to-video.md).
 The redundant workspace Tools menu has been removed. Editor actions and sort
 controls are owned by the regular File, Edit and Subtitle menus; the standalone
 editor retains its lazy Tools fallback when those controls are not mounted.
@@ -138,11 +169,13 @@ The full C++ gate records 2,806 passes and 23 conditional skips in
 ## Historical disabled-route audit before key-point alignment
 
 At this checkpoint coverage was 26 of 29. `time/align`, `am/meta` and `tool/assdraw`
-were unimplemented routes. The later key-point alignment port supersedes this count; current coverage is 27 of 29.
+were unimplemented routes. The later key-point alignment port first changed that
+count to 27 of 29; subsequent Lua integration also supersedes that intermediate
+count. The current route reconciliation above is authoritative.
 `tool/time/kanji` is a different, implemented command and must not be counted as
 `time/align`.
 
-The current RelWithDebInfo Workspace native gate passed in
+The recorded RelWithDebInfo Workspace native gate at that checkpoint passed in
 `build-gacui/artifacts/gacui-workspace-0f11454633384d4690023209433190fc`.
 Its MainToolbarInventory checks the 29-command order, exactly three disabled
 buttons, actual native clicks on those disabled controls, and unchanged document

@@ -1,10 +1,129 @@
 # GacUI Host Probe: Requirements and Acceptance Gates
 
-## Current checkpoint and next priority (2026-09-29)
+<a id="current-roadmap-reconciliation"></a>
 
-This section and the six-increment table are the current summary. The dated
-ledger below retains earlier failures and narrower acceptances; its historical
-present-tense wording must not override this checkpoint.
+## Current roadmap reconciliation (2026-10-20)
+
+This section is the current roadmap index. The older checkpoints, six-increment
+table and checked/unchecked gates below are historical records of their stated
+source and validation scope, not a current missing-feature inventory. A later
+implementation does not turn an earlier failed or unverified gate into a pass.
+Use the focused topic documents for their actual accepted scenarios and limits.
+
+This source-only reconciliation uses the previous Gac parent `d216071aa` plus
+`exp` through `ee5e16ce8`, integrated by the companion semantic merge. That merge's
+identity and [selected integration evidence](#current-integration-evidence) are
+recorded below; neither its selected passes nor this matrix establish full
+wx/Gac parity. The final exp validation corrections declare a standalone presenter-smoke
+include dependency, observe collector requests at the real lister boundary and
+include the five original inventory ASS fixtures; they do not change product
+behavior.
+Imported wx implementations and shared helpers are not, by themselves, Gac UI
+ports. This documentation reconciliation ran no build, test or native scenario.
+
+<a id="current-integration-evidence"></a>
+
+### Current integration evidence (2026-10-20)
+
+Semantic merge `a953b8c9ea81fb2c4446d8050a9218b4568c30cc` has parents
+`d216071aa` and `ee5e16ce8`. The integration evidence index is
+`build-gacui/artifacts/exp-merge-roadmap-20261020/final-validation-summary.json`;
+the report filenames below are relative to that artifact root. These are
+selected integration results, not a rerun of every historical GUI scenario or
+full wx/Gac parity acceptance.
+
+| Gate | Actual recorded result |
+| --- | --- |
+| Reconciled Gac selection | `gac-reconciled-ctest.xml`: **18 of 19 CTests passed**, with the media workflow still failing its old all-fit disabled-scrollbar oracle. |
+| Final targeted media workflow | After correcting that oracle from `070e221ca` to check actual complete row containment, one complete targeted run passed: `workflow-final-ctest.xml`, **1 CTest / all 12 named workflow cases**, **27.92 seconds**, with no drawn/upload identity mismatches. This is a separate result from the 18 passes above, **not one 19/19 run**. |
+| Complete C++ suite | `unit-final-results.xml`: **2,926 tests, zero failures/errors, 22 conditional skips**. Skips are not passes. |
+| Additional selected integration checks | Collector contract **13** checks; Font Usage Inventory **20** cases with **66 child processes**; wx geometry **5** accepted cases; **30** translation catalogs. The geometry acceptance index is `geometry-deployed-executions.json`; earlier failed deployment/preflight records remain retained. |
+| Changed-source static analysis | **80 of 84** changed C++ files had compilation-database coverage; four non-Windows/unconfigured files had no context. The final workflow-source supplement, `tidy-source5-report.json`, completed with exit zero in **47.671 seconds**, no compile errors and no related new modernize/performance findings. Earlier reports and their original warnings remain retained; this is not an all-platform or warning-free claim. |
+| Standalone presenter | Built, but **both** inactive-desktop runtime attempts failed with `Desktop capture failed`. There is **no presenter runtime pass** to count. |
+
+The merge repairs a real Gac same-family font-selection intent defect introduced
+by `9cd99e393`: selecting the same family could clear explicit weight/italic
+intent. In contrast, the native metadata-column, raw-alpha, upload-reuse and
+disabled-scroll failures were stale test contracts reconciled with their current
+owners, not product fixes manufactured from failed expectations. The original
+failure reports/logs remain in the artifact root and are indexed by the summary;
+they are not erased by the final targeted pass.
+
+The matrix below remains a source reconciliation. The integration does not
+implement the proposed folded grid, close the environmental/manual acceptance
+gates, or resolve the retained Save As HTTP timeout or independent File.Replace
+1175. Those root causes remain unknown, and neither scenario was rerun here.
+
+### Current implementation and acceptance matrix
+
+| Area | Current implementation | Remaining classification and evidence boundary |
+| --- | --- | --- |
+| UI-1 workspace and dialogue editing | XML owns the main editor panes, menus and four-field status layout. Splitters, minimum-window handling, live body/history, timing drafts, metadata, Original text actions and formatting/font/colour controls exist. | **Combination/acceptance:** paired wx/Gac workflow, proportions, supported DPI transitions and physical presentation are not signed off. The first status field deliberately does not pretend that the Shift-selection anchor is wx's pinned anchor. See [workspace alignment](gacui-ui-alignment.md) and [dialogue contracts](gacui-dialogue-workspace.md). |
+| Grid columns, fonts and displayed values | Adaptive eight-column sizing, native manual splitters, font/palette/CPS and override-display consumers, bounded row realization and the real-entry long-document workflow exist. | **Implemented with scoped acceptance:** the old font/column/cache box is not wholly missing. Other DPI/platforms and measured wx performance parity remain unaccepted. Same-instance manual widths are not cross-process persistence; adding persistence is not a next-batch goal. See [adaptive columns](gacui-grid-column-layout.md). |
+| Folded grid projection and fold commands | Shared `AssFile::Folding`, `SubtitleGridFolding` and `BuildFoldedSubtitleGridWindow` exist. Gac copy/duplicate/paste preserve appropriate fold metadata, but the Gac provider still counts raw document rows and maps native item indexes directly to source selection. | **Specific implementation gap; next migration candidate:** connect folded display/source mapping, native affordances and all eight `grid/fold/*` commands. Preserve the current `Subtitle/Grid/Show Folding Column` policy described below. Data preservation is not folding UI acceptance. |
+| Remaining structural row commands | Insert/delete/duplicate/move/sort and row clipboard/Paste Over have Gac routes. | **Specific implementation gaps:** Join/Swap/Select All placeholders and the remaining split/join/recombine families are not covered by those routes. The current exp inventory also contains `edit/line/split/by_whitespace` and `edit/line/join/with_line_breaks`; they are later Gac candidates, not capabilities acquired by merging wx code. See [document operations](gacui-document-operations.md) and [hotkey semantics](gacui-hotkeys.md). |
+| Commands Bar, shortcuts and Preferences | Commands Bar editing, runtime wrapping/dispatch and shared persistence are implemented. Hotkeys has its native editor and the supported Preferences fields have real consumers. | **Implemented, not a new missing batch:** old statements that Commands Bar was outside an increment do not describe HEAD. Readonly Preferences previews still require a real consumer before becoming editable. See [Commands Bar](gacui-commands-bar.md), [Hotkeys](gacui-hotkeys-preferences.md), [Preferences](gacui-preferences-port.md) and [remaining consumer inventory](gacui-preferences-remaining.md). |
+| Styles, ordinary tools, Lua and Export | Style Manager/Editor, search/replace, Select Lines, Translation/Styling assistants, Resample, Shift Times, Timing Post-Processor, Spell Checker, karaoke timing copier, font tools, Lua Manager/macros/parameter forms and export adapters exist. | **Implemented with topic-specific limits:** do not retain the old blanket claim that most dialogs, styles, Preferences, script UI or Export are absent. Lua debugging here is the external DAP/Live Debug boundary, not a ported wx Lua Workspace. New exp `tool/font_usage_inventory` is a separate wx capability without a Gac frontend. See [tool/menu ownership](gacui-tools-menu-audit.md), [Lua](gacui-automation-port.md), [Export](gacui-export.md) and [Preferences](gacui-preferences-port.md). |
+| Ordinary subtitle input | Ordinary Open accepts ASS/SSA/SRT. Manager TXT import and its pre-worker options form are a separate workflow; Export writer support does not expand ordinary Open. | **Specific implementation gaps:** ordinary TXT/other formats, Open with Charset, embedded-subtitle/from-video import and autosave-copy discovery/selection are not provided by the extension gate. Periodic recovery-file writing already exists but is not a recovery picker. See [SRT](gacui-srt-workflow.md), [Manager TXT](gacui-text-import.md) and [autosave boundaries](gacui-preferences-port.md). |
+| Editor assistance and numeric controls | Formatting assistance and the separate Spell Checker exist. An explicit-palette ASS syntax adapter exists but is not called by ordinary body editing. Layer/margins have keyboard stepping with immediate shared-history commits. | **Partial implementation/design decision:** inline completion/call tips and corresponding editor consumers remain distinct from the migrated tools. Visible dialogue spinner arrows still require a layout/minimum and behavior decision; the reusable NumericSpinner is not a drop-in semantic replacement. Automatic highlighting is not proposed here. See [syntax adapter](gacui-ass-style-projection.md), [margin step](gacui-margin-spin-preferences.md) and the [spin-field tradeoff](gacui-ui-alignment.md). |
+| UI-2/UI-3 media | Audio Box, seek/playback, video navigation/zoom and the dedicated media settings/workflows have implementations and retained focused evidence. | **Combination/environment acceptance:** old UI-2/UI-3 headings do not mean their entire implementations are missing. The two original video reports, full paired workflow, real IME composition, native clipboard transport and GPU/RDP/VM/physical A/V coverage retain their own gates. See [media workflow](gacui-media-workflow.md), [media seek](gacui-media-seek.md) and [workspace alignment](gacui-ui-alignment.md). |
+| Save/observation failures | Ordinary Save/Save As and several complete successful persistence workflows exist. The opt-in failure collector adds diagnostics, not a product fix. | **Unresolved, not next-batch expansion:** the retained Save As HTTP timeout has unknown root cause and introducing commit; its three-launch/900-second diagnostic budget is exhausted. Independent managed `File.Replace` Win32 1175 is reproduced with unknown root cause. Neither is declared repaired by successful later scenes, and no new save-exception investigation is authorized by this roadmap. See [entry persistence and retained failures](gacui-entry-persistence.md). |
+| Explicit defer and release obligations | Existing migrations retain their stated scope rather than redefining completion. | **Deferred/non-goals:** font-collector ZIP, ASSDraw, karaoke segmentation/syllable timing and new visual-tools work. The migrated karaoke timing copier is not full karaoke editing. **Open release obligations:** full accessibility, packaging, platform backends and wx retirement are not silently closed. Native-spinner layout decisions and unsupported runtime consumers remain separate; no column-width persistence or automatic highlighting is added to the proposed batch. |
+
+<a id="next-folded-grid-batch"></a>
+
+### Recommended next UI-1/UI-3 batch: folded grid
+
+Implement the actual display-row boundary before extending the later UI-4 tool
+inventory. Reuse `SubtitleGridFolding`'s `DisplayRows`, `DisplayToSource`,
+`SourceToDisplay`, `EnsureVisible` and
+`presentation::BuildFoldedSubtitleGridWindow`, retaining source line IDs and the
+existing document/history/selection authority. Register
+`grid/fold/create`, `grid/fold/toggle`, `grid/fold/expand`, `grid/fold/collapse`,
+`grid/fold/clear`, `grid/fold/expand/all`, `grid/fold/collapse/all` and
+`grid/fold/clear/all` through the existing guarded dispatcher.
+
+The current gap is visible in `src/ui/gacui/subtitle_grid.cpp`
+(`Provider::Count`, `OnMouse`, `OnKey`) and
+`src/ui/gacui/subtitle_document.cpp` (`QueryRows`). The shared reuse boundary is
+`src/subtitle_grid_folding.h` and
+`src/presentation/subtitle_grid_projection.cpp`; wx's existing commands are in
+`src/command/grid.cpp`. This is an index/selection/viewport integration, not a
+second fold-metadata codec.
+
+The exp policy from `68a8f0f7c` is part of that contract: the shared
+`Subtitle/Grid/Show Folding Column` option defaults to true, but the effective
+gutter is absent when the preference is false or the document has no groups.
+Hiding the gutter must not change persisted fold state, expand the document or
+create an Undo step. Effective-width changes belong to the grid's geometry/cache
+owner; unchanged fold-state geometry must not trigger unrelated remeasurement.
+
+Proposed acceptance is one bounded, representative native workflow, not a claim
+that it has run: load a multilingual, scrolling ASS with existing expanded and
+collapsed groups; verify display/source mapping, mouse/range and keyboard
+navigation, fold commands and hidden-gutter behavior; exercise supported row
+operations around group boundaries; traverse Undo/Redo and ordinary successful
+Save/reopen while comparing complete events, fold metadata and unrelated
+extradata. Include no-group/create/hide/show/clear-last-group transitions and
+separate profile visibility persistence from ASS fold-state persistence. Retain
+settled geometry, images, input/state and full-file oracles under a fixed scene
+deadline. This does not expand Save As exception handling, File.Replace
+investigation, visual tools, automatic highlighting or column-width persistence.
+
+For a later structural-row batch, exp's whitespace split (`5bce4603b`) and ASS
+line-break Join (`7a197c303`) reuse
+`subtitle_edit_ops::SplitTextByWhitespace` and
+`JoinSelectionIntoFirst(…, JoinMode::WithLineBreaks)`. Unicode whitespace splitting
+preserves timing/metadata and active identity while selecting fragments; ASS
+line-break joining preserves every input boundary, including empty text. They
+must not be conflated with plain duplication or space-separated concatenation.
+
+## Historical checkpoint and priority (2026-09-29)
+
+This section and the six-increment table record the 2026-09-29 baseline. Their
+then-current wording does not override the 2026-10-20 reconciliation above or
+the later focused topic documents. Validation results below remain bound to
+their original source/configuration, not automatically to the companion exp merge.
 
 - Merge `168e45c6a` integrates `exp` through `b6a99de3a`, retaining separate wx/GacUI host builds,
   the shared history/runtime boundaries and the new Lua hotkey migration.
@@ -202,9 +321,14 @@ removed from the checklist.
 Checked boxes below apply only to the exact item stated. All unresolved gates,
 including platform and release obligations, remain unchecked.
 
-## Original six increments
+## Original six increments (historical 2026-09-29 snapshot)
 
-| Increment | Current evidence | Remaining acceptance gate |
+This table preserves the original migration stages and their evidence at that
+checkpoint. In particular, its tools/script/Preferences absence claims are
+superseded by later ports indexed in the current matrix above; its remaining
+acceptance gates have not been retroactively marked passed.
+
+| Increment | Evidence at that checkpoint | Remaining gate at that checkpoint |
 | --- | --- | --- |
 | 1. Build and empty host | Independent `AegisubGac`, host switches, pinned Lite runtime, native entry and skin; prior wx-free/core link-audit checks. | Repeat clean-dependency and dual-host audits when the dependency graph changes; actual non-Windows builds remain open. |
 | 2. Runtime integration | Shared `AppRuntime`, main queue, timers, isolated configuration, dialog adapters, and contextual cancellable background-runner service with a real read-only font-check consumer. | Positive native-dialog interactions, remaining consumers, locale/language behavior, and enabled optional runtime facilities. |

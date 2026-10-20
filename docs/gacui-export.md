@@ -1,15 +1,21 @@
 # GacUI subtitle export
 
-The retained built-in Export workflow is centrally integrated and verified in
-RelWithDebInfo x64. This is not complete wx export parity: Automation filters,
-EBU interactive options and the additional coverage limits below remain open.
-The port reuses existing shared timing, style, charset and writer algorithms;
-no shared algorithm changes are included.
+The retained built-in Export workflow is centrally integrated, with its historical
+RelWithDebInfo x64 verification recorded below. Current Gac also has Lua export
+filter/configuration adapters and the XML EBU interactive options form. These are
+not blanket missing features, and their presence is not complete wx export parity.
+See the [current roadmap reconciliation](gacui-probe-progress.md#current-roadmap-reconciliation),
+the [Automation port boundary](gacui-automation-port.md) and
+[EBU export options](gacui-ebu-export-options.md) for their separate scopes.
+This reconciliation is a source audit, not a new execution of those acceptance
+scenarios or a repair claim for Save As/file-replacement failures. The port reuses
+existing shared timing, style, charset and writer algorithms.
 
 ## Retained behavior
 
-File > Export opens a generated native dialog with the two retained built-ins:
-Transform Framerate and Fix Styles. Selection, descriptions, Move Up/Down,
+File > Export opens a generated native dialog with the two retained built-ins,
+Transform Framerate and Fix Styles, plus filters supplied by the active Lua
+session. Selection, descriptions, Move Up/Down,
 Select All/None, all CFR/VFR/Reverse/From video settings and charset selection
 are wired to a host-local DTO. Filters execute in visual order on a copied ASS.
 The same shared writer ExportFile path is used as wx. It receives the transformed
@@ -35,12 +41,16 @@ rejected before opening Save. Equal FPS does not bypass traversal: override
 parsing and text reconstruction are retained. Unloaded backend FPS returns
 before traversal; the UI requires loaded timecodes for Variable output.
 
-Automation filters are not migrated or executed. This remains a feature coverage
-gap; the native dialog contains only the retained wx controls, not an extra
-unsupported-feature banner.
+The initial built-in-only increment did not execute Automation filters. That
+historical boundary is superseded by `AutomationSession::ExportContext`,
+`EditorWindow::ShowExport` and the `ExportDialog` script-configuration and worker
+adapters. The export lease keeps the referenced scripts and filters alive through
+completion; checked Lua filters execute against the export snapshot rather than
+the live document. The Automation topic retains the lifecycle and persistence
+limits and its own historical acceptance evidence.
 Unrecognized stored filter names remain opaque preferences and survive closing
 or exporting; they are not silently treated as executed filters. New dialog
-openings use built-in priority order and restore checked membership, as wx does.
+openings use filter priority order and restore checked membership, as wx does.
 
 The stock native save service and message service are used. The HTTP fixture
 substitutes SDK FakeDialogService, which creates the SDK's real predefined
@@ -73,8 +83,10 @@ format. It does not extract an expected path from the candidate message. These
 are existing wx/shared boundaries, not a new GacUI writer bug or a new cleanup
 guarantee; see `libaegisub/common/io.cpp`, `libaegisub/common/fs.cpp` and
 `libaegisub/include/libaegisub/fs.h`.
-EBU uses the existing core persisted export settings; its wx interactive options
-dialog is not migrated by this feature.
+EBU uses the existing core persisted export settings and now obtains interactive
+choices through `ExportDialog::ShowEbuOptions` and `EbuExportOptionsDialog`.
+`ExportSubtitleSnapshot` supplies the local EBU writer adapter; this does not
+replace the shared conversion algorithm or imply validation of every writer.
 
 ## Bounded native verification
 
@@ -154,16 +166,18 @@ clipping and complete keyboard/accessibility navigation. The current scenario
 observes a null transient-font resource only. Unloaded Workspace defaults and
 MicroDVD prompting are not a direct backend unloaded-FPS traversal test.
 
-Automation export filters are not executed; preserving opaque preference names
-is not execution support. EBU now prompts for settings through its XML form;
-see `docs/gacui-ebu-export-options.md` for behavior and native coverage limits.
+Lua export execution and EBU prompting are present in the current source. Their
+focused topics, linked above, distinguish those adapters from remaining lifecycle,
+configuration and native coverage limits; preserving an unknown filter name alone
+still is not evidence that the filter executed.
 Workspace now supports external timecodes and keyframes through the existing
 filepicker. The dedicated native file scene distinguishes raw video input FPS
 from an effective external VFR timeline; see `docs/gacui-timeline-files.md` for
 its evidence and remaining linked-file/Recent-menu limits.
-None of the remaining gaps are implied by resource generation, compilation, the
-CFR Reverse tests or the normal VFR test. They remain explicit migration gaps,
-not claims of complete wx export parity.
+Neither resource generation, compilation, the CFR Reverse tests nor the normal
+VFR test closes the remaining coverage limits. Historical native results below
+remain scoped to their recorded source, binary and configuration, not complete
+wx export parity or fresh verification of the companion exp merge.
 
 ## Additional Export boundary evidence
 

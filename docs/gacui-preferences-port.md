@@ -8,16 +8,29 @@ with 213 stable preview descriptors plus dedicated font, history, command-list
 and hotkey editors. Editable coverage is an explicit subset, not the entire
 source inventory: current option read/write/reset gates are authoritative.
 
-Completed areas include Default styles, Discord, Commands Bar, Hotkeys, Backup,
-Automation general settings, and the supported media/Grid/provider controls.
+The [current roadmap reconciliation](gacui-probe-progress.md#current-roadmap-reconciliation)
+is the cross-feature source-audit entry point. Historical readonly counts and
+feature acceptance results below remain tied to their increments; they are not a
+current all-fields-disabled inventory or new verification of the companion exp
+merge. This audit does not establish full parity or close Save As or
+file-replacement failures.
+
+Consumer-backed editable areas include Default styles, Discord, Commands Bar,
+Hotkeys, Backup, Automation general settings, external Live Debug configuration,
+and the supported media/Grid/provider controls.
 Audio timing and waveform/spectrum parameters extend that subset below. The current
 Grid palette continuation implements all 13 color controls and a real CPS column;
 all seven final-version E2E groups, standalone native Grid and full C++ reruns
 passed as recorded in the focused topic. Remaining
-General, Video, Interface, Colors, Automation workspace/debug and Visual Tools
+General, Video, Interface, Colors, Lua Workspace/LuaLS, Plugin Bridge and Visual Tools
 fields remain inspection-only unless a later section identifies their consumer.
 Enabled-field counts depend on build capability and pending checkbox/choice
 state; disabled autosave or dependent spectrum fields are not unimplemented.
+Live Debug is not part of the remaining workspace preview: the port, token and
+authentication controls feed the existing external DAP service on its next
+listener start. Apply does not restart an active listener. See
+[service Preferences](gacui-service-preferences.md) for that boundary and the
+separate missing Lua Workspace/LuaLS and startup-updater consumers.
 
 XML owns navigation, scrolling, grouped forms, and control enablement. Generated
 observable properties carry the displayed state; C++ loads the existing Options
@@ -192,9 +205,12 @@ They do not invent shortcut bindings, command rows, online state, or extra
 backend implementations. The Advanced notice is source warning text, not a
 fabricated model value.
 
-These 216 fields never enter ReadForm, Apply, OK, or Restore Defaults. Their
-presence does not imply that the underlying options lack existing consumers; it
-means only that their editing UI is not ported here.
+In the foundational increment, fields outside its nine-key editable scope did
+not enter ReadForm, Apply, OK or Restore Defaults. Today that exclusion applies
+only to the remaining inspection controls, not every original descriptor slot:
+migrated fields use the current capture and option read/write/reset adapters.
+A remaining preview does not by itself prove that the shared option lacks a
+consumer, nor does a shared wx consumer prove that its Gac editing UI is ported.
 
 ## Shared numeric-control contract
 
@@ -1145,8 +1161,12 @@ The five original General fields are editable through their existing descriptors
 text boxes and stock combo boxes with the six wx trace labels and four wx reload
 labels. Pending changes are isolated until Apply or OK, Cancel reloads the stored
 baseline on the next open, and confirmed Restore Defaults resets these five
-existing keys together with the existing editable scope. Live Debug, Lua Workspace
-and Plugin Bridge remain read-only. No ASS parameter-settings persistence is added.
+existing keys together with the existing editable scope. This five-key increment
+originally left Live Debug, Lua Workspace and Plugin Bridge read-only. The later
+[service Preferences](gacui-service-preferences.md) adds the external Live Debug
+consumer and its three editable configuration keys; Lua Workspace/LuaLS and
+Plugin Bridge remain outside the supported Gac subset. No ASS parameter-settings
+persistence is added by this increment.
 
 | Existing key | Actual activation |
 | --- | --- |

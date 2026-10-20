@@ -4,13 +4,78 @@ UI-1 is **in progress**, not a full wx screen/interaction parity sign-off. It fi
 observed main-workspace differences one increment at a time and keeps a repeatable
 private-desktop review around them. It does not add optional application tools.
 
-## Status and next work (2026-10-04)
+## Current source reconciliation and next work (2026-10-20)
+
+Use the [current roadmap matrix](gacui-probe-progress.md#current-roadmap-reconciliation)
+for implementation status. The dated sections below retain their original
+source, failures, images and acceptance scope. Their last paragraph is not a
+reliable missing-feature list: later focused topics supersede old counts and
+scope exclusions without retroactively passing earlier failed gates.
+
+The source comparison uses the previous Gac parent `d216071aa` plus exp through
+`ee5e16ce8`, integrated by the companion semantic merge. Its revision and selected
+regression evidence are recorded separately. This source/document reconciliation
+adds no runtime evidence and does not expand those selected results into full
+parity. The final exp corrections cover a standalone presenter-smoke include dependency,
+collector-test observation and original inventory fixture delivery, not product
+changes.
+
+- **Already implemented:** the main editor, menus, status fields and media pane
+  declarations have XML owners; the native grid retains its C++ provider and
+  virtualization owners with generated row/header templates. Commands Bar and
+  Hotkeys editing, adaptive columns, supported Preferences consumers and the
+  ordinary style/tool/Lua/Export workflows have focused topic documents. In
+  particular, [Commands Bar](gacui-commands-bar.md), [toolbar routes](gacui-main-toolbar.md),
+  [adaptive grid columns](gacui-grid-column-layout.md) and [Preferences](gacui-preferences-port.md)
+  supersede the historical blanket absence claims below. Standalone diagnostic
+  fallbacks and data-driven command-row construction do not require a wholesale
+  XML/MVVM rewrite.
+- **Specific missing UI-1/UI-3 behavior:** Gac's provider still exposes raw
+  `SubtitleDocument::RowCount`, `QueryRows` still calls `BuildSubtitleGridWindow`,
+  and native item indexes go directly to source-row selection. Fold metadata
+  preservation during row operations is not folded display projection or fold
+  command UI. This is the recommended next batch, rather than another optional
+  dialog or a repeat of the completed Commands Bar migration.
+- **Design decision, not an automatic regression fix:** layer/margin fields
+  retain the keyboard half of the spin contract. Visible arrows remain subject
+  to the measured width/minimum tradeoff below. The reusable `NumericSpinner`
+  now exists, but its 64-DIP text minimum plus 22-DIP arrows, invalid-input and
+  boundary handling, and staged-text behavior are not drop-in replacements for
+  the dialogue fields' committed-value fallback, clamping and immediate commit.
+  No supported window minimum is changed by this reconciliation.
+- **Combination/environment acceptance remains:** full paired wx/Gac editing
+  and AV review, proportions, other supported DPI/transitions, real IME, native
+  clipboard transport and physical presentation are not implied by the focused
+  passes. Ordinary ASS/SSA/SRT Open and Manager TXT import are distinct from
+  remaining input-format and charset/from-video/recovery-picker work.
+
+The folded-grid batch should reuse `AssFile::Folding`, `SubtitleGridFolding`
+display/source conversion and `presentation::BuildFoldedSubtitleGridWindow`.
+It includes the eight existing `grid/fold/*` commands and the current exp
+`Subtitle/Grid/Show Folding Column` policy: default-enabled visibility, but no
+gutter without groups or when hidden; hiding controls must not change document
+fold state. Source/display identity must remain correct across selection,
+navigation, row operations, history and ordinary successful Save/reopen. The
+[roadmap's proposed native workflow](gacui-probe-progress.md#next-folded-grid-batch)
+defines acceptance work, not a scenario run by this audit. The later structural
+inventory includes exp's Unicode-whitespace split and Join with ASS `\N` variants;
+their shared helpers do not automatically register Gac commands.
+
+The retained Save As HTTP timeout still has unknown root cause and introducing
+commit. Its three-launch/900-second diagnostic budget is exhausted. The separate
+managed `File.Replace` Win32 1175 remains reproduced with unknown root cause.
+The [entry-persistence record](gacui-entry-persistence.md) distinguishes those
+failures from successful ordinary persistence workflows; neither is repaired by
+this document update or included in the folded-grid scope. No automatic
+highlighting, new visual tools or column-width persistence is proposed.
+
+## Historical status and next work (2026-10-04)
 
 The sections below mix method (the isolation contract, the operation inventory,
-Reproduce) with the work log in the order the work was done, so the last section is
-the current edge. Earlier sections describe the preceding increments; the closing
-sections distinguish source migration, independent and integrated validation, and
-the remaining visual/interaction acceptance limits. See **Reproduce** for how
+Reproduce) with the work log in the order the work was done. This subsection
+describes the 2026-10-04 edge, not current implementation status. Later sections
+distinguish source migration, independent and integrated validation, and their
+remaining visual/interaction acceptance limits. See **Reproduce** for how
 to build and run the suites, and read the closing note there about what a green
 suite does not prove.
 
@@ -23,7 +88,8 @@ picking a colour out of the displayed video frame from a double-clicked colour
 button, that pick's hover magnifier, and hover help that wraps and re-fits to its
 text.
 
-Remaining work: command coverage, XML ownership and acceptance limits:
+Remaining work at that checkpoint: command coverage, XML ownership and acceptance
+limits. Use the current reconciliation above before selecting any of these items:
 
 1. **Main toolbar command coverage.** The XML view now declares wx's 29-command
    `main` bar in its original order with its eight separators and resource-pack
@@ -71,7 +137,8 @@ Two claims this document made earlier and later retired: that wx tints its colou
 buttons (it sets the command's icon bundle once and never touches it), and that host
 tooltips never reach a size (they do — the real defects were an unwrapped label
 claiming its whole first line and a shared popup that only ever grows). Treat a row
-of the inventory table as open work rather than as a framework limitation.
+of the historical inventory table as a checkpoint finding, not a current gap or
+a framework limitation; the current reconciliation above identifies what remains.
 
 `gacui_native_clipboard_smoke` fails in this environment before its process starts:
 its PowerShell supervisor cannot create a private window station (access denied). It
@@ -3604,12 +3671,14 @@ native form, persistence and preservation acceptance is in
 `docs/gacui-preferences-port.md`. ZIP, Automation host and Tools compatibility-menu
 removal remain separate work; this batch is not total Gac/wx parity sign-off.
 
-### Current-status reconciliation after key-point alignment
+### Historical reconciliation after key-point alignment
 
 The preceding checkpoint entries are historical records, not a current missing-
-feature inventory. Current main-toolbar coverage is 27 of 29, with only `am/meta`
-and `tool/assdraw` unimplemented; the key-point alignment native scene verifies
-that current inventory. See `gacui-main-toolbar.md` and `gacui-align-to-video.md`.
+feature inventory. At the key-point checkpoint main-toolbar coverage was 27 of 29,
+with `am/meta` and `tool/assdraw` unimplemented; that native scene verifies only
+that checkpoint's inventory. The later shared Lua host implements `am/meta` as
+Manager/rescan/reload dispatch, so 27 of 29 is not the current count. See
+[current toolbar routes](gacui-main-toolbar.md) and [key-point alignment](gacui-align-to-video.md).
 Manual and automatic SceneChange are accepted separately in their dedicated
 frontend documents. The workspace redundant Tools menu is removed, while the
 standalone editor retains its deliberate fallback (`gacui-tools-menu-audit.md`).
@@ -4129,4 +4198,7 @@ artifact paths and verification limits are recorded in
 is `build-gacui/artifacts/hotkeys-commit-source.json`; the accepted native
 workflow is `build-gacui/artifacts/hotkeys-commit-validation/gacui-preferences-http-dee882dee4024227972ad44bf1973562/`.
 The older unrelated click-publication issue remains unknown. Commands Bar and
-other ordinary-open formats are outside this increment.
+other ordinary-open formats were outside this increment. The later
+[Commands Bar port](gacui-commands-bar.md) implements that editor and consumer;
+use the [2026-10-20 reconciliation](gacui-probe-progress.md#current-roadmap-reconciliation)
+instead of treating this historical scope exclusion as a present absence.

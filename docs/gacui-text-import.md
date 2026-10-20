@@ -1,5 +1,28 @@
 # GacUI Manager text import
 
+## Current boundary (2026-10-20)
+
+This topic is the Style Manager's TXT import, not an ordinary subtitle Open port.
+The current ordinary `EditorWindow::Open` chooser and
+`SubtitleDocument::Load` extension gate accept **ASS/SSA/SRT**; the old ASS/SSA-only
+description below was the initial Manager checkpoint. Ordinary TXT/other input
+formats, explicit Open with Charset, embedded-subtitle/from-video import and
+autosave-copy discovery/selection remain separate missing host workflows.
+Periodic recovery-file writing and the Export writer inventory do not implement
+those Open operations. See [SRT input/save behavior](gacui-srt-workflow.md),
+[autosave boundaries](gacui-preferences-port.md) and the
+[current roadmap matrix](gacui-probe-progress.md#current-roadmap-reconciliation).
+
+The Manager form, pre-worker decision and focused evidence recorded here remain
+implemented. They do not prove Unicode/multicharacter delimiter parsing or the
+two parent-teardown intervals explicitly excluded below. This source-only
+reconciliation uses the previous Gac parent `d216071aa` plus exp `ee5e16ce8`,
+integrated by the companion semantic merge. It adds no parser, input-format
+implementation or runtime acceptance; selected merge regressions are separate
+evidence, not broader Manager TXT acceptance.
+
+## Manager import contract
+
 Style Manager Import retains its file chooser and background subtitle reader.
 A TXT decision first opens Text import options, matching the wx form: Actor
 separator, Comment starter, Include blank lines, OK and Cancel. The generated
@@ -15,8 +38,9 @@ editor owner during the modal child, and starts the existing worker only after
 accepted settings and native modal closure. Cancel, Escape and window close
 never start that worker or offer a styles prompt. Manager teardown closes the
 child and expires pending callbacks. A single Manager import is supported.
-Ordinary GacUI Open remains ASS/SSA. The only supported GacUI UI mutation of
-the three options is the pre-worker form, so this port adds no shared parser
+At the initial Manager checkpoint, ordinary GacUI Open was ASS/SSA; its later SRT
+extension is separate from Manager TXT import. The only supported GacUI UI mutation
+of the three options is the pre-worker form, so this port adds no shared parser
 snapshot or generic import service.
 
 ## Repeatable HTTP E2E
@@ -77,7 +101,12 @@ The GacUI Manager previously rejected TXT after file selection; that missing
 host capability originated in 1eb77f4d46e906088c09bc71a562b8a23dddc574, the
 initial modeless Manager port.
 
-## Integration candidate status
+## Recorded integration acceptance (historical)
+
+The following records the original integration's actual build and runtime
+evidence, not fresh verification of the companion exp merge. Later implementation
+status is reconciled above; the retained failures and unverified limits are not
+retroactively turned into passes.
 
 The normal RelWithDebInfo App and TXT HTTP target build. Five related native
 suites and four existing Color/Style/Font/Manager HTTP regressions passed.

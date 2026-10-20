@@ -2,6 +2,11 @@
 
 ## Current integration state
 
+The [current roadmap reconciliation](gacui-probe-progress.md#current-roadmap-reconciliation)
+separates implemented Gac consumers from historical missing-feature statements.
+This document's latest source audit does not rerun the historical native gates,
+establish complete parity, or close Save As/file-replacement failures.
+
 The shared Lua implementation and feature lifecycle are now host-neutral in
 `aegisub_core`. wx command, dialog and application adapters remain in the wx
 executable. Gac uses the same engine registry, Lua loader and script collections;
@@ -56,6 +61,12 @@ registers the real neutral Lua engine once and binds services per session.
 - **Media:** runtime snapshots expose loaded audio/video and current frame-time
   mapping. Frame conversion uses checked APIs; unrepresentable results report an
   error without publishing staged subtitle changes.
+- **External Live Debug:** `WorkspaceWindow::RefreshAutomationMenu` exposes
+  `am/debug/toggle` through the shared `AutomationDebugService`; the shared Lua
+  invocation path attaches a configured external DAP client. The listener's port
+  and authentication options have real Preferences read/write/reset consumers.
+  This is not a built-in debugger panel, Lua Workspace or LuaLS integration; see
+  [Live Debug and service Preferences](gacui-service-preferences.md).
 
 Shared fixes are developed and validated in the exp checkout, then imported as
 independent commits. Gac-specific presentation and ownership stay in the Gac
@@ -203,7 +214,10 @@ a CPU fallback or full Workspace graphics acceptance.
   current ProjectProperties writer does not emit `automation_settings`, and this
   task does not extend ASS disk persistence. wx text and step controls still have
   their separate display and quantization rules.
-- Plugin Bridge/.NET, Lua Workspace and Lua debugging are not claimed as ported.
+- Plugin Bridge/.NET, Lua Workspace source editing and its LuaLS owner remain
+  unmigrated Gac capabilities. External DAP Live Debug is implemented as described
+  above; it must not be classified as wholly missing Lua debugging or equated with
+  the missing IDE/workspace features.
 - Export does not add a new atomic rename writer or guarantee cancellation after
   output writing has begun. Existing built-in export persistence timing remains.
 - General Workspace partial-constructor exception safety remains a separate
@@ -212,12 +226,14 @@ a CPU fallback or full Workspace graphics acceptance.
 - ZIP font collection is intentionally deferred; ASSDraw is outside this runtime
   split. Neither gap should be filled by a placeholder action.
 
-Only settings with real consumers and verified application timing should leave
-gray preview state. Spectrum cache memory has an existing Gac option subscription
-and cache-budget calculation; its UI may be enabled only for a build with Gac
-Skia audio, independently of the wx Skia build switch. Backup, command-row and
-FFmpegSource settings require additional host/lifecycle work; a provider option
-read alone does not provide wx-equivalent reload behavior.
+Only settings with real consumers and established application timing should leave
+gray preview state. Earlier preview-only descriptions of Backup, Commands Bar,
+Live Debug and provider controls are not the current inventory: their supported
+consumer-backed subsets are recorded in the
+[Preferences scope](gacui-preferences-port.md) and its focused topics. Spectrum
+cache controls retain the Gac Skia capability gate, independently of the wx Skia
+build switch. Construction-time or next-open consumption still must not be
+described as immediate reload merely because a provider reads an option.
 
 ## GPU-restored Export visual check
 
