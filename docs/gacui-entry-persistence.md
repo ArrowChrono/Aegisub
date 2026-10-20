@@ -261,6 +261,96 @@ and HTTP response delivery, not another unchanged successful replay. The
 independent managed ExternalChanges `File.Replace` 1175 remains reproduced
 with an unknown root cause; this investigation neither reruns nor resolves it.
 
+### Opt-in failure capture and correlated follow-up
+
+The follow-up based on `912c22feb` retained the preceding attempts and declared
+three additional diagnostic launches or 900 seconds of cumulative scenario
+runtime, whichever came first. All three launches were used, totaling about
+113.438 seconds; none reproduced the original Save As HTTP timeout. This does
+not change its unresolved status or establish an introducing commit.
+
+The entry runner now accepts an optional `-FailureDebugger` executable. For
+example, when CDB is available on PATH:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
+  -Executable build-gacui-entry-trial/RelWithDebInfo/AegisubGac.exe `
+  -ArtifactsRoot build-gacui/artifacts/entry-save-with-failure-capture `
+  -ObservationWorkflow -FailureDebugger (Get-Command cdb.exe -ErrorAction Stop).Source
+```
+
+On scene failure, the runner preserves the original error and script stack,
+then captures the owned live process before native-window inventory or disposal.
+It does not send another HTTP request or repeat application input. The collector
+checks the executable identity, records process/start-time and last request
+sequence, and retains all-thread stacks, matching-module information, debugger
+output and a full dump. A completed capture requires a zero debugger exit,
+the dump file, the debugger's complete-dump marker and its detach marker;
+file presence alone is insufficient. Capture errors remain secondary to the
+original scene failure, including failure to write the script-stack artifact.
+
+The capture budget is at most 45 seconds, further bounded by the supervisor's
+absolute monotonic deadline with a three-second reserve. That deadline is passed
+to the worker before its setup, rather than inferred from a later worker clock.
+Existing request, worker and supervisor timeouts are unchanged. `-pd` protects
+against normal debugger-exit termination of the target; it is not a claim that
+a forcibly interrupted collector always leaves the target runnable. An
+interrupted collector reports unknown target execution state and leaves final
+cleanup to the session owner, without resume, application-input or capture
+retries. The credential-bearing `-LiveDebug` combination is rejected. Dumps are
+local, potentially sensitive runtime artifacts, not files to commit or upload.
+
+Request start/response records now include monotonic elapsed/tick timestamps.
+The response timestamp is taken after the body is received and before writing
+the response artifact; the interval also includes pre-request logging/window
+validation, so it is not a pure network-latency measurement.
+
+| Actual follow-up launch | Result |
+| --- | --- |
+| Observation workflow with an explicitly injected failure after independently verified Save As | Expected failed scene, six completed cases; original error preserved, CDB dump/detach completed before inventory. This is collector integration validation, not a reproduced product failure. |
+| Existing real-media visual workflow with correlated save/HTTP records and failure capture armed | 24/24 cases, two normal exits, 60.435 seconds; original timeout not reproduced. |
+| Observation workflow with request-ID-correlated CDB HTTP tracing | Seven cases completed, then **failed** at the original five-second process-exit wait; it is not an 8/8 pass. All 133 client requests received responses. |
+
+The native trace resolves the actual built HTTP adapter and optimized lambda
+against the matching PDB, without editing vendor code. Its 861 phase events
+bind 132 native request IDs to the sequential client requests after bootstrap:
+83 Controls and 49 IO requests, each with its complete expected phase chain and
+zero native send status. Controls sequence 103, immediately after Save As
+acceptance, reached queue, UI callback, dump completion and successful native
+send, with a recorded inclusive client-observation interval of 140 ms. That
+diagnostic interval includes response-artifact handling; the final recorder
+separates that boundary. These are observations from
+this debugger-influenced run, not evidence about the old failure's phases.
+
+That trace's exit failure belongs to the diagnostic setup: CDB's default final
+image-run-down breakpoint was not disabled. The process later reported exit 0,
+but the scene remains failed. The retained trace setup now uses `-G`; its final
+breakpoint behavior was verified on an owned native fixture, not by rerunning
+the Aegisub scene beyond its budget. The final-breakpoint option is documented
+in [Microsoft's CDB command-line reference](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/cdb-command-line-options).
+Separately, an abnormal-collector fixture
+failed a stronger expectation that killing CDB at its attach breakpoint would
+permit normal target completion. A bounded diagnostic confirmed that target
+remained live, even after another diagnostic attachment, until owner cleanup.
+That failure is retained: no automatic resumption is promised or implemented.
+
+`build-gacui/entry-save-correlated-investigation/` retains the plan, launch
+ledger, injected-capture validation, native phase/request bindings, trace-exit
+failure, abnormal-detach failure, review resolutions and final collector
+validation. The final collector's complete dump/detach/correlation behavior was
+verified on an owned hidden native fixture; the completion-marker truth table
+also rejects incomplete output despite a zero exit and existing file. The
+normal capture, absolute-deadline rejection, stack-write-error preservation and
+final-breakpoint checks have separate evidence from the failed forced-detach
+probe. No aggregate all-green regression claim is made.
+
+Temporary C++ phase instrumentation was removed and the unchanged product target
+rebuilt. No product/readiness fix is included, no File.Replace runs were added,
+and no further dedicated Aegisub reproduction was launched. The diagnostic runs
+preceded the final collector hardening; a final full application rerun is not
+claimed. The opt-in collector can accompany subsequent ordinary real-entry
+validation so a naturally recurring timeout has a retained failure-time stack.
+
 ## Real-entry long-document and adaptive-grid workflow
 
 The independent `-GridWorkflow` mode runs the real entry with one profile,

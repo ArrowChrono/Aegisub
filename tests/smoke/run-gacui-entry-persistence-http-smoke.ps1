@@ -1,10 +1,12 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
+if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugger).Path}
+if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
 $workerTimeout=$(if($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$(if($GeneralSaveUi -or $LiveDebug){200}elseif($GeneralMru -or $GeneralUndo){120}else{310})
 if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
@@ -85,6 +87,7 @@ if(!$Worker) {
     $start.FileName=Join-Path $PSHOME 'pwsh.exe';$start.WorkingDirectory=$repo
     $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     foreach($arg in @('-NoLogo','-NoProfile','-NonInteractive','-File',$PSCommandPath,'-Executable',$executablePath,'-ArtifactsRoot',$artifactsPath,'-Port',[string]$Port,'-RunDirectory',$RunDirectory,'-Worker')) {$start.ArgumentList.Add($arg)}
+    if($FailureDebugger) {$start.ArgumentList.Add('-FailureDebugger');$start.ArgumentList.Add($FailureDebugger)}
     if($GeneralMru) {$start.ArgumentList.Add('-GeneralMru')}
     if($GeneralUndo) {$start.ArgumentList.Add('-GeneralUndo')}
     if($GeneralSaveUi) {$start.ArgumentList.Add('-GeneralSaveUi')}
@@ -100,6 +103,7 @@ if(!$Worker) {
     $process=[Diagnostics.Process]::new();$process.StartInfo=$start
     $watch=[Diagnostics.Stopwatch]::StartNew();$exit=-1;$timedOut=$false;$started=$false
     try {
+        $start.ArgumentList.Add('-SupervisorDeadlineTick');$start.ArgumentList.Add([string]([Environment]::TickCount64+$supervisorTimeout*1000))
         if(!$process.Start()) {throw 'Entry persistence worker did not start.'};$started=$true
         $stdout=$process.StandardOutput.ReadToEndAsync();$stderr=$process.StandardError.ReadToEndAsync()
         if(!$process.WaitForExit($supervisorTimeout*1000)) {$timedOut=$true;$process.Kill($true);if(!$process.WaitForExit(3000)) {throw 'Worker tree exceeded termination deadline.'}}
@@ -187,6 +191,7 @@ if(!$Worker) {
     return
 }
 $outputPath=[IO.Path]::GetFullPath($RunDirectory,$repo)
+if($SupervisorDeadlineTick -le 0) {$SupervisorDeadlineTick=[Environment]::TickCount64+$supervisorTimeout*1000}
 if(!$outputPath.StartsWith($artifactsPath.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) {throw 'Worker artifacts escaped their requested root.'}
 $definitions=[regex]::Matches([IO.File]::ReadAllText((Join-Path $repo 'tools/gui-resize-probe.ps1')),"(?ms)^Add-Type -TypeDefinition @'\r?\n(?<code>.*?)\r?\n'@")
 if($definitions.Count -ne 1) {throw 'Private desktop helper definition is ambiguous.'}
@@ -423,10 +428,14 @@ if($ObservationWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_observation_workflow_http_scenario.ps1')
     $result.scenario='real-entry-observation-workflow'
 }
+. (Join-Path $repo 'tests/smoke/gacui_entry_failure_diagnostics.ps1')
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
 catch {
     $failureException=$_.Exception
+    $failureScriptStack=$_.ScriptStackTrace
     $result.error=$failureException.Message
+    try {$result.failure_debugger=Entry-CaptureFailureDebugger} catch {$result.failure_debugger=[ordered]@{status='capture_failed';error=$_.Exception.Message}}
+    try {[IO.File]::WriteAllText((Join-Path $outputPath 'failure-script-stack.txt'),$failureScriptStack)} catch {$result.failure_stack_artifact_error=$_.Exception.Message}
     try {Entry-FailureArtifacts $failureException} catch {$result.failure_artifact_error=$_.Exception.Message}
     throw
 }

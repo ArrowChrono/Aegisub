@@ -6,7 +6,8 @@ function Entry-Request([string]$Operation,[string]$WindowId='',[string]$Command=
     Check-Process
     if(!$session -or $base -cne "http://localhost:$Port/Automation/AegisubGac-$($session.Process.Id)") {throw 'HTTP requests require the current owned child process lifetime route.'}
     $script:sequence++
-    [ordered]@{sequence=$sequence;phase=$phase;process_id=$session.Process.Id;http_base=$base;operation=$Operation;window_id=$WindowId;command=$Command;request_timeout_seconds=3;started_utc=[DateTime]::UtcNow.ToString('O')} | ConvertTo-Json -Compress | Add-Content (Join-Path $outputPath 'request-starts.jsonl') -Encoding utf8NoBOM
+    $requestStarted=$watch.ElapsedMilliseconds
+    [ordered]@{sequence=$sequence;phase=$phase;process_id=$session.Process.Id;http_base=$base;operation=$Operation;window_id=$WindowId;command=$Command;request_timeout_seconds=3;started_elapsed_ms=$requestStarted;started_tick_ms=[Environment]::TickCount64;started_utc=[DateTime]::UtcNow.ToString('O')} | ConvertTo-Json -Compress | Add-Content (Join-Path $outputPath 'request-starts.jsonl') -Encoding utf8NoBOM
     if($WindowId) {$null=$session.ValidateEntryWindow($WindowId)}
     $response=$null
     try {
@@ -18,10 +19,11 @@ function Entry-Request([string]$Operation,[string]$WindowId='',[string]$Command=
         }
         if(!$response.IsSuccessStatusCode) {throw "Native HTTP returned $([int]$response.StatusCode)."}
         $bytes=$response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+        $requestCompleted=$watch.ElapsedMilliseconds;$requestCompletedTick=[Environment]::TickCount64
         $file="request-$('{0:d5}' -f $sequence)-$Operation.json"
         [IO.File]::WriteAllBytes((Join-Path $outputPath $file),$bytes)
         $body=[Text.UTF8Encoding]::new($false,$true).GetString($bytes)
-        [ordered]@{sequence=$sequence;phase=$phase;process_id=$session.Process.Id;http_base=$base;operation=$Operation;window_id=$WindowId;command=$Command;response_file=$file} | ConvertTo-Json -Compress | Add-Content (Join-Path $outputPath 'requests.jsonl') -Encoding utf8NoBOM
+        [ordered]@{sequence=$sequence;phase=$phase;process_id=$session.Process.Id;http_base=$base;operation=$Operation;window_id=$WindowId;command=$Command;response_file=$file;completed_elapsed_ms=$requestCompleted;completed_tick_ms=$requestCompletedTick;elapsed_ms=$requestCompleted-$requestStarted} | ConvertTo-Json -Compress | Add-Content (Join-Path $outputPath 'requests.jsonl') -Encoding utf8NoBOM
         if($Operation -eq 'IO' -and $body -cne 'Queued') {throw "Native IO rejected input: $body"}
         return $body
     } finally {if($response) {$response.Dispose()}}
