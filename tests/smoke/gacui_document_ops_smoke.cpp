@@ -3,6 +3,7 @@
 #endif
 
 #include "gacui_owned_io.h"
+#include "gacui_grid_content_observation.h"
 #include "gacui_video_property_prompt.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
@@ -111,6 +112,8 @@ std::vector<LineState> Lines(SubtitleDocument const& document) {
 	return result;
 }
 void RenderedLabels(GuiGraphicsComposition *composition, std::vector<std::string>& labels) {
+	if (!aegisub::gacui::smoke::IsSubtitleGridContentComposition(composition))
+		return;
 	if (auto *label = dynamic_cast<elements::GuiSolidLabelElement *>(composition->GetOwnedElement().Obj()))
 		labels.push_back(FromGac(label->GetText()));
 	for (auto *child : composition->Children())
@@ -554,6 +557,7 @@ class DocumentOpsSmoke {
 	void NewGuards();
 	void NewSaveFailure();
 	void NewSaveAndDiscard();
+	void ModelFoldedProjection();
 	void ModelDuplicate();
 	void ModelMove();
 	void ModelSort();
@@ -1075,6 +1079,29 @@ void DocumentOpsSmoke::NewSaveAndDiscard() {
 	Require(propagated == 0 && document.ActiveLine()->Id != id && document.Path().empty() && workspace->Video().Snapshot().loaded && workspace->Audio().Snapshot().loaded, "Routed Ctrl+N failed to invoke New without replacing media");
 	Pass("DocumentNewSuccessfulSaveAndDiscardStartFreshHistory");
 }
+void DocumentOpsSmoke::ModelFoldedProjection() {
+	SubtitleDocument model;
+	model.Load("row-order-fold.ass");
+	auto const original = Lines(model);
+	AssFile inspected(*model.ReadOnlyFile());
+	Require(original.size() == 6 && inspected.Folding().Groups().size() == 1, "Persisted folded projection fixture did not load its source rows and fold");
+	auto const all = model.QueryRows(0, 20);
+	constexpr std::array visible{0, 2, 3, 4, 5};
+	Require(all.first_row == 0 && all.total_rows == 5 && all.rows.size() == visible.size(), "Folded QueryRows did not report the display-row extent");
+	for (std::size_t display = 0; display < visible.size(); ++display) {
+		auto const source = visible[display];
+		auto const& row = all.rows[display];
+		Require(row.row_index == source && row.line_id == original[source].id && row.text == original[source].text, "Folded QueryRows lost source-row identity or displayed a hidden member");
+	}
+	auto const page = model.QueryRows(1, 3);
+	Require(page.first_row == 1 && page.total_rows == 5 && page.rows.size() == 3, "Folded QueryRows did not page in display-row space");
+	for (std::size_t offset = 0; offset < page.rows.size(); ++offset) {
+		auto const source = visible[offset + 1];
+		Require(page.rows[offset].row_index == source && page.rows[offset].line_id == original[source].id, "Folded QueryRows page used a source offset as its display offset");
+	}
+	Require(model.RowCount() == 6 && Lines(model) == original && !model.IsModified() && !model.CanUndo() && !model.CanRedo(), "Folded projection changed complete document content or clean history");
+	Pass("DocumentPersistedFoldQueryRowsUsesDisplayExtentAndSourceIdentity");
+}
 void DocumentOpsSmoke::ModelDuplicate() {
 	SubtitleDocument model;
 	Require(!model.DuplicateSelectedLines() && model.Revision() == 0, "No-document duplication created history");
@@ -1392,6 +1419,7 @@ void DocumentOpsSmoke::Run() {
 			NewGuards();
 			NewSaveFailure();
 			NewSaveAndDiscard();
+			ModelFoldedProjection();
 			ModelDuplicate();
 			ModelMove();
 			ModelSort();

@@ -80,6 +80,54 @@
         </SelectableButtonTemplate>
       </Instance>
     </Instance>
+    <Instance name="SubtitleGridFoldGutterResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SubtitleGridFoldGutter">
+        <ref.Members><![CDATA[
+          prop FoldStart : bool = false {}
+          prop FoldEnd : bool = false {}
+          prop Collapsed : bool = false {}
+          prop HiddenCount : int = 0 {}
+          prop ForegroundColor : Color = cast Color "#00000000" {}
+          prop LineColor : Color = cast Color "#00000000" {}
+
+          func GetMarkerText() : string
+          {
+            return Collapsed ? ">" : "v";
+          }
+          prop MarkerText : string {GetMarkerText : CollapsedChanged}
+        ]]></ref.Members>
+        <ControlTemplate ref.Name="self">
+          <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="self.FoldStart" TransparentToMouse="true">
+            <SolidLabel Text-bind="self.MarkerText" Font="size:12" Color-bind="self.ForegroundColor" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Bounds>
+          <Bounds AlignmentToParent="left:5 top:-1 right:5 bottom:4" PreferredMinSize="x:0 y:1" Visible-bind="self.FoldEnd" TransparentToMouse="true">
+            <SolidBackground Color-bind="self.LineColor" />
+          </Bounds>
+          <Bounds AlignmentToParent="left:-1 top:0 right:0 bottom:0" PreferredMinSize="x:1 y:0" TransparentToMouse="true">
+            <SolidBackground Color-bind="self.LineColor" />
+          </Bounds>
+        </ControlTemplate>
+      </Instance>
+    </Instance>
+    <Instance name="SubtitleGridFoldingMenuResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SubtitleGridFoldingMenu">
+        <ref.Members><![CDATA[
+          prop MarkerColor : Color = cast Color "#00000000" {}
+
+          func GetMenu() : GuiToolstripMenu* { return popup; }
+          func GetItem() : GuiToolstripButton* { return columnItem; }
+        ]]></ref.Members>
+        <CustomControl ref.Name="self">
+          <ToolstripMenu ref.Name="popup">
+            <MenuItemButton ref.Name="columnItem" Alt="" AutoSelection="false">
+              <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="columnItem.Selected">
+                <SolidLabel Text="✓" Font-bind="columnItem.DisplayFont" Color-bind="self.MarkerColor" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Bounds>
+            </MenuItemButton>
+          </ToolstripMenu>
+        </CustomControl>
+      </Instance>
+    </Instance>
     <Instance name="SubtitleGridHeaderResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SubtitleGridHeader">
         <ref.Members><![CDATA[

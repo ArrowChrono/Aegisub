@@ -2,6 +2,7 @@
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "gacui_window_capture.h"
+#include "gacui_grid_content_observation.h"
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
@@ -725,6 +726,8 @@ class GridSmoke {
 			while (!pending.empty()) {
 				auto *node = pending.back();
 				pending.pop_back();
+				if (!aegisub::gacui::smoke::IsSubtitleGridContentComposition(node))
+					continue;
 				if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>())
 					labels.emplace_back(node, label);
 				for (auto *child : node->Children())
@@ -783,8 +786,25 @@ class GridSmoke {
 			auto const pitch = second->GetGlobalBounds().y1 - first->GetGlobalBounds().y1;
 			Require(pitch > 0, "Longest numeric row check has no measured pitch");
 			grid->GetVerticalScroll()->SetPosition(9000 * pitch);
-			AfterRender([this] {
+			AfterRender([this, pitch] {
 				auto longest = CheckColumns("longest-numeric-row");
+				std::ofstream identity("numeric-scroll-identity.txt");
+				identity << "requested_row=9000\nmeasured_pitch=" << pitch
+						 << "\nscroll_position=" << grid->GetVerticalScroll()->GetPosition()
+						 << "\nview_y=" << grid->GetViewPosition().y
+						 << "\nfirst_visible_source=" << longest.first_visible_row
+						 << "\nvisible_count=" << longest.visible_rows << '\n';
+				auto observed_rows = longest.visible_row_indices;
+				observed_rows.push_back(9000);
+				for (int row : observed_rows) {
+					if (auto *style = grid->GetArranger()->GetVisibleStyle(row)) {
+						auto bounds = style->GetGlobalBounds();
+						identity << "row=" << row << " top=" << bounds.y1 << " bottom=" << bounds.y2
+								 << " cached_height=" << style->GetCachedBounds().Height() << '\n';
+					}
+				}
+				identity.close();
+				Require(static_cast<bool>(identity), "Could not write numeric scroll identity evidence");
 				Require(longest.first_visible_row == 9000, "Native longest numeric row was not rendered at the viewport top");
 				Require(longest.metadata_scanned_rows == long_columns.metadata_scanned_rows &&
 							longest.column_text_measurements == long_columns.column_text_measurements,

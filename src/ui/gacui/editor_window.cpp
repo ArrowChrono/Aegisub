@@ -78,6 +78,22 @@ using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 
+struct FoldCommandSpec {
+	char const *name;
+	SubtitleFoldAction action;
+	char const *label;
+};
+
+constexpr std::array FoldCommands{
+	FoldCommandSpec{.name = "grid/fold/create", .action = SubtitleFoldAction::Create, .label = N_("Create Fold Group")},
+	FoldCommandSpec{.name = "grid/fold/toggle", .action = SubtitleFoldAction::Toggle, .label = N_("Toggle Fold Group")},
+	FoldCommandSpec{.name = "grid/fold/expand", .action = SubtitleFoldAction::Expand, .label = N_("Expand Fold Group")},
+	FoldCommandSpec{.name = "grid/fold/collapse", .action = SubtitleFoldAction::Collapse, .label = N_("Collapse Fold Group")},
+	FoldCommandSpec{.name = "grid/fold/clear", .action = SubtitleFoldAction::Clear, .label = N_("Clear Fold Group")},
+	FoldCommandSpec{.name = "grid/fold/expand/all", .action = SubtitleFoldAction::ExpandAll, .label = N_("Expand All Fold Groups")},
+	FoldCommandSpec{.name = "grid/fold/collapse/all", .action = SubtitleFoldAction::CollapseAll, .label = N_("Collapse All Fold Groups")},
+	FoldCommandSpec{.name = "grid/fold/clear/all", .action = SubtitleFoldAction::ClearAll, .label = N_("Clear All Fold Groups")}};
+
 vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
 }
@@ -426,6 +442,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BuildMetadataControls(mounts);
 	BuildOriginalControls(mounts);
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
+	grid->SetFoldToggleHandler([this, weak = activation.GetLifetime()](int source_row) {
+		return !weak.expired() && ApplyFold(SubtitleFoldAction::Toggle, source_row);
+	});
 	grid->SetFrameVisibilityQuery([this, weak = activation.GetLifetime()](int start, int end) {
 		if (weak.expired() || !displayed_video)
 			return false;
@@ -529,6 +548,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("edit/line/duplicate", GetButton(EditorAction::Duplicate), [this] { DuplicateSelectedLines(); }, true);
 	BindCommand("grid/move/up", GetButton(EditorAction::MoveUp), [this] { MoveSelectedLines(true); }, true);
 	BindCommand("grid/move/down", GetButton(EditorAction::MoveDown), [this] { MoveSelectedLines(false); }, true);
+	for (auto const& spec : FoldCommands) {
+		RegisterCommand(spec.name, nullptr, [this, action = spec.action] { ApplyFold(action); }, true);
+		SetCommandDisplayName(spec.name, Tr(spec.label));
+	}
 	BindCommand("edit/line/copy", GetButton(EditorAction::CopyLines), [this] { CopyLines(); }, true);
 	BindCommand("edit/line/cut", GetButton(EditorAction::CutLines), [this] { CutLines(); }, true);
 	BindCommand("edit/line/paste", GetButton(EditorAction::PasteLines), [this] { PasteLines(); }, true);
@@ -1576,6 +1599,8 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("edit/line/duplicate").enabled = flag(row_operations && !selected.empty());
 	commands.at("grid/move/up").enabled = flag(row_operations && !selected.empty() && std::cmp_greater_equal(selected.back(), selected.size()));
 	commands.at("grid/move/down").enabled = flag(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
+	for (auto const& spec : FoldCommands)
+		commands.at(spec.name).enabled = flag(row_operations && document.CanFold(spec.action));
 	commands.at("edit/line/copy").enabled = flag(row_operations && !selected.empty());
 	commands.at("edit/line/cut").enabled = flag(row_operations && !selected.empty());
 	commands.at("time/shift").enabled = flag(row_operations);
@@ -2949,6 +2974,22 @@ bool EditorWindow::SortLines(SubtitleSortKey key, bool selected_only) {
 		return false;
 	SetActivity(selected_only ? Tr("Sorted each selected block; unselected lines stay in place.") : Tr("Sorted all lines."));
 	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::ApplyFold(SubtitleFoldAction action, std::optional<int> source_row) {
+	if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput() || !document.CanFold(action, source_row))
+		return false;
+	int const active_id = document.ActiveLine() ? document.ActiveLine()->Id : -1;
+	if (!document.ApplyFold(action, source_row))
+		return false;
+	auto const previous_refresh = refreshing_rows;
+	refreshing_rows = true;
+	auto restore = agi::make_scope_exit([this, previous_refresh] { refreshing_rows = previous_refresh; });
+	grid->RefreshRows(true);
+	if (!document.ActiveLine() || document.ActiveLine()->Id != active_id)
+		LoadEditor();
+	RefreshState();
 	return true;
 }
 

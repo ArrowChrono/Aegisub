@@ -1,5 +1,6 @@
 #include "gacui_automation_fixture.h"
 #include "gacui_window_capture.h"
+#include "gacui_grid_content_observation.h"
 #include "AegisubIntegerSpinner.h"
 #include "AegisubPreferences.h"
 #include "AegisubSubtitleGridRow.h"
@@ -1623,6 +1624,8 @@ class Fixture final : public INativeControllerListener {
 				while (!pending.empty()) {
 					auto *node = pending.back();
 					pending.pop_back();
+					if (!aegisub::gacui::smoke::IsSubtitleGridContentComposition(node))
+						continue;
 					if (dynamic_cast<GuiCellComposition *>(node->GetParent()) && node->GetOwnedElement().Cast<elements::GuiSolidBackgroundElement>() && node->GetGlobalBounds().Width() == 1)
 						vertical_lines.push_back(node->GetGlobalBounds());
 					if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>()) {

@@ -498,6 +498,7 @@ class EditorWindow {
 	bool PasteOverLines();
 	bool MoveSelectedLines(bool up);
 	bool SortLines(SubtitleSortKey key, bool selected_only);
+	bool ApplyFold(SubtitleFoldAction action, std::optional<int> source_row = {});
 	// Inspect a detached snapshot; no subtitle mutation or font collection.
 	bool CheckFonts();
 	bool OpenStyleManager(FontFamilySelectionModel model);

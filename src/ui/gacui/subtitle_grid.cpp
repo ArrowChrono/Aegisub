@@ -5,6 +5,7 @@
 #include "subtitle_document.h"
 #include "subtitle_grid_metrics.h"
 #include "ass_file.h"
+#include "ass_dialogue.h"
 #include "options.h"
 #include "preferences_options.h"
 #include "theme_palette.h"
@@ -51,6 +52,7 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	vl::collections::List<list::IColumnItemViewCallback *> column_callbacks;
 	int notified_rows;
 	int window_size = 32;
+	int gutter_width = 0;
 
 	presentation::SubtitleGridRow const& Row(vint index) {
 		if (cache.revision != document.Revision() || index < cache.first_row || index >= cache.first_row + static_cast<vint>(cache.rows.size()))
@@ -67,7 +69,7 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	using list::ItemProviderBase::AttachCallback;
 	using list::ItemProviderBase::DetachCallback;
 
-	explicit Provider(SubtitleDocument& document) : document(document), notified_rows(document.RowCount()) {
+	explicit Provider(SubtitleDocument& document) : document(document), notified_rows(document.DisplayRowCount()) {
 		if (auto file = document.ReadOnlyFile())
 			metrics.Reset(*file);
 	}
@@ -108,6 +110,8 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 		}
 		auto requested = intrinsic;
 		auto minimum = minimums;
+		requested[0] += gutter_width;
+		minimum[0] = std::max(32, minimum[0]) + gutter_width;
 		for (std::size_t i = 0; i < requested.size(); ++i) {
 			minimum[i] = std::max(minimum[i], native_minimums[i]);
 			requested[i] = std::max(manual[i] ? manual_widths[i] : requested[i], native_minimums[i]);
@@ -134,12 +138,23 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	void SnapshotColumns(SubtitleGridSnapshot& result) const {
 		result.column_widths = column_widths;
 		result.column_minimums = minimums;
+		result.column_minimums[0] = std::max(32, result.column_minimums[0]) + gutter_width;
+		result.gutter_width = gutter_width;
 		result.manual_columns = manual;
 		result.metadata_scanned_rows = metrics.ScannedRows();
 		result.metadata_updated_rows = metrics.UpdatedRows();
 		result.column_text_measurements = metrics.TextMeasurements();
 		result.column_layout_publications = layout_publications;
 	}
+	void SetGutterWidth(int width) {
+		if (width == gutter_width)
+			return;
+		if (manual[0])
+			manual_widths[0] += width - gutter_width;
+		gutter_width = width;
+		native_minimums[0] = 0;
+	}
+	int GutterWidth() const { return gutter_width; }
 
 	void SetWindowSize(int rows) { window_size = std::clamp(rows, 1, SubtitleDocument::MaxWindowRows); }
 	// True when the cells have to be re-read for a different time display.
@@ -154,17 +169,17 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 		return true;
 	}
 	presentation::SubtitleGridRow const& GetRow(int index) { return Row(index); }
-	double Cps(int index) { return document.CalculateGridCps(index, display_options); }
+	double Cps(int index) { return document.CalculateGridCps(document.DisplayToSourceRow(index), display_options); }
 	int CachedRows() const { return static_cast<int>(cache.rows.size()); }
-	bool RowCountChanged() const { return notified_rows != document.RowCount(); }
+	bool RowCountChanged() const { return notified_rows != document.DisplayRowCount(); }
 	void RefreshDocument() {
 		cache = {};
 		auto previous_rows = notified_rows;
-		notified_rows = document.RowCount();
+		notified_rows = document.DisplayRowCount();
 		InvokeOnItemModified(0, previous_rows, notified_rows, true);
 	}
 
-	vint Count() override { return document.RowCount(); }
+	vint Count() override { return document.DisplayRowCount(); }
 	vl::WString GetTextValue(vint index) override { return ToGac(presentation::FormatSubtitleGridCell(Row(index), presentation::SubtitleGridColumnIdText, display_options)); }
 	vl::reflection::description::Value GetBindingValue(vint) override { return {}; }
 	vl::reflection::IDescriptable *RequestView(vl::WString const& name) override {
@@ -207,14 +222,14 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 	vint GetColumnSize(vint index) override { return column_widths.at(static_cast<std::size_t>(index)); }
 	void SetColumnSize(vint index, vint value) override {
 		auto column = static_cast<std::size_t>(index);
-		auto width = static_cast<int>(std::max<vint>(32, value));
+		auto width = static_cast<int>(std::max<vint>(32 + (column == 0 ? gutter_width : 0), value));
 		if (!publishing_columns && is_resizing && is_resizing()) {
 			manual.at(column) = true;
 			manual_widths.at(column) = width;
 		}
 		else
 			native_minimums.at(column) = std::max(native_minimums.at(column), width);
-		if (column_widths.at(column) == width)
+		if (column_widths.at(column) == width && value == width)
 			return;
 		column_widths.at(column) = width;
 		PublishColumns();
@@ -224,14 +239,17 @@ class SubtitleGrid::Provider final : public list::ItemProviderBase, public list:
 };
 
 class SubtitleGrid::Style final : public list::DetailListViewItemTemplate {
+	SubtitleGrid& grid;
 	std::vector<vl::Ptr<elements::GuiSolidBackgroundElement>> separators;
 	vl::Ptr<elements::GuiSolidBackgroundElement> cps_background;
+	GuiTableComposition *main_table = nullptr;
+	generated::SubtitleGridFoldGutter *gutter = nullptr;
 
 	protected:
 	void OnInitialize() override {
 		list::DetailListViewItemTemplate::OnInitialize();
 		auto *main_cell = textTable->GetSitedCell(0, 0);
-		auto *main_table = dynamic_cast<GuiTableComposition *>(main_cell->Children()[0]);
+		main_table = dynamic_cast<GuiTableComposition *>(main_cell->Children()[0]);
 		if (!main_table)
 			throw vl::Error(L"SubtitleGrid requires the detail template's main column table.");
 		auto *text_bounds = dynamic_cast<GuiBoundsComposition *>(main_table->GetSitedCell(0, 1)->Children()[0]);
@@ -239,6 +257,24 @@ class SubtitleGrid::Style final : public list::DetailListViewItemTemplate {
 			throw vl::Error(L"SubtitleGrid requires the detail template's main text bounds.");
 		auto *image_cell = main_table->GetSitedCell(1, 0);
 		image_cell->SetPreferredMinSize(Size(0, image_cell->GetPreferredMinSize().y));
+		image_cell->SetSite(0, 0, 3, 1);
+		gutter = new generated::SubtitleGridFoldGutter;
+		gutter->SetAlignmentToParent(Margin(0, 0, 0, 0));
+		auto const& colors = DarkGridColors();
+		gutter->SetForegroundColor(Color(colors[0].r, colors[0].g, colors[0].b));
+		gutter->SetLineColor(Color(colors[11].r, colors[11].g, colors[11].b));
+		image_cell->AddChild(gutter);
+		gutter->GetEventReceiver()->mouseDown.AttachLambda([this](auto *, auto& args) {
+			if (args.button != NativeMouseButton::Left || !grid.GetVisuallyEnabled() || !gutter->GetFoldStart())
+				return;
+			grid.FocusOnMouseDown(nullptr, args);
+			grid.ToggleFold(static_cast<int>(GetIndex()));
+			args.handled = true;
+		});
+		gutter->GetEventReceiver()->mouseDoubleClick.AttachLambda([](auto *, auto& args) {
+			if (args.button == NativeMouseButton::Left)
+				args.handled = true;
+		});
 		main_table->SetColumnOption(0, GuiCellOption::AbsoluteOption(0));
 		main_table->SetCellPadding(0);
 		text_bounds->SetAlignmentToParent(Margin(8, 0, 8, 0));
@@ -266,7 +302,21 @@ class SubtitleGrid::Style final : public list::DetailListViewItemTemplate {
 	}
 
 	public:
+	explicit Style(SubtitleGrid& grid) : grid(grid) {}
+	void ApplyFold(SubtitleGridDisplayRow const& row, int width) {
+		main_table->SetColumnOption(0, GuiCellOption::AbsoluteOption(width));
+		gutter->SetVisible(width != 0);
+		gutter->SetFoldStart(row.is_fold_start);
+		gutter->SetFoldEnd(row.is_fold_end);
+		gutter->SetCollapsed(row.is_collapsed);
+		gutter->SetHiddenCount(row.hidden_count);
+	}
+	Rect FoldBounds() {
+		return gutter->GetVisible() && gutter->GetFoldStart() ? gutter->GetGlobalBounds() : Rect();
+	}
 	void ApplyColors(Color foreground, Color lines, presentation::SubtitleGridCpsColors const& cps) {
+		gutter->SetForegroundColor(foreground);
+		gutter->SetLineColor(lines);
 		text->SetColor(foreground);
 		for (auto *label : subItemTexts)
 			label->SetColor(foreground);
@@ -303,16 +353,17 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 		return background;
 	});
 	if (config::opt)
-		TypedControlTemplateObject(true)->SetColumnHeaderTemplate([](auto const&) {
+		TypedControlTemplateObject(true)->SetColumnHeaderTemplate([this](auto const&) {
 			auto *header = new generated::SubtitleGridHeader;
 			auto const& colors = DarkGridColors();
 			header->SetBackgroundColor(Color(colors[8].r, colors[8].g, colors[8].b));
 			header->SetForegroundColor(Color(colors[0].r, colors[0].g, colors[0].b));
 			header->SetLineColor(Color(colors[11].r, colors[11].g, colors[11].b));
+			header->GetEventReceiver()->mouseUp.AttachMethod(this, &SubtitleGrid::ShowHeaderMenu);
 			return header;
 		});
 	auto arranger = vl::Ptr(new ColumnArranger);
-	SetStyleAndArranger([](auto const&) { return new Style; }, arranger);
+	SetStyleAndArranger([this](auto const&) { return new Style(*this); }, arranger);
 	provider->is_resizing = [arranger] { return arranger->IsResizing(); };
 	// Release 1.4.1.2 installs its nonvirtual selection handlers in these three
 	// public events and no other handlers there. Replace them before clients can
@@ -350,17 +401,86 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 	};
 	column_commit_connection = document.AddCommitDetailsListener([this](AssFileCommitDetails const& details) {
 		this->provider->MetadataChanged(details);
-		if (this->provider->RowCountChanged())
-			this->provider->RefreshDocument();
+		if (this->provider->RowCountChanged() || details.type == AssFile::COMMIT_NEW || (details.type & (AssFile::COMMIT_FOLD | AssFile::COMMIT_ORDER)))
+			RefreshProjection(details.type != AssFile::COMMIT_NEW);
+		RefreshFoldingColumn();
 		UpdateColumnLayout(static_cast<int>(GetViewSize().x));
 	});
+	if (config::opt)
+		folding_column_connection = OPT_SUB("Subtitle/Grid/Show Folding Column", [this] { RefreshFoldingColumn(); });
+	RefreshFoldingColumn();
 	RefreshPalette();
 }
 
 SubtitleGrid::~SubtitleGrid() {
 	column_commit_connection.Disconnect();
+	folding_column_connection.Disconnect();
+	if (folding_menu)
+		folding_menu->Hide();
 	provider->columns_changed = {};
 	provider->is_resizing = {};
+}
+
+void SubtitleGrid::RefreshFoldingColumn() {
+	auto const show = !config::opt || OPT_GET("Subtitle/Grid/Show Folding Column")->GetBool();
+	if (folding_column)
+		folding_column->SetSelected(show);
+	provider->SetGutterWidth(!document.FoldGroups().empty() && show ? 20 : 0);
+	UpdateColumnLayout(static_cast<int>(GetViewSize().x));
+	for (auto *style : visibleStyles.Keys())
+		ApplyRowStyle(static_cast<int>(style->GetIndex()), style);
+	GetContainerComposition()->ForceCalculateSizeImmediately();
+}
+
+void SubtitleGrid::ShowHeaderMenu(GuiGraphicsComposition *sender, GuiMouseEventArgs& args) {
+	if (args.button != NativeMouseButton::Right || !GetVisuallyEnabled() || !config::opt)
+		return;
+	if (!folding_menu) {
+		auto layout = std::make_unique<generated::SubtitleGridFoldingMenu>();
+		layout->SetMarkerColor(DarkPalette().menu_marker_foreground);
+		folding_menu = layout->GetMenu();
+		auto *item = layout->GetItem();
+		item->SetText(Tr("Folding column"));
+		auto *help = new GuiLabel(theme::ThemeName::Label);
+		help->SetText(Tr("Show folding controls when the subtitle file contains fold groups"));
+		item->SetTooltipControl(help);
+		folding_menu_owner = std::move(layout);
+		folding_column = item;
+		item->Clicked.AttachLambda([this](auto *, auto&) {
+			auto const show = !OPT_GET("Subtitle/Grid/Show Folding Column")->GetBool();
+			TryDelayExecuteIfNotDeleted([this, show] {
+				folding_menu->Hide();
+				OPT_SET("Subtitle/Grid/Show Folding Column")->SetBool(show);
+			});
+		});
+	}
+	folding_column->SetSelected(OPT_GET("Subtitle/Grid/Show Folding Column")->GetBool());
+	auto *anchor = sender->GetRelatedControl();
+	auto offset = sender->GetGlobalBounds().LeftTop() - anchor->GetBoundsComposition()->GetGlobalBounds().LeftTop();
+	folding_menu->ShowPopup(anchor, Point(args.x + offset.x, args.y + offset.y));
+	args.handled = true;
+}
+
+void SubtitleGrid::ToggleFold(int display_row) {
+	auto const row = document.DisplayRow(display_row);
+	if (!row.is_fold_start)
+		return;
+	auto const revision = document.Revision();
+	auto const source = row.source_row;
+	auto const line_id = row.dialogue->Id;
+	TryDelayExecuteIfNotDeleted([this, revision, source, line_id] {
+		if (revision != document.Revision())
+			return;
+		auto const *line = document.SpellCheckLine(source);
+		if (!line || line->Id != line_id)
+			return;
+		if (fold_toggle_handler) {
+			fold_toggle_handler(source);
+			return;
+		}
+		if (document.ApplyFold(SubtitleFoldAction::Toggle, source))
+			RefreshRows();
+	});
 }
 
 void SubtitleGrid::UpdateColumnLayout(int viewport_width) {
@@ -396,10 +516,12 @@ void SubtitleGrid::OnRenderTargetChanged(elements::IGuiGraphicsRenderTarget *tar
 }
 
 void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
+	auto const source_row = document.DisplayToSourceRow(row);
 	auto const& selected = document.SelectedRows();
-	style->SetSelected(std::ranges::binary_search(selected, row));
+	style->SetSelected(std::ranges::binary_search(selected, source_row));
 	auto display_font = GetDisplayFont();
 	auto const& item = provider->GetRow(row);
+	static_cast<Style *>(style)->ApplyFold(document.DisplayRow(row), provider->GutterWidth());
 	auto *button = dynamic_cast<GuiSelectableButton *>(style->GetRelatedControl());
 	auto *background = button ? dynamic_cast<generated::SubtitleGridRowBackground *>(button->GetControlTemplateObject()) : nullptr;
 	if (!background)
@@ -417,7 +539,7 @@ void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 		background->SetRowColor(native(row_color));
 		background->SetLeftColumnColor(native(color(9)));
 		background->SetLeftColumnWidth(provider->GetColumnSize(0));
-		background->SetBorderColor(native(color(row == document.ActiveRow() ? 10 : 11)));
+		background->SetBorderColor(native(color(source_row == document.ActiveRow() ? 10 : 11)));
 		auto highlight = color(5);
 		background->SetHighlightColor(native(highlight));
 		if (background->GetVisibleAtCurrentFrame() && !selected_row && !item.comment) {
@@ -437,13 +559,17 @@ void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 		}
 		static_cast<Style *>(style)->ApplyColors(native(foreground), native(color(11)), cps);
 	}
-	display_font.bold = row == document.ActiveRow();
+	display_font.bold = source_row == document.ActiveRow();
 	style->SetFont(display_font);
 }
 
 void SubtitleGrid::SetFrameVisibilityQuery(std::function<bool(int, int)> query) {
 	frame_visible = std::move(query);
 	RefreshFrameHighlight();
+}
+
+void SubtitleGrid::SetFoldToggleHandler(std::function<bool(int)> handler) {
+	fold_toggle_handler = std::move(handler);
 }
 
 void SubtitleGrid::RefreshPalette() {
@@ -467,7 +593,7 @@ void SubtitleGrid::RefreshPalette() {
 }
 
 void SubtitleGrid::RefreshFrameHighlight() {
-	auto const row_count = document.RowCount();
+	auto const row_count = document.DisplayRowCount();
 	for (auto *style : visibleStyles.Keys()) {
 		auto const row = style->GetIndex();
 		if (row >= 0 && row < row_count)
@@ -495,7 +621,7 @@ void SubtitleGrid::UpdateView(Rect bounds) {
 	auto layout = grid::CalculateGridLayout({.client_width = static_cast<int>(bounds.Width()),
 											 .client_height = static_cast<int>(bounds.Height()),
 											 .line_height = line_height,
-											 .row_count = document.RowCount()});
+											 .row_count = document.DisplayRowCount()});
 	provider->SetWindowSize(layout.rows_per_screen + 4);
 	GuiVirtualListView::UpdateView(bounds);
 	// The native arranger replaces visible styles immediately, but only sets
@@ -503,6 +629,9 @@ void SubtitleGrid::UpdateView(Rect bounds) {
 	// layout pass; commit this subtree now so wheel input cannot expose a frame
 	// with removed old rows and not-yet-positioned new rows.
 	GetContainerComposition()->ForceCalculateSizeImmediately();
+	auto const first = FirstVisibleRow();
+	auto const *line = document.SpellCheckLine(first);
+	viewport_anchor_line_id = line ? line->Id : -1;
 }
 
 void SubtitleGrid::RefreshSelection() {
@@ -512,15 +641,45 @@ void SubtitleGrid::RefreshSelection() {
 
 void SubtitleGrid::RefreshDocument() {
 	++restore_generation;
-	provider->RefreshDocument();
-	SetViewPosition(Point(0, 0));
+	RefreshProjection(false);
 	RefreshSelection();
 	if (selection_changed)
 		selection_changed();
 }
 
 int SubtitleGrid::FirstVisibleRow() {
-	return static_cast<int>(std::clamp(GetViewPosition().y / std::max(1, RealizedLineHeight()), static_cast<vl::vint>(0), static_cast<vl::vint>(std::max(0, document.RowCount() - 1))));
+	auto const display = static_cast<int>(std::clamp(GetViewPosition().y / std::max(1, RealizedLineHeight()), static_cast<vl::vint>(0), static_cast<vl::vint>(std::max(0, document.DisplayRowCount() - 1))));
+	return document.DisplayToSourceRow(display);
+}
+
+int SubtitleGrid::DisplayAnchor(int source_row) const {
+	auto display = document.SourceToDisplayRow(source_row);
+	if (display < 0) {
+		for (auto const& group : document.FoldGroups()) {
+			if (source_row >= group.start && source_row <= group.end) {
+				display = document.SourceToDisplayRow(group.start);
+				break;
+			}
+		}
+	}
+	return std::max(0, display);
+}
+
+void SubtitleGrid::RefreshProjection(bool preserve_anchor) {
+	auto const anchor_id = preserve_anchor ? viewport_anchor_line_id : -1;
+	auto const position = GetViewPosition();
+	auto const within_row = position.y % std::max(1, RealizedLineHeight());
+	provider->RefreshDocument();
+	if (!preserve_anchor)
+		SetViewPosition(Point(0, 0));
+	else if (anchor_id >= 0) {
+		for (int source = 0; source < document.RowCount(); ++source) {
+			if (document.SpellCheckLine(source)->Id != anchor_id)
+				continue;
+			SetViewPosition(Point(position.x, static_cast<vint>(DisplayAnchor(source)) * std::max(1, RealizedLineHeight()) + within_row));
+			break;
+		}
+	}
 }
 
 void SubtitleGrid::RestoreFirstVisibleRow(int row) {
@@ -530,7 +689,7 @@ void SubtitleGrid::RestoreFirstVisibleRow(int row) {
 	TryDelayExecuteIfNotDeleted([this, generation, row] {
 		if (generation != restore_generation)
 			return;
-		auto const target_row = std::clamp(row, 0, std::max(0, document.RowCount() - 1));
+		auto const target_row = DisplayAnchor(std::clamp(row, 0, std::max(0, document.RowCount() - 1)));
 		SetViewPosition(Point(0, static_cast<vl::vint>(target_row) * std::max(1, RealizedLineHeight())));
 		GetContainerComposition()->ForceCalculateSizeImmediately();
 	});
@@ -570,7 +729,7 @@ void SubtitleGrid::RefreshRows(bool ensure_active_visible) {
 	if (provider->RowCountChanged()) {
 		// Structural edits and their Undo/Redo must notify the native arranger
 		// before it can ask for properties of rows which no longer exist.
-		provider->RefreshDocument();
+		RefreshProjection(true);
 		RefreshSelection();
 	}
 	else {
@@ -579,7 +738,7 @@ void SubtitleGrid::RefreshRows(bool ensure_active_visible) {
 			OnStyleInstalled(style->GetIndex(), style, true);
 	}
 	if (ensure_active_visible && document.ActiveRow() >= 0)
-		EnsureItemVisible(document.ActiveRow());
+		EnsureItemVisible(document.SourceToDisplayRow(document.ActiveRow()));
 	GetContainerComposition()->ForceCalculateSizeImmediately();
 	if (selection_changed)
 		selection_changed();
@@ -591,22 +750,22 @@ void SubtitleGrid::FocusOnMouseDown(GuiGraphicsComposition *, GuiMouseEventArgs&
 }
 
 void SubtitleGrid::OnMouse(GuiGraphicsComposition *, GuiItemMouseEventArgs& args) {
-	if (!GetVisuallyEnabled())
+	if (!GetVisuallyEnabled() || args.handled)
 		return;
-	auto plan = document.SelectMouse(static_cast<int>(args.itemIndex), {.shift = args.shift, .ctrl = args.ctrl, .alt = args.alt});
+	auto plan = document.SelectMouse(document.DisplayToSourceRow(static_cast<int>(args.itemIndex)), {.shift = args.shift, .ctrl = args.ctrl, .alt = args.alt});
 	if (!plan.handled)
 		return;
 	FocusOnMouseDown(nullptr, args);
 	RefreshSelection();
 	if (plan.make_active_visible)
-		EnsureItemVisible(document.ActiveRow());
+		EnsureItemVisible(document.SourceToDisplayRow(document.ActiveRow()));
 	if (selection_changed)
 		selection_changed();
 	args.handled = true;
 }
 
 void SubtitleGrid::OnKey(GuiGraphicsComposition *, GuiKeyEventArgs& args) {
-	if (!GetVisuallyEnabled() || args.osSuper || document.RowCount() == 0)
+	if (!GetVisuallyEnabled() || args.osSuper || document.DisplayRowCount() == 0)
 		return;
 	KeyDirection direction;
 	switch (args.code) {
@@ -618,12 +777,12 @@ void SubtitleGrid::OnKey(GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 		case VKEY::KEY_NEXT: direction = KeyDirection::PageDown; break;
 		default: return;
 	}
-	auto target = GetArranger()->FindItemByVirtualKeyDirection(document.ActiveRow(), direction);
-	auto plan = document.SelectKeyboard(static_cast<int>(target), {.shift = args.shift, .ctrl = args.ctrl, .alt = args.alt});
+	auto target = GetArranger()->FindItemByVirtualKeyDirection(document.SourceToDisplayRow(document.ActiveRow()), direction);
+	auto plan = document.SelectKeyboard(document.DisplayToSourceRow(static_cast<int>(target)), {.shift = args.shift, .ctrl = args.ctrl, .alt = args.alt});
 	if (!plan.handled)
 		return;
 	RefreshSelection();
-	EnsureItemVisible(document.ActiveRow());
+	EnsureItemVisible(document.SourceToDisplayRow(document.ActiveRow()));
 	if (selection_changed)
 		selection_changed();
 	args.handled = true;
@@ -633,7 +792,8 @@ SubtitleGridSnapshot SubtitleGrid::DebugSnapshot() {
 	SubtitleGridSnapshot result;
 	provider->SnapshotColumns(result);
 	result.revision = document.Revision();
-	result.total_rows = document.RowCount();
+	result.total_rows = document.DisplayRowCount();
+	result.total_source_rows = document.RowCount();
 	result.cached_rows = provider->CachedRows();
 	result.realized_rows = static_cast<int>(visibleStyles.Count());
 	result.active_row = document.ActiveRow();
@@ -643,13 +803,15 @@ SubtitleGridSnapshot SubtitleGrid::DebugSnapshot() {
 		auto bounds = style->GetGlobalBounds();
 		auto const index = static_cast<int>(style->GetIndex());
 		if (index >= 0 && index < result.total_rows && bounds.y1 < viewport.y2 && bounds.y2 > viewport.y1)
-			result.visible_row_indices.push_back(index);
+			result.visible_display_row_indices.push_back(index);
 	}
-	std::ranges::sort(result.visible_row_indices);
-	for (auto index : result.visible_row_indices) {
+	std::ranges::sort(result.visible_display_row_indices);
+	for (auto index : result.visible_display_row_indices) {
+		auto const source = document.DisplayToSourceRow(index);
+		result.visible_row_indices.push_back(source);
 		result.visible_line_ids.push_back(document.QueryRows(index, 1).rows.front().line_id);
 		if (GetArranger()->GetVisibleStyle(index)->GetSelected())
-			result.visible_selected_rows.push_back(index);
+			result.visible_selected_rows.push_back(source);
 	}
 	result.visible_rows = static_cast<int>(result.visible_row_indices.size());
 	if (!result.visible_row_indices.empty())
@@ -657,4 +819,8 @@ SubtitleGridSnapshot SubtitleGrid::DebugSnapshot() {
 	return result;
 }
 
+Rect SubtitleGrid::DebugFoldBounds(int display_row) {
+	auto *style = GetArranger()->GetVisibleStyle(display_row);
+	return style ? static_cast<Style *>(style)->FoldBounds() : Rect();
+}
 }

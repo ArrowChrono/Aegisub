@@ -49,10 +49,14 @@ owners, not product fixes manufactured from failed expectations. The original
 failure reports/logs remain in the artifact root and are indexed by the summary;
 they are not erased by the final targeted pass.
 
-The matrix below remains a source reconciliation. The integration does not
-implement the proposed folded grid, close the environmental/manual acceptance
-gates, or resolve the retained Save As HTTP timeout or independent File.Replace
-1175. Those root causes remain unknown, and neither scenario was rerun here.
+The matrix below remains a source reconciliation. That integration did not
+implement the proposed folded grid; the subsequent migration on Gac parent
+`3201b784d` implements it with scoped Windows RelWithDebInfo / 125% native,
+regression and changed-source static-analysis acceptance recorded in the
+[folded-grid evidence ledger](gacui-folded-grid.md#evidence-ledger-and-scoped-acceptance).
+Neither change closes the environmental/manual acceptance gates or resolves the
+retained Save As HTTP timeout or independent File.Replace 1175. Those root
+causes remain unknown, and neither failure scenario was rerun here.
 
 ### Current implementation and acceptance matrix
 
@@ -60,7 +64,7 @@ gates, or resolve the retained Save As HTTP timeout or independent File.Replace
 | --- | --- | --- |
 | UI-1 workspace and dialogue editing | XML owns the main editor panes, menus and four-field status layout. Splitters, minimum-window handling, live body/history, timing drafts, metadata, Original text actions and formatting/font/colour controls exist. | **Combination/acceptance:** paired wx/Gac workflow, proportions, supported DPI transitions and physical presentation are not signed off. The first status field deliberately does not pretend that the Shift-selection anchor is wx's pinned anchor. See [workspace alignment](gacui-ui-alignment.md) and [dialogue contracts](gacui-dialogue-workspace.md). |
 | Grid columns, fonts and displayed values | Adaptive eight-column sizing, native manual splitters, font/palette/CPS and override-display consumers, bounded row realization and the real-entry long-document workflow exist. | **Implemented with scoped acceptance:** the old font/column/cache box is not wholly missing. Other DPI/platforms and measured wx performance parity remain unaccepted. Same-instance manual widths are not cross-process persistence; adding persistence is not a next-batch goal. See [adaptive columns](gacui-grid-column-layout.md). |
-| Folded grid projection and fold commands | Shared `AssFile::Folding`, `SubtitleGridFolding` and `BuildFoldedSubtitleGridWindow` exist. Gac copy/duplicate/paste preserve appropriate fold metadata, but the Gac provider still counts raw document rows and maps native item indexes directly to source selection. | **Specific implementation gap; next migration candidate:** connect folded display/source mapping, native affordances and all eight `grid/fold/*` commands. Preserve the current `Subtitle/Grid/Show Folding Column` policy described below. Data preservation is not folding UI acceptance. |
+| Folded grid projection and fold commands | Gac now connects shared folding/display projection to native count, navigation, source selection, viewport restoration and all eight `grid/fold/*` routes. XML gutter/menu affordances consume the existing folding-column option without adding a content column or Preferences field. | **Implemented with scoped acceptance:** the fourth bounded 14-case, two-process real-entry attempt passed at Windows 125% scaling; the exact 12-CTest regression aggregate and all 11 changed-C++ static contexts are recorded separately. Three earlier complete attempts and other failed evidence remain retained. Other DPI/platforms, external hidden-active adapter routes and the exhaustive guard matrix are not closed. See [folded grid](gacui-folded-grid.md). |
 | Remaining structural row commands | Insert/delete/duplicate/move/sort and row clipboard/Paste Over have Gac routes. | **Specific implementation gaps:** Join/Swap/Select All placeholders and the remaining split/join/recombine families are not covered by those routes. The current exp inventory also contains `edit/line/split/by_whitespace` and `edit/line/join/with_line_breaks`; they are later Gac candidates, not capabilities acquired by merging wx code. See [document operations](gacui-document-operations.md) and [hotkey semantics](gacui-hotkeys.md). |
 | Commands Bar, shortcuts and Preferences | Commands Bar editing, runtime wrapping/dispatch and shared persistence are implemented. Hotkeys has its native editor and the supported Preferences fields have real consumers. | **Implemented, not a new missing batch:** old statements that Commands Bar was outside an increment do not describe HEAD. Readonly Preferences previews still require a real consumer before becoming editable. See [Commands Bar](gacui-commands-bar.md), [Hotkeys](gacui-hotkeys-preferences.md), [Preferences](gacui-preferences-port.md) and [remaining consumer inventory](gacui-preferences-remaining.md). |
 | Styles, ordinary tools, Lua and Export | Style Manager/Editor, search/replace, Select Lines, Translation/Styling assistants, Resample, Shift Times, Timing Post-Processor, Spell Checker, karaoke timing copier, font tools, Lua Manager/macros/parameter forms and export adapters exist. | **Implemented with topic-specific limits:** do not retain the old blanket claim that most dialogs, styles, Preferences, script UI or Export are absent. Lua debugging here is the external DAP/Live Debug boundary, not a ported wx Lua Workspace. New exp `tool/font_usage_inventory` is a separate wx capability without a Gac frontend. See [tool/menu ownership](gacui-tools-menu-audit.md), [Lua](gacui-automation-port.md), [Export](gacui-export.md) and [Preferences](gacui-preferences-port.md). |
@@ -72,7 +76,14 @@ gates, or resolve the retained Save As HTTP timeout or independent File.Replace
 
 <a id="next-folded-grid-batch"></a>
 
-### Recommended next UI-1/UI-3 batch: folded grid
+### Historical proposed UI-1/UI-3 batch: folded grid
+
+This proposal records the gap at the roadmap reconciliation. The migration on
+Gac parent `3201b784d` now implements this boundary; use the
+[current folded-grid topic](gacui-folded-grid.md) for its contracts and actual
+scoped acceptance. The proposal below is retained as history, not a new work
+authorization or a broader parity claim. Later structural-row candidates
+remain separate.
 
 Implement the actual display-row boundary before extending the later UI-4 tool
 inventory. Reuse `SubtitleGridFolding`'s `DisplayRows`, `DisplayToSource`,
@@ -83,7 +94,7 @@ existing document/history/selection authority. Register
 `grid/fold/clear`, `grid/fold/expand/all`, `grid/fold/collapse/all` and
 `grid/fold/clear/all` through the existing guarded dispatcher.
 
-The current gap is visible in `src/ui/gacui/subtitle_grid.cpp`
+At that proposal baseline, the gap was visible in `src/ui/gacui/subtitle_grid.cpp`
 (`Provider::Count`, `OnMouse`, `OnKey`) and
 `src/ui/gacui/subtitle_document.cpp` (`QueryRows`). The shared reuse boundary is
 `src/subtitle_grid_folding.h` and

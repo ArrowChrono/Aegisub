@@ -9,6 +9,7 @@
 #include "../../src/ui/gacui/subtitle_loader.h"
 #include "../../src/ui/gacui/workspace_window.h"
 #include "../../src/ass_dialogue.h"
+#include "../../src/ass_attachment.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_info.h"
 #include "../../src/ass_style.h"
@@ -147,6 +148,40 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			ass_data["styles"] = std::move(styles);
 			ass_data["info"] = std::move(info);
 			ass_data["row_ids"] = std::move(row_ids);
+			json::Array extradata, attachments;
+			for (auto const& entry : file->Extradata) {
+				json::Object value;
+				value["id"] = static_cast<json::Integer>(entry.id);
+				value["key"] = entry.key;
+				value["value"] = entry.value;
+				extradata.emplace_back(std::move(value));
+			}
+			for (auto const& attachment : file->Attachments)
+				attachments.emplace_back(attachment.GetEntryData());
+			ass_data["extradata"] = std::move(extradata);
+			ass_data["attachments"] = std::move(attachments);
+			auto const& properties = file->Properties;
+			json::Object project;
+			project["automation_scripts"] = properties.automation_scripts;
+			project["export_filters"] = properties.export_filters;
+			project["export_encoding"] = properties.export_encoding;
+			project["style_storage"] = properties.style_storage;
+			project["audio_file"] = properties.audio_file;
+			project["video_file"] = properties.video_file;
+			project["timecodes_file"] = properties.timecodes_file;
+			project["keyframes_file"] = properties.keyframes_file;
+			project["secondary_subtitles_file"] = properties.secondary_subtitles_file;
+			project["video_zoom"] = properties.video_zoom;
+			project["ar_value"] = properties.ar_value;
+			project["scroll_position"] = properties.scroll_position;
+			project["active_row"] = properties.active_row;
+			project["ar_mode"] = properties.ar_mode;
+			project["video_position"] = properties.video_position;
+			json::Object settings;
+			for (auto const& [key, value] : properties.automation_settings)
+				settings[key] = value;
+			project["automation_settings"] = std::move(settings);
+			ass_data["project_properties"] = std::move(project);
 		}
 
 		auto& video = workspace.Video();

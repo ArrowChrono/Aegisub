@@ -2,12 +2,17 @@
 
 #include "../../src/ui/gacui/editor_window.h"
 #include "../../src/ui/gacui/subtitle_grid.h"
+#include "../../src/ass_dialogue.h"
+#include "../../src/options.h"
 
 #include <libaegisub/cajun/elements.h>
 #include <libaegisub/charset_conv_win.h>
 #include <libaegisub/scope_exit.h>
 
+#include <GacUI.Windows.h>
+
 #include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -37,6 +42,8 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		while (!pending.empty()) {
 			auto *node = pending.back();
 			pending.pop_back();
+			if (!node->GetVisible())
+				continue;
 			if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>()) {
 				auto natural = vl::Ptr(elements::GuiSolidLabelElement::Create());
 				natural->SetFont(label->GetFont());
@@ -66,9 +73,12 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	result["bounds"] = bounds(grid->GetBoundsComposition()->GetGlobalBounds());
 	result["viewport"] = bounds(grid->GetContainerComposition()->GetGlobalBounds());
 	result["view_width"] = static_cast<json::Integer>(grid->GetViewSize().x);
+	result["view_height"] = static_cast<json::Integer>(grid->GetViewSize().y);
 	result["view_x"] = static_cast<json::Integer>(grid->GetViewPosition().x);
+	result["view_y"] = static_cast<json::Integer>(grid->GetViewPosition().y);
 	result["splitter_width"] = static_cast<json::Integer>(arranger->splitterWidth);
 	result["total_rows"] = snapshot.total_rows;
+	result["total_source_rows"] = snapshot.total_source_rows;
 	result["first_visible_row"] = snapshot.first_visible_row;
 	result["visible_rows"] = snapshot.visible_rows;
 	result["cached_rows"] = snapshot.cached_rows;
@@ -96,16 +106,93 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	}
 	result["columns"] = std::move(columns);
 	json::Array rows;
-	for (auto index : snapshot.visible_row_indices) {
-		auto *style = arranger->GetVisibleStyle(index);
+	Rect first_fold_bounds;
+	for (auto display_index : snapshot.visible_display_row_indices) {
+		auto const projected = document.DisplayRow(display_index);
+		auto *style = arranger->GetVisibleStyle(display_index);
 		json::Object row;
-		row["index"] = index;
+		row["index"] = projected.source_row;
+		row["source_index"] = projected.source_row;
+		row["display_index"] = display_index;
+		row["line_id"] = projected.dialogue->Id;
+		row["fold_start"] = projected.is_fold_start;
+		row["fold_end"] = projected.is_fold_end;
+		row["collapsed"] = projected.is_collapsed;
+		row["hidden_count"] = projected.hidden_count;
+		auto const fold_bounds = grid->DebugFoldBounds(display_index);
+		row["fold_bounds"] = bounds(fold_bounds);
+		if (first_fold_bounds.Width() == 0 && fold_bounds.Width() > 0)
+			first_fold_bounds = fold_bounds;
 		row["selected"] = style->GetSelected();
 		row["bounds"] = bounds(style->GetGlobalBounds());
 		row["labels"] = labels(style);
 		rows.emplace_back(std::move(row));
 	}
 	result["rows"] = std::move(rows);
+	json::Object folding;
+	folding["show_column"] = OPT_GET("Subtitle/Grid/Show Folding Column")->GetBool();
+	folding["gutter_width"] = snapshot.gutter_width;
+	folding["gutter_bounds"] = bounds(first_fold_bounds);
+	folding["header_bounds"] = bounds(arranger->GetColumnButtons()[0]->GetBoundsComposition()->GetGlobalBounds());
+	json::Array display_to_source, source_to_display, groups;
+	for (int index = 0; index < document.DisplayRowCount(); ++index)
+		display_to_source.emplace_back(document.DisplayToSourceRow(index));
+	for (int index = 0; index < document.RowCount(); ++index)
+		source_to_display.emplace_back(document.SourceToDisplayRow(index));
+	for (auto const& group : document.FoldGroups()) {
+		json::Object value;
+		value["id"] = std::to_string(group.id);
+		value["start"] = group.start;
+		value["end"] = group.end;
+		value["collapsed"] = group.collapsed;
+		value["effective_collapsed"] = document.DisplayRow(document.SourceToDisplayRow(group.start)).is_collapsed;
+		groups.emplace_back(std::move(value));
+	}
+	folding["display_to_source"] = std::move(display_to_source);
+	folding["source_to_display"] = std::move(source_to_display);
+	folding["groups"] = std::move(groups);
+	auto *fold_menu = grid->DebugFoldingMenu();
+	auto *fold_item = grid->DebugFoldingMenuButton();
+	folding["menu_open"] = fold_menu && fold_menu->GetOpening();
+	folding["menu_checked"] = fold_item && fold_item->GetSelected();
+	folding["menu_item_present"] = fold_item != nullptr;
+	folding["menu_item_enabled"] = fold_item && fold_item->GetEnabled();
+	folding["menu_item_visually_enabled"] = fold_item && fold_item->GetVisuallyEnabled();
+	if (fold_menu && fold_menu->GetOpening()) {
+		auto *native = fold_menu->GetNativeWindow();
+		auto *form = native ? windows::GetWindowsForm(native) : nullptr;
+		if (!form || !fold_item)
+			throw std::runtime_error("The folding popup has no native host or item");
+		auto hwnd = form->GetWindowHandle();
+		DWORD process_id = 0;
+		if (!GetWindowThreadProcessId(hwnd, &process_id))
+			throw std::runtime_error("Could not read the folding popup process identity");
+		RECT client{};
+		if (!GetClientRect(hwnd, &client))
+			throw std::runtime_error("Could not read the folding popup native client bounds");
+		auto const logical = native->Convert(native->GetClientSize());
+		json::Object menu_native;
+		menu_native["window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(native));
+		menu_native["hwnd"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(hwnd));
+		menu_native["process_id"] = static_cast<json::Integer>(process_id);
+		menu_native["logical_client"] = bounds(Rect(0, 0, logical.x, logical.y));
+		menu_native["device_client"] = bounds(Rect(client.left, client.top, client.right, client.bottom));
+		menu_native["root_bounds"] = bounds(fold_menu->GetBoundsComposition()->GetGlobalBounds());
+		menu_native["item_bounds"] = bounds(fold_item->GetBoundsComposition()->GetGlobalBounds());
+		menu_native["native_visible"] = IsWindowVisible(hwnd) != FALSE;
+		menu_native["native_enabled"] = IsWindowEnabled(hwnd) != FALSE;
+		folding["menu_native"] = std::move(menu_native);
+	}
+	result["folding"] = std::move(folding);
+	json::Object commands;
+	for (auto const *name : {"grid/fold/create", "grid/fold/toggle", "grid/fold/expand", "grid/fold/collapse", "grid/fold/clear", "grid/fold/expand/all", "grid/fold/collapse/all", "grid/fold/clear/all"}) {
+		auto const state = editor.QueryCommand(name);
+		json::Object command;
+		command["exists"] = state.exists;
+		command["enabled"] = state.enabled;
+		commands[name] = std::move(command);
+	}
+	result["fold_commands"] = std::move(commands);
 	json::Object fields;
 	auto field = [&](char const *name, controls::GuiControl *control) {
 		json::Object value;

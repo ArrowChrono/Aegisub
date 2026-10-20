@@ -254,13 +254,16 @@ class EditorSmoke {
 		click.left = true;
 		click.itemIndex = 0;
 		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
-		click.itemIndex = 2;
-		click.ctrl = true;
-		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
-		click.itemIndex = 0;
-		click.ctrl = false;
-		click.alt = true;
-		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		GuiItemMouseEventArgs ctrl_click(editor->GetGrid()->GetBoundsComposition());
+		ctrl_click.left = true;
+		ctrl_click.itemIndex = 2;
+		ctrl_click.ctrl = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(ctrl_click);
+		GuiItemMouseEventArgs alt_click(editor->GetGrid()->GetBoundsComposition());
+		alt_click.left = true;
+		alt_click.itemIndex = 0;
+		alt_click.alt = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(alt_click);
 		unicode_override_rows.assign(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
 	}
 
@@ -1056,9 +1059,11 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		// A Ctrl-selection spreads one toggle across every selected row, including a
 		// row with no override block, and one Undo reverses the whole set. The Ctrl-clicked
 		// row becomes active, so the caret that addresses the tags is read from its text.
-		click.itemIndex = 2;
-		click.ctrl = true;
-		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		GuiItemMouseEventArgs ctrl_click(editor->GetGrid()->GetBoundsComposition());
+		ctrl_click.itemIndex = 2;
+		ctrl_click.left = true;
+		ctrl_click.ctrl = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(ctrl_click);
 		Require(ui_document.ActiveRow() == 2 && ui_document.SelectedRows().size() == 2 && ui_document.ActiveText() == "Third row",
 				"The style fixture did not spread its selection across two rows");
 		body->SetCaret(TextPos(0, 0), TextPos(0, 0));

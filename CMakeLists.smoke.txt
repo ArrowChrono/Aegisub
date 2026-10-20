@@ -1225,6 +1225,10 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             gacui-document-ops-smoke gacui-clipboard-smoke gacui-paste-over-smoke gacui-hotkey-smoke gacui-progress-smoke)
         aegisub_stage_xaudio2_runtime(${_gacui_smoke})
     endforeach()
+    foreach(_gacui_grid_content_smoke IN ITEMS gacui-grid-smoke gacui-document-ops-smoke
+            gacui-clipboard-smoke gacui-paste-over-smoke)
+        target_link_libraries(${_gacui_grid_content_smoke} PRIVATE aegisub_gacui_grid_row_layout)
+    endforeach()
     if(BUILD_TESTING)
         find_program(AEGISUB_PWSH_EXECUTABLE NAMES pwsh REQUIRED)
         add_test(NAME gacui_audio_content_smoke
@@ -2433,6 +2437,16 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
     set_tests_properties(gacui_entry_grid_workflow_http_smoke PROPERTIES
         TIMEOUT 325 RUN_SERIAL TRUE
         LABELS "smoke;gacui;grid;preferences;persistence;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    add_test(NAME gacui_entry_folding_workflow_http_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+            -Executable $<TARGET_FILE:AegisubGac>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-folding-workflow"
+            -Port 9011 -FoldingWorkflow)
+    set_tests_properties(gacui_entry_folding_workflow_http_smoke PROPERTIES
+        TIMEOUT 325 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;grid;folding;preferences;persistence;windows"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     add_test(NAME gacui_entry_observation_workflow_http_smoke
         COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass

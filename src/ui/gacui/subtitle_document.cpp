@@ -352,6 +352,7 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	text_selection = {};
 	active_row = rows.empty() ? -1 : 0;
 	anchor_row = active_row;
+	EnsureActiveVisible();
 	++revision;
 	NotifyContentChanged(AssFile::COMMIT_NEW);
 	active_line_changed();
@@ -391,6 +392,7 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded, bool restore_ui_state) {
 		file->Properties.scroll_position = std::clamp(file->Properties.scroll_position, 0, std::max(0, RowCount() - 1));
 		EnsureHistory();
 	}
+	EnsureActiveVisible();
 	++revision;
 	++loaded.revision;
 	NotifyContentChanged(AssFile::COMMIT_NEW);
@@ -431,6 +433,143 @@ bool SubtitleDocument::CanSave() const {
 }
 bool SubtitleDocument::CanUndo() const { return history && history->CanUndo(); }
 bool SubtitleDocument::CanRedo() const { return history && history->CanRedo(); }
+
+int SubtitleDocument::DisplayRowCount() const {
+	return file ? static_cast<int>(file->Folding().DisplayRows().size()) : 0;
+}
+
+int SubtitleDocument::DisplayToSourceRow(int display_row) const {
+	return file ? file->Folding().DisplayToSource(display_row) : -1;
+}
+
+int SubtitleDocument::SourceToDisplayRow(int source_row) const {
+	return file ? file->Folding().SourceToDisplay(source_row) : -1;
+}
+
+SubtitleGridDisplayRow SubtitleDocument::DisplayRow(int display_row) const {
+	if (!file || display_row < 0 || display_row >= DisplayRowCount())
+		return {};
+	return file->Folding().DisplayRows()[static_cast<std::size_t>(display_row)];
+}
+
+std::vector<SubtitleGridFolding::Group> SubtitleDocument::FoldGroups() const {
+	return file ? file->Folding().Groups() : std::vector<SubtitleGridFolding::Group>{};
+}
+
+bool SubtitleDocument::CanFold(SubtitleFoldAction action, std::optional<int> source_row) const {
+	if (!file)
+		return false;
+	auto const& folding = file->Folding();
+	int const source = source_row.value_or(active_row);
+	auto has_marker = [this](AssDialogue const *line) {
+		return std::ranges::any_of(file->GetExtradata(line->ExtradataIds), [](auto const& entry) {
+			return entry.key == "_aegi_folddata";
+		});
+	};
+	switch (action) {
+		case SubtitleFoldAction::Create:
+			return selected_rows.size() >= 2 && folding.CanCreate(selected_rows.front(), selected_rows.back());
+		case SubtitleFoldAction::Toggle:
+		case SubtitleFoldAction::Expand:
+		case SubtitleFoldAction::Collapse:
+			return folding.GroupAt(source) != nullptr;
+		case SubtitleFoldAction::Clear:
+			return source >= 0 && source < RowCount() && (folding.GroupAt(source) || has_marker(rows[static_cast<std::size_t>(source)]));
+		case SubtitleFoldAction::ExpandAll:
+		case SubtitleFoldAction::CollapseAll:
+			return !folding.Groups().empty();
+		case SubtitleFoldAction::ClearAll:
+			return std::ranges::any_of(rows, has_marker);
+	}
+	throw std::invalid_argument("Unknown subtitle fold action");
+}
+
+bool SubtitleDocument::ApplyFold(SubtitleFoldAction action, std::optional<int> source_row) {
+	if (!CanFold(action, source_row))
+		return false;
+	auto& folding = file->Folding();
+	int const source = source_row.value_or(active_row);
+	auto const *group = folding.GroupAt(action == SubtitleFoldAction::CollapseAll ? active_row : source);
+	int first = group ? group->start : -1;
+	int last = group ? group->end : -1;
+	bool changes = true;
+	bool collapsing = false;
+	std::string description;
+	auto needs_state = [&folding](SubtitleGridFolding::Group const& candidate, bool collapsed) {
+		return candidate.collapsed != collapsed || folding.IsCollapsed(candidate) != collapsed;
+	};
+	switch (action) {
+		case SubtitleFoldAction::Create:
+			first = selected_rows.front();
+			last = selected_rows.back();
+			collapsing = true;
+			description = _("create fold group");
+			break;
+		case SubtitleFoldAction::Toggle:
+			collapsing = !folding.IsCollapsed(*group);
+			description = _("toggle fold group");
+			break;
+		case SubtitleFoldAction::Expand:
+			changes = needs_state(*group, false);
+			description = _("expand fold group");
+			break;
+		case SubtitleFoldAction::Collapse:
+			changes = needs_state(*group, true);
+			collapsing = true;
+			description = _("collapse fold group");
+			break;
+		case SubtitleFoldAction::Clear:
+			description = _("clear fold group");
+			break;
+		case SubtitleFoldAction::ExpandAll:
+			changes = std::ranges::any_of(folding.Groups(), [&](auto const& candidate) { return needs_state(candidate, false); });
+			description = _("expand all fold groups");
+			break;
+		case SubtitleFoldAction::CollapseAll:
+			changes = std::ranges::any_of(folding.Groups(), [&](auto const& candidate) { return needs_state(candidate, true); });
+			collapsing = true;
+			description = _("collapse all fold groups");
+			break;
+		case SubtitleFoldAction::ClearAll:
+			description = _("clear all fold groups");
+			break;
+	}
+	if (!changes)
+		return false;
+	RetireFontPreview();
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	bool changed = false;
+	switch (action) {
+		case SubtitleFoldAction::Create: changed = folding.Create(*file, first, last); break;
+		case SubtitleFoldAction::Toggle: changed = folding.Toggle(*file, source); break;
+		case SubtitleFoldAction::Expand: changed = folding.SetCollapsed(*file, source, false); break;
+		case SubtitleFoldAction::Collapse: changed = folding.SetCollapsed(*file, source, true); break;
+		case SubtitleFoldAction::Clear: changed = folding.Remove(*file, source); break;
+		case SubtitleFoldAction::ExpandAll: changed = folding.SetAllCollapsed(*file, false); break;
+		case SubtitleFoldAction::CollapseAll: changed = folding.SetAllCollapsed(*file, true); break;
+		case SubtitleFoldAction::ClearAll: changed = folding.Clear(*file); break;
+	}
+	if (!changed)
+		throw std::logic_error("Subtitle fold action changed after validation");
+	bool const active_changed = collapsing && first >= 0 && active_row > first && active_row <= last;
+	if (active_changed) {
+		active_row = first;
+		anchor_row = first;
+		text_selection = {};
+	}
+	RecordChange({}, AssFile::COMMIT_FOLD, description);
+	if (active_changed)
+		active_line_changed();
+	return true;
+}
+
+bool SubtitleDocument::EnsureActiveVisible() {
+	if (!file || active_row < 0 || file->Folding().SourceToDisplay(active_row) >= 0)
+		return false;
+	EnsureHistory();
+	return file->Folding().EnsureVisible(active_row);
+}
 
 AssDialogue const *SubtitleDocument::ActiveLine() const {
 	return active_row < 0 ? nullptr : rows[static_cast<std::size_t>(active_row)];
@@ -618,6 +757,8 @@ void SubtitleDocument::RecordChange(std::vector<AssDialogue const *> const& chan
 		metadata_commit_id = -1;
 	auto *single = changed.size() == 1 ? const_cast<AssDialogue *>(changed.front()) : nullptr;
 	file->Commit(description, type, -1, single, changed);
+	if (type & (AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_ORDER))
+		EnsureActiveVisible();
 	int commit = amend_id ? *amend_id : -1;
 	// Use the existing full-snapshot path for coalesced input. The exact-
 	// dialogue fast path currently retains the first entry revision, which loses
@@ -1513,6 +1654,7 @@ bool SubtitleDocument::RestoreHistory(bool redo) {
 		RestoreBookmark(previous);
 		throw;
 	}
+	EnsureActiveVisible();
 	++revision;
 	NotifyContentChanged(AssFile::COMMIT_NEW);
 	if (previous.active_line_id != (ActiveLine() ? ActiveLine()->Id : -1))
@@ -1673,14 +1815,14 @@ double SubtitleDocument::CalculateGridCps(int row, presentation::SubtitleGridDis
 }
 
 presentation::SubtitleGridWindow SubtitleDocument::QueryRows(int first_row, int row_count) const {
+	if (!file)
+		return {.revision = revision};
 	presentation::VisibleSubtitleRowsRequest request;
-	request.first_row = std::clamp(first_row, 0, RowCount());
-	request.row_count = std::clamp(row_count, 0, std::min(MaxWindowRows, RowCount() - request.first_row));
+	request.first_row = std::clamp(first_row, 0, DisplayRowCount());
+	request.row_count = std::clamp(row_count, 0, std::min(MaxWindowRows, DisplayRowCount() - request.first_row));
 	auto const *active = active_row >= 0 ? rows[static_cast<std::size_t>(active_row)] : nullptr;
 
-	// Rebuilt only on structural changes, so scrolling near EOF never
-	// repeatedly walks the ASS intrusive list from the beginning.
-	auto window = presentation::BuildSubtitleGridWindow(rows, request, revision, [&](AssDialogue const& line) {
+	auto window = presentation::BuildFoldedSubtitleGridWindow(file->Folding().DisplayRows(), request, revision, [&](AssDialogue const& line) {
 		presentation::SubtitleGridRowState state;
 		state.active = &line == active;
 		state.selected = std::ranges::binary_search(selected_rows, line.Row);
@@ -1714,6 +1856,7 @@ void SubtitleDocument::ApplySelection(subtitle_grid_selection_policy::SelectionP
 	anchor_row = plan.anchor_row;
 	if (active_changed)
 		text_selection = {};
+	EnsureActiveVisible();
 	if (changed) {
 		EndTextEdit();
 		EndTimingEdit();

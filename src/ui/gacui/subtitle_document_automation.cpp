@@ -27,6 +27,7 @@ bool SubtitleDocument::RunAutomation(presentation::Revision expected_revision, s
 		auto const previous_selected = selected_rows;
 		auto const previous_active = bookmark.active_line_id;
 		RestoreBookmark(bookmark);
+		EnsureActiveVisible();
 		history->Record(*file, commit, [this] { return CaptureBookmark(); }, HistoryLimit(), SubtitleHistory::EmptyDialoguePolicy::Preserve);
 		bookmark = CaptureBookmark();
 		changed = true;
@@ -62,6 +63,7 @@ bool SubtitleDocument::ApplyAutomationSelection(std::vector<int> selected, int a
 	anchor_row = active;
 	if (previous_active != active_row)
 		text_selection = {};
+	EnsureActiveVisible();
 	UpdateHistoryBookmark();
 	++revision;
 	if (previous_selected != selected_rows)

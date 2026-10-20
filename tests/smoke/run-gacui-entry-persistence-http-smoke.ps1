@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
@@ -9,7 +9,23 @@ if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugg
 if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
 $workerTimeout=$(if($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$(if($GeneralSaveUi -or $LiveDebug){200}elseif($GeneralMru -or $GeneralUndo){120}else{310})
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$foldingWorkflowCases=@(
+    'EntryFoldingPersistedSourceDisplayIdentityAndCompleteAss',
+    'EntryFoldingNativeNavigationAndHiddenSourceRangeSelection',
+    'EntryFoldingCreateToggleExpandCollapseAndHistory',
+    'EntryFoldingAllCommandsPreserveCompleteSourceContent',
+    'EntryFoldingNativeGutterClickAndUndoRedo',
+    'EntryFoldingWholeGroupDuplicatePreservesIndependentMetadata',
+    'EntryFoldingWholeGroupMoveAndBoundaryDeleteUndoRedo',
+    'EntryFoldingHeaderVisibilityPreservesDraftSelectionAndHistory',
+    'EntryFoldingNormalSavePreservesCompleteAssAndCheckpoint',
+    'EntryFoldingSameProcessReplacementAndReturnRebindCleanly',
+    'EntryFoldingFirstProcessNormalExitPersistsVisibility',
+    'EntryFoldingFreshProcessLoadsHiddenGutterAndPersistedGroups',
+    'EntryFoldingZeroGroupsRetainEightColumnsAndNativeInput',
+    'EntryFoldingRestartUnicodeUndoRedoSaveAndBothNormalExits'
+)
 $visualWorkflowCases=@(
     'EntryVisualInitialRealSourceAndOldDictionary',
     'EntryVisualPreferencesDraftApplyCancelPreserveOwnerAndSession',
@@ -96,6 +112,7 @@ if(!$Worker) {
     if($SubtitleProviderWorkflow) {$start.ArgumentList.Add('-SubtitleProviderWorkflow')}
     if($GridWorkflow) {$start.ArgumentList.Add('-GridWorkflow')}
     if($ObservationWorkflow) {$start.ArgumentList.Add('-ObservationWorkflow')}
+    if($FoldingWorkflow) {$start.ArgumentList.Add('-FoldingWorkflow')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
     $start.Environment['APPDATA']=Join-Path $RunDirectory 'os-profile/AppData/Roaming'
@@ -151,6 +168,24 @@ if(!$Worker) {
         )
         if($report.scenario -cne 'real-entry-grid-workflow' -or $report.assertions -isnot [array] -or
             ($report.assertions -join "`n") -cne ($expected -join "`n") -or $report.failures -isnot [array] -or $report.failures.Count -ne 0) {throw 'Grid workflow lacks its exact ordered cases and explicit empty failure inventory.'}
+    }
+    if($FoldingWorkflow) {
+        if($report.scenario -cne 'real-entry-folding-workflow' -or $report.assertions -isnot [array] -or
+            ($report.assertions -join "`n") -cne ($foldingWorkflowCases -join "`n") -or
+            $report.failures -isnot [array] -or $report.failures.Count -ne 0 -or
+            @($report.launches.process_id | Sort-Object -Unique).Count -ne 2 -or
+            $report.normal_exit -isnot [bool] -or $report.normal_exit -ne $true -or
+            $report.launches -isnot [array] -or $report.launches.Count -ne 2 -or
+            $report.fold_commands -isnot [array] -or ($report.fold_commands -join ',') -cne 'create,toggle,expand,collapse,clear,expand/all,collapse/all,clear/all') {throw 'Folding workflow lacks its exact cases, eight routed commands, explicit failure inventory or two normal process exits.'}
+        for($i=0;$i -lt $foldingWorkflowCases.Count;$i++) {
+            if($report.assertions[$i] -isnot [string] -or $report.assertions[$i] -cne $foldingWorkflowCases[$i]) {throw 'Folding case IDs must be exact, ordered report-safe strings.'}
+        }
+        for($i=0;$i -lt 2;$i++) {
+            $launch=$report.launches[$i];$expectedPhase=@('folding-first','folding-second')[$i]
+            if($null -eq $launch.PSObject.Properties['process_id'] -or $launch.process_id -isnot [long] -or $launch.process_id -le 0 -or
+                $null -eq $launch.PSObject.Properties['exit_code'] -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0 -or
+                $launch.phase -isnot [string] -or $launch.phase -cne $expectedPhase) {throw 'Folding launch report requires typed owned process IDs, exact phases and explicit integer zero exit codes.'}
+        }
     }
     if($VisualWorkflow) {
         if($report.scenario -cne 'real-entry-visual-workflow' -or $report.assertions -isnot [array] -or
@@ -411,7 +446,7 @@ if($LiveDebug) {
     . (Join-Path $repo 'tests/smoke/gacui_live_debug_preferences_http_scenario.ps1')
     $result.scenario='real-entry-live-debug-preferences'
 }
-if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow) {
+if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1')
     $result.scenario='real-entry-visual-workflow'
@@ -420,13 +455,17 @@ if($SubtitleProviderWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_provider_workflow_http_scenario.ps1')
     $result.scenario='real-entry-subtitle-provider-workflow'
 }
-if($GridWorkflow -or $ObservationWorkflow) {
+if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_grid_workflow_http_scenario.ps1')
     $result.scenario='real-entry-grid-workflow'
 }
 if($ObservationWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_observation_workflow_http_scenario.ps1')
     $result.scenario='real-entry-observation-workflow'
+}
+if($FoldingWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_folding_workflow_http_scenario.ps1')
+    $result.scenario='real-entry-folding-workflow'
 }
 . (Join-Path $repo 'tests/smoke/gacui_entry_failure_diagnostics.ps1')
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}

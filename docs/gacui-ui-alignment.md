@@ -30,12 +30,17 @@ changes.
   supersede the historical blanket absence claims below. Standalone diagnostic
   fallbacks and data-driven command-row construction do not require a wholesale
   XML/MVVM rewrite.
-- **Specific missing UI-1/UI-3 behavior:** Gac's provider still exposes raw
-  `SubtitleDocument::RowCount`, `QueryRows` still calls `BuildSubtitleGridWindow`,
-  and native item indexes go directly to source-row selection. Fold metadata
-  preservation during row operations is not folded display projection or fold
-  command UI. This is the recommended next batch, rather than another optional
-  dialog or a repeat of the completed Commands Bar migration.
+- **Folded-grid implementation with scoped acceptance:** the migration on
+  Gac parent `3201b784d` now gives the native provider/display navigation the
+  shared folding projection, converts input to source selection and registers
+  all eight fold commands. `QueryRows` windows are display-based while each
+  projected `row_index` retains source identity. XML gutter/header-menu controls
+  consume the existing folding-column option. The
+  [folded-grid topic](gacui-folded-grid.md) records the complete 14-case,
+  two-process Windows RelWithDebInfo / 125% native pass, exact 12-test
+  regression aggregate, all 11 changed-C++ static contexts and retained earlier
+  failures. This is not all-DPI/platform, exhaustive adapter/guard or full
+  wx/Gac acceptance.
 - **Design decision, not an automatic regression fix:** layer/margin fields
   retain the keyboard half of the spin contract. Visible arrows remain subject
   to the measured width/minimum tradeoff below. The reusable `NumericSpinner`
@@ -49,17 +54,26 @@ changes.
   passes. Ordinary ASS/SSA/SRT Open and Manager TXT import are distinct from
   remaining input-format and charset/from-video/recovery-picker work.
 
-The folded-grid batch should reuse `AssFile::Folding`, `SubtitleGridFolding`
+The folded-grid migration reuses `AssFile::Folding`, `SubtitleGridFolding`
 display/source conversion and `presentation::BuildFoldedSubtitleGridWindow`.
-It includes the eight existing `grid/fold/*` commands and the current exp
-`Subtitle/Grid/Show Folding Column` policy: default-enabled visibility, but no
-gutter without groups or when hidden; hiding controls must not change document
-fold state. Source/display identity must remain correct across selection,
-navigation, row operations, history and ordinary successful Save/reopen. The
-[roadmap's proposed native workflow](gacui-probe-progress.md#next-folded-grid-batch)
-defines acceptance work, not a scenario run by this audit. The later structural
-inventory includes exp's Unicode-whitespace split and Join with ASS `\N` variants;
-their shared helpers do not automatically register Gac commands.
+Its existing `Subtitle/Grid/Show Folding Column` option defaults to enabled,
+but allocates no gutter without groups or when hidden; hiding controls does
+not change document fold state. The compact slot stays inside Line, preserving
+the eight content columns and same-instance manual-width ownership. Source
+selection/active/anchor, history and saved scroll remain distinct from display
+extent. Same-active metadata folds preserve a valid timing draft through the
+editor owner; active-interior collapse and external hidden-row reveal retain
+their separate transition contracts. The
+[historical proposal](gacui-probe-progress.md#next-folded-grid-batch) is retained,
+while the [current workflow and evidence ledger](gacui-folded-grid.md#bounded-real-entry-workflow)
+describe the accepted 14-case, two-process scenario and its retained failure
+chain. The fourth complete attempt passed; all three earlier failures remain
+counted under the explicitly authorized maximum of five attempts, with no
+unchanged fifth rerun. Other DPI/platforms, separate hidden-active adapter
+routes and the exhaustive command-guard matrix retain their own limits. The
+later structural inventory includes exp's Unicode-whitespace split and Join
+with ASS `\N` variants; those remain separate candidates, not newly authorized
+work or commands acquired through the fold migration.
 
 The retained Save As HTTP timeout still has unknown root cause and introducing
 commit. Its three-launch/900-second diagnostic budget is exhausted. The separate

@@ -3,6 +3,7 @@
 #endif
 
 #include "gacui_owned_io.h"
+#include "gacui_grid_content_observation.h"
 #include "gacui_video_property_prompt.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
@@ -111,6 +112,8 @@ std::vector<LineState> Lines(SubtitleDocument const& document) {
 	return result;
 }
 void RenderedLabels(GuiGraphicsComposition *composition, std::vector<std::string>& labels) {
+	if (!aegisub::gacui::smoke::IsSubtitleGridContentComposition(composition))
+		return;
 	if (auto *label = dynamic_cast<elements::GuiSolidLabelElement *>(composition->GetOwnedElement().Obj()))
 		labels.push_back(FromGac(label->GetText()));
 	for (auto *child : composition->Children())
@@ -410,7 +413,7 @@ class PasteOverSmoke {
 			std::vector<std::string> labels;
 			RenderedLabels(style, labels);
 			Require(labels.size() == 8, "Paste Over native row does not expose exactly eight cells");
-			Require(std::vector<std::string>{labels[0], labels[1], labels[2], labels[3], labels[4], labels[5], labels[7]} == std::vector<std::string>{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text}, "Paste Over retained stale native grid cell labels");
+			Require(std::vector<std::string>{labels[0], labels[1], labels[2], labels[3], labels[5], labels[6], labels[7]} == std::vector<std::string>{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text}, "Paste Over retained stale native grid cell labels");
 			if (std::ranges::find(document.SelectedRows(), row) != document.SelectedRows().end())
 				painted.push_back(row);
 		}

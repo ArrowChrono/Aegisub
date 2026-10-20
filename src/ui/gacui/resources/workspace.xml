@@ -213,6 +213,20 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="subtitleDuplicate" Text-bind="self.Localize(&quot;Duplicate Lines&quot;)" Alt="D" AutoSelection="false" ShortcutText="Ctrl-D"/>
                       <MenuItemButton ref.Name="subtitleDelete" Text-bind="self.Localize(&quot;Delete Lines&quot;)" Alt="L" AutoSelection="false" ShortcutText="Ctrl-Delete"/>
                       <MenuSplitter/>
+                      <MenuItemButton ref.Name="subtitleFold" Text-bind="self.Localize(&quot;Fold Groups&quot;)">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="subtitleFoldCreate" Text-bind="self.Localize(&quot;Create Fold Group&quot;)" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleFoldToggle" Text-bind="self.Localize(&quot;Toggle Fold Group&quot;)" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleFoldExpand" Text-bind="self.Localize(&quot;Expand Fold Group&quot;)" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleFoldCollapse" Text-bind="self.Localize(&quot;Collapse Fold Group&quot;)" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleFoldClear" Text-bind="self.Localize(&quot;Clear Fold Group&quot;)" AutoSelection="false"/>
+                          <MenuSplitter/>
+                          <MenuItemButton ref.Name="subtitleFoldExpandAll" Text-bind="self.Localize(&quot;Expand All Fold Groups&quot;)" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleFoldCollapseAll" Text-bind="self.Localize(&quot;Collapse All Fold Groups&quot;)" AutoSelection="false"/>
+                          <MenuItemButton ref.Name="subtitleFoldClearAll" Text-bind="self.Localize(&quot;Clear All Fold Groups&quot;)" AutoSelection="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
+                      <MenuSplitter/>
                       <MenuItemButton ref.Name="subtitleSortAll" Text-bind="self.Localize(&quot;Sort all lines&quot;)">
                         <att.SubMenu-set>
                           <MenuItemButton ref.Name="subtitleSortAllStart" Text-bind="self.Localize(&quot;Start Time&quot;)" Alt="S" AutoSelection="false"/>

@@ -7,6 +7,7 @@
 #include "presentation/presentation_contract.h"
 #include "presentation/subtitle_grid_display.h"
 #include "subtitle_clipboard.h"
+#include "subtitle_grid_folding.h"
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
 #include "search_replace_types.h"
@@ -62,6 +63,15 @@ enum class SubtitleSortKey { Start,
 							 Actor,
 							 Effect,
 							 Layer };
+
+enum class SubtitleFoldAction { Create,
+								Toggle,
+								Expand,
+								Collapse,
+								Clear,
+								ExpandAll,
+								CollapseAll,
+								ClearAll };
 
 // Offsets in the committed editor text, measured in UTF-16 code units (GacUI
 // wchar positions), not UTF-8 bytes. ASS line breaks are the two characters \N.
@@ -218,6 +228,14 @@ class SubtitleDocument {
 
 	[[nodiscard]] bool HasDocument() const { return static_cast<bool>(file); }
 	[[nodiscard]] int RowCount() const { return static_cast<int>(rows.size()); }
+	[[nodiscard]] int DisplayRowCount() const;
+	[[nodiscard]] int DisplayToSourceRow(int display_row) const;
+	[[nodiscard]] int SourceToDisplayRow(int source_row) const;
+	[[nodiscard]] SubtitleGridDisplayRow DisplayRow(int display_row) const;
+	[[nodiscard]] std::vector<SubtitleGridFolding::Group> FoldGroups() const;
+	[[nodiscard]] bool CanFold(SubtitleFoldAction action, std::optional<int> source_row = {}) const;
+	bool ApplyFold(SubtitleFoldAction action, std::optional<int> source_row = {});
+	bool EnsureActiveVisible();
 	[[nodiscard]] presentation::Revision Revision() const { return revision; }
 	[[nodiscard]] presentation::Revision CommittedRevision() const { return committed_revision; }
 	[[nodiscard]] std::unique_ptr<AssFile> CreateSaveSnapshot() const;

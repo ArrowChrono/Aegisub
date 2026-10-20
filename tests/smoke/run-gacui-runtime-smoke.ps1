@@ -585,6 +585,7 @@ try {
         'PASS DocumentNewGuardsCancelInvalidSaveAndRetainsMedia',
         'PASS DocumentNewFailedSaveRetainsAppliedHistoryAndExternalFile',
         'PASS DocumentNewSuccessfulSaveAndDiscardStartFreshHistory',
+        'PASS DocumentPersistedFoldQueryRowsUsesDisplayExtentAndSourceIdentity',
         'PASS DocumentDuplicateUsesFreshRunCopiesAndSharedHistory',
         'PASS DocumentMovePreservesIdentityBookmarksAndBoundaryNoOps',
         'PASS DocumentSortUsesStableKeysAndSelectedRunScope',
