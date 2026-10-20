@@ -44,6 +44,39 @@ function Grid-Wait([string]$Id,[scriptblock]$Condition={param($s) $true}) {
     do {$sample=Grid-Observe $Id;if(!$sample.state.document.loading -and (& $Condition $sample.state)) {return $sample}} while($deadline.Elapsed.TotalSeconds -lt 20)
     throw ('Grid workflow did not settle within twenty seconds: '+$Id)
 }
+function Grid-EditorBinding($Sample) {
+    $s=$Sample.state;$active=$s.document.active_row
+    if($active -lt 0 -or $active -ge $s.ass.events.Count) {throw 'Replacement document has no valid active ASS row.'}
+    $parts=$s.ass.events[$active].Split(',',10)
+    if($parts.Count -ne 10) {throw 'Replacement active ASS event is incomplete.'}
+    $fields=$s.grid.fields;$main=$Sample.tree.MainWindow
+    $bodies=@(Entry-Nodes $main | Where-Object {$_.node.elementDocument -and
+        @($_.ancestors | Where-Object {$_.control -ceq 'MultilineTextBox'}).Count -and
+        (Entry-NodeText $_.node) -ceq $parts[9] -and (Entry-Visible $_.node $main)})
+    if($bodies.Count -gt 1) {throw 'Replacement native body is not unique.'}
+    $enabled=@($fields.body,$fields.actor,$fields.style,$fields.end | Where-Object {!$_.enabled}).Count -eq 0
+    $matches=$fields.body.text -ceq $parts[9] -and $fields.actor.text -ceq $parts[4] -and $fields.style.text -ceq $parts[3]
+    return [pscustomobject]@{ready=(!$s.document.loading -and $enabled -and $matches -and $bodies.Count -eq 1);enabled=$enabled;fields_match_active_ass=$matches;native_body_matches=($bodies.Count -eq 1);expected_body=$parts[9]}
+}
+function Grid-WaitDocumentBinding([string]$Id,[string]$Path,[int]$Rows) {
+    $deadline=[Diagnostics.Stopwatch]::StartNew();$identity=$null
+    do {
+        $sample=Grid-Observe $Id;$s=$sample.state
+        $loaded=!$s.document.loading -and $s.document.path -ceq $Path -and $s.grid.total_rows -eq $Rows
+        if(!$loaded) {continue}
+        $current=@($s.document.revision,$s.document.active_row,$s.ass.row_ids[$s.document.active_row]) -join ':'
+        if($null -eq $identity) {$identity=$current}
+        elseif($identity -cne $current) {throw 'Replacement document/active-row identity changed without input while awaiting editor binding.'}
+        $binding=Grid-EditorBinding $sample
+        $native=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle) | Where-Object {$_.Handle -eq $s.hwnd -and $_.ProcessId -eq $session.Process.Id})
+        if($native.Count -ne 1) {throw 'Replacement lost its original owned native main window.'}
+        $binding | Add-Member -NotePropertyName native_main_enabled -NotePropertyValue $native[0].Enabled
+        $binding.ready=$binding.ready -and $native[0].Enabled
+        [ordered]@{id=$Id;elapsed_ms=$deadline.ElapsedMilliseconds;sequence=$s.sequence;controls_sequence=$sequence;process_id=$s.process_id;window_id=$s.window_id;hwnd=$s.hwnd;grid_instance=$s.grid.instance;document_identity=$current;binding=$binding;fields=$s.grid.fields}|ConvertTo-Json -Depth 6 -Compress|Add-Content (Join-Path $outputPath 'document-binding-readiness.jsonl') -Encoding utf8NoBOM
+        if($binding.ready) {return $sample}
+    } while($deadline.Elapsed.TotalSeconds -lt 20)
+    throw ('Replacement did not bind an enabled native editor within twenty seconds: '+$Id)
+}
 function Grid-Geometry($Sample) {
     $g=$Sample.state.grid;$titles=@('Line','Layer','Start','End','CPS','Style','Actor','Text');$total=0;$floor=0
     if($g.columns.Count -ne 8 -or $g.visible_rows -le 0 -or $g.visible_rows -ge $g.total_rows -or $g.realized_rows -ge $g.total_rows) {throw 'Long document is not using a bounded realized grid viewport.'}
@@ -133,7 +166,7 @@ function Entry-Scenario {
     [IO.File]::WriteAllText($gridInput,$header+"`n"+($events -join "`n"));$script:gridInputBytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes($gridInput))
     $otherEvents=@($events[0],$events[1],$events[2]);[IO.File]::WriteAllText($other,$header+"`n"+($otherEvents -join "`n"))
     $null=Entry-Start 'grid';$session.Resize(1920,1000);Entry-Picker $gridInput
-    $initial=Grid-Wait 'initial' {param($s) $s.grid.total_rows -eq 320 -and $s.grid.visible_rows -gt 0};$null=Grid-Geometry $initial
+    $initial=Grid-WaitDocumentBinding 'initial' $gridInput 320;$null=Grid-Geometry $initial
     $script:gridIdentity=@{instance=$initial.state.grid.instance;hwnd=$initial.state.hwnd;window=$initial.state.window_id}
     Grid-Content $initial $events 0 @(0)
     if($initial.state.document.modified -or $initial.state.document.can_undo -or $initial.state.document.can_redo -or @($initial.state.grid.rows|Where-Object index -EQ 319).Count -or $initial.state.grid.columns[5].width -le $initial.state.grid.columns[5].minimum -or $initial.state.grid.columns[6].width -le $initial.state.grid.columns[6].minimum) {throw 'Initial clean long document lacks offscreen metadata maxima or automatic columns.'}
@@ -212,9 +245,9 @@ function Entry-Scenario {
     $saved=Grid-History 'saved-timing-redo' 'Ctrl+Y' $events 2 @(0,1,2) $false
     if((Grid-File $savedPath $events 'saved-history-disk') -cne $disk -or !$saved.state.document.can_undo -or $saved.state.document.can_redo) {throw 'Saved checkpoint traversal changed disk or history availability.'}
     Entry-Evidence 'EntryGridSaveAsPreservesCompleteAssAndHistory' $saved.tree -Image
-    Entry-Picker $other;$replacement=Grid-Wait 'other-document' {param($s) $s.document.path -ceq $other -and $s.grid.total_rows -eq 3};Grid-Manual $replacement $manual;Grid-Content $replacement $otherEvents 0 @(0)
+    Entry-Picker $other;$replacement=Grid-WaitDocumentBinding 'other-document' $other 3;Grid-Manual $replacement $manual;Grid-Content $replacement $otherEvents 0 @(0)
     if($replacement.state.document.modified -or $replacement.state.document.can_undo -or $replacement.state.document.can_redo -or $replacement.state.grid.columns[6].width -ge $saved.state.grid.columns[6].width) {throw 'Same-instance document replacement retained history or stale automatic actor maxima.'}
-    Entry-Picker $savedPath;$reopen=Grid-Wait 'saved-reopened' {param($s) $s.document.path -ceq $savedPath -and $s.grid.total_rows -eq 320};Grid-Manual $reopen $manual;Grid-Content $reopen $events 0 @(0)
+    Entry-Picker $savedPath;$reopen=Grid-WaitDocumentBinding 'saved-reopened' $savedPath 320;Grid-Manual $reopen $manual;Grid-Content $reopen $events 0 @(0)
     Visual-Bookmark $reopen $events[0].Split(',',10)[9] 0 0
     if($reopen.state.document.modified -or $reopen.state.document.can_undo -or $reopen.state.document.can_redo -or (Grid-Widths $reopen) -cne (Grid-Widths $saved)) {throw 'Returning to saved document did not restore automatic columns with clean history.'}
     Entry-Evidence 'EntryGridReplacementAndReturnRecomputeAutomaticColumns' $reopen.tree -Image

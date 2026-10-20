@@ -184,6 +184,9 @@ failure, full state and original requests remain indexed, and the scene is not
 repeated to replace it with a green result. Consequently, **the related
 regression batch is not all green** even though the focused Preferences
 acceptance and the other three final regressions passed.
+That is the historical Preferences-closeout result; the subsequent binding
+investigation below resolves this grid test's insufficient readiness boundary
+without replacing or removing the failed run.
 
 All eleven task runs, including three diagnostics, pre-review checks and final
 checks, are retained in `run-index.json`. Review-driven final validation is
@@ -213,6 +216,133 @@ observation scope is opt-in; existing observation clients remain compatible.
 This scene adds neither column-width persistence across processes nor save
 exception branches. The old twenty-four-case save/recovery and twelve-case
 provider chains remain independent regressions, not ever-growing grid cases.
+
+### Document replacement and editor-binding readiness
+
+The Preferences-closeout grid failure retained under
+`build-gacui/artifacts/entry-preferences-ready-grid/` occurs after eight complete
+cases, on returning from `other.ass` to the saved 320-row document. The model
+already exposes the correct path, events and clean history, but the actual
+body still contains the preceding document's text without the appended Unicode,
+and the body/metadata controls are visually disabled. Controls 270/271 agree
+with the field readback. This was not evidence of a corrupted saved ASS.
+
+Commit `11e82ac281` introduced the workflow's insufficient precondition:
+`Grid-Wait` accepted `!document.loading` plus the target path and row count,
+then immediately asserted the native body/bookmark. Those conditions describe
+model availability, not a completed, editable native binding.
+
+The product source explains why these are different boundaries:
+
+1. `SubtitleLoader::Start` posts its completion to the UI thread and clears its
+   parsing busy flag before invoking the consumer. `IsLoading()` does not
+   promise completion of consumer UI binding.
+2. `EditorWindow::Open` calls `document.Adopt`, which publishes the incoming
+   path/events/selection and emits document notifications before the explicit
+   grid refresh and body reload.
+3. `SubtitleGrid::RefreshDocument` updates its provider/view/selection, then
+   invokes `SelectionChanged`. The editor calls `LoadEditor` with the full
+   `document.ActiveText()`, restores timing/bookmark state, and refreshes input
+   enablement through `RefreshState`/`RefreshMetadata`.
+
+This consumer chain is synchronous within the posted completion, not a newly
+discovered background editor-binding job. The exact framework/native reentry
+that let an intermediate or internally mixed observation become visible was
+not established. In particular, the observer captures grid/editor data before
+the document/ASS fields, so a torn observation must not be ruled out merely
+because both were serialized on the UI thread. No product defect is inferred
+from that unresolved scheduling detail.
+
+Two diagnostic entry launches were used against a predeclared maximum of three,
+with one replacement/return cycle per process:
+
+- Diagnostic 1 preserved the original input sequence and continued only fresh,
+  read-only observations under the existing wait budget. At workflow sequence
+  58, the old predicate was true but the body was stale and disabled. At 59,
+  the same process/window/grid/path and document revision 28 had the exact new
+  body and enabled controls, without intervening input or a new document edit.
+  The observation times were 342 and 697 ms into this wait; these are sample
+  times, not a measured 355-ms binding latency. The remaining editing,
+  Undo/Redo, full save and normal exit completed, giving ten cases.
+- Diagnostic 2 temporarily recorded before/after binding state and captured
+  UI stack addresses around grid observation. All 64 observations had equal
+  before/after binding state, and the saved return was already ready in its
+  first sample. That does not disprove the earlier intermediate/torn state.
+  Conditional noninvasive CDB symbolization/failure capture was prepared but
+  not triggered; no debugger stack or dump is claimed. The observation-only
+  header patch and matching diagnostic EXE/PDB are retained as evidence, then
+  removed from the final source and runtime. No third diagnostic was launched.
+
+The confirmed correction belongs to the **test readiness contract**. There is
+no demonstrated permanent product binding failure in these runs. The grid
+scene now uses `Grid-WaitDocumentBinding` at initial load, replacement and saved
+return. It requires the requested document and row count, a stable revision,
+active row and row identity, enabled body/actor/style/end controls, full body
+and metadata matching the active ASS event, and one matching visible native
+multiline document. The original owned native main HWND must also be enabled.
+The existing process/window/grid identity checks still apply.
+
+The independent fixture/edit oracle runs immediately after this boundary;
+matching a wrong model and wrong editor cannot make the scenario pass. Clean
+history, saved checkpoint, columns, complete ASS and UTF-16 bookmark assertions
+remain unchanged. Missing/duplicate native identities and unprompted revision/row
+changes fail visibly. The helper sends no input and adds no sleep, forced
+layout, filename retry or geometry tolerance. It retains the original nominal
+20-second polling budget, checked between completed observations, plus the
+existing finite request/scene/supervisor limits; it is not represented as a
+strict 20-second wall-clock return guarantee.
+
+| Requirement | Existing exact case evidence |
+| --- | --- |
+| Initial long document is actually bound and usable before grid interaction | `EntryGridLongDocumentAndOffscreenMetadata` |
+| Other-document replacement and return preserve same grid, reset history/bookmark and recompute automatic columns with the correct native body | `EntryGridReplacementAndReturnRecomputeAutomaticColumns` |
+| Immediately continue Unicode editing, Undo/Redo, full Save and normal exit after the return | `EntryGridReopenedUnicodeUndoRedoSaveAndNormalExit` |
+
+Raw evidence is retained under `build-gacui/entry-binding-ready-evidence/` and
+`build-gacui/artifacts/entry-binding-*`. `binding-transitions.jsonl` records the
+diagnostic's old-predicate versus actual binding state. Final runs retain
+`document-binding-readiness.jsonl`, full workflow observations, Controls,
+images, saved ASS, profile and supervisor records. The offline replay rejects
+the original stale/disabled sample and accepts the naturally settled sample
+using the final predicate. Neither diagnostic result substitutes for the
+uninstrumented, final-source acceptance.
+
+The final uninstrumented run again exposed the intermediate state rather than
+merely missing it: initial-load sequence 1 was rejected and 2 accepted; saved
+return sequence 59 was rejected and 60 accepted. Both saved-return samples
+retain the same document revision/active-row identity, native main and grid,
+with the main HWND enabled in both. The editor fields and native body change
+from disabled/stale to enabled/correct before the helper returns. The original
+immediate body/bookmark assertion then passes, followed by genuine further
+Unicode editing, Undo/Redo, complete Save and normal exit. Thus the prior
+failed boundary is exercised and excluded by the new contract, not hidden by
+an incidental capture or a successful unchanged rerun.
+
+Final validation used the restored, uninstrumented product/observer sources at
+`21a97296d`, Windows x64 `RelWithDebInfo`, Automation trial and CSRI enabled,
+120 DPI (125%). The native entry was rebuilt after removing the temporary
+observation patch. Its key binary identity, source patch, all seven task runs,
+supervisors and exact cases are indexed in the binding evidence directory.
+Each final scene ran once and exited normally:
+
+| Actual final runner scene | Result | Worker duration |
+| --- | --- | --- |
+| `-GridWorkflow` | **10/10 passed** | 37.765 s |
+| `-ObservationWorkflow` | **8/8 passed** | 19.665 s |
+| `-SubtitleProviderWorkflow` | **12/12 passed** | 50.520 s |
+| `-VisualWorkflow` | **24/24 passed** | 66.590 s |
+| Base entry persistence | **31/31 passed**, including 13 expected CLI rejections with exit 2 and no visible window | 64.232 s |
+
+The final patch changes only this scenario's readiness and these documents;
+product and observation-producer code remain unchanged. Independent source
+review found no actionable issue in the predicate/oracle split, native owner
+check or original finite polling budget. Other platforms/DPI settings and the
+exact reentry mechanism are not claimed verified. The older independent
+Save As HTTP timeout and reproduced File.Replace 1175 stability issue remain
+root-cause-unknown records, not repaired or erased by these passes. There are
+no new save-exception branches, column-width persistence, visual tools or
+vendor changes, and no full C++ unit gate/clang-tidy result is claimed for the
+final script-only patch.
 
 ## Observation mailbox ownership after font Apply/Cancel
 

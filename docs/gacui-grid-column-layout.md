@@ -173,6 +173,17 @@ column-layout feature. No column width is written to the profile.
 
 ### Retained failures and unverified configurations
 
+The later Preferences regression exposed an additional saved-return readiness
+gap in this scene. Path, row count and loader completion could already match
+while the native editor still showed the preceding document's text and was
+disabled. A bounded same-process diagnostic observed the same document revision
+subsequently become correctly bound without input. The
+[document-binding follow-up](gacui-entry-persistence.md#document-replacement-and-editor-binding-readiness)
+records the source ordering, introducing test commit `11e82ac281`, retained
+failure, diagnostic limits, final ready predicate and acceptance. The fix is
+confined to the scene's initial/replacement/return waits; it does not change
+column layout, document loading, history, save behavior or product code.
+
 All exploratory results remain under
 `build-gacui/artifacts/entry-grid-workflow/` and are indexed individually:
 
