@@ -2374,6 +2374,14 @@ if(TARGET aegisub_gacui_host)
 endif()
 
 if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
+    add_test(NAME gacui_workflow_mailbox_contract_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/gacui_entry_workflow_mailbox_regression.ps1"
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/workflow-mailbox")
+    set_tests_properties(gacui_workflow_mailbox_contract_smoke PROPERTIES
+        TIMEOUT 20
+        LABELS "smoke;gacui;mailbox;protocol;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     if(TARGET gacui-preferences-http-smoke)
         add_test(NAME gacui_audio_colors_unlisted_http_smoke
             COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass

@@ -35,7 +35,7 @@ function Entry-Scenario {
     $draft=$afterOk
     Entry-Evidence 'EntryObservationDirtyDocumentAndOldSnapshot' $draft.tree -Image
     $resultPath=Join-Path $outputPath 'profile/artifacts/workflow.result'
-    $archive=Join-Path $outputPath 'retired-observation.json';[IO.File]::WriteAllBytes($archive,[IO.File]::ReadAllBytes($resultPath));$pinned=[IO.File]::OpenRead($archive)
+    $archive=Join-Path $outputPath 'retired-observation.json';[IO.File]::WriteAllText($archive,(Entry-ReadWorkflowObservation $resultPath),[Text.UTF8Encoding]::new($false));$pinned=[IO.File]::OpenRead($archive)
     try {
         $old=Observation-PinnedRead $pinned;$oldState=$old|ConvertFrom-Json
         if($oldState.sequence -ne $draft.state.sequence) {throw 'Pinned reader did not open the expected old observation.'}
@@ -47,7 +47,7 @@ function Entry-Scenario {
         Entry-Evidence 'EntryObservationFontApplyCancelUsesFreshHandoff' $font.tree -Image
         $handoffs=@([IO.File]::ReadAllLines((Join-Path $outputPath 'workflow-handoffs.jsonl'))|ForEach-Object {$_|ConvertFrom-Json})
         $retirement=@($handoffs|Where-Object {$_.retired_sequence -eq $oldState.sequence -and $_.request_sequence -eq $oldState.sequence+1})
-        if($retirement.Count -ne 1 -or @($handoffs|Where-Object result_exists_before_request).Count -or (Observation-PinnedRead $pinned) -cne $old -or ([IO.File]::ReadAllText($resultPath)|ConvertFrom-Json).sequence -ne $font.state.sequence) {throw 'Request handoff retained an old live result or mixed it with a fresh publication.'}
+        if($retirement.Count -ne 1 -or @($handoffs|Where-Object result_exists_before_request).Count -or (Observation-PinnedRead $pinned) -cne $old -or ((Entry-ReadWorkflowObservation $resultPath)|ConvertFrom-Json).sequence -ne $font.state.sequence) {throw 'Request handoff retained an old live result or mixed it with a fresh publication.'}
         [ordered]@{old_sequence=$oldState.sequence;new_sequence=$font.state.sequence;retirement=$retirement[0];archived_snapshot_unchanged=$true;new_path_has_fresh_sequence=$true}|ConvertTo-Json|Set-Content (Join-Path $outputPath 'retired-snapshot.json') -Encoding utf8NoBOM
         Entry-Evidence 'EntryObservationRetiredSnapshotAndFreshMailboxStayDistinct' $font.tree
     } finally {$pinned.Dispose()}

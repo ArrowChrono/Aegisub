@@ -18,7 +18,7 @@ function Visual-Observe([string]$Id) {
         $tree=Entry-Tree
         $path=Join-Path $directory 'workflow.result'
         if(Test-Path -LiteralPath $path) {
-            $sample=[IO.File]::ReadAllText($path) | ConvertFrom-Json
+            $sample=(Entry-ReadWorkflowObservation $path) | ConvertFrom-Json
             if($sample.sequence -ne $workflowSequence) {throw 'Workflow observation published a stale or foreign sequence.'}
             if($sample.sequence -eq $workflowSequence) {
                 $sample | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $outputPath ("observation-$workflowSequence-$Id.json")) -Encoding utf8NoBOM

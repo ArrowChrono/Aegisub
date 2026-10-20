@@ -540,6 +540,10 @@ therefore fixes ownership, rather than relying on broader sharing flags,
 retries or ignoring publication errors. These are observation-file probes,
 not new ASS-save failure branches.
 
+That experiment concerns replacement while an old destination is open. It
+does not cover opening the newly renamed result before the publisher closes
+its native rename handle; that separate reader contract is described below.
+
 ### Corrected single-consumer handoff
 
 `Entry-SubmitWorkflowObservation` is shared by the visual/provider and grid
@@ -558,6 +562,45 @@ and no partial result accepted. It is not an extra delay, a retry, a swallowed
 error or a change to save/close protection. `workflow-handoffs.jsonl` records
 the retired sequence and actual result-path absence before every request.
 The trial producer's fail-fast publication and shutdown policy remain intact.
+
+### Fresh-result reads during native rename completion
+
+The EDIT-08 affected-regression run completed nine cursor-split cases, then
+failed in `Grid-Observe` while opening the current `workflow.result` with
+`ReadAllText`: Win32 sharing violation 32. The target was still alive and was
+subsequently terminated by failure cleanup, not a normal exit. Commit
+`2471fe711d` introduced this atomic-publisher/reader pairing; `0222bebc2`
+corrected the old-result handoff but retained the fresh-result reader.
+
+A Windows rename can expose the new name while its internal `DELETE` handle
+is still open. The result is complete, but an otherwise valid reader must
+permit delete sharing to coexist with that handle. Microsoft documents this
+ordering in [Renaming a file is a multi-step process](https://devblogs.microsoft.com/oldnewthing/20211022-00/?p=105822).
+`Entry-ReadWorkflowObservation` uses read access with
+`FileShare.Read | FileShare.Delete`, without write sharing, and disposes the
+reader and stream before handoff. All seven mailbox reads share this helper;
+their JSON depth, sequence/process/window/native-main guards and
+retire-before-submit ownership remain unchanged. No retry, delay, producer
+error suppression or timeout increase is added.
+
+The deterministic `gacui_workflow_mailbox_contract_smoke` extracts the actual
+`Grid-Observe` and handoff functions. It closes the writer, performs a real
+Win32 rename primitive and retains its `DELETE` handle. Before the reader
+change, `WorkflowResultReaderAllowsPublishedResultDuringRenameDeleteWindow`
+fails with error 32; afterward it reads the exact owned multilingual JSON.
+`WorkflowResultReaderClosesNativeStreamsBeforeOwnedResultHandoff` checks
+exclusive reopening, exact next-request contents and unchanged ownership
+receipts. This is a controlled rename-primitive experiment, not a direct
+trace of `MoveFileExW` internals. Red, fixture-failure and green receipts are
+retained under `build-gacui/artifacts/edit08-frame/mailbox-{red,green}/`.
+The first green attempt exposed an uninitialized variable-size rename-fixture
+buffer; its failure is retained, and the fixture now supplies explicit UTF-16
+termination and the exact byte length without loosening assertions.
+
+This reader correction neither explains nor claims to repair the separate
+frame-workflow native fail-fast. Its WER record identifies fatal application
+exit, but its caller and root cause remain unknown. Native frame acceptance
+and affected workflow reruns must be recorded separately.
 
 ### Real-entry acceptance and bounded diagnostics
 

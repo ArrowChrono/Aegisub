@@ -12,7 +12,7 @@ function Tools-Observe([string]$Id) {
     do {
         Check-Process;$tree=Entry-Tree
         if(Test-Path -LiteralPath $path) {
-            $s=[IO.File]::ReadAllText($path)|ConvertFrom-Json -Depth 100
+            $s=(Entry-ReadWorkflowObservation $path)|ConvertFrom-Json -Depth 100
             if($s.sequence -ne $toolsSequence -or !$s.success -or $s.error -or !$s.grid -or !$s.tools -or
                 $s.process_id -ne $session.Process.Id -or $s.window_id -cne $main.windowId -or $s.hwnd -ne $session.ValidateEntryWindow($main.windowId)) {throw 'Fresh tools observation failed its sequence/process/native-owner contract.'}
             $s|ConvertTo-Json -Depth 100|Set-Content (Join-Path $outputPath ("tools-$toolsSequence-$Id.json")) -Encoding utf8NoBOM

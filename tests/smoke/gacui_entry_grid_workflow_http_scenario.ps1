@@ -26,7 +26,7 @@ function Grid-Observe([string]$Id) {
     do {
         Check-Process;$tree=Entry-Tree;$path=Join-Path $directory 'workflow.result'
         if(Test-Path $path) {
-            $s=[IO.File]::ReadAllText($path)|ConvertFrom-Json
+            $s=(Entry-ReadWorkflowObservation $path)|ConvertFrom-Json
             if($s.sequence -ne $gridSequence) {throw 'Grid observation published a stale or foreign sequence.'}
             if($s.sequence -eq $gridSequence) {
                 $s|ConvertTo-Json -Depth 22|Set-Content (Join-Path $outputPath ("grid-$gridSequence-$Id.json")) -Encoding utf8NoBOM

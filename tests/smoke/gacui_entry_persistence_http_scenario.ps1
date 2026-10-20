@@ -29,13 +29,20 @@ function Entry-Request([string]$Operation,[string]$WindowId='',[string]$Command=
     } finally {if($response) {$response.Dispose()}}
 }
 function Entry-Tree {return (Entry-Request 'Controls') | ConvertFrom-Json}
+function Entry-ReadWorkflowObservation([string]$Path) {
+    $stream=[IO.FileStream]::new($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+    try {
+        $reader=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8,$true,1024,$true)
+        try {return $reader.ReadToEnd()} finally {$reader.Dispose()}
+    } finally {$stream.Dispose()}
+}
 function Entry-SubmitWorkflowObservation([long]$Sequence,[string]$WindowId,[switch]$Grid,[ValidateSet('','font-add','font-remove')][string]$FontAction='') {
     $directory=Join-Path $outputPath 'profile/artifacts'
     $temporary=Join-Path $directory 'workflow.request.tmp';$request=Join-Path $directory 'workflow.request';$response=Join-Path $directory 'workflow.result'
     if((Test-Path -LiteralPath $request) -or (Test-Path -LiteralPath $temporary)) {throw 'Previous workflow observation request was not consumed.'}
     $retired=$null;$retiredProcess=$null;$retiredExited=$false
     if(Test-Path -LiteralPath $response) {
-        $previous=[IO.File]::ReadAllText($response)|ConvertFrom-Json
+        $previous=(Entry-ReadWorkflowObservation $response)|ConvertFrom-Json
         $sameProcess=$previous.process_id -eq $session.Process.Id
         $priorExits=@($result.launches|Where-Object {$_.process_id -eq $previous.process_id -and $_.exit_code -eq 0})
         if($previous.sequence -ne $Sequence-1 -or (!$sameProcess -and $priorExits.Count -ne 1) -or ($sameProcess -and $previous.window_id -cne $WindowId)) {throw 'Previous workflow result differs from the completed owned request.'}

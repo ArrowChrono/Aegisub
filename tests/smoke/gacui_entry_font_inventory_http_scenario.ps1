@@ -17,7 +17,7 @@ function Inventory-FontAction([ValidateSet('font-add','font-remove')][string]$Ac
     do {
         Check-Process;$tree=Entry-Tree
         if(Test-Path -LiteralPath $path) {
-            $s=[IO.File]::ReadAllText($path)|ConvertFrom-Json -Depth 100
+            $s=(Entry-ReadWorkflowObservation $path)|ConvertFrom-Json -Depth 100
             if($s.sequence -ne $toolsSequence -or !$s.success -or $s.error -or !$s.grid -or !$s.tools -or
                 $s.process_id -ne $session.Process.Id -or $s.window_id -cne $main.windowId -or $s.hwnd -ne $session.ValidateEntryWindow($main.windowId)) {throw 'Private font mutation has no fresh current-process native-owner workflow receipt.'}
             if($Action -ceq 'font-add') {$script:inventoryLoadCount++} else {$script:inventoryRemoveCount++}
