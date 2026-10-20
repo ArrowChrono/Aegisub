@@ -37,7 +37,7 @@ class SearchReplaceEngine {
 	std::vector<agi::signal::Connection> continuation_connections;
 
 	std::vector<aegisub::subtitle_match_report::MatchHit> last_matches;
-	std::vector<aegisub::subtitle_match_report::ReplacementHit> last_replacements;
+	std::vector<aegisub::subtitle_match_report::ReplacementLine> last_replacements;
 
 	bool FindReplace(bool replace);
 	void Replace(AssDialogue *line, MatchState &ms);
@@ -59,7 +59,7 @@ public:
 	std::vector<aegisub::subtitle_match_report::MatchHit> const& GetLastMatches() const {
 		return last_matches;
 	}
-	std::vector<aegisub::subtitle_match_report::ReplacementHit> const& GetLastReplacements() const {
+	std::vector<aegisub::subtitle_match_report::ReplacementLine> const& GetLastReplacements() const {
 		return last_replacements;
 	}
 

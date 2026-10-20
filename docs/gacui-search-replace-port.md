@@ -60,7 +60,8 @@ the owner once if an error follows a real revision change, then shows the origin
 SDK diagnostic. The subsequent match updates the history entry's post-edit row and
 UTF-16 bookmark, while Undo restores the pre-edit selection. If no later hit
 exists, the inserted range remains selected. Replace All prepares replacement
-copies and reports for every eligible row before publishing any field mutation,
+copies and reports for every eligible row, including aggregation and range validation,
+before publishing any field mutation,
 then records one transaction for all changed rows. Identity, order and starting
 selected rows are retained. Matching replacements that do not change field bytes
 do not manufacture a dirty/history entry.
@@ -101,14 +102,21 @@ singleton relaxation from `0a34a5fc94` remains unchanged.
 
 ## Independent Search Results parity
 
-**Current parity boundary (`a69b80fc5`):** the implementation below retains
-per-hit replacement rows and isolated after-views. wx `436c44b40` now aggregates
-replacement reports by subtitle line, constructs the complete final field and
-highlights multiple original/final ranges. That Gac frontend delta remains
-missing; actual combined document replacement is already correct. Find reports
-still have per-match navigation. The [migration ledger](gacui-migration-ledger.md#tools-dialogs-scripts-and-export)
-records this partial status without changing the historical report acceptance
-or claiming a new test run.
+**TOOL-02 frontend boundary:** replacement reports now aggregate by subtitle line,
+matching wx `436c44b40`. `AggregateReplacementLines` in the shared report module
+owns ordered fragment joining, complete final-field construction and original/final
+UTF-8 ranges. Both wx and Gac consume it; the Gac frontend does not introduce a
+second replacement engine or a copy of the aggregation algorithm. Find reports
+remain one row per hit. The [migration ledger](gacui-migration-ledger.md#tools-dialogs-scripts-and-export)
+tracks the feature and its current integration evidence separately.
+
+The Gac regression was introduced by `6543ba553`, whose report constructor
+ported the earlier per-hit `c53971b9b` / `38aae62dc` design and called
+`ReplacedLineText` for every replacement. That shape duplicated one subtitle's
+context and showed isolated substitutions even though `ReplaceInLine` had already
+produced the correct combined field. The existing wx correction `436c44b40` kept
+its aggregation in the wx dialog; extracting that knowledge to the shared report
+module lets the Gac frontend use the same report contract.
 
 Find All and Replace All open a separate owner-local, resizable modeless Search
 results / Replace results window. A new nonempty All report replaces the old one;
@@ -123,8 +131,10 @@ number, Start, Style, Match and Context; Replace adds Replacement and Replaced
 line. Headers resize individual columns; report order remains fixed. The wx source
 uses only COL_RESIZABLE, not SORTABLE, so no new sorting is introduced. Row and
 column rules and multi-selection use the native list. Context highlights the
-original match in orange; Replaced line highlights the per-hit isolated replacement
-in green, using shared ReplacedLineText rather than the combined final field.
+original ranges in orange; Replaced line highlights all final replacement ranges
+in green, against the complete final field. Match and Replacement retain ordered
+fragments separated by ` | `. Status counts actual replacements, not report rows;
+the re-edited suffix counts subtitle rows.
 Background markers are painted before the existing ellipsized text, with clipped
 ranges and a three-pixel zero-width marker. Matcher byte ranges use the existing
 UTF-16 conversion before DirectWrite glyph-range measurement. Only visible styles
@@ -136,8 +146,8 @@ query, by captured hit appearance order: missing matches remain as individually
 greyed rows, extra newly matching occurrences do not grow the report. Metadata and
 Context are refreshed even on grey rows. A later ordinary edit can recover an
 orphaned hit. Unreported changed lines are ignored. Replace reports never re-run
-substitution; they retain historical match/replacement/isolated-after data, refresh
-live Context and metadata, and grey the edited line's hits.
+substitution; they retain historical joined match/replacement/complete-after data,
+refresh live Context and metadata, and grey only the edited subtitle row.
 
 A Gac-only post-publication CommitDetails notice carries the existing commit type
 and exact changed-line span. RecordChange publishes after file/history/rows are
@@ -164,7 +174,8 @@ Double-click/Return selects the live subtitle by line ID. Text reports use curre
 jump ranges converted to UTF-16; other fields do not overwrite the body caret.
 Copy selected lines and Ctrl+C use the SDK plain-text ClipboardService, not
 RowClipboard's ASS formats: each selected usable hit contributes its searched
-field Context text with LF separators, including intentional duplicates. Greyed
+field Context text with LF separators. Find retains intentional per-hit duplicates;
+Replace contributes each selected subtitle line once. Greyed
 hits are skipped, globally stale reports disable copying, and all-grey selection
 signals refusal. Empty selection is a no-op. The HTTP fixture substitutes the same
 SDK clipboard with an owned fake, so copy checks never use the real clipboard.
@@ -238,7 +249,7 @@ particular legal ambiguous pattern/haystack triggers the runtime limit within
 the existing five-second state bound is an explicit validation gap, not a claimed
 reproduction. If it does not, the scene fails within the existing finite budgets;
 it must not be weakened into accepting ordinary completion or compile failure.
-## Central integration verification status
+## Previous port integration verification (before TOOL-02)
 
 The central candidate builds `AegisubGac` and
 `gacui-search-replace-http-smoke` in RelWithDebInfo. The full `test-aegisub`
@@ -268,3 +279,153 @@ simultaneous two-window shutdown paths are statically reviewed, not yet claimed
 as native E2E coverage. Build logs and fresh run evidence remain under the
 central build directory; historical source generation checks do not replace
 current native acceptance.
+
+## TOOL-02 aggregation contract and focused acceptance
+
+`ReplacementLine` owns its first `MatchHit` so the source identity, field,
+report-time metadata and first original range remain available without duplicating
+all metadata or changing the match-substring contract. Its separate `matched` and
+`replacement` strings contain the ordered display
+fragments, `replaced_line` is the complete final field, and `original_ranges` /
+`replacement_ranges` retain every half-open UTF-8 byte range, including zero-width
+ranges. First appearance determines line order; hit order within a line remains
+source order. Invalid original ranges, overlap, source-field disagreement or
+inconsistent final coordinates throw `agi::InternalError` rather than clamp or
+silently build a misleading report. Aggregation reads immutable replacement
+records and never mutates the document. The Gac document adapter and wx search
+engine aggregate prepared copies before any live field write. Their result owners
+retain the prepared grouped lines directly, so constructing the result window does
+not discover report invariant failures after the transaction was already published.
+
+The UI's first final range remains the jump target while replacements apply.
+Successful all-original Undo reconciliation restores the first original jump but
+retains all joined fragments and both historical range lists. A targeted live edit
+refreshes Context/metadata and greys one grouped row without recomputing
+substitution. Partial Undo and Redo of the replaced snapshot remain globally stale,
+matching the existing historical contract. Query/report close and owner lifetime
+boundaries are unchanged.
+
+The focused native coverage is a separate finite-deadline run:
+
+```powershell
+tests/smoke/run-gacui-search-replace-http-smoke.ps1 `
+    -Executable build-gacui/RelWithDebInfo/gacui-search-replace-http-smoke.exe `
+    -ArtifactsRoot build-gacui/artifacts -Coverage grouped -Port 8901 -CaptureDialogs
+```
+
+`GroupedUnicodeReplacementPreservesFiveFragmentsTwoLinesCompleteFieldsRangesCopyFirstJumpAndHistoricalUndoRedo`
+uses two real editor body edits with override text, supplementary Unicode and
+unequal-width UTF-8 replacements. It independently requires five ordered hits in
+two rows, exact complete original/final fields, every literal byte range, one copy
+per subtitle row, first-hit UTF-16 navigation, unaffected-row preservation and
+historical partial/full Undo/Redo behavior.
+
+`GroupedSelectedDeletionAndZeroWidthReportsPreserveTerminalMarkersAndNoOpHistory`
+uses selected-only replacement on a real Unicode subtitle. It requires two
+zero-width deletion ranges including the terminal final-field position, two
+zero-width original insertion ranges, complete inserted fields and a no-op
+replacement report without dirty/history mutation. Optional rendered captures
+accompany `grouped-unicode.json`, `grouped-deletions.json`,
+`grouped-zero-width.json` and `grouped-zero-width-noop.json`. Existing full,
+continuation and Chinese-status lanes remain regression gates; full-report
+expectations now distinguish replacement counts from grouped subtitle counts.
+
+The shared tests were authored before the implementation:
+
+- `subtitle_match_report.aggregate_replacements_preserves_line_order_and_complete_unicode_fields`
+- `subtitle_match_report.aggregate_replacements_retains_deletion_and_terminal_zero_width_ranges`
+- `subtitle_match_report.aggregate_replacements_rejects_inconsistent_reports`
+- `subtitle_match_report.aggregate_replacements_rejects_overlapping_normalized_source_spans`
+
+A separately owned existing NFC-mapping defect is preserved as an explicit negative
+witness, not repaired by this frontend change. For original `U+0065 U+0301 U+0327`,
+case-insensitive regex `.` produces overlapping source envelopes `0..5` and `1..3`.
+The grouped report rejects them before the Gac or wx live mutation boundary.
+`GroupedAggregationPreflightRejectsOverlappingNormalizedReportWithoutPublishingDocumentHistoryOrReplacingFindReport`
+requires the real SDK diagnostic, unchanged complete source events, revision,
+modified/Undo/Redo state and usable predecessor Find report. It retains
+`grouped-normalized-preflight-error.json`. This establishes transaction safety when
+report construction fails; it does not claim correct overlapping normalized
+replacement support or a shared matcher repair.
+
+### Central TOOL-02 verification completed so far
+
+The actual `b56552069` baseline was built and its original full native search
+scenario passed before the frontend change. It retained the old per-hit reports;
+the corrected candidate then passed the full and dedicated grouped native lanes.
+Continuation and Chinese-status regressions also passed. These runs use
+RelWithDebInfo binaries, the existing private inactive desktop and native HTTP
+AutomationService, with complete saved-ASS checks rather than a report-count-only
+success condition.
+
+| Gate | Actual result | Raw evidence |
+| --- | --- | --- |
+| `b56552069` full native baseline | Passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/baseline-search.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-full-http-912295a88544442b91bbe8846948076c/` |
+| Corrected full search regression | Passed, including complete saved ASS | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-corrected.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-full-http-c36360c689a44015a179e8cd582cca7c/` |
+| Grouped native report acceptance | All three named grouped cases passed, including normalized preflight rejection; complete saved ASS passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-corrected.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-grouped-http-e7199bfff6144a8a8479a9a339a89dfe/` |
+| Empty/nonempty Find continuation | Passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-regressions-first.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-continuation-http-d64f24acea0c4cc7add06a06dc5ff284/` |
+| Chinese result status regression | Passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-regressions-first.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-localized-http-a1caddad0f2a4dadac194c62ef1905a4/` |
+| Focused shared C++ tests | 7 passed, no failures or skips | `build-dir/artifacts/tool02-tool09/focused-cpp.xml` and `focused-cpp.log` |
+| Full C++ regression | 2933 cases: 2911 passed, 22 skipped, no failures | `build-dir/artifacts/tool02-tool09/full-cpp.xml`, `full-cpp.log` and `full-cpp-result.json` |
+
+The native directories retain the request/response log, immutable sequence states,
+`result.json`, supervisor result, full saved ASS and the requested rendered
+captures. The successful grouped directory additionally retains the four named
+report snapshots and `grouped-normalized-preflight-error.json`. A result marked
+passed does not by itself establish visual correctness for every font, DPI,
+bidirectional layout or clipping boundary.
+
+All observed failures remain available; they were not discarded or relabeled:
+
+- `build-gacui-preferences-validation/artifacts/gacui-search-replace-grouped-http-1c73ea85325249a985c319b5eef03766/`:
+  the scenario referenced an unpublished `row7` target. The source edit had
+  succeeded; the missing target caused `Resolve-Target` to time out. Navigation
+  now uses the existing real `row6` target and native Down input, without adding a
+  fixture-only control or coordinate workaround.
+- `build-gacui-preferences-validation/artifacts/gacui-search-replace-full-http-0d8123d09fad40e3b3eb735ba6f53f4f/`:
+  the Actor replacement wait accepted the previous grouped Text report because
+  both had two rows. The wait now requires this operation's applied state and
+  Actor/context/replacement identity before evaluating the unchanged full-ASS
+  oracle.
+- `build-gacui-preferences-validation/artifacts/gacui-search-replace-grouped-http-cef717bb46ff413690d518e587898b1f/`:
+  the no-op wait similarly read the preceding undone one-row report. The next
+  immutable state already contained the correct no-op report. The wait now checks
+  this operation's applied state and replacement identity; the original final
+  ranges and history checks are unchanged.
+
+No timeout, retry budget or behavior oracle was relaxed for these corrections.
+The successful full/grouped rerun is separate evidence from those failed runs.
+
+The frontend root-cause chain remains `6543ba553` importing the per-hit
+`c53971b9b` / `38aae62dc` shape without the wx `436c44b40` aggregation. The separately
+owned normalized-overlap mapping defect also originated in `c53971b9b`. This change
+only preflights the resulting report before either host publishes live fields; it
+does not repair NFC match spans or claim support for the overlapping replacement.
+The Gac failure path has the dynamic native evidence above. The wx path has shared
+unit-test and static transaction-order evidence, not a wx native error-scenario run.
+
+The final integrated four-lane search rerun passed: full 49.05 seconds,
+continuation 10.59 seconds, Chinese-status 14.85 seconds and grouped 17.90 seconds.
+The original CTest report is
+`build-gacui-preferences-validation/artifacts/tool02-tool09/final-related-gui.xml`.
+That report also contains three passing collector/workspace/editor regressions
+and one failed, pre-baseline font-audit safety/oracle regression; it is not an
+eight-test all-green report.
+
+The separate actual-entry tools composition passed all 12 ordered cases in
+110.83 seconds, with two distinct processes exiting normally. Raw evidence is
+`build-gacui-preferences-validation/artifacts/entry-tools-workflow/gacui-entry-persistence-6b9bde9976ee404b97fc68954e0e3260-profile Ω space/`.
+It covers grouped reporting through unsaved edits, normal Save, watched disk
+inventory, copy/navigation, Undo/Redo staleness, document rebind, busy close/reopen
+and same-profile restart. The earlier six composition failures remain retained;
+the original attempt budget and total deadline were not reset.
+
+The final common-code gate contains 2936 cases: 2914 passed and 22 skipped after
+the shared native-watcher coverage was added. Its configured target report is
+`build-dir/artifacts/tool02-tool09/full-cpp-final-configured.xml`. Changed C++
+translation units were analyzed using the separate tidy database. Original
+multi-range, deletion and terminal-marker pixels were inspected by the integrator;
+data assertions are not treated as automatic pixel verification. Final producer
+fingerprints, configurations, source commits, raw failure inventory and explicit
+platform/clipboard/font limitations are bound in the integration receipt
+`build-gacui-preferences-validation/artifacts/tool02-tool09/final-validation.json`.

@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [switch] $CaptureDialogs,
     [ValidateSet('en_US','zh_CN',IgnoreCase=$false)] [string] $UiLanguage='en_US',
-    [ValidateSet('full', 'continuation', 'localized')] [string] $Coverage = 'full',
+    [ValidateSet('full', 'continuation', 'localized', 'grouped')] [string] $Coverage = 'full',
     [ValidateRange(1024, 65535)] [int] $Port = 8888,
     [switch] $Worker,
     [string] $RunDirectory
@@ -262,6 +262,9 @@ try {
     if ($Coverage -ceq 'localized') {
         . (Join-Path $repo 'tests/smoke/gacui_search_replace_zh_http_scenario.ps1')
         $s=Invoke-SearchReplaceChineseStatus
+    } elseif ($Coverage -ceq 'grouped') {
+        . (Join-Path $repo 'tests/smoke/gacui_search_replace_grouped_http_scenario.ps1')
+        $s=Invoke-SearchReplaceGroupedReports
     } elseif ($Coverage -eq 'continuation') {
         Click 'row6'; $null=Wait-State { param($s) $s.active -eq 6 }
         Query '(?=a)|a' '' 'textField' $true $true
@@ -313,7 +316,7 @@ try {
         $expected = @($events)
         $expected[0] = $events[0].Replace('🌏 Alpha {\i1}alpha{\i0} ALPHA','🌏 X {\i1}X{\i0} X')
         $expected[2] = $events[2].Replace('🌏 Alpha {\i1}alpha{\i0} ALPHA','🌏 X {\i1}X{\i0} X')
-        $s = Wait-State { param($s) $s.fields.report_count -eq 6 }
+        $s = Wait-State { param($s) $s.fields.report_count -eq 2 }
         Assert-Events $s $expected
         if (($s.selected -join ',') -cne '0,2,5' -or $s.active -ne 0) { throw 'ReplaceAll changed the starting selected identities.' }
         Click 'undo'; $s = Wait-State { param($s) !$s.can_undo -and $s.can_redo }; Assert-Events $s $events
@@ -332,7 +335,7 @@ try {
         Query 'Alice' 'Renamed' 'actorField' $false $true $true
         Click 'replaceAll'
         $expected = @($events); $expected[0]=$events[0].Replace(',Default,Alice,',',Default,Renamed,'); $expected[4]=$events[4].Replace(',Café,Alice,',',Café,Renamed,')
-        $s = Wait-State { param($s) $s.fields.report_count -eq 2 }; Assert-Events $s $expected
+        $s = Wait-State { param($s) $s.fields.report_count -eq 2 -and $s.report_applied -and $s.report_hits[0].field -eq 2 -and $s.report_hits[0].context -ceq 'Alice' -and $s.report_hits[0].replacement -ceq 'Renamed' }; Assert-Events $s $expected
         Click 'undo'; $s = Wait-State { param($s) !$s.can_undo }; Assert-Events $s $events
         Query 'fx-a' '' 'effectField' $false $true $true
         Click 'findAll'; $s = Wait-State { param($s) $s.fields.report_count -eq 3 }; Assert-Events $s $events
@@ -351,7 +354,7 @@ try {
         Click 'styleAll'; $s=Wait-State { param($s) $s.checked_styles.Count -eq 3 }
         Click 'styleNone'; $s=Wait-State { param($s) !$s.checked_styles.Count }
         Query '(Alpha|ALPHA)' '$1!' 'textField' $true $true
-        Click 'replaceAll'; $s=Wait-State { param($s) $s.fields.report_count -eq 5 }
+        Click 'replaceAll'; $s=Wait-State { param($s) $s.fields.report_count -eq 3 }
         $expected=@($events)
         $expected[0]=$events[0].Replace('Alpha','Alpha!').Replace('ALPHA','ALPHA!')
         $expected[2]=$events[2].Replace('Alpha','Alpha!').Replace('ALPHA','ALPHA!')
@@ -469,21 +472,21 @@ try {
         Click 'undo'; $s=Wait-State { param($s) !$s.can_undo }; Assert-Events $s $events
         $result.assertions += 'Native header drag resizes one column; pure script-info preserves report; structural deletion makes it stale and Undo reconciles; 45-hit virtual report scrolls End/Home and copies the live first field without losing document history'
         Query '(Alpha|ALPHA)' '$1!' 'textField' $true $true
-        Click 'replaceAll'; $s=Wait-State { param($s) $s.report_open -and $s.report_applied -and $s.fields.report_count -eq 5 }
-        if($s.report_hits[0].replacement -cne 'Alpha!' -or $s.report_hits[0].context -cne $context0 -or $s.report_hits[0].replaced_line -cne $context0.Replace('Alpha','Alpha!') -or ($s.report_hits[0].jump -join ',') -cne '5,11') { throw 'Replace report did not freeze original Context plus isolated replaced line and post-edit jump range.' }
+        Click 'replaceAll'; $s=Wait-State { param($s) $s.report_open -and $s.report_applied -and $s.fields.report_count -eq 3 }
+        if($s.report_hits[0].replacement -cne 'Alpha! | ALPHA!' -or $s.report_hits[0].context -cne $context0 -or $s.report_hits[0].replaced_line -cne $context0.Replace('Alpha','Alpha!').Replace('ALPHA','ALPHA!') -or ($s.report_hits[0].jump -join ',') -cne '5,11') { throw 'Replace report did not freeze original Context plus complete replaced line and post-edit jump range.' }
         $after=@($events);$after[0]=$events[0].Replace('Alpha','Alpha!').Replace('ALPHA','ALPHA!');$after[2]=$events[2].Replace('Alpha','Alpha!').Replace('ALPHA','ALPHA!');$after[3]=$events[3].Replace('Alpha','Alpha!')
         Assert-Events $s $after
         if($CaptureDialogs) { $beforeCapture=$s.captureDone; Click 'armResultsCapture'; Key 'resultsList' 'F10'; $null=Wait-State { param($s) $s.captureDone -eq $beforeCapture+1 } }
         Click 'resultRow_0'; Key 'resultsList' 'Enter'; $s=Wait-State { param($s) $s.active -eq 0 -and ($s.caret -join ',') -ceq '9,3,9' }
-        Text 'body' 'manual edit'; $s=Wait-State { param($s) $s.report_hits[0].grey -and $s.report_hits[1].grey -and !$s.report_stale }
-        if($s.report_hits[0].context -cne 'manual edit' -or $s.report_hits[0].replaced_line -cne $context0.Replace('Alpha','Alpha!') -or !$s.report_applied -or $s.report_status -cne '5 matches were replaced.  (2 rows re-edited)') { throw 'Replace report recomputed substitution or lost historical before/after state after a live edit.' }
+        Text 'body' 'manual edit'; $s=Wait-State { param($s) $s.report_hits[0].grey -and !$s.report_hits[1].grey -and !$s.report_stale }
+        if($s.report_hits[0].context -cne 'manual edit' -or $s.report_hits[0].replaced_line -cne $context0.Replace('Alpha','Alpha!').Replace('ALPHA','ALPHA!') -or !$s.report_applied -or $s.report_status -cne '5 matches were replaced.  (one row re-edited)') { throw 'Replace report recomputed substitution or lost historical before/after state after a live edit.' }
         Click 'undo'; $s=Wait-State { param($s) $s.report_stale }; Assert-Events $s $after
         Click 'undo'; $s=Wait-State { param($s) !$s.can_undo -and !$s.report_stale -and !$s.report_applied }; Assert-Events $s $events
         if(($s.report_hits[0].jump -join ',') -cne '5,10' -or $s.report_hits[0].grey) { throw 'Replace Undo did not restore frozen original jump range.' }
         Click 'redo'; $s=Wait-State { param($s) $s.report_stale }; Assert-Events $s $after
         Click 'undo'; $s=Wait-State { param($s) !$s.can_undo -and !$s.report_stale }; Assert-Events $s $events
         Click 'resultsClose'; $null=Wait-State { param($s) !$s.report_open }
-        $result.assertions += 'Separate replacement columns preserve per-hit isolated before/after data and post-replacement jump; re-edit only greys affected hits, partial Undo remains stale, original Undo reconciles, Redo deliberately becomes stale as wx'
+        $result.assertions += 'Grouped replacement columns preserve complete before/after data and first post-replacement jump; re-edit only greys one affected subtitle line, partial Undo remains stale, original Undo reconciles, Redo deliberately becomes stale as wx'
         Click 'row6'; $null=Wait-State { param($s) $s.active -eq 6 }
         Text 'actor' ''; Key 'actor' 'Enter'
         $emptyActorEvents=@($events); $emptyActorEvents[6]=$events[6].Replace(',Default,alice,',',Default,,')

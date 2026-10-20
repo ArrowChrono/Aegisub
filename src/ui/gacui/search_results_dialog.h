@@ -14,8 +14,10 @@ struct SearchDisplayHit {
 	std::shared_ptr<std::string const> original_text;
 	std::size_t original_start = 0, original_end = 0;
 	std::size_t jump_start = 0, jump_end = 0;
-	std::string replacement, replaced_line;
+	std::string matched, replacement, replaced_line;
+	std::vector<std::pair<std::size_t, std::size_t>> original_ranges, replacement_ranges;
 	bool orphaned = false;
+	[[nodiscard]] std::string const& Matched() const { return original_ranges.empty() ? live.matched : matched; }
 };
 class SearchResultsDialog {
 	class Provider;

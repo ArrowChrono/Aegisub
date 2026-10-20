@@ -38,6 +38,7 @@ SearchResult SubtitleDocument::SearchReplace(SearchReplaceSettings const& settin
 	if (operation == SearchOperation::FindAll || operation == SearchOperation::ReplaceAll) {
 		auto enumerate = MakeSubtitleMatchEnumerator(settings);
 		std::vector<std::pair<AssDialogue *, std::unique_ptr<AssDialogue>>> pending;
+		std::vector<subtitle_match_report::ReplacementHit> replacements;
 		for (int row = 0; row < RowCount(); ++row) {
 			if (!eligible(row, settings.limit_to == SearchReplaceSettings::Limit::SELECTED))
 				continue;
@@ -45,11 +46,12 @@ SearchResult SubtitleDocument::SearchReplace(SearchReplaceSettings const& settin
 				subtitle_match_report::FindInLine(*rows[row], settings, enumerate, result.matches);
 			else {
 				auto prepared = std::make_unique<AssDialogue>(static_cast<AssDialogueBase const&>(*rows[row]));
-				result.replacements += subtitle_match_report::ReplaceInLine(*prepared, settings, enumerate, result.replaced);
+				result.replacements += subtitle_match_report::ReplaceInLine(*prepared, settings, enumerate, replacements);
 				if ((prepared.get()->*field).get() != (rows[row]->*field).get())
 					pending.emplace_back(const_cast<AssDialogue *>(rows[row]), std::move(prepared));
 			}
 		}
+		result.replaced = subtitle_match_report::AggregateReplacementLines(replacements);
 		result.found = !result.matches.empty() || result.replacements != 0;
 		if (!pending.empty()) {
 			RetireFontPreview();

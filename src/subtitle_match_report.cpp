@@ -10,6 +10,7 @@
 #include <libaegisub/string_utils.h>
 
 #include <algorithm>
+#include <unordered_map>
 
 namespace {
 
@@ -230,6 +231,42 @@ std::size_t ReplaceInLine(AssDialogue& line, SearchReplaceSettings const& settin
 	           std::make_move_iterator(pending.begin()),
 	           std::make_move_iterator(pending.end()));
 	return count;
+}
+
+std::vector<ReplacementLine> AggregateReplacementLines(std::span<ReplacementHit const> replacements) {
+	std::vector<ReplacementLine> lines;
+	std::unordered_map<int, std::size_t> by_line;
+	for (auto const& hit : replacements) {
+		if (!hit.line_text || hit.start > hit.end || hit.end > hit.line_text->size())
+			throw agi::InternalError("Invalid original range in replacement report");
+		auto const [entry, inserted] = by_line.emplace(hit.line_id, lines.size());
+		if (inserted) {
+			ReplacementLine line;
+			line.first = hit;
+			lines.push_back(std::move(line));
+		}
+		auto& line = lines[entry->second];
+		if (line.first.field != hit.field || *line.first.line_text != *hit.line_text)
+			throw agi::InternalError("Inconsistent source field in replacement report");
+		auto const last = line.original_ranges.empty() ? 0 : line.original_ranges.back().second;
+		if (hit.start < last || hit.matched != hit.line_text->substr(hit.start, hit.end - hit.start))
+			throw agi::InternalError("Invalid match order or text in replacement report");
+		line.replaced_line.append(*hit.line_text, last, hit.start - last);
+		if (hit.new_start != line.replaced_line.size() || hit.new_end < hit.new_start || hit.new_end - hit.new_start != hit.replacement.size())
+			throw agi::InternalError("Invalid final range in replacement report");
+		line.replaced_line.append(hit.replacement);
+		if (!line.original_ranges.empty()) {
+			line.matched += " | ";
+			line.replacement += " | ";
+		}
+		line.matched += hit.matched;
+		line.replacement += hit.replacement;
+		line.original_ranges.emplace_back(hit.start, hit.end);
+		line.replacement_ranges.emplace_back(hit.new_start, hit.new_end);
+	}
+	for (auto& line : lines)
+		line.replaced_line.append(*line.first.line_text, line.original_ranges.back().second, std::string::npos);
+	return lines;
 }
 
 std::string ReplacedLineText(ReplacementHit const& hit) {

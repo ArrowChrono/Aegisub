@@ -15,6 +15,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
+#include <span>
 #include <stdexcept>
 
 namespace aegisub::gacui {
@@ -75,7 +76,7 @@ class SearchResultsDialog::Provider final : public list::ItemProviderBase, publi
 		switch (column + 1) {
 			case 1: return Wide(hit.live.start_time);
 			case 2: return Wide(hit.live.style);
-			case 3: return Wide(hit.live.matched);
+			case 3: return Wide(hit.Matched());
 			case 4:
 				if (owner.replace_report)
 					return Wide(hit.replacement);
@@ -123,11 +124,9 @@ class SearchResultsDialog::ResultsList final : public GuiVirtualListView {
 			if (hit.orphaned)
 				return;
 			auto const& value = replacement ? hit.replaced_line : *hit.live.line_text;
-			auto start = std::min(hit.live.start, value.size());
-			auto end = std::clamp(replacement ? start + hit.replacement.size() : hit.live.end, start, value.size());
+			auto const range = std::pair(hit.live.start, hit.live.end);
+			auto const ranges = owner.replace_report ? std::span(replacement ? hit.replacement_ranges : hit.original_ranges) : std::span(&range, 1);
 			auto wide = Wide(value);
-			auto first = TextOffsetOf(value, static_cast<int>(start));
-			auto last = TextOffsetOf(value, static_cast<int>(end));
 			auto font = label->GetFont();
 			if (!font.fontFamily.Length())
 				font.fontFamily = GetCurrentController()->ResourceService()->GetDefaultFont().fontFamily;
@@ -146,23 +145,27 @@ class SearchResultsDialog::ResultsList final : public GuiVirtualListView {
 			args.rt->PushAxisAlignedClip(D2D1::RectF(static_cast<float>(args.bounds.x1), static_cast<float>(args.bounds.y1), static_cast<float>(args.bounds.x2), static_cast<float>(args.bounds.y2)), D2D1_ANTIALIAS_MODE_ALIASED);
 			auto clip = agi::make_scope_exit([&] { args.rt->PopAxisAlignedClip(); });
 			auto fill = [&](float x, float width) { args.rt->FillRectangle(D2D1::RectF(args.bounds.x1 + x, args.bounds.y1 + 1.0f, args.bounds.x1 + x + std::max(width, 3.0f), args.bounds.y2 - 1.0f), brush.Get()); };
-			if (wide.Length() == 0)
-				fill(0, 3);
-			else if (first == last) {
-				FLOAT x, y;
-				DWRITE_HIT_TEST_METRICS m;
-				Check(layout->HitTestTextPosition(first, FALSE, &x, &y, &m));
-				fill(x, 3);
-			}
-			else {
-				UINT32 count = 0;
-				auto hr = layout->HitTestTextRange(first, last - first, 0, 0, nullptr, 0, &count);
-				if (hr != HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER))
-					Check(hr);
-				std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
-				Check(layout->HitTestTextRange(first, last - first, 0, 0, metrics.data(), count, &count));
-				for (auto const& m : metrics)
-					fill(m.left, m.width);
+			for (auto const& [start, end] : ranges) {
+				auto first = TextOffsetOf(value, static_cast<int>(std::min(start, value.size())));
+				auto last = TextOffsetOf(value, static_cast<int>(std::min(end, value.size())));
+				if (wide.Length() == 0)
+					fill(0, 3);
+				else if (first == last) {
+					FLOAT x, y;
+					DWRITE_HIT_TEST_METRICS m;
+					Check(layout->HitTestTextPosition(first, FALSE, &x, &y, &m));
+					fill(x, 3);
+				}
+				else {
+					UINT32 count = 0;
+					auto hr = layout->HitTestTextRange(first, last - first, 0, 0, nullptr, 0, &count);
+					if (hr != HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER))
+						Check(hr);
+					std::vector<DWRITE_HIT_TEST_METRICS> metrics(count);
+					Check(layout->HitTestTextRange(first, last - first, 0, 0, metrics.data(), count, &count));
+					for (auto const& m : metrics)
+						fill(m.left, m.width);
+				}
 			}
 		}
 		void InstallRule(GuiGraphicsComposition *parent, bool vertical) {
@@ -238,16 +241,20 @@ class SearchResultsDialog::ResultsList final : public GuiVirtualListView {
 SearchResultsDialog::SearchResultsDialog(SubtitleDocument& document, GuiWindow& owner, std::shared_ptr<agi::NotificationSink> notifications,
 										 SearchReplaceSettings settings, SearchResult result, bool replace, std::function<void()> applied, std::function<bool()> prepare, std::function<void()> return_focus)
 	: document(document), notifications(std::move(notifications)), applied(std::move(applied)), return_focus(std::move(return_focus)), prepare(std::move(prepare)), owner(owner), settings(std::move(settings)), replace_report(replace), replacements_applied(replace) {
-	if (replace)
+	if (replace) {
 		for (auto& hit : result.replaced) {
 			SearchDisplayHit display;
-			display.replaced_line = subtitle_match_report::ReplacedLineText(hit);
+			display.matched = std::move(hit.matched);
+			display.replaced_line = std::move(hit.replaced_line);
 			display.replacement = std::move(hit.replacement);
-			display.jump_start = hit.new_start;
-			display.jump_end = hit.new_end;
-			display.live = std::move(static_cast<subtitle_match_report::MatchHit&>(hit));
+			display.jump_start = hit.replacement_ranges.front().first;
+			display.jump_end = hit.replacement_ranges.front().second;
+			display.original_ranges = std::move(hit.original_ranges);
+			display.replacement_ranges = std::move(hit.replacement_ranges);
+			display.live = std::move(hit.first);
 			hits.push_back(std::move(display));
 		}
+	}
 	else
 		for (auto& hit : result.matches) {
 			SearchDisplayHit display;
@@ -340,7 +347,9 @@ void SearchResultsDialog::UpdateStatus() {
 	if (stale)
 		return;
 	auto grey = static_cast<int>(std::ranges::count_if(hits, [](auto const& h) { return h.orphaned; }));
-	auto total = static_cast<int>(hits.size());
+	auto total = 0;
+	for (auto const& hit : hits)
+		total += replace_report ? static_cast<int>(hit.original_ranges.size()) : 1;
 	auto usable = replace_report ? total : total - grey;
 	std::string text = replacements_applied ? agi::format(_n("One match was replaced.", "%d matches were replaced.", total).c_str(), total) : agi::format(_n("One match found.", "%d matches found.", usable).c_str(), usable);
 	if (grey)

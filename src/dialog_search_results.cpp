@@ -344,47 +344,30 @@ DialogSearchResults::DialogSearchResults(agi::Context *context, SearchReplaceSet
 }
 
 DialogSearchResults::DialogSearchResults(agi::Context *context, SearchReplaceSettings settings,
-                                         std::vector<aegisub::subtitle_match_report::ReplacementHit> replacements)
-: wxDialog(context->GetUI().parent, -1, _("Replace results"),
-           wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
-, c(context)
-, is_replace_report(true)
-, settings(std::move(settings))
-{
-	for (auto& hit : replacements) {
-		if (hits.empty() || hits.back().line_id != hit.line_id) {
-			DisplayHit d;
-			d.line_id = hit.line_id;
-			d.row = hit.row;
-			d.start_time = std::move(hit.start_time);
-			d.style = std::move(hit.style);
-			d.line_text = hit.line_text;
-			d.original_line_text = hit.line_text;
-			d.field = hit.field;
-			d.match_start = hit.start;
-			d.match_end = hit.end;
-			d.original_match_start = hit.start;
-			d.original_match_end = hit.end;
-			d.jump_start = hit.new_start;
-			d.jump_end = hit.new_end;
-			hits.push_back(std::move(d));
-		}
-
-		auto& d = hits.back();
-		std::size_t const last = d.original_ranges.empty() ? 0 : d.original_ranges.back().second;
-		d.replaced_line.append(*hit.line_text, last, hit.start - last);
-		d.replaced_line.append(hit.replacement);
-		if (!d.original_ranges.empty()) {
-			d.matched += " | ";
-			d.replacement += " | ";
-		}
-		d.matched += hit.matched;
-		d.replacement += hit.replacement;
-		d.original_ranges.emplace_back(hit.start, hit.end);
-		d.replacement_ranges.emplace_back(hit.new_start, hit.new_end);
+										 std::vector<aegisub::subtitle_match_report::ReplacementLine> replacements)
+	: wxDialog(context->GetUI().parent, -1, _("Replace results"),
+			   wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+	  c(context), is_replace_report(true), settings(std::move(settings)) {
+	for (auto& line : replacements) {
+		DisplayHit display;
+		display.line_id = line.first.line_id;
+		display.row = line.first.row;
+		display.start_time = std::move(line.first.start_time);
+		display.style = std::move(line.first.style);
+		display.matched = std::move(line.matched);
+		display.line_text = line.first.line_text;
+		display.original_line_text = line.first.line_text;
+		display.field = line.first.field;
+		display.match_start = display.original_match_start = line.first.start;
+		display.match_end = display.original_match_end = line.first.end;
+		display.jump_start = line.replacement_ranges.front().first;
+		display.jump_end = line.replacement_ranges.front().second;
+		display.replacement = std::move(line.replacement);
+		display.replaced_line = std::move(line.replaced_line);
+		display.original_ranges = std::move(line.original_ranges);
+		display.replacement_ranges = std::move(line.replacement_ranges);
+		hits.push_back(std::move(display));
 	}
-	for (auto& hit : hits)
-		hit.replaced_line.append(*hit.line_text, hit.original_ranges.back().second, std::string::npos);
 	InitCommon(true);
 }
 
@@ -837,7 +820,7 @@ void DialogSearchResults::Show(agi::Context *context, SearchReplaceSettings sett
 }
 
 void DialogSearchResults::Show(agi::Context *context, SearchReplaceSettings settings,
-                               std::vector<aegisub::subtitle_match_report::ReplacementHit> replacements) {
+							   std::vector<aegisub::subtitle_match_report::ReplacementLine> replacements) {
 	if (replacements.empty())
 		return;
 	close_existing_results_dialog(context);

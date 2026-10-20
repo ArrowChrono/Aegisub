@@ -20,6 +20,6 @@ struct SearchResult {
 	bool found = false;
 	std::size_t replacements = 0;
 	std::vector<subtitle_match_report::MatchHit> matches;
-	std::vector<subtitle_match_report::ReplacementHit> replaced;
+	std::vector<subtitle_match_report::ReplacementLine> replaced;
 };
 }

@@ -226,9 +226,18 @@ class Fixture final : public INativeControllerListener {
 				if (i)
 					out << ',';
 				auto const& h = report->Hits()[i];
-				out << R"({"row":)" << h.live.row << R"(,"field":)" << static_cast<int>(h.live.field) << R"(,"match":)" << Json(h.live.matched)
+				out << R"({"row":)" << h.live.row << R"(,"field":)" << static_cast<int>(h.live.field) << R"(,"match":)" << Json(h.Matched())
 					<< R"(,"context":)" << Json(*h.live.line_text) << R"(,"replacement":)" << Json(h.replacement) << R"(,"replaced_line":)" << Json(h.replaced_line)
-					<< R"(,"range":[)" << h.live.start << ',' << h.live.end << R"(],"jump":[)" << h.jump_start << ',' << h.jump_end << R"(],"grey":)" << (h.orphaned ? "true" : "false") << '}';
+					<< R"(,"range":[)" << h.live.start << ',' << h.live.end << R"(],"jump":[)" << h.jump_start << ',' << h.jump_end;
+				for (auto const& [name, ranges] : {std::pair("original_ranges", &h.original_ranges), std::pair("replacement_ranges", &h.replacement_ranges)}) {
+					out << "]," << Json(name) << ":[";
+					for (std::size_t range = 0; range < ranges->size(); ++range) {
+						if (range)
+							out << ',';
+						out << '[' << ranges->at(range).first << ',' << ranges->at(range).second << ']';
+					}
+				}
+				out << R"(],"grey":)" << (h.orphaned ? "true" : "false") << '}';
 			}
 		out << R"(],"report_columns":[)";
 		if (report_open) {

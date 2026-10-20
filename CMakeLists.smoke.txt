@@ -1914,7 +1914,13 @@ if(TARGET aegisub_gacui_host AND AEGISUB_GACUI_AUTOMATION_TRIAL)
                 -Executable $<TARGET_FILE:gacui-search-replace-http-smoke>
                 -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts" -Port 8905 -CaptureDialogs
                 -Coverage localized -UiLanguage zh_CN)
-        set_tests_properties(gacui_search_replace_http_smoke gacui_search_replace_continuation_http_smoke gacui_search_replace_zh_http_smoke PROPERTIES
+        add_test(NAME gacui_search_replace_grouped_http_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-search-replace-http-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-search-replace-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts" -Port 8905 -CaptureDialogs
+                -Coverage grouped)
+        set_tests_properties(gacui_search_replace_http_smoke gacui_search_replace_continuation_http_smoke gacui_search_replace_zh_http_smoke gacui_search_replace_grouped_http_smoke PROPERTIES
             TIMEOUT 105 RUN_SERIAL TRUE LABELS "smoke;gacui;search-replace;automation;process;windows"
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     endif()

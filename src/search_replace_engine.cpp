@@ -223,9 +223,10 @@ bool SearchReplaceEngine::ReplaceAll() {
 			pending.emplace_back(&diag, prepared.*field);
 	}
 
+	auto report = aegisub::subtitle_match_report::AggregateReplacementLines(replacements);
 	for (auto const& [diag, value] : pending)
 		diag->*field = value;
-	last_replacements = std::move(replacements);
+	last_replacements = std::move(report);
 
 	if (!last_replacements.empty()) {
 		core.ass->Commit(from_wx(_("replace")), AssFile::COMMIT_DIAG_TEXT);

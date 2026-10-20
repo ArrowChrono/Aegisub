@@ -134,13 +134,13 @@ class DialogSearchResults final : public wxDialog {
 	DialogSearchResults(agi::Context *c, SearchReplaceSettings settings,
 	                    std::vector<aegisub::subtitle_match_report::MatchHit> matches);
 	DialogSearchResults(agi::Context *c, SearchReplaceSettings settings,
-	                    std::vector<aegisub::subtitle_match_report::ReplacementHit> replacements);
+						std::vector<aegisub::subtitle_match_report::ReplacementLine> replacements);
 
-public:
+	public:
 	static void Show(agi::Context *context, SearchReplaceSettings settings,
 	                 std::vector<aegisub::subtitle_match_report::MatchHit> matches);
 	static void Show(agi::Context *context, SearchReplaceSettings settings,
-	                 std::vector<aegisub::subtitle_match_report::ReplacementHit> replacements);
+					 std::vector<aegisub::subtitle_match_report::ReplacementLine> replacements);
 	/// Close any open results panel (e.g. after a search with zero hits).
 	static void Dismiss(agi::Context *context);
 

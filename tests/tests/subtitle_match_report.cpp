@@ -1,6 +1,7 @@
 #include "../../src/subtitle_match_report.h"
 
 #include <gtest/gtest.h>
+#include <libaegisub/exception.h>
 
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
@@ -882,4 +883,123 @@ TEST(subtitle_match_report, recompute_refreshes_line_text_even_when_all_orphan) 
 	EXPECT_EQ("completely different", *hits[1].line_text);
 	// Old matched fragment retained (there is nothing accurate to replace it).
 	EXPECT_EQ("foo", hits[0].matched);
+}
+
+TEST(subtitle_match_report, aggregate_replacements_preserves_line_order_and_complete_unicode_fields) {
+	using namespace aegisub::subtitle_match_report;
+	auto settings = base_settings("x|ééé");
+	settings.use_regex = true;
+	settings.replace_with = "界";
+	auto enumerate = MakeSubtitleMatchEnumerator(settings);
+	auto first = make_line("{\\i1}前😀 x ééé x");
+	auto second = make_line("次 café ééé x");
+	second.Row = 1;
+	std::vector<ReplacementHit> hits;
+	ReplaceInLine(first, settings, enumerate, hits);
+	ReplaceInLine(second, settings, enumerate, hits);
+
+	auto reports = AggregateReplacementLines(hits);
+	ASSERT_EQ(2u, reports.size());
+	EXPECT_EQ(first.Id, reports[0].first.line_id);
+	EXPECT_EQ(second.Id, reports[1].first.line_id);
+	EXPECT_EQ("x | ééé | x", reports[0].matched);
+	EXPECT_EQ("界 | 界 | 界", reports[0].replacement);
+	EXPECT_EQ("{\\i1}前😀 界 界 界", reports[0].replaced_line);
+	EXPECT_EQ("次 café 界 界", reports[1].replaced_line);
+	EXPECT_EQ((std::vector<std::pair<std::size_t, std::size_t>>{{13, 14}, {15, 21}, {22, 23}}), reports[0].original_ranges);
+	EXPECT_EQ((std::vector<std::pair<std::size_t, std::size_t>>{{13, 16}, {17, 20}, {21, 24}}), reports[0].replacement_ranges);
+	EXPECT_EQ(13u, reports[0].first.start);
+	EXPECT_EQ(14u, reports[0].first.end);
+	EXPECT_EQ("{\\i1}前😀 x ééé x", *reports[0].first.line_text);
+	EXPECT_EQ(3u, reports[0].original_ranges.size());
+	EXPECT_EQ(2u, reports[1].original_ranges.size());
+	EXPECT_TRUE(AggregateReplacementLines({}).empty());
+}
+
+TEST(subtitle_match_report, aggregate_replacements_retains_deletion_and_terminal_zero_width_ranges) {
+	using namespace aegisub::subtitle_match_report;
+	auto settings = base_settings("x");
+	auto enumerate = MakeSubtitleMatchEnumerator(settings);
+	auto line = make_line("xéx");
+	std::vector<ReplacementHit> hits;
+	ReplaceInLine(line, settings, enumerate, hits);
+	auto reports = AggregateReplacementLines(hits);
+	ASSERT_EQ(1u, reports.size());
+	EXPECT_EQ("é", reports[0].replaced_line);
+	EXPECT_EQ(" | ", reports[0].replacement);
+	EXPECT_EQ((std::vector<std::pair<std::size_t, std::size_t>>{{0, 0}, {2, 2}}), reports[0].replacement_ranges);
+
+	settings.find = "(?=é)|$";
+	settings.use_regex = true;
+	settings.replace_with = "界";
+	enumerate = MakeSubtitleMatchEnumerator(settings);
+	line.Text = "é";
+	hits.clear();
+	ReplaceInLine(line, settings, enumerate, hits);
+	reports = AggregateReplacementLines(hits);
+	ASSERT_EQ(1u, reports.size());
+	EXPECT_EQ("界é界", reports[0].replaced_line);
+	EXPECT_EQ((std::vector<std::pair<std::size_t, std::size_t>>{{0, 0}, {2, 2}}), reports[0].original_ranges);
+	EXPECT_EQ((std::vector<std::pair<std::size_t, std::size_t>>{{0, 3}, {5, 8}}), reports[0].replacement_ranges);
+
+	settings.replace_with.clear();
+	enumerate = MakeSubtitleMatchEnumerator(settings);
+	line.Text = "é";
+	hits.clear();
+	ReplaceInLine(line, settings, enumerate, hits);
+	reports = AggregateReplacementLines(hits);
+	ASSERT_EQ(1u, reports.size());
+	EXPECT_EQ("é", reports[0].replaced_line);
+	EXPECT_EQ(reports[0].original_ranges, reports[0].replacement_ranges);
+}
+
+TEST(subtitle_match_report, aggregate_replacements_rejects_inconsistent_reports) {
+	using namespace aegisub::subtitle_match_report;
+	auto settings = base_settings("x");
+	settings.replace_with = "yy";
+	auto enumerate = MakeSubtitleMatchEnumerator(settings);
+	auto line = make_line("x-x");
+	std::vector<ReplacementHit> hits;
+	ReplaceInLine(line, settings, enumerate, hits);
+	ASSERT_EQ(2u, hits.size());
+
+	auto invalid = hits;
+	invalid[0].line_text.reset();
+	EXPECT_THROW(AggregateReplacementLines(invalid), agi::InternalError);
+	invalid = hits;
+	invalid[0].end = 4;
+	EXPECT_THROW(AggregateReplacementLines(invalid), agi::InternalError);
+	invalid = hits;
+	invalid[1].start = 0;
+	EXPECT_THROW(AggregateReplacementLines(invalid), agi::InternalError);
+	invalid = hits;
+	invalid[1].new_start = 2;
+	EXPECT_THROW(AggregateReplacementLines(invalid), agi::InternalError);
+	invalid = hits;
+	invalid[1].new_end = 4;
+	EXPECT_THROW(AggregateReplacementLines(invalid), agi::InternalError);
+	invalid = hits;
+	invalid[1].field = SearchReplaceSettings::Field::ACTOR;
+	EXPECT_THROW(AggregateReplacementLines(invalid), agi::InternalError);
+	invalid = hits;
+	invalid[1].line_text = std::make_shared<std::string const>("x+x");
+	EXPECT_THROW(AggregateReplacementLines(invalid), agi::InternalError);
+}
+
+TEST(subtitle_match_report, aggregate_replacements_rejects_overlapping_normalized_source_spans) {
+	using namespace aegisub::subtitle_match_report;
+	auto settings = base_settings(".");
+	settings.use_regex = true;
+	settings.match_case = false;
+	settings.replace_with = "X";
+	auto enumerate = MakeSubtitleMatchEnumerator(settings);
+	auto line = make_line("e\xCC\x81\xCC\xA7");
+	std::vector<ReplacementHit> hits;
+	ReplaceInLine(line, settings, enumerate, hits);
+	ASSERT_EQ(2u, hits.size());
+	EXPECT_EQ(0u, hits[0].start);
+	EXPECT_EQ(5u, hits[0].end);
+	EXPECT_EQ(1u, hits[1].start);
+	EXPECT_EQ(3u, hits[1].end);
+	EXPECT_THROW(AggregateReplacementLines(hits), agi::InternalError);
 }

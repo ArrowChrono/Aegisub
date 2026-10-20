@@ -15,7 +15,9 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 class AssDialogue;
@@ -57,6 +59,17 @@ struct ReplacementHit : MatchHit {
 	std::size_t new_start = 0;
 	std::size_t new_end = 0;
 };
+
+struct ReplacementLine {
+	MatchHit first;
+	std::string matched;
+	std::string replacement;
+	std::string replaced_line;
+	std::vector<std::pair<std::size_t, std::size_t>> original_ranges;
+	std::vector<std::pair<std::size_t, std::size_t>> replacement_ranges;
+};
+
+std::vector<ReplacementLine> AggregateReplacementLines(std::span<ReplacementHit const> replacements);
 
 /// A whole-line enumerator built once and reused across lines. For a regex
 /// search, constructing one compiles the pattern.
