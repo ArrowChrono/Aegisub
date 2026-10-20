@@ -1477,6 +1477,51 @@ bool SubtitleDocument::JoinSelectedLines(subtitle_edit_ops::JoinMode mode) {
 	return true;
 }
 
+bool SubtitleDocument::SplitLineAtCursor(SubtitleCursorSplitMode mode, std::optional<int> video_split_ms) {
+	if (!file || !ActiveLine() || selected_rows.empty() || (mode == SubtitleCursorSplitMode::Video && !video_split_ms))
+		return false;
+	if (rows.size() == static_cast<std::size_t>(std::numeric_limits<int>::max()))
+		throw std::length_error(_("Subtitle document has too many rows"));
+	RetireFontPreview();
+	auto *line = const_cast<AssDialogue *>(ActiveLine());
+	auto const position = ByteOffsetOf(line->Text.get(), std::min(text_selection.selection_start, text_selection.selection_end));
+	auto parts = subtitle_edit_ops::SplitTextAtPosition(line->Text.get(), position);
+	AssDialogueBase first = static_cast<AssDialogueBase const&>(*line);
+	auto second = std::make_unique<AssDialogue>(*line);
+	SubtitleGridFolding::StripMarkers(*file, *second);
+	first.Text = std::move(parts.first);
+	second->Text = std::move(parts.second);
+	std::optional<int> split_ms;
+	switch (mode) {
+		case SubtitleCursorSplitMode::Estimate:
+			split_ms = subtitle_edit_ops::EstimateSplitTime(first.Start.GetMillisecond(), first.End.GetMillisecond(), first.Text.get(), second->Text.get());
+			break;
+		case SubtitleCursorSplitMode::Preserve: break;
+		case SubtitleCursorSplitMode::Video: split_ms = video_split_ms; break;
+		default: throw std::invalid_argument("Invalid subtitle cursor split mode");
+	}
+	if (split_ms) {
+		first.End = *split_ms;
+		second->Start = *split_ms;
+	}
+	rows.reserve(rows.size() + 1);
+	auto bookmark = CaptureBookmark();
+	auto const length = TextOffsetOf(first.Text.get(), static_cast<int>(first.Text.get().size()));
+	bookmark.insertion_point = std::clamp(bookmark.insertion_point, 0, length);
+	bookmark.selection_start = std::clamp(bookmark.selection_start, 0, length);
+	bookmark.selection_end = std::clamp(bookmark.selection_end, 0, length);
+	auto const *anchor = anchor_row < 0 ? nullptr : rows[static_cast<std::size_t>(anchor_row)];
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	file->Events.insert(std::next(file->Events.iterator_to(*line)), *second);
+	second.release();
+	static_cast<AssDialogueBase&>(*line) = std::move(first);
+	RestoreBookmark(bookmark);
+	anchor_row = anchor ? anchor->Row : -1;
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL, _("split"));
+	return true;
+}
+
 bool SubtitleDocument::SplitSelectedLinesByWhitespace() {
 	if (selected_rows.empty())
 		return false;

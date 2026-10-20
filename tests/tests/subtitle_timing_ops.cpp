@@ -37,6 +37,21 @@ TEST(subtitle_timing_ops, adjoinable_selection_rejects_gapped_rows) {
 	EXPECT_FALSE(aegisub::subtitle_timing_ops::IsAdjoinableSelection(selection, 3));
 }
 
+TEST(subtitle_timing_ops, cursor_split_uses_end_boundary_of_clamped_cfr_frame) {
+	agi::vfr::Framerate const fps(25.);
+	for (auto const& [frame, expected] : std::vector<std::pair<int, int>>{{0, 1020}, {25, 1020}, {50, 2020}, {74, 2980}, {100, 2980}})
+		EXPECT_EQ(expected, aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(1000, 3000, frame, fps));
+	EXPECT_EQ(1020, aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(1000, 1000, 0, fps));
+	EXPECT_EQ(3020, aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(3000, 1000, 50, fps));
+}
+
+TEST(subtitle_timing_ops, cursor_split_uses_nonuniform_vfr_midpoints_and_endpoint_frames) {
+	agi::vfr::Framerate const fps({0, 100, 200, 350, 500, 700, 900});
+	EXPECT_EQ(275, aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(110, 680, 0, fps));
+	EXPECT_EQ(425, aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(110, 680, 3, fps));
+	EXPECT_EQ(600, aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(110, 680, 99, fps));
+}
+
 TEST(subtitle_timing_ops, adjoinable_selection_accepts_single_and_full_file) {
 	AssDialogue first;
 	first.Row = 0;

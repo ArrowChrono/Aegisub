@@ -291,6 +291,17 @@ void RowOrderFixtures() {
 	split_fold.Events.front().ExtradataIds = std::vector<uint32_t>{split_data};
 	Require(split_fold.Folding().Create(split_fold, 0, 1, true), "Cannot prepare split fold boundaries");
 	WriteAssFileForCore(&split_fold, "row-whitespace-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
+	auto cursor_split = ReadAssFileForCore("row-order.ass", "UTF-8");
+	auto& cursor_source = *std::next(cursor_split.Events.begin(), 2);
+	cursor_source.Start = 2000;
+	cursor_source.End = 8800;
+	cursor_source.Text = "{\\b1}\xE7\x8C\xAB\xF0\x9F\x99\x82"
+						 "e\xCC\x81 \t\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 \xE4\xB8\x96\xE7\x95\x8C";
+	cursor_source.Comment = true;
+	cursor_source.Margin = {21, 22, 23};
+	cursor_source.ExtradataIds = std::vector<uint32_t>{cursor_split.AddExtradata("cursor-payload", "keep payload")};
+	Require(cursor_split.Folding().Create(cursor_split, 0, 2, true), "Cannot prepare cursor-split end-boundary source");
+	WriteAssFileForCore(&cursor_split, "row-cursor-split-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
 }
 
 std::vector<LineState> Reordered(std::vector<LineState> const& original, std::array<int, 6> const& order) {
@@ -601,6 +612,7 @@ class DocumentOpsSmoke {
 	void ModelSwap();
 	void ModelSelectAll();
 	void ModelWhitespaceSplit();
+	void ModelCursorSplit();
 	void RowMenuAndGuards();
 	void ReorderMedia();
 
@@ -1453,6 +1465,126 @@ void DocumentOpsSmoke::ModelWhitespaceSplit() {
 	Pass("DocumentWhitespaceSplitPreservesUnicodeMetadataIdsAndFolding");
 }
 
+void DocumentOpsSmoke::ModelCursorSplit() {
+	constexpr std::array modes{SubtitleCursorSplitMode::Estimate, SubtitleCursorSplitMode::Preserve, SubtitleCursorSplitMode::Video};
+	for (auto mode : modes) {
+		SubtitleDocument model;
+		model.Load("row-cursor-split-fold.ass");
+		Require(model.SourceToDisplayRow(1) == -1 && model.SourceToDisplayRow(2) == -1, "Cursor fixture did not initially conceal selected and active sources");
+		auto const original = Lines(model);
+		auto selected = mode == SubtitleCursorSplitMode::Preserve ? std::vector<int>{0, 1, 2, 4} : std::vector<int>{0, 1, 4};
+		SelectRows(model, selected, 2);
+		SubtitleTextSelection caret{.insertion_point = 17, .selection_start = 17, .selection_end = 12};
+		model.SetTextSelection(caret);
+		auto const revision = model.Revision();
+		Require(model.SplitLineAtCursor(mode, 4100) && model.RowCount() == 7 && model.Revision() == revision + 1 && model.IsModified(), "Cursor split did not create exactly one structural transaction");
+		auto after = Lines(model);
+		auto first = original[2];
+		first.text = "{\\b1}\xE7\x8C\xAB\xF0\x9F\x99\x82"
+					 "e\xCC\x81";
+		first.end = mode == SubtitleCursorSplitMode::Estimate ? 5000 : mode == SubtitleCursorSplitMode::Video ? 4100
+																											  : 8800;
+		auto second = original[2];
+		second.id = after[3].id;
+		second.text = "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 \xE4\xB8\x96\xE7\x95\x8C";
+		second.start = mode == SubtitleCursorSplitMode::Estimate ? 5000 : mode == SubtitleCursorSplitMode::Video ? 4100
+																												 : 2000;
+		auto expected = original;
+		expected[2] = first;
+		expected.insert(expected.begin() + 3, second);
+		Require(after == expected && std::ranges::none_of(original, [&](auto const& line) { return line.id == second.id; }), "Cursor split changed raw multilingual bytes, fields, original identities, neighbor rows or strategy timing");
+		for (int& row : selected)
+			if (row > 2)
+				++row;
+		Bookmark(model, 2, selected, {.insertion_point = 10, .selection_start = 10, .selection_end = 10});
+		auto const groups = model.FoldGroups();
+		Require(groups.size() == 1 && groups[0].start == 0 && groups[0].end == 2 && groups[0].collapsed, "Cursor clone copied a fold boundary or changed its original group");
+		auto clone = std::next(model.ReadOnlyFile()->Events.begin(), 3);
+		auto const extras = model.ReadOnlyFile()->GetExtradata(clone->ExtradataIds);
+		Require(extras.size() == 1 && extras.front().key == "cursor-payload" && extras.front().value == "keep payload" && model.ReadOnlyFile()->GetScriptInfo("UnknownField") == "retained" && model.ReadOnlyFile()->GetStyles() == std::vector<std::string>{"Default", "StyleA", "StyleB"}, "Cursor split discarded unrelated extradata, styles or script metadata");
+		auto const saved = mode == SubtitleCursorSplitMode::Estimate ? "cursor-estimate.ass" : mode == SubtitleCursorSplitMode::Preserve ? "cursor-preserve.ass"
+																																		 : "cursor-video.ass";
+		model.SaveAs(saved);
+		Require(!model.IsModified(), "Cursor split SaveAs did not establish a history checkpoint");
+		SubtitleDocument disk;
+		disk.Load(saved);
+		auto persisted = Lines(disk);
+		Require(persisted.size() == after.size(), "Cursor split fresh load changed the saved event count");
+		for (std::size_t row = 0; row < persisted.size(); ++row)
+			persisted[row].id = after[row].id;
+		Require(persisted == after && disk.FoldGroups().size() == 1 && disk.FoldGroups()[0].end == 2 && disk.ReadOnlyFile()->GetScriptInfo("UnknownField") == "retained", "Saved cursor split lost text, timing, fields, folding or script metadata on fresh load");
+		auto const saved_extras = disk.ReadOnlyFile()->GetExtradata(std::next(disk.ReadOnlyFile()->Events.begin(), 3)->ExtradataIds);
+		Require(saved_extras.size() == 1 && saved_extras.front().key == "cursor-payload" && saved_extras.front().value == "keep payload" && disk.ReadOnlyFile()->GetStyles() == std::vector<std::string>{"Default", "StyleA", "StyleB"}, "Cursor split fresh load lost unrelated extradata or styles");
+		Require(model.Undo() && Lines(model) == original && model.IsModified() && !model.CanUndo(), "Cursor split Undo did not restore the original snapshot in one transaction");
+		for (int& row : selected)
+			if (row > 2)
+				--row;
+		Bookmark(model, 2, selected, caret);
+		Require(model.Redo() && Lines(model) == after && !model.IsModified(), "Cursor split Redo lost clone identity or the saved history checkpoint");
+		for (int& row : selected)
+			if (row > 2)
+				++row;
+		Bookmark(model, 2, selected, {.insertion_point = 10, .selection_start = 10, .selection_end = 10});
+	}
+	Pass("DocumentCursorSplitStrategiesPreserveUnicodeSourceIdentitySelectionFoldsAndSaveCheckpoint");
+
+	for (auto mode : modes) {
+		SubtitleDocument model;
+		Require(!model.SplitLineAtCursor(mode, 0) && model.Revision() == 0 && !model.HasDocument(), "Absent-document cursor split created content or history");
+		model.Load("empty-document.ass");
+		auto revision = model.Revision();
+		Require(!model.SplitLineAtCursor(mode, 0) && model.Revision() == revision && !model.CanUndo(), "Empty-document cursor split created history");
+		model.Load("row-order.ass");
+		auto const original = Lines(model);
+		model.ApplyVisualSelection({}, 0);
+		revision = model.Revision();
+		Require(!model.SplitLineAtCursor(mode, 0) && Lines(model) == original && model.Revision() == revision && !model.CanUndo(), "Cursor split without a selected source set mutated its document");
+		model.ApplyVisualSelection({}, -1);
+		revision = model.Revision();
+		Require(!model.SplitLineAtCursor(mode, 0) && Lines(model) == original && model.Revision() == revision && !model.CanUndo(), "No-active cursor split mutated its selection or document");
+	}
+	SubtitleDocument unavailable;
+	unavailable.Load("row-order.ass");
+	auto const unchanged = Lines(unavailable);
+	auto revision = unavailable.Revision();
+	Require(!unavailable.SplitLineAtCursor(SubtitleCursorSplitMode::Video) && Lines(unavailable) == unchanged && unavailable.Revision() == revision && !unavailable.CanUndo(), "Video cursor split without a frame-owned time mutated content/history");
+	for (auto mode : modes)
+		for (std::string const text : {" ", "ab"})
+			for (int offset : {0, 2, 99}) {
+				SubtitleDocument model;
+				model.New();
+				model.ApplyText(text);
+				model.SaveAs("cursor-empty-baseline.ass");
+				model.SetTextSelection({.insertion_point = offset, .selection_start = offset, .selection_end = offset});
+				auto const old_id = model.ActiveLine()->Id;
+				Require(model.SplitLineAtCursor(mode, 2300) && model.RowCount() == 2 && model.ActiveLine()->Id == old_id && model.SelectedRows() == std::vector<int>{0}, "Endpoint cursor split changed active identity or selected its clone");
+				auto const lines = Lines(model);
+				bool const at_start = offset == 0;
+				bool const blank = text == " ";
+				int const estimate = at_start ? 0 : 5000;
+				int const expected_end = mode == SubtitleCursorSplitMode::Video ? 2300 : mode == SubtitleCursorSplitMode::Estimate && !blank ? estimate
+																																			 : 5000;
+				int const expected_start = mode == SubtitleCursorSplitMode::Video ? 2300 : mode == SubtitleCursorSplitMode::Estimate && !blank ? estimate
+																																			   : 0;
+				Require(lines[0].text == (blank || at_start ? "" : "ab") && lines[1].text == (blank || !at_start ? "" : "ab") && lines[0].start == 0 && lines[1].end == 5000 && lines[0].end == expected_end && lines[1].start == expected_start, "Empty or endpoint cursor split changed trimmed text or strategy timing");
+				int const clamped = blank || at_start ? 0 : 2;
+				Bookmark(model, 0, {0}, {.insertion_point = clamped, .selection_start = clamped, .selection_end = clamped});
+			}
+	Pass("DocumentCursorSplitRejectsMissingSourcesAndVideoTimeAndHandlesEmptyTextEndpoints");
+
+	SubtitleDocument anchored;
+	anchored.Load("row-order.ass");
+	anchored.SelectMouse(1);
+	anchored.SelectMouse(3, {.shift = true});
+	anchored.SetTextSelection({.insertion_point = 3, .selection_start = 3, .selection_end = 3});
+	auto const anchor_id = Lines(anchored)[1].id;
+	auto const active_id = anchored.ActiveLine()->Id;
+	Require(anchored.SplitLineAtCursor(SubtitleCursorSplitMode::Preserve) && anchored.AnchorRow() == 1 && Lines(anchored)[1].id == anchor_id && anchored.ActiveLine()->Id == active_id && anchored.ActiveRow() == 3 && anchored.SelectedRows() == std::vector<int>{1, 2, 3}, "Cursor split replaced the live Shift anchor or selected its fresh clone");
+	anchored.SelectMouse(5, {.shift = true});
+	Require(anchored.AnchorRow() == 1 && anchored.ActiveRow() == 5 && anchored.SelectedRows() == std::vector<int>{1, 2, 3, 4, 5}, "Shift selection after cursor split followed the clone rather than its retained anchor");
+	Pass("DocumentCursorSplitPreservesLiveShiftAnchor");
+}
+
 void DocumentOpsSmoke::RowMenuAndGuards() {
 	for (auto key : SortKeys)
 		for (bool selected_only : {false, true})
@@ -1665,6 +1797,7 @@ void DocumentOpsSmoke::Run() {
 			ModelSwap();
 			ModelSelectAll();
 			ModelWhitespaceSplit();
+			ModelCursorSplit();
 			RowMenuAndGuards();
 			ReorderMedia();
 			Require(errors.size() == 2 && dialogs->decisions.empty(), "Document smoke emitted an unexpected error or skipped a scripted dirty-document prompt");

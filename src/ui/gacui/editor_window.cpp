@@ -41,6 +41,7 @@
 #include "progress_dialog.h"
 #include "row_clipboard.h"
 #include "subtitle_edit_ops.h"
+#include "subtitle_timing_ops.h"
 #include "subtitle_format.h"
 #include "subtitle_grid.h"
 #include "subtitle_loader.h"
@@ -94,6 +95,17 @@ constexpr std::array FoldCommands{
 	FoldCommandSpec{.name = "grid/fold/expand/all", .action = SubtitleFoldAction::ExpandAll, .label = N_("Expand All Fold Groups")},
 	FoldCommandSpec{.name = "grid/fold/collapse/all", .action = SubtitleFoldAction::CollapseAll, .label = N_("Collapse All Fold Groups")},
 	FoldCommandSpec{.name = "grid/fold/clear/all", .action = SubtitleFoldAction::ClearAll, .label = N_("Clear All Fold Groups")}};
+
+struct CursorSplitCommandSpec {
+	char const *name;
+	SubtitleCursorSplitMode mode;
+	char const *label;
+};
+
+constexpr std::array CursorSplitCommands{
+	CursorSplitCommandSpec{.name = "edit/line/split/estimate", .mode = SubtitleCursorSplitMode::Estimate, .label = N_("Split at cursor (estimate times)")},
+	CursorSplitCommandSpec{.name = "edit/line/split/preserve", .mode = SubtitleCursorSplitMode::Preserve, .label = N_("Split at cursor (preserve times)")},
+	CursorSplitCommandSpec{.name = "edit/line/split/video", .mode = SubtitleCursorSplitMode::Video, .label = N_("Split at cursor (at video frame)")}};
 
 vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
@@ -561,6 +573,18 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	RegisterCommand("edit/line/recombine", nullptr, [this] { RecombineSelectedLines(); }, true);
 	RegisterCommand("grid/swap", nullptr, [this] { SwapSelectedLines(); }, true);
 	RegisterCommand("edit/line/split/by_whitespace", nullptr, [this] { SplitSelectedLinesByWhitespace(); }, true);
+	for (auto const& spec : CursorSplitCommands) {
+		if (!mounts.grid) {
+			auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+			item->SetText(Tr(spec.label));
+			row_items()->GetToolstripItems().Add(item);
+			BindCommand(spec.name, item, [this, mode = spec.mode] { SplitLineAtCursor(mode); });
+		}
+		else
+			RegisterCommand(spec.name, nullptr, [this, mode = spec.mode] { SplitLineAtCursor(mode); });
+		SetCommandDisplayName(spec.name, Tr(spec.label));
+		commands.at(spec.name).enabled = [this, mode = spec.mode] { return CanSplitLineAtCursor(mode); };
+	}
 	RegisterCommand("subtitle/select/all", nullptr, [this] { SelectAllLines(); }, true);
 	SetCommandDisplayName("edit/line/join/concatenate", Tr("Concatenate"));
 	SetCommandDisplayName("edit/line/join/keep_first", Tr("Keep First"));
@@ -2055,6 +2079,10 @@ void EditorWindow::RefreshVideoCommandState() {
 	bool const enabled = !loader.IsLoading() && !HasUncommittableInput() && !document.SelectedRows().empty() &&
 						 frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
 	bool const blocked = CommandsBlocked();
+	for (auto const& spec : CursorSplitCommands) {
+		if (auto command = commands.find(spec.name); command != commands.end() && command->second.button)
+			command->second.button->SetEnabled(CanSplitLineAtCursor(spec.mode));
+	}
 	if (auto command = commands.find("time/align"); command != commands.end()) {
 		command->second.enabled = [this] { return can_align_to_video && can_align_to_video(); };
 		if (command->second.button)
@@ -2550,6 +2578,35 @@ bool EditorWindow::SplitSelectedLinesByWhitespace() {
 	if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput() || !document.SplitSelectedLinesByWhitespace())
 		return false;
 	SetActivity(Tr("Split selected lines by whitespace. Undo restores the lines and selection."));
+	RefreshRows(document.SourceToDisplayRow(document.ActiveRow()) >= 0);
+	return true;
+}
+
+bool EditorWindow::CanSplitLineAtCursor(SubtitleCursorSplitMode mode) const {
+	if (loader.IsLoading() || CommandsBlocked() || HasPendingEdits() || !document.HasDocument() ||
+		!document.ActiveLine() || document.SelectedRows().empty())
+		return false;
+	if (mode == SubtitleCursorSplitMode::Preserve)
+		return true;
+	auto const frame = displayed_video ? displayed_video() : std::nullopt;
+	return frame && !frame->opening && frame->frame >= 0 && frame->frame != std::numeric_limits<int>::max() &&
+		   frame->timecodes && frame->timecodes->IsLoaded();
+}
+
+bool EditorWindow::SplitLineAtCursor(SubtitleCursorSplitMode mode) {
+	if (!CanSplitLineAtCursor(mode))
+		return false;
+	std::optional<int> video_split_ms;
+	if (mode == SubtitleCursorSplitMode::Video) {
+		auto const frame = displayed_video();
+		auto const *line = document.ActiveLine();
+		video_split_ms = subtitle_timing_ops::CursorSplitTimeAtFrame(line->Start.GetMillisecond(), line->End.GetMillisecond(),
+																	 frame->frame, *frame->timecodes);
+	}
+	document.SetTextSelection(CaptureTextSelection());
+	if (!document.SplitLineAtCursor(mode, video_split_ms))
+		return false;
+	SetActivity(Tr("Split"));
 	RefreshRows(document.SourceToDisplayRow(document.ActiveRow()) >= 0);
 	return true;
 }

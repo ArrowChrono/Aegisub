@@ -499,6 +499,8 @@ class EditorWindow {
 	bool AdjoinSelection(bool set_start);
 	bool SwapSelectedLines();
 	bool SplitSelectedLinesByWhitespace();
+	[[nodiscard]] bool CanSplitLineAtCursor(SubtitleCursorSplitMode mode) const;
+	bool SplitLineAtCursor(SubtitleCursorSplitMode mode);
 	bool SelectAllLines();
 	bool CopyLines();
 	bool CutLines();

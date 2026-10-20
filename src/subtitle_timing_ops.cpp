@@ -80,6 +80,12 @@ bool SnapSelectionToVideoRange(std::set<AssDialogue *> const& selection, int sta
 	return true;
 }
 
+int CursorSplitTimeAtFrame(int start_ms, int end_ms, int current_frame, agi::vfr::Framerate const& fps) {
+	auto const first = fps.FrameAtTime(start_ms, agi::vfr::START);
+	auto const last = fps.FrameAtTime(end_ms, agi::vfr::END);
+	return fps.TimeAtFrame(std::max(first, std::min(current_frame, last)), agi::vfr::END);
+}
+
 std::optional<SceneSnapFrameRange> ComputeSceneSnapFrameRange(std::vector<int> const& keyframes, int current_frame, int frame_count) {
 	if (keyframes.empty()) return std::nullopt;
 

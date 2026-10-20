@@ -20,6 +20,8 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/hotkey.h>
+#include <libaegisub/scope_exit.h>
+#include <libaegisub/vfr.h>
 
 #include <GacUI.h>
 
@@ -32,6 +34,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -1605,6 +1608,184 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorStructuralCommandsRespectSelectionDraftAndTextInput");
 	}
 
+	void EditorCursorSplitModesTrackVideoReadinessAndNativeSelection() {
+		using aegisub::gacui::DisplayedVideoFrame;
+		using aegisub::gacui::SubtitleCursorSplitMode;
+		Open("style-toggle.ass");
+		PumpCompletion();
+		auto *body = editor->GetTextEditor();
+		SetBody("甲🌏 乙é尾");
+		auto const source_id = ui_document.ActiveLine()->Id;
+		auto const original_range = ui_document.TimingRange(0);
+		body->SetCaret(TextPos(0, 3), TextPos(0, 6));
+		ui_document.SetTextSelection({});
+		editor->SetDisplayedVideoCallback({});
+		Require(editor->QueryCommand("edit/line/split/preserve").enabled &&
+					!editor->QueryCommand("edit/line/split/estimate").enabled && !editor->QueryCommand("edit/line/split/video").enabled,
+				"Cursor split modes did not distinguish preserve from video-dependent strategies");
+		Require(editor->SplitLineAtCursor(SubtitleCursorSplitMode::Preserve) && ui_document.RowCount() == 4 &&
+					ui_document.ActiveLine()->Id == source_id && ui_document.SelectedRows() == std::vector<int>{0},
+				"Preserve cursor split changed the active source identity or selected its clone");
+		auto const rows = ui_document.QueryRows(0, 2).rows;
+		Require(rows[0].text == "甲🌏" && rows[1].text == "乙é尾" &&
+					ui_document.TimingRange(0) == original_range && ui_document.TimingRange(1) == original_range,
+				"Preserve cursor split used the stale model bookmark, UTF-8 bytes or selection end instead of the native UTF-16 lower bound");
+		Click(EditorAction::Undo);
+		Require(ui_document.RowCount() == 3 && ui_document.ActiveText() == "甲🌏 乙é尾" &&
+					body->GetCaretBegin() == TextPos(0, 3) && body->GetCaretEnd() == TextPos(0, 6),
+				"Cursor split Undo did not restore its exact native selection bookmark");
+		Click(EditorAction::Redo);
+		Require(ui_document.RowCount() == 4 && ui_document.ActiveLine()->Id == source_id &&
+					ui_document.SelectedRows() == std::vector<int>{0},
+				"Cursor split Redo changed source identity or selection");
+		Click(EditorAction::Undo);
+		agi::vfr::Framerate fps(24.0);
+		std::optional<DisplayedVideoFrame> frame = DisplayedVideoFrame{.frame = 48, .timecodes = &fps};
+		auto reset_video = agi::make_scope_exit([this] { editor->SetDisplayedVideoCallback({}); });
+		editor->SetDisplayedVideoCallback([&] { return frame; });
+		Require(editor->QueryCommand("edit/line/split/estimate").enabled && editor->QueryCommand("edit/line/split/video").enabled,
+				"Ready displayed video did not enable both dependent cursor strategies");
+		frame->opening = true;
+		editor->RefreshVideoCommandState();
+		auto const revision = ui_document.Revision();
+		Require(!editor->QueryCommand("edit/line/split/estimate").enabled && !editor->QueryCommand("edit/line/split/video").enabled &&
+					!editor->SplitLineAtCursor(SubtitleCursorSplitMode::Video) && ui_document.Revision() == revision,
+				"Opening video allowed a cursor split or changed shared history");
+		frame->opening = false;
+		frame->frame = std::numeric_limits<int>::max();
+		editor->RefreshVideoCommandState();
+		Require(!editor->QueryCommand("edit/line/split/video").enabled && !editor->SplitLineAtCursor(SubtitleCursorSplitMode::Video),
+				"An unconvertible displayed frame reached cursor split timing conversion");
+		frame->frame = 48;
+		editor->RefreshVideoCommandState();
+		body->SetCaret(TextPos(0, 3), TextPos(0, 3));
+		Require(editor->SplitLineAtCursor(SubtitleCursorSplitMode::Video) &&
+					ui_document.TimingRange(0)->second == fps.TimeAtFrame(48, agi::vfr::END) &&
+					ui_document.TimingRange(1)->first == fps.TimeAtFrame(48, agi::vfr::END),
+				"Video cursor split did not use the displayed frame's END time conversion");
+		Click(EditorAction::Undo);
+		body->SetCaret(TextPos(0, 3), TextPos(0, 3));
+		Require(editor->SplitLineAtCursor(SubtitleCursorSplitMode::Estimate) && ui_document.TimingRange(0)->second == 2400 &&
+					ui_document.TimingRange(1)->first == 2400,
+				"Estimate cursor split did not preserve the shared multilingual byte-weighted timing contract");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorCursorSplitModesTrackVideoReadinessAndNativeSelection");
+	}
+
+	void EditorCursorSplitRefusesTimingDraftsAndIncompleteUnicode() {
+		using aegisub::gacui::SubtitleCursorSplitMode;
+		Open("style-toggle.ass");
+		PumpCompletion();
+		auto *body = editor->GetTextEditor();
+		SetBody("甲🌏 乙é尾");
+		body->SetCaret(TextPos(0, 3), TextPos(0, 3));
+		editor->GetStartEditor()->SetText(L"0:00:01.50");
+		auto const revision = ui_document.Revision();
+		Require(editor->HasDraft() && !editor->QueryCommand("edit/line/split/preserve").enabled &&
+					!editor->SplitLineAtCursor(SubtitleCursorSplitMode::Preserve) && ui_document.Revision() == revision &&
+					ui_document.RowCount() == 3 && editor->GetStartEditor()->GetText() == L"0:00:01.50",
+				"Cursor split silently applied or discarded a valid timing draft");
+		editor->GetStartEditor()->SetText(L"invalid");
+		Require(!editor->SplitLineAtCursor(SubtitleCursorSplitMode::Preserve) && ui_document.Revision() == revision &&
+					editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid",
+				"Cursor split mutated the document or rewrote an invalid timing draft");
+		editor->GetStartEditor()->SetText(L"0:00:01.50");
+		Require(editor->CommitTiming() && !editor->HasDraft() && editor->SplitLineAtCursor(SubtitleCursorSplitMode::Preserve),
+				"Explicit draft Apply did not release the cursor split guard");
+		Click(EditorAction::Undo);
+		Require(ui_document.RowCount() == 3 && ui_document.TimingRange(0)->first == 1500,
+				"One cursor split Undo also reverted the explicitly applied timing transaction");
+		Click(EditorAction::Undo);
+		Require(ui_document.TimingRange(0)->first == 1000 && ui_document.ActiveText() == "甲🌏 乙é尾",
+				"The separate timing Undo lost the live Unicode text");
+		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus cursor split's incomplete Unicode case");
+		aegisub::gacui::smoke::OwnedKeyIo io(*window);
+		io.Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xD83D)));
+		auto const incomplete_revision = ui_document.Revision();
+		Require(!editor->QueryCommand("edit/line/split/preserve").enabled && !editor->SplitLineAtCursor(SubtitleCursorSplitMode::Preserve) &&
+					ui_document.Revision() == incomplete_revision && ui_document.RowCount() == 3 && ui_document.ActiveText() == "甲🌏 乙é尾",
+				"Cursor split accepted an incomplete native Unicode body or committed stale text");
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetStartEditor()->GetFocusableComposition()),
+				"Cannot cancel cursor split's incomplete Unicode case");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorCursorSplitRefusesTimingDraftsAndIncompleteUnicode");
+	}
+
+	void EditorCursorSplitPreservesPendingMetadataUntilExplicitCommit() {
+		using aegisub::gacui::DisplayedVideoFrame;
+		using aegisub::gacui::SubtitleCursorSplitMode;
+		Open("style-toggle.ass");
+		PumpCompletion();
+		SetBody("甲🌏 乙é尾");
+		auto *body = editor->GetTextEditor();
+		body->SetCaret(TextPos(0, 3), TextPos(0, 3));
+		agi::vfr::Framerate fps(24.0);
+		auto reset_video = agi::make_scope_exit([this] { editor->SetDisplayedVideoCallback({}); });
+		editor->SetDisplayedVideoCallback([&] { return std::optional{DisplayedVideoFrame{.frame = 48, .timecodes = &fps}}; });
+		auto const revision = ui_document.Revision();
+		auto const committed_revision = ui_document.CommittedRevision();
+		auto const source_id = ui_document.ActiveLine()->Id;
+		auto const source_entry = ui_document.ActiveLine()->GetEntryData();
+		auto *actor = editor->GetActorEditor();
+		auto *effect = editor->GetEffectEditor();
+		auto *layer = editor->GetLayerEditor();
+		auto const source_margins = ui_document.ActiveLine()->Margin;
+		for (auto const& [control, pending] : std::array{
+				 std::pair{actor, ToGac("新しい演者 🌏")},
+				 std::pair{effect, ToGac("効果 é🌏")},
+				 std::pair{layer, vl::WString(L"7")},
+				 std::pair{editor->GetMarginEditor(0), vl::WString(L"44")},
+				 std::pair{editor->GetMarginEditor(1), vl::WString(L"-55")},
+				 std::pair{editor->GetMarginEditor(2), vl::WString(L"66")},
+				 std::pair{layer, vl::WString(L"-")},
+				 std::pair{editor->GetMarginEditor(0), vl::WString(L"-")}}) {
+			auto const original = control->GetText();
+			control->LoadTextAndClearUndoRedo(pending);
+			for (auto const& [name, mode] : std::array{
+					 std::pair{"edit/line/split/estimate", SubtitleCursorSplitMode::Estimate},
+					 std::pair{"edit/line/split/preserve", SubtitleCursorSplitMode::Preserve},
+					 std::pair{"edit/line/split/video", SubtitleCursorSplitMode::Video}}) {
+				Require(!editor->QueryCommand(name).enabled && editor->ExecuteCommand(name) && !editor->SplitLineAtCursor(mode),
+						"Cursor split accepted pending metadata instead of requiring an explicit Enter commit");
+				Require(control->GetText() == pending && ui_document.RowCount() == 3 && ui_document.ActiveLine()->Id == source_id &&
+							ui_document.ActiveLine()->GetEntryData() == source_entry && ui_document.SelectedRows() == std::vector<int>{0} &&
+							ui_document.Revision() == revision && ui_document.CommittedRevision() == committed_revision &&
+							body->GetCaretBegin() == TextPos(0, 3) && body->GetCaretEnd() == TextPos(0, 3),
+						"A refused metadata cursor split changed the document, history, identity, selection or visible draft");
+			}
+			control->LoadTextAndClearUndoRedo(original);
+		}
+		actor->LoadTextAndClearUndoRedo(ToGac("新しい演者 🌏"));
+		effect->LoadTextAndClearUndoRedo(ToGac("効果 é🌏"));
+		layer->LoadTextAndClearUndoRedo(L"7");
+		editor->GetMarginEditor(0)->LoadTextAndClearUndoRedo(L"44");
+		editor->GetMarginEditor(1)->LoadTextAndClearUndoRedo(L"-55");
+		editor->GetMarginEditor(2)->LoadTextAndClearUndoRedo(L"66");
+		PressReturn(actor);
+		Require(ui_document.ActiveLine()->Actor.get() == "新しい演者 🌏" && ui_document.ActiveLine()->Effect.get() == "効果 é🌏" &&
+					ui_document.ActiveLine()->Layer == 7 && ui_document.ActiveLine()->Margin == std::array<int, 3>{44, -55, 66} &&
+					editor->QueryCommand("edit/line/split/preserve").enabled,
+				"Explicit metadata Enter did not commit the complete fields or release the cursor split guard");
+		body->SetCaret(TextPos(0, 3), TextPos(0, 3));
+		Require(editor->SplitLineAtCursor(SubtitleCursorSplitMode::Preserve) && ui_document.RowCount() == 4,
+				"Cursor split rejected explicitly committed metadata");
+		auto const& clone = *std::next(ui_document.ReadOnlyFile()->Events.begin());
+		Require(clone.Id != source_id && clone.Actor.get() == "新しい演者 🌏" && clone.Effect.get() == "効果 é🌏" &&
+					clone.Layer == 7 && clone.Margin == std::array<int, 3>{44, -55, 66},
+				"Cursor split cloned stale metadata instead of the explicitly committed values");
+		Click(EditorAction::Undo);
+		Require(ui_document.RowCount() == 3 && ui_document.ActiveLine()->Actor.get() == "新しい演者 🌏" &&
+					ui_document.ActiveLine()->Effect.get() == "効果 é🌏" && ui_document.ActiveLine()->Layer == 7 &&
+					ui_document.ActiveLine()->Margin == std::array<int, 3>{44, -55, 66} && ui_document.ActiveText() == "甲🌏 乙é尾",
+				"One split Undo also reverted the explicitly committed metadata transaction");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveLine()->GetEntryData() == source_entry && ui_document.ActiveLine()->Margin == source_margins &&
+					ui_document.ActiveText() == "甲🌏 乙é尾" && ui_document.ActiveLine()->Id == source_id,
+				"The separate metadata Undo lost the original body, metadata or source identity");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorCursorSplitPreservesPendingMetadataUntilExplicitCommit");
+	}
+
 	// wx hands Enter in the dialogue body to create-and-advance and leaves the
 	// line break to a typed \N, so the key has to reach the hotkey table while
 	// every single-line field keeps its own Enter commit.
@@ -1971,6 +2152,9 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorShowOriginalRowEditsAndRestoresTheInitialText();
 				EditorNextLineButtonCommitsDraftAndAdvances();
 				EditorStructuralCommandsRespectSelectionDraftAndTextInput();
+				EditorCursorSplitModesTrackVideoReadinessAndNativeSelection();
+				EditorCursorSplitRefusesTimingDraftsAndIncompleteUnicode();
+				EditorCursorSplitPreservesPendingMetadataUntilExplicitCommit();
 				EditorEnterInBodyCreatesAndAdvances();
 				AssSyntaxProjectionPreservesDocumentAndRendersColors();
 				EditorColorButtonAppliesThroughThePicker();

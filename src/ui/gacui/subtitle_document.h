@@ -58,6 +58,10 @@ enum class SelectLinesAction { Set,
 							   Subtract,
 							   Intersect };
 
+enum class SubtitleCursorSplitMode { Estimate,
+									 Preserve,
+									 Video };
+
 enum class SubtitleSortKey { Start,
 							 End,
 							 Style,
@@ -367,6 +371,7 @@ class SubtitleDocument {
 	[[nodiscard]] bool CanAdjoinSelection() const;
 	bool AdjoinSelection(bool set_start);
 	bool SplitSelectedLinesByWhitespace();
+	bool SplitLineAtCursor(SubtitleCursorSplitMode mode, std::optional<int> video_split_ms = {});
 	// Clipboard transport belongs to the host. Copy has no history/content
 	// effects; Paste inserts before active, or at end of a loaded empty file.
 	[[nodiscard]] subtitle_clipboard::Data CopySelectedLines(agi::vfr::Framerate const& fps);

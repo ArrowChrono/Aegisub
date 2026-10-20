@@ -58,6 +58,7 @@
 #include "../selection_controller.h"
 #include "../subtitle_clipboard.h"
 #include "../subtitle_edit_ops.h"
+#include "../subtitle_timing_ops.h"
 #include "../subtitle_editor_ops.h"
 #include "../subtitle_grid_folding.h"
 #include "../subs_controller.h"
@@ -1704,11 +1705,8 @@ struct edit_line_split_video final : public validate_video_and_sel_nonempty {
 	void operator()(agi::Context *c) override {
 		auto core = c->GetCore();
 		split_lines(c, [&](AssDialogue *n1, AssDialogue *n2) {
-			int cur_frame = mid(
-				core.videoController->FrameAtTime(n1->Start, agi::vfr::START),
-				core.videoController->GetFrameN(),
-				core.videoController->FrameAtTime(n1->End, agi::vfr::END));
-			n1->End = n2->Start = core.videoController->TimeAtFrame(cur_frame, agi::vfr::END);
+			n1->End = n2->Start = aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(
+				n1->Start, n1->End, core.videoController->GetFrameN(), core.project->Timecodes());
 		});
 	}
 };

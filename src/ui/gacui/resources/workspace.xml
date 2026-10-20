@@ -262,6 +262,9 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="subtitleCheckFonts" Text-bind="self.Localize(&quot;Check fonts for missing glyphs...&quot;)" Alt="" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleSplitWhitespace" Text-bind="self.Localize(&quot;Split lines by whitespace&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleSplitEstimate" Text-bind="self.Localize(&quot;Split at cursor (estimate times)&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleSplitPreserve" Text-bind="self.Localize(&quot;Split at cursor (preserve times)&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleSplitVideo" Text-bind="self.Localize(&quot;Split at cursor (at video frame)&quot;)" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleJoin" Text-bind="self.Localize(&quot;Join Lines&quot;)" Alt="J">
                         <att.SubMenu-set>
                           <MenuItemButton ref.Name="subtitleJoinConcatenate" Text-bind="self.Localize(&quot;Concatenate&quot;)" Alt="C" AutoSelection="false"/>
