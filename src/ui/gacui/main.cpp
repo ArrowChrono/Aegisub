@@ -340,6 +340,7 @@ void GuiMain() {
 	bool http_started = false;
 	bool http_failed = false;
 	bool capture_busy = false;
+	std::optional<aegisub::gacui::smoke::EntryPrivateFontResource> font_resource;
 	std::unique_ptr<UiTimer> capture_timer;
 	auto stop_http = agi::make_scope_exit([&] {
 		if (capture_timer)
@@ -362,6 +363,7 @@ void GuiMain() {
 																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint);
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		if (startup.automation_port) {
+			font_resource.emplace(profile->ArtifactsDirectory());
 			window->WindowOpened.AttachLambda([&](auto *, auto&) {
 				if (http_started || http_failed)
 					return;
@@ -375,7 +377,7 @@ void GuiMain() {
 						auto release_capture = agi::make_scope_exit([&] { capture_busy = false; });
 						try {
 							ProcessCaptureRequest(directory);
-							aegisub::gacui::smoke::ProcessWorkflowRequest(directory, *window, *workspace, document, loader, DescribeException);
+							aegisub::gacui::smoke::ProcessWorkflowRequest(directory, *window, *workspace, document, loader, DescribeException, *font_resource);
 						}
 						catch (...) {
 							http_failed = true;
@@ -396,6 +398,7 @@ void GuiMain() {
 #endif
 		vl::presentation::controls::GetApplication()->Run(window.get());
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		if (font_resource) font_resource->RequireReleased();
 		succeeded = !http_failed;
 #else
 		succeeded = true;

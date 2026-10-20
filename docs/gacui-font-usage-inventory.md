@@ -120,3 +120,128 @@ The [real-entry combined workflow](gacui-tools-workflow.md) records the File-men
 entry together with grouped replacement reports, disk versus unsaved ownership,
 copy/focus behavior, document lifecycle and actual native ownership. Its status
 and original evidence remain separate from compilation and focused passes.
+
+## Chinese and native font-catalog acceptance (2026-10-20)
+
+This follow-up extends the previous coverage limits with a real Chinese-startup
+entry, an installed regular font, a deliberately incomplete real font, and
+native installed-font catalog changes. It does not replace the earlier
+saved-source watcher or TOOL-02/TOOL-09 combination receipts.
+
+### Defect and ownership
+
+`10ce06ddc` introduced brace-format gettext keys in the Gac frontend, while the
+existing catalogs contain the printf-format keys used by the wx frontend.
+Translation lookup is exact; changing the formatter did not migrate the catalog
+contract. The retained real-entry red result therefore displayed
+`2 次 · Missing glyphs` and English tooltip labels alongside Chinese counts.
+The fix uses the established translated keys with `agi::format`, including the
+source-line plural, and supplies five missing Chinese picker/validation messages.
+No global translation-service or scanner change is needed.
+
+The GUI still calls `font_usage_inventory::Scan`. Font counting, family identity,
+GDI coverage, catalog caching and request/catalog publication rules are unchanged.
+Application UI language is not the shared font-name locale: the latter follows
+Windows. An absent localized name is valid and does not erase the English name.
+
+### Real inputs and lifecycle
+
+The scenario opens **文件 → 字体使用清单…** on the real `AegisubGac` entry with
+`App/Language=zh_CN` at startup. A separately loaded editor document stays clean:
+no draft, undo/redo entry, row identity change or saved-file mutation is allowed.
+The inventory source contains seven events and three styles; comments, unused
+styles, empty/tag-only text and drawing-only text must not add font usage.
+
+Installed Arial has one renderable interval and known complete ASCII coverage.
+The existing CC0 `tests/fixtures/gdi-fonts/regular.ttf` has family
+`Aegisub GDI Variant Fixture`, weight 400, and cmap entries U+0020/U+0041 only.
+Its two renderable intervals contain `ABB` and `A`: real coverage must report
+exactly `[66]` (B), deduplicated, rather than equating an unresolved font with
+missing glyphs. GDI's returned face name is checked against `GetTextFaceW`'s
+family spelling, not the font's separate sfnt full-name field.
+
+Registration uses checked `AddFontResourceExW`/`RemoveFontResourceExW` with
+`FR_PRIVATE` inside the owned app process. The controller sends actual
+`WM_FONTCHANGE` only to an owned HWND. This is not a mock resolver/cache setter,
+system installation, registry edit, global broadcast or external-process font
+registration. Physical-file and owned-memory resolution are both legitimate.
+Three add/remove pairs are checked explicitly before normal exit; RAII removal
+is only failure cleanup.
+
+Native add/remove must advance the shared catalog and produce a newer complete
+publication. Changes made while closed are verified through a real menu reopen
+of the retained instance. A 24-file directory with 8192 private-font intervals
+and one Arial interval per file supplies a real accepted-busy refresh. Font
+registration must occur while that old-catalog job is still busy; idle is not a
+substitute. The obsolete job cannot become a current copyable result. The final
+publication must contain exactly 196608 private uses and 24 Arial uses.
+
+At threshold five the visible summaries are `2 次 · 缺字` and `1 次 · 低频`.
+The tooltip includes both reasons, requested/returned names, weight, actual
+source lines 21–22 and matched files. Hover must create an actual visible
+Controls popup, not merely populate a hidden tooltip string. Whole-list copying
+checks exact CRLF/TAB output, and cell selection copies the Chinese fragment
+`2 次`. The native ASS picker title is also retained in its raw receipt.
+
+### Reproduction and evidence
+
+From the repository root, build the existing configured entry and run:
+
+```powershell
+cmake --build build-gacui-preferences-validation --config RelWithDebInfo --target AegisubGac --parallel
+ctest --test-dir build-gacui-preferences-validation -C RelWithDebInfo -j 1 -R '^gacui_entry_font_inventory_http_smoke$' --output-on-failure
+```
+
+The CTest registration is serial and has a 625-second outer deadline; the
+scenario retains its non-resettable 600-second worker deadline. Its exact cases
+are:
+
+| Requirement | Evidence |
+| --- | --- |
+| Chinese real entry, singleton and independent document | `EntryFontInventoryChineseEntrypointAndDocumentOwnership` |
+| Installed Arial and initially absent fixture | `EntryFontInventoryInstalledArialAndAbsentPrivateFontOracle` |
+| Real registration and actual missing B | `EntryFontInventoryNativeAddPublishesResolvedGlyphOracle` |
+| Real removal retires resolved data | `EntryFontInventoryNativeRemoveRetiresResolvedCatalogSnapshot` |
+| Closed add and retained-instance reopen | `EntryFontInventoryClosedAddReopenRefreshesCatalog` |
+| Closed remove and retained-instance reopen | `EntryFontInventoryClosedRemoveReopenRefreshesCatalog` |
+| Busy old-catalog job cannot publish current data | `EntryFontInventoryBusyCatalogMutationRejectsOldJob` |
+| Chinese summaries, reasons, busy status and visible tooltip | `EntryFontInventoryChineseCountsReasonsStatusAndTooltip` |
+| Chinese whole-list and selected-fragment copying | `EntryFontInventoryChineseClipboardAndSelectableSummary` |
+| Three checked removals, unchanged sources and normal exit | `EntryFontInventoryNormalExitChecksPrivateRemovalAndSources` |
+
+Raw results, native input/notification receipts, Controls observations, captures,
+process exits, the consumed producer identity and failure history are indexed in
+`build-gacui-preferences-validation/artifacts/font-inventory-catalog/final-validation.json`.
+Individual run directories remain under `artifacts/entry-font-inventory` in that
+build tree. The complete configured C++ XML and process receipt are under
+`build-dir/artifacts/font-inventory-catalog`.
+
+The final post-build serial run passed all 12 GUI targets, including this exact
+ten-case inventory workflow and the unchanged 12-case, two-process TOOL-02/TOOL-09
+composition on the same entry binary. The other ten targets cover all four
+search scopes, Font Audit, Font Picker, Style Editor, Font Collector, Workspace
+and Editor. The complete configured C++ run passed 2914 of 2936 cases with 22
+configuration-dependent skips and no failures, under a 120-second process
+deadline. The ordinary non-automation entry also built. Clang-tidy completed
+for both changed C++ files without errors or modernize-/performance- findings in
+the changed sources/harness; existing readability and included-header findings
+remain in the raw log.
+
+The failure history distinguishes three initial harness/oracle errors (English
+startup captions, a wrongly required optional localized name, and confusing sfnt
+full name with GDI's returned face name), the actual mixed-language product red,
+and a subsequent complete ten-case worker pass rejected by an incorrect generic
+two-process supervisor expectation. None is erased or counted as accepted.
+Correcting the one-process declaration preserves the exact case manifest and
+normal-exit checks. Every rerun followed a diagnosed change or the final producer
+binding after builds; the finite total cap and all attempts remain recorded.
+
+This acceptance is Windows x64 RelWithDebInfo on an isolated owned desktop at
+120 native DPI (125%): inventory UI `zh_CN`, combination UI `en_US`. It
+does not establish global/system-wide installation notifications, other platforms
+or DPI configurations, live language switching without restart, or cross-app
+system clipboard behavior. Raw exceptional scanner/watcher diagnostic prose can
+still be English; this is not complete translation of every technical failure.
+The old `GetGlyphIndicesW` E_HANDLE fallback marker discrepancy is separate and
+not demonstrated by this normal Uniscribe fixture path; no shared GDI repair is
+claimed here.

@@ -5107,6 +5107,26 @@ msgstr "尚未指定来源"
 msgid "Choose directory..."
 msgstr "选择目录…"
 
+#: ../src/ui/gacui/font_usage_inventory_dialog.cpp
+msgid "Choose ASS files..."
+msgstr "选择 ASS 文件…"
+
+#: ../src/ui/gacui/font_usage_inventory_dialog.cpp
+msgid "Choose ASS files"
+msgstr "选择 ASS 文件"
+
+#: ../src/ui/gacui/font_usage_inventory_dialog.cpp
+msgid "ASS subtitles (*.ass)|*.ass"
+msgstr "ASS 字幕 (*.ass)|*.ass"
+
+#: ../src/ui/gacui/font_usage_inventory_dialog.cpp
+msgid "Enter a non-negative whole-number threshold."
+msgstr "请输入非负整数阈值。"
+
+#: ../src/ui/gacui/font_usage_inventory_dialog.cpp
+msgid "Unsupported dropped sources were ignored."
+msgstr "已忽略不支持的拖入来源。"
+
 #: ../src/dialog_font_usage_inventory.cpp:312
 msgid "Recursive subdirectories"
 msgstr "递归子目录"

@@ -1,0 +1,26 @@
+[Script Info]
+ScriptType: v4.00+
+Title: Entry font inventory 字体 catalog
+PlayResX: 640
+PlayResY: 360
+LayoutResX: 640
+LayoutResY: 360
+YCbCr Matrix: TV.601
+ScaledBorderAndShadow: yes
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,10,11,12,1
+Style: Private,Aegisub GDI Variant Fixture,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,10,11,12,1
+Style: Unused,Inventory Unused Missing F3A89B27,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 2,0:00:01.00,0:00:02.00,Default,Arial actor,11,22,33,installed,ASCII Ready 123
+Dialogue: 4,0:00:02.00,0:00:03.00,Private,Fixture actor,17,18,19,glyphs,ABB
+Dialogue: 7,0:00:03.00,0:00:04.00,Private,Present actor,21,22,23,present,A
+Comment: 8,0:00:04.00,0:00:05.00,Unused,Comment actor,31,32,33,comment,Ignored text Ω
+Dialogue: 0,0:00:05.00,0:00:06.00,Private,Empty actor,0,0,0,empty,
+Dialogue: 1,0:00:06.00,0:00:07.00,Unused,Tags actor,1,2,3,tags,{\b1}
+Dialogue: 3,0:00:07.00,0:00:08.00,Unused,Drawing actor,4,5,6,drawing,{\p1}m 0 0 l 10 0 10 10{\p0}

@@ -66,19 +66,19 @@ std::string UsageCount(uint64_t count) {
 }
 std::string ReasonText(font_usage_inventory::Reason const& reason, font_usage_inventory::Row const& row) {
 	if (reason.code == "missing_font") return _("Not found");
-	if (reason.code == "missing_glyphs") return FormatTr("Missing glyphs: {}", font_usage_inventory::FormatMissingCodepoints(row.missing_codepoints.value()));
+	if (reason.code == "missing_glyphs") return agi::format(_("Missing glyphs: %s").c_str(), font_usage_inventory::FormatMissingCodepoints(row.missing_codepoints.value()));
 	if (reason.code == "fake_bold") return _("Warning: synthetic bold");
 	if (reason.code == "fake_italic") return _("Warning: synthetic italic");
 	if (reason.code == "ambiguous_font_match") return _("Warning: ambiguous font match");
 	if (reason.code == "low_usage") return _("Low usage");
-	return FormatTr("Warning: {}", reason.code);
+	return agi::format(_("Warning: %s").c_str(), reason.code);
 }
 std::string RowSuffix(font_usage_inventory::Row const& row) {
 	auto count = UsageCount(row.usage_count);
-	if (row.display_state == "missing_font") return FormatTr("{} · Not found", count);
-	if (row.display_state == "missing_glyphs") return FormatTr("{} · Missing glyphs", count);
-	if (row.display_state == "warning") return FormatTr("{} · Warning", count);
-	if (row.display_state == "low_usage") return FormatTr("{} · Low usage", count);
+	if (row.display_state == "missing_font") return agi::format(_("%s · Not found").c_str(), count);
+	if (row.display_state == "missing_glyphs") return agi::format(_("%s · Missing glyphs").c_str(), count);
+	if (row.display_state == "warning") return agi::format(_("%s · Warning").c_str(), count);
+	if (row.display_state == "low_usage") return agi::format(_("%s · Low usage").c_str(), count);
 	return count;
 }
 std::string Join(std::set<std::string> const& values) {
@@ -107,10 +107,10 @@ std::string RowDetails(font_usage_inventory::Row const& row, std::string const& 
 	paths.erase("");
 	sources.erase("");
 	auto text = row.display_name + "\n" + UsageCount(row.usage_count);
-	if (!reasons.empty()) text += "\n" + FormatTr("Reasons: {}", Join(reasons));
-	if (!requested.empty()) text += "\n" + FormatTr("ASS requested names: {}", Join(requested));
-	if (!matched.empty()) text += "\n" + FormatTr(provider == "gdi-dwrite" ? "GDI returned/matched names: {}" : "Matched names: {}", Join(matched));
-	if (!weights.empty()) text += "\n" + FormatTr("Matched font weights: {}", Join(weights));
+	if (!reasons.empty()) text += "\n" + agi::format(_("Reasons: %s").c_str(), Join(reasons));
+	if (!requested.empty()) text += "\n" + agi::format(_("ASS requested names: %s").c_str(), Join(requested));
+	if (!matched.empty()) text += "\n" + agi::format((provider == "gdi-dwrite" ? _("GDI returned/matched names: %s") : _("Matched names: %s")).c_str(), Join(matched));
+	if (!weights.empty()) text += "\n" + agi::format(_("Matched font weights: %s").c_str(), Join(weights));
 	if (!sources.empty()) {
 		text += "\n" + _("Sources:");
 		for (auto const& [input, lines] : sources) {
@@ -122,12 +122,12 @@ std::string RowDetails(font_usage_inventory::Row const& row, std::string const& 
 				++next;
 				while (next != lines.end() && static_cast<int64_t>(*next) == static_cast<int64_t>(last) + 1) last = *next++;
 				if (!numbers.empty()) numbers += _(", ");
-				numbers += first == last ? std::to_string(first) : FormatTr("{}–{}", first, last);
+				numbers += first == last ? std::to_string(first) : agi::format(_("%d–%d").c_str(), first, last);
 			}
-			text += " · " + FormatTr(lines.size() == 1 ? "Line {}" : "Lines {}", numbers);
+			text += agi::format(_n(" · Line %s", " · Lines %s", static_cast<unsigned long>(lines.size())).c_str(), numbers);
 		}
 	}
-	if (!paths.empty()) text += "\n" + FormatTr("Matched files: {}", Join(paths));
+	if (!paths.empty()) text += "\n" + agi::format(_("Matched files: %s").c_str(), Join(paths));
 	return text;
 }
 TextPos EndPosition(WString const& text) {

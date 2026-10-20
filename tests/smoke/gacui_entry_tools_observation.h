@@ -4,6 +4,7 @@
 #include "../../src/ui/gacui/font_usage_inventory_dialog.h"
 #include "../../src/ui/gacui/search_replace_dialog.h"
 #include "../../src/ui/gacui/search_results_dialog.h"
+#include "../../src/font_family_catalog_cache.h"
 
 #include <libaegisub/cajun/elements.h>
 #include <libaegisub/charset_conv_win.h>
@@ -39,6 +40,7 @@ inline json::Object ObserveEntryTools(EditorWindow& editor) {
 	auto target = [&](controls::GuiControl *control, std::string const& type) {
 		json::Object result;
 		result["control"] = type;
+		result["text"] = text(control->GetText());
 		result["bounds"] = bounds(control->GetBoundsComposition()->GetGlobalBounds());
 		result["enabled"] = control->GetVisuallyEnabled();
 		result["visible"] = control->GetBoundsComposition()->GetVisible();
@@ -138,6 +140,8 @@ inline json::Object ObserveEntryTools(EditorWindow& editor) {
 	auto *font_usage = editor.GetFontUsageInventoryDialog();
 	inventory["open"] = font_usage && font_usage->IsOpen();
 	if (font_usage) {
+		inventory["catalog_generation"] = static_cast<json::Integer>(font_family_catalog_cache::GetGeneration());
+		inventory["snapshot_catalog_generation"] = font_usage->Result() ? json::UnknownElement(static_cast<json::Integer>(font_usage->Result()->catalog_generation)) : json::UnknownElement(json::Null());
 		inventory["instance"] = std::to_string(reinterpret_cast<std::uintptr_t>(font_usage));
 		inventory["busy"] = font_usage->IsRunning();
 		inventory["can_copy"] = font_usage->CanCopyList();
@@ -165,8 +169,12 @@ inline json::Object ObserveEntryTools(EditorWindow& editor) {
 			for (std::size_t i = 0; i < snapshot->rows.size(); ++i) {
 				json::Object row;
 				for (bool summary : {false, true})
-					if (auto *field = font_usage->GetField(i, summary))
-						row[summary ? "summary" : "name"] = target(field, "DocumentLabel");
+					if (auto *field = font_usage->GetField(i, summary)) {
+						auto value = target(field, "DocumentLabel");
+						auto *tooltip = field->GetTooltipControl();
+						value["tooltip"] = tooltip ? text(tooltip->GetText()) : "";
+						row[summary ? "summary" : "name"] = std::move(value);
+					}
 				fields.emplace_back(std::move(row));
 			}
 		inventory["fields"] = std::move(fields);

@@ -3,6 +3,7 @@
 
 #include "gacui_entry_grid_observation.h"
 #include "gacui_entry_tools_observation.h"
+#include "gacui_entry_font_resource.h"
 
 #include "../../src/ui/gacui/composited_video_surface.h"
 #include "../../src/ui/gacui/preferences_options.h"
@@ -38,7 +39,7 @@ namespace aegisub::gacui::smoke {
 inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 								   vl::presentation::controls::GuiWindow& main_window, WorkspaceWindow& workspace,
 								   SubtitleDocument const& document, SubtitleLoader const& loader,
-								   std::string (*describe_exception)(std::exception_ptr const&)) {
+								   std::string (*describe_exception)(std::exception_ptr const&), EntryPrivateFontResource& font_resource) {
 	using namespace vl::presentation;
 	auto request_path = directory / agi::fs::PathFromString("workflow.request");
 	if (!std::filesystem::exists(request_path))
@@ -57,6 +58,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object grid_data;
 	json::Object tools_data;
 	bool observe_grid = false;
+	std::string font_action;
 	CompositedVideoFrameImage frame;
 	std::string frame_filename;
 	try {
@@ -84,7 +86,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		};
 		bool const parsed = static_cast<bool>(request >> sequence_text >> window_text);
 		if (request >> extra) {
-			observe_grid = extra == "grid";
+			observe_grid = extra == "grid" || extra == "font-add" || extra == "font-remove";
+			if (extra != "grid") font_action = extra;
 			if (!observe_grid || request >> extra)
 				throw std::runtime_error("Unknown workflow observation scope");
 		}
@@ -114,6 +117,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			throw std::runtime_error("Could not read the workflow observation desktop name");
 		desktop_name = agi::charset::ConvertW(std::wstring(desktop_text.c_str()));
 		capture_hwnd = reinterpret_cast<std::uintptr_t>(GetCapture());
+		if (!font_action.empty())
+			font_resource.Apply(font_action);
 		if (observe_grid) {
 			grid_data = ObserveEntryGrid(workspace.Editor(), document);
 			tools_data = ObserveEntryTools(workspace.Editor());
@@ -319,6 +324,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	output << R"(,"capturing":)" << (capture_hwnd ? "true" : "false") << R"(,"capture_hwnd":)" << capture_hwnd
 		   << R"(,"success":)" << (success ? "true" : "false") << R"(,"error":)";
 	agi::JsonWriter::Write(failure, output);
+	output << R"(,"font_resource":)";
+	agi::JsonWriter::Write(font_resource.Observe(), output);
 	if (success) {
 		output << R"(,"document":)";
 		agi::JsonWriter::Write(document_data, output);
@@ -341,7 +348,6 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	if (!MoveFileExW(temporary.c_str(), result_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
 		throw std::runtime_error("Could not publish the workflow observation result");
 }
-
 }
 
 #endif

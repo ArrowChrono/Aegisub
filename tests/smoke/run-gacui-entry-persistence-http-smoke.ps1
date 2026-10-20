@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$ToolsWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
@@ -8,8 +8,20 @@ $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugger).Path}
 if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
-$workerTimeout=$(if($StructuralWorkflow -or $ToolsWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$workerTimeout=$(if($StructuralWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$fontInventoryCases=@(
+    'EntryFontInventoryChineseEntrypointAndDocumentOwnership',
+    'EntryFontInventoryInstalledArialAndAbsentPrivateFontOracle',
+    'EntryFontInventoryNativeAddPublishesResolvedGlyphOracle',
+    'EntryFontInventoryNativeRemoveRetiresResolvedCatalogSnapshot',
+    'EntryFontInventoryClosedAddReopenRefreshesCatalog',
+    'EntryFontInventoryClosedRemoveReopenRefreshesCatalog',
+    'EntryFontInventoryBusyCatalogMutationRejectsOldJob',
+    'EntryFontInventoryChineseCountsReasonsStatusAndTooltip',
+    'EntryFontInventoryChineseClipboardAndSelectableSummary',
+    'EntryFontInventoryNormalExitChecksPrivateRemovalAndSources'
+)
 $toolsWorkflowCases=@(
     'EntryToolsInitialCompleteSourceAndRealModelessEntrypoints',
     'EntryToolsDiskInventoryExactOracleAndIndependentOwner',
@@ -146,6 +158,7 @@ if(!$Worker) {
     if($FoldingWorkflow) {$start.ArgumentList.Add('-FoldingWorkflow')}
     if($StructuralWorkflow) {$start.ArgumentList.Add('-StructuralWorkflow')}
     if($ToolsWorkflow) {$start.ArgumentList.Add('-ToolsWorkflow')}
+    if($FontInventoryWorkflow) {$start.ArgumentList.Add('-FontInventoryWorkflow')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
     $start.Environment['APPDATA']=Join-Path $RunDirectory 'os-profile/AppData/Roaming'
@@ -171,7 +184,7 @@ if(!$Worker) {
     Write-Output ('Entry persistence artifacts: '+[IO.Path]::GetRelativePath($repo,$RunDirectory))
     if($timedOut -or $exit -ne 0) {throw 'Real entry persistence E2E failed; inspect retained result.json and logs.'}
     $report=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
-    if($report.status -cne 'passed' -or !$report.normal_exit -or $report.launches.Count -ne $(if($GridWorkflow -or $ObservationWorkflow){1}else{2}) -or @($report.launches | Where-Object {$_.exit_code -ne 0}).Count) {throw 'The report lacks the expected completed real entry launches.'}
+    if($report.status -cne 'passed' -or !$report.normal_exit -or $report.launches.Count -ne $(if($GridWorkflow -or $ObservationWorkflow -or $FontInventoryWorkflow){1}else{2}) -or @($report.launches | Where-Object {$_.exit_code -ne 0}).Count) {throw 'The report lacks the expected completed real entry launches.'}
     if($ObservationWorkflow) {
         $expected=@(
             'EntryObservationFirstPreferencesReadyAcceptsImmediateOk',
@@ -201,6 +214,14 @@ if(!$Worker) {
         )
         if($report.scenario -cne 'real-entry-grid-workflow' -or $report.assertions -isnot [array] -or
             ($report.assertions -join "`n") -cne ($expected -join "`n") -or $report.failures -isnot [array] -or $report.failures.Count -ne 0) {throw 'Grid workflow lacks its exact ordered cases and explicit empty failure inventory.'}
+    }
+    if($FontInventoryWorkflow) {
+        if($report.scenario -cne 'real-entry-font-inventory' -or $report.assertions -isnot [array] -or
+            ($report.assertions -join "`n") -cne ($fontInventoryCases -join "`n") -or
+            $report.failures -isnot [array] -or $report.failures.Count -ne 0 -or
+            $report.launches -isnot [array] -or $report.launches.Count -ne 1 -or
+            $report.launches[0].phase -cne 'font-inventory' -or $report.launches[0].exit_code -isnot [long] -or $report.launches[0].exit_code -ne 0 -or
+            $report.launches[0].process_id -isnot [long] -or $report.launches[0].process_id -le 0) {throw 'Font inventory workflow lacks its exact cases, empty failures or owned normal exit.'}
     }
     if($ToolsWorkflow) {
         if($report.scenario -cne 'real-entry-tools-workflow' -or $report.assertions -isnot [array] -or
@@ -321,6 +342,13 @@ $guard=@'
         long handle=ValidateOwnedWindow(handleValue);
         if(PostMessageW(new IntPtr(handle),0x10,UIntPtr.Zero,IntPtr.Zero)==0) throw new Win32Exception(Marshal.GetLastWin32Error());
     }
+    public void NotifyFontChangeOwnedWindow(long handleValue) {
+        var handle=new IntPtr(ValidateOwnedWindow(handleValue));
+        UIntPtr result;
+        if(SendMessageTimeoutW(handle,0x1D,UIntPtr.Zero,IntPtr.Zero,0x22,2000,out result)==IntPtr.Zero)
+            throw new TimeoutException("Owned font-change notification exceeded two seconds or failed");
+        ValidateOwnedWindow(handleValue);
+    }
     public void CloseEntryWindow(string opaqueWindowId) { CloseOwnedWindow(ValidateEntryWindow(opaqueWindowId)); }
     [DllImport("user32.dll", ExactSpelling=true, SetLastError=true)]
     static extern uint GetDpiForWindow(IntPtr window);
@@ -426,7 +454,7 @@ $startupObserver=@'
         public List<StartupState> native_states=new List<StartupState>();
         public string error;
     }
-    public static StartupReadiness WaitForStartup(IntPtr desktop, System.Diagnostics.Process process, long totalRemainingMs) {
+    public static StartupReadiness WaitForStartup(IntPtr desktop, System.Diagnostics.Process process, long totalRemainingMs, string modalTitle="Automation", string readyTitle="AegisubGac | No document") {
         var result=new StartupReadiness {process_id=(uint)process.Id};
         var watch=System.Diagnostics.Stopwatch.StartNew();
         string previous="";
@@ -456,7 +484,7 @@ $startupObserver=@'
                 if(current!=previous) {result.native_states.Add(new StartupState {elapsed_ms=watch.ElapsedMilliseconds,windows=tops.ToArray()});previous=current;}
                 if(mains.Count==1) {
                     var main=mains[0];
-                    foreach(var modal in tops.FindAll(w=>w.Class=="VczhWindow" && w.Visible && w.Text=="Automation")) {
+                    foreach(var modal in tops.FindAll(w=>w.Class=="VczhWindow" && w.Visible && w.Text==modalTitle)) {
                         var seen=result.modals.Find(m=>m.hwnd==modal.Handle);
                         if(modal.Owner!=main.Handle) {
                             if(seen==null) throw new InvalidOperationException("Unverified Automation modal owner is not the actual owned main window");
@@ -471,7 +499,7 @@ $startupObserver=@'
                         if(!seen.seen_closed && !tops.Exists(w=>w.Handle==seen.hwnd && w.Visible)) {seen.seen_closed=true;seen.closed_ms=watch.ElapsedMilliseconds;}
                     }
                     if(result.modals.Count>2) throw new InvalidOperationException("More than two distinct Automation startup modal windows observed");
-                    if(result.modals.Count==2 && result.modals.TrueForAll(m=>m.seen_closed) && main.Enabled && main.Text=="AegisubGac | No document" && tops.Count==1) {result.owner=main;break;}
+                    if(result.modals.Count==2 && result.modals.TrueForAll(m=>m.seen_closed) && main.Enabled && main.Text==readyTitle && tops.Count==1) {result.owner=main;break;}
                 }
                 System.Threading.Thread.Sleep(1);
             }
@@ -533,6 +561,14 @@ if($StructuralWorkflow) {
 if($ToolsWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_tools_workflow_http_scenario.ps1')
     $result.scenario='real-entry-tools-workflow'
+}
+if($FontInventoryWorkflow) {
+    $fontDirectory=Join-Path $outputPath 'profile/artifacts/font-catalog'
+    $null=New-Item -ItemType Directory -Path $fontDirectory -Force
+    Copy-Item -LiteralPath (Join-Path $repo 'tests/fixtures/gdi-fonts/regular.ttf') -Destination (Join-Path $fontDirectory 'regular.ttf')
+    [ordered]@{file='profile/artifacts/font-catalog/regular.ttf';sha256=(Get-FileHash -LiteralPath (Join-Path $fontDirectory 'regular.ttf') -Algorithm SHA256).Hash;registration='FR_PRIVATE';system_install=$false;family='Aegisub GDI Variant Fixture';cmap=@(32,65);known_missing_codepoints=@(66)}|ConvertTo-Json|Set-Content (Join-Path $outputPath 'font-manifest.json') -Encoding utf8NoBOM
+    . (Join-Path $repo 'tests/smoke/gacui_entry_font_inventory_http_scenario.ps1')
+    $result.scenario='real-entry-font-inventory'
 }
 . (Join-Path $repo 'tests/smoke/gacui_entry_failure_diagnostics.ps1')
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}

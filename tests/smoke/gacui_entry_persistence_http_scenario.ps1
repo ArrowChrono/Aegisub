@@ -29,7 +29,7 @@ function Entry-Request([string]$Operation,[string]$WindowId='',[string]$Command=
     } finally {if($response) {$response.Dispose()}}
 }
 function Entry-Tree {return (Entry-Request 'Controls') | ConvertFrom-Json}
-function Entry-SubmitWorkflowObservation([long]$Sequence,[string]$WindowId,[switch]$Grid) {
+function Entry-SubmitWorkflowObservation([long]$Sequence,[string]$WindowId,[switch]$Grid,[ValidateSet('','font-add','font-remove')][string]$FontAction='') {
     $directory=Join-Path $outputPath 'profile/artifacts'
     $temporary=Join-Path $directory 'workflow.request.tmp';$request=Join-Path $directory 'workflow.request';$response=Join-Path $directory 'workflow.result'
     if((Test-Path -LiteralPath $request) -or (Test-Path -LiteralPath $temporary)) {throw 'Previous workflow observation request was not consumed.'}
@@ -46,7 +46,8 @@ function Entry-SubmitWorkflowObservation([long]$Sequence,[string]$WindowId,[swit
     $resultPresent=Test-Path -LiteralPath $response
     [ordered]@{request_sequence=$Sequence;retired_sequence=$retired;retired_process_id=$retiredProcess;retired_owner_exited=$retiredExited;process_id=$session.Process.Id;window_id=$WindowId;result_exists_before_request=$resultPresent}|ConvertTo-Json -Compress|Add-Content (Join-Path $outputPath 'workflow-handoffs.jsonl') -Encoding utf8NoBOM
     if($resultPresent) {throw 'Workflow result ownership was not handed back before the next request.'}
-    $scope=if($Grid){' grid'}else{''}
+    if($Grid -and $FontAction) {throw 'Font actions and the grid scope must be requested separately.'}
+    $scope=if($FontAction){' '+$FontAction}elseif($Grid){' grid'}else{''}
     [IO.File]::WriteAllText($temporary,"$Sequence $WindowId$scope")
     [IO.File]::Move($temporary,$request)
 }
@@ -409,11 +410,11 @@ function Entry-Fonts($Tree,[int]$Size,[string]$Body) {
     $rows=@(Entry-Nodes $window | Where-Object {(Entry-NodeText $_.node) -ceq $Body -and $_.node.element -cmatch ('^Label:#[0-9A-Fa-f]{8},[^,]*,'+[string]$Size+'(?:,Ellipse)?$')})
     if(!$rows.Count) {throw 'A real rendered subtitle-grid row did not consume the configured font size.'}
 }
-function Entry-Start([string]$Phase) {
+function Entry-Start([string]$Phase,[string]$AutomationTitle='Automation',[string]$ReadyTitle='AegisubGac | No document') {
     $script:phase=$Phase
     $executableHash=(Get-FileHash -Algorithm SHA256 -LiteralPath $executablePath).Hash
     $script:session=[ResizeProbeDesktop]::new($executablePath,[string[]]@('--profile-dir',(Join-Path $outputPath 'profile'),'--automation-port',[string]$Port),$outputPath)
-    $startup=[AttachmentShellInput]::WaitForStartup($session.OwnedDesktopHandle,$session.Process,($workerTimeout*1000-$watch.ElapsedMilliseconds))
+    $startup=[AttachmentShellInput]::WaitForStartup($session.OwnedDesktopHandle,$session.Process,($workerTimeout*1000-$watch.ElapsedMilliseconds),$AutomationTitle,$ReadyTitle)
     $startup | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath ('startup-'+$phase+'-native.json')) -Encoding utf8NoBOM
     if($startup.error) {throw $startup.error}
     Check-Process
