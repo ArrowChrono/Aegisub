@@ -5,6 +5,9 @@ add_library(aegisub_gacui_host STATIC
     row_clipboard.cpp
     paste_over_dialog.cpp
     subtitle_document.cpp
+    subtitle_document_recombine.cpp
+    subtitle_document_direct_timing.cpp
+    editor_window_direct_timing.cpp
     subtitle_document_visual_edit.cpp
     discord_presence_session.cpp
     periodic_autosave.cpp

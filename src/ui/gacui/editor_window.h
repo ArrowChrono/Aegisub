@@ -494,6 +494,9 @@ class EditorWindow {
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
 	bool JoinSelectedLines(subtitle_edit_ops::JoinMode mode);
+	bool RecombineSelectedLines();
+	[[nodiscard]] bool CanAdjoinSelection() const;
+	bool AdjoinSelection(bool set_start);
 	bool SwapSelectedLines();
 	bool SplitSelectedLinesByWhitespace();
 	bool SelectAllLines();

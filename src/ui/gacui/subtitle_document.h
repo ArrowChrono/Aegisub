@@ -359,6 +359,9 @@ class SubtitleDocument {
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
 	bool JoinSelectedLines(subtitle_edit_ops::JoinMode mode);
+	bool RecombineSelectedLines();
+	[[nodiscard]] bool CanAdjoinSelection() const;
+	bool AdjoinSelection(bool set_start);
 	bool SplitSelectedLinesByWhitespace();
 	// Clipboard transport belongs to the host. Copy has no history/content
 	// effects; Paste inserts before active, or at end of a loaded empty file.

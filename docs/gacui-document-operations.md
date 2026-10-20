@@ -15,7 +15,8 @@ additional Text, Stripped Text, raw-length and rendered-character-count keys.
 All four Join modes (concatenate, keep first, karaoke and ASS line breaks),
 Swap, whole-document row Select All and Unicode-whitespace split now use the
 existing source identities, shared helpers, history and folding owner through
-real default Subtitle menu entries. Frame/cursor splits and Recombine remain
+real default Subtitle menu entries. Recombine is now delivered in the separate
+[Recombine/direct-timing workflow](gacui-recombine-timing-workflow.md). Frame/cursor splits remain
 missing Gac commands. Selection history and wx return-anchor behavior
 are separate older gaps; the live Shift-selection anchor described below does
 not implement them. [Folded grid](gacui-folded-grid.md) is implemented by

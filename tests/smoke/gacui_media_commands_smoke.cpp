@@ -774,7 +774,7 @@ void MediaSmoke::EditorMenus() {
 		view_owner = dynamic_cast<WorkspaceLayout *>(control);
 	Require(view_owner, "XML editor menu inventory has no generated workspace view");
 	auto const view = view_owner->GetMenuView();
-	Require(view.editor_items.size() == 67 && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options") && view.editor_items.contains("tool/export") && view.editor_items.contains("tool/font_portability_audit") && view.editor_items.contains("app/log") && view.editor_items.contains("tool/translation_assistant") && view.editor_items.contains("tool/resampleres") && view.editor_items.contains("subtitle/spellcheck") && view.editor_items.contains("time/shift") && view.editor_items.contains("time/snap/scene") && view.editor_items.contains("time/frame/current"), "XML editor menu view lost its bound command inventory: " + std::to_string(view.editor_items.size()));
+	Require(view.editor_items.size() == 70 && view.editor_items.contains("edit/line/recombine") && view.editor_items.contains("time/continuous/start") && view.editor_items.contains("time/continuous/end") && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options") && view.editor_items.contains("tool/export") && view.editor_items.contains("tool/font_portability_audit") && view.editor_items.contains("app/log") && view.editor_items.contains("tool/translation_assistant") && view.editor_items.contains("tool/resampleres") && view.editor_items.contains("subtitle/spellcheck") && view.editor_items.contains("time/shift") && view.editor_items.contains("time/snap/scene") && view.editor_items.contains("time/frame/current"), "XML editor menu view lost its bound command inventory: " + std::to_string(view.editor_items.size()));
 	for (auto const& [command, item] : view.editor_items)
 		Require(Commands().GetMenuItem(command) == item, "An XML editor menu command is bound to the wrong generated control");
 	std::ofstream layout("editor-menu-layout.tsv");
@@ -792,18 +792,20 @@ void MediaSmoke::EditorMenus() {
 			if (!item)
 				continue;
 			auto const bound = std::ranges::find_if(view.editor_items, [item](auto const& entry) { return entry.second == item; });
-			bool const registered = bound != view.editor_items.end();
+			auto const media_bound = std::ranges::find_if(view.media_items, [item](auto const& entry) { return entry.second == item; });
+			bool const registered = bound != view.editor_items.end() || media_bound != view.media_items.end();
 			bool const group = item->GetToolstripSubMenu() != nullptr;
 			if (registered) {
-				auto const state = Editor().QueryCommand(bound->first);
+				auto const state = bound != view.editor_items.end() ? Editor().QueryCommand(bound->first) : Commands().QueryCommand(media_bound->first);
 				Require(state.exists && item->GetEnabled() == state.enabled, "An XML editor menu leaf disagrees with its live command guard");
 			}
 			else if (!group)
 				Require(!item->GetEnabled(), "An unimplemented XML editor menu leaf was enabled");
 			auto const bounds = item->GetBoundsComposition()->GetGlobalBounds();
 			layout << FromGac(root->GetText()) << '\t' << FromGac(item->GetText()) << '\t' << FromGac(item->GetAlt()) << '\t'
-				   << FromGac(item->GetShortcutText()) << '\t' << (registered ? bound->first : group ? "group"
-																									 : "unbound")
+				   << FromGac(item->GetShortcutText()) << '\t' << (bound != view.editor_items.end() ? bound->first : media_bound != view.media_items.end() ? media_bound->first
+																												 : group                                   ? "group"
+																																						   : "unbound")
 				   << '\t' << item->GetEnabled() << '\t'
 				   << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';
 			if (!item->GetEnabled()) {
@@ -1753,7 +1755,7 @@ void MediaSmoke::XmlMediaMenus() {
 			}
 		}
 	};
-	for (auto const& [name, root] : {std::pair{"Audio", Commands().GetMenuButton(true)}, {"Video", Commands().GetMenuButton(false)}, {"View", Commands().GetViewMenuButton()}, {"Help", Commands().GetHelpMenuButton()}}) {
+	for (auto const& [name, root] : {std::pair{"Audio", Commands().GetMenuButton(true)}, {"Video", Commands().GetMenuButton(false)}, {"View", Commands().GetViewMenuButton()}, {"Help", Commands().GetHelpMenuButton()}, {"Timing", view.top_level.at("Timing")}}) {
 		Click(root);
 		root->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
 		smoke::CaptureWindow(*root->GetToolstripSubMenu(), std::string("media-menu-") + name + ".bmp");

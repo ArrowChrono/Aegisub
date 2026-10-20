@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../src/ui/gacui/editor_window.h"
+#include "../../src/ui/gacui/workspace_media_commands.h"
 #include "../../src/ui/gacui/subtitle_grid.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/options.h"
@@ -19,7 +20,7 @@
 
 namespace aegisub::gacui::smoke {
 
-inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument const& document) {
+inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument const& document, WorkspaceMediaCommands const& media_commands) {
 	using namespace vl::presentation;
 	auto *grid = editor.GetGrid();
 	if (!grid)
@@ -186,9 +187,12 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	result["folding"] = std::move(folding);
 	json::Object commands;
 	for (auto const *name : {"grid/fold/create", "grid/fold/toggle", "grid/fold/expand", "grid/fold/collapse", "grid/fold/clear", "grid/fold/expand/all", "grid/fold/collapse/all", "grid/fold/clear/all",
-							 "edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks",
+							 "time/continuous/start", "time/continuous/end", "time/lead/both",
+							 "edit/line/recombine", "edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks",
 							 "grid/swap", "subtitle/select/all", "edit/line/split/by_whitespace"}) {
-		auto const state = editor.QueryCommand(name);
+		auto state = editor.QueryCommand(name);
+		if (!state.exists)
+			state = media_commands.QueryCommand(name);
 		json::Object command;
 		command["exists"] = state.exists;
 		command["enabled"] = state.enabled;
@@ -206,6 +210,7 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	field("actor", editor.GetActorEditor());
 	field("style", editor.GetStyleCombo());
 	field("body", editor.GetTextEditor());
+	field("start", editor.GetStartEditor());
 	field("end", editor.GetEndEditor());
 	result["fields"] = std::move(fields);
 	return result;

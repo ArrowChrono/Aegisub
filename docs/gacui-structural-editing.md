@@ -234,7 +234,9 @@ cross-application clipboard are not signed off. Invalid native timing and all
 seven availability guards are covered; the exhaustive new direct-method,
 loading and blocked-owner matrix is not.
 
-Recombine, direct adjoin/continuous timing, lead-both, cursor/frame/karaoke
+Recombine, direct adjoin/continuous timing and lead-both now have the separate
+[combined native acceptance](gacui-recombine-timing-workflow.md); they are not
+retroactively covered by this older scene. Cursor/frame/karaoke
 splits, independent selection history and new sort keys remain separate gaps.
 Normal Save/reopen here does not close the retained Save As/HTTP-stall or
 Win32 1175 investigations. No dedicated exhausted diagnostic budget was reused.

@@ -1,3 +1,5 @@
+#include "gacui_recombine_checks.h"
+#include "gacui_direct_timing_checks.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -1580,6 +1582,8 @@ void DocumentOpsSmoke::Run() {
 			ModelMove();
 			ModelSort();
 			ModelJoin();
+			RunRecombineModelChecks([this](char const *name) { Pass(name); });
+			RunDirectTimingModelChecks([this](char const *name) { Pass(name); });
 			ModelSwap();
 			ModelSelectAll();
 			ModelWhitespaceSplit();

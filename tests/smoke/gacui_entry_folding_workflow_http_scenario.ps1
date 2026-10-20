@@ -63,7 +63,7 @@ function Folding-Check($Sample,$Events,$Groups,[int[]]$UnrelatedRows,[int]$Activ
     $hasGutter=$Show -and $Groups.Count -gt 0
     if($f.show_column -ne $Show -or ($hasGutter -and $f.gutter_width -le 0) -or (!$hasGutter -and $f.gutter_width -ne 0) -or
         $s.document.active_row -ne $Active -or ($s.document.selected_rows -join ',') -cne ($Selected -join ',') -or $g.anchor_row -ne $Anchor) {throw 'Gutter allocation or source selection/active/anchor differs from its independent oracle.'}
-    $titles=@('Line','Layer','Start','End','CPS','Style','Actor','Text')
+    $titles=if($script:foldingColumnTitles){$script:foldingColumnTitles}else{@('Line','Layer','Start','End','CPS','Style','Actor','Text')}
     if($g.columns.Count -ne 8 -or ($g.columns.title -join ',') -cne ($titles -join ',')) {throw 'Folding changed the eight content-column schema.'}
     foreach($row in $g.rows) {
         if($row.display_index -lt 0 -or $row.display_index -ge $visible.Count -or $row.index -ne $visible[$row.display_index] -or

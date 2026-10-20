@@ -55,6 +55,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object document_data;
 	json::Object ass_data;
 	json::Object video_data;
+	json::Object audio_data;
 	json::Object grid_data;
 	json::Object tools_data;
 	bool observe_grid = false;
@@ -120,7 +121,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		if (!font_action.empty())
 			font_resource.Apply(font_action);
 		if (observe_grid) {
-			grid_data = ObserveEntryGrid(workspace.Editor(), document);
+			grid_data = ObserveEntryGrid(workspace.Editor(), document, workspace.MediaCommands());
 			tools_data = ObserveEntryTools(workspace.Editor());
 		}
 
@@ -193,6 +194,15 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			ass_data["project_properties"] = std::move(project);
 		}
 
+		auto const& audio_state = workspace.Audio().Snapshot();
+		audio_data["loaded"] = audio_state.loaded;
+		audio_data["opening"] = audio_state.opening;
+		audio_data["path"] = agi::fs::PathToString(audio_state.path);
+		audio_data["source_generation"] = static_cast<json::Integer>(audio_state.source_generation);
+		audio_data["open_revision"] = static_cast<json::Integer>(audio_state.open_revision);
+		audio_data["selected_provider"] = audio_state.selected_provider;
+		audio_data["sample_rate"] = audio_state.sample_rate;
+		audio_data["total_samples"] = static_cast<json::Integer>(audio_state.total_samples);
 		auto& video = workspace.Video();
 		auto const& state = video.Snapshot();
 		auto const surface = video.DebugSurfaceSnapshot();
@@ -339,6 +349,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		}
 		output << R"(,"video":)";
 		agi::JsonWriter::Write(video_data, output);
+		output << R"(,"audio":)";
+		agi::JsonWriter::Write(audio_data, output);
 	}
 	output << "}\n";
 	output.close();

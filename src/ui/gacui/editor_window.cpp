@@ -552,6 +552,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	RegisterCommand("edit/line/join/keep_first", nullptr, [this] { JoinSelectedLines(subtitle_edit_ops::JoinMode::KeepFirst); }, true);
 	RegisterCommand("edit/line/join/as_karaoke", nullptr, [this] { JoinSelectedLines(subtitle_edit_ops::JoinMode::Karaoke); }, true);
 	RegisterCommand("edit/line/join/with_line_breaks", nullptr, [this] { JoinSelectedLines(subtitle_edit_ops::JoinMode::WithLineBreaks); }, true);
+	RegisterCommand("time/continuous/start", nullptr, [this] { AdjoinSelection(true); }, true);
+	RegisterCommand("time/continuous/end", nullptr, [this] { AdjoinSelection(false); }, true);
+	RegisterCommand("edit/line/recombine", nullptr, [this] { RecombineSelectedLines(); }, true);
 	RegisterCommand("grid/swap", nullptr, [this] { SwapSelectedLines(); }, true);
 	RegisterCommand("edit/line/split/by_whitespace", nullptr, [this] { SplitSelectedLinesByWhitespace(); }, true);
 	RegisterCommand("subtitle/select/all", nullptr, [this] { SelectAllLines(); }, true);
@@ -559,6 +562,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	SetCommandDisplayName("edit/line/join/keep_first", Tr("Keep First"));
 	SetCommandDisplayName("edit/line/join/as_karaoke", Tr("As Karaoke"));
 	SetCommandDisplayName("edit/line/join/with_line_breaks", Tr("Join with \\N"));
+	SetCommandDisplayName("time/continuous/start", Tr("Change Start"));
+	SetCommandDisplayName("time/continuous/end", Tr("Change End"));
+	SetCommandDisplayName("edit/line/recombine", Tr("Recombine Lines"));
 	SetCommandDisplayName("grid/swap", Tr("Swap Lines"));
 	SetCommandDisplayName("edit/line/split/by_whitespace", Tr("Split lines by whitespace"));
 	SetCommandDisplayName("subtitle/select/all", Tr("Select All"));
@@ -1617,6 +1623,9 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("edit/line/duplicate").enabled = flag(row_operations && !selected.empty());
 	for (auto const *name : {"edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks"})
 		commands.at(name).enabled = flag(row_operations && selected.size() > 1);
+	for (auto const *name : {"time/continuous/start", "time/continuous/end"})
+		commands.at(name).enabled = flag(row_operations && document.CanAdjoinSelection());
+	commands.at("edit/line/recombine").enabled = flag(row_operations && selected.size() > 1);
 	commands.at("grid/swap").enabled = flag(row_operations && selected.size() == 2);
 	commands.at("edit/line/split/by_whitespace").enabled = flag(row_operations && !selected.empty());
 	commands.at("subtitle/select/all").enabled = flag(row_operations && document.RowCount() > 0);
@@ -2513,6 +2522,14 @@ bool EditorWindow::JoinSelectedLines(subtitle_edit_ops::JoinMode mode) {
 	if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput() || !document.JoinSelectedLines(mode))
 		return false;
 	SetActivity(Tr("Joined selected lines. Undo restores the lines and selection."));
+	RefreshRows(document.SourceToDisplayRow(document.ActiveRow()) >= 0);
+	return true;
+}
+
+bool EditorWindow::RecombineSelectedLines() {
+	if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput() || !document.RecombineSelectedLines())
+		return false;
+	SetActivity(Tr("Recombine Lines"));
 	RefreshRows(document.SourceToDisplayRow(document.ActiveRow()) >= 0);
 	return true;
 }

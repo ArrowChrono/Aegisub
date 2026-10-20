@@ -285,6 +285,9 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("audio/commit/default"), "audio/commit/default", [this] { this->editor.CommitTiming(); this->editor.NavigateTiming(1, true); }, can_time);
 		BindItem(menu_view.media_items.at("time/next"), "time/next", [this] { this->editor.NavigateTiming(1); }, can_time, true);
 		BindItem(menu_view.media_items.at("time/prev"), "time/prev", [this] { this->editor.NavigateTiming(-1); }, can_time, true);
+		BindItem(menu_view.media_items.at("time/lead/both"), "time/lead/both", [this] {
+			AdjustTiming(-OPT_GET("Audio/Lead/IN")->GetInt(), 0);
+			AdjustTiming(0, OPT_GET("Audio/Lead/OUT")->GetInt()); }, can_time);
 		BindItem(menu_view.media_items.at("time/lead/in"), "time/lead/in", [this] { AdjustTiming(-OPT_GET("Audio/Lead/IN")->GetInt(), 0); }, can_time);
 		BindItem(menu_view.media_items.at("time/lead/out"), "time/lead/out", [this] { AdjustTiming(0, OPT_GET("Audio/Lead/OUT")->GetInt()); }, can_time);
 		for (int direction : {-1, 1}) {
