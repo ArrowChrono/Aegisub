@@ -99,6 +99,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
     <Instance name="WorkspaceLayoutResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WorkspaceLayout">
         <ref.Members><![CDATA[
+          prop MenuMarkerForeground : Color = cast Color "#00000000" {}
+          prop MenuMarkerDisabled : Color = cast Color "#00000000" {}
+          prop ToolbarSeparator : Color = cast Color "#00000000" {}
+          prop SplitterColor : Color = cast Color "#00000000" {}
           static func DefaultLocalize(text:string):string { return text; }
           var localize : func(string):string = DefaultLocalize;
 func GetLocalize() : func(string):string { return localize; }
@@ -302,7 +306,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="mediaVideoDetach" Text-bind="self.Localize(&quot;Detach Video&quot;)" Alt="D" AutoSelection="false" Enabled="false">
                         <Bounds ref.Name="mediaVideoDetachMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoDetach.Selected">
                           <SolidLabel Text="✓" Font-bind="mediaVideoDetach.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaVideoDetach.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaVideoDetach.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
@@ -311,21 +315,21 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           <MenuItemButton ref.Name="mediaVideoZoom50" Text="50%" Alt="5" AutoSelection="false" Enabled="false">
                             <Bounds ref.Name="mediaVideoZoom50Mark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoZoom50.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoZoom50.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaVideoZoom50.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaVideoZoom50.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaVideoZoom100" Text="100%" Alt="1" AutoSelection="false" Enabled="false">
                             <Bounds ref.Name="mediaVideoZoom100Mark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoZoom100.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoZoom100.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaVideoZoom100.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaVideoZoom100.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaVideoZoom200" Text="200%" Alt="2" AutoSelection="false" Enabled="false">
                             <Bounds ref.Name="mediaVideoZoom200Mark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoZoom200.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoZoom200.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaVideoZoom200.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaVideoZoom200.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
@@ -334,7 +338,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="mediaVideoScaleWithDpi" Text-bind="self.Localize(&quot;Scale video with monitor DPI&quot;)" Alt="" AutoSelection="false" Enabled="false">
                         <Bounds ref.Name="mediaVideoScaleWithDpiMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoScaleWithDpi.Selected">
                           <SolidLabel Text="✓" Font-bind="mediaVideoScaleWithDpi.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaVideoScaleWithDpi.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaVideoScaleWithDpi.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
@@ -343,35 +347,35 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           <MenuItemButton ref.Name="mediaVideoAspectDefault" Text-bind="self.Localize(&quot;Default&quot;)" Alt="D" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectDefault.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectDefault.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectDefault.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaVideoAspectDefault.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaVideoAspectFull" Text-bind="self.Localize(&quot;Fullscreen (4:3)&quot;)" Alt="F" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectFull.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectFull.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectFull.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaVideoAspectFull.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaVideoAspectWide" Text-bind="self.Localize(&quot;Widescreen (16:9)&quot;)" Alt="W" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectWide.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectWide.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectWide.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaVideoAspectWide.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaVideoAspectCinematic" Text-bind="self.Localize(&quot;Cinematic (2.35)&quot;)" Alt="C" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectCinematic.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectCinematic.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectCinematic.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaVideoAspectCinematic.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaVideoAspectCustom" Text-bind="self.Localize(&quot;Custom...&quot;)" Alt="U" AutoSelection="false">
                             <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoAspectCustom.Selected">
                               <SolidLabel Text="●" Font-bind="mediaVideoAspectCustom.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaVideoAspectCustom.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaVideoAspectCustom.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
@@ -380,7 +384,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="mediaVideoOverscan" Text-bind="self.Localize(&quot;Show Overscan Mask&quot;)" Alt="O" AutoSelection="false" Enabled="false">
                         <Bounds ref.Name="mediaVideoOverscanMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoOverscan.Selected">
                           <SolidLabel Text="✓" Font-bind="mediaVideoOverscan.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaVideoOverscan.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaVideoOverscan.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
@@ -449,35 +453,35 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           <MenuItemButton ref.Name="mediaAudioOptAutocommit" Text-bind="self.Localize(&quot;Automatically commit timing&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAudioOptAutocommitMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptAutocommit.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAudioOptAutocommit.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaAudioOptAutocommit.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaAudioOptAutocommit.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaAudioOptAutonext" Text-bind="self.Localize(&quot;Next line on commit&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAudioOptAutonextMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptAutonext.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAudioOptAutonext.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaAudioOptAutonext.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaAudioOptAutonext.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaAudioOptAutoscroll" Text-bind="self.Localize(&quot;Auto scroll to selection&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAudioOptAutoscrollMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptAutoscroll.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAudioOptAutoscroll.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaAudioOptAutoscroll.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaAudioOptAutoscroll.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaAudioOptVerticalLink" Text-bind="self.Localize(&quot;Link amplitude and volume&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAudioOptVerticalLinkMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptVerticalLink.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAudioOptVerticalLink.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaAudioOptVerticalLink.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaAudioOptVerticalLink.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaAppToggleGlobalHotkeys" Text-bind="self.Localize(&quot;Enable timing hotkeys in other panels&quot;)" Alt="" AutoSelection="false">
                             <Bounds ref.Name="mediaAppToggleGlobalHotkeysMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppToggleGlobalHotkeys.Selected">
                               <SolidLabel Text="✓" Font-bind="mediaAppToggleGlobalHotkeys.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <att.Color-bind><![CDATA[cast Color (mediaAppToggleGlobalHotkeys.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                                <att.Color-bind><![CDATA[mediaAppToggleGlobalHotkeys.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
                           </MenuItemButton>
@@ -493,14 +497,14 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="mediaAudioViewSpectrum" Text-bind="self.Localize(&quot;Spectrum display&quot;)" Alt="P" AutoSelection="false">
                         <Bounds ref.Name="mediaAudioViewSpectrumMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioViewSpectrum.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAudioViewSpectrum.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaAudioViewSpectrum.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaAudioViewSpectrum.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
                       <MenuItemButton ref.Name="mediaAudioViewWaveform" Text-bind="self.Localize(&quot;Waveform display&quot;)" Alt="W" AutoSelection="false">
                         <Bounds ref.Name="mediaAudioViewWaveformMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioViewWaveform.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAudioViewWaveform.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaAudioViewWaveform.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaAudioViewWaveform.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
@@ -509,7 +513,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="mediaAudioOptSpectrum" Text-bind="self.Localize(&quot;Toggle spectrum&quot;)" Alt="T" AutoSelection="false">
                         <Bounds ref.Name="mediaAudioOptSpectrumMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAudioOptSpectrum.Selected">
                           <SolidLabel Text="✓" Font-bind="mediaAudioOptSpectrum.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaAudioOptSpectrum.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaAudioOptSpectrum.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
@@ -532,28 +536,28 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="mediaAppDisplaySubs" Text-bind="self.Localize(&quot;Subtitles only&quot;)" Alt="S" AutoSelection="false">
                         <Bounds ref.Name="mediaAppDisplaySubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplaySubs.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplaySubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaAppDisplaySubs.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaAppDisplaySubs.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
                       <MenuItemButton ref.Name="mediaAppDisplayAudioSubs" Text-bind="self.Localize(&quot;Audio and subtitles&quot;)" Alt="A" AutoSelection="false">
                         <Bounds ref.Name="mediaAppDisplayAudioSubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayAudioSubs.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplayAudioSubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaAppDisplayAudioSubs.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaAppDisplayAudioSubs.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
                       <MenuItemButton ref.Name="mediaAppDisplayVideoSubs" Text-bind="self.Localize(&quot;Video and subtitles&quot;)" Alt="V" AutoSelection="false">
                         <Bounds ref.Name="mediaAppDisplayVideoSubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayVideoSubs.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplayVideoSubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaAppDisplayVideoSubs.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaAppDisplayVideoSubs.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
                       <MenuItemButton ref.Name="mediaAppDisplayFull" Text-bind="self.Localize(&quot;Video, audio and subtitles&quot;)" Alt="F" AutoSelection="false">
                         <Bounds ref.Name="mediaAppDisplayFullMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplayFull.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplayFull.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <att.Color-bind><![CDATA[cast Color (mediaAppDisplayFull.VisuallyEnabled ? "#F1F1F1" : "#6D6D6D")]]></att.Color-bind>
+                            <att.Color-bind><![CDATA[mediaAppDisplayFull.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                           </SolidLabel>
                         </Bounds>
                       </MenuItemButton>
@@ -614,7 +618,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     </Button>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
-                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
                     <Button ref.Name="mainButton3" Enabled="false" TooltipWidth="300">
@@ -672,7 +676,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     </Button>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
-                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
                     <Button ref.Name="mainButton8" Enabled="true" TooltipWidth="300">
@@ -741,7 +745,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     </Button>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
-                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
                     <Button ref.Name="mainButton14" Enabled="false" TooltipWidth="300">
@@ -788,7 +792,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     </Button>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
-                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
                     <Button ref.Name="mainButton18" Enabled="false" TooltipWidth="300">
@@ -802,7 +806,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     </Button>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
-                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
                     <Button ref.Name="mainButton19" Enabled="false" TooltipWidth="300">
@@ -816,7 +820,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     </Button>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
-                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
                     <Button ref.Name="mainButton20" Enabled="false" TooltipWidth="300">
@@ -896,7 +900,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     </Button>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
-                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color="#A0A0A0"/></Bounds>
+                    <Bounds AlignmentToParent="left:2 top:3 right:3 bottom:3"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
                   </FlowItem>
                   <FlowItem FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="LimitToElementAndChildren">
                     <Button ref.Name="mainButton27" Enabled="false" TooltipWidth="300">
@@ -930,7 +934,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                   <CellOption>composeType:Percentage percentage:1.0</CellOption>
                 </att.Rows>
                 <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
-                <RowSplitter ref.Name="mainSplitter" RowsToTheTop="1"><SolidBackground Color="#606060"/></RowSplitter>
+                <RowSplitter ref.Name="mainSplitter" RowsToTheTop="1"><SolidBackground Color-bind="self.SplitterColor"/></RowSplitter>
                 <Cell Site="row:0 column:0">
                   <Table ref.Name="mediaTable" BorderVisible="false" CellPadding="6" AlignmentToParent="left:0 top:0 right:0 bottom:0">
                     <att.Rows><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Rows>
@@ -938,7 +942,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <CellOption>composeType:Absolute absolute:400</CellOption>
                       <CellOption>composeType:Percentage percentage:1.0</CellOption>
                     </att.Columns>
-                    <ColumnSplitter ref.Name="videoSplitter" ColumnsToTheLeft="1"><SolidBackground Color="#606060"/></ColumnSplitter>
+                    <ColumnSplitter ref.Name="videoSplitter" ColumnsToTheLeft="1"><SolidBackground Color-bind="self.SplitterColor"/></ColumnSplitter>
                     <Cell ref.Name="videoCell" Site="row:0 column:0">
                       <CustomControl ref.Name="videoMount">
                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
@@ -1228,7 +1232,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           <CellOption>composeType:Percentage percentage:1.0</CellOption>
                         </att.Rows>
                         <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
-                        <RowSplitter ref.Name="audioSplitter" RowsToTheTop="1"><SolidBackground Color="#606060"/></RowSplitter>
+                        <RowSplitter ref.Name="audioSplitter" RowsToTheTop="1"><SolidBackground Color-bind="self.SplitterColor"/></RowSplitter>
                         <Cell ref.Name="audioCell" Site="row:0 column:0">
                           <CustomControl ref.Name="audioMount">
                             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
@@ -1437,7 +1441,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem ref.Name="audioSeparator0" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
                                     <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
-                                      <SolidBackground Color="#606060"/>
+                                      <SolidBackground Color-bind="self.SplitterColor"/>
                                     </Bounds>
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
@@ -1512,7 +1516,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem ref.Name="audioSeparator1" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
                                     <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
-                                      <SolidBackground Color="#606060"/>
+                                      <SolidBackground Color-bind="self.SplitterColor"/>
                                     </Bounds>
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
@@ -1545,7 +1549,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem ref.Name="audioSeparator2" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
                                     <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
-                                      <SolidBackground Color="#606060"/>
+                                      <SolidBackground Color-bind="self.SplitterColor"/>
                                     </Bounds>
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
@@ -1578,7 +1582,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem ref.Name="audioSeparator3" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
                                     <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
-                                      <SolidBackground Color="#606060"/>
+                                      <SolidBackground Color-bind="self.SplitterColor"/>
                                     </Bounds>
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
@@ -1648,7 +1652,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </FlowItem>
                                   <FlowItem ref.Name="audioSeparator4" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
                                     <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
-                                      <SolidBackground Color="#606060"/>
+                                      <SolidBackground Color-bind="self.SplitterColor"/>
                                     </Bounds>
                                   </FlowItem>
                                   <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">

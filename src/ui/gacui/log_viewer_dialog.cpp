@@ -1,5 +1,6 @@
 #include "log_viewer_dialog.h"
 #include "localization.h"
+#include "theme_palette.h"
 #include "AegisubLogViewer.h"
 #include <libaegisub/cajun/reader.h>
 #include <libaegisub/fs.h>
@@ -206,13 +207,17 @@ class LogViewerDialog::Rows final : public GuiVirtualTextList {
 			Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
 			check(args.factoryDWrite->CreateTextLayout(text.Buffer(), static_cast<UINT32>(text.Length()), format.Get(), 1000000.0f, static_cast<float>(args.bounds.Height()), &layout));
 			Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
-			check(args.rt->CreateSolidColorBrush(D2D1::ColorF(0.55f, 0.31f, 0.05f), &brush));
+			auto const match = DarkPalette().log_search_match;
+			auto const active = DarkPalette().log_search_current;
+			auto const match_color = D2D1::ColorF(match.r, match.g, match.b);
+			auto const active_color = D2D1::ColorF(active.r, active.g, active.b);
+			check(args.rt->CreateSolidColorBrush(match_color, &brush));
 			args.rt->PushAxisAlignedClip(D2D1::RectF(static_cast<float>(args.bounds.x1), static_cast<float>(args.bounds.y1), static_cast<float>(args.bounds.x2), static_cast<float>(args.bounds.y2)), D2D1_ANTIALIAS_MODE_ALIASED);
 			auto clipping = agi::make_scope_exit([&] { args.rt->PopAxisAlignedClip(); });
 			for (auto pos = haystack.find(needle); pos != std::wstring::npos; pos = haystack.find(needle, pos + needle.size())) {
 				if (!owner.matches.empty()) {
 					auto current = owner.matches[owner.active_match];
-					brush->SetColor(current.first == GetIndex() && current.second == pos ? D2D1::ColorF(0.75f, 0.39f, 0.05f) : D2D1::ColorF(0.55f, 0.31f, 0.05f));
+					brush->SetColor(current.first == GetIndex() && current.second == pos ? active_color : match_color);
 				}
 				UINT32 count = 0;
 				auto hr = layout->HitTestTextRange(static_cast<UINT32>(pos), static_cast<UINT32>(needle.size()), 0, 0, nullptr, 0, &count);

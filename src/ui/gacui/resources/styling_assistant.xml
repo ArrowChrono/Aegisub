@@ -14,11 +14,14 @@
 <ref.Members><![CDATA[prop InvalidName : bool = false {}
 prop NormalBackground : Color = cast Color "#00000000" {}
 prop NormalCaret : Color = cast Color "#00000000" {}
-prop InvalidForeground : Color = cast Color "#000000" {}]]></ref.Members>
-<DocumentLabelTemplate CaretColor-bind="self.InvalidName ? (cast Color '#000000') : self.NormalCaret" ref.Name="self" ContainerComposition-ref="container" MinSizeLimitation="LimitToElementAndChildren">
-<SolidBackground ref.Name="background" Color-bind="cast Color (self.InvalidName ? (cast Color '#FF6C6C') : self.NormalBackground)"/>
+prop InvalidForeground : Color = cast Color "#00000000" {}
+prop ErrorBackground : Color = cast Color "#00000000" {}
+prop FocusBorder : Color = cast Color "#00000000" {}
+prop UnfocusedBorder : Color = cast Color "#00000000" {}]]></ref.Members>
+<DocumentLabelTemplate CaretColor-bind="self.InvalidName ? self.InvalidForeground : self.NormalCaret" ref.Name="self" ContainerComposition-ref="container" MinSizeLimitation="LimitToElementAndChildren">
+<SolidBackground ref.Name="background" Color-bind="self.InvalidName ? self.ErrorBackground : self.NormalBackground"/>
 <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-<SolidBorder Color-bind="cast Color (self.Focused ? '#3399FF' : '#7A7A7A')"/>
+<SolidBorder Color-bind="self.Focused ? self.FocusBorder : self.UnfocusedBorder"/>
 <Bounds ref.Name="container" AlignmentToParent="left:2 top:2 right:2 bottom:2" MinSizeLimitation="LimitToElementAndChildren"/>
 </Bounds>
 </DocumentLabelTemplate>

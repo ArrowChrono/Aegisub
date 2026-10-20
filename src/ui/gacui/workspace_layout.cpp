@@ -1,5 +1,6 @@
 #include "workspace_layout.h"
 #include "localization.h"
+#include "theme_palette.h"
 
 #include <AegisubToolbarIcon.h>
 
@@ -29,6 +30,11 @@ std::array<vl::presentation::controls::GuiMenuButton *, 6> VideoContextMenu::Get
 }
 
 WorkspaceLayout::WorkspaceLayout() {
+	auto const& palette = DarkPalette();
+	SetMenuMarkerForeground(palette.menu_marker_foreground);
+	SetMenuMarkerDisabled(palette.menu_marker_disabled);
+	SetToolbarSeparator(palette.toolbar_separator);
+	SetSplitterColor(palette.splitter);
 	BindLocalization(*this);
 	auto theme_factory = theme::GetCurrentTheme()->CreateStyle(theme::ThemeName::ToolstripButton);
 	for (auto *button : {videoVisualNone, videoVisualDrag, videoVisualClip, videoVisualMove, videoAutoscroll, audioToggleLink, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleSpectrum, audioToggleMedusa}) {

@@ -7,6 +7,7 @@
 #include "ass_file.h"
 #include "options.h"
 #include "preferences_options.h"
+#include "theme_palette.h"
 #include "grid_core/grid_layout.h"
 #include "grid_core/subtitle_grid_columns.h"
 
@@ -293,11 +294,23 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 		if (!theme_background)
 			throw vl::Error(L"SubtitleGrid requires a selectable row background theme.");
 		auto *background = new generated::SubtitleGridRowBackground;
+		auto const& colors = DarkGridColors();
+		background->SetRowColor(Color(colors[1].r, colors[1].g, colors[1].b));
+		background->SetLeftColumnColor(Color(colors[9].r, colors[9].g, colors[9].b));
+		background->SetBorderColor(Color(colors[11].r, colors[11].g, colors[11].b));
+		background->SetHighlightColor(DarkPalette().grid_unconfigured_highlight);
 		background->InstallTheme(theme_background);
 		return background;
 	});
 	if (config::opt)
-		TypedControlTemplateObject(true)->SetColumnHeaderTemplate([](auto const&) { return new generated::SubtitleGridHeader; });
+		TypedControlTemplateObject(true)->SetColumnHeaderTemplate([](auto const&) {
+			auto *header = new generated::SubtitleGridHeader;
+			auto const& colors = DarkGridColors();
+			header->SetBackgroundColor(Color(colors[8].r, colors[8].g, colors[8].b));
+			header->SetForegroundColor(Color(colors[0].r, colors[0].g, colors[0].b));
+			header->SetLineColor(Color(colors[11].r, colors[11].g, colors[11].b));
+			return header;
+		});
 	auto arranger = vl::Ptr(new ColumnArranger);
 	SetStyleAndArranger([](auto const&) { return new Style; }, arranger);
 	provider->is_resizing = [arranger] { return arranger->IsResizing(); };

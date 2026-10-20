@@ -1,5 +1,6 @@
 #include "styling_assistant_dialog.h"
 #include "localization.h"
+#include "theme_palette.h"
 #include "translation_service.h"
 #include "AegisubStylingAssistant.h"
 #include "ass_dialogue.h"
@@ -178,6 +179,11 @@ StylingAssistantDialog::StylingAssistantDialog(SubtitleDocument& document, std::
 	normal_foreground = style_name->GetDocument()->GetStyle(DocumentModel::DefaultStyleName, {}).color;
 	style_name->SetControlTemplate([this, baseline, caret, normal_background](vl::reflection::description::Value const&) -> templates::GuiControlTemplate * {
 		auto *local = new StyleTemplate;
+		auto const& palette = DarkPalette();
+		local->SetInvalidForeground(palette.invalid_foreground);
+		local->SetErrorBackground(palette.error_background);
+		local->SetFocusBorder(palette.focus_border);
+		local->SetUnfocusedBorder(palette.unfocused_border);
 		auto local_baseline = CopyStylingBaseline(*baseline.Obj());
 		auto foreground = vl::Ptr(new DocumentStyleProperties);
 		foreground->color = invalid_name ? local->GetInvalidForeground() : normal_foreground;

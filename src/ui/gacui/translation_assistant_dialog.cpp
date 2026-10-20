@@ -5,6 +5,7 @@
 #include "ass_dialogue.h"
 #include "keyboard_shortcuts.h"
 #include "options.h"
+#include "theme_palette.h"
 #include "ui_services.h"
 #include <libaegisub/hotkey.h>
 #include <libaegisub/exception.h>
@@ -204,7 +205,7 @@ void TranslationAssistantDialog::Display() {
 	}
 	original->LoadTextAndClearUndoRedo(text);
 	auto style = Ptr(new DocumentStyleProperties);
-	style->color = Color(100, 170, 255);
+	style->color = DarkPalette().translation_active;
 	original->EditStyle(TextPos(0, first), TextPos(0, last), style);
 	original->EnsureTextPositionVisible(TextPos(0, first), false);
 	translation->LoadTextAndClearUndoRedo(L"");

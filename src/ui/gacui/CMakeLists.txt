@@ -22,6 +22,7 @@ add_library(aegisub_gacui_host STATIC
     ../../subtitle_matcher.cpp
     preferences_dialog.cpp
     preferences_options.cpp
+    theme_palette.cpp
     preferences_placeholders.cpp
     spell_checker_dialog.cpp
     subtitle_document_spell_check.cpp

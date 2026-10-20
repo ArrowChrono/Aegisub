@@ -15,12 +15,12 @@
         <ref.Members><![CDATA[
           prop Comment : bool = false {}
           prop PaletteEnabled : bool = false {}
-          prop RowColor : Color = cast Color "#FFFFFF" {}
-          prop LeftColumnColor : Color = cast Color "#C4ECC9" {}
+          prop RowColor : Color = cast Color "#00000000" {}
+          prop LeftColumnColor : Color = cast Color "#00000000" {}
           prop LeftColumnWidth : int = 65 {}
-          prop BorderColor : Color = cast Color "#A0A0A0" {}
+          prop BorderColor : Color = cast Color "#00000000" {}
           prop VisibleAtCurrentFrame : bool = false {}
-          prop HighlightColor : Color = cast Color "#FFFDEA40" {}
+          prop HighlightColor : Color = cast Color "#00000000" {}
 
           func GetTintColor() : Color
           {
@@ -83,9 +83,9 @@
     <Instance name="SubtitleGridHeaderResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::SubtitleGridHeader">
         <ref.Members><![CDATA[
-          prop BackgroundColor : Color = cast Color "#A5CFE7" {}
-          prop ForegroundColor : Color = cast Color "#000000" {}
-          prop LineColor : Color = cast Color "#A0A0A0" {}
+          prop BackgroundColor : Color = cast Color "#00000000" {}
+          prop ForegroundColor : Color = cast Color "#00000000" {}
+          prop LineColor : Color = cast Color "#00000000" {}
         ]]></ref.Members>
         <ListViewColumnHeaderTemplate ref.Name="self" ContainerComposition-ref="content" MinSizeLimitation="LimitToElementAndChildren">
           <SolidBackground Color-bind="self.BackgroundColor" />

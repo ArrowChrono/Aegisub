@@ -4,6 +4,7 @@
 #include "ass_file.h"
 #include "font_collector_unicode.h"
 #include "options.h"
+#include "theme_palette.h"
 #include "ui_services.h"
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
@@ -361,8 +362,8 @@ void FontCollectorDialog::Append(std::string const& text, int severity) {
 		end.row += start.row;
 		if (color && !content.empty()) {
 			auto style = Ptr(new DocumentStyleProperties);
-			style->color = color == 1 ? Color(0, 200, 0) : color == 2 ? Color(255, 108, 108)
-																	  : Color(230, 150, 60);
+			style->color = color == 1 ? DarkPalette().status_success : color == 2 ? DarkPalette().status_error
+																				  : DarkPalette().status_warning;
 			log->EditStyle(start, end, style);
 		}
 		auto next = EndPosition(Wide(message));

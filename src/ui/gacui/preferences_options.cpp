@@ -2,6 +2,7 @@
 #include "options.h"
 #include "audio_playback_section.h"
 #include "include/aegisub/toolbar.h"
+#include "theme_palette.h"
 
 #include <libaegisub/cajun/writer.h>
 
@@ -53,7 +54,7 @@ std::array<char const *, 13> const& GridColorKeys() {
 	return grid_color_options;
 }
 std::string GridColorDefaultsConfig() {
-	std::array<agi::Color, 13> const colors{{{241, 241, 241}, {37, 37, 38}, {241, 241, 241}, {37, 79, 120}, {255, 173, 173}, {91, 140, 101}, {50, 50, 62}, {69, 64, 95}, {45, 45, 48}, {45, 45, 48}, {105, 183, 240}, {67, 67, 70}, {255, 107, 107}}};
+	auto const& colors = DarkGridColors();
 	json::Object defaults;
 	for (std::size_t index = 0; index < colors.size(); ++index)
 		defaults[grid_color_options[index]] = colors[index].GetRgbFormatted();

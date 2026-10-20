@@ -5,6 +5,7 @@
 #include "AegisubSearchResults.h"
 #include "ass_dialogue.h"
 #include "text_offsets.h"
+#include "theme_palette.h"
 #include "ui_services.h"
 #include <libaegisub/exception.h>
 #include <libaegisub/scope_exit.h>
@@ -140,7 +141,8 @@ class SearchResultsDialog::ResultsList final : public GuiVirtualListView {
 				Check(args.factoryDWrite->CreateTextLayout(wide.Buffer(), static_cast<UINT32>(wide.Length()), format.Get(), 1000000.0f, static_cast<float>(args.bounds.Height()), &layout));
 			}
 			ComPtr<ID2D1SolidColorBrush> brush;
-			Check(args.rt->CreateSolidColorBrush(replacement ? D2D1::ColorF(126.0f / 255, 220.0f / 255, 150.0f / 255) : D2D1::ColorF(1, 184.0f / 255, 108.0f / 255), &brush));
+			auto const color = replacement ? DarkPalette().search_replaced : DarkPalette().search_match;
+			Check(args.rt->CreateSolidColorBrush(D2D1::ColorF(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f), &brush));
 			args.rt->PushAxisAlignedClip(D2D1::RectF(static_cast<float>(args.bounds.x1), static_cast<float>(args.bounds.y1), static_cast<float>(args.bounds.x2), static_cast<float>(args.bounds.y2)), D2D1_ANTIALIAS_MODE_ALIASED);
 			auto clip = agi::make_scope_exit([&] { args.rt->PopAxisAlignedClip(); });
 			auto fill = [&](float x, float width) { args.rt->FillRectangle(D2D1::RectF(args.bounds.x1 + x, args.bounds.y1 + 1.0f, args.bounds.x1 + x + std::max(width, 3.0f), args.bounds.y2 - 1.0f), brush.Get()); };
@@ -211,9 +213,9 @@ class SearchResultsDialog::ResultsList final : public GuiVirtualListView {
 					InstallMarker(6, true);
 			}
 			if (owner.hits.at(GetIndex()).orphaned) {
-				text->SetColor(Color(128, 128, 128));
+				text->SetColor(DarkPalette().stale_text);
 				for (auto *label : subItemTexts)
-					label->SetColor(Color(128, 128, 128));
+					label->SetColor(DarkPalette().stale_text);
 			}
 		}
 

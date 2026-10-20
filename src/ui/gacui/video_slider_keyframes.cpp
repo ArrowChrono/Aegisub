@@ -1,6 +1,7 @@
 #include "video_slider_keyframes.h"
 
 #include "options.h"
+#include "theme_palette.h"
 #include "video_session.h"
 
 #include <GacUI.Windows.h>
@@ -58,7 +59,8 @@ class VideoSliderKeyframes::Impl {
 		if (snapshot.visible && maximum > 0 && travel > 0 && snapshot.pixel_bottom > snapshot.pixel_top) {
 			if (brush_target != args.rt) {
 				brush.Reset();
-				auto const result = args.rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.75f, 0.25f), brush.GetAddressOf());
+				auto const color = DarkPalette().video_keyframe;
+				auto const result = args.rt->CreateSolidColorBrush(D2D1::ColorF(color.r, color.g, color.b), brush.GetAddressOf());
 				if (FAILED(result))
 					throw std::runtime_error("Could not create video slider keyframe brush");
 				brush_target = args.rt;
