@@ -2,6 +2,12 @@
 
 ## Classification and scope
 
+The [migration ledger](gacui-migration-ledger.md) is the current overall
+implementation/backlog index, including older missing operations and recent exp
+increments. This document owns the individual composition evidence and its
+limits, not an all-features completion claim. The 2026-10-20 ledger update is
+source-only and adds no runtime pass.
+
 This inventory follows the editor-height, ASS style-projection, dictionary,
 video-provider and first visual-tools integrations. It describes observable
 workflow boundaries, not an option-completion percentage or a new migration plan.
@@ -77,6 +83,17 @@ contains the exact twelve ordered cases, raw evidence and regression scope.
 This was an acceptance gap, not a newly established product defect. It neither
 extends automatic highlighting/visual tools nor resolves the separately retained
 `File.Replace` Win32 1175 stability issue with unknown root cause.
+
+## Real-entry folded-grid workflow
+
+The independent 14-case `-FoldingWorkflow` scene is accepted at source
+`a69b80fc5` for Windows RelWithDebInfo / 125% scaling. It combines persisted
+folds, source/display identity, native navigation/selection/gutter input, all
+eight commands, row operations, draft/visibility preservation, complete ASS,
+saved history, same-process replacement and shared-profile restart/continued
+Unicode editing with two normal exits. See [the exact cases, failures and
+regression scope](gacui-folded-grid.md). It does not close other DPI/platforms,
+every hidden-active adapter/guard route or the independent save failures.
 
 ## Real-entry visual workflow across two processes
 

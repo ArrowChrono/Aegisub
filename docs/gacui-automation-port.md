@@ -12,16 +12,20 @@ The shared Lua implementation and feature lifecycle are now host-neutral in
 executable. Gac uses the same engine registry, Lua loader and script collections;
 it does not parse scripts or fabricate management metadata independently.
 
-The Gac integration currently implements the manager, native dynamic macro menu,
-Lua parameter forms and Automation export filters. Final whole-feature acceptance
-is still pending. The restored Manager run passed twenty cases and exited
-normally; the owner-only parameter probe passed eleven cases with fresh visual
-review. A later macro diagnostic run completed fifteen cases before an actual
-GPU-readback timeout, then exposed an upstream UI Automation shutdown defect.
-The later Filename-column correction to wx leaf names has build/static evidence
-but still needs a fresh Manager run. Other full suites need latest-source
-acceptance; neither those partial
-results nor compilation substitute for it.
+The Gac integration implements the manager, native dynamic macro menu, Lua
+parameter forms and Automation export filters. The later
+[explicit limits](#explicit-gaps-and-limits) and
+[final native queue integration](#final-native-queue-integration) record the
+accepted Manager/Macro/Dialog/Export/Startup/Media suites plus Workspace and
+About scenes. Those records supersede the earlier blanket pending-suite and
+pending-Filename-column claims, without erasing their GPU-readback timeout,
+partial diagnostic or upstream dispatcher-shutdown failure evidence.
+
+This source reconciliation is not a fresh run against `a69b80fc5`. Exceptional
+terminal quit, broader constructor safety, Lua Workspace/LuaLS and Plugin Bridge
+remain separate limits. The [migration ledger](gacui-migration-ledger.md#tools-dialogs-scripts-and-export)
+is the current overall inventory, not a claim that every script/IDE feature is
+accepted because the supported Lua suites passed.
 
 The main program keeps `register_automation_script_factory = false`: that option
 controls the legacy wx script factory, not Gac Automation availability. Workspace

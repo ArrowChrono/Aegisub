@@ -12,6 +12,11 @@ discards even when a numeric textbox owns focus. The manager is reset before
 native window teardown. Invalid, negative,
 empty or overflowing input disables OK rather than silently substituting a value.
 
+Current source `a69b80fc5` has the real command and toolbar adapter, but no
+default Timing-menu leaf for `tool/time/postprocess`. That menu-reachability
+gap is separate from the implemented processor and its retained acceptance;
+see the [migration ledger](gacui-migration-ledger.md#workspace-commands-and-window-behavior).
+
 ## Behavioral boundary
 
 The wx algorithm currently lives in `src/dialog_timing_processor.cpp`, not a

@@ -46,10 +46,13 @@ an inline error row. Storage editing never alters the script.
 Import uses the existing neutral subtitle-format readers, wildcard registry,
 encoding detector and an owned asynchronous single-choice bridge for encoding,
 FPS and track choices. Closing the manager stops outstanding choice waits and
-rejects late publication. ASS/SSA and the existing non-TXT core readers are
-available. **TXT settings are a separately identified wx dialog boundary and are
-explicitly rejected pending the scope decision; this implementation does not
-silently use TXT defaults or claim full TXT parity.** In the existing MicroDVD
+rejects late publication. ASS/SSA and the existing core readers are available.
+TXT now opens the owned pre-worker options form before import; the old explicit
+TXT rejection is superseded by the [Manager TXT port](gacui-text-import.md).
+Its shared parser/lifecycle limits remain, and this does not enable ordinary
+File Open for TXT or claim arbitrary multibyte/multicharacter delimiter parity.
+See the [current migration ledger](gacui-migration-ledger.md#tools-dialogs-scripts-and-export).
+In the existing MicroDVD
 reader, cancelling FPS leaves its default style available; the manager preserves
 that behavior and still requires a separate accepted style-import selection.
 

@@ -38,6 +38,11 @@ Ctrl-Space and AltGr protection.
 
 ## Supported semantics
 
+This table records the original command increment's subset, not the current
+complete inventory. The current dispatcher also includes the later exact audio
+consumers described below; the [migration ledger](gacui-migration-ledger.md#audio-video-and-presentation)
+separates real operations from missing shared-command routes and acceptance.
+
 | Command | Existing operation |
 | --- | --- |
 | `video/open`, `video/close` | Existing source open/close and provider choice |
@@ -61,11 +66,15 @@ The distinction between draft and applied timing is intentional: wx dialogue
 PlayRange. It is not the same as the probe's original Play applied line button.
 Karaoke's separate whole-line/syllable semantics remain outside this increment.
 
-Dynamic-end `audio/play/selection` and `audio/play/toggle` remain unimplemented:
-they must not silently alias the fixed-range audition. Likewise, wx
-`audio/scroll/*` moves by a fixed pixel count, and `audio/go_to` centers without
-changing zoom. The existing probe pan/fit actions therefore use host-only names
-rather than pretending to be equivalent. Unsupported commands remain unhandled.
+At source `a69b80fc5`, dynamic-end `audio/play/selection`,
+`audio/play/toggle`, `audio/play/to_end` and the before/after/begin/end selection
+sections are implemented in `workspace_media_commands.cpp`. They do not silently
+alias fixed-range audition; see [playback consumers](gacui-audio-playback-preferences.md#playback-consumers).
+Exact `audio/scroll/{left,right}` moves by 128 pixels, and `audio/go_to` centers
+without changing zoom. The host-only pan/fit actions remain separate because
+their semantics differ. Earlier absent-route descriptions are superseded, not
+new runtime acceptance. Missing Shift+wheel amplitude input, navigation/command
+compatibility and other retained media gaps are named in the ledger.
 
 ## Guards, popups and lifetime
 

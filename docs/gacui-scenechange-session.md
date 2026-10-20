@@ -2,8 +2,11 @@
 
 This checkpoint records the session/cache boundary before frontend integration.
 The manual generation menu, XML progress and color-pick teardown are now covered
-by `docs/gacui-scenechange-ui.md`; automatic open prompting/adoption remains a
-separate gap. The session-only evidence below is not presented as UI acceptance.
+by [the manual frontend](gacui-scenechange-ui.md); automatic open prompting and
+adoption are subsequently covered by [the automatic frontend](gacui-scenechange-auto.md).
+The session-only evidence below is not presented as UI acceptance, nor is its
+old next-frontend plan the current backlog. See the
+[migration ledger](gacui-migration-ledger.md#audio-video-and-presentation).
 
 ## Shared cache boundary
 
@@ -117,6 +120,10 @@ retained but are not accepted SceneChange coverage. No assertion, timeout or
 failed behavior was relaxed.
 
 ## Next frontend slice
+
+This is the historical plan at the session-only checkpoint. The manual and
+automatic frontend topics linked above supersede its missing-frontend status;
+its requirements and evidence boundary are preserved below.
 
 Keep the prepared request frozen through the stock confirmation and expose
 snapshot-driven command availability/progress through XML. Disarm existing

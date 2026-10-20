@@ -6,15 +6,18 @@ private-desktop review around them. It does not add optional application tools.
 
 ## Current source reconciliation and next work (2026-10-20)
 
-Use the [current roadmap matrix](gacui-probe-progress.md#current-roadmap-reconciliation)
-for implementation status. The dated sections below retain their original
+Use the [migration master ledger](gacui-migration-ledger.md#scope-and-status)
+as the canonical current inventory and
+[priority/dependency index](gacui-migration-ledger.md#next-work-and-dependencies),
+including older unported capabilities and recent exp increments. This topic
+retains workspace-specific evidence, not a competing backlog. Dated sections retain their original
 source, failures, images and acceptance scope. Their last paragraph is not a
 reliable missing-feature list: later focused topics supersede old counts and
 scope exclusions without retroactively passing earlier failed gates.
 
-The source comparison uses the previous Gac parent `d216071aa` plus exp through
-`ee5e16ce8`, integrated by the companion semantic merge. Its revision and selected
-regression evidence are recorded separately. This source/document reconciliation
+The current inventory is source-bound to `a69b80fc5`, after semantic merge
+`a953b8c9e` integrated the previous Gac parent `d216071aa` with exp through
+`ee5e16ce8`. Its selected regression evidence is recorded separately. This documentation audit
 adds no runtime evidence and does not expand those selected results into full
 parity. The final exp corrections cover a standalone presenter-smoke include dependency,
 collector-test observation and original inventory fixture delivery, not product
@@ -30,8 +33,8 @@ changes.
   supersede the historical blanket absence claims below. Standalone diagnostic
   fallbacks and data-driven command-row construction do not require a wholesale
   XML/MVVM rewrite.
-- **Folded-grid implementation with scoped acceptance:** the migration on
-  Gac parent `3201b784d` now gives the native provider/display navigation the
+- **Folded-grid implementation with scoped acceptance:** commit `a69b80fc5`
+  (from Gac parent `3201b784d`) gives native provider/display navigation the
   shared folding projection, converts input to source selection and registers
   all eight fold commands. `QueryRows` windows are display-based while each
   projected `row_index` retains source identity. XML gutter/header-menu controls
@@ -53,6 +56,17 @@ changes.
   clipboard transport and physical presentation are not implied by the focused
   passes. Ordinary ASS/SSA/SRT Open and Manager TXT import are distinct from
   remaining input-format and charset/from-video/recovery-picker work.
+
+Older gaps are not limited to the latest exp additions: Join's four modes,
+Swap, row Select All, frame/cursor splitting, Recombine, selection history and
+wx return-anchor behavior remain separate from completed folding. Gac retains
+six sort keys, not the four added text/length keys. The
+[editing/grid/selection ledger](gacui-migration-ledger.md#editing-grid-and-selection)
+keeps these distinct from [recent exp increments](gacui-migration-ledger.md#recent-exp-increments).
+Registered Select Lines lacks a default XML-menu entry, while Timing
+Post-Processor works from the toolbar but lacks a default Timing-menu leaf.
+The amplitude slider works without the missing Shift+wheel gesture. None of
+these source-audit findings is new runtime acceptance.
 
 The folded-grid migration reuses `AssFile::Folding`, `SubtitleGridFolding`
 display/source conversion and `presentation::BuildFoldedSubtitleGridWindow`.
@@ -179,7 +193,12 @@ deadline. A capture/readiness failure is retained as a failure, not retried unti
 it looks successful. Neither a blank bitmap nor a created HWND establishes
 visual acceptance.
 
-## Paired operation inventory
+## Historical paired operation inventory
+
+This table retains the early UI-1 checkpoint's operation comparison, including
+then-missing fields and menu owners later superseded by focused topics. It is
+not a current capability/priority matrix; use the
+[migration master ledger](gacui-migration-ledger.md#scope-and-status).
 
 | Operation / region | wx baseline | GacUI behavior and evidence | Remaining difference |
 | --- | --- | --- | --- |

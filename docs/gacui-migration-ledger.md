@@ -1,0 +1,257 @@
+# GacUI migration ledger
+
+## Scope and status
+
+This is the **current feature inventory and planning index**, reconciled on
+2026-10-20 against Gac source `a69b80fc5`. It includes older unfinished wx-to-Gac
+work as well as the exp integration `a953b8c9e` (Gac parent `d216071aa`, exp tip
+`ee5e16ce8`). The imported range contains 96 commits, not 96 new features.
+
+This update is a source/document audit. **No application, build or test was run
+for this reconciliation.** A source implementation and a retained focused pass
+are different facts. Linked topic documents own their exact scenarios, source
+versions, configurations, failures and coverage limits; this ledger does not
+renew their acceptance or turn historical failures into passes.
+
+The audit covers fixed wx menu/command families, current Gac registrations and
+native controls, ordinary file workflows, tools, Preferences consumers and
+release/platform boundaries. Literal `CMD_NAME` discovery found 293 distinct
+names across 14 namespaces; dynamic menus and arbitrary user scripts are not a
+fixed command count. Presence in a string scan, shared helper, toolbar slot,
+disabled XML template or editable hotkey list is **not** an implemented route.
+No completion percentage is derived from those counts.
+
+Use this ledger instead of old unchecked boxes as the current missing-feature
+list. [Probe progress](gacui-probe-progress.md) retains integration and historical
+evidence; [UI alignment](gacui-ui-alignment.md) retains paired-UI details;
+[workflow acceptance](gacui-workflow-acceptance.md) retains composition evidence.
+The original six migration increments and later four UI-alignment priorities
+reuse stage numbers with different meanings; neither numbering scheme is a
+current feature-completion metric.
+
+| Status | Meaning and planning consequence |
+| --- | --- |
+| **Implemented** | A real Gac operation/consumer exists. Acceptance is only the scope identified by its topic, not full parity. |
+| **Partial** | Some behavior or direct UI exists, but a named semantic, default entry or shared-command route is missing. |
+| **Missing** | No Gac product operation/consumer was found for the named contract; shared/wx code may already exist. |
+| **Acceptance** | Implementation exists, but the identified combination, environment or observed report is not signed off. |
+| **Decision** | Ownership, layout, semantics or supported target must be decided before promising a consumer. |
+| **Deferred** | Explicitly outside current implementation scope; recorded, not erased or silently promoted to active work. |
+| **Host-specific** | Belongs to another host/architecture; do not mechanically create a duplicate Gac port. |
+| **Unresolved / unconfirmed** | Preserve the exact evidence or uncertainty. Neither means fixed, absent nor a newly reproduced defect. |
+
+Stable IDs below identify feature families, not atomic commits or percentages.
+An implementation batch must select explicit rows and acceptance boundaries;
+this inventory does not authorize every listed capability at once.
+
+## Workspace, commands and window behavior
+
+| ID | Capability | Current state and remaining boundary | Source / focused record |
+| --- | --- | --- | --- |
+| UI-01 | Main panes, XML menus, toolbar/status mounts, splitters, minimum window, native focus | **Implemented; Acceptance** remains for complete paired proportions, focus order and supported DPI transitions. Four status fields exist; range-selection anchor is not wx's explicit pinned anchor. | [Workspace XML](../src/ui/gacui/resources/workspace.xml), [alignment](gacui-ui-alignment.md), [dialogue workspace](gacui-dialogue-workspace.md) |
+| UI-02 | Display subtitles / audio+subtitles / video+subtitles / full | **Implemented** exact `app/display/{subs,audio_subs,video_subs,full}`. Gac's availability predicates differ from wx's loaded-media/detached restrictions; parity is not implied by registration. | `WorkspaceWindow::SetDisplayMode`, [media dispatcher](../src/ui/gacui/workspace_media_commands.cpp), [workspace owner](../src/ui/gacui/workspace_window.cpp) |
+| UI-03 | Main toolbar, Commands Bar, shared help metadata and Hotkeys editor | **Implemented** runtime consumers and configuration transactions. Unsupported configured commands remain unavailable, not completed features. Actual runtime command guards still apply. | [Toolbar](gacui-main-toolbar.md), [Commands Bar](gacui-commands-bar.md), [Hotkeys](gacui-hotkeys-preferences.md) |
+| UI-04 | Toolbar visibility and global timing hotkeys | Visibility works through `App/Show Toolbar`; **Partial** exact `app/toggle/toolbar` route is absent. `app/toggle/global_hotkeys` and Medusa consumers **are implemented**. | [Editor](../src/ui/gacui/editor_window.cpp), [media dispatcher](../src/ui/gacui/workspace_media_commands.cpp), [toolbar preferences](gacui-toolbar-preferences.md) |
+| UI-05 | Main-window state restore | **Missing** main maximized/state consumer: entry starts with a fixed requested size and centers. Detached-video Enabled/Maximized/Last X/Y persistence **exists**. Session splitters and manual grid widths are not promised cross-process persistence. | [Entry](../src/ui/gacui/main.cpp), [workspace](../src/ui/gacui/workspace_window.cpp), [detached sizing](gacui-detached-video-sizing.md) |
+| UI-06 | Style / Actor / Effect selectors; Layer/margin controls | Style ComboBox and metadata editing **implemented**. **Missing** Actor/Effect document-value dropdowns; they are plain text boxes. Visible numeric arrows are a **Decision**, not absence of keyboard stepping or a reusable NumericSpinner. | [Workspace XML](../src/ui/gacui/resources/workspace.xml), [spin tradeoff](gacui-ui-alignment.md), [margin preferences](gacui-margin-spin-preferences.md) |
+| UI-07 | Default menu reachability | **Partial**: `tool/line/select` has a real configurable route/dialog but no default Subtitle menu/toolbar/default chord. `tool/time/postprocess` has a real toolbar route but no default Timing menu item. Join/Swap/row Select All remain genuine disabled placeholders. | [Editor](../src/ui/gacui/editor_window.cpp), [workspace XML](../src/ui/gacui/resources/workspace.xml), [Select Lines](gacui-select-lines-port.md), [processor](gacui-timing-processor-port.md) |
+| UI-08 | Language and update actions | Configured-language startup/gettext **implemented**; **Missing** `app/language` selection UI and `app/updates` checker/result operation. Startup updater preview cannot be enabled without its consumer. | [Localization](gacui-localization.md), [service preferences](gacui-service-preferences.md), [app commands](../src/command/app.cpp) |
+| UI-09 | About, Log and global Help | About and Log **implemented**. **Missing** global `help/{contents,changelog,video,website,bugs}` routes; per-dialog Help links are not those commands. Forums is an orphan/template entry in the inspected wx menu too, not a proven wx command to port. | [About](gacui-about.md), [Help commands](../src/command/help.cpp), [workspace XML](../src/ui/gacui/resources/workspace.xml) |
+| UI-10 | Multiple document windows / New Window | **Missing / ownership Decision** for unconditional wx `app/new_window`. Gac entry owns one local document/window; ordinary New replaces that document rather than opening an independent project. Define document/window/profile, script/media and application-quit lifetimes before adding the entry. This is not a macOS-only command. | [wx application commands](../src/command/app.cpp), [Gac entry](../src/ui/gacui/main.cpp) |
+
+## Editing, grid and selection
+
+| ID | Capability | Current state and remaining boundary | Source / focused record |
+| --- | --- | --- | --- |
+| EDIT-01 | Live Unicode body, metadata/timing drafts, formatting, Original actions, Undo/Redo/save checkpoints | **Implemented**, with focused native and real-entry histories. Bold/italic/underline/strikeout, font, four colors and video-pick routes exist. Real OS IME is a separate gate. | [Dialogue workspace](gacui-dialogue-workspace.md), [editor](../src/ui/gacui/editor_window.cpp), [document](../src/ui/gacui/subtitle_document.cpp) |
+| EDIT-02 | Insert before/after, Delete, plain Duplicate, Move up/down | **Implemented** through shared history and source identities. Plain Duplicate is not a timing/frame split. | [Document operations](gacui-document-operations.md), [shared operations](../src/subtitle_editor_ops.h) |
+| EDIT-03 | Swap and whole-document row selection | **Missing** `grid/swap` and `subtitle/select/all`; shared Swap helper and native text Ctrl-A do not supply row commands. | [wx grid](../src/command/grid.cpp), [wx subtitle](../src/command/subtitle.cpp), [Gac XML](../src/ui/gacui/resources/workspace.xml) |
+| EDIT-04 | Existing stable sorting | **Implemented** six keys Start/End/Style/Actor/Effect/Layer, all lines or each contiguous selected block. | [Document sort contract](gacui-document-operations.md#duplicate-move-and-sort-increment), `SubtitleSortKey` in [document header](../src/ui/gacui/subtitle_document.h) |
+| EDIT-05 | New text and length sorting | **Missing** `grid/sort/{text,text_stripped,text_length,text_stripped_length}` and each `/selected`. Rendered length uses the CPS-style character contract, not a generic regex strip. | [wx sort commands](../src/command/grid.cpp), [recent increments](#recent-exp-increments) |
+| EDIT-06 | Join and recombine | **Missing** `edit/line/join/{concatenate,keep_first,as_karaoke,with_line_breaks}` and `edit/line/recombine`. Shared `JoinSelectionIntoFirst` / `RecombineSelection` are helpers only. Karaoke Join is distinct from a full syllable editor. | [wx edit commands](../src/command/edit.cpp), [shared edit operations](../src/subtitle_edit_ops.h) |
+| EDIT-07 | Split selected lines by Unicode whitespace | **Missing** Gac route `edit/line/split/by_whitespace`; preserve timing/metadata, fresh fragment identities and original active identity through the owning transaction. | [Shared edit operations](../src/subtitle_edit_ops.h), exp `5bce4603b` |
+| EDIT-08 | Other cursor/frame/video-time structural operations | **Missing** frame splits `edit/line/split/{before,after}`, cursor splits `{estimate,preserve,video}`, `split/by_karaoke`, and `subtitle/insert/{before,after}/videotime`. Each has distinct timing/selection semantics. | [wx edit](../src/command/edit.cpp), [wx subtitle](../src/command/subtitle.cpp), [shared operations](../src/subtitle_editor_ops.h) |
+| EDIT-09 | Ordinary selection/navigation and visible-at-video-time selection | **Implemented** native mouse/range/toggle and Up/Down/Home/End/Page navigation; `subtitle/select/visible` selects events at current video time, not uncollapsed grid rows. | [Native grid](../src/ui/gacui/subtitle_grid.cpp), [folded workflow](gacui-folded-grid.md) |
+| EDIT-10 | Selection history and explicit pinned anchor | **Missing** `grid/selection/{back,forward,anchor}`. Range-selection `anchor_row` and Undo bookmarks are not this independent state. Exact `grid/line/{next,prev}` routes are absent; native arrows exist, and `grid/line/next/create` is implemented. | [wx grid](../src/command/grid.cpp), [editor dispatcher](../src/ui/gacui/editor_window.cpp) |
+| GRID-01 | Fold projection, all eight fold commands, gutter option | **Implemented**, accepted by the 14-case/two-process workflow at Windows RelWithDebInfo / 125% only. Source identity remains authoritative. External hidden-active adapters and the exhaustive guard matrix are not all exercised. | [Fold contract and raw-evidence ledger](gacui-folded-grid.md) |
+| GRID-02 | Eight adaptive columns, fonts, palette/CPS, manual native resize, bounded realization | **Implemented**, with long-document and real-entry evidence. Other DPI/platforms and measured wx performance remain **Acceptance**. No column-width cross-process persistence is planned. | [Adaptive layout](gacui-grid-column-layout.md), [grid colors](gacui-grid-color-preferences.md) |
+| GRID-03 | Override-tag display | Three modes and `grid/tag/cycle_hiding` **implemented**. **Partial**: direct shared `grid/tags/{hide,show,simplify}` commands are absent. | [wx grid](../src/command/grid.cpp), [editor](../src/ui/gacui/editor_window.cpp) |
+| EDIT-11 | Row Copy/Cut/Paste and field-selective Paste Over | **Implemented** codec/history/dialog routes with focused evidence. Actual cross-application native clipboard transport remains **Acceptance**, distinct from injected service fixtures. | [Clipboard prerequisite and evidence](gacui-document-operations.md#isolated-native-acceptance-prerequisite-and-failed-attempt), [Paste Over](gacui-document-operations.md#field-selective-paste-over-increment-bounded-host-acceptance) |
+| EDIT-12 | ASS-aware body input | **Missing consumer** for evidenced wx smart Home/End, Alt block movement, brace/parenthesis editing, ASS escape/tag double-click selection and Shift+Enter inserting `\N`. Shared primitives/native generic text editing are not parity. | [wx styled editor](../src/subs_edit_ctrl_stc.cpp), [shared primitives](../src/subtitle_edit_ops.h) |
+| EDIT-13 | Call tips, inline spelling/thesaurus and marker/error assistance | **Missing** ordinary-body consumers. Separate Spell Checker exists. Syntax projection is an explicit-palette adapter, not ordinary highlighting; enabling its Preferences would promise absent behavior. Automatic highlighting remains **Deferred** from active batches. | [ASS adapter](gacui-ass-style-projection.md), [remaining preferences](gacui-preferences-remaining.md) |
+| EDIT-14 | Alleged autocomplete and ASS text-drag parity | **Unconfirmed / Decision**: no ordinary wx autocomplete implementation was established by this audit; generic old “completion” wording is not enough. ASS text-drag helpers exist, but equivalence of native Gac text dragging needs a focused audit before a definite gap claim. | [wx styled editor](../src/subs_edit_ctrl_stc.cpp), [shared preview helpers](../src/subtitle_edit_ops.h) |
+| EDIT-15 | Direct adjoin/continuous timing and combined lead command | **Missing** `time/continuous/{start,end}` using shared `AdjoinSelection`, plus exact `time/lead/both`. Separate lead-in/out and 16 of the 19 fixed `time/*` commands exist. Post-Processor adjacency is a different operation; dialogue timing navigation/length adjustment is not full karaoke timing-unit behavior. | [wx timing commands](../src/command/time.cpp), [shared timing operations](../src/subtitle_timing_ops.h), [Gac media dispatcher](../src/ui/gacui/workspace_media_commands.cpp) |
+
+## Subtitle files and document lifecycle
+
+| ID | Capability | Current state and remaining boundary | Source / focused record |
+| --- | --- | --- | --- |
+| FILE-01 | New, ordinary ASS/SSA/SRT Open, Save/Save As, close guards | **Implemented** guarded draft/history/adoption lifecycle. Native window close works; exact shared `subtitle/close` and `app/exit` routes are absent. Window-close versus whole-application exit must stay explicit for UI-10. Successful saves do not close the independent stability issues below. | [Document operations](gacui-document-operations.md), [SRT decisions](gacui-srt-workflow.md), [entry persistence](gacui-entry-persistence.md) |
+| FILE-02 | Ordinary TXT, MicroDVD SUB, TTXT, Matroska subtitle input | **Missing** guarded ordinary Open consumers. Readers exist, but Gac extension gate admits ASS/SSA/SRT only. Manager import and Export writers are different workflows; writer-only STL/Encore/TranStation must not be invented as missing readers. | [Gac loader](../src/ui/gacui/subtitle_loader.cpp), [document extension gate](../src/ui/gacui/subtitle_document.cpp), [format registry](../src/subtitle_format.cpp) |
+| FILE-03 | Explicit charset / embedded-from-video Open | **Missing** `subtitle/open/charset`, `subtitle/open/video` and their native choices/adoption. Ordinary ASS/SSA is forced UTF-8; SRT detection does not provide a general charset picker. | [Workspace XML](../src/ui/gacui/resources/workspace.xml), [wx subtitle](../src/command/subtitle.cpp) |
+| FILE-04 | Autosave-copy discovery/recovery picker | **Missing** `subtitle/open/autosave`. Backup, periodic recovery-file writing, save-every-change and external-change detection **are implemented**, not prerequisites to reinvent. | [Autosave consumers](gacui-preferences-port.md), [external changes](../src/ui/gacui/external_file_changes.cpp) |
+| FILE-05 | Subtitle recent files | **Missing** `recent/subtitle/` menu/route. Audio/Video/Timecodes/Keyframes recent menus already exist. | [wx recent](../src/command/recent.cpp), [media MRU](gacui-media-recent.md) |
+| FILE-06 | Startup filename and native file-drop intake | **Missing source consumers**: Gac entry only accepts its profile/development-service arguments; no subtitle-drop handler was found. This audit did not execute either path. Reuse guarded document replacement rather than a second loader. | [Entry parser](../src/ui/gacui/main.cpp), [wx frame/drop](../src/frame_main.cpp) |
+| FILE-07 | Project media associations and save rebasing | **Implemented** audio/video/timeline loading policy, prompt ordering and relative reference handling. This is not embedded-subtitle import. | [Associated media](gacui-associated-media.md), [timeline files](gacui-timeline-files.md) |
+
+## Tools, dialogs, scripts and Export
+
+| ID | Capability | Current state and remaining boundary | Source / focused record |
+| --- | --- | --- | --- |
+| TOOL-01 | Properties, Attachments, Style Editor, modeless Styles Manager/catalogs | **Implemented** real XML/controller/history operations, not blanket missing tools. Manager TXT options are implemented separately from ordinary TXT Open. | [Styles Manager](gacui-style-manager.md), [TXT import](gacui-text-import.md), [tool ownership](gacui-tools-menu-audit.md) |
+| TOOL-02 | Find/Replace, Find Next/All, modeless results | **Implemented** matching/mutation/report lifecycle. **Partial** replacement-report parity: exp `436c44b40` aggregates by subtitle line with complete final text and multiple ranges; Gac still reports isolated per-hit replacements. Actual combined document replacement is not the missing part. | [Search port](gacui-search-replace-port.md), [Gac report](../src/ui/gacui/search_results_dialog.cpp), [wx report](../src/dialog_search_results.cpp) |
+| TOOL-03 | Select Lines | Dialog, matcher, modeless lifecycle and configurable `tool/line/select` **implemented**. Default menu affordance remains UI-07. | [Select Lines](gacui-select-lines-port.md) |
+| TOOL-04 | Translation/Styling assistants, Spell Checker | **Implemented** focused consumers and topic-specific acceptance. Inline body assistance and full ordinary-editor syntax behavior remain separate. | [Translation](gacui-translation-preferences.md), [dialogue workspace](gacui-dialogue-workspace.md), [tool routes](gacui-main-toolbar.md) |
+| TOOL-05 | Resample, Shift Times and Timing Post-Processor | **Implemented** preparation/publication adapters and actual dialogs. The processor still has a Gac-specific algorithm adapter, not a fully shared core algorithm. Its default-menu gap remains UI-07; real toolbar is not missing. Direct continuous-timing commands remain EDIT-15. Full tool/media combinations are not implied by individual passes. | [Resample](gacui-resample-port.md), [Shift Times](gacui-shift-times-port.md), [processor](gacui-timing-processor-port.md) |
+| TOOL-06 | Kanji karaoke timing copier | **Implemented** owned selection/timing workflow; **not** full karaoke segmentation/syllable editing or `audio/karaoke`. | [Copier boundary](gacui-karaoke-copier-boundary-review.md) |
+| TOOL-07 | Check fonts, font portability/variant audit, normalization | **Implemented** real provider/selection consumers with focused evidence. Do not retain superseded blanket “not compiled/native-tested” descriptions; install/remove and deferred-teardown matrices still have limits. | [Font audit](gacui-font-audit.md), [native audit](gacui-font-audit-native.md) |
+| TOOL-08 | Font Collector | **Partial** supported collector frontend exists; ZIP remains explicitly **Deferred**. Font Usage Inventory is a different tool, not supplied by this entry. | [Collector](gacui-font-collector.md) |
+| TOOL-09 | Aggregate Font Usage Inventory | Shared engine + normal-program one-shot JSON CLI + wx modeless watched/copyable list exist. **Missing Gac frontend** `tool/font_usage_inventory`. Do not claim that the separate `AegisubGac` entry exposes the normal CLI. | [Inventory contract](fontcollector.md#aggregate-font-usage-inventory), [launch plan](../src/app_launch_plan.cpp), [Gac entry](../src/ui/gacui/main.cpp) |
+| LUA-01 | Lua Manager, global/local script lifecycle, dynamic macros, parameter forms, script mutation/history | **Implemented** neutral engine and Gac adapters; final native topic records supersede its earlier partial attempts. Native exceptional quit and partial-constructor safety are not thereby established. | [Lua port and explicit limits](gacui-automation-port.md) |
+| LUA-02 | External DAP Live Debug and general Lua Preferences | **Implemented** external listener/consumer with next-start option timing. Not a built-in IDE or Lua source workspace. | [Service preferences](gacui-service-preferences.md), [Lua port](gacui-automation-port.md) |
+| LUA-03 | Lua Workspace source editing, built-in debugger panes, LuaLS lifecycle | **Missing Gac consumers**. Shared classes and gray editor/LuaLS fields do not establish source-document, dirty/close, language-server or shutdown ownership. | [Service boundaries](gacui-service-preferences.md), [Preferences](gacui-preferences-port.md) |
+| LUA-04 | Plugin Bridge/.NET | **Missing / target Decision**; build still requires wx host. Separate from working Lua macros and Export. | [Root build contract](../CMakeLists.txt), [Lua gaps](gacui-automation-port.md#explicit-gaps-and-limits) |
+| LUA-05 | Saved Lua parameter configuration across ASS disk/reopen | **Unestablished persistence**, distinct from the accepted same-AssFile SaveSettings/LoadSettings precision chain. Current ProjectProperties writer does not emit `automation_settings`; this audit does not turn that topic limit into a newly reproduced defect or assert wx parity without its writer comparison. | [Lua settings limits](gacui-automation-port.md#explicit-gaps-and-limits) |
+| EXPORT-01 | Export dialog, built-in/Lua filters, parameter configuration, framerate traversal and EBU options | **Implemented** supported adapters and focused acceptance. Export writer availability does not expand ordinary Open; cancellation after output writing and new atomic writer semantics are not promised. | [Export](gacui-export.md), [EBU options](gacui-ebu-export-options.md), [Lua limits](gacui-automation-port.md#explicit-gaps-and-limits) |
+| TOOL-10 | ASSDraw and full interactive karaoke editing | **Deferred**, not falsely completed by a gray ASSDraw toolbar slot or the timing copier. Simple missing karaoke split/join commands remain EDIT-06/08, not silently erased by this policy. | [Toolbar](gacui-main-toolbar.md), [workflow scope](gacui-workflow-acceptance.md) |
+
+## Audio, video and presentation
+
+| ID | Capability | Current state and remaining boundary | Source / focused record |
+| --- | --- | --- | --- |
+| MEDIA-01 | Audio/video open, track/provider selection, cancellation, dummy/blank/noise sources, Details | **Implemented** real async candidate/adoption lifecycles. Actual provider activation/fallback must be observed, not inferred from requested configuration. | [Audio open](gacui-audio-open.md), [media workflow](gacui-media-workflow.md), [Dummy Video](gacui-dummy-video.md) |
+| MEDIA-02 | Timecodes/keyframes Open/Save/Close/MRU and ASS associations | **Implemented** effective timeline and source distinctions. | [Timeline](gacui-timeline-files.md), [associated media](gacui-associated-media.md) |
+| MEDIA-03 | Manual and automatic SceneChange | **Implemented** real scanner UI/progress/cancel, cache reuse and automatic prompting/adoption. Earlier “menu disabled / next frontend” statements are historical. Backend/feature-off/nested-owner matrices retain topic limits. | [Manual](gacui-scenechange-ui.md), [automatic](gacui-scenechange-auto.md) |
+| AUDIO-01 | Draft/applied/current/dynamic selection playback, sections, toggle, to-end, commit/next/lead/timing | **Implemented** exact shared routes in current dispatcher. Dynamic selection is no longer absent; draft/applied/frozen ranges remain distinct. | [Media dispatcher](../src/ui/gacui/workspace_media_commands.cpp), [playback consumers](gacui-audio-playback-preferences.md#playback-consumers) |
+| AUDIO-02 | Scroll ±128 pixels, go-to-center, host pan/fit/zoom, auto-commit/next/scroll, Medusa | **Implemented**, preserving separate semantics. Host half-viewport pan and fit are not substitutes for exact shared scroll/center routes, which now also exist. | [Media commands](gacui-media-commands.md), [AudioWindow](../src/ui/gacui/audio_window.cpp) |
+| AUDIO-03 | Waveform, optional Skia spectrum/multichannel/downmix/frequency/computation, amplitude/volume, marker drag/snap/context | **Implemented with build/backend gates**. Legacy/Skia-OFF mono is not a graphics-failure fallback. Physical output and all backend/device combinations remain Acceptance. | [Audio panel](gacui-audio-panel.md), [Skia audio](gacui-skia-audio.md), [waveform](gacui-waveform.md) |
+| AUDIO-04 | Shift+wheel vertical amplitude gesture | **Missing input route**; amplitude slider and volume linking already work. Horizontal wheel zoom/pan must not be called equivalent. | `AudioWaveform::Wheel` in [waveform source](../src/ui/gacui/audio_waveform.cpp), exp `af38c9467` |
+| AUDIO-05 | Save selected subtitle range as audio clip | **Missing** `audio/save/clip` frontend/command, an older gap independent of the latest exp increments. | [wx audio command](../src/command/audio.cpp) |
+| AUDIO-06 | Interactive audio karaoke/segmentation/syllable UI | **Deferred**, explicit disabled placeholder; karaoke-mode keyframe/color fields have no matching consumer. | [Workspace XML](../src/ui/gacui/resources/workspace.xml), [workflow scope](gacui-workflow-acceptance.md) |
+| VIDEO-01 | Coordinated play/line/stop, audio-clock and drawn-frame gates, seek/step/Jump To/fast jump | **Implemented**, with focused deterministic/real-media evidence. The two retained original user reports remain separate unresolved acceptance obligations below. | [Playback](gacui-playback.md), [seek gates](gacui-media-seek.md), [fast jump](gacui-fast-jump-preferences.md) |
+| VIDEO-02 | Waveform middle seek during playback | **Partial semantic parity**: middle seeking works, but active Gac Seek restarts Begin/Stop audio/draw gates. wx continuous-audio repairs do not automatically change this controller. No new runtime defect was reproduced by this audit. | [Playback contract](gacui-playback.md), [controller](../src/ui/gacui/playback_controller.cpp) |
+| VIDEO-03 | Keyframe/boundary navigation and seek focus | **Missing** `video/frame/{prev,next}/{keyframe,boundary}` and `video/focus_seek`. Ordinary step/jump and slider keyframe marks do not supply them. | [wx video commands](../src/command/video.cpp), [Gac dispatcher](../src/ui/gacui/workspace_media_commands.cpp) |
+| VIDEO-04 | Seek to selected subtitle and cycle subtitle provider | Direct subtitle-sync toggle and live libass/CSRI switching **implemented**. **Partial** exact `video/opt/autoscroll` and `video/subtitles_provider/cycle` commands absent. | [Video owner](../src/ui/gacui/video_window.cpp), [provider workflow](gacui-advanced-media-preferences.md) |
+| VIDEO-05 | Secondary-subtitle strip and current-time keyframe highlight | **Missing** secondary-strip/toggle frontend, including detached strip; time-field keyframe coloring is absent separately from implemented slider marks. | [Workspace XML](../src/ui/gacui/resources/workspace.xml), `VideoWindow::RefreshTimeFields`, [alignment](gacui-ui-alignment.md) |
+| VIDEO-06 | Dock/detach, sizing/zoom/custom/DPI, aspect ratio, overscan and content pan/reset | **Implemented**, with scoped geometry/input acceptance. **Partial** command compatibility: Gac `video/ar/*` does not dispatch wx `video/aspect/*`; help-name normalization is not an execution alias. | [Aspect](gacui-video-aspect.md), [detached sizing](gacui-detached-video-sizing.md), [pan](gacui-video-pan.md), [dispatcher](../src/ui/gacui/workspace_media_commands.cpp) |
+| VIDEO-07 | Display/raw screenshots, image clipboard, coordinates, color pickup, raw magnifier | **Implemented** distinct source-vs-presented capture contracts. Native clipboard/device/environment acceptance is not supplied by service injection. | [Readback](gacui-capture-readback.md), [pan/capture](gacui-video-pan.md) |
+| VIS-01 | Supported None/Drag/rectangular Clip UI and position↔move subtool | **Implemented** direct UI with preview/commit/history/lifetime evidence. **Partial** shared tool switching: `video/tool/{cross,drag,clip}` dispatch is absent; None is not proven full wx crosshair parity. | [Supported tools](gacui-visual-tools.md), [tool enum/controller](../src/ui/gacui/video_visual_tools.h) |
+| VIS-02 | Advanced rotation/scale/vector clip/measure/perspective/tracking/text-label tools; Static Shear, Geometry Linking, Best Fit | **Deferred** by current visual-tools policy. Shared solver/controller imports do not add a Gac tool or UI. Supported Drag/rectangular Clip are not themselves withdrawn. | [Scope](gacui-visual-tools.md), [geometry linking](visual-tools-geometry-linking.md), [recent increments](#recent-exp-increments) |
+| PRESENT-01 | Parent-composited OpenGL/libplacebo, actual drawn identity and optional Skia audio | **Implemented**, Windows/configuration scoped. No CPU/WARP recovery fallback is promised. wx's new OpenGL/DXGI swap-chain mitigation is **Host-specific**, not a second Gac presentation path to port. | [Single-parent composition](gacui-composited-video.md), [renderer](gacui-video-renderer-preferences.md), [wx DXGI](opengl-presentation.md) |
+
+## Preferences, runtime and supported targets
+
+The source contains **15 pages / 213 descriptors**. At this baseline there are
+**82 literal-disabled snapshot-preview-bound controls: 81 option-backed previews
+plus one notice**. These are not 82 missing features or runtime enabled counts.
+Map actual `PreviewValues[n]` bindings, not stable control-name suffixes; a
+Hotkeys field disabled until Edit is staging state, not another missing option.
+
+| ID | Capability / remaining preview family | Current state and dependency | Source / focused record |
+| --- | --- | --- | --- |
+| PREF-01 | Native Preferences, typed page drafts, Apply/OK/Cancel/Restore, Hotkeys transaction | **Implemented**, with focused runtime/profile evidence. Options and hotkey files are separate persistence boundaries, not an all-files atomic transaction. | [Preferences contract](gacui-preferences-port.md), [options projection](../src/ui/gacui/preferences_options.cpp) |
+| PREF-02 | General, Backup/recovery/external changes, editor height/font/dictionary/counter, grid font/palette/CPS, toolbar/bar/hotkeys, format default catalogs | **Implemented supported subsets**, not wholesale missing pages. Default catalogs do not enable unsupported ordinary Open formats; dictionary changes affect new checker sessions. | [Remaining inventory](gacui-preferences-remaining.md), [default styles](gacui-default-styles-workflow.md), [grid colors](gacui-grid-color-preferences.md) |
+| PREF-03 | Audio/Video behavior, advanced provider/player/cache/renderer/SceneChange controls | **Implemented where compiled/registered**. Subtitle-provider selection is live; compositing backend is construction/restart-time. Requests/fallback/stored values are not proof of actual activation. | [Advanced media](gacui-advanced-media-preferences.md), [platform gates](gacui-platform-backend-preferences.md) |
+| PREF-04 | Interface 26 + Colors 26 previews | **Missing consumer / Decision**: STC/call tips/syntax/swatch/markers, wx Skia-grid switches, audio syllable color and syntax/visual palettes. Existing native grid, grid colors and separate checker are not missing wholesale. | [Actual preview XML](../src/ui/gacui/resources/preferences.xml), [descriptor schema](../src/ui/gacui/preferences_placeholders.cpp), [remaining inventory](gacui-preferences-remaining.md) |
+| PREF-05 | Visual Tools 15, karaoke keyframe 1, Lua Workspace/LuaLS 5 previews | **Deferred or missing owning operation**, not UI-only checkbox work. First establish the matching tool/editor/language-server ownership; Lua Workspace is LUA-03. | [Service preferences](gacui-service-preferences.md), [visual scope](gacui-visual-tools.md) |
+| PREF-06 | Seven AVS/downmix/sample-rate/PortAudio/OSS backend fields | **Unsupported target consumers**: factories/device enumeration are not registered/linked for this Gac target. Distinct from working DirectSound/XAudio2/FFMS/LSMAS subsets. | [Platform/backend boundary](gacui-platform-backend-preferences.md) |
+| PREF-07 | Startup updater 1 + Advanced warning notice 1 | Updater **Missing** service/UI chain (UI-08); notice is structural, not an unimplemented option. | [Service inventory](gacui-service-preferences.md), [Preferences schema](../src/ui/gacui/preferences_placeholders.cpp) |
+| PREF-08 | Discord presence, Lua general settings and external DAP | **Implemented with capability/consumption timing limits**. Controlled IPC is not external-account availability; applying listener settings does not restart a running listener. | [Service preferences](gacui-service-preferences.md), [Lua port](gacui-automation-port.md) |
+| RUNTIME-01 | Host-neutral runtime, queue/timers, cancellation/progress, native dialogs, isolated profiles and development observation | **Implemented** reusable boundaries with focused evidence. Debug/test HTTP service is opt-in, not a normal-user runtime dependency. Constructor-failure, exceptional shutdown and all nested-loop ownership remain separate review/acceptance partitions. | [Probe evidence](gacui-probe-progress.md), [Lua limits](gacui-automation-port.md#explicit-gaps-and-limits) |
+| PLATFORM-01 | Windows Gac host | **Implemented supported build target**; Windows and MSVC-compatible toolchain are enforced. Local app-library/catalog staging is not a shipping installer. | [Gac CMake guard](../cmake/Gacui.cmake), [target](../src/ui/gacui/CMakeLists.txt) |
+| PLATFORM-02 | Linux/Wayland and macOS/Cocoa Gac hosts | **Missing host/backend ports**, not merely an unrun GUI test. Shared-core/compiler portability does not implement these hosts; macOS-only app window command IDs belong here. | [Build guard](../cmake/Gacui.cmake), [wx platform commands](../src/command/app.cpp) |
+
+## Acceptance and release obligations
+
+These remain alongside implementation work, not a substitute for the missing
+operations above and not a reason to rerun every old test after a docs update.
+
+| ID | Remaining obligation | Required distinction / evidence |
+| --- | --- | --- |
+| ACCEPT-01 | Complete paired wx/Gac editing/media workflow, pane proportions and focus | Same representative inputs and comparable interactions; individual module passes do not prove composition or UX parity. [Alignment](gacui-ui-alignment.md), [workflow record](gacui-workflow-acceptance.md). |
+| ACCEPT-02 | Real IME, native cross-application clipboard, OEM/non-US/dead keys | Native control/service tests and isolated input are not equivalent to actual OS composition/candidate/clipboard transport. [Hotkey limits](gacui-hotkeys.md#text-and-native-key-limits). |
+| ACCEPT-03 | Other supported DPI/transitions, physical multi-monitor, GPUs/drivers, integrated/hybrid, RDP/VM, device recovery | Windows 125% folded acceptance and simulated fractional scaling do not cover this matrix. No independent child swap or implicit CPU fallback should be invented to hide it. [Presentation](gacui-composited-video.md). |
+| ACCEPT-04 | Physical audio quality, drift/seek and visible/audible A/V synchronization | Decoded/uploaded/drawn identities and throughput counters are not perceptual latency or hardware-output acceptance. Complex-media/Opus four-gate results are already recorded passing; do not resurrect that old failure as current without evidence. [Media seek](gacui-media-seek.md). |
+| RELEASE-01 | Whole-application accessibility, all-language/RTL/theme/font coverage | Existing framework UIA, gettext/catalog builds and focused English/Chinese scenes are useful but not sign-off for roles/names/text/selection/focus/high contrast/assistive tools or every locale. [Localization](gacui-localization.md), [XML accessibility boundary](gacui-xml-layout.md). |
+| RELEASE-02 | Reproducible Gac packaging/fresh-machine deployment/update/uninstall and dependency/license review | Stage all supported providers, resources, catalogs and required notices; local copied DLLs and wx-target installation are not a Gac release package. [Release baseline](gacui-release-upgrade.md). |
+| RELEASE-03 | Equivalent-workflow performance, default-host switch and wx retirement | Measure conversion/layout/refresh/memory plus visible correctness on equivalent inputs. Default wx host and optional Gac build remain; retire wx only after retained workflows and supported release/platform gates pass without fallback. [Root host switches](../CMakeLists.txt), [probe release gates](gacui-probe-progress.md). |
+
+## Recent exp increments
+
+This delta register supplements the older gaps above; it does not replace them.
+Fixes/refactors/build/translation/test commits are not automatically new port
+tasks. Shared improvements already consumed by Gac must not be duplicated.
+
+| Origin | User-visible change | Ledger disposition |
+| --- | --- | --- |
+| `390c83c79`, `20d5d290e` | Text/stripped-text/raw-length/rendered-count sorting, both scopes | **Missing**, EDIT-05; old six-key sort evidence does not cover these. |
+| `7a197c303` | Join with ASS line breaks | **Missing**, EDIT-06; older concatenate/keep-first/karaoke Join remain missing too. |
+| `5bce4603b` | Unicode-whitespace split | **Missing**, EDIT-07; not plain duplication or generic text splitting. |
+| `af38c9467` | Shift+wheel vertical audio zoom | **Missing gesture**, AUDIO-04; slider exists. |
+| `436c44b40` | Per-subtitle-line replacement reports, complete final text and multiple original/final ranges | **Partial frontend parity**, TOOL-02. Correct shared replacement output does not fix isolated Gac report rows. |
+| `f9a308436` and its follow-ups | Aggregate inventory engine/JSON CLI and modeless watched Font Usage List | Shared/normal CLI imported; **Missing Gac frontend**, TOOL-09. Existing collector/audits do not supply it. |
+| `68a8f0f7c` | Persistent folding-column visibility | **Implemented** by `a69b80fc5`, GRID-01, with scoped two-process acceptance. |
+| `1e4b9c0a8` | Static X/Y Shear, drag/nudge/reset/preferences | **Deferred**, VIS-02. |
+| `3a3a065c1` | Geometry Linking for origins/clips | **Deferred**, VIS-02; existing Gac Drag does not automatically use the new override planner. |
+| `162f97c8a` | Perspective Best Fit (No Reduction) | **Deferred**, VIS-02; shared solver is not Gac Measure/Perspective UI. |
+| `cbcdedaed` | Color-swatch click-to-edit opt-in policy | **Deferred consumer/design**, EDIT-13/PREF-04; no mandate to start ordinary highlighting. |
+| `9362e527f` | Windows wx OpenGL/DXGI presentation mitigation | **Host-specific**, PRESENT-01; record it, do not commission a second Gac swap chain. |
+
+Older exp continuous-audio/middle-seek repairs (`5d7e482e3`, `6bda38bd4`) also
+need semantic comparison against VIDEO-02, not an assumption that imported wx
+controller code altered Gac's independent playback controller. Existing shared
+font intent, Lua precision, checked timing, charset, I/O and path repairs should
+be consumed at their owning boundaries; this ledger does not reopen their
+completed fixes as new frontend projects.
+
+## Stability and retained unknowns
+
+| ID / observation | Current classification | Planning boundary |
+| --- | --- | --- |
+| GAC-VIDEO-001: seek-track click does not seek; GAC-VIDEO-002: repeated Next changes number but not picture | **Unresolved original user reports**; source seek/step and other fixtures do not refute them. | Retain exact requested/accepted/drawn/input evidence requirements and the user's deferred-cleanup scope. [Original report queue](gacui-probe-progress.md#open-user-reported-defects-final-cleanup-queue). |
+| Save As followed by HTTP Controls timeout | **Root cause and introducing commit unknown**. Later non-reproduction is not a repair. | Dedicated three-launch/900-second diagnostic budget exhausted; no new reproduction is authorized by this ledger. Opt-in failure collection may accompany naturally recurring ordinary acceptance. [Retained chain](gacui-entry-persistence.md). |
+| Managed `File.Replace` Win32 1175 | **Reproduced, root cause unknown**, independent of the HTTP timeout and application-owned locked-destination cases. | Separate stability investigation, not mixed into row commands or a larger Save As error tree. [Workflow evidence](gacui-workflow-acceptance.md). |
+| Earlier Preferences queued-click/state-publication observation | **Unknown retained observation**, distinct from repaired footer readiness and font-Apply/Cancel mailbox ownership. | Do not claim that later passes identified every earlier stall, or that all Preferences is currently unusable. [Default-style evidence](gacui-default-styles-workflow.md), [entry observation chain](gacui-entry-persistence.md). |
+| SDK UIA dispatcher interprets pending WM_QUIT as request pointer | **Known root cause, deferred upstream/SDK repair**, not locally fixed. | Preserve exceptional/terminal-quit limitation and release risk; do not modify vendor merely to close this ledger. [SDK evidence](gacui-sdk-known-issues.md). |
+| Fractional-DPI extent minimum, prior font wait and standalone presenter capture | Extent issue has a scoped project-local adaptation; font wait remains unexplained; both standalone capture attempts failed. | Keep their distinct scopes: no upstream/all-DPI repair claim, no invented font fix, and no presenter runtime pass. [SDK limits](gacui-sdk-known-issues.md), [merge evidence](gacui-probe-progress.md#current-integration-evidence). |
+
+## Next work and dependencies
+
+This is the proposed sequencing of **unfinished old and new work**, not an
+instruction to implement every row in one batch. A user-approved batch still
+needs a bounded requirement matrix and actual artifact-producing workflow.
+
+| Order | Work package | Prerequisite / exit boundary |
+| --- | --- | --- |
+| 1 | Core structural editing: EDIT-03/06/07/15, then the bounded subset of EDIT-08 requiring shared ownership | Resolve real Join/Swap/row Select All and direct timing-operation gaps alongside ready shared Unicode-split/ASS-line-break Join operations; do not prioritize only new exp names and forget older modes. Keep cursor/frame/karaoke policies separately explicit rather than aliasing them to Duplicate. |
+| 2 | Ordering and selection completeness: EDIT-05/10, direct-command gaps in GRID-03 | Four new stable sorting keys in all/selected-block scopes, explicit selection history/return-anchor ownership and shared command compatibility. Preserve source IDs and folding through reorder/history. |
+| 3 | Ordinary document intake: FILE-02 through FILE-06 and close/exit aliases; UI-10 separately | Reuse one guarded replacement/adoption path for format/charset/container/recovery/MRU/startup/drop consumers. Reader availability is not a complete user workflow. Multiple documents require separate application/session ownership rather than duplicating a local window. Split into coherent bounded input batches, not one enormous format rewrite. |
+| 4 | Everyday affordances and command parity: UI-04 through UI-09, AUDIO-04/05, VIDEO-03/04/06, VIS-01, TOOL-02 | Prioritize actual unreachable defaults and semantically missing operations before cosmetic aliases. Actor/Effect dropdowns, main-window state and language/updater ownership remain explicit; no field is enabled before a consumer exists. |
+| 5 | Remaining ordinary tool frontend: TOOL-09 and separately scoped LUA-03/04 decisions | Inventory reuses its imported engine without wrapping it in a second scanner. Lua Workspace/Plugin Bridge require independent source-document/process/lifetime designs, not extensions of the existing macro button. |
+| Parallel gates | ACCEPT-01 through ACCEPT-04 and unresolved user-report obligations | Revalidate representative compositions/environments when affected; do not replace absent features with more narrow passing tests, or consume exhausted failure budgets without authorization. |
+| Release sequence | RELEASE-01/02/03, supported platform declaration and PLATFORM-02 decisions | Accessibility, packaging/dependencies/notices and equivalent-workflow evidence precede default-host switch/wx retirement. Non-Windows host work is an implementation decision, not a test checkbox. |
+| Not active by this ledger | Advanced visual tools, automatic highlighting, full karaoke editing, ZIP, ASSDraw, cross-process column widths; dedicated Save As/1175 investigation | Preserve explicit deferrals/exclusions. They are visible in the total inventory without becoming the next batch. |
+
+Each structural/editing batch must use representative multilingual content with
+existing fold groups/hidden source rows where applicable, real selection and
+drafts, independent complete ASS/identity/metadata oracles, Undo/Redo/saved
+checkpoint, normal Save/reopen and continued editing. Geometry/input targets
+must belong to the current native window/layout. Bound attempts and process
+deadlines in advance, retain failures, and fix product behavior only after a
+failure chain is established at its owning layer. Shared existing defects retain
+the exp-first rule; new Gac integration belongs to its own owner.
+
+## Keeping the ledger current
+
+- Update this inventory and the affected topic's current-status paragraph when
+  a batch changes a row. Keep dated failures, original scopes and raw receipts.
+- Record both the product route **and** its default menu/toolbar/keyboard reach;
+  configured-command reach alone is not default wx affordance parity.
+- A shared helper, merged commit, persisted option, native control or successful
+  build is not acceptance of the complete Gac workflow.
+- Before closing a row, cite the exact implementation commit, actual scenarios,
+  configuration/platform and remaining partitions. A source audit alone cannot
+  mark a reported defect fixed or an untested environment accepted.
+- Reconcile later exp deltas against these old gaps. Add a new missing consumer,
+  accepted integration, explicit defer or host-specific disposition, rather than
+  treating every commit as a new task or replacing the whole inventory again.

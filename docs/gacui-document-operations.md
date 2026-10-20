@@ -1,5 +1,25 @@
 # GacUI Document and Row Operations
 
+The [migration master ledger](gacui-migration-ledger.md#scope-and-status) is the
+canonical current inventory and priority index; its
+[editing/grid/selection section](gacui-migration-ledger.md#editing-grid-and-selection)
+includes older unported commands as well as
+[recent exp increments](gacui-migration-ledger.md#recent-exp-increments).
+This topic retains the operation contracts, historical failures and acceptance
+below. The current source audit is `a69b80fc5`; no new runtime/test run was made
+for this documentation reconciliation.
+
+Gac has six sort keys (Start, End, Style, Actor, Effect and Layer), not the four
+additional Text, Stripped Text, raw-length and rendered-character-count keys.
+All four Join modes (concatenate, keep first, karaoke and ASS line breaks),
+Swap, row Select All, frame/cursor splits, whitespace split and Recombine
+remain missing Gac commands. Selection history and wx return-anchor behavior
+are separate older gaps; the live Shift-selection anchor described below does
+not implement them. [Folded grid](gacui-folded-grid.md) is implemented by
+`a69b80fc5` with scoped Windows 125% acceptance, not a remaining row-projection
+implementation gap. See [next work and dependencies](gacui-migration-ledger.md#next-work-and-dependencies)
+before choosing another batch.
+
 The initial New/Insert/Delete baseline is `a6e0543ec`. Its acceptance records
 below remain historical evidence for that baseline. The duplicate/move/sort
 baseline is `3e9156999`, with its own final affected-target, host-smoke and full
@@ -120,8 +140,9 @@ physical scan-out or cross-GPU compatibility. Sharing deletion and compiling wx
 does not establish complete interaction parity through both actual hosts.
 
 At this initial baseline, duplicate/move/sort, clipboard row operations, folding
-UI parity and script-driven edits remained unimplemented. The subsequent
-duplicate/move/sort work is described below; the other boundaries remain open.
+UI parity and script-driven edits remained unimplemented. Subsequent sections
+and the current master ledger supersede that missing-feature list; its
+historical acceptance limits are not retroactively passed by later work.
 Neither increment closes real IME, accessibility, platform/back-end recovery,
 either reported video seek defect, or the complete host-probe/migration goal.
 See [the progress tracker](gacui-probe-progress.md).

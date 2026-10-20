@@ -1,6 +1,28 @@
 # Remaining GacUI Preferences: runtime-first inventory
 
-## Selection rule and baseline
+## Current source reconciliation (2026-10-20)
+
+The [migration ledger](gacui-migration-ledger.md#preferences-runtime-and-supported-targets)
+owns the current feature classification. At source `a69b80fc5`, there are 15
+pages and 213 descriptors. The actual XML has **82 literal-disabled,
+snapshot-preview-bound controls: 81 option-backed previews plus one Advanced
+notice**. General has 1, Audio 1, Visual Tools 15, Interface 26, Colors 26,
+Lua/Automation 5, Advanced 1, Advanced Audio 4 and Advanced Video 3.
+
+Those counts are not missing-feature counts or runtime enabled totals. Map the
+actual `PreviewValues[n]` binding: stable `previewValueNNN` names no longer
+correspond to descriptor indices. The initially disabled hotkey capture field
+is enabled by Edit and is not another readonly option. Runtime gates and draft
+dependencies still determine supported enabled states.
+
+Remaining consumers are the updater, karaoke keyframe/syllable display,
+STC/editor assistance/marker and visual palettes, wx Skia-grid switches,
+Lua Workspace/LuaLS and seven unregistered AVS/PortAudio/OSS backend fields.
+Backup, Commands Bar, Hotkeys, the supported General/Audio/Video settings and
+consumer-backed advanced providers are not wholesale unported pages. This is a
+source-only update, not a new Preferences test run.
+
+## Selection rule and historical baseline
 
 This inventory is anchored at `6ee51ef3c`, after the Margin spin step and Grid
 in-frame background closures. A candidate needs both an existing C++ consumer
@@ -60,9 +82,10 @@ The subsequent [Script Resolution closure](gacui-script-resolution-preferences.m
 adds the real video-open workflow and enables its four controls.
 
 After Translation and Fast jump the count was 118. After Script Resolution it
-was 114. The current Grid palette continuation converts the remaining 12 Grid
-readonly fields (Inframe was already editable): the same preview-control scan
-now finds **102 literal-disabled controls among 213 preview controls**, with none
+was 114. At the Grid palette continuation checkpoint, converting the remaining
+12 Grid readonly fields (Inframe was already editable) left the same scan at
+**102 literal-disabled controls among 213 preview controls**, with none
 of `previewValue144..156` literally disabled. These are static implementation
-counts, not runtime acceptance or an option-completion percentage. No historical
-acceptance record is promoted to a pass for this new continuation.
+counts for that checkpoint, not the current count, runtime acceptance or an
+option-completion percentage. No historical acceptance record is promoted to a
+new pass by the current reconciliation above.

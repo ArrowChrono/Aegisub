@@ -5,6 +5,13 @@ The owner remains editable; invoking the command again raises the same window.
 This follows `DialogManager::Show` in `src/dialog_manager.h`, not the modal
 dialog pattern used by Script Properties or Resample.
 
+At source `a69b80fc5`, that registration is reachable through configured command
+dispatch/Commands Bar, but there is no default Subtitle-menu mount, main-toolbar
+slot or default chord for it. Dialog implementation is not default wx menu
+parity. This remaining affordance is tracked in the
+[migration ledger](gacui-migration-ledger.md#workspace-commands-and-window-behavior).
+The native evidence below retains its original fixture/entry scope.
+
 ## Shared behavior and boundaries
 
 `src/ui/gacui/subtitle_document_selection.cpp` calls `MakeSubtitleMatcher` directly.

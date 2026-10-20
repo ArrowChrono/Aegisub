@@ -4,14 +4,19 @@
 
 ## Current roadmap reconciliation (2026-10-20)
 
-This section is the current roadmap index. The older checkpoints, six-increment
-table and checked/unchecked gates below are historical records of their stated
-source and validation scope, not a current missing-feature inventory. A later
-implementation does not turn an earlier failed or unverified gate into a pass.
-Use the focused topic documents for their actual accepted scenarios and limits.
+The [migration master ledger](gacui-migration-ledger.md#scope-and-status) is the
+canonical **current capability inventory and priority index**, including older
+unported wx capabilities and recent exp increments. Its
+[next work and dependencies](gacui-migration-ledger.md#next-work-and-dependencies)
+supersede old numbered batch proposals here. This retained reconciliation,
+older checkpoints, six-increment table and checked/unchecked gates preserve
+their stated source and acceptance scope, not a second current backlog. Later
+implementation does not retroactively pass an earlier failed or unverified
+gate; focused topics retain their actual accepted scenarios and limits.
 
-This source-only reconciliation uses the previous Gac parent `d216071aa` plus
-`exp` through `ee5e16ce8`, integrated by the companion semantic merge. That merge's
+The current documentation inventory is source-bound to `a69b80fc5`, following
+semantic merge `a953b8c9e` of the previous Gac parent `d216071aa` with `exp`
+through `ee5e16ce8`. That merge's
 identity and [selected integration evidence](#current-integration-evidence) are
 recorded below; neither its selected passes nor this matrix establish full
 wx/Gac parity. The final exp validation corrections declare a standalone presenter-smoke
@@ -50,29 +55,29 @@ failure reports/logs remain in the artifact root and are indexed by the summary;
 they are not erased by the final targeted pass.
 
 The matrix below remains a source reconciliation. That integration did not
-implement the proposed folded grid; the subsequent migration on Gac parent
-`3201b784d` implements it with scoped Windows RelWithDebInfo / 125% native,
+implement the proposed folded grid; subsequent commit `a69b80fc5` (from Gac
+parent `3201b784d`) implements it with scoped Windows RelWithDebInfo / 125% native,
 regression and changed-source static-analysis acceptance recorded in the
 [folded-grid evidence ledger](gacui-folded-grid.md#evidence-ledger-and-scoped-acceptance).
 Neither change closes the environmental/manual acceptance gates or resolves the
 retained Save As HTTP timeout or independent File.Replace 1175. Those root
 causes remain unknown, and neither failure scenario was rerun here.
 
-### Current implementation and acceptance matrix
+### Source-summary links and acceptance boundaries
 
 | Area | Current implementation | Remaining classification and evidence boundary |
 | --- | --- | --- |
 | UI-1 workspace and dialogue editing | XML owns the main editor panes, menus and four-field status layout. Splitters, minimum-window handling, live body/history, timing drafts, metadata, Original text actions and formatting/font/colour controls exist. | **Combination/acceptance:** paired wx/Gac workflow, proportions, supported DPI transitions and physical presentation are not signed off. The first status field deliberately does not pretend that the Shift-selection anchor is wx's pinned anchor. See [workspace alignment](gacui-ui-alignment.md) and [dialogue contracts](gacui-dialogue-workspace.md). |
 | Grid columns, fonts and displayed values | Adaptive eight-column sizing, native manual splitters, font/palette/CPS and override-display consumers, bounded row realization and the real-entry long-document workflow exist. | **Implemented with scoped acceptance:** the old font/column/cache box is not wholly missing. Other DPI/platforms and measured wx performance parity remain unaccepted. Same-instance manual widths are not cross-process persistence; adding persistence is not a next-batch goal. See [adaptive columns](gacui-grid-column-layout.md). |
 | Folded grid projection and fold commands | Gac now connects shared folding/display projection to native count, navigation, source selection, viewport restoration and all eight `grid/fold/*` routes. XML gutter/menu affordances consume the existing folding-column option without adding a content column or Preferences field. | **Implemented with scoped acceptance:** the fourth bounded 14-case, two-process real-entry attempt passed at Windows 125% scaling; the exact 12-CTest regression aggregate and all 11 changed-C++ static contexts are recorded separately. Three earlier complete attempts and other failed evidence remain retained. Other DPI/platforms, external hidden-active adapter routes and the exhaustive guard matrix are not closed. See [folded grid](gacui-folded-grid.md). |
-| Remaining structural row commands | Insert/delete/duplicate/move/sort and row clipboard/Paste Over have Gac routes. | **Specific implementation gaps:** Join/Swap/Select All placeholders and the remaining split/join/recombine families are not covered by those routes. The current exp inventory also contains `edit/line/split/by_whitespace` and `edit/line/join/with_line_breaks`; they are later Gac candidates, not capabilities acquired by merging wx code. See [document operations](gacui-document-operations.md) and [hotkey semantics](gacui-hotkeys.md). |
+| Remaining structural row commands and selection | Insert/delete/duplicate/move, six-key sort and row clipboard/Paste Over have Gac routes; folded display selection has its own accepted scope. | **Older and recent-exp gaps:** all four Join modes, Swap, row Select All, frame/cursor splits and Recombine remain absent, alongside whitespace split. Gac still lacks the four added Text, Stripped Text, raw-length and rendered-character-count sort keys. Selection history and wx return-anchor behavior are older separate gaps, not supplied by live Shift-anchor preservation. The [canonical editing/grid/selection inventory](gacui-migration-ledger.md#editing-grid-and-selection) and [recent exp increments](gacui-migration-ledger.md#recent-exp-increments) distinguish them; topic evidence remains in [document operations](gacui-document-operations.md) and [hotkeys](gacui-hotkeys.md). |
 | Commands Bar, shortcuts and Preferences | Commands Bar editing, runtime wrapping/dispatch and shared persistence are implemented. Hotkeys has its native editor and the supported Preferences fields have real consumers. | **Implemented, not a new missing batch:** old statements that Commands Bar was outside an increment do not describe HEAD. Readonly Preferences previews still require a real consumer before becoming editable. See [Commands Bar](gacui-commands-bar.md), [Hotkeys](gacui-hotkeys-preferences.md), [Preferences](gacui-preferences-port.md) and [remaining consumer inventory](gacui-preferences-remaining.md). |
-| Styles, ordinary tools, Lua and Export | Style Manager/Editor, search/replace, Select Lines, Translation/Styling assistants, Resample, Shift Times, Timing Post-Processor, Spell Checker, karaoke timing copier, font tools, Lua Manager/macros/parameter forms and export adapters exist. | **Implemented with topic-specific limits:** do not retain the old blanket claim that most dialogs, styles, Preferences, script UI or Export are absent. Lua debugging here is the external DAP/Live Debug boundary, not a ported wx Lua Workspace. New exp `tool/font_usage_inventory` is a separate wx capability without a Gac frontend. See [tool/menu ownership](gacui-tools-menu-audit.md), [Lua](gacui-automation-port.md), [Export](gacui-export.md) and [Preferences](gacui-preferences-port.md). |
-| Ordinary subtitle input | Ordinary Open accepts ASS/SSA/SRT. Manager TXT import and its pre-worker options form are a separate workflow; Export writer support does not expand ordinary Open. | **Specific implementation gaps:** ordinary TXT/other formats, Open with Charset, embedded-subtitle/from-video import and autosave-copy discovery/selection are not provided by the extension gate. Periodic recovery-file writing already exists but is not a recovery picker. See [SRT](gacui-srt-workflow.md), [Manager TXT](gacui-text-import.md) and [autosave boundaries](gacui-preferences-port.md). |
-| Editor assistance and numeric controls | Formatting assistance and the separate Spell Checker exist. An explicit-palette ASS syntax adapter exists but is not called by ordinary body editing. Layer/margins have keyboard stepping with immediate shared-history commits. | **Partial implementation/design decision:** inline completion/call tips and corresponding editor consumers remain distinct from the migrated tools. Visible dialogue spinner arrows still require a layout/minimum and behavior decision; the reusable NumericSpinner is not a drop-in semantic replacement. Automatic highlighting is not proposed here. See [syntax adapter](gacui-ass-style-projection.md), [margin step](gacui-margin-spin-preferences.md) and the [spin-field tradeoff](gacui-ui-alignment.md). |
-| UI-2/UI-3 media | Audio Box, seek/playback, video navigation/zoom and the dedicated media settings/workflows have implementations and retained focused evidence. | **Combination/environment acceptance:** old UI-2/UI-3 headings do not mean their entire implementations are missing. The two original video reports, full paired workflow, real IME composition, native clipboard transport and GPU/RDP/VM/physical A/V coverage retain their own gates. See [media workflow](gacui-media-workflow.md), [media seek](gacui-media-seek.md) and [workspace alignment](gacui-ui-alignment.md). |
+| Styles, ordinary tools, Lua and Export | Style Manager/Editor, search/replace, Select Lines, Translation/Styling assistants, Resample, Shift Times, Timing Post-Processor, Spell Checker, karaoke timing copier, font tools, Lua Manager/macros/parameter forms and export adapters exist. | **Implemented with reachability/frontend limits:** Select Lines is registered but absent from the default XML menu; Timing Post-Processor has its working toolbar route but no default Timing-menu leaf. Grouped replacement reporting lacks the Gac report frontend, not the shared replacement implementation. Font Usage Inventory exists in shared code, normal CLI and wx, but has no Gac UI. Lua debugging is the external DAP/Live Debug boundary, not a ported wx Lua Workspace. See the [master inventory](gacui-migration-ledger.md#scope-and-status), [tool/menu ownership](gacui-tools-menu-audit.md), [Lua](gacui-automation-port.md) and [Export](gacui-export.md). |
+| Ordinary subtitle input and entry reachability | Ordinary Open accepts ASS/SSA/SRT. Manager TXT import and its pre-worker options form are a separate workflow; Export writer support does not expand ordinary Open. | **Specific implementation gaps:** ordinary TXT/other formats, Open with Charset, embedded-subtitle/from-video import, recovery discovery/picker, subtitle MRU reopening, startup-file and drop-file entry routes remain missing. Periodic recovery-file writing and general MRU state are not those consumers. See the [canonical inventory](gacui-migration-ledger.md#scope-and-status), [SRT](gacui-srt-workflow.md), [Manager TXT](gacui-text-import.md) and [autosave boundaries](gacui-preferences-port.md). |
+| Editor assistance and numeric controls | Formatting assistance and the separate Spell Checker exist. An explicit-palette ASS syntax adapter exists but is not called by ordinary body editing. Layer/margins have keyboard stepping with immediate shared-history commits. | **Partial implementation/design decision:** ASS-aware body input, call tips, inline spelling and corresponding consumers remain distinct from the migrated tools; generic autocomplete parity is source-unconfirmed, as recorded in the [ledger](gacui-migration-ledger.md#editing-grid-and-selection). Visible dialogue spinner arrows still require a layout/minimum and behavior decision; the reusable NumericSpinner is not a drop-in semantic replacement. Automatic highlighting is not proposed here. See [syntax adapter](gacui-ass-style-projection.md), [margin step](gacui-margin-spin-preferences.md) and the [spin-field tradeoff](gacui-ui-alignment.md). |
+| UI-2/UI-3 media | Audio Box, seek/playback, video navigation/zoom and the dedicated media settings/workflows have implementations and retained focused evidence; the amplitude slider works. | **Specific gesture plus combination/environment gaps:** Shift+wheel amplitude adjustment is missing; that does not make the slider absent. Old UI-2/UI-3 headings do not mean their entire implementations are missing. The two original video reports, full paired workflow, real IME, native clipboard and GPU/RDP/VM/physical A/V coverage retain their own gates. See the [master inventory](gacui-migration-ledger.md#scope-and-status), [media workflow](gacui-media-workflow.md) and [workspace alignment](gacui-ui-alignment.md). |
 | Save/observation failures | Ordinary Save/Save As and several complete successful persistence workflows exist. The opt-in failure collector adds diagnostics, not a product fix. | **Unresolved, not next-batch expansion:** the retained Save As HTTP timeout has unknown root cause and introducing commit; its three-launch/900-second diagnostic budget is exhausted. Independent managed `File.Replace` Win32 1175 is reproduced with unknown root cause. Neither is declared repaired by successful later scenes, and no new save-exception investigation is authorized by this roadmap. See [entry persistence and retained failures](gacui-entry-persistence.md). |
-| Explicit defer and release obligations | Existing migrations retain their stated scope rather than redefining completion. | **Deferred/non-goals:** font-collector ZIP, ASSDraw, karaoke segmentation/syllable timing and new visual-tools work. The migrated karaoke timing copier is not full karaoke editing. **Open release obligations:** full accessibility, packaging, platform backends and wx retirement are not silently closed. Native-spinner layout decisions and unsupported runtime consumers remain separate; no column-width persistence or automatic highlighting is added to the proposed batch. |
+| Explicit defer and release obligations | Existing migrations retain their stated scope rather than redefining completion. | **Deferred/non-goals:** font-collector ZIP, ASSDraw, karaoke segmentation/syllable timing and advanced visual geometry-link/static-shear/perspective-best-fit work. The migrated karaoke timing copier is not full karaoke editing. Automatic highlighting is not authorized. **Open release obligations:** full accessibility, packaging, platform backends and wx retirement are not silently closed. Native-spinner decisions, unsupported runtime consumers and column-width persistence remain separate. See [current priorities and dependencies](gacui-migration-ledger.md#next-work-and-dependencies). |
 
 <a id="next-folded-grid-batch"></a>
 
@@ -191,7 +196,12 @@ Fresh logs: `build-gacui/exp-merge-full-tests.log`,
 GacUI process artifacts retain isolated-desktop/global-input/timeout metadata.
 The XAudio2 device test uses silent PCM and does not exercise audible lip sync.
 
-### UI alignment starts next, not after every feature is ported
+### Historical UI-1–UI-4 alignment plan (2026-09-29 checkpoint)
+
+This table preserves that checkpoint's plan and wording. It is not the current
+implementation inventory or priority order; use the
+[migration master ledger](gacui-migration-ledger.md#scope-and-status) and its
+[dependency order](gacui-migration-ledger.md#next-work-and-dependencies).
 
 Earlier increments aligned individual operations and established the XML pane
 skeleton. They did not complete a wx-versus-GacUI screen/interaction review.

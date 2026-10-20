@@ -10,6 +10,12 @@ different from full-workflow or cross-platform acceptance.
 
 ## Current route reconciliation (2026-10-20)
 
+Use the [migration master ledger](gacui-migration-ledger.md#scope-and-status)
+for the canonical current capability inventory and
+[priority/dependency order](gacui-migration-ledger.md#next-work-and-dependencies).
+This topic distinguishes toolbar routes from default-menu reachability and
+retains its source-bound acceptance records; it is not an all-migration ledger.
+
 `MainToolbarCommands` in `src/ui/gacui/editor_window.cpp` retains the command
 inventory used with the XML mounts.
 Editor/media routes use their existing command-state guards. `am/meta` is owned
@@ -21,23 +27,31 @@ does not imply an unimplemented route. `tool/assdraw` remains outside the port.
 karaoke timing copier `tool/time/kanji`.
 
 The current semantic exp integration adds shared/wx capabilities but does not
-automatically add Gac toolbar commands. In particular, the new wx
-`tool/font_usage_inventory` frontend is not the existing Gac font collector or
-font portability/variant audit. This document does not infer a new all-commands
+automatically add Gac toolbar commands. In particular,
+`tool/font_usage_inventory` exists in shared code, the normal CLI and wx, but
+has no Gac UI. It is not the existing Gac font collector or font
+portability/variant audit. This document does not infer a new all-commands
 completion percentage from the toolbar inventory.
 
 See [Lua ownership and acceptance](gacui-automation-port.md),
 [key-point alignment](gacui-align-to-video.md), [Commands Bar](gacui-commands-bar.md)
-and the [current roadmap matrix](gacui-probe-progress.md#current-roadmap-reconciliation).
-This source-only reconciliation uses the previous Gac parent `d216071aa` plus exp
-`ee5e16ce8`, integrated by the companion semantic merge. Its selected regression
-evidence is recorded separately; the validation records below remain historical
-and source-bound, not a full-parity claim for the merge.
+and the [recent-exp inventory](gacui-migration-ledger.md#recent-exp-increments).
+The current source audit is `a69b80fc5`, following semantic merge `a953b8c9e`
+with exp through `ee5e16ce8`. This documentation audit ran no fresh runtime or
+tests. Validation records below remain historical and source-bound, not a
+full-parity claim for the merge or latest HEAD.
 
 Existing Translation Assistant, Resample, Spell Checker and Shift Times XML menu
 placeholders also route through their existing command registrations. Menu,
 toolbar and keyboard dispatch reuse capability and modal guards rather than
 creating separate document operations.
+
+Reachability still differs by surface: Select Lines (`tool/line/select`) is
+registered but absent from the default XML menu. Timing Post-Processor
+(`tool/time/postprocess`) has its working toolbar route but no default
+Timing-menu leaf. Grouped replacement reporting lacks the Gac report frontend,
+not the shared replacement engine. These are not evidence that the underlying
+tools are wholly absent.
 
 Preferences close posts only command-state notification after modal completion.
 It must not refresh committed metadata over pending actor/effect/layer/margin

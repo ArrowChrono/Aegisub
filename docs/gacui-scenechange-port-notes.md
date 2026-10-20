@@ -234,9 +234,11 @@ The cache-helper extraction and owned cancellable VideoSession boundary are
 now implemented and verified separately in
 `docs/gacui-scenechange-session.md`. The source/manual-owner guards, stop-aware
 confirmation and staged publication requirements above have session-level
-process integration coverage. The remaining work is frontend XML/stock-dialog
-composition and real-scanner native UI E2E; the menu stays disabled. Do not
-interpret the controlled scanner workflows as completed SceneChange GUI port.
+process integration coverage. At that checkpoint, frontend XML/stock-dialog
+composition and real-scanner native UI E2E remained, and the menu stayed disabled.
+The later manual and automatic frontend acceptance sections below supersede that
+status; see the [current ledger](gacui-migration-ledger.md#audio-video-and-presentation).
+The controlled scanner workflows alone are still not SceneChange GUI acceptance.
 
 
 ## Manual frontend acceptance checkpoint

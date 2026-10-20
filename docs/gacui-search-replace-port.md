@@ -101,6 +101,15 @@ singleton relaxation from `0a34a5fc94` remains unchanged.
 
 ## Independent Search Results parity
 
+**Current parity boundary (`a69b80fc5`):** the implementation below retains
+per-hit replacement rows and isolated after-views. wx `436c44b40` now aggregates
+replacement reports by subtitle line, constructs the complete final field and
+highlights multiple original/final ranges. That Gac frontend delta remains
+missing; actual combined document replacement is already correct. Find reports
+still have per-match navigation. The [migration ledger](gacui-migration-ledger.md#tools-dialogs-scripts-and-export)
+records this partial status without changing the historical report acceptance
+or claiming a new test run.
+
 Find All and Replace All open a separate owner-local, resizable modeless Search
 results / Replace results window. A new nonempty All report replaces the old one;
 an empty All dismisses it. Closing the query does not close the report. Closing

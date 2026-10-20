@@ -96,9 +96,13 @@ Only a completed native run with these artifacts supports a behavioral pass.
 
 ## Still unverified boundaries
 
-This source has not been compiled or run. It does not claim font-install/remove
-mid-dialog revalidation, owner teardown while deferred modal completion is
-queued, compiler/clang-tidy acceptance, or native visual acceptance. SDK
+The original source-lane checkpoint had not yet been compiled or run. It is
+superseded by the dated central verification at this document's opening and
+the [font-audit validation record](gacui-font-audit.md); it is not a current
+blanket absence of compiler/static/native-visual evidence. Font-install/remove
+mid-dialog revalidation and owner teardown while deferred modal completion is
+queued remain unverified. The [migration ledger](gacui-migration-ledger.md#tools-dialogs-scripts-and-export)
+does not renew those runs for a new source/configuration. SDK
 notification windows are the existing process-owned trial substitution for
 message-box creation, still actually displayed and dismissed with native IO;
 no notification result is preprogrammed or auto-accepted. These limits must

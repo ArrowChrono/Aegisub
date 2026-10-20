@@ -1,5 +1,13 @@
 # Tools compatibility menu ownership
 
+The [migration master ledger](gacui-migration-ledger.md#scope-and-status) is the
+canonical current inventory and
+[priority/dependency index](gacui-migration-ledger.md#next-work-and-dependencies).
+This topic records menu ownership and its retained acceptance evidence, not
+full tool coverage. The source audit is `a69b80fc5`, after semantic merge
+`a953b8c9e` with exp through `ee5e16ce8`; no fresh runtime/tests were run for
+this documentation audit.
+
 The redundant workspace Tools menu has been removed from the compiled XML. Its
 actions are mounted directly in the regular File, Edit and Subtitle menus, rather
 than relying on command registration as evidence of reachability. The main
@@ -25,6 +33,20 @@ Both sort menus cover Start, End, Style, Actor, Effect, and Layer. The editor an
 workspace command facade share each mounted button: the facade does not attach
 a second Clicked handler or overwrite the editor-owned enabled state.
 
+These remain six-key menus: the four added Text, Stripped Text, raw-length and
+rendered-character-count keys have no Gac routes. See the
+[editing/grid/selection inventory](gacui-migration-ledger.md#editing-grid-and-selection)
+for this gap and older Join/Swap/Select All/split/recombine/selection gaps.
+
+Default XML-menu coverage is distinct from registration and toolbar coverage:
+Select Lines (`tool/line/select`) is registered without a default menu entry;
+Timing Post-Processor (`tool/time/postprocess`) works from the toolbar but has
+no default Timing-menu leaf. Grouped replacement reporting needs a Gac report
+frontend; its shared replacement implementation already exists. Font Usage
+Inventory exists in shared code, normal CLI and wx, but has no Gac UI and is
+not the existing font collector/audit. See
+[recent exp increments](gacui-migration-ledger.md#recent-exp-increments).
+
 ## Standalone compatibility
 
 Standalone editors without mounted row/sort actions still construct the Tools
@@ -33,7 +55,10 @@ not create a hidden duplicate Tools owner. State refresh and destruction tolerat
 the absent owner; removal of the workspace menu does not remove standalone editor
 capabilities.
 
-## Native evidence
+## Historical native evidence
+
+The following run records its own source/configuration scope. It is retained
+evidence, not a new runtime result for this current-inventory documentation audit.
 
 The workspace regular-menu scenario uses real Subtitle and Edit popup input to
 duplicate a row, Undo/Redo it, move a selected row and restore the original state.
