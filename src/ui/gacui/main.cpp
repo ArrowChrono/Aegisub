@@ -12,6 +12,7 @@
 #include "ui_dispatch.h"
 #include "version.h"
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+#include "event_connections.h"
 #include "ui_timer.h"
 #include "gacui_window_capture.h"
 #include "gacui_entry_workflow_observation.h"
@@ -342,12 +343,21 @@ void GuiMain() {
 	bool capture_busy = false;
 	std::optional<aegisub::gacui::smoke::EntryPrivateFontResource> font_resource;
 	std::unique_ptr<UiTimer> capture_timer;
-	auto stop_http = agi::make_scope_exit([&] {
+	auto stop_http_service = [&] {
 		if (capture_timer)
 			capture_timer->Stop();
-		if (http_started)
+		if (http_started) {
 			vl::presentation::windows::StopWindowsHttpAutomationService();
+			http_started = false;
+		}
+	};
+	aegisub::gacui::EventConnections entry_connections;
+	auto stop_http = agi::make_scope_exit([&] {
+		entry_connections.DisconnectAll();
+		stop_http_service();
 	});
+	entry_connections.Listen(window->WindowReadyToClose, [&](auto *, auto&) { stop_http_service(); });
+	entry_connections.Listen(window->WindowDestroying, [&](auto *, auto&) { stop_http_service(); });
 #endif
 	try {
 		aegisub::gacui::InitializeGridColorDefaults();
@@ -364,7 +374,7 @@ void GuiMain() {
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		if (startup.automation_port) {
 			font_resource.emplace(profile->ArtifactsDirectory());
-			window->WindowOpened.AttachLambda([&](auto *, auto&) {
+			entry_connections.Listen(window->WindowOpened, [&](auto *, auto&) {
 				if (http_started || http_failed)
 					return;
 				try {

@@ -597,10 +597,115 @@ The first green attempt exposed an uninitialized variable-size rename-fixture
 buffer; its failure is retained, and the fixture now supplies explicit UTF-16
 termination and the exact byte length without loosening assertions.
 
-This reader correction neither explains nor claims to repair the separate
-frame-workflow native fail-fast. Its WER record identifies fatal application
-exit, but its caller and root cause remain unknown. Native frame acceptance
-and affected workflow reruns must be recorded separately.
+That result-reader correction alone did not explain or repair the separate
+frame-workflow native fail-fast. The subsequent request/close investigation
+below establishes a reproducible causal chain; native frame acceptance and
+affected workflow reruns remain separate evidence.
+
+### Request rename, accepted close and queued Controls lifetime
+
+The request side had the same Windows publication boundary as the result
+side: `Entry-SubmitWorkflowObservation` closes a complete temporary file and
+renames it to `workflow.request`, but `ProcessWorkflowRequest` opened the
+visible name with `std::ifstream`, which does not grant delete sharing.
+Commit `2471fe711d2bdff53ec31587d21d4120a9023f3a` introduced that producer,
+reader and timer hook together. A retained publisher `DELETE` handle is
+compatible with the immutable complete request, not an incomplete-write
+condition and not a reason to retry.
+
+The failure has two owning boundaries:
+
+1. The request open fails before `consumed` becomes true. The observer
+   rethrows; the entry timer catches, stops itself, reports the read failure
+   and calls `GuiWindow::Close()`. A dirty document can first show its real
+   unsaved-changes modal, starving queued HTTP observations. A clean document
+   proceeds to native destruction.
+2. HTTP shutdown originally occurred only in the scope guard after
+   `GuiApplication::Run()` returned. That ordering was introduced by
+   `6134f79ce73b0e0b74320d1ca48d921ad74ef73d`. Native dispatch destroys the
+   window and clears its native host, then executes queued async tasks before
+   the run loop returns. An already queued Controls task can therefore call
+   `DumpControlTreeInternal` while the application still exposes its main
+   `GuiWindow`, but that window has no native host. `GetNativeWindowId`
+   correctly rejects the null host with `vl::Error`; the HTTP callback's
+   catch calls `std::terminate()`, reaching `ucrtbase!abort`, exception
+   `0xC0000409`, subcode `7` (`FAST_FAIL_FATAL_APP_EXIT`). It is not evidence
+   of stack-cookie corruption or stack exhaustion.
+
+The frozen executable/PDB pair has CodeView GUID
+`DD829407-5B3C-43CF-9393-03130A30857D`, age 124. The controlled experiment
+under `build-gacui/artifacts/edit08-frame/request-rename-diagnostic/controlled-queue3/`
+retains the exact publisher receipt, CDB transcript and two `/ma` dumps. CDB
+reports one unreadable mapped page, so these are not a claim that every
+address was captured. It publishes one real renamed request while retaining its `DELETE`
+handle, stops at the timer's actual read-error report, freezes only the UI
+thread, admits one real Controls HTTP request, observes its async enqueue,
+then resumes the UI. The same process records native `Destroying`, a null
+native argument from the queued MainWindow dump, the HTTP catch's terminate
+caller and the final fatal exception. Debugger scheduling is intentional;
+application data and exception handling are not patched. The separate clean
+no-post-fault-Controls experiment also records the read failure and exit 2.
+Read-only inspection of the matching null-native dump binds the application
+main window to the observed `Destroying` interface subobject, with
+`calledDestroyed == true` and `hostRecord.nativeWindow == nullptr`; it is not
+an assumption inferred only from a hidden or disabled window.
+
+Every unsuccessful diagnostic remains a failure: sandbox desktop denial,
+proxy-enabled client transport failure, exclusive CDB-log read, duplicate
+debugger pipe and the automated terminate-marker deadline are retained.
+The last experiment's orchestration receipt is not rewritten as a pass;
+its `recovery/` logs record continuation of the same stopped process, not a
+new scene attempt. The original frame attempt's smaller dump independently
+has the same null-native/HTTP-terminate signature, but cannot retrospectively
+prove which request publication triggered it. This distinction is preserved
+rather than claiming that the controlled interleaving traced historical
+rename internals.
+
+The minimal repair grants read/write/delete sharing to the Windows request
+open, keeps the bounded 129-byte read and closes its RAII handle before
+consuming the path. Other open/read failures still propagate with the native
+error; malformed consumed requests still return their explicit failed result.
+There is no retry, delay, exception suppression or timeout increase.
+
+The entry also stops HTTP at `WindowReadyToClose`, after cancellation is no
+longer possible but before native destruction. `WindowDestroying` is the
+last pre-detach fallback, and the original scope guard remains the exceptional
+exit fallback. The same idempotent stop cancels queued reads using the
+framework's existing stopped gate; event connections are detached while their
+captured owners remain alive. Canceling an unsaved-changes prompt does not
+stop the service. No invariant in the framework is weakened.
+
+The real observation scene adds
+`EntryObservationRetainedDeleteRequestPreservesDirtyDraftAndFreshControls`
+and `EntryObservationCancelledCloseKeepsHttpAndCompleteEditorState` to its
+exact ordered inventory. They retain the publisher handle through a genuine
+native observation and fresh Controls response, compare complete source,
+draft/history/bookmark state, continue an ordinary handoff, and cancel an
+owned native dirty-close prompt before continuing the same session.
+
+The post-fix `gacui_entry_observation_workflow_http_smoke` completes all ten
+ordered cases, no failures and one typed normal exit. Its native directory is
+`build-gacui-preferences-validation/artifacts/entry-observation-workflow/gacui-entry-persistence-ea7b881ea53248a6a7da2e43a28a43fe-profile Ω space/`.
+The retained-DELETE receipt records the same process/window and sequence
+`6 -> 7`, the still-open publisher handle, consumed request and unchanged
+complete editor state. The canceled-close native/UIA receipt and subsequent
+observation retain the same owner, pending draft and history. The five-test
+focused CTest report is `artifacts/request-fix-focused.xml` in that build
+tree. Native result files, rather than the wrapper's shortened stdout, record
+34 document, 40 editor, 15 media-command and 52 workspace cases. This Windows
+x64 / RelWithDebInfo evidence is not Linux/macOS or other-DPI acceptance.
+
+A separate single post-fix queued-close diagnostic retains its **failed**
+overall receipt under `request-rename-diagnostic/controlled-close-green/`.
+It freezes the UI at an already accepted close, queues one real Controls
+request, then observes `StopWindowsHttpAutomationService` before native
+`Destroying`, with no null-native or terminate breakpoint before the process
+ends. Its copied diagnostic helper incorrectly calls the finite native wait
+with a zero-millisecond budget, so it fails to record a native exit code.
+This is useful stop-ordering evidence, not a passing E2E or an independently
+recorded normal-zero exit. It is not rerun to manufacture a green receipt.
+The ten observation cases do not deterministically schedule this race;
+normal-zero exits are established by their own formal workflow receipts.
 
 ### Real-entry acceptance and bounded diagnostics
 
@@ -608,7 +713,8 @@ The independent `-ObservationWorkflow` scene retains dirty Unicode/non-BMP
 history and a genuine End-time draft through native font Apply/Cancel, then
 checks Cancel-only configuration preservation, continued editing, Undo/Redo,
 normal Save As/Save and normal exit. At the mailbox closeout it required these
-six exact ordered cases; the readiness closeout above prepends two more:
+six exact ordered cases; the readiness closeout above prepends two more,
+and the request/close closeout adds the two explicit cases above:
 
 | Requirement | Evidence |
 | --- | --- |

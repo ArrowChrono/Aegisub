@@ -251,6 +251,8 @@ if(!$Worker) {
         $expected=@(
             'EntryObservationFirstPreferencesReadyAcceptsImmediateOk',
             'EntryObservationReopenedPreferencesOkPreservesDirtyDraftHistory',
+            'EntryObservationRetainedDeleteRequestPreservesDirtyDraftAndFreshControls',
+            'EntryObservationCancelledCloseKeepsHttpAndCompleteEditorState',
             'EntryObservationDirtyDocumentAndOldSnapshot',
             'EntryObservationFontApplyCancelUsesFreshHandoff',
             'EntryObservationRetiredSnapshotAndFreshMailboxStayDistinct',

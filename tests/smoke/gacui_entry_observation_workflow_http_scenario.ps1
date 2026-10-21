@@ -3,6 +3,47 @@ function Observation-PinnedRead($Stream) {
     $reader=[IO.StreamReader]::new($Stream,[Text.UTF8Encoding]::new($false,$true),$true,1024,$true)
     try {return $reader.ReadToEnd()} finally {$reader.Dispose()}
 }
+function Observation-RetainedRequest($Before,$Events) {
+    $errors=$null;$mailbox=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'tests/smoke/gacui_entry_workflow_mailbox_regression.ps1'),[ref]$null,[ref]$errors)
+    $fixture=@($mailbox.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -ceq 'Add-Type'},$true))
+    if(@($errors).Count -or $fixture.Count -ne 1) {throw 'Retained-DELETE rename fixture must have one valid native probe definition.'}
+    Invoke-Expression $fixture[0].Extent.Text
+    $source=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'tests/smoke/gacui_entry_persistence_http_scenario.ps1'),[ref]$null,[ref]$errors)
+    $submit=@($source.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Entry-SubmitWorkflowObservation'},$true))
+    if(@($errors).Count -or $submit.Count -ne 1) {throw 'Retained request requires the unique current mailbox submitter.'}
+    $leaf='[IO.File]::Move($temporary,$request)';$text=$submit[0].Extent.Text
+    if(([regex]::Matches($text,[regex]::Escape($leaf))).Count -ne 1) {throw 'Native request publication boundary is not unique.'}
+    Invoke-Expression $text.Replace($leaf,'$script:observationPublicationHandle=[WorkflowMailboxRenameProbe]::Publish($temporary,$request)')
+    $script:observationPublicationHandle=$null
+    try {
+        $sample=Grid-Observe 'observation-retained-request-delete'
+        $handle=$script:observationPublicationHandle
+        if(!$handle -or $handle.IsClosed -or $handle.IsInvalid) {throw 'Native observation did not occur while the renamed request retained its DELETE handle.'}
+        Grid-PreserveEditor $sample $Before;Grid-Content $sample $Events $Before.state.document.active_row $Before.state.document.selected_rows
+        $directory=Join-Path $outputPath 'profile/artifacts'
+        if($sample.state.sequence -ne $Before.state.sequence+1 -or (Test-Path -LiteralPath (Join-Path $directory 'workflow.request')) -or
+            (Test-Path -LiteralPath (Join-Path $directory 'workflow.request.tmp')) -or !(Test-Path -LiteralPath (Join-Path $directory 'workflow.result'))) {throw 'Retained-DELETE request did not produce exactly one fresh result and consume its owned request.'}
+        [ordered]@{process_id=$sample.state.process_id;window_id=$sample.state.window_id;hwnd=$sample.state.hwnd;before_sequence=$Before.state.sequence;fresh_sequence=$sample.state.sequence;publication_delete_handle_retained=$true;request_consumed=$true;controls_response_live=$true;complete_editor_state_unchanged=$true}|ConvertTo-Json|Set-Content (Join-Path $outputPath 'retained-request-delete.json') -Encoding utf8NoBOM
+        return $sample
+    } finally {
+        if($script:observationPublicationHandle) {$script:observationPublicationHandle.Dispose();$script:observationPublicationHandle=$null}
+    }
+}
+function Observation-CancelClose($Before,$Events) {
+    if(!$Before.state.document.modified -or !$Before.state.document.draft -or !$Before.state.document.can_undo) {throw 'Canceled close requires committed dirty history and an independent pending timing draft.'}
+    $message="Save your subtitle changes, including pending audio timing?`nYes: Save. No: Discard. Cancel: Keep editing."
+    $session.CloseEntryWindow($Before.state.window_id)
+    try {
+        $null=Entry-NativePrompt -BeforeState $Before.state -Title 'Unsaved subtitle changes' -ExpectedMessage $message -Artifact 'observation-close-cancel' -Choices @(6,7,2) -Choice 2
+        $null=Stop-IsolatedDesktopUia
+    } finally {
+        if($script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
+    }
+    $sample=Grid-Observe 'observation-after-close-cancel'
+    Grid-PreserveEditor $sample $Before;Grid-Content $sample $Events $Before.state.document.active_row $Before.state.document.selected_rows
+    if($sample.state.sequence -ne $Before.state.sequence+1) {throw 'Canceled close did not preserve fresh sequential observation on the same native owner.'}
+    return $sample
+}
 function Entry-Scenario {
     $config=@{App=@{Language='en_US';'First Start'=$false;Auto=@{Save=$false;'Save on Every Change'=$false;Backup=$false;'Load Linked Files'=1}};Discord=@{Enabled=$false};Subtitle=@{Grid=@{'Font Face'='Tahoma';'Font Size'=11;'Focus Allow'=$true};'Edit Box'=@{'Display Height'=180}}}
     $config|ConvertTo-Json -Depth 12|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
@@ -33,6 +74,12 @@ function Entry-Scenario {
     Visual-Bookmark $afterOk ($body+' Ж😀') ($body.Length+4) ($body.Length+4)
     Entry-Evidence 'EntryObservationReopenedPreferencesOkPreservesDirtyDraftHistory' $afterOk.tree -Image
     $draft=$afterOk
+    $retained=Observation-RetainedRequest $draft $events
+    $ordinary=Grid-Observe 'observation-after-retained-request';Grid-PreserveEditor $ordinary $retained;Grid-Content $ordinary $events 0 @(0)
+    if($ordinary.state.sequence -ne $retained.state.sequence+1) {throw 'Ordinary mailbox handoff did not continue immediately after releasing the publication DELETE handle.'}
+    Entry-Evidence 'EntryObservationRetainedDeleteRequestPreservesDirtyDraftAndFreshControls' $ordinary.tree -Image
+    $draft=Observation-CancelClose $ordinary $events
+    Entry-Evidence 'EntryObservationCancelledCloseKeepsHttpAndCompleteEditorState' $draft.tree -Image
     Entry-Evidence 'EntryObservationDirtyDocumentAndOldSnapshot' $draft.tree -Image
     $resultPath=Join-Path $outputPath 'profile/artifacts/workflow.result'
     $archive=Join-Path $outputPath 'retired-observation.json';[IO.File]::WriteAllText($archive,(Entry-ReadWorkflowObservation $resultPath),[Text.UTF8Encoding]::new($false));$pinned=[IO.File]::OpenRead($archive)

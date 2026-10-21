@@ -19,6 +19,7 @@
 #include <libaegisub/cajun/writer.h>
 #include <libaegisub/charset_conv_win.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/scope_exit.h>
 
 #include <GacUI.Windows.h>
 
@@ -32,6 +33,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace aegisub::gacui::smoke {
@@ -66,13 +68,15 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		std::array<char, 129> bytes{};
 		std::streamsize length = 0;
 		{
-			std::ifstream request(request_path, std::ios::binary);
-			if (!request)
-				throw std::runtime_error("Could not read the workflow observation request");
-			request.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-			if (request.bad())
-				throw std::runtime_error("Could not read the workflow observation request");
-			length = request.gcount();
+			auto request = CreateFileW(request_path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+									   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (request == INVALID_HANDLE_VALUE)
+				throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Could not read the workflow observation request");
+			auto close_request = agi::make_scope_exit([&] { CloseHandle(request); });
+			DWORD read = 0;
+			if (!ReadFile(request, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr))
+				throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "Could not read the workflow observation request");
+			length = static_cast<std::streamsize>(read);
 		}
 		if (!std::filesystem::remove(request_path))
 			throw std::runtime_error("Could not consume the workflow observation request");
