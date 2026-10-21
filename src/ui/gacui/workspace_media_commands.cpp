@@ -238,7 +238,7 @@ class WorkspaceMediaCommands::Impl final {
 			});
 		for (auto const& [name, item] : menu_view.editor_items) {
 			editor.SetCommandDisplayName(name, item->GetText());
-			BindItem(item, name, [this, name] { this->editor.ExecuteCommand(name); }, [this, name] { return this->editor.QueryCommand(name).enabled; });
+			BindItem(item, name, [this, name] { this->editor.ExecuteCommand(name); }, [this, name] { return this->editor.QueryCommand(name).enabled; }, false, [this, name] { return this->editor.QueryCommand(name).checked; });
 		}
 
 		editor.SetCommandChangedCallback([this] { this->video.RefreshVisualToolState(); RefreshMenus(); });

@@ -92,6 +92,8 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	result["font_size"] = static_cast<json::Integer>(grid->GetDisplayFont().size);
 	result["font_face"] = text(grid->GetDisplayFont().fontFamily);
 	result["time_mode"] = static_cast<int>(editor.GetTimeDisplayMode());
+	result["override_mode"] = OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt();
+	result["override_replacement"] = OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString();
 	json::Array columns;
 	for (int index = 0; index < 8; ++index) {
 		auto *header = arranger->GetColumnButtons()[index];
@@ -196,11 +198,11 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		pin["available"] = anchor->available;
 		navigation["anchor"] = std::move(pin);
 	}
-	navigation["menu_native"] = json::Null();
-	auto *anchor_button = editor.GetCommandButton("grid/selection/anchor");
-	auto *selection_menu = anchor_button ? dynamic_cast<controls::GuiMenu *>(anchor_button->GetBoundsComposition()->GetRelatedControlHost()) : nullptr;
-	if (selection_menu && selection_menu->GetOpening()) {
-		auto *native = selection_menu->GetNativeWindow();
+	auto observe_menu = [&](controls::GuiButton *button) -> json::UnknownElement {
+		auto *menu = button ? dynamic_cast<controls::GuiMenu *>(button->GetBoundsComposition()->GetRelatedControlHost()) : nullptr;
+		if (!menu || !menu->GetOpening())
+			return json::Null();
+		auto *native = menu->GetNativeWindow();
 		auto *form = native ? windows::GetWindowsForm(native) : nullptr;
 		if (!form)
 			throw std::runtime_error("The selection popup has no native host");
@@ -211,7 +213,7 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		RECT client{};
 		if (!GetClientRect(hwnd, &client))
 			throw std::runtime_error("Could not read the selection popup native client bounds");
-		auto *root = selection_menu->GetBoundsComposition();
+		auto *root = menu->GetBoundsComposition();
 		auto const minimum = root->GetCachedMinSize();
 		auto const logical = native->Convert(native->GetClientSize());
 		json::Object menu_native;
@@ -222,18 +224,20 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		menu_native["logical_client"] = bounds(Rect(0, 0, logical.x, logical.y));
 		menu_native["device_client"] = bounds(Rect(client.left, client.top, client.right, client.bottom));
 		menu_native["root_bounds"] = bounds(root->GetGlobalBounds());
-		menu_native["item_bounds"] = bounds(anchor_button->GetBoundsComposition()->GetGlobalBounds());
+		menu_native["item_bounds"] = bounds(button->GetBoundsComposition()->GetGlobalBounds());
 		json::Object size;
 		size["x"] = static_cast<json::Integer>(minimum.x);
 		size["y"] = static_cast<json::Integer>(minimum.y);
 		menu_native["minimum"] = std::move(size);
 		menu_native["visible"] = IsWindowVisible(hwnd) != FALSE;
 		menu_native["enabled"] = IsWindowEnabled(hwnd) != FALSE;
-		navigation["menu_native"] = std::move(menu_native);
-	}
+		return menu_native;
+	};
+	navigation["menu_native"] = observe_menu(editor.GetCommandButton("grid/selection/anchor"));
+	result["tag_menu_native"] = observe_menu(media_commands.GetMenuItem("grid/tags/show"));
 	result["selection_navigation"] = std::move(navigation);
 	json::Object commands;
-	for (auto const *name : {"grid/selection/back", "grid/selection/forward", "grid/selection/anchor", "grid/line/next", "grid/line/prev", "grid/fold/create", "grid/fold/toggle", "grid/fold/expand", "grid/fold/collapse", "grid/fold/clear", "grid/fold/expand/all", "grid/fold/collapse/all", "grid/fold/clear/all",
+	for (auto const *name : {"grid/tags/show", "grid/tags/simplify", "grid/tags/hide", "grid/tag/cycle_hiding", "grid/selection/back", "grid/selection/forward", "grid/selection/anchor", "grid/line/next", "grid/line/prev", "grid/fold/create", "grid/fold/toggle", "grid/fold/expand", "grid/fold/collapse", "grid/fold/clear", "grid/fold/expand/all", "grid/fold/collapse/all", "grid/fold/clear/all",
 							 "grid/sort/text", "grid/sort/text_stripped", "grid/sort/text_length", "grid/sort/text_stripped_length",
 							 "grid/sort/text/selected", "grid/sort/text_stripped/selected", "grid/sort/text_length/selected", "grid/sort/text_stripped_length/selected",
 							 "time/continuous/start", "time/continuous/end", "time/lead/both",
@@ -247,6 +251,9 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		json::Object command;
 		command["exists"] = state.exists;
 		command["enabled"] = state.enabled;
+		command["checked"] = state.checked;
+		auto *button = media_commands.GetMenuItem(name);
+		command["native_selected"] = button ? json::UnknownElement(button->GetSelected()) : json::UnknownElement(json::Null());
 		commands[name] = std::move(command);
 	}
 	result["fold_commands"] = std::move(commands);

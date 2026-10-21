@@ -587,6 +587,28 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     <att.SubMenu-set>
                       <MenuItemButton ref.Name="appPreferences" Text-bind="self.Localize(&quot;Options...&quot;)" Alt="O" AutoSelection="false"/>
                       <MenuSplitter/>
+                      <MenuItemButton ref.Name="gridTagsShow" Text-bind="self.Localize(&quot;Show Tags&quot;)" Alt="T" AutoSelection="false">
+                        <Bounds ref.Name="gridTagsShowMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="gridTagsShow.Selected">
+                          <SolidLabel Text="●" Font-bind="gridTagsShow.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[gridTagsShow.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="gridTagsSimplify" Text-bind="self.Localize(&quot;Simplify Tags&quot;)" Alt="I" AutoSelection="false">
+                        <Bounds ref.Name="gridTagsSimplifyMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="gridTagsSimplify.Selected">
+                          <SolidLabel Text="●" Font-bind="gridTagsSimplify.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[gridTagsSimplify.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuItemButton ref.Name="gridTagsHide" Text-bind="self.Localize(&quot;Hide Tags&quot;)" Alt="H" AutoSelection="false">
+                        <Bounds ref.Name="gridTagsHideMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="gridTagsHide.Selected">
+                          <SolidLabel Text="●" Font-bind="gridTagsHide.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <att.Color-bind><![CDATA[gridTagsHide.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
+                          </SolidLabel>
+                        </Bounds>
+                      </MenuItemButton>
+                      <MenuSplitter/>
                       <MenuItemButton ref.Name="mediaAppDisplaySubs" Text-bind="self.Localize(&quot;Subtitles only&quot;)" Alt="S" AutoSelection="false">
                         <Bounds ref.Name="mediaAppDisplaySubsMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaAppDisplaySubs.Selected">
                           <SolidLabel Text="●" Font-bind="mediaAppDisplaySubs.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">

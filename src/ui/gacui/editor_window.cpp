@@ -532,6 +532,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	else
 		RegisterCommand("grid/tag/cycle_hiding", nullptr, [this] { CycleTagHiding(); });
 	commands.at("grid/tag/cycle_hiding").enabled = [] { return config::opt != nullptr; };
+	for (auto const& [name, mode] : {std::pair{"grid/tags/show", 0}, {"grid/tags/simplify", 1}, {"grid/tags/hide", 2}}) {
+		RegisterCommand(name, nullptr, [mode] { OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(mode); });
+		commands.at(name).enabled = [] { return config::opt != nullptr; };
+		commands.at(name).checked = [mode] { return config::opt && OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == mode; };
+	}
 	SetCommandDisplayName("subtitle/select/visible", Tr("Select Visible"));
 	SetCommandDisplayName("grid/tag/cycle_hiding", Tr("Cycle Tag Hiding Mode"));
 	RegisterCommand("app/log", nullptr, [this] { ShowLogViewer(); });
@@ -834,7 +839,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		for (auto const *option : {"App/Show Toolbar", "App/Toolbar Icon Size"})
 			option_connections.emplace_back(OPT_SUB(option, [this] { ApplyMainToolbarOptions(); }));
 		for (auto const *option : {"Subtitle/Grid/Hide Overrides", "Subtitle/Grid/Hide Overrides Char"})
-			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshTimeModeControls(); }));
+			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshTimeModeControls(); NotifyCommandChanged(); }));
 		for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
 		for (auto const *option : {"Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size"})

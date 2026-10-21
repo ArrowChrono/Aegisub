@@ -216,6 +216,9 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 		.top_level = {{"File", fileMenu}, {"Edit", editMenu}, {"Subtitle", subtitleMenu}, {"Timing", timingMenu}, {"Video", videoMenu}, {"Audio", audioMenu}, {"Automation", automationMenu}, {"View", viewMenu}, {"Help", helpMenu}},
 		.editor_items = {{"app/log", helpItem9},
 						 {"app/options", appPreferences},
+						 {"grid/tags/show", gridTagsShow},
+						 {"grid/tags/simplify", gridTagsSimplify},
+						 {"grid/tags/hide", gridTagsHide},
 						 {"subtitle/new", fileNew},
 						 {"subtitle/open", fileOpen},
 						 {"subtitle/save", fileSave},
@@ -323,6 +326,9 @@ void WorkspaceLayout::SetAutomationItems(std::vector<AutomationMacroRow> const& 
 
 std::map<std::string, vl::presentation::compositions::GuiBoundsComposition *, std::less<>> WorkspaceLayout::GetMenuSelectionMarks() const {
 	return {
+		{"grid/tags/show", gridTagsShowMark},
+		{"grid/tags/simplify", gridTagsSimplifyMark},
+		{"grid/tags/hide", gridTagsHideMark},
 		{"audio/opt/autocommit", mediaAudioOptAutocommitMark},
 		{"audio/opt/autonext", mediaAudioOptAutonextMark},
 		{"audio/opt/autoscroll", mediaAudioOptAutoscrollMark},

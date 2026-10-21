@@ -1203,6 +1203,14 @@ class WorkspaceSmoke {
 				Require(button->GetEnabled() && workspace->Editor().QueryCommand(command).enabled, "Preferences must remain available without subtitles");
 			if (command == "grid/tag/cycle_hiding") {
 				auto const mode = OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt();
+				std::array const direct_commands{"grid/tags/show", "grid/tags/simplify", "grid/tags/hide"};
+				for (int target : {2, 0, 1}) {
+					Require(workspace->Editor().QueryCommand(direct_commands[target]).enabled && workspace->Editor().ExecuteCommand(direct_commands[target]),
+							"Direct tag command must remain available without subtitles");
+					Require(OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == target && workspace->Editor().QueryCommand(direct_commands[target]).checked,
+							"Direct tag command did not select its fixed mode without subtitles");
+				}
+				OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(mode);
 				Require(button->GetEnabled(), "Tag display cycling must remain available without subtitles");
 				for (int step = 1; step <= 3; ++step) {
 					NativeToolbarClick(button);
@@ -1823,6 +1831,27 @@ class WorkspaceSmoke {
 		std::ofstream trace("main-toolbar-tag-display.tsv");
 		trace << "mode\trow-zero-rendered-text\n";
 		for (int expected = 0; expected < 3; ++expected) {
+			std::array const tag_commands{"grid/tags/show", "grid/tags/simplify", "grid/tags/hide"};
+			for (int repeat = 0; repeat < 2; ++repeat) {
+				if (repeat == 0) {
+					OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt((expected + 2) % 3);
+					Require(workspace->MediaCommands().GetMenuItem(tag_commands[(expected + 2) % 3])->GetSelected(),
+							"External tag option update did not refresh native radio selection");
+				}
+				Require(editor.QueryCommand(tag_commands[expected]).enabled && editor.ExecuteCommand(tag_commands[expected]),
+						"Direct tag display command was not available with a pending timing draft");
+				Require(OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == expected, "Direct tag display command did not select its fixed shared mode");
+				for (int candidate = 0; candidate < 3; ++candidate) {
+					auto state = editor.QueryCommand(tag_commands[candidate]);
+					auto *item = workspace->MediaCommands().GetMenuItem(tag_commands[candidate]);
+					Require(state.exists && state.enabled && state.checked == (candidate == expected) && item && item->GetSelected() == state.checked,
+							"Direct tag display radio state disagrees with the shared option or native menu");
+				}
+				Require(editor.HasDraft() && editor.GetStartEditor()->GetText() == start && editor.GetEndEditor()->GetText() == end &&
+							document.SelectedRows() == selected && document.ActiveRow() == active && document.Revision() == revision &&
+							document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
+						"Direct tag display command changed draft, selection or document history");
+			}
 			auto const rendered = cells->GetSubItem(0, 6);
 			auto const expected_text = expected == 0 ? ToGac(InitialText) : expected == 1 ? ToGac(OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString() + "MMMM")
 																						  : vl::WString(L"MMMM");
