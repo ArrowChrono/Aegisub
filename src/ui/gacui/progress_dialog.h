@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <memory>
+#include <stop_token>
 #include <string>
 
 namespace agi {
@@ -45,4 +46,7 @@ class ProgressDialog {
 // Expired/disabled owners cancel instead of silently running without progress.
 [[nodiscard]] std::shared_ptr<agi::BackgroundRunnerFactory> CreateBackgroundRunnerFactory(
 	vl::presentation::controls::GuiWindow& owner, agi::ui::WeakLifetime lifetime, ProgressWindowObserver observer = {});
+
+[[nodiscard]] std::shared_ptr<agi::BackgroundRunnerFactory> CreateWorkerBackgroundRunnerFactory(
+	std::shared_ptr<agi::BackgroundRunnerFactory> inner, std::stop_token stop, agi::ui::WeakLifetime lifetime);
 }

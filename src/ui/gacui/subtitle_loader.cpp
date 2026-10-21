@@ -22,7 +22,7 @@ SubtitleLoader::~SubtitleLoader() {
 	CancelAndWait();
 }
 
-void SubtitleLoader::Start(agi::fs::path filename, Completion completion, SubtitleImportSettings settings, ChoiceSinkFactory choices) {
+void SubtitleLoader::Start(agi::fs::path filename, Completion completion, SubtitleImportSettings settings, ChoiceSinkFactory choices, RunnerFactory runners) {
 	if (state->loading)
 		throw std::logic_error("A subtitle file is already being loaded");
 	settings.ValidateFor(filename);
@@ -30,13 +30,15 @@ void SubtitleLoader::Start(agi::fs::path filename, Completion completion, Subtit
 		settings.text = CaptureTXTImportSettings();
 	if (agi::fs::HasExtension(filename, "sub") && !settings.microdvd)
 		settings.microdvd = CaptureMicroDVDImportSettings();
+	if (IsMatroskaSubtitlePath(filename) && !settings.matroska)
+		settings.matroska = CaptureMKVImportSettings();
 	state->loading = true;
 	try {
-		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), settings = std::move(settings), choices = std::move(choices), weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
+		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), settings = std::move(settings), choices = std::move(choices), runners = std::move(runners), weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
 			SubtitleLoadResult result;
 			try {
 				result.document = std::make_shared<SubtitleDocument>();
-				result.document->Load(filename, agi::fs::HasExtension(filename, "srt") || agi::fs::HasExtension(filename, "txt") || agi::fs::HasExtension(filename, "sub") ? "" : "UTF-8", stop, settings, choices ? choices(stop) : nullptr);
+				result.document->Load(filename, agi::fs::HasExtension(filename, "srt") || agi::fs::HasExtension(filename, "txt") || agi::fs::HasExtension(filename, "sub") ? "" : "UTF-8", stop, settings, choices ? choices(stop) : nullptr, runners ? runners(stop) : nullptr);
 			}
 			catch (agi::UserCancelException const&) {
 				result.cancelled = true;

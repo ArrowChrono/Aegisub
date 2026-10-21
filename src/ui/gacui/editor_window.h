@@ -429,6 +429,7 @@ class EditorWindow {
 	bool ConfirmDiscardChanges(bool allow_save_while_loading = false);
 	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {});
 	SubtitleLoader::ChoiceSinkFactory LoadChoices();
+	SubtitleLoader::RunnerFactory LoadRunners();
 	bool SaveDocument(bool save_as);
 	bool ApplyDraft(bool coalesce = false);
 	void BindCommand(std::string name, vl::presentation::controls::GuiButton *button,

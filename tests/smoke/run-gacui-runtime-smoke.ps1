@@ -45,6 +45,9 @@ if (!$Worker) {
             Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $RunDirectory $name)
         }
     }
+    if ($Suite -eq 'editor') {
+        Copy-Item -LiteralPath 'tests/fixtures/subtitle-intake' -Destination (Join-Path $RunDirectory 'subtitle-intake') -Recurse
+    }
     if ($ExpectBackendFailure) {
         $isolatedRuntime = Join-Path $RunDirectory 'runtime-without-libplacebo'
         New-Item -ItemType Directory -Path $isolatedRuntime | Out-Null
@@ -393,6 +396,10 @@ try {
         'PASS ModelMicroDvdEmbeddedStandardAndVideoCfrFpsUseExactBoundaries',
         'PASS ModelMicroDvdCancelledInvalidAndForeignSubNeverAdoptEmptyOwner',
         'PASS ModelMicroDvdSnapshotOwnsResolutionCatalogAndVideoVfrAcrossReuse',
+        'PASS ModelMatroskaEmbeddedAssRequiresExplicitAssSaveAs',
+        'PASS ModelMatroskaOrderedTrackChoiceAndSingleTrackAliasesUseLiteralContent',
+        'PASS ModelMatroskaCancelledInvalidNoTextAndCorruptInputsNeverAdoptEmptyOwner',
+        'PASS ModelMatroskaUtf8SnapshotOwnsResolutionAndCatalogContentsAcrossChoiceAndReuse',
         'PASS ModelFontOverridePreservesMultiRowUnicodeRangeAndHistory',
         'PASS ModelColorOverrideWritesColorAlphaAndCaret',
         'PASS WorkerChoiceHandlerFailureReturnsExactExceptionToWaitingWorker',
@@ -400,6 +407,7 @@ try {
         'PASS WorkerChoiceQueuedStopWakesWorkerAndSuppressesLaterUi',
         'PASS WorkerChoiceLateHandlerFailureSurfacesAfterWorkerCancellation',
         'PASS WorkerChoiceSettledHandlerErrorWinsOverLaterStop',
+        'PASS MatroskaLoaderAcceptedExtractionEntryCancelSettlesWithoutDocumentPublication',
         'PASS AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges',
         'PASS EditorApplyRefreshesRealizedCellsWithoutJumpingViewport',
         'PASS EditorControlsApplyUndoRedoSaveFullUnicodeText',
@@ -423,6 +431,12 @@ try {
         'PASS EditorMicroDvdCancelLoadReleasesWaitingFpsWorkerAndModal',
         'PASS EditorMicroDvdAcceptedFpsPublishesCapturedVideoSnapshotOnlyAtAdoption',
         'PASS EditorMicroDvdSaveCommitsDraftThroughExplicitAssConversion',
+        'PASS EditorMatroskaTrackCancelPreservesDirtyDraftCaretHistoryMruAndFullConfig',
+        'PASS EditorMatroskaCancelLoadReleasesWaitingTrackWorkerAndModal',
+        'PASS EditorMatroskaNoTextAndCorruptFailuresPreserveDirtyOwnerAndReportErrors',
+        'PASS EditorMatroskaAcceptedAssTrackPublishesOnlyAfterExtractionAdoption',
+        'PASS EditorMatroskaSaveCommitsDraftThroughExplicitAssConversion',
+        'PASS EditorMatroskaUtf8TrackAdoptsOwnDefaultsAndExactPacketMilliseconds',
         'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
         'PASS EditorNumericFieldsStepWithArrowKeys',
@@ -545,6 +559,12 @@ try {
         'PASS ComplexMediaRapidSeeksAndReplacementRejectStaleFrames',
         'STATUS passed'
     ) } elseif ($Suite -eq 'progress') { @(
+        'PASS WorkerRunnerQueuedStopJoinsWithoutUiAndSuppressesLateCallback',
+        'PASS WorkerRunnerQueuedOwnerExpirationCancelsWithoutExecutingTask',
+        'PASS WorkerRunnerActiveStopWaitsForBorrowedTaskCompletion',
+        'PASS WorkerRunnerFactoryFailureWinsSimultaneousStop',
+        'PASS WorkerRunnerExecutionFailureWinsSimultaneousStop',
+        'PASS WorkerRunnerPreservesInjectedFactoryAndEveryProgressOperation',
         'PASS ProgressTooltipDelaysRespectHostAndIndependentControlLifetimes',
         'PASS ProgressRunsWorkerAndDisplaysNativeStateThroughRuntime',
         'PASS ProgressRetainsCompletedLogsUntilAcknowledgedAndResetsReuse',

@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <exception>
 #include <mutex>
 #include <optional>
@@ -452,6 +453,133 @@ class BackgroundRunnerFactory final : public agi::BackgroundRunnerFactory {
 		return std::make_unique<BackgroundRunner>(owner, lifetime, observer, title, message);
 	}
 };
+
+class WorkerProgressSink final : public agi::ProgressSink {
+	agi::ProgressSink& inner;
+	std::stop_token stop;
+
+	public:
+	WorkerProgressSink(agi::ProgressSink& inner, std::stop_token stop)
+		: inner(inner), stop(std::move(stop)) {}
+	void SetIndeterminate() override { inner.SetIndeterminate(); }
+	void SetTitle(std::string const& title) override { inner.SetTitle(title); }
+	void SetMessage(std::string const& message) override { inner.SetMessage(message); }
+	void SetProgress(int64_t current, int64_t total) override { inner.SetProgress(current, total); }
+	void Log(std::string const& text) override { inner.Log(text); }
+	bool IsCancelled() override { return stop.stop_requested() || inner.IsCancelled(); }
+};
+
+class WorkerBackgroundRunner final : public agi::BackgroundRunner {
+	using Task = std::function<void(agi::ProgressSink *)>;
+	std::shared_ptr<agi::BackgroundRunnerFactory> inner;
+	std::stop_token stop;
+	agi::ui::WeakLifetime lifetime;
+	std::string title, message;
+	std::atomic<bool> running{false};
+
+	public:
+	WorkerBackgroundRunner(std::shared_ptr<agi::BackgroundRunnerFactory> inner, std::stop_token stop,
+						   agi::ui::WeakLifetime lifetime, std::string title, std::string message)
+		: inner(std::move(inner)), stop(std::move(stop)), lifetime(std::move(lifetime)), title(std::move(title)), message(std::move(message)) {}
+	void Run(Task task) override {
+		if (running.exchange(true))
+			throw std::logic_error("A worker background runner is already running");
+		auto reset = agi::make_scope_exit([&] { running = false; });
+		if (!task)
+			throw std::invalid_argument("A worker background task is required");
+		if (stop.stop_requested() || lifetime.expired())
+			throw agi::UserCancelException("Progress owner is unavailable");
+
+		struct Request {
+			enum class Phase : std::uint8_t {
+				Queued,
+				Running,
+				Done
+			};
+			std::mutex mutex;
+			std::condition_variable_any changed;
+			Phase phase = Phase::Queued;
+			Task task;
+			std::exception_ptr error;
+		};
+		auto request = std::make_shared<Request>();
+		request->task = std::move(task);
+		auto run = [request, inner = inner, stop = stop, lifetime = lifetime, title = title, message = message] {
+			Task active_task;
+			{
+				std::scoped_lock lock(request->mutex);
+				if (request->phase != Request::Phase::Queued)
+					return;
+				request->phase = Request::Phase::Running;
+				active_task = std::move(request->task);
+			}
+			std::exception_ptr error;
+			try {
+				if (stop.stop_requested() || lifetime.expired())
+					throw agi::UserCancelException("Progress owner is unavailable");
+				auto runner = inner->Create(title, message);
+				if (!runner)
+					throw std::logic_error("A background runner factory returned no runner");
+				runner->Run([task = std::move(active_task), stop](agi::ProgressSink *sink) {
+					if (stop.stop_requested())
+						throw agi::UserCancelException("Background task cancelled");
+					WorkerProgressSink forwarding(*sink, stop);
+					task(&forwarding);
+					if (stop.stop_requested())
+						throw agi::UserCancelException("Background task cancelled");
+				});
+			}
+			catch (...) {
+				error = std::current_exception();
+			}
+			active_task = {};
+			{
+				std::scoped_lock lock(request->mutex);
+				request->error = error;
+				request->phase = Request::Phase::Done;
+			}
+			request->changed.notify_all();
+		};
+		if (agi::ui::CheckAccess())
+			run();
+		else
+			agi::dispatch::Main().Async(std::move(run));
+
+		std::unique_lock lock(request->mutex);
+		if (!request->changed.wait(lock, stop, [&] { return request->phase == Request::Phase::Done; })) {
+			if (request->phase == Request::Phase::Queued) {
+				auto withdrawn_task = std::move(request->task);
+				request->phase = Request::Phase::Done;
+				lock.unlock();
+				withdrawn_task = {};
+				throw agi::UserCancelException("Background task cancelled");
+			}
+			request->changed.wait(lock, [&] { return request->phase == Request::Phase::Done; });
+		}
+		auto error = request->error;
+		lock.unlock();
+		if (error)
+			std::rethrow_exception(error);
+		if (stop.stop_requested() || lifetime.expired())
+			throw agi::UserCancelException("Background task cancelled");
+	}
+};
+
+class WorkerBackgroundRunnerFactory final : public agi::BackgroundRunnerFactory {
+	std::shared_ptr<agi::BackgroundRunnerFactory> inner;
+	std::stop_token stop;
+	agi::ui::WeakLifetime lifetime;
+
+	public:
+	WorkerBackgroundRunnerFactory(std::shared_ptr<agi::BackgroundRunnerFactory> inner, std::stop_token stop, agi::ui::WeakLifetime lifetime)
+		: inner(std::move(inner)), stop(std::move(stop)), lifetime(std::move(lifetime)) {
+		if (!this->inner)
+			throw std::invalid_argument("A background runner factory is required");
+	}
+	std::unique_ptr<agi::BackgroundRunner> Create(std::string const& title, std::string const& message) override {
+		return std::make_unique<WorkerBackgroundRunner>(inner, stop, lifetime, title, message);
+	}
+};
 }
 
 std::shared_ptr<agi::BackgroundRunnerFactory> CreateBackgroundRunnerFactory(GuiWindow& owner, agi::ui::WeakLifetime lifetime,
@@ -459,4 +587,8 @@ std::shared_ptr<agi::BackgroundRunnerFactory> CreateBackgroundRunnerFactory(GuiW
 	return std::make_shared<BackgroundRunnerFactory>(owner, std::move(lifetime), std::move(observer));
 }
 
+std::shared_ptr<agi::BackgroundRunnerFactory> CreateWorkerBackgroundRunnerFactory(std::shared_ptr<agi::BackgroundRunnerFactory> inner,
+																				  std::stop_token stop, agi::ui::WeakLifetime lifetime) {
+	return std::make_shared<WorkerBackgroundRunnerFactory>(std::move(inner), std::move(stop), std::move(lifetime));
+}
 }

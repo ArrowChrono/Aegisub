@@ -55,7 +55,7 @@ public:
 	/// @param selected_track_label if non-null, receives a human-readable
 	///        description of the track that was actually imported (the same
 	///        string shown in the track-choice dialog).
-	static void GetSubtitles(agi::fs::path const& filename, AssFile *target, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {}, bool secondary_track_choice = false, std::string *selected_track_label = nullptr);
+	static void GetSubtitles(agi::fs::path const& filename, AssFile *target, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {}, bool secondary_track_choice = false, std::string *selected_track_label = nullptr, AssFile const *utf8_initial_file = nullptr);
 	/// Load one already-selected text subtitle track.
 	static void GetTextSubtitlesForTrack(agi::fs::path const& filename, uint64_t track_number, AssFile *target, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {});
 	/// Extract one already-selected bitmap track as normalized packets.

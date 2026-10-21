@@ -18,7 +18,9 @@
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/text_import_options_dialog.h"
 #include "ui/gacui/single_choice_dialog.h"
+#include "ui/gacui/progress_dialog.h"
 #include "subtitle_format_microdvd.h"
+#include "subtitle_format_mkv.h"
 #include "subtitle_format_txt.h"
 #include "subtitle_timing_ops.h"
 #include "ui_services.h"
@@ -292,6 +294,37 @@ void RequireAssConversionEventBytes(agi::fs::path const& path, std::vector<AssDi
 		Require(actual[row] == expected[row].GetEntryData(), "ASS conversion changed serialized event fields, whitespace or order at row " + std::to_string(row));
 }
 
+void RequireMatroskaAss(AssFile const& file) {
+	std::array<std::string, 4> const events{
+		R"(Dialogue: 3,0:00:01.23,0:00:03.45,Default,語り手,0011,0022,0033,review,{=0}{\i1}你好 Ω\N日本語 😀)",
+		"Dialogue: 7,0:00:04.56,0:00:06.78,Review,Reviewer,0044,0055,0066,note,café & literal {x}",
+		"Dialogue: 0,0:00:07.89,0:00:09.01,Default,,0000,0000,0000,,مرحبا tail",
+		R"(Dialogue: 2,0:00:10.12,0:00:11.34,Review,歌手,0077,0088,0099,carry,{\bord2}Final 🌏, comma)"};
+	std::array<int, 4> const starts{1230, 4560, 7890, 10120};
+	std::array<int, 4> const ends{3450, 6780, 9010, 11340};
+	Require(file.Events.size() == events.size(), "Matroska ASS import changed its event inventory");
+	std::size_t row = 0;
+	for (auto const& line : file.Events) {
+		Require(line.GetEntryData() == AssDialogue(events[row]).GetEntryData() && line.Start.GetMillisecond() == starts[row] &&
+					line.End.GetMillisecond() == ends[row],
+				"Matroska ASS packet fields, extradata references, Unicode or exact times changed at row " + std::to_string(row));
+		++row;
+	}
+	Require(file.GetScriptInfo("Title") == "Embedded Matroska fixture Ω" && file.GetScriptInfo("PlayResX") == "1280" &&
+				file.GetScriptInfo("PlayResY") == "720" && file.GetScriptInfo("WrapStyle") == "2" &&
+				file.GetScriptInfo("ScaledBorderAndShadow") == "yes" && file.GetScriptInfo("UnknownField") == "retained embedded metadata",
+			"Matroska ASS import replaced or discarded codec-private script metadata");
+	std::array<std::string, 2> const styles{
+		"Style: Default,Arial,27,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,11,22,33,1",
+		"Style: Review,Noto Sans,31,&H00112233,&H000000FF,&H00000000,&H00000000,-1,0,0,0,110,95,1,0,1,3,2,8,44,55,66,1"};
+	Require(file.Styles.size() == styles.size(), "Matroska ASS import changed its codec-private style inventory");
+	row = 0;
+	for (auto const& style : file.Styles)
+		Require(style.GetEntryData() == AssStyle(styles[row++]).GetEntryData(), "Matroska ASS import changed embedded style fields");
+	Require(file.Extradata.size() == 1 && file.Extradata[0].id == 0 && file.Extradata[0].key == "intake.key" && file.Extradata[0].value == "payload",
+			"Matroska ASS import lost codec-private extradata values");
+}
+
 void WriteMicroDvdFixture(agi::fs::path const& path, bool embedded_fps = true) {
 	std::ofstream out(path, std::ios::binary);
 	if (embedded_fps)
@@ -327,11 +360,38 @@ class ScriptedFpsChoice final : public agi::SingleChoiceInteractionSink {
 	public:
 	std::optional<int> selection;
 	std::vector<agi::SingleChoiceInteractionRequest> requests;
+	std::function<void()> before_reply;
 	std::optional<int> RequestSingleChoice(agi::SingleChoiceInteractionRequest const& request) override {
 		requests.push_back(request);
+		if (before_reply)
+			before_reply();
 		return selection;
 	}
 };
+
+std::vector<std::string> MatroskaTrackLabels() {
+	return {"1 (S_TEXT/ASS jpn): ASS review Ω", "2 (S_TEXT/UTF8 eng): UTF8 notes"};
+}
+
+void RequireMatroskaChoice(agi::SingleChoiceInteractionRequest const& request) {
+	Require(request.request_id == "track_choice.subtitle" && request.default_choice == 0 && request.choices == MatroskaTrackLabels(),
+			"Matroska track choice changed request identity, initial index, codec/language/name labels or order");
+}
+
+void RequireMatroskaUtf8(AssFile const& file) {
+	std::array<std::string_view, 4> const texts{R"(UTF8 first Ω\N日本語 😀)", "literal braces {x} & café", "مرحبا tail", "Final UTF8 🌏, comma"};
+	std::array<int, 4> const starts{125, 2345, 6789, 10013};
+	std::array<int, 4> const ends{1875, 4567, 8901, 11237};
+	Require(file.Events.size() == texts.size(), "Matroska UTF8 import changed its event inventory");
+	std::size_t row = 0;
+	for (auto const& line : file.Events) {
+		Require(line.Text.get() == texts[row] && line.Start.GetMillisecond() == starts[row] && line.End.GetMillisecond() == ends[row] &&
+					!line.Comment && line.Layer == 0 && line.Style.get() == "Default" && line.Actor.get().empty() && line.Effect.get().empty() &&
+					line.Margin == std::array<int, 3>{0, 0, 0} && line.ExtradataIds.get().empty(),
+				"Matroska UTF8 import changed literal text, exact packet milliseconds or event fields at row " + std::to_string(row));
+		++row;
+	}
+}
 
 void RequireFpsChoices(agi::SingleChoiceInteractionRequest const& request, std::string const& video_label = {}) {
 	std::vector<std::string> expected{
@@ -903,6 +963,194 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"MicroDVD conversion changed its initial styles, original source or ASS checkpoint");
 		RequireAssConversionEventBytes("microdvd-model-converted.ass", expected);
 		Pass("ModelMicroDvdHeaderImportRequiresExplicitAssSaveAs");
+	}
+
+	void ModelMatroskaEmbeddedAssRequiresExplicitAssSaveAs() {
+		agi::Options options("matroska-model-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "matroska-model-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		auto const path = agi::fs::path("subtitle-intake/single-ass.mks");
+		auto const bytes = ReadBytes(path);
+		SubtitleDocument document;
+		document.Load(path);
+		RequireMatroskaAss(*document.ReadOnlyFile());
+		Require(document.Path() == path && !document.CanSave() && !document.IsModified() && !document.CanUndo() && !document.CanRedo() &&
+					document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0},
+				"Matroska import did not establish a clean conversion-only owner");
+		document.SelectMouse(1);
+		Require(document.ApplyText("Converted Matroska Ω😀"), "Matroska import rejected an owned edit");
+		auto const revision = document.Revision();
+		RequireFailure([&] { document.Save(); }, "Save overwrote a Matroska source instead of requiring explicit ASS conversion");
+		Require(document.Path() == path && document.Revision() == revision && document.IsModified() && document.CanUndo() &&
+					document.ActiveText() == "Converted Matroska Ω😀" && ReadBytes(path) == bytes,
+				"Rejected Matroska Save changed the source, history or document");
+		std::vector<AssDialogue> const expected(document.ReadOnlyFile()->Events.begin(), document.ReadOnlyFile()->Events.end());
+		document.SaveAs("matroska-model-converted.ass");
+		auto saved = ReadAssFileForCore("matroska-model-converted.ass", "UTF-8");
+		Require(saved.Events.size() == 4 && saved.Styles.size() == 2 && saved.Extradata.size() == 1 &&
+					saved.GetScriptInfo("UnknownField") == "retained embedded metadata" && document.Path() == "matroska-model-converted.ass" &&
+					document.CanSave() && !document.IsModified() && ReadBytes(path) == bytes,
+				"Matroska ASS conversion changed metadata, source bytes or its saved checkpoint");
+		RequireAssConversionEventBytes("matroska-model-converted.ass", expected);
+		Pass("ModelMatroskaEmbeddedAssRequiresExplicitAssSaveAs");
+	}
+
+	void ModelMatroskaTrackChoicesAndSingletonAliases() {
+		agi::Options options("matroska-choice-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "matroska-choice-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		OPT_SET("Subtitle/Default Resolution/Auto")->SetBool(false);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(640);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(480);
+		auto const snapshot = CaptureMKVImportSettings();
+		auto choice = std::make_shared<ScriptedFpsChoice>();
+		MKVSubtitleFormat reader;
+		AssFile imported;
+		choice->selection = 0;
+		reader.ReadFile(&imported, "subtitle-intake/multi-ass-utf8.mkv", "UTF-8", snapshot, choice);
+		Require(choice->requests.size() == 1, "Multi-track Matroska did not request exactly one track selection");
+		RequireMatroskaChoice(choice->requests.back());
+		RequireMatroskaAss(imported);
+		choice->selection = 1;
+		reader.ReadFile(&imported, "subtitle-intake/multi-ass-utf8.mkv", "UTF-8", snapshot, choice);
+		Require(choice->requests.size() == 2, "Second Matroska selection reused a stale track instead of asking again");
+		RequireMatroskaChoice(choice->requests.back());
+		RequireMatroskaUtf8(imported);
+		Require(imported.GetScriptInfo("PlayResX") == "640" && imported.GetScriptInfo("PlayResY") == "480" && imported.Styles.size() == 1 &&
+					imported.Styles.front().name == "Default" && imported.Styles.front().font == "Arial" && imported.Styles.front().fontsize == 48 &&
+					imported.Extradata.empty() && imported.GetScriptInfo("UnknownField").empty(),
+				"Matroska UTF8 reused the previous ASS header or lost its own initial defaults");
+		for (auto const *path : {"subtitle-intake/single-ass.mks", "subtitle-intake/single-utf8.mks", "subtitle-intake/single-utf8.mkv", "subtitle-intake/single-utf8.mka"}) {
+			SubtitleDocument document;
+			document.Load(path, "UTF-8", {}, {.matroska = snapshot}, choice);
+			if (std::string_view(path).find("single-ass") != std::string_view::npos)
+				RequireMatroskaAss(*document.ReadOnlyFile());
+			else
+				RequireMatroskaUtf8(*document.ReadOnlyFile());
+			Require(document.Path() == path && !document.CanSave() && !document.IsModified() && !document.CanUndo() && !document.CanRedo(),
+					"A Matroska extension alias lost its conversion-only clean document contract");
+		}
+		Require(choice->requests.size() == 2, "A singleton Matroska track unnecessarily displayed a chooser");
+		Pass("ModelMatroskaOrderedTrackChoiceAndSingleTrackAliasesUseLiteralContent");
+	}
+
+	void ModelMatroskaCancelledInvalidAndUnreadableInputsPreserveOwner() {
+		agi::Options options("matroska-invalid-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "matroska-invalid-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		auto const snapshot = CaptureMKVImportSettings();
+		auto choice = std::make_shared<ScriptedFpsChoice>();
+		WriteFixture("matroska-retained.ass");
+		SubtitleDocument retained;
+		retained.Load("matroska-retained.ass");
+		retained.SelectMouse(1);
+		Require(retained.ApplyText("Matroska retained dirty owner Ω😀"), "Could not prepare retained Matroska document");
+		retained.SetTextSelection({.insertion_point = 7, .selection_start = 2, .selection_end = 7});
+		auto const revision = retained.Revision(), committed = retained.CommittedRevision();
+		auto const id = retained.ActiveLine()->Id;
+		auto const bookmark = retained.TextSelection();
+		auto const original = retained.ActiveLine()->GetEntryData();
+		auto const bytes = ReadBytes("subtitle-intake/multi-ass-utf8.mkv");
+		auto unchanged = [&] {
+			Require(retained.Path() == "matroska-retained.ass" && retained.Revision() == revision && retained.CommittedRevision() == committed &&
+						retained.ActiveRow() == 1 && retained.SelectedRows() == std::vector<int>{1} && retained.ActiveLine()->Id == id &&
+						retained.ActiveLine()->GetEntryData() == original && retained.IsModified() && retained.CanUndo() && !retained.CanRedo() &&
+						ReadBytes("subtitle-intake/multi-ass-utf8.mkv") == bytes,
+					"Cancelled or unreadable Matroska input changed the retained owner, history, row identity or source");
+			RequireBookmark(retained, bookmark);
+		};
+		for (auto selection : {std::optional<int>{}, std::optional<int>{-1}, std::optional<int>{2}}) {
+			choice->selection = selection;
+			bool cancelled = false;
+			try {
+				retained.Load("subtitle-intake/multi-ass-utf8.mkv", "UTF-8", {}, {.matroska = snapshot}, choice);
+			}
+			catch (agi::UserCancelException const&) {
+				cancelled = true;
+			}
+			Require(cancelled, "Cancelled or invalid Matroska choice became a successful empty document");
+			unchanged();
+		}
+		Require(choice->requests.size() == 3, "Matroska cancel/invalid partitions did not reach their actual track-choice boundary");
+		for (auto const *path : {"subtitle-intake/no-text.mka", "subtitle-intake/corrupt.mks"}) {
+			RequireFailure([&] { retained.Load(path, "UTF-8", {}, {.matroska = snapshot}, choice); }, "Unreadable or no-text Matroska was accepted");
+			unchanged();
+		}
+		Require(choice->requests.size() == 3, "No-text or corrupt Matroska unnecessarily requested a track selection");
+		Pass("ModelMatroskaCancelledInvalidNoTextAndCorruptInputsNeverAdoptEmptyOwner");
+	}
+
+	void ModelMatroskaUtf8SnapshotOwnsCatalogAcrossChoiceAndReuse() {
+		agi::Options options("matroska-snapshot-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "matroska-snapshot-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		AssStyleStorage catalog;
+		catalog.LoadCatalog("MatroskaSnapshot");
+		catalog.clear();
+		auto style = std::make_unique<AssStyle>();
+		style->font = "Matroska Snapshot Sans";
+		style->fontsize = 37;
+		style->Margin = {13, 24, 35};
+		style->UpdateData();
+		catalog.push_back(std::move(style));
+		catalog.Save();
+		OPT_SET("Subtitle/Default Resolution/Auto")->SetBool(false);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(901);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(507);
+		OPT_SET("Subtitle Format/SRT/Default Style Catalog")->SetString("MatroskaSnapshot");
+		auto const snapshot = CaptureMKVImportSettings();
+		auto choice = std::make_shared<ScriptedFpsChoice>();
+		choice->selection = 1;
+		choice->before_reply = [&] {
+			OPT_SET("Subtitle/Default Resolution/Width")->SetInt(1600);
+			OPT_SET("Subtitle/Default Resolution/Height")->SetInt(900);
+			OPT_SET("Subtitle Format/SRT/Default Style Catalog")->SetString("");
+			catalog[0]->font = "Changed Matroska Sans";
+			catalog[0]->fontsize = 99;
+			catalog[0]->UpdateData();
+			catalog.Save();
+		};
+		auto require_defaults = [&](AssFile const& file) {
+			Require(file.GetScriptInfo("PlayResX") == "901" && file.GetScriptInfo("PlayResY") == "507" && file.Styles.size() == 1 &&
+						file.Styles.front().font == "Matroska Snapshot Sans" && file.Styles.front().fontsize == 37 &&
+						file.Styles.front().Margin == std::array<int, 3>{13, 24, 35},
+					"Matroska UTF8 re-read resolution, catalog selection or actual catalog contents after its owner captured the seed");
+		};
+		MKVSubtitleFormat reader;
+		AssFile imported;
+		for (int reuse = 0; reuse < 2; ++reuse) {
+			reader.ReadFile(&imported, "subtitle-intake/multi-ass-utf8.mkv", "UTF-8", snapshot, choice);
+			RequireMatroskaUtf8(imported);
+			require_defaults(imported);
+			imported.Events.front().Text = "Stale extraction row";
+			imported.Styles.front().fontsize = 10;
+		}
+		SubtitleDocument first, second;
+		first.Load("subtitle-intake/single-utf8.mka", "UTF-8", {}, {.matroska = snapshot}, choice);
+		Require(first.ApplyText("Independent Matroska owner edit"), "Matroska snapshot owner rejected a live edit");
+		second.Load("subtitle-intake/single-utf8.mkv", "UTF-8", {}, {.matroska = snapshot}, choice);
+		RequireMatroskaUtf8(*second.ReadOnlyFile());
+		require_defaults(*second.ReadOnlyFile());
+		choice->selection = 0;
+		AssFile embedded;
+		reader.ReadFile(&embedded, "subtitle-intake/multi-ass-utf8.mkv", "UTF-8", snapshot, choice);
+		RequireMatroskaAss(embedded);
+		Require(snapshot.utf8_initial_file.Events.empty() && snapshot.utf8_initial_file.Styles.front().fontsize == 37 && first.CanUndo() &&
+					first.ActiveText() == "Independent Matroska owner edit" && !second.CanUndo() && !second.IsModified() && choice->requests.size() == 3,
+				"Matroska snapshot reuse aliased owner edits, retained stale events or overrode embedded ASS header data");
+		Pass("ModelMatroskaUtf8SnapshotOwnsResolutionAndCatalogContentsAcrossChoiceAndReuse");
 	}
 
 	void ModelMicroDvdFpsChoicesCancellationAndSubDiscrimination() {
@@ -1602,7 +1850,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		RequireTtxtRows(*ui_document.ReadOnlyFile());
 		auto const separator = dialogs->last_open_wildcard.find('|');
 		Require(dialogs->open_requests == picker_requests + 1 && separator != std::string::npos &&
-					dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub" &&
+					dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub;*.mkv;*.mka;*.mks" &&
 					ui_document.Path() == "ttxt-ui-v10.ttxt" && !ui_document.CanSave(),
 				"Ordinary Open did not advertise and adopt TTXT through the shared conversion-only owner");
 		GuiItemMouseEventArgs selection(editor->GetGrid()->GetBoundsComposition());
@@ -2009,6 +2257,152 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		editor->OpenPath(original_path);
 		PumpInteractiveCompletion();
 		Pass("EditorMicroDvdSaveCommitsDraftThroughExplicitAssConversion");
+	}
+
+	void EditorMatroskaChoicesPreserveOwnerUntilExtractionAdoption() {
+		agi::Options options("matroska-ui-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "matroska-ui-profile");
+		agi::MRUManager recent("matroska-ui-mru.json", "{}");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; config::mru = previous_mru; });
+		OPT_SET("Subtitle/Default Resolution/Auto")->SetBool(false);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(640);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(480);
+		OPT_SET("Subtitle Format/SRT/Default Style Catalog")->SetString("");
+		auto const original_path = ui_document.Path();
+		auto const path = agi::fs::path("subtitle-intake/multi-ass-utf8.mkv");
+		auto const bytes = ReadBytes(path);
+		recent.Add("Subtitle", "matroska-old-mru.ass");
+		auto const old_order = *recent.Get("Subtitle");
+		SetBody("Matroska dirty owner Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 6), TextPos(0, 1));
+		editor->GetStartEditor()->SetText(L"invalid Matroska timing");
+		auto const revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		auto expected_errors = errors.size();
+		std::vector<std::pair<int, std::string>> owned_rows;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			owned_rows.emplace_back(line.Id, line.GetEntryData());
+		options.Flush();
+		auto const initial_config = ReadBytes("matroska-ui-options.json");
+		auto retained = [&] {
+			Require(ui_document.Path() == original_path && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed &&
+						ui_document.IsModified() && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.SelectedRows() == selected &&
+						ui_document.ActiveRow() == active && editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid Matroska timing" &&
+						editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 6) && editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 1),
+					"Matroska intake changed the retained dirty owner, timing draft, native caret, selection or history");
+			RequireBookmark(ui_document, bookmark);
+			std::vector<std::pair<int, std::string>> actual;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				actual.emplace_back(line.Id, line.GetEntryData());
+			options.Flush();
+			Require(actual == owned_rows && *recent.Get("Subtitle") == old_order && ReadBytes(path) == bytes &&
+						ReadBytes("matroska-ui-options.json") == initial_config && errors.size() == expected_errors,
+					"Unadopted Matroska changed row identities, MRU, source bytes, full configuration or error accounting");
+		};
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Open(path);
+		PumpLoadChoiceOpen();
+		auto *dialog = editor->GetLoadChoiceDialog();
+		Require(dialog->GetChoices()->GetItems().Count() == 2 && dialog->GetChoices()->GetSelectedItemIndex() == 0 &&
+					dialog->GetChoices()->GetItems().Get(0)->GetText() == L"1 (S_TEXT/ASS jpn): ASS review Ω" &&
+					dialog->GetChoices()->GetItems().Get(1)->GetText() == L"2 (S_TEXT/UTF8 eng): UTF8 notes" && editor->CommandsBlocked() &&
+					!ClosingEvent() && dialogs->last_open_wildcard.find("*.mkv") != std::string::npos &&
+					dialogs->last_open_wildcard.find("*.mka") != std::string::npos && dialogs->last_open_wildcard.find("*.mks") != std::string::npos,
+				"Ordinary Matroska Open lost ordered track labels, initial selection, supported extensions or owner gates");
+		editor->OpenPath("viewport.ass");
+		retained();
+		CompleteLoadChoice(std::nullopt);
+		retained();
+		PumpInteractiveCompletion();
+		retained();
+		Pass("EditorMatroskaTrackCancelPreservesDirtyDraftCaretHistoryMruAndFullConfig");
+
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath(path);
+		PumpLoadChoiceOpen();
+		dialog = editor->GetLoadChoiceDialog();
+		auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		editor->CancelLoad();
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		PumpInteractiveCompletion();
+		Require(!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen(), "Matroska Cancel Load left its track modal open after worker retirement");
+		retained();
+		Pass("EditorMatroskaCancelLoadReleasesWaitingTrackWorkerAndModal");
+
+		for (auto const *invalid : {"subtitle-intake/no-text.mka", "subtitle-intake/corrupt.mks"}) {
+			dialogs->decisions.push_back(agi::InteractionResult::No);
+			editor->OpenPath(invalid);
+			PumpInteractiveCompletion();
+			Require(errors.size() == expected_errors + 1 && !errors.back().empty(), "Unreadable Matroska did not surface exactly one explicit load failure");
+			++expected_errors;
+			retained();
+		}
+		Pass("EditorMatroskaNoTextAndCorruptFailuresPreserveDirtyOwnerAndReportErrors");
+
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath(path);
+		PumpLoadChoiceOpen();
+		aegisub::gacui::smoke::CaptureWindow(*editor->GetLoadChoiceDialog()->GetWindow(), "editor-matroska-tracks.bmp");
+		CompleteLoadChoice(0);
+		retained();
+		PumpInteractiveCompletion();
+		RequireMatroskaAss(*ui_document.ReadOnlyFile());
+		Require(ui_document.Path() == path && !ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() &&
+					!editor->HasDraft() && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{0} &&
+					editor->GetTimeDisplayMode() == SubtitleTimeDisplayMode::Exact && editor->GetStartEditor()->GetText() == L"0:00:01.230" &&
+					editor->GetEndEditor()->GetText() == L"0:00:03.450" &&
+					*recent.Get("Subtitle") == std::vector<agi::fs::path>({path, "matroska-old-mru.ass"}),
+				"Accepted Matroska ASS result did not atomically adopt embedded content, clean exact-time owner and MRU");
+		Pass("EditorMatroskaAcceptedAssTrackPublishesOnlyAfterExtractionAdoption");
+
+		std::vector<AssDialogue> expected(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+		expected.front().Text = "Converted Matroska pending Ω😀";
+		expected.front().End = 3750;
+		SetBody("Converted Matroska pending Ω😀");
+		editor->GetEndEditor()->SetText(L"0:00:03.750");
+		dialogs->save_path = "matroska-ui-converted.ass";
+		Require(editor->Save() && ui_document.Path() == "matroska-ui-converted.ass" && ui_document.CanSave() && !ui_document.IsModified() && !editor->HasDraft() &&
+					dialogs->last_save_default_filename == "multi-ass-utf8.ass" && editor->GetTimeDisplayMode() == SubtitleTimeDisplayMode::Ass &&
+					editor->GetStartEditor()->GetText() == L"0:00:01.23" && editor->GetEndEditor()->GetText() == L"0:00:03.75",
+				"Matroska Save did not finish explicit ASS conversion, pending timing and timestamp precision transition");
+		RequireAssConversionEventBytes("matroska-ui-converted.ass", expected);
+		auto saved = ReadAssFileForCore("matroska-ui-converted.ass", "UTF-8");
+		Require(saved.Styles.size() == 2 && saved.Extradata.size() == 1 && saved.GetScriptInfo("UnknownField") == "retained embedded metadata" &&
+					ReadBytes(path) == bytes && dialogs->decisions.empty(),
+				"Matroska conversion changed source bytes, embedded metadata or dirty-decision accounting");
+		Pass("EditorMatroskaSaveCommitsDraftThroughExplicitAssConversion");
+
+		auto const ass_revision = ui_document.Revision();
+		editor->OpenPath(path);
+		PumpLoadChoiceOpen();
+		CompleteLoadChoice(1);
+		Require(ui_document.Path() == "matroska-ui-converted.ass" && ui_document.Revision() == ass_revision && ui_document.CanSave() &&
+					!ui_document.IsModified() && ui_document.ActiveText() == "Converted Matroska pending Ω😀",
+				"Accepted UTF8 track replaced its prior owner before extraction adoption");
+		PumpInteractiveCompletion();
+		RequireMatroskaUtf8(*ui_document.ReadOnlyFile());
+		options.Flush();
+		Require(ui_document.Path() == path && !ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !editor->HasDraft() &&
+					editor->GetStartEditor()->GetText() == L"0:00:00.125" && editor->GetEndEditor()->GetText() == L"0:00:01.875" &&
+					ui_document.ReadOnlyFile()->GetScriptInfo("PlayResX") == "640" && ui_document.ReadOnlyFile()->GetScriptInfo("PlayResY") == "480" &&
+					ui_document.ReadOnlyFile()->Styles.size() == 1 && ui_document.ReadOnlyFile()->Styles.front().font == "Arial" &&
+					ui_document.ReadOnlyFile()->Styles.front().fontsize == 48 && ReadBytes(path) == bytes &&
+					ReadBytes("matroska-ui-options.json") == initial_config && errors.size() == expected_errors,
+				"UTF8 Matroska adoption retained ASS state, lost fractional packet time, changed full config or mutated source bytes");
+		Pass("EditorMatroskaUtf8TrackAdoptsOwnDefaultsAndExactPacketMilliseconds");
+		editor->OpenPath(original_path);
+		PumpInteractiveCompletion();
 	}
 
 	void PressArrow(GuiSinglelineTextBox *control, VKEY key) {
@@ -3861,6 +4255,68 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		}
 	}
 
+	void MatroskaLoaderAcceptedExtractionCancellationNeverPublishes() {
+		class EntryCancelFactory final : public agi::BackgroundRunnerFactory {
+			class Runner final : public agi::BackgroundRunner {
+				std::function<void()> entered;
+
+				public:
+				explicit Runner(std::function<void()> entered) : entered(std::move(entered)) {}
+				void Run(std::function<void(agi::ProgressSink *)> task) override {
+					entered();
+					agi::InlineBackgroundRunnerFactory inline_factory;
+					inline_factory.Create({}, {})->Run(std::move(task));
+				}
+			};
+
+			public:
+			std::function<void()> entered;
+			int created = 0;
+			std::unique_ptr<agi::BackgroundRunner> Create(std::string const& title, std::string const& message) override {
+				Require(!title.empty() && !message.empty(), "Matroska extraction discarded its progress request metadata");
+				++created;
+				return std::make_unique<Runner>(entered);
+			}
+		};
+		agi::Options options("matroska-loader-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "matroska-loader-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		aegisub::gacui::SubtitleLoader intake;
+		auto lifetime = agi::ui::MakeLifetime();
+		auto inner = std::make_shared<EntryCancelFactory>();
+		bool entered = false;
+		inner->entered = [&] {
+			Require(std::this_thread::get_id() == gui_thread && intake.IsLoading(), "Matroska runner entry did not belong to an accepted active owner task");
+			entered = true;
+			intake.Cancel();
+		};
+		std::optional<aegisub::gacui::SubtitleLoadResult> result;
+		auto cleanup = agi::make_scope_exit([&] { intake.CancelAndWait(); });
+		auto const bytes = ReadBytes("subtitle-intake/single-utf8.mks");
+		intake.Start("subtitle-intake/single-utf8.mks", [&](auto value) {
+			Require(!result, "Cancelled Matroska loader published more than one completion");
+			result = std::move(value); }, {}, {}, [inner, lifetime](std::stop_token stop) { return aegisub::gacui::CreateWorkerBackgroundRunnerFactory(inner, std::move(stop), lifetime); });
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (!result) {
+			std::deque<agi::dispatch::Thunk> callbacks;
+			{
+				std::unique_lock lock(pending_mutex);
+				Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }), "Accepted Matroska extraction did not settle before its total deadline");
+				callbacks.swap(pending);
+			}
+			for (auto& callback : callbacks)
+				callback();
+			Require(std::chrono::steady_clock::now() <= deadline, "Matroska extraction cancellation exceeded its total deadline");
+		}
+		Require(entered && inner->created == 1 && result->cancelled && !result->document && !result->error && !intake.IsLoading() &&
+					ReadBytes("subtitle-intake/single-utf8.mks") == bytes,
+				"Stopping an accepted Matroska extraction published an empty/result owner, raised an unrelated error or changed its source");
+		Pass("MatroskaLoaderAcceptedExtractionEntryCancelSettlesWithoutDocumentPublication");
+	}
+
 	void RunEditorWindow() {
 		WriteFixture("ui.ass");
 		WriteViewportFixture();
@@ -3873,6 +4329,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			pending_cv.notify_one(); }, [this] { return std::this_thread::get_id() == gui_thread; });
 		dispatch_initialized = true;
 		WorkerChoiceFailuresAndQueuedCancellationSettleWithoutUi();
+		MatroskaLoaderAcceptedExtractionCancellationNeverPublishes();
 		ui_timers = aegisub::gacui::CreateUiTimerHost([this](std::exception_ptr const& error) { ReportError(error); });
 		InstallUiTimerHost(ui_timers);
 		window = std::make_unique<GuiWindow>(vl::presentation::theme::ThemeName::Window);
@@ -3892,6 +4349,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorTtxtIntakePreservesGuardedOwnerUntilAdoption();
 				EditorTxtOptionsCancelAndAcceptPreserveOwnerUntilAdoption();
 				EditorMicroDvdChoicesPreserveOwnerAndCancelWaitingWorker();
+				EditorMatroskaChoicesPreserveOwnerUntilExtractionAdoption();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();
@@ -3965,6 +4423,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		ModelMicroDvdHeaderImportRequiresExplicitAssSaveAs();
 		ModelMicroDvdFpsChoicesCancellationAndSubDiscrimination();
 		ModelMicroDvdSnapshotOwnsResolutionCatalogAndVideoVfr();
+		ModelMatroskaEmbeddedAssRequiresExplicitAssSaveAs();
+		ModelMatroskaTrackChoicesAndSingletonAliases();
+		ModelMatroskaCancelledInvalidAndUnreadableInputsPreserveOwner();
+		ModelMatroskaUtf8SnapshotOwnsCatalogAcrossChoiceAndReuse();
 		ModelColorOverrideWritesColorAlphaAndCaret();
 		RunEditorWindow();
 		report << "STATUS passed\n"

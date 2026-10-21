@@ -1161,7 +1161,7 @@ void import_packet_track(agi::fs::path const& filename, MkvTrackInfo const& trac
 	}
 }
 
-void load_text_track(agi::fs::path const& filename, MkvTrackInfo const& track, uint64_t segment_timecode_scale, AssFile *target, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) {
+void load_text_track(agi::fs::path const& filename, MkvTrackInfo const& track, uint64_t segment_timecode_scale, AssFile *target, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory, AssFile const *utf8_initial_file = nullptr) {
 	target->SetTransientFonts({});
 	LOG_I(kMkvLogSection) << "Importing MKV subtitle track " << track.track_number << " (" << track.codec_id << ") from " << agi::fs::PathToString(filename);
 	if (!track.content_encodings.empty())
@@ -1169,7 +1169,10 @@ void load_text_track(agi::fs::path const& filename, MkvTrackInfo const& track, u
 
 	AssParser parser(target, track.subtitle_codec != MkvTextSubtitleCodec::Ssa);
 	if (track.subtitle_codec == MkvTextSubtitleCodec::Utf8) {
-		LoadDefaultAssFileWithAppOptions(*target, false, GetSubtitleFormatDefaultStyleCatalog("SRT"));
+		if (utf8_initial_file)
+			*target = *utf8_initial_file;
+		else
+			LoadDefaultAssFileWithAppOptions(*target, false, GetSubtitleFormatDefaultStyleCatalog("SRT"));
 	}
 	else {
 		std::string decoded_error;
@@ -1289,7 +1292,7 @@ SecondarySubtitlePacketStream MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(
 	return stream;
 }
 
-void MatroskaWrapper::GetSubtitles(agi::fs::path const& filename, AssFile *target, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory, bool secondary_track_choice, std::string *selected_track_label) {
+void MatroskaWrapper::GetSubtitles(agi::fs::path const& filename, AssFile *target, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory, bool secondary_track_choice, std::string *selected_track_label, AssFile const *utf8_initial_file) {
 	LogMkvParserBackendOnce();
 	target->SetTransientFonts({});
 
@@ -1319,7 +1322,7 @@ void MatroskaWrapper::GetSubtitles(agi::fs::path const& filename, AssFile *targe
 	if (selected_track_label)
 		*selected_track_label = DescribeMkvTrack(*selected_track);
 
-	load_text_track(filename, *selected_track, scan.segment_timecode_scale, target, std::move(background_runner_factory));
+	load_text_track(filename, *selected_track, scan.segment_timecode_scale, target, std::move(background_runner_factory), utf8_initial_file);
 }
 
 bool MatroskaWrapper::HasSubtitles(agi::fs::path const& filename) {

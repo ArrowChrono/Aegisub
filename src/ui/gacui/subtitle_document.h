@@ -13,6 +13,7 @@
 #include "subtitle_history.h"
 #include "subtitle_format_txt.h"
 #include "subtitle_format_microdvd.h"
+#include "subtitle_format_mkv.h"
 #include "selection_anchor.h"
 #include "selection_navigation_history.h"
 #include "subtitle_timing_ops.h"
@@ -55,6 +56,7 @@ namespace aegisub::gacui {
 struct SubtitleImportSettings {
 	std::optional<TXTImportSettings> text;
 	std::optional<MicroDVDImportSettings> microdvd;
+	std::optional<MKVImportSettings> matroska;
 	void ValidateFor(agi::fs::path const& path) const;
 };
 
@@ -250,7 +252,7 @@ class SubtitleDocument {
 
 	// Parsing and indexing finish before replacing the current document. Errors
 	// and cancellation leave the current file, history and selection unchanged.
-	void Load(agi::fs::path const& source_path, std::string const& encoding = "UTF-8", std::stop_token const& stop = {}, SubtitleImportSettings const& settings = {}, std::shared_ptr<agi::SingleChoiceInteractionSink> choices = {});
+	void Load(agi::fs::path const& source_path, std::string const& encoding = "UTF-8", std::stop_token const& stop = {}, SubtitleImportSettings const& settings = {}, std::shared_ptr<agi::SingleChoiceInteractionSink> choices = {}, std::shared_ptr<agi::BackgroundRunnerFactory> runners = {});
 
 	// Publish a worker-prepared document with fresh selection and a local revision.
 	// The source receives the previous document and remains valid for destruction.

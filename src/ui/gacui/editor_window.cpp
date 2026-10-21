@@ -143,6 +143,8 @@ void BackupLoadedSubtitles(SubtitleDocument const& loaded) {
 	if (!config::opt || !OPT_GET("App/Auto/Backup")->GetBool() || loaded.Path().empty())
 		return;
 	auto const& source = loaded.Path();
+	if (IsMatroskaSubtitlePath(source))
+		return;
 	if (!SubtitleFormat::GetWriter(source)->CanSave(loaded.ReadOnlyFile()))
 		return;
 	auto const configured = OPT_GET("Path/Auto/Backup")->GetString();
@@ -3424,8 +3426,8 @@ void EditorWindow::Open() {
 	if (loader.IsLoading() || CommandsBlocked())
 		return;
 	agi::OpenFileDialogRequest request;
-	request.title = _("Open ASS / SSA / SRT / TTXT / TXT / MicroDVD subtitles");
-	request.wildcard = _("ASS / SSA / SRT / TTXT / TXT / MicroDVD subtitles (*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub)") + "|*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub";
+	request.title = _("Open ASS / SSA / SRT / TTXT / TXT / MicroDVD / Matroska subtitles");
+	request.wildcard = _("Subtitle files (*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub;*.mkv;*.mka;*.mks)") + "|*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub;*.mkv;*.mka;*.mks";
 	OpenPath(files->RequestOpenFile(request));
 }
 
@@ -3474,12 +3476,20 @@ SubtitleLoader::ChoiceSinkFactory EditorWindow::LoadChoices() {
 	};
 }
 
+SubtitleLoader::RunnerFactory EditorWindow::LoadRunners() {
+	return [runners = background_runners, weak = activation.GetLifetime()](std::stop_token stop) {
+		return CreateWorkerBackgroundRunnerFactory(runners, std::move(stop), weak);
+	};
+}
+
 void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import) {
 	SubtitleImportSettings settings{.text = std::move(text_import)};
 	if (agi::fs::HasExtension(path, "sub")) {
 		auto const *fps = TimingFramerate();
 		settings.microdvd = CaptureMicroDVDImportSettings(fps ? *fps : agi::vfr::Framerate{});
 	}
+	if (IsMatroskaSubtitlePath(path))
+		settings.matroska = CaptureMKVImportSettings();
 	cancel_requested = false;
 	loader.Start(path, [this, path, weak = activation.GetLifetime()](SubtitleLoadResult result) {
 		if (weak.expired())
@@ -3516,7 +3526,7 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 					config::mru->Add("Subtitle", path);
 			}
 			RefreshState(!result.cancelled && !result.error);
-		}); }, std::move(settings), LoadChoices());
+		}); }, std::move(settings), LoadChoices(), LoadRunners());
 	RefreshState(false);
 }
 
@@ -3565,6 +3575,8 @@ void EditorWindow::ReloadExternalFile() {
 		auto const *fps = TimingFramerate();
 		settings.microdvd = CaptureMicroDVDImportSettings(fps ? *fps : agi::vfr::Framerate{});
 	}
+	if (IsMatroskaSubtitlePath(path))
+		settings.matroska = CaptureMKVImportSettings();
 	cancel_requested = false;
 	loader.Start(path, [this, weak = activation.GetLifetime(), expected_revision, path](SubtitleLoadResult result) {
 		if (weak.expired())
@@ -3596,7 +3608,7 @@ void EditorWindow::ReloadExternalFile() {
 				SetActivity(Tr("Subtitles reloaded from disk."));
 			}
 			RefreshState(!result.cancelled && !result.error);
-		}); }, std::move(settings), LoadChoices());
+		}); }, std::move(settings), LoadChoices(), LoadRunners());
 	RefreshState(false);
 }
 

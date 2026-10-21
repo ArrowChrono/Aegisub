@@ -311,24 +311,27 @@ SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path co
 }
 
 void SubtitleImportSettings::ValidateFor(agi::fs::path const& path) const {
-	if ((text && !agi::fs::HasExtension(path, "txt")) || (microdvd && !agi::fs::HasExtension(path, "sub")))
+	if ((text && !agi::fs::HasExtension(path, "txt")) || (microdvd && !agi::fs::HasExtension(path, "sub")) || (matroska && !IsMatroskaSubtitlePath(path)))
 		throw std::logic_error("Subtitle import settings do not match the input format");
 }
 
-void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const& encoding, std::stop_token const& stop, SubtitleImportSettings const& settings, std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
+void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const& encoding, std::stop_token const& stop, SubtitleImportSettings const& settings, std::shared_ptr<agi::SingleChoiceInteractionSink> choices, std::shared_ptr<agi::BackgroundRunnerFactory> runners) {
 	settings.ValidateFor(source_path);
 	bool const is_microdvd = agi::fs::HasExtension(source_path, "sub");
 	bool const is_text = agi::fs::HasExtension(source_path, "txt");
+	bool const is_matroska = IsMatroskaSubtitlePath(source_path);
 	InvalidateAutomaticSave();
 	auto loaded_path = source_path;
 	auto const loaded_fingerprint = Fingerprint(source_path, stop);
 	auto loaded = std::make_unique<AssFile>();
-	if (!agi::fs::HasExtension(source_path, "ass") && !agi::fs::HasExtension(source_path, "ssa") && !agi::fs::HasExtension(source_path, "srt") && !agi::fs::HasExtension(source_path, "ttxt") && !is_text && !is_microdvd)
-		throw agi::InvalidInputException(_("Choose an ASS, SSA, SRT, TTXT, TXT or MicroDVD SUB subtitle file"));
-	auto const detected_encoding = encoding.empty() ? CharSetDetect::GetEncoding(source_path, is_microdvd ? choices : nullptr) : encoding;
+	if (!agi::fs::HasExtension(source_path, "ass") && !agi::fs::HasExtension(source_path, "ssa") && !agi::fs::HasExtension(source_path, "srt") && !agi::fs::HasExtension(source_path, "ttxt") && !is_text && !is_microdvd && !is_matroska)
+		throw agi::InvalidInputException(_("Choose an ASS, SSA, SRT, TTXT, TXT, MicroDVD SUB or Matroska subtitle file"));
+	auto const detected_encoding = encoding.empty() && !is_matroska ? CharSetDetect::GetEncoding(source_path, is_microdvd ? choices : nullptr) : encoding;
 	if (stop.stop_requested())
 		throw agi::UserCancelException("Subtitle loading cancelled");
-	if (is_microdvd) {
+	if (is_matroska)
+		MKVSubtitleFormat().ReadFile(loaded.get(), source_path, detected_encoding, settings.matroska ? *settings.matroska : CaptureMKVImportSettings(), std::move(choices), std::move(runners));
+	else if (is_microdvd) {
 		MicroDVDSubtitleFormat reader;
 		if (!reader.CanReadFile(source_path, detected_encoding))
 			throw agi::InvalidInputException(_("The selected SUB file is not a MicroDVD subtitle file"));

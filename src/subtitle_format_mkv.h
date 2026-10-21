@@ -32,7 +32,17 @@
 /// @ingroup subtitle_io matroska
 ///
 
+#pragma once
+
 #include "subtitle_format.h"
+#include "ass_file.h"
+
+struct MKVImportSettings {
+	AssFile utf8_initial_file;
+};
+
+MKVImportSettings CaptureMKVImportSettings();
+bool IsMatroskaSubtitlePath(agi::fs::path const& path);
 
 class MKVSubtitleFormat final : public SubtitleFormat {
 public:
@@ -40,4 +50,5 @@ public:
 	std::vector<std::string> GetReadWildcards() const override;
 
 	void ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& forceEncoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) const override;
+	void ReadFile(AssFile *target, agi::fs::path const& filename, std::string const& encoding, MKVImportSettings const& settings, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {}) const;
 };

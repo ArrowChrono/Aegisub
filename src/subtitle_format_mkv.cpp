@@ -35,6 +35,9 @@
 #include "subtitle_format_mkv.h"
 
 #include "mkv_wrap.h"
+#include "ass_file_app.h"
+
+#include <libaegisub/fs.h>
 
 // MKV import can report progress through the caller-provided background runner
 // factory, while still falling back to an inline runner for headless/service use.
@@ -42,6 +45,16 @@
 MKVSubtitleFormat::MKVSubtitleFormat()
 : SubtitleFormat("Matroska")
 {
+}
+
+MKVImportSettings CaptureMKVImportSettings() {
+	MKVImportSettings settings;
+	LoadDefaultAssFileWithAppOptions(settings.utf8_initial_file, false, GetSubtitleFormatDefaultStyleCatalog("SRT"));
+	return settings;
+}
+
+bool IsMatroskaSubtitlePath(agi::fs::path const& path) {
+	return agi::fs::HasExtension(path, "mkv") || agi::fs::HasExtension(path, "mka") || agi::fs::HasExtension(path, "mks");
 }
 
 std::vector<std::string> MKVSubtitleFormat::GetReadWildcards() const {
@@ -54,4 +67,8 @@ std::vector<std::string> MKVSubtitleFormat::GetReadWildcards() const {
 
 void MKVSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const&, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) const {
 	MatroskaWrapper::GetSubtitles(filename, target, std::move(choice_sink), std::move(background_runner_factory));
+}
+
+void MKVSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename, std::string const&, MKVImportSettings const& settings, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) const {
+	MatroskaWrapper::GetSubtitles(filename, target, std::move(choice_sink), std::move(background_runner_factory), false, nullptr, &settings.utf8_initial_file);
 }

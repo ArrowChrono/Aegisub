@@ -27,13 +27,14 @@ class SubtitleLoader {
 	public:
 	using Completion = std::function<void(SubtitleLoadResult)>;
 	using ChoiceSinkFactory = std::function<std::shared_ptr<agi::SingleChoiceInteractionSink>(std::stop_token)>;
+	using RunnerFactory = std::function<std::shared_ptr<agi::BackgroundRunnerFactory>(std::stop_token)>;
 
 	SubtitleLoader();
 	~SubtitleLoader();
 	SubtitleLoader(SubtitleLoader const&) = delete;
 	SubtitleLoader& operator=(SubtitleLoader const&) = delete;
 
-	void Start(agi::fs::path filename, Completion completion, SubtitleImportSettings settings = {}, ChoiceSinkFactory choices = {});
+	void Start(agi::fs::path filename, Completion completion, SubtitleImportSettings settings = {}, ChoiceSinkFactory choices = {}, RunnerFactory runners = {});
 	void Cancel();
 	void CancelAndWait();
 	[[nodiscard]] bool IsLoading() const;

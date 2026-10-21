@@ -23,15 +23,18 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -177,6 +180,47 @@ struct MarkedError final : std::runtime_error {
 	int marker;
 	explicit MarkedError(int marker) : std::runtime_error("marked worker failure"), marker(marker) {}
 };
+class RecordedProgress final : public agi::ProgressSink {
+	public:
+	std::vector<std::string> operations;
+	bool cancelled = false;
+	void SetTitle(std::string const& title) override { operations.emplace_back("title:" + title); }
+	void SetMessage(std::string const& message) override { operations.emplace_back("message:" + message); }
+	void SetIndeterminate() override { operations.emplace_back("indeterminate"); }
+	void SetProgress(int64_t current, int64_t total) override {
+		auto& operation = operations.emplace_back("progress:");
+		operation += std::to_string(current);
+		operation += '/';
+		operation += std::to_string(total);
+	}
+	void Log(std::string const& text) override { operations.emplace_back("log:" + text); }
+	bool IsCancelled() override { return cancelled; }
+};
+using ProgressTask = std::function<void(agi::ProgressSink *)>;
+class CallbackRunner final : public agi::BackgroundRunner {
+	std::function<void(ProgressTask)> callback;
+
+	public:
+	explicit CallbackRunner(std::function<void(ProgressTask)> callback) : callback(std::move(callback)) {}
+	void Run(ProgressTask task) override { callback(std::move(task)); }
+};
+class CallbackRunnerFactory final : public agi::BackgroundRunnerFactory {
+	public:
+	std::function<void()> creating;
+	std::function<void(ProgressTask)> running;
+	int creates = 0;
+	std::string title, message;
+	std::thread::id create_thread;
+	std::unique_ptr<agi::BackgroundRunner> Create(std::string const& new_title, std::string const& new_message) override {
+		++creates;
+		title = new_title;
+		message = new_message;
+		create_thread = std::this_thread::get_id();
+		if (creating)
+			creating();
+		return std::make_unique<CallbackRunner>(running);
+	}
+};
 class NoClipboard final : public RowClipboard {
 	public:
 	aegisub::subtitle_clipboard::Data Read() override { throw std::runtime_error("Font check accessed clipboard"); }
@@ -248,6 +292,7 @@ class ProgressSmoke {
 	void CancelAndClose();
 	void Errors();
 	void Factory();
+	void WorkerFactoryBoundaries(AppRuntimeMainQueueHooks const& installed_hooks);
 	void ReentrantAndLifetime();
 	void FontConsumer();
 	void Shutdown();
@@ -572,6 +617,212 @@ void ProgressSmoke::Errors() {
 	Restored(dialog);
 	Pass("ProgressPreservesWorkerErrorsAndErrorWinsCancellation");
 }
+void ProgressSmoke::WorkerFactoryBoundaries(AppRuntimeMainQueueHooks const& installed_hooks) {
+	std::mutex pending_mutex;
+	std::condition_variable pending_changed;
+	std::deque<agi::dispatch::Thunk> pending;
+	agi::dispatch::Init([&](agi::dispatch::Thunk task) {
+		{
+			std::scoped_lock lock(pending_mutex);
+			pending.emplace_back(std::move(task));
+		}
+		pending_changed.notify_one(); }, [this] { return std::this_thread::get_id() == ui_thread; });
+	auto restore_dispatch = agi::make_scope_exit([&] {
+		agi::dispatch::Init(installed_hooks.invoke_main, installed_hooks.is_main_thread, installed_hooks.flush_main_jobs);
+	});
+	enum class Boundary : std::uint8_t { QueuedStop,
+										 ExpiredOwner,
+										 ActiveStop,
+										 CreateFailure,
+										 RunFailure,
+										 Forwarding };
+	struct Failure final : std::runtime_error {
+		std::shared_ptr<int const> token;
+		explicit Failure(std::shared_ptr<int const> token) : std::runtime_error("worker runner marker"), token(std::move(token)) {}
+	};
+	for (auto const boundary : {Boundary::QueuedStop, Boundary::ExpiredOwner, Boundary::ActiveStop, Boundary::CreateFailure, Boundary::RunFailure, Boundary::Forwarding}) {
+		auto const deadline = Clock::now() + std::chrono::seconds(5);
+		std::stop_source stop;
+		auto lifetime = agi::ui::MakeLifetime();
+		auto const marker = std::make_shared<int const>(407);
+		RecordedProgress sink;
+		std::atomic<bool> borrowed_alive = false, task_finished = false, release_task = false;
+		std::mutex control_mutex;
+		std::condition_variable control_changed;
+		std::promise<void> entered, cancellation_observed;
+		auto entered_future = entered.get_future();
+		auto cancellation_future = cancellation_observed.get_future();
+		std::promise<void> completed;
+		auto completion = completed.get_future().share();
+		int runs = 0, tasks = 0;
+		auto inner = std::make_shared<CallbackRunnerFactory>();
+		inner->creating = [&] {
+			Require(std::this_thread::get_id() == ui_thread, "Worker runner created its inner runner off the UI thread");
+			if (boundary == Boundary::CreateFailure) {
+				stop.request_stop();
+				throw Failure(marker);
+			}
+		};
+		inner->running = [&](ProgressTask const& task) {
+			Require(std::this_thread::get_id() == ui_thread, "Worker runner invoked its inner runner off the UI thread");
+			++runs;
+			if (boundary == Boundary::RunFailure) {
+				stop.request_stop();
+				throw Failure(marker);
+			}
+			task(&sink);
+		};
+		std::jthread caller([&] {
+			try {
+				struct Borrowed {
+					std::atomic<bool>& alive;
+					int value = 913;
+					explicit Borrowed(std::atomic<bool>& alive) : alive(alive) { alive = true; }
+					~Borrowed() { alive = false; }
+				};
+				{
+					Borrowed borrowed(borrowed_alive);
+					auto factory = CreateWorkerBackgroundRunnerFactory(inner, stop.get_token(), lifetime);
+					auto runner = factory->Create("Owned extraction", "Import selected track");
+					factory.reset();
+					runner->Run([&](agi::ProgressSink *forwarded) {
+						Require(std::this_thread::get_id() == ui_thread && borrowed_alive && borrowed.value == 913,
+								"Worker runner lost the injected runner thread or borrowed importer state");
+						++tasks;
+						if (boundary == Boundary::ActiveStop) {
+							entered.set_value();
+							std::unique_lock lock(control_mutex);
+							Require(control_changed.wait_until(lock, deadline, [&] { return forwarded->IsCancelled(); }),
+									"Active loader stop did not reach the wrapped progress sink");
+							cancellation_observed.set_value();
+							Require(control_changed.wait_until(lock, deadline, [&] { return release_task.load(); }),
+									"Active borrowed task did not receive its bounded completion release");
+							Require(borrowed_alive, "Worker runner returned and destroyed importer state before extraction completed");
+						}
+						else {
+							forwarded->SetTitle("Forwarded title");
+							forwarded->SetMessage("Forwarded message");
+							forwarded->SetIndeterminate();
+							forwarded->SetProgress(37, 101);
+							forwarded->Log("literal log");
+							Require(!forwarded->IsCancelled(), "Fresh worker runner invented cancellation");
+							sink.cancelled = true;
+							Require(forwarded->IsCancelled(), "Worker runner concealed wrapped-sink cancellation");
+							sink.cancelled = false;
+						}
+						task_finished = true;
+					});
+					Require(task_finished, "Worker runner returned before its borrowed task finished");
+				}
+				completed.set_value();
+			}
+			catch (...) {
+				completed.set_exception(std::current_exception());
+			}
+		});
+		std::jthread controller;
+		std::promise<void> controlled;
+		auto control_completion = controlled.get_future();
+		auto cleanup = agi::make_scope_exit([&] {
+			stop.request_stop();
+			release_task = true;
+			control_changed.notify_all();
+			if (completion.wait_until(deadline) != std::future_status::ready ||
+				(controller.joinable() && control_completion.wait_until(deadline) != std::future_status::ready)) {
+				report << "FAIL Worker runner cleanup exceeded its total deadline\n"
+					   << std::flush;
+				std::terminate();
+			}
+			if (caller.joinable()) caller.join();
+			if (controller.joinable()) controller.join();
+		});
+		std::deque<agi::dispatch::Thunk> callbacks;
+		{
+			std::unique_lock lock(pending_mutex);
+			Require(pending_changed.wait_until(lock, deadline, [&] { return !pending.empty(); }),
+					"Worker runner did not queue its owned request before the total deadline");
+			callbacks.swap(pending);
+		}
+		if (boundary == Boundary::QueuedStop) {
+			stop.request_stop();
+			Require(completion.wait_until(deadline) == std::future_status::ready,
+					"Queued worker runner could not retire without pumping UI during CancelAndWait");
+			caller.join();
+			Require(!borrowed_alive && inner->creates == 0 && runs == 0 && tasks == 0,
+					"Queued stop invoked extraction before UI acceptance or retained importer state");
+		}
+		else if (boundary == Boundary::ExpiredOwner)
+			lifetime.reset();
+		else if (boundary == Boundary::ActiveStop) {
+			controller = std::jthread([&] {
+				try {
+					Require(entered_future.wait_until(deadline) == std::future_status::ready, "Active runner task never entered");
+					stop.request_stop();
+					control_changed.notify_all();
+					Require(cancellation_future.wait_until(deadline) == std::future_status::ready, "Active runner task never observed loader stop");
+					Require(completion.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout && borrowed_alive && !task_finished,
+							"Active stop released the waiting importer before the accepted extraction finished");
+					release_task = true;
+					control_changed.notify_all();
+					controlled.set_value();
+				}
+				catch (...) {
+					release_task = true;
+					control_changed.notify_all();
+					controlled.set_exception(std::current_exception());
+				}
+			});
+		}
+		for (auto& callback : callbacks) callback();
+		Require(completion.wait_until(deadline) == std::future_status::ready, "Worker runner did not settle before its total deadline");
+		if (caller.joinable()) caller.join();
+		if (controller.joinable()) {
+			Require(control_completion.wait_until(deadline) == std::future_status::ready, "Active runner controller exceeded total deadline");
+			controller.join();
+			control_completion.get();
+		}
+		bool cancelled = false, marked = false;
+		try {
+			completion.get();
+		}
+		catch (agi::UserCancelException const&) {
+			cancelled = true;
+		}
+		catch (Failure const& error) {
+			marked = error.token == marker && std::string_view(error.what()) == "worker runner marker";
+		}
+		Require(Clock::now() <= deadline && !borrowed_alive, "Worker runner boundary exceeded deadline or retained borrowed importer state");
+		{
+			std::scoped_lock lock(pending_mutex);
+			Require(pending.empty(), "Worker runner left an unobserved UI callback");
+		}
+		if (boundary == Boundary::QueuedStop || boundary == Boundary::ExpiredOwner) {
+			Require(cancelled && !marked && inner->creates == 0 && runs == 0 && tasks == 0,
+					"Withdrawn or expired queued runner invoked its injected factory or task");
+			if (boundary == Boundary::ExpiredOwner) Require(!stop.stop_requested(), "Expired-owner runner relied on a stop request");
+			Pass(boundary == Boundary::QueuedStop ? "WorkerRunnerQueuedStopJoinsWithoutUiAndSuppressesLateCallback" : "WorkerRunnerQueuedOwnerExpirationCancelsWithoutExecutingTask");
+		}
+		else {
+			Require(inner->creates == 1 && inner->title == "Owned extraction" && inner->message == "Import selected track" && inner->create_thread == ui_thread,
+					"Worker runner changed its injected factory, title/message or UI creation boundary");
+			if (boundary == Boundary::ActiveStop) {
+				Require(cancelled && !marked && runs == 1 && tasks == 1 && task_finished, "Active stop did not join and cancel the accepted extraction");
+				Pass("WorkerRunnerActiveStopWaitsForBorrowedTaskCompletion");
+			}
+			else if (boundary == Boundary::CreateFailure || boundary == Boundary::RunFailure) {
+				Require(marked && !cancelled && tasks == 0 && runs == (boundary == Boundary::RunFailure ? 1 : 0),
+						"Worker runner lost the exact inner failure or replaced it with simultaneous cancellation");
+				Pass(boundary == Boundary::CreateFailure ? "WorkerRunnerFactoryFailureWinsSimultaneousStop" : "WorkerRunnerExecutionFailureWinsSimultaneousStop");
+			}
+			else {
+				Require(!cancelled && !marked && runs == 1 && tasks == 1 && task_finished && !stop.stop_requested() &&
+							sink.operations == std::vector<std::string>{"title:Forwarded title", "message:Forwarded message", "indeterminate", "progress:37/101", "log:literal log"},
+						"Worker runner lost ordered progress, cancellation forwarding or successful task completion");
+				Pass("WorkerRunnerPreservesInjectedFactoryAndEveryProgressOperation");
+			}
+		}
+	}
+}
 void ProgressSmoke::Factory() {
 	auto factory = CreateBackgroundRunnerFactory(*owner, activation.GetLifetime());
 	auto runner = factory->Create("Factory worker caller", "Synchronous contract");
@@ -698,6 +949,9 @@ void ProgressSmoke::FontConsumer() {
 	WriteAssFileForCore(&seed, "progress-font.ass", agi::vfr::Framerate(), "UTF-8", {});
 	SubtitleDocument document;
 	document.Load("progress-font.ass");
+	GuiWindow font_owner(theme::ThemeName::Window);
+	font_owner.SetClientSize(Size(960, 700));
+	font_owner.ShowDeactivated();
 	Require(Bytes("progress-font.ass").find("Style: Default,AegisubGacMissingFont_71A9D053,") != std::string::npos, "Serialized font fixture retained a stale font cache");
 	auto const& styles = document.ReadOnlyFile()->Styles;
 	auto effective_style = std::ranges::find_if(styles, [&](AssStyle const& style) { return style.name == document.ActiveLine()->Style.get(); });
@@ -705,7 +959,7 @@ void ProgressSmoke::FontConsumer() {
 	SubtitleLoader loader;
 	auto dialogs = std::make_shared<NoDialogs>();
 	auto clipboard = std::make_shared<NoClipboard>();
-	auto editor = std::make_unique<EditorWindow>(*owner, document, loader, dialogs, dialogs, [&](auto const& error) { errors.push_back(Describe(error)); }, nullptr, clipboard);
+	auto editor = std::make_unique<EditorWindow>(font_owner, document, loader, dialogs, dialogs, [&](auto const& error) { errors.push_back(Describe(error)); }, nullptr, clipboard);
 	auto source = Bytes("progress-font.ass");
 	auto original_text = document.ActiveText();
 	auto id = document.ActiveLine()->Id;
@@ -718,20 +972,59 @@ void ProgressSmoke::FontConsumer() {
 	int acknowledgement_count = 0;
 	Watch watch(timers, [&] {
 	  if(acknowledgement_count)return;
-  auto* dialog=FindWindow(L"Check fonts");if(!dialog)return;observed=true;Require(!owner->GetEnabled(),"Installed font runner did not own native modality");
-  auto* log=FindControl<GuiMultilineTextBox>(dialog);auto* close=FindControl<GuiButton>(dialog,L"Close");if(!close)return;Require(log&&close->GetEnabled(),"Completed font check lacks readable report/Close");auto text=Text(log->GetText());std::ofstream("progress-font-report.txt",std::ios::binary)<<text;
-  Require(text.find("Font provider: ")!=std::string::npos&&text.find("Parsing file.")!=std::string::npos&&text.find("Searching for font files.")!=std::string::npos&&text.find("Search complete.")!=std::string::npos&&text.find("AegisubGacMissingFont_71A9D053")!=std::string::npos,"Real font collector did not retain its ordered result report");
-  Require(text.find("Parsing file.")<text.find("Searching for font files.")&&text.find("Searching for font files.")<text.find("Search complete."),"Font collector report lost event order");
-  Require(text.find("Missing font: 'AegisubGacMissingFont_71A9D053'")!=std::string::npos&&text.find("Fonts missing: 1")!=std::string::npos&&text.find("All fonts found.")==std::string::npos,"Font collector misclassified the independently verified missing-font fixture");
-  Require(FindControl<GuiLabel>(dialog,L"Font check complete.")!=nullptr&&log->GetEditMode()==GuiDocumentEditMode::Selectable,"Font check did not reach read-only completion UI");
-  Require(document.Revision()==revision&&!document.IsModified()&&!document.CanUndo()&&document.ActiveText()==original_text,"Background font consumer mutated live document while report open");++acknowledgement_count;Click(close); }, [&] { CancelWindow(FindWindow(L"Check fonts")); }, std::chrono::seconds(30));
+	  auto *dialog = FindWindow(L"Check fonts");
+	  if (!dialog) return;
+	  observed = true;
+	  Require(!font_owner.GetEnabled(), "Installed font runner did not own native modality");
+	  auto *log = FindControl<GuiMultilineTextBox>(dialog);
+	  auto *close = FindControl<GuiButton>(dialog, L"Close");
+	  if (!close) return;
+	  Require(log && close->GetEnabled(), "Completed font check lacks readable report/Close");
+	  auto text = Text(log->GetText());
+	  std::ofstream("progress-font-report.txt", std::ios::binary) << text;
+	  Require(text.find("Font provider: ") != std::string::npos && text.find("Parsing file.") != std::string::npos && text.find("Searching for font files.") != std::string::npos && text.find("Search complete.") != std::string::npos && text.find("AegisubGacMissingFont_71A9D053") != std::string::npos, "Real font collector did not retain its ordered result report");
+	  Require(text.find("Parsing file.") < text.find("Searching for font files.") && text.find("Searching for font files.") < text.find("Search complete."), "Font collector report lost event order");
+	  Require(text.find("Missing font: 'AegisubGacMissingFont_71A9D053'") != std::string::npos && text.find("Fonts missing: 1") != std::string::npos && text.find("All fonts found.") == std::string::npos, "Font collector misclassified the independently verified missing-font fixture");
+	  Require(FindControl<GuiLabel>(dialog, L"Font check complete.") != nullptr && log->GetEditMode() == GuiDocumentEditMode::Selectable, "Font check did not reach read-only completion UI");
+	  Require(document.Revision() == revision && !document.IsModified() && !document.CanUndo() && document.ActiveText() == original_text, "Background font consumer mutated live document while report open");
+	  ++acknowledgement_count;
+	  Click(close); }, [&] { CancelWindow(FindWindow(L"Check fonts")); }, std::chrono::seconds(30));
 	auto *tools = editor->GetRowsMenuButton();
 	Require(tools->GetText() == L"Tools", "Generic font check remains mislabeled as row editing");
 	tools->SetSubMenuOpening(true);
 	auto *menu = tools->GetToolstripSubMenu();
 	menu->ForceCalculateSizeImmediately();
 	auto& items = menu->GetToolstripItems();
-	Require(items.Count() == 10 && items[9] == editor->GetButton(EditorAction::CheckFonts) && editor->GetButton(EditorAction::CheckFonts)->GetText() == L"Check fonts...", "Production Tools menu did not install CheckFonts as tenth command");
+	static constexpr std::array<std::wstring_view, 23> expected_tools{
+		L"Before Current, at Video Time",
+		L"After Current, at Video Time",
+		L"Duplicate selected lines",
+		L"Split lines before current frame",
+		L"Split lines after current frame",
+		L"Move selected lines up",
+		L"Move selected lines down",
+		L"Sort all lines",
+		L"Sort selected blocks",
+		L"Copy selected lines",
+		L"Cut selected lines",
+		L"Paste lines",
+		L"Paste lines over...",
+		L"Check fonts...",
+		L"Split at cursor (estimate times)",
+		L"Split at cursor (preserve times)",
+		L"Split at cursor (at video frame)",
+		L"Split Lines (by karaoke)",
+		L"Back in Selection History",
+		L"Forward in Selection History",
+		L"Anchor Current Line",
+		L"Previous Line",
+		L"Next Line"};
+	Require(items.Count() == static_cast<vl::vint>(expected_tools.size()), "Production Tools menu lost its complete command inventory");
+	for (std::size_t index = 0; index < expected_tools.size(); ++index) {
+		auto *item = dynamic_cast<GuiToolstripButton *>(items[static_cast<vl::vint>(index)]);
+		Require(item && std::wstring_view(item->GetText().Buffer(), static_cast<std::size_t>(item->GetText().Length())) == expected_tools[index], "Production Tools menu changed an ordered command label or button type");
+	}
+	Require(items[13] == editor->GetButton(EditorAction::CheckFonts), "Production Tools menu did not retain the installed CheckFonts button identity");
 	Click(editor->GetButton(EditorAction::CheckFonts));
 	watch.Check();
 	tools->SetSubMenuOpening(false);
@@ -741,7 +1034,7 @@ void ProgressSmoke::FontConsumer() {
 		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
 			DispatchMessageW(&message);
 	}
-	Require(observed && acknowledgement_count == 1 && owner->GetEnabled() && errors.empty() && Bytes("progress-font.ass") == source && document.Path() == path && document.Revision() == revision && document.ActiveLine()->Id == id && document.ActiveText() == original_text && document.SelectedRows() == selected && !document.IsModified() && !document.CanUndo() && editor->GetTextEditor()->GetCaretBegin() == begin && editor->GetTextEditor()->GetCaretEnd() == end, "Installed read-only font action changed file/document/history/selection/caret or acknowledgement count");
+	Require(observed && acknowledgement_count == 1 && font_owner.GetEnabled() && errors.empty() && Bytes("progress-font.ass") == source && document.Path() == path && document.Revision() == revision && document.ActiveLine()->Id == id && document.ActiveText() == original_text && document.SelectedRows() == selected && !document.IsModified() && !document.CanUndo() && editor->GetTextEditor()->GetCaretBegin() == begin && editor->GetTextEditor()->GetCaretEnd() == end, "Installed read-only font action changed file/document/history/selection/caret or acknowledgement count");
 	editor->GetTextEditor()->SetText(L"Committed font body");
 	Require(editor->GetButton(EditorAction::CheckFonts)->GetEnabled() && !editor->HasDraft() && document.ActiveText() == "Committed font body" && document.CanUndo() && document.Revision() == revision + 1, "Live body did not enable the read-only font action without Apply");
 	editor->Undo();
@@ -756,9 +1049,9 @@ void ProgressSmoke::FontConsumer() {
 	loader.CancelAndWait();
 	queue.Flush();
 	Require(load_completed && load_cancelled && !loader.IsLoading() && document.Revision() == revision && !document.IsModified() && !document.CanUndo() && Bytes("progress-font.ass") == source, "Cancelled guard load changed font-check document/history/file");
-	owner->SetEnabled(false);
+	font_owner.SetEnabled(false);
 	Require(!editor->CheckFonts() && document.Revision() == revision, "Font action ignored disabled owner");
-	owner->SetEnabled(true);
+	font_owner.SetEnabled(true);
 	editor.reset();
 	queue.Flush();
 	Pass("ProgressDefaultEditorFactoryRunsReadOnlyFontConsumer");
@@ -801,7 +1094,7 @@ void ProgressSmoke::Run() {
 	auto hooks = queue.Hooks();
 	auto post = hooks.invoke_main;
 	hooks.invoke_main = [this, post](agi::dispatch::Thunk task) {post(std::move(task));if(observe_posts)++accepted_posts; };
-	options.main_queue_hooks = std::move(hooks);
+	options.main_queue_hooks = hooks;
 	options.ui_timer_host = timers;
 	options.initialize_commands = false;
 	options.initialize_ui_locale = false;
@@ -816,7 +1109,7 @@ void ProgressSmoke::Run() {
 	owner->ShowDeactivated();
 	GuiWindow driver(theme::ThemeName::Window);
 	driver.SetClientSize(Size(160, 100));
-	GetApplication()->DelayExecuteInMainThread([&] {try{TooltipLifetime();WorkerState();RetainedLogs();CancelAndClose();Errors();Factory();ReentrantAndLifetime();FontConsumer();Shutdown();Require(errors.empty(),"Progress runtime reported unexpected callback error");completed=true;}catch(...){failure=Describe(std::current_exception());}driver.Close(); }, 0);
+	GetApplication()->DelayExecuteInMainThread([&] {try{WorkerFactoryBoundaries(hooks);TooltipLifetime();WorkerState();RetainedLogs();CancelAndClose();Errors();Factory();ReentrantAndLifetime();FontConsumer();Shutdown();Require(errors.empty(),"Progress runtime reported unexpected callback error");completed=true;}catch(...){failure=Describe(std::current_exception());}driver.Close(); }, 0);
 	GetApplication()->Run(&driver);
 	Require(failure.empty(), failure);
 	Require(completed, "Progress smoke event loop ended before completion");
