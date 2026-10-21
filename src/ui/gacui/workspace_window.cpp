@@ -202,7 +202,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		auto const& state = video->Snapshot();
 		if (!state.loaded || state.displayed_frame < 0)
 			return std::nullopt;
-		return DisplayedVideoFrame{.frame = state.displayed_frame, .timecodes = &state.summary.timecodes, .opening = state.opening, .frame_count = state.frame_count, .keyframes = &state.summary.keyframes};
+		return DisplayedVideoFrame{.frame = state.displayed_frame, .timecodes = &state.summary.timecodes, .opening = state.opening, .frame_count = state.frame_count, .keyframes = &state.summary.keyframes, .presented = video->IsCurrentFrameDrawn() && !video->HasPresentationFailed()};
 	});
 	editor->SetTimingProcessorReferenceCallback([this] {
 		auto const& state = video->Snapshot();

@@ -1263,27 +1263,8 @@ static void duplicate_lines(agi::Context *c, int shift) {
 	std::function<void(AssDialogue&, AssDialogue&)> adjust_timing;
 	if (shift) {
 		adjust_timing = [core, shift](AssDialogue& old_diag, AssDialogue& new_diag) {
-			int cur_frame = core.videoController->GetFrameN();
-			int old_start = core.videoController->FrameAtTime(new_diag.Start, agi::vfr::START);
-			int old_end = core.videoController->FrameAtTime(new_diag.End, agi::vfr::END);
-
-			// If the current frame isn't within the range of the line then
-			// splitting doesn't make any sense, so instead just duplicate
-			// the line and set the new one to just this frame.
-			if (cur_frame < old_start || cur_frame > old_end) {
-				new_diag.Start = core.videoController->TimeAtFrame(cur_frame, agi::vfr::START);
-				new_diag.End = core.videoController->TimeAtFrame(cur_frame, agi::vfr::END);
-			}
-			/// @todo This does dumb things when old_start == old_end
-			else if (shift < 0) {
-				old_diag.End = core.videoController->TimeAtFrame(cur_frame - 1, agi::vfr::END);
-				new_diag.Start = core.videoController->TimeAtFrame(cur_frame, agi::vfr::START);
-			}
-			else {
-				old_diag.End = core.videoController->TimeAtFrame(cur_frame, agi::vfr::END);
-				new_diag.Start = core.videoController->TimeAtFrame(cur_frame + 1, agi::vfr::START);
-			}
-			/// @todo also split \t and \move?
+			aegisub::subtitle_timing_ops::ApplyFrameSplit(old_diag, new_diag, core.videoController->GetFrameN(), core.project->Timecodes(),
+														  shift < 0 ? aegisub::subtitle_timing_ops::FrameSplitMode::Before : aegisub::subtitle_timing_ops::FrameSplitMode::After);
 		};
 	}
 	auto duplicated = aegisub::subtitle_editor_ops::DuplicateLines(*core.ass, core.selectionController->GetSelectedSet(), adjust_timing);

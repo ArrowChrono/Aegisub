@@ -6,6 +6,7 @@
 #include "subtitle_document.h"
 #include "translation_assistant_dialog.h"
 #include "subtitle_edit_box_color_click.h"
+#include "subtitle_timing_ops.h"
 #include "time_display_mode.h"
 #include "ui_dispatch.h"
 #include "ui_timer.h"
@@ -114,6 +115,7 @@ struct DisplayedVideoFrame {
 	bool opening = false;
 	int frame_count = 0;
 	std::vector<int> const *keyframes = nullptr;
+	bool presented = false;
 };
 
 struct VideoResolution {
@@ -501,6 +503,8 @@ class EditorWindow {
 	bool SplitSelectedLinesByWhitespace();
 	[[nodiscard]] bool CanSplitLineAtCursor(SubtitleCursorSplitMode mode) const;
 	bool SplitLineAtCursor(SubtitleCursorSplitMode mode);
+	[[nodiscard]] bool CanSplitSelectedLinesAtFrame() const;
+	bool SplitSelectedLinesAtFrame(subtitle_timing_ops::FrameSplitMode mode);
 	bool SelectAllLines();
 	bool CopyLines();
 	bool CutLines();

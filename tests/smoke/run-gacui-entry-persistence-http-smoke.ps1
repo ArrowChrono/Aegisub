@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
@@ -8,8 +8,36 @@ $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugger).Path}
 if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
-$workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$frameSplitWorkflowCases=@(
+    'EntryFrameSplitInitialCompleteAssAndVideoGuards',
+    'EntryFrameSplitPendingNativeMetadataDisablesBothRoutes',
+    'EntryFrameSplitValidAndInvalidTimingDraftsDisableBothRoutes',
+    'EntryFrameSplitBeforeOutsideEarlierPreservesOriginalAndSelectsFrameCopy',
+    'EntryFrameSplitAfterLastVideoFramePreservesOriginalAndSelectsFrameCopy',
+    'EntryFrameSplitBeforeStartBoundaryPreservesLegacyExtent',
+    'EntryFrameSplitAfterStartBoundaryUsesAdjacentBoundary',
+    'EntryFrameSplitBeforeInteriorUsesPreviousEndBoundary',
+    'EntryFrameSplitAfterInteriorUsesNextStartBoundary',
+    'EntryFrameSplitBeforeEndBoundaryUsesAdjacentBoundary',
+    'EntryFrameSplitAfterEndBoundaryUsesAdjacentBoundary',
+    'EntryFrameSplitBeforeFrameZeroPreservesLegacyClamping',
+    'EntryFrameSplitAfterSingleFramePreservesLegacyTiming',
+    'EntryFrameSplitHiddenSelectedFoldCopiesMetadataIdsAndCollapse',
+    'EntryFrameSplitNoncontiguousRunsSelectOnlyFreshCopiesAndResetBookmark',
+    'EntryFrameSplitVfrBeforeUsesLoadedTimecodesAndDrawnFrame',
+    'EntryFrameSplitVfrAfterUsesLoadedTimecodesAndDrawnFrame',
+    'EntryFrameSplitExplicitTimingAndFrameSplitHaveSeparateUndoRedo',
+    'EntryFrameSplitSameSessionCursorSplitPreservesFrameCopyIdentity',
+    'EntryFrameSplitSameSessionSortMovesCursorFragmentsByIdentity',
+    'EntryFrameSplitSameSessionRecombineRetainsFrameCursorFragmentsAndFolds',
+    'EntryFrameSplitSameSessionDirectTimingRetainsCombinedSource',
+    'EntryFrameSplitNormalSaveAndUndoRedoRetainCompleteAssCheckpoint',
+    'EntryFrameSplitChineseRestartReopensCompleteSourceAndCleanHistory',
+    'EntryFrameSplitChineseMenusContinueFrameSplitAndUndoRedo',
+    'EntryFrameSplitCombinedContinuationNormalSaveAndBothNormalExits'
+)
 $cursorSplitWorkflowCases=@(
     'EntryCursorSplitInitialCompleteAssAndVideoPrerequisiteGuards',
     'EntryCursorSplitPreserveSelectionStartUnicodeHiddenRowsIdsAndUndoRedo',
@@ -219,6 +247,7 @@ if(!$Worker) {
     if($RecombineTimingWorkflow) {$start.ArgumentList.Add('-RecombineTimingWorkflow')}
     if($SortingWorkflow) {$start.ArgumentList.Add('-SortingWorkflow')}
     if($CursorSplitWorkflow) {$start.ArgumentList.Add('-CursorSplitWorkflow')}
+    if($FrameSplitWorkflow) {$start.ArgumentList.Add('-FrameSplitWorkflow')}
     if($ToolsWorkflow) {$start.ArgumentList.Add('-ToolsWorkflow')}
     if($FontInventoryWorkflow) {$start.ArgumentList.Add('-FontInventoryWorkflow')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
@@ -297,6 +326,20 @@ if(!$Worker) {
             $launch=$report.launches[$i]
             if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0 -or
                 $launch.phase -cne @('tools-first','tools-second')[$i]) {throw 'Tools workflow exits lack typed process identities, exact phases or integer zero exit codes.'}
+        }
+    }
+    if($FrameSplitWorkflow) {
+        $expectedCommands=@('edit/line/split/before','edit/line/split/after','edit/line/split/preserve','grid/sort/text_length/selected','edit/line/recombine','time/continuous/start')
+        if($report.scenario -cne 'real-entry-frame-split' -or $report.assertions -isnot [array] -or
+            ($report.assertions -join "`n") -cne ($frameSplitWorkflowCases -join "`n") -or
+            $report.failures -isnot [array] -or $report.failures.Count -ne 0 -or
+            $report.commands -isnot [array] -or ($report.commands -join ',') -cne ($expectedCommands -join ',') -or
+            $report.launches -isnot [array] -or $report.launches.Count -ne 2 -or
+            @($report.launches.process_id|Sort-Object -Unique).Count -ne 2) {throw 'Frame split workflow lacks exact ordered cases, feature/composition routes, empty failures or two owned normal exits.'}
+        for($i=0;$i -lt 2;$i++) {
+            $launch=$report.launches[$i]
+            if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0 -or
+                $launch.phase -cne @('frame-split-first','frame-split-second')[$i]) {throw 'Frame split exits lack exact phases, typed owned process identities or integer zero exit codes.'}
         }
     }
     if($CursorSplitWorkflow) {
@@ -639,7 +682,7 @@ if($LiveDebug) {
     . (Join-Path $repo 'tests/smoke/gacui_live_debug_preferences_http_scenario.ps1')
     $result.scenario='real-entry-live-debug-preferences'
 }
-if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow) {
+if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1')
     $result.scenario='real-entry-visual-workflow'
@@ -648,7 +691,7 @@ if($SubtitleProviderWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_provider_workflow_http_scenario.ps1')
     $result.scenario='real-entry-subtitle-provider-workflow'
 }
-if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow) {
+if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_grid_workflow_http_scenario.ps1')
     $result.scenario='real-entry-grid-workflow'
 }
@@ -656,25 +699,29 @@ if($ObservationWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_observation_workflow_http_scenario.ps1')
     $result.scenario='real-entry-observation-workflow'
 }
-if($FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow) {
+if($FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_folding_workflow_http_scenario.ps1')
     $result.scenario='real-entry-folding-workflow'
 }
-if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow) {
+if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_structural_editing_http_scenario.ps1')
     $result.scenario='real-entry-structural-editing'
 }
-if($RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow) {
+if($RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_recombine_timing_http_scenario.ps1')
     $result.scenario='real-entry-recombine-timing'
 }
-if($SortingWorkflow -or $CursorSplitWorkflow) {
+if($SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_sorting_http_scenario.ps1')
     $result.scenario='real-entry-sorting'
 }
-if($CursorSplitWorkflow) {
+if($CursorSplitWorkflow -or $FrameSplitWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_cursor_split_http_scenario.ps1')
     $result.scenario='real-entry-cursor-split'
+}
+if($FrameSplitWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_frame_split_http_scenario.ps1')
+    $result.scenario='real-entry-frame-split'
 }
 if($ToolsWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_tools_workflow_http_scenario.ps1')

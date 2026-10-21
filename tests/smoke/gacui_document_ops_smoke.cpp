@@ -14,6 +14,7 @@
 #include "ass_style.h"
 #include "subtitle_grid_folding.h"
 #include "subtitle_edit_ops.h"
+#include "subtitle_timing_ops.h"
 #include "include/aegisub/audio_player.h"
 #include "options.h"
 #include "ui/gacui/composited_video_surface.h"
@@ -48,6 +49,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <map>
 #include <mutex>
@@ -302,6 +304,22 @@ void RowOrderFixtures() {
 	cursor_source.ExtradataIds = std::vector<uint32_t>{cursor_split.AddExtradata("cursor-payload", "keep payload")};
 	Require(cursor_split.Folding().Create(cursor_split, 0, 2, true), "Cannot prepare cursor-split end-boundary source");
 	WriteAssFileForCore(&cursor_split, "row-cursor-split-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
+	auto frame_split = ReadAssFileForCore("row-order-fold.ass", "UTF-8");
+	auto frame_extra = frame_split.AddExtradata("frame-extra", "retained frame payload");
+	int frame_row = 0;
+	for (auto& line : frame_split.Events) {
+		int const row = frame_row++;
+		if (row != 0 && row != 1 && row != 4)
+			continue;
+		line.Text = "{\\i1}\xE7\x8C\xAB\xF0\x9F\x99\x82"
+					"e\xCC\x81 \\N\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82";
+		line.Comment = row == 1;
+		line.Margin = {21 + row, 31 + row, 41 + row};
+		auto ids = line.ExtradataIds.get();
+		ids.push_back(frame_extra);
+		line.ExtradataIds = std::move(ids);
+	}
+	WriteAssFileForCore(&frame_split, "row-frame-split-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
 }
 
 std::vector<LineState> Reordered(std::vector<LineState> const& original, std::array<int, 6> const& order) {
@@ -613,6 +631,7 @@ class DocumentOpsSmoke {
 	void ModelSelectAll();
 	void ModelWhitespaceSplit();
 	void ModelCursorSplit();
+	void ModelFrameSplit();
 	void RowMenuAndGuards();
 	void ReorderMedia();
 
@@ -1585,6 +1604,134 @@ void DocumentOpsSmoke::ModelCursorSplit() {
 	Pass("DocumentCursorSplitPreservesLiveShiftAnchor");
 }
 
+void DocumentOpsSmoke::ModelFrameSplit() {
+	using Mode = aegisub::subtitle_timing_ops::FrameSplitMode;
+	agi::vfr::Framerate const fps(25.0);
+	for (auto mode : {Mode::Before, Mode::After})
+		for (bool complete_fold : {true, false}) {
+			SubtitleDocument model;
+			model.Load("row-frame-split-fold.ass");
+			auto const original = Lines(model);
+			auto const selected = complete_fold ? std::vector<int>{0, 1, 4} : std::vector<int>{1, 4};
+			Require(model.ApplyVisualSelection(selected, 5) && model.SourceToDisplayRow(1) == -1, "Frame split fixture did not retain a hidden selected source and active nonmember");
+			SubtitleTextSelection caret{.insertion_point = 5, .selection_start = 1, .selection_end = 5};
+			model.SetTextSelection(caret);
+			auto const revision = model.Revision();
+			int commits = 0, commit_type = 0;
+			agi::signal::Connection connection = model.AddCommitDetailsListener([&](AssFileCommitDetails details) { ++commits; commit_type = details.type; });
+			Require(model.SplitSelectedLinesAtFrame(100, fps, mode) && model.Revision() == revision + 1 && commits == 1 && commit_type == AssFile::COMMIT_DIAG_ADDREM, "Frame split did not publish exactly one ADDREM transaction");
+			auto const after = Lines(model);
+			auto const original_rows = complete_fold ? std::vector<int>{0, 1, 4, 5, 6, 8} : std::vector<int>{0, 1, 3, 4, 5, 7};
+			auto const copy_rows = complete_fold ? std::vector<int>{2, 3, 7} : std::vector<int>{2, 6};
+			int const boundary = mode == Mode::Before ? 3980 : 4020;
+			Require(after.size() == original.size() + selected.size(), "Frame split omitted a source copy or copied an active nonmember");
+			for (std::size_t source = 0; source < original.size(); ++source) {
+				auto expected = original[source];
+				if (std::ranges::find(selected, static_cast<int>(source)) != selected.end())
+					expected.end = boundary;
+				Require(after[original_rows[source]] == expected, "Frame split changed an original ID, start, text, metadata, unselected timing or run position");
+			}
+			for (std::size_t copy = 0; copy < copy_rows.size(); ++copy) {
+				auto expected = original[selected[copy]];
+				expected.id = after[copy_rows[copy]].id;
+				expected.start = boundary;
+				Require(after[copy_rows[copy]] == expected && std::ranges::none_of(original, [&](auto const& line) { return line.id == expected.id; }), "Frame split copy changed Unicode/ASS bytes, end or metadata, or reused an original ID");
+				for (std::size_t previous = 0; previous < copy; ++previous)
+					Require(after[copy_rows[previous]].id != expected.id, "Frame split copies share an identity");
+				auto const extras = model.ReadOnlyFile()->GetExtradata(std::next(model.ReadOnlyFile()->Events.begin(), copy_rows[copy])->ExtradataIds);
+				Require(std::ranges::any_of(extras, [](auto const& item) { return item.key == "frame-extra" && item.value == "retained frame payload"; }), "Frame split removed unrelated copied extradata");
+				if (!complete_fold)
+					Require(extras.size() == 1, "Partial frame-split copy retained a stale fold marker");
+			}
+			Bookmark(model, 2, copy_rows);
+			auto const groups = model.FoldGroups();
+			Require(groups.size() == (complete_fold ? 2 : 1) && groups[0].start == 0 && groups[0].end == 1 && groups[0].collapsed, "Frame split changed the source fold or copied a partial fold");
+			if (complete_fold)
+				Require(groups[1].start == 2 && groups[1].end == 3 && groups[1].collapsed && groups[0].id != groups[1].id, "Frame split failed to create a fresh complete copied fold");
+			Require(model.ReadOnlyFile()->GetStyles() == std::vector<std::string>{"Default", "StyleA", "StyleB"} && model.ReadOnlyFile()->GetScriptInfo("UnknownField") == "retained", "Frame split discarded script metadata or styles");
+			auto const saved = mode == Mode::Before ? complete_fold ? "frame-before-complete.ass" : "frame-before-partial.ass" : complete_fold ? "frame-after-complete.ass"
+																																			   : "frame-after-partial.ass";
+			model.SaveAs(saved);
+			SubtitleDocument disk;
+			disk.Load(saved);
+			auto persisted = Lines(disk);
+			Require(persisted.size() == after.size(), "Saved frame split changed its event count after fresh load");
+			for (std::size_t row = 0; row < persisted.size(); ++row)
+				persisted[row].id = after[row].id;
+			Require(persisted == after && disk.FoldGroups().size() == groups.size() && !model.IsModified(), "Saved frame split lost exact fields, fold count or the history checkpoint");
+			Require(model.Undo() && Lines(model) == original && model.IsModified() && !model.CanUndo(), "Frame split Undo did not restore original rows and identities in one step");
+			Bookmark(model, 5, selected, caret);
+			Require(model.Redo() && Lines(model) == after && !model.IsModified(), "Frame split Redo lost copied IDs or the saved checkpoint");
+			Bookmark(model, 2, copy_rows);
+		}
+	Pass("DocumentFrameSplitUsesSharedRunCopiesAndPreservesMetadataFoldsAndHistory");
+
+	struct EdgeCase {
+		int start, end, frame;
+		bool finite_timecodes;
+		std::array<int, 3> before, after;
+	};
+	constexpr std::array edges{
+		EdgeCase{.start = 0, .end = 5000, .frame = 0, .finite_timecodes = false, .before = {0, 0, 5000}, .after = {20, 20, 5000}},
+		EdgeCase{.start = 3980, .end = 4020, .frame = 100, .finite_timecodes = false, .before = {3980, 3980, 4020}, .after = {4020, 4020, 4020}},
+		EdgeCase{.start = 1000, .end = 2000, .frame = 0, .finite_timecodes = false, .before = {2000, 0, 20}, .after = {2000, 0, 20}},
+		EdgeCase{.start = 1000, .end = 2000, .frame = 100, .finite_timecodes = false, .before = {2000, 3980, 4020}, .after = {2000, 3980, 4020}},
+		EdgeCase{.start = 0, .end = 140, .frame = 3, .finite_timecodes = true, .before = {100, 100, 140}, .after = {140, 140, 140}},
+		EdgeCase{.start = 0, .end = 140, .frame = 4, .finite_timecodes = true, .before = {140, 140, 180}, .after = {140, 140, 180}}};
+	for (auto const& edge : edges) {
+		SubtitleDocument baseline;
+		baseline.New();
+		baseline.ApplyTiming(edge.start, edge.end);
+		baseline.ApplyText("edge");
+		baseline.SaveAs("frame-edge-baseline.ass");
+		for (auto mode : {Mode::Before, Mode::After}) {
+			SubtitleDocument model;
+			model.Load("frame-edge-baseline.ass");
+			auto const original = Lines(model);
+			model.SetTextSelection({.insertion_point = 3, .selection_start = 1, .selection_end = 3});
+			agi::vfr::Framerate const table({0, 40, 80, 120});
+			Require(model.SplitSelectedLinesAtFrame(edge.frame, edge.finite_timecodes ? table : fps, mode), "Frame boundary/fallback split refused a selected singleton");
+			auto const after = Lines(model);
+			auto const& expected = mode == Mode::Before ? edge.before : edge.after;
+			Require(after.size() == 2 && after[0].id == original[0].id && after[1].id != original[0].id && after[0].start == edge.start && after[0].end == expected[0] && after[1].start == expected[1] && after[1].end == expected[2] && after[0].text == "edge" && after[1].text == "edge", "Frame edge split normalized a legacy zero range, modified an outside source, or clamped extrapolated frame time");
+			Bookmark(model, 1, {1});
+			Require(model.Undo() && Lines(model) == original && !model.IsModified() && !model.CanUndo() && model.Redo() && Lines(model) == after, "Frame edge split did not preserve exact endpoint/ID history");
+		}
+	}
+	Pass("DocumentFrameSplitKeepsLegacySingletonFirstLastAndOutsideFrameEndpoints");
+
+	for (auto mode : {Mode::Before, Mode::After}) {
+		SubtitleDocument model;
+		Require(!model.SplitSelectedLinesAtFrame(100, fps, mode) && !model.HasDocument() && model.Revision() == 0, "No-document frame split created content/history");
+		model.Load("row-order.ass");
+		model.ApplyVisualSelection({}, 2);
+		auto original = Lines(model);
+		auto revision = model.Revision();
+		Require(!model.SplitSelectedLinesAtFrame(100, fps, mode) && Lines(model) == original && model.Revision() == revision && !model.CanUndo(), "Empty-selection frame split copied its active row");
+		model.SelectMouse(2);
+		revision = model.Revision();
+		for (int frame : {-1, std::numeric_limits<int>::max()}) {
+			bool rejected = false;
+			try {
+				model.SplitSelectedLinesAtFrame(frame, fps, mode);
+			}
+			catch (agi::InvalidInputException const&) {
+				rejected = true;
+			}
+			Require(rejected && Lines(model) == original && model.Revision() == revision && !model.CanUndo() && !model.IsModified(), "Invalid frame split mutated rows before rejecting its frame");
+		}
+		bool rejected = false;
+		try {
+			model.SplitSelectedLinesAtFrame(100, agi::vfr::Framerate(), mode);
+		}
+		catch (agi::InvalidInputException const&) {
+			rejected = true;
+		}
+		Require(rejected && Lines(model) == original && model.Revision() == revision && !model.CanUndo() && !model.IsModified(), "Unloaded-timecode frame split mutated its document");
+	}
+	Pass("DocumentFrameSplitRejectsMissingSelectionAndInvalidVideoInputsBeforeMutation");
+}
+
 void DocumentOpsSmoke::RowMenuAndGuards() {
 	for (auto key : SortKeys)
 		for (bool selected_only : {false, true})
@@ -1798,6 +1945,7 @@ void DocumentOpsSmoke::Run() {
 			ModelSelectAll();
 			ModelWhitespaceSplit();
 			ModelCursorSplit();
+			ModelFrameSplit();
 			RowMenuAndGuards();
 			ReorderMedia();
 			Require(errors.size() == 2 && dialogs->decisions.empty(), "Document smoke emitted an unexpected error or skipped a scripted dirty-document prompt");

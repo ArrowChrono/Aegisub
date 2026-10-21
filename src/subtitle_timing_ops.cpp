@@ -3,6 +3,7 @@
 #include "ass_dialogue.h"
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace aegisub::subtitle_timing_ops {
 
@@ -84,6 +85,25 @@ int CursorSplitTimeAtFrame(int start_ms, int end_ms, int current_frame, agi::vfr
 	auto const first = fps.FrameAtTime(start_ms, agi::vfr::START);
 	auto const last = fps.FrameAtTime(end_ms, agi::vfr::END);
 	return fps.TimeAtFrame(std::max(first, std::min(current_frame, last)), agi::vfr::END);
+}
+
+void ApplyFrameSplit(AssDialogue& original, AssDialogue& copy, int current_frame, agi::vfr::Framerate const& fps, FrameSplitMode mode) {
+	if (mode != FrameSplitMode::Before && mode != FrameSplitMode::After)
+		throw std::invalid_argument("Invalid frame split mode");
+	auto const first = fps.FrameAtTime(copy.Start, agi::vfr::START);
+	auto const last = fps.FrameAtTime(copy.End, agi::vfr::END);
+	if (current_frame < first || current_frame > last) {
+		copy.Start = fps.TimeAtFrame(current_frame, agi::vfr::START);
+		copy.End = fps.TimeAtFrame(current_frame, agi::vfr::END);
+	}
+	else if (mode == FrameSplitMode::Before) {
+		original.End = fps.TimeAtFrame(current_frame - 1, agi::vfr::END);
+		copy.Start = fps.TimeAtFrame(current_frame, agi::vfr::START);
+	}
+	else {
+		original.End = fps.TimeAtFrame(current_frame, agi::vfr::END);
+		copy.Start = fps.TimeAtFrame(current_frame + 1, agi::vfr::START);
+	}
 }
 
 std::optional<SceneSnapFrameRange> ComputeSceneSnapFrameRange(std::vector<int> const& keyframes, int current_frame, int frame_count) {

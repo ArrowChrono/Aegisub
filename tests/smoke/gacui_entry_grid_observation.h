@@ -192,7 +192,7 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 							 "time/continuous/start", "time/continuous/end", "time/lead/both",
 							 "edit/line/recombine", "edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks",
 							 "grid/swap", "subtitle/select/all", "edit/line/split/by_whitespace",
-							 "edit/line/split/estimate", "edit/line/split/preserve", "edit/line/split/video"}) {
+							 "edit/line/split/estimate", "edit/line/split/preserve", "edit/line/split/video", "edit/line/split/before", "edit/line/split/after"}) {
 		auto state = editor.QueryCommand(name);
 		if (!state.exists)
 			state = media_commands.QueryCommand(name);

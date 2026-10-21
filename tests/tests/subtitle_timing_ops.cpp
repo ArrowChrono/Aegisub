@@ -6,6 +6,7 @@
 #include "../../src/subtitle_timing_ops.h"
 
 #include <memory>
+#include <tuple>
 
 namespace {
 
@@ -50,6 +51,100 @@ TEST(subtitle_timing_ops, cursor_split_uses_nonuniform_vfr_midpoints_and_endpoin
 	EXPECT_EQ(275, aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(110, 680, 0, fps));
 	EXPECT_EQ(425, aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(110, 680, 3, fps));
 	EXPECT_EQ(600, aegisub::subtitle_timing_ops::CursorSplitTimeAtFrame(110, 680, 99, fps));
+}
+
+TEST(subtitle_timing_ops, frame_split_preserves_inclusive_cfr_endpoints_and_outside_fallback) {
+	using aegisub::subtitle_timing_ops::FrameSplitMode;
+	agi::vfr::Framerate const fps(25.);
+	struct Case {
+		int frame;
+		int before_end;
+		int after_end;
+		int copy_start_before;
+		int copy_start_after;
+		int copy_end;
+	};
+	for (auto const& c : std::vector<Case>{
+			 {.frame = 0, .before_end = 3400, .after_end = 3400, .copy_start_before = 0, .copy_start_after = 0, .copy_end = 20},
+			 {.frame = 24, .before_end = 3400, .after_end = 3400, .copy_start_before = 940, .copy_start_after = 940, .copy_end = 980},
+			 {.frame = 25, .before_end = 980, .after_end = 1020, .copy_start_before = 980, .copy_start_after = 1020, .copy_end = 3400},
+			 {.frame = 50, .before_end = 1980, .after_end = 2020, .copy_start_before = 1980, .copy_start_after = 2020, .copy_end = 3400},
+			 {.frame = 84, .before_end = 3340, .after_end = 3380, .copy_start_before = 3340, .copy_start_after = 3380, .copy_end = 3400},
+			 {.frame = 85, .before_end = 3400, .after_end = 3400, .copy_start_before = 3380, .copy_start_after = 3380, .copy_end = 3420},
+			 {.frame = 299, .before_end = 3400, .after_end = 3400, .copy_start_before = 11940, .copy_start_after = 11940, .copy_end = 11980}}) {
+		for (auto mode : {FrameSplitMode::Before, FrameSplitMode::After}) {
+			AssDialogue original;
+			original.Start = 1000;
+			original.End = 3400;
+			original.Text = "{\\move(1,2,3,4)}日本語 🌏\\NРусский";
+			AssDialogue copy(original);
+			aegisub::subtitle_timing_ops::ApplyFrameSplit(original, copy, c.frame, fps, mode);
+			EXPECT_EQ(1000, original.Start.GetMillisecond());
+			EXPECT_EQ(mode == FrameSplitMode::Before ? c.before_end : c.after_end, original.End.GetMillisecond());
+			EXPECT_EQ(mode == FrameSplitMode::Before ? c.copy_start_before : c.copy_start_after, copy.Start.GetMillisecond());
+			EXPECT_EQ(c.copy_end, copy.End.GetMillisecond());
+			EXPECT_EQ("{\\move(1,2,3,4)}日本語 🌏\\NРусский", original.Text.get());
+			EXPECT_EQ(original.Text.get(), copy.Text.get());
+		}
+	}
+}
+
+TEST(subtitle_timing_ops, frame_split_uses_nonuniform_vfr_boundaries_not_cursor_clamping) {
+	using aegisub::subtitle_timing_ops::FrameSplitMode;
+	agi::vfr::Framerate const fps({0, 100, 200, 350, 500, 700, 900});
+	for (auto mode : {FrameSplitMode::Before, FrameSplitMode::After}) {
+		AssDialogue original;
+		original.Start = 110;
+		original.End = 680;
+		AssDialogue copy(original);
+		aegisub::subtitle_timing_ops::ApplyFrameSplit(original, copy, 3, fps, mode);
+		EXPECT_EQ(mode == FrameSplitMode::Before ? 275 : 425, original.End.GetMillisecond());
+		EXPECT_EQ(mode == FrameSplitMode::Before ? 275 : 425, copy.Start.GetMillisecond());
+		EXPECT_EQ(680, copy.End.GetMillisecond());
+		for (auto const& [frame, start, end] : std::vector<std::tuple<int, int, int>>{{1, 50, 150}, {5, 600, 800}}) {
+			original.End = 680;
+			AssDialogue outside(original);
+			aegisub::subtitle_timing_ops::ApplyFrameSplit(original, outside, frame, fps, mode);
+			EXPECT_EQ(680, original.End.GetMillisecond());
+			EXPECT_EQ(start, outside.Start.GetMillisecond());
+			EXPECT_EQ(end, outside.End.GetMillisecond());
+		}
+	}
+}
+
+TEST(subtitle_timing_ops, frame_split_retains_legacy_first_and_single_frame_ranges) {
+	using aegisub::subtitle_timing_ops::FrameSplitMode;
+	agi::vfr::Framerate const fps(25.);
+	for (auto mode : {FrameSplitMode::Before, FrameSplitMode::After}) {
+		AssDialogue original;
+		original.Start = 0;
+		original.End = 20;
+		AssDialogue copy(original);
+		aegisub::subtitle_timing_ops::ApplyFrameSplit(original, copy, 0, fps, mode);
+		EXPECT_EQ(mode == FrameSplitMode::Before ? 0 : 20, original.End.GetMillisecond());
+		EXPECT_EQ(mode == FrameSplitMode::Before ? 0 : 20, copy.Start.GetMillisecond());
+		EXPECT_EQ(20, copy.End.GetMillisecond());
+		original.Start = 1000;
+		original.End = 1010;
+		AssDialogue single(original);
+		aegisub::subtitle_timing_ops::ApplyFrameSplit(original, single, 25, fps, mode);
+		EXPECT_EQ(mode == FrameSplitMode::Before ? 980 : 1020, original.End.GetMillisecond());
+		EXPECT_EQ(mode == FrameSplitMode::Before ? 980 : 1020, single.Start.GetMillisecond());
+		EXPECT_EQ(1010, single.End.GetMillisecond());
+	}
+}
+
+TEST(subtitle_timing_ops, frame_split_uses_existing_ass_precision_for_source_membership) {
+	agi::vfr::Framerate const fps(25.);
+	AssDialogue original;
+	original.Start = 1004;
+	original.End = 3404;
+	AssDialogue copy(original);
+	aegisub::subtitle_timing_ops::ApplyFrameSplit(original, copy, 25, fps, aegisub::subtitle_timing_ops::FrameSplitMode::After);
+	EXPECT_EQ(1004, original.Start.GetMillisecond());
+	EXPECT_EQ(1020, original.End.GetMillisecond());
+	EXPECT_EQ(1020, copy.Start.GetMillisecond());
+	EXPECT_EQ(3404, copy.End.GetMillisecond());
 }
 
 TEST(subtitle_timing_ops, adjoinable_selection_accepts_single_and_full_file) {

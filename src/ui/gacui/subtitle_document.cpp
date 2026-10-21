@@ -1419,7 +1419,24 @@ bool SubtitleDocument::DeleteSelectedLines() {
 }
 
 bool SubtitleDocument::DuplicateSelectedLines() {
-	if (selected_rows.empty())
+	return DuplicateSelectedLines({}, _("duplicate lines"));
+}
+
+bool SubtitleDocument::SplitSelectedLinesAtFrame(int frame, agi::vfr::Framerate const& fps, subtitle_timing_ops::FrameSplitMode mode) {
+	if (!file || selected_rows.empty())
+		return false;
+	if (frame < 0 || frame == std::numeric_limits<int>::max() || !fps.IsLoaded())
+		throw agi::InvalidInputException(_("Splitting subtitle timing requires a valid video frame and timecodes"));
+	if (mode != subtitle_timing_ops::FrameSplitMode::Before && mode != subtitle_timing_ops::FrameSplitMode::After)
+		throw std::invalid_argument("Invalid frame split mode");
+	return DuplicateSelectedLines([frame, &fps, mode](AssDialogue& original, AssDialogue& copy) {
+		subtitle_timing_ops::ApplyFrameSplit(original, copy, frame, fps, mode);
+	},
+								  _("split"));
+}
+
+bool SubtitleDocument::DuplicateSelectedLines(std::function<void(AssDialogue&, AssDialogue&)> const& adjust_timing, std::string const& description) {
+	if (!file || selected_rows.empty())
 		return false;
 	if (selected_rows.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - rows.size())
 		throw std::length_error(_("Subtitle document has too many rows"));
@@ -1430,7 +1447,7 @@ bool SubtitleDocument::DuplicateSelectedLines() {
 	int const previous_active_id = ActiveLine() ? ActiveLine()->Id : -1;
 	EnsureHistory();
 	UpdateHistoryBookmark();
-	auto duplicated = subtitle_editor_ops::DuplicateLines(*file, selection);
+	auto duplicated = subtitle_editor_ops::DuplicateLines(*file, selection, adjust_timing);
 	RebuildRows();
 	selected_rows.clear();
 	for (auto const *line : duplicated.ordered_lines)
@@ -1438,7 +1455,7 @@ bool SubtitleDocument::DuplicateSelectedLines() {
 	active_row = duplicated.active_line->Row;
 	anchor_row = active_row;
 	text_selection = {};
-	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, _("duplicate lines"));
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM, description);
 	if (previous_active_id != duplicated.active_line->Id)
 		active_line_changed();
 	return true;

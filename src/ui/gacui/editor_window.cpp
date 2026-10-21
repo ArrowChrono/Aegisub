@@ -107,6 +107,16 @@ constexpr std::array CursorSplitCommands{
 	CursorSplitCommandSpec{.name = "edit/line/split/preserve", .mode = SubtitleCursorSplitMode::Preserve, .label = N_("Split at cursor (preserve times)")},
 	CursorSplitCommandSpec{.name = "edit/line/split/video", .mode = SubtitleCursorSplitMode::Video, .label = N_("Split at cursor (at video frame)")}};
 
+struct FrameSplitCommandSpec {
+	char const *name;
+	subtitle_timing_ops::FrameSplitMode mode;
+	char const *label;
+};
+
+constexpr std::array FrameSplitCommands{
+	FrameSplitCommandSpec{.name = "edit/line/split/before", .mode = subtitle_timing_ops::FrameSplitMode::Before, .label = N_("Split lines before current frame")},
+	FrameSplitCommandSpec{.name = "edit/line/split/after", .mode = subtitle_timing_ops::FrameSplitMode::After, .label = N_("Split lines after current frame")}};
+
 vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
 }
@@ -584,6 +594,21 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			RegisterCommand(spec.name, nullptr, [this, mode = spec.mode] { SplitLineAtCursor(mode); });
 		SetCommandDisplayName(spec.name, Tr(spec.label));
 		commands.at(spec.name).enabled = [this, mode = spec.mode] { return CanSplitLineAtCursor(mode); };
+	}
+	auto *frame_split_predecessor = GetButton(EditorAction::Duplicate);
+	for (auto const& spec : FrameSplitCommands) {
+		if (!mounts.grid) {
+			auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+			item->SetText(Tr(spec.label));
+			auto& items = row_items()->GetToolstripItems();
+			items.Insert(items.IndexOf(frame_split_predecessor) + 1, item);
+			frame_split_predecessor = item;
+			BindCommand(spec.name, item, [this, mode = spec.mode] { SplitSelectedLinesAtFrame(mode); }, true);
+		}
+		else
+			RegisterCommand(spec.name, nullptr, [this, mode = spec.mode] { SplitSelectedLinesAtFrame(mode); }, true);
+		SetCommandDisplayName(spec.name, Tr(spec.label));
+		commands.at(spec.name).enabled = [this] { return CanSplitSelectedLinesAtFrame(); };
 	}
 	RegisterCommand("subtitle/select/all", nullptr, [this] { SelectAllLines(); }, true);
 	SetCommandDisplayName("edit/line/join/concatenate", Tr("Concatenate"));
@@ -2083,6 +2108,10 @@ void EditorWindow::RefreshVideoCommandState() {
 		if (auto command = commands.find(spec.name); command != commands.end() && command->second.button)
 			command->second.button->SetEnabled(CanSplitLineAtCursor(spec.mode));
 	}
+	for (auto const& spec : FrameSplitCommands) {
+		if (auto command = commands.find(spec.name); command != commands.end() && command->second.button)
+			command->second.button->SetEnabled(CanSplitSelectedLinesAtFrame());
+	}
 	if (auto command = commands.find("time/align"); command != commands.end()) {
 		command->second.enabled = [this] { return can_align_to_video && can_align_to_video(); };
 		if (command->second.button)
@@ -2608,6 +2637,27 @@ bool EditorWindow::SplitLineAtCursor(SubtitleCursorSplitMode mode) {
 		return false;
 	SetActivity(Tr("Split"));
 	RefreshRows(document.SourceToDisplayRow(document.ActiveRow()) >= 0);
+	return true;
+}
+
+bool EditorWindow::CanSplitSelectedLinesAtFrame() const {
+	if (loader.IsLoading() || CommandsBlocked() || HasPendingEdits() || !document.HasDocument() ||
+		!document.ActiveLine() || document.SelectedRows().empty())
+		return false;
+	auto const frame = displayed_video ? displayed_video() : std::nullopt;
+	return frame && frame->presented && !frame->opening && frame->frame >= 0 && frame->frame < frame->frame_count &&
+		   frame->frame != std::numeric_limits<int>::max() && frame->timecodes && frame->timecodes->IsLoaded();
+}
+
+bool EditorWindow::SplitSelectedLinesAtFrame(subtitle_timing_ops::FrameSplitMode mode) {
+	if (!CanSplitSelectedLinesAtFrame())
+		return false;
+	auto const frame = displayed_video();
+	document.SetTextSelection(CaptureTextSelection());
+	if (!document.SplitSelectedLinesAtFrame(frame->frame, *frame->timecodes, mode))
+		return false;
+	SetActivity(Tr("Split"));
+	RefreshRows(true);
 	return true;
 }
 

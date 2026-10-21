@@ -11,6 +11,7 @@
 #include "subtitle_grid_folding.h"
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
+#include "subtitle_timing_ops.h"
 #include "search_replace_types.h"
 #include "visual_text_edit.h"
 
@@ -212,6 +213,7 @@ class SubtitleDocument {
 	void RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id = nullptr);
 	bool PublishResolutionChange(AssFile& prepared, int type, std::string const& description);
 	void RecordStructuralChange(AssDialogue const& active, int previous_active_id, std::string const& description);
+	bool DuplicateSelectedLines(std::function<void(AssDialogue&, AssDialogue&)> const& adjust_timing, std::string const& description);
 	bool ApplyStyleEntry(AssStyle *original, AssStyle const& edited, bool rename_references);
 
 	public:
@@ -366,6 +368,7 @@ class SubtitleDocument {
 	bool InsertLine(bool before);
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
+	bool SplitSelectedLinesAtFrame(int frame, agi::vfr::Framerate const& fps, subtitle_timing_ops::FrameSplitMode mode);
 	bool JoinSelectedLines(subtitle_edit_ops::JoinMode mode);
 	bool RecombineSelectedLines();
 	[[nodiscard]] bool CanAdjoinSelection() const;

@@ -256,6 +256,8 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"edit/line/split/estimate", subtitleSplitEstimate},
 						 {"edit/line/split/preserve", subtitleSplitPreserve},
 						 {"edit/line/split/video", subtitleSplitVideo},
+						 {"edit/line/split/before", subtitleSplitBefore},
+						 {"edit/line/split/after", subtitleSplitAfter},
 						 {"subtitle/select/all", subtitleSelectAll},
 						 {"grid/fold/create", subtitleFoldCreate},
 						 {"grid/fold/toggle", subtitleFoldToggle},

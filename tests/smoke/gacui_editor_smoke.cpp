@@ -13,6 +13,7 @@
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
+#include "subtitle_timing_ops.h"
 #include "ui_services.h"
 
 #include <libaegisub/character_count.h>
@@ -25,6 +26,7 @@
 
 #include <GacUI.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -1786,6 +1788,215 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorCursorSplitPreservesPendingMetadataUntilExplicitCommit");
 	}
 
+	void EditorFrameSplitRoutesUseSelectedSourcesAndRestoreNativeHistory() {
+		using aegisub::gacui::DisplayedVideoFrame;
+		using aegisub::subtitle_timing_ops::FrameSplitMode;
+		Open("style-toggle.ass");
+		PumpCompletion();
+		SetBody("甲🌏 乙é尾");
+		Require(ui_document.ApplyAutomationSelection({0, 2}, 1), "Cannot activate an unselected source for frame split");
+		editor->RefreshAfterAutomation();
+		auto *body = editor->GetTextEditor();
+		Require(ui_document.SelectedRows() == std::vector<int>({0, 2}) && ui_document.ActiveRow() == 1 &&
+					FromGac(body->GetText()) == "kept comment",
+				"Frame split fixture did not project its actual unselected active row");
+		body->SetCaret(TextPos(0, 8), TextPos(0, 2));
+		auto const entries = [&] {
+			std::vector<std::string> result;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				result.push_back(line.GetEntryData());
+			return result;
+		};
+		auto const original = entries();
+		std::array<int, 3> original_ids{};
+		std::size_t index = 0;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			original_ids[index++] = line.Id;
+		agi::vfr::Framerate fps(24.0);
+		auto reset_video = agi::make_scope_exit([this] { editor->SetDisplayedVideoCallback({}); });
+		editor->SetDisplayedVideoCallback([&] { return std::optional{DisplayedVideoFrame{.frame = 48, .timecodes = &fps, .frame_count = 96, .presented = true}}; });
+		for (auto const& [name, mode] : std::array{
+				 std::pair{"edit/line/split/before", FrameSplitMode::Before},
+				 std::pair{"edit/line/split/after", FrameSplitMode::After}}) {
+			Require(editor->CanSplitSelectedLinesAtFrame() && editor->QueryCommand(name).enabled && editor->ExecuteCommand(name) &&
+						ui_document.RowCount() == 5 && ui_document.SelectedRows() == std::vector<int>({1, 4}) && ui_document.ActiveRow() == 1,
+					"Frame split command did not duplicate only its noncontiguous selected sources and select the first clone");
+			auto const& lines = ui_document.ReadOnlyFile()->Events;
+			auto const& first = lines.front();
+			auto const& first_copy = *std::next(lines.begin());
+			auto const& untouched = *std::next(lines.begin(), 2);
+			auto const& third = *std::next(lines.begin(), 3);
+			auto const& third_copy = lines.back();
+			Require(first.Id == original_ids[0] && untouched.Id == original_ids[1] && third.Id == original_ids[2] &&
+						first_copy.Id != first.Id && third_copy.Id != third.Id && first_copy.Id != third_copy.Id &&
+						first.Text.get() == "甲🌏 乙é尾" && first_copy.Text.get() == first.Text.get() &&
+						untouched.GetEntryData() == original[1] && third.GetEntryData() == original[2] &&
+						third_copy.Text.get() == third.Text.get() && third_copy.Style.get() == third.Style.get() &&
+						third_copy.Actor.get() == third.Actor.get() && third_copy.Margin == third.Margin,
+					"Frame split changed the unselected active row, source identities, multilingual bodies or clone metadata");
+			Require(first.Start.GetMillisecond() == 1000 && first.End.GetMillisecond() == fps.TimeAtFrame(mode == FrameSplitMode::Before ? 47 : 48, agi::vfr::END) &&
+						first_copy.Start.GetMillisecond() == fps.TimeAtFrame(mode == FrameSplitMode::Before ? 48 : 49, agi::vfr::START) &&
+						first_copy.End.GetMillisecond() == 4000 && third_copy.Start.GetMillisecond() == fps.TimeAtFrame(48, agi::vfr::START) &&
+						third_copy.End.GetMillisecond() == fps.TimeAtFrame(48, agi::vfr::END) &&
+						body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, 0),
+					"Frame split lost its before/after frame boundary, outside-range single-frame clone or clone caret reset");
+			auto const split = entries();
+			auto const copy_id = first_copy.Id;
+			Click(EditorAction::Undo);
+			Require(entries() == original && ui_document.ActiveRow() == 1 && ui_document.SelectedRows() == std::vector<int>({0, 2}) &&
+						body->GetCaretBegin() == TextPos(0, 8) && body->GetCaretEnd() == TextPos(0, 2),
+					"One frame split Undo did not restore all source fields, selected identities and native reverse bookmark");
+			Click(EditorAction::Redo);
+			Require(entries() == split && ui_document.ActiveLine()->Id == copy_id && ui_document.SelectedRows() == std::vector<int>({1, 4}) &&
+						body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, 0),
+					"Frame split Redo did not restore clone selection, identity and zero bookmark");
+			Click(EditorAction::Undo);
+		}
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorFrameSplitRoutesUseSelectedSourcesAndRestoreNativeHistory");
+	}
+
+	void EditorFrameSplitGuardsPendingInputAndAcceptsFrameEndpoints() {
+		using aegisub::gacui::DisplayedVideoFrame;
+		using aegisub::subtitle_timing_ops::FrameSplitMode;
+		agi::vfr::Framerate fps(24.0);
+		agi::vfr::Framerate unloaded;
+		std::optional<DisplayedVideoFrame> frame = DisplayedVideoFrame{.frame = 48, .timecodes = &fps, .frame_count = 96, .presented = true};
+		auto reset_video = agi::make_scope_exit([this] { editor->SetDisplayedVideoCallback({}); });
+		editor->SetDisplayedVideoCallback([&] { return frame; });
+		Open("style-toggle.ass");
+		WaitForCompletionPost();
+		Require(loader.IsLoading() && !editor->CanSplitSelectedLinesAtFrame() && !editor->SplitSelectedLinesAtFrame(FrameSplitMode::Before),
+				"Frame split accepted a loader-owned document");
+		PumpCompletion();
+		auto const revision = ui_document.Revision();
+		auto const original = ui_document.ActiveLine()->GetEntryData();
+		auto const denied = [&] {
+			for (auto const& [name, mode] : std::array{
+					 std::pair{"edit/line/split/before", FrameSplitMode::Before},
+					 std::pair{"edit/line/split/after", FrameSplitMode::After}})
+				Require(!editor->CanSplitSelectedLinesAtFrame() && !editor->QueryCommand(name).enabled && editor->ExecuteCommand(name) &&
+							!editor->SplitSelectedLinesAtFrame(mode) && ui_document.RowCount() == 3 && ui_document.Revision() == revision &&
+							ui_document.ActiveLine()->GetEntryData() == original,
+						"A denied frame split changed source fields or shared history");
+		};
+		for (auto const& unavailable : std::array<std::optional<DisplayedVideoFrame>, 8>{
+				 std::nullopt,
+				 DisplayedVideoFrame{.frame = 48, .timecodes = nullptr, .frame_count = 96, .presented = true},
+				 DisplayedVideoFrame{.frame = 48, .timecodes = &unloaded, .frame_count = 96, .presented = true},
+				 DisplayedVideoFrame{.frame = -1, .timecodes = &fps, .frame_count = 96, .presented = true},
+				 DisplayedVideoFrame{.frame = 48, .timecodes = &fps, .opening = true, .frame_count = 96, .presented = true},
+				 DisplayedVideoFrame{.frame = std::numeric_limits<int>::max(), .timecodes = &fps, .frame_count = std::numeric_limits<int>::max(), .presented = true},
+				 DisplayedVideoFrame{.frame = 96, .timecodes = &fps, .frame_count = 96, .presented = true},
+				 DisplayedVideoFrame{.frame = 0, .timecodes = &fps, .frame_count = 0, .presented = true}}) {
+			frame = unavailable;
+			editor->RefreshVideoCommandState();
+			denied();
+		}
+		frame = DisplayedVideoFrame{.frame = 48, .timecodes = &fps, .frame_count = 96, .presented = true};
+		editor->SetExternalCommandsBlocked([] { return true; });
+		editor->RefreshVideoCommandState();
+		denied();
+		editor->SetExternalCommandsBlocked({});
+		for (auto const& [control, value] : std::array{
+				 std::pair{editor->GetActorEditor(), ToGac("未確定 🌏")},
+				 std::pair{editor->GetEffectEditor(), ToGac("効果 é")},
+				 std::pair{editor->GetLayerEditor(), vl::WString(L"7")},
+				 std::pair{editor->GetMarginEditor(0), vl::WString(L"-")},
+				 std::pair{editor->GetStartEditor(), vl::WString(L"0:00:01.50")},
+				 std::pair{editor->GetStartEditor(), vl::WString(L"invalid")}}) {
+			auto const old = control->GetText();
+			control->LoadTextAndClearUndoRedo(value);
+			denied();
+			Require(control->GetText() == value, "Frame split discarded a pending metadata or timing field");
+			control->LoadTextAndClearUndoRedo(old);
+		}
+		auto *body = editor->GetTextEditor();
+		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus the frame split incomplete Unicode case");
+		aegisub::gacui::smoke::OwnedKeyIo io(*window);
+		io.Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xD83D)));
+		denied();
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetStartEditor()->GetFocusableComposition()), "Cannot cancel the frame split incomplete Unicode case");
+		editor->GetActorEditor()->LoadTextAndClearUndoRedo(ToGac("確定 🌏"));
+		PressReturn(editor->GetActorEditor());
+		auto const committed = ui_document.ActiveLine()->GetEntryData();
+		editor->GetStartEditor()->LoadTextAndClearUndoRedo(L"0:00:01.50");
+		Require(editor->CommitTiming() && editor->SplitSelectedLinesAtFrame(FrameSplitMode::After),
+				"Explicit field commits did not release frame split's pending-input guard");
+		Require(std::next(ui_document.ReadOnlyFile()->Events.begin())->Actor.get() == "確定 🌏",
+				"Frame split cloned metadata from before its explicit Enter commit");
+		Click(EditorAction::Undo);
+		Require(ui_document.RowCount() == 3 && ui_document.TimingRange(0)->first == 1500 && ui_document.ActiveLine()->Actor.get() == "確定 🌏",
+				"Frame split Undo also reverted explicit metadata or timing commits");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveLine()->GetEntryData() == committed, "Timing Undo lost independently committed frame split metadata");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveLine()->GetEntryData() == original, "Metadata Undo did not restore the original frame split source fields");
+		Require(ui_document.ApplyTiming(std::vector<aegisub::gacui::SubtitleTimingEdit>{{.row = 0, .start_ms = 0, .end_ms = 5000}}),
+				"Cannot prepare a source spanning both loaded-video endpoints");
+		editor->RefreshAfterAutomation();
+		for (auto const& [current, mode] : std::array{std::pair{0, FrameSplitMode::Before}, std::pair{95, FrameSplitMode::After}}) {
+			frame->frame = current;
+			editor->RefreshVideoCommandState();
+			Require(editor->CanSplitSelectedLinesAtFrame() && editor->SplitSelectedLinesAtFrame(mode), "A valid first or last video frame was disabled");
+			auto const& source = ui_document.ReadOnlyFile()->Events.front();
+			auto const& copy = *std::next(ui_document.ReadOnlyFile()->Events.begin());
+			Require(source.Start.GetMillisecond() == 0 && source.End.GetMillisecond() == std::max(0, fps.TimeAtFrame(mode == FrameSplitMode::Before ? -1 : 95, agi::vfr::END)) &&
+						copy.Start.GetMillisecond() == std::max(0, fps.TimeAtFrame(mode == FrameSplitMode::Before ? 0 : 96, agi::vfr::START)) &&
+						copy.End.GetMillisecond() == 5000,
+					"Frame endpoint split did not clamp the previous frame or extrapolate the next boundary through the real timecode API");
+			Click(EditorAction::Undo);
+		}
+		Click(EditorAction::Undo);
+		Pass("EditorFrameSplitGuardsPendingInputAndAcceptsFrameEndpoints");
+	}
+
+	void EditorFrameSplitRequiresPresentedFrameBeforeMutation() {
+		using aegisub::gacui::DisplayedVideoFrame;
+		using aegisub::subtitle_timing_ops::FrameSplitMode;
+		Open("style-toggle.ass");
+		PumpCompletion();
+		agi::vfr::Framerate fps(24.0);
+		DisplayedVideoFrame frame{.frame = 48, .timecodes = &fps, .frame_count = 96, .presented = false};
+		auto reset_video = agi::make_scope_exit([this] { editor->SetDisplayedVideoCallback({}); });
+		editor->SetDisplayedVideoCallback([&] { return std::optional{frame}; });
+		auto const source = ui_document.ActiveLine()->GetEntryData();
+		auto const source_id = ui_document.ActiveLine()->Id;
+		auto *body = editor->GetTextEditor();
+		body->SetCaret(TextPos(0, 5), TextPos(0, 7));
+		auto const denied = [&] {
+			auto const revision = ui_document.Revision();
+			auto const committed_revision = ui_document.CommittedRevision();
+			auto const undo = ui_document.CanUndo();
+			auto const redo = ui_document.CanRedo();
+			for (auto const& [name, mode] : std::array{
+					 std::pair{"edit/line/split/before", FrameSplitMode::Before},
+					 std::pair{"edit/line/split/after", FrameSplitMode::After}}) {
+				Require(!editor->CanSplitSelectedLinesAtFrame() && !editor->QueryCommand(name).enabled &&
+							editor->ExecuteCommand(name) && !editor->SplitSelectedLinesAtFrame(mode),
+						"Frame split accepted an uploaded but unpresented frame or failed presentation");
+				Require(ui_document.RowCount() == 3 && ui_document.ActiveLine()->Id == source_id && ui_document.ActiveLine()->GetEntryData() == source &&
+							ui_document.SelectedRows() == std::vector<int>{0} && ui_document.Revision() == revision &&
+							ui_document.CommittedRevision() == committed_revision && ui_document.CanUndo() == undo && ui_document.CanRedo() == redo &&
+							body->GetCaretBegin() == TextPos(0, 5) && body->GetCaretEnd() == TextPos(0, 7),
+						"A presentation-blocked frame split mutated source identity, selection, bookmark or history");
+			}
+		};
+		denied();
+		frame.presented = true;
+		editor->RefreshVideoCommandState();
+		for (auto const *name : {"edit/line/split/before", "edit/line/split/after"})
+			Require(editor->QueryCommand(name).enabled && editor->GetCommandButton(name)->GetEnabled(),
+					"A drawn frame did not recover the mounted frame split commands");
+		Require(editor->SplitSelectedLinesAtFrame(FrameSplitMode::Before) && ui_document.RowCount() == 4,
+				"A presented frame was rejected by the frame split consumer");
+		Click(EditorAction::Undo);
+		frame.presented = false;
+		editor->RefreshVideoCommandState();
+		denied();
+		Pass("EditorFrameSplitRequiresPresentedFrameBeforeMutation");
+	}
+
 	// wx hands Enter in the dialogue body to create-and-advance and leaves the
 	// line break to a typed \N, so the key has to reach the hotkey table while
 	// every single-line field keeps its own Enter commit.
@@ -2155,6 +2366,9 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorCursorSplitModesTrackVideoReadinessAndNativeSelection();
 				EditorCursorSplitRefusesTimingDraftsAndIncompleteUnicode();
 				EditorCursorSplitPreservesPendingMetadataUntilExplicitCommit();
+				EditorFrameSplitRoutesUseSelectedSourcesAndRestoreNativeHistory();
+				EditorFrameSplitGuardsPendingInputAndAcceptsFrameEndpoints();
+				EditorFrameSplitRequiresPresentedFrameBeforeMutation();
 				EditorEnterInBodyCreatesAndAdvances();
 				AssSyntaxProjectionPreservesDocumentAndRendersColors();
 				EditorColorButtonAppliesThroughThePicker();
