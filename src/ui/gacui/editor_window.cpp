@@ -3419,8 +3419,8 @@ void EditorWindow::Open() {
 	if (loader.IsLoading() || CommandsBlocked())
 		return;
 	agi::OpenFileDialogRequest request;
-	request.title = _("Open ASS / SSA / SRT subtitles");
-	request.wildcard = _("ASS / SSA / SRT subtitles (*.ass;*.ssa;*.srt)") + "|*.ass;*.ssa;*.srt";
+	request.title = _("Open ASS / SSA / SRT / TTXT subtitles");
+	request.wildcard = _("ASS / SSA / SRT / TTXT subtitles (*.ass;*.ssa;*.srt;*.ttxt)") + "|*.ass;*.ssa;*.srt;*.ttxt";
 	OpenPath(files->RequestOpenFile(request));
 }
 

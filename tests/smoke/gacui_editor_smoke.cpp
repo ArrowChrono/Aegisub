@@ -186,6 +186,53 @@ Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0000,0000,0000,,{\k10}single syllable
 	Require(static_cast<bool>(out), "Could not create the karaoke editor fixture");
 }
 
+void WriteTtxtFixture(agi::fs::path const& path, bool version11) {
+	std::ofstream out(path, std::ios::binary);
+	if (version11) {
+		std::u16string_view const xml = uR"(<?xml version="1.0" encoding="UTF-16"?>
+<TextStream version="1.1">
+<TextStreamHeader width="640" height="480"/>
+<TextSample sampleTime="00:00:01.250"><![CDATA[café Ω
+日本語 😀]]></TextSample>
+<TextSample sampleTime="00:00:03.500"></TextSample>
+<TextSample sampleTime="00:00:05.000">مرحبا &amp; tail</TextSample>
+<TextSample sampleTime="00:00:06.000">Last {\i1}literal</TextSample>
+</TextStream>)";
+		out.put(static_cast<char>(0xff));
+		out.put(static_cast<char>(0xfe));
+		for (char16_t unit : xml) {
+			out.put(static_cast<char>(unit & 0xff));
+			out.put(static_cast<char>(unit >> 8));
+		}
+	}
+	else {
+		out << R"(<?xml version="1.0" encoding="UTF-8"?>
+<TextStream version="1.0">
+<TextStreamHeader width="640" height="480"/>
+<TextSample sampleTime="00:00:01.250" text="'café Ω' '日本語 😀'"/>
+<TextSample sampleTime="00:00:03.500" text=""/>
+<TextSample sampleTime="00:00:05.000" text="'مرحبا &amp; tail'"/>
+<TextSample sampleTime="00:00:06.000" text="'Last {\i1}literal'"/>
+</TextStream>)";
+	}
+	Require(static_cast<bool>(out), "Could not create the TTXT input artifact");
+}
+
+void RequireTtxtRows(AssFile const& file) {
+	std::array<std::string_view, 3> const text{R"(café Ω\N日本語 😀)", "مرحبا & tail", R"(Last {\i1}literal)"};
+	std::array<int, 3> const starts{1250, 5000, 6000};
+	std::array<int, 3> const ends{3500, 6000, 35999990};
+	Require(file.Events.size() == 3 && !file.Styles.empty(), "TTXT input lost nonempty samples or its default styles");
+	std::size_t index = 0;
+	for (auto const& line : file.Events) {
+		Require(line.Text.get() == text[index] && line.Start == starts[index] && line.End == ends[index] &&
+					!line.Comment && line.Layer == 0 && line.Style.get() == "Default" && line.Actor.get().empty() &&
+					line.Effect.get().empty() && line.Margin == std::array<int, 3>{0, 0, 0},
+				"TTXT sample text, empty-sample boundary, terminal time or default event metadata differs");
+		++index;
+	}
+}
+
 void RequireBookmark(SubtitleDocument const& document, SubtitleTextSelection expected) {
 	auto actual = document.TextSelection();
 	Require(actual.insertion_point == expected.insertion_point && actual.selection_start == expected.selection_start && actual.selection_end == expected.selection_end,
@@ -200,10 +247,13 @@ class ScriptedDialogs final : public agi::FileDialogService, public agi::Interac
 	std::vector<agi::InteractionRequest> interactions;
 	int open_requests = 0;
 	int save_requests = 0;
+	std::string last_open_wildcard;
+	std::string last_save_default_filename;
 
 	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const& request) override {
 		Require(request.must_exist, "The editor allowed selection of a nonexistent input file");
 		++open_requests;
+		last_open_wildcard = request.wildcard;
 		return open_path;
 	}
 	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override {
@@ -212,6 +262,7 @@ class ScriptedDialogs final : public agi::FileDialogService, public agi::Interac
 	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const& request) override {
 		Require(request.prompt_overwrite, "SaveAs disabled overwrite confirmation");
 		++save_requests;
+		last_save_default_filename = request.default_filename;
 		return save_path;
 	}
 	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override {
@@ -517,6 +568,69 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Require(converted.GetScriptInfo("ScriptType") == "v4.00+" && converted.Styles.front().font == "Arial" && converted.Styles.front().fontsize == 27 && converted.Styles.front().Margin == std::array<int, 3>{11, 22, 33},
 				"SSA SaveAs did not produce ASS while preserving legacy style fields");
 		Pass("ModelSsaRequiresExplicitAssSaveAs");
+	}
+
+	void ModelTtxtVersionsDecodeXmlAndRequireExplicitAssSaveAs() {
+		for (bool version11 : {false, true}) {
+			auto const path = agi::fs::path(version11 ? "ttxt-model-v11.ttxt" : "ttxt-model-v10.ttxt");
+			WriteTtxtFixture(path, version11);
+			auto const bytes = ReadBytes(path);
+			SubtitleDocument document;
+			document.Load(path);
+			RequireTtxtRows(*document.ReadOnlyFile());
+			Require(document.Path() == path && !document.CanSave() && !document.IsModified() && !document.CanUndo() && !document.CanRedo() &&
+						document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0},
+					"Imported TTXT did not start clean with an explicit conversion-only save boundary");
+			document.SelectMouse(1);
+			Require(document.ApplyText("Converted TTXT Ω😀"), "Imported TTXT did not accept an owned text edit");
+			auto const revision = document.Revision();
+			RequireFailure([&] { document.Save(); }, "In-place Save overwrote a TTXT source");
+			Require(document.Path() == path && document.Revision() == revision && document.IsModified() && document.CanUndo() &&
+						document.ActiveText() == "Converted TTXT Ω😀" && ReadBytes(path) == bytes,
+					"Rejected TTXT Save changed source identity, content or history");
+			auto converted_path = path;
+			converted_path.replace_extension(".ass");
+			document.SaveAs(converted_path);
+			auto saved = ReadAssFileForCore(converted_path, "UTF-8");
+			Require(saved.Events.size() == 3 && !saved.Styles.empty() && saved.Styles.front().GetEntryData() == document.ReadOnlyFile()->Styles.front().GetEntryData(),
+					"TTXT conversion lost default style or sample inventory");
+			auto expected = document.ReadOnlyFile()->Events.begin();
+			for (auto const& line : saved.Events) {
+				Require(line.GetEntryData() == expected->GetEntryData(), "TTXT ASS conversion changed an event field or order");
+				++expected;
+			}
+			Require(document.Path() == converted_path && document.CanSave() && !document.IsModified() && ReadBytes(path) == bytes,
+					"TTXT conversion did not publish the ASS checkpoint while keeping XML bytes unchanged");
+		}
+		{
+			std::ofstream empty("ttxt-empty-stream.ttxt", std::ios::binary);
+			empty << "<TextStream version=\"1.1\"><TextStreamHeader/></TextStream>";
+			Require(static_cast<bool>(empty), "Could not create the empty TTXT stream");
+		}
+		SubtitleDocument empty;
+		empty.Load("ttxt-empty-stream.ttxt");
+		Require(empty.RowCount() == 1 && empty.ActiveText().empty() && empty.ActiveLine()->Start == 0 && empty.ActiveLine()->End == 5000 &&
+					!empty.CanSave() && !empty.IsModified() && !empty.CanUndo(),
+				"Empty TTXT stream did not adopt the shared reader's one default dialogue");
+		SubtitleDocument retained;
+		retained.Load("ttxt-model-v10.ass");
+		retained.ApplyText("Retained across invalid XML Ω😀");
+		auto const revision = retained.Revision();
+		auto const original = ReadBytes("ttxt-model-v10.ass");
+		std::array<std::string_view, 3> const invalid{"<TextStream version=", "<Other version=\"1.1\"/>", "<TextStream version=\"9.0\"/>"};
+		for (std::size_t index = 0; index < invalid.size(); ++index) {
+			auto const path = "ttxt-invalid-" + std::to_string(index) + ".ttxt";
+			{
+				std::ofstream out(path, std::ios::binary);
+				out << invalid[index];
+				Require(static_cast<bool>(out), "Could not create an invalid TTXT partition");
+			}
+			RequireFailure([&] { retained.Load(path); }, "Invalid TTXT XML, root or version was accepted");
+			Require(retained.Path() == "ttxt-model-v10.ass" && retained.Revision() == revision && retained.IsModified() && retained.CanUndo() &&
+						retained.ActiveText() == "Retained across invalid XML Ω😀" && retained.RowCount() == 3 && ReadBytes("ttxt-model-v10.ass") == original,
+					"Rejected TTXT changed the existing model or its source");
+		}
+		Pass("ModelTtxtVersionsDecodeXmlAndRequireExplicitAssSaveAs");
 	}
 
 	void Click(EditorAction action) {
@@ -1076,6 +1190,116 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		editor->OpenPath(original_path);
 		PumpCompletion();
 		Pass("EditorRecentOpenPathUsesGuardedAdoptionAndAcceptedMru");
+	}
+
+	void EditorTtxtIntakePreservesGuardedOwnerUntilAdoption() {
+		auto const original_path = ui_document.Path();
+		agi::MRUManager recent("ttxt-ui-mru.json", "{}");
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore_mru = agi::make_scope_exit([&] { config::mru = previous_mru; });
+		WriteTtxtFixture("ttxt-ui-v10.ttxt", false);
+		WriteTtxtFixture("ttxt-ui-v11.ttxt", true);
+		auto const source10 = ReadBytes("ttxt-ui-v10.ttxt"), source11 = ReadBytes("ttxt-ui-v11.ttxt");
+		auto const picker_requests = dialogs->open_requests;
+		Open("ttxt-ui-v10.ttxt");
+		PumpCompletion();
+		RequireTtxtRows(*ui_document.ReadOnlyFile());
+		auto const separator = dialogs->last_open_wildcard.find('|');
+		Require(dialogs->open_requests == picker_requests + 1 && separator != std::string::npos &&
+					dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt;*.ttxt" &&
+					ui_document.Path() == "ttxt-ui-v10.ttxt" && !ui_document.CanSave(),
+				"Ordinary Open did not advertise and adopt TTXT through the shared conversion-only owner");
+		GuiItemMouseEventArgs selection(editor->GetGrid()->GetBoundsComposition());
+		selection.left = true;
+		selection.itemIndex = 1;
+		selection.ctrl = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(selection);
+		ui_document.ToggleSelectionAnchor();
+		SetBody("TTXT owner Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 5), TextPos(0, 1));
+		editor->GetStartEditor()->SetText(L"invalid TTXT timing");
+		auto const revision = ui_document.Revision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const anchor = ui_document.GetSelectionAnchor();
+		std::vector<std::pair<int, std::string>> owned_rows;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			owned_rows.emplace_back(line.Id, line.GetEntryData());
+		auto retained = [&] {
+			auto const current_anchor = ui_document.GetSelectionAnchor();
+			Require(ui_document.Path() == "ttxt-ui-v10.ttxt" && ui_document.Revision() == revision && ui_document.IsModified() && ui_document.CanUndo() &&
+						!ui_document.CanRedo() && ui_document.SelectedRows() == std::vector<int>({0, 1}) && ui_document.ActiveRow() == 1 &&
+						ui_document.CanNavigateSelectionBack() && anchor && current_anchor && current_anchor->line_id == anchor->line_id &&
+						current_anchor->row == anchor->row && current_anchor->available == anchor->available && editor->HasDraft() &&
+						editor->GetStartEditor()->GetText() == L"invalid TTXT timing" && editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 5) &&
+						editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 1),
+					"Rejected TTXT intake changed dirty document, draft, caret, selection or navigation owner");
+			RequireBookmark(ui_document, bookmark);
+			std::vector<std::pair<int, std::string>> actual;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				actual.emplace_back(line.Id, line.GetEntryData());
+			Require(actual == owned_rows && ReadBytes("ttxt-ui-v10.ttxt") == source10 && ReadBytes("ttxt-ui-v11.ttxt") == source11,
+					"Rejected TTXT intake changed event identities, fields or input bytes");
+		};
+		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+		Open("ttxt-ui-v11.ttxt");
+		Require(!loader.IsLoading(), "Dirty TTXT Cancel started a reader");
+		retained();
+		dialogs->save_path.clear();
+		auto const save_requests = dialogs->save_requests;
+		Require(!editor->Save() && dialogs->save_requests == save_requests + 1 && dialogs->last_save_default_filename == "ttxt-ui-v10.ass",
+				"TTXT Save did not request explicit ASS conversion or ignored chooser cancellation");
+		retained();
+		recent.Add("Subtitle", "ttxt-invalid-1.ttxt");
+		auto const failed_order = *recent.Get("Subtitle");
+		auto const errors_before = errors.size();
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("ttxt-invalid-1.ttxt");
+		PumpCompletion();
+		retained();
+		Require(errors.size() == errors_before + 1 && *recent.Get("Subtitle") == failed_order,
+				"TTXT parser failure did not report once and keep its MRU entry");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("ttxt-ui-v11.ttxt");
+		WaitForCompletionPost();
+		editor->CancelLoad();
+		PumpCompletion();
+		retained();
+		Require(errors.size() == errors_before + 1 && *recent.Get("Subtitle") == failed_order,
+				"Cancelled TTXT publication reported an error or added MRU");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("ttxt-ui-v11.ttxt");
+		PumpCompletion();
+		RequireTtxtRows(*ui_document.ReadOnlyFile());
+		Require(ui_document.Path() == "ttxt-ui-v11.ttxt" && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() &&
+					!editor->HasDraft() && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{0} &&
+					editor->GetTimeDisplayMode() == SubtitleTimeDisplayMode::Exact &&
+					editor->GetStartEditor()->GetText() == L"0:00:01.250" && editor->GetEndEditor()->GetText() == L"0:00:03.500" &&
+					!ui_document.CanNavigateSelectionBack() && !ui_document.CanNavigateSelectionForward() && !ui_document.GetSelectionAnchor() &&
+					*recent.Get("Subtitle") == std::vector<agi::fs::path>({"ttxt-ui-v11.ttxt", "ttxt-invalid-1.ttxt", "ttxt-ui-v10.ttxt"}),
+				"Accepted TTXT did not reset the previous owner and promote the exact source");
+		std::vector<AssDialogue> expected_saved(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+		expected_saved.front().Text = "Converted TTXT pending Ω😀";
+		expected_saved.front().End = 4750;
+		SetBody("Converted TTXT pending Ω😀");
+		editor->GetEndEditor()->SetText(L"0:00:04.750");
+		dialogs->save_path = "ttxt-ui-converted.ass";
+		Require(editor->Save() && ui_document.Path() == "ttxt-ui-converted.ass" && ui_document.CanSave() && !ui_document.IsModified() && !editor->HasDraft() &&
+					editor->GetTimeDisplayMode() == SubtitleTimeDisplayMode::Ass &&
+					editor->GetStartEditor()->GetText() == L"0:00:01.25" && editor->GetEndEditor()->GetText() == L"0:00:04.75",
+				"TTXT Save did not finish its explicit ASS conversion and pending timing transaction");
+		auto saved = ReadAssFileForCore("ttxt-ui-converted.ass", "UTF-8");
+		Require(saved.Events.size() == 3 && saved.Events.front().Text.get() == "Converted TTXT pending Ω😀" && saved.Events.front().Start == 1250 &&
+					saved.Events.front().End == 4750 && saved.Events.back().Text.get() == R"(Last {\i1}literal)" && saved.Events.back().End == 35999990 &&
+					ReadBytes("ttxt-ui-v10.ttxt") == source10 && ReadBytes("ttxt-ui-v11.ttxt") == source11 && dialogs->decisions.empty(),
+				"TTXT conversion lost pending fields, unrelated terminal sample or original XML bytes");
+		std::size_t index = 0;
+		for (auto const& line : saved.Events) {
+			Require(line.GetEntryData() == expected_saved[index].GetEntryData(), "TTXT conversion changed an unrelated event field or order");
+			++index;
+		}
+		editor->OpenPath(original_path);
+		PumpCompletion();
+		Pass("EditorTtxtIntakePreservesGuardedOwnerUntilAdoption");
 	}
 
 	void PressArrow(GuiSinglelineTextBox *control, VKEY key) {
@@ -2795,6 +3019,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorDraftAndLoadGuards();
 				EditorSaveAndCloseGuards();
 				EditorRecentOpenPathUsesGuardedAdoptionAndAcceptedMru();
+				EditorTtxtIntakePreservesGuardedOwnerUntilAdoption();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();
@@ -2858,6 +3083,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		BranchingAndExternalChanges();
 		ModelLineBreaksAndEmptyDocument();
 		ModelSsaRequiresAssSaveAs();
+		ModelTtxtVersionsDecodeXmlAndRequireExplicitAssSaveAs();
 		ModelColorOverrideWritesColorAlphaAndCaret();
 		RunEditorWindow();
 		report << "STATUS passed\n"
