@@ -171,6 +171,7 @@ struct EditorMounts {
 	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
 	std::array<vl::presentation::controls::GuiButton *, 29> toolbar_buttons{};
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 29> toolbar_images{};
+	std::array<vl::presentation::controls::GuiToolstripButton *, 5> navigation_buttons{};
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
 	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 10>, 2> sort_buttons{};
 };
@@ -410,6 +411,12 @@ class EditorWindow {
 	bool HasUncommittableInput() const;
 	bool HasPendingEdits() const;
 	bool CanEditAtPresentedVideoFrame() const;
+	[[nodiscard]] bool CanNavigateSelection() const;
+	[[nodiscard]] bool CanToggleSelectionAnchor() const;
+	void RefreshSelectionNavigationState();
+	bool NavigateSelectionHistory(bool forward);
+	bool MoveActiveLine(bool forward);
+	bool ToggleSelectionAnchor();
 	void SelectionChanged();
 	void RefreshRows(bool ensure_active_visible);
 	SubtitleTextSelection CaptureTextSelection() const;

@@ -357,6 +357,7 @@ void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const&
 	text_selection = {};
 	active_row = rows.empty() ? -1 : 0;
 	anchor_row = active_row;
+	ResetSelectionNavigation();
 	EnsureActiveVisible();
 	++revision;
 	NotifyContentChanged(AssFile::COMMIT_NEW);
@@ -392,6 +393,7 @@ void SubtitleDocument::Adopt(SubtitleDocument&& loaded, bool restore_ui_state) {
 	text_selection = {};
 	active_row = rows.empty() ? -1 : initial_row;
 	anchor_row = active_row;
+	ResetSelectionNavigation();
 	if (restore_ui_state) {
 		file->Properties.active_row = std::max(0, active_row);
 		file->Properties.scroll_position = std::clamp(file->Properties.scroll_position, 0, std::max(0, RowCount() - 1));
@@ -600,6 +602,7 @@ SubtitleHistoryBookmark SubtitleDocument::CaptureBookmark() const {
 
 void SubtitleDocument::UpdateHistoryBookmark() {
 	RetireFontPreview();
+	SyncSelectionNavigation();
 	if (!history)
 		return;
 	auto bookmark = CaptureBookmark();
@@ -737,6 +740,9 @@ bool SubtitleDocument::ApplyEdit(std::string const& text, SubtitleTextSelection 
 }
 
 void SubtitleDocument::NotifyContentChanged(int type, AssDialogueCommitSpan changed, bool committed) {
+	SyncSelectionNavigation();
+	if (committed && type != AssFile::COMMIT_NEW && changed.size() == 1)
+		selection_navigation.RecordVisit(changed.front()->Id);
 	if (committed)
 		InvalidateAutomaticSave();
 	if (committed)

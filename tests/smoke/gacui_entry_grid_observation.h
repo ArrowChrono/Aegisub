@@ -185,8 +185,55 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		folding["menu_native"] = std::move(menu_native);
 	}
 	result["folding"] = std::move(folding);
+	json::Object navigation;
+	navigation["can_back"] = document.CanNavigateSelectionBack();
+	navigation["can_forward"] = document.CanNavigateSelectionForward();
+	navigation["anchor"] = json::Null();
+	if (auto const anchor = document.GetSelectionAnchor()) {
+		json::Object pin;
+		pin["line_id"] = anchor->line_id;
+		pin["row"] = anchor->row;
+		pin["available"] = anchor->available;
+		navigation["anchor"] = std::move(pin);
+	}
+	navigation["menu_native"] = json::Null();
+	auto *anchor_button = editor.GetCommandButton("grid/selection/anchor");
+	auto *selection_menu = anchor_button ? dynamic_cast<controls::GuiMenu *>(anchor_button->GetBoundsComposition()->GetRelatedControlHost()) : nullptr;
+	if (selection_menu && selection_menu->GetOpening()) {
+		auto *native = selection_menu->GetNativeWindow();
+		auto *form = native ? windows::GetWindowsForm(native) : nullptr;
+		if (!form)
+			throw std::runtime_error("The selection popup has no native host");
+		auto hwnd = form->GetWindowHandle();
+		DWORD process_id = 0;
+		if (!GetWindowThreadProcessId(hwnd, &process_id))
+			throw std::runtime_error("Could not read the selection popup process identity");
+		RECT client{};
+		if (!GetClientRect(hwnd, &client))
+			throw std::runtime_error("Could not read the selection popup native client bounds");
+		auto *root = selection_menu->GetBoundsComposition();
+		auto const minimum = root->GetCachedMinSize();
+		auto const logical = native->Convert(native->GetClientSize());
+		json::Object menu_native;
+		menu_native["window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(native));
+		menu_native["hwnd"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(hwnd));
+		menu_native["process_id"] = static_cast<json::Integer>(process_id);
+		menu_native["dpi"] = static_cast<json::Integer>(GetDpiForWindow(hwnd));
+		menu_native["logical_client"] = bounds(Rect(0, 0, logical.x, logical.y));
+		menu_native["device_client"] = bounds(Rect(client.left, client.top, client.right, client.bottom));
+		menu_native["root_bounds"] = bounds(root->GetGlobalBounds());
+		menu_native["item_bounds"] = bounds(anchor_button->GetBoundsComposition()->GetGlobalBounds());
+		json::Object size;
+		size["x"] = static_cast<json::Integer>(minimum.x);
+		size["y"] = static_cast<json::Integer>(minimum.y);
+		menu_native["minimum"] = std::move(size);
+		menu_native["visible"] = IsWindowVisible(hwnd) != FALSE;
+		menu_native["enabled"] = IsWindowEnabled(hwnd) != FALSE;
+		navigation["menu_native"] = std::move(menu_native);
+	}
+	result["selection_navigation"] = std::move(navigation);
 	json::Object commands;
-	for (auto const *name : {"grid/fold/create", "grid/fold/toggle", "grid/fold/expand", "grid/fold/collapse", "grid/fold/clear", "grid/fold/expand/all", "grid/fold/collapse/all", "grid/fold/clear/all",
+	for (auto const *name : {"grid/selection/back", "grid/selection/forward", "grid/selection/anchor", "grid/line/next", "grid/line/prev", "grid/fold/create", "grid/fold/toggle", "grid/fold/expand", "grid/fold/collapse", "grid/fold/clear", "grid/fold/expand/all", "grid/fold/collapse/all", "grid/fold/clear/all",
 							 "grid/sort/text", "grid/sort/text_stripped", "grid/sort/text_length", "grid/sort/text_stripped_length",
 							 "grid/sort/text/selected", "grid/sort/text_stripped/selected", "grid/sort/text_length/selected", "grid/sort/text_stripped_length/selected",
 							 "time/continuous/start", "time/continuous/end", "time/lead/both",

@@ -209,6 +209,12 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="subtitleUnbound4" Text-bind="self.Localize(&quot;Spell Checker...&quot;)" Alt="C" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="subtitleAttachments" Text-bind="self.Localize(&quot;Attachments...&quot;)" Alt="T" AutoSelection="false"/>
                       <MenuSplitter/>
+                      <MenuItemButton ref.Name="subtitleSelectionBack" Text-bind="self.Localize(&quot;Back in Selection History&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleSelectionForward" Text-bind="self.Localize(&quot;Forward in Selection History&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleSelectionAnchor" Text-bind="self.Localize(&quot;Anchor Current Line&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleLinePrevious" Text-bind="self.Localize(&quot;Previous Line&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleLineNext" Text-bind="self.Localize(&quot;Next Line&quot;)" AutoSelection="false"/>
+                      <MenuSplitter/>
                       <MenuItemButton ref.Name="subtitleInsertBefore" Text-bind="self.Localize(&quot;Insert (before)&quot;)" Alt="I" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleInsertAfter" Text-bind="self.Localize(&quot;Insert (after)&quot;)" Alt="" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleInsertBeforeVideoTime" Text-bind="self.Localize(&quot;Before Current, at Video Time&quot;)" AutoSelection="false"/>

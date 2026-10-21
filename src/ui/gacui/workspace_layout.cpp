@@ -166,6 +166,7 @@ EditorMounts WorkspaceLayout::GetEditorMounts() const {
 	mounts.buttons[static_cast<std::size_t>(EditorAction::CheckFonts)] = subtitleCheckFonts;
 	mounts.toolbar_buttons = {mainButton0, mainButton1, mainButton2, mainButton3, mainButton4, mainButton5, mainButton6, mainButton7, mainButton8, mainButton9, mainButton10, mainButton11, mainButton12, mainButton13, mainButton14, mainButton15, mainButton16, mainButton17, mainButton18, mainButton19, mainButton20, mainButton21, mainButton22, mainButton23, mainButton24, mainButton25, mainButton26, mainButton27, mainButton28};
 	mounts.toolbar_images = {mainImage0.Obj(), mainImage1.Obj(), mainImage2.Obj(), mainImage3.Obj(), mainImage4.Obj(), mainImage5.Obj(), mainImage6.Obj(), mainImage7.Obj(), mainImage8.Obj(), mainImage9.Obj(), mainImage10.Obj(), mainImage11.Obj(), mainImage12.Obj(), mainImage13.Obj(), mainImage14.Obj(), mainImage15.Obj(), mainImage16.Obj(), mainImage17.Obj(), mainImage18.Obj(), mainImage19.Obj(), mainImage20.Obj(), mainImage21.Obj(), mainImage22.Obj(), mainImage23.Obj(), mainImage24.Obj(), mainImage25.Obj(), mainImage26.Obj(), mainImage27.Obj(), mainImage28.Obj()};
+	mounts.navigation_buttons = {subtitleSelectionBack, subtitleSelectionForward, subtitleSelectionAnchor, subtitleLinePrevious, subtitleLineNext};
 	mounts.sort_menus = {subtitleSortAll, subtitleSortSelected};
 	mounts.sort_buttons[0] = {subtitleSortAllStart, subtitleSortAllEnd, subtitleSortAllStyle, subtitleSortAllActor, subtitleSortAllEffect, subtitleSortAllLayer, subtitleSortAllText, subtitleSortAllTextStripped, subtitleSortAllTextLength, subtitleSortAllTextStrippedLength};
 	mounts.sort_buttons[1] = {subtitleSortSelectedStart, subtitleSortSelectedEnd, subtitleSortSelectedStyle, subtitleSortSelectedActor, subtitleSortSelectedEffect, subtitleSortSelectedLayer, subtitleSortSelectedText, subtitleSortSelectedTextStripped, subtitleSortSelectedTextLength, subtitleSortSelectedTextStrippedLength};
@@ -253,6 +254,11 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"edit/line/join/as_karaoke", subtitleJoinKaraoke},
 						 {"edit/line/join/with_line_breaks", subtitleJoinLineBreaks},
 						 {"edit/line/recombine", subtitleRecombine},
+						 {"grid/selection/back", subtitleSelectionBack},
+						 {"grid/selection/forward", subtitleSelectionForward},
+						 {"grid/selection/anchor", subtitleSelectionAnchor},
+						 {"grid/line/prev", subtitleLinePrevious},
+						 {"grid/line/next", subtitleLineNext},
 						 {"edit/line/split/by_karaoke", subtitleSplitKaraoke},
 						 {"grid/swap", subtitleSwap},
 						 {"edit/line/split/by_whitespace", subtitleSplitWhitespace},

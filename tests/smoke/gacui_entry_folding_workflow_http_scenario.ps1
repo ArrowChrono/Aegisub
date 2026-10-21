@@ -1,12 +1,14 @@
-function Folding-Group([string]$Id,[int]$Start,[int]$End,[bool]$Collapsed) {
-    return [pscustomobject]@{id=$Id;start=$Start;end=$End;collapsed=$Collapsed}
+function Folding-Group([string]$Id,[int]$Start,[int]$End,[bool]$Collapsed,[nullable[bool]]$EffectiveCollapsed=$null) {
+    $group=[pscustomobject]@{id=$Id;start=$Start;end=$End;collapsed=$Collapsed}
+    if($null -ne $EffectiveCollapsed) {$group|Add-Member -NotePropertyName effective_collapsed -NotePropertyValue ([bool]$EffectiveCollapsed)}
+    return $group
 }
 function Folding-RequireField($Object,[string]$Name,[type]$Type) {
     if($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name] -or $Object.$Name -isnot $Type) {throw ('Missing or incorrectly typed folding observation field: '+$Name)}
 }
 function Folding-Visible([int]$Count,$Groups) {
     return @(for($source=0;$source -lt $Count;$source++) {
-        if(!@($Groups|Where-Object {$_.collapsed -and $source -gt $_.start -and $source -le $_.end}).Count) {$source}
+        if(!@($Groups|Where-Object {$effective=if($_.PSObject.Properties.Name -ccontains 'effective_collapsed'){$_.effective_collapsed}else{$_.collapsed};$effective -and $source -gt $_.start -and $source -le $_.end}).Count) {$source}
     })
 }
 function Folding-Content($Sample,$Events,$Groups,[int[]]$UnrelatedRows,[int[]]$Ids=$null) {
@@ -57,8 +59,9 @@ function Folding-Check($Sample,$Events,$Groups,[int[]]$UnrelatedRows,[int]$Activ
     for($i=0;$i -lt $Groups.Count;$i++) {
         $actual=$f.groups[$i];$expected=$Groups[$i]
         Folding-RequireField $actual 'collapsed' ([bool]);Folding-RequireField $actual 'effective_collapsed' ([bool])
+        $effective=if($expected.PSObject.Properties.Name -ccontains 'effective_collapsed'){Folding-RequireField $expected 'effective_collapsed' ([bool]);$expected.effective_collapsed}else{$expected.collapsed}
         if([string]$actual.id -cne [string]$expected.id -or $actual.start -ne $expected.start -or $actual.end -ne $expected.end -or
-            $actual.collapsed -ne $expected.collapsed -or $actual.effective_collapsed -ne $expected.collapsed) {throw 'Fold group identity, interval, persisted state or effective state is wrong.'}
+            $actual.collapsed -ne $expected.collapsed -or $actual.effective_collapsed -ne $effective) {throw 'Fold group identity, interval, persisted state or effective state is wrong.'}
     }
     $hasGutter=$Show -and $Groups.Count -gt 0
     if($f.show_column -ne $Show -or ($hasGutter -and $f.gutter_width -le 0) -or (!$hasGutter -and $f.gutter_width -ne 0) -or
@@ -71,7 +74,8 @@ function Folding-Check($Sample,$Events,$Groups,[int[]]$UnrelatedRows,[int]$Activ
             $row.selected -ne ($row.index -in $Selected)) {throw 'An actual native row lost display/source identity or source selection styling.'}
         $owner=@($Groups|Where-Object {$row.index -ge $_.start -and $row.index -le $_.end})
         $start=$owner.Count -eq 1 -and $row.index -eq $owner[0].start;$end=$owner.Count -eq 1 -and $row.index -eq $owner[0].end
-        $collapsed=$owner.Count -eq 1 -and $owner[0].collapsed;$hidden=$(if($collapsed){$owner[0].end-$owner[0].start}else{0})
+        $collapsed=$false;if($owner.Count -eq 1) {$collapsed=if($owner[0].PSObject.Properties.Name -ccontains 'effective_collapsed'){$owner[0].effective_collapsed}else{$owner[0].collapsed}}
+        $hidden=$(if($collapsed){$owner[0].end-$owner[0].start}else{0})
         foreach($name in 'fold_start','fold_end','collapsed','selected') {Folding-RequireField $row $name ([bool])}
         if($row.fold_start -ne $start -or $row.fold_end -ne $end -or $row.collapsed -ne $collapsed -or $row.hidden_count -ne $hidden -or
             (($Show -and $start) -ne ($row.fold_bounds.x2 -gt $row.fold_bounds.x1))) {throw 'A native row displays incorrect fold boundary, collapse, hidden count or marker allocation.'}

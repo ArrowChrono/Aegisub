@@ -11,6 +11,8 @@
 #include "subtitle_grid_folding.h"
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
+#include "selection_anchor.h"
+#include "selection_navigation_history.h"
 #include "subtitle_timing_ops.h"
 #include "search_replace_types.h"
 #include "visual_text_edit.h"
@@ -174,6 +176,14 @@ class SubtitleDocument {
 	presentation::Revision committed_revision = 0;
 	int active_row = -1;
 	int anchor_row = -1;
+	selection_navigation_history::History selection_navigation;
+	selection_anchor::Anchor pinned_selection_anchor;
+	int navigation_active_id = 0;
+	bool restoring_selection_navigation = false;
+	void SyncSelectionNavigation();
+	void ResetSelectionNavigation();
+	[[nodiscard]] std::optional<int> SelectionRowById(int line_id) const;
+	bool NavigateSelectionHistory(bool forward);
 	int text_commit_id = -1;
 	int timing_commit_id = -1;
 	int metadata_commit_id = -1;
@@ -254,6 +264,22 @@ class SubtitleDocument {
 	[[nodiscard]] int ActiveRow() const { return active_row; }
 	[[nodiscard]] int AnchorRow() const { return anchor_row; }
 	[[nodiscard]] std::vector<int> const& SelectedRows() const { return selected_rows; }
+	enum class AnchorAction { None,
+							  Pinned,
+							  Returned,
+							  Cleared,
+							  Missing };
+	struct AnchorResult {
+		AnchorAction action = AnchorAction::None;
+		int row = -1;
+	};
+	[[nodiscard]] bool CanNavigateSelectionBack() const;
+	[[nodiscard]] bool CanNavigateSelectionForward() const;
+	bool NavigateSelectionBack();
+	bool NavigateSelectionForward();
+	[[nodiscard]] std::optional<selection_anchor::Snapshot> GetSelectionAnchor() const;
+	AnchorResult ToggleSelectionAnchor();
+	bool MoveActiveLine(bool forward);
 	[[nodiscard]] agi::fs::path const& Path() const { return filename; }
 	[[nodiscard]] MediaFileReferences GetMediaFileReferences() const;
 	void SetMediaFileReferences(MediaFileReferences const& references);

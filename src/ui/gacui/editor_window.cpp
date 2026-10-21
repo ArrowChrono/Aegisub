@@ -52,6 +52,7 @@
 
 #include <libaegisub/character_count.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/format.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/hotkey.h>
 #include <libaegisub/log.h>
@@ -667,6 +668,31 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("subtitle/save", GetButton(EditorAction::Save), [this] { Save(); });
 	BindCommand("subtitle/save/as", GetButton(EditorAction::SaveAs), [this] { Save(true); });
 	BindCommand("gacui/edit/apply", GetButton(EditorAction::Apply), [this] { ApplyText(); });
+	std::array<std::function<void()>, 5> navigation_actions{
+		[this] { NavigateSelectionHistory(false); },
+		[this] { NavigateSelectionHistory(true); },
+		[this] { ToggleSelectionAnchor(); },
+		[this] { MoveActiveLine(false); },
+		[this] { MoveActiveLine(true); }};
+	static constexpr std::array navigation_names{"grid/selection/back", "grid/selection/forward", "grid/selection/anchor", "grid/line/prev", "grid/line/next"};
+	std::array navigation_labels{Tr("Back in Selection History"), Tr("Forward in Selection History"), Tr("Anchor Current Line"), Tr("Previous Line"), Tr("Next Line")};
+	for (std::size_t index = 0; index < navigation_names.size(); ++index) {
+		auto *item = mounts.navigation_buttons[index];
+		if (!item) {
+			item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+			item->SetText(navigation_labels[index]);
+			row_items()->GetToolstripItems().Add(item);
+		}
+		BindCommand(navigation_names[index], item, std::move(navigation_actions[index]));
+		SetCommandDisplayName(navigation_names[index], navigation_labels[index]);
+	}
+	commands.at("grid/selection/back").enabled = [this] { return CanNavigateSelection() && this->document.CanNavigateSelectionBack(); };
+	commands.at("grid/selection/forward").enabled = [this] { return CanNavigateSelection() && this->document.CanNavigateSelectionForward(); };
+	commands.at("grid/selection/anchor").enabled = [this] { return CanToggleSelectionAnchor(); };
+	commands.at("grid/line/prev").enabled = [this] { return CanNavigateSelection() && this->document.SourceToDisplayRow(this->document.ActiveRow()) > 0; };
+	commands.at("grid/line/next").enabled = [this] {
+		auto const display_row = this->document.SourceToDisplayRow(this->document.ActiveRow());
+		return CanNavigateSelection() && display_row >= 0 && display_row + 1 < this->document.DisplayRowCount(); };
 	BindCommand("grid/line/next/create", GetButton(EditorAction::NextLine), [this] {
 		CommitTiming(true, false);
 		FocusBody();
@@ -1801,7 +1827,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 		// Loading is cancellable even when the optional main toolbar is hidden.
 		if (status_panel.table->GetColumns() > 4)
 			status_panel.table->SetColumnOption(4, GuiCellOption::AbsoluteOption(loading ? 100 : 0));
-		status_panel.labels[0]->SetText({});
+		RefreshSelectionNavigationState();
 		auto const selected = static_cast<vl::vint>(document.SelectedRows().size());
 		summary->SetText(selected > 1 ? ToGac(FormatTr("{} lines selected", selected)) : vl::WString());
 	}
@@ -2613,6 +2639,81 @@ bool EditorWindow::InsertLineAtVideoTime(bool before) {
 		return false;
 	SetActivity(before ? Tr("Inserted a line before the active line.") : Tr("Inserted a line after the active line."));
 	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::CanNavigateSelection() const {
+	return !loader.IsLoading() && !CommandsBlocked() && !HasUncommittableInput() && !HasDraft();
+}
+
+bool EditorWindow::CanToggleSelectionAnchor() const {
+	if (loader.IsLoading() || CommandsBlocked() || HasUncommittableInput())
+		return false;
+	auto const anchor = document.GetSelectionAnchor();
+	if (!anchor)
+		return document.ActiveLine() != nullptr;
+	return !HasDraft() || !anchor->available || (document.ActiveLine() && document.ActiveLine()->Id == anchor->line_id);
+}
+
+void EditorWindow::RefreshSelectionNavigationState() {
+	auto const anchor = document.GetSelectionAnchor();
+	auto caption = Tr("Anchor Current Line");
+	if (anchor)
+		caption = ToGac(agi::format((anchor->available ? _("Return to Anchor (line %d)") : _("Clear Unavailable Anchor (line %d)")).c_str(), anchor->row + 1));
+	SetCommandDisplayName("grid/selection/anchor", caption);
+	if (auto *button = GetCommandButton("grid/selection/anchor"); button && button->GetText() != caption) {
+		button->SetText(caption);
+		auto *menu = dynamic_cast<GuiMenu *>(button->GetBoundsComposition()->GetRelatedControlHost());
+		if (!menu)
+			throw std::logic_error("Selection anchor command must belong to a menu");
+		menu->GetBoundsComposition()->ForceCalculateSizeImmediately();
+	}
+	for (auto const *name : {"grid/selection/back", "grid/selection/forward", "grid/selection/anchor", "grid/line/prev", "grid/line/next"}) {
+		auto const& command = commands.at(name);
+		command.button->SetEnabled(command.enabled());
+	}
+	if (status_panel.table)
+		status_panel.labels[0]->SetText(anchor ? caption : vl::WString{});
+}
+
+bool EditorWindow::NavigateSelectionHistory(bool forward) {
+	if (!CanNavigateSelection())
+		return false;
+	if (!(forward ? document.NavigateSelectionForward() : document.NavigateSelectionBack()))
+		return false;
+	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::MoveActiveLine(bool forward) {
+	if (!CanNavigateSelection() || !document.MoveActiveLine(forward))
+		return false;
+	RefreshRows(true);
+	return true;
+}
+
+bool EditorWindow::ToggleSelectionAnchor() {
+	if (!CanToggleSelectionAnchor())
+		return false;
+	auto const result = document.ToggleSelectionAnchor();
+	switch (result.action) {
+		case SubtitleDocument::AnchorAction::Pinned:
+			SetActivity(ToGac(agi::format(_("Anchored line %d").c_str(), result.row + 1)));
+			break;
+		case SubtitleDocument::AnchorAction::Returned:
+			SetActivity(ToGac(agi::format(_("Returned to line %d; anchor cleared").c_str(), result.row + 1)));
+			RefreshRows(true);
+			return true;
+		case SubtitleDocument::AnchorAction::Cleared:
+			SetActivity(ToGac(agi::format(_("Anchor cleared from line %d").c_str(), result.row + 1)));
+			break;
+		case SubtitleDocument::AnchorAction::Missing:
+			SetActivity(ToGac(agi::format(_("Anchor at line %d is unavailable; anchor cleared").c_str(), result.row + 1)));
+			break;
+		case SubtitleDocument::AnchorAction::None:
+			return false;
+	}
+	RefreshState(false);
 	return true;
 }
 
@@ -3759,6 +3860,7 @@ void EditorWindow::RefreshCommandButtons() {
 void EditorWindow::NotifyCommandChanged() {
 	if (!activation.IsActive())
 		return;
+	RefreshSelectionNavigationState();
 	RefreshVideoCommandState();
 	if (auto command = commands.find("edit/line/split/by_karaoke"); command != commands.end() && command->second.button)
 		command->second.button->SetEnabled(CanSplitSelectedLinesByKaraoke());
