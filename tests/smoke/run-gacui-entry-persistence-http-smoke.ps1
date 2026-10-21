@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
@@ -8,8 +8,8 @@ $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugger).Path}
 if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
-$workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SelectionNavigationWorkflow.IsPresent+[int]$TagDisplayWorkflow.IsPresent+[int]$SubtitleRecentWorkflow.IsPresent+[int]$TtxtWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$Edit08FamilyWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SelectionNavigationWorkflow.IsPresent+[int]$TagDisplayWorkflow.IsPresent+[int]$SubtitleRecentWorkflow.IsPresent+[int]$TtxtWorkflow.IsPresent+[int]$StartupWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$Edit08FamilyWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
 $edit08FamilyWorkflowCases=@(
     'EntryEdit08FamilyInitialCompleteAssAllRoutesAndVideoGuards',
     'EntryEdit08FamilyPreserveStartsPersistentUnicodeFragmentChain',
@@ -158,6 +158,16 @@ $toolsWorkflowCases=@(
     'EntryToolsNormalToolCloseReopenAndFirstNormalExit',
     'EntryToolsSameProfileRestartSavedContentCleanHistory',
     'EntryToolsRestartRealFindAllUndoSaveAndBothNormalExits'
+)
+$startupWorkflowCases=@(
+    'EntryStartupCliSyntaxRejectsBeforeProfileOrWindow',
+    'EntryStartupRelativeUnicodeAssBeforeOptionsAdoptsCompleteSource',
+    'EntryStartupEditTagsTimingSaveRetainsCompleteFoldedAss',
+    'EntryStartupTerminatorDashUtf16TtxtAdoptsWithoutPicker',
+    'EntryStartupSameProfileRecentReopensSavedAss',
+    'EntryStartupMissingFilePrunesOnlyAttemptedMruAndRecoversSrt',
+    'EntryStartupMalformedFileRetainsEmptyOwnerAndRecoversAss',
+    'EntryStartupRecoveryDirtyCancelAndSaveComposeAcrossFourProcesses'
 )
 $ttxtWorkflowCases=@(
     'EntryTtxtDirtyPickerCancelRetainsCompleteFoldedOwner',
@@ -340,6 +350,7 @@ if(!$Worker) {
     if($TagDisplayWorkflow) {$start.ArgumentList.Add('-TagDisplayWorkflow')}
     if($SubtitleRecentWorkflow) {$start.ArgumentList.Add('-SubtitleRecentWorkflow')}
     if($TtxtWorkflow) {$start.ArgumentList.Add('-TtxtWorkflow')}
+    if($StartupWorkflow) {$start.ArgumentList.Add('-StartupWorkflow')}
     if($SortingWorkflow) {$start.ArgumentList.Add('-SortingWorkflow')}
     if($CursorSplitWorkflow) {$start.ArgumentList.Add('-CursorSplitWorkflow')}
     if($FrameSplitWorkflow) {$start.ArgumentList.Add('-FrameSplitWorkflow')}
@@ -373,7 +384,7 @@ if(!$Worker) {
     Write-Output ('Entry persistence artifacts: '+[IO.Path]::GetRelativePath($repo,$RunDirectory))
     if($timedOut -or $exit -ne 0) {throw 'Real entry persistence E2E failed; inspect retained result.json and logs.'}
     $report=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
-    if($report.status -cne 'passed' -or !$report.normal_exit -or $report.launches.Count -ne $(if($GridWorkflow -or $ObservationWorkflow -or $FontInventoryWorkflow){1}else{2}) -or @($report.launches | Where-Object {$_.exit_code -ne 0}).Count) {throw 'The report lacks the expected completed real entry launches.'}
+    if($report.status -cne 'passed' -or !$report.normal_exit -or $report.launches.Count -ne $(if($StartupWorkflow){4}elseif($GridWorkflow -or $ObservationWorkflow -or $FontInventoryWorkflow){1}else{2}) -or @($report.launches | Where-Object {$_.exit_code -ne 0}).Count) {throw 'The report lacks the expected completed real entry launches.'}
     if($ObservationWorkflow) {
         $expected=@(
             'EntryObservationFirstPreferencesReadyAcceptsImmediateOk',
@@ -512,6 +523,43 @@ if(!$Worker) {
             if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0 -or
                 $launch.phase -cne @('sorting-first','sorting-second')[$i]) {throw 'Sorting workflow exits lack exact phases, typed owned identities or integer zero exit codes.'}
         }
+    }
+    if($StartupWorkflow) {
+        $expectedCommands=@('grid/tags/simplify','subtitle/save','recent/subtitle/1','subtitle/open','grid/selection/anchor')
+        $phases=@('startup-first','startup-second','startup-missing','startup-malformed')
+        if($report.scenario -cne 'real-entry-startup' -or $report.assertions -isnot [array] -or
+            ($report.assertions -join "`n") -cne ($startupWorkflowCases -join "`n") -or
+            $report.failures -isnot [array] -or $report.failures.Count -ne 0 -or
+            $report.commands -isnot [array] -or ($report.commands -join ',') -cne ($expectedCommands -join ',') -or
+            $report.launches -isnot [array] -or $report.launches.Count -ne 4 -or
+            @($report.launches.process_id|Sort-Object -Unique).Count -ne 4 -or
+            $report.startup_inputs -isnot [array] -or $report.startup_inputs.Count -ne 4) {throw 'Startup workflow lacks exact ordered cases, input routes, empty failures or four owned normal exits.'}
+        for($i=0;$i -lt 4;$i++) {
+            $launch=$report.launches[$i];$startupInput=$report.startup_inputs[$i]
+            if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0 -or
+                $launch.phase -cne $phases[$i] -or $startupInput.phase -cne $phases[$i]) {throw 'Startup exits lack exact phases, typed owned identities or integer zero exit codes.'}
+            $spawn=Get-Content (Join-Path $RunDirectory ('spawn-'+$phases[$i]+'.json')) -Raw|ConvertFrom-Json
+            $native=Get-Content (Join-Path $RunDirectory ('startup-'+$phases[$i]+'-native.json')) -Raw|ConvertFrom-Json
+            $expectedCount=if($i -lt 2){3}else{2}
+            if($spawn.process_id -ne $launch.process_id -or ($spawn.arguments -join "`n") -cne ($startupInput.arguments -join "`n") -or
+                $native.process_id -ne $launch.process_id -or $native.modals.Count -ne $expectedCount -or
+                @($native.modals|Where-Object {!$_.seen_closed}).Count -or $native.error -or
+                $native.expected_load_error -isnot [bool] -or $native.expected_load_error -ne ($i -ge 2) -or
+                $native.expected_automation_modals -ne $expectedCount -or $native.readiness_timeout_seconds -ne 5) {throw 'Startup input/spawn/readiness identities or exact modal boundaries disagree.'}
+        }
+        $rejectIds=@('unknown-long','unknown-short','missing-profile','empty-profile','duplicate-profile','missing-port','empty-port','duplicate-port','port-zero','port-overflow','port-partial','two-files','empty-file','dash-file','terminator-two-files')
+        if($report.cli_rejections -isnot [array] -or ($report.cli_rejections.id -join ',') -cne ($rejectIds -join ',')){throw 'Startup CLI rejection inventory differs from the exact matrix.'}
+        foreach($probe in $report.cli_rejections) {
+            foreach($field in 'timed_out','output_drained','profile_created'){if($probe.$field -isnot [bool]){throw 'CLI probe lifecycle lacks typed booleans.'}}
+            if($probe.process_id -isnot [long] -or $probe.process_id -le 0 -or $probe.wrapper_process_id -isnot [long] -or $probe.wrapper_process_id -le 0 -or
+                $probe.process_id -eq $probe.wrapper_process_id -or $probe.exit_code -isnot [long] -or $probe.exit_code -ne 2 -or
+                $probe.wrapper_exit_code -ne 2 -or $probe.timed_out -or !$probe.output_drained -or $probe.profile_created -or
+                $probe.window_handles.Count -or $probe.visible_windows -ne 0 -or !$probe.stderr.Contains($probe.expected_message)){throw 'Startup CLI probe failed its owned process, exit, output or pre-profile/UI contract.'}
+        }
+        $uia=$report.uia_client
+        foreach($field in 'normal_exit','aborted','timed_out','output_drained'){if($uia.$field -isnot [bool]){throw 'Startup prompt-client lifecycle lacks typed completion fields.'}}
+        if(!$uia.normal_exit -or $uia.aborted -or $uia.timed_out -or !$uia.output_drained -or $uia.exit_code -isnot [long] -or $uia.exit_code -ne 0 -or
+            $uia.requests -isnot [long] -or $uia.requests -ne 3 -or $uia.process_id -isnot [long] -or $uia.process_id -le 0){throw 'Startup requires one three-request prompt client with a normal bounded zero exit.'}
     }
     if($TtxtWorkflow) {
         $expectedCommands=@('subtitle/open','grid/selection/anchor','subtitle/save','recent/subtitle/1','recent/subtitle/2','grid/tags/simplify')
@@ -812,12 +860,15 @@ $startupObserver=@'
         public int readiness_timeout_seconds=5;
         public long readiness_elapsed_ms;
         public Window owner;
+        public Window load_error;
+        public bool expected_load_error;
+        public int expected_automation_modals;
         public List<StartupModal> modals=new List<StartupModal>();
         public List<StartupState> native_states=new List<StartupState>();
         public string error;
     }
-    public static StartupReadiness WaitForStartup(IntPtr desktop, System.Diagnostics.Process process, long totalRemainingMs, string modalTitle="Automation", string readyTitle="AegisubGac | No document") {
-        var result=new StartupReadiness {process_id=(uint)process.Id};
+    public static StartupReadiness WaitForStartup(IntPtr desktop, System.Diagnostics.Process process, long totalRemainingMs, string modalTitle="Automation", string readyTitle="AegisubGac | No document", bool expectLoadError=false, int expectedAutomationModals=2) {
+        var result=new StartupReadiness {process_id=(uint)process.Id,expected_load_error=expectLoadError,expected_automation_modals=expectedAutomationModals};
         var watch=System.Diagnostics.Stopwatch.StartNew();
         string previous="";
         try {
@@ -860,12 +911,18 @@ $startupObserver=@'
                     foreach(var seen in result.modals) {
                         if(!seen.seen_closed && !tops.Exists(w=>w.Handle==seen.hwnd && w.Visible)) {seen.seen_closed=true;seen.closed_ms=watch.ElapsedMilliseconds;}
                     }
-                    if(result.modals.Count>2) throw new InvalidOperationException("More than two distinct Automation startup modal windows observed");
-                    if(result.modals.Count==2 && result.modals.TrueForAll(m=>m.seen_closed) && main.Enabled && main.Text==readyTitle && tops.Count==1) {result.owner=main;break;}
+                    if(result.modals.Count>expectedAutomationModals) throw new InvalidOperationException("More than the expected distinct Automation startup modal windows observed");
+                    if(result.modals.Count==expectedAutomationModals && result.modals.TrueForAll(m=>m.seen_closed)) {
+                        if(!expectLoadError && main.Enabled && main.Text==readyTitle && tops.Count==1) {result.owner=main;break;}
+                        if(expectLoadError && !main.Enabled && main.Text==readyTitle && tops.Count==2) {
+                            var errors=tops.FindAll(w=>w.Class=="#32770" && w.Enabled && w.Visible && w.Text=="AegisubGac" && w.Owner==main.Handle);
+                            if(errors.Count==1) {result.owner=main;result.load_error=errors[0];break;}
+                        }
+                    }
                 }
                 System.Threading.Thread.Sleep(1);
             }
-            if(result.owner==null) throw new InvalidOperationException("Two distinct owned Automation startup modals did not finish within original five-second readiness");
+            if(result.owner==null) throw new InvalidOperationException("Expected owned Automation startup modals and exact final boundary did not finish within original five-second readiness");
         } catch(Exception error) {result.error=error.Message;}
         result.readiness_elapsed_ms=watch.ElapsedMilliseconds;
         return result;
@@ -895,7 +952,7 @@ if($LiveDebug) {
     . (Join-Path $repo 'tests/smoke/gacui_live_debug_preferences_http_scenario.ps1')
     $result.scenario='real-entry-live-debug-preferences'
 }
-if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1')
     $result.scenario='real-entry-visual-workflow'
@@ -904,7 +961,7 @@ if($SubtitleProviderWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_provider_workflow_http_scenario.ps1')
     $result.scenario='real-entry-subtitle-provider-workflow'
 }
-if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_grid_workflow_http_scenario.ps1')
     $result.scenario='real-entry-grid-workflow'
 }
@@ -912,15 +969,15 @@ if($ObservationWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_observation_workflow_http_scenario.ps1')
     $result.scenario='real-entry-observation-workflow'
 }
-if($FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_folding_workflow_http_scenario.ps1')
     $result.scenario='real-entry-folding-workflow'
 }
-if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_structural_editing_http_scenario.ps1')
     $result.scenario='real-entry-structural-editing'
 }
-if($RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_recombine_timing_http_scenario.ps1')
     $result.scenario='real-entry-recombine-timing'
 }
@@ -980,6 +1037,13 @@ if($TtxtWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_ttxt_http_scenario.ps1')
     $result.scenario='real-entry-ttxt'
 }
+if($StartupWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_selection_navigation_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_recent_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_ttxt_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_startup_http_scenario.ps1')
+    $result.scenario='real-entry-startup'
+}
 . (Join-Path $repo 'tests/smoke/gacui_entry_failure_diagnostics.ps1')
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
 catch {
@@ -992,7 +1056,7 @@ catch {
     throw
 }
 finally {
-    if(($VisualWorkflow -or $SubtitleProviderWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow) -and $script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
+    if(($VisualWorkflow -or $SubtitleProviderWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $StartupWorkflow) -and $script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
     if($session) {$session.Dispose()}
     $cleanupFailure=$null
     if($LiveDebug) {

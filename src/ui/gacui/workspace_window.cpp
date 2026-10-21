@@ -121,8 +121,9 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 AudioSessionSourceFactory audio_source, AudioSessionPlayerFactory audio_player,
 								 VideoSessionSourceFactory video_source, PlaybackClock now, std::shared_ptr<UiTimerHost> timers,
 								 std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
-								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend, std::string discord_endpoint)
-	: window(window), layout(new WorkspaceLayout), document(document), timeline_interactions(interactions), report_error(std::move(report_error)) {
+								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend, std::string discord_endpoint,
+								 std::optional<agi::fs::path> startup_subtitle_path)
+	: window(window), layout(new WorkspaceLayout), document(document), startup_subtitle_path(std::move(startup_subtitle_path)), timeline_interactions(interactions), report_error(std::move(report_error)) {
 	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
 	video_content = layout->GetVideoPanelView().content;
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true, layout->GetVideoPanelView());
@@ -330,6 +331,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 									.stop_audio = [this] { audio->Stop(); }});
 	audio->SetCommandCallback([this](std::string_view name) { media_commands->Execute(std::string(name)); });
 	auto closed = window.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
+		this->startup_subtitle_path.reset();
 		playback->Stop();
 		if (detached_video)
 			HideVideoHost(*detached_video);
@@ -426,7 +428,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	automation_document = document.ReadOnlyFile();
 	editor->SetSaveAsCallback([this](agi::fs::path const& destination) { automation->SaveAs(destination); });
 	editor->SetAutomationExport([this] { return automation->ExportContext(); });
-	editor->SetExternalCommandsBlocked([this] { return automation->Busy() || (automation_manager && automation_manager->IsOpen()) || (automation_parameters && automation_parameters->IsOpen()); });
+	editor->SetExternalCommandsBlocked([this] { return this->startup_subtitle_path.has_value() || automation->Busy() || (automation_manager && automation_manager->IsOpen()) || (automation_parameters && automation_parameters->IsOpen()); });
 	connections.emplace_back(document.AddContentChangedListener([this] {
 		if (automation_document != this->document.ReadOnlyFile()) {
 			automation_document = this->document.ReadOnlyFile();
@@ -505,6 +507,8 @@ void WorkspaceWindow::QueueAutomationInitialize() {
 		}
 		automation_initialized = true;
 		automation_initialization_queued = false;
+		if (auto path = std::exchange(startup_subtitle_path, std::nullopt))
+			editor->OpenPath(std::move(*path));
 		QueueAutomationRefresh();
 	});
 }

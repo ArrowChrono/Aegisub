@@ -427,6 +427,7 @@ try {
         'PASS EditorFontButtonAppliesThroughTheDialog',
         'STATUS passed'
     ) } elseif ($Suite -eq 'workspace') { @(
+        'PASS WorkspacePendingStartupRejectsCompetingInputsAndPreShowDestruction',
         'PASS WorkspaceConsumesStoredEditorHeightDuringConstruction',
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',
         'PASS WorkspaceNativeResizePreservesAdjustedSplitterTracks',

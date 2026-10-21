@@ -11,6 +11,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace aegisub::gacui {
@@ -33,6 +34,7 @@ class WorkspaceWindow {
 	vl::presentation::controls::GuiWindow& window;
 	WorkspaceLayout *layout;
 	SubtitleDocument& document;
+	std::optional<agi::fs::path> startup_subtitle_path;
 	std::shared_ptr<agi::InteractionSink> timeline_interactions;
 	agi::ui::UiActivationScope timeline_activation;
 	AssFile const *timeline_document = nullptr;
@@ -177,7 +179,8 @@ class WorkspaceWindow {
 					VideoSessionSourceFactory video_source = {}, PlaybackClock now = {}, std::shared_ptr<UiTimerHost> timers = {},
 					std::shared_ptr<RowClipboard> clipboard = {}, std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {},
 					std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {},
-					AudioDisplayBackend audio_backend = AudioDisplayBackend::Configured, std::string discord_endpoint = {});
+					AudioDisplayBackend audio_backend = AudioDisplayBackend::Configured, std::string discord_endpoint = {},
+					std::optional<agi::fs::path> startup_subtitle_path = {});
 	~WorkspaceWindow();
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;

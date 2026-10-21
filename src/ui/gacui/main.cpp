@@ -33,6 +33,7 @@
 
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <optional>
 #include <string_view>
 #include <memory>
@@ -42,6 +43,7 @@ namespace {
 
 struct StartupOptions {
 	std::optional<agi::fs::path> profile_directory;
+	std::optional<agi::fs::path> subtitle_file;
 	std::optional<int> automation_port;
 	std::string error;
 };
@@ -55,8 +57,31 @@ StartupOptions ReadStartupOptions() {
 		return options;
 	}
 	auto free_arguments = agi::make_scope_exit([&] { LocalFree(arguments); });
+	bool positional_only = false;
 	for (int i = 1; i < count; ++i) {
 		std::wstring_view argument(arguments[i]);
+		if (!positional_only && argument == L"--") {
+			positional_only = true;
+			continue;
+		}
+		if (positional_only || !argument.starts_with(L"-")) {
+			if (argument.empty()) {
+				options.error = "Startup subtitle filename must be nonempty";
+				return options;
+			}
+			if (options.subtitle_file) {
+				options.error = "Only one subtitle file can be opened at startup";
+				return options;
+			}
+			std::error_code error;
+			auto path = std::filesystem::absolute(agi::fs::PathFromString(agi::charset::ConvertW(std::wstring(argument))), error);
+			if (error) {
+				options.error = "Could not resolve startup subtitle filename: " + error.message();
+				return options;
+			}
+			options.subtitle_file = path.lexically_normal();
+			continue;
+		}
 		if (argument != L"--profile-dir" && argument != L"--automation-port") {
 			options.error = "Unknown command-line argument";
 			return options;
@@ -370,7 +395,7 @@ void GuiMain() {
 																	  aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{},
 																	  std::shared_ptr<UiTimerHost>{}, std::shared_ptr<aegisub::gacui::RowClipboard>{},
 																	  std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{},
-																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint);
+																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint, std::move(startup.subtitle_file));
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		if (startup.automation_port) {
 			font_resource.emplace(profile->ArtifactsDirectory());

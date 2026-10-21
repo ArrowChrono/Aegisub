@@ -64,6 +64,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <sstream>
 #include <string>
@@ -476,6 +477,40 @@ class WorkspaceSmoke {
 	void Pass(char const *name) {
 		report << "PASS " << name << '\n'
 			   << std::flush;
+	}
+
+	void PendingStartupRejectsCompetingInputsAndPreShowDestruction() {
+		agi::MRUManager recent("startup-pending-mru.json", "{}");
+		recent.Add("Subtitle", "workspace.ass");
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore_mru = agi::make_scope_exit([&] { config::mru = previous_mru; });
+		SubtitleDocument pending_document;
+		aegisub::gacui::SubtitleLoader pending_loader;
+		auto pending_dialogs = std::make_shared<Dialogs>();
+		pending_dialogs->open_path = "workspace.ass";
+		auto pending_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+		auto const revision = pending_document.Revision();
+		auto const error_count = errors.size();
+		{
+			WorkspaceWindow pending(*pending_window, pending_document, pending_loader, pending_dialogs, pending_dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{}, aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, aegisub::gacui::AudioDisplayBackend::Configured, {}, std::optional<agi::fs::path>{"workspace.ass"});
+			auto const open = pending.Editor().QueryCommand("subtitle/open");
+			auto const indexed = pending.MediaCommands().QueryCommand("recent/subtitle/0");
+			Require(!pending.IsAutomationInitialized() && open.exists && !open.enabled && indexed.exists && !indexed.enabled,
+					"Pending startup did not reserve the common replacement command boundary before initialization");
+			pending.Editor().Open();
+			pending.Editor().OpenPath("competing-startup.ass");
+			Require(pending.MediaCommands().Execute("recent/subtitle/0"), "A blocked indexed startup competitor was not consumed");
+			Require(pending_dialogs->open_requests == 0 && pending_dialogs->discard_requests == 0 && !pending_loader.IsLoading() &&
+						!pending_document.HasDocument() && pending_document.Path().empty() && pending_document.Revision() == revision &&
+						*recent.Get("Subtitle") == std::vector<agi::fs::path>{"workspace.ass"},
+					"A pending startup competitor opened a picker, started a loader or changed document/MRU state");
+		}
+		queue.Flush();
+		Require(!pending_loader.IsLoading() && !pending_document.HasDocument() && pending_document.Path().empty() &&
+					pending_document.Revision() == revision && errors.size() == error_count && pending_dialogs->open_requests == 0 &&
+					*recent.Get("Subtitle") == std::vector<agi::fs::path>{"workspace.ass"},
+				"Pre-show workspace destruction delivered its pending startup or queued callbacks into the former host");
+		Pass("WorkspacePendingStartupRejectsCompetingInputsAndPreShowDestruction");
 	}
 
 	bool NativeMediaAction(GuiButton *button) {
@@ -5446,6 +5481,7 @@ class WorkspaceSmoke {
 		OPT_SET("Audio/Display/Skia/Enabled")->SetBool(true);
 		OPT_SET("Path/Automation/Autoload")->SetString("");
 		OPT_SET("Video/Script Resolution Mismatch")->SetInt(0);
+		PendingStartupRejectsCompetingInputsAndPreShowDestruction();
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		// Use a deterministic test viewport for raster and splitter assertions,
 		// independently of the main application's startup size.

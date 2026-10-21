@@ -417,20 +417,24 @@ function Entry-Fonts($Tree,[int]$Size,[string]$Body) {
     $rows=@(Entry-Nodes $window | Where-Object {(Entry-NodeText $_.node) -ceq $Body -and $_.node.element -cmatch ('^Label:#[0-9A-Fa-f]{8},[^,]*,'+[string]$Size+'(?:,Ellipse)?$')})
     if(!$rows.Count) {throw 'A real rendered subtitle-grid row did not consume the configured font size.'}
 }
-function Entry-Start([string]$Phase,[string]$AutomationTitle='Automation',[string]$ReadyTitle='AegisubGac | No document') {
+function Entry-Start([string]$Phase,[string]$AutomationTitle='Automation',[string]$ReadyTitle='AegisubGac | No document',[string[]]$Arguments=$null,[switch]$ExpectLoadError,[int]$ExpectedAutomationModals=2) {
     $script:phase=$Phase
     $executableHash=(Get-FileHash -Algorithm SHA256 -LiteralPath $executablePath).Hash
-    $script:session=[ResizeProbeDesktop]::new($executablePath,[string[]]@('--profile-dir',(Join-Path $outputPath 'profile'),'--automation-port',[string]$Port),$outputPath)
-    $startup=[AttachmentShellInput]::WaitForStartup($session.OwnedDesktopHandle,$session.Process,($workerTimeout*1000-$watch.ElapsedMilliseconds),$AutomationTitle,$ReadyTitle)
+    $actualArguments=if($null -eq $Arguments){[string[]]@('--profile-dir',(Join-Path $outputPath 'profile'),'--automation-port',[string]$Port)}else{$Arguments}
+    $script:session=[ResizeProbeDesktop]::new($executablePath,[string[]]$actualArguments,$outputPath)
+    $startup=[AttachmentShellInput]::WaitForStartup($session.OwnedDesktopHandle,$session.Process,($workerTimeout*1000-$watch.ElapsedMilliseconds),$AutomationTitle,$ReadyTitle,$ExpectLoadError.IsPresent,$ExpectedAutomationModals)
     $startup | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath ('startup-'+$phase+'-native.json')) -Encoding utf8NoBOM
     if($startup.error) {throw $startup.error}
     Check-Process
     $script:base="http://localhost:$Port/Automation/AegisubGac-$($session.Process.Id)"
-    $spawn=[ordered]@{phase=$phase;process_id=$session.Process.Id;executable=[IO.Path]::GetRelativePath($repo,$executablePath);executable_sha256=$executableHash;http_base=$base;profile_directory=[IO.Path]::GetRelativePath($repo,(Join-Path $outputPath 'profile'));arguments=@('--profile-dir',(Join-Path $outputPath 'profile'),'--automation-port',[string]$Port);native_inventory_status='not_requested'}
+    $spawn=[ordered]@{phase=$phase;process_id=$session.Process.Id;executable=[IO.Path]::GetRelativePath($repo,$executablePath);executable_sha256=$executableHash;http_base=$base;profile_directory=[IO.Path]::GetRelativePath($repo,(Join-Path $outputPath 'profile'));arguments=@($actualArguments);expected_automation_modals=$ExpectedAutomationModals;expected_load_error=$ExpectLoadError.IsPresent;native_inventory_status='not_requested'}
     $spawnPath=Join-Path $outputPath ('spawn-'+$phase+'.json')
     $spawn | ConvertTo-Json -Depth 10 | Set-Content $spawnPath -Encoding utf8NoBOM
     Entry-DiagnosticInventory $spawn
     $spawn | ConvertTo-Json -Depth 10 | Set-Content $spawnPath -Encoding utf8NoBOM
+    if($ExpectLoadError) {
+        return [pscustomobject]@{process_id=$startup.process_id;desktop_name=[AttachmentShellInput]::DesktopName($session.OwnedDesktopHandle);owner=$startup.owner;load_error=$startup.load_error}
+    }
     $tree=Entry-Wait {param($tree) $tree.MainWindow.title -like 'AegisubGac*' -and $tree.MainWindow.composition} -Starting
     $null=Entry-Window $tree
     return $tree
