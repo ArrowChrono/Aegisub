@@ -1607,6 +1607,67 @@ bool SubtitleDocument::SplitSelectedLinesByWhitespace() {
 	return true;
 }
 
+bool SubtitleDocument::SplitSelectedLinesByKaraoke() {
+	if (!file || selected_rows.empty())
+		return false;
+	struct PreparedSplit {
+		AssDialogue *line;
+		std::vector<std::unique_ptr<AssDialogue>> fragments;
+	};
+	std::vector<PreparedSplit> prepared;
+	prepared.reserve(selected_rows.size());
+	std::size_t added_rows = 0, fragment_count = 0;
+	for (int row : selected_rows) {
+		auto *line = const_cast<AssDialogue *>(rows[static_cast<std::size_t>(row)]);
+		auto fragments = [&] {
+			if (auto preview = std::ranges::find(font_preview_lines, line, &FontPreviewLine::line);
+				preview != font_preview_lines.end() && line->Id == preview->line_id && line->Text.get() == preview->rendered) {
+				AssDialogue source(static_cast<AssDialogueBase const&>(*line));
+				source.Text = preview->pristine;
+				return subtitle_editor_ops::CreateKaraokeSplitLines(*file, source);
+			}
+			return subtitle_editor_ops::CreateKaraokeSplitLines(*file, *line);
+		}();
+		if (fragments.empty())
+			continue;
+		if (fragments.size() - 1 > static_cast<std::size_t>(std::numeric_limits<int>::max()) - rows.size() - added_rows)
+			throw std::length_error(_("Subtitle document has too many rows"));
+		added_rows += fragments.size() - 1;
+		fragment_count += fragments.size();
+		prepared.push_back({.line = line, .fragments = std::move(fragments)});
+	}
+	if (prepared.empty())
+		return false;
+	rows.reserve(rows.size() + added_rows);
+	selected_rows.reserve(fragment_count);
+	std::vector<AssDialogue *> generated;
+	generated.reserve(fragment_count);
+	std::vector<std::unique_ptr<AssDialogue>> removed;
+	removed.reserve(prepared.size());
+	RetireFontPreview();
+	EnsureHistory();
+	UpdateHistoryBookmark();
+	for (auto& split : prepared) {
+		auto const position = file->Events.iterator_to(*split.line);
+		for (auto& fragment : split.fragments) {
+			file->Events.insert(position, *fragment);
+			generated.push_back(fragment.release());
+		}
+		file->Events.erase(position);
+		removed.emplace_back(split.line);
+	}
+	RebuildRows();
+	selected_rows.clear();
+	for (auto const *line : generated)
+		selected_rows.push_back(line->Row);
+	active_row = generated.front()->Row;
+	anchor_row = active_row;
+	text_selection = {};
+	RecordChange({}, AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL, _("splitting"));
+	active_line_changed();
+	return true;
+}
+
 subtitle_clipboard::Data SubtitleDocument::CopySelectedLines(agi::vfr::Framerate const& fps) {
 	if (selected_rows.empty())
 		return {};

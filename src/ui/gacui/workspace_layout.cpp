@@ -253,6 +253,7 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"edit/line/join/as_karaoke", subtitleJoinKaraoke},
 						 {"edit/line/join/with_line_breaks", subtitleJoinLineBreaks},
 						 {"edit/line/recombine", subtitleRecombine},
+						 {"edit/line/split/by_karaoke", subtitleSplitKaraoke},
 						 {"grid/swap", subtitleSwap},
 						 {"edit/line/split/by_whitespace", subtitleSplitWhitespace},
 						 {"edit/line/split/estimate", subtitleSplitEstimate},

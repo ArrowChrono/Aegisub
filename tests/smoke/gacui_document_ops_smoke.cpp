@@ -320,6 +320,23 @@ void RowOrderFixtures() {
 		line.ExtradataIds = std::move(ids);
 	}
 	WriteAssFileForCore(&frame_split, "row-frame-split-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
+	auto karaoke = ReadAssFileForCore("row-order.ass", "UTF-8");
+	auto const karaoke_payload = karaoke.AddExtradata("karaoke-payload", "retained syllable payload");
+	std::array<std::string, 6> const karaoke_texts{
+		"plain boundary", "{\\k20\\b1}\xE7\x8C\xAB\xF0\x9F\x99\x82{\\K30\\i1}e\xCC\x81", "{\\k20}single", "{\\k0}{\\k0}", "{\\kt10\\ko20} A{\\kt50\\kf10}\xD0\x91", "active nonmember"};
+	std::size_t karaoke_row = 0;
+	for (auto& line : karaoke.Events) {
+		line.Text = karaoke_texts[karaoke_row];
+		line.Comment = karaoke_row == 1;
+		line.Margin = {11 + static_cast<int>(karaoke_row), 21 + static_cast<int>(karaoke_row), 31 + static_cast<int>(karaoke_row)};
+		line.ExtradataIds = std::vector<uint32_t>{karaoke_payload};
+		++karaoke_row;
+	}
+	Require(karaoke.Folding().Create(karaoke, 0, 2, true), "Cannot prepare karaoke split hidden-source fold");
+	WriteAssFileForCore(&karaoke, "row-karaoke-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
+	karaoke.Events.front().Text = "{\\k10}left{\\k10}right";
+	std::next(karaoke.Events.begin(), 2)->Text = "{\\k10}a{\\k10}b";
+	WriteAssFileForCore(&karaoke, "row-karaoke-boundary-fold.ass", agi::vfr::Framerate(), "UTF-8", options);
 }
 
 std::vector<LineState> Reordered(std::vector<LineState> const& original, std::array<int, 6> const& order) {
@@ -631,6 +648,7 @@ class DocumentOpsSmoke {
 	void ModelSwap();
 	void ModelSelectAll();
 	void ModelWhitespaceSplit();
+	void ModelKaraokeSplit();
 	void ModelCursorSplit();
 	void ModelFrameSplit();
 	void RowMenuAndGuards();
@@ -1548,6 +1566,131 @@ void DocumentOpsSmoke::ModelWhitespaceSplit() {
 	Pass("DocumentWhitespaceSplitPreservesUnicodeMetadataIdsAndFolding");
 }
 
+void DocumentOpsSmoke::ModelKaraokeSplit() {
+	SubtitleDocument model;
+	Require(!model.SplitSelectedLinesByKaraoke() && model.Revision() == 0 && !model.HasDocument(), "No-document karaoke split created content/history");
+	model.Load("empty-document.ass");
+	auto revision = model.Revision();
+	Require(!model.SplitSelectedLinesByKaraoke() && model.RowCount() == 0 && model.Revision() == revision && !model.CanUndo(), "Empty-document karaoke split created content/history");
+	model.Load("row-karaoke-fold.ass");
+	auto const original = Lines(model);
+	Require(model.ApplyVisualSelection({0, 2, 3}, 5), "Could not prepare karaoke no-op partitions");
+	SubtitleTextSelection const caret{.insertion_point = 6, .selection_start = 1, .selection_end = 6};
+	model.SetTextSelection(caret);
+	revision = model.Revision();
+	int commits = 0, commit_type = 0;
+	agi::signal::Connection connection = model.AddCommitDetailsListener([&](AssFileCommitDetails details) { ++commits; commit_type = details.type; });
+	Require(model.BeginFontPreview(), "Could not establish font-preview ownership before karaoke no-op");
+	Require(!model.SplitSelectedLinesByKaraoke() && Lines(model) == original && model.Revision() == revision && !model.IsModified() && !model.CanUndo() && !model.CanRedo() && commits == 0, "Plain/single-syllable/empty-zero karaoke rows were changed or recorded as history");
+	Require(!model.BeginFontPreview(), "Karaoke no-op retired the existing font-preview transaction");
+	model.CancelFontPreview();
+	Bookmark(model, 5, {0, 2, 3}, caret);
+	Require(model.ApplyVisualSelection({}, 5), "Could not prepare karaoke empty selection");
+	revision = model.Revision();
+	Require(!model.SplitSelectedLinesByKaraoke() && Lines(model) == original && model.Revision() == revision && !model.CanUndo() && commits == 0, "Empty-selection karaoke split copied its active nonmember");
+	Bookmark(model, 5, {}, caret);
+	Pass("DocumentKaraokeSplitRejectsMissingAndUnsplittableSourcesWithoutHistory");
+
+	Require(model.ApplyVisualSelection({0, 1, 2, 4}, 5) && model.SourceToDisplayRow(1) == -1, "Could not prepare karaoke mixed hidden-source selection");
+	model.SetTextSelection(caret);
+	revision = model.Revision();
+	Require(model.SplitSelectedLinesByKaraoke() && model.Revision() == revision + 1 && commits == 1 && commit_type == (AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL), "Karaoke replacement did not publish exactly one ADDREM/FULL transaction");
+	auto const after = Lines(model);
+	constexpr std::array sources{0, 1, 1, 2, 3, 4, 4, 5};
+	std::array<std::string, 8> const texts{
+		"plain boundary", "{\\b1}\xE7\x8C\xAB\xF0\x9F\x99\x82", "{\\i1}e\xCC\x81", "{\\k20}single", "{\\k0}{\\k0}", " A", "\xD0\x91", "active nonmember"};
+	constexpr std::array starts{3000, 1000, 1200, 3000, 2000, 1100, 1500, 4000};
+	constexpr std::array ends{8000, 1200, 6000, 5000, 8000, 1300, 7000, 5000};
+	Require(after.size() == sources.size(), "Karaoke split omitted a syllable or replaced a no-op source");
+	for (std::size_t row = 0; row < after.size(); ++row) {
+		auto expected = original[sources[row]];
+		expected.id = after[row].id;
+		expected.start = starts[row];
+		expected.end = ends[row];
+		expected.text = texts[row];
+		Require(after[row] == expected, "Karaoke split lost normalized time, Unicode/ASS bytes, source metadata or document ordering");
+		for (std::size_t previous = 0; previous < row; ++previous)
+			Require(after[row].id != after[previous].id, "Karaoke replacement syllables share a dialogue identity");
+	}
+	for (auto const [row, source] : std::array<std::pair<int, int>, 4>{{{0, 0}, {3, 2}, {4, 3}, {7, 5}}})
+		Require(after[row].id == original[source].id, "Karaoke split replaced a skipped or unselected source identity");
+	for (int row : {1, 2, 5, 6}) {
+		Require(std::ranges::none_of(original, [&](auto const& line) { return line.id == after[row].id; }), "Karaoke split retained a replaced source identity");
+		auto const extras = model.ReadOnlyFile()->GetExtradata(std::next(model.ReadOnlyFile()->Events.begin(), row)->ExtradataIds);
+		Require(extras.size() == 1 && extras.front().key == "karaoke-payload" && extras.front().value == "retained syllable payload", "Karaoke syllable lost unrelated extradata or inherited a fold marker");
+	}
+	Require(std::ranges::none_of(after, [&](auto const& line) { return line.id == original[1].id || line.id == original[4].id; }), "Karaoke split left a replaced source in the document");
+	Bookmark(model, 1, {1, 2, 5, 6});
+	auto const groups = model.FoldGroups();
+	Require(groups.size() == 1 && groups[0].start == 0 && groups[0].end == 3 && groups[0].collapsed && model.ReadOnlyFile()->GetScriptInfo("UnknownField") == "retained" && model.ReadOnlyFile()->GetStyles() == std::vector<std::string>{"Default", "StyleA", "StyleB"}, "Karaoke replacement changed retained fold boundaries, script metadata or styles");
+	model.SaveAs("karaoke-split.ass");
+	SubtitleDocument disk;
+	disk.Load("karaoke-split.ass");
+	auto persisted = Lines(disk);
+	Require(persisted.size() == after.size(), "Saved karaoke replacement changed event count");
+	for (std::size_t row = 0; row < persisted.size(); ++row)
+		persisted[row].id = after[row].id;
+	Require(persisted == after && disk.FoldGroups().size() == 1 && disk.FoldGroups()[0].start == 0 && disk.FoldGroups()[0].end == 3 && disk.FoldGroups()[0].collapsed && !model.IsModified(), "Karaoke replacement did not persist exact fields, fold state or save checkpoint");
+	Require(model.Undo() && Lines(model) == original && model.IsModified() && !model.CanUndo(), "Karaoke Undo did not restore all original identities/content in one step");
+	Bookmark(model, 5, {0, 1, 2, 4}, caret);
+	Require(model.Redo() && Lines(model) == after && !model.IsModified(), "Karaoke Redo did not restore generated identities or save checkpoint");
+	Bookmark(model, 1, {1, 2, 5, 6});
+	Pass("DocumentKaraokeSplitReplacesMixedHiddenSourcesPreservingFieldsFoldsAndHistory");
+
+	SubtitleDocument boundaries;
+	boundaries.Load("row-karaoke-boundary-fold.ass");
+	auto const boundary_original = Lines(boundaries);
+	Require(boundaries.ApplyVisualSelection({0, 1, 2}, 1), "Could not select complete karaoke source fold");
+	Require(boundaries.SplitSelectedLinesByKaraoke(), "Karaoke split refused a complete selected fold");
+	auto const boundary_after = Lines(boundaries);
+	std::array<std::string, 6> const boundary_texts{"left", "right", "{\\b1}\xE7\x8C\xAB\xF0\x9F\x99\x82", "{\\i1}e\xCC\x81", "a", "b"};
+	constexpr std::array boundary_starts{3000, 3100, 1000, 1200, 3000, 3100};
+	constexpr std::array boundary_ends{3100, 8000, 1200, 6000, 3100, 5000};
+	Require(boundary_after.size() == 9 && boundaries.FoldGroups().empty(), "Complete karaoke replacement cloned source fold boundaries or left an orphan group");
+	for (int row = 0; row < 6; ++row) {
+		auto expected = boundary_original[row / 2];
+		expected.id = boundary_after[row].id;
+		expected.text = boundary_texts[row];
+		expected.start = boundary_starts[row];
+		expected.end = boundary_ends[row];
+		Require(boundary_after[row] == expected && std::ranges::none_of(boundary_original, [&](auto const& line) { return line.id == expected.id; }), "Complete karaoke replacement lost literal syllable fields or reused source IDs");
+		auto const extras = boundaries.ReadOnlyFile()->GetExtradata(std::next(boundaries.ReadOnlyFile()->Events.begin(), row)->ExtradataIds);
+		Require(extras.size() == 1 && extras.front().key == "karaoke-payload", "Complete karaoke replacement copied fold markers into generated syllables");
+	}
+	Require(std::vector<LineState>(boundary_after.begin() + 6, boundary_after.end()) == std::vector<LineState>(boundary_original.begin() + 3, boundary_original.end()), "Complete karaoke replacement changed unselected rows");
+	Bookmark(boundaries, 0, {0, 1, 2, 3, 4, 5});
+	Require(boundaries.Undo() && Lines(boundaries) == boundary_original && boundaries.FoldGroups().size() == 1 && boundaries.Redo() && Lines(boundaries) == boundary_after && boundaries.FoldGroups().empty(), "Karaoke boundary replacement did not restore original fold/IDs through Undo/Redo");
+	Pass("DocumentKaraokeSplitRemovesReplacedFoldBoundariesWithoutCopyingMarkers");
+
+	SubtitleDocument preview;
+	preview.Load("row-karaoke-fold.ass");
+	Require(preview.ApplyVisualSelection({1}, 1), "Could not select the karaoke source for rendered font preview");
+	auto const pristine = Lines(preview);
+	FontFamilySelectionModel const families;
+	FontFaceDialogSelection const font{.face_name = "PreviewOnly", .point_size = 47, .face_modified = true};
+	Require(preview.BeginFontPreview() && preview.PreviewFontSelection(font, families) && Lines(preview) != pristine && preview.ActiveText().find("PreviewOnly") != std::string::npos && !preview.IsModified() && !preview.CanUndo(), "Karaoke preview fixture did not publish transient font tags without history");
+	auto const committed = preview.CommittedRevision();
+	Require(preview.SplitSelectedLinesByKaraoke() && preview.CommittedRevision() == committed + 1, "Karaoke preview replacement did not create exactly one permanent transaction");
+	auto const preview_after = Lines(preview);
+	auto expected_preview = pristine;
+	auto first = pristine[1], second = pristine[1];
+	first.id = preview_after.at(1).id;
+	first.end = 1200;
+	first.text = "{\\b1}\xE7\x8C\xAB\xF0\x9F\x99\x82";
+	second.id = preview_after.at(2).id;
+	second.start = 1200;
+	second.text = "{\\i1}e\xCC\x81";
+	expected_preview[1] = first;
+	expected_preview.insert(expected_preview.begin() + 2, second);
+	Require(preview_after == expected_preview, "Karaoke replacement committed transient font preview tags instead of pristine syllable text");
+	Bookmark(preview, 1, {1, 2});
+	preview.CancelFontPreview();
+	Require(Lines(preview) == preview_after && preview.Undo() && Lines(preview) == pristine && !preview.CanUndo() && !preview.IsModified(), "Karaoke preview retirement retained stale source ownership or created preview history");
+	Bookmark(preview, 1, {1});
+	Require(preview.Redo() && Lines(preview) == preview_after, "Karaoke preview replacement Redo restored transient font tags");
+	Pass("DocumentKaraokeSplitRetiresRenderedPreviewWithoutPersistingTransientTags");
+}
+
 void DocumentOpsSmoke::ModelCursorSplit() {
 	constexpr std::array modes{SubtitleCursorSplitMode::Estimate, SubtitleCursorSplitMode::Preserve, SubtitleCursorSplitMode::Video};
 	for (auto mode : modes) {
@@ -2009,6 +2152,7 @@ void DocumentOpsSmoke::Run() {
 			ModelSwap();
 			ModelSelectAll();
 			ModelWhitespaceSplit();
+			ModelKaraokeSplit();
 			ModelCursorSplit();
 			ModelFrameSplit();
 			RowMenuAndGuards();

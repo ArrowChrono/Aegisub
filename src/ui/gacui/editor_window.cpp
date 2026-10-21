@@ -618,6 +618,16 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		SetCommandDisplayName(spec.name, Tr(spec.label));
 		commands.at(spec.name).enabled = [this, mode = spec.mode] { return CanSplitLineAtCursor(mode); };
 	}
+	if (!mounts.grid) {
+		auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+		item->SetText(Tr("Split Lines (by karaoke)"));
+		row_items()->GetToolstripItems().Add(item);
+		BindCommand("edit/line/split/by_karaoke", item, [this] { SplitSelectedLinesByKaraoke(); }, true);
+	}
+	else
+		RegisterCommand("edit/line/split/by_karaoke", nullptr, [this] { SplitSelectedLinesByKaraoke(); }, true);
+	SetCommandDisplayName("edit/line/split/by_karaoke", Tr("Split Lines (by karaoke)"));
+	commands.at("edit/line/split/by_karaoke").enabled = [this] { return CanSplitSelectedLinesByKaraoke(); };
 	auto *frame_split_predecessor = GetButton(EditorAction::Duplicate);
 	for (auto const& spec : FrameSplitCommands) {
 		if (!mounts.grid) {
@@ -2654,6 +2664,22 @@ bool EditorWindow::SplitSelectedLinesByWhitespace() {
 	return true;
 }
 
+bool EditorWindow::CanSplitSelectedLinesByKaraoke() const {
+	return !loader.IsLoading() && !CommandsBlocked() && !HasPendingEdits() && document.HasDocument() &&
+		   document.ActiveLine() && !document.SelectedRows().empty();
+}
+
+bool EditorWindow::SplitSelectedLinesByKaraoke() {
+	if (!CanSplitSelectedLinesByKaraoke())
+		return false;
+	document.SetTextSelection(CaptureTextSelection());
+	if (!document.SplitSelectedLinesByKaraoke())
+		return false;
+	SetActivity(Tr("Split Lines (by karaoke)"));
+	RefreshRows(true);
+	return true;
+}
+
 bool EditorWindow::CanSplitLineAtCursor(SubtitleCursorSplitMode mode) const {
 	if (loader.IsLoading() || CommandsBlocked() || HasPendingEdits() || !document.HasDocument() ||
 		!document.ActiveLine() || document.SelectedRows().empty())
@@ -3734,6 +3760,8 @@ void EditorWindow::NotifyCommandChanged() {
 	if (!activation.IsActive())
 		return;
 	RefreshVideoCommandState();
+	if (auto command = commands.find("edit/line/split/by_karaoke"); command != commands.end() && command->second.button)
+		command->second.button->SetEnabled(CanSplitSelectedLinesByKaraoke());
 	if (command_changed)
 		command_changed();
 	RefreshCommandButtons();

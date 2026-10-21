@@ -44,6 +44,7 @@ struct DeleteLinesResult {
 [[nodiscard]] DeleteLinesResult DeleteSelectedLines(EntryList<AssDialogue>& events, std::set<AssDialogue *> const& selection);
 
 std::unique_ptr<AssDialogue> CreateLineAtVideoTime(AssDialogue const& active_line, int video_ms, int default_duration);
+[[nodiscard]] std::vector<std::unique_ptr<AssDialogue>> CreateKaraokeSplitLines(AssFile const& file, AssDialogue const& source);
 std::unique_ptr<AssDialogue> CreateLineAfterActive(AssDialogue const& active_line, EntryList<AssDialogue>& events, int default_duration);
 std::unique_ptr<AssDialogue> CreateLineBeforeActive(AssDialogue const& active_line, EntryList<AssDialogue>& events, int default_duration);
 LineSelectionResult SelectMatchingLines(EntryList<AssDialogue>& events, std::function<bool(AssDialogue const&)> const& predicate);

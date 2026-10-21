@@ -376,6 +376,7 @@ class SubtitleDocument {
 	[[nodiscard]] bool CanAdjoinSelection() const;
 	bool AdjoinSelection(bool set_start);
 	bool SplitSelectedLinesByWhitespace();
+	bool SplitSelectedLinesByKaraoke();
 	bool SplitLineAtCursor(SubtitleCursorSplitMode mode, std::optional<int> video_split_ms = {});
 	// Clipboard transport belongs to the host. Copy has no history/content
 	// effects; Paste inserts before active, or at end of a loaded empty file.

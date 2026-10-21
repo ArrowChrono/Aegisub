@@ -1,6 +1,7 @@
 #include "subtitle_editor_ops.h"
 
 #include "ass_dialogue.h"
+#include "ass_karaoke.h"
 #include "subtitle_grid_folding.h"
 
 #include <algorithm>
@@ -103,6 +104,24 @@ std::unique_ptr<AssDialogue> CreateLineAtVideoTime(AssDialogue const& active_lin
 	line->End = video_ms + default_duration;
 	line->Style = active_line.Style;
 	return line;
+}
+
+std::vector<std::unique_ptr<AssDialogue>> CreateKaraokeSplitLines(AssFile const& file, AssDialogue const& source) {
+	std::vector<std::unique_ptr<AssDialogue>> result;
+	AssKaraoke karaoke(&source);
+	if (karaoke.size() < 2)
+		return result;
+
+	result.reserve(karaoke.size());
+	for (auto const& syllable : karaoke) {
+		auto line = std::make_unique<AssDialogue>(source);
+		SubtitleGridFolding::StripMarkers(file, *line);
+		line->Start = syllable.start_time;
+		line->End = syllable.start_time + syllable.duration;
+		line->Text = syllable.GetText(false);
+		result.push_back(std::move(line));
+	}
+	return result;
 }
 
 std::unique_ptr<AssDialogue> CreateLineAfterActive(AssDialogue const& active_line, EntryList<AssDialogue>& events, int default_duration) {

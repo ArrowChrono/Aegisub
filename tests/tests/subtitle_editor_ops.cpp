@@ -461,3 +461,138 @@ TEST(subtitle_editor_ops, duplicate_propagates_callback_failure_with_inserted_co
 	EXPECT_EQ("first", inserted->Text.get());
 	EXPECT_EQ(1000, inserted->End.GetMillisecond());
 }
+
+TEST(subtitle_editor_ops, karaoke_split_noops_without_two_syllables_or_automatic_space_splitting) {
+	for (auto const& text : std::array<std::string, 5>{"", "plain words 東京 😀", "{\\k10}single syllable", "{\\K20}one", R"({\k0\kf0\ko0}plain)"}) {
+		DeleteFixture fixture;
+		auto *source = fixture.AddLine(text, 1000, 2000);
+		auto const original = source->GetEntryData();
+		auto const source_id = source->Id;
+
+		auto prepared = aegisub::subtitle_editor_ops::CreateKaraokeSplitLines(fixture.file, *source);
+
+		EXPECT_TRUE(prepared.empty());
+		EXPECT_EQ((std::vector<AssDialogue *>{source}), fixture.Rows());
+		EXPECT_EQ(source_id, source->Id);
+		EXPECT_EQ(original, source->GetEntryData());
+	}
+}
+
+TEST(subtitle_editor_ops, karaoke_split_prepares_normalized_fresh_clones_and_strips_only_fold_markers) {
+	DeleteFixture fixture;
+	auto *source = fixture.AddLine("{\\k10\\i1}café{\\K20}東京{\\kf30}😀{\\ko10}Ω", 1000, 2000);
+	auto *other = fixture.AddLine("unrelated", 3000, 4000);
+	source->Comment = true;
+	source->Layer = 7;
+	source->Margin = {11, 22, 33};
+	source->Style = "Alt Style";
+	source->Actor = "Speaker 東京";
+	source->Effect = "scroll up;20;30";
+	auto const foreign = fixture.file.AddExtradata("other", "retained Ω");
+	source->ExtradataIds = std::vector<uint32_t>{foreign};
+	fixture.file.Commit("setup", AssFile::COMMIT_DIAG_ADDREM);
+	ASSERT_TRUE(fixture.file.Folding().Create(fixture.file, 0, 1, true));
+	auto const original = source->GetEntryData();
+	auto const original_data = source->ExtradataIds.get();
+	auto const original_fold_id = fixture.file.Folding().Groups().at(0).id;
+
+	auto prepared = aegisub::subtitle_editor_ops::CreateKaraokeSplitLines(fixture.file, *source);
+
+	ASSERT_EQ(4U, prepared.size());
+	std::array<int, 4> const starts{1000, 1100, 1300, 1600};
+	std::array<int, 4> const ends{1100, 1300, 1600, 2000};
+	std::array<std::string, 4> const texts{"{\\i1}café", "東京", "😀", "Ω"};
+	std::set<int> identities{source->Id, other->Id};
+	for (std::size_t index = 0; index < prepared.size(); ++index) {
+		auto const& line = *prepared[index];
+		EXPECT_FALSE(line.is_linked());
+		EXPECT_TRUE(identities.insert(line.Id).second);
+		EXPECT_EQ(starts[index], line.Start.GetMillisecond());
+		EXPECT_EQ(ends[index], line.End.GetMillisecond());
+		EXPECT_EQ(texts[index], line.Text.get());
+		EXPECT_TRUE(line.Comment);
+		EXPECT_EQ(7, line.Layer);
+		EXPECT_EQ((std::array<int, 3>{11, 22, 33}), line.Margin);
+		EXPECT_EQ("Alt Style", line.Style.get());
+		EXPECT_EQ("Speaker 東京", line.Actor.get());
+		EXPECT_EQ("scroll up;20;30", line.Effect.get());
+		EXPECT_EQ((std::vector<uint32_t>{foreign}), line.ExtradataIds.get());
+		EXPECT_EQ(std::vector<std::string>{"retained Ω"}, fixture.Values(line, "other"));
+		EXPECT_TRUE(fixture.Values(line, "_aegi_folddata").empty());
+	}
+	EXPECT_EQ((std::vector<AssDialogue *>{source, other}), fixture.Rows());
+	EXPECT_EQ(original, source->GetEntryData());
+	EXPECT_EQ(original_data, source->ExtradataIds.get());
+	ASSERT_EQ(1U, fixture.file.Folding().Groups().size());
+	auto const& group = fixture.file.Folding().Groups().front();
+	EXPECT_EQ(original_fold_id, group.id);
+	EXPECT_EQ(0, group.start);
+	EXPECT_EQ(1, group.end);
+	EXPECT_TRUE(group.collapsed);
+}
+
+TEST(subtitle_editor_ops, karaoke_split_preserves_explicit_kt_gaps_and_overlaps) {
+	DeleteFixture fixture;
+	auto *source = fixture.AddLine(R"({\k10}A{\kt40\kf10}B{\kt20\ko20}C)", 1000, 2000);
+	auto const original = source->GetEntryData();
+
+	auto prepared = aegisub::subtitle_editor_ops::CreateKaraokeSplitLines(fixture.file, *source);
+
+	ASSERT_EQ(3U, prepared.size());
+	std::array<int, 3> const starts{1000, 1400, 1200};
+	std::array<int, 3> const ends{1100, 1500, 2000};
+	std::array<std::string, 3> const texts{"A", "B", "C"};
+	for (std::size_t index = 0; index < prepared.size(); ++index) {
+		EXPECT_EQ(starts[index], prepared[index]->Start.GetMillisecond());
+		EXPECT_EQ(ends[index], prepared[index]->End.GetMillisecond());
+		EXPECT_EQ(texts[index], prepared[index]->Text.get());
+	}
+	EXPECT_EQ((std::vector<AssDialogue *>{source}), fixture.Rows());
+	EXPECT_EQ(original, source->GetEntryData());
+}
+
+TEST(subtitle_editor_ops, karaoke_split_truncates_past_end_and_preserves_zero_duration_and_empty_syllables) {
+	struct Case {
+		std::string text;
+		int end;
+		std::array<int, 3> starts;
+		std::array<int, 3> ends;
+		std::array<std::string, 3> texts;
+	};
+	for (auto const& test : std::array{
+			 Case{.text = R"({\k10}A{\k30}B{\k20}C)", .end = 1250, .starts = {1000, 1100, 1250}, .ends = {1100, 1250, 1250}, .texts = {"A", "B", "C"}},
+			 Case{.text = R"({\k0}A{\k10}B{\k0})", .end = 1300, .starts = {1000, 1000, 1100}, .ends = {1000, 1100, 1300}, .texts = {"A", "B", ""}}}) {
+		DeleteFixture fixture;
+		auto *source = fixture.AddLine(test.text, 1000, test.end);
+		auto const original = source->GetEntryData();
+
+		auto prepared = aegisub::subtitle_editor_ops::CreateKaraokeSplitLines(fixture.file, *source);
+
+		ASSERT_EQ(3U, prepared.size());
+		for (std::size_t index = 0; index < prepared.size(); ++index) {
+			EXPECT_EQ(test.starts[index], prepared[index]->Start.GetMillisecond());
+			EXPECT_EQ(test.ends[index], prepared[index]->End.GetMillisecond());
+			EXPECT_EQ(test.texts[index], prepared[index]->Text.get());
+		}
+		EXPECT_EQ((std::vector<AssDialogue *>{source}), fixture.Rows());
+		EXPECT_EQ(original, source->GetEntryData());
+	}
+}
+
+TEST(subtitle_editor_ops, karaoke_split_preserves_override_comment_drawing_and_utf8_positions) {
+	DeleteFixture fixture;
+	auto *source = fixture.AddLine("{\\k10}é{\\i1}日{note}{\\p1}m 0 0 l 5 5{\\p0}{\\k20}😀{\\b1}Ω", 1000, 2000);
+	auto const original = source->GetEntryData();
+
+	auto prepared = aegisub::subtitle_editor_ops::CreateKaraokeSplitLines(fixture.file, *source);
+
+	ASSERT_EQ(2U, prepared.size());
+	EXPECT_EQ(1000, prepared[0]->Start.GetMillisecond());
+	EXPECT_EQ(1100, prepared[0]->End.GetMillisecond());
+	EXPECT_EQ("é{\\i1}日{note}{\\p1}m 0 0 l 5 5{\\p0}", prepared[0]->Text.get());
+	EXPECT_EQ(1100, prepared[1]->Start.GetMillisecond());
+	EXPECT_EQ(2000, prepared[1]->End.GetMillisecond());
+	EXPECT_EQ("😀{\\b1}Ω", prepared[1]->Text.get());
+	EXPECT_EQ((std::vector<AssDialogue *>{source}), fixture.Rows());
+	EXPECT_EQ(original, source->GetEntryData());
+}

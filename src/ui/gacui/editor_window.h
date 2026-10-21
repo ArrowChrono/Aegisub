@@ -504,6 +504,8 @@ class EditorWindow {
 	bool AdjoinSelection(bool set_start);
 	bool SwapSelectedLines();
 	bool SplitSelectedLinesByWhitespace();
+	[[nodiscard]] bool CanSplitSelectedLinesByKaraoke() const;
+	bool SplitSelectedLinesByKaraoke();
 	[[nodiscard]] bool CanSplitLineAtCursor(SubtitleCursorSplitMode mode) const;
 	bool SplitLineAtCursor(SubtitleCursorSplitMode mode);
 	[[nodiscard]] bool CanSplitSelectedLinesAtFrame() const;

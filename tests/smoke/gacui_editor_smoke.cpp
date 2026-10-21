@@ -161,6 +161,29 @@ Dialogue: 0,0:00:07.00,0:00:08.00,Default,,0000,0000,0000,,Third row
 	Require(static_cast<bool>(out), "Could not create the style toggle fixture");
 }
 
+void WriteKaraokeEditorFixture() {
+	std::ofstream out("karaoke-editor.ass", std::ios::binary);
+	out << R"ASS([Script Info]
+ScriptType: v4.00+
+UnknownField: retained karaoke metadata
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1
+
+[Aegisub Extradata]
+Data: 0,editor.karaoke,epayload
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 3,0:00:01.00,0:00:04.00,Default,語り手,0011,0022,0033,review,{=0}{\i1\k50}甲🌏{\k100}乙é{\ko50}尾
+Comment: 0,0:00:05.00,0:00:06.00,Default,,0000,0000,0000,,kept comment
+Comment: 7,0:00:07.00,0:00:08.00,Default,歌い手,0044,0055,0066,chant,{\kt20\K30}日本{\kf20}語
+Dialogue: 0,0:00:09.00,0:00:10.00,Default,,0000,0000,0000,,{\k10}single syllable
+)ASS";
+	Require(static_cast<bool>(out), "Could not create the karaoke editor fixture");
+}
+
 void RequireBookmark(SubtitleDocument const& document, SubtitleTextSelection expected) {
 	auto actual = document.TextSelection();
 	Require(actual.insertion_point == expected.insertion_point && actual.selection_start == expected.selection_start && actual.selection_end == expected.selection_end,
@@ -1997,6 +2020,153 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorFrameSplitRequiresPresentedFrameBeforeMutation");
 	}
 
+	void EditorKaraokeSplitReplacesSelectedSourcesAndRestoresNativeHistory() {
+		auto *rows = dynamic_cast<GuiToolstripButton *>(editor->GetButton(EditorAction::Rows));
+		Require(rows && rows->GetToolstripSubMenu(), "Karaoke fallback has no row menu");
+		auto const& items = rows->GetToolstripSubMenu()->GetToolstripItems();
+		auto const cursor_index = items.IndexOf(editor->GetCommandButton("edit/line/split/video"));
+		Require(cursor_index >= 0 && items.IndexOf(editor->GetCommandButton("edit/line/split/by_karaoke")) == cursor_index + 1,
+				"Karaoke fallback did not follow the existing cursor-split group");
+		WriteKaraokeEditorFixture();
+		Open("karaoke-editor.ass");
+		PumpCompletion();
+		editor->SetDisplayedVideoCallback({});
+		Require(ui_document.ApplyAutomationSelection({0, 2, 3}, 1), "Cannot establish mixed karaoke selection with an active nonmember");
+		editor->RefreshAfterAutomation();
+		auto *body = editor->GetTextEditor();
+		body->SetCaret(TextPos(0, 8), TextPos(0, 2));
+		auto const entries = [&] {
+			std::vector<std::pair<int, std::string>> result;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				result.emplace_back(line.Id, line.GetEntryData());
+			return result;
+		};
+		auto const original = entries();
+		std::vector<AssDialogueBase> const sources(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+		Require(editor->CanSplitSelectedLinesByKaraoke() && editor->QueryCommand("edit/line/split/by_karaoke").enabled &&
+					editor->ExecuteCommand("edit/line/split/by_karaoke") && ui_document.RowCount() == 7 &&
+					ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>({0, 1, 2, 4, 5}),
+				"Karaoke command required video, split a no-op row or failed to activate/select generated replacements");
+		struct ExpectedSyllable {
+			int row;
+			int source;
+			int start;
+			int end;
+			char const *text;
+		};
+		std::vector<int> generated_ids;
+		for (auto const& expected : std::array{
+				 ExpectedSyllable{.row = 0, .source = 0, .start = 1000, .end = 1500, .text = R"({\i1}甲🌏)"},
+				 ExpectedSyllable{.row = 1, .source = 0, .start = 1500, .end = 2500, .text = "乙é"},
+				 ExpectedSyllable{.row = 2, .source = 0, .start = 2500, .end = 4000, .text = "尾"},
+				 ExpectedSyllable{.row = 4, .source = 2, .start = 7200, .end = 7500, .text = "日本"},
+				 ExpectedSyllable{.row = 5, .source = 2, .start = 7500, .end = 8000, .text = "語"}}) {
+			auto const& actual = *std::next(ui_document.ReadOnlyFile()->Events.begin(), expected.row);
+			auto wanted = sources[static_cast<std::size_t>(expected.source)];
+			wanted.Id = actual.Id;
+			wanted.Start = expected.start;
+			wanted.End = expected.end;
+			wanted.Text = expected.text;
+			Require(actual.GetEntryData() == AssDialogue(wanted).GetEntryData() &&
+						std::ranges::none_of(sources, [&](auto const& source) { return source.Id == actual.Id; }) &&
+						std::ranges::find(generated_ids, actual.Id) == generated_ids.end(),
+					"Karaoke replacement lost literal text/timing, copied metadata/extradata, or fresh unique identity");
+			generated_ids.push_back(actual.Id);
+		}
+		auto const split = entries();
+		Require(split[3] == original[1] && split[6] == original[3] &&
+					std::ranges::none_of(split, [&](auto const& line) { return line.first == original[0].first || line.first == original[2].first; }) &&
+					FromGac(body->GetText()) == R"({\i1}甲🌏)" && editor->GetTimingRange() == std::pair{1000, 1500} &&
+					body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, 0),
+				"Karaoke command retained a replaced source, changed a plain/single syllable row or projected stale native controls");
+		Click(EditorAction::Undo);
+		Require(entries() == original && !ui_document.IsModified() && ui_document.ActiveRow() == 1 &&
+					ui_document.SelectedRows() == std::vector<int>({0, 2, 3}) && FromGac(body->GetText()) == "kept comment" &&
+					body->GetCaretBegin() == TextPos(0, 8) && body->GetCaretEnd() == TextPos(0, 2),
+				"One karaoke Undo did not restore complete sources, saved checkpoint and native reverse selection");
+		Click(EditorAction::Redo);
+		Require(entries() == split && ui_document.ActiveLine()->Id == generated_ids.front() &&
+					ui_document.SelectedRows() == std::vector<int>({0, 1, 2, 4, 5}) &&
+					body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, 0),
+				"Karaoke Redo did not restore the same generated identities, selection and native bookmark");
+		Click(EditorAction::Undo);
+		Pass("EditorKaraokeSplitReplacesSelectedSourcesAndRestoresNativeHistory");
+	}
+
+	void EditorKaraokeSplitGuardsDraftsAndKeepsNoOpHistory() {
+		WriteKaraokeEditorFixture();
+		Open("karaoke-editor.ass");
+		WaitForCompletionPost();
+		Require(loader.IsLoading() && !editor->CanSplitSelectedLinesByKaraoke() && !editor->SplitSelectedLinesByKaraoke(),
+				"Karaoke split accepted a loader-owned document");
+		PumpCompletion();
+		editor->SetDisplayedVideoCallback({});
+		auto *body = editor->GetTextEditor();
+		body->SetCaret(TextPos(0, 12), TextPos(0, 5));
+		auto const entries = [&] {
+			std::vector<std::pair<int, std::string>> result;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				result.emplace_back(line.Id, line.GetEntryData());
+			return result;
+		};
+		auto const original = entries();
+		auto revision = ui_document.Revision();
+		auto const committed_revision = ui_document.CommittedRevision();
+		auto const undo = ui_document.CanUndo(), redo = ui_document.CanRedo();
+		auto const unchanged = [&] {
+			return entries() == original && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed_revision &&
+				   ui_document.CanUndo() == undo && ui_document.CanRedo() == redo && !ui_document.IsModified();
+		};
+		auto const denied = [&] {
+			auto const begin = body->GetCaretBegin(), end = body->GetCaretEnd();
+			auto const active = ui_document.ActiveRow();
+			auto const selected = ui_document.SelectedRows();
+			Require(!editor->CanSplitSelectedLinesByKaraoke() && !editor->QueryCommand("edit/line/split/by_karaoke").enabled &&
+						editor->ExecuteCommand("edit/line/split/by_karaoke") && !editor->SplitSelectedLinesByKaraoke() && unchanged() &&
+						ui_document.ActiveRow() == active && ui_document.SelectedRows() == selected &&
+						body->GetCaretBegin() == begin && body->GetCaretEnd() == end,
+					"A refused karaoke split changed source data/identity, selection, native bookmark or history");
+		};
+		editor->SetExternalCommandsBlocked([] { return true; });
+		denied();
+		editor->SetExternalCommandsBlocked({});
+		for (auto const& [control, value] : std::array{
+				 std::pair{editor->GetActorEditor(), ToGac("未確定 🌏")},
+				 std::pair{editor->GetEffectEditor(), ToGac("効果 é")},
+				 std::pair{editor->GetLayerEditor(), vl::WString(L"7")},
+				 std::pair{editor->GetMarginEditor(0), vl::WString(L"-")},
+				 std::pair{editor->GetStartEditor(), vl::WString(L"0:00:01.50")},
+				 std::pair{editor->GetStartEditor(), vl::WString(L"invalid")}}) {
+			auto const old = control->GetText();
+			control->LoadTextAndClearUndoRedo(value);
+			denied();
+			Require(control->GetText() == value, "Karaoke split discarded a pending metadata or timing field");
+			control->LoadTextAndClearUndoRedo(old);
+		}
+		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus karaoke split's incomplete Unicode case");
+		aegisub::gacui::smoke::OwnedKeyIo(*window).Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xD83D)));
+		denied();
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetStartEditor()->GetFocusableComposition()), "Cannot cancel karaoke split's incomplete Unicode case");
+		Require(ui_document.ApplyAutomationSelection({}, 0), "Cannot clear the karaoke selection");
+		editor->RefreshAfterAutomation();
+		revision = ui_document.Revision();
+		denied();
+		Require(ui_document.ApplyAutomationSelection({0}, -1), "Cannot clear the karaoke active row");
+		editor->RefreshAfterAutomation();
+		revision = ui_document.Revision();
+		denied();
+		Require(ui_document.ApplyAutomationSelection({1, 3}, 1), "Cannot select plain and single-syllable karaoke no-op sources");
+		editor->RefreshAfterAutomation();
+		revision = ui_document.Revision();
+		body->SetCaret(TextPos(0, 5), TextPos(0, 2));
+		Require(editor->CanSplitSelectedLinesByKaraoke() && editor->QueryCommand("edit/line/split/by_karaoke").enabled &&
+					!editor->SplitSelectedLinesByKaraoke() && editor->ExecuteCommand("edit/line/split/by_karaoke") && unchanged() &&
+					ui_document.ActiveRow() == 1 && ui_document.SelectedRows() == std::vector<int>({1, 3}) &&
+					FromGac(body->GetText()) == "kept comment" && body->GetCaretBegin() == TextPos(0, 5) && body->GetCaretEnd() == TextPos(0, 2),
+				"Karaoke availability parsed contents, or a no-op split committed history or changed source/selection/native input");
+		Pass("EditorKaraokeSplitGuardsDraftsAndKeepsNoOpHistory");
+	}
+
 	void EditorVideoTimeInsertRoutesUsePresentedVfrStartAndNativeHistory() {
 		using aegisub::gacui::DisplayedVideoFrame;
 		auto *rows = dynamic_cast<GuiToolstripButton *>(editor->GetButton(EditorAction::Rows));
@@ -2512,6 +2682,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorFrameSplitRequiresPresentedFrameBeforeMutation();
 				EditorVideoTimeInsertRoutesUsePresentedVfrStartAndNativeHistory();
 				EditorVideoTimeInsertGuardsPreserveDraftsSourceAndHistory();
+				EditorKaraokeSplitReplacesSelectedSourcesAndRestoresNativeHistory();
+				EditorKaraokeSplitGuardsDraftsAndKeepsNoOpHistory();
 				EditorEnterInBodyCreatesAndAdvances();
 				AssSyntaxProjectionPreservesDocumentAndRendersColors();
 				EditorColorButtonAppliesThroughThePicker();

@@ -278,6 +278,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuItemButton ref.Name="subtitleRecombine" Text-bind="self.Localize(&quot;Recombine Lines&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleSplitKaraoke" Text-bind="self.Localize(&quot;Split Lines (by karaoke)&quot;)" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleSwap" Text-bind="self.Localize(&quot;Swap Lines&quot;)" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleSelectAll" Text-bind="self.Localize(&quot;Select All&quot;)" Alt="A" AutoSelection="false" ShortcutText="Ctrl-A"/>
                     </att.SubMenu-set>

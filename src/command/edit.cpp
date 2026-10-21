@@ -35,7 +35,6 @@
 #include "../ass_compat.h"
 #include "../ass_file.h"
 #include "../ass_font_state.h"
-#include "../ass_karaoke.h"
 #include "../ass_style.h"
 #include "../ass_style_resolution.h"
 #include "../compat.h"
@@ -1553,26 +1552,15 @@ struct edit_line_split_by_karaoke final : public validate_sel_nonempty {
 		if (sel.empty()) return;
 
 		Selection new_sel;
-		AssKaraoke kara;
 
 		std::vector<std::unique_ptr<AssDialogue>> to_delete;
 		for (auto line : sel) {
-			kara.SetLine(line);
+			auto prepared = aegisub::subtitle_editor_ops::CreateKaraokeSplitLines(*core.ass, *line);
+			if (prepared.empty()) continue;
 
-			// If there aren't at least two tags there's nothing to split
-			if (kara.size() < 2) continue;
-
-			for (auto const& syl : kara) {
-				auto new_line = new AssDialogue(*line);
-				SubtitleGridFolding::StripMarkers(*core.ass, *new_line);
-
-				new_line->Start = syl.start_time;
-				new_line->End = syl.start_time + syl.duration;
-				new_line->Text = syl.GetText(false);
-
+			for (auto& new_line : prepared) {
 				core.ass->Events.insert(core.ass->iterator_to(*line), *new_line);
-
-				new_sel.insert(new_line);
+				new_sel.insert(new_line.release());
 			}
 
 			core.ass->Events.erase(core.ass->iterator_to(*line));
