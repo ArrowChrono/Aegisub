@@ -221,6 +221,7 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"grid/tags/hide", gridTagsHide},
 						 {"subtitle/new", fileNew},
 						 {"subtitle/open", fileOpen},
+						 {"subtitle/open/charset", fileUnbound0},
 						 {"subtitle/save", fileSave},
 						 {"subtitle/save/as", fileSaveAs},
 						 {"subtitle/properties", fileUnbound4},

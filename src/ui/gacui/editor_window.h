@@ -427,7 +427,7 @@ class EditorWindow {
 	SubtitleTextSelection CaptureTextSelection() const;
 	void RestoreTextSelection(SubtitleTextSelection const& selection);
 	bool ConfirmDiscardChanges(bool allow_save_while_loading = false);
-	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {});
+	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {}, SubtitleLoader::EncodingMode encoding_mode = SubtitleLoader::EncodingMode::FormatDefault);
 	SubtitleLoader::ChoiceSinkFactory LoadChoices();
 	SubtitleLoader::RunnerFactory LoadRunners();
 	bool SaveDocument(bool save_as);
@@ -503,8 +503,8 @@ class EditorWindow {
 	EditorWindow(EditorWindow const&) = delete;
 	EditorWindow& operator=(EditorWindow const&) = delete;
 
-	void Open();
-	void OpenPath(agi::fs::path path);
+	void Open(bool choose_encoding = false);
+	void OpenPath(agi::fs::path path, bool choose_encoding = false);
 	[[nodiscard]] TextImportOptionsDialog *GetTextImportOptionsDialog() const { return text_import_options.get(); }
 	[[nodiscard]] SingleChoiceDialog *GetLoadChoiceDialog() const { return load_choice.get(); }
 	void ShowAutosaveStatus(std::string const& message);

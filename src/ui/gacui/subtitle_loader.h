@@ -2,6 +2,7 @@
 
 #include "subtitle_document.h"
 
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -25,6 +26,8 @@ class SubtitleLoader {
 	std::jthread worker;
 
 	public:
+	enum class EncodingMode : std::uint8_t { FormatDefault,
+											 Prompt };
 	using Completion = std::function<void(SubtitleLoadResult)>;
 	using ChoiceSinkFactory = std::function<std::shared_ptr<agi::SingleChoiceInteractionSink>(std::stop_token)>;
 	using RunnerFactory = std::function<std::shared_ptr<agi::BackgroundRunnerFactory>(std::stop_token)>;
@@ -34,7 +37,7 @@ class SubtitleLoader {
 	SubtitleLoader(SubtitleLoader const&) = delete;
 	SubtitleLoader& operator=(SubtitleLoader const&) = delete;
 
-	void Start(agi::fs::path filename, Completion completion, SubtitleImportSettings settings = {}, ChoiceSinkFactory choices = {}, RunnerFactory runners = {});
+	void Start(agi::fs::path filename, Completion completion, SubtitleImportSettings settings = {}, ChoiceSinkFactory choices = {}, RunnerFactory runners = {}, EncodingMode encoding_mode = EncodingMode::FormatDefault);
 	void Cancel();
 	void CancelAndWait();
 	[[nodiscard]] bool IsLoading() const;

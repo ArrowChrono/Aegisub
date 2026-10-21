@@ -12,10 +12,11 @@
 - 验证 HWND 的归属不等于绑定 helper 用于 Resize/输入的 HWND。恢复后从实际 Controls 绑定并核对同一 owner；Resize 后重新取得同一窗口快照再验证几何、截图和输入，不拿旧树对比新像素，不靠容差或重试绕过观测错误。
 - 不从抽象按钮枚举猜测原生 child ID。核对当前平台的完整语义、控件集合、PID、owner 和 HWND；运行观察到的 ID 不应提升为跨平台常量。
 - E2E 的 worker 与 supervisor 是两个契约。执行前对齐 case、process phase、退出数量和共享校验入口；报告校验可用真实保留 artifacts 离线验证，但必须与新 native 运行区分。
-- 可滚动选项列表的窗口出现不等于 item 已 realize；在原有总截止时间内等待完整语义与祖先包含，再发布输入 targets，不能只等待标题。
+- 可滚动列表的标题、单个标签及正尺寸包含不等于 viewport 已排布；回收项可能暂时重叠在同一位置。须在原有截止时间内核对同一列表的实际可见行顺序、不重叠及祖先/native 裁剪，再发布 targets；截图前后的不同快照不能互证几何。
 - 配置接受、worker 快照和正常退出落盘是不同边界；用真实对话框及内容证明内存设置，用不同于初值的设置验证退出和重启持久化，不为测试添加即时 Flush。
-- `loading == false` 不等于完成 adoption 的所有 UI 发布；等待同一 source/revision/行身份的实际字段、模式、MRU 和 owner 门禁全部 ready，再作精确最终断言。ASS 序列化的 extradata 引用前缀不是可编辑 Text；完整事件/元数据与 native 编辑正文须有各自独立 oracle，不能删除元数据断言或随意剥离标签。
-- 测试对象也有契约：PowerShell 类型化参数与局部变量不能仅靠大小写区分；缓存序列化对象改字段后先更新缓存；精确写盘验证不能借用会 trim 的读取器。跨线程异常可被运行库复制，验证精确类型、消息和拥有的标记 payload，不用 exception_ptr 地址相等代表传播身份。时间值的隐式转换可能按 ASS 厘秒舍入，精确帧边界应读取原始毫秒，而非放宽独立 oracle。真实 UI fixture 应同时提供完整默认配置及其 Path 等 owner，不逐个补键或关闭备份来掩盖缺失依赖。
+- `loading == false` 不等于完成 adoption 的所有 UI 发布；等待同一 source/revision/行身份的实际字段、模式、旧 UI draft 清除、MRU 和 owner 门禁全部 ready，再作精确最终断言。ASS 序列化的 extradata 引用前缀不是可编辑 Text；完整事件/元数据与 native 编辑正文须有各自独立 oracle，不能删除元数据断言或随意剥离标签。
+- 测试对象也有契约：PowerShell 类型化参数与局部变量不能仅靠大小写区分；动态作用域中的场景局部变量也不能遮蔽共享 HTTP route、session、计时器等宿主状态；缓存序列化对象改字段后先更新缓存；精确写盘验证不能借用会 trim 的读取器。跨线程异常可被运行库复制，验证精确类型、消息和拥有的标记 payload，不用 exception_ptr 地址相等代表传播身份。时间值的隐式转换可能按 ASS 厘秒舍入，精确帧边界应读取原始毫秒，而非放宽独立 oracle。真实 UI fixture 应同时提供完整默认配置及其 Path 等 owner，不逐个补键或关闭备份来掩盖缺失依赖。
+- 显式字符集是单次读取策略，不等于改变自动检测、MRU、重启或保存编码；只向实际消费该参数的 reader 提供该入口。编码名是数据，选择请求的 title/message 则可能是 msgid 或已本地化文本，按既有请求契约在呈现层处理，不能统一二次翻译。错误字符集未必报错，应以确实不可转换的输入验证错误路径。
 - 保留全部失败、原始退出码、源码/二进制/配置绑定和实际覆盖。worker 成功、离线校验成功不等于原始 CTest 绿色；额外运行不重置已用预算，耗尽后须重新授权。
 
-具体证据与环境细节留在 [startup](../../docs/gacui-startup-intake.md)、[TXT](../../docs/gacui-txt-intake.md)、[MicroDVD](../../docs/gacui-microdvd-intake.md) 和 [Matroska](../../docs/gacui-matroska-intake.md) 记录；本文件只保存可复用规则，不保存机器路径、进程号或临时运行目录。
+具体证据与环境细节留在 [startup](../../docs/gacui-startup-intake.md)、[TXT](../../docs/gacui-txt-intake.md)、[MicroDVD](../../docs/gacui-microdvd-intake.md)、[Matroska](../../docs/gacui-matroska-intake.md) 和 [charset](../../docs/gacui-charset-intake.md) 记录；本文件只保存可复用规则，不保存机器路径、进程号或临时运行目录。

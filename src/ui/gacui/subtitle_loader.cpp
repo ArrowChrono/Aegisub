@@ -1,11 +1,15 @@
 #include "subtitle_loader.h"
+#include "charset_detect.h"
+#include "translation_service.h"
 
+#include <libaegisub/charset_conv.h>
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace aegisub::gacui {
 
@@ -22,9 +26,19 @@ SubtitleLoader::~SubtitleLoader() {
 	CancelAndWait();
 }
 
-void SubtitleLoader::Start(agi::fs::path filename, Completion completion, SubtitleImportSettings settings, ChoiceSinkFactory choices, RunnerFactory runners) {
+void SubtitleLoader::Start(agi::fs::path filename, Completion completion, SubtitleImportSettings settings, ChoiceSinkFactory choices, RunnerFactory runners, EncodingMode encoding_mode) {
 	if (state->loading)
 		throw std::logic_error("A subtitle file is already being loaded");
+	if (encoding_mode != EncodingMode::FormatDefault && encoding_mode != EncodingMode::Prompt)
+		throw std::invalid_argument("Unknown subtitle encoding mode");
+	std::vector<std::string> encoding_choices;
+	if (encoding_mode == EncodingMode::Prompt) {
+		if (!agi::fs::HasExtension(filename, "ass") && !agi::fs::HasExtension(filename, "ssa") && !agi::fs::HasExtension(filename, "srt"))
+			throw agi::InvalidInputException(_("Choose an ASS, SSA or SRT file for explicit character set import"));
+		encoding_choices = agi::charset::GetEncodingsList<std::vector<std::string>>();
+		if (encoding_choices.empty())
+			throw std::logic_error("No supported subtitle encodings are available");
+	}
 	settings.ValidateFor(filename);
 	if (agi::fs::HasExtension(filename, "txt") && !settings.text)
 		settings.text = CaptureTXTImportSettings();
@@ -34,11 +48,21 @@ void SubtitleLoader::Start(agi::fs::path filename, Completion completion, Subtit
 		settings.matroska = CaptureMKVImportSettings();
 	state->loading = true;
 	try {
-		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), settings = std::move(settings), choices = std::move(choices), runners = std::move(runners), weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
+		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), settings = std::move(settings), choices = std::move(choices), runners = std::move(runners), encoding_mode, encoding_choices = std::move(encoding_choices), weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
 			SubtitleLoadResult result;
 			try {
+				auto choice_sink = choices ? choices(stop) : nullptr;
+				auto encoding = agi::fs::HasExtension(filename, "srt") || agi::fs::HasExtension(filename, "txt") || agi::fs::HasExtension(filename, "sub") ? std::string{} : std::string{"UTF-8"};
+				if (encoding_mode == EncodingMode::Prompt) {
+					auto selected = CharSetDetect::PromptForEncodingChoice(encoding_choices, choice_sink);
+					if (!selected || selected->empty())
+						throw agi::UserCancelException("Cancelled encoding selection");
+					encoding = std::move(*selected);
+				}
+				if (stop.stop_requested())
+					throw agi::UserCancelException("Subtitle loading cancelled");
 				result.document = std::make_shared<SubtitleDocument>();
-				result.document->Load(filename, agi::fs::HasExtension(filename, "srt") || agi::fs::HasExtension(filename, "txt") || agi::fs::HasExtension(filename, "sub") ? "" : "UTF-8", stop, settings, choices ? choices(stop) : nullptr, runners ? runners(stop) : nullptr);
+				result.document->Load(filename, encoding, stop, settings, std::move(choice_sink), runners ? runners(stop) : nullptr);
 			}
 			catch (agi::UserCancelException const&) {
 				result.cancelled = true;

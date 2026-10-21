@@ -98,16 +98,17 @@ SingleChoiceDialog::SingleChoiceDialog(agi::SingleChoiceInteractionRequest const
 	: completed(std::move(completed)) {
 	auto layout = std::make_unique<ChoiceWindow>();
 	BindLocalization(*layout);
+	bool const charset_prompt = request.request_id == "charset_choice.detected_charsets";
 	auto const plan = single_choice_layout::PlanLayout(request.choices.size());
 	scrollable = plan.presentation == single_choice_layout::Presentation::ScrollableList;
 	choices = scrollable ? layout->listChoices : layout->radioChoices;
 	layout->radioChoices->SetVisible(!scrollable);
 	layout->listChoices->SetVisible(scrollable);
-	layout->message->SetText(ToWide(request.message));
+	layout->message->SetText(ToWide(charset_prompt ? _(request.message) : request.message));
 	accept = layout->accept;
 	cancel = layout->cancel;
 	window = std::move(layout);
-	window->SetText(ToWide(request.title));
+	window->SetText(ToWide(charset_prompt ? _(request.title) : request.title));
 	window->SetSizeBox(scrollable);
 
 	for (auto const& item : request.choices)

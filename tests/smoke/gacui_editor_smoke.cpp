@@ -5,6 +5,8 @@
 #include "ass_io_core.h"
 #include "ass_style.h"
 #include "ass_style_storage.h"
+#include "charset_choice.h"
+#include "translation_context_guard.h"
 #include "font_family_catalog_cache.h"
 #include "default_config.h"
 #include "options.h"
@@ -26,6 +28,7 @@
 #include "ui_services.h"
 
 #include <libaegisub/character_count.h>
+#include <libaegisub/charset_conv.h>
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
@@ -323,6 +326,62 @@ void RequireMatroskaAss(AssFile const& file) {
 		Require(style.GetEntryData() == AssStyle(styles[row++]).GetEntryData(), "Matroska ASS import changed embedded style fields");
 	Require(file.Extradata.size() == 1 && file.Extradata[0].id == 0 && file.Extradata[0].key == "intake.key" && file.Extradata[0].value == "payload",
 			"Matroska ASS import lost codec-private extradata values");
+}
+
+void RequireCharsetAss(AssFile const& file, bool ssa = false) {
+	std::array<std::string, 4> const events{
+		ssa ? R"(Dialogue: 0,0:00:01.23,0:00:03.45,Default,Narrateur,0011,0022,0033,review,{\i1}café €\Nfrançais “été”)" : R"(Dialogue: 3,0:00:01.23,0:00:03.45,Default,Narrateur,0011,0022,0033,review,{=0}{\i1}café €\Nfrançais “été”)",
+		ssa ? "Dialogue: 0,0:00:04.56,0:00:06.78,Review,Señor,0044,0055,0066,note,Español: niño, acción" : "Dialogue: 7,0:00:04.56,0:00:06.78,Review,Señor,0044,0055,0066,note,Español: niño, acción",
+		"Comment: 0,0:00:07.89,0:00:09.01,Default,,0000,0000,0000,,réservé comment",
+		ssa ? R"(Dialogue: 0,0:00:10.12,0:00:11.34,Review,Sänger,0077,0088,0099,carry,{\bord2}Grüße, Straße)" : R"(Dialogue: 2,0:00:10.12,0:00:11.34,Review,Sänger,0077,0088,0099,carry,{\bord2}Grüße, Straße)"};
+	std::array<int, 4> const starts{1230, 4560, 7890, 10120}, ends{3450, 6780, 9010, 11340};
+	Require(file.Events.size() == events.size(), "Explicit charset import changed its ASS/SSA event inventory");
+	std::size_t row = 0;
+	for (auto const& line : file.Events) {
+		Require(line.GetEntryData() == AssDialogue(events[row]).GetEntryData() && line.Start.GetMillisecond() == starts[row] &&
+					line.End.GetMillisecond() == ends[row],
+				"Explicit charset import changed literal ASS/SSA text, comment, metadata, extradata reference or time at row " + std::to_string(row));
+		++row;
+	}
+	Require(file.GetScriptInfo("Title") == (ssa ? "Legacy charset café €" : "Explicit charset café €") &&
+				file.GetScriptInfo("PlayResX") == (ssa ? "1024" : "1280") && file.GetScriptInfo("PlayResY") == (ssa ? "576" : "720") &&
+				file.GetScriptInfo("WrapStyle") == "2" && file.GetScriptInfo("UnknownField") == (ssa ? "retained SSA charset metadata" : "retained legacy charset metadata"),
+			"Explicit charset import changed decoded script metadata or resolution");
+	std::array<std::string, 2> const styles = ssa ? std::array<std::string, 2>{
+														"Style: Default,Arial,27,16777215,255,0,0,0,0,1,2,1,2,11,22,33,0,1",
+														"Style: Review,Tahoma,31,3351057,255,0,0,-1,0,1,3,2,8,44,55,66,0,1"}
+												  : std::array<std::string, 2>{"Style: Default,Arial,27,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,1,2,11,22,33,1", "Style: Review,Tahoma,31,&H00112233,&H000000FF,&H00000000,&H00000000,-1,0,0,0,110,95,1,0,1,3,2,8,44,55,66,1"};
+	Require(file.Styles.size() == styles.size(), "Explicit charset import changed its style inventory");
+	row = 0;
+	for (auto const& style : file.Styles)
+		Require(style.GetEntryData() == AssStyle(styles[row++], !ssa).GetEntryData(), "Explicit charset import changed complete decoded style fields");
+	if (ssa)
+		Require(file.Extradata.empty(), "Explicit SSA charset import invented ASS extradata");
+	else
+		Require(file.Extradata.size() == 1 && file.Extradata[0].id == 0 && file.Extradata[0].key == "charset.key" && file.Extradata[0].value == "payload-café" &&
+					file.GetScriptInfo("ScaledBorderAndShadow") == "yes",
+				"Explicit ASS charset import lost decoded extradata or border metadata");
+}
+
+void RequireCharsetSrt(AssFile const& file) {
+	std::array<std::string_view, 4> const text{R"(UTF16 日本語 😀\Nfrançais café €)", "Español: niño & literal {x}", "مرحبا tail", "Final UTF16 🌏, comma"};
+	std::array<int, 4> const starts{125, 2345, 6789, 10013}, ends{1875, 4567, 8901, 11237};
+	Require(file.Events.size() == text.size(), "Explicit charset SRT import changed its event inventory");
+	std::size_t row = 0;
+	for (auto const& line : file.Events) {
+		Require(line.Text.get() == text[row] && line.Start.GetMillisecond() == starts[row] && line.End.GetMillisecond() == ends[row] &&
+					!line.Comment && line.Layer == 0 && line.Style.get() == "Default" && line.Actor.get().empty() && line.Effect.get().empty() &&
+					line.Margin == std::array<int, 3>{0, 0, 0},
+				"Explicit charset SRT import changed independent multilingual text, exact milliseconds or metadata at row " + std::to_string(row));
+		++row;
+	}
+}
+
+int CharsetChoiceIndex(std::string const& name) {
+	auto const& choices = agi::charset::GetEncodingsList<std::vector<std::string>>();
+	auto const found = std::ranges::find(choices, name);
+	Require(found != choices.end(), "The linked charset provider does not support a required fixture encoding: " + name);
+	return static_cast<int>(std::distance(choices.begin(), found));
 }
 
 void WriteMicroDvdFixture(agi::fs::path const& path, bool embedded_fps = true) {
@@ -1151,6 +1210,56 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 					first.ActiveText() == "Independent Matroska owner edit" && !second.CanUndo() && !second.IsModified() && choice->requests.size() == 3,
 				"Matroska snapshot reuse aliased owner edits, retained stale events or overrode embedded ASS header data");
 		Pass("ModelMatroskaUtf8SnapshotOwnsResolutionAndCatalogContentsAcrossChoiceAndReuse");
+	}
+
+	void ModelCharsetExplicitDecodeAndConversionPreserveLiteralContent() {
+		agi::Options options("charset-model-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "charset-model-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		for (auto const *extension : {"ass", "ssa", "srt"}) {
+			bool const srt = std::string_view(extension) == "srt", ssa = std::string_view(extension) == "ssa";
+			auto const path = agi::fs::path(srt ? "charset-intake/utf16le-no-bom.srt" : "charset-intake/legacy-windows1252." + std::string(extension));
+			auto const bytes = ReadBytes(path);
+			SubtitleDocument document;
+			document.Load(path, srt ? "Unicode (UTF-16LE)" : "Western (Windows-1252)");
+			if (srt)
+				RequireCharsetSrt(*document.ReadOnlyFile());
+			else
+				RequireCharsetAss(*document.ReadOnlyFile(), ssa);
+			Require(document.Path() == path && document.CanSave() == !ssa && !document.IsModified() && !document.CanUndo() &&
+						!document.CanRedo() && document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0},
+					"Explicit decoding changed the source format's normal clean/save contract");
+			std::vector<AssDialogue> const expected(document.ReadOnlyFile()->Events.begin(), document.ReadOnlyFile()->Events.end());
+			auto const output = "charset-model-" + std::string(extension) + "-converted.ass";
+			document.SaveAs(output);
+			RequireAssConversionEventBytes(output, expected);
+			auto saved = ReadAssFileForCore(output, "UTF-8");
+			Require(saved.Events.size() == 4 && saved.Styles.size() == document.ReadOnlyFile()->Styles.size() &&
+						saved.Extradata.size() == document.ReadOnlyFile()->Extradata.size() && document.Path() == output && document.CanSave() &&
+						!document.IsModified() && ReadBytes(path) == bytes,
+					"Explicit charset ASS conversion lost inventory, changed original bytes or failed its checkpoint");
+			if (!srt)
+				RequireCharsetAss(saved, ssa);
+		}
+		SubtitleDocument retained;
+		retained.Load("charset-intake/source.ass");
+		Require(retained.ApplyText("Charset retained edit Ω😀"), "Could not prepare a retained charset owner");
+		auto const revision = retained.Revision();
+		auto const id = retained.ActiveLine()->Id;
+		bool bad_input = false;
+		try {
+			retained.Load("charset-intake/legacy-windows1252.ass", "English (US-ASCII)");
+		}
+		catch (agi::charset::BadInput const&) {
+			bad_input = true;
+		}
+		Require(bad_input && retained.Path() == "charset-intake/source.ass" && retained.Revision() == revision && retained.ActiveLine()->Id == id &&
+					retained.ActiveText() == "Charset retained edit Ω😀" && retained.IsModified() && retained.CanUndo(),
+				"A strict wrong-charset conversion did not surface BadInput or changed the retained document");
+		Pass("ModelCharsetAssSsaSrtExplicitDecodeConversionAndWrongEncodingPreserveContracts");
 	}
 
 	void ModelMicroDvdFpsChoicesCancellationAndSubDiscrimination() {
@@ -2403,6 +2512,218 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorMatroskaUtf8TrackAdoptsOwnDefaultsAndExactPacketMilliseconds");
 		editor->OpenPath(original_path);
 		PumpInteractiveCompletion();
+	}
+
+	void EditorCharsetCommandPickerCancelDoesNotLoad() {
+		agi::Options options("charset-picker-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "charset-picker-profile");
+		agi::MRUManager recent("charset-picker-mru.json", "{}");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto previous_open_path = std::exchange(dialogs->open_path, {});
+		auto restore = agi::make_scope_exit([&] {
+			config::opt = previous_options;
+			config::path = previous_paths;
+			config::mru = previous_mru;
+			dialogs->open_path = previous_open_path;
+		});
+		auto const path = ui_document.Path();
+		auto const revision = ui_document.Revision();
+		auto const requests = dialogs->open_requests;
+		Require(editor->ExecuteCommand("subtitle/open/charset"), "The explicit subtitle/open/charset command is not registered");
+		Require(editor->QueryCommand("subtitle/open/charset").exists && editor->QueryCommand("subtitle/open/charset").enabled &&
+					dialogs->open_requests == requests + 1 && !loader.IsLoading() &&
+					(!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) &&
+					ui_document.Path() == path && ui_document.Revision() == revision && dialogs->decisions.empty(),
+				"Cancelled explicit-charset file picker requested encoding, started loading or changed its owner");
+		Pass("EditorCharsetCommandPickerCancelDoesNotLoadOrRequestEncoding");
+		Require(OPT_GET("App/Auto/Backup")->GetBool() && config::path == &paths, "Explicit charset fixture must keep enabled source backup with its real Path owner");
+		auto const legacy_ass = agi::fs::path("charset-intake/legacy-windows1252.ass");
+		auto const legacy_ssa = agi::fs::path("charset-intake/legacy-windows1252.ssa");
+		auto const utf16_srt = agi::fs::path("charset-intake/utf16le-no-bom.srt");
+		auto const ass_bytes = ReadBytes(legacy_ass), ssa_bytes = ReadBytes(legacy_ssa), srt_bytes = ReadBytes(utf16_srt);
+		recent.Add("Subtitle", "charset-old-mru.ass");
+		auto const old_order = *recent.Get("Subtitle");
+		SetBody("Charset retained owner Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 6), TextPos(0, 1));
+		editor->GetStartEditor()->SetText(L"invalid charset timing");
+		auto const dirty_revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		auto expected_errors = errors.size();
+		std::vector<std::pair<int, std::string>> owned_rows;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			owned_rows.emplace_back(line.Id, line.GetEntryData());
+		options.Flush();
+		auto const initial_config = ReadBytes("charset-picker-options.json");
+		auto retained = [&] {
+			Require(ui_document.Path() == path && ui_document.Revision() == dirty_revision && ui_document.CommittedRevision() == committed &&
+						ui_document.IsModified() && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.SelectedRows() == selected &&
+						ui_document.ActiveRow() == active && editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid charset timing" &&
+						editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 6) && editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 1),
+					"Explicit charset intake changed the retained dirty owner, draft, native caret, selection or history");
+			RequireBookmark(ui_document, bookmark);
+			std::vector<std::pair<int, std::string>> actual;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				actual.emplace_back(line.Id, line.GetEntryData());
+			options.Flush();
+			Require(actual == owned_rows && *recent.Get("Subtitle") == old_order && ReadBytes(legacy_ass) == ass_bytes &&
+						ReadBytes(legacy_ssa) == ssa_bytes && ReadBytes(utf16_srt) == srt_bytes && errors.size() == expected_errors &&
+						ReadBytes("charset-picker-options.json") == initial_config,
+					"Unadopted charset intake changed row identities, MRU, source bytes, errors or full configuration");
+		};
+		auto begin_explicit = [&](agi::fs::path const& source, bool discard = true) {
+			dialogs->open_path = source;
+			if (discard)
+				dialogs->decisions.push_back(agi::InteractionResult::No);
+			Require(editor->ExecuteCommand("subtitle/open/charset"), "Explicit charset command disappeared during a continuous intake session");
+		};
+		auto require_dialog = [&] {
+			auto *dialog = editor->GetLoadChoiceDialog();
+			auto const& supported = agi::charset::GetEncodingsList<std::vector<std::string>>();
+			Require(dialog && dialog->IsOpen() && dialog->GetChoices()->GetItems().Count() == static_cast<vl::vint>(supported.size()) &&
+						dialog->GetChoices()->GetSelectedItemIndex() == 0 && dialog->GetChoices()->GetItems().Get(0)->GetText() == L"Local" &&
+						!editor->QueryCommand("subtitle/open/charset").enabled && !ClosingEvent(),
+					"Explicit charset dialog omitted supported encodings, lost Local default or released pending owner/shutdown gates");
+			for (std::size_t index = 0; index < supported.size(); ++index)
+				Require(dialog->GetChoices()->GetItems().Get(static_cast<vl::vint>(index))->GetText() == ToGac(supported[index]),
+						"Explicit charset dialog changed complete supported-list labels or order");
+			auto const separator = dialogs->last_open_wildcard.find('|');
+			Require(separator != std::string::npos && dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt",
+					"Explicit charset file picker advertised unsupported subtitle formats");
+		};
+
+		dialogs->open_path = legacy_ass;
+		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+		Require(editor->ExecuteCommand("subtitle/open/charset") && !loader.IsLoading() &&
+					(!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) && dialogs->decisions.empty(),
+				"Dirty Cancel started the explicit charset reader or opened its encoding prompt");
+		retained();
+		Pass("EditorCharsetDirtyCancelPreservesOwnerWithoutEncodingPrompt");
+		for (auto const *unsupported : {"txt-ui.txt", "ttxt-ui-v10.ttxt", "subtitle-intake/multi-ass-utf8.mkv"}) {
+			begin_explicit(unsupported);
+			Require(!loader.IsLoading() && (!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) &&
+						(!editor->GetTextImportOptionsDialog() || !editor->GetTextImportOptionsDialog()->IsOpen()) && errors.size() == expected_errors + 1,
+					"Unsupported explicit charset path requested text/track options, started loading or failed to report rejection");
+			++expected_errors;
+			retained();
+		}
+		Pass("EditorCharsetUnsupportedTxtTtxtAndMatroskaRejectBeforeAnyImportPrompt");
+
+		begin_explicit(legacy_ass);
+		PumpLoadChoiceOpen();
+		require_dialog();
+		auto const blocked_requests = dialogs->open_requests;
+		Require(editor->ExecuteCommand("subtitle/open/charset") && dialogs->open_requests == blocked_requests,
+				"A competing explicit charset command reopened the picker while the current choice owned the loader");
+		editor->OpenPath("viewport.ass");
+		retained();
+		CompleteLoadChoice(std::nullopt);
+		retained();
+		PumpInteractiveCompletion();
+		retained();
+		Pass("EditorCharsetChoiceCancelPreservesDirtyDraftCaretHistoryMruAndFullConfig");
+
+		begin_explicit(legacy_ass);
+		PumpLoadChoiceOpen();
+		auto *dialog = editor->GetLoadChoiceDialog();
+		auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		editor->CancelLoad();
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		PumpInteractiveCompletion();
+		Require(!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen(), "Cancel Load left the charset modal open after its waiting worker retired");
+		retained();
+		Pass("EditorCharsetCancelLoadReleasesWaitingWorkerAndModal");
+
+		begin_explicit(legacy_ass);
+		PumpLoadChoiceOpen();
+		CompleteLoadChoice(CharsetChoiceIndex("English (US-ASCII)"));
+		retained();
+		PumpInteractiveCompletion();
+		Require(errors.size() == expected_errors + 1 && !errors.back().empty(), "Wrong explicit ASCII choice did not surface one conversion error");
+		++expected_errors;
+		retained();
+		Pass("EditorCharsetConversionFailureRetainsDirtyOwnerAndReportsError");
+
+		begin_explicit(legacy_ass);
+		PumpLoadChoiceOpen();
+		require_dialog();
+		aegisub::gacui::smoke::CaptureWindow(*editor->GetLoadChoiceDialog()->GetWindow(), "editor-charset-choices.bmp");
+		CompleteLoadChoice(CharsetChoiceIndex("Western (Windows-1252)"));
+		retained();
+		PumpInteractiveCompletion();
+		RequireCharsetAss(*ui_document.ReadOnlyFile());
+		Require(ui_document.Path() == legacy_ass && ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() &&
+					!editor->HasDraft() && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{0} &&
+					editor->GetStartEditor()->GetText() == L"0:00:01.23" && editor->GetEndEditor()->GetText() == L"0:00:03.45" &&
+					*recent.Get("Subtitle") == std::vector<agi::fs::path>({legacy_ass, "charset-old-mru.ass"}) &&
+					ReadBytes(paths.Decode("?user/autoback") / "legacy-windows1252.ORIGINAL.ass") == ass_bytes && ReadBytes(legacy_ass) == ass_bytes,
+				"Selected ASS charset did not atomically adopt decoded content, normal precision/MRU or exact original-byte backup");
+		std::vector<AssDialogue> expected(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+		expected.front().Text = "Converted charset pending Ω😀";
+		expected.front().End = 3750;
+		SetBody("Converted charset pending Ω😀");
+		editor->GetEndEditor()->SetText(L"0:00:03.75");
+		dialogs->save_path = "charset-ui-converted.ass";
+		Click(EditorAction::SaveAs);
+		Require(ui_document.Path() == "charset-ui-converted.ass" && ui_document.CanSave() && !ui_document.IsModified() && !editor->HasDraft() &&
+					ReadBytes(legacy_ass) == ass_bytes,
+				"Explicit decoded ASS SaveAs failed to commit its draft or modified the legacy source");
+		RequireAssConversionEventBytes("charset-ui-converted.ass", expected);
+		Pass("EditorCharsetAcceptedAssAdoptsOnlyAtPublicationAndPreservesOriginalByteBackup");
+
+		begin_explicit(legacy_ssa, false);
+		PumpLoadChoiceOpen();
+		CompleteLoadChoice(CharsetChoiceIndex("Western (Windows-1252)"));
+		PumpInteractiveCompletion();
+		RequireCharsetAss(*ui_document.ReadOnlyFile(), true);
+		Require(ui_document.Path() == legacy_ssa && !ui_document.CanSave() && !ui_document.IsModified() &&
+					!std::filesystem::exists(paths.Decode("?user/autoback") / "legacy-windows1252.ORIGINAL.ssa") && ReadBytes(legacy_ssa) == ssa_bytes,
+				"Explicit SSA charset load changed its conversion-only contract, original bytes or writerless-source backup boundary");
+		begin_explicit(utf16_srt, false);
+		PumpLoadChoiceOpen();
+		CompleteLoadChoice(CharsetChoiceIndex("Unicode (UTF-16LE)"));
+		PumpInteractiveCompletion();
+		RequireCharsetSrt(*ui_document.ReadOnlyFile());
+		Require(ui_document.Path() == utf16_srt && ui_document.CanSave() && !ui_document.IsModified() && !editor->HasDraft() &&
+					editor->GetTimeDisplayMode() == SubtitleTimeDisplayMode::Exact && editor->GetStartEditor()->GetText() == L"0:00:00.125" &&
+					editor->GetEndEditor()->GetText() == L"0:00:01.875" && ReadBytes(legacy_ssa) == ssa_bytes && ReadBytes(utf16_srt) == srt_bytes,
+				"Explicit BOM-less UTF16LE SRT import lost literal text, raw milliseconds or source format boundaries");
+		std::vector<AssDialogue> const srt_expected(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+		dialogs->save_path = "charset-ui-srt-converted.ass";
+		Require(editor->Save(true) && ui_document.Path() == "charset-ui-srt-converted.ass" && ui_document.CanSave() && !ui_document.IsModified() &&
+					ReadBytes(utf16_srt) == srt_bytes,
+				"Explicit SRT decoding failed the requested ASS SaveAs or changed original UTF16 bytes");
+		RequireAssConversionEventBytes("charset-ui-srt-converted.ass", srt_expected);
+		Pass("EditorCharsetExplicitSsaAndBomlessUtf16SrtPreserveMetadataTimingAndConversion");
+
+		Open("charset-intake/utf8-bom.srt");
+		PumpInteractiveCompletion();
+		RequireCharsetSrt(*ui_document.ReadOnlyFile());
+		editor->OpenPath("charset-intake/source.ass");
+		PumpInteractiveCompletion();
+		RequireCharsetAss(*ui_document.ReadOnlyFile());
+		auto const recent_path = recent.GetEntry("Subtitle", 1);
+		Require(recent_path == "charset-intake/utf8-bom.srt", "Charset isolation sequence did not retain the intended ordinary Recent entry");
+		editor->OpenPath(recent_path);
+		PumpInteractiveCompletion();
+		RequireCharsetSrt(*ui_document.ReadOnlyFile());
+		options.Flush();
+		Require(ui_document.Path() == recent_path && (!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) &&
+					ReadBytes("charset-picker-options.json") == initial_config && errors.size() == expected_errors && dialogs->decisions.empty() &&
+					ReadBytes(legacy_ass) == ass_bytes && ReadBytes(legacy_ssa) == ssa_bytes && ReadBytes(utf16_srt) == srt_bytes,
+				"Explicit charset choice leaked into ordinary UTF8/BOM Open or Recent, persisted config, or changed source bytes");
+		editor->OpenPath(path);
+		PumpInteractiveCompletion();
+		Pass("EditorCharsetOverrideDoesNotLeakIntoOrdinaryOpenRecentOrConfiguration");
 	}
 
 	void PressArrow(GuiSinglelineTextBox *control, VKEY key) {
@@ -4255,6 +4576,150 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		}
 	}
 
+	void CharsetLoaderPromptUsesOwnedCompleteChoicesAndOneSelectedEncoding() {
+		agi::Options options("charset-loader-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "charset-loader-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		auto const& supported = agi::charset::GetEncodingsList<std::vector<std::string>>();
+		Require(!supported.empty() && supported.front() == "Local", "The supported charset provider lost its Local initial choice");
+		std::array<std::optional<int>, 5> const selections{
+			CharsetChoiceIndex("Western (Windows-1252)"), std::nullopt, -1, static_cast<int>(supported.size()), CharsetChoiceIndex("English (US-ASCII)")};
+		for (std::size_t partition = 0; partition < selections.size() + 1; ++partition) {
+			aegisub::gacui::SubtitleLoader intake;
+			auto choice = std::make_shared<ScriptedFpsChoice>();
+			choice->selection = partition < selections.size() ? selections[partition] : std::nullopt;
+			std::optional<aegisub::gacui::SubtitleLoadResult> result;
+			auto cleanup = agi::make_scope_exit([&] { intake.CancelAndWait(); });
+			auto complete = [&](auto value) {
+				Require(!result, "Explicit charset loader published duplicate completion");
+				result = std::move(value);
+			};
+			auto factory = [choice](std::stop_token const&) { return choice; };
+			bool const ordinary = partition == selections.size();
+			if (ordinary)
+				intake.Start("charset-intake/utf8-bom.srt", complete, {}, factory);
+			else
+				intake.Start("charset-intake/legacy-windows1252.ass", complete, {}, factory, {}, aegisub::gacui::SubtitleLoader::EncodingMode::Prompt);
+			auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (!result) {
+				std::deque<agi::dispatch::Thunk> callbacks;
+				{
+					std::unique_lock lock(pending_mutex);
+					Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }), "Explicit charset loader did not settle within its total deadline");
+					callbacks.swap(pending);
+				}
+				for (auto& callback : callbacks)
+					callback();
+				Require(std::chrono::steady_clock::now() <= deadline, "Charset completion callbacks exceeded their total deadline");
+			}
+			Require(!intake.IsLoading(), "Charset result did not retire its loader ownership");
+			if (ordinary) {
+				Require(choice->requests.empty() && result->document && !result->error && !result->cancelled,
+						"Format-default intake inherited the previous explicit encoding request or failed BOM detection");
+				RequireCharsetSrt(*result->document->ReadOnlyFile());
+				continue;
+			}
+			Require(choice->requests.size() == 1 && choice->requests.front().choices == supported && choice->requests.front().default_choice == 0 &&
+						choice->requests.front().request_id == "charset_choice.detected_charsets",
+					"Explicit charset loader omitted/reordered supported encodings, changed Local default/request identity or prompted twice");
+			if (partition == 0) {
+				Require(result->document && !result->error && !result->cancelled, "The selected explicit encoding did not produce a successful document");
+				RequireCharsetAss(*result->document->ReadOnlyFile());
+			}
+			else if (partition < 4)
+				Require(result->cancelled && !result->document && !result->error, "Null or invalid explicit charset selection became empty success or an unrelated load failure");
+			else {
+				Require(result->error && !result->cancelled && !result->document, "Wrong explicit ASCII encoding was adopted or confused with user cancellation");
+				bool bad_input = false;
+				try {
+					std::rethrow_exception(result->error);
+				}
+				catch (agi::charset::BadInput const&) {
+					bad_input = true;
+				}
+				Require(bad_input, "Wrong selected encoding did not preserve the strict conversion error type");
+			}
+		}
+		aegisub::gacui::SubtitleLoader unsupported;
+		auto choice = std::make_shared<ScriptedFpsChoice>();
+		RequireFailure([&] {
+			unsupported.Start("txt-ui.txt", [](auto const&) { throw std::runtime_error("Unsupported explicit charset load published a completion"); }, {}, [choice](std::stop_token const&) { return choice; }, {}, aegisub::gacui::SubtitleLoader::EncodingMode::Prompt);
+		},
+					   "Explicit charset loader accepted an unsupported format");
+		Require(!unsupported.IsLoading() && choice->requests.empty(), "Unsupported explicit charset format started a worker or requested encoding");
+		Pass("CharsetLoaderPromptPreservesCompleteChoicesCancellationErrorsAndFormatDefaultIsolation");
+	}
+
+	void CharsetChoiceDialogTranslatesPromptButPreservesEncodingLabels() {
+		class SentinelTranslation final : public TranslationService {
+			std::vector<std::string> const& encodings;
+
+			public:
+			explicit SentinelTranslation(std::vector<std::string> const& encodings) : encodings(encodings) {}
+			[[nodiscard]] std::string Translate(std::string const& msgid) const override {
+				if (msgid == "Choose character set")
+					return "Sentinel charset title Ω";
+				if (msgid == "Aegisub could not narrow down the character set to a single one.\nPlease pick one below:")
+					return "Sentinel charset message 日本語\nSélectionnez un encodage";
+				if (msgid == "Already localized title Ω" || msgid == "Already localized message 日本語")
+					return "Already localized request must not be translated again";
+				if (std::ranges::find(encodings, msgid) != encodings.end())
+					return "Encoding label must not be translated: " + msgid;
+				return msgid;
+			}
+			[[nodiscard]] std::string TranslatePlural(std::string const& singular, std::string const& plural, unsigned long count) const override {
+				return count == 1 ? singular : plural;
+			}
+		};
+		auto const& encodings = agi::charset::GetEncodingsList<std::vector<std::string>>();
+		auto const request = aegisub::charset_choice::BuildRequest(encodings);
+		SentinelTranslation translation(encodings);
+		auto const *previous_override = TranslationContext::CurrentThreadServiceOverride();
+		bool completed = false;
+		auto count_labels = [](GuiControl *root, vl::WString const& text) {
+			int matches = 0;
+			std::vector<GuiControl *> pending{root};
+			while (!pending.empty()) {
+				auto *control = pending.back();
+				pending.pop_back();
+				if (auto *label = dynamic_cast<GuiLabel *>(control))
+					matches += label->GetText() == text;
+				for (vl::vint child = 0; child < control->GetChildrenCount(); ++child)
+					pending.push_back(control->GetChild(child));
+			}
+			return matches;
+		};
+		{
+			TranslationContextGuard guard(&translation);
+			aegisub::gacui::SingleChoiceDialog dialog(request, [&](std::optional<int>) { completed = true; });
+			Require(dialog.GetWindow()->GetText() == L"Sentinel charset title Ω", "Charset dialog displayed untranslated shared prompt title");
+			Require(count_labels(dialog.GetWindow(), L"Sentinel charset message 日本語\nSélectionnez un encodage") == 1 &&
+						count_labels(dialog.GetWindow(), ToGac(request.message)) == 0,
+					"Charset dialog did not show exactly one translated message label instead of its raw msgid");
+			Require(dialog.GetChoices()->GetItems().Count() == static_cast<vl::vint>(encodings.size()) && dialog.GetChoices()->GetSelectedItemIndex() == 0,
+					"Localized charset dialog changed its full encoding inventory or Local default selection");
+			for (std::size_t index = 0; index < encodings.size(); ++index)
+				Require(dialog.GetChoices()->GetItems().Get(static_cast<vl::vint>(index))->GetText() == ToGac(encodings[index]),
+						"Charset adapter translated an encoding data label instead of only UI message IDs");
+			agi::SingleChoiceInteractionRequest const localized{
+				.title = "Already localized title Ω",
+				.message = "Already localized message 日本語",
+				.choices = {"From video (20)"},
+				.request_id = "subtitle_fps_choice.selection"};
+			aegisub::gacui::SingleChoiceDialog other(localized, [&](std::optional<int>) { completed = true; });
+			Require(other.GetWindow()->GetText() == L"Already localized title Ω" &&
+						count_labels(other.GetWindow(), L"Already localized message 日本語") == 1 &&
+						other.GetChoices()->GetItems().Count() == 1 && other.GetChoices()->GetItems().Get(0)->GetText() == L"From video (20)",
+					"Charset localization changed an already localized non-charset request or formatted choice label");
+		}
+		Require(!completed && TranslationContext::CurrentThreadServiceOverride() == previous_override,
+				"Unshown charset dialog completed a selection or leaked the temporary translation context");
+		Pass("CharsetChoiceDialogTranslatesSharedPromptWithoutTranslatingEncodingLabels");
+	}
+
 	void MatroskaLoaderAcceptedExtractionCancellationNeverPublishes() {
 		class EntryCancelFactory final : public agi::BackgroundRunnerFactory {
 			class Runner final : public agi::BackgroundRunner {
@@ -4330,6 +4795,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		dispatch_initialized = true;
 		WorkerChoiceFailuresAndQueuedCancellationSettleWithoutUi();
 		MatroskaLoaderAcceptedExtractionCancellationNeverPublishes();
+		CharsetLoaderPromptUsesOwnedCompleteChoicesAndOneSelectedEncoding();
+		CharsetChoiceDialogTranslatesPromptButPreservesEncodingLabels();
 		ui_timers = aegisub::gacui::CreateUiTimerHost([this](std::exception_ptr const& error) { ReportError(error); });
 		InstallUiTimerHost(ui_timers);
 		window = std::make_unique<GuiWindow>(vl::presentation::theme::ThemeName::Window);
@@ -4350,6 +4817,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorTxtOptionsCancelAndAcceptPreserveOwnerUntilAdoption();
 				EditorMicroDvdChoicesPreserveOwnerAndCancelWaitingWorker();
 				EditorMatroskaChoicesPreserveOwnerUntilExtractionAdoption();
+				EditorCharsetCommandPickerCancelDoesNotLoad();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();
@@ -4427,6 +4895,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		ModelMatroskaTrackChoicesAndSingletonAliases();
 		ModelMatroskaCancelledInvalidAndUnreadableInputsPreserveOwner();
 		ModelMatroskaUtf8SnapshotOwnsCatalogAcrossChoiceAndReuse();
+		ModelCharsetExplicitDecodeAndConversionPreserveLiteralContent();
 		ModelColorOverrideWritesColorAlphaAndCaret();
 		RunEditorWindow();
 		report << "STATUS passed\n"

@@ -47,6 +47,7 @@ if (!$Worker) {
     }
     if ($Suite -eq 'editor') {
         Copy-Item -LiteralPath 'tests/fixtures/subtitle-intake' -Destination (Join-Path $RunDirectory 'subtitle-intake') -Recurse
+        Copy-Item -LiteralPath 'tests/fixtures/charset-intake' -Destination (Join-Path $RunDirectory 'charset-intake') -Recurse
     }
     if ($ExpectBackendFailure) {
         $isolatedRuntime = Join-Path $RunDirectory 'runtime-without-libplacebo'
@@ -400,6 +401,7 @@ try {
         'PASS ModelMatroskaOrderedTrackChoiceAndSingleTrackAliasesUseLiteralContent',
         'PASS ModelMatroskaCancelledInvalidNoTextAndCorruptInputsNeverAdoptEmptyOwner',
         'PASS ModelMatroskaUtf8SnapshotOwnsResolutionAndCatalogContentsAcrossChoiceAndReuse',
+        'PASS ModelCharsetAssSsaSrtExplicitDecodeConversionAndWrongEncodingPreserveContracts',
         'PASS ModelFontOverridePreservesMultiRowUnicodeRangeAndHistory',
         'PASS ModelColorOverrideWritesColorAlphaAndCaret',
         'PASS WorkerChoiceHandlerFailureReturnsExactExceptionToWaitingWorker',
@@ -408,6 +410,8 @@ try {
         'PASS WorkerChoiceLateHandlerFailureSurfacesAfterWorkerCancellation',
         'PASS WorkerChoiceSettledHandlerErrorWinsOverLaterStop',
         'PASS MatroskaLoaderAcceptedExtractionEntryCancelSettlesWithoutDocumentPublication',
+        'PASS CharsetLoaderPromptPreservesCompleteChoicesCancellationErrorsAndFormatDefaultIsolation',
+        'PASS CharsetChoiceDialogTranslatesSharedPromptWithoutTranslatingEncodingLabels',
         'PASS AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges',
         'PASS EditorApplyRefreshesRealizedCellsWithoutJumpingViewport',
         'PASS EditorControlsApplyUndoRedoSaveFullUnicodeText',
@@ -437,6 +441,15 @@ try {
         'PASS EditorMatroskaAcceptedAssTrackPublishesOnlyAfterExtractionAdoption',
         'PASS EditorMatroskaSaveCommitsDraftThroughExplicitAssConversion',
         'PASS EditorMatroskaUtf8TrackAdoptsOwnDefaultsAndExactPacketMilliseconds',
+        'PASS EditorCharsetCommandPickerCancelDoesNotLoadOrRequestEncoding',
+        'PASS EditorCharsetDirtyCancelPreservesOwnerWithoutEncodingPrompt',
+        'PASS EditorCharsetUnsupportedTxtTtxtAndMatroskaRejectBeforeAnyImportPrompt',
+        'PASS EditorCharsetChoiceCancelPreservesDirtyDraftCaretHistoryMruAndFullConfig',
+        'PASS EditorCharsetCancelLoadReleasesWaitingWorkerAndModal',
+        'PASS EditorCharsetConversionFailureRetainsDirtyOwnerAndReportsError',
+        'PASS EditorCharsetAcceptedAssAdoptsOnlyAtPublicationAndPreservesOriginalByteBackup',
+        'PASS EditorCharsetExplicitSsaAndBomlessUtf16SrtPreserveMetadataTimingAndConversion',
+        'PASS EditorCharsetOverrideDoesNotLeakIntoOrdinaryOpenRecentOrConfiguration',
         'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
         'PASS EditorNumericFieldsStepWithArrowKeys',

@@ -527,11 +527,12 @@ function Entry-NativePrompt($BeforeState,[string]$Title,[string]$ExpectedMessage
     } finally {$proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM}
 }
 $script:entryOverwriteSequence=0
-function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs,[switch]$Video,[switch]$ConfirmOverwrite) {
+function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs,[switch]$Video,[switch]$ConfirmOverwrite,[switch]$Charset,[switch]$CharsetMenu) {
+    if(($CharsetMenu -and !$Charset) -or ($Charset -and ($Timecodes -or $SaveAs -or $Video -or $ConfirmOverwrite))){throw 'Explicit charset filename selection cannot be combined with another picker route.'}
     if($ConfirmOverwrite -and (!$VisualWorkflow -or !$SaveAs -or $Cancel -or !$Path)) {throw 'Owned overwrite confirmation requires the visual workflow and an accepted Save As target.'}
     $editedCancel=$Cancel -and $Path
     if($editedCancel -or $ConfirmOverwrite) {$main=Entry-Window (Entry-Tree);$mainHandle=$session.ValidateEntryWindow($main.windowId)}
-    if($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} elseif($Video) {Entry-Menu 'Video' 'Open Video...'} else {Entry-Key 'Ctrl+O'}
+    if($Charset) {if($CharsetMenu){Entry-Menu 'File' 'Open Subtitles with Charset...'}else{Entry-Key 'Ctrl+Shift+O'}} elseif($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} elseif($Video) {Entry-Menu 'Video' 'Open Video...'} else {Entry-Key 'Ctrl+O'}
     $deadline=[Diagnostics.Stopwatch]::StartNew();$shell=$null
     do {
         Check-Process
@@ -549,6 +550,13 @@ function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$
     if(!$shell) {
         $tops | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath 'unexpected-picker.json') -Encoding utf8NoBOM
         throw 'A unique real file picker on the owned desktop was not observed.'
+    }
+    if($Charset) {
+        if($shell.dialog.Text -cne 'Open ASS / SSA / SRT subtitles with charset'){throw 'Explicit charset route did not expose its exact restricted input chooser title.'}
+        $script:entryCharsetPickerSequence++
+        $charsetProof=[ordered]@{id=('charset-picker-'+$entryCharsetPickerSequence);process_id=$session.Process.Id;title=$shell.dialog.Text;menu=$CharsetMenu.IsPresent;cancel=$Cancel.IsPresent;source=[IO.Path]::GetFileName($Path);dialog=$shell.dialog;owner=$shell.owner;edit=$shell.edit;button=$shell.button}
+        $charsetProof|ConvertTo-Json -Depth 7|Set-Content (Join-Path $outputPath ($charsetProof.id+'.json')) -Encoding utf8NoBOM
+        $result.charset_pickers+=@{id=$charsetProof.id;process_id=$session.Process.Id;title=$charsetProof.title;menu=$charsetProof.menu;cancel=$charsetProof.cancel;source=$charsetProof.source}
     }
     if($editedCancel -or $ConfirmOverwrite) {
         if($shell.owner.Handle -ne $mainHandle) {throw 'Observed filename edit must belong to the original main window.'}

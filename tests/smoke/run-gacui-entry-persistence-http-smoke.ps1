@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
@@ -8,8 +8,8 @@ $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugger).Path}
 if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
-$workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SelectionNavigationWorkflow.IsPresent+[int]$TagDisplayWorkflow.IsPresent+[int]$SubtitleRecentWorkflow.IsPresent+[int]$TtxtWorkflow.IsPresent+[int]$TxtWorkflow.IsPresent+[int]$MicrodvdWorkflow.IsPresent+[int]$MatroskaWorkflow.IsPresent+[int]$StartupWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$Edit08FamilyWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SelectionNavigationWorkflow.IsPresent+[int]$TagDisplayWorkflow.IsPresent+[int]$SubtitleRecentWorkflow.IsPresent+[int]$TtxtWorkflow.IsPresent+[int]$TxtWorkflow.IsPresent+[int]$MicrodvdWorkflow.IsPresent+[int]$MatroskaWorkflow.IsPresent+[int]$CharsetWorkflow.IsPresent+[int]$StartupWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$Edit08FamilyWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
 $edit08FamilyWorkflowCases=@(
     'EntryEdit08FamilyInitialCompleteAssAllRoutesAndVideoGuards',
     'EntryEdit08FamilyPreserveStartsPersistentUnicodeFragmentChain',
@@ -168,6 +168,17 @@ $startupWorkflowCases=@(
     'EntryStartupMissingFilePrunesOnlyAttemptedMruAndRecoversSrt',
     'EntryStartupMalformedFileRetainsEmptyOwnerAndRecoversAss',
     'EntryStartupRecoveryDirtyCancelAndSaveComposeAcrossFourProcesses'
+)
+$charsetWorkflowCases=@(
+    'EntryCharsetFilePickerCancelRetainsDirtyOwnerAndDoesNotPrompt',
+    'EntryCharsetDirtyDecisionCancelPreventsCharsetPrompt',
+    'EntryCharsetChoiceCancelRetainsFullDirtyOwnerMruConfiguration',
+    'EntryCharsetLegacyAssScrolledChoiceAdoptsFullLiteralContent',
+    'EntryCharsetLegacyAssSaveAsCancelAndUtf8SavePreserveSourceBackup',
+    'EntryCharsetBomlessUtf16SrtChoiceUsesExactIndependentContent',
+    'EntryCharsetSrtSaveAsCancelAndAssSavePreserveSourceBackup',
+    'EntryCharsetOrdinaryAutoDetectAndRecentDoNotInheritOverride',
+    'EntryCharsetRestartSavedAssEditSaveAndTwoNormalProcessesCompose'
 )
 $matroskaWorkflowCases=@(
     'EntryMatroskaTrackCancelRetainsFullDirtyOwnerMruAndConfiguration',
@@ -385,6 +396,7 @@ if(!$Worker) {
     if($TxtWorkflow) {$start.ArgumentList.Add('-TxtWorkflow')}
     if($MicrodvdWorkflow) {$start.ArgumentList.Add('-MicrodvdWorkflow')}
     if($MatroskaWorkflow) {$start.ArgumentList.Add('-MatroskaWorkflow')}
+    if($CharsetWorkflow) {$start.ArgumentList.Add('-CharsetWorkflow')}
     if($StartupWorkflow) {$start.ArgumentList.Add('-StartupWorkflow')}
     if($SortingWorkflow) {$start.ArgumentList.Add('-SortingWorkflow')}
     if($CursorSplitWorkflow) {$start.ArgumentList.Add('-CursorSplitWorkflow')}
@@ -419,7 +431,7 @@ if(!$Worker) {
     Write-Output ('Entry persistence artifacts: '+[IO.Path]::GetRelativePath($repo,$RunDirectory))
     if($timedOut -or $exit -ne 0) {throw 'Real entry persistence E2E failed; inspect retained result.json and logs.'}
     $report=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
-    if($report.status -cne 'passed' -or !$report.normal_exit -or $report.launches.Count -ne $(if($StartupWorkflow){4}elseif($TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow){3}elseif($GridWorkflow -or $ObservationWorkflow -or $FontInventoryWorkflow){1}else{2}) -or @($report.launches | Where-Object {$_.exit_code -ne 0}).Count) {throw 'The report lacks the expected completed real entry launches.'}
+    if($report.status -cne 'passed' -or !$report.normal_exit -or $report.launches.Count -ne $(if($CharsetWorkflow){2}elseif($StartupWorkflow){4}elseif($TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow){3}elseif($GridWorkflow -or $ObservationWorkflow -or $FontInventoryWorkflow){1}else{2}) -or @($report.launches | Where-Object {$_.exit_code -ne 0}).Count) {throw 'The report lacks the expected completed real entry launches.'}
     if($ObservationWorkflow) {
         $expected=@(
             'EntryObservationFirstPreferencesReadyAcceptsImmediateOk',
@@ -595,6 +607,66 @@ if(!$Worker) {
         foreach($field in 'normal_exit','aborted','timed_out','output_drained'){if($uia.$field -isnot [bool]){throw 'Startup prompt-client lifecycle lacks typed completion fields.'}}
         if(!$uia.normal_exit -or $uia.aborted -or $uia.timed_out -or !$uia.output_drained -or $uia.exit_code -isnot [long] -or $uia.exit_code -ne 0 -or
             $uia.requests -isnot [long] -or $uia.requests -ne 3 -or $uia.process_id -isnot [long] -or $uia.process_id -le 0){throw 'Startup requires one three-request prompt client with a normal bounded zero exit.'}
+    }
+    if($CharsetWorkflow) {
+        $expectedCommands=@('subtitle/open','grid/selection/anchor','subtitle/open/charset','subtitle/save/as','recent/subtitle/1','subtitle/save')
+        $phases=@('charset-first','charset-restart')
+        if($report.scenario -cne 'real-entry-charset' -or $report.normal_exit -isnot [bool] -or !$report.normal_exit -or
+            $report.assertions -isnot [array] -or ($report.assertions -join "`n") -cne ($charsetWorkflowCases -join "`n") -or
+            $report.commands -isnot [array] -or ($report.commands -join ',') -cne ($expectedCommands -join ',') -or
+            $report.failures -isnot [array] -or $report.failures.Count -or $report.launches -isnot [array] -or $report.launches.Count -ne 2 -or
+            @($report.launches.process_id|Sort-Object -Unique).Count -ne 2 -or $report.encoding_configuration_unchanged -isnot [bool] -or !$report.encoding_configuration_unchanged){throw 'Charset requires exact cases/routes, typed unchanged encoding configuration and two distinct complete normal launches.'}
+        for($i=0;$i -lt 2;$i++) {
+            $launch=$report.launches[$i]
+            if($launch.phase -cne $phases[$i] -or $launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0){throw 'Charset launch phase, owned PID or typed zero exit differs.'}
+        }
+        if($report.startup_inputs -isnot [array] -or $report.startup_inputs.Count -ne 1){throw 'Charset restart requires one ordinary saved-ASS positional input, not a startup charset override.'}
+        $startupInput=$report.startup_inputs[0];$restartPid=$report.launches[1].process_id
+        $spawn=Get-Content (Join-Path $RunDirectory 'spawn-charset-restart.json') -Raw|ConvertFrom-Json
+        $native=Get-Content (Join-Path $RunDirectory 'startup-charset-restart-native.json') -Raw|ConvertFrom-Json
+        if($startupInput.phase -cne 'charset-restart' -or $startupInput.expected_modals -isnot [long] -or $startupInput.expected_modals -ne 3 -or
+            $startupInput.operand -isnot [string] -or [IO.Path]::GetFileName($startupInput.operand) -cne 'Charset legacy saved.ass' -or
+            $startupInput.arguments -isnot [array] -or $startupInput.arguments.Count -ne 5 -or $startupInput.arguments[0] -cne '--profile-dir' -or !$startupInput.arguments[1] -or
+            $startupInput.arguments[2] -cne '--automation-port' -or $startupInput.arguments[3] -cne '9034' -or $startupInput.arguments[4] -cne $startupInput.operand -or
+            $spawn.process_id -isnot [long] -or $spawn.process_id -ne $restartPid -or $spawn.arguments -isnot [array] -or ($spawn.arguments -join "`n") -cne ($startupInput.arguments -join "`n") -or
+            $native.process_id -isnot [long] -or $native.process_id -ne $restartPid -or $null -eq $native.PSObject.Properties['error'] -or $null -ne $native.error -or
+            $native.readiness_timeout_seconds -isnot [long] -or $native.readiness_timeout_seconds -ne 5 -or $native.readiness_elapsed_ms -isnot [long] -or $native.readiness_elapsed_ms -lt 0 -or $native.readiness_elapsed_ms -ge 5000 -or
+            $native.modals -isnot [array] -or $native.modals.Count -ne 3 -or @($native.modals.hwnd|Sort-Object -Unique).Count -ne 3){throw 'Charset ordinary saved-ASS restart arguments or original bounded native readiness differ.'}
+        foreach($field in 'expected_load_error','expected_text_import','expected_fps_choice','expected_matroska_track') {
+            if($native.$field -isnot [bool] -or $native.$field){throw 'Charset restart must not request a pending load-error or import-options boundary.'}
+        }
+        $owner=$native.owner
+        if($owner.Handle -isnot [long] -or $owner.Handle -le 0 -or $owner.ProcessId -isnot [long] -or $owner.ProcessId -ne $restartPid -or
+            $owner.Enabled -isnot [bool] -or !$owner.Enabled -or $owner.Visible -isnot [bool] -or !$owner.Visible -or $owner.Class -cne 'VczhWindow' -or $owner.Text -cne 'AegisubGac | Charset legacy saved.ass'){throw 'Charset restart did not restore its exact enabled ordinary saved-ASS native owner.'}
+        foreach($modal in $native.modals) {
+            if($modal.hwnd -isnot [long] -or $modal.hwnd -le 0 -or $modal.hwnd -eq $owner.Handle -or $modal.owner -isnot [long] -or $modal.owner -ne $owner.Handle -or
+                $modal.process_id -isnot [long] -or $modal.process_id -ne $restartPid -or $modal.seen_closed -isnot [bool] -or !$modal.seen_closed -or
+                $modal.seen_ms -isnot [long] -or $modal.seen_ms -lt 0 -or $modal.closed_ms -isnot [long] -or $modal.closed_ms -lt $modal.seen_ms){throw 'Charset ordinary restart init-modal identity or retirement differs.'}
+        }
+        $uia=$report.uia_client
+        foreach($field in 'normal_exit','aborted','timed_out','output_drained'){if($uia.$field -isnot [bool]){throw 'Charset dirty-prompt client completion fields must be explicitly typed.'}}
+        if(!$uia.normal_exit -or $uia.aborted -or $uia.timed_out -or !$uia.output_drained -or $uia.exit_code -isnot [long] -or $uia.exit_code -ne 0 -or
+            $uia.requests -isnot [long] -or $uia.requests -ne 3 -or $uia.process_id -isnot [long] -or $uia.process_id -le 0){throw 'Charset requires one bounded normal three-request dirty-prompt client.'}
+        if($report.charset_pickers -isnot [array] -or $report.charset_pickers.Count -ne 5){throw 'Charset requires exactly five explicit filename chooser requests.'}
+        for($i=0;$i -lt 5;$i++) {
+            $picker=$report.charset_pickers[$i];$source=if($i -eq 4){'forced 日本語 Ω.srt'}else{'legacy café €.ass'}
+            if($picker.id -cne ('charset-picker-'+($i+1)) -or $picker.process_id -isnot [long] -or $picker.process_id -ne $report.launches[0].process_id -or
+                $picker.title -cne 'Open ASS / SSA / SRT subtitles with charset' -or $picker.source -cne $source -or
+                $picker.menu -isnot [bool] -or $picker.menu -ne ($i -lt 2) -or $picker.cancel -isnot [bool] -or $picker.cancel -ne ($i -eq 0)){throw 'Charset filename picker route, exact restricted title, source or typed cancellation differs.'}
+        }
+        if($report.charset_choices -isnot [array] -or ($report.charset_choices.id -join ',') -cne 'charset-cancel,charset-ass,charset-srt'){throw 'Charset requires exact cancelled/ASS/SRT option requests.'}
+        for($i=0;$i -lt 3;$i++) {
+            $choice=$report.charset_choices[$i];$label=@($null,'Western (Windows-1252)','Unicode (UTF-16LE)')[$i]
+            if($choice.process_id -isnot [long] -or $choice.process_id -ne $report.launches[0].process_id -or $choice.window_id -isnot [string] -or !$choice.window_id -or
+                $choice.cancel -isnot [bool] -or $choice.cancel -ne ($i -eq 0) -or $null -eq $choice.PSObject.Properties['label'] -or $choice.label -cne $label -or
+                $choice.realized_target_verified -isnot [bool] -or !$choice.realized_target_verified){throw 'Charset scoped choice must retain exact typed cancellation, actual modal identity, realized target proof and selected label.'}
+        }
+        $sources=@('legacy café €.ass','forced 日本語 Ω.srt','automatic café 😀.srt','Charset legacy saved.ass')
+        if($report.backup_evidence -isnot [array] -or ($report.backup_evidence.id -join ',') -cne 'legacy-ass,forced-srt,ordinary-bom,restart-saved-ass'){throw 'Charset requires all default-enabled exact-byte source backup boundaries.'}
+        for($i=0;$i -lt 4;$i++) {
+            $evidence=$report.backup_evidence[$i];$expected=[IO.Path]::GetFileNameWithoutExtension($sources[$i])+'.ORIGINAL'+[IO.Path]::GetExtension($sources[$i])
+            if($evidence.source -cne $sources[$i] -or $evidence.backup -cne $expected -or $evidence.bytes_match -isnot [bool] -or !$evidence.bytes_match){throw 'Charset original source backup inventory or exact-byte preservation proof differs.'}
+        }
     }
     if($MatroskaWorkflow) {
         $expectedCommands=@('subtitle/open','grid/selection/anchor','subtitle/save','recent/subtitle/1')
@@ -1142,7 +1214,7 @@ if($LiveDebug) {
     . (Join-Path $repo 'tests/smoke/gacui_live_debug_preferences_http_scenario.ps1')
     $result.scenario='real-entry-live-debug-preferences'
 }
-if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1')
     $result.scenario='real-entry-visual-workflow'
@@ -1151,7 +1223,7 @@ if($SubtitleProviderWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_provider_workflow_http_scenario.ps1')
     $result.scenario='real-entry-subtitle-provider-workflow'
 }
-if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_grid_workflow_http_scenario.ps1')
     $result.scenario='real-entry-grid-workflow'
 }
@@ -1159,15 +1231,15 @@ if($ObservationWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_observation_workflow_http_scenario.ps1')
     $result.scenario='real-entry-observation-workflow'
 }
-if($FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_folding_workflow_http_scenario.ps1')
     $result.scenario='real-entry-folding-workflow'
 }
-if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_structural_editing_http_scenario.ps1')
     $result.scenario='real-entry-structural-editing'
 }
-if($RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_recombine_timing_http_scenario.ps1')
     $result.scenario='real-entry-recombine-timing'
 }
@@ -1241,6 +1313,13 @@ if($MicrodvdWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_microdvd_http_scenario.ps1')
     $result.scenario='real-entry-microdvd'
 }
+if($CharsetWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_selection_navigation_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_recent_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_ttxt_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_charset_http_scenario.ps1')
+    $result.scenario='real-entry-charset'
+}
 if($MatroskaWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_selection_navigation_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_recent_http_scenario.ps1')
@@ -1267,7 +1346,7 @@ catch {
     throw
 }
 finally {
-    if(($VisualWorkflow -or $SubtitleProviderWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $StartupWorkflow) -and $script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
+    if(($VisualWorkflow -or $SubtitleProviderWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $StartupWorkflow) -and $script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
     if($session) {$session.Dispose()}
     $cleanupFailure=$null
     if($LiveDebug) {

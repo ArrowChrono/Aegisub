@@ -143,7 +143,7 @@ void BackupLoadedSubtitles(SubtitleDocument const& loaded) {
 	if (!config::opt || !OPT_GET("App/Auto/Backup")->GetBool() || loaded.Path().empty())
 		return;
 	auto const& source = loaded.Path();
-	if (IsMatroskaSubtitlePath(source))
+	if (agi::fs::HasExtension(source, "ssa") || IsMatroskaSubtitlePath(source))
 		return;
 	if (!SubtitleFormat::GetWriter(source)->CanSave(loaded.ReadOnlyFile()))
 		return;
@@ -513,6 +513,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		MountWorkspaceControls(mounts);
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
+	RegisterCommand("subtitle/open/charset", nullptr, [this] { Open(true); });
 	if (auto *button = mounts.toolbar_buttons[22])
 		BindCommand("tool/translation_assistant", button, [this] { ShowTranslationAssistant(); });
 	else
@@ -1738,6 +1739,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 		manager_button->SetEnabled(loaded && !loading && !CommandsBlocked());
 	commands.at("subtitle/new").enabled = flag(!loading);
 	commands.at("subtitle/open").enabled = flag(!loading);
+	commands.at("subtitle/open/charset").enabled = flag(!loading);
 	commands.at("subtitle/save").enabled = flag(loaded && !loading);
 	commands.at("subtitle/save/as").enabled = flag(loaded && !loading);
 	commands.at("gacui/subtitle/cancel-load").enabled = flag(loading && !cancel_requested);
@@ -3422,18 +3424,28 @@ bool EditorWindow::OpenStyleManager(FontFamilySelectionModel model) {
 	return true;
 }
 
-void EditorWindow::Open() {
+void EditorWindow::Open(bool choose_encoding) {
 	if (loader.IsLoading() || CommandsBlocked())
 		return;
 	agi::OpenFileDialogRequest request;
-	request.title = _("Open ASS / SSA / SRT / TTXT / TXT / MicroDVD / Matroska subtitles");
-	request.wildcard = _("Subtitle files (*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub;*.mkv;*.mka;*.mks)") + "|*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub;*.mkv;*.mka;*.mks";
-	OpenPath(files->RequestOpenFile(request));
+	if (choose_encoding) {
+		request.title = _("Open ASS / SSA / SRT subtitles with charset");
+		request.wildcard = _("ASS / SSA / SRT subtitles (*.ass;*.ssa;*.srt)") + "|*.ass;*.ssa;*.srt";
+	}
+	else {
+		request.title = _("Open ASS / SSA / SRT / TTXT / TXT / MicroDVD / Matroska subtitles");
+		request.wildcard = _("Subtitle files (*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub;*.mkv;*.mka;*.mks)") + "|*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub;*.mkv;*.mka;*.mks";
+	}
+	OpenPath(files->RequestOpenFile(request), choose_encoding);
 }
 
-void EditorWindow::OpenPath(agi::fs::path path) {
+void EditorWindow::OpenPath(agi::fs::path path, bool choose_encoding) {
 	if (path.empty() || loader.IsLoading() || CommandsBlocked() || !ConfirmDiscardChanges())
 		return;
+	if (choose_encoding) {
+		BeginOpenPath(std::move(path), {}, SubtitleLoader::EncodingMode::Prompt);
+		return;
+	}
 	if (agi::fs::HasExtension(path, "txt")) {
 		auto const revision = document.Revision();
 		auto const previous_path = document.Path();
@@ -3482,13 +3494,13 @@ SubtitleLoader::RunnerFactory EditorWindow::LoadRunners() {
 	};
 }
 
-void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import) {
+void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import, SubtitleLoader::EncodingMode encoding_mode) {
 	SubtitleImportSettings settings{.text = std::move(text_import)};
-	if (agi::fs::HasExtension(path, "sub")) {
+	if (encoding_mode == SubtitleLoader::EncodingMode::FormatDefault && agi::fs::HasExtension(path, "sub")) {
 		auto const *fps = TimingFramerate();
 		settings.microdvd = CaptureMicroDVDImportSettings(fps ? *fps : agi::vfr::Framerate{});
 	}
-	if (IsMatroskaSubtitlePath(path))
+	if (encoding_mode == SubtitleLoader::EncodingMode::FormatDefault && IsMatroskaSubtitlePath(path))
 		settings.matroska = CaptureMKVImportSettings();
 	cancel_requested = false;
 	loader.Start(path, [this, path, weak = activation.GetLifetime()](SubtitleLoadResult result) {
@@ -3526,7 +3538,7 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 					config::mru->Add("Subtitle", path);
 			}
 			RefreshState(!result.cancelled && !result.error);
-		}); }, std::move(settings), LoadChoices(), LoadRunners());
+		}); }, std::move(settings), LoadChoices(), LoadRunners(), encoding_mode);
 	RefreshState(false);
 }
 
