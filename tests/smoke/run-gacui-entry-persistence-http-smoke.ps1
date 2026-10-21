@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
@@ -8,8 +8,24 @@ $executablePath=(Resolve-Path -LiteralPath $Executable).Path
 if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugger).Path}
 if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
-$workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$Edit08FamilyWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+$edit08FamilyWorkflowCases=@(
+    'EntryEdit08FamilyInitialCompleteAssAllRoutesAndVideoGuards',
+    'EntryEdit08FamilyPreserveStartsPersistentUnicodeFragmentChain',
+    'EntryEdit08FamilyEstimateRetainsPriorFragmentsAndIndependentByteTiming',
+    'EntryEdit08FamilyCursorVideoUsesActualCfrDrawWithoutReplacingEarlierSplits',
+    'EntryEdit08FamilyBeforeFrameUsesFreshVfrBoundaryAndPreservesCursorResults',
+    'EntryEdit08FamilyAfterFrameContinuesJustCreatedCopyWithDistinctHistory',
+    'EntryEdit08FamilyVideoInsertBeforeUsesDrawnStartAndFreshDefaults',
+    'EntryEdit08FamilyVideoInsertAfterContinuesFreshLineAndRetainsWholeChain',
+    'EntryEdit08FamilyKaraokeCompletesEightRouteSessionWithFreshCommentMetadata',
+    'EntryEdit08FamilyNormalSaveAndHistoryRetainAllEightResultsAndFolds',
+    'EntryEdit08FamilyChineseRestartReopensEntireCompositionWithCleanHistory',
+    'EntryEdit08FamilyChineseKaraokeContinuesSavedCompositionAndHistory',
+    'EntryEdit08FamilyChineseVideoInsertUsesNewDrawnSourceAndInheritedStyle',
+    'EntryEdit08FamilyFinalNormalSavePreservesContinuationAndBothNormalExits'
+)
 $karaokeSplitWorkflowCases=@(
     'EntryKaraokeSplitInitialCompleteMultilingualFoldedAssAndCommand',
     'EntryKaraokeSplitPendingMetadataDisablesRouteWithoutImplicitCommit',
@@ -287,6 +303,7 @@ if(!$Worker) {
     if($FrameSplitWorkflow) {$start.ArgumentList.Add('-FrameSplitWorkflow')}
     if($VideoInsertWorkflow) {$start.ArgumentList.Add('-VideoInsertWorkflow')}
     if($KaraokeSplitWorkflow) {$start.ArgumentList.Add('-KaraokeSplitWorkflow')}
+    if($Edit08FamilyWorkflow) {$start.ArgumentList.Add('-Edit08FamilyWorkflow')}
     if($ToolsWorkflow) {$start.ArgumentList.Add('-ToolsWorkflow')}
     if($FontInventoryWorkflow) {$start.ArgumentList.Add('-FontInventoryWorkflow')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
@@ -365,6 +382,24 @@ if(!$Worker) {
             $launch=$report.launches[$i]
             if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0 -or
                 $launch.phase -cne @('tools-first','tools-second')[$i]) {throw 'Tools workflow exits lack typed process identities, exact phases or integer zero exit codes.'}
+        }
+    }
+    if($Edit08FamilyWorkflow) {
+        $expectedCommands=@('edit/line/split/preserve','edit/line/split/estimate','edit/line/split/video','edit/line/split/before','edit/line/split/after','subtitle/insert/before/videotime','subtitle/insert/after/videotime','edit/line/split/by_karaoke')
+        if($report.scenario -cne 'real-entry-edit08-family' -or $report.assertions -isnot [array] -or
+            ($report.assertions -join "`n") -cne ($edit08FamilyWorkflowCases -join "`n") -or
+            $report.failures -isnot [array] -or $report.failures.Count -ne 0 -or
+            $report.commands -isnot [array] -or ($report.commands -join ',') -cne ($expectedCommands -join ',') -or
+            $report.normal_exit -isnot [bool] -or $report.normal_exit -ne $true -or
+            $report.launches -isnot [array] -or $report.launches.Count -ne 2 -or
+            @($report.launches.process_id|Sort-Object -Unique).Count -ne 2) {throw 'EDIT-08 family lacks exact ordered cases, eight composed routes, empty failures or two owned normal exits.'}
+        for($i=0;$i -lt $edit08FamilyWorkflowCases.Count;$i++) {
+            if($report.assertions[$i] -isnot [string] -or $report.assertions[$i] -cne $edit08FamilyWorkflowCases[$i]) {throw 'EDIT-08 family case IDs must be exact ordered report-safe strings.'}
+        }
+        for($i=0;$i -lt 2;$i++) {
+            $launch=$report.launches[$i]
+            if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0 -or
+                $launch.phase -isnot [string] -or $launch.phase -cne @('edit08-family-first','edit08-family-second')[$i]) {throw 'EDIT-08 family exits lack exact phases, typed positive process identities or integer zero exit codes.'}
         }
     }
     if($KaraokeSplitWorkflow) {
@@ -748,7 +783,7 @@ if($LiveDebug) {
     . (Join-Path $repo 'tests/smoke/gacui_live_debug_preferences_http_scenario.ps1')
     $result.scenario='real-entry-live-debug-preferences'
 }
-if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow) {
+if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1')
     $result.scenario='real-entry-visual-workflow'
@@ -757,7 +792,7 @@ if($SubtitleProviderWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_provider_workflow_http_scenario.ps1')
     $result.scenario='real-entry-subtitle-provider-workflow'
 }
-if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow) {
+if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_grid_workflow_http_scenario.ps1')
     $result.scenario='real-entry-grid-workflow'
 }
@@ -765,27 +800,27 @@ if($ObservationWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_observation_workflow_http_scenario.ps1')
     $result.scenario='real-entry-observation-workflow'
 }
-if($FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow) {
+if($FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_folding_workflow_http_scenario.ps1')
     $result.scenario='real-entry-folding-workflow'
 }
-if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow) {
+if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_structural_editing_http_scenario.ps1')
     $result.scenario='real-entry-structural-editing'
 }
-if($RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow) {
+if($RecombineTimingWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_recombine_timing_http_scenario.ps1')
     $result.scenario='real-entry-recombine-timing'
 }
-if($SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow) {
+if($SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_sorting_http_scenario.ps1')
     $result.scenario='real-entry-sorting'
 }
-if($CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow) {
+if($CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_cursor_split_http_scenario.ps1')
     $result.scenario='real-entry-cursor-split'
 }
-if($FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow) {
+if($FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_frame_split_http_scenario.ps1')
     $result.scenario='real-entry-frame-split'
 }
@@ -808,6 +843,10 @@ if($FontInventoryWorkflow) {
     [ordered]@{file='profile/artifacts/font-catalog/regular.ttf';sha256=(Get-FileHash -LiteralPath (Join-Path $fontDirectory 'regular.ttf') -Algorithm SHA256).Hash;registration='FR_PRIVATE';system_install=$false;family='Aegisub GDI Variant Fixture';cmap=@(32,65);known_missing_codepoints=@(66)}|ConvertTo-Json|Set-Content (Join-Path $outputPath 'font-manifest.json') -Encoding utf8NoBOM
     . (Join-Path $repo 'tests/smoke/gacui_entry_font_inventory_http_scenario.ps1')
     $result.scenario='real-entry-font-inventory'
+}
+if($Edit08FamilyWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_edit08_family_http_scenario.ps1')
+    $result.scenario='real-entry-edit08-family'
 }
 . (Join-Path $repo 'tests/smoke/gacui_entry_failure_diagnostics.ps1')
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
