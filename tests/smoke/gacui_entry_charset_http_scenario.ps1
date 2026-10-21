@@ -43,7 +43,7 @@ function Char-ViewportReadiness($Window,$NativeBounds,[string[]]$Catalog,[string
     $resultView.ready=$true;$resultView.reason='contiguous actual row allocations cover viewport, ordered catalog labels, same list owner and target ancestor/native clips'
     return $resultView
 }
-function Char-Dialog([string]$Id,[string[]]$Labels=@('Local','Unicode (UTF-8)','Unicode (UTF-16)','Unicode (UTF-16BE)','Unicode (UTF-16LE)'),[Diagnostics.Stopwatch]$DialogDeadline=$null,[string]$ExpectedWindow='',[ValidateSet('Head','End')][string]$Viewport='Head') {
+function Char-Dialog([string]$Id,[string[]]$Labels=@('Local','Unicode (UTF-8)','Unicode (UTF-16)','Unicode (UTF-16BE)','Unicode (UTF-16LE)'),[Diagnostics.Stopwatch]$DialogDeadline=$null,[string]$ExpectedWindow='',[ValidateSet('Head','End')][string]$Viewport='Head',[ValidateSet('Worker','TextFrontend')][string]$PendingPhase='Worker') {
     if(!$DialogDeadline){$DialogDeadline=[Diagnostics.Stopwatch]::StartNew()}
     $catalog=@(Get-Content (Join-Path $repo 'libaegisub/include/libaegisub/charsets.def')|ForEach-Object {if($_ -cmatch '^ADD\("([^"]+)"'){$Matches[1]}})
     $viewportState=$null
@@ -100,8 +100,9 @@ function Char-Dialog([string]$Id,[string[]]$Labels=@('Local','Unicode (UTF-8)','
     $failed=@($checks|Where-Object {!$_.contained})
     if($failed.Count){$first=$failed[0];throw ('Charset viewport target '+$first.target+' '+($first.target_bounds|ConvertTo-Json -Compress)+' is clipped by '+$first.clip+' '+($first.clip_bounds|ConvertTo-Json -Compress))}
     $pending=Grid-Observe ($Id+'-track-pending')
-    if(!$pending.state.document.loading){throw 'Charset viewport choice must remain part of the active asynchronous subtitle load.'}
-    return [pscustomobject]@{tree=$tree;window=$window;choices=@($choices|ForEach-Object target);pending=$pending;deadline=$DialogDeadline}
+    Folding-RequireField $pending.state.document 'loading' ([bool])
+    if($pending.state.document.loading -ne ($PendingPhase -ceq 'Worker')){throw 'Charset choice loading state differs from its exact worker or TXT frontend owner phase.'}
+    return [pscustomobject]@{tree=$tree;window=$window;choices=@($choices|ForEach-Object target);pending=$pending;deadline=$DialogDeadline;pending_phase=$PendingPhase}
 }
 
 function Char-Ass($Ass,$Oracle) {
@@ -233,13 +234,13 @@ function Char-Choose($Dialog,[ValidateSet('Western (Windows-1252)','Unicode (UTF
     if($Label -ceq 'Western (Windows-1252)'){Entry-Key 'End' 'Choose character set'}
     else {Entry-Key 'Home' 'Choose character set';for($i=0;$i -lt 4;$i++){Entry-Key 'Down' 'Choose character set'}}
     $viewport=if($Label -ceq 'Western (Windows-1252)'){'End'}else{'Head'}
-    $target=Char-Dialog ($Id+'-scrolled') @($Label) $Dialog.deadline $Dialog.window.windowId $viewport
+    $target=Char-Dialog ($Id+'-scrolled') @($Label) $Dialog.deadline $Dialog.window.windowId $viewport -PendingPhase $Dialog.pending_phase
     if($Label -ceq 'Western (Windows-1252)') {
         $realized=@(Entry-Nodes $target.window|Where-Object {$_.node.elementText -and @($_.ancestors|Where-Object control -match 'TextList').Count -and (Entry-Visible $_.node $target.window)}|Sort-Object {$_.node.bounds.y1})
         if(!$realized.Count -or (Entry-NodeText $realized[-1].node) -cne $Label){throw 'End navigation did not realize Windows-1252 as the actual last supported charset label.'}
     }
     Entry-ClickTarget $target.choices[0]
-    $result.charset_choices+=@{id=$Id;process_id=$session.Process.Id;window_id=$target.window.windowId;cancel=$false;label=$Label;realized_target_verified=$true}
+    $result.charset_choices+=@{id=$Id;process_id=$session.Process.Id;window_id=$target.window.windowId;cancel=$false;label=$Label;realized_target_verified=$true;pending_phase=$Dialog.pending_phase;pending_loading=$Dialog.pending.state.document.loading}
     Entry-Click 'OK' 'Choose character set'
 }
 function Char-NoChoice {
@@ -312,7 +313,7 @@ function Entry-Scenario {
     $fixture=Char-Fixtures;$baseFixture=Recent-Fixture (Join-Path $outputPath 'Charset previous owner.ass') 'Charset previous'
     $saved=Join-Path $outputPath 'Charset legacy saved.ass';$converted=Join-Path $outputPath 'Charset SRT converted.ass'
     [ordered]@{scenario_deadline_seconds=600;maximum_run_attempts=1;initial_task_attempt_budget=3;additional_authorized_attempts=2;task_attempt_budget=5;ass=$fixture.ass;srt=$fixture.srt;
-        charset_list='Full supported subset/default Local/requestID component-covered; native actual realized Home/End viewport targets plus literal decoded content';save_destination='UTF-8 ASS';explicit_input_filter='*.ass;*.ssa;*.srt';ordinary_input='Unchanged auto detection; no remembered override'}|
+        charset_list='Full supported subset/default Local/requestID component-covered; native actual realized Home/End viewport targets plus literal decoded content';save_destination='UTF-8 ASS';explicit_input_filter='*.ass;*.ssa;*.srt;*.txt;*.sub';ordinary_input='Unchanged auto detection; no remembered override'}|
         ConvertTo-Json -Depth 10|Set-Content (Join-Path $outputPath 'charset-literal-oracle.json') -Encoding utf8NoBOM
     $encodingBefore=Char-EncodingConfiguration
     $null=Entry-Start 'charset-first';$session.Resize(1920,1000)

@@ -41,3 +41,52 @@ The intended explicit choices are `Western (Windows-1252)` and
 `Unicode (UTF-16LE)`. `English (US-ASCII)` on either Windows-1252 fixture is a
 strict conversion-error partition, not a claim that every incorrect charset
 must fail: some wrong decodings legitimately produce different valid text.
+
+## TXT and MicroDVD explicit decoding
+
+`source.txt`, `source-no-header.sub`, and `source-embedded.sub` are additional
+UTF-8 authored oracles. Their `legacy-windows1252` variants have no BOM; their
+`utf8-bom` twins contain the same text with a UTF-8 BOM. Reproduce them using the
+same strict `$legacy` and `$utf8bom` encoders above:
+
+```powershell
+foreach ($names in @(
+    @('source.txt', 'legacy-windows1252.txt', 'utf8-bom.txt'),
+    @('source-no-header.sub', 'legacy-windows1252-no-header.sub', 'utf8-bom-no-header.sub'),
+    @('source-embedded.sub', 'legacy-windows1252-embedded.sub', 'utf8-bom-embedded.sub')
+)) {
+    $text = [IO.File]::ReadAllText("$d/$($names[0])")
+    [IO.File]::WriteAllBytes("$d/$($names[1])", $legacy.GetBytes($text))
+    [IO.File]::WriteAllText("$d/$($names[2])", $text, $utf8bom)
+}
+```
+
+TXT's last line intentionally has no trailing newline. With actor separator
+`=`, comment prefix `!!`, and Include Blank enabled, its eight imported rows are:
+
+| Text | Actor | Comment |
+| --- | --- | --- |
+| `prologue café €` followed by two spaces | empty | false |
+| `“été” français` followed by two spaces | `Narrateur` | false |
+| `continued español niño` | `Narrateur` | false |
+| `review = literal Grüße` | empty | true |
+| empty | empty | true |
+| empty | empty | true |
+| `acción` | `Second` | false |
+| `café tail without actor` | `Second` | false |
+
+Every TXT event is untimed (0/0 milliseconds), layer 0, style Default, with
+empty effect and zero margins. Disabling Include Blank skips the physically
+empty fifth line but retains the whitespace-only sixth line as a comment.
+Alternative `:` / `#` / false values are used as cancellation/default-state
+witnesses, not as aliases for the primary import settings.
+
+Both MicroDVD sources contain four literal events. Physical `|` becomes ASS
+`\N`; `{y:i}` remains literal text. `source-embedded.sub` adds a leading 25 FPS
+header. Exact start/end milliseconds for that header (or selected 25 FPS) are
+`(980,1980)`, `(1980,2980)`, `(2980,3980)`, `(3980,4980)`.
+For an owned current-video snapshot of 20 FPS, the headerless source instead
+imports `(1225,2475)`, `(2475,3725)`, `(3725,4975)`, `(4975,6225)`.
+All MicroDVD events are Dialogue, layer 0, style Default, with empty actor and
+effect and zero margins. The source headers and four texts are literal in the
+corresponding UTF-8 `.sub` files; no parser output supplies the expected values.

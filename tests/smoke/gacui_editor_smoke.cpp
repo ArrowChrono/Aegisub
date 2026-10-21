@@ -282,6 +282,30 @@ void RequireTxtRows(AssFile const& file, bool include_blank) {
 	}
 }
 
+void RequireExplicitCharsetTxtRows(AssFile const& file) {
+	struct Row {
+		std::string_view text, actor;
+		bool comment;
+	};
+	std::array<Row, 8> const expected{{{.text = "prologue café €  ", .actor = "", .comment = false},
+									   {.text = "“été” français  ", .actor = "Narrateur", .comment = false},
+									   {.text = "continued español niño", .actor = "Narrateur", .comment = false},
+									   {.text = "review = literal Grüße", .actor = "", .comment = true},
+									   {.text = "", .actor = "", .comment = true},
+									   {.text = "", .actor = "", .comment = true},
+									   {.text = "acción", .actor = "Second", .comment = false},
+									   {.text = "café tail without actor", .actor = "Second", .comment = false}}};
+	Require(file.Events.size() == expected.size(), "Explicit TXT charset changed actor/comment/blank row inventory");
+	std::size_t index = 0;
+	for (auto const& line : file.Events) {
+		auto const& row = expected[index++];
+		Require(line.Text.get() == row.text && line.Actor.get() == row.actor && line.Comment == row.comment &&
+					line.Start.GetMillisecond() == 0 && line.End.GetMillisecond() == 0 && line.Style.get() == "Default" && line.Layer == 0 &&
+					line.Effect.get().empty() && line.Margin == std::array<int, 3>{0, 0, 0} && line.ExtradataIds.get().empty(),
+				"Explicit TXT charset changed literal accents, actor carry, comment priority, whitespace or untimed fields");
+	}
+}
+
 void RequireAssConversionEventBytes(agi::fs::path const& path, std::vector<AssDialogue> const& expected) {
 	std::ifstream stream(path, std::ios::binary);
 	Require(static_cast<bool>(stream), "Could not read the converted ASS event bytes");
@@ -403,6 +427,18 @@ void RequireMicroDvdRows(AssFile const& file, std::array<int, 3> starts, std::ar
 				"MicroDVD import changed frame-boundary times, line breaks, literal tags, multilingual text or event metadata at row " + std::to_string(row) +
 					": actual=" + std::to_string(line.Start.GetMillisecond()) + "/" + std::to_string(line.End.GetMillisecond()) +
 					", expected=" + std::to_string(starts[row]) + "/" + std::to_string(ends[row]));
+		++row;
+	}
+}
+
+void RequireExplicitCharsetSubRows(AssFile const& file, std::array<int, 4> const& starts, std::array<int, 4> const& ends) {
+	std::array<std::string_view, 4> const text{R"(café €\Nfrançais “été”)", "{y:i}Español niño", "Grüße, Straße", "Last acción"};
+	Require(file.Events.size() == text.size(), "Explicit MicroDVD charset changed its event inventory");
+	std::size_t row = 0;
+	for (auto const& line : file.Events) {
+		Require(line.Text.get() == text[row] && line.Start.GetMillisecond() == starts[row] && line.End.GetMillisecond() == ends[row] && !line.Comment &&
+					line.Actor.get().empty() && line.Style.get() == "Default" && line.Layer == 0 && line.Effect.get().empty() && line.Margin == std::array<int, 3>{0, 0, 0},
+				"Explicit MicroDVD charset changed accents, literal tags, line breaks, metadata or independent raw frame time at row " + std::to_string(row));
 		++row;
 	}
 }
@@ -2594,7 +2630,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				Require(dialog->GetChoices()->GetItems().Get(static_cast<vl::vint>(index))->GetText() == ToGac(supported[index]),
 						"Explicit charset dialog changed complete supported-list labels or order");
 			auto const separator = dialogs->last_open_wildcard.find('|');
-			Require(separator != std::string::npos && dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt",
+			Require(separator != std::string::npos && dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt;*.txt;*.sub",
 					"Explicit charset file picker advertised unsupported subtitle formats");
 		};
 
@@ -2605,7 +2641,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"Dirty Cancel started the explicit charset reader or opened its encoding prompt");
 		retained();
 		Pass("EditorCharsetDirtyCancelPreservesOwnerWithoutEncodingPrompt");
-		for (auto const *unsupported : {"txt-ui.txt", "ttxt-ui-v10.ttxt", "subtitle-intake/multi-ass-utf8.mkv"}) {
+		for (auto const *unsupported : {"ttxt-ui-v10.ttxt", "subtitle-intake/multi-ass-utf8.mkv"}) {
 			begin_explicit(unsupported);
 			Require(!loader.IsLoading() && (!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) &&
 						(!editor->GetTextImportOptionsDialog() || !editor->GetTextImportOptionsDialog()->IsOpen()) && errors.size() == expected_errors + 1,
@@ -2613,7 +2649,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			++expected_errors;
 			retained();
 		}
-		Pass("EditorCharsetUnsupportedTxtTtxtAndMatroskaRejectBeforeAnyImportPrompt");
+		Pass("EditorCharsetUnsupportedTtxtAndMatroskaRejectBeforeAnyImportPrompt");
 
 		begin_explicit(legacy_ass);
 		PumpLoadChoiceOpen();
@@ -2724,6 +2760,333 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		editor->OpenPath(path);
 		PumpInteractiveCompletion();
 		Pass("EditorCharsetOverrideDoesNotLeakIntoOrdinaryOpenRecentOrConfiguration");
+	}
+
+	void CompleteFrontendCharsetChoice(std::optional<int> selection) {
+		auto *dialog = editor->GetLoadChoiceDialog();
+		Require(dialog && dialog->IsOpen() && !loader.IsLoading(), "Frontend charset close requires its modal before any worker");
+		if (selection) dialog->GetChoices()->SetSelected(*selection, true);
+		auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		auto *button = selection ? dialog->GetAcceptButton() : dialog->GetCancelButton();
+		GuiEventArgs event(button->GetBoundsComposition());
+		button->Clicked.Execute(event);
+		Require(editor->CommandsBlocked() && !ClosingEvent() && !loader.IsLoading(), "Pending frontend charset close released its owner or started a worker");
+		editor->OpenPath("viewport.ass");
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		std::deque<agi::dispatch::Thunk> callbacks;
+		{
+			std::scoped_lock lock(pending_mutex);
+			callbacks.swap(pending);
+		}
+		for (auto& callback : callbacks) callback();
+		Require(!loader.IsLoading() && (!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()),
+				"Frontend charset completion retained its modal or prematurely started a reader");
+	}
+
+	void EditorExplicitTxtCharsetPrecedesOptionsAndWorker() {
+		agi::Options options("charset-txt-red-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "charset-txt-red-profile");
+		agi::MRUManager recent("charset-txt-red-mru.json", "{}");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; config::mru = previous_mru; });
+		WriteTxtFixture("charset-txt-red.txt");
+		auto const bytes = ReadBytes("charset-txt-red.txt");
+		auto const path = ui_document.Path();
+		auto const revision = ui_document.Revision();
+		auto const old_errors = errors.size();
+		recent.Add("Subtitle", "charset-txt-red-old.ass");
+		auto const old_order = *recent.Get("Subtitle");
+		options.Flush();
+		auto const config_bytes = ReadBytes("charset-txt-red-options.json");
+		editor->OpenPath("charset-txt-red.txt", true);
+		auto *dialog = editor->GetLoadChoiceDialog();
+		Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetOpening() && !loader.IsLoading() &&
+					(!editor->GetTextImportOptionsDialog() || !editor->GetTextImportOptionsDialog()->IsOpen()) &&
+					dialog->GetChoices()->GetItems().Get(0)->GetText() == L"Local" && editor->CommandsBlocked() && errors.size() == old_errors,
+				"Explicit TXT intake did not show charset before text options or starting any reader worker");
+		Require(ui_document.Path() == path && ui_document.Revision() == revision && *recent.Get("Subtitle") == old_order,
+				"Explicit TXT charset selection changed its unadopted owner or MRU");
+		CompleteFrontendCharsetChoice(std::nullopt);
+		options.Flush();
+		Require((!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) && !loader.IsLoading() && (!editor->GetTextImportOptionsDialog() || !editor->GetTextImportOptionsDialog()->IsOpen()) &&
+					ui_document.Path() == path && ui_document.Revision() == revision && *recent.Get("Subtitle") == old_order && errors.size() == old_errors &&
+					ReadBytes("charset-txt-red.txt") == bytes && ReadBytes("charset-txt-red-options.json") == config_bytes,
+				"Cancelled pre-worker TXT charset changed options, configuration, source bytes or its old owner");
+		Pass("EditorExplicitTxtCharsetPrecedesOptionsAndWorkerAndCancelsWithoutMutation");
+		AssStyleStorage catalog;
+		catalog.LoadCatalog("CharsetTxtUi");
+		catalog.clear();
+		auto style = std::make_unique<AssStyle>();
+		style->font = "TXT Charset UI Snapshot Sans";
+		style->fontsize = 37;
+		style->Margin = {13, 24, 35};
+		style->UpdateData();
+		catalog.push_back(std::move(style));
+		catalog.Save();
+		OPT_SET("Subtitle/Default Resolution/Auto")->SetBool(false);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(901);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(507);
+		OPT_SET("Subtitle Format/TXT/Default Style Catalog")->SetString("CharsetTxtUi");
+		OPT_SET("Tool/Import/Text/Actor Separator")->SetString("=");
+		OPT_SET("Tool/Import/Text/Comment Starter")->SetString("!!");
+		OPT_SET("Tool/Import/Text/Include Blank")->SetBool(true);
+		options.Flush();
+		auto const accepted_config = ReadBytes("charset-txt-red-options.json");
+		OPT_SET("Tool/Import/Text/Actor Separator")->SetString(":");
+		OPT_SET("Tool/Import/Text/Comment Starter")->SetString("#");
+		OPT_SET("Tool/Import/Text/Include Blank")->SetBool(false);
+		options.Flush();
+		auto expected_config = ReadBytes("charset-txt-red-options.json");
+		auto const legacy = agi::fs::path("charset-intake/legacy-windows1252.txt");
+		auto const legacy_bytes = ReadBytes(legacy);
+		SetBody("TXT charset retained dirty owner Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 6), TextPos(0, 1));
+		editor->GetStartEditor()->SetText(L"invalid explicit TXT timing");
+		auto const dirty_revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		std::vector<std::pair<int, std::string>> owned_rows;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events) owned_rows.emplace_back(line.Id, line.GetEntryData());
+		auto expected_errors = errors.size();
+		auto retained = [&] {
+			Require(ui_document.Path() == path && ui_document.Revision() == dirty_revision && ui_document.CommittedRevision() == committed &&
+						ui_document.IsModified() && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.SelectedRows() == selected && ui_document.ActiveRow() == active &&
+						editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid explicit TXT timing" &&
+						editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 6) && editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 1),
+					"TXT charset/options changed its dirty owner, draft, history, selection or native caret before adoption");
+			RequireBookmark(ui_document, bookmark);
+			std::vector<std::pair<int, std::string>> actual;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events) actual.emplace_back(line.Id, line.GetEntryData());
+			options.Flush();
+			Require(actual == owned_rows && *recent.Get("Subtitle") == old_order && errors.size() == expected_errors &&
+						ReadBytes(legacy) == legacy_bytes && ReadBytes("charset-txt-red-options.json") == expected_config,
+					"Unadopted explicit TXT changed row identities, MRU, source, errors or unaccepted import defaults");
+		};
+		auto begin = [&] { dialogs->decisions.push_back(agi::InteractionResult::No); editor->OpenPath(legacy, true); };
+		auto fill_options = [&] {
+			auto *text = editor->GetTextImportOptionsDialog();
+			Require(text && text->IsOpen() && !loader.IsLoading(), "Selected TXT charset did not move directly into options before worker start");
+			text->GetActorSeparator()->LoadTextAndClearUndoRedo(L"=");
+			text->GetCommentStarter()->LoadTextAndClearUndoRedo(L"!!");
+			text->GetIncludeBlank()->SetSelected(true);
+		};
+		dialogs->open_path.clear();
+		Require(editor->ExecuteCommand("subtitle/open/charset") && !loader.IsLoading() && dialogs->decisions.empty(), "Cancelled TXT filename picker started intake or prompted for dirty edits");
+		retained();
+		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+		editor->OpenPath(legacy, true);
+		Require(!loader.IsLoading() && (!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()), "Dirty TXT Cancel opened charset or started work");
+		retained();
+		begin();
+		CompleteFrontendCharsetChoice(std::nullopt);
+		retained();
+		begin();
+		CompleteFrontendCharsetChoice(CharsetChoiceIndex("Western (Windows-1252)"));
+		fill_options();
+		CompleteTxtOptions(false);
+		retained();
+		Pass("EditorExplicitTxtFilenameDirtyCharsetAndOptionsCancellationRetainOwnerAndDefaults");
+		begin();
+		CompleteFrontendCharsetChoice(CharsetChoiceIndex("English (US-ASCII)"));
+		fill_options();
+		CompleteTxtOptions(true);
+		expected_config = accepted_config;
+		retained();
+		PumpInteractiveCompletion();
+		Require(errors.size() == expected_errors + 1 && !errors.back().empty(), "Wrong TXT charset did not report its strict conversion failure");
+		++expected_errors;
+		retained();
+		Pass("EditorExplicitTxtConversionFailureRetainsOwnerButKeepsAcceptedImportDefaults");
+		begin();
+		CompleteFrontendCharsetChoice(CharsetChoiceIndex("Western (Windows-1252)"));
+		fill_options();
+		CompleteTxtOptions(true);
+		WaitForCompletionPost();
+		retained();
+		PumpInteractiveCompletion();
+		RequireExplicitCharsetTxtRows(*ui_document.ReadOnlyFile());
+		Require(ui_document.Path() == legacy && !ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() &&
+					!editor->HasDraft() && ui_document.ReadOnlyFile()->GetScriptInfo("PlayResX") == "901" && ui_document.ReadOnlyFile()->GetScriptInfo("PlayResY") == "507" &&
+					ui_document.ReadOnlyFile()->Styles.size() == 1 && ui_document.ReadOnlyFile()->Styles.front().font == "TXT Charset UI Snapshot Sans" &&
+					ui_document.ReadOnlyFile()->Styles.front().fontsize == 37 && ui_document.ReadOnlyFile()->Styles.front().Margin == std::array<int, 3>{13, 24, 35} &&
+					*recent.Get("Subtitle") == std::vector<agi::fs::path>({legacy, "charset-txt-red-old.ass"}),
+				"Explicit TXT did not adopt its owned style/resolution seed, clean conversion-only owner and MRU atomically");
+		std::vector<AssDialogue> converted(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+		converted.front().Text = "Converted explicit TXT Ω😀";
+		converted.front().End = 2750;
+		SetBody("Converted explicit TXT Ω😀");
+		editor->GetEndEditor()->SetText(L"0:00:02.750");
+		dialogs->save_path = "charset-txt-converted.ass";
+		Require(editor->Save() && ui_document.Path() == "charset-txt-converted.ass" && ui_document.CanSave() && !editor->HasDraft() && !ui_document.IsModified() &&
+					ReadBytes(legacy) == legacy_bytes,
+				"Explicit TXT ASS conversion failed to commit its draft or changed source bytes");
+		RequireAssConversionEventBytes("charset-txt-converted.ass", converted);
+		Pass("EditorExplicitTxtCharsetAndOptionsPublishOwnedSeedThenConvertWithoutChangingSource");
+		Open("charset-intake/utf8-bom.txt");
+		Require((!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) && editor->GetTextImportOptionsDialog()->IsOpen() && !loader.IsLoading(),
+				"Ordinary TXT Open inherited explicit charset instead of its own options/default detection");
+		CompleteTxtOptions(true);
+		PumpInteractiveCompletion();
+		RequireExplicitCharsetTxtRows(*ui_document.ReadOnlyFile());
+		editor->OpenPath(path);
+		PumpInteractiveCompletion();
+		auto const recent_path = recent.GetEntry("Subtitle", 1);
+		Require(recent_path == "charset-intake/utf8-bom.txt", "TXT ordinary Recent witness did not preserve its intended path");
+		editor->OpenPath(recent_path);
+		Require((!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) && editor->GetTextImportOptionsDialog()->IsOpen(), "Recent TXT inherited explicit charset choice");
+		CompleteTxtOptions(true);
+		PumpInteractiveCompletion();
+		RequireExplicitCharsetTxtRows(*ui_document.ReadOnlyFile());
+		options.Flush();
+		Require(ReadBytes("charset-txt-red-options.json") == accepted_config && ReadBytes(legacy) == legacy_bytes && dialogs->decisions.empty(),
+				"TXT explicit encoding leaked into ordinary Open/Recent configuration or altered source bytes");
+		editor->OpenPath(path);
+		PumpInteractiveCompletion();
+		Pass("EditorExplicitTxtCharsetDoesNotLeakIntoOrdinaryOpenOrRecentOptions");
+	}
+
+	void EditorExplicitSubCharsetPrecedesOwnedFpsAndHeaderImport() {
+		agi::Options options("charset-sub-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "charset-sub-profile");
+		agi::MRUManager recent("charset-sub-mru.json", "{}");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		agi::vfr::Framerate video(20.);
+		auto restore = agi::make_scope_exit([&] { editor->SetTimecodesCallback({}); config::opt = previous_options; config::path = previous_paths; config::mru = previous_mru; });
+		editor->SetTimecodesCallback([&] { return &video; });
+		AssStyleStorage catalog;
+		catalog.LoadCatalog("CharsetSubUi");
+		catalog.clear();
+		auto style = std::make_unique<AssStyle>();
+		style->font = "SUB Charset Snapshot Sans";
+		style->fontsize = 37;
+		style->Margin = {13, 24, 35};
+		style->UpdateData();
+		catalog.push_back(std::move(style));
+		catalog.Save();
+		OPT_SET("Subtitle/Default Resolution/Auto")->SetBool(false);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(901);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(507);
+		OPT_SET("Subtitle Format/MicroDVD/Default Style Catalog")->SetString("CharsetSubUi");
+		auto const original_path = ui_document.Path();
+		auto const plain = agi::fs::path("charset-intake/legacy-windows1252-no-header.sub"), embedded = agi::fs::path("charset-intake/legacy-windows1252-embedded.sub");
+		auto const plain_bytes = ReadBytes(plain), embedded_bytes = ReadBytes(embedded);
+		recent.Add("Subtitle", "charset-sub-old.ass");
+		auto const old_order = *recent.Get("Subtitle");
+		SetBody("SUB charset dirty owner Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 6), TextPos(0, 1));
+		editor->GetStartEditor()->SetText(L"invalid explicit SUB timing");
+		auto const revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		std::vector<std::pair<int, std::string>> owned_rows;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events) owned_rows.emplace_back(line.Id, line.GetEntryData());
+		auto const old_errors = errors.size();
+		options.Flush();
+		auto expected_config = ReadBytes("charset-sub-options.json");
+		auto retained = [&] {
+			Require(ui_document.Path() == original_path && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed &&
+						ui_document.IsModified() && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.SelectedRows() == selected && ui_document.ActiveRow() == active && editor->HasDraft() &&
+						editor->GetStartEditor()->GetText() == L"invalid explicit SUB timing" && editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 6) &&
+						editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 1),
+					"MicroDVD charset/FPS changed its retained owner, draft, native caret or history");
+			RequireBookmark(ui_document, bookmark);
+			std::vector<std::pair<int, std::string>> actual;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events) actual.emplace_back(line.Id, line.GetEntryData());
+			options.Flush();
+			Require(actual == owned_rows && *recent.Get("Subtitle") == old_order && errors.size() == old_errors && ReadBytes(plain) == plain_bytes &&
+						ReadBytes(embedded) == embedded_bytes && ReadBytes("charset-sub-options.json") == expected_config,
+					"Unadopted MicroDVD charset/FPS changed row identity, MRU, source bytes, errors or full config");
+		};
+		auto begin = [&] {
+			dialogs->decisions.push_back(agi::InteractionResult::No);
+			editor->OpenPath(plain, true);
+			PumpLoadChoiceOpen();
+			Require(editor->GetLoadChoiceDialog()->GetChoices()->GetItems().Get(0)->GetText() == L"Local",
+					"Explicit MicroDVD asked for FPS before decoding charset");
+		};
+		begin();
+		retained();
+		CompleteLoadChoice(std::nullopt);
+		PumpInteractiveCompletion();
+		retained();
+		begin();
+		CompleteLoadChoice(CharsetChoiceIndex("Western (Windows-1252)"));
+		PumpLoadChoiceOpen();
+		Require(editor->GetLoadChoiceDialog()->GetChoices()->GetItems().Count() == 12 &&
+					editor->GetLoadChoiceDialog()->GetChoices()->GetItems().Get(0)->GetText() == L"From video (20)",
+				"Accepted MicroDVD charset did not reach the owned current-video FPS stage");
+		CompleteLoadChoice(std::nullopt);
+		PumpInteractiveCompletion();
+		retained();
+		Pass("EditorExplicitSubCharsetAndFpsCancellationPreserveDirtyOwnerAndConfiguration");
+		begin();
+		video = agi::vfr::Framerate(30.);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(1600);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(900);
+		OPT_SET("Subtitle Format/MicroDVD/Default Style Catalog")->SetString("");
+		catalog[0]->font = "Changed SUB Catalog Sans";
+		catalog[0]->fontsize = 99;
+		catalog[0]->UpdateData();
+		catalog.Save();
+		options.Flush();
+		expected_config = ReadBytes("charset-sub-options.json");
+		CompleteLoadChoice(CharsetChoiceIndex("Western (Windows-1252)"));
+		PumpLoadChoiceOpen();
+		Require(editor->GetLoadChoiceDialog()->GetChoices()->GetItems().Get(0)->GetText() == L"From video (20)",
+				"Prompt-mode MicroDVD re-read changed video FPS instead of the owner snapshot captured before charset");
+		CompleteLoadChoice(0);
+		retained();
+		PumpInteractiveCompletion();
+		RequireExplicitCharsetSubRows(*ui_document.ReadOnlyFile(), {1225, 2475, 3725, 4975}, {2475, 3725, 4975, 6225});
+		Require(ui_document.Path() == plain && !ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !editor->HasDraft() &&
+					ui_document.ReadOnlyFile()->GetScriptInfo("PlayResX") == "901" && ui_document.ReadOnlyFile()->GetScriptInfo("PlayResY") == "507" &&
+					ui_document.ReadOnlyFile()->Styles.size() == 1 && ui_document.ReadOnlyFile()->Styles.front().font == "SUB Charset Snapshot Sans" &&
+					ui_document.ReadOnlyFile()->Styles.front().fontsize == 37 && ui_document.ReadOnlyFile()->Styles.front().Margin == std::array<int, 3>{13, 24, 35} &&
+					*recent.Get("Subtitle") == std::vector<agi::fs::path>({plain, "charset-sub-old.ass"}),
+				"Explicit MicroDVD did not adopt captured FPS/catalog contents/resolution and clean MRU only at publication");
+		std::vector<AssDialogue> const converted(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+		dialogs->save_path = "charset-sub-converted.ass";
+		Require(editor->Save() && ui_document.Path() == "charset-sub-converted.ass" && ui_document.CanSave() && !ui_document.IsModified() && ReadBytes(plain) == plain_bytes,
+				"Explicit MicroDVD ASS conversion changed source bytes or failed its checkpoint");
+		RequireAssConversionEventBytes("charset-sub-converted.ass", converted);
+		Pass("EditorExplicitSubPublishesOwnedVideoAndCatalogSnapshotThenConvertsWithoutSourceMutation");
+		editor->OpenPath(embedded, true);
+		PumpLoadChoiceOpen();
+		Require(editor->GetLoadChoiceDialog()->GetChoices()->GetItems().Get(0)->GetText() == L"Local", "Embedded MicroDVD skipped explicit charset selection");
+		CompleteLoadChoice(CharsetChoiceIndex("Western (Windows-1252)"));
+		PumpInteractiveCompletion();
+		RequireExplicitCharsetSubRows(*ui_document.ReadOnlyFile(), {980, 1980, 2980, 3980}, {1980, 2980, 3980, 4980});
+		Require(ui_document.Path() == embedded && (!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) && !ui_document.CanSave(),
+				"Embedded MicroDVD FPS did not override captured video or unnecessarily retained a second prompt");
+		video = agi::vfr::Framerate(25.);
+		Open("charset-intake/utf8-bom-no-header.sub");
+		PumpLoadChoiceOpen();
+		Require(editor->GetLoadChoiceDialog()->GetChoices()->GetItems().Get(0)->GetText() == L"From video (25)",
+				"Ordinary UTF8-BOM MicroDVD inherited explicit charset or stale video FPS");
+		CompleteLoadChoice(0);
+		PumpInteractiveCompletion();
+		RequireExplicitCharsetSubRows(*ui_document.ReadOnlyFile(), {980, 1980, 2980, 3980}, {1980, 2980, 3980, 4980});
+		options.Flush();
+		Require(ReadBytes("charset-sub-options.json") == expected_config && ReadBytes(plain) == plain_bytes && ReadBytes(embedded) == embedded_bytes && dialogs->decisions.empty(),
+				"MicroDVD explicit charset persisted a global override or changed source/config during ordinary intake");
+		editor->OpenPath(original_path);
+		PumpInteractiveCompletion();
+		Pass("EditorExplicitSubEmbeddedHeaderAndOrdinaryBomIntakeKeepIndependentFpsAndEncodingPolicies");
 	}
 
 	void PressArrow(GuiSinglelineTextBox *control, VKEY key) {
@@ -4653,6 +5016,98 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("CharsetLoaderPromptPreservesCompleteChoicesCancellationErrorsAndFormatDefaultIsolation");
 	}
 
+	void CharsetSelectedTxtLoaderOwnsSeedAndRejectsInvalidSelectionContracts() {
+		agi::Options options("charset-selected-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "charset-selected-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		AssStyleStorage catalog;
+		catalog.LoadCatalog("CharsetSelectedTxt");
+		catalog.clear();
+		auto style = std::make_unique<AssStyle>();
+		style->font = "Selected TXT Snapshot Sans";
+		style->fontsize = 37;
+		style->Margin = {13, 24, 35};
+		style->UpdateData();
+		catalog.push_back(std::move(style));
+		catalog.Save();
+		OPT_SET("Subtitle/Default Resolution/Auto")->SetBool(false);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(901);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(507);
+		OPT_SET("Subtitle Format/TXT/Default Style Catalog")->SetString("CharsetSelectedTxt");
+		OPT_SET("Tool/Import/Text/Actor Separator")->SetString("=");
+		OPT_SET("Tool/Import/Text/Comment Starter")->SetString("!!");
+		OPT_SET("Tool/Import/Text/Include Blank")->SetBool(true);
+		auto const snapshot = CaptureTXTImportSettings();
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(1600);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(900);
+		OPT_SET("Subtitle Format/TXT/Default Style Catalog")->SetString("");
+		catalog[0]->font = "Changed TXT Catalog Sans";
+		catalog[0]->fontsize = 99;
+		catalog[0]->UpdateData();
+		catalog.Save();
+		options.Flush();
+		auto const config_bytes = ReadBytes("charset-selected-options.json");
+		auto const source_bytes = ReadBytes("charset-intake/legacy-windows1252.txt");
+		using Mode = aegisub::gacui::SubtitleLoader::EncodingMode;
+		auto choice = std::make_shared<ScriptedFpsChoice>();
+		auto load = [&](agi::fs::path const& path, Mode mode, aegisub::gacui::SubtitleImportSettings settings, std::string encoding) {
+			aegisub::gacui::SubtitleLoader intake;
+			std::optional<aegisub::gacui::SubtitleLoadResult> result;
+			auto cleanup = agi::make_scope_exit([&] { intake.CancelAndWait(); });
+			intake.Start(path, [&](auto value) { result = std::move(value); }, std::move(settings), [choice](std::stop_token const&) { return choice; }, {}, mode, std::move(encoding));
+			auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (!result) {
+				std::deque<agi::dispatch::Thunk> callbacks;
+				{
+					std::unique_lock lock(pending_mutex);
+					Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }), "Selected charset loader did not settle within its total deadline");
+					callbacks.swap(pending);
+				}
+				for (auto& callback : callbacks) callback();
+				Require(std::chrono::steady_clock::now() <= deadline, "Selected charset callbacks exceeded their total deadline");
+			}
+			Require(!intake.IsLoading() && result->document && !result->error && !result->cancelled && choice->requests.empty(),
+					"Selected charset failed to load or requested a second encoding choice");
+			return result->document;
+		};
+		auto first = load("charset-intake/legacy-windows1252.txt", Mode::Selected, {.text = snapshot}, "Western (Windows-1252)");
+		Require(first->ApplyText("Independent selected TXT owner edit"), "Selected TXT owner rejected an owned edit");
+		auto second = load("charset-intake/legacy-windows1252.txt", Mode::Selected, {.text = snapshot}, "Western (Windows-1252)");
+		RequireExplicitCharsetTxtRows(*second->ReadOnlyFile());
+		Require(second->ReadOnlyFile()->GetScriptInfo("PlayResX") == "901" && second->ReadOnlyFile()->GetScriptInfo("PlayResY") == "507" &&
+					second->ReadOnlyFile()->Styles.size() == 1 && second->ReadOnlyFile()->Styles.front().font == "Selected TXT Snapshot Sans" &&
+					second->ReadOnlyFile()->Styles.front().fontsize == 37 && second->ReadOnlyFile()->Styles.front().Margin == std::array<int, 3>{13, 24, 35} &&
+					first->ActiveText() == "Independent selected TXT owner edit" && first->CanUndo() && !second->CanUndo() && !second->CanSave(),
+				"Selected TXT worker re-read mutable resolution/catalog contents or aliased a prior imported owner");
+		auto ordinary = load("charset-intake/utf8-bom.txt", Mode::FormatDefault, {}, {});
+		RequireExplicitCharsetTxtRows(*ordinary->ReadOnlyFile());
+		Require(ordinary->ReadOnlyFile()->GetScriptInfo("PlayResX") == "1600" && ordinary->ReadOnlyFile()->Styles.front().font == "Arial",
+				"Format-default startup boundary inherited explicit charset or stale selected TXT seed");
+		struct Invalid {
+			Mode mode;
+			std::string encoding;
+			agi::fs::path path;
+		};
+		std::array<Invalid, 5> const invalid{{{.mode = Mode::FormatDefault, .encoding = "Western (Windows-1252)", .path = "charset-intake/source.ass"},
+											  {.mode = Mode::Prompt, .encoding = "Western (Windows-1252)", .path = "charset-intake/source.ass"},
+											  {.mode = Mode::Selected, .encoding = "", .path = "charset-intake/legacy-windows1252.txt"},
+											  {.mode = Mode::Selected, .encoding = "Western (Windows-1252)", .path = "ttxt-ui-v10.ttxt"},
+											  {.mode = static_cast<Mode>(255), .encoding = "", .path = "charset-intake/source.ass"}}};
+		for (auto const& input : invalid) {
+			aegisub::gacui::SubtitleLoader intake;
+			RequireFailure([&] { intake.Start(input.path, [](auto const&) { throw std::runtime_error("Invalid selected charset contract published a completion"); }, {}, [choice](std::stop_token const&) { return choice; }, {}, input.mode, input.encoding); },
+						   "Invalid mode/selected-string/path contract was accepted");
+			Require(!intake.IsLoading() && choice->requests.empty(), "Invalid selected charset contract started work or requested UI");
+		}
+		options.Flush();
+		Require(ReadBytes("charset-selected-options.json") == config_bytes && ReadBytes("charset-intake/legacy-windows1252.txt") == source_bytes,
+				"Selected/default charset loading persisted a global encoding override or changed source bytes");
+		Pass("CharsetSelectedTxtLoaderOwnsSeedRejectsInvalidContractsAndDoesNotLeakIntoStartupDefaults");
+	}
+
 	void CharsetChoiceDialogTranslatesPromptButPreservesEncodingLabels() {
 		class SentinelTranslation final : public TranslationService {
 			std::vector<std::string> const& encodings;
@@ -4796,6 +5251,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		WorkerChoiceFailuresAndQueuedCancellationSettleWithoutUi();
 		MatroskaLoaderAcceptedExtractionCancellationNeverPublishes();
 		CharsetLoaderPromptUsesOwnedCompleteChoicesAndOneSelectedEncoding();
+		CharsetSelectedTxtLoaderOwnsSeedAndRejectsInvalidSelectionContracts();
 		CharsetChoiceDialogTranslatesPromptButPreservesEncodingLabels();
 		ui_timers = aegisub::gacui::CreateUiTimerHost([this](std::exception_ptr const& error) { ReportError(error); });
 		InstallUiTimerHost(ui_timers);
@@ -4818,6 +5274,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorMicroDvdChoicesPreserveOwnerAndCancelWaitingWorker();
 				EditorMatroskaChoicesPreserveOwnerUntilExtractionAdoption();
 				EditorCharsetCommandPickerCancelDoesNotLoad();
+				EditorExplicitTxtCharsetPrecedesOptionsAndWorker();
+				EditorExplicitSubCharsetPrecedesOwnedFpsAndHeaderImport();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();

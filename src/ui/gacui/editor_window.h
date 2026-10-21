@@ -427,7 +427,8 @@ class EditorWindow {
 	SubtitleTextSelection CaptureTextSelection() const;
 	void RestoreTextSelection(SubtitleTextSelection const& selection);
 	bool ConfirmDiscardChanges(bool allow_save_while_loading = false);
-	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {}, SubtitleLoader::EncodingMode encoding_mode = SubtitleLoader::EncodingMode::FormatDefault);
+	void ShowTextImportOptions(agi::fs::path path, std::string selected_encoding = {});
+	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {}, SubtitleLoader::EncodingMode encoding_mode = SubtitleLoader::EncodingMode::FormatDefault, std::string selected_encoding = {});
 	SubtitleLoader::ChoiceSinkFactory LoadChoices();
 	SubtitleLoader::RunnerFactory LoadRunners();
 	bool SaveDocument(bool save_as);

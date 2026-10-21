@@ -552,7 +552,7 @@ function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$
         throw 'A unique real file picker on the owned desktop was not observed.'
     }
     if($Charset) {
-        if($shell.dialog.Text -cne 'Open ASS / SSA / SRT subtitles with charset'){throw 'Explicit charset route did not expose its exact restricted input chooser title.'}
+        if($shell.dialog.Text -cne 'Open ASS / SSA / SRT / TXT / MicroDVD subtitles with charset'){throw 'Explicit charset route did not expose its exact restricted input chooser title.'}
         $script:entryCharsetPickerSequence++
         $charsetProof=[ordered]@{id=('charset-picker-'+$entryCharsetPickerSequence);process_id=$session.Process.Id;title=$shell.dialog.Text;menu=$CharsetMenu.IsPresent;cancel=$Cancel.IsPresent;source=[IO.Path]::GetFileName($Path);dialog=$shell.dialog;owner=$shell.owner;edit=$shell.edit;button=$shell.button}
         $charsetProof|ConvertTo-Json -Depth 7|Set-Content (Join-Path $outputPath ($charsetProof.id+'.json')) -Encoding utf8NoBOM

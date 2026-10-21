@@ -2,11 +2,10 @@
 
 ## Accepted batch and source audit
 
-This batch targets ordinary **ASS, SSA and SRT** files through
+The first delivered batch targeted ordinary **ASS, SSA and SRT** files through
 `subtitle/open/charset`. These readers consume the selected text encoding.
-TXT and MicroDVD have separate options/FPS sequencing; TTXT delegates XML
-encoding to its parser; Matroska is a binary container/track workflow. They remain
-available through ordinary Open but are not advertised by this explicit route.
+TXT and MicroDVD were subsequently added with the options/FPS sequencing below. TTXT delegates XML
+encoding to its parser; Matroska is a binary container/track workflow. TTXT and Matroska remain available through ordinary Open but are not advertised by this explicit route.
 The explicit picker restricts its filter and typed unsupported paths fail before
 charset/options loading rather than silently ignoring the requested encoding.
 
@@ -224,3 +223,111 @@ SSA is covered by the model/editor component sequence, not a native SSA scene.
 No claim is made for every supported charset, a non-English native locale,
 the default-profile runtime, concurrent SRT-default mutation, editor destruction
 during an active charset modal, or Linux/macOS runtime.
+
+## TXT and MicroDVD extension of FILE-03
+
+The next atomic batch extends the existing explicit picker to TXT and MicroDVD
+SUB. TTXT XML and Matroska container encodings still belong to their parsers;
+choosing a text encoding for those inputs is not advertised as useful behavior.
+The existing ASS/SSA/SRT coverage above remains a separate historical result.
+
+TXT follows filename, dirty decision, **charset, then TXT options**, then an
+owned settings snapshot and the shared worker/adoption owner. Cancelling charset
+does not show TXT options or start a worker. Cancelling TXT options does not
+accept the edited settings. Accepted options update the existing shared in-memory
+defaults even if subsequent decoding fails; they are not rolled back as though
+the user had cancelled. Their persistence remains normal application shutdown,
+not an extra immediate Flush. The snapshot includes actor/comment/blank options,
+resolution, catalog identity and actual initial ASS style contents.
+
+The frontend passes its owned selected encoding through the loader's Selected
+mode rather than starting a worker just to ask for charset and then posting a
+second unrelated intake request. Selected requires a nonempty encoding; the
+other modes reject an attached selected value. TXT Prompt is deliberately not a
+valid low-level contract because it would bypass the frontend ordering. Invalid
+mode/encoding/extension combinations fail before changing loading state or
+capturing format defaults. The request's catalog is built before moving it into
+the continuation; argument evaluation order must not empty the choice list.
+
+MicroDVD uses the existing worker choice owner for charset and then, only where
+needed, FPS. Embedded FPS takes precedence. Before waiting for charset, the
+request owns its current-video framerate and complete default style/resolution
+seed. Changing global options, a catalog's file contents or the current framerate
+while selection is pending cannot change that accepted request. Cancellation at
+either choice retains document identity, draft, caret, history, source and MRU.
+
+Neither format remembers the selected encoding in preferences, MRU, subsequent
+ordinary Open/Recent or startup. Both remain conversion-only and offer ASS Save
+As; source-byte integrity is checked separately from imported event content.
+The existing multi-character TXT actor-separator defect is not changed by this
+batch; representative fixtures use a single-character separator.
+
+### Declared extension acceptance protocol
+
+Before implementing these extensions, `build-gacui/artifacts/file03-remaining/`
+records three complete TEXT native attempts and three final full-FILE-03 native
+attempts, eight directed postimplementation CTest cycles and two complete C++
+runs. The existing-API TXT rejection red is separate: build succeeded, then
+`EditorExplicitTxtCharsetPrecedesOptionsAndWorkerAndCancelsWithoutMutation`
+failed against parent `782f38f6e` before implementation. The raw editor run
+`974adb4e81d3432385e30717b97507a4` and original CTest exit 8 are retained.
+Every native attempt has one worker attempt and fixed 600/610/625-second
+worker/supervisor/CTest limits. Failed attempts are not replaced by offline
+report validation or a later passing result.
+### Extension failures retained before final acceptance
+
+The first postimplementation directed cycle passed progress, media commands,
+workspace and Style Manager, but failed the editor's old unsupported-path loop:
+TXT was still listed as rejected even though the case had been renamed for
+TTXT/Matroska. Removing that obsolete input retained the exact rejection checks
+for unsupported formats and all new TXT positive/cancellation/error cases. The
+second, editor-only directed cycle passed all 98 exact cases and STATUS passed.
+
+TEXT native attempt 1 (`43d01af50d074bdf9831a58356c91894`, CTest exit 8)
+passed five cases, then compared a settled document to a SUB worker awaiting
+charset as if loading could not change. Retained snapshots differ only by
+loading false to true. The corrected helper first asserts the exact typed phase,
+then normalizes only an owned comparison copy's loading field; owner, content,
+draft, history, fields, navigation and MRU assertions remain. Offline replay
+accepted the actual snapshot and rejected 27 corruptions without mutating it.
+
+TEXT native attempt 2 (`3ef0a70cc5214d0996a882538617fec2`, CTest exit 8)
+passed seven cases and the first normal exit, including TXT startup, then exposed
+a distinct ASS-recovery oracle boundary. TXT correctly retains trailing spaces,
+and raw saved ASS bytes retain them too, but the inherited ASS reader uses
+TextFileReader's trimming default. Reopening the saved ASS therefore strips the
+second event's two trailing spaces. Recovery needs a separate exact literal
+oracle; neither TXT import nor raw save assertions may be trimmed to hide this
+difference. Product code is unchanged for both native harness failures.
+### Accepted TXT/MicroDVD extension result
+
+The third complete TEXT attempt (`5babe69205294b4ba86fde4ff94e542d`)
+passed `gacui_entry_text_charset_http_smoke`, CTest exit 0 in 58.31 seconds.
+Worker and supervisor passed, with eight exact cases, two zero-exit GUI
+lifetimes, nine explicit filename pickers, seven charset choices, three TXT
+options stages, four FPS choices, one saved-ASS backup and a four-request normal
+UIA client. No timeout, aborted helper or ignored failure is counted as success.
+Both prior native failures and the directed failure remain in their original
+run directories under `build-gacui-preferences-validation/artifacts/`.
+
+The editor-only rerun (`d0d2caec79c843e484f762cbf30ad88b`) passed all 98
+registered assertions and STATUS passed; the prior cycle's other four suites
+passed progress 15, media commands 15, workspace 53 and Style Manager 5 exact
+cases. Complete C++ run 1 passed: 2947 tests ran, 2925 passed and 22 existing
+optional renderer cases skipped. Trial/nontrial AegisubGac builds passed.
+Changed C++ files were analyzed; no new local modernize/performance diagnostic
+was introduced. The unchanged exception_ptr parameter warning remains recorded.
+
+This uses all three TEXT native attempts, two of eight directed cycles and one
+of two complete C++ runs. The final whole-FILE-03/current-video acceptance has
+its separately predeclared three-attempt native allowance; no allowance resets.
+Native is Windows RelWithDebInfo, Automation trial, isolated inactive desktop,
+OpenGL and 120 DPI. Strict conversion failure with accepted-default retention,
+actual catalog-content mutation and current-video FPS snapshot mutation are
+component evidence, not native cases. Every supported charset, native SSA,
+non-English locale and Linux/macOS remain outside the runtime evidence.
+
+```powershell
+ctest --test-dir build-gacui-preferences-validation -C RelWithDebInfo `
+  -R '^gacui_entry_text_charset_http_smoke$' --no-tests=error --output-on-failure
+```

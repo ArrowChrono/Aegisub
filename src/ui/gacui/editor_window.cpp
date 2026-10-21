@@ -34,6 +34,7 @@
 #include "ass_compat.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "charset_choice.h"
 #include "font_check.h"
 #include "keyboard_shortcuts.h"
 #include "options.h"
@@ -53,6 +54,7 @@
 #include "ui_services.h"
 
 #include <libaegisub/character_count.h>
+#include <libaegisub/charset_conv.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/format.h>
 #include <libaegisub/exception.h>
@@ -3429,8 +3431,8 @@ void EditorWindow::Open(bool choose_encoding) {
 		return;
 	agi::OpenFileDialogRequest request;
 	if (choose_encoding) {
-		request.title = _("Open ASS / SSA / SRT subtitles with charset");
-		request.wildcard = _("ASS / SSA / SRT subtitles (*.ass;*.ssa;*.srt)") + "|*.ass;*.ssa;*.srt";
+		request.title = _("Open ASS / SSA / SRT / TXT / MicroDVD subtitles with charset");
+		request.wildcard = _("ASS / SSA / SRT / TXT / MicroDVD subtitles (*.ass;*.ssa;*.srt;*.txt;*.sub)") + "|*.ass;*.ssa;*.srt;*.txt;*.sub";
 	}
 	else {
 		request.title = _("Open ASS / SSA / SRT / TTXT / TXT / MicroDVD / Matroska subtitles");
@@ -3442,35 +3444,71 @@ void EditorWindow::Open(bool choose_encoding) {
 void EditorWindow::OpenPath(agi::fs::path path, bool choose_encoding) {
 	if (path.empty() || loader.IsLoading() || CommandsBlocked() || !ConfirmDiscardChanges())
 		return;
-	if (choose_encoding) {
-		BeginOpenPath(std::move(path), {}, SubtitleLoader::EncodingMode::Prompt);
-		return;
-	}
 	if (agi::fs::HasExtension(path, "txt")) {
+		if (!choose_encoding) {
+			ShowTextImportOptions(std::move(path));
+			return;
+		}
 		auto const revision = document.Revision();
 		auto const previous_path = document.Path();
-		text_import_options = std::make_unique<TextImportOptionsDialog>([this, path = std::move(path), revision, previous_path, weak = activation.GetLifetime()](bool accepted) mutable {
-			if (weak.expired())
-				return;
-			RunAction([&] {
-				if (!accepted) {
-					SetActivity(Tr("Text import cancelled; previous document and draft retained."));
-					RefreshState(false);
+		auto choices = agi::charset::GetEncodingsList<std::vector<std::string>>();
+		if (choices.empty())
+			throw std::logic_error("No supported subtitle encodings are available");
+		auto request = charset_choice::BuildRequest(choices);
+		try {
+			load_choice = std::make_unique<SingleChoiceDialog>(request, [this, path = std::move(path), choices = std::move(choices), revision, previous_path, weak = activation.GetLifetime()](std::optional<int> selection) mutable {
+				if (weak.expired())
 					return;
-				}
-				if (document.Revision() != revision || document.Path() != previous_path || loader.IsLoading()) {
-					SetActivity(Tr("Text import skipped because the subtitle document changed; current edits retained."));
-					RefreshState(false);
-					return;
-				}
-				BeginOpenPath(std::move(path), CaptureTXTImportSettings());
+				RunAction([&] {
+					auto encoding = charset_choice::ResolveSelection(choices, selection);
+					if (!encoding || encoding->empty()) {
+						SetActivity(Tr("Character set selection cancelled; previous document and draft retained."));
+						RefreshState(false);
+						return;
+					}
+					if (document.Revision() != revision || document.Path() != previous_path || loader.IsLoading()) {
+						SetActivity(Tr("Text import skipped because the subtitle document changed; current edits retained."));
+						RefreshState(false);
+						return;
+					}
+					ShowTextImportOptions(std::move(path), std::move(*encoding));
+				});
 			});
-		});
-		text_import_options->Show(window);
+			load_choice->Show(window);
+		}
+		catch (...) {
+			load_choice.reset();
+			throw;
+		}
 		RefreshState(false);
 		return;
 	}
-	BeginOpenPath(std::move(path));
+	BeginOpenPath(std::move(path), {}, choose_encoding ? SubtitleLoader::EncodingMode::Prompt : SubtitleLoader::EncodingMode::FormatDefault);
+}
+
+void EditorWindow::ShowTextImportOptions(agi::fs::path path, std::string selected_encoding) {
+	auto const revision = document.Revision();
+	auto const previous_path = document.Path();
+	auto const encoding_mode = selected_encoding.empty() ? SubtitleLoader::EncodingMode::FormatDefault : SubtitleLoader::EncodingMode::Selected;
+	text_import_options = std::make_unique<TextImportOptionsDialog>([this, path = std::move(path), selected_encoding = std::move(selected_encoding), encoding_mode, revision, previous_path, weak = activation.GetLifetime()](bool accepted) mutable {
+		if (weak.expired())
+			return;
+		RunAction([&] {
+			if (!accepted) {
+				SetActivity(Tr("Text import cancelled; previous document and draft retained."));
+				RefreshState(false);
+				return;
+			}
+			if (document.Revision() != revision || document.Path() != previous_path || loader.IsLoading()) {
+				SetActivity(Tr("Text import skipped because the subtitle document changed; current edits retained."));
+				RefreshState(false);
+				return;
+			}
+			BeginOpenPath(std::move(path), CaptureTXTImportSettings(), encoding_mode, std::move(selected_encoding));
+		});
+	});
+	text_import_options->Show(window);
+	RefreshState(false);
 }
 
 SubtitleLoader::ChoiceSinkFactory EditorWindow::LoadChoices() {
@@ -3494,9 +3532,9 @@ SubtitleLoader::RunnerFactory EditorWindow::LoadRunners() {
 	};
 }
 
-void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import, SubtitleLoader::EncodingMode encoding_mode) {
+void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import, SubtitleLoader::EncodingMode encoding_mode, std::string selected_encoding) {
 	SubtitleImportSettings settings{.text = std::move(text_import)};
-	if (encoding_mode == SubtitleLoader::EncodingMode::FormatDefault && agi::fs::HasExtension(path, "sub")) {
+	if (agi::fs::HasExtension(path, "sub")) {
 		auto const *fps = TimingFramerate();
 		settings.microdvd = CaptureMicroDVDImportSettings(fps ? *fps : agi::vfr::Framerate{});
 	}
@@ -3538,7 +3576,7 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 					config::mru->Add("Subtitle", path);
 			}
 			RefreshState(!result.cancelled && !result.error);
-		}); }, std::move(settings), LoadChoices(), LoadRunners(), encoding_mode);
+		}); }, std::move(settings), LoadChoices(), LoadRunners(), encoding_mode, std::move(selected_encoding));
 	RefreshState(false);
 }
 
