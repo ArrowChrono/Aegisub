@@ -331,3 +331,5 @@ non-English locale and Linux/macOS remain outside the runtime evidence.
 ctest --test-dir build-gacui-preferences-validation -C RelWithDebInfo `
   -R '^gacui_entry_text_charset_http_smoke$' --no-tests=error --output-on-failure
 ```
+
+The remaining current-video consumer is now complete; see [final whole-FILE-03 composition and limits](gacui-current-video-intake.md).

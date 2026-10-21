@@ -7,6 +7,7 @@
 #include "include/aegisub/subtitles_provider.h"
 #include "include/aegisub/video_provider.h"
 #include "options.h"
+#include "mkv_wrap.h"
 #include "ui_dispatch.h"
 #include "video_provider_manager.h"
 #include "video_session_ops.h"
@@ -989,7 +990,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				completed->frame_count = opened_provider.GetFrameCount();
 				if (completed->width <= 0 || completed->height <= 0 || completed->frame_count <= 0)
 					throw VideoOpenError(_("Video provider returned invalid dimensions or an empty video"));
-				completed->summary = video_session_ops::BuildOpenedVideoSummary(opened_provider, operation->request.path);
+				completed->summary = video_session_ops::BuildOpenedVideoSummary(opened_provider, operation->request.path,
+																				[](agi::fs::path const& path) { return MatroskaWrapper::GetSubtitleAvailability(path).text; });
 				if (!completed->summary.timecodes.IsLoaded())
 					throw VideoOpenError(_("Video provider returned no frame timing information"));
 				completed->plan = video_session_ops::PlanPostOpen(completed->summary, false, {}, operation->request.path);

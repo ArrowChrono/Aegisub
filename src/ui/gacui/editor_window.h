@@ -73,6 +73,10 @@ class SearchReplaceDialog;
 class LogViewerDialog;
 class KeyboardShortcuts;
 
+enum class SubtitleAdoptionPolicy : std::uint8_t { OrdinaryOpen,
+												   ExternalReload,
+												   CurrentVideo };
+
 enum class EditorAction : std::uint8_t { Open,
 										 Save,
 										 SaveAs,
@@ -209,7 +213,7 @@ class EditorWindow {
 	std::map<std::string, CommandEntry, std::less<>> commands;
 	std::function<void()> command_changed;
 	std::function<void()> before_save;
-	std::function<void(SubtitleDocument&&)> external_reload_adopt;
+	std::function<void(SubtitleDocument&&, SubtitleAdoptionPolicy)> document_adopt;
 	std::function<void(agi::fs::path const&)> save_as_callback;
 	std::function<bool()> external_commands_blocked;
 	std::function<void(std::exception_ptr)> report_error;
@@ -428,7 +432,8 @@ class EditorWindow {
 	void RestoreTextSelection(SubtitleTextSelection const& selection);
 	bool ConfirmDiscardChanges(bool allow_save_while_loading = false);
 	void ShowTextImportOptions(agi::fs::path path, std::string selected_encoding = {});
-	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {}, SubtitleLoader::EncodingMode encoding_mode = SubtitleLoader::EncodingMode::FormatDefault, std::string selected_encoding = {});
+	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {}, SubtitleLoader::EncodingMode encoding_mode = SubtitleLoader::EncodingMode::FormatDefault, std::string selected_encoding = {}, SubtitleAdoptionPolicy policy = SubtitleAdoptionPolicy::OrdinaryOpen, std::function<bool()> source_current = {});
+	void AdoptLoadedDocument(SubtitleDocument&& loaded, SubtitleAdoptionPolicy policy);
 	SubtitleLoader::ChoiceSinkFactory LoadChoices();
 	SubtitleLoader::RunnerFactory LoadRunners();
 	bool SaveDocument(bool save_as);
@@ -506,6 +511,7 @@ class EditorWindow {
 
 	void Open(bool choose_encoding = false);
 	void OpenPath(agi::fs::path path, bool choose_encoding = false);
+	void OpenSubtitlesFromVideo(agi::fs::path path, std::function<bool()> source_current);
 	[[nodiscard]] TextImportOptionsDialog *GetTextImportOptionsDialog() const { return text_import_options.get(); }
 	[[nodiscard]] SingleChoiceDialog *GetLoadChoiceDialog() const { return load_choice.get(); }
 	void ShowAutosaveStatus(std::string const& message);
@@ -637,7 +643,7 @@ class EditorWindow {
 	void ApplyVideoProperties(VideoPropertyUpdateInput const& input, VideoPropertyUpdatePlan const& plan, presentation::Revision expected_revision);
 	[[nodiscard]] bool HasExternalReloadEdits() const;
 	void ReloadExternalFile();
-	void SetExternalReloadAdoptCallback(std::function<void(SubtitleDocument&&)> callback) { external_reload_adopt = std::move(callback); }
+	void SetDocumentAdoptCallback(std::function<void(SubtitleDocument&&, SubtitleAdoptionPolicy)> callback) { document_adopt = std::move(callback); }
 	// Per-command state for menu mirroring. Unknown commands report
 	// exists=false; checked is only meaningful when exists.
 	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const;

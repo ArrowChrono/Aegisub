@@ -111,7 +111,7 @@ class WorkspaceWindow {
 	std::unique_ptr<PeriodicAutosave> autosave;
 	std::unique_ptr<DiscordPresenceSession> discord_presence;
 	std::unique_ptr<ExternalFileChanges> external_file_changes;
-	bool preserving_media_reload = false;
+	bool preserving_media_replacement = false;
 	bool document_media_preserved = false;
 	std::unique_ptr<PlaybackController> playback;
 	std::unique_ptr<WorkspaceMediaCommands> media_commands;

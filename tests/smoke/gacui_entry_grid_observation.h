@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace aegisub::gacui::smoke {
@@ -291,9 +292,9 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 							 "edit/line/recombine", "edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks",
 							 "grid/swap", "subtitle/select/all", "edit/line/split/by_whitespace", "edit/line/split/by_karaoke",
 							 "edit/line/split/estimate", "edit/line/split/preserve", "edit/line/split/video", "edit/line/split/before", "edit/line/split/after",
-							 "subtitle/insert/before/videotime", "subtitle/insert/after/videotime"}) {
+							 "subtitle/insert/before/videotime", "subtitle/insert/after/videotime", "subtitle/open/video"}) {
 		auto state = editor.QueryCommand(name);
-		if (!state.exists)
+		if (!state.exists || std::string_view{name} == "subtitle/open/video")
 			state = media_commands.QueryCommand(name);
 		json::Object command;
 		command["exists"] = state.exists;

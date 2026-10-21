@@ -9,6 +9,7 @@
 #include "playback_controller.h"
 #include "options.h"
 #include "single_choice_dialog.h"
+#include "ui_dispatch.h"
 #include "video_window.h"
 #include "video_navigation_ops.h"
 #include "video_zoom.h"
@@ -34,6 +35,7 @@ using namespace vl::presentation::compositions;
 
 class WorkspaceMediaCommands::Impl final {
 	static constexpr std::string_view SubtitleRecentPrefix = "recent/subtitle/";
+	agi::ui::UiActivationScope activation;
 	GuiWindow& window;
 	EditorWindow& editor;
 	AudioWindow& audio;
@@ -285,6 +287,19 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("video/detach"), "video/detach", std::move(toggle_detached), [this, can_detach] { return can_detach && this->video.Snapshot().loaded; }, false, is_detached);
 
 		BindItem(menu_view.media_items.at("audio/open"), "audio/open", [this] { this->audio.Open(); }, [] { return true; });
+		BindItem(menu_view.media_items.at("subtitle/open/video"), "subtitle/open/video", [this] {
+			auto const& state = this->video.Snapshot();
+			auto const path = state.path;
+			auto const generation = state.source_generation;
+			auto const revision = state.open_revision;
+			this->editor.OpenSubtitlesFromVideo(path, [this, weak = activation.GetLifetime(), path, generation, revision] {
+				if (weak.expired())
+					return false;
+				auto const& current = this->video.Snapshot();
+				return current.loaded && !current.opening && current.path == path && current.source_generation == generation && current.open_revision == revision;
+			}); }, [this] {
+			auto const& state = this->video.Snapshot();
+			return state.loaded && !state.opening && state.summary.has_subtitles && this->editor.QueryCommand("subtitle/open").enabled; });
 		BindItem(menu_view.media_items.at("audio/open/video"), "audio/open/video", [this] { this->audio.Open(this->video.Snapshot().path, config::GetStringOptionOrDefault("Audio/Provider", {})); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && state.summary.has_audio; });
 		BindItem(menu_view.media_items.at("audio/open/blank"), "audio/open/blank", [this] { this->audio.Open("dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000", config::GetStringOptionOrDefault("Audio/Provider", {})); }, [] { return true; });
 		BindItem(menu_view.media_items.at("audio/open/noise"), "audio/open/noise", [this] { this->audio.Open("dummy-audio:noise?sr=44100&bd=16&ch=1&ln=396900000", config::GetStringOptionOrDefault("Audio/Provider", {})); }, [] { return true; });
@@ -397,6 +412,7 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	~Impl() {
+		activation.Deactivate();
 		about.reset();
 		video.SetContextCommandCallbacks({}, {});
 		video.GetContextMenu()->Hide();

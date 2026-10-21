@@ -3532,7 +3532,27 @@ SubtitleLoader::RunnerFactory EditorWindow::LoadRunners() {
 	};
 }
 
-void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import, SubtitleLoader::EncodingMode encoding_mode, std::string selected_encoding) {
+void EditorWindow::OpenSubtitlesFromVideo(agi::fs::path path, std::function<bool()> source_current) {
+	if (!source_current || !IsMatroskaSubtitlePath(path))
+		throw std::invalid_argument("Current-video subtitle intake requires a Matroska source and an identity guard");
+	if (!source_current() || loader.IsLoading() || CommandsBlocked() || !ConfirmDiscardChanges())
+		return;
+	if (!source_current()) {
+		SetActivity(Tr("Video subtitle import skipped because the video changed; current edits retained."));
+		RefreshState(false);
+		return;
+	}
+	BeginOpenPath(std::move(path), {}, SubtitleLoader::EncodingMode::FormatDefault, {}, SubtitleAdoptionPolicy::CurrentVideo, std::move(source_current));
+}
+
+void EditorWindow::AdoptLoadedDocument(SubtitleDocument&& loaded, SubtitleAdoptionPolicy policy) {
+	if (document_adopt)
+		document_adopt(std::move(loaded), policy);
+	else
+		document.Adopt(std::move(loaded), policy == SubtitleAdoptionPolicy::ExternalReload);
+}
+
+void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import, SubtitleLoader::EncodingMode encoding_mode, std::string selected_encoding, SubtitleAdoptionPolicy policy, std::function<bool()> source_current) {
 	SubtitleImportSettings settings{.text = std::move(text_import)};
 	if (agi::fs::HasExtension(path, "sub")) {
 		auto const *fps = TimingFramerate();
@@ -3541,12 +3561,15 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 	if (encoding_mode == SubtitleLoader::EncodingMode::FormatDefault && IsMatroskaSubtitlePath(path))
 		settings.matroska = CaptureMKVImportSettings();
 	cancel_requested = false;
-	loader.Start(path, [this, path, weak = activation.GetLifetime()](SubtitleLoadResult result) {
+	loader.Start(path, [this, path, policy, source_current = std::move(source_current), weak = activation.GetLifetime()](SubtitleLoadResult result) {
 		if (weak.expired())
 			return;
 		RunAction([&] {
 			cancel_requested = false;
-			if (result.cancelled)
+			bool adopted = false;
+			if (source_current && !source_current())
+				SetActivity(Tr("Video subtitle import skipped because the video changed; current edits retained."));
+			else if (result.cancelled)
 				SetActivity(Tr("Load cancelled; previous document and draft retained."));
 			else if (result.error) {
 				SetActivity(Tr("Load failed; previous document and draft retained."));
@@ -3564,7 +3587,8 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 			}
 			else {
 				BackupLoadedSubtitles(*result.document);
-				document.Adopt(std::move(*result.document));
+				AdoptLoadedDocument(std::move(*result.document), policy);
+				adopted = true;
 				SetActivity(Tr("Loaded."));
 				// Line ids are per file, so a replaced document must not inherit the
 				// original text captured for the one it replaced.
@@ -3575,7 +3599,7 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 				if (config::mru)
 					config::mru->Add("Subtitle", path);
 			}
-			RefreshState(!result.cancelled && !result.error);
+			RefreshState(adopted);
 		}); }, std::move(settings), LoadChoices(), LoadRunners(), encoding_mode, std::move(selected_encoding));
 	RefreshState(false);
 }
@@ -3643,10 +3667,7 @@ void EditorWindow::ReloadExternalFile() {
 				SetActivity(Tr("Reload skipped because the subtitle document changed; current edits retained."));
 			else {
 				BackupLoadedSubtitles(*result.document);
-				if (external_reload_adopt)
-					external_reload_adopt(std::move(*result.document));
-				else
-					document.Adopt(std::move(*result.document), true);
+				AdoptLoadedDocument(std::move(*result.document), SubtitleAdoptionPolicy::ExternalReload);
 				initial_line_id = 0;
 				timing_draft = false;
 				audio_timing_drafts.clear();

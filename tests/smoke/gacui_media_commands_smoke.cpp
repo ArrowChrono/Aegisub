@@ -4,6 +4,7 @@
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_style.h"
 #include "include/aegisub/audio_player.h"
 #include "include/aegisub/video_provider.h"
 #include "options.h"
@@ -11,6 +12,7 @@
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
 #include "ui/gacui/paste_over_dialog.h"
+#include "ui/gacui/single_choice_dialog.h"
 #include "ui/gacui/row_clipboard.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
@@ -355,6 +357,8 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 	bool allow_save_cancel = false;
 	bool expect_associated_unload = false;
 	int associated_unload_requests = 0;
+	std::deque<agi::InteractionResult> dirty_decisions;
+	int dirty_requests = 0;
 	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const&) override {
 		++opens;
 		return path;
@@ -367,6 +371,13 @@ class Dialogs final : public agi::FileDialogService, public agi::InteractionSink
 	}
 	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Unexpected media directory chooser"); }
 	agi::InteractionResult Request(agi::InteractionRequest const& request) override {
+		if (request.title == "Unsaved subtitle changes") {
+			Require(request.buttons == agi::InteractionButtons::YesNoCancel && !dirty_decisions.empty(), "Unexpected current-video dirty decision");
+			++dirty_requests;
+			auto answer = dirty_decisions.front();
+			dirty_decisions.pop_front();
+			return answer;
+		}
 		Require(expect_associated_unload && request.title == "(Un)Load files?" &&
 					request.buttons == agi::InteractionButtons::YesNo && request.icon == agi::InteractionIcon::Question &&
 					request.message == "Do you want to load/unload the associated files?\n\nUnload audio\nUnload video",
@@ -497,6 +508,7 @@ class MediaSmoke {
 	void CheckMenuSelectionMark(std::string const& command, bool layout = false);
 	void EditorLeaf(std::string const& command, std::string const& artifact = {}, std::string const& child_artifact = {});
 	void EditorMenus();
+	void CurrentVideoSubtitles();
 	void PopupKeyboard();
 	void Guards();
 	void Lifetime();
@@ -836,7 +848,7 @@ void MediaSmoke::EditorMenus() {
 		root->SetSubMenuOpening(false);
 		DrainClose(*popup);
 	}
-	Require(disabled == std::vector<std::string>{"File/Open Subtitles from Video", "File/Open Autosaved Subtitles...", "File/Attachments..."} && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
+	Require(disabled == std::vector<std::string>{"File/Open Autosaved Subtitles...", "File/Attachments..."} && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
 	for (auto const *key : {"text", "text_stripped", "text_length", "text_stripped_length"}) {
 		for (auto const *scope : {"", "/selected"})
 			Require(view.editor_items.contains(std::string("grid/sort/") + key + scope), "XML editor menu omitted a text-sort key or scope");
@@ -1734,6 +1746,8 @@ void MediaSmoke::XmlMediaMenus() {
 				continue;
 			}
 			auto bound = std::ranges::find_if(view.media_items, [item](auto const& entry) { return entry.second == item; });
+			if (path == "File" && bound == view.media_items.end())
+				continue;
 			auto bounds = item->GetBoundsComposition()->GetGlobalBounds();
 			layout << path << '\t' << (bound == view.media_items.end() ? "group" : bound->first) << '\t'
 				   << FromGac(item->GetText()) << '\t' << FromGac(item->GetAlt()) << '\t' << item->GetEnabled() << '\t'
@@ -1773,7 +1787,7 @@ void MediaSmoke::XmlMediaMenus() {
 			}
 		}
 	};
-	for (auto const& [name, root] : {std::pair{"Audio", Commands().GetMenuButton(true)}, {"Video", Commands().GetMenuButton(false)}, {"View", Commands().GetViewMenuButton()}, {"Help", Commands().GetHelpMenuButton()}, {"Timing", view.top_level.at("Timing")}}) {
+	for (auto const& [name, root] : {std::pair{"Audio", Commands().GetMenuButton(true)}, {"Video", Commands().GetMenuButton(false)}, {"View", Commands().GetViewMenuButton()}, {"Help", Commands().GetHelpMenuButton()}, {"Timing", view.top_level.at("Timing")}, {"File", view.top_level.at("File")}}) {
 		Click(root);
 		root->GetToolstripSubMenu()->ForceCalculateSizeImmediately();
 		smoke::CaptureWindow(*root->GetToolstripSubMenu(), std::string("media-menu-") + name + ".bmp");
@@ -2995,6 +3009,269 @@ void MediaSmoke::DetachedLifecyclePersistence() {
 	Pass("MediaDetachedVideoPersistsWxLocationTitleAndWantedPreference");
 }
 
+void MediaSmoke::CurrentVideoSubtitles() {
+	auto const linked_mode = OPT_GET("App/Auto/Load Linked Files")->GetInt();
+	auto const subtitle_sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+	auto restore = agi::make_scope_exit([&] {
+		OPT_SET("App/Auto/Load Linked Files")->SetInt(linked_mode);
+		OPT_SET("Video/Subtitle Sync")->SetBool(subtitle_sync);
+	});
+	OPT_SET("App/Auto/Load Linked Files")->SetInt(1);
+	OPT_SET("Video/Subtitle Sync")->SetBool(true);
+	auto const path = agi::fs::path("subtitle-intake/currentmulti-ass-utf8.mkv");
+	Require(std::filesystem::exists(path), "Playable current-video fixture was not staged");
+	auto settled = [&] {
+		queue.Until([&] {
+			auto const& state = Video().Snapshot();
+			return !loader.IsLoading() && workspace->IsAssociatedMediaComplete() && !state.opening && !state.frame_pending && !state.subtitles_pending;
+		});
+	};
+	auto open_video = [&](agi::fs::path const& source) {
+		Video().Open(source, {});
+		queue.Until([&] { auto const& state = Video().Snapshot(); return state.loaded && !state.opening && !state.frame_pending && !state.subtitles_pending; });
+		smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "None", [&] { return queue.Flush(); });
+		Video().Seek(5);
+		WaitFrame(5);
+		Commands().RefreshState();
+	};
+	auto enabled = [&](bool expected) {
+		auto const state = Commands().QueryCommand("subtitle/open/video");
+		Require(state.exists && state.enabled == expected, "Current-video command availability disagrees with its cached source contract");
+	};
+	auto finish_choice = [&](bool accept, int selected = 0) {
+		auto *choice = Editor().GetLoadChoiceDialog();
+		Require(choice && choice->IsOpen(), "Current-video track chooser is not owned by the active load");
+		choice->GetChoices()->SetSelected(selected, true);
+		smoke::OwnedKeyIo choice_io(*choice->GetWindow());
+		choice->GetWindow()->ForceCalculateSizeImmediately();
+		Click(choice_io, (accept ? choice->GetAcceptButton() : choice->GetCancelButton())->GetBoundsComposition());
+		DrainClose(*choice->GetWindow());
+		smoke::FlushOwnedWindowTasks(*window);
+	};
+	auto wait_choice = [&] {
+		queue.Until([&] { auto *choice = Editor().GetLoadChoiceDialog(); return choice && choice->IsOpen(); });
+		auto *choice = Editor().GetLoadChoiceDialog();
+		Require(choice->GetChoices()->GetItems().Count() == 2 &&
+					choice->GetChoices()->GetItems().Get(0)->GetText() == L"2 (S_TEXT/ASS jpn): ASS review Ω" &&
+					choice->GetChoices()->GetItems().Get(1)->GetText() == L"3 (S_TEXT/UTF8 eng): UTF8 notes",
+				"Current-video chooser lost its actual container track numbers or ordered labels");
+		enabled(false);
+	};
+	Reset(false, false, true);
+	enabled(false);
+	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
+	WorkspaceLayout *layout = nullptr;
+	for (GuiControl *control = bar; control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	Require(layout, "Current-video command has no generated workspace menu owner");
+	auto const menu = layout->GetMenuView();
+	Require(menu.media_items.contains("subtitle/open/video") && !menu.editor_items.contains("subtitle/open/video") &&
+				menu.media_items.at("subtitle/open/video")->GetRelatedControlHost() == menu.top_level.at("File")->GetToolstripSubMenu(),
+			"Current-video leaf is not bound to the File menu's media command consumer");
+	for (auto const *source : {"controlled.video", "?dummy:25.000000:8:64:32:0:0:0:"}) {
+		open_video(source);
+		Require(!Video().Snapshot().summary.has_subtitles, "Non-Matroska source acquired embedded-subtitle authority");
+		enabled(false);
+	}
+	std::filesystem::copy_file("subtitle-intake/no-text.mka", "current-video-no-text.mkv", std::filesystem::copy_options::overwrite_existing);
+	open_video("current-video-no-text.mkv");
+	enabled(false);
+	open_video(path);
+	Require(Video().Snapshot().summary.has_subtitles, "Current-video worker did not publish its importable-text summary");
+	enabled(true);
+	open_gate->Rearm();
+	Video().Open("pending.video", {});
+	open_gate->WaitEntered();
+	Require(Video().Snapshot().opening && Video().Snapshot().path == path, "Replacement-open gate did not retain the committed video identity");
+	enabled(false);
+	Video().CancelOpen();
+	open_gate->Release();
+	settled();
+	enabled(true);
+	Require(Editor().ExecuteCommand("edit/line/paste/over"), "Could not acquire a real editor modal for current-video gating");
+	enabled(false);
+	auto *paste = Editor().GetPasteOverDialog();
+	Require(paste && paste->IsOpen(), "Current-video modal guard fixture did not open");
+	{
+		smoke::OwnedKeyIo paste_io(*paste->GetWindow());
+		Click(paste_io, paste->GetButton(PasteOverAction::Cancel)->GetBoundsComposition());
+		DrainClose(*paste->GetWindow());
+		smoke::FlushOwnedWindowTasks(*window);
+		queue.Flush();
+	}
+	enabled(true);
+	Pass("current-video-gates");
+
+	Reset(true, false, true);
+	open_video(path);
+	Draft();
+	auto const dirty = State();
+	auto const original_path = document.Path();
+	auto const video_before = Video().Snapshot();
+	auto const audio_before = Audio().Snapshot();
+	auto const recent_before = *config::mru->Get("Subtitle");
+	auto const unload_before = dialogs->associated_unload_requests;
+	auto const opens_before = dialogs->opens;
+	auto retained = [&] {
+		CheckDraft(dirty);
+		auto const& current = Video().Snapshot();
+		auto const& audio = Audio().Snapshot();
+		Require(document.Path() == original_path && *config::mru->Get("Subtitle") == recent_before &&
+					current.loaded && current.path == video_before.path && current.source_generation == video_before.source_generation &&
+					current.open_revision == video_before.open_revision && current.requested_frame == video_before.requested_frame &&
+					audio.loaded && audio.path == audio_before.path && audio.source_generation == audio_before.source_generation &&
+					audio.open_revision == audio_before.open_revision && dialogs->associated_unload_requests == unload_before && dialogs->opens == opens_before,
+				"Unadopted current-video request changed document/MRU or explicit media identity/frame");
+	};
+	dialogs->dirty_decisions.push_back(agi::InteractionResult::Cancel);
+	{
+		auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
+		WorkspaceLayout *layout = nullptr;
+		for (GuiControl *control = bar; control && !layout; control = control->GetParent())
+			layout = dynamic_cast<WorkspaceLayout *>(control);
+		Require(layout, "Current-video dirty cancellation lost its XML menu owner");
+		auto const view = layout->GetMenuView();
+		auto *file = view.top_level.at("File");
+		Click(file);
+		auto *popup = file->GetToolstripSubMenu();
+		Require(file->GetSubMenuOpening() && popup->GetOpening(), "Current-video XML File menu did not open");
+		smoke::OwnedKeyIo menu_io(*popup);
+		Click(menu_io, view.media_items.at("subtitle/open/video")->GetBoundsComposition());
+		DrainClose(*popup);
+	}
+	Require(!loader.IsLoading() && (!Editor().GetLoadChoiceDialog() || !Editor().GetLoadChoiceDialog()->IsOpen()), "Dirty cancellation started current-video intake");
+	retained();
+	Pass("current-video-dirty-cancel");
+	dialogs->dirty_decisions.push_back(agi::InteractionResult::No);
+	Require(Commands().Execute("subtitle/open/video"), "Current-video command disappeared");
+	wait_choice();
+	finish_choice(false);
+	settled();
+	retained();
+	Pass("current-video-track-cancel");
+
+	for (int selected : {0, 1}) {
+		if (selected == 0)
+			dialogs->dirty_decisions.push_back(agi::InteractionResult::No);
+		Require(Commands().Execute("subtitle/open/video"), "Current-video accepted import command disappeared");
+		wait_choice();
+		finish_choice(true, selected);
+		settled();
+		auto const& current = Video().Snapshot();
+		auto const& audio = Audio().Snapshot();
+		Require(document.Path() == path && document.RowCount() == 4 && !document.IsModified() && !document.CanUndo() && !Editor().HasDraft() &&
+					document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0} && config::mru->GetEntry("Subtitle", 0) == path &&
+					current.loaded && current.path == video_before.path && current.source_generation == video_before.source_generation &&
+					current.open_revision == video_before.open_revision && current.requested_frame == 5 &&
+					audio.loaded && audio.path == audio_before.path && audio.source_generation == audio_before.source_generation &&
+					audio.open_revision == audio_before.open_revision && dialogs->associated_unload_requests == unload_before && dialogs->opens == opens_before,
+				"Current-video adoption did not retain explicit media under automatic linked-file mode and subtitle sync");
+		std::array<int, 4> const starts = selected == 0 ? std::array{1230, 4560, 7890, 10120} : std::array{125, 2345, 6789, 10013};
+		std::array<int, 4> const ends = selected == 0 ? std::array{3450, 6780, 9010, 11340} : std::array{1875, 4567, 8901, 11237};
+		std::array<std::string, 4> const texts = selected == 0
+													 ? std::array<std::string, 4>{"{\\i1}你好 Ω\\N日本語 😀", "café & literal {x}", "مرحبا tail", "{\\bord2}Final 🌏, comma"}
+													 : std::array<std::string, 4>{"UTF8 first Ω\\N日本語 😀", "literal braces {x} & café", "مرحبا tail", "Final UTF8 🌏, comma"};
+		int row = 0;
+		for (auto const& line : document.ReadOnlyFile()->Events) {
+			Require(line.Start.GetMillisecond() == starts[row] && line.End.GetMillisecond() == ends[row] && line.Text.get() == texts[row], "Current-video choice adopted different packet content or exact timing");
+			++row;
+		}
+		if (selected == 0) {
+			auto const *file = document.ReadOnlyFile();
+			auto const review = std::ranges::find_if(file->Styles, [](auto const& style) { return style.name == "Review"; });
+			Require(file->GetScriptInfo("UnknownField") == "retained embedded metadata" && review != file->Styles.end() &&
+						review->fontsize == 31 && review->font == "Noto Sans" &&
+						file->GetScriptInfoAsInt("PlayResX") == 1280 && file->GetScriptInfoAsInt("PlayResY") == 720,
+					"Current-video ASS selection discarded embedded metadata or styles");
+		}
+	}
+	Pass("current-video-adopt-preserves-media");
+
+	for (int mutation : {0, 1, 2}) {
+		Reset(true, false, true);
+		open_video(path);
+		Draft();
+		auto const before = State();
+		auto const owner_path = document.Path();
+		auto const recent = *config::mru->Get("Subtitle");
+		auto const generation = Video().Snapshot().source_generation;
+		auto const revision = Video().Snapshot().open_revision;
+		dialogs->dirty_decisions.push_back(agi::InteractionResult::No);
+		Require(Commands().Execute("subtitle/open/video"), "Current-video stale request command disappeared");
+		wait_choice();
+		if (mutation == 0)
+			Video().Close();
+		else if (mutation == 1) {
+			Video().Open(path, {});
+			queue.Until([&] {
+				auto const& state = Video().Snapshot();
+				return state.loaded && !state.opening && !state.frame_pending && state.source_generation != generation;
+			});
+			Require(Video().Snapshot().source_generation != generation && Video().Snapshot().path == path, "Same-path reopen did not replace video source identity");
+		}
+		else {
+			open_gate->Rearm();
+			Video().Open("pending.video", {});
+			open_gate->WaitEntered();
+			Video().CancelOpen();
+			open_gate->Release();
+			queue.Until([&] { return !Video().Snapshot().opening; });
+			Require(Video().Snapshot().source_generation == generation && Video().Snapshot().open_revision != revision,
+					"Cancelled open attempt did not isolate the open-revision stale boundary");
+		}
+		finish_choice(true);
+		settled();
+		CheckDraft(before);
+		Require(State() == before && document.Path() == owner_path && *config::mru->Get("Subtitle") == recent &&
+					document.IsModified() && document.CanUndo(),
+				"Stale current-video result adopted or promoted MRU after its source changed");
+		Pass(mutation == 0 ? "current-video-stale-close" : mutation == 1 ? "current-video-stale-reopen"
+																		 : "current-video-stale-cancel-open");
+	}
+
+	OPT_SET("App/Auto/Load Linked Files")->SetInt(0);
+	Reset(false, false, true);
+	{
+		std::ofstream reload("current-video-reload.ass");
+		reload << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\nYCbCr Matrix: None\n"
+			   << "[Aegisub Project Garbage]\nVideo File: conflicting.video\nAudio File: conflicting.audio\nActive Line: 2\nScroll Position: 1\n"
+			   << "[Events]\nDialogue: 0,0:00:00.24,0:00:00.28,Default,,0,0,0,,reload first\n"
+			   << "Dialogue: 0,0:00:00.08,0:00:00.12,Default,,0,0,0,,reload second\n"
+			   << "Dialogue: 0,0:00:00.16,0:00:00.20,Default,,0,0,0,,reload third\n";
+		Require(static_cast<bool>(reload), "Could not write the external-reload policy fixture");
+	}
+	Editor().OpenPath("current-video-reload.ass");
+	settled();
+	OpenAudio();
+	open_video(path);
+	auto const reload_video = Video().Snapshot();
+	auto const reload_audio = Audio().Snapshot();
+	auto const reload_unloads = dialogs->associated_unload_requests;
+	OPT_SET("App/Auto/Load Linked Files")->SetInt(1);
+	Editor().ReloadExternalFile();
+	settled();
+	Require(document.Path() == "current-video-reload.ass" && document.ActiveRow() == 2 && document.SelectedRows() == std::vector<int>{2} &&
+				document.ActiveText() == "reload third" && Video().Snapshot().loaded && Video().Snapshot().path == reload_video.path &&
+				Video().Snapshot().source_generation == reload_video.source_generation && Video().Snapshot().open_revision == reload_video.open_revision &&
+				Video().Snapshot().requested_frame == 5 && Audio().Snapshot().loaded && Audio().Snapshot().path == reload_audio.path &&
+				Audio().Snapshot().source_generation == reload_audio.source_generation && Audio().Snapshot().open_revision == reload_audio.open_revision &&
+				dialogs->associated_unload_requests == reload_unloads,
+			"External Reload lost restore-UI semantics or followed conflicting linked media after adoption-policy generalization");
+	Pass("external-reload-retains-restore-ui-and-media-policy");
+
+	Reset(true, false, true);
+	open_video(path);
+	Require(Commands().Execute("subtitle/open/video"), "Current-video policy regression fixture could not start");
+	wait_choice();
+	finish_choice(true);
+	settled();
+	Editor().OpenPath("editor-menu.ass");
+	settled();
+	Require(document.Path() == "editor-menu.ass" && document.RowCount() == 3 && !Video().Snapshot().loaded && !Audio().Snapshot().loaded,
+			"Ordinary Open inherited current-video linked-media preservation instead of its configured automatic unload policy");
+	Pass("ordinary-open-retains-linked-media-policy");
+}
+
 void MediaSmoke::PopupKeyboard() {
 	Reset();
 	auto before = State();
@@ -3231,6 +3508,8 @@ void MediaSmoke::Run() {
 			VideoContextShortcuts();
 			phase = "XML editor menu leaves";
 			EditorMenus();
+			phase = "current-video subtitle intake";
+			CurrentVideoSubtitles();
 			phase = "owner popup keyboard";
 			PopupKeyboard();
 			phase = "modal/opening guards";

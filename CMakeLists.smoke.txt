@@ -2515,6 +2515,16 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         TIMEOUT 625 RUN_SERIAL TRUE
         LABELS "smoke;gacui;subtitle;charset;startup;persistence;windows"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    add_test(NAME gacui_entry_file03_composition_http_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+            -Executable $<TARGET_FILE:AegisubGac>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-file03-composition"
+            -Port 9036 -File03CompositionWorkflow)
+    set_tests_properties(gacui_entry_file03_composition_http_smoke PROPERTIES
+        TIMEOUT 625 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;subtitle;charset;startup;persistence;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     add_test(NAME gacui_entry_matroska_http_smoke
         COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
             -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"

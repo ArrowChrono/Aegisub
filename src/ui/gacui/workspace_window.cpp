@@ -481,14 +481,18 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	if (window.GetNativeWindow() && window.GetNativeWindow()->IsVisible())
 		QueueAutomationInitialize();
 	QueueAutomationRefresh();
-	editor->SetExternalReloadAdoptCallback([this](SubtitleDocument&& loaded) {
-		preserving_media_reload = true;
+	editor->SetDocumentAdoptCallback([this](SubtitleDocument&& loaded, SubtitleAdoptionPolicy policy) {
+		if (policy == SubtitleAdoptionPolicy::OrdinaryOpen) {
+			this->document.Adopt(std::move(loaded), false);
+			return;
+		}
+		preserving_media_replacement = true;
 		discord_presence->SetPreserveDocumentReplacement(true);
 		auto restore = agi::make_scope_exit([this] {
-			preserving_media_reload = false;
+			preserving_media_replacement = false;
 			discord_presence->SetPreserveDocumentReplacement(false);
 		});
-		this->document.Adopt(std::move(loaded), true);
+		this->document.Adopt(std::move(loaded), policy == SubtitleAdoptionPolicy::ExternalReload);
 	});
 	external_file_changes = std::make_unique<ExternalFileChanges>(document, GetUiTimerHost(), timeline_interactions, [this] { return editor->ReadyForExternalFilePrompt() && !timeline_pending && !timeline_loading && !associated_files; }, [this] { return editor->HasExternalReloadEdits(); }, [this] { editor->ReloadExternalFile(); }, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
 }
@@ -772,7 +776,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	editor->SetDiscordStatusProvider({});
 	discord_presence->Shutdown();
 	external_file_changes.reset();
-	editor->SetExternalReloadAdoptCallback({});
+	editor->SetDocumentAdoptCallback({});
 	document.SetSaveEveryChangeCallbacks({}, {});
 	autosave.reset();
 	timeline_activation.Deactivate();
@@ -845,7 +849,7 @@ void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
 	if (timeline_document == document.ReadOnlyFile())
 		return;
 	timeline_document = document.ReadOnlyFile();
-	document_media_preserved = preserving_media_reload;
+	document_media_preserved = preserving_media_replacement;
 	++timeline_document_generation;
 	post_open_audio.reset();
 	document_video_generation = video->Snapshot().source_generation;
@@ -853,7 +857,7 @@ void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
 	document_video_open_revision = video->Snapshot().open_revision;
 	document_audio_open_revision = audio->Snapshot().open_revision;
 	CancelAssociatedFiles();
-	if (preserving_media_reload)
+	if (preserving_media_replacement)
 		return;
 	timeline_pending = true;
 	QueueAssociatedTimelineFiles();
@@ -1459,7 +1463,7 @@ void WorkspaceWindow::RefreshAudioMarkers() {
 
 void WorkspaceWindow::SeekActiveLine() {
 	video->RefreshTimeFields();
-	if (preserving_media_reload || video->IsVisualSelectionUpdate() || !OPT_GET("Video/Subtitle Sync")->GetBool())
+	if (preserving_media_replacement || video->IsVisualSelectionUpdate() || !OPT_GET("Video/Subtitle Sync")->GetBool())
 		return;
 	try {
 		playback->Stop();

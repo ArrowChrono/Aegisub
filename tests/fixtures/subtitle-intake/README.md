@@ -50,3 +50,29 @@ FFprobe inspection confirmed the authored packet data, timestamps and ASS
 codec-private sections before these fixtures were frozen. These fixtures do
 not claim `S_TEXT/SSA` coverage: FFmpeg's Matroska muxer emits `S_TEXT/ASS` for
 the ASS/SSA family. No synthetic binary patching is used to invent that codec.
+
+## Playable current-video fixture
+
+`currentmulti-ass-utf8.mkv` adds a generated 64×48, 25 fps, 12-second FFV1
+video stream to the two subtitle streams in `multi-ass-utf8.mkv`. Generate it
+after the source container above, from the repository root, with the same
+30-second process limit:
+
+```powershell
+$d = 'tests/fixtures/subtitle-intake'
+ffmpeg -nostdin -hide_banner -loglevel error -y -f lavfi -i 'testsrc2=size=64x48:rate=25:duration=12' -i "$d/multi-ass-utf8.mkv" -map 0:v:0 -map 1:s:0 -map 1:s:1 -c:v ffv1 -level 3 -c:s copy -fflags +bitexact -f matroska "$d/currentmulti-ass-utf8.mkv"
+```
+
+There is no `-shortest` or output duration limit: all four events from each
+subtitle stream must remain intact. The container has 300 video frames and
+duration 12 seconds. Its Matroska track numbers are 1 for video, 2 for ASS,
+and 3 for UTF8, so the subtitle-choice labels are:
+
+1. `2 (S_TEXT/ASS jpn): ASS review Ω`
+2. `3 (S_TEXT/UTF8 eng): UTF8 notes`
+
+The complete ASS codec-private data, including both styles, script-info
+fields and extradata, and all eight subtitle packet bytes, timestamps and
+durations match `multi-ass-utf8.mkv`. This fixture provides an actual video
+stream for the current-video import workflow; the original containers remain
+subtitle-only fixtures.

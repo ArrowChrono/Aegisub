@@ -189,7 +189,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="fileSaveAs" Text-bind="self.Localize(&quot;Save Subtitles as...&quot;)" Alt="A" AutoSelection="false" ShortcutText="Ctrl-Shift-S"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="fileUnbound0" Text-bind="self.Localize(&quot;Open Subtitles with Charset...&quot;)" Alt="C" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="fileUnbound1" Text-bind="self.Localize(&quot;Open Subtitles from Video&quot;)" Alt="V" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileUnbound1" Text-bind="self.Localize(&quot;Open Subtitles from Video&quot;)" Alt="V" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fileUnbound2" Text-bind="self.Localize(&quot;Open Autosaved Subtitles...&quot;)" Alt="U" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="fileUnbound3" Text-bind="self.Localize(&quot;Export...&quot;)" Alt="E" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fileUnbound4" Text-bind="self.Localize(&quot;Properties...&quot;)" Alt="P" AutoSelection="false" Enabled="false"/>

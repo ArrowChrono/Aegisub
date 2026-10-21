@@ -45,8 +45,10 @@ if (!$Worker) {
             Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $RunDirectory $name)
         }
     }
-    if ($Suite -eq 'editor') {
+    if ($Suite -in @('editor', 'media-commands')) {
         Copy-Item -LiteralPath 'tests/fixtures/subtitle-intake' -Destination (Join-Path $RunDirectory 'subtitle-intake') -Recurse
+    }
+    if ($Suite -eq 'editor') {
         Copy-Item -LiteralPath 'tests/fixtures/charset-intake' -Destination (Join-Path $RunDirectory 'charset-intake') -Recurse
     }
     if ($ExpectBackendFailure) {
@@ -556,6 +558,15 @@ try {
         'PASS MediaVideoContextUsesOwnedWxMenuNaturalSnapshotsAndLocalClipboard',
         'PASS MediaVideoContextCommandsShareNativeMenusHotkeysAndAuthorityGuards',
         'PASS EditorMenusUseXmlLeavesAndNativeSharedDocumentCommands',
+        'PASS current-video-gates',
+        'PASS current-video-dirty-cancel',
+        'PASS current-video-track-cancel',
+        'PASS current-video-adopt-preserves-media',
+        'PASS current-video-stale-close',
+        'PASS current-video-stale-reopen',
+        'PASS current-video-stale-cancel-open',
+        'PASS external-reload-retains-restore-ui-and-media-policy',
+        'PASS ordinary-open-retains-linked-media-policy',
         'PASS MediaPopupsUseOwnerAltKeysEscapeAndRestoreFocus',
         'PASS MediaCommandsRejectModalPendingAndOpeningActions',
         'PASS MediaCommandsRestoreManagersAndRevokeDestroyedOwners',
