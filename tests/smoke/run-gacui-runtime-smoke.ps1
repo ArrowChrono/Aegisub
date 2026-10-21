@@ -414,6 +414,8 @@ try {
         'PASS EditorFrameSplitRoutesUseSelectedSourcesAndRestoreNativeHistory',
         'PASS EditorFrameSplitGuardsPendingInputAndAcceptsFrameEndpoints',
         'PASS EditorFrameSplitRequiresPresentedFrameBeforeMutation',
+        'PASS EditorVideoTimeInsertRoutesUsePresentedVfrStartAndNativeHistory',
+        'PASS EditorVideoTimeInsertGuardsPreserveDraftsSourceAndHistory',
         'PASS EditorEnterInBodyCreatesAndAdvances',
         'PASS AssSyntaxProjectionPreservesDocumentAndRendersColors',
         'PASS EditorColorButtonAppliesThroughThePicker',
@@ -585,6 +587,8 @@ try {
     ) } elseif ($Suite -eq 'document-ops') { @(
         'PASS DocumentNewCreatesUntitledDefaultsAndResetsHistory',
         'PASS DocumentInsertPreservesFieldsIdsBookmarksAndSaveCheckpoint',
+        'PASS DocumentVideoInsertUsesFrameTimeFreshFieldsAndFoldedSourceWithHistory',
+        'PASS DocumentVideoInsertHandlesFrameZeroAndRejectsMissingActiveWithoutHistory',
         'PASS DocumentDeletePreservesSurvivorsAndRestoresNoncontiguousHistory',
         'PASS DocumentWorkspaceStructuralEditsRefreshGridAndLiveMedia',
         'PASS DocumentWorkspaceVirtualRowsFollowStructuralUndoRedo',

@@ -244,6 +244,8 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"edit/find_replace", editUnbound3},
 						 {"subtitle/insert/before", subtitleInsertBefore},
 						 {"subtitle/insert/after", subtitleInsertAfter},
+						 {"subtitle/insert/before/videotime", subtitleInsertBeforeVideoTime},
+						 {"subtitle/insert/after/videotime", subtitleInsertAfterVideoTime},
 						 {"edit/line/duplicate", subtitleDuplicate},
 						 {"edit/line/delete", subtitleDelete},
 						 {"edit/line/join/concatenate", subtitleJoinConcatenate},

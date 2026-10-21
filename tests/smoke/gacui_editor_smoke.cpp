@@ -1997,6 +1997,147 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorFrameSplitRequiresPresentedFrameBeforeMutation");
 	}
 
+	void EditorVideoTimeInsertRoutesUsePresentedVfrStartAndNativeHistory() {
+		using aegisub::gacui::DisplayedVideoFrame;
+		auto *rows = dynamic_cast<GuiToolstripButton *>(editor->GetButton(EditorAction::Rows));
+		Require(rows && rows->GetToolstripSubMenu(), "Video-time insertion fallback has no row menu");
+		auto const& items = rows->GetToolstripSubMenu()->GetToolstripItems();
+		auto const before_index = items.IndexOf(editor->GetCommandButton("subtitle/insert/before/videotime"));
+		Require(before_index >= 0 && items.IndexOf(editor->GetCommandButton("subtitle/insert/after/videotime")) == before_index + 1 &&
+					items.IndexOf(editor->GetButton(EditorAction::Duplicate)) == before_index + 2,
+				"Video-time insertion fallback lost its before/after order immediately before Duplicate");
+		Open("style-toggle.ass");
+		PumpCompletion();
+		Require(ui_document.ApplyAutomationSelection({0, 2}, 1), "Cannot activate an unselected video-time insertion source");
+		editor->RefreshAfterAutomation();
+		auto *body = editor->GetTextEditor();
+		body->SetCaret(TextPos(0, 8), TextPos(0, 2));
+		auto const entries = [&] {
+			std::vector<std::pair<int, std::string>> result;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				result.emplace_back(line.Id, line.GetEntryData());
+			return result;
+		};
+		auto const original = entries();
+		agi::vfr::Framerate fps({0, 100, 200, 350, 500, 700, 900});
+		auto reset_video = agi::make_scope_exit([this] { editor->SetDisplayedVideoCallback({}); });
+		editor->SetDisplayedVideoCallback([&] { return std::optional{DisplayedVideoFrame{.frame = 3, .timecodes = &fps, .frame_count = 7, .presented = true}}; });
+		for (auto const& [name, before] : std::array{
+				 std::pair{"subtitle/insert/before/videotime", true},
+				 std::pair{"subtitle/insert/after/videotime", false}}) {
+			int const inserted_row = before ? 1 : 2;
+			Require(editor->CanInsertLineAtVideoTime() && editor->QueryCommand(name).enabled && editor->ExecuteCommand(name) &&
+						ui_document.RowCount() == 4 && ui_document.ActiveRow() == inserted_row &&
+						ui_document.SelectedRows() == std::vector<int>{inserted_row},
+					"Video-time insertion did not insert beside its active nonmember and select only the new row");
+			auto const *inserted = ui_document.ActiveLine();
+			int const inserted_id = inserted->Id;
+			Require(inserted->Start.GetMillisecond() == 275 && inserted->End.GetMillisecond() == 3275 &&
+						inserted->Style.get() == "Default" && !inserted->Comment && inserted->Layer == 0 &&
+						inserted->Actor.get().empty() && inserted->Effect.get().empty() && inserted->Text.get().empty() &&
+						inserted->Margin == std::array<int, 3>{0, 0, 0} && inserted->ExtradataIds.get().empty(),
+					"Video-time insertion used raw/END/CFR time, cloned comment metadata or lost the configured default duration");
+			auto expected = original;
+			expected.insert(expected.begin() + inserted_row, {inserted_id, inserted->GetEntryData()});
+			Require(entries() == expected && std::ranges::none_of(original, [inserted_id](auto const& line) { return line.first == inserted_id; }) &&
+						body->GetText().Length() == 0 && body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, 0) &&
+						editor->GetTimingRange() == std::pair{275, 3275},
+					"Video-time insertion changed an original row/identity or failed to project fresh body and timing controls");
+			Click(EditorAction::Undo);
+			Require(entries() == original && ui_document.ActiveRow() == 1 && ui_document.SelectedRows() == std::vector<int>({0, 2}) &&
+						body->GetCaretBegin() == TextPos(0, 8) && body->GetCaretEnd() == TextPos(0, 2) && !ui_document.IsModified(),
+					"One video-time insertion Undo did not restore the saved source, selection and native reverse bookmark");
+			Click(EditorAction::Redo);
+			Require(entries() == expected && ui_document.ActiveLine()->Id == inserted_id && ui_document.SelectedRows() == std::vector<int>{inserted_row} &&
+						body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, 0),
+					"Video-time insertion Redo did not restore the same new line identity and native bookmark");
+			Click(EditorAction::Undo);
+		}
+		Pass("EditorVideoTimeInsertRoutesUsePresentedVfrStartAndNativeHistory");
+	}
+
+	void EditorVideoTimeInsertGuardsPreserveDraftsSourceAndHistory() {
+		using aegisub::gacui::DisplayedVideoFrame;
+		agi::vfr::Framerate fps({0, 100, 200, 350, 500, 700, 900});
+		agi::vfr::Framerate unloaded;
+		std::optional<DisplayedVideoFrame> frame = DisplayedVideoFrame{.frame = 3, .timecodes = &fps, .frame_count = 7, .presented = true};
+		auto reset_video = agi::make_scope_exit([this] { editor->SetDisplayedVideoCallback({}); });
+		editor->SetDisplayedVideoCallback([&] { return frame; });
+		Open("style-toggle.ass");
+		WaitForCompletionPost();
+		Require(loader.IsLoading() && !editor->CanInsertLineAtVideoTime() && !editor->InsertLineAtVideoTime(true) && !editor->InsertLineAtVideoTime(false),
+				"Video-time insertion accepted a loader-owned document");
+		PumpCompletion();
+		auto *body = editor->GetTextEditor();
+		body->SetCaret(TextPos(0, 9), TextPos(0, 5));
+		auto const entries = [&] {
+			std::vector<std::pair<int, std::string>> result;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				result.emplace_back(line.Id, line.GetEntryData());
+			return result;
+		};
+		auto const original = entries();
+		auto const revision = ui_document.Revision();
+		auto const committed_revision = ui_document.CommittedRevision();
+		auto const undo = ui_document.CanUndo(), redo = ui_document.CanRedo();
+		auto const denied = [&] {
+			auto const begin = body->GetCaretBegin(), end = body->GetCaretEnd();
+			editor->RefreshVideoCommandState();
+			for (auto const& [name, before] : std::array{
+					 std::pair{"subtitle/insert/before/videotime", true},
+					 std::pair{"subtitle/insert/after/videotime", false}}) {
+				Require(!editor->CanInsertLineAtVideoTime() && !editor->QueryCommand(name).enabled && editor->ExecuteCommand(name) &&
+							!editor->InsertLineAtVideoTime(before),
+						"Video-time insertion accepted unavailable video or pending input");
+				Require(entries() == original && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{0} &&
+							ui_document.Revision() == revision && ui_document.CommittedRevision() == committed_revision &&
+							ui_document.CanUndo() == undo && ui_document.CanRedo() == redo && !ui_document.IsModified() &&
+							body->GetCaretBegin() == begin && body->GetCaretEnd() == end,
+						"A refused video-time insertion changed source data/identity, selection, native bookmark or history");
+			}
+		};
+		for (auto const& unavailable : std::array<std::optional<DisplayedVideoFrame>, 10>{
+				 std::nullopt,
+				 DisplayedVideoFrame{.frame = 3, .timecodes = nullptr, .frame_count = 7, .presented = true},
+				 DisplayedVideoFrame{.frame = 3, .timecodes = &unloaded, .frame_count = 7, .presented = true},
+				 DisplayedVideoFrame{.frame = -1, .timecodes = &fps, .frame_count = 7, .presented = true},
+				 DisplayedVideoFrame{.frame = 3, .timecodes = &fps, .opening = true, .frame_count = 7, .presented = true},
+				 DisplayedVideoFrame{.frame = std::numeric_limits<int>::max(), .timecodes = &fps, .frame_count = std::numeric_limits<int>::max(), .presented = true},
+				 DisplayedVideoFrame{.frame = 7, .timecodes = &fps, .frame_count = 7, .presented = true},
+				 DisplayedVideoFrame{.frame = 8, .timecodes = &fps, .frame_count = 7, .presented = true},
+				 DisplayedVideoFrame{.frame = 0, .timecodes = &fps, .frame_count = 0, .presented = true},
+				 DisplayedVideoFrame{.frame = 3, .timecodes = &fps, .frame_count = 7, .presented = false}}) {
+			frame = unavailable;
+			denied();
+		}
+		frame = DisplayedVideoFrame{.frame = 3, .timecodes = &fps, .frame_count = 7, .presented = true};
+		editor->SetExternalCommandsBlocked([] { return true; });
+		denied();
+		editor->SetExternalCommandsBlocked({});
+		for (auto const& [control, value] : std::array{
+				 std::pair{editor->GetActorEditor(), ToGac("未確定 🌏")},
+				 std::pair{editor->GetEffectEditor(), ToGac("効果 é")},
+				 std::pair{editor->GetLayerEditor(), vl::WString(L"7")},
+				 std::pair{editor->GetMarginEditor(0), vl::WString(L"-")},
+				 std::pair{editor->GetStartEditor(), vl::WString(L"0:00:01.50")},
+				 std::pair{editor->GetStartEditor(), vl::WString(L"invalid")}}) {
+			auto const old = control->GetText();
+			control->LoadTextAndClearUndoRedo(value);
+			denied();
+			Require(control->GetText() == value, "Video-time insertion discarded a pending metadata or timing field");
+			control->LoadTextAndClearUndoRedo(old);
+		}
+		Require(window->GetGraphicsHost()->SetFocus(body->GetFocusableComposition()), "Cannot focus video-time insertion's incomplete Unicode case");
+		aegisub::gacui::smoke::OwnedKeyIo(*window).Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xD83D)));
+		denied();
+		Require(window->GetGraphicsHost()->SetFocus(editor->GetStartEditor()->GetFocusableComposition()), "Cannot cancel video-time insertion's incomplete Unicode case");
+		editor->RefreshVideoCommandState();
+		Require(editor->CanInsertLineAtVideoTime() && editor->QueryCommand("subtitle/insert/before/videotime").enabled &&
+					editor->QueryCommand("subtitle/insert/after/videotime").enabled,
+				"Resolved input and a drawn frame did not recover video-time insertion commands");
+		Pass("EditorVideoTimeInsertGuardsPreserveDraftsSourceAndHistory");
+	}
+
 	// wx hands Enter in the dialogue body to create-and-advance and leaves the
 	// line break to a typed \N, so the key has to reach the hotkey table while
 	// every single-line field keeps its own Enter commit.
@@ -2369,6 +2510,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorFrameSplitRoutesUseSelectedSourcesAndRestoreNativeHistory();
 				EditorFrameSplitGuardsPendingInputAndAcceptsFrameEndpoints();
 				EditorFrameSplitRequiresPresentedFrameBeforeMutation();
+				EditorVideoTimeInsertRoutesUsePresentedVfrStartAndNativeHistory();
+				EditorVideoTimeInsertGuardsPreserveDraftsSourceAndHistory();
 				EditorEnterInBodyCreatesAndAdvances();
 				AssSyntaxProjectionPreservesDocumentAndRendersColors();
 				EditorColorButtonAppliesThroughThePicker();

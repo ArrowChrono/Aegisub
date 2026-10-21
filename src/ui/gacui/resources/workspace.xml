@@ -211,6 +211,8 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="subtitleInsertBefore" Text-bind="self.Localize(&quot;Insert (before)&quot;)" Alt="I" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleInsertAfter" Text-bind="self.Localize(&quot;Insert (after)&quot;)" Alt="" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleInsertBeforeVideoTime" Text-bind="self.Localize(&quot;Before Current, at Video Time&quot;)" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="subtitleInsertAfterVideoTime" Text-bind="self.Localize(&quot;After Current, at Video Time&quot;)" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleDuplicate" Text-bind="self.Localize(&quot;Duplicate Lines&quot;)" Alt="D" AutoSelection="false" ShortcutText="Ctrl-D"/>
                       <MenuItemButton ref.Name="subtitleSplitBefore" Text-bind="self.Localize(&quot;Split lines before current frame&quot;)" AutoSelection="false"/>
                       <MenuItemButton ref.Name="subtitleSplitAfter" Text-bind="self.Localize(&quot;Split lines after current frame&quot;)" AutoSelection="false"/>

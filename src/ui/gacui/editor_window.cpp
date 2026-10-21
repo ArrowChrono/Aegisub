@@ -117,6 +117,16 @@ constexpr std::array FrameSplitCommands{
 	FrameSplitCommandSpec{.name = "edit/line/split/before", .mode = subtitle_timing_ops::FrameSplitMode::Before, .label = N_("Split lines before current frame")},
 	FrameSplitCommandSpec{.name = "edit/line/split/after", .mode = subtitle_timing_ops::FrameSplitMode::After, .label = N_("Split lines after current frame")}};
 
+struct VideoTimeInsertCommandSpec {
+	char const *name;
+	bool before;
+	char const *label;
+};
+
+constexpr std::array VideoTimeInsertCommands{
+	VideoTimeInsertCommandSpec{.name = "subtitle/insert/before/videotime", .before = true, .label = N_("Before Current, at Video Time")},
+	VideoTimeInsertCommandSpec{.name = "subtitle/insert/after/videotime", .before = false, .label = N_("After Current, at Video Time")}};
+
 vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
 }
@@ -572,6 +582,19 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("subtitle/new", GetButton(EditorAction::New), [this] { New(); });
 	BindCommand("subtitle/insert/before", GetButton(EditorAction::InsertBefore), [this] { InsertLine(true); }, true);
 	BindCommand("subtitle/insert/after", GetButton(EditorAction::InsertAfter), [this] { InsertLine(false); }, true);
+	for (auto const& spec : VideoTimeInsertCommands) {
+		if (!mounts.grid) {
+			auto *item = new GuiToolstripButton(theme::ThemeName::MenuItemButton);
+			item->SetText(Tr(spec.label));
+			auto& items = row_items()->GetToolstripItems();
+			items.Insert(items.IndexOf(GetButton(EditorAction::Duplicate)), item);
+			BindCommand(spec.name, item, [this, before = spec.before] { InsertLineAtVideoTime(before); }, true);
+		}
+		else
+			RegisterCommand(spec.name, nullptr, [this, before = spec.before] { InsertLineAtVideoTime(before); }, true);
+		SetCommandDisplayName(spec.name, Tr(spec.label));
+		commands.at(spec.name).enabled = [this] { return CanInsertLineAtVideoTime(); };
+	}
 	BindCommand("edit/line/delete", GetButton(EditorAction::Delete), [this] { DeleteSelectedLines(); }, true);
 	BindCommand("edit/line/duplicate", GetButton(EditorAction::Duplicate), [this] { DuplicateSelectedLines(); }, true);
 	RegisterCommand("edit/line/join/concatenate", nullptr, [this] { JoinSelectedLines(subtitle_edit_ops::JoinMode::Concatenate); }, true);
@@ -2112,6 +2135,10 @@ void EditorWindow::RefreshVideoCommandState() {
 		if (auto command = commands.find(spec.name); command != commands.end() && command->second.button)
 			command->second.button->SetEnabled(CanSplitSelectedLinesAtFrame());
 	}
+	for (auto const& spec : VideoTimeInsertCommands) {
+		if (auto command = commands.find(spec.name); command != commands.end() && command->second.button)
+			command->second.button->SetEnabled(CanInsertLineAtVideoTime());
+	}
 	if (auto command = commands.find("time/align"); command != commands.end()) {
 		command->second.enabled = [this] { return can_align_to_video && can_align_to_video(); };
 		if (command->second.button)
@@ -2563,6 +2590,22 @@ bool EditorWindow::InsertLine(bool before) {
 	return true;
 }
 
+bool EditorWindow::CanInsertLineAtVideoTime() const {
+	return CanEditAtPresentedVideoFrame();
+}
+
+bool EditorWindow::InsertLineAtVideoTime(bool before) {
+	if (!CanInsertLineAtVideoTime())
+		return false;
+	auto const frame = displayed_video();
+	document.SetTextSelection(CaptureTextSelection());
+	if (!document.InsertLineAtVideoTime(before, frame->timecodes->TimeAtFrame(frame->frame, agi::vfr::START)))
+		return false;
+	SetActivity(before ? Tr("Inserted a line before the active line.") : Tr("Inserted a line after the active line."));
+	RefreshRows(true);
+	return true;
+}
+
 bool EditorWindow::DeleteSelectedLines() {
 	if (loader.IsLoading() || HasUncommittableInput() || !document.DeleteSelectedLines())
 		return false;
@@ -2640,13 +2683,17 @@ bool EditorWindow::SplitLineAtCursor(SubtitleCursorSplitMode mode) {
 	return true;
 }
 
-bool EditorWindow::CanSplitSelectedLinesAtFrame() const {
+bool EditorWindow::CanEditAtPresentedVideoFrame() const {
 	if (loader.IsLoading() || CommandsBlocked() || HasPendingEdits() || !document.HasDocument() ||
 		!document.ActiveLine() || document.SelectedRows().empty())
 		return false;
 	auto const frame = displayed_video ? displayed_video() : std::nullopt;
 	return frame && frame->presented && !frame->opening && frame->frame >= 0 && frame->frame < frame->frame_count &&
 		   frame->frame != std::numeric_limits<int>::max() && frame->timecodes && frame->timecodes->IsLoaded();
+}
+
+bool EditorWindow::CanSplitSelectedLinesAtFrame() const {
+	return CanEditAtPresentedVideoFrame();
 }
 
 bool EditorWindow::SplitSelectedLinesAtFrame(subtitle_timing_ops::FrameSplitMode mode) {

@@ -614,6 +614,7 @@ class DocumentOpsSmoke {
 	}
 	void ModelNew();
 	void ModelInsert();
+	void ModelVideoInsert();
 	void ModelDelete();
 	void OpenWorkspace();
 	void LiveStructural();
@@ -711,6 +712,69 @@ void DocumentOpsSmoke::ModelInsert() {
 	bounds.SelectMouse(2);
 	Require(bounds.InsertLine(false) && bounds.ActiveLine()->Start.GetMillisecond() == 6500 && bounds.ActiveLine()->End.GetMillisecond() == 7500, "Last-row insert ignored configured default duration");
 	Pass("DocumentInsertPreservesFieldsIdsBookmarksAndSaveCheckpoint");
+}
+void DocumentOpsSmoke::ModelVideoInsert() {
+	for (bool before : {true, false}) {
+		SubtitleDocument model;
+		model.Load("row-frame-split-fold.ass");
+		auto const original = Lines(model);
+		int const active = before ? 4 : 5;
+		Require(model.ApplyVisualSelection({0, 1}, active) && model.SourceToDisplayRow(1) == -1 && model.SourceToDisplayRow(active) == active - 1, "Video insertion fixture did not retain its folded source/display boundary and active nonmember");
+		SubtitleTextSelection const caret{.insertion_point = 5, .selection_start = 1, .selection_end = 5};
+		model.SetTextSelection(caret);
+		auto const revision = model.Revision();
+		int commits = 0, commit_type = 0;
+		agi::signal::Connection connection = model.AddCommitDetailsListener([&](AssFileCommitDetails details) { ++commits; commit_type = details.type; });
+		Require(model.InsertLineAtVideoTime(before, 3070) && model.Revision() == revision + 1 && model.IsModified() && model.CanUndo() && commits == 1 && commit_type == AssFile::COMMIT_DIAG_ADDREM, "Video insertion did not publish exactly one structural transaction");
+		int const row = before ? 4 : 6;
+		auto const after = Lines(model);
+		auto const& added = after.at(static_cast<std::size_t>(row));
+		Require(added.start == 3070 && added.end == 4070 && added.style == (before ? "Default" : "StyleB") && added.text.empty() && added.actor.empty() && added.effect.empty() && !added.comment && added.layer == 0 && added.margins == std::array<int, 3>{0, 0, 0}, "Video insertion copied source metadata or used neighboring subtitle times instead of frame-start time/default duration");
+		Require(std::ranges::none_of(original, [&](auto const& line) { return line.id == added.id; }), "Video insertion reused a source dialogue identity");
+		auto retained = after;
+		retained.erase(retained.begin() + row);
+		Require(retained == original && model.ReadOnlyFile()->GetScriptInfo("UnknownField") == "retained" && model.ReadOnlyFile()->GetStyles() == std::vector<std::string>{"Default", "StyleA", "StyleB"}, "Video insertion altered another source row, script metadata or styles");
+		Require(std::next(model.ReadOnlyFile()->Events.begin(), row)->ExtradataIds.get().empty(), "Fresh video insertion inherited source extradata or a fold marker");
+		auto const groups = model.FoldGroups();
+		Require(groups.size() == 1 && groups[0].start == 0 && groups[0].end == 1 && groups[0].collapsed, "Video insertion placed its active source through the display-row projection or changed the earlier fold");
+		Bookmark(model, row, {row});
+		auto const path = before ? "video-insert-before.ass" : "video-insert-after.ass";
+		model.SaveAs(path);
+		SubtitleDocument disk;
+		disk.Load(path);
+		auto persisted = Lines(disk);
+		Require(persisted.size() == after.size(), "Saved video insertion changed its event count");
+		for (std::size_t index = 0; index < persisted.size(); ++index)
+			persisted[index].id = after[index].id;
+		Require(persisted == after && disk.FoldGroups().size() == 1 && disk.FoldGroups()[0].start == 0 && disk.FoldGroups()[0].end == groups[0].end && disk.FoldGroups()[0].collapsed && !model.IsModified(), "Video insertion did not persist exact fields, source fold and history checkpoint");
+		Require(model.Undo() && Lines(model) == original && model.IsModified() && !model.CanUndo(), "One video insertion Undo failed to restore source fields/IDs or crossed its saved checkpoint");
+		Bookmark(model, active, {0, 1}, caret);
+		Require(model.Redo() && Lines(model) == after && !model.IsModified(), "Video insertion Redo lost fresh identity or saved checkpoint");
+		Bookmark(model, row, {row});
+	}
+	Pass("DocumentVideoInsertUsesFrameTimeFreshFieldsAndFoldedSourceWithHistory");
+
+	for (bool before : {true, false}) {
+		SubtitleDocument model;
+		Require(!model.InsertLineAtVideoTime(before, 0) && !model.HasDocument() && model.Revision() == 0 && !model.CanUndo(), "No-document video insertion created content/history");
+		model.Load("empty-document.ass");
+		auto const revision = model.Revision();
+		Require(!model.InsertLineAtVideoTime(before, 0) && model.RowCount() == 0 && model.Revision() == revision && !model.IsModified() && !model.CanUndo(), "No-active video insertion created content/history");
+		for (int video_ms : {0, -20}) {
+			model.Load("document.ass");
+			model.SelectMouse(before ? 0 : 2);
+			auto const original = Lines(model);
+			Require(model.InsertLineAtVideoTime(before, video_ms), "Frame-zero video insertion rejected a valid active source");
+			int const row = before ? 0 : 3;
+			auto const after = Lines(model);
+			Require(after[row].start == 0 && after[row].end == 1000 + video_ms && after[row].style == original[before ? 0 : 2].style && after[row].text.empty(), "Video insertion at a document edge substituted neighbor timing or recomputed duration after ASS start clamping");
+			auto retained = after;
+			retained.erase(retained.begin() + row);
+			Require(retained == original, "Edge video insertion changed retained source rows");
+			Bookmark(model, row, {row});
+		}
+	}
+	Pass("DocumentVideoInsertHandlesFrameZeroAndRejectsMissingActiveWithoutHistory");
 }
 void DocumentOpsSmoke::ModelDelete() {
 	for (auto const& selected : std::vector<std::vector<int>>{{0}, {1}, {2}, {0, 2}, {0, 1, 2}}) {
@@ -1927,6 +1991,7 @@ void DocumentOpsSmoke::Run() {
 		try {
 			ModelNew();
 			ModelInsert();
+			ModelVideoInsert();
 			ModelDelete();
 			LiveStructural();
 			VirtualRows();

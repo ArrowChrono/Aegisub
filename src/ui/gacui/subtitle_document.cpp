@@ -1381,6 +1381,14 @@ bool SubtitleDocument::ApplyVideoAlignment(presentation::Revision expected_revis
 }
 
 bool SubtitleDocument::InsertLine(bool before) {
+	return InsertLine(before, {});
+}
+
+bool SubtitleDocument::InsertLineAtVideoTime(bool before, int video_ms) {
+	return InsertLine(before, video_ms);
+}
+
+bool SubtitleDocument::InsertLine(bool before, std::optional<int> video_ms) {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active)
 		return false;
@@ -1388,8 +1396,9 @@ bool SubtitleDocument::InsertLine(bool before) {
 		throw std::length_error(_("Subtitle document has too many rows"));
 
 	int const duration = config::GetIntOptionOrDefault("Timing/Default Duration", 3000);
-	auto inserted = before ? subtitle_editor_ops::CreateLineBeforeActive(*active, file->Events, duration)
-						   : subtitle_editor_ops::CreateLineAfterActive(*active, file->Events, duration);
+	auto inserted = video_ms ? subtitle_editor_ops::CreateLineAtVideoTime(*active, *video_ms, duration)
+					: before ? subtitle_editor_ops::CreateLineBeforeActive(*active, file->Events, duration)
+							 : subtitle_editor_ops::CreateLineAfterActive(*active, file->Events, duration);
 	rows.reserve(rows.size() + 1);
 	selected_rows.reserve(1);
 	EnsureHistory();

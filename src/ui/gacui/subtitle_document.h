@@ -213,6 +213,7 @@ class SubtitleDocument {
 	void RecordChange(std::vector<AssDialogue const *> const& changed, int type, std::string const& description, int *amend_id = nullptr);
 	bool PublishResolutionChange(AssFile& prepared, int type, std::string const& description);
 	void RecordStructuralChange(AssDialogue const& active, int previous_active_id, std::string const& description);
+	bool InsertLine(bool before, std::optional<int> video_ms);
 	bool DuplicateSelectedLines(std::function<void(AssDialogue&, AssDialogue&)> const& adjust_timing, std::string const& description);
 	bool ApplyStyleEntry(AssStyle *original, AssStyle const& edited, bool rename_references);
 
@@ -366,6 +367,7 @@ class SubtitleDocument {
 	// Structural edits share wx timing and survivor-selection policies. Insert
 	// requires an active row; delete requires a nonempty row selection.
 	bool InsertLine(bool before);
+	bool InsertLineAtVideoTime(bool before, int video_ms);
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
 	bool SplitSelectedLinesAtFrame(int frame, agi::vfr::Framerate const& fps, subtitle_timing_ops::FrameSplitMode mode);

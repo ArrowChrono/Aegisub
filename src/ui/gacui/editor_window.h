@@ -409,6 +409,7 @@ class EditorWindow {
 	void UpdateBody();
 	bool HasUncommittableInput() const;
 	bool HasPendingEdits() const;
+	bool CanEditAtPresentedVideoFrame() const;
 	void SelectionChanged();
 	void RefreshRows(bool ensure_active_visible);
 	SubtitleTextSelection CaptureTextSelection() const;
@@ -493,6 +494,8 @@ class EditorWindow {
 	bool New();
 	// Body edits are already live; structural edits reset uncommitted audio timing.
 	bool InsertLine(bool before);
+	[[nodiscard]] bool CanInsertLineAtVideoTime() const;
+	bool InsertLineAtVideoTime(bool before);
 	bool DeleteSelectedLines();
 	bool DuplicateSelectedLines();
 	bool JoinSelectedLines(subtitle_edit_ops::JoinMode mode);
