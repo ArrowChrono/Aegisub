@@ -19,6 +19,7 @@
 #include "ass_compat.h"
 #include "charset_detect.h"
 #include "subtitle_format.h"
+#include "subtitle_format_txt.h"
 #include "single_choice_dialog.h"
 #include "text_import_options_dialog.h"
 #include "progress_dialog.h"
@@ -718,10 +719,11 @@ void StyleManagerDialog::Import() {
 	BeginImport(path, revision);
 }
 void StyleManagerDialog::BeginImport(agi::fs::path const& path, presentation::Revision revision) {
+	auto text_import = agi::fs::HasExtension(path, "txt") ? std::optional{CaptureTXTImportSettings()} : std::nullopt;
 	import_activation.Activate();
 	auto runners = CreateBackgroundRunnerFactory(*window, import_activation.GetLifetime());
 	auto weak = import_activation.GetLifetime();
-	import_worker = std::jthread([this, path, revision, runners, weak](std::stop_token const& stop) {
+	import_worker = std::jthread([this, path, revision, runners, weak, text_import = std::move(text_import)](std::stop_token const& stop) {
 		auto styles = std::make_shared<std::vector<AssStyle>>();
 		std::exception_ptr error;
 		bool cancelled = false;
@@ -738,7 +740,10 @@ void StyleManagerDialog::BeginImport(agi::fs::path const& path, presentation::Re
 			if (!reader)
 				throw std::runtime_error(_("Unsupported subtitle format"));
 			AssFile imported;
-			reader->ReadFile(&imported, path, {}, encoding, choices, runners);
+			if (text_import)
+				TXTSubtitleFormat().ReadFile(&imported, path, encoding, *text_import, stop);
+			else
+				reader->ReadFile(&imported, path, {}, encoding, choices, runners);
 			for (auto const& style : imported.Styles)
 				styles->push_back(style);
 		}

@@ -6,6 +6,7 @@
 #include "font_picker_dialog.h"
 #include "style_editor_dialog.h"
 #include "style_manager_dialog.h"
+#include "text_import_options_dialog.h"
 #include "attachment_manager_dialog.h"
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
@@ -1566,6 +1567,7 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 
 EditorWindow::~EditorWindow() {
 	activation.Deactivate();
+	text_import_options.reset();
 	SetWorkspaceCommands({}, {});
 	style_editor_dialog.reset();
 	font_picker_dialog.reset();
@@ -3419,14 +3421,42 @@ void EditorWindow::Open() {
 	if (loader.IsLoading() || CommandsBlocked())
 		return;
 	agi::OpenFileDialogRequest request;
-	request.title = _("Open ASS / SSA / SRT / TTXT subtitles");
-	request.wildcard = _("ASS / SSA / SRT / TTXT subtitles (*.ass;*.ssa;*.srt;*.ttxt)") + "|*.ass;*.ssa;*.srt;*.ttxt";
+	request.title = _("Open ASS / SSA / SRT / TTXT / TXT subtitles");
+	request.wildcard = _("ASS / SSA / SRT / TTXT / TXT subtitles (*.ass;*.ssa;*.srt;*.ttxt;*.txt)") + "|*.ass;*.ssa;*.srt;*.ttxt;*.txt";
 	OpenPath(files->RequestOpenFile(request));
 }
 
 void EditorWindow::OpenPath(agi::fs::path path) {
 	if (path.empty() || loader.IsLoading() || CommandsBlocked() || !ConfirmDiscardChanges())
 		return;
+	if (agi::fs::HasExtension(path, "txt")) {
+		auto const revision = document.Revision();
+		auto const previous_path = document.Path();
+		text_import_options = std::make_unique<TextImportOptionsDialog>([this, path = std::move(path), revision, previous_path, weak = activation.GetLifetime()](bool accepted) mutable {
+			if (weak.expired())
+				return;
+			RunAction([&] {
+				if (!accepted) {
+					SetActivity(Tr("Text import cancelled; previous document and draft retained."));
+					RefreshState(false);
+					return;
+				}
+				if (document.Revision() != revision || document.Path() != previous_path || loader.IsLoading()) {
+					SetActivity(Tr("Text import skipped because the subtitle document changed; current edits retained."));
+					RefreshState(false);
+					return;
+				}
+				BeginOpenPath(std::move(path), CaptureTXTImportSettings());
+			});
+		});
+		text_import_options->Show(window);
+		RefreshState(false);
+		return;
+	}
+	BeginOpenPath(std::move(path));
+}
+
+void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import) {
 	cancel_requested = false;
 	loader.Start(path, [this, path, weak = activation.GetLifetime()](SubtitleLoadResult result) {
 		if (weak.expired())
@@ -3463,8 +3493,7 @@ void EditorWindow::OpenPath(agi::fs::path path) {
 					config::mru->Add("Subtitle", path);
 			}
 			RefreshState(!result.cancelled && !result.error);
-		});
-	});
+		}); }, std::move(text_import));
 	RefreshState(false);
 }
 
@@ -3555,7 +3584,7 @@ void EditorWindow::CancelLoad() {
 bool EditorWindow::RequestClose() {
 	// A posted close is possible even when a modal dialog disables this owner.
 	// Do not join producers which could be waiting for the modal UI to finish.
-	if (!window.GetEnabled() || (paste_over_dialog && paste_over_dialog->IsOpen()))
+	if (!window.GetEnabled() || (paste_over_dialog && paste_over_dialog->IsOpen()) || (text_import_options && text_import_options->IsOpen()))
 		return false;
 	// Native prompts pump messages. Stop the reader first so no successful
 	// completion can replace the document while the close prompt is visible.
@@ -3907,6 +3936,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() || (external_commands_blocked && external_commands_blocked()) ||
+		   (text_import_options && text_import_options->IsOpen()) ||
 		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (export_dialog && export_dialog->IsOpen()) ||

@@ -32,7 +32,21 @@
 /// @ingroup subtitle_io
 ///
 
+#pragma once
+
 #include "subtitle_format.h"
+#include "ass_file.h"
+
+#include <stop_token>
+
+struct TXTImportSettings {
+	std::string actor_separator;
+	std::string comment_starter;
+	bool include_blank = false;
+	AssFile initial_file;
+};
+
+TXTImportSettings CaptureTXTImportSettings();
 
 class TXTSubtitleFormat : public SubtitleFormat {
 public:
@@ -45,5 +59,6 @@ public:
 
 	bool CanWriteFile(agi::fs::path const& filename) const override;
 	void ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& forceEncoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) const override;
+	void ReadFile(AssFile *target, agi::fs::path const& filename, std::string const& encoding, TXTImportSettings const& settings, std::stop_token const& stop = {}) const;
 	void WriteFile(const AssFile *src, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const override;
 };

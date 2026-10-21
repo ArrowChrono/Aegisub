@@ -310,17 +310,19 @@ SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path co
 	return result;
 }
 
-void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const& encoding, std::stop_token const& stop) {
+void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const& encoding, std::stop_token const& stop, std::optional<TXTImportSettings> const& text_import) {
 	InvalidateAutomaticSave();
 	auto loaded_path = source_path;
 	auto const loaded_fingerprint = Fingerprint(source_path, stop);
 	auto loaded = std::make_unique<AssFile>();
-	if (!agi::fs::HasExtension(source_path, "ass") && !agi::fs::HasExtension(source_path, "ssa") && !agi::fs::HasExtension(source_path, "srt") && !agi::fs::HasExtension(source_path, "ttxt"))
-		throw agi::InvalidInputException(_("Choose an ASS, SSA, SRT or TTXT subtitle file"));
+	if (!agi::fs::HasExtension(source_path, "ass") && !agi::fs::HasExtension(source_path, "ssa") && !agi::fs::HasExtension(source_path, "srt") && !agi::fs::HasExtension(source_path, "ttxt") && !agi::fs::HasExtension(source_path, "txt"))
+		throw agi::InvalidInputException(_("Choose an ASS, SSA, SRT, TTXT or TXT subtitle file"));
 	auto const detected_encoding = encoding.empty() ? CharSetDetect::GetEncoding(source_path, {}) : encoding;
 	if (stop.stop_requested())
 		throw agi::UserCancelException("Subtitle loading cancelled");
-	if (agi::fs::HasExtension(source_path, "srt") || agi::fs::HasExtension(source_path, "ttxt"))
+	if (agi::fs::HasExtension(source_path, "txt"))
+		TXTSubtitleFormat().ReadFile(loaded.get(), source_path, detected_encoding, text_import ? *text_import : CaptureTXTImportSettings(), stop);
+	else if (agi::fs::HasExtension(source_path, "srt") || agi::fs::HasExtension(source_path, "ttxt"))
 		SubtitleFormat::GetReader(source_path, detected_encoding)->ReadFile(loaded.get(), source_path, {}, detected_encoding, {});
 	else
 		ReadAssFileForCore(loaded.get(), source_path, detected_encoding, stop);

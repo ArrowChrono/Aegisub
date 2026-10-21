@@ -43,6 +43,7 @@
 #include "version.h"
 
 #include <libaegisub/fs.h>
+#include <libaegisub/exception.h>
 #include <libaegisub/string_utils.h>
 
 TXTSubtitleFormat::TXTSubtitleFormat()
@@ -64,20 +65,33 @@ bool TXTSubtitleFormat::CanWriteFile(agi::fs::path const& filename) const {
 		&& !(agi::util::strings::iends_with(str, ".encore.txt") || agi::util::strings::iends_with(str, ".transtation.txt"));
 }
 
-void TXTSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory>) const {
-	(void)choice_sink;
+TXTImportSettings CaptureTXTImportSettings() {
+	TXTImportSettings settings;
+	settings.actor_separator = GetTextImportActorSeparator();
+	settings.comment_starter = GetTextImportCommentStarter();
+	settings.include_blank = GetTextImportIncludeBlank();
+	LoadDefaultAssFileWithAppOptions(settings.initial_file, false, GetSubtitleFormatDefaultStyleCatalog("TXT"));
+	return settings;
+}
 
+void TXTSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const&, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink>, std::shared_ptr<agi::BackgroundRunnerFactory>) const {
+	ReadFile(target, filename, encoding, CaptureTXTImportSettings());
+}
+
+void TXTSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename, std::string const& encoding, TXTImportSettings const& settings, std::stop_token const& stop) const {
 	TextFileReader file(filename, encoding, false);
 
-	LoadDefaultAssFileWithAppOptions(*target, false, GetSubtitleFormatDefaultStyleCatalog("TXT"));
+	*target = settings.initial_file;
 
 	std::string actor;
-	std::string separator = GetTextImportActorSeparator();
-	std::string comment = GetTextImportCommentStarter();
-	bool include_blank = GetTextImportIncludeBlank();
+	auto const& separator = settings.actor_separator;
+	auto const& comment = settings.comment_starter;
+	bool const include_blank = settings.include_blank;
 
 	// Parse file
 	while (file.HasMoreLines()) {
+		if (stop.stop_requested())
+			throw agi::UserCancelException("Text import cancelled");
 		std::string value = file.ReadLineFromFile();
 		if (value.empty() && !include_blank) continue;
 

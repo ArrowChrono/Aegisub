@@ -143,3 +143,13 @@ not additional native scenarios. No claim is made that these unexecuted paths
 were empirically proved, or that startup provides native drop, multiple documents,
 explicit charset/video extraction, TXT/MicroDVD/Matroska choices or recovery
 file discovery.
+
+## Subsequent clean CTest closeout
+
+Before the next TXT implementation, the single newly authorized complete
+`gacui_entry_startup_http_smoke` run on source `6c152ae8e` passed (42.87 seconds,
+CTest exit 0). Its worker, supervisor and exact report checks completed together;
+this closes the earlier raw-CTest acceptance gap without rewriting its five-run
+history. This is pre-TXT evidence, not post-TXT integrated certification.
+The run ID is `a36c81bc212045848f32c62fabda02cb`; the CTest log/JUnit and receipt
+are in `build-gacui/artifacts/txt/startup-closeout.*`.

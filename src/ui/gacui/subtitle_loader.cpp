@@ -22,16 +22,18 @@ SubtitleLoader::~SubtitleLoader() {
 	CancelAndWait();
 }
 
-void SubtitleLoader::Start(agi::fs::path filename, Completion completion) {
+void SubtitleLoader::Start(agi::fs::path filename, Completion completion, std::optional<TXTImportSettings> text_import) {
 	if (state->loading)
 		throw std::logic_error("A subtitle file is already being loaded");
+	if (agi::fs::HasExtension(filename, "txt") && !text_import)
+		text_import = CaptureTXTImportSettings();
 	state->loading = true;
 	try {
-		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
+		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), text_import = std::move(text_import), weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
 			SubtitleLoadResult result;
 			try {
 				result.document = std::make_shared<SubtitleDocument>();
-				result.document->Load(filename, agi::fs::HasExtension(filename, "srt") ? "" : "UTF-8", stop);
+				result.document->Load(filename, agi::fs::HasExtension(filename, "srt") || agi::fs::HasExtension(filename, "txt") ? "" : "UTF-8", stop, text_import);
 			}
 			catch (agi::UserCancelException const&) {
 				result.cancelled = true;

@@ -11,6 +11,7 @@
 #include "subtitle_grid_folding.h"
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
+#include "subtitle_format_txt.h"
 #include "selection_anchor.h"
 #include "selection_navigation_history.h"
 #include "subtitle_timing_ops.h"
@@ -242,7 +243,7 @@ class SubtitleDocument {
 
 	// Parsing and indexing finish before replacing the current document. Errors
 	// and cancellation leave the current file, history and selection unchanged.
-	void Load(agi::fs::path const& source_path, std::string const& encoding = "UTF-8", std::stop_token const& stop = {});
+	void Load(agi::fs::path const& source_path, std::string const& encoding = "UTF-8", std::stop_token const& stop = {}, std::optional<TXTImportSettings> const& text_import = {});
 
 	// Publish a worker-prepared document with fresh selection and a local revision.
 	// The source receives the previous document and remains valid for destruction.

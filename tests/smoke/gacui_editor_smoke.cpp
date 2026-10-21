@@ -4,7 +4,9 @@
 #include "ass_file.h"
 #include "ass_io_core.h"
 #include "ass_style.h"
+#include "ass_style_storage.h"
 #include "font_family_catalog_cache.h"
+#include "default_config.h"
 #include "options.h"
 #include "ui/gacui/ass_syntax_style.h"
 #include "ui/gacui/color_picker_dialog.h"
@@ -14,6 +16,8 @@
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/text_import_options_dialog.h"
+#include "subtitle_format_txt.h"
 #include "subtitle_timing_ops.h"
 #include "ui_services.h"
 
@@ -22,6 +26,7 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/hotkey.h>
+#include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/vfr.h>
 
@@ -41,6 +46,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -231,6 +237,55 @@ void RequireTtxtRows(AssFile const& file) {
 				"TTXT sample text, empty-sample boundary, terminal time or default event metadata differs");
 		++index;
 	}
+}
+
+constexpr char TxtOptionsDefaults[] = R"({"Tool":{"Import":{"Text":{"Actor Separator":":","Comment Starter":"#","Include Blank":false}}},"Subtitle":{"Default Resolution":{"Auto":false,"Width":640,"Height":480}},"Subtitle Format":{"TXT":{"Default Style Catalog":""}}})";
+
+void WriteTxtFixture(agi::fs::path const& path) {
+	std::ofstream out(path, std::ios::binary);
+	out << "  prologue Ω😀  \r\n語り手 = 你好 😀  \r\n\tcontinued 日本語\r\n//  review = literal é\r\n\r\n \t\r\nSecond= مرحبا\r\ntail without actor";
+	Require(static_cast<bool>(out), "Could not create the representative TXT artifact");
+}
+
+void RequireTxtRows(AssFile const& file, bool include_blank) {
+	struct Row {
+		std::string_view text, actor;
+		bool comment;
+	};
+	std::vector<Row> expected{
+		{.text = "prologue Ω😀  ", .actor = "", .comment = false},
+		{.text = "你好 😀  ", .actor = "語り手", .comment = false},
+		{.text = "continued 日本語", .actor = "語り手", .comment = false},
+		{.text = "review = literal é", .actor = "", .comment = true}};
+	if (include_blank)
+		expected.push_back({.text = "", .actor = "", .comment = true});
+	expected.push_back({.text = "", .actor = "", .comment = true});
+	expected.push_back({.text = "مرحبا", .actor = "Second", .comment = false});
+	expected.push_back({.text = "tail without actor", .actor = "Second", .comment = false});
+	Require(file.Events.size() == expected.size() && !file.Styles.empty(), "TXT import lost its row inventory or initial styles");
+	std::size_t index = 0;
+	for (auto const& line : file.Events) {
+		auto const& row = expected[index++];
+		Require(line.Text.get() == row.text && line.Actor.get() == row.actor && line.Comment == row.comment &&
+					line.Start == 0 && line.End == 0 && line.Style.get() == "Default" && line.Layer == 0 &&
+					line.Effect.get().empty() && line.Margin == std::array<int, 3>{0, 0, 0},
+				"TXT import changed actor carry, comment precedence, whitespace, multilingual text or untimed event fields");
+	}
+}
+
+void RequireTxtConversionEventBytes(agi::fs::path const& path, std::vector<AssDialogue> const& expected) {
+	std::ifstream stream(path, std::ios::binary);
+	Require(static_cast<bool>(stream), "Could not read the converted TXT event bytes");
+	std::vector<std::string> actual;
+	for (std::string line; std::getline(stream, line);) {
+		if (!line.empty() && line.back() == '\r')
+			line.pop_back();
+		if (line.starts_with("Dialogue:") || line.starts_with("Comment:"))
+			actual.push_back(std::move(line));
+	}
+	Require(!stream.bad() && actual.size() == expected.size(), "TXT ASS conversion changed its serialized event inventory");
+	for (std::size_t row = 0; row < expected.size(); ++row)
+		Require(actual[row] == expected[row].GetEntryData(), "TXT ASS conversion changed serialized event fields, whitespace or order at row " + std::to_string(row));
 }
 
 void RequireBookmark(SubtitleDocument const& document, SubtitleTextSelection expected) {
@@ -631,6 +686,135 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 					"Rejected TTXT changed the existing model or its source");
 		}
 		Pass("ModelTtxtVersionsDecodeXmlAndRequireExplicitAssSaveAs");
+	}
+
+	void ModelTxtImportRequiresExplicitAssSaveAs() {
+		agi::Options options("txt-model-options.json", TxtOptionsDefaults, agi::Options::FLUSH_SKIP);
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; });
+		OPT_SET("Tool/Import/Text/Actor Separator")->SetString("=");
+		OPT_SET("Tool/Import/Text/Comment Starter")->SetString("//");
+		OPT_SET("Tool/Import/Text/Include Blank")->SetBool(true);
+		WriteTxtFixture("txt-model.txt");
+		auto const bytes = ReadBytes("txt-model.txt");
+		SubtitleDocument document;
+		document.Load("txt-model.txt");
+		RequireTxtRows(*document.ReadOnlyFile(), true);
+		Require(document.Path() == "txt-model.txt" && !document.CanSave() && !document.IsModified() && !document.CanUndo() && !document.CanRedo() &&
+					document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0},
+				"TXT import did not establish a clean conversion-only document");
+		document.SelectMouse(7);
+		Require(document.ApplyText("Converted TXT Ω😀"), "TXT import rejected an owned edit");
+		auto const revision = document.Revision();
+		RequireFailure([&] { document.Save(); }, "Save overwrote a TXT source instead of requiring ASS conversion");
+		Require(document.Path() == "txt-model.txt" && document.Revision() == revision && document.IsModified() && document.CanUndo() &&
+					document.ActiveText() == "Converted TXT Ω😀" && ReadBytes("txt-model.txt") == bytes,
+				"Rejected TXT Save changed its document, history or original bytes");
+		document.SaveAs("txt-model-converted.ass");
+		auto saved = ReadAssFileForCore("txt-model-converted.ass", "UTF-8");
+		Require(saved.Events.size() == 8 && document.Path() == "txt-model-converted.ass" && document.CanSave() && !document.IsModified() &&
+					saved.Styles.front().GetEntryData() == document.ReadOnlyFile()->Styles.front().GetEntryData() && ReadBytes("txt-model.txt") == bytes,
+				"TXT conversion lost styles, source bytes or its ASS saved checkpoint");
+		std::vector<AssDialogue> const expected(document.ReadOnlyFile()->Events.begin(), document.ReadOnlyFile()->Events.end());
+		RequireTxtConversionEventBytes("txt-model-converted.ass", expected);
+		Pass("ModelTxtImportRequiresExplicitAssSaveAs");
+	}
+
+	void ModelTxtSnapshotOwnsDefaultsAndCatalogAcrossReaderReuse() {
+		agi::Options options("txt-snapshot-options.json", TxtOptionsDefaults, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "txt-snapshot-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] {
+			config::opt = previous_options;
+			config::path = previous_paths;
+		});
+		AssStyleStorage catalog;
+		catalog.LoadCatalog("TxtSnapshot");
+		catalog.clear();
+		auto style = std::make_unique<AssStyle>();
+		style->font = "Snapshot Sans";
+		style->fontsize = 37;
+		style->Margin = {13, 24, 35};
+		style->UpdateData();
+		catalog.push_back(std::move(style));
+		catalog.Save();
+		OPT_SET("Tool/Import/Text/Actor Separator")->SetString("=");
+		OPT_SET("Tool/Import/Text/Comment Starter")->SetString("//");
+		OPT_SET("Tool/Import/Text/Include Blank")->SetBool(true);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(901);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(507);
+		OPT_SET("Subtitle Format/TXT/Default Style Catalog")->SetString("TxtSnapshot");
+		WriteTxtFixture("txt-snapshot.txt");
+		auto const bytes = ReadBytes("txt-snapshot.txt");
+		auto const snapshot = CaptureTXTImportSettings();
+		OPT_SET("Tool/Import/Text/Actor Separator")->SetString(":");
+		OPT_SET("Tool/Import/Text/Comment Starter")->SetString("#");
+		OPT_SET("Tool/Import/Text/Include Blank")->SetBool(false);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(1600);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(900);
+		OPT_SET("Subtitle Format/TXT/Default Style Catalog")->SetString("");
+		catalog[0]->font = "Changed Sans";
+		catalog[0]->fontsize = 99;
+		catalog[0]->UpdateData();
+		catalog.Save();
+		auto require_defaults = [&](AssFile const& file) {
+			Require(file.GetScriptInfo("PlayResX") == "901" && file.GetScriptInfo("PlayResY") == "507" && file.Styles.size() == 1 &&
+						file.Styles.front().font == "Snapshot Sans" && file.Styles.front().fontsize == 37 &&
+						file.Styles.front().Margin == std::array<int, 3>{13, 24, 35},
+					"TXT import re-read global resolution, catalog selection or catalog contents after capture");
+		};
+		TXTSubtitleFormat reader;
+		AssFile imported;
+		reader.ReadFile(&imported, "txt-snapshot.txt", "UTF-8", snapshot);
+		RequireTxtRows(imported, true);
+		require_defaults(imported);
+		imported.Events.front().Text = "Stale imported event";
+		imported.Styles.front().fontsize = 10;
+		imported.SetScriptInfo("PlayResX", "10");
+		reader.ReadFile(&imported, "txt-snapshot.txt", "UTF-8", snapshot);
+		RequireTxtRows(imported, true);
+		require_defaults(imported);
+		SubtitleDocument first, replacement;
+		first.Load("txt-snapshot.txt", "UTF-8", {}, snapshot);
+		Require(first.ApplyText("Owned edit outside import snapshot"), "TXT snapshot document rejected its owned edit");
+		replacement.Load("txt-snapshot.txt", "UTF-8", {}, snapshot);
+		RequireTxtRows(*replacement.ReadOnlyFile(), true);
+		require_defaults(*replacement.ReadOnlyFile());
+		Require(snapshot.initial_file.Events.empty() && snapshot.initial_file.Styles.front().fontsize == 37 && ReadBytes("txt-snapshot.txt") == bytes &&
+					first.ActiveText() == "Owned edit outside import snapshot" && first.CanUndo() && !replacement.CanUndo() && !replacement.IsModified(),
+				"TXT snapshot reuse aliased another document, carried old events or changed source bytes");
+		Pass("ModelTxtSnapshotOwnsDefaultsAndCatalogAcrossReaderReuse");
+
+		OPT_SET("Tool/Import/Text/Actor Separator")->SetString("");
+		OPT_SET("Tool/Import/Text/Comment Starter")->SetString("");
+		auto const literal_settings = CaptureTXTImportSettings();
+		{
+			std::ofstream out("txt-literal.txt", std::ios::binary);
+			out << "Actor:  literal Ω😀\n# comment = literal\n\n \t\ncontinued";
+			Require(static_cast<bool>(out), "Could not create the empty-separator TXT artifact");
+		}
+		reader.ReadFile(&imported, "txt-literal.txt", "UTF-8", literal_settings);
+		std::array<std::string_view, 4> const literal_text{"Actor:  literal Ω😀", "# comment = literal", "", "continued"};
+		Require(imported.Events.size() == literal_text.size(), "Empty TXT settings did not skip only truly empty source lines");
+		std::size_t row = 0;
+		for (auto const& line : imported.Events) {
+			Require(line.Text.get() == literal_text[row] && line.Actor.get().empty() && line.Comment == (row == 2),
+					"Empty TXT separators still parsed actor/comment prefixes or changed whitespace-only comments");
+			++row;
+		}
+		{
+			std::ofstream out("txt-empty.txt", std::ios::binary);
+			Require(static_cast<bool>(out), "Could not create the empty TXT artifact");
+		}
+		replacement.Load("txt-empty.txt", "UTF-8", {}, literal_settings);
+		Require(replacement.Path() == "txt-empty.txt" && replacement.RowCount() == 0 && replacement.ActiveRow() == -1 &&
+					replacement.SelectedRows().empty() && !replacement.CanSave() && !replacement.CanUndo() && !replacement.CanRedo() &&
+					!replacement.IsModified() && replacement.ReadOnlyFile()->GetScriptInfo("PlayResX") == "1600" &&
+					first.ActiveText() == "Owned edit outside import snapshot",
+				"Accepted empty TXT failed to replace rows with a clean conversion-only empty owner");
+		Pass("ModelTxtEmptySettingsAndEmptyFilePreserveImportContract");
 	}
 
 	void Click(EditorAction action) {
@@ -1206,7 +1390,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		RequireTtxtRows(*ui_document.ReadOnlyFile());
 		auto const separator = dialogs->last_open_wildcard.find('|');
 		Require(dialogs->open_requests == picker_requests + 1 && separator != std::string::npos &&
-					dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt;*.ttxt" &&
+					dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt;*.ttxt;*.txt" &&
 					ui_document.Path() == "ttxt-ui-v10.ttxt" && !ui_document.CanSave(),
 				"Ordinary Open did not advertise and adopt TTXT through the shared conversion-only owner");
 		GuiItemMouseEventArgs selection(editor->GetGrid()->GetBoundsComposition());
@@ -1300,6 +1484,161 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		editor->OpenPath(original_path);
 		PumpCompletion();
 		Pass("EditorTtxtIntakePreservesGuardedOwnerUntilAdoption");
+	}
+
+	void CompleteTxtOptions(bool accept) {
+		auto *dialog = editor->GetTextImportOptionsDialog();
+		Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetOpening(), "The TXT options window is not open");
+		auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		auto *button = accept ? dialog->GetAcceptButton() : dialog->GetCancelButton();
+		GuiEventArgs event(button->GetBoundsComposition());
+		button->Clicked.Execute(event);
+		Require(editor->CommandsBlocked() && !loader.IsLoading(), "TXT options released intake before native modal close completed");
+		editor->OpenPath("viewport.ass");
+		Require(!loader.IsLoading(), "A competing Open bypassed the pending TXT options transaction");
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		Require(!loader.IsLoading(), "TXT loading started before its modal close callback was dispatched");
+		std::deque<agi::dispatch::Thunk> callbacks;
+		{
+			std::scoped_lock lock(pending_mutex);
+			callbacks.swap(pending);
+		}
+		for (auto& callback : callbacks)
+			callback();
+		Require(!editor->GetTextImportOptionsDialog()->IsOpen() && loader.IsLoading() == accept,
+				"TXT modal close did not complete the accepted or cancelled loader transition");
+	}
+
+	void PumpTxtCompletion() {
+		Require(std::this_thread::get_id() == gui_thread && loader.IsLoading(), "TXT completion requires its active loader on the GUI thread");
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		for (;;) {
+			std::deque<agi::dispatch::Thunk> callbacks;
+			{
+				std::unique_lock lock(pending_mutex);
+				if (!loader.IsLoading() && pending.empty())
+					return;
+				Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }),
+						"The TXT worker did not complete before its total deadline");
+				callbacks.swap(pending);
+			}
+			for (auto& callback : callbacks)
+				callback();
+			Require(std::chrono::steady_clock::now() <= deadline, "TXT completion callbacks exceeded their total deadline");
+		}
+	}
+
+	void EditorTxtOptionsCancelAndAcceptPreserveOwnerUntilAdoption() {
+		agi::Options options("txt-ui-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		std::istringstream fixture_defaults{TxtOptionsDefaults};
+		options.ConfigNext(fixture_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "txt-ui-profile");
+		agi::MRUManager recent("txt-ui-mru.json", "{}");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore = agi::make_scope_exit([&] {
+			config::opt = previous_options;
+			config::path = previous_paths;
+			config::mru = previous_mru;
+		});
+		auto const original_path = ui_document.Path();
+		WriteTxtFixture("txt-ui.txt");
+		auto const bytes = ReadBytes("txt-ui.txt");
+		recent.Add("Subtitle", "txt-old-mru.ass");
+		auto const old_order = *recent.Get("Subtitle");
+		SetBody("TXT old owner Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 5), TextPos(0, 1));
+		editor->GetStartEditor()->SetText(L"invalid TXT timing");
+		auto const revision = ui_document.Revision();
+		auto const committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		std::vector<std::pair<int, std::string>> owned_rows;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			owned_rows.emplace_back(line.Id, line.GetEntryData());
+		auto retained = [&] {
+			Require(ui_document.Path() == original_path && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed &&
+						ui_document.IsModified() && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.ActiveRow() == active &&
+						ui_document.SelectedRows() == selected && editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid TXT timing" &&
+						editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 5) && editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 1),
+					"TXT options changed the retained dirty owner, invalid draft, native caret, selection or history");
+			RequireBookmark(ui_document, bookmark);
+			std::vector<std::pair<int, std::string>> actual;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				actual.emplace_back(line.Id, line.GetEntryData());
+			Require(actual == owned_rows && *recent.Get("Subtitle") == old_order && ReadBytes("txt-ui.txt") == bytes,
+					"Unadopted TXT changed row identities, MRU or source bytes");
+		};
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Open("txt-ui.txt");
+		auto *dialog = editor->GetTextImportOptionsDialog();
+		Require(dialog && dialog->IsOpen() && !loader.IsLoading() && editor->CommandsBlocked() &&
+					dialog->GetActorSeparator()->GetText() == L":" && dialog->GetCommentStarter()->GetText() == L"#" && !dialog->GetIncludeBlank()->GetSelected(),
+				"Ordinary TXT Open did not seed and own the options transaction before loading");
+		dialog->GetActorSeparator()->LoadTextAndClearUndoRedo(L"=");
+		dialog->GetCommentStarter()->LoadTextAndClearUndoRedo(L"//");
+		dialog->GetIncludeBlank()->SetSelected(true);
+		editor->OpenPath("viewport.ass");
+		Require(!loader.IsLoading(), "A competing Open bypassed the open TXT options transaction");
+		retained();
+		CompleteTxtOptions(false);
+		retained();
+		Require(!loader.IsLoading() && !editor->CommandsBlocked() && OPT_GET("Tool/Import/Text/Actor Separator")->GetString() == ":" &&
+					OPT_GET("Tool/Import/Text/Comment Starter")->GetString() == "#" && !OPT_GET("Tool/Import/Text/Include Blank")->GetBool(),
+				"Cancelled TXT options started loading or persisted an unaccepted preference");
+		Pass("EditorTxtOptionsCancelPreservesDirtyDraftHistoryCaretMruAndConfig");
+
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("txt-ui.txt");
+		dialog = editor->GetTextImportOptionsDialog();
+		Require(dialog && dialog->IsOpen() && dialog->GetActorSeparator()->GetText() == L":" &&
+					dialog->GetCommentStarter()->GetText() == L"#" && !dialog->GetIncludeBlank()->GetSelected(),
+				"Reopened TXT options retained cancelled draft preferences");
+		dialog->GetActorSeparator()->LoadTextAndClearUndoRedo(L"=");
+		dialog->GetCommentStarter()->LoadTextAndClearUndoRedo(L"//");
+		dialog->GetIncludeBlank()->SetSelected(true);
+		aegisub::gacui::smoke::CaptureWindow(*dialog->GetWindow(), "editor-txt-options.bmp");
+		CompleteTxtOptions(true);
+		Require(loader.IsLoading() && OPT_GET("Tool/Import/Text/Actor Separator")->GetString() == "=" &&
+					OPT_GET("Tool/Import/Text/Comment Starter")->GetString() == "//" && OPT_GET("Tool/Import/Text/Include Blank")->GetBool(),
+				"Accepted TXT options did not persist all three preferences and start the existing loader");
+		WaitForCompletionPost();
+		retained();
+		PumpTxtCompletion();
+		RequireTxtRows(*ui_document.ReadOnlyFile(), true);
+		Require(ui_document.Path() == "txt-ui.txt" && !ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() &&
+					!editor->HasDraft() && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{0} &&
+					editor->GetTimeDisplayMode() == SubtitleTimeDisplayMode::Exact && editor->GetStartEditor()->GetText() == L"0:00:00.000" &&
+					editor->GetEndEditor()->GetText() == L"0:00:00.000" &&
+					*recent.Get("Subtitle") == std::vector<agi::fs::path>({"txt-ui.txt", "txt-old-mru.ass"}),
+				"Accepted TXT result did not atomically adopt its exact-time conversion-only owner and promote MRU");
+		Pass("EditorTxtAcceptedOptionsPublishSnapshotOnlyAfterWorkerAdoption");
+
+		std::vector<AssDialogue> expected(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+		expected.front().Text = "Converted TXT pending Ω😀";
+		expected.front().End = 2750;
+		SetBody("Converted TXT pending Ω😀");
+		editor->GetEndEditor()->SetText(L"0:00:02.750");
+		dialogs->save_path = "txt-ui-converted.ass";
+		Require(editor->Save() && ui_document.Path() == "txt-ui-converted.ass" && ui_document.CanSave() && !ui_document.IsModified() && !editor->HasDraft() &&
+					dialogs->last_save_default_filename == "txt-ui.ass" && editor->GetTimeDisplayMode() == SubtitleTimeDisplayMode::Ass &&
+					editor->GetStartEditor()->GetText() == L"0:00:00.00" && editor->GetEndEditor()->GetText() == L"0:00:02.75",
+				"TXT Save did not require ASS conversion, commit pending timing or switch timestamp precision");
+		auto saved = ReadAssFileForCore("txt-ui-converted.ass", "UTF-8");
+		Require(saved.Events.size() == expected.size() && ReadBytes("txt-ui.txt") == bytes && dialogs->decisions.empty(),
+				"TXT UI conversion changed source bytes, row inventory or dirty-decision accounting");
+		RequireTxtConversionEventBytes("txt-ui-converted.ass", expected);
+		editor->OpenPath(original_path);
+		PumpTxtCompletion();
+		Pass("EditorTxtSaveCommitsDraftThroughExplicitAssConversion");
 	}
 
 	void PressArrow(GuiSinglelineTextBox *control, VKEY key) {
@@ -3020,6 +3359,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorSaveAndCloseGuards();
 				EditorRecentOpenPathUsesGuardedAdoptionAndAcceptedMru();
 				EditorTtxtIntakePreservesGuardedOwnerUntilAdoption();
+				EditorTxtOptionsCancelAndAcceptPreserveOwnerUntilAdoption();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();
@@ -3047,11 +3387,15 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			}
 			catch (std::exception const& error) {
 				ui_failure = error.what();
+				report << "FAIL " << ui_failure << '\n'
+					   << std::flush;
 				dialogs->decisions.push_back(agi::InteractionResult::No);
 				window->Close();
 			}
 			catch (agi::Exception const& error) {
 				ui_failure = error.GetMessage();
+				report << "FAIL " << ui_failure << '\n'
+					   << std::flush;
 				dialogs->decisions.push_back(agi::InteractionResult::No);
 				window->Close();
 			}
@@ -3084,6 +3428,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		ModelLineBreaksAndEmptyDocument();
 		ModelSsaRequiresAssSaveAs();
 		ModelTtxtVersionsDecodeXmlAndRequireExplicitAssSaveAs();
+		ModelTxtImportRequiresExplicitAssSaveAs();
+		ModelTxtSnapshotOwnsDefaultsAndCatalogAcrossReaderReuse();
 		ModelColorOverrideWritesColorAlphaAndCaret();
 		RunEditorWindow();
 		report << "STATUS passed\n"

@@ -32,7 +32,7 @@ class SubtitleLoader {
 	SubtitleLoader(SubtitleLoader const&) = delete;
 	SubtitleLoader& operator=(SubtitleLoader const&) = delete;
 
-	void Start(agi::fs::path filename, Completion completion);
+	void Start(agi::fs::path filename, Completion completion, std::optional<TXTImportSettings> text_import = {});
 	void Cancel();
 	void CancelAndWait();
 	[[nodiscard]] bool IsLoading() const;
