@@ -32,7 +32,20 @@
 /// @ingroup subtitle_io
 ///
 
+#pragma once
+
 #include "subtitle_format.h"
+#include "ass_file.h"
+
+#include <libaegisub/vfr.h>
+#include <stop_token>
+
+struct MicroDVDImportSettings {
+	AssFile initial_file;
+	agi::vfr::Framerate video_fps;
+};
+
+MicroDVDImportSettings CaptureMicroDVDImportSettings(agi::vfr::Framerate const& video_fps = {});
 
 class MicroDVDSubtitleFormat final : public SubtitleFormat {
 public:
@@ -43,6 +56,7 @@ public:
 
 	bool CanReadFile(agi::fs::path const& filename, std::string const& encoding) const override;
 	void ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& forceEncoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) const override;
+	bool ReadFile(AssFile *target, agi::fs::path const& filename, std::string const& encoding, MicroDVDImportSettings const& settings, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::stop_token const& stop = {}) const;
 
 	void WriteFile(const AssFile *src, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const override;
 };

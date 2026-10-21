@@ -12,6 +12,7 @@
 #include "subtitle_grid_selection_policy.h"
 #include "subtitle_history.h"
 #include "subtitle_format_txt.h"
+#include "subtitle_format_microdvd.h"
 #include "selection_anchor.h"
 #include "selection_navigation_history.h"
 #include "subtitle_timing_ops.h"
@@ -50,6 +51,12 @@ class Framerate;
 }
 
 namespace aegisub::gacui {
+
+struct SubtitleImportSettings {
+	std::optional<TXTImportSettings> text;
+	std::optional<MicroDVDImportSettings> microdvd;
+	void ValidateFor(agi::fs::path const& path) const;
+};
 
 class SaveEveryChange;
 class ExternalFileChanges;
@@ -243,7 +250,7 @@ class SubtitleDocument {
 
 	// Parsing and indexing finish before replacing the current document. Errors
 	// and cancellation leave the current file, history and selection unchanged.
-	void Load(agi::fs::path const& source_path, std::string const& encoding = "UTF-8", std::stop_token const& stop = {}, std::optional<TXTImportSettings> const& text_import = {});
+	void Load(agi::fs::path const& source_path, std::string const& encoding = "UTF-8", std::stop_token const& stop = {}, SubtitleImportSettings const& settings = {}, std::shared_ptr<agi::SingleChoiceInteractionSink> choices = {});
 
 	// Publish a worker-prepared document with fresh selection and a local revision.
 	// The source receives the previous document and remains valid for destruction.

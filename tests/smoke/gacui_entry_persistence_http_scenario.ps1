@@ -417,12 +417,13 @@ function Entry-Fonts($Tree,[int]$Size,[string]$Body) {
     $rows=@(Entry-Nodes $window | Where-Object {(Entry-NodeText $_.node) -ceq $Body -and $_.node.element -cmatch ('^Label:#[0-9A-Fa-f]{8},[^,]*,'+[string]$Size+'(?:,Ellipse)?$')})
     if(!$rows.Count) {throw 'A real rendered subtitle-grid row did not consume the configured font size.'}
 }
-function Entry-Start([string]$Phase,[string]$AutomationTitle='Automation',[string]$ReadyTitle='AegisubGac | No document',[string[]]$Arguments=$null,[switch]$ExpectLoadError,[int]$ExpectedAutomationModals=2,[switch]$ExpectTextImport) {
+function Entry-Start([string]$Phase,[string]$AutomationTitle='Automation',[string]$ReadyTitle='AegisubGac | No document',[string[]]$Arguments=$null,[switch]$ExpectLoadError,[int]$ExpectedAutomationModals=2,[switch]$ExpectTextImport,[switch]$ExpectFpsChoice) {
+    if($ExpectFpsChoice -and ($ExpectTextImport -or $ExpectLoadError)){throw 'FPS startup readiness cannot be combined with another pending dialog boundary.'}
     $script:phase=$Phase
     $executableHash=(Get-FileHash -Algorithm SHA256 -LiteralPath $executablePath).Hash
     $actualArguments=if($null -eq $Arguments){[string[]]@('--profile-dir',(Join-Path $outputPath 'profile'),'--automation-port',[string]$Port)}else{$Arguments}
     $script:session=[ResizeProbeDesktop]::new($executablePath,[string[]]$actualArguments,$outputPath)
-    $startup=[AttachmentShellInput]::WaitForStartup($session.OwnedDesktopHandle,$session.Process,($workerTimeout*1000-$watch.ElapsedMilliseconds),$AutomationTitle,$ReadyTitle,$ExpectLoadError.IsPresent,$ExpectedAutomationModals,$ExpectTextImport.IsPresent)
+    $startup=[AttachmentShellInput]::WaitForStartup($session.OwnedDesktopHandle,$session.Process,($workerTimeout*1000-$watch.ElapsedMilliseconds),$AutomationTitle,$ReadyTitle,$ExpectLoadError.IsPresent,$ExpectedAutomationModals,$ExpectTextImport.IsPresent,$ExpectFpsChoice.IsPresent)
     $startup | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath ('startup-'+$phase+'-native.json')) -Encoding utf8NoBOM
     if($startup.error) {throw $startup.error}
     Check-Process
@@ -432,8 +433,8 @@ function Entry-Start([string]$Phase,[string]$AutomationTitle='Automation',[strin
     $spawn | ConvertTo-Json -Depth 10 | Set-Content $spawnPath -Encoding utf8NoBOM
     Entry-DiagnosticInventory $spawn
     $spawn | ConvertTo-Json -Depth 10 | Set-Content $spawnPath -Encoding utf8NoBOM
-    if($ExpectLoadError -or $ExpectTextImport) {
-        return [pscustomobject]@{process_id=$startup.process_id;desktop_name=[AttachmentShellInput]::DesktopName($session.OwnedDesktopHandle);owner=$startup.owner;load_error=$startup.load_error;text_import=$startup.text_import}
+    if($ExpectLoadError -or $ExpectTextImport -or $ExpectFpsChoice) {
+        return [pscustomobject]@{process_id=$startup.process_id;desktop_name=[AttachmentShellInput]::DesktopName($session.OwnedDesktopHandle);owner=$startup.owner;load_error=$startup.load_error;text_import=$startup.text_import;fps_choice=$startup.fps_choice}
     }
     $tree=Entry-Wait {param($tree) $tree.MainWindow.title -like 'AegisubGac*' -and $tree.MainWindow.composition} -Starting
     $null=Entry-Window $tree

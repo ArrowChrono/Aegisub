@@ -4,6 +4,7 @@
 #include "timing_processor_settings.h"
 #include "color_pick_result.h"
 #include "subtitle_document.h"
+#include "subtitle_loader.h"
 #include "translation_assistant_dialog.h"
 #include "subtitle_edit_box_color_click.h"
 #include "subtitle_timing_ops.h"
@@ -51,6 +52,7 @@ class FontPickerDialog;
 class StyleEditorDialog;
 class StyleManagerDialog;
 class TextImportOptionsDialog;
+class SingleChoiceDialog;
 class SubtitlePropertiesDialog;
 class ExportDialog;
 struct AutomationExportContext;
@@ -237,6 +239,7 @@ class EditorWindow {
 	std::unique_ptr<StyleEditorDialog> style_editor_dialog;
 	std::unique_ptr<StyleManagerDialog> style_manager_dialog;
 	std::unique_ptr<TextImportOptionsDialog> text_import_options;
+	std::unique_ptr<SingleChoiceDialog> load_choice;
 	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
 	std::unique_ptr<ExportDialog> export_dialog;
 	std::function<agi::vfr::Framerate()> export_video_fps;
@@ -425,6 +428,7 @@ class EditorWindow {
 	void RestoreTextSelection(SubtitleTextSelection const& selection);
 	bool ConfirmDiscardChanges(bool allow_save_while_loading = false);
 	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {});
+	SubtitleLoader::ChoiceSinkFactory LoadChoices();
 	bool SaveDocument(bool save_as);
 	bool ApplyDraft(bool coalesce = false);
 	void BindCommand(std::string name, vl::presentation::controls::GuiButton *button,
@@ -501,6 +505,7 @@ class EditorWindow {
 	void Open();
 	void OpenPath(agi::fs::path path);
 	[[nodiscard]] TextImportOptionsDialog *GetTextImportOptionsDialog() const { return text_import_options.get(); }
+	[[nodiscard]] SingleChoiceDialog *GetLoadChoiceDialog() const { return load_choice.get(); }
 	void ShowAutosaveStatus(std::string const& message);
 	void SetDiscordStatusProvider(std::function<std::string()> provider);
 	bool New();

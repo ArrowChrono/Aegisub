@@ -22,18 +22,21 @@ SubtitleLoader::~SubtitleLoader() {
 	CancelAndWait();
 }
 
-void SubtitleLoader::Start(agi::fs::path filename, Completion completion, std::optional<TXTImportSettings> text_import) {
+void SubtitleLoader::Start(agi::fs::path filename, Completion completion, SubtitleImportSettings settings, ChoiceSinkFactory choices) {
 	if (state->loading)
 		throw std::logic_error("A subtitle file is already being loaded");
-	if (agi::fs::HasExtension(filename, "txt") && !text_import)
-		text_import = CaptureTXTImportSettings();
+	settings.ValidateFor(filename);
+	if (agi::fs::HasExtension(filename, "txt") && !settings.text)
+		settings.text = CaptureTXTImportSettings();
+	if (agi::fs::HasExtension(filename, "sub") && !settings.microdvd)
+		settings.microdvd = CaptureMicroDVDImportSettings();
 	state->loading = true;
 	try {
-		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), text_import = std::move(text_import), weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
+		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), settings = std::move(settings), choices = std::move(choices), weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
 			SubtitleLoadResult result;
 			try {
 				result.document = std::make_shared<SubtitleDocument>();
-				result.document->Load(filename, agi::fs::HasExtension(filename, "srt") || agi::fs::HasExtension(filename, "txt") ? "" : "UTF-8", stop, text_import);
+				result.document->Load(filename, agi::fs::HasExtension(filename, "srt") || agi::fs::HasExtension(filename, "txt") || agi::fs::HasExtension(filename, "sub") ? "" : "UTF-8", stop, settings, choices ? choices(stop) : nullptr);
 			}
 			catch (agi::UserCancelException const&) {
 				result.cancelled = true;

@@ -7,6 +7,7 @@
 #include "style_editor_dialog.h"
 #include "style_manager_dialog.h"
 #include "text_import_options_dialog.h"
+#include "single_choice_dialog.h"
 #include "attachment_manager_dialog.h"
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
@@ -1566,7 +1567,9 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 }
 
 EditorWindow::~EditorWindow() {
+	loader.Cancel();
 	activation.Deactivate();
+	load_choice.reset();
 	text_import_options.reset();
 	SetWorkspaceCommands({}, {});
 	style_editor_dialog.reset();
@@ -3421,8 +3424,8 @@ void EditorWindow::Open() {
 	if (loader.IsLoading() || CommandsBlocked())
 		return;
 	agi::OpenFileDialogRequest request;
-	request.title = _("Open ASS / SSA / SRT / TTXT / TXT subtitles");
-	request.wildcard = _("ASS / SSA / SRT / TTXT / TXT subtitles (*.ass;*.ssa;*.srt;*.ttxt;*.txt)") + "|*.ass;*.ssa;*.srt;*.ttxt;*.txt";
+	request.title = _("Open ASS / SSA / SRT / TTXT / TXT / MicroDVD subtitles");
+	request.wildcard = _("ASS / SSA / SRT / TTXT / TXT / MicroDVD subtitles (*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub)") + "|*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub";
 	OpenPath(files->RequestOpenFile(request));
 }
 
@@ -3456,7 +3459,27 @@ void EditorWindow::OpenPath(agi::fs::path path) {
 	BeginOpenPath(std::move(path));
 }
 
+SubtitleLoader::ChoiceSinkFactory EditorWindow::LoadChoices() {
+	return [this, weak = activation.GetLifetime()](std::stop_token stop) {
+		return CreateWorkerSingleChoiceSink(std::move(stop), weak, [this](agi::SingleChoiceInteractionRequest const& request, auto reply) {
+			try {
+				load_choice = std::make_unique<SingleChoiceDialog>(request, std::move(reply));
+				load_choice->Show(window);
+			}
+			catch (...) {
+				load_choice.reset();
+				throw;
+			}
+		});
+	};
+}
+
 void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import) {
+	SubtitleImportSettings settings{.text = std::move(text_import)};
+	if (agi::fs::HasExtension(path, "sub")) {
+		auto const *fps = TimingFramerate();
+		settings.microdvd = CaptureMicroDVDImportSettings(fps ? *fps : agi::vfr::Framerate{});
+	}
 	cancel_requested = false;
 	loader.Start(path, [this, path, weak = activation.GetLifetime()](SubtitleLoadResult result) {
 		if (weak.expired())
@@ -3493,7 +3516,7 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 					config::mru->Add("Subtitle", path);
 			}
 			RefreshState(!result.cancelled && !result.error);
-		}); }, std::move(text_import));
+		}); }, std::move(settings), LoadChoices());
 	RefreshState(false);
 }
 
@@ -3537,6 +3560,11 @@ void EditorWindow::ReloadExternalFile() {
 		return;
 	auto const expected_revision = document.Revision();
 	auto const path = document.Path();
+	SubtitleImportSettings settings;
+	if (agi::fs::HasExtension(path, "sub")) {
+		auto const *fps = TimingFramerate();
+		settings.microdvd = CaptureMicroDVDImportSettings(fps ? *fps : agi::vfr::Framerate{});
+	}
 	cancel_requested = false;
 	loader.Start(path, [this, weak = activation.GetLifetime(), expected_revision, path](SubtitleLoadResult result) {
 		if (weak.expired())
@@ -3568,8 +3596,7 @@ void EditorWindow::ReloadExternalFile() {
 				SetActivity(Tr("Subtitles reloaded from disk."));
 			}
 			RefreshState(!result.cancelled && !result.error);
-		});
-	});
+		}); }, std::move(settings), LoadChoices());
 	RefreshState(false);
 }
 
@@ -3577,6 +3604,7 @@ void EditorWindow::CancelLoad() {
 	if (!loader.IsLoading())
 		return;
 	loader.Cancel();
+	load_choice.reset();
 	cancel_requested = true;
 	RefreshState(false);
 }
@@ -3584,7 +3612,7 @@ void EditorWindow::CancelLoad() {
 bool EditorWindow::RequestClose() {
 	// A posted close is possible even when a modal dialog disables this owner.
 	// Do not join producers which could be waiting for the modal UI to finish.
-	if (!window.GetEnabled() || (paste_over_dialog && paste_over_dialog->IsOpen()) || (text_import_options && text_import_options->IsOpen()))
+	if (!window.GetEnabled() || (paste_over_dialog && paste_over_dialog->IsOpen()) || (text_import_options && text_import_options->IsOpen()) || (load_choice && load_choice->IsOpen()))
 		return false;
 	// Native prompts pump messages. Stop the reader first so no successful
 	// completion can replace the document while the close prompt is visible.
@@ -3937,6 +3965,7 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() || (external_commands_blocked && external_commands_blocked()) ||
 		   (text_import_options && text_import_options->IsOpen()) ||
+		   (load_choice && load_choice->IsOpen()) ||
 		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (export_dialog && export_dialog->IsOpen()) ||

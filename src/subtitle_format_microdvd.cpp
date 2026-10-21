@@ -78,15 +78,28 @@ bool MicroDVDSubtitleFormat::CanReadFile(agi::fs::path const& filename, std::str
 	return false;
 }
 
+MicroDVDImportSettings CaptureMicroDVDImportSettings(agi::vfr::Framerate const& video_fps) {
+	MicroDVDImportSettings settings;
+	LoadDefaultAssFileWithAppOptions(settings.initial_file, false, GetSubtitleFormatDefaultStyleCatalog("MicroDVD"));
+	settings.video_fps = video_fps;
+	return settings;
+}
+
 void MicroDVDSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& vfps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory>) const {
+	ReadFile(target, filename, encoding, CaptureMicroDVDImportSettings(vfps), std::move(choice_sink));
+}
+
+bool MicroDVDSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename, std::string const& encoding, MicroDVDImportSettings const& settings, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::stop_token const& stop) const {
 	TextFileReader file(filename, encoding);
 
-	LoadDefaultAssFileWithAppOptions(*target, false, GetSubtitleFormatDefaultStyleCatalog("MicroDVD"));
+	*target = settings.initial_file;
 
 	agi::vfr::Framerate fps;
 
 	bool isFirst = true;
 	while (file.HasMoreLines()) {
+		if (stop.stop_requested())
+			throw agi::UserCancelException("MicroDVD import cancelled");
 		boost::smatch match;
 		std::string line = file.ReadLineFromFile();
 		if (!regex_match(line, match, line_regex)) continue;
@@ -104,8 +117,10 @@ void MicroDVDSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& file
 			}
 
 			// If it wasn't an fps line, ask the user for it
-			fps = AskForFPS(true, false, vfps, choice_sink);
-			if (!fps.IsLoaded()) return;
+			fps = AskForFPS(true, false, settings.video_fps, std::move(choice_sink));
+			if (stop.stop_requested())
+				throw agi::UserCancelException("MicroDVD import cancelled");
+			if (!fps.IsLoaded()) return false;
 		}
 
 		int f1 = 0;
@@ -125,6 +140,7 @@ void MicroDVDSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& file
 		diag->Text = text;
 		target->Events.push_back(*diag);
 	}
+	return true;
 }
 
 void MicroDVDSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filename, agi::vfr::Framerate const& vfps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const {

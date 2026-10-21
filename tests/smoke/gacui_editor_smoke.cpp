@@ -17,6 +17,8 @@
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/text_import_options_dialog.h"
+#include "ui/gacui/single_choice_dialog.h"
+#include "subtitle_format_microdvd.h"
 #include "subtitle_format_txt.h"
 #include "subtitle_timing_ops.h"
 #include "ui_services.h"
@@ -36,11 +38,13 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
@@ -273,9 +277,9 @@ void RequireTxtRows(AssFile const& file, bool include_blank) {
 	}
 }
 
-void RequireTxtConversionEventBytes(agi::fs::path const& path, std::vector<AssDialogue> const& expected) {
+void RequireAssConversionEventBytes(agi::fs::path const& path, std::vector<AssDialogue> const& expected) {
 	std::ifstream stream(path, std::ios::binary);
-	Require(static_cast<bool>(stream), "Could not read the converted TXT event bytes");
+	Require(static_cast<bool>(stream), "Could not read the converted ASS event bytes");
 	std::vector<std::string> actual;
 	for (std::string line; std::getline(stream, line);) {
 		if (!line.empty() && line.back() == '\r')
@@ -283,9 +287,67 @@ void RequireTxtConversionEventBytes(agi::fs::path const& path, std::vector<AssDi
 		if (line.starts_with("Dialogue:") || line.starts_with("Comment:"))
 			actual.push_back(std::move(line));
 	}
-	Require(!stream.bad() && actual.size() == expected.size(), "TXT ASS conversion changed its serialized event inventory");
+	Require(!stream.bad() && actual.size() == expected.size(), "ASS conversion changed its serialized event inventory");
 	for (std::size_t row = 0; row < expected.size(); ++row)
-		Require(actual[row] == expected[row].GetEntryData(), "TXT ASS conversion changed serialized event fields, whitespace or order at row " + std::to_string(row));
+		Require(actual[row] == expected[row].GetEntryData(), "ASS conversion changed serialized event fields, whitespace or order at row " + std::to_string(row));
+}
+
+void WriteMicroDvdFixture(agi::fs::path const& path, bool embedded_fps = true) {
+	std::ofstream out(path, std::ios::binary);
+	if (embedded_fps)
+		out << "{1}{1}25.000000\r\n";
+	out << "{25}{49}你好 Ω|日本語 😀\r\nignored non-event line\r\n[50][74]{y:i}literal tags & tail\r\n{75}{99}مرحبا é";
+	Require(static_cast<bool>(out), "Could not create the representative MicroDVD artifact");
+}
+
+void RequireMicroDvdRows(AssFile const& file, std::array<int, 3> starts, std::array<int, 3> ends) {
+	std::array<std::string_view, 3> const text{R"(你好 Ω\N日本語 😀)", "{y:i}literal tags & tail", "مرحبا é"};
+	Require(file.Events.size() == text.size() && !file.Styles.empty(), "MicroDVD import lost its event inventory or initial styles");
+	std::size_t row = 0;
+	for (auto const& line : file.Events) {
+		Require(line.Text.get() == text[row] && line.Start.GetMillisecond() == starts[row] && line.End.GetMillisecond() == ends[row] && !line.Comment &&
+					line.Actor.get().empty() && line.Style.get() == "Default" && line.Layer == 0 && line.Effect.get().empty() &&
+					line.Margin == std::array<int, 3>{0, 0, 0},
+				"MicroDVD import changed frame-boundary times, line breaks, literal tags, multilingual text or event metadata at row " + std::to_string(row) +
+					": actual=" + std::to_string(line.Start.GetMillisecond()) + "/" + std::to_string(line.End.GetMillisecond()) +
+					", expected=" + std::to_string(starts[row]) + "/" + std::to_string(ends[row]));
+		++row;
+	}
+}
+
+class WorkerChoiceFailure final : public std::runtime_error {
+	public:
+	static constexpr char Message[] = "worker-choice-handler-sentinel";
+	std::shared_ptr<int const> const identity;
+	explicit WorkerChoiceFailure(std::shared_ptr<int const> identity)
+		: std::runtime_error(Message), identity(std::move(identity)) {}
+};
+
+class ScriptedFpsChoice final : public agi::SingleChoiceInteractionSink {
+	public:
+	std::optional<int> selection;
+	std::vector<agi::SingleChoiceInteractionRequest> requests;
+	std::optional<int> RequestSingleChoice(agi::SingleChoiceInteractionRequest const& request) override {
+		requests.push_back(request);
+		return selection;
+	}
+};
+
+void RequireFpsChoices(agi::SingleChoiceInteractionRequest const& request, std::string const& video_label = {}) {
+	std::vector<std::string> expected{
+		"15.000 FPS", "23.976 FPS (Decimated NTSC)", "24.000 FPS (FILM)", "25.000 FPS (PAL)", "29.970 FPS (NTSC)",
+		"30.000 FPS", "50.000 FPS (PAL x2)", "59.940 FPS (NTSC x2)", "60.000 FPS", "119.880 FPS (NTSC x4)", "120.000 FPS"};
+	if (!video_label.empty())
+		expected.insert(expected.begin(), video_label);
+	Require(request.request_id == "subtitle_fps_choice.selection" && request.default_choice == 0 && request.choices == expected,
+			"MicroDVD FPS request changed its stable request identity, initial selection or ordered standard/video choices");
+}
+
+agi::vfr::Framerate MicroDvdVfrFixture() {
+	std::vector<int> times;
+	for (int frame = 0; frame <= 101; ++frame)
+		times.push_back(frame <= 50 ? frame * 30 : 1500 + (frame - 50) * 60);
+	return agi::vfr::Framerate(std::move(times));
 }
 
 void RequireBookmark(SubtitleDocument const& document, SubtitleTextSelection expected) {
@@ -716,7 +778,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 					saved.Styles.front().GetEntryData() == document.ReadOnlyFile()->Styles.front().GetEntryData() && ReadBytes("txt-model.txt") == bytes,
 				"TXT conversion lost styles, source bytes or its ASS saved checkpoint");
 		std::vector<AssDialogue> const expected(document.ReadOnlyFile()->Events.begin(), document.ReadOnlyFile()->Events.end());
-		RequireTxtConversionEventBytes("txt-model-converted.ass", expected);
+		RequireAssConversionEventBytes("txt-model-converted.ass", expected);
 		Pass("ModelTxtImportRequiresExplicitAssSaveAs");
 	}
 
@@ -777,9 +839,9 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		RequireTxtRows(imported, true);
 		require_defaults(imported);
 		SubtitleDocument first, replacement;
-		first.Load("txt-snapshot.txt", "UTF-8", {}, snapshot);
+		first.Load("txt-snapshot.txt", "UTF-8", {}, {.text = snapshot});
 		Require(first.ApplyText("Owned edit outside import snapshot"), "TXT snapshot document rejected its owned edit");
-		replacement.Load("txt-snapshot.txt", "UTF-8", {}, snapshot);
+		replacement.Load("txt-snapshot.txt", "UTF-8", {}, {.text = snapshot});
 		RequireTxtRows(*replacement.ReadOnlyFile(), true);
 		require_defaults(*replacement.ReadOnlyFile());
 		Require(snapshot.initial_file.Events.empty() && snapshot.initial_file.Styles.front().fontsize == 37 && ReadBytes("txt-snapshot.txt") == bytes &&
@@ -808,13 +870,163 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			std::ofstream out("txt-empty.txt", std::ios::binary);
 			Require(static_cast<bool>(out), "Could not create the empty TXT artifact");
 		}
-		replacement.Load("txt-empty.txt", "UTF-8", {}, literal_settings);
+		replacement.Load("txt-empty.txt", "UTF-8", {}, {.text = literal_settings});
 		Require(replacement.Path() == "txt-empty.txt" && replacement.RowCount() == 0 && replacement.ActiveRow() == -1 &&
 					replacement.SelectedRows().empty() && !replacement.CanSave() && !replacement.CanUndo() && !replacement.CanRedo() &&
 					!replacement.IsModified() && replacement.ReadOnlyFile()->GetScriptInfo("PlayResX") == "1600" &&
 					first.ActiveText() == "Owned edit outside import snapshot",
 				"Accepted empty TXT failed to replace rows with a clean conversion-only empty owner");
 		Pass("ModelTxtEmptySettingsAndEmptyFilePreserveImportContract");
+	}
+
+	void ModelMicroDvdHeaderImportRequiresExplicitAssSaveAs() {
+		WriteMicroDvdFixture("microdvd-model.sub");
+		auto const bytes = ReadBytes("microdvd-model.sub");
+		SubtitleDocument document;
+		document.Load("microdvd-model.sub");
+		RequireMicroDvdRows(*document.ReadOnlyFile(), {980, 1980, 2980}, {1980, 2980, 3980});
+		Require(document.Path() == "microdvd-model.sub" && !document.CanSave() && !document.IsModified() && !document.CanUndo() && !document.CanRedo() &&
+					document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0},
+				"MicroDVD header import did not establish a clean conversion-only document");
+		document.SelectMouse(1);
+		Require(document.ApplyText("Converted MicroDVD Ω😀"), "MicroDVD import rejected an owned edit");
+		auto const revision = document.Revision();
+		RequireFailure([&] { document.Save(); }, "Save overwrote a MicroDVD source instead of requiring ASS conversion");
+		Require(document.Path() == "microdvd-model.sub" && document.Revision() == revision && document.IsModified() && document.CanUndo() &&
+					document.ActiveText() == "Converted MicroDVD Ω😀" && ReadBytes("microdvd-model.sub") == bytes,
+				"Rejected MicroDVD Save changed its owner, history or source bytes");
+		std::vector<AssDialogue> const expected(document.ReadOnlyFile()->Events.begin(), document.ReadOnlyFile()->Events.end());
+		document.SaveAs("microdvd-model-converted.ass");
+		auto saved = ReadAssFileForCore("microdvd-model-converted.ass", "UTF-8");
+		Require(saved.Events.size() == 3 && document.Path() == "microdvd-model-converted.ass" && document.CanSave() && !document.IsModified() &&
+					saved.Styles.front().GetEntryData() == document.ReadOnlyFile()->Styles.front().GetEntryData() && ReadBytes("microdvd-model.sub") == bytes,
+				"MicroDVD conversion changed its initial styles, original source or ASS checkpoint");
+		RequireAssConversionEventBytes("microdvd-model-converted.ass", expected);
+		Pass("ModelMicroDvdHeaderImportRequiresExplicitAssSaveAs");
+	}
+
+	void ModelMicroDvdFpsChoicesCancellationAndSubDiscrimination() {
+		WriteMicroDvdFixture("microdvd-header.sub");
+		WriteMicroDvdFixture("microdvd-no-header.sub", false);
+		auto choice = std::make_shared<ScriptedFpsChoice>();
+		choice->selection = 0;
+		MicroDVDSubtitleFormat reader;
+		AssFile imported;
+		auto const video_settings = CaptureMicroDVDImportSettings(agi::vfr::Framerate(20.));
+		Require(reader.ReadFile(&imported, "microdvd-header.sub", "UTF-8", video_settings, choice), "Embedded MicroDVD FPS did not finish parsing");
+		Require(choice->requests.empty(), "Embedded MicroDVD FPS unnecessarily requested a user/video choice");
+		RequireMicroDvdRows(imported, {980, 1980, 2980}, {1980, 2980, 3980});
+		auto const standard_settings = CaptureMicroDVDImportSettings();
+		choice->selection = 3;
+		Require(reader.ReadFile(&imported, "microdvd-no-header.sub", "UTF-8", standard_settings, choice), "Standard MicroDVD FPS selection was not accepted");
+		Require(choice->requests.size() == 1, "Headerless MicroDVD did not request FPS exactly once");
+		RequireFpsChoices(choice->requests.back());
+		RequireMicroDvdRows(imported, {980, 1980, 2980}, {1980, 2980, 3980});
+		choice->selection = 0;
+		Require(reader.ReadFile(&imported, "microdvd-no-header.sub", "UTF-8", video_settings, choice), "Loaded CFR video FPS selection was not accepted");
+		Require(choice->requests.size() == 2, "Loaded CFR MicroDVD import requested FPS more than once");
+		RequireFpsChoices(choice->requests.back(), "From video (20)");
+		RequireMicroDvdRows(imported, {1225, 2475, 3725}, {2475, 3725, 4975});
+		Pass("ModelMicroDvdEmbeddedStandardAndVideoCfrFpsUseExactBoundaries");
+
+		WriteFixture("microdvd-retained.ass");
+		SubtitleDocument retained;
+		retained.Load("microdvd-retained.ass");
+		Require(retained.ApplyText("Retained MicroDVD owner Ω😀"), "MicroDVD cancellation fixture did not become dirty");
+		auto const revision = retained.Revision();
+		auto const source = ReadBytes("microdvd-no-header.sub");
+		auto const original = retained.ActiveLine()->GetEntryData();
+		auto const id = retained.ActiveLine()->Id;
+		for (auto const selection : std::array<std::optional<int>, 3>{std::nullopt, -1, 11}) {
+			choice->selection = selection;
+			Require(!reader.ReadFile(&imported, "microdvd-no-header.sub", "UTF-8", standard_settings, choice),
+					"Cancelled or invalid MicroDVD FPS selection was reported as successful parsing");
+			RequireFailure([&] { retained.Load("microdvd-no-header.sub", "UTF-8", {}, {.microdvd = standard_settings}, choice); },
+						   "Cancelled or invalid FPS choice adopted an empty MicroDVD document");
+			Require(retained.Path() == "microdvd-retained.ass" && retained.Revision() == revision && retained.IsModified() && retained.CanUndo() &&
+						retained.ActiveLine()->Id == id && retained.ActiveLine()->GetEntryData() == original && ReadBytes("microdvd-no-header.sub") == source,
+					"Cancelled or invalid MicroDVD FPS changed the prior owner, history, identity or source bytes");
+		}
+		std::stop_source stopped;
+		stopped.request_stop();
+		RequireFailure([&] { reader.ReadFile(&imported, "microdvd-no-header.sub", "UTF-8", standard_settings, choice, stopped.get_token()); },
+					   "A stopped MicroDVD read returned ordinary FPS cancellation instead of exposing cancellation");
+		{
+			std::ofstream out("non-microdvd.sub", std::ios::binary);
+			out << "[INFORMATION]\n[TITLE]Other SUB format\n[SUBTITLE]\n00:00:01.00,00:00:02.00\nNot MicroDVD";
+			Require(static_cast<bool>(out), "Could not create the non-MicroDVD SUB artifact");
+		}
+		auto const choices_before = choice->requests.size();
+		Require(!reader.CanReadFile("non-microdvd.sub", "UTF-8"), "MicroDVD sniffing accepted an unrelated SUB dialect");
+		RequireFailure([&] { retained.Load("non-microdvd.sub", "UTF-8", {}, {.microdvd = standard_settings}, choice); }, "Ordinary SUB intake accepted non-MicroDVD content");
+		Require(retained.Path() == "microdvd-retained.ass" && retained.Revision() == revision && retained.ActiveLine()->Id == id &&
+					retained.ActiveLine()->GetEntryData() == original && choice->requests.size() == choices_before,
+				"Rejected SUB sniffing changed the old owner or unnecessarily requested FPS");
+		Pass("ModelMicroDvdCancelledInvalidAndForeignSubNeverAdoptEmptyOwner");
+	}
+
+	void ModelMicroDvdSnapshotOwnsResolutionCatalogAndVideoVfr() {
+		agi::Options options("microdvd-snapshot-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "microdvd-snapshot-profile");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		AssStyleStorage catalog;
+		catalog.LoadCatalog("MicroDvdSnapshot");
+		catalog.clear();
+		auto style = std::make_unique<AssStyle>();
+		style->font = "MicroDVD Snapshot Sans";
+		style->fontsize = 37;
+		style->Margin = {13, 24, 35};
+		style->UpdateData();
+		catalog.push_back(std::move(style));
+		catalog.Save();
+		OPT_SET("Subtitle/Default Resolution/Auto")->SetBool(false);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(901);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(507);
+		OPT_SET("Subtitle Format/MicroDVD/Default Style Catalog")->SetString("MicroDvdSnapshot");
+		auto video = MicroDvdVfrFixture();
+		auto const snapshot = CaptureMicroDVDImportSettings(video);
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(1600);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(900);
+		OPT_SET("Subtitle Format/MicroDVD/Default Style Catalog")->SetString("");
+		catalog[0]->font = "Changed Sans";
+		catalog[0]->fontsize = 99;
+		catalog[0]->UpdateData();
+		catalog.Save();
+		video = agi::vfr::Framerate(30.);
+		WriteMicroDvdFixture("microdvd-vfr-snapshot.sub", false);
+		auto const bytes = ReadBytes("microdvd-vfr-snapshot.sub");
+		auto choice = std::make_shared<ScriptedFpsChoice>();
+		choice->selection = 0;
+		auto require_defaults = [&](AssFile const& file) {
+			Require(file.GetScriptInfo("PlayResX") == "901" && file.GetScriptInfo("PlayResY") == "507" && file.Styles.size() == 1 &&
+						file.Styles.front().font == "MicroDVD Snapshot Sans" && file.Styles.front().fontsize == 37 &&
+						file.Styles.front().Margin == std::array<int, 3>{13, 24, 35},
+					"MicroDVD import re-read mutable default resolution, catalog selection or stored styles after capture");
+		};
+		MicroDVDSubtitleFormat reader;
+		AssFile imported;
+		for (int reuse = 0; reuse < 2; ++reuse) {
+			Require(reader.ReadFile(&imported, "microdvd-vfr-snapshot.sub", "UTF-8", snapshot, choice), "Owned MicroDVD VFR snapshot was not accepted");
+			RequireFpsChoices(choice->requests.back(), "From video (VFR)");
+			RequireMicroDvdRows(imported, {735, 1485, 2970}, {1485, 2970, 4470});
+			require_defaults(imported);
+			imported.Events.front().Text = "Stale imported event";
+			imported.Styles.front().fontsize = 10;
+		}
+		SubtitleDocument first, replacement;
+		first.Load("microdvd-vfr-snapshot.sub", "UTF-8", {}, {.microdvd = snapshot}, choice);
+		Require(first.ApplyText("Independent MicroDVD owner edit"), "MicroDVD snapshot owner rejected a live edit");
+		replacement.Load("microdvd-vfr-snapshot.sub", "UTF-8", {}, {.microdvd = snapshot}, choice);
+		RequireMicroDvdRows(*replacement.ReadOnlyFile(), {735, 1485, 2970}, {1485, 2970, 4470});
+		require_defaults(*replacement.ReadOnlyFile());
+		Require(snapshot.initial_file.Events.empty() && snapshot.initial_file.Styles.front().fontsize == 37 && first.CanUndo() &&
+					first.ActiveText() == "Independent MicroDVD owner edit" && !replacement.CanUndo() && !replacement.IsModified() &&
+					ReadBytes("microdvd-vfr-snapshot.sub") == bytes && choice->requests.size() == 4,
+				"MicroDVD snapshot reuse aliased document edits, retained stale events or changed its source bytes");
+		Pass("ModelMicroDvdSnapshotOwnsResolutionCatalogAndVideoVfrAcrossReuse");
 	}
 
 	void Click(EditorAction action) {
@@ -1390,7 +1602,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		RequireTtxtRows(*ui_document.ReadOnlyFile());
 		auto const separator = dialogs->last_open_wildcard.find('|');
 		Require(dialogs->open_requests == picker_requests + 1 && separator != std::string::npos &&
-					dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt;*.ttxt;*.txt" &&
+					dialogs->last_open_wildcard.substr(separator + 1) == "*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub" &&
 					ui_document.Path() == "ttxt-ui-v10.ttxt" && !ui_document.CanSave(),
 				"Ordinary Open did not advertise and adopt TTXT through the shared conversion-only owner");
 		GuiItemMouseEventArgs selection(editor->GetGrid()->GetBoundsComposition());
@@ -1512,8 +1724,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"TXT modal close did not complete the accepted or cancelled loader transition");
 	}
 
-	void PumpTxtCompletion() {
-		Require(std::this_thread::get_id() == gui_thread && loader.IsLoading(), "TXT completion requires its active loader on the GUI thread");
+	void PumpInteractiveCompletion() {
+		Require(std::this_thread::get_id() == gui_thread && loader.IsLoading(), "Interactive completion requires its active loader on the GUI thread");
 		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		for (;;) {
 			std::deque<agi::dispatch::Thunk> callbacks;
@@ -1522,12 +1734,12 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				if (!loader.IsLoading() && pending.empty())
 					return;
 				Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }),
-						"The TXT worker did not complete before its total deadline");
+						"The interactive subtitle worker did not complete before its total deadline");
 				callbacks.swap(pending);
 			}
 			for (auto& callback : callbacks)
 				callback();
-			Require(std::chrono::steady_clock::now() <= deadline, "TXT completion callbacks exceeded their total deadline");
+			Require(std::chrono::steady_clock::now() <= deadline, "Interactive completion callbacks exceeded their total deadline");
 		}
 	}
 
@@ -1612,7 +1824,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"Accepted TXT options did not persist all three preferences and start the existing loader");
 		WaitForCompletionPost();
 		retained();
-		PumpTxtCompletion();
+		PumpInteractiveCompletion();
 		RequireTxtRows(*ui_document.ReadOnlyFile(), true);
 		Require(ui_document.Path() == "txt-ui.txt" && !ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() &&
 					!editor->HasDraft() && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{0} &&
@@ -1635,10 +1847,168 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		auto saved = ReadAssFileForCore("txt-ui-converted.ass", "UTF-8");
 		Require(saved.Events.size() == expected.size() && ReadBytes("txt-ui.txt") == bytes && dialogs->decisions.empty(),
 				"TXT UI conversion changed source bytes, row inventory or dirty-decision accounting");
-		RequireTxtConversionEventBytes("txt-ui-converted.ass", expected);
+		RequireAssConversionEventBytes("txt-ui-converted.ass", expected);
 		editor->OpenPath(original_path);
-		PumpTxtCompletion();
+		PumpInteractiveCompletion();
 		Pass("EditorTxtSaveCommitsDraftThroughExplicitAssConversion");
+	}
+
+	void PumpLoadChoiceOpen() {
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()) {
+			Require(loader.IsLoading(), "MicroDVD loader retired before opening its required FPS choice");
+			std::deque<agi::dispatch::Thunk> callbacks;
+			{
+				std::unique_lock lock(pending_mutex);
+				Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }), "MicroDVD FPS request did not reach its owner before the total deadline");
+				callbacks.swap(pending);
+			}
+			for (auto& callback : callbacks)
+				callback();
+			Require(std::chrono::steady_clock::now() <= deadline, "MicroDVD FPS request callbacks exceeded their total deadline");
+		}
+		Require(loader.IsLoading() && editor->GetLoadChoiceDialog()->GetWindow()->GetOpening(), "MicroDVD FPS dialog did not retain its waiting worker");
+	}
+
+	void CompleteLoadChoice(std::optional<int> selection) {
+		auto *dialog = editor->GetLoadChoiceDialog();
+		Require(dialog && dialog->IsOpen() && loader.IsLoading(), "MicroDVD FPS choice is not owned by a waiting loader");
+		if (selection)
+			dialog->GetChoices()->SetSelected(*selection, true);
+		auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		auto *button = selection ? dialog->GetAcceptButton() : dialog->GetCancelButton();
+		GuiEventArgs event(button->GetBoundsComposition());
+		button->Clicked.Execute(event);
+		Require(loader.IsLoading() && editor->CommandsBlocked() && !ClosingEvent(), "Pending FPS modal close allowed competing owner replacement or shutdown");
+		editor->OpenPath("viewport.ass");
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		std::deque<agi::dispatch::Thunk> callbacks;
+		{
+			std::scoped_lock lock(pending_mutex);
+			callbacks.swap(pending);
+		}
+		for (auto& callback : callbacks)
+			callback();
+		Require(loader.IsLoading() && (!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen()),
+				"FPS close consumed a later worker publication or failed to finish its modal transaction");
+	}
+
+	void EditorMicroDvdChoicesPreserveOwnerAndCancelWaitingWorker() {
+		agi::Options options("microdvd-ui-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "microdvd-ui-profile");
+		agi::MRUManager recent("microdvd-ui-mru.json", "{}");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		agi::vfr::Framerate video(20.);
+		auto restore = agi::make_scope_exit([&] {
+			editor->SetTimecodesCallback({});
+			config::opt = previous_options;
+			config::path = previous_paths;
+			config::mru = previous_mru;
+		});
+		editor->SetTimecodesCallback([&] { return &video; });
+		auto const original_path = ui_document.Path();
+		WriteMicroDvdFixture("microdvd-ui.sub", false);
+		auto const bytes = ReadBytes("microdvd-ui.sub");
+		recent.Add("Subtitle", "microdvd-old-mru.ass");
+		auto const old_order = *recent.Get("Subtitle");
+		SetBody("MicroDVD dirty owner Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 6), TextPos(0, 1));
+		editor->GetStartEditor()->SetText(L"invalid MicroDVD timing");
+		auto const revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		auto const errors_before = errors.size();
+		std::vector<std::pair<int, std::string>> owned_rows;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			owned_rows.emplace_back(line.Id, line.GetEntryData());
+		options.Flush();
+		auto const initial_config = ReadBytes("microdvd-ui-options.json");
+		auto retained = [&] {
+			Require(ui_document.Path() == original_path && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed &&
+						ui_document.IsModified() && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.SelectedRows() == selected &&
+						ui_document.ActiveRow() == active && editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid MicroDVD timing" &&
+						editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 6) && editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 1),
+					"MicroDVD FPS intake changed its retained dirty owner, timing draft, caret, selection or history");
+			RequireBookmark(ui_document, bookmark);
+			std::vector<std::pair<int, std::string>> actual;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				actual.emplace_back(line.Id, line.GetEntryData());
+			options.Flush();
+			Require(actual == owned_rows && *recent.Get("Subtitle") == old_order && ReadBytes("microdvd-ui.sub") == bytes &&
+						ReadBytes("microdvd-ui-options.json") == initial_config && errors.size() == errors_before,
+					"MicroDVD FPS cancellation or pending publication changed row identities, MRU, source, full configuration or errors");
+		};
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Open("microdvd-ui.sub");
+		PumpLoadChoiceOpen();
+		auto *dialog = editor->GetLoadChoiceDialog();
+		Require(dialog->GetChoices()->GetItems().Count() == 12 && dialog->GetChoices()->GetSelectedItemIndex() == 0 &&
+					dialog->GetChoices()->GetItems().Get(0)->GetText() == L"From video (20)" && editor->CommandsBlocked() && !ClosingEvent() &&
+					dialogs->last_open_wildcard.find("*.sub") != std::string::npos,
+				"Ordinary MicroDVD Open lost its video-first FPS choices, selected index or pending-owner guards");
+		editor->OpenPath("viewport.ass");
+		retained();
+		CompleteLoadChoice(std::nullopt);
+		retained();
+		PumpInteractiveCompletion();
+		retained();
+		Pass("EditorMicroDvdFpsCancelPreservesDirtyDraftCaretHistoryMruAndFullConfig");
+
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("microdvd-ui.sub");
+		PumpLoadChoiceOpen();
+		dialog = editor->GetLoadChoiceDialog();
+		auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		editor->CancelLoad();
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		PumpInteractiveCompletion();
+		Require(!editor->GetLoadChoiceDialog() || !editor->GetLoadChoiceDialog()->IsOpen(), "Cancel Load left its FPS modal open after the worker retired");
+		retained();
+		Pass("EditorMicroDvdCancelLoadReleasesWaitingFpsWorkerAndModal");
+
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("microdvd-ui.sub");
+		PumpLoadChoiceOpen();
+		video = agi::vfr::Framerate(30.);
+		aegisub::gacui::smoke::CaptureWindow(*editor->GetLoadChoiceDialog()->GetWindow(), "editor-microdvd-fps.bmp");
+		CompleteLoadChoice(0);
+		retained();
+		PumpInteractiveCompletion();
+		RequireMicroDvdRows(*ui_document.ReadOnlyFile(), {1225, 2475, 3725}, {2475, 3725, 4975});
+		Require(ui_document.Path() == "microdvd-ui.sub" && !ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() &&
+					!editor->HasDraft() && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{0} &&
+					editor->GetTimeDisplayMode() == SubtitleTimeDisplayMode::Exact && editor->GetStartEditor()->GetText() == L"0:00:01.225" &&
+					editor->GetEndEditor()->GetText() == L"0:00:02.475" &&
+					*recent.Get("Subtitle") == std::vector<agi::fs::path>({"microdvd-ui.sub", "microdvd-old-mru.ass"}),
+				"Accepted MicroDVD FPS did not adopt the captured video rate, exact-time owner and MRU atomically");
+		Pass("EditorMicroDvdAcceptedFpsPublishesCapturedVideoSnapshotOnlyAtAdoption");
+		std::vector<AssDialogue> expected(ui_document.ReadOnlyFile()->Events.begin(), ui_document.ReadOnlyFile()->Events.end());
+		expected.front().Text = "Converted MicroDVD pending Ω😀";
+		expected.front().End = 3750;
+		SetBody("Converted MicroDVD pending Ω😀");
+		editor->GetEndEditor()->SetText(L"0:00:03.750");
+		dialogs->save_path = "microdvd-ui-converted.ass";
+		Require(editor->Save() && ui_document.Path() == "microdvd-ui-converted.ass" && ui_document.CanSave() && !ui_document.IsModified() && !editor->HasDraft() &&
+					dialogs->last_save_default_filename == "microdvd-ui.ass" && editor->GetTimeDisplayMode() == SubtitleTimeDisplayMode::Ass &&
+					editor->GetStartEditor()->GetText() == L"0:00:01.23" && editor->GetEndEditor()->GetText() == L"0:00:03.75",
+				"MicroDVD Save did not finish explicit ASS conversion, pending timing and timestamp precision transition");
+		RequireAssConversionEventBytes("microdvd-ui-converted.ass", expected);
+		Require(ReadBytes("microdvd-ui.sub") == bytes && dialogs->decisions.empty(), "MicroDVD conversion changed its source bytes or dirty-decision accounting");
+		editor->OpenPath(original_path);
+		PumpInteractiveCompletion();
+		Pass("EditorMicroDvdSaveCommitsDraftThroughExplicitAssConversion");
 	}
 
 	void PressArrow(GuiSinglelineTextBox *control, VKEY key) {
@@ -3331,6 +3701,166 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("AssSyntaxProjectionPreservesDocumentAndRendersColors");
 	}
 
+	void WorkerChoiceFailuresAndQueuedCancellationSettleWithoutUi() {
+		enum class Boundary : std::uint8_t { HandlerThrows,
+											 OwnerExpires,
+											 StopRequested,
+											 StopThenHandlerThrows,
+											 HandlerErrorBeforeStop };
+		for (auto const boundary : {Boundary::HandlerThrows, Boundary::OwnerExpires, Boundary::StopRequested, Boundary::StopThenHandlerThrows, Boundary::HandlerErrorBeforeStop}) {
+			auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			std::stop_source stop;
+			auto lifetime = agi::ui::MakeLifetime();
+			agi::SingleChoiceInteractionRequest request;
+			request.request_id = "component.worker-choice";
+			request.choices = {"First", "Second"};
+			auto const expected_identity = std::make_shared<int const>(0);
+			auto const expected_error = std::make_exception_ptr(WorkerChoiceFailure(expected_identity));
+			std::promise<std::optional<int>> completed;
+			auto completion = completed.get_future();
+			int shown = 0;
+			auto sink = aegisub::gacui::CreateWorkerSingleChoiceSink(stop.get_token(), lifetime, [&](auto const& actual, auto const& reply) {
+				Require(std::this_thread::get_id() == gui_thread && actual.request_id == request.request_id && actual.choices == request.choices,
+						"Worker choice bridge dispatched its owned request off the GUI thread or changed its content");
+				++shown;
+				if (boundary == Boundary::StopThenHandlerThrows) {
+					stop.request_stop();
+					Require(completion.wait_until(deadline) == std::future_status::ready,
+							"Stopped worker did not retire before the owner handler's late failure");
+				}
+				if (boundary == Boundary::HandlerThrows || boundary == Boundary::HandlerErrorBeforeStop || boundary == Boundary::StopThenHandlerThrows)
+					std::rethrow_exception(expected_error);
+				reply(0);
+			});
+			std::jthread worker([&] {
+				try {
+					completed.set_value(sink->RequestSingleChoice(request));
+				}
+				catch (...) {
+					completed.set_exception(std::current_exception());
+				}
+			});
+			auto cleanup = agi::make_scope_exit([&] {
+				if (!worker.joinable())
+					return;
+				stop.request_stop();
+				if (completion.wait_until(deadline) != std::future_status::ready) {
+					report << "FAIL Worker choice cleanup exceeded its total deadline\n"
+						   << std::flush;
+					std::terminate();
+				}
+				worker.join();
+			});
+			std::deque<agi::dispatch::Thunk> callbacks;
+			{
+				std::unique_lock lock(pending_mutex);
+				Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }), "Worker choice request was not queued before its total deadline");
+				callbacks.swap(pending);
+			}
+			std::optional<int> answer;
+			std::exception_ptr observed_error;
+			auto finish = [&] {
+				Require(completion.wait_until(deadline) == std::future_status::ready, "Worker choice did not settle before its total deadline");
+				worker.join();
+				try {
+					answer = completion.get();
+				}
+				catch (...) {
+					observed_error = std::current_exception();
+				}
+			};
+			if (boundary == Boundary::StopRequested) {
+				stop.request_stop();
+				finish();
+			}
+			else if (boundary == Boundary::OwnerExpires)
+				lifetime.reset();
+			std::exception_ptr owner_error;
+			try {
+				for (auto& callback : callbacks)
+					callback();
+			}
+			catch (...) {
+				owner_error = std::current_exception();
+			}
+			if (boundary == Boundary::StopThenHandlerThrows) {
+				Require(!owner_error, "Late worker-choice handler failure bypassed dispatcher error forwarding");
+				std::deque<agi::dispatch::Thunk> forwarded;
+				{
+					std::unique_lock lock(pending_mutex);
+					Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }),
+							"Dispatcher did not forward the late worker-choice handler failure before its total deadline");
+					forwarded.swap(pending);
+				}
+				int forwarded_errors = 0;
+				for (auto& callback : forwarded) {
+					try {
+						callback();
+					}
+					catch (...) {
+						++forwarded_errors;
+						owner_error = std::current_exception();
+					}
+				}
+				Require(forwarded_errors == 1, "Dispatcher did not surface exactly one late worker-choice handler failure");
+				{
+					std::scoped_lock lock(pending_mutex);
+					Require(pending.empty(), "Late worker-choice failure left an unobserved dispatcher callback");
+				}
+			}
+			if (boundary == Boundary::HandlerErrorBeforeStop)
+				stop.request_stop();
+			if (boundary != Boundary::StopRequested)
+				finish();
+			Require(std::chrono::steady_clock::now() <= deadline, "Worker choice boundary exceeded its total deadline");
+			auto inspect_error = [&](std::exception_ptr const& error) -> std::pair<bool, std::string> {
+				if (!error)
+					return {false, "none"};
+				try {
+					std::rethrow_exception(error);
+				}
+				catch (WorkerChoiceFailure const& failure) {
+					bool const same_identity = failure.identity == expected_identity;
+					return {same_identity && std::string_view(failure.what()) == WorkerChoiceFailure::Message,
+							std::string("WorkerChoiceFailure(message=") + failure.what() + ", token=" + (same_identity ? "original" : "different") + ")"};
+				}
+				catch (std::exception const& failure) {
+					return {false, std::string("unexpected exception: ") + failure.what()};
+				}
+				catch (...) {
+					return {false, "unexpected non-standard exception"};
+				}
+			};
+			auto const [worker_matches, worker_description] = inspect_error(observed_error);
+			auto const [owner_matches, owner_description] = inspect_error(owner_error);
+			std::ostringstream diagnostic_stream;
+			diagnostic_stream << ": shown=" << shown << ", worker=" << worker_description << ", owner=" << owner_description
+							  << ", selected=" << (answer ? std::to_string(*answer) : "none");
+			auto const diagnostics = diagnostic_stream.str();
+			if (boundary == Boundary::StopThenHandlerThrows) {
+				Require(shown == 1 && !answer && !observed_error && owner_matches,
+						"A handler failure after the waiting worker cancelled was silently stored as an orphan reply" + diagnostics);
+				Pass("WorkerChoiceLateHandlerFailureSurfacesAfterWorkerCancellation");
+			}
+			else if (boundary == Boundary::HandlerThrows || boundary == Boundary::HandlerErrorBeforeStop) {
+				Require(shown == 1 && worker_matches && !answer && !owner_error, "Worker choice handler exception was swallowed, wrapped or replaced by a selection" + diagnostics);
+				if (boundary == Boundary::HandlerThrows)
+					Pass("WorkerChoiceHandlerFailureReturnsExactExceptionToWaitingWorker");
+				else
+					Pass("WorkerChoiceSettledHandlerErrorWinsOverLaterStop");
+			}
+			else {
+				Require(shown == 0 && !answer && !observed_error && !owner_error, "Expired or stopped queued worker choice showed UI, selected a value or raised an unrelated error" + diagnostics);
+				if (boundary == Boundary::OwnerExpires) {
+					Require(!stop.stop_requested(), "Owner-expiration test relied on a stop request to release its worker");
+					Pass("WorkerChoiceQueuedOwnerExpirationSettlesCancelWithoutStopOrUi");
+				}
+				else
+					Pass("WorkerChoiceQueuedStopWakesWorkerAndSuppressesLaterUi");
+			}
+		}
+	}
+
 	void RunEditorWindow() {
 		WriteFixture("ui.ass");
 		WriteViewportFixture();
@@ -3342,6 +3872,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			}
 			pending_cv.notify_one(); }, [this] { return std::this_thread::get_id() == gui_thread; });
 		dispatch_initialized = true;
+		WorkerChoiceFailuresAndQueuedCancellationSettleWithoutUi();
 		ui_timers = aegisub::gacui::CreateUiTimerHost([this](std::exception_ptr const& error) { ReportError(error); });
 		InstallUiTimerHost(ui_timers);
 		window = std::make_unique<GuiWindow>(vl::presentation::theme::ThemeName::Window);
@@ -3360,6 +3891,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorRecentOpenPathUsesGuardedAdoptionAndAcceptedMru();
 				EditorTtxtIntakePreservesGuardedOwnerUntilAdoption();
 				EditorTxtOptionsCancelAndAcceptPreserveOwnerUntilAdoption();
+				EditorMicroDvdChoicesPreserveOwnerAndCancelWaitingWorker();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();
@@ -3430,6 +3962,9 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		ModelTtxtVersionsDecodeXmlAndRequireExplicitAssSaveAs();
 		ModelTxtImportRequiresExplicitAssSaveAs();
 		ModelTxtSnapshotOwnsDefaultsAndCatalogAcrossReaderReuse();
+		ModelMicroDvdHeaderImportRequiresExplicitAssSaveAs();
+		ModelMicroDvdFpsChoicesCancellationAndSubDiscrimination();
+		ModelMicroDvdSnapshotOwnsResolutionCatalogAndVideoVfr();
 		ModelColorOverrideWritesColorAlphaAndCaret();
 		RunEditorWindow();
 		report << "STATUS passed\n"

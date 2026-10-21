@@ -20,12 +20,11 @@
 #include "charset_detect.h"
 #include "subtitle_format.h"
 #include "subtitle_format_txt.h"
+#include "subtitle_format_microdvd.h"
 #include "single_choice_dialog.h"
 #include "text_import_options_dialog.h"
 #include "progress_dialog.h"
 #include <libaegisub/vfr.h>
-#include <condition_variable>
-#include <mutex>
 #include <libaegisub/string_utils.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/exception.h>
@@ -43,40 +42,6 @@ namespace {
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
-class ImportChoiceSink final : public agi::SingleChoiceInteractionSink {
-	std::stop_token stop;
-	agi::ui::WeakLifetime lifetime;
-	std::function<void(agi::SingleChoiceInteractionRequest const&, std::function<void(std::optional<int>)>)> show;
-
-	public:
-	ImportChoiceSink(std::stop_token stop, agi::ui::WeakLifetime lifetime, decltype(show) show)
-		: stop(std::move(stop)), lifetime(std::move(lifetime)), show(std::move(show)) {}
-	std::optional<int> RequestSingleChoice(agi::SingleChoiceInteractionRequest const& request) override {
-		struct Reply {
-			std::mutex mutex;
-			std::condition_variable_any changed;
-			bool answered = false;
-			std::optional<int> choice;
-		};
-		if (stop.stop_requested())
-			return {};
-		auto reply = std::make_shared<Reply>();
-		agi::ui::MainAsyncIfAlive(lifetime, [request, reply, show = show, stop = stop] {
-			if (stop.stop_requested())
-				return;
-			show(request, [reply, count = request.choices.size()](std::optional<int> choice) {
-				std::scoped_lock lock(reply->mutex);
-				reply->choice = choice && *choice >= 0 && std::cmp_less(*choice, count) ? choice : std::nullopt;
-				reply->answered = true;
-				reply->changed.notify_all();
-			});
-		});
-		std::unique_lock lock(reply->mutex);
-		if (!reply->changed.wait(lock, stop, [&] { return reply->answered; }))
-			return {};
-		return stop.stop_requested() ? std::nullopt : reply->choice;
-	}
-};
 class ManagerWindow final : public generated::StyleManagerWindow {
 	bool remember_position = false;
 
@@ -720,18 +685,26 @@ void StyleManagerDialog::Import() {
 }
 void StyleManagerDialog::BeginImport(agi::fs::path const& path, presentation::Revision revision) {
 	auto text_import = agi::fs::HasExtension(path, "txt") ? std::optional{CaptureTXTImportSettings()} : std::nullopt;
+	auto microdvd_import = agi::fs::HasExtension(path, "sub") ? std::optional{CaptureMicroDVDImportSettings()} : std::nullopt;
 	import_activation.Activate();
 	auto runners = CreateBackgroundRunnerFactory(*window, import_activation.GetLifetime());
 	auto weak = import_activation.GetLifetime();
-	import_worker = std::jthread([this, path, revision, runners, weak, text_import = std::move(text_import)](std::stop_token const& stop) {
+	import_worker = std::jthread([this, path, revision, runners, weak, text_import = std::move(text_import), microdvd_import = std::move(microdvd_import)](std::stop_token const& stop) {
 		auto styles = std::make_shared<std::vector<AssStyle>>();
 		std::exception_ptr error;
 		bool cancelled = false;
 		try {
-			auto choices = std::make_shared<ImportChoiceSink>(stop, weak, [this](agi::SingleChoiceInteractionRequest const& request, auto reply) {
+			auto choices = CreateWorkerSingleChoiceSink(stop, weak, [this](agi::SingleChoiceInteractionRequest const& request, auto reply) {
 				ChildActive(true);
-				import_choice = std::make_unique<SingleChoiceDialog>(request, [this, reply = std::move(reply)](auto choice) { ChildActive(false); reply(choice); });
-				import_choice->Show(*window);
+				try {
+					import_choice = std::make_unique<SingleChoiceDialog>(request, [this, reply = std::move(reply)](auto choice) { ChildActive(false); reply(choice); });
+					import_choice->Show(*window);
+				}
+				catch (...) {
+					import_choice.reset();
+					ChildActive(false);
+					throw;
+				}
 			});
 			auto encoding = CharSetDetect::GetEncoding(path, choices);
 			if (stop.stop_requested())
@@ -742,6 +715,8 @@ void StyleManagerDialog::BeginImport(agi::fs::path const& path, presentation::Re
 			AssFile imported;
 			if (text_import)
 				TXTSubtitleFormat().ReadFile(&imported, path, encoding, *text_import, stop);
+			else if (microdvd_import)
+				MicroDVDSubtitleFormat().ReadFile(&imported, path, encoding, *microdvd_import, choices, stop);
 			else
 				reader->ReadFile(&imported, path, {}, encoding, choices, runners);
 			for (auto const& style : imported.Styles)

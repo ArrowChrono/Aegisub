@@ -9,8 +9,13 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 
 namespace aegisub::gacui {
+
+using SingleChoiceRequestHandler = std::function<void(agi::SingleChoiceInteractionRequest const&, std::function<void(std::optional<int>)>)>;
+
+std::shared_ptr<agi::SingleChoiceInteractionSink> CreateWorkerSingleChoiceSink(std::stop_token stop, agi::ui::WeakLifetime lifetime, SingleChoiceRequestHandler show);
 
 class SingleChoiceDialog {
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;

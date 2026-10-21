@@ -310,18 +310,33 @@ SubtitleDocument::FileFingerprint SubtitleDocument::Fingerprint(agi::fs::path co
 	return result;
 }
 
-void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const& encoding, std::stop_token const& stop, std::optional<TXTImportSettings> const& text_import) {
+void SubtitleImportSettings::ValidateFor(agi::fs::path const& path) const {
+	if ((text && !agi::fs::HasExtension(path, "txt")) || (microdvd && !agi::fs::HasExtension(path, "sub")))
+		throw std::logic_error("Subtitle import settings do not match the input format");
+}
+
+void SubtitleDocument::Load(agi::fs::path const& source_path, std::string const& encoding, std::stop_token const& stop, SubtitleImportSettings const& settings, std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
+	settings.ValidateFor(source_path);
+	bool const is_microdvd = agi::fs::HasExtension(source_path, "sub");
+	bool const is_text = agi::fs::HasExtension(source_path, "txt");
 	InvalidateAutomaticSave();
 	auto loaded_path = source_path;
 	auto const loaded_fingerprint = Fingerprint(source_path, stop);
 	auto loaded = std::make_unique<AssFile>();
-	if (!agi::fs::HasExtension(source_path, "ass") && !agi::fs::HasExtension(source_path, "ssa") && !agi::fs::HasExtension(source_path, "srt") && !agi::fs::HasExtension(source_path, "ttxt") && !agi::fs::HasExtension(source_path, "txt"))
-		throw agi::InvalidInputException(_("Choose an ASS, SSA, SRT, TTXT or TXT subtitle file"));
-	auto const detected_encoding = encoding.empty() ? CharSetDetect::GetEncoding(source_path, {}) : encoding;
+	if (!agi::fs::HasExtension(source_path, "ass") && !agi::fs::HasExtension(source_path, "ssa") && !agi::fs::HasExtension(source_path, "srt") && !agi::fs::HasExtension(source_path, "ttxt") && !is_text && !is_microdvd)
+		throw agi::InvalidInputException(_("Choose an ASS, SSA, SRT, TTXT, TXT or MicroDVD SUB subtitle file"));
+	auto const detected_encoding = encoding.empty() ? CharSetDetect::GetEncoding(source_path, is_microdvd ? choices : nullptr) : encoding;
 	if (stop.stop_requested())
 		throw agi::UserCancelException("Subtitle loading cancelled");
-	if (agi::fs::HasExtension(source_path, "txt"))
-		TXTSubtitleFormat().ReadFile(loaded.get(), source_path, detected_encoding, text_import ? *text_import : CaptureTXTImportSettings(), stop);
+	if (is_microdvd) {
+		MicroDVDSubtitleFormat reader;
+		if (!reader.CanReadFile(source_path, detected_encoding))
+			throw agi::InvalidInputException(_("The selected SUB file is not a MicroDVD subtitle file"));
+		if (!reader.ReadFile(loaded.get(), source_path, detected_encoding, settings.microdvd ? *settings.microdvd : CaptureMicroDVDImportSettings(), std::move(choices), stop))
+			throw agi::UserCancelException("MicroDVD FPS selection cancelled");
+	}
+	else if (is_text)
+		TXTSubtitleFormat().ReadFile(loaded.get(), source_path, detected_encoding, settings.text ? *settings.text : CaptureTXTImportSettings(), stop);
 	else if (agi::fs::HasExtension(source_path, "srt") || agi::fs::HasExtension(source_path, "ttxt"))
 		SubtitleFormat::GetReader(source_path, detected_encoding)->ReadFile(loaded.get(), source_path, {}, detected_encoding, {});
 	else

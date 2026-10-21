@@ -9,6 +9,9 @@
 #undef GetMessage
 
 #include <algorithm>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
 #include <utility>
 
 namespace aegisub::gacui {
@@ -16,6 +19,62 @@ namespace {
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
+
+class WorkerSingleChoiceSink final : public agi::SingleChoiceInteractionSink {
+	std::stop_token stop;
+	agi::ui::WeakLifetime lifetime;
+	SingleChoiceRequestHandler show;
+
+	public:
+	WorkerSingleChoiceSink(std::stop_token stop, agi::ui::WeakLifetime lifetime, SingleChoiceRequestHandler show)
+		: stop(std::move(stop)), lifetime(std::move(lifetime)), show(std::move(show)) {}
+
+	std::optional<int> RequestSingleChoice(agi::SingleChoiceInteractionRequest const& request) override {
+		struct Reply {
+			std::mutex mutex;
+			std::condition_variable_any changed;
+			bool answered = false;
+			std::optional<int> choice;
+			std::exception_ptr error;
+		};
+		if (stop.stop_requested() || lifetime.expired())
+			return {};
+		auto reply = std::make_shared<Reply>();
+		auto settle = [reply](std::optional<int> choice, std::exception_ptr const& error) {
+			std::scoped_lock lock(reply->mutex);
+			if (reply->answered)
+				return false;
+			reply->choice = choice;
+			reply->error = error;
+			reply->answered = true;
+			reply->changed.notify_all();
+			return true;
+		};
+		agi::dispatch::Main().Async([request, settle, stop = stop, lifetime = lifetime, show = show] {
+			if (stop.stop_requested() || lifetime.expired()) {
+				settle({}, {});
+				return;
+			}
+			try {
+				show(request, [settle, count = request.choices.size()](std::optional<int> choice) {
+					settle(choice && *choice >= 0 && std::cmp_less(*choice, count) ? choice : std::nullopt, {});
+				});
+			}
+			catch (...) {
+				if (!settle({}, std::current_exception()))
+					throw;
+			}
+		});
+		std::unique_lock lock(reply->mutex);
+		if (!reply->changed.wait(lock, stop, [&] { return reply->answered; })) {
+			reply->answered = true;
+			reply->choice.reset();
+		}
+		if (reply->error)
+			std::rethrow_exception(reply->error);
+		return stop.stop_requested() ? std::nullopt : reply->choice;
+	}
+};
 
 class ChoiceWindow final : public generated::SingleChoiceWindow {
 	public:
@@ -29,6 +88,10 @@ class ChoiceWindow final : public generated::SingleChoiceWindow {
 vl::WString ToWide(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
 }
+}
+
+std::shared_ptr<agi::SingleChoiceInteractionSink> CreateWorkerSingleChoiceSink(std::stop_token stop, agi::ui::WeakLifetime lifetime, SingleChoiceRequestHandler show) {
+	return std::make_shared<WorkerSingleChoiceSink>(std::move(stop), std::move(lifetime), std::move(show));
 }
 
 SingleChoiceDialog::SingleChoiceDialog(agi::SingleChoiceInteractionRequest const& request, std::function<void(std::optional<int>)> completed)
