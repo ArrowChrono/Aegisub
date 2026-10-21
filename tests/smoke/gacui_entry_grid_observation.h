@@ -198,8 +198,8 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		pin["available"] = anchor->available;
 		navigation["anchor"] = std::move(pin);
 	}
-	auto observe_menu = [&](controls::GuiButton *button) -> json::UnknownElement {
-		auto *menu = button ? dynamic_cast<controls::GuiMenu *>(button->GetBoundsComposition()->GetRelatedControlHost()) : nullptr;
+	auto observe_menu = [&](controls::GuiButton *button, controls::GuiMenu *submenu = nullptr) -> json::UnknownElement {
+		auto *menu = submenu ? submenu : button ? dynamic_cast<controls::GuiMenu *>(button->GetBoundsComposition()->GetRelatedControlHost()) : nullptr;
 		if (!menu || !menu->GetOpening())
 			return json::Null();
 		auto *native = menu->GetNativeWindow();
@@ -235,6 +235,53 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	};
 	navigation["menu_native"] = observe_menu(editor.GetCommandButton("grid/selection/anchor"));
 	result["tag_menu_native"] = observe_menu(media_commands.GetMenuItem("grid/tags/show"));
+	auto *subtitle_recent = media_commands.GetRecentMenuButton("Subtitle");
+	result["subtitle_recent_parent_native"] = observe_menu(subtitle_recent);
+	result["subtitle_recent_menu_native"] = observe_menu(subtitle_recent, subtitle_recent->GetToolstripSubMenu());
+	json::Array subtitle_recent_items;
+	if (auto *menu = subtitle_recent->GetToolstripSubMenu(); menu && menu->GetOpening()) {
+		std::vector<compositions::GuiGraphicsComposition *> pending{menu->GetBoundsComposition()};
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			if (!node->GetVisible())
+				continue;
+			if (auto *button = dynamic_cast<controls::GuiToolstripButton *>(node->GetAssociatedControl()); button && button->GetBoundsComposition() == node) {
+				json::Object item;
+				item["text"] = text(button->GetText());
+				item["enabled"] = button->GetEnabled();
+				item["bounds"] = bounds(node->GetGlobalBounds());
+				subtitle_recent_items.emplace_back(std::move(item));
+			}
+			for (auto *child : node->Children())
+				pending.push_back(child);
+		}
+	}
+	result["subtitle_recent_items"] = std::move(subtitle_recent_items);
+	json::Array subtitle_recent_entries;
+	if (config::mru) {
+		auto const& paths = *config::mru->Get("Subtitle");
+		for (std::size_t index = 0; index < paths.size(); ++index) {
+			json::Object entry;
+			entry["path"] = text(vl::WString(paths[index].c_str()));
+			auto const name = "recent/subtitle/" + std::to_string(index);
+			auto const state = media_commands.QueryCommand(name);
+			entry["command"] = name;
+			entry["exists"] = state.exists;
+			entry["enabled"] = state.enabled;
+			subtitle_recent_entries.emplace_back(std::move(entry));
+		}
+	}
+	result["subtitle_recent"] = std::move(subtitle_recent_entries);
+	json::Object subtitle_recent_commands;
+	for (auto const *name : {"recent/subtitle/0", "recent/subtitle/1", "recent/subtitle/99", "recent/subtitle/invalid", "recent/subtitle/1tail", "recent/subtitle/-1", "recent/subtitle/184467440737095516160"}) {
+		auto const state = media_commands.QueryCommand(name);
+		json::Object command;
+		command["exists"] = state.exists;
+		command["enabled"] = state.enabled;
+		subtitle_recent_commands[name] = std::move(command);
+	}
+	result["subtitle_recent_commands"] = std::move(subtitle_recent_commands);
 	result["selection_navigation"] = std::move(navigation);
 	json::Object commands;
 	for (auto const *name : {"grid/tags/show", "grid/tags/simplify", "grid/tags/hide", "grid/tag/cycle_hiding", "grid/selection/back", "grid/selection/forward", "grid/selection/anchor", "grid/line/next", "grid/line/prev", "grid/fold/create", "grid/fold/toggle", "grid/fold/expand", "grid/fold/collapse", "grid/fold/clear", "grid/fold/expand/all", "grid/fold/collapse/all", "grid/fold/clear/all",

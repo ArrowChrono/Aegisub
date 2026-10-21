@@ -5,6 +5,7 @@
 #include "ass_io_core.h"
 #include "ass_style.h"
 #include "font_family_catalog_cache.h"
+#include "options.h"
 #include "ui/gacui/ass_syntax_style.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/font_picker_dialog.h"
@@ -35,6 +36,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -949,6 +951,131 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"SaveAs could not recover the unsaved document after an external-file conflict");
 		Require(dialogs->decisions.empty(), "A dirty-state prompt was skipped");
 		Pass("EditorSaveAsCancelAndRecoveryPreserveCurrentDocument");
+	}
+
+	void EditorRecentOpenPathUsesGuardedAdoptionAndAcceptedMru() {
+		auto const original_path = ui_document.Path();
+		agi::MRUManager recent("file05-mru.json", "{}");
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore_mru = agi::make_scope_exit([&] { config::mru = previous_mru; });
+		auto expect_recent = [&](std::initializer_list<agi::fs::path> expected) {
+			Require(*recent.Get("Subtitle") == std::vector<agi::fs::path>(expected), "Subtitle MRU order differs from the accepted input/save sequence");
+		};
+		WriteFixture("file05-first.ass");
+		WriteFixture("file05-second.ass");
+		Open("file05-first.ass");
+		PumpCompletion();
+		expect_recent({"file05-first.ass"});
+		auto const picker_requests = dialogs->open_requests;
+		editor->OpenPath("file05-second.ass");
+		Require(loader.IsLoading(), "Path intake did not use the owned asynchronous reader");
+		editor->OpenPath("file05-first.ass");
+		PumpCompletion();
+		Require(ui_document.Path() == "file05-second.ass" && dialogs->open_requests == picker_requests,
+				"Path intake reopened the picker or a busy replacement displaced the accepted request");
+		expect_recent({"file05-second.ass", "file05-first.ass"});
+		GuiItemMouseEventArgs selection(editor->GetGrid()->GetBoundsComposition());
+		selection.left = true;
+		selection.itemIndex = 1;
+		selection.ctrl = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(selection);
+		Require(ui_document.ActiveRow() == 1 && ui_document.SelectedRows() == std::vector<int>({0, 1}) && ui_document.CanNavigateSelectionBack(),
+				"Recent input preservation did not begin with nonfirst multiple selection and independent history");
+		ui_document.ToggleSelectionAnchor();
+		SetBody("Recent Ω😀 unsaved body");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 10), TextPos(0, 7));
+		editor->GetStartEditor()->SetText(L"invalid recent timing");
+		auto const revision = ui_document.Revision();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		auto const bookmark = ui_document.TextSelection();
+		auto const anchor = ui_document.GetSelectionAnchor();
+		auto const undo = ui_document.CanUndo(), redo = ui_document.CanRedo();
+		auto const source_bytes = ReadBytes("file05-second.ass");
+		auto assert_retained = [&] {
+			auto const current_anchor = ui_document.GetSelectionAnchor();
+			Require(ui_document.Path() == "file05-second.ass" && ui_document.Revision() == revision && ui_document.ActiveText() == "Recent Ω😀 unsaved body" &&
+						ui_document.SelectedRows() == selected && ui_document.ActiveRow() == active && ui_document.IsModified() && ui_document.CanUndo() == undo &&
+						ui_document.CanRedo() == redo && ui_document.CanNavigateSelectionBack() && anchor && current_anchor && current_anchor->line_id == anchor->line_id &&
+						current_anchor->row == anchor->row && current_anchor->available == anchor->available && editor->HasDraft() &&
+						editor->GetStartEditor()->GetText() == L"invalid recent timing" && editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 10) &&
+						editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 7) && ReadBytes("file05-second.ass") == source_bytes,
+					"Rejected recent intake changed live content, exact draft/caret, selection, pin/history or source bytes");
+			RequireBookmark(ui_document, bookmark);
+		};
+		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+		editor->OpenPath("file05-first.ass");
+		Require(!loader.IsLoading(), "Dirty Cancel started a recent reader");
+		assert_retained();
+		expect_recent({"file05-second.ass", "file05-first.ass"});
+		recent.Add("Subtitle", "file05-missing.ass");
+		auto const errors_before = errors.size();
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("file05-missing.ass");
+		PumpCompletion();
+		assert_retained();
+		Require(errors.size() == errors_before + 1, "Missing recent input did not report exactly one error");
+		expect_recent({"file05-second.ass", "file05-first.ass"});
+		{
+			std::ofstream malformed("file05-malformed.ass", std::ios::binary);
+			malformed << "[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: malformed\n";
+			Require(static_cast<bool>(malformed), "Could not create the malformed recent subtitle artifact");
+		}
+		recent.Add("Subtitle", "file05-malformed.ass");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("file05-malformed.ass");
+		PumpCompletion();
+		assert_retained();
+		Require(errors.size() == errors_before + 2, "Malformed recent input did not report exactly one additional error");
+		expect_recent({"file05-malformed.ass", "file05-second.ass", "file05-first.ass"});
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("file05-first.ass");
+		WaitForCompletionPost();
+		editor->CancelLoad();
+		PumpCompletion();
+		assert_retained();
+		Require(errors.size() == errors_before + 2, "Cancelled recent input reported an error");
+		expect_recent({"file05-malformed.ass", "file05-second.ass", "file05-first.ass"});
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath("file05-first.ass");
+		PumpCompletion();
+		Require(ui_document.Path() == "file05-first.ass" && !editor->HasDraft() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() &&
+					!ui_document.CanNavigateSelectionBack() && !ui_document.CanNavigateSelectionForward() && !ui_document.GetSelectionAnchor() &&
+					ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>({0}),
+				"Accepted recent input did not reset document-scoped history, draft, selection and pin at adoption");
+		expect_recent({"file05-first.ass", "file05-malformed.ass", "file05-second.ass"});
+		SetBody("Recent SaveAs Ω😀");
+		dialogs->save_path = "file05-saved.ass";
+		Click(EditorAction::SaveAs);
+		expect_recent({"file05-saved.ass", "file05-first.ass", "file05-malformed.ass", "file05-second.ass"});
+		recent.Add("Subtitle", "file05-second.ass");
+		Require(editor->Save(), "Normal Save failed during recent promotion");
+		expect_recent({"file05-saved.ass", "file05-second.ass", "file05-first.ass", "file05-malformed.ass"});
+		editor->OpenPath("legacy.ssa");
+		PumpCompletion();
+		expect_recent({"legacy.ssa", "file05-saved.ass", "file05-second.ass", "file05-first.ass", "file05-malformed.ass"});
+		SetBody("SaveAs must not retarget the requested recent path Ω😀");
+		auto const legacy_revision = ui_document.Revision();
+		dialogs->save_path.clear();
+		dialogs->decisions.push_back(agi::InteractionResult::Yes);
+		editor->OpenPath("file05-first.ass");
+		Require(!loader.IsLoading() && ui_document.Path() == "legacy.ssa" && ui_document.Revision() == legacy_revision && ui_document.IsModified(),
+				"Cancelled SaveAs during replacement started a reader or lost the previous unsaved document");
+		expect_recent({"legacy.ssa", "file05-saved.ass", "file05-second.ass", "file05-first.ass", "file05-malformed.ass"});
+		dialogs->save_path = "file05-save-before-open.ass";
+		dialogs->decisions.push_back(agi::InteractionResult::Yes);
+		editor->OpenPath(recent.GetEntry("Subtitle", 3));
+		Require(loader.IsLoading() && ui_document.Path() == "file05-save-before-open.ass" && !ui_document.IsModified() &&
+					ReadAssFileForCore("file05-save-before-open.ass", "UTF-8").Events.front().Text.get() == "SaveAs must not retarget the requested recent path Ω😀",
+				"Save-before-replacement did not finish its distinct SaveAs transaction");
+		expect_recent({"file05-save-before-open.ass", "legacy.ssa", "file05-saved.ass", "file05-second.ass", "file05-first.ass", "file05-malformed.ass"});
+		PumpCompletion();
+		Require(ui_document.Path() == "file05-first.ass" && dialogs->open_requests == picker_requests && dialogs->decisions.empty(),
+				"SaveAs promotion retargeted the borrowed recent path or path intake unexpectedly reopened the picker");
+		expect_recent({"file05-first.ass", "file05-save-before-open.ass", "legacy.ssa", "file05-saved.ass", "file05-second.ass", "file05-malformed.ass"});
+		editor->OpenPath(original_path);
+		PumpCompletion();
+		Pass("EditorRecentOpenPathUsesGuardedAdoptionAndAcceptedMru");
 	}
 
 	void PressArrow(GuiSinglelineTextBox *control, VKEY key) {
@@ -2667,6 +2794,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorAudioTimingGestures();
 				EditorDraftAndLoadGuards();
 				EditorSaveAndCloseGuards();
+				EditorRecentOpenPathUsesGuardedAdoptionAndAcceptedMru();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();

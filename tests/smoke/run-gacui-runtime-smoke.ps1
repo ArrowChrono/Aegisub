@@ -401,6 +401,7 @@ try {
         'PASS EditorCloseSaveDiscardCancelUsesDirtyGuard',
         'PASS EditorFailedCloseSavePreservesUnsavedAndExternalData',
         'PASS EditorSaveAsCancelAndRecoveryPreserveCurrentDocument',
+        'PASS EditorRecentOpenPathUsesGuardedAdoptionAndAcceptedMru',
         'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
         'PASS EditorNumericFieldsStepWithArrowKeys',

@@ -17,8 +17,10 @@
 #include <libaegisub/signal.h>
 
 #include <map>
+#include <charconv>
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -31,6 +33,7 @@ using namespace vl::presentation::compositions;
 }
 
 class WorkspaceMediaCommands::Impl final {
+	static constexpr std::string_view SubtitleRecentPrefix = "recent/subtitle/";
 	GuiWindow& window;
 	EditorWindow& editor;
 	AudioWindow& audio;
@@ -135,7 +138,21 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	[[nodiscard]] bool RecentEnabled(std::string const& type) const {
+		if (type == "Subtitle")
+			return !CommandsBlocked() && editor.QueryCommand("subtitle/open").enabled;
 		return !CommandsBlocked() && !(type == "Audio" ? audio.Snapshot().opening : video.Snapshot().opening);
+	}
+
+	[[nodiscard]] std::optional<agi::fs::path> ResolveSubtitleRecent(std::string_view name) const {
+		if (!config::mru || !name.starts_with(SubtitleRecentPrefix))
+			return {};
+		auto const suffix = name.substr(SubtitleRecentPrefix.size());
+		std::size_t index = 0;
+		auto const [end, error] = std::from_chars(suffix.data(), suffix.data() + suffix.size(), index);
+		auto const& paths = *config::mru->Get("Subtitle");
+		if (error != std::errc{} || end != suffix.data() + suffix.size() || index >= paths.size())
+			return {};
+		return paths[index];
 	}
 
 	void RefreshRecentMenu(std::string const& type) {
@@ -167,6 +184,10 @@ class WorkspaceMediaCommands::Impl final {
 											 audio.Open(path, config::GetStringOptionOrDefault("Audio/Provider", {}));
 										 else if (type == "Video")
 											 video.Open(path, config::GetStringOptionOrDefault("Video/Provider", {}));
+										 else if (type == "Subtitle") {
+											 editor.SetLastCommand(Tr("Open recent subtitles"));
+											 editor.OpenPath(path);
+										 }
 									 }
 									 catch (...) {
 										 if (on_error)
@@ -411,6 +432,8 @@ class WorkspaceMediaCommands::Impl final {
 
 	void RefreshState() { RefreshMenus(); }
 	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const {
+		if (ResolveSubtitleRecent(name))
+			return {.exists = true, .enabled = RecentEnabled("Subtitle")};
 		auto const found = commands.find(name);
 		if (found == commands.end())
 			return {};
@@ -420,15 +443,24 @@ class WorkspaceMediaCommands::Impl final {
 	void SetAutomationRefresh(std::function<void()> refresh) { automation_refresh = std::move(refresh); }
 
 	bool Execute(std::string const& name, bool repeat) {
-		auto const found = commands.find(name);
-		if (found == commands.end())
-			return false;
-		auto const& command = found->second;
-		if (CommandsBlocked() || (repeat && !command.repeat) || !command.enabled())
-			return true;
-		if (!editor.QueryCommand(name).exists)
-			editor.SetLastCommand(command.caption);
-		auto action = command.execute;
+		std::function<void()> action;
+		if (auto path = ResolveSubtitleRecent(name)) {
+			if (repeat || !RecentEnabled("Subtitle"))
+				return true;
+			editor.SetLastCommand(Tr("Open recent subtitles"));
+			action = [this, path = std::move(*path)] { editor.OpenPath(path); };
+		}
+		else {
+			auto const found = commands.find(name);
+			if (found == commands.end())
+				return false;
+			auto const& command = found->second;
+			if (CommandsBlocked() || (repeat && !command.repeat) || !command.enabled())
+				return true;
+			if (!editor.QueryCommand(name).exists)
+				editor.SetLastCommand(command.caption);
+			action = command.execute;
+		}
 		auto on_error = report_error;
 		try {
 			action();
@@ -445,6 +477,13 @@ class WorkspaceMediaCommands::Impl final {
 		for (auto const& [name, command] : commands) {
 			auto bytes = vl::wtou8(command.caption);
 			labels.emplace(name, bytes.Length() ? std::string(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())) : name);
+		}
+		if (config::mru) {
+			auto const& paths = *config::mru->Get("Subtitle");
+			for (std::size_t index = 0; index < paths.size(); ++index) {
+				auto bytes = vl::wtou8(Tr("Open recent subtitles") + L" " + vl::WString(paths[index].filename().wstring().c_str()));
+				labels.emplace(std::string(SubtitleRecentPrefix) + std::to_string(index), std::string(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())));
+			}
 		}
 		return labels;
 	}

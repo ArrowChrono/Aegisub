@@ -2582,6 +2582,8 @@ bool EditorWindow::SaveDocument(bool save_as) {
 				before_save();
 			document.Save();
 		}
+		if (config::mru)
+			config::mru->Add("Subtitle", document.Path());
 		SetActivity(agi::fs::HasExtension(document.Path(), "srt") ? Tr("Saved as SRT.") : Tr("Saved as ASS (UTF-8)."));
 		// Saving re-derives the mode from the written file, but only while the user has
 		// not chosen one: an explicit pick survives a save.
@@ -3414,16 +3416,19 @@ bool EditorWindow::OpenStyleManager(FontFamilySelectionModel model) {
 }
 
 void EditorWindow::Open() {
-	if (loader.IsLoading())
+	if (loader.IsLoading() || CommandsBlocked())
 		return;
 	agi::OpenFileDialogRequest request;
 	request.title = _("Open ASS / SSA / SRT subtitles");
 	request.wildcard = _("ASS / SSA / SRT subtitles (*.ass;*.ssa;*.srt)") + "|*.ass;*.ssa;*.srt";
-	auto path = files->RequestOpenFile(request);
-	if (path.empty() || !ConfirmDiscardChanges())
+	OpenPath(files->RequestOpenFile(request));
+}
+
+void EditorWindow::OpenPath(agi::fs::path path) {
+	if (path.empty() || loader.IsLoading() || CommandsBlocked() || !ConfirmDiscardChanges())
 		return;
 	cancel_requested = false;
-	loader.Start(path, [this, weak = activation.GetLifetime()](SubtitleLoadResult result) {
+	loader.Start(path, [this, path, weak = activation.GetLifetime()](SubtitleLoadResult result) {
 		if (weak.expired())
 			return;
 		RunAction([&] {
@@ -3432,7 +3437,17 @@ void EditorWindow::Open() {
 				SetActivity(Tr("Load cancelled; previous document and draft retained."));
 			else if (result.error) {
 				SetActivity(Tr("Load failed; previous document and draft retained."));
-				report_error(result.error);
+				try {
+					std::rethrow_exception(result.error);
+				}
+				catch (agi::fs::FileNotFound const&) {
+					if (config::mru)
+						config::mru->Remove("Subtitle", path);
+					report_error(result.error);
+				}
+				catch (...) {
+					report_error(result.error);
+				}
 			}
 			else {
 				BackupLoadedSubtitles(*result.document);
@@ -3444,6 +3459,8 @@ void EditorWindow::Open() {
 				grid->RefreshDocument();
 				// A replaced document restarts from its format's own default mode.
 				SyncTimeDisplayModeFromFile(true);
+				if (config::mru)
+					config::mru->Add("Subtitle", path);
 			}
 			RefreshState(!result.cancelled && !result.error);
 		});

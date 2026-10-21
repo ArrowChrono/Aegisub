@@ -496,6 +496,7 @@ class EditorWindow {
 	EditorWindow& operator=(EditorWindow const&) = delete;
 
 	void Open();
+	void OpenPath(agi::fs::path path);
 	void ShowAutosaveStatus(std::string const& message);
 	void SetDiscordStatusProvider(std::function<std::string()> provider);
 	bool New();
