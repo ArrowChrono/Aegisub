@@ -40,6 +40,9 @@
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/vfr.h>
 
+#include <boost/locale/boundary/facets.hpp>
+#include <boost/locale/generator.hpp>
+
 #include <GacUI.h>
 
 #include <algorithm>
@@ -58,6 +61,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <locale>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -7285,10 +7289,32 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Require(body && plain && body != plain, "ASS semantics requires both persistent public viewer owners");
 		auto *const native = window->GetNativeWindow();
 		Require(native != nullptr, "ASS semantics requires its existing native window identity");
+		auto const *native_mouse_mode = std::getenv("AEGISUB_GACUI_ASS_NATIVE_MOUSE_DIAGNOSTIC");
+		bool const native_mouse_diagnostic = native_mouse_mode && std::string_view(native_mouse_mode) == "1";
 		auto const deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+		auto const previous_locale = std::locale();
+		auto restore_locale = agi::make_scope_exit([previous_locale] { std::locale::global(previous_locale); });
+		std::ofstream locale_trace("ass-semantics-locale.tsv");
+		locale_trace << "phase\tchar_boundary_facet\tlocale_name\n";
+		auto record_locale = [&](char const *phase) {
+			auto const current_locale = std::locale();
+			bool const char_boundary_facet = std::has_facet<boost::locale::boundary::boundary_indexing<char>>(current_locale);
+			locale_trace << phase << '\t' << static_cast<int>(char_boundary_facet) << '\t' << current_locale.name() << '\n'
+						 << std::flush;
+			Require(static_cast<bool>(locale_trace), "Could not retain ASS locale boundary facet evidence");
+			return char_boundary_facet;
+		};
+		record_locale("before");
+		std::locale::global(boost::locale::generator().generate(""));
+		Require(record_locale("after"), "ASS semantics locale has no character boundary indexing facet");
 		aegisub::gacui::smoke::OwnedKeyIo io(*window);
+		vl::WString last_input;
+		std::ofstream caret_trace("ass-semantics-caret.tsv");
+		caret_trace << "check\tinput_utf16_hex\texpected_anchor\texpected_focus\tactual_anchor_row\tactual_anchor_column\tactual_focus_row\tactual_focus_column\tsource_utf16_hex\n";
+		int caret_check = 0;
 		auto input = [&](vl::WString const& command) {
 			Require(std::chrono::steady_clock::now() < deadline, "ASS semantics exceeded its non-resetting scenario deadline");
+			last_input = command;
 			io.Run(command);
 			Require(std::chrono::steady_clock::now() < deadline, "ASS semantics input exceeded the scenario deadline");
 		};
@@ -7326,7 +7352,37 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			Require(ui_document.ActiveText() == source && FromGac(body->GetText()) == source && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !body->CanUndo() && !body->CanRedo(), "ASS semantics product Open did not establish a clean single-history owner");
 		};
 		auto caret = [&](int anchor, int focus) {
-			Require(body->GetCaretBegin() == TextPos(0, anchor) && body->GetCaretEnd() == TextPos(0, focus), "ASS semantics native source offsets or selection direction differ");
+			auto const actual_anchor = body->GetCaretBegin(), actual_focus = body->GetCaretEnd();
+			caret_trace << ++caret_check << '\t' << WrapUtf16(last_input) << '\t' << anchor << '\t' << focus << '\t'
+						<< actual_anchor.row << '\t' << actual_anchor.column << '\t' << actual_focus.row << '\t' << actual_focus.column << '\t'
+						<< WrapUtf16(body->GetText()) << '\n'
+						<< std::flush;
+			Require(static_cast<bool>(caret_trace), "Could not retain ASS caret assertion evidence");
+			Require(actual_anchor == TextPos(0, anchor) && actual_focus == TextPos(0, focus),
+					"ASS semantics native source offsets or selection direction differ at check " + std::to_string(caret_check) +
+						"; expected " + std::to_string(anchor) + "," + std::to_string(focus) + "; actual " +
+						std::to_string(actual_anchor.row) + ":" + std::to_string(actual_anchor.column) + "," +
+						std::to_string(actual_focus.row) + ":" + std::to_string(actual_focus.column));
+		};
+		std::ofstream grid_trace("ass-semantics-grid.tsv");
+		grid_trace << "phase\ttarget_row\talt\thandled\tactive_row\tselected_rows\tsource_utf16_hex\n";
+		Require(static_cast<bool>(grid_trace), "Could not open ASS grid setup evidence");
+		auto grid_click = [&](char const *phase, int target_row, bool alt = false) {
+			GuiItemMouseEventArgs args(editor->GetGrid()->GetBoundsComposition());
+			args.itemIndex = target_row;
+			args.left = true;
+			args.alt = alt;
+			editor->GetGrid()->ItemLeftButtonDown.Execute(args);
+			grid_trace << phase << '\t' << target_row << '\t' << alt << '\t' << args.handled << '\t' << ui_document.ActiveRow() << '\t';
+			auto const& selected = ui_document.SelectedRows();
+			for (std::size_t i = 0; i < selected.size(); ++i) {
+				if (i) grid_trace << ',';
+				grid_trace << selected[i];
+			}
+			grid_trace << '\t' << WrapUtf16(ToGac(ui_document.ActiveText())) << '\n'
+					   << std::flush;
+			Require(static_cast<bool>(grid_trace), "Could not retain ASS grid setup evidence");
+			Require(args.handled, "ASS grid setup click was not consumed");
 		};
 		auto record = [&](char const *phase) {
 			SyntaxRecord(phase, *body);
@@ -7365,12 +7421,24 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		caret(0, 0);
 		input(L"!KeyPress:Ctrl+End");
 		caret(20, 20);
+		body->SetCaret(TextPos(0, 14), TextPos(0, 14));
 		input(L"!KeyPress:Alt+Home");
-		caret(0, 0);
+		caret(14, 14);
+		input(L"!KeyPress:Esc");
+		caret(14, 14);
 		input(L"!KeyPress:Alt+End");
-		caret(20, 20);
+		caret(14, 14);
+		input(L"!KeyPress:Esc");
+		caret(14, 14);
+		input(L"!KeyPress:Shift+Alt+Home");
+		caret(14, 0);
+		body->SetCaret(TextPos(0, 14), TextPos(0, 14));
+		input(L"!KeyPress:Shift+Alt+End");
+		caret(14, 20);
+		body->SetCaret(TextPos(0, 14), TextPos(0, 14));
+		last_input = L"OSSuper+Home";
 		io.RunWithOSSuper(L"!KeyPress:Home");
-		caret(20, 20);
+		caret(14, 14);
 		Require(ui_document.ActiveText() == navigation && ui_document.Revision() == navigation_revision && ui_document.CommittedRevision() == navigation_committed && body->GetDocument() == navigation_model && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !body->CanUndo() && !body->CanRedo() && plain_owner() == independent_plain, "Smart navigation changed source, owner or content history");
 		record("ass-smart-boundaries");
 		activate(true);
@@ -7384,13 +7452,9 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("AssSmartBoundaryNavigationUsesSourceOffsets");
 
 		reset("A😀中Z");
-		GuiItemMouseEventArgs selected_row(editor->GetGrid()->GetBoundsComposition());
-		selected_row.left = true;
-		selected_row.itemIndex = 1;
-		editor->GetGrid()->ItemLeftButtonDown.Execute(selected_row);
-		selected_row.itemIndex = 0;
-		selected_row.alt = true;
-		editor->GetGrid()->ItemLeftButtonDown.Execute(selected_row);
+		grid_click("pair-select-row", 1);
+		Require(ui_document.ActiveRow() == 1 && ui_document.SelectedRows() == std::vector<int>{1}, "Pair fixture did not select its independent target row");
+		grid_click("pair-activate-row", 0, true);
 		activate(false);
 		Require(ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{1}, "Pair fixture did not establish an active row outside its selected row");
 		body->SetCaret(TextPos(0, 4), TextPos(0, 1));
@@ -7398,6 +7462,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		auto const wrap_revision = ui_document.Revision();
 		auto *timing = editor->GetStartEditor();
 		Require(window->GetGraphicsHost()->SetFocus(timing->GetFocusableComposition()), "Cannot focus the real timing metadata input");
+		timing->SetText(L"");
+		Require(timing->GetText() == L"" && editor->HasDraft(), "Metadata pair input requires an invalid empty timing draft");
 		timing->SelectAll();
 		input(L"!Type:(");
 		input(L"!Type:{");
@@ -7464,7 +7530,51 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		record("ass-pair-negative");
 		Pass("AssPairInputUsesOneGlobalHistoryOwner");
 
-		auto click = [&](std::string const& prefix, bool double_click = true) {
+		std::ofstream selection_trace("ass-semantics-selection.tsv"), target_trace("ass-semantics-targets.tsv"), mouse_trace("ass-semantics-mouse-events.tsv");
+		auto const mouse_state_columns = "\tanchor_row\tanchor_column\tfocus_row\tfocus_column\tselection_utf16_hex\tviewer_source_utf16_hex\tmodel_source_utf16_hex\tactive_row\tline_id\tactive_line\tnative_window\tsame_native_window\tfocused_composition\tfocused_control\n";
+		selection_trace << "check\tclick\troute\tinput_utf16_hex\tprefix_utf16_hex\ttarget_column\texpected_utf16_hex" << mouse_state_columns;
+		target_trace << "click\troute\tinput_utf16_hex\tprefix_utf16_hex\ttarget_column\tlocal_x\tlocal_y\tdocument_global_x1\tdocument_global_y1\tdocument_global_x2\tdocument_global_y2\tlogical_global_x\tlogical_global_y\tlogical_client_x\tlogical_client_y\tclient_width\tclient_height\tnative_x\tnative_y\troundtrip_x\troundtrip_y\troundtrip_local_x\troundtrip_local_y\troundtrip_caret_row\troundtrip_caret_column\tdocument_composition" << mouse_state_columns;
+		mouse_trace << "click\troute\tevent\tphase\tinput_utf16_hex\tprefix_utf16_hex\ttarget_column\tsender\tevent_source\tcomposition_source\thandled\tbutton\tleft\tctrl\tshift\talt\tos_super\tsender_x\tsender_y\tsender_global_x1\tsender_global_y1\tlogical_global_x\tlogical_global_y\tdocument_global_x1\tdocument_global_y1\tdocument_local_x\tdocument_local_y\thit_row\thit_column\tdocument_composition" << mouse_state_columns;
+		Require(selection_trace && target_trace && mouse_trace, "Could not open ASS mouse diagnostic evidence");
+		int click_check = 0, selection_check = 0, mouse_event_check = 0, last_click_column = -1;
+		std::string last_click_prefix;
+		char const *last_mouse_route = "official_io";
+		Point last_mouse_point;
+		NativePoint last_mouse_device;
+		struct NativeMouseBoundary {
+			HWND handle;
+			DWORD process_id, window_thread;
+			bool owned, capturing, ctrl, shift, alt, os_super;
+		};
+		NativeMouseBoundary native_begin{}, native_end{};
+		auto read_native_boundary = [&] {
+			auto *current_native = window->GetNativeWindow();
+			auto *form = current_native ? windows::GetWindowsForm(current_native) : nullptr;
+			auto const handle = form ? form->GetWindowHandle() : nullptr;
+			DWORD process_id = 0;
+			auto const thread_id = handle ? GetWindowThreadProcessId(handle, &process_id) : 0;
+			return NativeMouseBoundary{
+				.handle = handle, .process_id = process_id, .window_thread = thread_id, .owned = current_native == native && handle && IsWindow(handle) && process_id == GetCurrentProcessId() && thread_id == GetCurrentThreadId(), .capturing = current_native && current_native->IsCapturing(), .ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0, .shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0, .alt = (GetKeyState(VK_MENU) & 0x8000) != 0, .os_super = (GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0};
+		};
+		auto native_boundary_ready = [](NativeMouseBoundary const& state) {
+			return state.owned && !state.capturing && !state.ctrl && !state.shift && !state.alt && !state.os_super;
+		};
+		auto write_mouse_state = [&](std::ostream& out) {
+			auto const anchor = body->GetCaretBegin(), focus = body->GetCaretEnd();
+			auto *focused = window->GetGraphicsHost()->GetFocusedComposition();
+			auto const *line = ui_document.ActiveLine();
+			out << '\t' << anchor.row << '\t' << anchor.column << '\t' << focus.row << '\t' << focus.column
+				<< '\t' << WrapUtf16(body->GetSelectionText()) << '\t' << WrapUtf16(body->GetText())
+				<< '\t' << WrapUtf16(ToGac(ui_document.ActiveText())) << '\t' << ui_document.ActiveRow() << '\t' << (line ? line->Id : -1)
+				<< '\t' << static_cast<void const *>(line) << '\t' << static_cast<void const *>(window->GetNativeWindow()) << '\t' << (window->GetNativeWindow() == native)
+				<< '\t' << static_cast<void const *>(focused) << '\t' << static_cast<void const *>(focused ? focused->GetRelatedControl() : nullptr) << '\n'
+				<< std::flush;
+		};
+		std::ofstream message_trace("ass-native-mouse-messages.tsv");
+		message_trace << "click\tstep\troute\tmessage\tmessage_code\twparam\tlparam\tnative_x\tnative_y\tclient_width\tclient_height\thwnd\tprocess_id\twindow_thread\tresult" << mouse_state_columns;
+		Require(static_cast<bool>(message_trace), "Could not open native mouse message evidence");
+		auto click = [&](std::string const& prefix, bool double_click = true, bool native_double_click = true) {
+			bool const native_messages = double_click && native_double_click;
 			int const column = static_cast<int>(ToGac(prefix).Length());
 			body->EnsureTextPositionVisible(TextPos(0, column), true);
 			window->ForceCalculateSizeImmediately();
@@ -7488,14 +7598,241 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				auto clip = ancestor->GetGlobalBounds();
 				Require(point.x >= clip.x1 && point.y >= clip.y1 && point.x < clip.x2 && point.y < clip.y2, "ASS mouse target is clipped by its actual public ancestor allocation");
 			}
-			input((double_click ? vl::WString(L"!LeftDbClick:") : vl::WString(L"!LeftClick:")) + vl::itow(point.x) + L"," + vl::itow(point.y));
+			auto const command = (native_messages ? vl::WString(L"NativeMouseMessages:") : double_click ? vl::WString(L"!LeftDbClick:")
+																										: vl::WString(L"!LeftClick:")) +
+								 vl::itow(point.x) + L"," + vl::itow(point.y);
+			++click_check;
+			last_click_prefix = prefix;
+			last_click_column = column;
+			last_mouse_route = native_messages ? "native_messages" : "official_io";
+			auto const device = native->Convert(point);
+			last_mouse_point = point;
+			last_mouse_device = device;
+			auto const roundtrip = native->Convert(device);
+			Point roundtrip_local(roundtrip.x - document.x1, roundtrip.y - document.y1);
+			auto const roundtrip_caret = body->CalculateCaretFromPoint(roundtrip_local);
+			target_trace << click_check << '\t' << last_mouse_route << '\t' << WrapUtf16(command) << '\t' << WrapUtf16(ToGac(prefix)) << '\t' << column
+						 << '\t' << local.x << '\t' << local.y << '\t' << document.x1 << '\t' << document.y1 << '\t' << document.x2 << '\t' << document.y2
+						 << '\t' << point.x << '\t' << point.y << '\t' << point.x << '\t' << point.y << '\t' << client.x << '\t' << client.y
+						 << '\t' << device.x.value << '\t' << device.y.value << '\t' << roundtrip.x << '\t' << roundtrip.y << '\t' << roundtrip_local.x << '\t' << roundtrip_local.y
+						 << '\t' << roundtrip_caret.row << '\t' << roundtrip_caret.column << '\t' << static_cast<void const *>(documents.front());
+			write_mouse_state(target_trace);
+			Require(static_cast<bool>(target_trace), "Could not retain ASS native mouse target evidence");
+			auto observe = [&](char const *phase, GuiGraphicsComposition *sender, GuiMouseEventArgs const& args) {
+				auto const sender_bounds = sender->GetGlobalBounds(), document_bounds = documents.front()->GetGlobalBounds();
+				Point global(args.x + sender_bounds.x1, args.y + sender_bounds.y1);
+				Point document_local(global.x - document_bounds.x1, global.y - document_bounds.y1);
+				auto const hit = body->CalculateCaretFromPoint(document_local);
+				mouse_trace << click_check << '\t' << last_mouse_route << '\t' << ++mouse_event_check << '\t' << phase << '\t' << WrapUtf16(last_input) << '\t' << WrapUtf16(ToGac(prefix)) << '\t' << column
+							<< '\t' << static_cast<void const *>(sender) << '\t' << static_cast<void const *>(args.eventSource) << '\t' << static_cast<void const *>(args.compositionSource)
+							<< '\t' << args.handled << '\t' << static_cast<int>(args.button) << '\t' << args.left << '\t' << args.ctrl << '\t' << args.shift << '\t' << args.alt << '\t' << args.osSuper
+							<< '\t' << args.x << '\t' << args.y << '\t' << sender_bounds.x1 << '\t' << sender_bounds.y1 << '\t' << global.x << '\t' << global.y
+							<< '\t' << document_bounds.x1 << '\t' << document_bounds.y1 << '\t' << document_local.x << '\t' << document_local.y
+							<< '\t' << hit.row << '\t' << hit.column << '\t' << static_cast<void const *>(documents.front());
+				write_mouse_state(mouse_trace);
+				Require(static_cast<bool>(mouse_trace), "Could not retain ASS routed mouse event evidence");
+			};
+			auto *window_events = window->GetBoundsComposition()->GetEventReceiver();
+			auto *body_events = body->GetBoundsComposition()->GetEventReceiver();
+			auto down_handler = window_events->mouseDown.AttachLambda([&](auto *sender, auto& args) { observe("down-after-window-handlers", sender, args); });
+			auto detach_down = agi::make_scope_exit([window_events, down_handler] { window_events->mouseDown.Detach(down_handler); });
+			auto double_handler = body_events->mouseDoubleClick.AttachLambda([&](auto *sender, auto& args) { observe("double-click-after-body-handlers", sender, args); });
+			auto detach_double = agi::make_scope_exit([body_events, double_handler] { body_events->mouseDoubleClick.Detach(double_handler); });
+			auto move_handler = window_events->mouseMove.AttachLambda([&](auto *sender, auto& args) { observe("move-after-window-handlers", sender, args); });
+			auto detach_move = agi::make_scope_exit([window_events, move_handler] { window_events->mouseMove.Detach(move_handler); });
+			auto up_handler = window_events->mouseUp.AttachLambda([&](auto *sender, auto& args) { observe("up-after-window-handlers", sender, args); });
+			auto detach_up = agi::make_scope_exit([window_events, up_handler] { window_events->mouseUp.Detach(up_handler); });
+			if (!native_messages) {
+				input(command);
+				return;
+			}
+			aegisub::gacui::smoke::RequireIsolatedKeyDesktop();
+			auto *form = windows::GetWindowsForm(native);
+			Require(form != nullptr, "Native mouse diagnostic requires its existing Windows form");
+			auto const handle = form->GetWindowHandle();
+			DWORD process_id = 0;
+			auto const thread_id = GetWindowThreadProcessId(handle, &process_id);
+			Require(handle && IsWindow(handle) && process_id == GetCurrentProcessId() && thread_id == GetCurrentThreadId(), "Native mouse diagnostic does not own the current process and UI thread window");
+			RECT native_client{};
+			Require(GetClientRect(handle, &native_client) && native_client.left == 0 && native_client.top == 0 &&
+						device.x.value >= 0 && device.y.value >= 0 && device.x.value < native_client.right && device.y.value < native_client.bottom &&
+						device.x.value <= std::numeric_limits<SHORT>::max() && device.y.value <= std::numeric_limits<SHORT>::max(),
+					"Native mouse diagnostic point is outside its device client or SHORT message range");
+			native_begin = read_native_boundary();
+			Require(native_boundary_ready(native_begin) && native_begin.handle == handle && native_begin.process_id == process_id && native_begin.window_thread == thread_id,
+					"Native mouse diagnostic began with a different owner, capture or modifier state");
+			LPARAM const coordinates = MAKELPARAM(static_cast<WORD>(device.x.value), static_cast<WORD>(device.y.value));
+			struct MouseMessage {
+				UINT message;
+				WPARAM flags;
+				wchar_t const *name;
+			};
+			std::array const messages{
+				MouseMessage{.message = WM_MOUSEMOVE, .flags = 0, .name = L"WM_MOUSEMOVE"},
+				MouseMessage{.message = WM_LBUTTONDOWN, .flags = MK_LBUTTON, .name = L"WM_LBUTTONDOWN"},
+				MouseMessage{.message = WM_LBUTTONUP, .flags = 0, .name = L"WM_LBUTTONUP"},
+				MouseMessage{.message = WM_LBUTTONDBLCLK, .flags = MK_LBUTTON, .name = L"WM_LBUTTONDBLCLK"},
+				MouseMessage{.message = WM_LBUTTONUP, .flags = 0, .name = L"WM_LBUTTONUP"}};
+			int message_step = 0;
+			for (auto const& message : messages) {
+				Require(std::chrono::steady_clock::now() < deadline, "Native mouse diagnostic exceeded the scenario deadline");
+				DWORD current_process = 0;
+				Require(window->GetNativeWindow() == native && GetWindowThreadProcessId(handle, &current_process) == thread_id && current_process == process_id,
+						"Native mouse diagnostic lost its owned window identity");
+				last_input = vl::WString(L"SendMessageW:") + message.name;
+				auto const result = SendMessageW(handle, message.message, message.flags, coordinates);
+				message_trace << click_check << '\t' << ++message_step << '\t' << last_mouse_route << '\t' << FromGac(vl::WString(message.name)) << '\t' << message.message << '\t' << message.flags << '\t' << coordinates
+							  << '\t' << device.x.value << '\t' << device.y.value << '\t' << native_client.right << '\t' << native_client.bottom << '\t' << static_cast<void const *>(handle)
+							  << '\t' << process_id << '\t' << thread_id << '\t' << result;
+				write_mouse_state(message_trace);
+				Require(static_cast<bool>(message_trace), "Could not retain native mouse message evidence");
+				Require(std::chrono::steady_clock::now() < deadline, "Native mouse message exceeded the scenario deadline");
+			}
+			native_end = read_native_boundary();
+			if (!native_mouse_diagnostic) {
+				Require(native_boundary_ready(native_end) && native_end.handle == handle && native_end.process_id == process_id && native_end.window_thread == thread_id,
+						"Native ASS double-click ended with a different owner, capture or modifier state");
+			}
+		};
+		auto record_selection = [&](std::string const& expected) {
+			selection_trace << ++selection_check << '\t' << click_check << '\t' << last_mouse_route << '\t' << WrapUtf16(last_input) << '\t' << WrapUtf16(ToGac(last_click_prefix)) << '\t' << last_click_column
+							<< '\t' << WrapUtf16(ToGac(expected));
+			write_mouse_state(selection_trace);
+			Require(static_cast<bool>(selection_trace), "Could not retain ASS selection assertion evidence");
 		};
 		auto selected = [&](std::string const& expected) {
+			record_selection(expected);
 			Require(FromGac(body->GetSelectionText()) == expected, "ASS double-click selected a different editing unit");
 		};
 		auto const tokens = std::string(R"(你😀{\pos(10,20)\move(1,2,3,4)\bord5}Word\N中\n\h)");
 		reset(tokens);
 		auto const click_revision = ui_document.Revision(), click_committed = ui_document.CommittedRevision();
+		if (native_mouse_diagnostic) {
+			struct ContrastSnapshot {
+				std::string source, viewer_source, selection;
+				int row, line_id;
+				std::vector<int> selected_rows;
+				void const *line, *model, *native_window, *handle, *focused, *focused_control, *active_viewer;
+				std::uint64_t revision, committed;
+				bool dirty, undo, redo, local_undo, local_redo, local_modified, timing_draft, other_owner_unchanged;
+				TextPos anchor, focus;
+			};
+			auto const contrast_model = body->GetDocument();
+			auto const other_owner = plain_owner();
+			auto snapshot = [&] {
+				auto const *line = ui_document.ActiveLine();
+				auto *focused = window->GetGraphicsHost()->GetFocusedComposition();
+				auto *current_native = window->GetNativeWindow();
+				auto *form = current_native ? windows::GetWindowsForm(current_native) : nullptr;
+				return ContrastSnapshot{
+					.source = WrapUtf16(ToGac(ui_document.ActiveText())), .viewer_source = WrapUtf16(body->GetText()), .selection = WrapUtf16(body->GetSelectionText()), .row = ui_document.ActiveRow(), .line_id = line ? line->Id : -1, .selected_rows = ui_document.SelectedRows(), .line = line, .model = body->GetDocument().Obj(), .native_window = current_native, .handle = form ? form->GetWindowHandle() : nullptr, .focused = focused, .focused_control = focused ? focused->GetRelatedControl() : nullptr, .active_viewer = editor->GetActiveTextEditor(), .revision = ui_document.Revision(), .committed = ui_document.CommittedRevision(), .dirty = ui_document.IsModified(), .undo = ui_document.CanUndo(), .redo = ui_document.CanRedo(), .local_undo = body->CanUndo(), .local_redo = body->CanRedo(), .local_modified = body->GetModified(), .timing_draft = editor->HasDraft(), .other_owner_unchanged = plain_owner() == other_owner, .anchor = body->GetCaretBegin(), .focus = body->GetCaretEnd()};
+			};
+			auto const initial = snapshot();
+			Require(initial.line && initial.model == contrast_model.Obj() && initial.native_window == native && initial.handle && initial.active_viewer == body &&
+						initial.focused == body->GetFocusableComposition() && initial.anchor == TextPos(0, 0) && initial.focus == TextPos(0, 0) &&
+						initial.source == WrapUtf16(ToGac(tokens)) && initial.viewer_source == initial.source && !initial.dirty && !initial.undo && !initial.redo &&
+						!initial.local_undo && !initial.local_redo && !initial.timing_draft && other_owner == plain_after_negative,
+					"Native mouse contrast requires the unchanged clean ASS initial owner and caret");
+			auto same_source = [&](ContrastSnapshot const& state) { return state.source == initial.source && state.viewer_source == initial.viewer_source; };
+			auto same_line = [&](ContrastSnapshot const& state) { return state.row == initial.row && state.line_id == initial.line_id && state.line == initial.line; };
+			auto same_model = [&](ContrastSnapshot const& state) { return state.model == initial.model; };
+			auto same_window = [&](ContrastSnapshot const& state) { return state.native_window == initial.native_window && state.handle == initial.handle; };
+			auto same_owner = [&](ContrastSnapshot const& state) {
+				return state.selected_rows == initial.selected_rows && state.focused == initial.focused && state.focused_control == initial.focused_control &&
+					   state.active_viewer == initial.active_viewer && state.timing_draft == initial.timing_draft && state.other_owner_unchanged;
+			};
+			auto same_history = [&](ContrastSnapshot const& state) {
+				return state.revision == initial.revision && state.committed == initial.committed && state.dirty == initial.dirty && state.undo == initial.undo && state.redo == initial.redo &&
+					   state.local_undo == initial.local_undo && state.local_redo == initial.local_redo && state.local_modified == initial.local_modified;
+			};
+			auto unchanged = [&](ContrastSnapshot const& state) {
+				return same_source(state) && same_line(state) && same_model(state) && same_window(state) && same_owner(state) && same_history(state);
+			};
+			auto const prefix = std::string(R"(你😀{\po)");
+			click(prefix, true, false);
+			record_selection("pos");
+			auto const official_io = snapshot();
+			auto const io_point = last_mouse_point;
+			auto const io_device = last_mouse_device;
+			Require(unchanged(official_io), "Official IO contrast changed source, line, model, window, history or an independent owner");
+			input(L"!KeyPress:Home");
+			body->SetCaret(TextPos(0, 0), TextPos(0, 0));
+			auto const native_reset = snapshot();
+			Require(unchanged(native_reset) && native_reset.anchor == initial.anchor && native_reset.focus == initial.focus,
+					"Native mouse contrast did not restore its exact initial owner and caret without reloading");
+			click(prefix, true, true);
+			auto const native_messages = snapshot();
+			auto const expected = WrapUtf16(ToGac("pos"));
+			bool const io_matches_expected = official_io.selection == expected;
+			bool const native_matches_expected = native_messages.selection == expected;
+			bool const same_target = last_mouse_point == io_point && last_mouse_device == io_device;
+			bool const same_native_boundary_owner = native_end.owned && native_end.handle == native_begin.handle &&
+													native_end.process_id == native_begin.process_id && native_end.window_thread == native_begin.window_thread;
+			std::ofstream contrast_report("ass-native-mouse-contrast.json");
+			contrast_report << std::boolalpha;
+			auto write_snapshot = [&](char const *name, ContrastSnapshot const& state) {
+				contrast_report << "  \"" << name << "\": {\n"
+								<< R"(    "source_utf16_hex": ")" << state.source << "\",\n"
+								<< R"(    "viewer_source_utf16_hex": ")" << state.viewer_source << "\",\n"
+								<< R"(    "selection_utf16_hex": ")" << state.selection << "\",\n"
+								<< "    \"active_row\": " << state.row << ",\n    \"line_id\": " << state.line_id << ",\n"
+								<< R"(    "line_pointer": ")" << state.line << "\",\n    \"model_pointer\": \"" << state.model << "\",\n"
+								<< R"(    "native_window_pointer": ")" << state.native_window << "\",\n    \"native_handle\": \"" << state.handle << "\",\n"
+								<< R"(    "focused_composition_pointer": ")" << state.focused << "\",\n    \"focused_control_pointer\": \"" << state.focused_control << "\",\n"
+								<< R"(    "active_viewer_pointer": ")" << state.active_viewer << "\",\n    \"selected_rows\": [";
+				for (std::size_t i = 0; i < state.selected_rows.size(); ++i) {
+					if (i) contrast_report << ',';
+					contrast_report << state.selected_rows[i];
+				}
+				contrast_report << "],\n    \"revision\": " << state.revision << ",\n    \"committed_revision\": " << state.committed
+								<< ",\n    \"document_dirty\": " << state.dirty << ",\n    \"document_can_undo\": " << state.undo << ",\n    \"document_can_redo\": " << state.redo
+								<< ",\n    \"viewer_can_undo\": " << state.local_undo << ",\n    \"viewer_can_redo\": " << state.local_redo << ",\n    \"viewer_modified\": " << state.local_modified
+								<< ",\n    \"timing_draft\": " << state.timing_draft << ",\n    \"other_owner_unchanged\": " << state.other_owner_unchanged
+								<< ",\n    \"anchor\": [" << state.anchor.row << ',' << state.anchor.column << "],\n    \"focus\": [" << state.focus.row << ',' << state.focus.column << "]\n  }";
+			};
+			auto write_native_boundary = [&](char const *name, NativeMouseBoundary const& state) {
+				contrast_report << "  \"" << name << "\": {\n    \"hwnd\": \"" << static_cast<void const *>(state.handle)
+								<< "\",\n    \"process_id\": " << state.process_id << ",\n    \"window_thread\": " << state.window_thread
+								<< ",\n    \"owned\": " << state.owned << ",\n    \"capturing\": " << state.capturing
+								<< ",\n    \"ctrl\": " << state.ctrl << ",\n    \"shift\": " << state.shift << ",\n    \"alt\": " << state.alt << ",\n    \"os_super\": " << state.os_super << "\n  }";
+			};
+			contrast_report << "{\n  \"case_id\": \"AssNativeMouseContrastRecordsIoAndNativeOutcomes\",\n"
+							<< "  \"diagnostic_status\": \"observed\",\n  \"acceptance_status\": \"not_run\",\n  \"physical_mouse_acceptance\": false,\n"
+							<< R"(  "expected_utf16_hex": ")" << expected << "\",\n  \"io_actual_utf16_hex\": \"" << official_io.selection << "\",\n"
+							<< R"(  "native_actual_utf16_hex": ")" << native_messages.selection << "\",\n  \"io_matches_expected\": " << io_matches_expected
+							<< ",\n  \"native_matches_expected\": " << native_matches_expected
+							<< ",\n  \"same_source\": " << (same_source(official_io) && same_source(native_reset) && same_source(native_messages))
+							<< ",\n  \"same_line\": " << (same_line(official_io) && same_line(native_reset) && same_line(native_messages))
+							<< ",\n  \"same_model\": " << (same_model(official_io) && same_model(native_reset) && same_model(native_messages))
+							<< ",\n  \"same_window\": " << (same_window(official_io) && same_window(native_reset) && same_window(native_messages) && same_native_boundary_owner)
+							<< ",\n  \"same_owner\": " << (same_owner(official_io) && same_owner(native_reset) && same_owner(native_messages))
+							<< ",\n  \"same_history\": " << (same_history(official_io) && same_history(native_reset) && same_history(native_messages))
+							<< ",\n  \"same_target\": " << same_target
+							<< ",\n  \"io_target_logical\": [" << io_point.x << ',' << io_point.y << "],\n  \"io_target_native\": [" << io_device.x.value << ',' << io_device.y.value
+							<< "],\n  \"native_target_logical\": [" << last_mouse_point.x << ',' << last_mouse_point.y << "],\n  \"native_target_native\": [" << last_mouse_device.x.value << ',' << last_mouse_device.y.value << "],\n";
+			write_snapshot("initial", initial);
+			contrast_report << ",\n";
+			write_snapshot("official_io", official_io);
+			contrast_report << ",\n";
+			write_snapshot("native_reset", native_reset);
+			contrast_report << ",\n";
+			write_snapshot("native_messages", native_messages);
+			contrast_report << ",\n";
+			write_native_boundary("native_boundary_before", native_begin);
+			contrast_report << ",\n";
+			write_native_boundary("native_boundary_after", native_end);
+			contrast_report << "\n}\n"
+							<< std::flush;
+			Require(static_cast<bool>(contrast_report), "Could not retain the complete native mouse contrast before its strict assertions");
+			Require(native_boundary_ready(native_end) && same_native_boundary_owner, "Native mouse diagnostic ended with a different owner, capture or modifier state");
+			selected("pos");
+			caret(5, 8);
+			Require(unchanged(native_messages) && same_target && errors.empty(), "Native mouse contrast changed its exact source, target, history or owners");
+			Pass("AssNativeMouseContrastRecordsIoAndNativeOutcomes");
+			completed = true;
+			window->Close();
+			return;
+		}
 		click(R"(你😀{\po)");
 		selected("pos");
 		click(R"(你😀{\po)");
@@ -7541,13 +7878,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		reset(tokens);
 		click(R"(你😀{\po)");
 		selected("pos");
-		GuiItemMouseEventArgs row(editor->GetGrid()->GetBoundsComposition());
-		row.itemIndex = 1;
-		row.left = true;
-		editor->GetGrid()->ItemLeftButtonDown.Execute(row);
+		grid_click("rebind-other-row", 1);
 		Require(ui_document.ActiveRow() == 1 && ui_document.ActiveText() == "kept comment", "ASS policy lifecycle did not switch to the other real subtitle row");
-		row.itemIndex = 0;
-		editor->GetGrid()->ItemLeftButtonDown.Execute(row);
+		grid_click("rebind-source-row", 0);
+		Require(ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{0} && ui_document.ActiveText() == tokens, "ASS policy lifecycle did not return to the exact source row");
 		activate(false);
 		click(R"(你😀{\po)");
 		selected("pos");

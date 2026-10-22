@@ -10,12 +10,16 @@ param(
     [switch] $ExpectBackendFailure,
     [switch] $RetireLostContext,
     [switch] $SceneChange,
+    [switch] $AssSemantics,
+    [switch] $AssNativeMouseDiagnostic,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
     [string] $RunDirectory
 )
 
 $ErrorActionPreference = 'Stop'
+if (($AssSemantics -or $AssNativeMouseDiagnostic) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
+if ($AssSemantics -and $AssNativeMouseDiagnostic) { throw 'ASS acceptance and native mouse diagnosis are distinct modes.' }
 if (($ExpectBackendFailure -or $RetireLostContext) -and $Suite -ne 'video') { throw 'Renderer failure injection requires the video suite.' }
 if ($VideoRenderer -ne 'opengl' -and $Suite -notin @('video', 'visual-tools')) { throw 'Renderer variants require the video or visual-tools suite.' }
 if ($ExpectBackendFailure -and ($VideoRenderer -ne 'libplacebo' -or $RetireLostContext)) { throw 'Unavailable-backend validation requires libplacebo without context-retirement injection.' }
@@ -51,6 +55,9 @@ if (!$Worker) {
     if ($Suite -eq 'editor') {
         Copy-Item -LiteralPath 'tests/fixtures/charset-intake' -Destination (Join-Path $RunDirectory 'charset-intake') -Recurse
     }
+    if ($AssSemantics -or $AssNativeMouseDiagnostic) {
+        Copy-Item -LiteralPath 'src/libresrc/default_config.json' -Destination (Join-Path $RunDirectory 'syntax-default-config.json')
+    }
     if ($ExpectBackendFailure) {
         $isolatedRuntime = Join-Path $RunDirectory 'runtime-without-libplacebo'
         New-Item -ItemType Directory -Path $isolatedRuntime | Out-Null
@@ -78,6 +85,8 @@ if (!$Worker) {
         $start.ArgumentList.Add($FixtureDirectory)
     }
     if ($SceneChange) { $start.ArgumentList.Add('-SceneChange') }
+    if ($AssSemantics) { $start.ArgumentList.Add('-AssSemantics') }
+    if ($AssNativeMouseDiagnostic) { $start.ArgumentList.Add('-AssNativeMouseDiagnostic') }
     if ($Suite -in @('video', 'visual-tools')) {
         $start.ArgumentList.Add('-VideoRenderer'); $start.ArgumentList.Add($VideoRenderer)
         $start.Environment['AEGISUB_GACUI_VIDEO_RENDERER'] = $VideoRenderer
@@ -138,6 +147,8 @@ if (!$Worker) {
             video_renderer = $VideoRenderer
             expected_backend_failure = $ExpectBackendFailure.IsPresent
             retire_lost_context = $RetireLostContext.IsPresent
+            ass_semantics = $AssSemantics.IsPresent
+            ass_native_mouse_diagnostic = $AssNativeMouseDiagnostic.IsPresent
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
     }
     Write-Output ('Smoke artifacts: ' + [IO.Path]::GetRelativePath($repo, $RunDirectory))
@@ -270,6 +281,11 @@ function Invoke-ToolbarUiaProbe($RequestPath, $Phase, $Session, $RemainingMillis
 
 $session = $null
 try {
+    if ($Suite -eq 'editor') {
+        $env:AEGISUB_GACUI_ASS_SEMANTICS_ONLY = $(if ($AssSemantics -or $AssNativeMouseDiagnostic) { '1' } else { $null })
+        $env:AEGISUB_GACUI_ASS_NATIVE_MOUSE_DIAGNOSTIC = $(if ($AssNativeMouseDiagnostic) { '1' } else { $null })
+        $env:AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY = $null
+    }
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($Suite -eq 'workspace') {
         $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -303,7 +319,18 @@ try {
     }
     if ($exitCode -ne 0) { throw ('The runtime process exited with code ' + $exitCode) }
     $lines = @(Get-Content -LiteralPath (Join-Path $outputPath ($Suite + '-result.txt')))
-    $expected = if ($Suite -eq 'runtime') { @(
+    $expected = if ($AssNativeMouseDiagnostic) { @(
+        'PASS AssSmartBoundaryNavigationUsesSourceOffsets',
+        'PASS AssPairInputUsesOneGlobalHistoryOwner',
+        'PASS AssNativeMouseContrastRecordsIoAndNativeOutcomes',
+        'STATUS passed'
+    ) } elseif ($AssSemantics) { @(
+        'PASS AssSmartBoundaryNavigationUsesSourceOffsets',
+        'PASS AssPairInputUsesOneGlobalHistoryOwner',
+        'PASS AssDoubleClickSelectsEditingUnits',
+        'PASS AssPolicyRebindAndRetirementKeepOwnersIsolated',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'runtime') { @(
         'PASS RuntimeRejectsRequestedCapabilitiesWithoutHostHooks',
         'PASS RuntimeFailureRollsBackAndReinitializes',
         'PASS RuntimeUsesIsolatedProfile',
@@ -875,8 +902,150 @@ try {
             throw 'Workspace dictionary capability evidence is missing or invalid.'
         }
     }
+    if ($AssNativeMouseDiagnostic) {
+        $contrast = Get-Content -Raw -LiteralPath (Join-Path $outputPath 'ass-native-mouse-contrast.json') | ConvertFrom-Json -AsHashtable
+        if ($contrast.case_id -cne 'AssNativeMouseContrastRecordsIoAndNativeOutcomes' -or
+            $contrast.diagnostic_status -cne 'observed' -or $contrast.acceptance_status -cne 'not_run' -or
+            $contrast.physical_mouse_acceptance -isnot [bool] -or $contrast.physical_mouse_acceptance -or
+            $contrast.expected_utf16_hex -cne '0070 006F 0073') {
+            throw 'The native mouse contrast did not identify its diagnostic-only contract.'
+        }
+        foreach ($name in @('io_matches_expected', 'native_matches_expected', 'same_source', 'same_line', 'same_model',
+                'same_window', 'same_owner', 'same_history', 'same_target')) {
+            if ($contrast[$name] -isnot [bool] -or ($name -ne 'io_matches_expected' -and !$contrast[$name])) {
+                throw "The native mouse contrast lost its typed invariant: $name."
+            }
+        }
+        if ($contrast.io_matches_expected -ne ($contrast.io_actual_utf16_hex -ceq $contrast.expected_utf16_hex) -or
+            $contrast.native_actual_utf16_hex -cne $contrast.expected_utf16_hex) {
+            throw 'The native mouse contrast misreported the observed IO or strict native outcome.'
+        }
+        $initial = $contrast.initial
+        $stableFields = @('source_utf16_hex', 'viewer_source_utf16_hex', 'active_row', 'line_id', 'line_pointer',
+            'model_pointer', 'native_window_pointer', 'native_handle', 'focused_composition_pointer',
+            'focused_control_pointer', 'active_viewer_pointer', 'selected_rows', 'revision', 'committed_revision',
+            'document_dirty', 'document_can_undo', 'document_can_redo', 'viewer_can_undo', 'viewer_can_redo',
+            'viewer_modified', 'timing_draft', 'other_owner_unchanged')
+        foreach ($phase in @('initial', 'official_io', 'native_reset', 'native_messages')) {
+            $snapshot = $contrast[$phase]
+            if ($snapshot -isnot [System.Collections.IDictionary]) { throw "Missing native mouse snapshot: $phase." }
+            foreach ($field in $stableFields) {
+                if (!$initial.Contains($field) -or !$snapshot.Contains($field) -or
+                    (ConvertTo-Json -Compress -InputObject $snapshot[$field]) -cne (ConvertTo-Json -Compress -InputObject $initial[$field])) {
+                    throw "The native mouse snapshot changed or omitted $phase/$field."
+                }
+            }
+            foreach ($field in @('document_dirty', 'document_can_undo', 'document_can_redo', 'viewer_can_undo',
+                    'viewer_can_redo', 'viewer_modified', 'timing_draft', 'other_owner_unchanged')) {
+                if ($snapshot[$field] -isnot [bool]) { throw "Untyped native mouse state: $phase/$field." }
+            }
+        }
+        if (!$initial.source_utf16_hex -or $initial.source_utf16_hex -cne $initial.viewer_source_utf16_hex -or
+            !$initial.other_owner_unchanged -or $initial.document_dirty -or $initial.document_can_undo -or
+            $initial.document_can_redo -or $initial.viewer_can_undo -or $initial.viewer_can_redo -or $initial.timing_draft -or
+            ($initial.anchor -join ',') -cne '0,0' -or ($initial.focus -join ',') -cne '0,0' -or
+            ($contrast.native_reset.anchor -join ',') -cne '0,0' -or ($contrast.native_reset.focus -join ',') -cne '0,0' -or
+            ($contrast.native_messages.anchor -join ',') -cne '0,5' -or ($contrast.native_messages.focus -join ',') -cne '0,8' -or
+            $contrast.official_io.selection_utf16_hex -cne $contrast.io_actual_utf16_hex -or
+            $contrast.native_messages.selection_utf16_hex -cne $contrast.native_actual_utf16_hex) {
+            throw 'The native mouse contrast lost its clean reset, exact selection or independent owner.'
+        }
+        foreach ($phase in @('native_boundary_before', 'native_boundary_after')) {
+            $boundary = $contrast[$phase]
+            if ($boundary -isnot [System.Collections.IDictionary] -or $boundary.hwnd -cne $initial.native_handle -or
+                $boundary.process_id -le 0 -or $boundary.window_thread -le 0 -or $boundary.owned -isnot [bool] -or !$boundary.owned) {
+                throw "The native mouse boundary does not identify its owned window: $phase."
+            }
+            foreach ($flag in @('capturing', 'ctrl', 'shift', 'alt', 'os_super')) {
+                if ($boundary[$flag] -isnot [bool] -or $boundary[$flag]) { throw "The native mouse boundary retained $phase/$flag." }
+            }
+            foreach ($field in @('hwnd', 'process_id', 'window_thread')) {
+                if ($boundary[$field] -cne $contrast.native_boundary_before[$field]) { throw "Native mouse boundary identity changed: $field." }
+            }
+        }
+        $selections = @(Import-Csv -LiteralPath (Join-Path $outputPath 'ass-semantics-selection.tsv') -Delimiter "`t")
+        $targets = @(Import-Csv -LiteralPath (Join-Path $outputPath 'ass-semantics-targets.tsv') -Delimiter "`t")
+        if ($selections.Count -ne 2 -or $targets.Count -ne 2 -or ($selections.route -join ',') -cne 'official_io,native_messages' -or
+            ($targets.route -join ',') -cne 'official_io,native_messages') {
+            throw 'The native mouse contrast is missing its two ordered route observations.'
+        }
+        for ($i = 0; $i -lt 2; ++$i) {
+            $selection = $selections[$i]
+            $target = $targets[$i]
+            $route = if ($i -eq 0) { 'io' } else { 'native' }
+            if ($selection.check -cne [string]($i + 1) -or $selection.click -cne [string]($i + 1) -or
+                $target.click -cne [string]($i + 1) -or $selection.expected_utf16_hex -cne $contrast.expected_utf16_hex -or
+                $selection.selection_utf16_hex -cne $contrast[($route + '_actual_utf16_hex')] -or
+                ($target.logical_client_x, $target.logical_client_y -join ',') -cne ($contrast[($route + '_target_logical')] -join ',') -or
+                ($target.native_x, $target.native_y -join ',') -cne ($contrast[($route + '_target_native')] -join ',')) {
+                throw "The native mouse contrast lost its route/target correspondence: $route."
+            }
+        }
+        if (($contrast.io_target_logical -join ',') -cne ($contrast.native_target_logical -join ',') -or
+            ($contrast.io_target_native -join ',') -cne ($contrast.native_target_native -join ',')) {
+            throw 'The native mouse contrast used different A/B points.'
+        }
+        $messages = @(Import-Csv -LiteralPath (Join-Path $outputPath 'ass-native-mouse-messages.tsv') -Delimiter "`t")
+        if ($messages.Count -ne 5 -or ($messages.step -join ',') -cne '1,2,3,4,5' -or
+            ($messages.message -join ',') -cne 'WM_MOUSEMOVE,WM_LBUTTONDOWN,WM_LBUTTONUP,WM_LBUTTONDBLCLK,WM_LBUTTONUP' -or
+            ($messages.message_code -join ',') -cne '512,513,514,515,514' -or ($messages.wparam -join ',') -cne '0,1,0,1,0') {
+            throw 'The native mouse contrast did not record the exact stationary Windows message sequence.'
+        }
+        foreach ($message in $messages) {
+            if ($message.route -cne 'native_messages' -or $message.hwnd -cne $initial.native_handle -or
+                $message.process_id -ne $contrast.native_boundary_before.process_id -or
+                $message.window_thread -ne $contrast.native_boundary_before.window_thread -or
+                ($message.native_x, $message.native_y -join ',') -cne ($contrast.native_target_native -join ',') -or
+                [int]$message.native_x -lt 0 -or [int]$message.native_y -lt 0 -or
+                [int]$message.native_x -ge [int]$message.client_width -or [int]$message.native_y -ge [int]$message.client_height) {
+                throw 'The native mouse contrast message lost its owned client target.'
+            }
+        }
+        $events = @(Import-Csv -LiteralPath (Join-Path $outputPath 'ass-semantics-mouse-events.tsv') -Delimiter "`t")
+        foreach ($route in @('official_io', 'native_messages')) {
+            $routeEvents = @($events | Where-Object route -CEQ $route)
+            if ($routeEvents.Count -eq 0 -or @($routeEvents | Where-Object phase -CEQ 'double-click-after-body-handlers').Count -ne 1 -or
+                $routeEvents[-1].phase -cne 'up-after-window-handlers' -or $routeEvents[-1].left -cne '0') {
+                throw "The native mouse contrast lost routed double-click/Up observations: $route."
+            }
+            foreach ($event in $routeEvents) {
+                if ($event.ctrl -cne '0' -or $event.shift -cne '0' -or $event.alt -cne '0' -or $event.os_super -cne '0' -or
+                    $event.same_native_window -cne '1' -or $event.native_window -cne $initial.native_window_pointer -or
+                    $event.model_source_utf16_hex -cne $initial.source_utf16_hex -or $event.viewer_source_utf16_hex -cne $initial.source_utf16_hex) {
+                    throw "The native mouse contrast routed event changed modifiers, source or window: $route."
+                }
+            }
+        }
+    }
     if (($lines -join "`n") -cne ($expected -join "`n")) {
         throw 'The process did not report every expected smoke assertion exactly once in order.'
+    }
+    if ($AssSemantics -or $AssNativeMouseDiagnostic) {
+        $locale = @(Import-Csv -LiteralPath (Join-Path $outputPath 'ass-semantics-locale.tsv') -Delimiter "`t")
+        if (($locale.phase -join ',') -cne 'before,after' -or $locale[1].char_boundary_facet -cne '1' -or
+            @($locale | Where-Object { $_.char_boundary_facet -notin @('0', '1') -or !$_.locale_name }).Count -ne 0) {
+            throw 'The ASS fixture did not record its actual segmentation locale bootstrap.'
+        }
+        $states = @(Import-Csv -LiteralPath (Join-Path $outputPath 'ass-semantics-state.tsv') -Delimiter "`t")
+        $phases = if ($AssNativeMouseDiagnostic) { 'ass-smart-boundaries,ass-pair-wrap-draft,ass-pair-negative' }
+            else { 'ass-smart-boundaries,ass-pair-wrap-draft,ass-pair-negative,ass-double-click-units' }
+        if (($states.phase -join ',') -cne $phases) {
+            throw 'The ASS semantics state artifact did not contain its exact ordered phases.'
+        }
+        $syntax = @(Import-Csv -LiteralPath (Join-Path $outputPath 'syntax-workflow-state.tsv') -Delimiter "`t")
+        if (($syntax.phase -join ',') -cne ($states.phase -join ',')) {
+            throw 'The ASS semantics syntax artifact lost its exact source-phase inventory.'
+        }
+        foreach ($state in $states) {
+            if (!$state.source_utf16_hex -or $state.insertion -notmatch '^\d+$' -or
+                $state.selection_start -notmatch '^\d+$' -or $state.selection_end -notmatch '^\d+$' -or
+                $state.timing_draft -notin @('0', '1')) {
+                throw 'The ASS semantics state artifact is incomplete or incorrectly typed.'
+            }
+            if (!(Get-Item -LiteralPath (Join-Path $outputPath ('syntax-' + $state.phase + '.txt'))).Length) {
+                throw 'The ASS semantics source artifact is empty.'
+            }
+        }
     }
     if ($Suite -eq 'grid') {
         $geometry = @(Import-Csv -LiteralPath (Join-Path $outputPath 'column-geometry.tsv') -Delimiter "`t")

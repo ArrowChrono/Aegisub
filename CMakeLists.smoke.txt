@@ -1054,7 +1054,7 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     )
     target_compile_features(gacui-editor-smoke PRIVATE cxx_std_20)
     target_compile_options(gacui-editor-smoke PRIVATE /W4 /utf-8)
-    target_link_libraries(gacui-editor-smoke PRIVATE aegisub_gacui_video_surface)
+    target_link_libraries(gacui-editor-smoke PRIVATE aegisub_gacui_video_surface Boost::locale)
     add_executable(gacui-video-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_video_smoke.cpp
     )
@@ -1628,6 +1628,30 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             RUN_SERIAL TRUE
             TIMEOUT 75
         )
+        add_test(NAME gacui_ass_semantics_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-editor-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite editor -AssSemantics
+                -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+                -TimeoutSeconds 150)
+        set_tests_properties(gacui_ass_semantics_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;editor;ass;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 165)
+        add_test(NAME gacui_ass_native_mouse_diagnostic
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-editor-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite editor -AssNativeMouseDiagnostic
+                -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+                -TimeoutSeconds 150)
+        set_tests_properties(gacui_ass_native_mouse_diagnostic PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;editor;ass;diagnostic;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 165)
         add_test(NAME gacui_video_unavailable_backend_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
