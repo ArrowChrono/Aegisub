@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubAutosaveRecovery</Text><Text name="CppResource">AegisubAutosaveRecoveryResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs"><Instance name="AutosaveRecoveryResource">
+    <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AutosaveRecoveryWindow">
+      <ref.Members><![CDATA[
+        static func DefaultLocalize(text:string):string { return text; }
+        var localize : func(string):string = DefaultLocalize;
+        func GetLocalize() : func(string):string { return localize; }
+        func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+        event LocalizeChanged();
+        prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+      ]]></ref.Members>
+      <Window ref.Name="self" Text-bind='self.Localize("Open autosave file")' MaximizedBox="false" MinimizedBox="false" SizeBox="true">
+        <att.BoundsComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <ez:Layout Padding="8">
+          <ez:Fill>
+            <ez:Column CellOption="composeType:Percentage percentage:1">
+              <ez:Row><Label Text-bind='self.Localize("Files")'/></ez:Row>
+              <ez:Row CellOption="composeType:Percentage percentage:1">
+                <TextList ref.Name="files" View="Text" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
+                  <att.BoundsComposition-set PreferredMinSize="x:240 y:240"/>
+                </TextList>
+              </ez:Row>
+            </ez:Column>
+            <ez:Column CellOption="composeType:Percentage percentage:1">
+              <ez:Row><Label Text-bind='self.Localize("Versions")'/></ez:Row>
+              <ez:Row CellOption="composeType:Percentage percentage:1">
+                <TextList ref.Name="versions" View="Text" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
+                  <att.BoundsComposition-set PreferredMinSize="x:420 y:240"/>
+                </TextList>
+              </ez:Row>
+            </ez:Column>
+          </ez:Fill>
+          <ez:Bottom>
+            <ez:Right><Button ref.Name="accept" Text-bind='self.Localize("Open")'><att.BoundsComposition-set PreferredMinSize="x:80 y:30"/></Button></ez:Right>
+            <ez:Right><Button ref.Name="cancel" Text-bind='self.Localize("Cancel")'><att.BoundsComposition-set PreferredMinSize="x:80 y:30"/></Button></ez:Right>
+          </ez:Bottom>
+        </ez:Layout>
+      </Window>
+    </Instance>
+  </Instance></Folder>
+</Resource>

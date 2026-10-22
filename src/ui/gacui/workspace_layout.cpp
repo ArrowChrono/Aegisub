@@ -222,6 +222,7 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"subtitle/new", fileNew},
 						 {"subtitle/open", fileOpen},
 						 {"subtitle/open/charset", fileUnbound0},
+						 {"subtitle/open/autosave", fileUnbound2},
 						 {"subtitle/save", fileSave},
 						 {"subtitle/save/as", fileSaveAs},
 						 {"subtitle/properties", fileUnbound4},

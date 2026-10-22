@@ -11,6 +11,7 @@
 #include "default_config.h"
 #include "options.h"
 #include "ui/gacui/ass_syntax_style.h"
+#include "ui/gacui/autosave_recovery_dialog.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/font_picker_dialog.h"
 #include "ui/gacui/runtime_host.h"
@@ -61,6 +62,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -3089,6 +3091,507 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorExplicitSubEmbeddedHeaderAndOrdinaryBomIntakeKeepIndependentFpsAndEncodingPolicies");
 	}
 
+	void EditorAutosaveCommandOpensOwnedRecoveryWithoutFilenamePicker() {
+		agi::Options options("recovery-command-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "recovery-command-profile");
+		for (auto const& directory : {"?user/autosave", "?user/autoback", "?user/recovered"})
+			std::filesystem::create_directories(paths.Decode(directory));
+		WriteFixture(paths.Decode("?user/autosave/Recovery.2026-10-21-12-34-56.AUTOSAVE.ass"));
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; });
+		auto const path = ui_document.Path();
+		auto const revision = ui_document.Revision();
+		auto const requests = dialogs->open_requests;
+		std::vector<GuiWindow *> existing;
+		for (auto *candidate : GetApplication()->GetWindows())
+			existing.push_back(candidate);
+		auto const command = editor->QueryCommand("subtitle/open/autosave");
+		Require(command.exists && command.enabled, "The subtitle/open/autosave recovery command is not registered and enabled");
+		Require(editor->ExecuteCommand("subtitle/open/autosave"), "The recovery command was not handled");
+		GuiWindow *recovery = nullptr;
+		for (auto *candidate : GetApplication()->GetWindows()) {
+			if (candidate->GetOpening() && std::ranges::find(existing, candidate) == existing.end()) {
+				Require(!recovery, "The recovery command opened more than one consumer window");
+				recovery = candidate;
+			}
+		}
+		Require(recovery && editor->CommandsBlocked() && !window->GetEnabled() && !loader.IsLoading() && dialogs->open_requests == requests &&
+					ui_document.Path() == path && ui_document.Revision() == revision,
+				"Recovery did not open an owned modal consumer without invoking the filename picker or replacing the document");
+		auto handle = windows::GetWindowsForm(recovery->GetNativeWindow())->GetWindowHandle();
+		recovery->Close();
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		std::deque<agi::dispatch::Thunk> callbacks;
+		{
+			std::scoped_lock lock(pending_mutex);
+			callbacks.swap(pending);
+		}
+		for (auto& callback : callbacks)
+			callback();
+		Require(window->GetEnabled() && !editor->CommandsBlocked() && !loader.IsLoading() && dialogs->open_requests == requests &&
+					ui_document.Path() == path && ui_document.Revision() == revision,
+				"Closing recovery did not release its owned command gate without loading or changing the document");
+		Pass("EditorAutosaveCommandOpensOwnedRecoveryWithoutFilenamePicker");
+	}
+
+	void PumpRecoveryCallbacks() {
+		std::deque<agi::dispatch::Thunk> callbacks;
+		{
+			std::scoped_lock lock(pending_mutex);
+			callbacks.swap(pending);
+		}
+		for (auto& callback : callbacks)
+			callback();
+	}
+
+	void SelectRecoveryFile(std::string_view name) {
+		auto *dialog = editor->GetAutosaveRecoveryDialog();
+		Require(dialog && dialog->IsOpen(), "Recovery file selection requires its owned dialog");
+		PumpRecoveryCallbacks();
+		auto *files = dialog->GetFiles();
+		for (vl::vint index = 0; index < files->GetItems().Count(); ++index) {
+			if (FromGac(files->GetItems().Get(index)->GetText()) == name) {
+				files->SetSelected(index, true);
+				PumpRecoveryCallbacks();
+				Require(dialog->GetVersions()->GetSelectedItemIndex() == 0 && dialog->GetOpenButton()->GetEnabled(),
+						"Recovery file selection did not default to its newest valid version");
+				return;
+			}
+		}
+		throw std::runtime_error("Recovery did not list a required logical filename: " + std::string(name));
+	}
+
+	void CompleteRecovery(bool accept, bool close = false, bool double_click = false) {
+		auto *dialog = editor->GetAutosaveRecoveryDialog();
+		Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetOpening(), "Recovery completion requires a live owned window");
+		auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		if (close)
+			dialog->GetWindow()->Close();
+		else if (double_click) {
+			auto *versions = dialog->GetVersions();
+			GuiItemMouseEventArgs event(versions->GetBoundsComposition());
+			event.itemIndex = versions->GetSelectedItemIndex();
+			event.left = true;
+			versions->ItemLeftButtonDoubleClick.Execute(event);
+		}
+		else {
+			auto *button = accept ? dialog->GetOpenButton() : dialog->GetCancelButton();
+			Require(button->GetEnabled(), "The requested recovery completion button is disabled");
+			GuiEventArgs event(button->GetBoundsComposition());
+			button->Clicked.Execute(event);
+		}
+		Require(editor->CommandsBlocked() && !loader.IsLoading() && !editor->RequestClose(), "Recovery released its gate or allowed shutdown before native modal completion");
+		editor->OpenPath("viewport.ass");
+		Require(!loader.IsLoading(), "A competing path intake bypassed recovery's pending close");
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		PumpRecoveryCallbacks();
+		Require(!editor->GetAutosaveRecoveryDialog() || !editor->GetAutosaveRecoveryDialog()->IsOpen(), "Recovery retained its completed modal transaction");
+	}
+
+	void EditorRecoveryCatalogSelectionAndGuardedFormatHandoffs() {
+		agi::Options options("recovery-ui-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		std::istringstream fixture_defaults{TxtOptionsDefaults};
+		options.ConfigNext(fixture_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "recovery-ui-profile");
+		for (auto const& directory : {"?user/autosave", "?user/autoback", "?user/recovered", "?user/next-autosave", "?user/empty"})
+			std::filesystem::create_directories(paths.Decode(directory));
+		agi::MRUManager recent("recovery-ui-mru.json", "{}");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore = agi::make_scope_exit([&] { editor->SetTimecodesCallback({}); config::opt = previous_options; config::path = previous_paths; config::mru = previous_mru; });
+		auto const original_path = ui_document.Path();
+		auto const latest = paths.Decode("?user/autosave/Story.2026-10-21-12-34-56.AUTOSAVE.ass");
+		auto const older = paths.Decode("?user/autosave/Story.2026-10-20-12-34-56.AUTOSAVE.ass");
+		auto const plain = paths.Decode("?user/autoback/Plain.ORIGINAL.ass");
+		auto const crash = paths.Decode("?user/recovered/Crash.ass");
+		auto const text = paths.Decode("?user/autoback/Text.ORIGINAL.txt");
+		auto const sub = paths.Decode("?user/autoback/Sub.ORIGINAL.sub");
+		auto const xml = paths.Decode("?user/autoback/Xml.ORIGINAL.ttxt");
+		auto const srt = paths.Decode("?user/autoback/Srt.ORIGINAL.srt");
+		auto const broken = paths.Decode("?user/autoback/Broken.ORIGINAL.ass");
+		auto write_ass = [&](agi::fs::path const& path, std::string const& title) {
+			WriteFixture(path);
+			auto bytes = ReadBytes(path);
+			bytes.replace(bytes.find("Editable 字幕 fixture"), std::string("Editable 字幕 fixture").size(), title);
+			std::ofstream output(path, std::ios::binary);
+			output << bytes;
+			Require(static_cast<bool>(output), "Could not write a recovery version witness");
+		};
+		write_ass(latest, "Latest recovery version");
+		write_ass(older, "Older selected recovery version");
+		write_ass(plain, "Original backup version");
+		write_ass(crash, "Recovered crash version");
+		WriteTxtFixture(text);
+		WriteMicroDvdFixture(sub, false);
+		WriteTtxtFixture(xml, true);
+		{
+			std::ofstream output(srt, std::ios::binary);
+			output << "1\n00:00:01,250 --> 00:00:03,750\nRecovered SRT Ω😀\n\n";
+			Require(static_cast<bool>(output), "Could not write the recovery SRT witness");
+		}
+		{
+			std::ofstream output(broken, std::ios::binary);
+			output << "[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: malformed\n";
+			Require(static_cast<bool>(output), "Could not write the malformed recovery witness");
+		}
+		std::vector<std::pair<agi::fs::path, std::string>> sources;
+		auto const timestamp_origin = std::filesystem::file_time_type::clock::now() -
+									  std::chrono::duration_cast<std::filesystem::file_time_type::duration>(std::chrono::system_clock::now().time_since_epoch());
+		for (auto const& path : {latest, older, plain, crash, text, sub, xml, srt, broken}) {
+			std::filesystem::last_write_time(path, timestamp_origin + std::chrono::seconds(1000000000));
+			sources.emplace_back(path, ReadBytes(path));
+		}
+		recent.Add("Subtitle", "recovery-old.ass");
+		auto const old_recent = *recent.Get("Subtitle");
+		SetBody("Recovery retained owner Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 8), TextPos(0, 2));
+		editor->GetStartEditor()->SetText(L"invalid recovery timing");
+		auto const revision = ui_document.Revision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const active = ui_document.ActiveRow();
+		auto const selection = ui_document.SelectedRows();
+		auto const requests = dialogs->open_requests;
+		auto const interactions = dialogs->interactions.size();
+		auto const initial_errors = errors.size();
+		options.Flush();
+		auto const initial_config = ReadBytes("recovery-ui-options.json");
+		auto retained = [&] {
+			Require(ui_document.Path() == original_path && ui_document.Revision() == revision && ui_document.IsModified() && ui_document.CanUndo() &&
+						!ui_document.CanRedo() && ui_document.ActiveText() == "Recovery retained owner Ω😀" && ui_document.ActiveRow() == active &&
+						ui_document.SelectedRows() == selection && editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid recovery timing" &&
+						editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 8) && editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 2) &&
+						*recent.Get("Subtitle") == old_recent && dialogs->open_requests == requests,
+					"Unadopted recovery changed the document, dirty draft, exact native caret, selection, history, MRU or filename picker count");
+			RequireBookmark(ui_document, bookmark);
+			for (auto const& [path, bytes] : sources)
+				Require(ReadBytes(path) == bytes, "Recovery changed an original candidate's bytes");
+		};
+		auto begin = [&] {
+			Require(editor->ExecuteCommand("subtitle/open/autosave"), "The registered recovery command was not handled");
+			auto *dialog = editor->GetAutosaveRecoveryDialog();
+			Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetOpening() && editor->CommandsBlocked() && !loader.IsLoading() &&
+						!window->GetEnabled() && !editor->QueryCommand("subtitle/open/autosave").enabled && dialogs->open_requests == requests && !editor->RequestClose(),
+					"Recovery did not retain an owned modal gate before any reader or native filename picker");
+			PumpRecoveryCallbacks();
+			return dialog;
+		};
+		auto *dialog = begin();
+		Require(dialog->GetFiles()->GetItems().Count() == 8 && dialog->GetFiles()->GetSelectedItemIndex() == 0 &&
+					FromGac(dialog->GetFiles()->GetItems().Get(0)->GetText()) == "Story" && dialog->GetVersions()->GetItems().Count() == 2 &&
+					dialog->GetVersions()->GetSelectedItemIndex() == 0 && dialog->GetOpenButton()->GetEnabled(),
+				"Recovery did not group all eligible source kinds or select the newest file/version by default");
+		dialog->GetFiles()->SetSelected(0, false);
+		Require(!dialog->GetOpenButton()->GetEnabled(), "Deselecting a recovery file left Open enabled before deferred list synchronization");
+		aegisub::gacui::smoke::OwnedKeyIo(*dialog->GetWindow()).Run(L"!KeyPress:Enter");
+		PumpRecoveryCallbacks();
+		Require(dialog->IsOpen() && dialog->GetWindow()->GetOpening() && dialog->GetVersions()->GetItems().Count() == 0 &&
+					!dialog->GetOpenButton()->GetEnabled() && !loader.IsLoading() && dialogs->interactions.size() == interactions,
+				"Return accepted a recovery after its file selection was cleared");
+		SelectRecoveryFile("Story");
+		Pass("EditorRecoveryFileDeselectDisablesOpenImmediatelyAndReturnCannotAccept");
+		dialog->GetVersions()->SetSelected(0, false);
+		Require(!dialog->GetOpenButton()->GetEnabled(), "Deselecting a recovery version left Open enabled");
+		dialog->GetVersions()->SetSelected(1, true);
+		PumpRecoveryCallbacks();
+		Require(dialog->GetOpenButton()->GetEnabled(), "Selecting an older valid recovery version did not enable Open");
+		CompleteRecovery(false);
+		retained();
+		Require(dialogs->interactions.size() == interactions && errors.size() == initial_errors, "Recovery Cancel prompted for dirty changes or reported an error");
+		options.Flush();
+		Require(ReadBytes("recovery-ui-options.json") == initial_config, "Recovery Cancel persisted a configuration change");
+		begin();
+		CompleteRecovery(false, true);
+		retained();
+		Require(dialogs->interactions.size() == interactions, "Closing recovery prompted for dirty changes");
+		Pass("EditorRecoveryCancelAndClosePreserveDirtyOwnerBeforeDirtyPrompt");
+
+		dialog = begin();
+		OPT_SET("Path/Auto/Save")->SetString("?user/next-autosave");
+		write_ass(paths.Decode("?user/next-autosave/Next.2026-10-22-00-00-00.AUTOSAVE.ass"), "Next configured catalog");
+		Require(dialog->GetFiles()->GetItems().Count() == 8 && FromGac(dialog->GetFiles()->GetItems().Get(0)->GetText()) == "Story",
+				"An open recovery catalog changed after global directory configuration changed");
+		CompleteRecovery(false);
+		dialog = begin();
+		Require(dialog->GetFiles()->GetItems().Count() == 8 && FromGac(dialog->GetFiles()->GetItems().Get(0)->GetText()) == "Next" &&
+					dialog->GetVersions()->GetItems().Count() == 1,
+				"Reopened recovery ignored the newly configured directory or reused its previous versions");
+		CompleteRecovery(false);
+		retained();
+		OPT_SET("Path/Auto/Save")->SetString("?user/autosave");
+		Pass("EditorRecoveryCatalogOwnsConfigurationUntilNextReopen");
+
+		begin();
+		SelectRecoveryFile("Story");
+		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+		CompleteRecovery(true);
+		retained();
+		Require(!loader.IsLoading() && dialogs->decisions.empty() && dialogs->interactions.size() == interactions + 1 && !editor->CommandsBlocked(),
+				"Recovery selection bypassed dirty Cancel or failed to release the picker gate");
+		begin();
+		SelectRecoveryFile("Broken");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		CompleteRecovery(true);
+		Require(loader.IsLoading(), "Accepted malformed recovery did not use the existing asynchronous reader");
+		PumpInteractiveCompletion();
+		retained();
+		Require(errors.size() == initial_errors + 1 && dialogs->decisions.empty(), "Failed recovery did not report exactly one reader error");
+		begin();
+		SelectRecoveryFile("Story");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		CompleteRecovery(true);
+		WaitForCompletionPost();
+		editor->CancelLoad();
+		PumpInteractiveCompletion();
+		retained();
+		Require(errors.size() == initial_errors + 1, "Cancelled recovery worker reported an error");
+		Pass("EditorRecoveryDirtyCancelReaderFailureAndWorkerCancelRetainOwner");
+
+		begin();
+		SelectRecoveryFile("Story");
+		editor->GetAutosaveRecoveryDialog()->GetVersions()->SetSelected(1, true);
+		PumpRecoveryCallbacks();
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		CompleteRecovery(true, false, true);
+		retained();
+		PumpInteractiveCompletion();
+		Require(ui_document.Path() == older && ui_document.ReadOnlyFile()->GetScriptInfo("Title") == "Older selected recovery version" &&
+					!ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !editor->HasDraft() && ui_document.CanSave() &&
+					*recent.Get("Subtitle") == std::vector<agi::fs::path>({older, "recovery-old.ass"}) &&
+					ReadBytes(paths.Decode("?user/autoback/Story.2026-10-20-12-34-56.AUTOSAVE.ORIGINAL.ass")) == ReadBytes(older),
+				"Recovery did not adopt the selected older version through the shared backup/MRU/history boundary");
+		Pass("EditorRecoveryOlderVersionAdoptsOnlyAfterWorkerPublicationWithBackupAndMru");
+
+		for (auto const& [name, path, title] : std::array<std::tuple<char const *, agi::fs::path, char const *>, 2>{{{"Plain", plain, "Original backup version"}, {"Crash", crash, "Recovered crash version"}}}) {
+			begin();
+			SelectRecoveryFile(name);
+			CompleteRecovery(true);
+			PumpInteractiveCompletion();
+			Require(ui_document.Path() == path && ui_document.ReadOnlyFile()->GetScriptInfo("Title") == title && ui_document.CanSave() &&
+						!ui_document.IsModified() && !ui_document.CanUndo() && recent.GetEntry("Subtitle", 0) == path,
+					"Original/recovered ASS intake did not use the normal clean document adoption path");
+		}
+		Pass("EditorRecoveryOriginalAndRecoveredAssUseSharedAdoption");
+
+		begin();
+		SelectRecoveryFile("Text");
+		CompleteRecovery(true);
+		Require(!loader.IsLoading() && editor->GetTextImportOptionsDialog() && editor->GetTextImportOptionsDialog()->IsOpen(),
+				"Recovered TXT bypassed its owned ordinary import-options stage");
+		auto const before_txt = ui_document.Path();
+		CompleteTxtOptions(false);
+		Require(ui_document.Path() == before_txt && !loader.IsLoading() && !editor->CommandsBlocked(), "Cancelled recovered TXT options replaced the current owner");
+		begin();
+		SelectRecoveryFile("Text");
+		CompleteRecovery(true);
+		auto *txt = editor->GetTextImportOptionsDialog();
+		txt->GetActorSeparator()->LoadTextAndClearUndoRedo(L"=");
+		txt->GetCommentStarter()->LoadTextAndClearUndoRedo(L"//");
+		txt->GetIncludeBlank()->SetSelected(true);
+		CompleteTxtOptions(true);
+		PumpInteractiveCompletion();
+		RequireTxtRows(*ui_document.ReadOnlyFile(), true);
+		Require(ui_document.Path() == text && !ui_document.CanSave() && !ui_document.IsModified() && !editor->HasDraft() && recent.GetEntry("Subtitle", 0) == text,
+				"Accepted recovered TXT did not adopt its conversion-only owner through ordinary import policy");
+		Pass("EditorRecoveryTxtOriginalUsesOwnedOptionsCancelAndAcceptedConversionPolicy");
+
+		agi::vfr::Framerate video(20.);
+		editor->SetTimecodesCallback([&] { return &video; });
+		begin();
+		SelectRecoveryFile("Sub");
+		CompleteRecovery(true);
+		PumpLoadChoiceOpen();
+		Require(editor->GetLoadChoiceDialog()->GetChoices()->GetItems().Get(0)->GetText() == L"From video (20)", "Recovered MicroDVD did not use ordinary video-FPS choices");
+		CompleteLoadChoice(std::nullopt);
+		PumpInteractiveCompletion();
+		Require(ui_document.Path() == text && !ui_document.CanSave() && !loader.IsLoading(), "Cancelled recovered FPS replaced the TXT owner");
+		begin();
+		SelectRecoveryFile("Sub");
+		CompleteRecovery(true);
+		PumpLoadChoiceOpen();
+		CompleteLoadChoice(0);
+		PumpInteractiveCompletion();
+		RequireMicroDvdRows(*ui_document.ReadOnlyFile(), {1225, 2475, 3725}, {2475, 3725, 4975});
+		Require(ui_document.Path() == sub && !ui_document.CanSave() && !ui_document.IsModified() && recent.GetEntry("Subtitle", 0) == sub,
+				"Recovered MicroDVD did not publish its selected ordinary-FPS conversion-only owner");
+		Pass("EditorRecoveryMicroDvdOriginalUsesOwnedFpsCancelAndAcceptedConversionPolicy");
+		editor->SetTimecodesCallback({});
+
+		begin();
+		SelectRecoveryFile("Xml");
+		CompleteRecovery(true);
+		PumpInteractiveCompletion();
+		RequireTtxtRows(*ui_document.ReadOnlyFile());
+		Require(ui_document.Path() == xml && !ui_document.CanSave() && !ui_document.IsModified() && recent.GetEntry("Subtitle", 0) == xml,
+				"Recovered TTXT original lost its ordinary conversion-only owner policy");
+		begin();
+		SelectRecoveryFile("Srt");
+		CompleteRecovery(true);
+		PumpInteractiveCompletion();
+		Require(ui_document.Path() == srt && ui_document.CanSave() && !ui_document.IsModified() && ui_document.RowCount() == 1 &&
+					ui_document.ActiveText() == "Recovered SRT Ω😀" && ui_document.ActiveLine()->Start == 1250 && ui_document.ActiveLine()->End == 3750 &&
+					recent.GetEntry("Subtitle", 0) == srt,
+				"Recovered SRT original lost exact Unicode/timing or its writable owner policy");
+		for (auto const& [path, bytes] : sources)
+			Require(ReadBytes(path) == bytes, "Recovery format intake changed an original candidate's bytes");
+		Require(dialogs->open_requests == requests && dialogs->decisions.empty() && errors.size() == initial_errors + 1,
+				"Recovery format sequence used a filename picker, leaked dirty decisions or reported unexpected errors");
+		Pass("EditorRecoveryTtxtAndSrtOriginalsRetainOrdinaryFormatPoliciesAndSourceBytes");
+
+		auto const removed = paths.Decode("?user/autosave/Removed.2026-10-19-00-00-00.AUTOSAVE.ass");
+		write_ass(removed, "Selected but removed before loading");
+		auto const removal_revision = ui_document.Revision();
+		auto const removal_recent = *recent.Get("Subtitle");
+		begin();
+		SelectRecoveryFile("Removed");
+		Require(std::filesystem::remove(removed), "Could not remove the selected recovery race witness");
+		CompleteRecovery(true);
+		Require(loader.IsLoading(), "A removed recovery selection bypassed the existing reader error boundary");
+		PumpInteractiveCompletion();
+		Require(ui_document.Path() == srt && ui_document.Revision() == removal_revision && ui_document.ActiveText() == "Recovered SRT Ω😀" &&
+					!ui_document.IsModified() && !ui_document.CanUndo() && *recent.Get("Subtitle") == removal_recent &&
+					errors.size() == initial_errors + 2 && dialogs->open_requests == requests && !editor->CommandsBlocked(),
+				"A recovery removed after selection changed its retained owner/MRU or failed to report exactly one error");
+		Pass("EditorRecoveryRemovedSelectionReportsOneErrorWithoutChangingOwner");
+
+		begin();
+		SelectRecoveryFile("Story");
+		auto const stale_revision = ui_document.Revision();
+		Require(ui_document.ApplyText("Newer owner while recovery is open"), "Could not prepare a stale recovery selection");
+		CompleteRecovery(true);
+		Require(!loader.IsLoading() && ui_document.Path() == srt && ui_document.Revision() == stale_revision + 1 &&
+					ui_document.ActiveText() == "Newer owner while recovery is open" && dialogs->decisions.empty(),
+				"A stale recovery selection was handed to intake after the document revision changed");
+		Pass("EditorRecoveryRejectsStaleDocumentSelectionBeforeDirtyHandoff");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenPath(original_path);
+		PumpInteractiveCompletion();
+		OPT_SET("Path/Auto/Save")->SetString("?user/empty");
+		OPT_SET("Path/Auto/Backup")->SetString("?user/empty");
+		agi::Path empty_paths;
+		empty_paths.SetToken("?user", std::filesystem::current_path() / "recovery-empty-profile");
+		config::path = &empty_paths;
+		dialog = begin();
+		Require(dialog->GetFiles()->GetItems().Count() == 0 && dialog->GetVersions()->GetItems().Count() == 0 &&
+					dialog->GetFiles()->GetSelectedItemIndex() == -1 && dialog->GetVersions()->GetSelectedItemIndex() == -1 && !dialog->GetOpenButton()->GetEnabled(),
+				"An empty recovery catalog synthesized a selection or enabled Open");
+		CompleteRecovery(false);
+		Require(!editor->CommandsBlocked() && ui_document.Path() == original_path && !loader.IsLoading(), "Empty recovery Cancel did not release its owner");
+		Pass("EditorRecoveryEmptyCatalogDisablesOpenAndCancelsWithoutLoading");
+
+		config::path = &paths;
+		OPT_SET("Path/Auto/Backup")->SetString("?user/autoback");
+		auto const source_directory = paths.Decode("?user/source-owner");
+		auto const foreign_script = paths.Decode("?user/foreign-script");
+		for (auto const& directory : {source_directory, source_directory / "saved-autosave", source_directory / "saved-backup", foreign_script / "saved-autosave", foreign_script / "saved-backup"})
+			std::filesystem::create_directories(directory);
+		auto const source_owner = source_directory / "owner.ass";
+		write_ass(source_owner, "Source directory recovery owner");
+		write_ass(source_directory / "SiblingAuto.2026-10-21-00-00-00.AUTOSAVE.ass", "Source sibling autosave");
+		write_ass(source_directory / "SiblingBackup.ORIGINAL.ass", "Source sibling original");
+		write_ass(source_directory / "saved-autosave/NestedAuto.2026-10-21-00-00-00.AUTOSAVE.ass", "Script-relative autosave");
+		write_ass(source_directory / "saved-backup/NestedBackup.ORIGINAL.ass", "Script-relative original");
+		write_ass(foreign_script / "WrongSibling.2026-10-21-00-00-00.AUTOSAVE.ass", "Wrong global script sibling");
+		write_ass(foreign_script / "saved-autosave/WrongAuto.2026-10-21-00-00-00.AUTOSAVE.ass", "Wrong global script autosave");
+		write_ass(foreign_script / "saved-backup/WrongBackup.ORIGINAL.ass", "Wrong global script original");
+		editor->OpenPath(source_owner);
+		PumpInteractiveCompletion();
+		agi::Path scoped_paths = empty_paths;
+		scoped_paths.SetToken("?script", foreign_script);
+		config::path = &scoped_paths;
+		auto const global_script = scoped_paths.Decode("?script");
+		auto const source_revision = ui_document.Revision();
+		auto const source_recent = *recent.Get("Subtitle");
+		auto const source_bytes = ReadBytes(source_owner);
+		auto const source_errors = errors.size();
+		auto verify_source_cancel = [&] {
+			Require(ui_document.Path() == source_owner && ui_document.Revision() == source_revision && !ui_document.IsModified() && !ui_document.CanUndo() &&
+						!editor->HasDraft() && !editor->CommandsBlocked() && !loader.IsLoading() && *recent.Get("Subtitle") == source_recent &&
+						ReadBytes(source_owner) == source_bytes && errors.size() == source_errors && scoped_paths.Decode("?script") == global_script,
+					"Source-relative recovery Cancel changed its owner, MRU, source bytes or global script token");
+		};
+		auto verify_catalog = [&](std::vector<std::string> expected) {
+			dialog = begin();
+			std::vector<std::string> actual;
+			actual.reserve(static_cast<std::size_t>(dialog->GetFiles()->GetItems().Count()));
+			for (vl::vint index = 0; index < dialog->GetFiles()->GetItems().Count(); ++index)
+				actual.push_back(FromGac(dialog->GetFiles()->GetItems().Get(index)->GetText()));
+			std::ranges::sort(actual);
+			std::ranges::sort(expected);
+			Require(actual == expected && scoped_paths.Decode("?script") == global_script,
+					"Recovery resolved its source directories through the global script token or mutated that token");
+			for (auto const& name : expected) {
+				SelectRecoveryFile(name);
+				Require(dialog->GetVersions()->GetItems().Count() == 1, "Source-relative recovery grouped an unrelated directory's version");
+			}
+			CompleteRecovery(false);
+			verify_source_cancel();
+		};
+		OPT_SET("Path/Auto/Save")->SetString("");
+		OPT_SET("Path/Auto/Backup")->SetString("");
+		verify_catalog({"SiblingAuto", "SiblingBackup"});
+		Require(OPT_GET("Path/Auto/Save")->GetString().empty() && OPT_GET("Path/Auto/Backup")->GetString().empty(),
+				"Empty recovery directory fallback persisted a resolved path into shared configuration");
+		Pass("EditorRecoveryEmptyConfiguredDirectoriesUseSourceParentWithoutGlobalScriptMutation");
+		OPT_SET("Path/Auto/Save")->SetString("?script/saved-autosave");
+		OPT_SET("Path/Auto/Backup")->SetString("?script/saved-backup");
+		verify_catalog({"NestedAuto", "NestedBackup"});
+		Require(OPT_GET("Path/Auto/Save")->GetString() == "?script/saved-autosave" && OPT_GET("Path/Auto/Backup")->GetString() == "?script/saved-backup",
+				"Script-relative recovery persisted its local decoded directories into shared configuration");
+		Pass("EditorRecoveryScriptRelativeDirectoriesUseLocalSourceTokenAndPreserveOwnerOnCancel");
+		auto const working_directory = std::filesystem::current_path();
+		auto const cwd_autosave = working_directory / "CwdAuto.2026-10-21-00-00-00.AUTOSAVE.ass";
+		auto const cwd_backup = working_directory / "CwdBackup.ORIGINAL.ass";
+		write_ass(cwd_autosave, "Untitled cwd autosave");
+		write_ass(cwd_backup, "Untitled cwd original");
+		auto const cwd_auto_bytes = ReadBytes(cwd_autosave);
+		auto const cwd_backup_bytes = ReadBytes(cwd_backup);
+		Require(editor->New() && ui_document.Path().empty() && !ui_document.IsModified(), "Could not prepare a clean untitled recovery owner");
+		auto const untitled_revision = ui_document.Revision();
+		auto const untitled_text = ui_document.ActiveText();
+		OPT_SET("Path/Auto/Save")->SetString("");
+		OPT_SET("Path/Auto/Backup")->SetString("");
+		dialog = begin();
+		std::vector<std::string> cwd_groups;
+		cwd_groups.reserve(static_cast<std::size_t>(dialog->GetFiles()->GetItems().Count()));
+		for (vl::vint index = 0; index < dialog->GetFiles()->GetItems().Count(); ++index)
+			cwd_groups.push_back(FromGac(dialog->GetFiles()->GetItems().Get(index)->GetText()));
+		Require(std::ranges::count(cwd_groups, "CwdAuto") == 1 && std::ranges::count(cwd_groups, "CwdBackup") == 1 &&
+					std::ranges::count(cwd_groups, "WrongSibling") == 0,
+				"Untitled recovery did not use cwd instead of the foreign global script directory");
+		for (auto const& name : {"CwdAuto", "CwdBackup"}) {
+			SelectRecoveryFile(name);
+			Require(dialog->GetVersions()->GetItems().Count() == 1, "Untitled cwd recovery synthesized another version");
+		}
+		CompleteRecovery(false);
+		Require(ui_document.Path().empty() && ui_document.Revision() == untitled_revision && ui_document.ActiveText() == untitled_text &&
+					!ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !editor->HasDraft() && !editor->CommandsBlocked() &&
+					!loader.IsLoading() && *recent.Get("Subtitle") == source_recent && errors.size() == source_errors &&
+					scoped_paths.Decode("?script") == global_script && std::filesystem::current_path() == working_directory &&
+					OPT_GET("Path/Auto/Save")->GetString().empty() && OPT_GET("Path/Auto/Backup")->GetString().empty() &&
+					ReadBytes(cwd_autosave) == cwd_auto_bytes && ReadBytes(cwd_backup) == cwd_backup_bytes,
+				"Untitled recovery Cancel changed its owner, history, MRU, configuration, cwd, global script token or candidate bytes");
+		Pass("EditorRecoveryUntitledEmptyDirectoriesUseCwdAndCancelPreservesOwner");
+		config::path = &paths;
+		OPT_SET("Path/Auto/Save")->SetString("?user/autosave");
+		OPT_SET("Path/Auto/Backup")->SetString("?user/autoback");
+		editor->OpenPath(original_path);
+		PumpInteractiveCompletion();
+	}
+
 	void PressArrow(GuiSinglelineTextBox *control, VKEY key) {
 		GuiKeyEventArgs args(control->GetFocusableComposition());
 		args.code = key;
@@ -5276,6 +5779,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorCharsetCommandPickerCancelDoesNotLoad();
 				EditorExplicitTxtCharsetPrecedesOptionsAndWorker();
 				EditorExplicitSubCharsetPrecedesOwnedFpsAndHeaderImport();
+				EditorAutosaveCommandOpensOwnedRecoveryWithoutFilenamePicker();
+				EditorRecoveryCatalogSelectionAndGuardedFormatHandoffs();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();

@@ -64,6 +64,7 @@ add_library(aegisub_gacui_host STATIC
     subtitle_document_shift_times.cpp
     ../../charset_detect.cpp
     single_choice_dialog.cpp
+    autosave_recovery_dialog.cpp
     text_import_options_dialog.cpp
     subtitle_properties_dialog.cpp
     keyboard_shortcuts.cpp
@@ -188,6 +189,19 @@ set_target_properties(aegisub_gacui_choice_layout PROPERTIES
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_choice_layout)
 target_sources(aegisub_gacui_host INTERFACE
     $<TARGET_OBJECTS:aegisub_gacui_choice_layout>)
+
+add_library(aegisub_gacui_autosave_recovery_layout OBJECT)
+target_link_libraries(aegisub_gacui_autosave_recovery_layout PUBLIC aegisub_gacui_runtime)
+
+aegisub_add_gacui_resource(aegisub_gacui_autosave_recovery_layout
+    resources/autosave_recovery.xml AegisubAutosaveRecovery)
+target_compile_options(aegisub_gacui_autosave_recovery_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_autosave_recovery_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_autosave_recovery_layout)
+target_sources(aegisub_gacui_host INTERFACE
+    $<TARGET_OBJECTS:aegisub_gacui_autosave_recovery_layout>)
 
 add_library(aegisub_gacui_properties_layout OBJECT)
 target_link_libraries(aegisub_gacui_properties_layout PUBLIC aegisub_gacui_runtime)

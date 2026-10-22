@@ -8,6 +8,7 @@
 #include "style_manager_dialog.h"
 #include "text_import_options_dialog.h"
 #include "single_choice_dialog.h"
+#include "autosave_recovery_dialog.h"
 #include "attachment_manager_dialog.h"
 #include "ass_style_resolution.h"
 #include "subtitle_properties_dialog.h"
@@ -516,6 +517,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
 	RegisterCommand("subtitle/open/charset", nullptr, [this] { Open(true); });
+	RegisterCommand("subtitle/open/autosave", nullptr, [this] { OpenAutosave(); });
 	if (auto *button = mounts.toolbar_buttons[22])
 		BindCommand("tool/translation_assistant", button, [this] { ShowTranslationAssistant(); });
 	else
@@ -1574,6 +1576,7 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 EditorWindow::~EditorWindow() {
 	loader.Cancel();
 	activation.Deactivate();
+	autosave_recovery_dialog.reset();
 	load_choice.reset();
 	text_import_options.reset();
 	SetWorkspaceCommands({}, {});
@@ -1742,6 +1745,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	commands.at("subtitle/new").enabled = flag(!loading);
 	commands.at("subtitle/open").enabled = flag(!loading);
 	commands.at("subtitle/open/charset").enabled = flag(!loading);
+	commands.at("subtitle/open/autosave").enabled = flag(!loading);
 	commands.at("subtitle/save").enabled = flag(loaded && !loading);
 	commands.at("subtitle/save/as").enabled = flag(loaded && !loading);
 	commands.at("gacui/subtitle/cancel-load").enabled = flag(loading && !cancel_requested);
@@ -3441,6 +3445,49 @@ void EditorWindow::Open(bool choose_encoding) {
 	OpenPath(files->RequestOpenFile(request), choose_encoding);
 }
 
+void EditorWindow::OpenAutosave() {
+	if (loader.IsLoading() || CommandsBlocked())
+		return;
+	auto const revision = document.Revision();
+	auto const previous_path = document.Path();
+	auto const script_directory = previous_path.empty() ? std::filesystem::current_path() : std::filesystem::absolute(previous_path).parent_path();
+	auto paths = *config::path;
+	paths.SetToken("?script", script_directory);
+	auto directory = [&](char const *option) {
+		auto const configured = OPT_GET(option)->GetString();
+		return std::filesystem::absolute(configured.empty() ? script_directory : paths.Decode(configured)).lexically_normal();
+	};
+	auto const backup = directory("Path/Auto/Backup");
+	using autosave_recovery::Directory;
+	using autosave_recovery::Kind;
+	std::array sources{
+		Directory{.path = directory("Path/Auto/Save"), .kind = Kind::Autosave, .suffix = ".AUTOSAVE.ass"},
+		Directory{.path = backup, .kind = Kind::OriginalBackup, .suffix = ".ORIGINAL.ass"},
+		Directory{.path = backup, .kind = Kind::OriginalBackup, .suffix = ".ORIGINAL.srt"},
+		Directory{.path = backup, .kind = Kind::OriginalBackup, .suffix = ".ORIGINAL.ttxt"},
+		Directory{.path = backup, .kind = Kind::OriginalBackup, .suffix = ".ORIGINAL.txt"},
+		Directory{.path = backup, .kind = Kind::OriginalBackup, .suffix = ".ORIGINAL.sub"},
+		Directory{.path = std::filesystem::absolute(paths.Decode("?user/recovered")).lexically_normal(), .kind = Kind::Recovered, .suffix = ".ass"}};
+	auto catalog = autosave_recovery::Discover(sources);
+	try {
+		autosave_recovery_dialog = std::make_unique<AutosaveRecoveryDialog>(std::move(catalog), [this, revision, previous_path, weak = activation.GetLifetime()](std::optional<agi::fs::path> selected) {
+			if (weak.expired())
+				return;
+			RunAction([&] {
+				if (selected && document.Revision() == revision && document.Path() == previous_path && !loader.IsLoading())
+					OpenPath(std::move(*selected));
+				RefreshState(false);
+			});
+		});
+		autosave_recovery_dialog->Show(window);
+	}
+	catch (...) {
+		autosave_recovery_dialog.reset();
+		throw;
+	}
+	RefreshState(false);
+}
+
 void EditorWindow::OpenPath(agi::fs::path path, bool choose_encoding) {
 	if (path.empty() || loader.IsLoading() || CommandsBlocked() || !ConfirmDiscardChanges())
 		return;
@@ -3695,7 +3742,7 @@ void EditorWindow::CancelLoad() {
 bool EditorWindow::RequestClose() {
 	// A posted close is possible even when a modal dialog disables this owner.
 	// Do not join producers which could be waiting for the modal UI to finish.
-	if (!window.GetEnabled() || (paste_over_dialog && paste_over_dialog->IsOpen()) || (text_import_options && text_import_options->IsOpen()) || (load_choice && load_choice->IsOpen()))
+	if (!window.GetEnabled() || (paste_over_dialog && paste_over_dialog->IsOpen()) || (text_import_options && text_import_options->IsOpen()) || (load_choice && load_choice->IsOpen()) || (autosave_recovery_dialog && autosave_recovery_dialog->IsOpen()))
 		return false;
 	// Native prompts pump messages. Stop the reader first so no successful
 	// completion can replace the document while the close prompt is visible.
@@ -4049,6 +4096,7 @@ bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() || (external_commands_blocked && external_commands_blocked()) ||
 		   (text_import_options && text_import_options->IsOpen()) ||
 		   (load_choice && load_choice->IsOpen()) ||
+		   (autosave_recovery_dialog && autosave_recovery_dialog->IsOpen()) ||
 		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (export_dialog && export_dialog->IsOpen()) ||

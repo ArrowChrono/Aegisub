@@ -101,6 +101,7 @@ if(GTEST_FOUND)
         tests/tests/ass_project_garbage.cpp
         tests/tests/ass_style_resolution.cpp
         tests/tests/ass_style_parse.cpp
+        tests/tests/autosave_recovery.cpp
         tests/tests/audio.cpp
         tests/tests/audio_color_palette.cpp
         src/audio_colorscheme.cpp
@@ -171,6 +172,7 @@ if(GTEST_FOUND)
         src/ass_fixstyle_core.cpp
         src/ass_karaoke.cpp
         src/ass_io_core.cpp
+        src/autosave_recovery.cpp
         src/ass_time_projection.cpp
         src/ass_entry.cpp
         src/ass_file.cpp

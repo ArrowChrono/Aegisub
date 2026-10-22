@@ -879,6 +879,7 @@ set(AEGISUB_CORE_SOURCES
     # coupling root, pulling in export_fixstyle/export_framerate/auto4_base).
     src/ass_file.cpp
     src/project_save_references.cpp
+    src/autosave_recovery.cpp
     src/ass_file_app.cpp
     # ass_info_service.cpp stays with the executable while SubtitleFormat
     # registry and media-inspect services are still host-coupled.
