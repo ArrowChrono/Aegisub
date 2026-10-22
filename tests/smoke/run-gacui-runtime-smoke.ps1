@@ -527,6 +527,7 @@ try {
         'PASS WorkspaceAggregateExplicitProjectOverridesLinkedMediaAndRejectsBusyReplay',
         'PASS WorkspaceAggregateSubtitleAndDestinationCancelPreserveOwnerAndLoadIndependentMedia',
         'PASS WorkspaceAggregateFailedVideoSkipsDependentTimelineAndLoadsIndependentAudio',
+        'PASS WorkspacePendingSecondaryResourcesTeardownCancelsWorkerAndRejectsLateWork',
         'PASS WorkspaceCombinedPreferencesPreservesLiveDictionaryEngine',
         'PASS WorkspaceCombinedPreferencesApplyPreservesDraftAndPersistsEditableKeys',
         'PASS WorkspaceAppliedPreferencesVisualDragCommitsOneUndoRedo',

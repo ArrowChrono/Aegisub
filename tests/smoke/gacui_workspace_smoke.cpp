@@ -4,6 +4,7 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_info.h"
+#include "ass_io_core.h"
 #include "ass_style.h"
 #include "ass_attachment.h"
 #include "vector2d.h"
@@ -188,8 +189,7 @@ class MainQueue {
 	}
 
 	template <class Predicate>
-	void Until(Predicate&& done) {
-		auto deadline = Clock::now() + std::chrono::seconds(20);
+	void Until(Predicate&& done, Clock::time_point deadline = Clock::now() + std::chrono::seconds(20)) {
 		while (!done()) {
 			agi::dispatch::Thunk task;
 			{
@@ -907,6 +907,179 @@ class WorkspaceSmoke {
 		input.reset();
 		queue.Flush();
 		input_window->Close();
+	}
+
+	void PendingSecondaryResourcesTeardown() {
+		auto const old_linked = OPT_GET("App/Auto/Load Linked Files")->GetInt();
+		auto const old_auto_audio = OPT_GET("Video/Open Audio")->GetBool();
+		auto const old_secondary = OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool();
+		auto restore_options = agi::make_scope_exit([&] {
+			OPT_SET("App/Auto/Load Linked Files")->SetInt(old_linked);
+			OPT_SET("Video/Open Audio")->SetBool(old_auto_audio);
+			OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(old_secondary);
+		});
+		OPT_SET("App/Auto/Load Linked Files")->SetInt(0);
+		OPT_SET("Video/Open Audio")->SetBool(false);
+		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(true);
+		auto read = [](agi::fs::path const& path) {
+			std::ifstream source(path, std::ios::binary);
+			Require(static_cast<bool>(source), "Could not read a pending-secondary teardown artifact");
+			std::ostringstream bytes;
+			bytes << source.rdbuf();
+			Require(!source.bad(), "Pending-secondary teardown artifact read failed");
+			return bytes.str();
+		};
+		std::filesystem::copy_file("replacement.ass", "pending-secondary-teardown.ass", std::filesystem::copy_options::overwrite_existing);
+		std::filesystem::copy_file("workspace.y4m", "pending-secondary-teardown.y4m", std::filesystem::copy_options::overwrite_existing);
+		auto const primary_bytes = read("workspace.ass");
+		auto const secondary_bytes = read("pending-secondary-teardown.ass");
+		auto const video_bytes = read("pending-secondary-teardown.y4m");
+		auto const expected_video = std::filesystem::absolute("pending-secondary-teardown.y4m").lexically_normal();
+		struct ResourceGate {
+			std::mutex mutex;
+			std::condition_variable changed;
+			Clock::time_point deadline;
+			int entered = 0;
+			int exited = 0;
+			bool cancelled = false;
+			bool timed_out = false;
+			agi::fs::path path;
+		};
+		auto gate = std::make_shared<ResourceGate>();
+		auto factory_owner = std::make_shared<int>(0);
+		auto const weak_factory_owner = std::weak_ptr<int>(factory_owner);
+		aegisub::gacui::VideoSessionSourceFactory source_factory = [gate, factory_owner](auto const& request, agi::BackgroundRunner *runner, std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
+			Require(factory_owner && runner, "The resource worker lost its owned factory or progress runner");
+			auto exited = agi::make_scope_exit([&] {
+				std::scoped_lock lock(gate->mutex);
+				++gate->exited;
+			});
+			auto source = VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
+			Require(static_cast<bool>(source), "The gated resource did not construct its real video provider");
+			runner->Run([&](agi::ProgressSink *progress) {
+				progress->SetMessage("Pending-secondary resource teardown witness");
+				std::unique_lock lock(gate->mutex);
+				gate->path = request.path;
+				++gate->entered;
+				gate->changed.notify_all();
+				while (!progress->IsCancelled() && Clock::now() < gate->deadline)
+					gate->changed.wait_until(lock, std::min(gate->deadline, Clock::now() + std::chrono::milliseconds(5)));
+				gate->cancelled = progress->IsCancelled();
+				gate->timed_out = !gate->cancelled;
+				Require(gate->cancelled, "The pending resource did not receive teardown cancellation before its deadline");
+			});
+			return source;
+		};
+		factory_owner.reset();
+		agi::MRUManager recent("pending-secondary-teardown-mru.json", "{}");
+		recent.Add("Subtitle", "workspace.ass");
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore_mru = agi::make_scope_exit([&] { config::mru = previous_mru; });
+		SubtitleDocument input_document;
+		input_document.Load("workspace.ass");
+		aegisub::gacui::SubtitleLoader input_loader;
+		auto input_dialogs = std::make_shared<Dialogs>();
+		std::vector<std::string> input_errors;
+		auto input_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+		input_window->SetClientSize(Size(1000, 800));
+		auto input = std::make_unique<WorkspaceWindow>(*input_window, input_document, input_loader, input_dialogs, input_dialogs, [&](std::exception_ptr const& error) { input_errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{}, std::move(source_factory));
+		source_factory = {};
+		auto cleanup = agi::make_scope_exit([&] {
+			input_loader.CancelAndWait();
+			input.reset();
+			input_window.reset();
+		});
+		input_window->ShowWithOwner(window.get());
+		queue.Until([&] { return input->IsAutomationInitialized() && !input->GetAutomationSession()->Busy() && input->IsAssociatedMediaComplete(); });
+		Require(input_document.ApplyText("Dirty primary retained through pending secondary teardown Ω"), "Could not dirty the resource teardown owner");
+		input->Editor().GetTextEditor()->SetCaret(TextPos(0, 9), TextPos(0, 2));
+		input->Editor().GetStartEditor()->SetText(L"pending secondary timing draft");
+		auto snapshot = [&](agi::fs::path const& path) {
+			WriteAssFileForCore(input_document.ReadOnlyFile(), path, {}, "UTF-8",
+								AssWriteOptions{.write_project_garbage = true, .write_ui_state = true, .write_extradata = true});
+			return read(path);
+		};
+		auto const owner_snapshot = snapshot("pending-secondary-primary-before.ass");
+		auto const owner_path = input_document.Path();
+		auto const owner_revision = input_document.Revision();
+		auto const owner_committed = input_document.CommittedRevision();
+		auto const owner_active = input_document.ActiveRow();
+		auto const owner_anchor = input_document.AnchorRow();
+		auto const owner_rows = input_document.SelectedRows();
+		auto const owner_recent = *recent.Get("Subtitle");
+		auto retained = [&] {
+			Require(input_document.Path() == owner_path && input_document.Revision() == owner_revision &&
+						input_document.CommittedRevision() == owner_committed && input_document.IsModified() && input_document.CanUndo() && !input_document.CanRedo() &&
+						input_document.ActiveRow() == owner_active && input_document.AnchorRow() == owner_anchor && input_document.SelectedRows() == owner_rows &&
+						snapshot("pending-secondary-primary-after.ass") == owner_snapshot && *recent.Get("Subtitle") == owner_recent &&
+						read("workspace.ass") == primary_bytes && read("pending-secondary-teardown.ass") == secondary_bytes && read("pending-secondary-teardown.y4m") == video_bytes &&
+						input_dialogs->open_requests == 0 && input_dialogs->save_requests == 0 && input_dialogs->discard_requests == 0 && input_errors.empty(),
+					"Pending-secondary resource teardown changed primary contents/history/selection, MRU, source bytes or delivered a late error/prompt");
+		};
+		auto const deadline = Clock::now() + std::chrono::seconds(20);
+		gate->deadline = deadline;
+		input->OpenInputs({"pending-secondary-teardown.ass", "pending-secondary-teardown.y4m"});
+		auto *destination = input->GetInputDestinationDialog();
+		Require(destination && destination->IsOpen() && !input_window->GetEnabled(), "The teardown witness did not reach its owned subtitle destination choice");
+		auto const destination_handle = windows::GetWindowsForm(destination->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		destination->GetChoices()->SetSelected(1, true);
+		GuiEventArgs accepted(destination->GetAcceptButton()->GetBoundsComposition());
+		destination->GetAcceptButton()->Clicked.Execute(accepted);
+		while (IsWindow(destination_handle) && IsWindowVisible(destination_handle) && Clock::now() < deadline) {
+			MSG message{};
+			if (PeekMessageW(&message, destination_handle, WM_CLOSE, WM_CLOSE, PM_REMOVE))
+				DispatchMessageW(&message);
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*input_window);
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		Require(!IsWindow(destination_handle) || !IsWindowVisible(destination_handle), "The teardown destination choice exceeded its total deadline");
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*input_window);
+		queue.Until([&] { return !input_loader.IsLoading() && input->Video().Snapshot().opening; }, deadline);
+		{
+			std::unique_lock lock(gate->mutex);
+			Require(gate->changed.wait_until(lock, deadline, [&] { return gate->entered != 0; }), "The teardown resource factory did not enter before its total deadline");
+			Require(gate->entered == 1 && gate->exited == 0 && gate->path == expected_video && !gate->cancelled && !gate->timed_out,
+					"The teardown witness did not retain exactly one live resource operation");
+		}
+		Require(input->IsInputBusy() && !input->IsAssociatedMediaComplete() && input->Video().Snapshot().opening_path == expected_video &&
+					input_window->GetEnabled() && !input_loader.IsLoading() && !input->SecondarySubtitles().Document() && input->SecondarySubtitles().Snapshot().source_revision == 0 &&
+					input->Editor().HasDraft() && input->Editor().GetStartEditor()->GetText() == L"pending secondary timing draft" &&
+					input->Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 9) && input->Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 2),
+				"The live Resources phase lost its aggregate owner, published secondary subtitles early or changed the primary draft/caret");
+		retained();
+		auto const handle = windows::GetWindowsForm(input_window->GetNativeWindow())->GetWindowHandle();
+		Require(IsWindow(handle) && (GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES), "The teardown witness lost its owned native input host");
+		input.reset();
+		{
+			std::scoped_lock lock(gate->mutex);
+			Require(gate->entered == 1 && gate->cancelled && !gate->timed_out && gate->exited == 1 && Clock::now() < deadline,
+					"Workspace teardown did not cancel and join exactly one resource worker within its original deadline");
+		}
+		Require(weak_factory_owner.expired() && IsWindow(handle) && !(GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES),
+				"Workspace teardown retained a factory owner or its native drop registration");
+		queue.Flush();
+		retained();
+		Require(input_document.ApplyText("Borrowed owner remains editable after pending secondary teardown Ω"), "The borrowed primary did not survive pending resource teardown");
+		auto const edited_snapshot = snapshot("pending-secondary-edited-before.ass");
+		auto const edited_revision = input_document.Revision();
+		auto const edited_committed = input_document.CommittedRevision();
+		auto const edited_active = input_document.ActiveRow();
+		auto const edited_anchor = input_document.AnchorRow();
+		auto const edited_rows = input_document.SelectedRows();
+		queue.Flush();
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		queue.Flush();
+		Require(input_document.Path() == owner_path && edited_revision > owner_revision && input_document.Revision() == edited_revision &&
+					input_document.CommittedRevision() == edited_committed && input_document.ActiveRow() == edited_active &&
+					input_document.AnchorRow() == edited_anchor && input_document.SelectedRows() == edited_rows &&
+					snapshot("pending-secondary-edited-after.ass") == edited_snapshot &&
+					input_document.ActiveText() == "Borrowed owner remains editable after pending secondary teardown Ω" &&
+					input_errors.empty() && *recent.Get("Subtitle") == owner_recent && read("workspace.ass") == primary_bytes && read("pending-secondary-teardown.ass") == secondary_bytes,
+				"Late resource work or a detached document listener published after workspace destruction");
+		input_window.reset();
+		Require(!IsWindow(handle), "The pending resource teardown left its owned native window alive");
+		cleanup.release();
+		Pass("WorkspacePendingSecondaryResourcesTeardownCancelsWorkerAndRejectsLateWork");
 	}
 
 	void NativeFileDropOwnershipAndDelivery() {
@@ -5954,6 +6127,7 @@ class WorkspaceSmoke {
 			MainToolbarInventory();
 			OpenCombinedDocuments();
 			AggregateProjectInputs();
+			PendingSecondaryResourcesTeardown();
 			AppliedPreferencesVisualLifecycle();
 			PreferredEditorAreaHeight();
 			MainToolbarRegisteredRoutes();

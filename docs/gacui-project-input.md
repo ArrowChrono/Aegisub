@@ -162,7 +162,9 @@ Static test-quality review distinguishes additional verification limits: UTF-8
 BOM/UTF-16LE are executed classifier fixtures; UTF-16BE/UTF-32 branches are source
 reviewed only. The YUV workspace fixture does not advertise a real pending
 automatic scene-change job, so enabling that option does not certify its pending
-gate. Live aggregate resource-phase teardown is source-reviewed, while ordinary
+gate. The subsequent [detached/lifecycle acceptance](gacui-detached-secondary-lifecycle.md)
+executes live pending-secondary Resources teardown through a cooperative factory
+gate; private pending-document expiry itself remains source-reviewed. Ordinary
 shutdown and pre-show pending-startup destruction have separate component tests.
 
 ### Authorized project-only follow-ups
@@ -401,3 +403,7 @@ workflow and all other deliberate limits remain explicitly unverified.
 The subsequent [intake/viewer validation batch](gacui-intake-viewer-validation.md)
 closes the three excluded charset/Matroska/tools helper gates with new actual
 native results; it preserves these historical results and closed allowances.
+
+The later [detached-secondary and Resources lifecycle batch](gacui-detached-secondary-lifecycle.md)
+also closes those two previously unexecuted acceptance boundaries, with separate
+bounded results and retained failures; the historical totals above are unchanged.

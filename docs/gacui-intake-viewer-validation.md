@@ -115,3 +115,7 @@ can observe worker cancellation/join and absence of late publication, but not
 direct private pending-document weak-pointer expiry. Bitmap/embedded-secondary,
 sole-media CLI, multiple documents and recursive directories remain separate
 product batches, not requirements silently added to FILE-06.
+
+The subsequent [detached-secondary/lifecycle acceptance](gacui-detached-secondary-lifecycle.md)
+executes those two planned boundaries. This record's original results, exclusions
+and closed attempt allowance remain historical evidence, not rewritten passes.

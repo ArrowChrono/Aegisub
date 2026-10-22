@@ -112,8 +112,9 @@ A separately authorized corrected-fixture followup now passes the declared Windo
 The subsequent [shared-viewer intake acceptance](gacui-intake-viewer-validation.md)
 closes the previously excluded charset, Matroska and tools helper gates on the
 merged product: three CTests, thirty ordered cases and seven normal processes.
-It changes tests only; detached-secondary and live Resources teardown remain
-separate acceptance gaps, not missing ordinary FILE-06 input capabilities.
+It changes tests only. The later [detached-secondary/lifecycle acceptance](gacui-detached-secondary-lifecycle.md)
+closes actual dock/detach/timing/hide/show/native-close/re-detach presentation and
+cooperative pending-secondary Resources teardown, without adding input capabilities.
 
 ## Tools, dialogs, scripts and Export
 

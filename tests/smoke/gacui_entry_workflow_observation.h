@@ -212,6 +212,25 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		for (auto const& path : workspace.InputPaths())
 			input_paths.emplace_back(agi::fs::PathToString(path));
 		input_data["paths"] = std::move(input_paths);
+		auto bounds_data = [](Rect const& bounds) {
+			json::Object result;
+			result["x1"] = static_cast<json::Integer>(bounds.x1);
+			result["y1"] = static_cast<json::Integer>(bounds.y1);
+			result["x2"] = static_cast<json::Integer>(bounds.x2);
+			result["y2"] = static_cast<json::Integer>(bounds.y2);
+			return result;
+		};
+		auto ancestor_clip_bounds = [](auto *display) {
+			auto clip = display->GetGlobalBounds();
+			for (auto *ancestor = display->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
+				auto const bounds = ancestor->GetGlobalBounds();
+				clip.x1 = std::max(clip.x1, bounds.x1);
+				clip.y1 = std::max(clip.y1, bounds.y1);
+				clip.x2 = std::min(clip.x2, bounds.x2);
+				clip.y2 = std::min(clip.y2, bounds.y2);
+			}
+			return clip;
+		};
 		auto& secondary = workspace.SecondarySubtitles();
 		auto const secondary_state = secondary.Snapshot();
 		auto const secondary_surface = secondary.DebugSurfaceSnapshot();
@@ -230,6 +249,9 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		secondary_data["requested_frame"] = secondary_state.video.requested_frame;
 		secondary_data["drawn_frame_number"] = secondary_surface.drawn_frame_number;
 		secondary_data["drawn_revision"] = static_cast<json::Integer>(secondary_surface.drawn_revision);
+		auto *secondary_display = secondary.GetDisplayComposition();
+		secondary_data["display_bounds"] = bounds_data(secondary_display->GetGlobalBounds());
+		secondary_data["ancestor_clip_bounds"] = bounds_data(ancestor_clip_bounds(secondary_display));
 		auto& secondary_host = secondary.GetWindow();
 		auto *secondary_native = secondary_host.GetNativeWindow();
 		auto *secondary_form = secondary_native ? windows::GetWindowsForm(secondary_native) : nullptr;
@@ -309,24 +331,9 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		viewport["width"] = surface.viewport.width;
 		viewport["height"] = surface.viewport.height;
 		video_data["viewport"] = std::move(viewport);
-		auto bounds_data = [](Rect const& bounds) {
-			json::Object result;
-			result["x1"] = static_cast<json::Integer>(bounds.x1);
-			result["y1"] = static_cast<json::Integer>(bounds.y1);
-			result["x2"] = static_cast<json::Integer>(bounds.x2);
-			result["y2"] = static_cast<json::Integer>(bounds.y2);
-			return result;
-		};
 		auto *display = video.GetDisplayComposition();
-		auto clip = display->GetGlobalBounds();
-		video_data["display_bounds"] = bounds_data(clip);
-		for (auto *ancestor = display->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
-			auto const bounds = ancestor->GetGlobalBounds();
-			clip.x1 = std::max(clip.x1, bounds.x1);
-			clip.y1 = std::max(clip.y1, bounds.y1);
-			clip.x2 = std::min(clip.x2, bounds.x2);
-			clip.y2 = std::min(clip.y2, bounds.y2);
-		}
+		video_data["display_bounds"] = bounds_data(display->GetGlobalBounds());
+		auto clip = ancestor_clip_bounds(display);
 		video_data["ancestor_clip_bounds"] = bounds_data(clip);
 		auto& host = video.GetWindow();
 		auto *host_native = host.GetNativeWindow();

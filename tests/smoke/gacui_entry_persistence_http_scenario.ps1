@@ -463,13 +463,14 @@ function Entry-Stop {
     if($exit -ne 0) {throw 'Normal real-entry close returned a nonzero exit code.'}
     $session.Dispose();$script:session=$null;$script:base=$null
 }
-function Entry-NativePrompt($BeforeState,[string]$Title,[string]$ExpectedMessage,[string]$Artifact,[int[]]$Choices=@(),[int]$Choice=0,[scriptblock]$BeforeChoice=$null,[switch]$FollowedByPrompt,[ValidateRange(1,20)][int]$WaitSeconds=5) {
+function Entry-NativePrompt($BeforeState,[string]$Title,[string]$ExpectedMessage,[string]$Artifact,[int[]]$Choices=@(),[int]$Choice=0,[scriptblock]$BeforeChoice=$null,[switch]$FollowedByPrompt,[ValidateRange(1,20)][int]$WaitSeconds=5,[switch]$ExitsProcess) {
     if($Artifact -cnotmatch '^[A-Za-z][A-Za-z0-9-]+$' -or [string]::IsNullOrWhiteSpace($Title)) {throw 'Native prompt evidence requires a safe artifact identifier and an exact title.'}
+    if($ExitsProcess -and $FollowedByPrompt){throw 'An exiting native prompt cannot be followed by another prompt.'}
     if(($Choices.Count -eq 0 -and $Choice -ne 0) -or
         ($Choices.Count -gt 0 -and ($Choice -notin $Choices -or @($Choices | Sort-Object -Unique).Count -ne $Choices.Count -or @($Choices | Where-Object {$_ -le 0}).Count))) {throw 'Native prompt choice must identify one member of the exact expected button set.'}
     if($BeforeState.process_id -ne $session.Process.Id -or $session.ValidateOwnedWindow($BeforeState.hwnd) -ne $BeforeState.hwnd) {throw 'Native prompt baseline does not identify the current process main window.'}
     $proofPath=Join-Path $outputPath ($Artifact+'-native.json')
-    $proof=[ordered]@{process_id=$session.Process.Id;main_hwnd=$BeforeState.hwnd;expected_title=$Title;expected_message=$ExpectedMessage;expected_choices=@($Choices);requested_choice=$Choice;initial_wait_seconds=$WaitSeconds;windows=@();children=@();dialog=$null;uia=$null;message=$null;native_choices=@();choice_button=$null;before_choice_started=$false;before_choice_completed=$false;choice_queued=$false;dialog_closed=$false;followed_by_prompt=$FollowedByPrompt.IsPresent}
+    $proof=[ordered]@{process_id=$session.Process.Id;main_hwnd=$BeforeState.hwnd;expected_title=$Title;expected_message=$ExpectedMessage;expected_choices=@($Choices);requested_choice=$Choice;initial_wait_seconds=$WaitSeconds;windows=@();children=@();dialog=$null;uia=$null;message=$null;native_choices=@();choice_button=$null;before_choice_started=$false;before_choice_completed=$false;choice_queued=$false;dialog_closed=$false;followed_by_prompt=$FollowedByPrompt.IsPresent;exits_process=$ExitsProcess.IsPresent;process_exited=$false;exit_code=$null;owner_retired=$false;process_windows_retired=$false}
     $deadline=[Diagnostics.Stopwatch]::StartNew();$dialog=$null;$buttons=@()
     try {
         do {
@@ -525,18 +526,29 @@ function Entry-NativePrompt($BeforeState,[string]$Title,[string]$ExpectedMessage
         $proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM
         $deadline.Restart()
         do {
-            Check-Process
+            if($ExitsProcess -and $watch.Elapsed.TotalSeconds -ge $workerTimeout){throw ('Entry E2E exceeded its finite '+$workerTimeout+'-second worker deadline.')}
+            if($ExitsProcess -and $session.Process.HasExited) {
+                $proof.process_exited=$true;$proof.exit_code=[long]$session.Process.ExitCode
+                $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle));$proof.windows_after=$tops
+                $proof.dialog_closed=!@($tops|Where-Object {$_.Handle -eq $dialog.Handle -and $_.ProcessId -eq $session.Process.Id}).Count
+                $proof.owner_retired=!@($tops|Where-Object {$_.Handle -eq $BeforeState.hwnd -and $_.ProcessId -eq $session.Process.Id}).Count
+                $proof.process_windows_retired=!@($tops|Where-Object {$_.ProcessId -eq $session.Process.Id}).Count
+                if($proof.exit_code -ne 0 -or !$proof.dialog_closed -or !$proof.owner_retired -or !$proof.process_windows_retired){throw 'Terminal native prompt did not exit zero with its owned native windows retired.'}
+                return $proof
+            }
+            if(!$ExitsProcess){Check-Process}
             $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
             $proof.windows_after=$tops
             $proof.dialog_closed=!@($tops | Where-Object {$_.Handle -eq $dialog.Handle}).Count
             $owners=@($tops | Where-Object {$_.Handle -eq $BeforeState.hwnd -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'VczhWindow' -and $_.Visible})
             $next=@($tops | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Visible})
-            if($proof.dialog_closed -and $owners.Count -eq 1 -and ($FollowedByPrompt -or ($owners[0].Enabled -and !$next.Count))) {
+            if(!$ExitsProcess -and $proof.dialog_closed -and $owners.Count -eq 1 -and ($FollowedByPrompt -or ($owners[0].Enabled -and !$next.Count))) {
                 $proof.owner_after=$owners[0]
                 return $proof
             }
             Start-Sleep -Milliseconds 40
         } while($deadline.Elapsed.TotalSeconds -lt 5)
+        if($ExitsProcess){throw 'Terminal native prompt did not exit within five seconds.'}
         throw 'Native prompt choice did not restore its required main-window/modal state within five seconds.'
     } finally {$proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM}
 }

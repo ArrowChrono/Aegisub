@@ -44,8 +44,21 @@ function Grid-Wait([string]$Id,[scriptblock]$Condition={param($s) $true}) {
     do {$sample=Grid-Observe $Id;if(!$sample.state.document.loading -and (& $Condition $sample.state)) {return $sample}} while($deadline.Elapsed.TotalSeconds -lt 20)
     throw ('Grid workflow did not settle within twenty seconds: '+$Id)
 }
+function Grid-MainClient($Sample) {
+    $mainWindowId=[string]$Sample.tree.MainWindow.windowId
+    if($mainWindowId -cne $Sample.state.window_id){throw 'Main Controls do not belong to the observed window.'}
+    $mainHandle=$session.ValidateEntryWindow($mainWindowId)
+    if($mainHandle -ne $Sample.state.hwnd){throw 'Main Controls do not belong to the observed native HWND.'}
+    $mainClient=$session.OwnedClientBounds($mainHandle);$mainDpi=$session.OwnedWindowDpi($mainHandle)
+    if($mainDpi -le 0 -or $mainClient.Left -ne 0 -or $mainClient.Top -ne 0 -or $mainClient.Right -le 0 -or $mainClient.Bottom -le 0){throw 'Main native client or DPI is invalid.'}
+    return [pscustomobject]@{client=$mainClient;dpi=$mainDpi}
+}
+function Grid-InMainClient($Geometry,$Bounds) {
+    return $Bounds.x2 -gt $Bounds.x1 -and $Bounds.y2 -gt $Bounds.y1 -and $Bounds.x1 -ge 0 -and $Bounds.y1 -ge 0 -and
+        [long]$Bounds.x2*$Geometry.dpi -le [long]$Geometry.client.Right*96 -and [long]$Bounds.y2*$Geometry.dpi -le [long]$Geometry.client.Bottom*96
+}
 function Grid-NativeBodies($Sample,[string]$Text) {
-    $main=$Sample.tree.MainWindow;$field=$Sample.state.grid.fields.body.bounds;$client=$Sample.state.video.native_client_bounds
+    $main=$Sample.tree.MainWindow;$field=$Sample.state.grid.fields.body.bounds;$mainGeometry=Grid-MainClient $Sample
     if($main.windowId -cne $Sample.state.window_id){throw 'Body Controls do not belong to the observed main window.'}
     return @(Entry-Nodes $main|Where-Object {
         if(!$_.node.elementDocument){return $false}
@@ -53,7 +66,8 @@ function Grid-NativeBodies($Sample,[string]$Text) {
         if($viewers.Count -ne 1){return $false};$viewer=$viewers[0]
         foreach($axis in 'x1','y1','x2','y2'){if($viewer.bounds.$axis -ne $field.$axis){return $false}}
         if((Entry-BodyText $_.node) -cne $Text){return $false}
-        foreach($bounds in @($main.bounds,$client,$viewer.bounds)) {
+        if(!(Grid-InMainClient $mainGeometry $_.node.bounds) -or !(Grid-InMainClient $mainGeometry $viewer.bounds)){return $false}
+        foreach($bounds in @($main.bounds,$viewer.bounds)) {
             if(!(Entry-Visible $_.node ([pscustomobject]@{bounds=$bounds})) -or !(Entry-Visible $viewer ([pscustomobject]@{bounds=$bounds}))){return $false}
         }
         $_|Add-Member -NotePropertyName viewer -NotePropertyValue $viewer
@@ -127,8 +141,8 @@ function Grid-PreserveEditor($After,$Before) {
         [TimeSpan]::Parse($After.state.grid.fields.end.text,[Globalization.CultureInfo]::InvariantCulture) -ne [TimeSpan]::Parse($Before.state.grid.fields.end.text,[Globalization.CultureInfo]::InvariantCulture)) {throw 'A layout-only operation changed complete document/history, pending timing, bookmark or selection anchor.'}
 }
 function Grid-Target($Sample,$Bounds) {
-    $w=Entry-Window $Sample.tree;$b=$Bounds;$client=$Sample.state.video.native_client_bounds
-    if($b.x2 -le $b.x1 -or $b.y2 -le $b.y1 -or $b.x1 -lt 0 -or $b.y1 -lt 0 -or $b.x2 -gt $client.x2 -or $b.y2 -gt $client.y2) {throw 'Native grid input target is not fully inside the owned client.'}
+    $w=Entry-Window $Sample.tree;$b=$Bounds;$mainGeometry=Grid-MainClient $Sample
+    if(!(Grid-InMainClient $mainGeometry $b) -or !(Entry-Visible ([pscustomobject]@{bounds=$b}) $w)) {throw 'Native grid input target is not fully inside the owned client.'}
     return [pscustomobject]@{node=[pscustomobject]@{bounds=$b};window=$w}
 }
 function Grid-Focus($Sample,[int]$Row) {

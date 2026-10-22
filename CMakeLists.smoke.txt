@@ -2516,6 +2516,16 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         TIMEOUT 625 RUN_SERIAL TRUE
         LABELS "smoke;gacui;subtitle;project-input;native;persistence;windows"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    add_test(NAME gacui_entry_detached_secondary_http_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+            -Executable $<TARGET_FILE:AegisubGac>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-detached-secondary"
+            -Port 9039 -DetachedSecondaryWorkflow)
+    set_tests_properties(gacui_entry_detached_secondary_http_smoke PROPERTIES
+        TIMEOUT 625 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;subtitle;secondary;detached;native;lifecycle;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     add_test(NAME gacui_autosave_recovery_http_smoke
         COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
             -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"

@@ -77,6 +77,19 @@
 - Do not infer main-client geometry from video-host geometry after detachment.
   Host rebinding, resource settlement and a fresh actual paired draw are separate
   boundaries; source-reviewed cancellation is not executed teardown evidence.
+- Observe both panes' actual allocations and ancestor clipping, not just a shared
+  HWND and drawn flag. Hidden readiness, current visible presentation and glyph
+  appearance are distinct checks; rehosting may preserve content/upload revisions.
+- A dirty prompt can restore an owner or terminate it. Keep explicit terminal
+  expectations: verify the same native/UIA decision, then bounded zero exit and
+  window retirement without an alive-process check. Publish final case completion
+  only after the terminal/source/settings assertions, not at the pre-close capture.
+- For Resources teardown, gate actual worker entry after reader completion and
+  release cooperatively from the supplied cancellation sink: GUI destruction joins
+  that worker. Check no early publication, factory-owner release and exact primary
+  state across late queue/timer work; do not call factory expiry proof of a private
+  pending document's destruction.
 
 Evidence and limits: [project input](../../docs/gacui-project-input.md),
-[viewer intake validation](../../docs/gacui-intake-viewer-validation.md).
+[viewer intake validation](../../docs/gacui-intake-viewer-validation.md),
+[detached/lifecycle acceptance](../../docs/gacui-detached-secondary-lifecycle.md).
