@@ -245,6 +245,7 @@ class EditorWindow {
 	std::unique_ptr<StyleManagerDialog> style_manager_dialog;
 	std::unique_ptr<TextImportOptionsDialog> text_import_options;
 	std::unique_ptr<SingleChoiceDialog> load_choice;
+	std::unique_ptr<SingleChoiceDialog> input_choice;
 	std::unique_ptr<AutosaveRecoveryDialog> autosave_recovery_dialog;
 	std::unique_ptr<SubtitlePropertiesDialog> subtitle_properties_dialog;
 	std::unique_ptr<ExportDialog> export_dialog;
@@ -514,9 +515,11 @@ class EditorWindow {
 	void Open(bool choose_encoding = false);
 	void OpenAutosave();
 	void OpenPath(agi::fs::path path, bool choose_encoding = false);
+	void OpenPaths(std::vector<agi::fs::path> paths);
 	void OpenSubtitlesFromVideo(agi::fs::path path, std::function<bool()> source_current);
 	[[nodiscard]] TextImportOptionsDialog *GetTextImportOptionsDialog() const { return text_import_options.get(); }
 	[[nodiscard]] SingleChoiceDialog *GetLoadChoiceDialog() const { return load_choice.get(); }
+	[[nodiscard]] SingleChoiceDialog *GetInputChoiceDialog() const { return input_choice.get(); }
 	[[nodiscard]] AutosaveRecoveryDialog *GetAutosaveRecoveryDialog() const { return autosave_recovery_dialog.get(); }
 	void ShowAutosaveStatus(std::string const& message);
 	void SetDiscordStatusProvider(std::function<std::string()> provider);

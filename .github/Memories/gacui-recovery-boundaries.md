@@ -6,11 +6,13 @@
   the modal pending gate directly before forwarding an owned path to `OpenPath`,
   after lifetime/revision/path validation. TXT options and MicroDVD FPS still
   belong to ordinary intake.
-- Discover actual writer output, not only the old wx filter: periodic copies
-  are ASS; current Gac original-byte backups can be ASS/SRT/TTXT/TXT/SUB, with
-  source extension case preserved. Use bounded case-insensitive suffix matching,
-  retain actual names, and leave arbitrary original extensions out. Keep any wx
-  migration claim separate from a wx-independent catalog.
+- Distinguish discoverable copy formats from current writer eligibility. Periodic
+  copies are ASS; the bounded original-copy catalog recognizes ASS/SRT/TTXT/TXT/SUB.
+  Automatic original backup still requires the source writer's `CanSave`: TXT
+  always rejects direct save, and tagged MicroDVD can fail the inherited check.
+  A seeded recovery copy is not proof that its current writer emits it. Preserve
+  actual extension case with bounded case-insensitive suffix matching; leave
+  arbitrary extensions and wx migration claims outside the catalog contract.
 - Freeze a local resolver with current `?script` and absolute directory paths.
   Empty settings follow writer fallback; an open catalog is a snapshot, not a
   live directory watcher. Keep raw-basename grouping rather than guessing source

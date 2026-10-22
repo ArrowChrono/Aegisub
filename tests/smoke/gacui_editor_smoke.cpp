@@ -3091,6 +3091,329 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorExplicitSubEmbeddedHeaderAndOrdinaryBomIntakeKeepIndependentFpsAndEncodingPolicies");
 	}
 
+	void CompleteInputChoice(std::optional<int> selection, int cancel_mode = 0) {
+		auto *dialog = editor->GetInputChoiceDialog();
+		Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetOpening() && !loader.IsLoading(), "Dropped-path completion requires its owned pre-reader dialog");
+		PumpRecoveryCallbacks();
+		if (selection)
+			dialog->GetChoices()->SetSelected(*selection, true);
+		auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		if (cancel_mode == 1)
+			aegisub::gacui::smoke::OwnedKeyIo(*dialog->GetWindow()).Run(L"!KeyPress:Esc");
+		else if (cancel_mode == 2)
+			dialog->GetWindow()->Close();
+		else {
+			auto *button = selection ? dialog->GetAcceptButton() : dialog->GetCancelButton();
+			Require(button->GetEnabled(), "The requested dropped-path completion button is disabled");
+			GuiEventArgs event(button->GetBoundsComposition());
+			button->Clicked.Execute(event);
+		}
+		Require(editor->CommandsBlocked() && !loader.IsLoading() && !editor->RequestClose() && !editor->QueryCommand("subtitle/save").enabled,
+				"Pending dropped-path completion released its gate or allowed save, loading or shutdown");
+		editor->OpenPaths({"viewport.ass", "ui.ass"});
+		editor->OpenPath("viewport.ass");
+		Require(editor->GetInputChoiceDialog() == dialog && !loader.IsLoading(), "Competing intake replaced a pending dropped-path chooser");
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&message);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		PumpRecoveryCallbacks();
+		Require(!editor->GetInputChoiceDialog() || !editor->GetInputChoiceDialog()->IsOpen(), "Dropped-path completion retained its chooser transaction");
+	}
+
+	void EditorDroppedPathsChooseBeforeGuardAndRetainOwner() {
+		agi::Options options("drop-ui-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "drop-ui-profile");
+		agi::MRUManager recent("drop-ui-mru.json", "{}");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore = agi::make_scope_exit([&] { config::opt = previous_options; config::path = previous_paths; config::mru = previous_mru; });
+		auto const original_path = ui_document.Path();
+		std::filesystem::create_directories("drop-ui/first");
+		std::filesystem::create_directories("drop-ui/second");
+		WriteFixture("drop-ui/first/shared.ass");
+		WriteFixture("drop-ui/second/shared.ass");
+		auto second_bytes = ReadBytes("drop-ui/second/shared.ass");
+		second_bytes.replace(second_bytes.find("Editable 字幕 fixture"), std::string("Editable 字幕 fixture").size(), "Selected second dropped document");
+		{
+			std::ofstream out("drop-ui/second/shared.ass", std::ios::binary);
+			out << second_bytes;
+			Require(static_cast<bool>(out), "Could not write the dropped-path disambiguation witness");
+		}
+		auto const first = std::filesystem::absolute("drop-ui/first/shared.ass").lexically_normal();
+		auto const second = std::filesystem::absolute("drop-ui/second/shared.ass").lexically_normal();
+		auto const first_bytes = ReadBytes(first);
+		recent.Add("Subtitle", "drop-old.ass");
+		auto const requests = dialogs->open_requests;
+		auto const interactions = dialogs->interactions.size();
+		auto const initial_revision = ui_document.Revision();
+		editor->OpenPaths({});
+		Require(!loader.IsLoading() && !editor->CommandsBlocked() && ui_document.Revision() == initial_revision &&
+					dialogs->interactions.size() == interactions && dialogs->open_requests == requests && !editor->GetInputChoiceDialog(),
+				"Empty dropped paths changed the owner, invoked a picker or opened a chooser");
+		for (auto const& input : std::array<std::vector<agi::fs::path>, 2>{{{agi::fs::path{}}, {"drop-ui/first/shared.ass", agi::fs::path{}}}}) {
+			bool rejected = false;
+			try {
+				editor->OpenPaths(input);
+			}
+			catch (std::invalid_argument const&) {
+				rejected = true;
+			}
+			Require(rejected && !loader.IsLoading() && !editor->CommandsBlocked() && !editor->GetInputChoiceDialog() &&
+						ui_document.Revision() == initial_revision && dialogs->interactions.size() == interactions && dialogs->open_requests == requests &&
+						*recent.Get("Subtitle") == std::vector<agi::fs::path>{"drop-old.ass"},
+					"An empty dropped path became cwd or changed state before rejecting its invalid contract");
+		}
+		Pass("EditorDroppedPathsRejectEmptyElementBeforeIntake");
+		editor->OpenPaths({"drop-ui/first/shared.ass"});
+		Require(loader.IsLoading() && !editor->GetInputChoiceDialog(), "A single dropped path did not directly use ordinary OpenPath");
+		PumpInteractiveCompletion();
+		Require(ui_document.Path() == first && ui_document.CanSave() && !ui_document.IsModified() &&
+					recent.GetEntry("Subtitle", 0) == first,
+				"Single dropped path lost its owned absolute path, ordinary adoption or MRU policy");
+		Pass("EditorDroppedPathsEmptyAndSingleUseSharedOpenPolicy");
+
+		SetBody("Dropped paths retained dirty owner Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 9), TextPos(0, 2));
+		editor->GetStartEditor()->SetText(L"invalid dropped timing");
+		auto const owner_path = ui_document.Path();
+		auto const revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		auto const old_recent = *recent.Get("Subtitle");
+		std::vector<std::pair<int, std::string>> owned_rows;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			owned_rows.emplace_back(line.Id, line.GetEntryData());
+		options.Flush();
+		auto const initial_config = ReadBytes("drop-ui-options.json");
+		auto retained = [&] {
+			Require(ui_document.Path() == owner_path && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed &&
+						ui_document.IsModified() && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.ActiveRow() == active &&
+						ui_document.SelectedRows() == selected && editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid dropped timing" &&
+						editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 9) && editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 2),
+					"Unadopted dropped input changed the dirty owner, timing draft, native caret, selection or history");
+			RequireBookmark(ui_document, bookmark);
+			std::vector<std::pair<int, std::string>> actual;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				actual.emplace_back(line.Id, line.GetEntryData());
+			options.Flush();
+			Require(actual == owned_rows && *recent.Get("Subtitle") == old_recent && ReadBytes(first) == first_bytes && ReadBytes(second) == second_bytes &&
+						ReadBytes("drop-ui-options.json") == initial_config && dialogs->open_requests == requests,
+					"Unadopted dropped input changed row identities, MRU, full configuration, source bytes or filename picker count");
+		};
+		auto begin = [&] {
+			std::vector<agi::fs::path> input{"drop-ui/first/../first/shared.ass", "drop-ui/second/shared.ass", "drop-ui/first/shared.ass", "drop-ui/missing.unrecognized"};
+			editor->OpenPaths(input);
+			input.assign(2, "viewport.ass");
+			auto *dialog = editor->GetInputChoiceDialog();
+			Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetOpening() && editor->CommandsBlocked() && !window->GetEnabled() &&
+						!loader.IsLoading() && !editor->RequestClose() && !editor->QueryCommand("subtitle/open").enabled &&
+						!editor->QueryCommand("subtitle/open/autosave").enabled,
+					"Dropped paths did not retain their pre-reader chooser gate against competing commands and shutdown");
+			auto *choices = dialog->GetChoices();
+			Require(choices->GetItems().Count() == 4 && choices->GetSelectedItemIndex() == 0 && dialog->GetAcceptButton()->GetEnabled(),
+					"Dropped paths filtered, deduplicated or lost their default selection");
+			std::array<std::string, 4> const expected{"shared.ass — first", "shared.ass — second", "shared.ass — first", "missing.unrecognized"};
+			for (vl::vint index = 0; index < choices->GetItems().Count(); ++index)
+				Require(FromGac(choices->GetItems().Get(index)->GetText()) == expected[index],
+						"Dropped-path chooser lost filename-first compact labels, input order or shortest parent disambiguation");
+			return dialog;
+		};
+		auto verify_compact_labels = [&](std::vector<agi::fs::path> input, std::vector<std::string> const& expected) {
+			editor->OpenPaths(input);
+			input.assign(2, "viewport.ass");
+			auto *choice = editor->GetInputChoiceDialog();
+			Require(choice && choice->IsOpen() && !loader.IsLoading() && choice->GetChoices()->GetItems().Count() == static_cast<vl::vint>(expected.size()),
+					"Compact dropped-path witnesses did not open the complete pre-reader choice list");
+			for (vl::vint index = 0; index < choice->GetChoices()->GetItems().Count(); ++index)
+				Require(FromGac(choice->GetChoices()->GetItems().Get(index)->GetText()) == expected[index],
+						"Equal trailing parents did not use the shortest distinguishing suffix or preserve identical duplicate labels");
+			Require(dialogs->interactions.size() == interactions, "Compact dropped-path witnesses prompted for dirty changes before acceptance");
+			CompleteInputChoice(std::nullopt);
+			retained();
+		};
+		auto const first_suffix = agi::fs::PathToString(agi::fs::path("first") / "common");
+		auto const second_suffix = agi::fs::PathToString(agi::fs::path("second") / "common");
+		verify_compact_labels({"drop-ui/first/common/shared.ass", "drop-ui/second/common/shared.ass", "drop-ui/first/common/shared.ass", "drop-ui/unique.ass"},
+							  {"shared.ass — " + first_suffix, "shared.ass — " + second_suffix, "shared.ass — " + first_suffix, "unique.ass"});
+		auto alternate_root = first.root_path().native();
+		if (first.root_name().native().size() == 2 && first.root_name().native()[1] == L':') {
+			alternate_root.front() = alternate_root.front() == L'Q' ? L'R' : L'Q';
+			auto const same_parent = first.root_path() / "drop-label-root" / "common" / "shared.ass";
+			auto const foreign_parent = agi::fs::path(alternate_root) / "drop-label-root" / "common" / "shared.ass";
+			verify_compact_labels({same_parent, foreign_parent},
+								  {"shared.ass — " + agi::fs::PathToString(same_parent.parent_path()), "shared.ass — " + agi::fs::PathToString(foreign_parent.parent_path())});
+		}
+		auto *dialog = begin();
+		Require(dialogs->interactions.size() == interactions, "Dropped paths prompted for dirty changes before choosing a path");
+		retained();
+		Pass("EditorDroppedPathsOwnOrderedUnfilteredAbsoluteChoicesBeforeDirtyPrompt");
+		dialog->GetChoices()->SetSelected(0, false);
+		Require(!dialog->GetAcceptButton()->GetEnabled(), "Deselected dropped input left Accept enabled before deferred synchronization");
+		aegisub::gacui::smoke::OwnedKeyIo(*dialog->GetWindow()).Run(L"!KeyPress:Enter");
+		PumpRecoveryCallbacks();
+		Require(dialog->IsOpen() && dialog->GetWindow()->GetOpening() && !loader.IsLoading() && dialogs->interactions.size() == interactions,
+				"Return accepted an invalid dropped-path selection");
+		CompleteInputChoice(std::nullopt);
+		retained();
+		for (int mode : {1, 2}) {
+			begin();
+			CompleteInputChoice(std::nullopt, mode);
+			retained();
+			Require(!editor->CommandsBlocked() && !loader.IsLoading() && dialogs->interactions.size() == interactions,
+					"Dropped-path cancellation, Escape or window close reached dirty decision or retained the gate");
+		}
+		Pass("EditorDroppedPathsInvalidSelectionCancelEscapeAndCloseRetainDirtyOwner");
+
+		begin();
+		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+		CompleteInputChoice(1);
+		retained();
+		Require(!loader.IsLoading() && !editor->CommandsBlocked() && dialogs->interactions.size() == interactions + 1 && dialogs->decisions.empty(),
+				"Chosen dropped path bypassed ordinary dirty Cancel");
+		auto const errors_before = errors.size();
+		begin();
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		CompleteInputChoice(3);
+		Require(loader.IsLoading(), "Accepted unrecognized dropped path was filtered instead of reaching the shared reader");
+		PumpInteractiveCompletion();
+		retained();
+		Require(errors.size() == errors_before + 1 && !errors.back().empty(), "Dropped reader failure did not report exactly once");
+		begin();
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		CompleteInputChoice(1);
+		WaitForCompletionPost();
+		editor->CancelLoad();
+		PumpInteractiveCompletion();
+		retained();
+		Require(errors.size() == errors_before + 1 && !editor->CommandsBlocked(), "Cancelled dropped worker reported an error or retained its owner gate");
+		Pass("EditorDroppedPathsDirtyCancelFailureAndWorkerCancelRetainOwner");
+
+		begin();
+		Require(ui_document.ApplyText("Newer owner while dropped chooser is pending"), "Could not construct a newer dropped-input owner revision");
+		auto const newer_revision = ui_document.Revision();
+		auto const newer_interactions = dialogs->interactions.size();
+		CompleteInputChoice(1);
+		Require(!loader.IsLoading() && !editor->CommandsBlocked() && ui_document.Revision() == newer_revision &&
+					ui_document.ActiveText() == "Newer owner while dropped chooser is pending" && *recent.Get("Subtitle") == old_recent &&
+					dialogs->interactions.size() == newer_interactions && errors.size() == errors_before + 1,
+				"Stale dropped selection reached dirty prompt, loaded a replacement or overwrote a newer owner");
+		Pass("EditorDroppedPathsRejectStaleDocumentSelectionBeforeDirtyHandoff");
+		begin();
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		CompleteInputChoice(1);
+		Require(ui_document.Revision() == newer_revision && ui_document.Path() == owner_path && loader.IsLoading(),
+				"Accepted dropped input published before the shared worker adoption boundary");
+		PumpInteractiveCompletion();
+		Require(ui_document.Path() == second && ui_document.ReadOnlyFile()->GetScriptInfo("Title") == "Selected second dropped document" &&
+					ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !editor->HasDraft() &&
+					recent.GetEntry("Subtitle", 0) == second && ReadBytes(first) == first_bytes && ReadBytes(second) == second_bytes,
+				"Dropped chooser did not adopt only its exact selected path through ordinary history, backup and MRU policies");
+		editor->OpenPath(original_path);
+		PumpInteractiveCompletion();
+	}
+
+	void EditorDroppedPathsFormatChoicesUseSharedOwnedPolicies() {
+		agi::Options options("drop-format-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		std::istringstream fixture_defaults{TxtOptionsDefaults};
+		options.ConfigNext(fixture_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "drop-format-profile");
+		agi::MRUManager recent("drop-format-mru.json", "{}");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		agi::vfr::Framerate video(20.);
+		auto restore = agi::make_scope_exit([&] { editor->SetTimecodesCallback({}); config::opt = previous_options; config::path = previous_paths; config::mru = previous_mru; });
+		auto const original_path = ui_document.Path();
+		WriteTxtFixture("drop-ui/text.txt");
+		WriteMicroDvdFixture("drop-ui/timing.sub", false);
+		auto const text = std::filesystem::absolute("drop-ui/text.txt").lexically_normal();
+		auto const sub = std::filesystem::absolute("drop-ui/timing.sub").lexically_normal();
+		auto const text_bytes = ReadBytes(text), sub_bytes = ReadBytes(sub);
+		auto choose = [&](agi::fs::path const& path) {
+			editor->OpenPaths({"drop-ui/first/shared.ass", path});
+			Require(editor->GetInputChoiceDialog() && !loader.IsLoading(), "Format-specific dropped input bypassed its path selection stage");
+			CompleteInputChoice(1);
+		};
+		SetBody("TXT dropped dirty owner Ω😀");
+		editor->GetStartEditor()->SetText(L"invalid dropped TXT timing");
+		auto const old_revision = ui_document.Revision();
+		auto const old_recent = *recent.Get("Subtitle");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		choose(text);
+		auto *txt = editor->GetTextImportOptionsDialog();
+		Require(txt && txt->IsOpen() && !loader.IsLoading() && txt->GetActorSeparator()->GetText() == L":" &&
+					txt->GetCommentStarter()->GetText() == L"#" && !txt->GetIncludeBlank()->GetSelected(),
+				"Chosen dropped TXT did not enter ordinary pre-worker import options");
+		txt->GetActorSeparator()->LoadTextAndClearUndoRedo(L"=");
+		txt->GetIncludeBlank()->SetSelected(true);
+		CompleteTxtOptions(false);
+		Require(ui_document.Path() == original_path && ui_document.Revision() == old_revision && ui_document.IsModified() && ui_document.CanUndo() &&
+					editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid dropped TXT timing" && *recent.Get("Subtitle") == old_recent &&
+					OPT_GET("Tool/Import/Text/Actor Separator")->GetString() == ":" && !OPT_GET("Tool/Import/Text/Include Blank")->GetBool(),
+				"Dropped TXT options Cancel changed its dirty owner, MRU or unaccepted shared defaults");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		choose(text);
+		txt = editor->GetTextImportOptionsDialog();
+		txt->GetActorSeparator()->LoadTextAndClearUndoRedo(L"=");
+		txt->GetCommentStarter()->LoadTextAndClearUndoRedo(L"//");
+		txt->GetIncludeBlank()->SetSelected(true);
+		CompleteTxtOptions(true);
+		Require(ui_document.Revision() == old_revision && loader.IsLoading() && OPT_GET("Tool/Import/Text/Actor Separator")->GetString() == "=" &&
+					OPT_GET("Tool/Import/Text/Comment Starter")->GetString() == "//" && OPT_GET("Tool/Import/Text/Include Blank")->GetBool(),
+				"Dropped TXT accepted settings failed to persist before its deferred worker publication");
+		OPT_SET("Subtitle/Default Resolution/Width")->SetInt(1920);
+		OPT_SET("Subtitle/Default Resolution/Height")->SetInt(1080);
+		PumpInteractiveCompletion();
+		RequireTxtRows(*ui_document.ReadOnlyFile(), true);
+		Require(ui_document.Path() == text && !ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !editor->HasDraft() &&
+					ui_document.ReadOnlyFile()->GetScriptInfoAsInt("PlayResX") == 640 && ui_document.ReadOnlyFile()->GetScriptInfoAsInt("PlayResY") == 480 &&
+					recent.GetEntry("Subtitle", 0) == text && ReadBytes(text) == text_bytes,
+				"Dropped TXT did not adopt its owned resolution/options snapshot and ordinary conversion-only owner");
+		Pass("EditorDroppedPathsTxtSelectionUsesOwnedOptionsAndSharedAdoption");
+
+		SetBody("MicroDVD dropped dirty owner Ω😀");
+		editor->GetStartEditor()->SetText(L"invalid dropped FPS timing");
+		auto const fps_revision = ui_document.Revision();
+		auto const fps_recent = *recent.Get("Subtitle");
+		editor->SetTimecodesCallback([&] { return &video; });
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		choose(sub);
+		PumpLoadChoiceOpen();
+		Require(editor->GetLoadChoiceDialog()->GetChoices()->GetItems().Get(0)->GetText() == L"From video (20)",
+				"Dropped MicroDVD skipped the ordinary current-video FPS policy");
+		CompleteLoadChoice(std::nullopt);
+		PumpInteractiveCompletion();
+		Require(ui_document.Path() == text && ui_document.Revision() == fps_revision && ui_document.IsModified() && ui_document.CanUndo() &&
+					editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid dropped FPS timing" && *recent.Get("Subtitle") == fps_recent &&
+					ReadBytes(sub) == sub_bytes,
+				"Dropped FPS cancellation published an empty owner or lost its dirty draft, MRU or source bytes");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		choose(sub);
+		PumpLoadChoiceOpen();
+		video = agi::vfr::Framerate(30.);
+		CompleteLoadChoice(0);
+		Require(ui_document.Revision() == fps_revision && ui_document.Path() == text && loader.IsLoading(),
+				"Dropped FPS accepted before its existing worker publication boundary");
+		PumpInteractiveCompletion();
+		RequireMicroDvdRows(*ui_document.ReadOnlyFile(), {1225, 2475, 3725}, {2475, 3725, 4975});
+		Require(ui_document.Path() == sub && !ui_document.CanSave() && !ui_document.IsModified() && !ui_document.CanUndo() && !editor->HasDraft() &&
+					recent.GetEntry("Subtitle", 0) == sub && ReadBytes(sub) == sub_bytes && ReadBytes(text) == text_bytes && dialogs->decisions.empty(),
+				"Dropped FPS did not adopt its captured video snapshot, conversion-only owner and selected-path MRU");
+		Pass("EditorDroppedPathsMicroDvdSelectionUsesOwnedFpsAndSharedAdoption");
+		editor->SetTimecodesCallback({});
+		editor->OpenPath(original_path);
+		PumpInteractiveCompletion();
+	}
+
 	void EditorAutosaveCommandOpensOwnedRecoveryWithoutFilenamePicker() {
 		agi::Options options("recovery-command-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
 		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
@@ -5779,6 +6102,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorCharsetCommandPickerCancelDoesNotLoad();
 				EditorExplicitTxtCharsetPrecedesOptionsAndWorker();
 				EditorExplicitSubCharsetPrecedesOwnedFpsAndHeaderImport();
+				EditorDroppedPathsChooseBeforeGuardAndRetainOwner();
+				EditorDroppedPathsFormatChoicesUseSharedOwnedPolicies();
 				EditorAutosaveCommandOpensOwnedRecoveryWithoutFilenamePicker();
 				EditorRecoveryCatalogSelectionAndGuardedFormatHandoffs();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();

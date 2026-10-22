@@ -23,9 +23,14 @@ it.
 | Recovered ASS | `?user/recovered` | `.ass` |
 
 The new catalog is wx-independent; the wx picker is not migrated by this batch.
-Gac intentionally includes the bounded non-ASS original copies produced by its
-current writer, closing the old ASS-only discovery gap. SSA and Matroska do not
-produce ordinary original backups. Arbitrary `.ORIGINAL.*` files are not added.
+Gac recognizes bounded non-ASS original-copy formats accepted by its ordinary
+readers, closing the old ASS-only discovery gap. Recognition is not a claim that
+every current writer creates such a copy: ordinary backup creation separately
+requires the source writer's `CanSave`. TXT always rejects direct save, and a
+MicroDVD document containing ASS override tags also fails the inherited writer
+check. Such catalog fixtures prove discovery/adoption, not automatic production.
+SSA and Matroska are explicitly excluded from ordinary original backups.
+Arbitrary `.ORIGINAL.*` files are not added.
 Suffix comparison is ASCII case-insensitive because source extension case is
 preserved by the backup writer; actual filename and path case are retained.
 

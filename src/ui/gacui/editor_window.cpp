@@ -1576,6 +1576,7 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 EditorWindow::~EditorWindow() {
 	loader.Cancel();
 	activation.Deactivate();
+	input_choice.reset();
 	autosave_recovery_dialog.reset();
 	load_choice.reset();
 	text_import_options.reset();
@@ -3488,6 +3489,72 @@ void EditorWindow::OpenAutosave() {
 	RefreshState(false);
 }
 
+void EditorWindow::OpenPaths(std::vector<agi::fs::path> paths) {
+	if (paths.empty() || loader.IsLoading() || CommandsBlocked())
+		return;
+	for (auto& path : paths) {
+		if (path.empty())
+			throw std::invalid_argument(_("Cannot open an empty subtitle file path."));
+		path = std::filesystem::absolute(path).lexically_normal();
+	}
+	if (paths.size() == 1) {
+		OpenPath(std::move(paths.front()));
+		return;
+	}
+	auto const revision = document.Revision();
+	auto const previous_path = document.Path();
+	agi::SingleChoiceInteractionRequest request;
+	request.title = _("Open subtitle file");
+	request.message = _("Select one subtitle file to open. Other files will not be opened.");
+	request.default_choice = 0;
+	request.choices.reserve(paths.size());
+	auto parent_suffix = [](agi::fs::path const& path, std::size_t depth) {
+		auto const parent = path.parent_path();
+		agi::fs::path suffix;
+		for (auto component = parent.end(); depth && component != parent.begin(); --depth) {
+			--component;
+			suffix = suffix.empty() ? *component : *component / suffix;
+		}
+		return suffix;
+	};
+	for (auto const& path : paths) {
+		auto const name = path.filename();
+		auto label = agi::fs::PathToString(name.empty() ? path : name);
+		auto same_name = [&](auto const& other) { return other != path && other.filename() == name; };
+		if (!name.empty() && std::ranges::any_of(paths, same_name)) {
+			auto const parent = path.parent_path();
+			agi::fs::path suffix;
+			std::size_t depth = 0;
+			for (auto component = parent.end(); component != parent.begin();) {
+				--component;
+				suffix = parent_suffix(path, ++depth);
+				if (std::ranges::none_of(paths, [&](auto const& other) { return same_name(other) && parent_suffix(other, depth) == suffix; }))
+					break;
+			}
+			label += " — " + agi::fs::PathToString(suffix);
+		}
+		request.choices.push_back(std::move(label));
+	}
+	try {
+		input_choice = std::make_unique<SingleChoiceDialog>(request, [this, paths = std::move(paths), revision, previous_path, weak = activation.GetLifetime()](std::optional<int> selection) mutable {
+			if (weak.expired())
+				return;
+			RunAction([&] {
+				if (selection && *selection >= 0 && std::cmp_less(*selection, paths.size()) &&
+					document.Revision() == revision && document.Path() == previous_path && !loader.IsLoading())
+					OpenPath(std::move(paths[*selection]));
+				RefreshState(false);
+			});
+		});
+		input_choice->Show(window);
+	}
+	catch (...) {
+		input_choice.reset();
+		throw;
+	}
+	RefreshState(false);
+}
+
 void EditorWindow::OpenPath(agi::fs::path path, bool choose_encoding) {
 	if (path.empty() || loader.IsLoading() || CommandsBlocked() || !ConfirmDiscardChanges())
 		return;
@@ -3742,7 +3809,7 @@ void EditorWindow::CancelLoad() {
 bool EditorWindow::RequestClose() {
 	// A posted close is possible even when a modal dialog disables this owner.
 	// Do not join producers which could be waiting for the modal UI to finish.
-	if (!window.GetEnabled() || (paste_over_dialog && paste_over_dialog->IsOpen()) || (text_import_options && text_import_options->IsOpen()) || (load_choice && load_choice->IsOpen()) || (autosave_recovery_dialog && autosave_recovery_dialog->IsOpen()))
+	if (!window.GetEnabled() || (paste_over_dialog && paste_over_dialog->IsOpen()) || (text_import_options && text_import_options->IsOpen()) || (load_choice && load_choice->IsOpen()) || (input_choice && input_choice->IsOpen()) || (autosave_recovery_dialog && autosave_recovery_dialog->IsOpen()))
 		return false;
 	// Native prompts pump messages. Stop the reader first so no successful
 	// completion can replace the document while the close prompt is visible.
@@ -4096,6 +4163,7 @@ bool EditorWindow::CommandsBlocked() const {
 	return !activation.IsActive() || !window.GetEnabled() || (external_commands_blocked && external_commands_blocked()) ||
 		   (text_import_options && text_import_options->IsOpen()) ||
 		   (load_choice && load_choice->IsOpen()) ||
+		   (input_choice && input_choice->IsOpen()) ||
 		   (autosave_recovery_dialog && autosave_recovery_dialog->IsOpen()) ||
 		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||

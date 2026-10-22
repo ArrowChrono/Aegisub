@@ -6,6 +6,7 @@
 #include "discord_presence_session.h"
 #include "periodic_autosave.h"
 #include "external_file_changes.h"
+#include "native_file_drop.h"
 #include "styling_assistant_dialog.h"
 #include "align_to_video_dialog.h"
 #include "align_video_fade.h"
@@ -495,6 +496,10 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		this->document.Adopt(std::move(loaded), policy == SubtitleAdoptionPolicy::ExternalReload);
 	});
 	external_file_changes = std::make_unique<ExternalFileChanges>(document, GetUiTimerHost(), timeline_interactions, [this] { return editor->ReadyForExternalFilePrompt() && !timeline_pending && !timeline_loading && !associated_files; }, [this] { return editor->HasExternalReloadEdits(); }, [this] { editor->ReloadExternalFile(); }, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
+	native_file_drop = std::make_unique<NativeFileDropTarget>(window, [this, weak = timeline_activation.GetLifetime()](std::vector<agi::fs::path> paths) {
+		if (weak.expired() || !automation_initialized || editor->CommandsBlocked())
+			return;
+		editor->OpenPaths(std::move(paths)); }, this->report_error);
 }
 
 void WorkspaceWindow::QueueAutomationInitialize() {
@@ -772,6 +777,7 @@ std::string WorkspaceWindow::GetDiscordStatus() const {
 }
 
 WorkspaceWindow::~WorkspaceWindow() {
+	native_file_drop.reset();
 	video->SetVisualEditCallbacks({}, {});
 	editor->SetDiscordStatusProvider({});
 	discord_presence->Shutdown();

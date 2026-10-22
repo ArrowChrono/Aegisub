@@ -339,6 +339,7 @@ add_library(aegisub_gacui_video_surface STATIC
     video_window_aspect.cpp
     video_details_dialog.cpp
     workspace_window.cpp
+    native_file_drop.cpp
     workspace_video_properties.cpp
     workspace_layout.cpp
     workspace_media_commands.cpp

@@ -21,6 +21,7 @@
 #include "options.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/editor_window.h"
+#include "ui/gacui/native_file_drop.h"
 #include "ui/gacui/style_manager_dialog.h"
 #include "ui/gacui/style_editor_dialog.h"
 #include "ui/gacui/subtitle_document.h"
@@ -46,6 +47,8 @@
 
 #include <d2d1_1.h>
 #include <d3d11.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <wrl/client.h>
 
 #include <GacUI.h>
@@ -56,6 +59,7 @@
 #include <condition_variable>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <filesystem>
@@ -70,6 +74,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -479,6 +484,28 @@ class WorkspaceSmoke {
 			   << std::flush;
 	}
 
+	static HDROP MakeNativeFileDrop(std::vector<std::wstring> const& paths) {
+		std::wstring names;
+		for (auto const& path : paths) {
+			names += path;
+			names.push_back(L'\0');
+		}
+		names.push_back(L'\0');
+		if (paths.empty())
+			names.push_back(L'\0');
+		auto memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + names.size() * sizeof(wchar_t));
+		Require(memory != nullptr, "Could not allocate a native drop payload");
+		auto release = agi::make_scope_exit([&] { GlobalFree(memory); });
+		auto *drop = static_cast<DROPFILES *>(GlobalLock(memory));
+		Require(drop != nullptr, "Could not lock a native drop payload");
+		drop->pFiles = sizeof(DROPFILES);
+		drop->fWide = TRUE;
+		std::memcpy(reinterpret_cast<unsigned char *>(drop) + sizeof(DROPFILES), names.data(), names.size() * sizeof(wchar_t));
+		GlobalUnlock(memory);
+		release.release();
+		return reinterpret_cast<HDROP>(memory);
+	}
+
 	void PendingStartupRejectsCompetingInputsAndPreShowDestruction() {
 		agi::MRUManager recent("startup-pending-mru.json", "{}");
 		recent.Add("Subtitle", "workspace.ass");
@@ -500,17 +527,130 @@ class WorkspaceSmoke {
 			pending.Editor().Open();
 			pending.Editor().OpenPath("competing-startup.ass");
 			Require(pending.MediaCommands().Execute("recent/subtitle/0"), "A blocked indexed startup competitor was not consumed");
-			Require(pending_dialogs->open_requests == 0 && pending_dialogs->discard_requests == 0 && !pending_loader.IsLoading() &&
+			auto const handle = windows::GetWindowsForm(pending_window->GetNativeWindow())->GetWindowHandle();
+			Require(IsWindow(handle) && (GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES),
+					"The pre-show pending workspace has no registered native drop host");
+			auto const drop = MakeNativeFileDrop({L"drop/\u5b57\u5e55 \U0001F3AC.ass", L"drop/competing-startup.ass"});
+			SendMessageW(handle, WM_DROPFILES, reinterpret_cast<WPARAM>(drop), 0);
+			Require(GlobalFlags(reinterpret_cast<HGLOBAL>(drop)) == GMEM_INVALID_HANDLE,
+					"A blocked pre-show native drop retained its transferred payload");
+			Require(!pending.Editor().GetInputChoiceDialog() && pending_dialogs->open_requests == 0 && pending_dialogs->discard_requests == 0 &&
+						!pending_loader.IsLoading() && errors.size() == error_count &&
 						!pending_document.HasDocument() && pending_document.Path().empty() && pending_document.Revision() == revision &&
 						*recent.Get("Subtitle") == std::vector<agi::fs::path>{"workspace.ass"},
-					"A pending startup competitor opened a picker, started a loader or changed document/MRU state");
+					"A pending startup competitor opened a picker or input choice, started a loader or changed document/MRU state");
 		}
 		queue.Flush();
 		Require(!pending_loader.IsLoading() && !pending_document.HasDocument() && pending_document.Path().empty() &&
 					pending_document.Revision() == revision && errors.size() == error_count && pending_dialogs->open_requests == 0 &&
+					pending_dialogs->discard_requests == 0 &&
 					*recent.Get("Subtitle") == std::vector<agi::fs::path>{"workspace.ass"},
 				"Pre-show workspace destruction delivered its pending startup or queued callbacks into the former host");
 		Pass("WorkspacePendingStartupRejectsCompetingInputsAndPreShowDestruction");
+	}
+
+	void NativeFileDropOwnershipAndDelivery() {
+		using aegisub::gacui::NativeFileDropTarget;
+		static_assert(!std::is_copy_constructible_v<NativeFileDropTarget> && !std::is_copy_assignable_v<NativeFileDropTarget>);
+		auto host = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+		auto const handle = windows::GetWindowsForm(host->GetNativeWindow())->GetWindowHandle();
+		Require(IsWindow(handle) && !(GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES),
+				"The isolated native drop host is missing or already registered");
+		std::vector<std::vector<agi::fs::path>> deliveries;
+		std::vector<std::string> drop_errors;
+		std::vector<bool> released_before_delivery;
+		std::vector<bool> released_before_error;
+		HDROP in_flight = nullptr;
+		bool throw_from_delivery = false;
+		{
+			NativeFileDropTarget target(*host, [&](std::vector<agi::fs::path> paths) {
+				released_before_delivery.push_back(GlobalFlags(reinterpret_cast<HGLOBAL>(in_flight)) == GMEM_INVALID_HANDLE);
+				deliveries.push_back(std::move(paths));
+				if (throw_from_delivery)
+					throw std::runtime_error("native-drop-callback-failure"); }, [&](std::exception_ptr const& error) {
+				released_before_error.push_back(GlobalFlags(reinterpret_cast<HGLOBAL>(in_flight)) == GMEM_INVALID_HANDLE);
+				drop_errors.push_back(Describe(error)); });
+			Require(GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES, "The live adapter did not accept native file drops");
+			std::vector<std::wstring> const names{
+				L"drop/\u5b57\u5e55 \U0001F3AC.ass", L"drop/audio \u00e9.wav", L"drop/\u5b57\u5e55 \U0001F3AC.ass", L"drop/" + std::wstring(360, L'x') + L".mkv"};
+			in_flight = MakeNativeFileDrop(names);
+			SendMessageW(handle, WM_DROPFILES, reinterpret_cast<WPARAM>(in_flight), 0);
+			std::vector<agi::fs::path> expected;
+			expected.reserve(names.size());
+			for (auto const& name : names)
+				expected.emplace_back(name);
+			Require(deliveries == std::vector<std::vector<agi::fs::path>>{expected} && drop_errors.empty() &&
+						released_before_delivery == std::vector<bool>{true},
+					"Native drop delivery lost Unicode, order, duplicates, long filenames or payload ownership");
+			Pass("NativeFileDropUnicodeOrderDuplicatesAndReleaseBeforeDelivery");
+
+			in_flight = MakeNativeFileDrop({});
+			SendMessageW(handle, WM_DROPFILES, reinterpret_cast<WPARAM>(in_flight), 0);
+			Require(deliveries.size() == 2 && deliveries.back().empty() && drop_errors.empty() &&
+						released_before_delivery == std::vector<bool>({true, true}),
+					"An empty native drop was not delivered exactly once as an owned empty list");
+			Pass("NativeFileDropEmptyPayloadDeliveredAndReleased");
+
+			throw_from_delivery = true;
+			in_flight = MakeNativeFileDrop({L"drop/callback-error.ass"});
+			SendMessageW(handle, WM_DROPFILES, reinterpret_cast<WPARAM>(in_flight), 0);
+			Require(deliveries.size() == 3 && deliveries.back() == std::vector<agi::fs::path>{"drop/callback-error.ass"} &&
+						drop_errors == std::vector<std::string>{"native-drop-callback-failure"} &&
+						released_before_delivery == std::vector<bool>({true, true, true}) && released_before_error == std::vector<bool>{true},
+					"A native drop callback failure escaped, was suppressed, or reached the reporter before payload release");
+			Pass("NativeFileDropCallbackFailureReportedAfterRelease");
+		}
+		Require(!(GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES), "Adapter destruction left native drops registered");
+		SendMessageW(handle, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"native-drop-detached"));
+		std::array<wchar_t, 64> title{};
+		GetWindowTextW(handle, title.data(), static_cast<int>(title.size()));
+		Require(std::wstring(title.data()) == L"native-drop-detached" && deliveries.size() == 3 && drop_errors.size() == 1,
+				"Detached native forwarding damaged the live host or invoked an unbound callback");
+		throw_from_delivery = false;
+		{
+			auto target = std::make_unique<NativeFileDropTarget>(*host, [&](std::vector<agi::fs::path> paths) { deliveries.push_back(std::move(paths)); }, [&](std::exception_ptr const& error) { drop_errors.push_back(Describe(error)); });
+			Require(GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES, "The adapter could not rebind its former native host");
+			in_flight = MakeNativeFileDrop({L"drop/rebound.ass"});
+			SendMessageW(handle, WM_DROPFILES, reinterpret_cast<WPARAM>(in_flight), 0);
+			Require(deliveries.size() == 4 && deliveries.back() == std::vector<agi::fs::path>{"drop/rebound.ass"} && drop_errors.size() == 1,
+					"Rebinding delivered to the old callback or duplicated a native payload");
+			host.reset();
+			Require(!IsWindow(handle), "Destroying the drop host did not destroy its native window");
+			target.reset();
+			Require(deliveries.size() == 4 && drop_errors.size() == 1, "Native host destruction invoked an obsolete drop callback or reporter");
+		}
+		{
+			auto reentrant_host = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+			auto const reentrant_handle = windows::GetWindowsForm(reentrant_host->GetNativeWindow())->GetWindowHandle();
+			std::vector<std::vector<agi::fs::path>> reentrant_deliveries;
+			std::vector<std::string> reentrant_errors;
+			bool released_before_reentrant_delivery = false;
+			bool released_before_reentrant_error = false;
+			bool detached_inside_delivery = false;
+			std::unique_ptr<NativeFileDropTarget> target;
+			target = std::make_unique<NativeFileDropTarget>(*reentrant_host, [&](std::vector<agi::fs::path> paths) {
+				released_before_reentrant_delivery = GlobalFlags(reinterpret_cast<HGLOBAL>(in_flight)) == GMEM_INVALID_HANDLE;
+				reentrant_deliveries.push_back(std::move(paths));
+				SendMessageW(reentrant_handle, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"native-drop-reentrant"));
+				target.reset();
+				detached_inside_delivery = !(GetWindowLongPtrW(reentrant_handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES);
+				throw std::runtime_error("native-drop-detached-callback-failure"); }, [&](std::exception_ptr const& error) {
+				released_before_reentrant_error = GlobalFlags(reinterpret_cast<HGLOBAL>(in_flight)) == GMEM_INVALID_HANDLE;
+				reentrant_errors.push_back(Describe(error)); });
+			in_flight = MakeNativeFileDrop({L"drop/reentrant-detach.ass"});
+			SendMessageW(reentrant_handle, WM_DROPFILES, reinterpret_cast<WPARAM>(in_flight), 0);
+			Require(!target && IsWindow(reentrant_handle) && detached_inside_delivery &&
+						!(GetWindowLongPtrW(reentrant_handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES) &&
+						reentrant_deliveries == std::vector<std::vector<agi::fs::path>>{{"drop/reentrant-detach.ass"}} &&
+						reentrant_errors == std::vector<std::string>{"native-drop-detached-callback-failure"} &&
+						released_before_reentrant_delivery && released_before_reentrant_error,
+					"Reentrant drop teardown lost its original callback error, retained registration or reported before payload release");
+			std::array<wchar_t, 64> reentrant_title{};
+			GetWindowTextW(reentrant_handle, reentrant_title.data(), static_cast<int>(reentrant_title.size()));
+			Require(std::wstring(reentrant_title.data()) == L"native-drop-reentrant",
+					"A live drop callback could not reenter its native host before detaching");
+		}
+		Pass("NativeFileDropUnbindRebindAndNativeDestroyLifetime");
 	}
 
 	bool NativeMediaAction(GuiButton *button) {
@@ -5482,6 +5622,7 @@ class WorkspaceSmoke {
 		OPT_SET("Path/Automation/Autoload")->SetString("");
 		OPT_SET("Video/Script Resolution Mismatch")->SetInt(0);
 		PendingStartupRejectsCompetingInputsAndPreShowDestruction();
+		NativeFileDropOwnershipAndDelivery();
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		// Use a deterministic test viewport for raster and splitter assertions,
 		// independently of the main application's startup size.

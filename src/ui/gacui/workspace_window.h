@@ -20,6 +20,7 @@ class WorkspaceMediaCommands;
 class PeriodicAutosave;
 class DiscordPresenceSession;
 class ExternalFileChanges;
+class NativeFileDropTarget;
 class WorkspaceLayout;
 class KeyboardShortcuts;
 class ResizeRepaint;
@@ -111,6 +112,7 @@ class WorkspaceWindow {
 	std::unique_ptr<PeriodicAutosave> autosave;
 	std::unique_ptr<DiscordPresenceSession> discord_presence;
 	std::unique_ptr<ExternalFileChanges> external_file_changes;
+	std::unique_ptr<NativeFileDropTarget> native_file_drop;
 	bool preserving_media_replacement = false;
 	bool document_media_preserved = false;
 	std::unique_ptr<PlaybackController> playback;
