@@ -8,6 +8,7 @@
 #include "translation_assistant_dialog.h"
 #include "subtitle_edit_box_color_click.h"
 #include "subtitle_timing_ops.h"
+#include "subtitle_edit_ops.h"
 #include "time_display_mode.h"
 #include "ui_dispatch.h"
 #include "ui_timer.h"
@@ -361,6 +362,12 @@ class EditorWindow {
 	std::function<void()> timing_state_changed;
 	SubtitleGrid *grid = nullptr;
 	SubtitleTextSelection before_selection;
+	struct BodyDoubleClickSelection {
+		int line_id;
+		std::string text;
+		std::pair<int, int> name_bounds;
+	};
+	std::optional<BodyDoubleClickSelection> body_double_click_selection;
 	bool updating_editor = false;
 	bool native_edit_in_progress = false;
 	bool timing_draft = false;
@@ -413,6 +420,13 @@ class EditorWindow {
 	// face means the platform's own GUI font.
 	void ApplyEditorFont();
 	void RefreshBodySyntax();
+	vl::presentation::compositions::GuiGraphicsComposition *BodyDocumentComposition() const;
+	bool CanUseBodySemantics() const;
+	bool OnBodyKey(vl::presentation::NativeWindowKeyInfo const& info);
+	bool OnBodyChar(vl::presentation::compositions::GuiCharEventArgs const& args);
+	bool ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey key);
+	void OnBodyMouseDown(vl::presentation::compositions::GuiGraphicsComposition *sender, vl::presentation::compositions::GuiMouseEventArgs const& args);
+	bool OnBodyDoubleClick(vl::presentation::compositions::GuiGraphicsComposition *sender, vl::presentation::compositions::GuiMouseEventArgs const& args);
 	void ApplyGridFont();
 	void RefreshGridFrameHighlight();
 	void LoadEditor();
@@ -446,6 +460,8 @@ class EditorWindow {
 	bool ToggleSelectionAnchor();
 	void SelectionChanged();
 	void RefreshRows(bool ensure_active_visible);
+	int BodyBookmarkOffset(vl::presentation::TextPos position) const;
+	vl::presentation::TextPos BodyCaretPosition(int bookmark_offset) const;
 	SubtitleTextSelection CaptureTextSelection() const;
 	void RestoreTextSelection(SubtitleTextSelection const& selection);
 	bool ConfirmDiscardChanges(bool allow_save_while_loading = false);

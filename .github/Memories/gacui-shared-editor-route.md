@@ -7,11 +7,32 @@
 - 共享层不依赖 HWND/COM/UIA/Windows 像素。跨平台是设计硬要求，目前行为验证只针对 Windows；Linux/macOS 尚需真正宿主/backend 与行为验收。
 - 按当前符号/XML 语义迁移旧 worktree，不能整份文件覆盖。实验 HEAD 已被主线包含不代表 dirty 功能已整合。保留 draft/pending Unicode、选择导航与 replacement/adoption owner；取消或旧 source 结果不能产生采用。
 - 历史验收基线按用户选择仅含已提交 4727bded7b；最终整合时主线已到 c98647073，恢复/拖放已成为 committed 基线，必须保留。主工作区其余未提交输入/恢复相关工作不纳入功能提交，新组合运行仍未覆盖。
-- 实验 stock-profile 的 11/0/0 与旧 6/1/4、5/1/5 和全部旧预算/artifacts 保持原处、原判定。最小整合使用主线既有 runtime adapters，不带 stock 开关、不改默认或删除旧适配。
+- 实验 stock-profile 的 11/0/0 与旧 6/1/4、5/1/5 和全部旧预算/artifacts 保持原判定；证据现按下述 owner map 保全，不再要求旧 worktree 永久存在。最小整合使用主线既有 runtime adapters，不带 stock 开关、不改默认或删除旧适配。
 - 几何使用实际 allocation 和公开渲染完成边界；菜单关闭使用 WindowClosed 后 queued same-popup actual-closed，不加 sleep/reclose。单个场景总截止不随阶段重置，首错失败，不以反复启动求通过。
 - GUI 验收优先 AutomationService 与基础 native handling。UIA/HRESULT/CDB 和任意范围碎片几何不是本路线通用前置门槛；无独立交互会话不跑真实 IME，隔离桌面也不隔离系统剪贴板。状态快照不等于 callback 次数或像素呈现证据。
 
 当前整合来源、实际构建/测试、一次启动预算及未覆盖项见[整合记录](../../docs/gacui-shared-editor-integration.md)。不得用历史实验 PASS 代替当前配置验收；后续仅按实际工作流缺口另定范围，不自动扩 Lua Workspace/LSP/Debug。
+
+## ASS 三项语义输入实施（2026-10-22）
+
+- 在新建干净 agent/ass-editor-semantics 上从7052bef9c实施 smart Home/End、pairs／skip／空对Backspace、escape/tag/parameter/pos-move/WORD双击；只改EditorWindow薄策略与既有GUI smoke，不改GacUI/shared helper算法/产品XML，不扩Lua/LSP/Debug。创建时原主工作区未提交project-input/secondary/recovery增量未迁入，committed recovery/drop保留。原7052离线证据仍只绑定其原差异；本次整合已按符号保留9d5/cb5的新intake/gate，再固定对齐9904a2534，不能把旧运行结果转移为新基线验收。
+- 实际改文复用SubtitleDocument::UpdateText，保留selected+active及一个global Undo事务；grid-only刷新不清timing draft；导航／skip／双击仅selection。重复状态值快照在编辑、其他位置点击／导航、失焦、加载／切行／重绑／退休时失效，同name中构成重复双击的MouseDown必须保留，不能盲目每次清空。
+- helper UTF-8 bytes、固定UTF-16 SubtitleTextSelection bookmark、native WString caret三种单位分离；既有text_offsets helper与原生编码转换负责边界，Capture/Restore及Automation selection使用同一薄转换，不把Windows wchar宽度推广到其他平台。
+- 四个新集成marker已先写后实现，本轮已完整编译链接、GUI NotRun；本批不创建native预算或执行旧runner。必要构建／真实console C++ suite／静态结果集中见[实施记录](../../docs/gacui-ass-editor-semantics.md)，不以编译或历史12/0/0证明新接线/恢复/跨平台/IME通过。下一批仍不自动展开空白标记、swatch、calltip、挪块或drag。
+- 原7052轮次六target构建通过，完整test-aegisub真实XML为2919 passed／36 skipped／0 failed（2955项、294 suites），subtitle_edit_ops为58/58。保留首次自动tidy准入失败和原25min timeout；搬迁后唯一20min续建284.110s成功，未重写失败。两cpp全配置tidy各90s timeout，subset完整parse通过、新增/未归因m/p均0，不宣称full warning-clean。新build-dir为独立backing junction，今后清理worktree前须核对其链接目标，不能把删除链接当证据已保全。
+- 新worktree的本批产物根为build-dir/artifacts/ass-editor-semantics；旧证据根继续属于原主工作区，按下方保全映射查找，不能在新worktree里误认旧预算不存在或解锁。
+
+- 最终按符号保留cb5 intake/Secondary exactly-once completion，再固定对齐5dccf3e03；ASS/配色组合候选OFF七target全部构建通过。一次完整suite实际2965项/295 suites，2929 passed、36 skipped、0失败，shared subtitle_edit_ops 58/58；源码/HEAD在各stage前后不变。新配置process结果不证明ASS GUI接线，四个输入marker仍CompileOnly/NotRun，不启动native预算。
+- 本批8cpp静态parse门禁收口：4full、4个30s timeout后唯一subset；新/未归因owned m/p为0。最终options E2E单TU另以full-config 12.954s通过；DB仍9904/TRIAL=ON，不能称shipping OFF或全部path-analysis warning-clean。原timeout、编译/fixture失败及所有旧预算均保留。
+## 计划形成与旧证据宿主（2026-10-22）
+
+- 7052bef9c 已合入：stock ASS viewer、自动 syntax foreground、活动文本命令薄层已交付，不应再把“基础 editor 未建立／高亮未接”作为起点。历史 12/0/0 仍只绑定其接受候选，不覆盖最终 recovery/drop 或当前 dirty 输入组合。
+- 优先“定位 tag → 输入／替换 → Undo → 切行”：下一最小批只接 shared subtitle_edit_ops 的 smart Home/End（含 Shift anchor）、配对／close-skip／空对 Backspace、ASS tag/parameter/escape 双击与正文 word fallback。只有 pos/move 的名称重复双击是两阶段，不要推广到所有 tag。
+- helper 是 UTF-8 byte offsets；native caret／SubtitleTextSelection 遵守各自既有单位与方向，不能直接混用，也不把 Windows UTF-16 变成跨平台公共格式。一次 pair replacement 一个字幕事务；纯导航／close-skip／双击无内容 dirty/history。重复双击状态绑定 source／行／当前文本，编辑、其他导航／点击、失焦、重绑定、退休即失效，不建新 history、worker 或 editor framework。
+- Alt 挪块、text DnD/capture-loss、匹配括号标记、特殊空白提示、swatch、calltip、inline spelling 和样式补全后置。颜色对话框已有不等于 inline swatch；runtime option 已消费不等于 Preferences 可编辑；stock clipboard API 已有不等于菜单入口／系统传输均验收。普通 ASS autocomplete 在审计路径未找到，不把未来 LSP 能力当当前 STC parity。
+- 最小范围、源码证据和未来精确验收见[ASS 差距计划](../../docs/gacui-ass-editor-gap-plan.md)。本次仅文档／清理，无源码／测试变更，无构建或 native 运行，无新预算；不扩 Lua Workspace/LSP/Debug，不重开 UIA。不要沿旧实验编号继续同类可行性循环。
+- 两个完成 worktree 已从 Git 和磁盘移除，原分支及保护 stash 留存。原 artifacts 同卷迁移到当前主工作区 build-dir/artifacts/shared-editor/worktree-closeout/{native-editor-phase0,shared-editor-integration}/<原相对路径>；原 failures／锁不改。6 个关键结果／二进制迁移前后一致，原 artifacts 外的可再生缓存清理约12.55 GiB；今后清理主 build-dir 前须先保全该根。
+- 原实验 dirty 源码恢复 ref 为 refs/archive/shared-editor-closeout/native-editor-phase0（9d2d53ce8）；60 个普通 changed/untracked 文件另有 source-changes.zip 保持原始 EOL，两个 ignored manifest 单独保留。整合恢复 ref 为 refs/archive/shared-editor-closeout/shared-editor-integration（7052bef9c）。managed archive 仅返回queued，实际以本地 Git 恢复 ref + raw artifacts 完成清理；不宣称应用 restore_worktree 已可恢复。见[完整 owner／恢复映射](../../docs/gacui-shared-editor-evidence-archive.md)。
 
 ## 当前整合状态（2026-10-22）
 
@@ -44,4 +65,4 @@
 - 以 c98647073 为最终父基线，原子提交共享 ASS viewer/语法/活动命令薄层及必需测试文档；c12 recovery 与 c986 drop 的 gate、成员/析构、菜单/XML 和测试均语义保留。独立产品与测试审查无阻塞；canonical 1148 行/149 Require 与已验收版本字面相同。
 - 合回主线采用 fast-forward；主工作区七个重叠 tracked 路径单独保护后恢复，其余 dirty/untracked 项保持，不把 project-input/secondary-view/恢复相关未提交内容混入功能提交。最终记录在 build-dir/artifacts/shared-editor/final-integration-review。
 - 最终树追加 build-only 四 target 与六 cpp subset 静态门禁，不再运行 GUI/native/单元测试；12/0/0 与完整 suite 属于各自历史版本，不能外推为 c986 recovery/drop 或主工作区 dirty 组合验收。
-- 证据留在附加的 agent/shared-editor-integration worktree；文档中的 build-dir/artifacts/shared-editor 路径以该 worktree 为根，不跟随 Git 提交。已另存原 5FB9/151D 接受候选源码/EXE/PDB。旧实验、旧失败与所有耗尽预算不删除、不解锁；不要自动归档证据 worktree。
+- 当时证据由附加的 agent/shared-editor-integration worktree 承载；现在已按顶部 owner map 迁移后清理。已另存原 5FB9/151D 接受候选源码/EXE/PDB。旧实验、旧失败与所有耗尽预算不删除、不解锁；不要把源分支存在当成 ignored artifacts 已随 Git 保存。

@@ -1,10 +1,10 @@
 # 共享编辑器：最小主线整合
 
-证据归属：本文 build-dir/artifacts/shared-editor 下的证据路径以保留的 agent/shared-editor-integration worktree 为根，不属于 Git 提交，也不随合回复制到主工作区。旧实验 worktree 的产物仍属于其原 worktree；不要因分支已合回而归档或删除这些证据宿主。
+证据归属更新（2026-10-22）：两个已完成 editor worktree 现已清理，证据已整体搬到当前主工作区 build-dir/artifacts/shared-editor/worktree-closeout 下，按 shared-editor-integration／native-editor-phase0 分 owner 保留原相对布局。本文其余历史路径仍按原 owner 解释，不属于 Git 提交；源码恢复 ref、raw ZIP、路径映射及清理结果见[证据保全记录](gacui-shared-editor-evidence-archive.md)。不要误清理该持久保全根，或直接重跑已耗尽预算的历史 runner。
 
 ## 当前结论（2026-10-22）
 
-**合回前修正 fixture 的声明 Windows 组合为 12 passed / 0 failed / 0 NotRun，独立 1/1 已耗尽、无重试；最终审查未发现阻塞。** 最终提交基线已纳入 c98647073 的恢复/拖放提交，合并树只追加离线构建与静态复核，不把旧候选运行结果外推为新恢复/输入组合已验收。 覆盖 Tab、活动编辑器命令、菜单关闭、软换行、重绑定及生命周期连续工作流，见本次整合摘要 (`build-dir/artifacts/shared-editor/integration-fixture-followup/integration-summary.json`)。原候选的 5/1/6 与旧 1/1 (`build-dir/artifacts/shared-editor/integration/integration-summary.json`) 保持原判定。本结果不是完整编辑器或完整 Phase 0 gate，也不等于已提交、合并或跨平台验收。
+**合回前修正 fixture 的声明 Windows 组合为 12 passed / 0 failed / 0 NotRun，独立 1/1 已耗尽、无重试；最终审查未发现阻塞。** 最终提交 7052bef9c 已合回，以 c98647073 的恢复/拖放为父基线；合并树只追加离线构建与静态复核，不把旧候选运行结果外推为新恢复/输入组合已验收。覆盖 Tab、活动编辑器命令、菜单关闭、软换行、重绑定及生命周期连续工作流，见本次整合摘要 (`build-dir/artifacts/shared-editor/integration-fixture-followup/integration-summary.json`)。原候选的 5/1/6 与旧 1/1 (`build-dir/artifacts/shared-editor/integration/integration-summary.json`) 保持原判定。历史运行结果本身不是完整编辑器、完整 Phase 0 gate 或跨平台验收，也不替代最终整合树的新组合验收。下一批仅按[ASS 工作流差距](gacui-ass-editor-gap-plan.md)规划，本次不实施或新增 native 运行。
 
 ## 范围与来源（2026-10-22）
 

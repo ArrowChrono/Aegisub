@@ -1,5 +1,6 @@
 #include "editor_window.h"
 #include "ass_syntax_style.h"
+#include "text_offsets.h"
 #include "localization.h"
 #include "translation_service.h"
 
@@ -802,7 +803,18 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(editor->GetFocusableComposition()->GetEventReceiver()->charInput,
 		   [this](GuiGraphicsComposition *, GuiCharEventArgs&) { RunAction([this] { RefreshState(false); }); });
 	Listen(editor->GetFocusableComposition()->GetEventReceiver()->lostFocus,
-		   [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { RefreshState(false); }); });
+		   [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			   body_double_click_selection.reset();
+			   RunAction([this] { RefreshState(false); });
+		   });
+	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { body_double_click_selection.reset(); });
+	Listen(window.GetBoundsComposition()->GetEventReceiver()->mouseDown,
+		   [this](GuiGraphicsComposition *sender, GuiMouseEventArgs& args) { OnBodyMouseDown(sender, args); });
+	Listen(editor->GetBoundsComposition()->GetEventReceiver()->mouseDoubleClick,
+		   [this](GuiGraphicsComposition *sender, GuiMouseEventArgs& args) {
+			   if (!args.handled)
+				   args.handled = OnBodyDoubleClick(sender, args);
+		   });
 	for (auto *control : {start_editor, end_editor, duration_editor})
 		timing_inputs.push_back(std::make_unique<TimingTextInput>(*control, [this] { return time_display_mode; }, [this] { return !suppress_command_char; }));
 	Listen(start_editor->TextChanged, changed);
@@ -858,7 +870,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		args.cancel = true;
 		RunAction([&] { args.cancel = !RequestClose(); });
 	});
-	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) { activation.Deactivate(); });
+	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		body_double_click_selection.reset();
+		activation.Deactivate();
+	});
 	Listen(window.EnabledChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (spell_checker_dialog && spell_checker_dialog->IsOpen())
 			RefreshState(false);
@@ -879,6 +894,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// an undo while it waits ends the wait instead of tagging wherever the caret has
 	// since wandered. wx invalidates its session through the same signals.
 	document_connections.emplace_back(document.AddContentChangedListener([this] {
+		body_double_click_selection.reset();
 		if (shift_times_dialog && shift_times_dialog->IsOpen())
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 		CancelVideoColorPick();
@@ -891,6 +907,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 	}));
 	document_connections.emplace_back(document.AddActiveLineChangedListener([this] {
+		body_double_click_selection.reset();
 		CancelVideoColorPick();
 		if (translation_assistant && translation_assistant->IsOpen())
 			RefreshRows(true);
@@ -937,6 +954,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   }
 			   if (CommandsBlocked() || (popup && !IsFocusedComboPopup(this->window, popup)))
 				   args.handled = true;
+			   body_double_click_selection.reset();
+			   if (!args.handled && GetActiveTextEditor() == editor)
+				   args.handled = OnBodyChar(args);
 		   });
 }
 
@@ -971,19 +991,7 @@ void EditorWindow::RefreshBodySyntax() {
 	auto *control_template = dynamic_cast<templates::GuiDocumentViewerTemplate *>(editor->GetControlTemplateObject());
 	if (!control_template)
 		throw std::logic_error("ASS body requires a document viewer template");
-	elements::GuiDocumentElement *document_element = nullptr;
-	auto find_document = [&](auto const& self, GuiGraphicsComposition *composition) -> void {
-		if (auto *element = dynamic_cast<elements::GuiDocumentElement *>(composition->GetOwnedElement().Obj())) {
-			if (document_element)
-				throw std::logic_error("ASS body contains multiple document elements");
-			document_element = element;
-		}
-		for (auto *child : composition->Children())
-			self(self, child);
-	};
-	find_document(find_document, editor->GetBoundsComposition());
-	if (!document_element)
-		throw std::logic_error("ASS body has no document element");
+	auto *document_element = dynamic_cast<elements::GuiDocumentElement *>(BodyDocumentComposition()->GetOwnedElement().Obj());
 	if (!body_background)
 		body_background = vl::Ptr<elements::GuiSolidBackgroundElement>(elements::GuiSolidBackgroundElement::Create());
 	auto const background = OPT_GET("Colour/Subtitle/Background")->GetColor();
@@ -992,6 +1000,166 @@ void EditorWindow::RefreshBodySyntax() {
 	control_template->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
 	document_element->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
 	ApplyAssSyntaxStyle(*editor, palette);
+}
+
+GuiGraphicsComposition *EditorWindow::BodyDocumentComposition() const {
+	GuiGraphicsComposition *document_composition = nullptr;
+	auto find_document = [&](auto const& self, GuiGraphicsComposition *composition) -> void {
+		if (dynamic_cast<elements::GuiDocumentElement *>(composition->GetOwnedElement().Obj())) {
+			if (document_composition)
+				throw std::logic_error("ASS body contains multiple document elements");
+			document_composition = composition;
+		}
+		for (auto *child : composition->Children())
+			self(self, child);
+	};
+	find_document(find_document, editor->GetBoundsComposition());
+	if (!document_composition)
+		throw std::logic_error("ASS body has no document element");
+	return document_composition;
+}
+
+bool EditorWindow::CanUseBodySemantics() const {
+	return !CommandsBlocked() && !updating_editor && !loader.IsLoading() && document.ActiveLine() &&
+		   editor->GetVisuallyEnabled() && editor->GetEditMode() != GuiDocumentEditMode::ViewOnly &&
+		   InspectBodyInput(*editor, editor->GetText()) == BodyTextState::Ready;
+}
+
+bool EditorWindow::OnBodyKey(NativeWindowKeyInfo const& info) {
+	if (info.ctrl || info.alt || info.osSuper)
+		return false;
+	if (info.code == VKEY::KEY_BACK && !info.shift)
+		return ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey::Backspace);
+	if ((info.code != VKEY::KEY_HOME && info.code != VKEY::KEY_END) || !CanUseBodySemantics())
+		return false;
+
+	auto const& text = document.ActiveText();
+	auto const selection = CaptureTextSelection();
+	auto const position = ByteOffsetOf(text, selection.insertion_point);
+	auto const tokens = agi::ass::TokenizeDialogueBody(text);
+	auto const target = TextOffsetOf(text, info.code == VKEY::KEY_HOME
+											   ? subtitle_edit_ops::GetPreviousBlockStart(tokens, position)
+											   : subtitle_edit_ops::GetNextBlockEnd(tokens, position));
+	auto const anchor = info.shift ? (selection.insertion_point == selection.selection_start ? selection.selection_end : selection.selection_start) : target;
+	editor->SetCaret(BodyCaretPosition(anchor), BodyCaretPosition(target));
+	editor->EnsureCaretVisible();
+	return true;
+}
+
+bool EditorWindow::OnBodyChar(GuiCharEventArgs const& args) {
+	if (args.ctrl || args.alt || args.osSuper)
+		return false;
+	switch (args.code) {
+		case L'{': return ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey::OpenBrace);
+		case L'}': return ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey::CloseBrace);
+		case L'(': return ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey::OpenParen);
+		case L')': return ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey::CloseParen);
+		default: return false;
+	}
+}
+
+bool EditorWindow::ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey key) {
+	if (!CanUseBodySemantics() || editor->GetEditMode() != GuiDocumentEditMode::Editable)
+		return false;
+	auto const text = document.ActiveText();
+	auto const before = CaptureTextSelection();
+	auto const edit = subtitle_edit_ops::BuildAutoCloseEdit(text, ByteOffsetOf(text, before.selection_start), ByteOffsetOf(text, before.selection_end), key);
+	if (!edit.handled)
+		return false;
+
+	auto const next = subtitle_edit_ops::ReplaceRangeWithText(text, edit.replace_start, edit.replace_end, edit.replacement);
+	auto const caret = TextOffsetOf(next, edit.caret);
+	SubtitleTextSelection const after{.insertion_point = caret, .selection_start = caret, .selection_end = caret};
+	RunAction([&] {
+		if (next == text) {
+			RestoreTextSelection(after);
+			editor->EnsureCaretVisible();
+			return;
+		}
+		auto const previous = native_edit_in_progress;
+		native_edit_in_progress = true;
+		auto restore_native_edit = agi::make_scope_exit([this, previous] { native_edit_in_progress = previous; });
+		document.EndTextEdit();
+		auto end_edit = agi::make_scope_exit([this] { document.EndTextEdit(); });
+		document.UpdateText(next, before, after);
+		ReloadBodyText();
+		{
+			refreshing_rows = true;
+			auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+			grid->RefreshRows(false);
+		}
+		editor->EnsureCaretVisible();
+		SetActivity({});
+		RefreshState();
+	});
+	return true;
+}
+
+void EditorWindow::OnBodyMouseDown(GuiGraphicsComposition *sender, GuiMouseEventArgs const& args) {
+	if (!body_double_click_selection)
+		return;
+	bool inside_body = false;
+	for (auto *composition = args.compositionSource; composition; composition = composition->GetParent())
+		if (composition == editor->GetBoundsComposition()) {
+			inside_body = true;
+			break;
+		}
+	if (!inside_body || args.button != NativeMouseButton::Left || args.ctrl || args.alt || args.shift || args.osSuper || !CanUseBodySemantics()) {
+		body_double_click_selection.reset();
+		return;
+	}
+	auto const& text = document.ActiveText();
+	auto const& repeat = *body_double_click_selection;
+	auto const mouse_bounds = sender->GetGlobalBounds();
+	auto const document_bounds = BodyDocumentComposition()->GetGlobalBounds();
+	auto const caret = editor->CalculateCaretFromPoint(Point(args.x + mouse_bounds.x1 - document_bounds.x1, args.y + mouse_bounds.y1 - document_bounds.y1));
+	auto const position = ByteOffsetOf(text, BodyBookmarkOffset(caret));
+	if (repeat.line_id != document.ActiveLine()->Id || repeat.text != text ||
+		position < repeat.name_bounds.first || position >= repeat.name_bounds.first + repeat.name_bounds.second)
+		body_double_click_selection.reset();
+}
+
+bool EditorWindow::OnBodyDoubleClick(GuiGraphicsComposition *sender, GuiMouseEventArgs const& args) {
+	auto repeat = std::move(body_double_click_selection);
+	body_double_click_selection.reset();
+	if (args.button != NativeMouseButton::Left || args.ctrl || args.alt || args.shift || args.osSuper || !CanUseBodySemantics())
+		return false;
+	auto const& text = document.ActiveText();
+	auto const mouse_bounds = sender->GetGlobalBounds();
+	auto const document_bounds = BodyDocumentComposition()->GetGlobalBounds();
+	auto const caret = editor->CalculateCaretFromPoint(Point(args.x + mouse_bounds.x1 - document_bounds.x1, args.y + mouse_bounds.y1 - document_bounds.y1));
+	auto const position = ByteOffsetOf(text, BodyBookmarkOffset(caret));
+	auto tokens = agi::ass::TokenizeDialogueBody(text);
+	auto bounds = subtitle_edit_ops::GetBoundsOfEscapeAtPosition(tokens, position);
+	std::pair<int, int> repeat_bounds{-1, 0};
+	if (bounds.second == 0) {
+		auto const previous_bounds = repeat && repeat->line_id == document.ActiveLine()->Id && repeat->text == text ? repeat->name_bounds : std::pair{-1, 0};
+		auto const plan = subtitle_edit_ops::PlanTagDoubleClick(text, tokens, position, previous_bounds);
+		bounds = plan.selection;
+		repeat_bounds = plan.repeat_tag_name_bounds;
+	}
+	if (bounds.second == 0) {
+		agi::ass::SplitWords(text, tokens);
+		int begin = 0;
+		for (auto const& token : tokens) {
+			auto const end = begin + static_cast<int>(token.length);
+			if (position < end) {
+				if (token.type == agi::ass::DialogueTokenType::WORD)
+					bounds = {begin, static_cast<int>(token.length)};
+				break;
+			}
+			begin = end;
+		}
+	}
+	if (bounds.second == 0)
+		return false;
+	auto const begin = TextOffsetOf(text, bounds.first);
+	auto const end = TextOffsetOf(text, bounds.first + bounds.second);
+	RestoreTextSelection({.insertion_point = end, .selection_start = begin, .selection_end = end});
+	editor->EnsureCaretVisible();
+	if (repeat_bounds.second != 0)
+		body_double_click_selection = BodyDoubleClickSelection{.line_id = document.ActiveLine()->Id, .text = text, .name_bounds = repeat_bounds};
+	return true;
 }
 
 void EditorWindow::ApplyGridFont() {
@@ -1532,6 +1700,7 @@ void EditorWindow::FocusBody() {
 }
 
 void EditorWindow::ReloadBodyText() {
+	body_double_click_selection.reset();
 	updating_editor = true;
 	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
 	editor->LoadTextAndClearUndoRedo(ToGac(document.ActiveText()));
@@ -1719,6 +1888,7 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 }
 
 EditorWindow::~EditorWindow() {
+	body_double_click_selection.reset();
 	loader.Cancel();
 	activation.Deactivate();
 	input_choice.reset();
@@ -2025,28 +2195,51 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 		timing_state_changed();
 }
 
+int EditorWindow::BodyBookmarkOffset(TextPos position) const {
+	auto const& paragraphs = editor->GetDocument()->paragraphs;
+	std::string prefix;
+	for (vl::vint row = 0; row < position.row; ++row) {
+		prefix += ToUtf8(paragraphs[row]->ConvertToText(true));
+		prefix += "\\N";
+	}
+	prefix += ToUtf8(paragraphs[position.row]->ConvertToText(true).Left(position.column));
+	return TextOffsetOf(prefix, static_cast<int>(prefix.size()));
+}
+
+TextPos EditorWindow::BodyCaretPosition(int bookmark_offset) const {
+	auto const& paragraphs = editor->GetDocument()->paragraphs;
+	for (vl::vint row = 0; row < paragraphs.Count(); ++row) {
+		auto const text = ToUtf8(paragraphs[row]->ConvertToText(true));
+		auto const length = TextOffsetOf(text, static_cast<int>(text.size()));
+		if (bookmark_offset <= length || row + 1 == paragraphs.Count()) {
+			auto const byte = ByteOffsetOf(text, std::clamp(bookmark_offset, 0, length));
+			return TextPos(row, ToGac(text.substr(0, byte)).Length());
+		}
+		bookmark_offset -= length + 2;
+		if (bookmark_offset < 0)
+			return TextPos(row + 1, 0);
+	}
+	throw std::logic_error("ASS body has no paragraph for its caret");
+}
+
 SubtitleTextSelection EditorWindow::CaptureTextSelection() const {
-	auto offset = [&](TextPos position) {
-		vl::vint result = position.column;
-		for (vl::vint row = 0; row < position.row; ++row)
-			result += editor->GetDocument()->paragraphs[row]->ConvertToText(true).Length() + 2; // ASS \\N
-		return static_cast<int>(result);
-	};
-	auto begin = offset(editor->GetCaretBegin());
-	auto end = offset(editor->GetCaretEnd());
+	auto const begin = BodyBookmarkOffset(editor->GetCaretBegin());
+	auto const end = BodyBookmarkOffset(editor->GetCaretEnd());
 	return {.insertion_point = end, .selection_start = std::min(begin, end), .selection_end = std::max(begin, end)};
 }
 
 void EditorWindow::RestoreTextSelection(SubtitleTextSelection const& selection) {
-	auto length = static_cast<int>(editor->GetText().Length());
-	auto first = std::clamp(selection.selection_start, 0, length);
-	auto last = std::clamp(selection.selection_end, 0, length);
-	auto insertion = std::clamp(selection.insertion_point, first, last);
-	auto anchor = insertion == first ? last : first;
-	editor->SetCaret(TextPos(0, anchor), TextPos(0, insertion));
+	auto const text = SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText()));
+	auto const length = TextOffsetOf(text, static_cast<int>(text.size()));
+	auto const first = std::clamp(selection.selection_start, 0, length);
+	auto const last = std::clamp(selection.selection_end, 0, length);
+	auto const insertion = std::clamp(selection.insertion_point, first, last);
+	auto const anchor = insertion == first ? last : first;
+	editor->SetCaret(BodyCaretPosition(anchor), BodyCaretPosition(insertion));
 }
 
 void EditorWindow::LoadEditor() {
+	body_double_click_selection.reset();
 	updating_editor = true;
 	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
 	// Grid projection strings are bounded; the editor must never use them.
@@ -2225,6 +2418,7 @@ bool EditorWindow::HasUncommittableInput() const {
 }
 
 void EditorWindow::UpdateBody() {
+	body_double_click_selection.reset();
 	auto const previous = native_edit_in_progress;
 	native_edit_in_progress = true;
 	auto restore_native_edit = agi::make_scope_exit([this, previous] { native_edit_in_progress = previous; });
@@ -2287,34 +2481,21 @@ void EditorWindow::RefreshAfterAutomation() {
 }
 
 bool EditorWindow::SetAutomationSelection(int start, int stop) {
+	body_double_click_selection.reset();
 	if (start > stop)
 		std::swap(start, stop);
-	auto const bytes = ToUtf8(editor->GetText());
-	auto utf16_offset = [&](int offset) {
-		return static_cast<int>(ToGac(bytes.substr(0, agi::IndexOfCharacter(bytes, static_cast<size_t>(std::max(0, offset))))).Length());
+	auto const bytes = SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText()));
+	auto bookmark_offset = [&](int offset) {
+		return TextOffsetOf(bytes, static_cast<int>(agi::IndexOfCharacter(bytes, static_cast<size_t>(std::max(0, offset)))));
 	};
-	start = utf16_offset(start);
-	stop = utf16_offset(stop);
-	auto position = [this](int offset) {
-		auto const& paragraphs = editor->GetDocument()->paragraphs;
-		for (vl::vint row = 0; row < paragraphs.Count(); ++row) {
-			auto const length = paragraphs[row]->ConvertToText(true).Length();
-			if (offset <= length || row + 1 == paragraphs.Count())
-				return TextPos(row, std::min<vl::vint>(offset, length));
-			offset -= static_cast<int>(length + 2);
-			if (offset < 0)
-				return TextPos(row + 1, 0);
-		}
-		return TextPos(0, 0);
-	};
-	editor->SetCaret(position(start), position(stop));
+	editor->SetCaret(BodyCaretPosition(bookmark_offset(start)), BodyCaretPosition(bookmark_offset(stop)));
 	return true;
 }
 
 std::pair<int, int> EditorWindow::GetAutomationSelection() const {
 	auto const selection = CaptureTextSelection();
-	auto text = editor->GetText();
-	auto count = [&](int offset) { return static_cast<int>(agi::CharacterCount(ToUtf8(text.Left(std::clamp<vl::vint>(offset, 0, text.Length()))), 0)); };
+	auto const bytes = SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText()));
+	auto count = [&](int offset) { return static_cast<int>(agi::CharacterCount(bytes.substr(0, ByteOffsetOf(bytes, offset)), 0)); };
 	return {count(selection.selection_start), count(selection.selection_end)};
 }
 
@@ -3880,6 +4061,7 @@ void EditorWindow::AdoptLoadedDocument(SubtitleDocument&& loaded, SubtitleAdopti
 }
 
 void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import, SubtitleLoader::EncodingMode encoding_mode, std::string selected_encoding, SubtitleAdoptionPolicy policy, std::function<bool()> source_current, std::shared_ptr<InputRequest> input) {
+	body_double_click_selection.reset();
 	SubtitleImportSettings settings{.text = std::move(text_import)};
 	if (agi::fs::HasExtension(path, "sub")) {
 		auto const *fps = TimingFramerate();
@@ -4375,6 +4557,7 @@ void EditorWindow::NotifyCommandChanged() {
 }
 
 bool EditorWindow::ExecuteCommand(std::string const& name) {
+	body_double_click_selection.reset();
 	auto found = commands.find(name);
 	if (found == commands.end())
 		return workspace_command && workspace_command(name, false);
@@ -4419,6 +4602,7 @@ void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context
 }
 
 bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
+	body_double_click_selection.reset();
 	suppress_command_char = false;
 	if (CommandsBlocked())
 		return true;
@@ -4454,6 +4638,8 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 		return true;
 	auto const focus = GetKeyboardFocus(window, grid);
 	bool const body_focused = focused_document == editor;
+	if (!explicit_always && body_focused && OnBodyKey(info))
+		return true;
 	if (!explicit_always && body_focused && info.code == VKEY::KEY_RETURN && info.shift && !info.ctrl && !info.alt) {
 		ReplaceBodySelection("\\N");
 		suppress_command_char = true;
