@@ -98,7 +98,8 @@ function Entry-Scenario {
     $result.commands+='grid/tags/simplify';Entry-Key 'Ctrl+Shift+F8';$simple=Grid-Wait 'startup-ass-tags' {param($s) $s.grid.override_mode -eq 1};Recent-Preserve $simple $initial
     $row=@($simple.state.grid.rows|Where-Object index -eq 0);$labels=@($row[0].labels|Sort-Object {$_.bounds.x1})
     if($row.Count -ne 1 -or $labels.Count -ne 8 -or $labels[7].text -cne ('◇😀'+$fixture.first)){throw 'Startup ASS and direct tag simplification did not compose at the actual grid label.'}
-    $body='{\i1}Startup saved café Ω😀';Entry-TypeTarget (Grid-Field $simple 'body') $body;$edited=Grid-Wait 'startup-ass-body' {param($s) $s.document.modified}
+    $body='{\i1}Startup saved café Ω😀';$bodyTarget=Grid-Field $simple 'body';Entry-TypeTarget $bodyTarget ''
+    $null=Entry-Request 'IO' $bodyTarget.window.windowId ("!Type:"+$body);$edited=Grid-Wait 'startup-ass-body' {param($s) $s.document.modified}
     Entry-TypeTarget (Grid-Field $edited 'end') '0:00:04.75';$draft=Grid-Wait 'startup-ass-draft' {param($s) $s.document.draft -and $s.grid.fields.end.text -ceq '0:00:04.75'}
     Entry-ClickTarget (Grid-Field $draft 'end');Entry-Key 'Enter';$null=Grid-Wait 'startup-ass-committed' {param($s) !$s.document.draft -and $s.document.modified}
     $result.commands+='subtitle/save';Entry-Key 'Ctrl+S';$saved=Recent-WaitAdopt 'startup-ass-saved' $fixture.path $order -Clean

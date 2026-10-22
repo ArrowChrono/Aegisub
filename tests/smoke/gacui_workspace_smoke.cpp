@@ -2289,7 +2289,9 @@ class WorkspaceSmoke {
 		};
 		auto *body = editor.GetTextEditor();
 		auto const unicode_body = original_body + " Ω😀";
-		native_text(body, ToGac(unicode_body));
+		native_click(body);
+		io->Run(L"!KeyPress:Ctrl+End");
+		io->Run(L"!Type: Ω😀");
 		Require(document.ActiveText() == unicode_body && body->GetText() == ToGac(unicode_body) && document.CanUndo(),
 				"Native Unicode body input did not reach the live document and real undo history");
 		queue.Until([&] { return !video.Snapshot().frame_pending && !video.Snapshot().subtitles_pending; });

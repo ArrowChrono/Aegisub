@@ -411,3 +411,9 @@ native results; it preserves these historical results and closed allowances.
 The later [detached-secondary and Resources lifecycle batch](gacui-detached-secondary-lifecycle.md)
 also closes those two previously unexecuted acceptance boundaries, with separate
 bounded results and retained failures; the historical totals above are unchanged.
+
+The [current-editor FILE-06 closeout](gacui-file06-closeout.md) verifies the
+ordinary-text contract after the ASS-gesture/default-color merge. Its nine-target
+results, narrowly authorized test-input followups and retained failures are
+separate from the historical counts above; no independent capability is silently
+added to the completion contract.
