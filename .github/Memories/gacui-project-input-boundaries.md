@@ -70,4 +70,13 @@
   deadline until the owned loader's synchronous publication returns, then leave
   later jobs queued; neither global queue cardinality nor emptiness is identity.
 
-Evidence and limits: [project input](../../docs/gacui-project-input.md).
+- Native workflows load different helper sets. Reuse a strict grid matcher only
+  where grid observations/imports exist; otherwise preserve the consumer's real
+  Sample API and the one always-loaded body decoder. Keep independent literal
+  body oracles separate from serialized ASS extradata and exact UTF-16 bookmarks.
+- Do not infer main-client geometry from video-host geometry after detachment.
+  Host rebinding, resource settlement and a fresh actual paired draw are separate
+  boundaries; source-reviewed cancellation is not executed teardown evidence.
+
+Evidence and limits: [project input](../../docs/gacui-project-input.md),
+[viewer intake validation](../../docs/gacui-intake-viewer-validation.md).

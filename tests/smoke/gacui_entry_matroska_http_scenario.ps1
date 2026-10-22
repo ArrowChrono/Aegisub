@@ -79,13 +79,11 @@ function Mkv-EditorBinding($Sample,$Oracle) {
         $Oracle.editor_bodies -isnot [array] -or $Oracle.editor_bodies.Count -ne $Oracle.events.Count){throw 'Matroska editor binding has no exact active row in its complete independent body oracle.'}
     $parts=$Oracle.events[$active].Split(',',10)
     if($parts.Count -ne 10){throw 'Matroska editor binding has an incomplete literal event oracle.'}
-    $expectedBody=$Oracle.editor_bodies[$active];$fields=$s.grid.fields;$main=$Sample.tree.MainWindow
+    $expectedBody=$Oracle.editor_bodies[$active];$fields=$s.grid.fields
     foreach($name in 'body','actor','style','start','end') {
         Folding-RequireField $fields.$name 'enabled' ([bool]);Folding-RequireField $fields.$name 'text' ([string])
     }
-    $bodies=@(Entry-Nodes $main|Where-Object {$_.node.elementDocument -and
-        @($_.ancestors|Where-Object control -ceq 'MultilineTextBox').Count -and
-        (Entry-NodeText $_.node) -ceq $expectedBody -and (Entry-Visible $_.node $main)})
+    $bodies=@(Grid-NativeBodies $Sample $expectedBody)
     if($bodies.Count -gt 1){throw 'Matroska actual native multiline editor body is not unique.'}
     $enabled=@($fields.body,$fields.actor,$fields.style,$fields.start,$fields.end|Where-Object {!$_.enabled}).Count -eq 0
     $expectedStart=if($s.grid.time_mode -eq 1){$Oracle.times[$active][0]}else{$parts[1]}

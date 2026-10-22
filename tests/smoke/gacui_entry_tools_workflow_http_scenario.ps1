@@ -267,8 +267,16 @@ function Tools-Clipboard([string]$Surface,[string]$Button,[string]$Expected) {
     return Tools-Wait ('copy-'+$Surface+'-'+$Button) {param($s) $s.tools.clipboard.owned -and $s.tools.clipboard.text -ceq $Expected}
 }
 function Tools-Bookmark($Sample,[string]$Body,[int]$Start,[int]$End) {
-    $native=@(Entry-Nodes $Sample.tree.MainWindow|Where-Object {$_.node.elementDocument -and
-        @($_.ancestors|Where-Object control -CEQ 'MultilineTextBox').Count -and (Entry-NodeText $_.node) -ceq $Body -and (Entry-Visible $_.node $Sample.tree.MainWindow)})
+    $main=$Sample.tree.MainWindow;$field=$Sample.state.grid.fields.body.bounds
+    if($main.windowId -cne $Sample.state.window_id){throw 'Tools body Controls do not belong to the observed main window.'}
+    $native=@(Entry-Nodes $main|Where-Object {
+        if(!$_.node.elementDocument){return $false}
+        $viewers=@($_.ancestors|Where-Object control -ceq 'DocumentViewer')
+        if($viewers.Count -ne 1){return $false};$viewer=$viewers[0]
+        foreach($axis in 'x1','y1','x2','y2'){if($viewer.bounds.$axis -ne $field.$axis){return $false}}
+        (Entry-BodyText $_.node) -ceq $Body -and (Entry-Visible $_.node $main) -and
+            (Entry-Visible $_.node ([pscustomobject]@{bounds=$viewer.bounds})) -and (Entry-Visible $viewer $main)
+    })
     if($native.Count -ne 1 -or $native[0].node.element -cnotmatch '^Document:Selection\(0,(\d+)\)-\(0,(\d+)\)') {throw 'Navigated native body does not expose its exact UTF-16 selection.'}
     $positions=@([int]$Matches[1],[int]$Matches[2])|Sort-Object;$b=$Sample.state.document.bookmark
     if($positions[0] -ne $Start -or $positions[1] -ne $End -or $b.selection_start -ne $Start -or $b.selection_end -ne $End -or $b.insertion_point -ne $End) {throw 'Report navigation differs from the independent UTF-16 first-range bookmark oracle.'}

@@ -109,6 +109,12 @@ A separately authorized corrected-fixture followup now passes the declared Windo
 | FILE-06 | Startup filename and native file-drop intake | **Implemented** for ordinary-text, wx-style single-project aggregation: multiple startup operands and every drop classify first-per-kind video/audio/timecodes/keyframes and select one ordered subtitle candidate and Main/Secondary destination. Main reuses guarded replacement/adoption; read-only secondary shares options/FPS/runner without main history/backup/MRU mutation and actually draws independently. Staged cancellation, failed-video timeline isolation and busy no-replay compose with Save/Recent/restart on the merged shared editor. Sole startup preserves ordinary main-subtitle compatibility. Multi-document ownership, recursive directories and full bitmap/embedded-secondary parity are separate capabilities, not FILE-06 prerequisites. | [Contract, retained failures and final merged acceptance](gacui-project-input.md), [historical startup](gacui-startup-intake.md), [historical drop](gacui-file-drop.md) |
 | FILE-07 | Project media associations and save rebasing | **Implemented** audio/video/timeline loading policy, prompt ordering and relative reference handling. This is not embedded-subtitle import. | [Associated media](gacui-associated-media.md), [timeline files](gacui-timeline-files.md) |
 
+The subsequent [shared-viewer intake acceptance](gacui-intake-viewer-validation.md)
+closes the previously excluded charset, Matroska and tools helper gates on the
+merged product: three CTests, thirty ordered cases and seven normal processes.
+It changes tests only; detached-secondary and live Resources teardown remain
+separate acceptance gaps, not missing ordinary FILE-06 input capabilities.
+
 ## Tools, dialogs, scripts and Export
 
 | ID | Capability | Current state and remaining boundary | Source / focused record |

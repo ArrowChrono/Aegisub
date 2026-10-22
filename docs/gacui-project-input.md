@@ -397,3 +397,7 @@ rerun; full C++ custom-target executions are two of two. No counter was reset,
 no scene was excluded and no deadline increased. Full-config analyzer timeout,
 unselected charset/Matroska/tools helper migrations, detached-secondary native
 workflow and all other deliberate limits remain explicitly unverified.
+
+The subsequent [intake/viewer validation batch](gacui-intake-viewer-validation.md)
+closes the three excluded charset/Matroska/tools helper gates with new actual
+native results; it preserves these historical results and closed allowances.
