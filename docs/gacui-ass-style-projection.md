@@ -10,7 +10,9 @@ the call; it owns no subscriptions, timers, pending work or editor lifetime.
 EditorWindow now consumes this adapter during ordinary body edits and loading,
 and refreshes the projection for the existing syntax/background/palette options.
 It also applies the editor background and caret colors. The syntax-related
-Preferences editing controls remain disabled previews; option consumption does
+Preferences individual editing controls remain disabled previews; the explicit
+[Restore Editor Theme Colors](gacui-editor-colors.md) stages the dark palette
+without overwriting saved colors at startup. Option consumption does
 not imply all Preferences or STC styling features are complete. The adapter
 currently projects foreground only, without syntax bold, error backgrounds,
 endpoint underlines, spelling indicators or swatches. The test palette below

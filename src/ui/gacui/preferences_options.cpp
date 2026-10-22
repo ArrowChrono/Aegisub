@@ -29,6 +29,22 @@ constexpr std::array<char const *, 13> grid_color_options{
 	"Colour/Subtitle Grid/Active Border",
 	"Colour/Subtitle Grid/Lines",
 	"Colour/Subtitle Grid/CPS Error"};
+constexpr std::array<char const *, 15> editor_color_options{
+	"Colour/Subtitle/Background",
+	"Colour/Subtitle/Syntax/Normal",
+	"Colour/Subtitle/Syntax/Comment",
+	"Colour/Subtitle/Syntax/Drawing Command",
+	"Colour/Subtitle/Syntax/Drawing X",
+	"Colour/Subtitle/Syntax/Drawing Y",
+	"Colour/Subtitle/Syntax/Brackets",
+	"Colour/Subtitle/Syntax/Slashes",
+	"Colour/Subtitle/Syntax/Tags",
+	"Colour/Subtitle/Syntax/Parameters",
+	"Colour/Subtitle/Syntax/Error",
+	"Colour/Subtitle/Syntax/Background/Error",
+	"Colour/Subtitle/Syntax/Line Break",
+	"Colour/Subtitle/Syntax/Karaoke Template",
+	"Colour/Subtitle/Syntax/Karaoke Variable"};
 constexpr std::array<char const *, 4> audio_playback_options{
 	audio_playback_section::BeforeOption, audio_playback_section::AfterOption,
 	audio_playback_section::BeginOption, audio_playback_section::EndOption};
@@ -53,11 +69,17 @@ constexpr std::array<char const *, 7> media_value_options{
 std::array<char const *, 13> const& GridColorKeys() {
 	return grid_color_options;
 }
-std::string GridColorDefaultsConfig() {
+std::array<char const *, 15> const& EditorColorKeys() {
+	return editor_color_options;
+}
+std::string GacColorDefaultsConfig() {
 	auto const& colors = DarkGridColors();
 	json::Object defaults;
 	for (std::size_t index = 0; index < colors.size(); ++index)
 		defaults[grid_color_options[index]] = colors[index].GetRgbFormatted();
+	auto const& editor_colors = DarkEditorColors();
+	for (std::size_t index = 0; index < editor_colors.size(); ++index)
+		defaults[editor_color_options[index]] = editor_colors[index].GetRgbFormatted();
 	std::ostringstream stream;
 	agi::JsonWriter::Write(defaults, stream);
 	return stream.str();
@@ -142,6 +164,8 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.grid_frame_highlight = OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
 	for (std::size_t index = 0; index < grid_color_options.size(); ++index)
 		result.grid_colors[index] = OPT_GET(grid_color_options[index])->GetColor();
+	for (std::size_t index = 0; index < editor_color_options.size(); ++index)
+		result.editor_colors[index] = OPT_GET(editor_color_options[index])->GetColor();
 	result.character_limit = OPT_GET("Subtitle/Character Limit")->GetInt();
 	result.cps_warning_threshold = OPT_GET("Subtitle/Character Counter/CPS Warning Threshold")->GetInt();
 	result.cps_error_threshold = OPT_GET("Subtitle/Character Counter/CPS Error Threshold")->GetInt();
@@ -317,6 +341,8 @@ void ResetPreferencesOptions() {
 	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Edit Box/Display Height", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
 		OPT_SET(option)->Reset();
 	for (auto const *option : grid_color_options)
+		OPT_SET(option)->Reset();
+	for (auto const *option : editor_color_options)
 		OPT_SET(option)->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (auto const *option : audio_color_options)
@@ -534,6 +560,9 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 	for (std::size_t index = 0; index < grid_color_options.size(); ++index)
 		if (OPT_GET(grid_color_options[index])->GetColor() != options.grid_colors[index])
 			OPT_SET(grid_color_options[index])->SetColor(options.grid_colors[index]);
+	for (std::size_t index = 0; index < editor_color_options.size(); ++index)
+		if (OPT_GET(editor_color_options[index])->GetColor() != options.editor_colors[index])
+			OPT_SET(editor_color_options[index])->SetColor(options.editor_colors[index]);
 	if (OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool() != options.grid_frame_highlight)
 		OPT_SET("Subtitle/Grid/Highlight Subtitles in Frame")->SetBool(options.grid_frame_highlight);
 	if (OPT_GET("Subtitle/Character Limit")->GetInt() != options.character_limit)

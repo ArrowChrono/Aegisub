@@ -32,4 +32,8 @@ std::array<agi::Color, 13> const& DarkGridColors() {
 	return colors;
 }
 
+std::array<agi::Color, 15> const& DarkEditorColors() {
+	static std::array<agi::Color, 15> const colors{{{30, 30, 30}, {220, 220, 220}, {106, 153, 85}, {220, 220, 170}, {181, 206, 168}, {156, 220, 254}, {255, 210, 111}, {212, 212, 212}, {86, 156, 214}, {206, 145, 120}, {255, 108, 108}, {100, 35, 35}, {197, 134, 192}, {78, 201, 176}, {220, 220, 170}}};
+	return colors;
+}
 }

@@ -66,3 +66,12 @@
 - 合回主线采用 fast-forward；主工作区七个重叠 tracked 路径单独保护后恢复，其余 dirty/untracked 项保持，不把 project-input/secondary-view/恢复相关未提交内容混入功能提交。最终记录在 build-dir/artifacts/shared-editor/final-integration-review。
 - 最终树追加 build-only 四 target 与六 cpp subset 静态门禁，不再运行 GUI/native/单元测试；12/0/0 与完整 suite 属于各自历史版本，不能外推为 c986 recovery/drop 或主工作区 dirty 组合验收。
 - 当时证据由附加的 agent/shared-editor-integration worktree 承载；现在已按顶部 owner map 迁移后清理。已另存原 5FB9/151D 接受候选源码/EXE/PDB。旧实验、旧失败与所有耗尽预算不删除、不解锁；不要把源分支存在当成 ignored artifacts 已随 Git 保存。
+
+## GacUI 编辑器配色（2026-10-22）
+
+- 当前入口固定DarkSkin；7052开始把legacy shared light颜色应用到viewer，原host只覆盖grid defaults，导致暗壳白底。修复在Gac frontend config_defaults层，不改shared wx defaults、GacUI或renderer，也不引入完整theme service。
+- 用户明确选择保留全部已保存editor颜色：包括全旧白底黑字及partial custom；不能按RGB/IsDefault猜测来源。新profile采用15项dark默认（背景#1E1E1E、正文#DCDCDC）。Preferences Colors→Syntax Highlighting的Restore Editor Theme Colors只改pending/preview，Apply/OK保存，Cancel/关闭不持久化；既有全局Restore仍恢复全部editable，包含这15色。
+- GacColorDefaultsConfig统一原grid与editor默认；EditorColorKeys/DarkEditorColors集中15色，既有ASS palette/option subscription消费；caret随Normal，selection仍stock skin。尚无light/system切换或逐色编辑新入口，不把readonly syntax previews误称已全部可编辑。
+- 最终固定5dcc组合OFF七target构建成功、完整suite2929/36/0，editor配置8/0/0、grid回归10/0/0。旧C2280、过深artifact路径和grid4/1/5均保留；global Reset oracle仅显式补15key期望，完整JSON断言不放宽。HTTP Restore/Cancel/Apply fixture只在9904 ON编译链接，GUI NotRun；不声称像素/物理输入/IME或其他平台验收。
+- 当前能力、扩展边界、具体case名与原结果见[配色记录](../../docs/gacui-editor-colors.md)。下步仍按实际字幕工作流缺口，不自动扩Lua Workspace、LSP、Debug或全应用主题切换；后续GUI验收如需执行须另获短预算。
+- 用户已确认本批先保留agent/ass-editor-semantics待合回：主工作区并行Matroska启动增量尚未提交且重叠main.cpp/CMake/ledger，本轮不暂存或打断该批。两个原子提交与本分支最终5dcc离线证据已就绪，但尚未合回主线；后续按届时committed符号整合，不把当前dirty主工作区当已验证。保留本worktree及独立backing artifacts，不自动清理。

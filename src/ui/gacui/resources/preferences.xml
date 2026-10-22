@@ -2250,6 +2250,11 @@ prop PreviewValues : string[] = {} {}
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                   <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
+                                      <ez:Column CellSpan="2">
+                                        <Button ref.Name="restoreEditorColors" Text-bind='self.Localize("Restore Editor Theme Colors")' />
+                                      </ez:Column>
+                                    </ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel124" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Background")'>
                                           <att.TooltipControl>
