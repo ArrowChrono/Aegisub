@@ -333,6 +333,7 @@ class SubtitleDocument {
 	bool ReplaceSelectionWithText(std::string const& replacement);
 	// Live body updates follow the selected rows and coalesce until navigation,
 	// another edit kind, Save, or 30 seconds without typing.
+	[[nodiscard]] static std::string NormalizeBodyText(std::string_view text);
 	bool UpdateText(std::string const& text, SubtitleTextSelection const& before, SubtitleTextSelection const& after);
 	void EndTextEdit() { text_commit_id = -1; }
 	void EndTimingEdit() { timing_commit_id = -1; }

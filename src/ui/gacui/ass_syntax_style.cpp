@@ -10,7 +10,7 @@ namespace aegisub::gacui {
 
 using namespace vl::presentation;
 
-void ApplyAssSyntaxStyle(controls::GuiMultilineTextBox& editor, AssSyntaxPalette const& palette) {
+void ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette) {
 	struct Paragraph {
 		vl::WString text;
 		std::size_t begin;
@@ -74,5 +74,4 @@ void ApplyAssSyntaxStyle(controls::GuiMultilineTextBox& editor, AssSyntaxPalette
 	if (!paragraphs.empty())
 		editor.NotifyParagraphUpdated(0, model->paragraphs.Count(), model->paragraphs.Count(), false, true);
 }
-
 }

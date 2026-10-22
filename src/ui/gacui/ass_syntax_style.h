@@ -9,6 +9,5 @@ namespace aegisub::gacui {
 
 using AssSyntaxPalette = std::array<vl::presentation::Color, agi::ass::SyntaxStyle::KARAOKE_VARIABLE + 1>;
 
-void ApplyAssSyntaxStyle(vl::presentation::controls::GuiMultilineTextBox& editor, AssSyntaxPalette const& palette);
-
+void ApplyAssSyntaxStyle(vl::presentation::controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette);
 }

@@ -39,6 +39,8 @@ class KeyboardShortcuts {
 	KeyboardShortcuts& operator=(KeyboardShortcuts const&) = delete;
 };
 
+[[nodiscard]] vl::presentation::controls::GuiDocumentViewer *GetFocusedDocumentViewer(vl::presentation::controls::GuiWindow& window);
+
 enum class KeyboardFocus { Other,
 						   Text,
 						   Grid };

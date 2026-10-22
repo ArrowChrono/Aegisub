@@ -201,8 +201,12 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                   </MenuBarButton>
                   <MenuBarButton ref.Name="editMenu" Text-bind="self.Localize(&quot;Edit&quot;)" Alt="E">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="editUndo" Text-bind="self.Localize(&quot;Undo&quot;)" Alt="U" AutoSelection="false" ShortcutText="Ctrl-Z"/>
-                      <MenuItemButton ref.Name="editRedo" Text-bind="self.Localize(&quot;Redo&quot;)" Alt="R" AutoSelection="false" ShortcutText="Ctrl-Y"/>
+                      <MenuItemButton ref.Name="editTextUndo" Text-bind="self.Localize(&quot;Undo Text Edit&quot;)" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="editTextRedo" Text-bind="self.Localize(&quot;Redo Text Edit&quot;)" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="editTextSelectAll" Text-bind="self.Localize(&quot;Select All Text&quot;)" AutoSelection="false" Enabled="false"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="editUndo" Text-bind="self.Localize(&quot;Undo Subtitle Change&quot;)" Alt="U" AutoSelection="false" ShortcutText="Ctrl-Z"/>
+                      <MenuItemButton ref.Name="editRedo" Text-bind="self.Localize(&quot;Redo Subtitle Change&quot;)" Alt="R" AutoSelection="false" ShortcutText="Ctrl-Y"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="editCut" Text-bind="self.Localize(&quot;Cut Lines&quot;)" Alt="T" AutoSelection="false" ShortcutText="Ctrl-X"/>
                       <MenuItemButton ref.Name="editCopy" Text-bind="self.Localize(&quot;Copy Lines&quot;)" Alt="C" AutoSelection="false" ShortcutText="Ctrl-C"/>
@@ -2043,9 +2047,9 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                 </Flow>
                               </Cell>
                               <Cell Site="row:2 column:0">
-                                <MultilineTextBox ref.Name="editBody" EditMode="Editable" AcceptTabInput="false">
+                                <DocumentViewer ref.Name="editBody" Behavior="wrapLine:true pasteAsPlainText:true paragraphMode:Singleline paragraphPadding:false doubleLineBreaksBetweenParagraph:false spaceForFlattenedLineBreak:true" EditMode="Editable" AcceptTabInput="false">
                                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:64"/>
-                                </MultilineTextBox>
+                                </DocumentViewer>
                               </Cell>
                               <Cell Site="row:3 column:0">
                                 <MultilineTextBox ref.Name="editOriginal" EditMode="Selectable" AcceptTabInput="false" Visible="false">

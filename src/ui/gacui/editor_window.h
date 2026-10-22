@@ -141,7 +141,7 @@ struct EditorCommandState {
 };
 
 struct EditorPanelView {
-	vl::presentation::controls::GuiMultilineTextBox *body = nullptr;
+	vl::presentation::controls::GuiDocumentViewer *body = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *start = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *end = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *duration = nullptr;
@@ -182,6 +182,9 @@ struct EditorMounts {
 	std::array<vl::presentation::controls::GuiToolstripButton *, 5> navigation_buttons{};
 	std::array<vl::presentation::controls::GuiToolstripButton *, 2> sort_menus{};
 	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 10>, 2> sort_buttons{};
+	vl::presentation::controls::GuiToolstripButton *edit_menu = nullptr;
+	std::array<vl::presentation::controls::GuiToolstripButton *, 3> text_command_buttons{};
+	std::vector<vl::presentation::controls::GuiDocumentViewer *> additional_text_editors;
 };
 
 // A single-window editor adapter. The native window owns its controls; the
@@ -221,6 +224,7 @@ class EditorWindow {
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
 	std::vector<agi::signal::Connection> option_connections;
+	vl::Ptr<vl::presentation::elements::GuiSolidBackgroundElement> body_background;
 	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
 	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> main_toolbar_buttons;
 	vl::presentation::controls::GuiControl *main_toolbar_mount = nullptr;
@@ -319,7 +323,7 @@ class EditorWindow {
 	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 10>, 2> sort_buttons{};
 	vl::presentation::controls::GuiLabel *status = nullptr;
 	vl::presentation::controls::GuiLabel *summary = nullptr;
-	vl::presentation::controls::GuiMultilineTextBox *editor = nullptr;
+	vl::presentation::controls::GuiDocumentViewer *editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *start_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *end_editor = nullptr;
 	// Derived from the pair above, but writable: entering a duration moves the end
@@ -398,6 +402,7 @@ class EditorWindow {
 	// The edit-box font options are a point size and an optional face; an empty
 	// face means the platform's own GUI font.
 	void ApplyEditorFont();
+	void RefreshBodySyntax();
 	void ApplyGridFont();
 	void RefreshGridFrameHighlight();
 	void LoadEditor();
@@ -447,6 +452,11 @@ class EditorWindow {
 	// button's click. A button that resolves its own gesture owns the click instead.
 	void RegisterCommand(std::string name, vl::presentation::controls::GuiButton *button,
 						 std::function<void()> action, bool grid_only = false);
+	enum class ActiveTextCommand { Undo,
+								   Redo,
+								   SelectAll };
+	bool CanExecuteActiveTextCommand(ActiveTextCommand command, vl::presentation::controls::GuiDocumentViewer *target) const;
+	void ExecuteActiveTextCommand(ActiveTextCommand command);
 	void NotifyCommandChanged();
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
 	std::optional<bool> OnTimingClipboardKey(vl::presentation::NativeWindowKeyInfo const& info);
@@ -697,7 +707,9 @@ class EditorWindow {
 	[[nodiscard]] std::string const& GetInitialText() const { return initial_text; }
 	[[nodiscard]] SubtitleTimeDisplayMode GetTimeDisplayMode() const { return time_display_mode; }
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetCharCountLabel() const { return char_count_label; }
-	[[nodiscard]] vl::presentation::controls::GuiMultilineTextBox *GetTextEditor() const { return editor; }
+	[[nodiscard]] vl::presentation::controls::GuiDocumentViewer *GetTextEditor() const { return editor; }
+	[[nodiscard]] vl::presentation::controls::GuiDocumentViewer *GetActiveTextEditor() const;
+	bool ReplaceBodySelection(std::string const& text);
 	[[nodiscard]] auto const& GetMainToolbarButtons() const { return main_toolbar_buttons; }
 	void RefreshConfiguredCommandButtons() { RefreshCommandButtons(); }
 	[[nodiscard]] auto const& GetCommandButtons() const { return command_buttons; }

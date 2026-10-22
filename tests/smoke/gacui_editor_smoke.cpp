@@ -18,6 +18,7 @@
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
+#include "ui/gacui/workspace_layout.h"
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/text_import_options_dialog.h"
 #include "ui/gacui/single_choice_dialog.h"
@@ -34,6 +35,7 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/hotkey.h>
+#include <libaegisub/log.h>
 #include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/vfr.h>
@@ -44,6 +46,8 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <coroutine>
+#include <exception>
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
@@ -1584,13 +1588,16 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		auto original_length = static_cast<int>(text_box->GetText().Length());
 		auto bytes = ReadBytes(ui_document.Path());
 		text_box->SelectAll();
-		text_box->SetSelectionText(L"A🙂\r\nB🌏\nC");
-		text_box->SetCaret(TextPos(1, 3), TextPos(0, 1));
-		Require(FromGac(text_box->GetText()) != ui_document.ActiveText(), "Live commit unnecessarily rewrote the multiline native editor");
-		Require(ui_document.ActiveText() == R"(A🙂\NB🌏\NC)" && !editor->HasDraft(), "Live editing did not normalize the complete multiline text in the document");
+		auto const replacement_revision = ui_document.Revision();
+		Require(editor->ReplaceBodySelection("A🙂\r\nB🌏\nC"), "The application-owned ASS multiline replacement was rejected");
+		text_box->SetCaret(TextPos(0, 8), TextPos(0, 1));
+		Require(FromGac(text_box->GetText()) == ui_document.ActiveText() && text_box->GetDocument()->paragraphs.Count() == 1,
+				"Live ASS replacement did not keep one exact source paragraph in the viewer");
+		Require(ui_document.ActiveText() == R"(A🙂\NB🌏\NC)" && ui_document.Revision() == replacement_revision + 1 && !editor->HasDraft(),
+				"Live editing did not normalize the complete multiline input in exactly one global transaction");
 		RequireBookmark(ui_document, {.insertion_point = 1, .selection_start = 1, .selection_end = 8});
-		Require(text_box->GetCaretBegin() == TextPos(1, 3) && text_box->GetCaretEnd() == TextPos(0, 1),
-				"Live editing lost the direction or physical rows of the reverse multiline selection");
+		Require(text_box->GetCaretBegin() == TextPos(0, 8) && text_box->GetCaretEnd() == TextPos(0, 1),
+				"Live editing lost the direction or UTF-16 source offsets of the reverse ASS selection");
 		PreviewKey(VKEY::KEY_Z);
 		Require(ui_document.ActiveText() == original && !ui_document.IsModified() && text_box->GetCaretBegin() == TextPos(0, 0) && text_box->GetCaretEnd() == TextPos(0, original_length),
 				"Ctrl+Z did not restore the clean pre-draft text and bookmark");
@@ -6063,6 +6070,1155 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("MatroskaLoaderAcceptedExtractionEntryCancelSettlesWithoutDocumentPublication");
 	}
 
+	GuiDocumentViewer *workspace_lua = nullptr;
+	GuiControl *workspace_ass_host = nullptr;
+	GuiControl *workspace_lua_host = nullptr;
+
+	void ShowWorkspaceEditor(bool use_lua) {
+		workspace_ass_host->SetVisible(!use_lua);
+		workspace_lua_host->SetVisible(use_lua);
+	}
+
+	void WorkspaceTabReceipt(char const *phase, vl::WString const& expected_body) {
+		auto *body = editor->GetTextEditor();
+		auto *focused = window->GetGraphicsHost()->GetFocusedComposition();
+		auto *focused_control = focused ? focused->GetRelatedControl() : nullptr;
+		auto *active = editor->GetActiveTextEditor();
+		auto role = [&](GuiControl *control) {
+			if (!control) return "none";
+			if (control == body) return "ass";
+			if (control == workspace_lua) return "fixture-multiline";
+			if (control == workspace_lua_host) return "fixture-owner";
+			if (control == workspace_ass_host) return "ass-owner";
+			if (control == window.get()) return "window";
+			return "other";
+		};
+		std::ofstream state("workspace-tab-state.tsv", std::ios::app);
+		state << phase << '\t' << WrapUtf16(expected_body) << '\t' << WrapUtf16(body->GetText()) << '\t' << WrapUtf16(ToGac(ui_document.ActiveText()))
+			  << '\t' << (body->GetText() == expected_body) << '\t' << ui_document.IsModified() << '\t' << ui_document.Revision() << '\t' << ui_document.CommittedRevision()
+			  << '\t' << reinterpret_cast<std::uintptr_t>(focused) << '\t' << reinterpret_cast<std::uintptr_t>(focused_control) << '\t' << role(focused_control)
+			  << '\t' << reinterpret_cast<std::uintptr_t>(active) << '\t' << role(active) << '\t' << (active != body)
+			  << '\t' << reinterpret_cast<std::uintptr_t>(body->GetFocusableComposition()) << '\t' << reinterpret_cast<std::uintptr_t>(workspace_lua->GetFocusableComposition())
+			  << '\t' << workspace_ass_host->GetVisible() << '\t' << workspace_lua_host->GetVisible() << '\t' << workspace_lua->GetFocusableComposition()->GetEventuallyVisible()
+			  << '\t' << WrapUtf16(workspace_lua->GetText()) << '\n';
+		Require(static_cast<bool>(state), "Could not retain independent ASS Tab input state");
+		std::ofstream controls("workspace-tab-controls.tsv", std::ios::app);
+		std::size_t order = 0;
+		std::function<void(GuiControl *, std::string const&)> visit = [&](GuiControl *control, std::string const& path) {
+			auto *action = control->QueryTypedService<IGuiTabAction>();
+			auto *focusable = control->GetFocusableComposition();
+			controls << phase << "\tpublic-control-tree-preorder-not-manager-cache\t" << order++ << '\t' << path
+					 << '\t' << reinterpret_cast<std::uintptr_t>(control) << '\t' << role(control) << '\t' << reinterpret_cast<std::uintptr_t>(control->GetParent())
+					 << '\t' << WrapUtf16(control->GetText()) << '\t' << (action != nullptr) << '\t' << (action ? std::to_string(action->GetTabPriority()) : "absent")
+					 << '\t' << (action && action->IsTabAvailable()) << '\t' << (action && action->IsTabEnabled()) << '\t' << (action && action->GetAcceptTabInput())
+					 << '\t' << control->GetVisible() << '\t' << control->GetEnabled() << '\t' << reinterpret_cast<std::uintptr_t>(focusable)
+					 << '\t' << (focusable && focusable->GetEventuallyVisible()) << '\n';
+			for (vl::vint i = 0; i < control->GetChildrenCount(); ++i)
+				visit(control->GetChild(i), path + "." + std::to_string(i));
+		};
+		visit(window.get(), "0");
+		Require(static_cast<bool>(controls), "Could not retain public control-tree Tab candidate inventory");
+	}
+
+	void RequireSyntaxColor(GuiDocumentViewer& control, TextPos begin, TextPos end, Color expected) {
+		auto style = control.GetDocument()->SummarizeStyle(begin, end);
+		Require(style && style->color && style->color.Value() == expected, "Product syntax foreground differs at the declared UTF-16 token range");
+	}
+
+	void IntegratedAssViewerSyntaxDraftAndSelectionNavigation() {
+		auto *body = editor->GetTextEditor();
+		auto const source = ui_document.ActiveText();
+		auto const bytes = ReadBytes("syntax-workflow.ass");
+		auto const lua_text = workspace_lua->GetText();
+		auto const revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		Require(body->GetDocument()->paragraphs.Count() == 1 && !ui_document.CanUndo() && !ui_document.CanRedo() && !ui_document.IsModified() && !body->CanUndo() && !body->CanRedo(), "Integrated ASS viewer did not begin with its clean global history owner");
+		auto const tags = OPT_GET("Colour/Subtitle/Syntax/Tags")->GetColor();
+		RequireSyntaxColor(*body, TextPos(0, 2), TextPos(0, 3), Color(tags.r, tags.g, tags.b));
+		body->SetCaret(TextPos(0, 7), TextPos(0, 5));
+		auto const bookmark = ui_document.TextSelection();
+		auto const model = body->GetDocument();
+		OPT_SET("Colour/Subtitle/Syntax/Tags")->SetColor(agi::Color(210, 0, 130));
+		RequireSyntaxColor(*body, TextPos(0, 2), TextPos(0, 3), Color(210, 0, 130));
+		Require(ui_document.Revision() == revision && ui_document.CommittedRevision() == committed && ui_document.ActiveText() == source && body->GetDocument() == model && body->GetCaretBegin() == TextPos(0, 7) && body->GetCaretEnd() == TextPos(0, 5) && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !body->CanUndo() && !body->CanRedo(), "Integrated syntax projection changed source, selection, model or history");
+		RequireBookmark(ui_document, bookmark);
+		OPT_SET("Colour/Subtitle/Syntax/Tags")->SetColor(tags);
+		GuiItemMouseEventArgs selection(editor->GetGrid()->GetBoundsComposition());
+		selection.left = true;
+		selection.itemIndex = 1;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(selection);
+		Require(ui_document.ActiveRow() == 1 && ui_document.SelectedRows() == std::vector<int>{1} && ui_document.CanNavigateSelectionBack() && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo(), "Integrated viewer changed independent row-selection history ownership");
+		auto const selected_revision = ui_document.Revision();
+		auto const selected_source = ui_document.ActiveText();
+		editor->GetStartEditor()->SetText(L"invalid pending timing");
+		auto const blocked_navigation = editor->QueryCommand("grid/selection/back");
+		Require(editor->HasDraft() && blocked_navigation.exists && !blocked_navigation.enabled && editor->ExecuteCommand("grid/selection/back"), "Integrated viewer bypassed the pending timing draft navigation gate");
+		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+		Open("syntax-workflow.ass");
+		Require(!loader.IsLoading() && editor->HasDraft() && ui_document.Revision() == selected_revision && ui_document.CommittedRevision() == committed && ui_document.ActiveRow() == 1 && ui_document.SelectedRows() == std::vector<int>{1} && ui_document.ActiveText() == selected_source && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && editor->GetStartEditor()->GetText() == L"invalid pending timing" && ReadBytes("syntax-workflow.ass") == bytes && workspace_lua->GetText() == lua_text && dialogs->decisions.empty(), "Cancelled integrated Open changed the draft, selected owner, source, history or fixture viewer");
+		editor->DiscardDraft();
+		auto const ready_navigation = editor->QueryCommand("grid/selection/back");
+		Require(!editor->HasDraft() && ready_navigation.exists && ready_navigation.enabled && editor->ExecuteCommand("grid/selection/back") && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{0} && ui_document.ActiveText() == source && ui_document.CommittedRevision() == committed && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo(), "Integrated viewer failed to restore independent selection navigation without content history");
+		RequireBookmark(ui_document, {});
+		Require(body->GetCaretBegin() == TextPos(0, 0) && body->GetCaretEnd() == TextPos(0, 0) && workspace_lua->GetText() == lua_text && ReadBytes("syntax-workflow.ass") == bytes, "Integrated navigation did not reset the changed-row caret or changed the scratch owner/source bytes");
+		Pass("IntegratedAssViewerSyntaxDraftAndSelectionNavigation");
+	}
+	void SyntaxRecord(char const *phase, GuiDocumentViewer& control) {
+		std::ofstream text(std::string("syntax-") + phase + ".txt", std::ios::binary);
+		text << FromGac(control.GetText());
+		Require(static_cast<bool>(text), "Could not retain an exact workflow text snapshot");
+		auto a = control.GetCaretBegin(), b = control.GetCaretEnd();
+		std::ofstream state("syntax-workflow-state.tsv", std::ios::app);
+		state << phase << '	' << control.GetText().Length() << '	' << a.row << '	' << a.column << '	' << b.row << '	' << b.column
+			  << '	' << control.CanUndo() << '	' << control.CanRedo() << '	' << control.GetModified() << '	' << ui_document.Revision()
+			  << '	' << ui_document.CommittedRevision() << '	' << ui_document.IsModified() << '	' << ui_document.CanUndo() << '	' << ui_document.CanRedo() << '\n';
+		Require(static_cast<bool>(state), "Could not retain workflow state");
+	}
+
+	struct WorkspaceWrapAllocation {
+		Size client;
+		Rect body, document, clip;
+		std::string raw;
+	};
+	struct WorkspaceWrapState {
+		EditorSmoke *owner = nullptr;
+		GuiDocumentViewer *body = nullptr, *lua = nullptr;
+		GuiGraphicsComposition *document = nullptr;
+		INativeWindow *native = nullptr;
+		vl::Ptr<DocumentModel> ass_model, lua_model;
+		std::string baseline_owner;
+		std::array<WorkspaceWrapAllocation, 3> allocations;
+		std::array<Rect, 3> carets;
+		std::chrono::steady_clock::time_point started, deadline;
+		std::function<void()> finish;
+		vl::Ptr<INativeDelay> watchdog;
+		vl::Ptr<IGuiGraphicsEventHandler> closing, destroying;
+		int stage = 0, phase = 0, sequence = 0, render_requests = 0, queries = 0;
+		bool canceled = false;
+	};
+	std::shared_ptr<WorkspaceWrapState> workspace_wrap;
+
+	static std::string WrapUtf16(vl::WString const& text) {
+		constexpr char digits[] = "0123456789ABCDEF";
+		std::string result;
+		for (vl::vint i = 0; i < text.Length(); ++i) {
+			auto unit = static_cast<unsigned int>(text[i]);
+			if (i) result += ' ';
+			for (int shift = 12; shift >= 0; shift -= 4) result += digits[(unit >> shift) & 15];
+		}
+		return result;
+	}
+	std::string WorkspaceWrapOwner(WorkspaceWrapState const& state) {
+		std::ostringstream out;
+		auto *focused = window->GetGraphicsHost()->GetFocusedComposition();
+		out << "active_editor_is_ass\t" << (editor->GetActiveTextEditor() == state.body) << "\nactive_editor_is_lua\t" << (editor->GetActiveTextEditor() == state.lua) << "\nlogical_focus_is_ass\t" << (focused == state.body->GetFocusableComposition()) << "\nlogical_focus_is_lua\t" << (focused == state.lua->GetFocusableComposition()) << '\n';
+		out << "ass_source_utf16_hex\t" << WrapUtf16(ToGac(ui_document.ActiveText())) << "\nactive_row\t" << ui_document.ActiveRow()
+			<< "\nrevision\t" << ui_document.Revision() << "\ncommitted_revision\t" << ui_document.CommittedRevision()
+			<< "\ndomain_dirty\t" << ui_document.IsModified() << "\nglobal_undo\t" << ui_document.CanUndo() << "\nglobal_redo\t" << ui_document.CanRedo();
+		auto bookmark = ui_document.TextSelection();
+		out << "\nbookmark\t" << bookmark.insertion_point << '\t' << bookmark.selection_start << '\t' << bookmark.selection_end;
+		for (bool ass : {true, false}) {
+			auto *control = ass ? state.body : state.lua;
+			auto a = control->GetCaretBegin(), b = control->GetCaretEnd();
+			out << '\n'
+				<< (ass ? "ass" : "lua") << "_owner\t" << (control->GetDocument() == (ass ? state.ass_model : state.lua_model))
+				<< '\t' << control->GetDocument()->paragraphs.Count() << '\t' << a.row << '\t' << a.column << '\t' << b.row << '\t' << b.column
+				<< '\t' << control->CanUndo() << '\t' << control->CanRedo() << '\t' << control->GetModified()
+				<< '\n'
+				<< (ass ? "ass" : "lua") << "_text_utf16_hex\t" << WrapUtf16(control->GetText());
+		}
+		out << '\n';
+		return out.str();
+	}
+	WorkspaceWrapAllocation WorkspaceWrapLayout(WorkspaceWrapState const& state) {
+		Require(window->GetNativeWindow() == state.native, "Soft-wrap native window changed");
+		WorkspaceWrapAllocation result;
+		result.client = window->GetClientSize();
+		result.body = state.body->GetBoundsComposition()->GetGlobalBounds();
+		result.document = state.document->GetGlobalBounds();
+		result.clip = Rect(Point(0, 0), result.client);
+		std::ostringstream out;
+		auto rect = [&](char const *name, Rect value) { out << name << '\t' << value.x1 << '\t' << value.y1 << '\t' << value.x2 << '\t' << value.y2 << '\n'; };
+		auto native_size = state.native->GetClientSize();
+		auto native_bounds = state.native->GetClientBoundsInScreen();
+		out << "logical_client\t" << result.client.x << '\t' << result.client.y << "\nnative_client_size\t" << native_size.x.value << '\t' << native_size.y.value
+			<< "\nnative_client_screen\t" << native_bounds.x1.value << '\t' << native_bounds.y1.value << '\t' << native_bounds.x2.value << '\t' << native_bounds.y2.value << '\n';
+		auto *screen = GetCurrentController()->ScreenService()->GetScreen(state.native);
+		out << "screen_scale_present\t" << (screen != nullptr) << '\n';
+		if (screen) out << "screen_scale\t" << screen->GetScalingX() << '\t' << screen->GetScalingY() << '\n';
+		rect("body_bounds", result.body);
+		rect("body_client", state.body->GetBoundsComposition()->GetCachedClientArea());
+		rect("document_bounds", result.document);
+		rect("document_client", state.document->GetCachedClientArea());
+		rect("view_bounds", state.body->GetViewBounds());
+		auto view = state.body->GetViewPosition();
+		auto const& font = state.body->GetDisplayFont();
+		out << "view_position\t" << view.x << '\t' << view.y << "\nfont_family_utf16_hex\t" << WrapUtf16(font.fontFamily)
+			<< "\nfont\t" << font.size << '\t' << font.bold << '\t' << font.italic << '\t' << font.underline << '\t' << font.strikeline << '\t' << font.antialias << '\t' << font.verticalAntialias << '\n';
+		int ancestor = 0;
+		for (auto *node = state.document; node; node = node->GetParent()) {
+			auto bounds = node->GetGlobalBounds();
+			out << "ancestor\t" << ancestor++ << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\n';
+			result.clip.x1 = (std::max)(result.clip.x1, bounds.x1);
+			result.clip.y1 = (std::max)(result.clip.y1, bounds.y1);
+			result.clip.x2 = (std::min)(result.clip.x2, bounds.x2);
+			result.clip.y2 = (std::min)(result.clip.y2, bounds.y2);
+			auto minimum = node->GetCachedMinSize();
+			out << "ancestor_minimum\t" << ancestor - 1 << '\t' << minimum.x << '\t' << minimum.y << '\n';
+		}
+		rect("ancestor_bounds_intersection", result.clip);
+		result.raw = out.str();
+		return result;
+	}
+	void WorkspaceWrapReceipt(WorkspaceWrapState const& state, char const *phase, WorkspaceWrapAllocation const& layout, std::string const& owner, Rect const *caret = nullptr) {
+		std::ofstream out("workspace-softwrap-receipt.tsv", std::ios::app);
+		constexpr char const *stage_names[] = {"wide", "narrow", "restored"};
+		out << "stage_name\t" << (state.stage < 3 ? stage_names[state.stage] : "finished") << '\n';
+		out << "record\t" << state.stage << '\t' << phase << "\nsequence\t" << state.sequence << "\nelapsed_us\t"
+			<< std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - state.started).count()
+			<< "\nrequested_client\t" << (state.stage == 1 ? 760 : 1280) << "\t760\nrender_requests\t" << state.render_requests << "\nqueries\t" << state.queries << '\n'
+			<< layout.raw << owner << "caret_present\t" << (caret != nullptr) << '\n';
+		if (caret) out << "caret\t" << caret->x1 << '\t' << caret->y1 << '\t' << caret->x2 << '\t' << caret->y2 << '\n';
+		out << std::flush;
+		Require(static_cast<bool>(out), "Could not retain soft-wrap raw measurement receipt");
+	}
+	void CancelWorkspaceWrap() {
+		if (!workspace_wrap) return;
+		auto state = std::move(workspace_wrap);
+		state->canceled = true;
+		if (state->watchdog && state->watchdog->GetStatus() == INativeDelay::Pending && !state->watchdog->Cancel() && ui_failure.empty())
+			ui_failure = "Could not cancel the soft-wrap watchdog";
+		window->WindowReadyToClose.Detach(state->closing);
+		window->WindowDestroying.Detach(state->destroying);
+	}
+	vl::Func<void()> WorkspaceWrapCallback(std::shared_ptr<WorkspaceWrapState> const& state, int phase) {
+		std::weak_ptr<WorkspaceWrapState> weak = state;
+		auto sequence = ++state->sequence;
+		state->phase = phase;
+		return [weak, sequence, phase] {
+			if (auto live = weak.lock(); live && !live->canceled) live->owner->WorkspaceWrapStep(live, sequence, phase);
+		};
+	}
+	void WorkspaceWrapStep(std::shared_ptr<WorkspaceWrapState> const& state, int sequence, int phase) {
+		try {
+			Require(workspace_wrap == state && state->sequence == sequence && state->phase == phase, "Soft-wrap callback identity or phase changed");
+			Require(std::chrono::steady_clock::now() < state->deadline, "Soft-wrap fixed 10second deadline expired");
+			auto *host = window->GetGraphicsHost();
+			if (phase == 0) {
+				window->SetClientSize(Size(state->stage == 1 ? 760 : 1280, 760));
+				window->ForceCalculateSizeImmediately();
+				auto owner = WorkspaceWrapOwner(*state);
+				WorkspaceWrapReceipt(*state, "A_armed", WorkspaceWrapLayout(*state), owner);
+				Require(owner == state->baseline_owner, "Soft-wrap resize changed ASS or Lua source/model/selection/history");
+				host->InvokeAfterRendering(WorkspaceWrapCallback(state, 1));
+				++state->render_requests;
+				host->RequestRender();
+			}
+			else if (phase == 1) {
+				auto owner = WorkspaceWrapOwner(*state);
+				WorkspaceWrapReceipt(*state, "A_outer", WorkspaceWrapLayout(*state), owner);
+				Require(owner == state->baseline_owner, "Soft-wrap setup render changed ASS or Lua source/model/selection/history");
+				GetApplication()->InvokeInMainThread(window.get(), WorkspaceWrapCallback(state, 2));
+			}
+			else if (phase == 2) {
+				state->allocations[state->stage] = WorkspaceWrapLayout(*state);
+				auto owner = WorkspaceWrapOwner(*state);
+				WorkspaceWrapReceipt(*state, "A_queued_B_armed", state->allocations[state->stage], owner);
+				Require(owner == state->baseline_owner, "Soft-wrap setup changed ASS or Lua source/model/selection/history");
+				host->InvokeAfterRendering(WorkspaceWrapCallback(state, 3));
+				++state->render_requests;
+				host->RequestRender();
+			}
+			else if (phase == 3) {
+				auto before = WorkspaceWrapLayout(*state);
+				auto owner = WorkspaceWrapOwner(*state);
+				WorkspaceWrapReceipt(*state, "B_outer_before_query", before, owner);
+				Require(before.raw == state->allocations[state->stage].raw, "Soft-wrap B render changed its measured allocation");
+				Require(owner == state->baseline_owner, "Soft-wrap B render changed ASS or Lua source/model/selection/history");
+				Require(before.body.Width() > 0 && before.body.Height() > 0 && before.body.x1 >= 0 && before.body.y1 >= 0 && before.body.x2 <= before.client.x && before.body.y2 <= before.client.y && before.document.Width() > 0 && before.document.Height() > 0 && before.clip.Width() > 0 && before.clip.Height() > 0, "Soft-wrap body/document bounds intersection is not a valid owned allocation");
+				auto caret = state->body->GetCaretBounds(TextPos(0, state->body->GetText().Length()), true);
+				++state->queries;
+				auto after = WorkspaceWrapLayout(*state);
+				auto after_owner = WorkspaceWrapOwner(*state);
+				state->carets[state->stage] = caret;
+				WorkspaceWrapReceipt(*state, "B_outer_after_query", after, after_owner, &caret);
+				Require(after.raw == before.raw, "Soft-wrap first query changed its measured allocation");
+				Require(after_owner == state->baseline_owner, "Soft-wrap query changed ASS or Lua source/model/selection/history");
+				Require(caret.Width() >= 0 && caret.Height() > 0, "Soft-wrap first caret query has no valid geometry");
+				if (++state->stage < 3)
+					GetApplication()->InvokeInMainThread(window.get(), WorkspaceWrapCallback(state, 0));
+				else {
+					auto const& wide = state->allocations[0];
+					auto const& narrow = state->allocations[1];
+					auto const& restored = state->allocations[2];
+					Require(state->render_requests == 6 && state->queries == 3, "Soft-wrap fixed render/query counts changed");
+					Require(wide.client.x > narrow.client.x && wide.body.Width() > narrow.body.Width() && wide.document.Width() > narrow.document.Width() && restored.raw == wide.raw, "Soft-wrap actual wide/narrow/restored allocations do not establish the declared resize");
+					Require(state->carets[1].y1 > state->carets[0].y1 && state->carets[2] == state->carets[0], "Declared long ASS paragraph did not soft-wrap and restore its visual endpoint");
+					GetApplication()->InvokeInMainThread(window.get(), WorkspaceWrapCallback(state, 4));
+				}
+			}
+			else {
+				Require(phase == 4 && state->stage == 3, "Soft-wrap queued finale has an invalid phase");
+				Pass("AssSoftWrapPreservesOwnerAndOffsets");
+				auto finish = std::move(state->finish);
+				CancelWorkspaceWrap();
+				Require(ui_failure.empty(), ui_failure);
+				finish();
+			}
+		}
+		catch (std::exception const& error) {
+			ui_failure = error.what();
+			CancelWorkspaceWrap();
+			if (editor) dialogs->decisions.push_back(agi::InteractionResult::No);
+			window->Close();
+		}
+		catch (agi::Exception const& error) {
+			ui_failure = error.GetMessage();
+			CancelWorkspaceWrap();
+			if (editor) dialogs->decisions.push_back(agi::InteractionResult::No);
+			window->Close();
+		}
+	}
+	void StartWorkspaceWrap(GuiDocumentViewer& body, GuiDocumentViewer& lua, std::function<void()> finish) {
+		Require(!workspace_wrap, "A soft-wrap measurement is already active");
+		std::vector<GuiGraphicsComposition *> documents;
+		std::function<void(GuiGraphicsComposition *)> visit = [&](GuiGraphicsComposition *node) {
+			if (node->GetOwnedElement().Cast<elements::GuiDocumentElement>()) documents.push_back(node);
+			for (auto *child : node->Children()) visit(child);
+		};
+		visit(body.GetBoundsComposition());
+		{
+			std::ofstream admission("workspace-softwrap-admission.tsv");
+			admission << "document_element_count\t" << documents.size() << '\n'
+					  << std::flush;
+			Require(static_cast<bool>(admission), "Could not retain soft-wrap document admission");
+		}
+		Require(documents.size() == 1, "Soft-wrap requires one public document element composition");
+		auto state = std::make_shared<WorkspaceWrapState>();
+		state->owner = this;
+		state->body = &body;
+		state->lua = &lua;
+		state->document = documents.front();
+		state->native = window->GetNativeWindow();
+		state->ass_model = body.GetDocument();
+		state->lua_model = lua.GetDocument();
+		state->finish = std::move(finish);
+		state->started = std::chrono::steady_clock::now();
+		state->deadline = state->started + std::chrono::seconds(10);
+		state->baseline_owner = WorkspaceWrapOwner(*state);
+		workspace_wrap = state;
+		std::weak_ptr<WorkspaceWrapState> weak = state;
+		auto cancel = [weak](GuiGraphicsComposition *, GuiEventArgs&) { if (auto live = weak.lock(); live && !live->canceled) live->owner->CancelWorkspaceWrap(); };
+		state->closing = window->WindowReadyToClose.AttachLambda(cancel);
+		state->destroying = window->WindowDestroying.AttachLambda(cancel);
+		state->watchdog = GetApplication()->DelayExecuteInMainThread([weak] {
+			if (auto live = weak.lock(); live && !live->canceled) {
+				auto *owner = live->owner;
+				owner->ui_failure = "Soft-wrap fixed 10second render deadline expired";
+				owner->CancelWorkspaceWrap();
+				if (owner->editor) owner->dialogs->decisions.push_back(agi::InteractionResult::No);
+				owner->window->Close();
+			}
+		},
+																	 10000);
+		WorkspaceWrapReceipt(*state, "baseline", WorkspaceWrapLayout(*state), state->baseline_owner);
+		Require(body.GetDocument()->paragraphs.Count() == 1 && body.GetCaretBegin() == TextPos(0, 7) && body.GetCaretEnd() == TextPos(0, 5) && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !body.CanUndo() && !body.CanRedo(), "Soft-wrap baseline lost its one-paragraph reverse selection or clean history");
+		GetApplication()->InvokeInMainThread(window.get(), WorkspaceWrapCallback(state, 0));
+	}
+	struct ActiveMenuTask {
+		struct promise_type {
+			std::exception_ptr failure;
+			ActiveMenuTask get_return_object() { return ActiveMenuTask(std::coroutine_handle<promise_type>::from_promise(*this)); }
+			[[nodiscard]] std::suspend_always initial_suspend() const noexcept { return {}; }
+			[[nodiscard]] std::suspend_always final_suspend() const noexcept { return {}; }
+			void return_void() const noexcept {}
+			void unhandled_exception() noexcept { failure = std::current_exception(); }
+		};
+		std::coroutine_handle<promise_type> handle{};
+		ActiveMenuTask() = default;
+		explicit ActiveMenuTask(std::coroutine_handle<promise_type> value) : handle(value) {}
+		ActiveMenuTask(ActiveMenuTask const&) = delete;
+		ActiveMenuTask& operator=(ActiveMenuTask const&) = delete;
+		ActiveMenuTask(ActiveMenuTask&& value) noexcept : handle(std::exchange(value.handle, {})) {}
+		ActiveMenuTask& operator=(ActiveMenuTask&& value) noexcept {
+			if (handle) handle.destroy();
+			handle = std::exchange(value.handle, {});
+			return *this;
+		}
+		~ActiveMenuTask() {
+			if (handle) handle.destroy();
+		}
+	};
+	struct ActiveMenuState {
+		EditorSmoke *owner = nullptr;
+		ActiveMenuTask task;
+		GuiToolstripButton *menu = nullptr;
+		GuiMenu *popup = nullptr;
+		INativeWindow *native = nullptr;
+		vl::Ptr<GuiDisposedFlag> main_disposed, popup_disposed;
+		vl::Ptr<IGuiGraphicsEventHandler> closed, popup_destroying, closing, destroying;
+		vl::Ptr<INativeDelay> watchdog;
+		std::chrono::steady_clock::time_point started, deadline;
+		std::function<void()> finish;
+		std::function<void(char const *)> record;
+		std::exception_ptr failure;
+		int sequence = 0, close_requests = 0, closed_events = 0, resumes = 0;
+		bool canceled = false, running = false, queued = false, waiting = false, close_seen = false;
+	};
+	std::shared_ptr<ActiveMenuState> active_menu;
+	void ActiveMenuReceipt(ActiveMenuState const& state, char const *phase) {
+		std::ofstream out("active-editor-menu-close.tsv", std::ios::app);
+		out << "sequence\t" << state.sequence << "\nphase\t" << phase << "\nelapsed_us\t" << std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - state.started).count()
+			<< "\ncounts\t" << state.close_requests << '\t' << state.closed_events << '\t' << state.resumes << "\nmain_disposed\t" << state.main_disposed->IsDisposed() << "\npopup_disposed\t" << state.popup_disposed->IsDisposed() << '\n';
+		if (!state.popup_disposed->IsDisposed()) out << "popup_native_identity\t" << reinterpret_cast<std::uintptr_t>(state.native) << "\nnative_same\t" << (state.popup->GetNativeWindow() == state.native) << "\npopup_open\t" << state.popup->GetOpening() << "\nmenu_open\t" << state.menu->GetSubMenuOpening() << '\n';
+		out << std::flush;
+		Require(static_cast<bool>(out), "Could not retain owned popup-close evidence");
+		if (state.record && !state.main_disposed->IsDisposed()) {
+			auto stage = "menu-close-" + std::to_string(state.sequence) + "-" + phase;
+			state.record(stage.c_str());
+		}
+	}
+	void DetachActiveMenuClose(ActiveMenuState& state) {
+		if ((state.closed || state.popup_destroying) && state.popup && state.popup_disposed && !state.popup_disposed->IsDisposed()) {
+			state.popup->WindowClosed.Detach(state.closed);
+			state.popup->WindowDestroying.Detach(state.popup_destroying);
+		}
+		state.closed = state.popup_destroying = nullptr;
+	}
+	void CancelActiveMenu() {
+		if (!active_menu) return;
+		auto state = active_menu;
+		state->canceled = true;
+		if (state->running) return;
+		DetachActiveMenuClose(*state);
+		if (!state->main_disposed->IsDisposed()) {
+			window->WindowReadyToClose.Detach(state->closing);
+			window->WindowDestroying.Detach(state->destroying);
+		}
+		if (state->watchdog && state->watchdog->GetStatus() == INativeDelay::Pending && !state->watchdog->Cancel() && ui_failure.empty()) ui_failure = "Could not cancel the active-menu watchdog";
+		state->record = {};
+		state->finish = {};
+		state->task = ActiveMenuTask{};
+		active_menu.reset();
+	}
+	void QueueActiveMenu(std::shared_ptr<ActiveMenuState> const& state) {
+		if (state->queued) return;
+		state->queued = true;
+		std::weak_ptr<ActiveMenuState> weak = state;
+		auto sequence = state->sequence;
+		GetApplication()->InvokeInMainThread(nullptr, [weak, sequence] {
+			if (auto live = weak.lock()) {
+				if (live->owner->active_menu != live) return;
+				live->queued = false;
+				live->owner->ResumeActiveMenu(live, sequence);
+			}
+		});
+	}
+	void ResumeActiveMenu(std::shared_ptr<ActiveMenuState> const& state, int sequence) {
+		if (state->running) {
+			if (!state->canceled && !state->failure) state->failure = std::make_exception_ptr(std::runtime_error("Active-menu continuation reentered a running frame"));
+			state->canceled = true;
+			return;
+		}
+		try {
+			Require(active_menu == state && state->sequence == sequence, "Active-menu continuation identity changed");
+			if (state->failure) std::rethrow_exception(state->failure);
+			if (state->canceled) {
+				CancelActiveMenu();
+				return;
+			}
+			if (state->waiting) ActiveMenuReceipt(*state, "queued_actual_closed");
+			Require(std::chrono::steady_clock::now() < state->deadline, "Active-menu single 10second deadline expired");
+			Require(!state->main_disposed->IsDisposed(), "The active-menu owner was destroyed");
+			if (state->waiting) {
+				Require(state->close_seen && !state->popup_disposed->IsDisposed() && state->menu->GetSubMenu() == state->popup && state->popup->GetNativeWindow() == state->native && !state->popup->GetOpening() && !state->menu->GetSubMenuOpening(), "The owned popup did not reach its exact native closed boundary");
+				DetachActiveMenuClose(*state);
+				state->waiting = false;
+				++state->resumes;
+			}
+			state->running = true;
+			state->task.handle.resume();
+			state->running = false;
+			if (state->task.handle.done() && state->task.handle.promise().failure) std::rethrow_exception(state->task.handle.promise().failure);
+			if (state->failure) std::rethrow_exception(state->failure);
+			if (state->canceled) {
+				CancelActiveMenu();
+				return;
+			}
+			Require(std::chrono::steady_clock::now() < state->deadline, "Active-menu single 10second deadline expired");
+			if (state->task.handle.done()) {
+				auto finish = std::move(state->finish);
+				CancelActiveMenu();
+				Require(ui_failure.empty(), ui_failure);
+				finish();
+			}
+		}
+		catch (...) {
+			state->running = false;
+			try {
+				throw;
+			}
+			catch (agi::Exception const& error) {
+				if (ui_failure.empty()) ui_failure = error.GetMessage();
+			}
+			catch (std::exception const& error) {
+				if (ui_failure.empty()) ui_failure = error.what();
+			}
+			CancelActiveMenu();
+			if (editor) dialogs->decisions.push_back(agi::InteractionResult::No);
+			window->Close();
+		}
+	}
+	struct ActiveMenuClose {
+		std::weak_ptr<ActiveMenuState> weak;
+		GuiToolstripButton *menu;
+		std::function<void()> action, after;
+		[[nodiscard]] bool await_ready() const noexcept { return false; }
+		void await_suspend(std::coroutine_handle<>) {
+			auto state = weak.lock();
+			Require(state && !state->canceled && !state->waiting, "Owned popup close has no active coroutine owner");
+			Require(std::chrono::steady_clock::now() < state->deadline, "Active-menu single 10second deadline expired");
+			state->menu = menu;
+			state->popup = menu->GetSubMenu();
+			state->popup_disposed = state->popup ? state->popup->GetDisposedFlag() : nullptr;
+			Require(state->popup && !state->popup_disposed->IsDisposed() && state->popup->GetOpening() && menu->GetSubMenuOpening(), "Owned popup close was armed without an open popup");
+			state->native = state->popup->GetNativeWindow();
+			Require(state->native != nullptr, "Owned popup close has no native identity");
+			state->waiting = true;
+			state->close_seen = false;
+			auto sequence = ++state->sequence;
+			state->closed = state->popup->WindowClosed.AttachLambda([weak = weak, sequence](auto *, auto&) {
+				if (auto live = weak.lock(); live && !live->canceled) {
+					try {
+						Require(live->sequence == sequence && live->waiting && !live->close_seen, "Owned popup emitted an unexpected close event");
+						live->close_seen = true;
+						++live->closed_events;
+						live->owner->ActiveMenuReceipt(*live, "closed_event");
+					}
+					catch (...) {
+						if (!live->failure) live->failure = std::current_exception();
+					}
+					live->owner->QueueActiveMenu(live);
+				}
+			});
+			state->popup_destroying = state->popup->WindowDestroying.AttachLambda([weak = weak](auto *, auto&) {
+				if (auto live = weak.lock(); live && !live->canceled) {
+					if (!live->failure) live->failure = std::make_exception_ptr(std::runtime_error("Owned popup was destroyed while awaiting close"));
+					live->owner->QueueActiveMenu(live);
+				}
+			});
+			state->owner->ActiveMenuReceipt(*state, "before_close");
+			if (action) action();
+			state->owner->ActiveMenuReceipt(*state, "after_command_before_close");
+			++state->close_requests;
+			menu->SetSubMenuOpening(false);
+		}
+		void await_resume() {
+			if (after) after();
+		}
+	};
+	void StartActiveEditorCommands(aegisub::gacui::WorkspaceLayout& layout, std::function<void()> finish) {
+		Require(!active_menu, "An active-menu coroutine is already running");
+		auto state = std::make_shared<ActiveMenuState>();
+		state->owner = this;
+		state->main_disposed = window->GetDisposedFlag();
+		state->started = std::chrono::steady_clock::now();
+		state->deadline = state->started + std::chrono::seconds(10);
+		state->finish = std::move(finish);
+		active_menu = state;
+		state->task = ActiveEditorCommandChecks(layout);
+		std::weak_ptr<ActiveMenuState> weak = state;
+		auto cancel = [weak](auto *, auto&) {
+			if (auto live = weak.lock(); live && !live->canceled) {
+				live->canceled = true;
+				if (!live->failure) live->failure = std::make_exception_ptr(std::runtime_error("Active-menu owner closed before completion"));
+				live->owner->QueueActiveMenu(live);
+			}
+		};
+		state->closing = window->WindowReadyToClose.AttachLambda(cancel);
+		state->destroying = window->WindowDestroying.AttachLambda(cancel);
+		state->watchdog = GetApplication()->DelayExecuteInMainThread([weak] {
+			if (auto live = weak.lock(); live && !live->canceled) {
+				live->canceled = true;
+				if (!live->failure) live->failure = std::make_exception_ptr(std::runtime_error("Active-menu single 10second deadline expired"));
+				live->owner->QueueActiveMenu(live);
+			}
+		},
+																	 10000);
+		QueueActiveMenu(state);
+	}
+	ActiveMenuTask ActiveEditorCommandChecks(aegisub::gacui::WorkspaceLayout& layout) {
+		auto *body = editor->GetTextEditor();
+		auto *lua = workspace_lua;
+		auto mounts = layout.GetEditorMounts();
+		Require(mounts.edit_menu && mounts.text_command_buttons[0] && mounts.text_command_buttons[1] && mounts.text_command_buttons[2], "Real XML Edit menu text commands are missing");
+		auto ass_model = body->GetDocument(), lua_model = lua->GetDocument();
+		auto view_state = [&](GuiDocumentViewer *control, vl::Ptr<DocumentModel> const& model) {
+			std::ostringstream out;
+			auto a = control->GetCaretBegin(), b = control->GetCaretEnd();
+			out << "text_utf16_hex\t" << WrapUtf16(control->GetText()) << "\nmodel_same\t" << (control->GetDocument() == model)
+				<< "\nparagraphs\t" << control->GetDocument()->paragraphs.Count() << "\nselection\t" << a.row << '\t' << a.column << '\t' << b.row << '\t' << b.column
+				<< "\nselection_utf16_hex\t" << WrapUtf16(control->GetSelectionText()) << "\nmode_enabled_visible\t" << static_cast<int>(control->GetEditMode()) << '\t' << control->GetVisuallyEnabled() << '\t' << control->GetVisible() << "\nlocal_history\t" << control->CanUndo() << '\t' << control->CanRedo() << '\t' << control->GetModified() << '\n';
+			return out.str();
+		};
+		auto lua_state = [&] { return view_state(lua, lua_model); };
+		auto ass_state = [&] {
+			std::ostringstream out;
+			auto bookmark = ui_document.TextSelection();
+			out << view_state(body, ass_model) << "domain_source_utf16_hex\t" << WrapUtf16(ToGac(ui_document.ActiveText()))
+				<< "\ndomain_history\t" << ui_document.Revision() << '\t' << ui_document.CommittedRevision() << '\t' << ui_document.IsModified() << '\t' << ui_document.CanUndo() << '\t' << ui_document.CanRedo()
+				<< "\nbookmark\t" << bookmark.insertion_point << '\t' << bookmark.selection_start << '\t' << bookmark.selection_end << "\nactive_row\t" << ui_document.ActiveRow() << "\nselected_rows";
+			for (auto row : ui_document.SelectedRows()) out << '\t' << row;
+			for (auto const& row : ui_document.QueryRows(0, ui_document.RowCount()).rows) out << "\nrow_text_utf16_hex\t" << WrapUtf16(ToGac(row.text));
+			out << '\n';
+			return out.str();
+		};
+		Require(!ui_document.CanUndo() && ui_document.CanRedo() && !ui_document.IsModified() && !body->CanUndo() && !body->CanRedo(), "Active-command entry lost the exact saved ASS redo checkpoint from ShiftEnter Undo");
+		auto const ass_entry = ass_state();
+		auto record = [&](char const *stage) {
+			std::ofstream out("active-editor-command-state.tsv", std::ios::app);
+			out << "stage\t" << stage << "\nactive_is_ass\t" << (editor->GetActiveTextEditor() == body) << "\nactive_is_lua\t" << (editor->GetActiveTextEditor() == lua)
+				<< "\nlogical_focus_is_ass\t" << (window->GetGraphicsHost()->GetFocusedComposition() == body->GetFocusableComposition()) << "\nlogical_focus_is_lua\t" << (window->GetGraphicsHost()->GetFocusedComposition() == lua->GetFocusableComposition()) << "\nowner\tass\n"
+				<< ass_state() << "owner\tlua\n"
+				<< lua_state() << std::flush;
+			for (std::size_t i = 0; i < mounts.text_command_buttons.size(); ++i) {
+				constexpr char const *ids[] = {"edit/text/undo", "edit/text/redo", "edit/text/select/all"};
+				auto query = editor->QueryCommand(ids[i]);
+				out << "command\t" << ids[i] << '\t' << query.exists << '\t' << query.enabled << '\t' << mounts.text_command_buttons[i]->GetEnabled() << '\n';
+			}
+			out << "popup_open\t" << mounts.edit_menu->GetSubMenuOpening() << '\n'
+				<< std::flush;
+			Require(static_cast<bool>(out), "Could not retain active-editor command owner state");
+		};
+		active_menu->record = record;
+		std::weak_ptr<ActiveMenuState> menu_lifetime = active_menu;
+		auto activate = [&](bool use_lua) {
+			ShowWorkspaceEditor(use_lua);
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			Require(window->GetGraphicsHost()->SetFocus((use_lua ? lua : body)->GetFocusableComposition()) && editor->GetActiveTextEditor() == (use_lua ? lua : body), "Cannot activate the requested persistent text command owner");
+		};
+		constexpr std::array<char const *, 3> commands = {"edit/text/undo", "edit/text/redo", "edit/text/select/all"};
+		auto menu_open = [&] {
+			auto *active = editor->GetActiveTextEditor();
+			mounts.edit_menu->SetSubMenuOpening(true);
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			Require(mounts.edit_menu->GetSubMenuOpening() && mounts.edit_menu->GetSubMenu()->GetOpening() && editor->GetActiveTextEditor() == active, "The actual Edit popup did not open without stealing its text owner");
+			for (std::size_t i = 0; i < commands.size(); ++i) {
+				auto state = editor->QueryCommand(commands[i]);
+				Require(state.exists && mounts.text_command_buttons[i]->GetEnabled() == state.enabled, "Actual Edit menu item enablement differs from its dynamic command query");
+			}
+		};
+		auto menu_click = [&](std::size_t index) {
+			menu_open();
+			auto *button = mounts.text_command_buttons[index];
+			Require(editor->QueryCommand(commands[index]).enabled && button->GetEnabled(), "The requested generic text menu command is disabled");
+			return ActiveMenuClose{.weak = menu_lifetime, .menu = mounts.edit_menu, .action = [button] {
+				GuiEventArgs args(button->GetBoundsComposition());
+				button->Clicked.Execute(args); }, .after = [&] { Require(!mounts.edit_menu->GetSubMenuOpening(), "The owned Edit popup remained open after its command"); }};
+		};
+		auto *commands_option = OPT_SET("Subtitle/Edit Box/Command Buttons/Commands");
+		auto *commands_enabled = OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled");
+		auto const original_commands = commands_option->GetListString();
+		auto const original_commands_enabled = commands_enabled->GetBool();
+		commands_option->SetListString({"edit/text/undo", "edit/text/redo"});
+		commands_enabled->SetBool(true);
+		DrainMainThreadQueue();
+		auto configured_button = [&](std::string const& id) {
+			for (auto const& [name, button] : editor->GetCommandButtons())
+				if (name == id) return button;
+			throw std::runtime_error("Configured generic text command button was not created");
+		};
+		auto configured_click = [&](std::string const& id) {
+			auto *button = configured_button(id);
+			Require(button->GetEnabled() && editor->QueryCommand(id).enabled, "Configured text command button is disabled for its current owner");
+			GuiEventArgs args(button->GetBoundsComposition());
+			button->Clicked.Execute(args);
+		};
+		aegisub::gacui::smoke::OwnedKeyIo io(*window);
+		activate(true);
+		io.Run(L"!KeyPress:Ctrl+End");
+		auto const lua_before = lua->GetText();
+		auto const lua_before_begin = lua->GetCaretBegin(), lua_before_end = lua->GetCaretEnd();
+		Require(lua->GetDocument()->paragraphs.Count() == 9 && lua_before_end == TextPos(8, 1), "The generic command fixture is not the exact prior nine-paragraph Unicode Lua workflow");
+		record("lua-before-native-P");
+		io.Run(L"!Type:P");
+		record("lua-after-native-P");
+		Require(lua->GetText() == lua_before + L"P" && lua->GetCaretBegin() == TextPos(8, 2) && lua->GetCaretEnd() == TextPos(8, 2) && lua->CanUndo() && !lua->CanRedo(), "Lua command fixture did not add one native P at its declared endpoint");
+		auto const ass_during_buttons = ass_state();
+		Require(configured_button("edit/text/undo")->GetEnabled() && !configured_button("edit/text/redo")->GetEnabled(), "Lua native input did not publish configured generic command state");
+		configured_click("edit/text/undo");
+		record("lua-configured-undo-before-new-input");
+		Require(lua->GetText() == lua_before && lua->GetCaretBegin() == lua_before_begin && lua->GetCaretEnd() == lua_before_end && configured_button("edit/text/redo")->GetEnabled() && ass_state() == ass_during_buttons, "Configured generic Undo did not preserve the exact other owner or expose Redo");
+		io.Run(L"!Type:P");
+		record("lua-native-input-clears-configured-redo");
+		Require(lua->GetText() == lua_before + L"P" && lua->GetCaretEnd() == TextPos(8, 2) && configured_button("edit/text/undo")->GetEnabled() && !configured_button("edit/text/redo")->GetEnabled() && ass_state() == ass_during_buttons, "Lua native history change did not immediately clear configured Redo without a manual refresh");
+		configured_click("edit/text/undo");
+		configured_click("edit/text/redo");
+		record("lua-configured-redo");
+		Require(lua->GetText() == lua_before + L"P" && lua->GetSelectionText() == L"P" && configured_button("edit/text/undo")->GetEnabled() && !configured_button("edit/text/redo")->GetEnabled() && ass_state() == ass_during_buttons, "Configured generic Undo/Redo changed ASS or failed the native Lua source/selection");
+		activate(false);
+		Require(ass_state() == ass_entry && !configured_button("edit/text/undo")->GetEnabled() && configured_button("edit/text/redo")->GetEnabled() && editor->QueryCommand("edit/text/undo").exists && !editor->QueryCommand("edit/text/undo").enabled && editor->QueryCommand("edit/text/redo").exists && editor->QueryCommand("edit/text/redo").enabled, "Configured generic commands did not retain the exact independent ASS Undo/Redo capability after Lua input");
+		io.Run(L"!KeyPress:Ctrl+End");
+		ui_document.EndTextEdit();
+		auto const ass_before = ui_document.ActiveText();
+		auto const ass_before_bookmark = ui_document.TextSelection();
+		auto const ass_before_revision = ui_document.Revision();
+		io.Run(L"!Type:G");
+		ui_document.EndTextEdit();
+		record("ass-after-native-G");
+		auto const ass_edited_bookmark = ui_document.TextSelection();
+		Require(ui_document.ActiveText() == ass_before + "G" && ui_document.Revision() == ass_before_revision + 1 && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.IsModified() && !body->CanUndo() && !body->CanRedo(), "ASS command fixture did not retain one global G edit and empty native history");
+		activate(true);
+		auto const ass_during_lua = ass_state();
+		co_await menu_click(0);
+		record("lua-generic-undo");
+		Require(lua->GetText() == lua_before && lua->GetCaretBegin() == lua_before_begin && lua->GetCaretEnd() == lua_before_end && lua->CanRedo() && lua->GetModified() && ass_state() == ass_during_lua, "Generic Lua Undo changed the wrong transaction or the ASS owner");
+		co_await menu_click(1);
+		record("lua-generic-redo");
+		Require(lua->GetText() == lua_before + L"P" && lua->GetSelectionText() == L"P" && lua->GetCaretBegin() == TextPos(8, 1) && lua->GetCaretEnd() == TextPos(8, 2) && lua->CanUndo() && !lua->CanRedo() && ass_state() == ass_during_lua, "Generic Lua Redo failed its exact source/selection or changed ASS");
+		auto const lua_selected_p = lua_state();
+		co_await menu_click(2);
+		record("lua-generic-select-all");
+		Require(lua->GetText() == lua_before + L"P" && lua->GetSelectionText() == lua_before + L"P" && lua->GetCaretBegin() == TextPos(0, 0) && lua->GetCaretEnd() == TextPos(8, 2) && lua->GetDocument()->paragraphs.Count() == 9 && lua->CanUndo() && !lua->CanRedo() && lua->GetModified() && ass_state() == ass_during_lua, "Generic SelectAll did not select the exact nine-paragraph Unicode text without changing either history");
+		lua->SetCaret(TextPos(8, 1), TextPos(8, 2));
+		Require(lua_state() == lua_selected_p, "Restoring the Lua selection changed its model/history/source");
+		activate(false);
+		auto const lua_during_ass = lua_state();
+		auto revision = ui_document.Revision();
+		co_await menu_click(0);
+		record("ass-generic-undo");
+		Require(ui_document.ActiveText() == ass_before && FromGac(body->GetText()) == ass_before && ui_document.Revision() == revision + 1 && !ui_document.CanUndo() && ui_document.CanRedo() && !ui_document.IsModified() && !body->CanUndo() && !body->CanRedo() && lua_state() == lua_during_ass, "Generic ASS Undo did not use only the saved global history owner");
+		RequireBookmark(ui_document, ass_before_bookmark);
+		revision = ui_document.Revision();
+		co_await menu_click(1);
+		record("ass-generic-redo");
+		Require(ui_document.ActiveText() == ass_before + "G" && FromGac(body->GetText()) == ass_before + "G" && ui_document.Revision() == revision + 1 && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.IsModified() && !body->CanUndo() && !body->CanRedo() && lua_state() == lua_during_ass, "Generic ASS Redo changed Lua or created competing native history");
+		RequireBookmark(ui_document, ass_edited_bookmark);
+		Pass("ActiveEditorGenericHistoryAndSelectionIsolateBothOwners");
+
+		activate(true);
+		auto const lua_during_global = lua_state();
+		revision = ui_document.Revision();
+		Require(editor->ExecuteCommand("edit/undo"), "Legacy global Undo command was not consumed");
+		record("legacy-global-undo-with-lua-active");
+		Require(ui_document.ActiveText() == ass_before && ui_document.Revision() == revision + 1 && !ui_document.CanUndo() && ui_document.CanRedo() && !ui_document.IsModified() && !body->CanUndo() && !body->CanRedo() && lua_state() == lua_during_global, "Legacy global Undo no longer belongs only to the subtitle document");
+		RequireBookmark(ui_document, ass_before_bookmark);
+		activate(true);
+		revision = ui_document.Revision();
+		Require(editor->ExecuteCommand("edit/redo"), "Legacy global Redo command was not consumed");
+		record("legacy-global-redo-with-lua-active");
+		Require(ui_document.ActiveText() == ass_before + "G" && ui_document.Revision() == revision + 1 && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.IsModified() && lua_state() == lua_during_global, "Legacy global Redo changed the Lua owner");
+		RequireBookmark(ui_document, ass_edited_bookmark);
+		activate(true);
+		std::vector<std::string> row_texts;
+		for (auto const& row : ui_document.QueryRows(0, ui_document.RowCount()).rows) row_texts.push_back(row.text);
+		revision = ui_document.Revision();
+		auto const committed = ui_document.CommittedRevision();
+		Require(editor->ExecuteCommand("subtitle/select/all"), "Legacy subtitle row SelectAll command was not consumed");
+		record("legacy-subtitle-row-select-all");
+		std::vector<std::string> selected_texts;
+		std::vector<int> expected_rows;
+		expected_rows.reserve(static_cast<std::size_t>(ui_document.RowCount()));
+		for (auto const& row : ui_document.QueryRows(0, ui_document.RowCount()).rows) selected_texts.push_back(row.text);
+		for (int i = 0; i < ui_document.RowCount(); ++i) expected_rows.push_back(i);
+		Require(ui_document.SelectedRows() == expected_rows && selected_texts == row_texts && ui_document.Revision() == revision + 1 && ui_document.CommittedRevision() == committed && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.IsModified() && lua_state() == lua_during_global, "Legacy SelectAll stopped selecting subtitle rows or changed text/history");
+		Pass("ExplicitSubtitleCommandsRemainGlobalWithLuaActive");
+
+		activate(true);
+		auto const capability_ass = ass_state(), capability_lua = lua_state();
+		auto const capability_begin = lua->GetCaretBegin(), capability_end = lua->GetCaretEnd();
+		auto capabilities = [&](std::array<bool, 3> expected, char const *stage) {
+			auto const before_ass = ass_state(), before_lua = lua_state();
+			menu_open();
+			record(stage);
+			for (std::size_t i = 0; i < commands.size(); ++i) Require(editor->QueryCommand(commands[i]).enabled == expected[i] && mounts.text_command_buttons[i]->GetEnabled() == expected[i], "Active text command capability or actual menu state is incorrect");
+			return ActiveMenuClose{.weak = menu_lifetime, .menu = mounts.edit_menu, .action = {}, .after = [&, expected, stage, before_ass, before_lua] {
+									   for (std::size_t i = 0; i < commands.size(); ++i)
+										   if (!expected[i]) Require(editor->ExecuteCommand(commands[i]), "Disabled known text command was not consumed");
+									   record(stage);
+									   Require(ass_state() == before_ass && lua_state() == before_lua, "Disabled text command execution changed a document owner");
+								   }};
+		};
+		Require(window->GetGraphicsHost()->ClearFocus() && !editor->GetActiveTextEditor(), "No-active capability fixture retained a focused document");
+		DrainMainThreadQueue();
+		co_await capabilities({false, false, false}, "capability-no-active");
+		activate(true);
+		lua->SetEditMode(GuiDocumentEditMode::Selectable);
+		co_await capabilities({false, false, true}, "capability-selectable");
+		co_await menu_click(2);
+		record("selectable-generic-select-all");
+		Require(lua->GetText() == lua_before + L"P" && lua->GetSelectionText() == lua_before + L"P" && lua->GetCaretBegin() == TextPos(0, 0) && lua->GetCaretEnd() == TextPos(8, 2) && !lua->CanUndo() && !lua->CanRedo() && lua->GetModified() && ass_state() == capability_ass, "Selectable text mode did not retain a pure full-document selection command");
+		lua->SetCaret(capability_begin, capability_end);
+		lua->SetEditMode(GuiDocumentEditMode::Editable);
+		Require(lua->CanUndo() && !lua->CanRedo() && ass_state() == capability_ass && lua_state() == capability_lua, "Restoring Editable after Selectable changed persistent source/selection/history");
+		lua->SetEditMode(GuiDocumentEditMode::ViewOnly);
+		co_await capabilities({false, false, false}, "capability-view-only");
+		lua->SetEditMode(GuiDocumentEditMode::Editable);
+		activate(true);
+		lua->SetEnabled(false);
+		co_await capabilities({false, false, false}, "capability-disabled");
+		lua->SetEnabled(true);
+		activate(true);
+		lua->SetVisible(false);
+		Require(window->GetGraphicsHost()->GetFocusedComposition() == lua->GetFocusableComposition(), "Hiding Lua did not retain the intended actual-focus negative fixture");
+		co_await capabilities({false, false, false}, "capability-hidden-focused-viewer");
+		lua->SetVisible(true);
+		activate(true);
+		Require(ass_state() == capability_ass && lua_state() == capability_lua, "Restoring the hidden focused viewer changed an owner");
+		editor->SetExternalCommandsBlocked([] { return true; });
+		co_await capabilities({false, false, false}, "capability-owner-blocked");
+		editor->SetExternalCommandsBlocked({});
+		activate(true);
+		Require(ass_state() == capability_ass && lua_state() == capability_lua, "Capability-state probes changed persistent source/model/selection/history");
+		commands_option->SetListString(original_commands);
+		commands_enabled->SetBool(original_commands_enabled);
+		DrainMainThreadQueue();
+		Require(ass_state() == capability_ass && lua_state() == capability_lua, "Restoring configured command buttons changed an editor owner");
+		Require(active_menu->sequence == 12 && active_menu->close_requests == 12 && active_menu->closed_events == 12 && active_menu->resumes == 12, "Active-menu sequence did not complete all twelve one-shot closes");
+		Pass("ActiveEditorCommandQueriesAndEditMenuRespectCapabilities");
+	}
+	void WorkspaceInputBoundaryChecks(aegisub::gacui::WorkspaceLayout& layout, IGuiShortcutKeyManager *previous_manager, bool active_commands = false) {
+		auto *body = editor->GetTextEditor();
+		auto *lua = workspace_lua;
+		Require(body == layout.GetEditorMounts().panel.body && lua && lua != body, "Workspace did not use its real XML ASS body and fixture-owned multiline viewer mounts");
+		Require(body->GetBoundsComposition()->GetRelatedGraphicsHost() == window->GetGraphicsHost() && lua->GetBoundsComposition()->GetRelatedGraphicsHost() == window->GetGraphicsHost(), "Workspace editors do not share one native host");
+		auto activate = [this, layout = &layout, body, lua](bool use_lua) {
+			ShowWorkspaceEditor(use_lua);
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			auto *target = use_lua ? lua : body;
+			Require(window->GetGraphicsHost()->SetFocus(target->GetFocusableComposition()), "Cannot focus the selected persistent workspace editor");
+			Require(editor->GetActiveTextEditor() == target, "Actual focused workspace editor differs from the active text owner");
+			auto bounds = target->GetBoundsComposition()->GetGlobalBounds();
+			auto client = window->GetClientSize();
+			Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y, "Visible workspace editor is outside its native client allocation");
+		};
+		auto const lua_seed = ToGac("function greet(name)\r\n  local label = \"Hello 字 é 😀\"\r\n  -- Unicode comment\r\n  return label .. name\r\nend\r\nprint(greet(\"Lua\"))");
+		lua->LoadTextAndClearUndoRedo(lua_seed);
+		lua->NotifyModificationSaved();
+		auto lua_model = lua->GetDocument();
+		activate(false);
+		Require(body->GetDocument()->paragraphs.Count() == 1 && !body->GetAcceptTabInput() && lua->GetAcceptTabInput(), "Workspace ASS/Lua paragraph or Tab profiles differ from their declared policy");
+		Pass("WorkspaceMountedEditorsShareOneNativeHost");
+
+		aegisub::gacui::smoke::OwnedKeyIo io(*window);
+		auto const ass_seed = ui_document.ActiveText();
+		io.Run(L"!KeyPress:Ctrl+End");
+		io.Run(L"!Type:Q");
+		auto const ass_edited = ass_seed + "Q";
+		auto const ass_revision = ui_document.Revision();
+		auto const ass_committed = ui_document.CommittedRevision();
+		auto const ass_selection = ui_document.TextSelection();
+		Require(ui_document.ActiveText() == ass_edited && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.IsModified() && !body->CanUndo() && !body->CanRedo(), "ASS native input did not retain one global history owner");
+		activate(true);
+		io.Run(L"!KeyPress:Ctrl+End");
+		io.Run(L"!KeyPress:Enter");
+		Require(lua->GetText() == lua_seed + L"\r\n" && lua->CanUndo(), "Same-window Lua Enter did not stay native");
+		io.Run(L"!KeyPress:Ctrl+Z");
+		Require(lua->GetText() == lua_seed && !lua->CanUndo() && lua->CanRedo() && !lua->GetModified(), "Lua CtrlZ did not restore its local saved state");
+		io.Run(L"!KeyPress:Ctrl+Z");
+		Require(ui_document.ActiveText() == ass_edited && ui_document.Revision() == ass_revision && ui_document.CommittedRevision() == ass_committed && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.IsModified(), "Empty Lua local Undo leaked into ASS global Undo");
+		RequireBookmark(ui_document, ass_selection);
+		io.Run(L"!KeyPress:Ctrl+Y");
+		Require(lua->GetText() == lua_seed + L"\r\n" && lua->GetSelectionText() == L"\r\n", "Lua CtrlY did not restore its selected newline");
+		io.Run(L"!KeyPress:Ctrl+End");
+		io.Run(L"!Type:Z");
+		auto const lua_edited = lua_seed + L"\r\nZ";
+		auto const lua_begin = lua->GetCaretBegin(), lua_end = lua->GetCaretEnd();
+		activate(false);
+		io.Run(L"!KeyPress:Ctrl+Z");
+		Require(ui_document.ActiveText() == ass_seed && !ui_document.CanUndo() && ui_document.CanRedo() && !ui_document.IsModified(), "ASS CtrlZ did not use its global saved checkpoint");
+		Require(lua->GetText() == lua_edited && lua->GetDocument() == lua_model && lua->GetCaretBegin() == lua_begin && lua->GetCaretEnd() == lua_end && lua->CanUndo() && !lua->CanRedo() && lua->GetModified(), "ASS history mutated the persistent Lua owner");
+		io.Run(L"!KeyPress:Ctrl+Y");
+		Require(ui_document.ActiveText() == ass_edited && !ui_document.CanRedo() && ui_document.IsModified(), "ASS CtrlY failed in the shared window");
+		RequireBookmark(ui_document, ass_selection);
+		Pass("WorkspaceFocusedEditorRoutesUndoRedo");
+
+		activate(true);
+		int fallback_down = 0, fallback_tab_down = 0;
+		auto fallback_handler = lua->GetFocusableComposition()->GetEventReceiver()->keyDown.AttachLambda([&](GuiGraphicsComposition *, GuiKeyEventArgs& args) { if(args.code == VKEY::KEY_F12) ++fallback_down; if(args.code == VKEY::KEY_TAB) ++fallback_tab_down; });
+		auto detach_fallback = agi::make_scope_exit([&] { lua->GetFocusableComposition()->GetEventReceiver()->keyDown.Detach(fallback_handler); });
+		auto const fallback_revision = ui_document.Revision(), fallback_committed = ui_document.CommittedRevision();
+		auto const fallback_selection = ui_document.TextSelection();
+		auto const fallback_begin = lua->GetCaretBegin(), fallback_end = lua->GetCaretEnd();
+		auto const fallback_undo = lua->CanUndo(), fallback_redo = lua->CanRedo(), fallback_dirty = lua->GetModified();
+		io.Run(L"!KeyPress:F12");
+		Require(fallback_down == 1 && lua->GetText() == lua_edited && lua->GetDocument() == lua_model && lua->GetCaretBegin() == fallback_begin && lua->GetCaretEnd() == fallback_end && lua->CanUndo() == fallback_undo && lua->CanRedo() == fallback_redo && lua->GetModified() == fallback_dirty && ui_document.ActiveText() == ass_edited && ui_document.Revision() == fallback_revision && ui_document.CommittedRevision() == fallback_committed && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.IsModified(), "Unbound key did not fall through exactly once without changing either current owner");
+		RequireBookmark(ui_document, fallback_selection);
+		Pass("WorkspaceUnboundKeyFallsBackToFocusedLua");
+
+		auto reopen = [this, activate](char const *path) {
+			activate(true);
+			DrainMainThreadQueue();
+			Require(!loader.IsLoading(), "Reopen queue isolation began with an active loader");
+			if (ui_document.IsModified()) dialogs->decisions.push_back(agi::InteractionResult::No);
+			Open(path);
+			PumpCompletion();
+			Require(ui_document.Path().filename() == path && !ui_document.CanUndo() && !ui_document.CanRedo() && !ui_document.IsModified(), "Workspace product Open did not complete a clean rebind");
+			activate(false);
+		};
+		WriteStyleOverrideFixture();
+		reopen("style-toggle.ass");
+		auto const short_seed = ui_document.ActiveText();
+		body->SetCaret(TextPos(0, 7), TextPos(0, 5));
+		auto const replacement_before = ui_document.TextSelection();
+		auto const replacement_revision = ui_document.Revision();
+		Require(editor->ReplaceBodySelection("你😀\r\nA\nB\rC\\NEND"), "Application-owned ASS replacement was not accepted");
+		auto const normalized = std::string(R"({\u1}你😀\NA\NB\NC\NEND 🌏\N日本語, café)");
+		Require(ui_document.ActiveText() == normalized && FromGac(body->GetText()) == normalized && body->GetDocument()->paragraphs.Count() == 1 && ui_document.Revision() == replacement_revision + 1 && !body->CanUndo() && !body->CanRedo(), "Application-owned replacement failed its exact ASS normalization/global-history contract");
+		Require(body->GetCaretBegin() == TextPos(0, 22) && body->GetCaretEnd() == TextPos(0, 22), "Application-owned replacement restored incorrect normalized UTF16 offsets");
+		io.Run(L"!KeyPress:Ctrl+Z");
+		Require(ui_document.ActiveText() == short_seed && FromGac(body->GetText()) == short_seed && !ui_document.CanUndo() && ui_document.CanRedo() && !ui_document.IsModified() && body->GetCaretBegin() == TextPos(0, 7) && body->GetCaretEnd() == TextPos(0, 5), "One global Undo failed to restore the exact reverse ASS selection");
+		RequireBookmark(ui_document, replacement_before);
+		io.Run(L"!KeyPress:Ctrl+Y");
+		Require(ui_document.ActiveText() == normalized && body->GetCaretBegin() == TextPos(0, 22) && body->GetCaretEnd() == TextPos(0, 22) && !ui_document.CanRedo(), "Global Redo failed to restore the normalized ASS replacement");
+		reopen("style-toggle.ass");
+		body->SetCaret(TextPos(0, 7), TextPos(0, 5));
+		body->SetSelectionText(L"a\r\nb\n\nc");
+		auto const raw_expected = std::string(R"({\u1}a b  c 🌏\N日本語, café)");
+		Require(ui_document.ActiveText() == raw_expected && FromGac(body->GetText()) == raw_expected && body->GetDocument()->paragraphs.Count() == 1 && !body->CanUndo() && !body->CanRedo(), "Raw stock ASS replacement did not use the independent singleline-space policy");
+		io.Run(L"!KeyPress:Ctrl+Z");
+		Require(ui_document.ActiveText() == short_seed && !ui_document.CanUndo() && ui_document.CanRedo() && !ui_document.IsModified(), "Raw stock replacement added more than one global Undo transaction");
+		Pass("AssSingleParagraphReplacementNormalizesPhysicalLineBreaks");
+
+		reopen("style-toggle.ass");
+		body->SetCaret(TextPos(0, 7), TextPos(0, 5));
+		io.Run(L"!KeyPress:Shift+Enter");
+		auto const break_expected = std::string(R"({\u1}\N 🌏\N日本語, café)");
+		Require(ui_document.ActiveText() == break_expected && FromGac(body->GetText()) == break_expected && body->GetDocument()->paragraphs.Count() == 1 && body->GetCaretEnd() == TextPos(0, 7), "ASS ShiftEnter did not replace its reverse selection with a literal break");
+		io.Run(L"!KeyPress:Ctrl+Z");
+		Require(ui_document.ActiveText() == short_seed && !ui_document.CanUndo() && !ui_document.IsModified(), "ASS ShiftEnter did not remain one global transaction");
+		body->SetCaret(TextPos(0, 0), TextPos(0, 0));
+		io.Run(L"!KeyPress:Enter");
+		Require(ui_document.ActiveRow() == 1 && ui_document.ActiveText() == "kept comment" && body->GetDocument()->paragraphs.Count() == 1 && !ui_document.IsModified(), "ASS Enter fell through to a native paragraph instead of its configured subtitle command");
+		auto const before_tab = body->GetText();
+		WorkspaceTabReceipt("ass-before-tab-key", before_tab);
+		io.Run(L"!KeyPress:Tab");
+		WorkspaceTabReceipt("ass-after-tab-key", before_tab);
+		io.Run(L"!Type:\t");
+		WorkspaceTabReceipt("ass-after-tab-char", before_tab);
+		Require(body->GetText() == before_tab && !ui_document.IsModified() && editor->GetActiveTextEditor() != body, "ASS Tab did not preserve text while traversing focus");
+		activate(true);
+		io.Run(L"!KeyPress:Ctrl+End");
+		io.Run(L"!KeyPress:Enter");
+		io.Run(L"!KeyPress:Shift+Enter");
+		auto const before_tab_key_text = lua->GetText();
+		auto const before_tab_key_ass = ui_document.ActiveText();
+		auto const before_tab_key_revision = ui_document.Revision();
+		auto const before_tab_key_count = fallback_tab_down;
+		io.Run(L"!KeyPress:Tab");
+		Require(fallback_tab_down == before_tab_key_count + 1 && editor->GetActiveTextEditor() == lua && lua->GetText() == before_tab_key_text && ui_document.ActiveText() == before_tab_key_ass && ui_document.Revision() == before_tab_key_revision, "Lua Tab key phase did not fall through once without changing text or focus");
+		io.Run(L"!Type:\t");
+		SyntaxRecord("workspace-lua-enter-tab-actual", *lua);
+		{
+			auto const actual_text = lua->GetText();
+			std::ofstream actual("workspace-lua-policy-actual.tsv", std::ios::binary);
+			actual << "field\tvalue\ntext_utf16_hex\t";
+			constexpr char digits[] = "0123456789ABCDEF";
+			for (vl::vint i = 0; i < actual_text.Length(); ++i) {
+				auto unit = static_cast<unsigned int>(actual_text[i]);
+				if (i) actual << ' ';
+				for (int shift = 12; shift >= 0; shift -= 4) actual << digits[(unit >> shift) & 15];
+			}
+			actual << "\nparagraph_count\t" << lua->GetDocument()->paragraphs.Count()
+				   << "\nactive_is_lua\t" << (editor->GetActiveTextEditor() == lua) << '\n';
+			Require(static_cast<bool>(actual), "Could not retain the Lua input policy actual fields");
+		}
+		Require(lua->GetText() == lua_edited + L"\r\n\r\n\t" && lua->GetDocument()->paragraphs.Count() == 9 && editor->GetActiveTextEditor() == lua, "Lua multiline/Tab profile did not retain stock input behavior");
+		Pass("WorkspaceEnterShiftEnterAndTabPolicy");
+		auto finish = [this, layout = &layout, previous_manager, body, lua, lua_model, short_seed, active_commands, reopen] {
+			reopen("syntax-workflow.ass");
+			body->SetCaret(TextPos(0, 7), TextPos(0, 5));
+			StartWorkspaceWrap(*body, *lua, [this, layout, previous_manager, body, lua, lua_model, short_seed, active_commands] {
+				aegisub::gacui::smoke::OwnedKeyIo io(*window);
+				auto activate = [this, layout, body, lua](bool use_lua) {
+					ShowWorkspaceEditor(use_lua);
+					window->ForceCalculateSizeImmediately();
+					aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+					auto *target = use_lua ? lua : body;
+					Require(window->GetGraphicsHost()->SetFocus(target->GetFocusableComposition()), "Cannot focus the selected persistent workspace editor");
+					Require(editor->GetActiveTextEditor() == target, "Actual focused workspace editor differs from the active text owner");
+					auto bounds = target->GetBoundsComposition()->GetGlobalBounds();
+					auto client = window->GetClientSize();
+					Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y, "Visible workspace editor is outside its native client allocation");
+				};
+				auto reopen = [this, &activate](char const *path) {
+					activate(true);
+					DrainMainThreadQueue();
+					Require(!loader.IsLoading(), "Reopen queue isolation began with an active loader");
+					if (ui_document.IsModified()) dialogs->decisions.push_back(agi::InteractionResult::No);
+					Open(path);
+					PumpCompletion();
+					Require(ui_document.Path().filename() == path && !ui_document.CanUndo() && !ui_document.CanRedo() && !ui_document.IsModified(), "Workspace product Open did not complete a clean rebind");
+					activate(false);
+				};
+				auto const lua_rebind_text = lua->GetText();
+				auto const lua_rebind_begin = lua->GetCaretBegin(), lua_rebind_end = lua->GetCaretEnd();
+				auto const lua_rebind_undo = lua->CanUndo(), lua_rebind_redo = lua->CanRedo(), lua_rebind_dirty = lua->GetModified();
+				reopen("style-toggle.ass");
+				body->SetCaret(TextPos(0, 10), TextPos(0, 8));
+				Require(body->GetSelectionText() == ToGac("🌏"), "Rebound ASS nonBMP UTF16 selection is not exact");
+				auto const nonbmp_bookmark = ui_document.TextSelection();
+				Require(editor->ReplaceBodySelection("é\nX"), "Rebound ASS replacement was not accepted");
+				auto const rebound_expected = std::string(R"({\u1}你好 é\NX\N日本語, café)");
+				Require(ui_document.ActiveText() == rebound_expected && FromGac(body->GetText()) == rebound_expected && body->GetCaretEnd() == TextPos(0, 13) && body->GetDocument()->paragraphs.Count() == 1, "Rebound ASS normalized source/offset differs");
+				io.Run(L"!KeyPress:Ctrl+Z");
+				Require(ui_document.ActiveText() == short_seed && body->GetCaretBegin() == TextPos(0, 10) && body->GetCaretEnd() == TextPos(0, 8) && !ui_document.CanUndo() && !ui_document.IsModified(), "Rebound ASS Undo did not restore the nonBMP reverse selection");
+				RequireBookmark(ui_document, nonbmp_bookmark);
+				io.Run(L"!KeyPress:Ctrl+Y");
+				Require(ui_document.ActiveText() == rebound_expected && !ui_document.CanRedo(), "Rebound ASS Redo lost its normalized source");
+				Require(lua->GetText() == lua_rebind_text && lua->GetDocument() == lua_model && lua->GetCaretBegin() == lua_rebind_begin && lua->GetCaretEnd() == lua_rebind_end && lua->CanUndo() == lua_rebind_undo && lua->CanRedo() == lua_rebind_redo && lua->GetModified() == lua_rebind_dirty, "ASS Open/rebind changed the other persistent editor history");
+				SyntaxRecord("workspace-ass-final", *body);
+				SyntaxRecord("workspace-lua-final", *lua);
+				Pass("WorkspaceOpenRebindKeepsBothEditorHistories");
+
+				activate(true);
+				auto before_style = body->GetDocument()->SummarizeStyle(TextPos(0, 2), TextPos(0, 3));
+				Require(before_style && before_style->color, "ASS final style absent before controller teardown");
+				auto const before_color = before_style->color.Value();
+				editor.reset();
+				if (active_commands) {
+					auto const retired_source = ui_document.ActiveText();
+					auto const retired_revision = ui_document.Revision(), retired_committed = ui_document.CommittedRevision();
+					auto const retired_dirty = ui_document.IsModified(), retired_undo = ui_document.CanUndo(), retired_redo = ui_document.CanRedo();
+					auto const retired_bookmark = ui_document.TextSelection();
+					auto retired_receipt = [&](char const *stage) {
+						SyntaxRecord(stage, *lua);
+						std::ofstream out("active-editor-disposed-callbacks.tsv", std::ios::app);
+						out << "stage\t" << stage << "\nass_source_utf16_hex\t" << WrapUtf16(ToGac(ui_document.ActiveText())) << "\nass_history\t"
+							<< ui_document.Revision() << '\t' << ui_document.CommittedRevision() << '\t' << ui_document.IsModified() << '\t' << ui_document.CanUndo() << '\t' << ui_document.CanRedo() << '\n'
+							<< std::flush;
+						Require(static_cast<bool>(out), "Could not retain disposed-controller history callbacks");
+					};
+					Require(lua_rebind_text.Length() > 0 && lua_rebind_text[lua_rebind_text.Length() - 1] == L'P', "Disposed-controller fixture lost its exact native P history step");
+					retired_receipt("disposed-lua-before-undo");
+					io.Run(L"!KeyPress:Ctrl+Z");
+					retired_receipt("disposed-lua-after-undo");
+					Require(lua->GetText() == lua_rebind_text.Left(lua_rebind_text.Length() - 1) && lua->GetDocument() == lua_model && lua->CanUndo() && lua->CanRedo() && lua->GetModified(), "Native Lua Undo failed after the controller's history subscriptions were disposed");
+					io.Run(L"!KeyPress:Ctrl+Y");
+					DrainMainThreadQueue();
+					retired_receipt("disposed-lua-after-redo");
+					Require(lua->GetText() == lua_rebind_text && lua->GetDocument() == lua_model && lua->GetSelectionText() == L"P" && lua->CanUndo() == lua_rebind_undo && lua->CanRedo() == lua_rebind_redo && lua->GetModified() == lua_rebind_dirty && ui_document.ActiveText() == retired_source && ui_document.Revision() == retired_revision && ui_document.CommittedRevision() == retired_committed && ui_document.IsModified() == retired_dirty && ui_document.CanUndo() == retired_undo && ui_document.CanRedo() == retired_redo, "Disposed text-command callbacks changed an owner during native Lua Undo/Redo");
+					RequireBookmark(ui_document, retired_bookmark);
+				}
+				Require(window->GetGraphicsHost()->GetShortcutKeyManager() == previous_manager, "Workspace controller teardown did not restore the prior host shortcut manager");
+				OPT_SET("Colour/Subtitle/Syntax/Tags")->SetColor(agi::Color(0, 90, 170));
+				auto after_style = body->GetDocument()->SummarizeStyle(TextPos(0, 2), TextPos(0, 3));
+				Require(after_style && after_style->color && after_style->color.Value() == before_color, "Disposed workspace controller retained an option callback");
+				io.Run(L"!KeyPress:F12");
+				Require(lua->GetText() == lua_rebind_text && ui_document.ActiveText() == rebound_expected, "Post-teardown native key dispatch mutated a retired input owner");
+				Pass("WorkspaceCloseReleasesInputCallbacks");
+				Require(errors.empty(), "Workspace input workflow reported a runtime error");
+				completed = true;
+				window->Close();
+			});
+		};
+		if (active_commands)
+			StartActiveEditorCommands(layout, std::move(finish));
+		else
+			finish();
+	}
+	void RunSharedEditorIntegration() {
+		auto defaults = ReadBytes("syntax-default-config.json");
+		auto *previous_options = config::opt;
+		auto *previous_paths = config::path;
+		auto *previous_log = agi::log::log;
+		agi::log::LogSink log;
+		agi::log::log = &log;
+		auto restore_log = agi::make_scope_exit([&] { agi::log::log = previous_log; });
+		agi::Options options({}, {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP);
+		agi::Path paths;
+		config::opt = &options;
+		config::path = &paths;
+		paths.SetToken("?user", std::filesystem::current_path());
+		paths.SetToken("?data", std::filesystem::current_path());
+		auto restore = agi::make_scope_exit([&] { editor.reset(); config::opt = previous_options; config::path = previous_paths; });
+		OPT_SET("App/Auto/Backup")->SetBool(false);
+		OPT_SET("App/Auto/Save")->SetBool(false);
+		WriteStyleOverrideFixture();
+		auto fixture = ReadBytes("style-toggle.ass");
+		auto const original = std::string(R"({\u1}你好 🌏\N日本語, café)");
+		std::string source = original;
+		for (int i = 0; i < 16; ++i) source += " soft wrap 中英 Unicode é 😀";
+		auto location = fixture.find(original);
+		Require(location != std::string::npos, "ASS workflow source marker absent");
+		fixture.replace(location, original.size(), source);
+		{
+			std::ofstream out("syntax-workflow.ass", std::ios::binary);
+			out << fixture;
+			Require(static_cast<bool>(out), "Could not create the product workflow fixture");
+		}
+		ui_document.Load("syntax-workflow.ass");
+		agi::dispatch::Init([this](agi::dispatch::Thunk task) { { std::scoped_lock lock(pending_mutex); pending.push_back(std::move(task)); } pending_cv.notify_one(); }, [this] { return std::this_thread::get_id() == gui_thread; });
+		dispatch_initialized = true;
+		ui_timers = aegisub::gacui::CreateUiTimerHost([this](std::exception_ptr const& error) { ReportError(error); });
+		InstallUiTimerHost(ui_timers);
+		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+		window->SetText(L"AegisubGac ASS history syntax workflow");
+		window->SetClientSize(Size(960, 640));
+		auto *layout = new aegisub::gacui::WorkspaceLayout;
+		Require(window->AddChild(layout), "Cannot mount the real XML workspace");
+		layout->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+		layout->SetMediaVisible(false, false);
+		auto *previous_manager = window->GetGraphicsHost()->GetShortcutKeyManager();
+		auto mounts = layout->GetEditorMounts();
+		auto *body_parent = mounts.panel.body->GetBoundsComposition()->GetParent();
+		auto ass_host_owner = std::make_unique<GuiControl>(theme::ThemeName::CustomControl);
+		workspace_ass_host = ass_host_owner.get();
+		workspace_ass_host->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+		Require(body_parent && body_parent->AddChild(workspace_ass_host->GetBoundsComposition()), "Cannot mount the fixture ASS visibility owner");
+		ass_host_owner.release();
+		Require(body_parent->RemoveChild(mounts.panel.body->GetBoundsComposition()), "Cannot transfer the XML ASS body to its fixture visibility owner");
+		std::unique_ptr<GuiDocumentViewer> transferred_body(mounts.panel.body);
+		Require(workspace_ass_host->AddChild(transferred_body.get()), "Cannot mount the XML ASS body in its fixture visibility owner");
+		transferred_body.release();
+		auto lua_owner = std::make_unique<GuiDocumentViewer>(theme::ThemeName::DocumentViewer,
+															 GuiDocumentConfig{.pasteAsPlainText = true, .wrapLine = true, .paragraphMode = GuiDocumentParagraphMode::Multiline, .paragraphPadding = false, .doubleLineBreaksBetweenParagraph = false, .paragraphRecycle = true});
+		workspace_lua = lua_owner.get();
+		workspace_lua->SetEditMode(GuiDocumentEditMode::Editable);
+		workspace_lua->SetAcceptTabInput(true);
+		auto lua_host_owner = std::make_unique<GuiControl>(theme::ThemeName::CustomControl);
+		workspace_lua_host = lua_host_owner.get();
+		workspace_lua_host->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+		workspace_lua_host->SetVisible(false);
+		Require(body_parent && body_parent->AddChild(workspace_lua_host->GetBoundsComposition()), "Cannot mount the fixture multiline host in the product body allocation");
+		lua_host_owner.release();
+		Require(workspace_lua_host->AddChild(workspace_lua), "Cannot mount the fixture multiline viewer");
+		lua_owner.release();
+		Require(mounts.panel.body->GetParent() == workspace_ass_host && !workspace_ass_host->GetFocusableComposition() && workspace_lua->GetParent() == workspace_lua_host && !workspace_lua_host->GetFocusableComposition() && !workspace_lua->QueryTypedService<IGuiTabAction>()->IsTabEnabled(), "Hidden fixture owner did not close the stock control Tab-eligibility gate");
+		workspace_lua->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+		mounts.additional_text_editors.push_back(workspace_lua);
+		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, layout->GetEditorMount(), std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Grid":{"subtitle/select/all":["Ctrl-A"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]}})"), std::shared_ptr<agi::BackgroundRunnerFactory>{}, mounts);
+		std::ofstream("syntax-workflow-state.tsv") << "phase\tutf16\tanchor_row\tanchor_col\tfocus_row\tfocus_col\tlocal_undo\tlocal_redo\tlocal_dirty\tdoc_revision\tcommitted_revision\tdoc_dirty\tdoc_undo\tdoc_redo\n";
+		std::ofstream("workspace-tab-state.tsv") << "phase\texpected_body_utf16_hex\tactual_body_utf16_hex\tmodel_body_utf16_hex\tbody_text_matches_reference\tdoc_dirty\tdoc_revision\tcommitted_revision\tfocused_composition\tfocused_control\tfocused_role\tactive_viewer\tactive_role\tactive_is_not_ass\tass_focusable\tlua_focusable\tass_owner_visible\tfixture_owner_visible\tlua_eventually_visible\tlua_utf16_hex\n";
+		std::ofstream("workspace-tab-controls.tsv") << "phase\torder_contract\ttree_preorder\tcontrol_path\tcontrol\trole\tparent_control\ttext_utf16_hex\ttab_service_present\ttab_priority\ttab_available\ttab_enabled\taccept_tab\tcontrol_visible\tcontrol_enabled\tfocusable\teventually_visible\n";
+		GetApplication()->DelayExecuteInMainThread([&, layout, previous_manager] {
+			try {
+				window->ForceCalculateSizeImmediately();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+				IntegratedAssViewerSyntaxDraftAndSelectionNavigation();
+				WorkspaceInputBoundaryChecks(*layout, previous_manager, true);
+			}
+			catch (std::exception const& error) {
+				ui_failure = error.what();
+				if (editor) dialogs->decisions.push_back(agi::InteractionResult::No);
+				window->Close();
+			}
+			catch (agi::Exception const& error) {
+				ui_failure = error.GetMessage();
+				if (editor) dialogs->decisions.push_back(agi::InteractionResult::No);
+				window->Close();
+			}
+		},
+												   100);
+		auto cancel_wrap = agi::make_scope_exit([this] { CancelActiveMenu(); CancelWorkspaceWrap(); });
+		GetApplication()->Run(window.get());
+		CancelActiveMenu();
+		CancelWorkspaceWrap();
+		Require(ui_failure.empty(), ui_failure);
+		Require(completed, "Workspace input boundary checks did not complete");
+	}
+
 	void RunEditorWindow() {
 		WriteFixture("ui.ass");
 		WriteViewportFixture();
@@ -6168,6 +7324,12 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 
 	void Run() {
 		Require(static_cast<bool>(report), "Could not create the editor smoke report");
+		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); mode && std::string_view(mode) == "1") {
+			RunSharedEditorIntegration();
+			report << "STATUS passed\n"
+				   << std::flush;
+			return;
+		}
 		ModelEditsAndBookmarks();
 		SavedMetadataAndFailureInvariants();
 		BranchingAndExternalChanges();

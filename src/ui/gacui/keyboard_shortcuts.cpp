@@ -166,13 +166,20 @@ KeyboardFocus GetKeyboardFocus(GuiWindow& window, GuiControl const *grid) {
 	auto *focused = window.GetGraphicsHost()->GetFocusedComposition();
 	bool in_grid = false;
 	for (auto *control = focused ? focused->GetRelatedControl() : nullptr; control; control = control->GetParent()) {
-		if (dynamic_cast<GuiMultilineTextBox *>(control) || dynamic_cast<GuiSinglelineTextBox *>(control))
+		if (dynamic_cast<GuiDocumentViewer *>(control) || dynamic_cast<GuiSinglelineTextBox *>(control))
 			return KeyboardFocus::Text;
 		in_grid |= control == grid;
 	}
 	return in_grid ? KeyboardFocus::Grid : KeyboardFocus::Other;
 }
 
+GuiDocumentViewer *GetFocusedDocumentViewer(GuiWindow& window) {
+	auto *focused = window.GetGraphicsHost()->GetFocusedComposition();
+	for (auto *control = focused ? focused->GetRelatedControl() : nullptr; control; control = control->GetParent())
+		if (auto *viewer = dynamic_cast<GuiDocumentViewer *>(control))
+			return viewer;
+	return nullptr;
+}
 bool IsBodyEditorFocused(GuiWindow& window, GuiControl const *body) {
 	auto *focused = window.GetGraphicsHost()->GetFocusedComposition();
 	for (auto *control = focused ? focused->GetRelatedControl() : nullptr; control; control = control->GetParent())

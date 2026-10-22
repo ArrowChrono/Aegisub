@@ -144,6 +144,8 @@ EditorStatusView WorkspaceLayout::GetStatusView() const {
 EditorMounts WorkspaceLayout::GetEditorMounts() const {
 	EditorMounts mounts{.grid = gridMount, .toolbar = toolbarMount, .toolbar_flow = mainToolbar, .workspace_table = table, .status = statusMount};
 	mounts.status_panel = GetStatusView();
+	mounts.edit_menu = editMenu;
+	mounts.text_command_buttons = {editTextUndo, editTextRedo, editTextSelectAll};
 	mounts.buttons[static_cast<std::size_t>(EditorAction::New)] = mainButton0;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Open)] = mainButton1;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Save)] = mainButton2;

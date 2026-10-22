@@ -234,6 +234,8 @@ bool SameFile(agi::fs::path const& left, agi::fs::path const& right) {
 }
 }
 
+std::string SubtitleDocument::NormalizeBodyText(std::string_view text) { return NormalizeDialogueText(text); }
+
 SubtitleDocument::SubtitleDocument() = default;
 SubtitleDocument::~SubtitleDocument() { save_every_change.reset(); }
 

@@ -1,4 +1,5 @@
 #include "editor_window.h"
+#include "ass_syntax_style.h"
 #include "localization.h"
 #include "translation_service.h"
 
@@ -85,6 +86,10 @@ namespace {
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
+
+constexpr std::array<char const *, agi::ass::SyntaxStyle::KARAOKE_VARIABLE + 1> BodySyntaxColorNames{
+	"Normal", "Comment", "Drawing Command", "Drawing X", "Drawing Y", "Drawing X", "Drawing Y",
+	"Brackets", "Slashes", "Tags", "Error", "Parameters", "Line Break", "Karaoke Template", "Karaoke Variable"};
 
 struct FoldCommandSpec {
 	char const *name;
@@ -200,6 +205,15 @@ vl::WString DescribeColorPick(VideoColorSample const& sample) {
 	return text;
 }
 
+GuiDocumentConfig BodyBehavior() {
+	return {.pasteAsPlainText = true,
+			.wrapLine = true,
+			.paragraphMode = GuiDocumentParagraphMode::Singleline,
+			.paragraphPadding = false,
+			.doubleLineBreaksBetweenParagraph = false,
+			.spaceForFlattenedLineBreak = true,
+			.paragraphRecycle = true};
+}
 enum class BodyTextState : std::uint8_t { Ready,
 										  PendingSurrogate,
 										  Invalid };
@@ -229,7 +243,7 @@ BodyTextState InspectBodyText(vl::WString const& text) {
 	return pending ? BodyTextState::PendingSurrogate : BodyTextState::Ready;
 }
 
-BodyTextState InspectBodyInput(GuiMultilineTextBox& body, vl::WString const& text) {
+BodyTextState InspectBodyInput(GuiDocumentViewer& body, vl::WString const& text) {
 	auto const state = InspectBodyText(text);
 	return state == BodyTextState::Ready && NativeBodyInputState::HasPendingScalar(body) ? BodyTextState::PendingSurrogate : state;
 }
@@ -465,7 +479,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		edit_table = mounts.panel.table;
 	}
 	else {
-		editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
+		editor = new GuiDocumentViewer(theme::ThemeName::DocumentViewer, BodyBehavior());
 		editor->SetEditMode(GuiDocumentEditMode::Editable);
 		// Both wx body editors navigate between controls on Tab. GacUI's text
 		// controls accept literal tabs by default, even in a single-line time field.
@@ -714,6 +728,40 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("gacui/edit/discard", GetButton(EditorAction::Discard), [this] { DiscardDraft(); });
 	BindCommand("edit/undo", GetButton(EditorAction::Undo), [this] { Undo(); });
 	BindCommand("edit/redo", GetButton(EditorAction::Redo), [this] { Redo(); });
+	struct TextCommandBinding {
+		char const *name;
+		ActiveTextCommand command;
+		GuiToolstripButton *button;
+		vl::WString caption;
+	};
+	std::array text_commands{
+		TextCommandBinding{.name = "edit/text/undo", .command = ActiveTextCommand::Undo, .button = mounts.text_command_buttons[0], .caption = Tr("Undo Text Edit")},
+		TextCommandBinding{.name = "edit/text/redo", .command = ActiveTextCommand::Redo, .button = mounts.text_command_buttons[1], .caption = Tr("Redo Text Edit")},
+		TextCommandBinding{.name = "edit/text/select/all", .command = ActiveTextCommand::SelectAll, .button = mounts.text_command_buttons[2], .caption = Tr("Select All Text")}};
+	for (auto const& binding : text_commands) {
+		RegisterCommand(binding.name, nullptr, [this, command = binding.command] { ExecuteActiveTextCommand(command); });
+		commands.at(binding.name).enabled = [this, command = binding.command] {
+			return CanExecuteActiveTextCommand(command, GetActiveTextEditor());
+		};
+		SetCommandDisplayName(binding.name, binding.caption);
+		if (binding.button)
+			Listen(binding.button->Clicked, [this, name = std::string(binding.name)](GuiGraphicsComposition *, GuiEventArgs&) { ExecuteCommand(name); });
+	}
+	if (mounts.edit_menu)
+		Listen(mounts.edit_menu->BeforeSubMenuOpening, [this, text_commands](GuiGraphicsComposition *, GuiEventArgs&) {
+			for (auto const& binding : text_commands)
+				if (binding.button)
+					binding.button->SetEnabled(QueryCommand(binding.name).enabled);
+		});
+	mounts.additional_text_editors.push_back(editor);
+	for (auto *text_editor : mounts.additional_text_editors) {
+		Listen(text_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { NotifyCommandChanged(); });
+		auto *events = text_editor->GetFocusableComposition()->GetEventReceiver();
+		Listen(events->gotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { NotifyCommandChanged(); });
+		Listen(events->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { NotifyCommandChanged(); });
+		});
+	}
 	BindCommand("gacui/subtitle/cancel-load", GetButton(EditorAction::CancelLoad), [this] { CancelLoad(); });
 	if (auto *shift_button = mounts.toolbar_buttons[20])
 		BindCommand("time/shift", shift_button, [this] { ShowShiftTimes(); });
@@ -799,7 +847,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	});
 	// GacUI records a local step after TextChanged. Clear it after PushStep's
 	// notification instead; ClearUndoRedo itself does not raise this event.
-	Listen(editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { editor->ClearUndoRedo(); });
+	Listen(editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		editor->ClearUndoRedo();
+		RefreshBodySyntax();
+	});
 	Listen(start_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { start_editor->ClearUndoRedo(); });
 	Listen(end_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { end_editor->ClearUndoRedo(); });
 	Listen(duration_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { duration_editor->ClearUndoRedo(); });
@@ -845,6 +896,13 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			RefreshRows(true);
 	}));
 	if (config::opt) {
+		option_connections.emplace_back(OPT_SUB("Subtitle/Highlight/Syntax", &EditorWindow::RefreshBodySyntax, this));
+		option_connections.emplace_back(OPT_SUB("Colour/Subtitle/Background", &EditorWindow::RefreshBodySyntax, this));
+		for (std::size_t i = 0; i < BodySyntaxColorNames.size(); ++i) {
+			if (i == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_X || i == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_Y)
+				continue;
+			option_connections.emplace_back(OPT_SUB(std::string("Colour/Subtitle/Syntax/") + BodySyntaxColorNames[i], &EditorWindow::RefreshBodySyntax, this));
+		}
 		for (auto const *option : {"App/Show Toolbar", "App/Toolbar Icon Size"})
 			option_connections.emplace_back(OPT_SUB(option, [this] { ApplyMainToolbarOptions(); }));
 		for (auto const *option : {"Subtitle/Grid/Hide Overrides", "Subtitle/Grid/Hide Overrides Char"})
@@ -896,6 +954,44 @@ void EditorWindow::ApplyEditorFont() {
 	font.size = std::max<vl::vint>(1, static_cast<vl::vint>((points * 96.0 / 72.0) + 0.5));
 	editor->SetFont(font);
 	original_editor->SetFont(font);
+}
+
+void EditorWindow::RefreshBodySyntax() {
+	if (!config::opt || InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)
+		return;
+	auto const normal = OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor();
+	AssSyntaxPalette palette;
+	palette.fill(Color(normal.r, normal.g, normal.b));
+	if (OPT_GET("Subtitle/Highlight/Syntax")->GetBool()) {
+		for (std::size_t i = 1; i < palette.size(); ++i) {
+			auto const color = OPT_GET(std::string("Colour/Subtitle/Syntax/") + BodySyntaxColorNames[i])->GetColor();
+			palette[i] = Color(color.r, color.g, color.b);
+		}
+	}
+	auto *control_template = dynamic_cast<templates::GuiDocumentViewerTemplate *>(editor->GetControlTemplateObject());
+	if (!control_template)
+		throw std::logic_error("ASS body requires a document viewer template");
+	elements::GuiDocumentElement *document_element = nullptr;
+	auto find_document = [&](auto const& self, GuiGraphicsComposition *composition) -> void {
+		if (auto *element = dynamic_cast<elements::GuiDocumentElement *>(composition->GetOwnedElement().Obj())) {
+			if (document_element)
+				throw std::logic_error("ASS body contains multiple document elements");
+			document_element = element;
+		}
+		for (auto *child : composition->Children())
+			self(self, child);
+	};
+	find_document(find_document, editor->GetBoundsComposition());
+	if (!document_element)
+		throw std::logic_error("ASS body has no document element");
+	if (!body_background)
+		body_background = vl::Ptr<elements::GuiSolidBackgroundElement>(elements::GuiSolidBackgroundElement::Create());
+	auto const background = OPT_GET("Colour/Subtitle/Background")->GetColor();
+	body_background->SetColor(Color(background.r, background.g, background.b));
+	control_template->SetOwnedElement(body_background);
+	control_template->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
+	document_element->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
+	ApplyAssSyntaxStyle(*editor, palette);
 }
 
 void EditorWindow::ApplyGridFont() {
@@ -1381,6 +1477,54 @@ void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit) {
 	});
 }
 
+GuiDocumentViewer *EditorWindow::GetActiveTextEditor() const { return GetFocusedDocumentViewer(window); }
+
+bool EditorWindow::CanExecuteActiveTextCommand(ActiveTextCommand command, GuiDocumentViewer *target) const {
+	if (CommandsBlocked() || !target || !target->GetVisuallyEnabled() || !target->GetFocusableComposition()->GetEventuallyVisible())
+		return false;
+	if (command == ActiveTextCommand::SelectAll)
+		return target->GetEditMode() == GuiDocumentEditMode::Editable || target->GetEditMode() == GuiDocumentEditMode::Selectable;
+	if (target->GetEditMode() != GuiDocumentEditMode::Editable)
+		return false;
+	if (target == editor)
+		return !loader.IsLoading() && (command == ActiveTextCommand::Undo ? document.CanUndo() : document.CanRedo());
+	return command == ActiveTextCommand::Undo ? target->CanUndo() : target->CanRedo();
+}
+
+void EditorWindow::ExecuteActiveTextCommand(ActiveTextCommand command) {
+	auto *target = GetActiveTextEditor();
+	if (!CanExecuteActiveTextCommand(command, target))
+		return;
+	switch (command) {
+		case ActiveTextCommand::Undo:
+			if (target == editor)
+				Undo();
+			else
+				target->Undo();
+			break;
+		case ActiveTextCommand::Redo:
+			if (target == editor)
+				Redo();
+			else
+				target->Redo();
+			break;
+		case ActiveTextCommand::SelectAll:
+			target->SelectAll();
+			break;
+	}
+}
+
+bool EditorWindow::ReplaceBodySelection(std::string const& text) {
+	if (CommandsBlocked() || updating_editor || loader.IsLoading() || !document.ActiveLine() ||
+		!editor->GetVisuallyEnabled() || editor->GetEditMode() != GuiDocumentEditMode::Editable ||
+		InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)
+		return false;
+	auto const normalized = SubtitleDocument::NormalizeBodyText(text);
+	document.EndTextEdit();
+	auto end_edit = agi::make_scope_exit([this] { document.EndTextEdit(); });
+	editor->SetSelectionText(ToGac(normalized));
+	return true;
+}
 void EditorWindow::FocusBody() {
 	if (auto *focus = editor->GetFocusableComposition())
 		if (auto *host = focus->GetRelatedGraphicsHost())
@@ -1393,6 +1537,7 @@ void EditorWindow::ReloadBodyText() {
 	editor->LoadTextAndClearUndoRedo(ToGac(document.ActiveText()));
 	before_selection = document.TextSelection();
 	RestoreTextSelection(before_selection);
+	RefreshBodySyntax();
 }
 
 void EditorWindow::ToggleStyleOverride(StyleOverride style_override) {
@@ -1906,6 +2051,7 @@ void EditorWindow::LoadEditor() {
 	document.EndTimingEdit();
 	before_selection = document.TextSelection();
 	RestoreTextSelection(before_selection);
+	RefreshBodySyntax();
 }
 
 void EditorWindow::LoadTimingFields(std::optional<std::pair<std::int64_t, std::int64_t>> const& range) {
@@ -4211,19 +4357,36 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
 	auto command = always ? hotkeys->ScanExact("Always", chord) : std::string{};
 	bool const explicit_always = !command.empty();
+	auto *focused_document = GetActiveTextEditor();
+	bool const foreign_document = focused_document && focused_document != editor;
+	if (!explicit_always && foreign_document &&
+		(PreserveTextInput(info) || info.code == VKEY::KEY_TAB ||
+		 (info.ctrl && !info.alt && (info.code == VKEY::KEY_Z || info.code == VKEY::KEY_Y))))
+		return false;
 	if (!explicit_always && OnTimingKey(info))
 		return true;
 	auto const focus = GetKeyboardFocus(window, grid);
-	// wx gives the body's Enter to create-and-advance and leaves a line break to a
-	// typed \N, so that one key in that one editor has to reach the table. Every
-	// single-line field keeps its own Enter, and an unbound Enter still falls
-	// through to the native newline.
+	bool const body_focused = focused_document == editor;
+	if (!explicit_always && body_focused && info.code == VKEY::KEY_RETURN && info.shift && !info.ctrl && !info.alt) {
+		ReplaceBodySelection("\\N");
+		suppress_command_char = true;
+		return true;
+	}
+	bool const body_paste = body_focused && !info.alt &&
+							((info.ctrl && !info.shift && info.code == VKEY::KEY_V) ||
+							 (!info.ctrl && info.shift && info.code == VKEY::KEY_INSERT));
+	if (!explicit_always && body_paste) {
+		auto reader = GetCurrentController()->ClipboardService()->ReadClipboard();
+		if (reader && reader->ContainsText())
+			ReplaceBodySelection(ToUtf8(reader->GetText()));
+		return true;
+	}
 	bool const body_return = info.code == VKEY::KEY_RETURN && !info.ctrl && !info.alt && !info.shift && !info.osSuper &&
-							 IsBodyEditorFocused(window, editor);
+							 body_focused;
 	if (!explicit_always && !body_return && focus == KeyboardFocus::Text && PreserveTextInput(info))
 		return false;
-	std::string context = focus == KeyboardFocus::Text ? "Subtitle Edit Box" : focus == KeyboardFocus::Grid ? "Subtitle Grid"
-																											: "Default";
+	std::string context = focus == KeyboardFocus::Text && !foreign_document ? "Subtitle Edit Box" : focus == KeyboardFocus::Grid ? "Subtitle Grid"
+																																 : "Default";
 	if (focus == KeyboardFocus::Other) {
 		auto media_context = workspace_key_context ? workspace_key_context() : std::string{};
 		if (!media_context.empty())
