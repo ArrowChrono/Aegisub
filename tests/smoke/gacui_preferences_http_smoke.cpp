@@ -59,6 +59,8 @@
 #include <libaegisub/path.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/color.h>
+#include <libaegisub/cajun/writer.h>
+#include <libaegisub/json.h>
 #include <libaegisub/option_value.h>
 #include <libaegisub/hotkey.h>
 #include <libaegisub/scope_exit.h>
@@ -405,10 +407,71 @@ class ColorsSilentPlayer final : public AudioPlayer {
 	}
 	void SetVolume(double) override {}
 };
+constexpr std::array editor_theme_keys{
+	"Background", "Normal", "Comment", "Drawing Command", "Drawing X", "Drawing Y", "Brackets", "Slashes",
+	"Tags", "Parameters", "Error", "Background/Error", "Line Break", "Karaoke Template", "Karaoke Variable"};
+using EditorThemePalette = std::array<agi::Color, 15>;
+EditorThemePalette const editor_theme_legacy{
+	agi::Color(255, 255, 255), agi::Color(0, 0, 0), agi::Color(0, 0, 0), agi::Color(0, 0, 0), agi::Color(40, 130, 200),
+	agi::Color(40, 130, 70), agi::Color(20, 50, 255), agi::Color(255, 0, 200), agi::Color(90, 90, 90), agi::Color(40, 90, 40),
+	agi::Color(200, 0, 0), agi::Color(255, 200, 200), agi::Color(160, 160, 160), agi::Color(128, 0, 192), agi::Color(128, 0, 192)};
+EditorThemePalette const editor_theme_dark{
+	agi::Color(30, 30, 30), agi::Color(220, 220, 220), agi::Color(106, 153, 85), agi::Color(220, 220, 170), agi::Color(181, 206, 168),
+	agi::Color(156, 220, 254), agi::Color(255, 210, 111), agi::Color(212, 212, 212), agi::Color(86, 156, 214), agi::Color(206, 145, 120),
+	agi::Color(255, 108, 108), agi::Color(100, 35, 35), agi::Color(197, 134, 192), agi::Color(78, 201, 176), agi::Color(220, 220, 170)};
+
+std::string EditorThemeKey(std::size_t index) {
+	return index == 0 ? "Colour/Subtitle/Background" : std::string("Colour/Subtitle/Syntax/") + editor_theme_keys[index];
+}
+
+json::UnknownElement EditorThemeConfig() {
+	std::ifstream stream("profile/user/config.json", std::ios::binary);
+	Require(stream.good(), "Editor theme self-check cannot read its owned configuration");
+	return agi::json_util::parse(stream);
+}
+
+std::string EditorThemeCanonical(json::UnknownElement const& tree) {
+	std::ostringstream stream;
+	agi::JsonWriter::Write(tree, stream);
+	return stream.str();
+}
+
+template <typename T>
+void EditorThemeArtifact(char const *name, T const& tree) {
+	std::ofstream stream(name, std::ios::binary);
+	Require(stream.good(), "Editor theme self-check cannot write its artifact");
+	agi::JsonWriter::Write(tree, stream);
+	Require(stream.good(), "Editor theme self-check artifact write failed");
+}
+
+json::UnknownElement ExpectedRestoredEditorTheme(json::UnknownElement const& baseline) {
+	std::istringstream stream(EditorThemeCanonical(baseline));
+	auto tree = agi::json_util::parse(stream);
+	auto& subtitle = static_cast<json::Object&>(static_cast<json::Object&>(tree)["Colour"])["Subtitle"];
+	static_cast<json::Object&>(subtitle)["Background"] = editor_theme_dark[0].GetRgbFormatted();
+	auto& syntax = static_cast<json::Object&>(static_cast<json::Object&>(subtitle)["Syntax"]);
+	for (std::size_t index = 1; index < editor_theme_keys.size(); ++index) {
+		if (index == 11)
+			static_cast<json::Object&>(syntax["Background"])["Error"] = editor_theme_dark[index].GetRgbFormatted();
+		else
+			syntax[editor_theme_keys[index]] = editor_theme_dark[index].GetRgbFormatted();
+	}
+	return tree;
+}
+
 class Fixture final : public INativeControllerListener {
 	std::string error, last_observation, last_layout;
 	bool const backend_locale_mode = std::filesystem::exists("backend-locale-mode.txt");
 	bool const layout_matrix_mode = std::filesystem::exists("layout-matrix-mode.txt");
+	bool const editor_colors_mode = std::filesystem::exists("editor-colors-mode.txt");
+	int editor_colors_step = 0, editor_colors_closed = 0, editor_colors_closed_queued = 0;
+	std::chrono::steady_clock::time_point editor_colors_deadline;
+	std::uint64_t editor_colors_rendered = 0, editor_colors_render_boundary = 0;
+	GuiWindow *editor_colors_window = nullptr;
+	std::function<void()> editor_colors_owner_check;
+	PreferencesOptions editor_colors_baseline;
+	json::UnknownElement editor_colors_config;
+
 	Locale backend_locale_saved = Locale::UserDefault();
 	int backend_locale_sequence = 0;
 	std::string backend_locale_chord;
@@ -3020,17 +3083,181 @@ class Fixture final : public INativeControllerListener {
 		}
 	}
 
+	void EditorThemeRestoreStagesCancelApplyAndReopen() {
+		if (editor_colors_step == 0) {
+			editor_colors_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+			document.New();
+			Require(document.ApplyText("{\\pos(120,240)\\c&H33AAFF&}Theme Ω😀\\Nsecond line"), "Editor theme fixture did not create representative ASS content and history");
+			document.SaveAs("editor-colors-owner.ass");
+			Require(document.Path() == agi::fs::path("editor-colors-owner.ass") && document.CanSave() && !document.IsModified(), "Editor theme owner checkpoint did not complete its explicit save");
+			SubtitleDocument saved;
+			saved.Load("editor-colors-owner.ass");
+			Require(saved.ActiveText() == document.ActiveText() && saved.RowCount() == document.RowCount() && !saved.IsModified(), "Editor theme checkpoint artifact did not retain the complete saved source");
+			auto *body = editor->GetTextEditor();
+			editor_colors_owner_check = [this, body, native = owner.GetNativeWindow(), source = document.ActiveText(),
+										 revision = document.Revision(), committed = document.CommittedRevision(), selected = document.SelectedRows(),
+										 active = document.ActiveRow(), rows = document.RowCount(), text = body->GetText(), undo = document.CanUndo(), redo = document.CanRedo()] {
+				Require(owner.GetNativeWindow() == native && editor->GetTextEditor() == body && document.ActiveText() == source &&
+							document.Revision() == revision && document.CommittedRevision() == committed && document.SelectedRows() == selected &&
+							document.ActiveRow() == active && document.RowCount() == rows && !document.IsModified() && document.CanUndo() == undo &&
+							document.CanRedo() == redo && body->GetText() == text && !body->CanUndo() && !body->CanRedo(),
+						"Editor theme transaction changed its external window, ASS source, selection or single history owner");
+			};
+			Require(ReadPreferencesOptions().editor_colors == editor_theme_legacy, "Editor theme self-check requires the complete independent legacy palette");
+			editor_colors_baseline = ReadPreferencesOptions();
+			config::opt->Flush();
+			editor_colors_config = EditorThemeConfig();
+			EditorThemeArtifact("editor-colors-before-config.json", editor_colors_config);
+			editor->ExecuteCommand("app/options");
+			preferences = editor->GetPreferencesDialog();
+			Require(preferences && preferences->IsOpen(), "Editor theme command did not open the real Preferences owner");
+			editor_colors_window = preferences->GetWindow();
+			editor_colors_window->WindowClosed.AttachLambda([this](auto *, auto&) {
+				++editor_colors_closed;
+				GetApplication()->InvokeInMainThread(nullptr, [this] { ++editor_colors_closed_queued; });
+			});
+			auto element = Ptr<elements::GuiDirect2DElement>(elements::GuiDirect2DElement::Create());
+			element->Rendering.AttachLambda([this](auto *, auto&) { ++editor_colors_rendered; });
+			auto observer = std::make_unique<GuiBoundsComposition>();
+			observer->SetAlignmentToParent(Margin(0, 0, 0, 0));
+			observer->SetOwnedElement(element);
+			Require(editor_colors_window->GetContainerComposition()->AddChild(observer.get()), "Editor color render observer could not attach to its actual window owner");
+			observer.release();
+			editor_colors_step = 1;
+		}
+		Require(std::chrono::steady_clock::now() < editor_colors_deadline, "Editor theme self-check exceeded its non-resetting total deadline");
+		editor_colors_owner_check();
+		auto click = [this](char const *name) {
+			auto *button = dynamic_cast<GuiButton *>(preferences->GetControl(name));
+			Require(button && button->GetEnabled(), "Editor theme self-check requires the actual enabled Preferences button");
+			GuiEventArgs event(button->GetBoundsComposition());
+			button->Clicked.Execute(event);
+		};
+		auto unchanged = [this] {
+			Require(ReadPreferencesOptions() == editor_colors_baseline && EditorThemeCanonical(EditorThemeConfig()) == EditorThemeCanonical(editor_colors_config),
+					"Pending editor theme restore changed live options or the complete persistent configuration before Apply");
+		};
+		auto preview = [this](bool dark) {
+			Require(Narrow(preferences->GetControl("previewValue124")->GetText()) == (dark ? "#1E1E1E / A:0" : "#FFFFFF / A:0") &&
+						Narrow(preferences->GetControl("previewValue125")->GetText()) == (dark ? "#DCDCDC / A:0" : "#000000 / A:0"),
+					"Real editor color previews differ from independent background/Normal RGB literals");
+		};
+		if (editor_colors_step == 2 || editor_colors_step == 4 || editor_colors_step == 6) {
+			auto const expected_closed = editor_colors_step / 2;
+			if (editor_colors_closed_queued < expected_closed)
+				return;
+			Require(editor_colors_closed == expected_closed && editor_colors_closed_queued == expected_closed && !preferences->IsOpen() &&
+						!editor_colors_window->GetOpening() && owner.GetEnabled() && !owner.GetBlockedByModalWindow(),
+					"Editor theme close did not complete its public WindowClosed and queued modal-owner transaction exactly once");
+			if (editor_colors_step == 2)
+				unchanged();
+			if (editor_colors_step == 6) {
+				json::Object result;
+				result["status"] = "passed";
+				result["case_id"] = "PreferencesEditorThemeRestoreStagesCancelApplyAndReopen";
+				result["closed_transactions"] = int64_t{editor_colors_closed};
+				result["rendered_frames"] = static_cast<int64_t>(editor_colors_rendered);
+				result["physical_mouse_acceptance"] = false;
+				EditorThemeArtifact("editor-colors-selfcheck-result.json", result);
+				editor_colors_owner_check();
+				owner.Close();
+				return;
+			}
+			editor_colors_render_boundary = editor_colors_rendered;
+			editor->ExecuteCommand("app/options");
+			Require(editor->GetPreferencesDialog() == preferences && preferences->GetWindow() == editor_colors_window, "Reopening editor colors replaced the Preferences window identity");
+			++editor_colors_step;
+		}
+		if (editor_colors_rendered <= editor_colors_render_boundary)
+			return;
+		Require(preferences->IsOpen() && editor_colors_window->GetOpening() && editor_colors_window->GetNativeWindow()->IsVisible() &&
+					editor_colors_window->GetNativeWindow()->GetParent() == owner.GetNativeWindow(),
+				"Rendered editor color Preferences belongs to a different or hidden native owner");
+		auto *pages = preferences->GetPageTree();
+		if (preferences->SelectedPage() != 7) {
+			for (vint index = 0; index < pages->GetItemProvider()->Count(); ++index) {
+				auto node = pages->GetNodeItemView()->RequestNode(index);
+				auto data = pages->Nodes()->GetTreeViewData(node.Obj());
+				if (vl::reflection::description::UnboxValue<vint>(data->tag) == 7) {
+					pages->SetSelected(index, true);
+					break;
+				}
+			}
+			Require(preferences->SelectedPage() == 7, "Editor color self-check could not select the actual Colors page");
+			editor_colors_render_boundary = editor_colors_rendered;
+			return;
+		}
+		auto *button_bounds = preferences->GetControl("restoreEditorColors")->GetBoundsComposition();
+		auto const button = button_bounds->GetGlobalBounds();
+		auto const client = editor_colors_window->GetClientSize();
+		Require(button_bounds->GetEventuallyVisible() && button.Width() > 0 && button.Height() > 0 && button.x1 >= 0 && button.y1 >= 0 &&
+					button.x2 <= client.x && button.y2 <= client.y,
+				"Rendered Restore Editor Theme Colors button is not allocated inside its actual logical native client");
+		for (auto *parent = button_bounds->GetParent(); parent; parent = parent->GetParent()) {
+			auto const clip = parent->GetGlobalBounds();
+			Require(button.x1 >= clip.x1 && button.y1 >= clip.y1 && button.x2 <= clip.x2 && button.y2 <= clip.y2,
+					"Rendered Restore Editor Theme Colors button is clipped by its actual composition ancestor");
+		}
+		if (editor_colors_step == 1 || editor_colors_step == 3) {
+			preview(false);
+			Require(!preferences->GetControl("apply")->GetEnabled(), "Reopened legacy editor colors retained a cancelled pending draft");
+			click("restoreEditorColors");
+			preview(true);
+			Require(preferences->GetControl("apply")->GetEnabled(), "Staging restored editor colors did not enable real Apply");
+			unchanged();
+			EditorThemeArtifact(editor_colors_step == 1 ? "editor-colors-pending-cancel-config.json" : "editor-colors-pending-apply-config.json", EditorThemeConfig());
+			if (editor_colors_step == 3) {
+				click("apply");
+				auto expected_options = editor_colors_baseline;
+				expected_options.editor_colors = editor_theme_dark;
+				Require(ReadPreferencesOptions() == expected_options &&
+							EditorThemeCanonical(EditorThemeConfig()) == EditorThemeCanonical(ExpectedRestoredEditorTheme(editor_colors_config)),
+						"Restore Editor Theme Colors Apply changed outside its complete independent editor palette");
+				for (std::size_t index = 0; index < editor_theme_keys.size(); ++index)
+					Require(OPT_GET(EditorThemeKey(index))->GetColor() == editor_theme_dark[index] && OPT_GET(EditorThemeKey(index))->IsDefault(), "Applied editor colors or their active host default identities differ from RGB literals");
+				Require(preferences->IsOpen() && !preferences->GetControl("apply")->GetEnabled(), "Apply did not retain a clean open Preferences transaction");
+				EditorThemeArtifact("editor-colors-applied-config.json", EditorThemeConfig());
+			}
+			click("cancel");
+			++editor_colors_step;
+			return;
+		}
+		Require(editor_colors_step == 5 && ReadPreferencesOptions().editor_colors == editor_theme_dark &&
+					EditorThemeCanonical(EditorThemeConfig()) == EditorThemeCanonical(ExpectedRestoredEditorTheme(editor_colors_config)),
+				"Reopened Preferences did not retain the applied complete editor palette and unrelated configuration");
+		preview(true);
+		Require(!preferences->GetControl("apply")->GetEnabled(), "Reopened restored editor colors retained an unapplied draft");
+		EditorThemeArtifact("editor-colors-reopened-config.json", EditorThemeConfig());
+		click("cancel");
+		++editor_colors_step;
+	}
+
 	public:
 	void GlobalTimer() override {
 		if (!running)
 			return;
 		try {
-			Observe();
+			if (editor_colors_mode)
+				EditorThemeRestoreStagesCancelApplyAndReopen();
+			else
+				Observe();
 		}
 		catch (...) {
 			error = FixtureFailureText(std::current_exception());
 			std::ofstream("fixture-result.txt") << "STATUS failed\n"
 												<< error;
+			if (editor_colors_mode) {
+				json::Object result;
+				result["status"] = "failed";
+				result["case_id"] = "PreferencesEditorThemeRestoreStagesCancelApplyAndReopen";
+				result["step"] = int64_t{editor_colors_step};
+				result["detail"] = error;
+				EditorThemeArtifact("editor-colors-selfcheck-result.json", result);
+				workspace.reset();
+				editor = nullptr;
+				preferences = nullptr;
+				owner.Close();
+			}
 		}
 	}
 	void Run() {
@@ -3079,7 +3306,7 @@ class Fixture final : public INativeControllerListener {
 		std::ifstream("ui-language.txt") >> requested_ui_language;
 		Require(!requested_ui_language.empty(), "Preferences fixture requires an explicit startup language");
 		std::string failure;
-		options.config_defaults = GridColorDefaultsConfig();
+		options.config_defaults = GacColorDefaultsConfig();
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
 		InitializeGridColorDefaults();
 		startup_ui_language = OPT_GET("App/Language")->GetString();
@@ -3092,6 +3319,9 @@ class Fixture final : public INativeControllerListener {
 			font_family_catalog_cache::SetSource(font_catalog_source);
 		}
 		OPT_SET("Colour/Subtitle/Syntax/Normal")->SetColor(agi::Color{17, 34, 51});
+		if (editor_colors_mode)
+			for (std::size_t index = 0; index < editor_theme_keys.size(); ++index)
+				OPT_SET(EditorThemeKey(index))->SetColor(editor_theme_legacy[index]);
 		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0.375);
 		OPT_SET("Player/Audio/OSS/Device")->SetString("preview-cache");
 		config::opt->Flush();

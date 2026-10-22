@@ -34,6 +34,7 @@ class PreferencesDialog {
 	std::array<agi::Color, 4> audio_colors;
 	agi::Color audio_seconds_color;
 	std::array<agi::Color, 13> grid_colors;
+	std::array<agi::Color, 15> editor_colors;
 	std::vector<std::pair<std::string, std::string>> audio_scheme_choices;
 	std::vector<vl::WString> default_style_catalog_choices;
 	std::shared_ptr<agi::NotificationSink> notifications;
@@ -189,6 +190,8 @@ class PreferencesDialog {
 	void RefreshAudioColorSwatches();
 	void RefreshGridColorSwatches();
 	void PickDirectory(vl::presentation::controls::GuiSinglelineTextBox& text, std::string const& title);
+	void RestoreEditorThemeColors();
+	void RefreshEditorColorPreview();
 	void RestoreDefaults();
 	void Close();
 

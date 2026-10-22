@@ -99,6 +99,14 @@ void ExpectedGridPalette(json::UnknownElement& tree, GridPalette const& palette,
 	static_cast<json::Object&>(root["App"])["GacUI Grid Colors Initialized"] = initialized;
 }
 
+using EditorPalette = std::array<agi::Color, 15>;
+EditorPalette const dark_editor_palette{
+	agi::Color(30, 30, 30), agi::Color(220, 220, 220), agi::Color(106, 153, 85), agi::Color(220, 220, 170), agi::Color(181, 206, 168),
+	agi::Color(156, 220, 254), agi::Color(255, 210, 111), agi::Color(212, 212, 212), agi::Color(86, 156, 214), agi::Color(206, 145, 120),
+	agi::Color(255, 108, 108), agi::Color(100, 35, 35), agi::Color(197, 134, 192), agi::Color(78, 201, 176), agi::Color(220, 220, 170)};
+
+void ExpectedEditorPalette(json::UnknownElement& tree, EditorPalette const& palette);
+
 void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::string const& phase) {
 	auto custom = legacy_grid_palette;
 	custom[4] = agi::Color(12, 34, 56);
@@ -131,6 +139,8 @@ void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::stri
 		config::opt->Flush();
 		auto expected_tree = Read(seed_artifact);
 		ExpectedGridPalette(expected_tree, expected, true);
+		if (phase == "GridColorLegacyResetReopen" || phase == "GridColorCustomResetReopen")
+			ExpectedEditorPalette(expected_tree, dark_editor_palette);
 		Require(Canonical(Read(config)) == Canonical(expected_tree), "Palette initialization or restart changed unrelated persisted options");
 		if (phase == "GridColorLegacyReopen") {
 			auto pending = ReadPreferencesOptions();
@@ -142,7 +152,146 @@ void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::stri
 			ResetPreferencesOptions();
 			GridPaletteState(dark_grid_palette, true, true);
 			ExpectedGridPalette(expected_tree, dark_grid_palette, true);
+			ExpectedEditorPalette(expected_tree, dark_editor_palette);
 			Require(Canonical(Read(config)) == Canonical(expected_tree), "Restoring dark defaults changed unrelated persisted options");
+		}
+	}
+	Write(artifacts / (phase + "-config.json"), Read(config));
+}
+
+constexpr std::array editor_color_phases{
+	"EditorColorFreshDefaults", "EditorColorLegacySeed", "EditorColorLegacyPreserved", "EditorColorCustomSeed",
+	"EditorColorCustomPreserved",
+	"EditorColorRestoreApplyAndReopen", "EditorColorRestoredReopen", "EditorColorUnrelatedOptionsUnchanged"};
+constexpr std::array editor_color_keys{
+	"Colour/Subtitle/Background", "Colour/Subtitle/Syntax/Normal", "Colour/Subtitle/Syntax/Comment",
+	"Colour/Subtitle/Syntax/Drawing Command", "Colour/Subtitle/Syntax/Drawing X", "Colour/Subtitle/Syntax/Drawing Y",
+	"Colour/Subtitle/Syntax/Brackets", "Colour/Subtitle/Syntax/Slashes", "Colour/Subtitle/Syntax/Tags",
+	"Colour/Subtitle/Syntax/Parameters", "Colour/Subtitle/Syntax/Error", "Colour/Subtitle/Syntax/Background/Error",
+	"Colour/Subtitle/Syntax/Line Break", "Colour/Subtitle/Syntax/Karaoke Template", "Colour/Subtitle/Syntax/Karaoke Variable"};
+EditorPalette const legacy_editor_palette{
+	agi::Color(255, 255, 255), agi::Color(0, 0, 0), agi::Color(0, 0, 0), agi::Color(0, 0, 0), agi::Color(40, 130, 200),
+	agi::Color(40, 130, 70), agi::Color(20, 50, 255), agi::Color(255, 0, 200), agi::Color(90, 90, 90), agi::Color(40, 90, 40),
+	agi::Color(200, 0, 0), agi::Color(255, 200, 200), agi::Color(160, 160, 160), agi::Color(128, 0, 192), agi::Color(128, 0, 192)};
+EditorPalette CustomEditorPalette() {
+	auto palette = dark_editor_palette;
+	palette[0] = agi::Color(244, 238, 225);
+	palette[8] = agi::Color(17, 34, 51);
+	palette[11] = agi::Color(120, 50, 75);
+	return palette;
+}
+
+void EditorPaletteState(EditorPalette const& expected) {
+	Require(ReadPreferencesOptions().editor_colors == expected, "Editor palette projection differs from independent RGB literals");
+	Require(EditorColorKeys().size() == editor_color_keys.size(), "Editor color key inventory has changed");
+	for (std::size_t index = 0; index < editor_color_keys.size(); ++index) {
+		Require(std::string(EditorColorKeys()[index]) == editor_color_keys[index], "Editor color key order differs from the independent complete inventory");
+		auto const *option = OPT_GET(editor_color_keys[index]);
+		Require(option->GetColor() == expected[index], "Actual editor color differs from independent RGB literals");
+		Require(option->IsDefault() == (expected[index] == dark_editor_palette[index]), "Editor color default identity differs from the active Gac host default");
+	}
+}
+
+void ExpectedEditorPalette(json::UnknownElement& tree, EditorPalette const& palette) {
+	auto& subtitle = static_cast<json::Object&>(static_cast<json::Object&>(tree)["Colour"])["Subtitle"];
+	static_cast<json::Object&>(subtitle)["Background"] = palette[0].GetRgbFormatted();
+	auto& syntax = static_cast<json::Object&>(static_cast<json::Object&>(subtitle)["Syntax"]);
+	std::string const prefix = "Colour/Subtitle/Syntax/";
+	for (std::size_t index = 1; index < editor_color_keys.size(); ++index) {
+		auto const key = std::string(editor_color_keys[index]).substr(prefix.size());
+		if (key == "Background/Error")
+			static_cast<json::Object&>(syntax["Background"])["Error"] = palette[index].GetRgbFormatted();
+		else
+			syntax[key] = palette[index].GetRgbFormatted();
+	}
+}
+
+void SeedEditorProfile(fs::path const& config, bool custom) {
+	json::UnknownElement seed = json::Object{};
+	if (custom) {
+		auto const palette = CustomEditorPalette();
+		auto& subtitle = static_cast<json::Object&>(static_cast<json::Object&>(seed)["Colour"])["Subtitle"];
+		static_cast<json::Object&>(subtitle)["Background"] = palette[0].GetRgbFormatted();
+		auto& syntax = static_cast<json::Object&>(static_cast<json::Object&>(subtitle)["Syntax"]);
+		syntax["Tags"] = palette[8].GetRgbFormatted();
+		static_cast<json::Object&>(syntax["Background"])["Error"] = palette[11].GetRgbFormatted();
+	}
+	else
+		ExpectedEditorPalette(seed, legacy_editor_palette);
+	auto& root = static_cast<json::Object&>(seed);
+	static_cast<json::Object&>(root["App"])["GacUI Grid Colors Initialized"] = true;
+	auto& colour = static_cast<json::Object&>(root["Colour"]);
+	auto& subtitle = static_cast<json::Object&>(colour["Subtitle"]);
+	subtitle["Character Marker"] = agi::Color(90, 120, 180).GetRgbFormatted();
+	subtitle["Character Marker Error"] = agi::Color(210, 60, 60).GetRgbFormatted();
+	static_cast<json::Object&>(static_cast<json::Object&>(subtitle["Syntax"])["Bold"])["Comment"] = false;
+	static_cast<json::Object&>(colour["Audio Display"])["Play Cursor"] = agi::Color(90, 80, 70).GetRgbFormatted();
+	auto& grid = static_cast<json::Object&>(colour["Subtitle Grid"]);
+	grid["Collision"] = agi::Color(12, 34, 56).GetRgbFormatted();
+	auto& subtitle_options = static_cast<json::Object&>(root["Subtitle"]);
+	auto& edit_box = static_cast<json::Object&>(subtitle_options["Edit Box"]);
+	static_cast<json::Object&>(static_cast<json::Object&>(edit_box["Character Markers"])["Show"])["Line Endings"] = true;
+	Write(config, seed);
+}
+
+void EditorColorPhase(fs::path const& artifacts, fs::path const& config, std::string const& phase) {
+	if (phase == "EditorColorFreshDefaults") {
+		EditorPaletteState(dark_editor_palette);
+		auto const baseline = ReadPreferencesOptions();
+		WritePreferencesOptions(baseline);
+		EditorPaletteState(dark_editor_palette);
+		Write(artifacts / (phase + "-config.json"), Read(config));
+		return;
+	}
+	bool const legacy = phase == "EditorColorLegacySeed" || phase == "EditorColorLegacyPreserved";
+	auto const& original = legacy ? legacy_editor_palette : CustomEditorPalette();
+	auto const seed_file = artifacts / (legacy ? "editor-legacy-seed-config.json" : "editor-custom-seed-config.json");
+	Require(OPT_GET("Colour/Subtitle/Character Marker")->GetColor() == agi::Color(90, 120, 180) &&
+				OPT_GET("Colour/Subtitle/Character Marker Error")->GetColor() == agi::Color(210, 60, 60) &&
+				OPT_GET("Colour/Audio Display/Play Cursor")->GetColor() == agi::Color(90, 80, 70) &&
+				OPT_GET("Colour/Subtitle Grid/Collision")->GetColor() == agi::Color(12, 34, 56) &&
+				!OPT_GET("Colour/Subtitle/Syntax/Bold/Comment")->GetBool() &&
+				OPT_GET("Subtitle/Edit Box/Character Markers/Show/Line Endings")->GetBool(),
+			"Editor palette lifecycle altered independent saved color or non-color sentinels");
+	bool const restored = phase == "EditorColorRestoredReopen" || phase == "EditorColorUnrelatedOptionsUnchanged";
+	EditorPaletteState(restored ? dark_editor_palette : original);
+	config::opt->Flush();
+	if (phase.ends_with("Seed"))
+		Write(seed_file, Read(config));
+	else {
+		auto expected = Read(seed_file);
+		if (restored)
+			ExpectedEditorPalette(expected, dark_editor_palette);
+		Require(Canonical(Read(config)) == Canonical(expected), "Fresh process changed the complete saved editor profile");
+		if (phase == "EditorColorRestoreApplyAndReopen") {
+			auto pending = ReadPreferencesOptions();
+			pending.editor_colors = dark_editor_palette;
+			WritePreferencesOptions(pending);
+			ExpectedEditorPalette(expected, dark_editor_palette);
+			EditorPaletteState(dark_editor_palette);
+			Require(Canonical(Read(config)) == Canonical(expected), "Editor restore Apply changed options outside the complete editor color inventory");
+			Write(artifacts / "editor-restored-config.json", Read(config));
+		}
+		else if (phase == "EditorColorUnrelatedOptionsUnchanged") {
+			auto pending = ReadPreferencesOptions();
+			pending.editor_colors = original;
+			WritePreferencesOptions(pending);
+			EditorPaletteState(original);
+			ExpectedEditorPalette(expected, original);
+			Require(Canonical(Read(config)) == Canonical(expected), "Changing editor colors modified unrelated saved options");
+			ResetPreferencesOptions();
+			EditorPaletteState(dark_editor_palette);
+			ExpectedEditorPalette(expected, dark_editor_palette);
+			ExpectedGridPalette(expected, dark_grid_palette, true);
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+			auto& audio = static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(expected)["Colour"])["Audio Display"]);
+			audio["Play Cursor"] = agi::Color(255, 255, 255).GetRgbFormatted();
+#endif
+			Require(Canonical(Read(config)) == Canonical(expected), "Global Restore omitted editor colors or changed outside its known editable color defaults");
+		}
+		else {
+			WritePreferencesOptions(ReadPreferencesOptions());
+			Require(Canonical(Read(config)) == Canonical(expected), "No-op Preferences Apply changed saved editor colors or unrelated options");
 		}
 	}
 	Write(artifacts / (phase + "-config.json"), Read(config));
@@ -229,11 +378,19 @@ void ExpectedAutosave(json::UnknownElement& tree, bool enabled, std::int64_t int
 }
 
 void Phase(fs::path const& artifacts, std::string const& phase) {
-	auto const profile = artifacts / (phase.starts_with("GridColorCustom") ? "custom-profile" : phase == "GridColorFreshDefaults" ? "fresh-profile"
-																																  : "profile");
+	auto const editor_profile = phase == "EditorColorFreshDefaults" ? "editor-fresh-profile" : phase == "EditorColorLegacySeed" || phase == "EditorColorLegacyPreserved" ? "editor-legacy-profile"
+																																										 : "editor-custom-profile";
+	auto const profile = phase.starts_with("EditorColor") ? artifacts / editor_profile : artifacts / (phase.starts_with("GridColorCustom") ? "custom-profile" : phase == "GridColorFreshDefaults" ? "fresh-profile"
+																																																  : "profile");
 	auto const user = profile / "user";
 	fs::create_directories(user);
 	fs::create_directories(profile / "local");
+	auto const config = user / "config.json";
+	if (phase == "EditorColorLegacySeed" || phase == "EditorColorCustomSeed") {
+		Require(!fs::exists(config), "Editor color seed requires its unique untouched profile");
+		SeedEditorProfile(config, phase == "EditorColorCustomSeed");
+		Write(artifacts / (phase + "-input-config.json"), Read(config));
+	}
 	auto const thread = std::this_thread::get_id();
 	AppRuntime runtime;
 	AppRuntimeInitOptions options;
@@ -250,17 +407,19 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	options.initialize_commands = options.initialize_ui_locale = options.register_automation_script_factory = false;
 	options.warm_subtitles_provider_font_cache = options.register_export_filters = options.install_png_handler = false;
 	if (!phase.starts_with("GridColor") || !phase.ends_with("Seed"))
-		options.config_defaults = GridColorDefaultsConfig();
+		options.config_defaults = GacColorDefaultsConfig();
 	std::string error;
 	if (!runtime.Initialize(std::move(options), error))
 		throw std::runtime_error("Headless AppRuntime initialization failed: " + error);
 	Require(runtime.ShellMode() == RuntimeShellMode::Headless, "Unexpected runtime shell");
-	auto const config = user / "config.json";
 	if (!phase.starts_with("GridColor") || !phase.ends_with("Seed"))
 		InitializeGridColorDefaults();
 
-	if (phase.starts_with("GridColor")) {
-		GridColorPhase(artifacts, config, phase);
+	if (phase.starts_with("GridColor") || phase.starts_with("EditorColor")) {
+		if (phase.starts_with("EditorColor"))
+			EditorColorPhase(artifacts, config, phase);
+		else
+			GridColorPhase(artifacts, config, phase);
 		runtime.Shutdown();
 		json::Object evidence;
 		evidence["status"] = "passed";
@@ -626,7 +785,7 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	Write(artifacts / (phase + "-result.json"), evidence);
 }
 
-void Child(fs::path const& artifacts, std::string const& phase) {
+void Child(fs::path const& artifacts, std::string const& phase, DWORD timeout_ms = 30000) {
 	std::wstring executable(32768, L'\0');
 	auto length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
 	Require(length > 0 && length < executable.size(), "Executable identity lookup failed");
@@ -638,7 +797,7 @@ void Child(fs::path const& artifacts, std::string const& phase) {
 	if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
 		throw std::runtime_error("Starting headless verification process failed; Win32 error " + std::to_string(GetLastError()));
 	CloseHandle(process.hThread);
-	auto const wait = WaitForSingleObject(process.hProcess, 30000);
+	auto const wait = WaitForSingleObject(process.hProcess, timeout_ms);
 	auto const wait_error = wait == WAIT_FAILED ? GetLastError() : DWORD{0};
 	DWORD termination_wait = WAIT_OBJECT_0;
 	BOOL terminated = FALSE;
@@ -651,6 +810,7 @@ void Child(fs::path const& artifacts, std::string const& phase) {
 	CloseHandle(process.hProcess);
 	json::Object exit;
 	exit["phase"] = phase;
+	exit["timeout_milliseconds"] = int64_t{timeout_ms};
 	exit["wait_result"] = int64_t{wait};
 	exit["wait_error"] = int64_t{wait_error};
 	exit["timed_out"] = wait == WAIT_TIMEOUT;
@@ -667,7 +827,7 @@ void Child(fs::path const& artifacts, std::string const& phase) {
 
 int main(int argc, char **argv) {
 	if (argc != 2 && argc != 3 && argc != 4) {
-		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--grid-colors | --dictionary | --editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
+		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--editor-colors | --grid-colors | --dictionary | --editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
 		return 2;
 	}
 	fs::path artifacts;
@@ -691,11 +851,12 @@ int main(int argc, char **argv) {
 		if (argc == 4) {
 			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
 			std::string const requested = argv[3];
-			Require(std::ranges::find(grid_color_phases, requested) != grid_color_phases.end() || requested == "dictionary-apply" || requested == "dictionary-reset" || requested == "dictionary-verify" || requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
+			Require(std::ranges::find(editor_color_phases, requested) != editor_color_phases.end() || std::ranges::find(grid_color_phases, requested) != grid_color_phases.end() || requested == "dictionary-apply" || requested == "dictionary-reset" || requested == "dictionary-verify" || requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
 			phase = requested;
 			Phase(artifacts, phase);
 		}
 		else {
+			bool const editor_colors = argc == 3 && std::string(argv[2]) == "--editor-colors";
 			bool const grid_colors = argc == 3 && std::string(argv[2]) == "--grid-colors";
 			bool const automation = argc == 3 && std::string(argv[2]) == "--automation";
 			bool const external_changes = argc == 3 && std::string(argv[2]) == "--external-changes";
@@ -705,7 +866,7 @@ int main(int argc, char **argv) {
 			bool const dictionary = argc == 3 && std::string(argv[2]) == "--dictionary";
 			bool const editor_height = argc == 3 && std::string(argv[2]) == "--editor-height";
 			bool const linked = argc == 3 && std::string(argv[2]) == "--linked-media";
-			Require(argc == 2 || grid_colors || dictionary || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
+			Require(argc == 2 || editor_colors || grid_colors || dictionary || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
 			auto const root = artifacts;
 			fs::create_directories(root);
 			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
@@ -717,6 +878,34 @@ int main(int argc, char **argv) {
 			latest["run_directory"] = name;
 			Write(root / "latest-run.json", latest);
 			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
+			if (editor_colors) {
+				auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+				json::Array cases;
+				for (auto const *child_phase : editor_color_phases) {
+					phase = child_phase;
+					auto const remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+					Require(remaining > 0, "Editor color restart workflow exceeded its non-resetting total deadline");
+					Child(artifacts, phase, static_cast<DWORD>(std::min<std::int64_t>(remaining, 30000)));
+					auto const child = Read(artifacts / (phase + "-result.json"));
+					auto const& child_result = static_cast<json::Object const&>(child);
+					Require(static_cast<std::string const&>(child_result.at("status")) == "passed" &&
+								static_cast<std::string const&>(child_result.at("phase")) == phase &&
+								!static_cast<bool>(child_result.at("gui_created")),
+							"Editor color process result does not identify its successful headless phase");
+					cases.emplace_back(phase);
+				}
+				Require(std::chrono::steady_clock::now() < deadline, "Editor color restart workflow exceeded its total deadline during result validation");
+				json::Object result;
+				result["status"] = "passed";
+				result["scenario"] = "headless-preferences-editor-color-persistence";
+				result["case_ids"] = std::move(cases);
+				result["fresh_processes"] = static_cast<int64_t>(editor_color_phases.size());
+				result["total_timeout_seconds"] = int64_t{90};
+				result["gui_created"] = false;
+				result["gui_consumer_acceptance"] = false;
+				Write(artifacts / "result.json", result);
+				return 0;
+			}
 			if (grid_colors) {
 				json::Array cases;
 				for (auto const *child_phase : grid_color_phases) {

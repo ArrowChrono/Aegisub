@@ -49,6 +49,27 @@ Stable IDs below identify feature families, not atomic commits or percentages.
 An implementation batch must select explicit rows and acceptance boundaries;
 this inventory does not authorize every listed capability at once.
 
+### Shared native editor direction
+
+The 2026-10-20 shared-editor design selects a
+GacUI-native, application-owned editing surface for EDIT-12/13/14 and LUA-03,
+with separate ASS/Lua policies and document/history owners. It plans the
+relevant PREF-04/05 consumers, performance budgets and native E2E gates.
+The default constraint is **no new GacUI source modifications**, including
+build-time dependency rewrites; public geometry, IME and accessibility
+feasibility must be demonstrated before replacement.
+
+This is a design decision only. It does not implement consumers, enable
+Preferences, renew acceptance, or start every deferred editor feature. The
+linked phases are future scoped work; existing statuses below remain unchanged.
+
+The later controlled stock-viewer route supersedes the design's blanket
+feasibility prerequisite: application policies reuse GuiDocumentViewer and
+existing document/history owners. AutomationService workflow acceptance remains
+the primary GUI route; dedicated UIA and real-IME work are separate uncovered
+scopes, not mandatory gates reopened for each editor increment. See the current
+[ASS implementation](gacui-ass-editor-semantics.md).
+
 ## Workspace, commands and window behavior
 
 | ID | Capability | Current state and remaining boundary | Source / focused record |
@@ -68,13 +89,19 @@ this inventory does not authorize every listed capability at once.
 
 ### Shared-editor integration (2026-10-22)
 
-Final review aligns this feature on committed c98647073, retaining the c12 recovery and c986 drop contracts and tests. The atomic feature excludes the main checkout's dirty project-input/secondary-view/recovery-related work. The aligned tree receives build-only/static checks, not another native run; historical 12/0/0 and full-suite evidence do not imply recovery/drop or dirty-workspace combination acceptance. Evidence stays in the attached integration worktree rather than being copied or committed; full editor/Phase 0 and platform gates remain separate.
+The subsequent ASS gesture and dark-editor-default commits are integrated on ec4fdcb13, preserving current media startup, video layout and subtitle state owners. The [formal integration record](gacui-editor-colors.md#正式主树整合2026-10-22) binds six successful Gac target builds, the ordinary-user full C++ suite (2944 passed / 22 skipped / 0 failed), and headless editor/grid colors (8/0/0 and 10/0/0). It also retains the earlier restricted-context 51 failures, incomplete build windows and smoke link failure; no new GUI/IME/UIA or cross-platform acceptance is implied.
+
+Final review aligns this feature on committed c98647073, retaining the c12 recovery and c986 drop contracts and tests; atomic commit 7052bef9c is now merged. The feature excludes the main checkout's dirty project-input/secondary-view/recovery-related work. The aligned tree receives build-only/static checks, not another native run; historical 12/0/0 and full-suite evidence do not imply recovery/drop or dirty-workspace combination acceptance. The completed editor worktrees have since been removed after evidence relocation and recoverable source snapshots; the [evidence owner map](gacui-shared-editor-evidence-archive.md) supersedes old worktree-relative locations without rewriting their results. Full editor/Phase 0 and platform gates remain separate.
 
 The [minimal committed-mainline integration](gacui-shared-editor-integration.md) moves the ASS body to a configured stock GuiDocumentViewer, consumes the existing syntax adapter and adds focused generic text commands without changing subtitle-global command semantics. The product has no new Lua page. Required fresh links and the full C++ suite completed, but the initial Windows integration run recorded **5 passed / 1 failed / 6 NotRun**, exhausting its independent **1/1** budget at a combined ASS Tab assertion. Later menu/soft-wrap/rebind/lifecycle checks were NotRun in that initial run. Details and the confirmed fixture-visibility contract gap are recorded there; implementation is not itself acceptance, and historical experimental 11/0/0 is not a mainline pass. Old failures, independent budgets and artifacts remain unchanged in the attached experiment worktree. The user chose not to migrate the current checkout's uncommitted autosave recovery; its combination is explicitly unverified. Full EDIT-12/13 parity, LUA-03, real IME and non-Windows hosts remain outside this batch.
 
 A subsequent offline-only followup replaces composition-only hiding with two non-focusable control visibility owners in the test fixture and adds independent Tab text/dirty/focus/public-candidate receipts, retaining the exact oracle. Affected builds pass; all six translation units complete parsing across the documented full/subset checks, while two full-configuration timeouts remain explicit rather than being rewritten as a clean run. At that offline checkpoint no application/test launch or new native budget was added; its runtime status remained the original 5/1/6 with the updated candidate NotRun.
 
 A separately authorized corrected-fixture followup now passes the declared Windows combination **12/0/0**, using a new independent **1/1** budget with no retry. Tab text/dirty/focus, generic versus subtitle-global commands, popup actual-close, wide/narrow/restored, rebind and controller retirement all completed on the current committed-mainline runtime profile. The new result (`build-dir/artifacts/shared-editor/integration-fixture-followup/integration-summary.json`) does not overwrite the initial failure or imply full EDIT-12/13 parity, full Phase 0/editor gates, recovery, real IME/UIA or non-Windows acceptance; the two full-configuration static-analysis timeouts remain recorded.
+
+### ASS workflow priorities (2026-10-22; offline audit only)
+
+The [source-backed STC gap plan](gacui-ass-editor-gap-plan.md) prioritizes smart Home/End, context-sensitive pairs and ASS tag/parameter/escape double-click selection as one minimal subtitle editing loop. Existing shared helpers and public viewer input/caret APIs are the implementation basis, not a new editor engine or vendor patch. Automatic syntax foreground is already consumed; additional style attributes and disabled Preferences controls are separate wiring gaps. Markers/swatches/calltips, Alt block movement and text drag are later scopes; autocomplete is not established in the ordinary STC audit path. No implementation, build/test execution, native launch or new budget is included in this planning/cleanup update; Lua Workspace/LSP/Debug remain excluded.
 
 | ID | Capability | Current state and remaining boundary | Source / focused record |
 | --- | --- | --- | --- |
@@ -92,8 +119,8 @@ A separately authorized corrected-fixture followup now passes the declared Windo
 | GRID-02 | Eight adaptive columns, fonts, palette/CPS, manual native resize, bounded realization | **Implemented**, with long-document and real-entry evidence. Other DPI/platforms and measured wx performance remain **Acceptance**. No column-width cross-process persistence is planned. | [Adaptive layout](gacui-grid-column-layout.md), [grid colors](gacui-grid-color-preferences.md) |
 | GRID-03 | Override-tag display | **Implemented**: three shared modes, `grid/tag/cycle_hiding`, and fixed radio commands `grid/tags/{hide,show,simplify}`. Combined native acceptance covers draft/history preservation, folded multilingual content, Save and same-profile restart. | [direct-command acceptance](gacui-grid-tag-display.md), [wx grid](../src/command/grid.cpp), [editor](../src/ui/gacui/editor_window.cpp) |
 | EDIT-11 | Row Copy/Cut/Paste and field-selective Paste Over | **Implemented** codec/history/dialog routes with focused evidence. Actual cross-application native clipboard transport remains **Acceptance**, distinct from injected service fixtures. | [Clipboard prerequisite and evidence](gacui-document-operations.md#isolated-native-acceptance-prerequisite-and-failed-attempt), [Paste Over](gacui-document-operations.md#field-selective-paste-over-increment-bounded-host-acceptance) |
-| EDIT-12 | ASS-aware body input | **Partial implementation; integration acceptance tracked above.** ASS single-paragraph normalization, soft wrap and Shift+Enter source escape are present. wx smart Home/End, Alt block movement, brace/parenthesis editing and ASS escape/tag double-click selection remain missing; native generic text editing is not full parity. | [wx styled editor](../src/subs_edit_ctrl_stc.cpp), [shared primitives](../src/subtitle_edit_ops.h) |
-| EDIT-13 | Call tips, inline spelling/thesaurus and marker/error assistance | **Partial implementation; integration acceptance tracked above.** Ordinary-body syntax now consumes the existing tokenizer/palette adapter and option updates. Call tips, inline spelling/thesaurus and marker/error assistance remain missing; separate Spell Checker exists. Preferences preview enablement and full editor parity are not included. | [ASS adapter](gacui-ass-style-projection.md), [remaining preferences](gacui-preferences-remaining.md) |
+| EDIT-12 | ASS-aware body input | **Partial implementation; integration acceptance tracked above.** ASS single-paragraph normalization, soft wrap and Shift+Enter source escape are present. The new [ASS semantic-input increment](gacui-ass-editor-semantics.md) implements smart Home/End, brace/parenthesis editing and ASS escape/tag double-click selection on shared helpers; its new GUI scenarios are compile-only/NotRun this batch. Alt block movement and other presentation/assistance remain outside this increment; native generic editing is not full STC parity. | [wx styled editor](../src/subs_edit_ctrl_stc.cpp), [shared primitives](../src/subtitle_edit_ops.h) |
+| EDIT-13 | Call tips, inline spelling/thesaurus and marker/error assistance | **Partial implementation; integration acceptance tracked above.** Ordinary-body syntax now consumes the existing tokenizer/palette adapter and option updates. Call tips, inline spelling/thesaurus and marker/error assistance remain missing; separate Spell Checker exists. Fresh-profile dark editor defaults and an explicit pending-only [theme-color restore](gacui-editor-colors.md) are implemented; saved colors are preserved. Individual syntax controls, GUI theme acceptance and full editor parity are not included. | [ASS adapter](gacui-ass-style-projection.md), [remaining preferences](gacui-preferences-remaining.md) |
 | EDIT-14 | Alleged autocomplete and ASS text-drag parity | **Unconfirmed / Decision**: no ordinary wx autocomplete implementation was established by this audit; generic old “completion” wording is not enough. ASS text-drag helpers exist, but equivalence of native Gac text dragging needs a focused audit before a definite gap claim. | [wx styled editor](../src/subs_edit_ctrl_stc.cpp), [shared preview helpers](../src/subtitle_edit_ops.h) |
 | EDIT-15 | Direct adjoin/continuous timing and combined lead command | **Implemented** time/continuous/{start,end} via shared AdjoinSelection, plus exact sequential time/lead/both through the existing lead adapter. Source-neighbor selection, hidden rows, drafts, Undo/Redo and same-profile Save/restart have combined native acceptance. This is not full karaoke timing-unit behavior. | [Direct timing](gacui-direct-timing.md), [combined native workflow](gacui-recombine-timing-workflow.md) |
 

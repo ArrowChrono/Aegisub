@@ -3,15 +3,21 @@
 ## Boundary
 
 `ApplyAssSyntaxStyle` is a synchronous adapter for an initialized, plain-text
-`GuiMultilineTextBox`. The caller supplies an explicit `AssSyntaxPalette` and
+`GuiDocumentViewer`. The caller supplies an explicit `AssSyntaxPalette` and
 invokes it on the control's UI thread. The adapter borrows the control only for
 the call; it owns no subscriptions, timers, pending work or editor lifetime.
 
-This is not automatic product highlighting. EditorWindow does not call the
-adapter during ordinary editing, and the existing syntax-related Preferences
-remain unchanged. Color policy, theme contrast, option bindings and when to
-reapply the projection are future consumer responsibilities. The test palette
-is deliberately distinctive, not a proposed product palette.
+EditorWindow now consumes this adapter during ordinary body edits and loading,
+and refreshes the projection for the existing syntax/background/palette options.
+It also applies the editor background and caret colors. The syntax-related
+Preferences individual editing controls remain disabled previews; the explicit
+[Restore Editor Theme Colors](gacui-editor-colors.md) stages the dark palette
+without overwriting saved colors at startup. Option consumption does
+not imply all Preferences or STC styling features are complete. The adapter
+currently projects foreground only, without syntax bold, error backgrounds,
+endpoint underlines, spelling indicators or swatches. The test palette below
+is deliberately distinctive, not a proposed product palette. See the
+[current ASS workflow gap plan](gacui-ass-editor-gap-plan.md).
 
 The adapter reuses the shared ASS tokenizer, drawing classifier and syntax
 highlighter without a spell checker or karaoke-template mode. Paragraphs are
@@ -33,7 +39,7 @@ The new runs carry foreground colors only: existing run-level fonts, emphasis,
 hyperlinks, images and other rich formatting are not preserved. The adapter
 does not load text, clear history, persist configuration or edit subtitle data.
 
-## Behavioral verification
+## Historical adapter verification
 
 The existing bounded `gacui_editor_smoke` process requires both additional
 assertion markers in order:
@@ -56,5 +62,9 @@ The scene emits `ass-syntax-plain.bmp`, `ass-syntax-colors.bmp`,
 `ass-syntax-recolored.bmp`, `ass-syntax-native-lifecycle.bmp` and
 `ass-syntax-pixels.tsv` under its generated build-artifact directory. The
 runner also records the strict result sequence and isolated process outcome.
-These checks do not establish automatic highlighting, rich-text preservation,
-other platforms, themes or rendering backends.
+These historical adapter checks alone do not establish automatic product
+highlighting, rich-text preservation, other platforms, themes or rendering
+backends. Later automatic-consumer integration has its own version-bound
+[evidence](gacui-shared-editor-integration.md); neither record is a new run of
+the current dirty workspace. Old artifacts are located using the
+[evidence owner map](gacui-shared-editor-evidence-archive.md).

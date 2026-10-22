@@ -7279,6 +7279,301 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		else
 			finish();
 	}
+	void WorkspaceAssSemanticsChecks(IGuiShortcutKeyManager *previous_manager) {
+		auto *body = editor->GetTextEditor();
+		auto *plain = workspace_lua;
+		Require(body && plain && body != plain, "ASS semantics requires both persistent public viewer owners");
+		auto *const native = window->GetNativeWindow();
+		Require(native != nullptr, "ASS semantics requires its existing native window identity");
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+		aegisub::gacui::smoke::OwnedKeyIo io(*window);
+		auto input = [&](vl::WString const& command) {
+			Require(std::chrono::steady_clock::now() < deadline, "ASS semantics exceeded its non-resetting scenario deadline");
+			io.Run(command);
+			Require(std::chrono::steady_clock::now() < deadline, "ASS semantics input exceeded the scenario deadline");
+		};
+		auto activate = [&](bool use_plain) {
+			ShowWorkspaceEditor(use_plain);
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			auto *target = use_plain ? plain : body;
+			Require(window->GetGraphicsHost()->SetFocus(target->GetFocusableComposition()) && editor->GetActiveTextEditor() == target, "ASS semantics could not activate its actual public input owner");
+			auto bounds = target->GetBoundsComposition()->GetGlobalBounds();
+			auto client = window->GetClientSize();
+			Require(window->GetNativeWindow() == native && bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y, "ASS semantics viewer allocation is not complete inside its original native client");
+		};
+		auto plain_owner = [&] {
+			return std::tuple{plain->GetDocument().Obj(), FromGac(plain->GetText()), plain->GetCaretBegin(), plain->GetCaretEnd(), plain->CanUndo(), plain->CanRedo(), plain->GetModified()};
+		};
+		auto const fixture_template = ReadBytes("style-toggle.ass");
+		auto const fixture_marker = std::string(R"({\u1}你好 🌏\N日本語, café)");
+		auto reset = [&](std::string const& source) {
+			activate(true);
+			DrainMainThreadQueue();
+			Require(!loader.IsLoading(), "ASS semantics rebind began with an active loader");
+			auto fixture = fixture_template;
+			auto location = fixture.find(fixture_marker);
+			Require(location != std::string::npos, "ASS semantics fixture marker is absent");
+			fixture.replace(location, fixture_marker.size(), source);
+			std::ofstream out("ass-semantics.ass", std::ios::binary);
+			out << fixture;
+			out.close();
+			Require(static_cast<bool>(out), "Could not publish the ASS semantics fixture");
+			if (ui_document.IsModified()) dialogs->decisions.push_back(agi::InteractionResult::No);
+			Open("ass-semantics.ass");
+			PumpCompletion();
+			activate(false);
+			Require(ui_document.ActiveText() == source && FromGac(body->GetText()) == source && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !body->CanUndo() && !body->CanRedo(), "ASS semantics product Open did not establish a clean single-history owner");
+		};
+		auto caret = [&](int anchor, int focus) {
+			Require(body->GetCaretBegin() == TextPos(0, anchor) && body->GetCaretEnd() == TextPos(0, focus), "ASS semantics native source offsets or selection direction differ");
+		};
+		auto record = [&](char const *phase) {
+			SyntaxRecord(phase, *body);
+			std::ofstream out("ass-semantics-state.tsv", std::ios::app);
+			auto bookmark = ui_document.TextSelection();
+			out << phase << '\t' << WrapUtf16(ToGac(ui_document.ActiveText())) << '\t' << bookmark.insertion_point << '\t' << bookmark.selection_start << '\t' << bookmark.selection_end << '\t' << editor->HasDraft() << '\t' << WrapUtf16(editor->GetStartEditor()->GetText()) << '\n';
+			Require(static_cast<bool>(out), "Could not retain ASS semantics owner evidence");
+		};
+		std::ofstream("ass-semantics-state.tsv") << "phase\tsource_utf16_hex\tinsertion\tselection_start\tselection_end\ttiming_draft\tstart_utf16_hex\n";
+		plain->LoadTextAndClearUndoRedo(ToGac("你😀alpha{\\i1}中\\Ntail"));
+		plain->NotifyModificationSaved();
+		activate(true);
+		input(L"!KeyPress:Ctrl+End");
+		input(L"!Type:Q");
+		auto const independent_plain = plain_owner();
+
+		auto const navigation = std::string(R"(你😀alpha{\i1}中\Ntail)");
+		reset(navigation);
+		auto const navigation_revision = ui_document.Revision(), navigation_committed = ui_document.CommittedRevision();
+		auto navigation_model = body->GetDocument();
+		body->SetCaret(TextPos(0, 20), TextPos(0, 20));
+		for (int target : {16, 14, 13, 8, 0}) {
+			input(L"!KeyPress:Home");
+			caret(target, target);
+		}
+		for (int target : {8, 13, 14, 16, 20}) {
+			input(L"!KeyPress:End");
+			caret(target, target);
+		}
+		body->SetCaret(TextPos(0, 20), TextPos(0, 14));
+		input(L"!KeyPress:Shift+Home");
+		caret(20, 13);
+		input(L"!KeyPress:Shift+End");
+		caret(20, 14);
+		input(L"!KeyPress:Ctrl+Home");
+		caret(0, 0);
+		input(L"!KeyPress:Ctrl+End");
+		caret(20, 20);
+		input(L"!KeyPress:Alt+Home");
+		caret(0, 0);
+		input(L"!KeyPress:Alt+End");
+		caret(20, 20);
+		io.RunWithOSSuper(L"!KeyPress:Home");
+		caret(20, 20);
+		Require(ui_document.ActiveText() == navigation && ui_document.Revision() == navigation_revision && ui_document.CommittedRevision() == navigation_committed && body->GetDocument() == navigation_model && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !body->CanUndo() && !body->CanRedo() && plain_owner() == independent_plain, "Smart navigation changed source, owner or content history");
+		record("ass-smart-boundaries");
+		activate(true);
+		input(L"!KeyPress:Home");
+		Require(plain->GetCaretBegin() == TextPos(0, 0) && plain->GetCaretEnd() == TextPos(0, 0), "Plain viewer received ASS smart Home instead of its native paragraph boundary");
+		input(L"!KeyPress:End");
+		Require(plain->GetCaretEnd() == TextPos(0, 21), "Plain viewer received ASS smart End instead of its native paragraph boundary");
+		input(L"!Type:{(");
+		Require(FromGac(plain->GetText()) == navigation + "Q{(" && plain->CanUndo() && ui_document.ActiveText() == navigation && ui_document.Revision() == navigation_revision && !ui_document.CanUndo(), "Plain pair input leaked ASS policy or local history into the subtitle owner");
+		auto const plain_after_negative = plain_owner();
+		Pass("AssSmartBoundaryNavigationUsesSourceOffsets");
+
+		reset("A😀中Z");
+		GuiItemMouseEventArgs selected_row(editor->GetGrid()->GetBoundsComposition());
+		selected_row.left = true;
+		selected_row.itemIndex = 1;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(selected_row);
+		selected_row.itemIndex = 0;
+		selected_row.alt = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(selected_row);
+		activate(false);
+		Require(ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{1}, "Pair fixture did not establish an active row outside its selected row");
+		body->SetCaret(TextPos(0, 4), TextPos(0, 1));
+		auto const wrap_before = ui_document.TextSelection();
+		auto const wrap_revision = ui_document.Revision();
+		auto *timing = editor->GetStartEditor();
+		Require(window->GetGraphicsHost()->SetFocus(timing->GetFocusableComposition()), "Cannot focus the real timing metadata input");
+		timing->SelectAll();
+		input(L"!Type:(");
+		input(L"!Type:{");
+		Require(timing->GetText() == L"({" && editor->HasDraft() && ui_document.ActiveText() == "A😀中Z" && ui_document.Revision() == wrap_revision && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo(), "ASS pair policy intercepted metadata input or committed its invalid timing draft");
+		timing->SetText(L"invalid ASS timing draft");
+		activate(false);
+		input(L"!Type:{");
+		Require(ui_document.ActiveText() == "A{😀中}Z" && ui_document.Revision() == wrap_revision + 1 && ui_document.CanUndo() && !ui_document.CanRedo() && editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid ASS timing draft" && !body->CanUndo() && !body->CanRedo(), "Pair wrapping did not publish exactly one global edit while retaining the timing draft");
+		caret(6, 6);
+		Require(ui_document.QueryRows(0, 3).rows[1].text == "A{😀中}Z" && ui_document.QueryRows(0, 3).rows[2].text == "Third row" && ui_document.ActiveRow() == 0 && ui_document.SelectedRows() == std::vector<int>{1}, "Pair replacement failed selected-plus-active ownership or changed an unselected row");
+		record("ass-pair-wrap-draft");
+		editor->DiscardDraft();
+		input(L"!KeyPress:Ctrl+Z");
+		Require(ui_document.ActiveText() == "A😀中Z" && !ui_document.CanUndo() && ui_document.CanRedo() && !ui_document.IsModified(), "Pair wrap required multiple Undo operations or crossed the clean boundary");
+		caret(4, 1);
+		RequireBookmark(ui_document, wrap_before);
+		Require(ui_document.QueryRows(0, 3).rows[1].text == "kept comment" && ui_document.SelectedRows() == std::vector<int>{1} && ui_document.ActiveRow() == 0, "One pair Undo did not restore both selected and active source owners");
+		input(L"!KeyPress:Ctrl+Y");
+		Require(ui_document.ActiveText() == "A{😀中}Z" && !ui_document.CanRedo(), "Pair wrap Redo lost its exact Unicode source");
+		caret(6, 6);
+		Require(ui_document.QueryRows(0, 3).rows[1].text == "A{😀中}Z" && ui_document.SelectedRows() == std::vector<int>{1}, "Pair Redo restored only the active source instead of its selected owner");
+		reset(R"(你😀{\pos}Z)");
+		body->SetCaret(TextPos(0, 8), TextPos(0, 8));
+		auto const paren_before = ui_document.TextSelection();
+		auto const paren_revision = ui_document.Revision();
+		input(L"!Type:(");
+		Require(ui_document.ActiveText() == R"(你😀{\pos()}Z)" && ui_document.Revision() == paren_revision + 1 && !body->CanUndo(), "Override parenthesis did not become one global pair edit");
+		caret(9, 9);
+		input(L"!KeyPress:Ctrl+Z");
+		Require(ui_document.ActiveText() == R"(你😀{\pos}Z)" && !ui_document.CanUndo() && !ui_document.IsModified(), "Override parenthesis Undo did not restore its exact initial source");
+		RequireBookmark(ui_document, paren_before);
+		input(L"!KeyPress:Ctrl+Y");
+		caret(9, 9);
+		auto const skip_revision = ui_document.Revision();
+		input(L"!Type:)");
+		Require(ui_document.ActiveText() == R"(你😀{\pos()}Z)" && ui_document.Revision() == skip_revision && ui_document.CanUndo() && !ui_document.CanRedo(), "Existing closing parenthesis inserted text or created content history");
+		caret(10, 10);
+		for (auto const& source : {std::string("你😀{}Z"), std::string(R"(你😀{\pos()}Z)")}) {
+			reset(source);
+			int const at = source == "你😀{}Z" ? 4 : 9;
+			body->SetCaret(TextPos(0, at), TextPos(0, at));
+			auto const before = ui_document.TextSelection();
+			auto const revision = ui_document.Revision();
+			input(L"!KeyPress:Backspace");
+			input(vl::WString(L"!Type:") + vl::WString::FromChar(L'\b'));
+			Require(ui_document.ActiveText() == (at == 4 ? "你😀Z" : R"(你😀{\pos}Z)") && ui_document.Revision() == revision + 1 && !body->CanUndo() && !body->CanRedo(), "Empty pair Backspace key and char phases did not make exactly one global edit");
+			caret(at - 1, at - 1);
+			input(L"!KeyPress:Ctrl+Z");
+			Require(ui_document.ActiveText() == source && !ui_document.CanUndo() && !ui_document.IsModified(), "Empty pair Backspace consumed more than its own transaction");
+			RequireBookmark(ui_document, before);
+		}
+		reset("你😀{}Z");
+		body->SetCaret(TextPos(0, 4), TextPos(0, 4));
+		auto const brace_skip_revision = ui_document.Revision();
+		input(L"!Type:}");
+		caret(5, 5);
+		Require(ui_document.ActiveText() == "你😀{}Z" && ui_document.Revision() == brace_skip_revision && !ui_document.IsModified() && !ui_document.CanUndo(), "Closing brace skip created source or history");
+		reset("A😀中)Z");
+		body->SetCaret(TextPos(0, 4), TextPos(0, 4));
+		input(L"!Type:)");
+		Require(ui_document.ActiveText() == "A😀中))Z", "Plain body parenthesis incorrectly skipped an existing right symbol");
+		input(L"!Type:(");
+		Require(ui_document.ActiveText() == "A😀中)()Z" && plain_owner() == plain_after_negative, "Plain body parenthesis auto-closed or pair editing changed the other viewer owner");
+		record("ass-pair-negative");
+		Pass("AssPairInputUsesOneGlobalHistoryOwner");
+
+		auto click = [&](std::string const& prefix, bool double_click = true) {
+			int const column = static_cast<int>(ToGac(prefix).Length());
+			body->EnsureTextPositionVisible(TextPos(0, column), true);
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			std::vector<GuiGraphicsComposition *> documents;
+			std::function<void(GuiGraphicsComposition *)> visit = [&](GuiGraphicsComposition *node) {
+				if (node->GetOwnedElement().Cast<elements::GuiDocumentElement>()) documents.push_back(node);
+				for (auto *child : node->Children()) visit(child);
+			};
+			visit(body->GetBoundsComposition());
+			Require(documents.size() == 1, "ASS mouse input requires exactly one public document composition");
+			Require(window->GetNativeWindow() == native, "ASS mouse input changed native window identity");
+			auto bounds = body->GetCaretBounds(TextPos(0, column), true);
+			Point local(bounds.x1, (bounds.y1 + bounds.y2) / 2);
+			Require(bounds.Height() > 0 && body->CalculateCaretFromPoint(local) == TextPos(0, column), "ASS mouse target failed its exact public caret hit-test round trip");
+			auto document = documents.front()->GetGlobalBounds();
+			Point point(document.x1 + local.x, document.y1 + local.y);
+			auto client = window->GetClientSize();
+			Require(point.x >= 0 && point.y >= 0 && point.x < client.x && point.y < client.y, "ASS mouse target is outside its actual native client");
+			for (auto *ancestor = documents.front(); ancestor; ancestor = ancestor->GetParent()) {
+				auto clip = ancestor->GetGlobalBounds();
+				Require(point.x >= clip.x1 && point.y >= clip.y1 && point.x < clip.x2 && point.y < clip.y2, "ASS mouse target is clipped by its actual public ancestor allocation");
+			}
+			input((double_click ? vl::WString(L"!LeftDbClick:") : vl::WString(L"!LeftClick:")) + vl::itow(point.x) + L"," + vl::itow(point.y));
+		};
+		auto selected = [&](std::string const& expected) {
+			Require(FromGac(body->GetSelectionText()) == expected, "ASS double-click selected a different editing unit");
+		};
+		auto const tokens = std::string(R"(你😀{\pos(10,20)\move(1,2,3,4)\bord5}Word\N中\n\h)");
+		reset(tokens);
+		auto const click_revision = ui_document.Revision(), click_committed = ui_document.CommittedRevision();
+		click(R"(你😀{\po)");
+		selected("pos");
+		click(R"(你😀{\po)");
+		selected(R"(\pos(10,20))");
+		click(R"(你😀{\pos(10,20)\mo)");
+		selected("move");
+		click(R"(你😀{\pos(10,20)\mo)");
+		selected(R"(\move(1,2,3,4))");
+		click(R"(你😀{\pos(1)");
+		selected("10");
+		click(R"(你😀{\pos(10,20)\move(1,2,3,4)\bo)");
+		selected(R"(\bord5)");
+		click(R"(你😀{\pos(10,20)\move(1,2,3,4)\bo)");
+		selected(R"(\bord5)");
+		click(R"(你😀{\pos(10,20)\move(1,2,3,4)\bord5}Wo)");
+		selected("Word");
+		for (auto const& [prefix, expected] : {
+				 std::pair{std::string(R"(你😀{\pos(10,20)\move(1,2,3,4)\bord5}Word\)"), std::string(R"(\N)")},
+				 std::pair{std::string(R"(你😀{\pos(10,20)\move(1,2,3,4)\bord5}Word\N中\)"), std::string(R"(\n)")},
+				 std::pair{std::string(R"(你😀{\pos(10,20)\move(1,2,3,4)\bord5}Word\N中\n\)"), std::string(R"(\h)")}}) {
+			click(prefix);
+			selected(expected);
+		}
+		Require(ui_document.ActiveText() == tokens && ui_document.Revision() == click_revision && ui_document.CommittedRevision() == click_committed && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && !body->CanUndo() && !body->CanRedo() && plain_owner() == plain_after_negative, "ASS double-click mutated source or either history owner");
+		record("ass-double-click-units");
+		Pass("AssDoubleClickSelectsEditingUnits");
+
+		click(R"(你😀{\po)");
+		selected("pos");
+		click(R"(你😀{\pos(10,20)\move(1,2,3,4)\bord5}Wo)", false);
+		click(R"(你😀{\po)");
+		selected("pos");
+		input(L"!KeyPress:Home");
+		click(R"(你😀{\po)");
+		selected("pos");
+		activate(true);
+		activate(false);
+		click(R"(你😀{\po)");
+		selected("pos");
+		input(L"!Type:pos");
+		click(R"(你😀{\po)");
+		selected("pos");
+		reset(tokens);
+		click(R"(你😀{\po)");
+		selected("pos");
+		GuiItemMouseEventArgs row(editor->GetGrid()->GetBoundsComposition());
+		row.itemIndex = 1;
+		row.left = true;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(row);
+		Require(ui_document.ActiveRow() == 1 && ui_document.ActiveText() == "kept comment", "ASS policy lifecycle did not switch to the other real subtitle row");
+		row.itemIndex = 0;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(row);
+		activate(false);
+		click(R"(你😀{\po)");
+		selected("pos");
+		reset(tokens);
+		click(R"(你😀{\po)");
+		selected("pos");
+		Open("ass-semantics.ass");
+		PumpCompletion();
+		Require(ui_document.ActiveText() == tokens && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo(), "Same-source Open failed to rebind a clean ASS owner");
+		click(R"(你😀{\po)");
+		selected("pos");
+		auto const retired_text = ui_document.ActiveText();
+		auto const retired_revision = ui_document.Revision(), retired_committed = ui_document.CommittedRevision();
+		auto const retired_bookmark = ui_document.TextSelection();
+		editor.reset();
+		Require(window->GetGraphicsHost()->GetShortcutKeyManager() == previous_manager, "ASS policy retirement did not restore the prior public shortcut manager");
+		click(R"(你😀{\po)");
+		input(L"!KeyPress:Home");
+		input(L"!Type:{");
+		Require(ui_document.ActiveText() == retired_text && ui_document.Revision() == retired_revision && ui_document.CommittedRevision() == retired_committed && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() && plain_owner() == plain_after_negative, "Retired ASS policy callbacks changed a document or the other text owner");
+		RequireBookmark(ui_document, retired_bookmark);
+		Pass("AssPolicyRebindAndRetirementKeepOwnersIsolated");
+		Require(errors.empty(), "ASS semantics workflow reported a runtime error");
+		completed = true;
+		window->Close();
+	}
 	void RunSharedEditorIntegration() {
 		auto defaults = ReadBytes("syntax-default-config.json");
 		auto *previous_options = config::opt;
@@ -7357,8 +7652,12 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			try {
 				window->ForceCalculateSizeImmediately();
 				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
-				IntegratedAssViewerSyntaxDraftAndSelectionNavigation();
-				WorkspaceInputBoundaryChecks(*layout, previous_manager, true);
+				if (auto mode = std::getenv("AEGISUB_GACUI_ASS_SEMANTICS_ONLY"); mode && std::string_view(mode) == "1")
+					WorkspaceAssSemanticsChecks(previous_manager);
+				else {
+					IntegratedAssViewerSyntaxDraftAndSelectionNavigation();
+					WorkspaceInputBoundaryChecks(*layout, previous_manager, true);
+				}
 			}
 			catch (std::exception const& error) {
 				ui_failure = error.what();
@@ -7486,7 +7785,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 
 	void Run() {
 		Require(static_cast<bool>(report), "Could not create the editor smoke report");
-		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); mode && std::string_view(mode) == "1") {
+		auto const semantics_mode = std::getenv("AEGISUB_GACUI_ASS_SEMANTICS_ONLY");
+		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); (mode && std::string_view(mode) == "1") || (semantics_mode && std::string_view(semantics_mode) == "1")) {
 			RunSharedEditorIntegration();
 			report << "STATUS passed\n"
 				   << std::flush;

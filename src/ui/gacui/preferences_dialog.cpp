@@ -23,6 +23,7 @@
 #include "include/aegisub/toolbar.h"
 #include "ass_style_storage.h"
 #include "preferences_placeholders.h"
+#include "theme_palette.h"
 #include "ui_services.h"
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
@@ -31,6 +32,7 @@
 #include <shellapi.h>
 #include <exception>
 #include <initializer_list>
+#include <string_view>
 #include <map>
 #include <algorithm>
 #include <vector>
@@ -89,6 +91,7 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(cancel)
 	EXPOSE(apply)
 	EXPOSE(restore)
+	EXPOSE(restoreEditorColors)
 	EXPOSE(help)
 	EXPOSE(previewLabel006)
 	EXPOSE(previewLabel017)
@@ -548,6 +551,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	connections.Listen(layout->accept->Clicked, [this](auto *, auto&) { Apply(true); });
 	connections.Listen(layout->apply->Clicked, [this](auto *, auto&) { Apply(false); });
 	connections.Listen(layout->restore->Clicked, [this](auto *, auto&) { RestoreDefaults(); });
+	connections.Listen(layout->restoreEditorColors->Clicked, [this](auto *, auto&) { RestoreEditorThemeColors(); });
 	connections.Listen(layout->cancel->Clicked, [this](auto *, auto&) { Close(); });
 	connections.Listen(layout->help->Clicked, [](auto *, auto&) { ShellExecuteW(nullptr, L"open", L"http://docs.aegisub.org/3.2/Options/", nullptr, nullptr, SW_SHOWNORMAL); });
 	connections.Listen(window->WindowClosed, [this](auto *, auto&) { open = false; StopDiscordStatusTimer(); });
@@ -946,6 +950,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"cancel", layout->cancel},
 			{"apply", layout->apply},
 			{"restore", layout->restore},
+			{"restoreEditorColors", layout->restoreEditorColors},
 			{"help", layout->help}};
 	}
 	return controls.at(name);
@@ -1140,6 +1145,7 @@ void PreferencesDialog::CaptureColorsDraft(PreferencesDraft& state) const {
 	options.audio_spectrum_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->GetAudioSpectrumSchemeIndex(), audio_scheme_choices, baseline.audio_spectrum_scheme) : baseline.audio_spectrum_scheme;
 	options.audio_waveform_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->GetAudioWaveformSchemeIndex(), audio_scheme_choices, baseline.audio_waveform_scheme) : baseline.audio_waveform_scheme;
 	options.grid_colors = grid_colors;
+	options.editor_colors = editor_colors;
 }
 void PreferencesDialog::CaptureCommandsBarDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
@@ -1451,6 +1457,7 @@ void PreferencesDialog::ApplyHotkeys() {
 }
 void PreferencesDialog::Load() {
 	baseline = ReadPreferencesOptions();
+	editor_colors = baseline.editor_colors;
 	LoadHotkeys();
 	command_buttons = baseline.command_buttons;
 	editing_command_button = -1;
@@ -1872,6 +1879,33 @@ void PreferencesDialog::PickDirectory(GuiSinglelineTextBox& text, std::string co
 			feedback->ShowError(_("Preferences"), error.what());
 	}
 }
+void PreferencesDialog::RestoreEditorThemeColors() {
+	if (!open)
+		return;
+	editor_colors = DarkEditorColors();
+	RefreshEditorColorPreview();
+	Refresh();
+}
+void PreferencesDialog::RefreshEditorColorPreview() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	auto preview = vl::reflection::description::IValueList::Create();
+	auto current = layout->GetPreviewValues();
+	auto const fields = PreferencesPlaceholderFields();
+	auto const& keys = EditorColorKeys();
+	for (vint index = 0; index < current->GetCount(); ++index) {
+		auto value = current->Get(index);
+		auto const key = std::string_view(fields[static_cast<std::size_t>(index)].option_key);
+		for (std::size_t slot = 0; slot < keys.size(); ++slot) {
+			if (key != keys[slot])
+				continue;
+			auto const& color = editor_colors[slot];
+			value = vl::reflection::description::BoxValue(Wide(color.GetHexFormatted() + " / A:" + std::to_string(color.a)));
+			break;
+		}
+		preview->Add(value);
+	}
+	layout->SetPreviewValues(preview);
+}
 void PreferencesDialog::RestoreDefaults() {
 	if (!open)
 		return;
@@ -1921,6 +1955,8 @@ void PreferencesDialog::StopDiscordStatusTimer() {
 		discord_status_timer->Stop();
 }
 void PreferencesDialog::Close() {
+	editor_colors = baseline.editor_colors;
+	RefreshEditorColorPreview();
 	StopDiscordStatusTimer();
 	color_picker.reset();
 	if (open)

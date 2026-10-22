@@ -37,5 +37,5 @@ struct DarkThemePalette {
 
 DarkThemePalette const& DarkPalette();
 std::array<agi::Color, 13> const& DarkGridColors();
-
+std::array<agi::Color, 15> const& DarkEditorColors();
 }

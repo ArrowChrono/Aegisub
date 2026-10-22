@@ -1054,8 +1054,7 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     )
     target_compile_features(gacui-editor-smoke PRIVATE cxx_std_20)
     target_compile_options(gacui-editor-smoke PRIVATE /W4 /utf-8)
-    target_sources(gacui-editor-smoke PRIVATE src/ui/gacui/workspace_layout.cpp)
-    target_link_libraries(gacui-editor-smoke PRIVATE aegisub_gacui_host aegisub_gacui_workspace_layout)
+    target_link_libraries(gacui-editor-smoke PRIVATE aegisub_gacui_video_surface)
     add_executable(gacui-video-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_video_smoke.cpp
     )
@@ -2338,6 +2337,13 @@ if(TARGET aegisub_gacui_host)
         add_test(NAME gacui_preferences_options_process_e2e
             COMMAND gacui-preferences-options-e2e
                 "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-options")
+        add_test(NAME gacui_preferences_editor_colors_process_e2e
+            COMMAND gacui-preferences-options-e2e
+                "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-editor-colors" --editor-colors)
+        set_tests_properties(gacui_preferences_editor_colors_process_e2e PROPERTIES
+            TIMEOUT 105 RUN_SERIAL TRUE
+            LABELS "e2e;gacui;preferences;editor-colors;cpu;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
         add_test(NAME gacui_preferences_grid_colors_process_e2e
             COMMAND gacui-preferences-options-e2e
                 "${PROJECT_BINARY_DIR}/artifacts/gacui-preferences-grid-colors" --grid-colors)
