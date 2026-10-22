@@ -3,13 +3,17 @@
 - Multiple input operands do not imply multiple editable document owners. wx
   aggregates resources into one project; recursive directories and multi-document
   sessions need separate product requirements.
-- Sole startup now aggregates recognized non-Matroska audio/video extensions.
+- Unflagged sole startup aggregates recognized non-Matroska audio/video extensions.
   MKV/MKA retain ordinary subtitle-track intake, and MKS/text/unknown/timeline
   operands retain the ordinary reader/error boundary. This is deliberate
   cardinality-sensitive compatibility, not content sniffing or a claim that a
   container has only one resource kind. Multiple operands and drops still use
   unchanged first-per-kind classification. Keep Matroska/TXT startup tests;
   do not rewrite them as media tests or open a second subtitle owner.
+  Explicit valueless `--media` opts exactly one recognized media operand into
+  that owner, including MKV video/MKA audio. Validate cardinality/eligibility
+  before profile/UI; MKS/text/unknown stay unsupported by this explicit mode.
+  `--` still ends option parsing, not filename recognition or provider errors.
 - Classify without mutating active readers. Own normalized paths, preserve
   subtitle candidates/order/duplicates and choose at most one media/timeline
   input per kind. A bounded header probe is not successful body parsing; malformed
@@ -109,3 +113,31 @@ Evidence and limits: [project input](../../docs/gacui-project-input.md),
   Preserve the failure and identify the actual handle before attributing a cause;
   a later bounded unchanged pass is not a repair or proof of nonrecurrence.
   Sole-media evidence: [bounded CLI batch](../../docs/gacui-sole-media-cli.md).
+- Container subtitle intake defaults to Exact timing (three decimals), unlike
+  ASS centiseconds. Assert its actual mode and precise field text; do not alter
+  the product mode or use fuzzy time parsing to repair a test expectation.
+- Loader idle plus the new model is not final editor publication: adoption
+  notifies before grid/fields, draft retirement, mode and MRU refresh. An unpinned
+  old draft may still be visible; wait within the same deadline, then require
+  full clean publication and keep pinned identity/regression checks strict.
+  Explicit mode and evidence: [Matroska media CLI](../../docs/gacui-matroska-media-cli.md).
+- Media provider managers can aggregate unsupported-format diagnostics instead
+  of preserving inner exceptions. Pin the public structured outcome and matching
+  visible manager error; wait provider settlement and actual Controls publication
+  together, not a private exception string or one old tree beside new state.
+- Worker and supervisor are separate PowerShell scopes. Trace transitive helper
+  imports for report validators too; a successful worker does not validate the
+  supervisor dependency graph. Replay the actual supervisor branch against a
+  complete retained report, and keep offline success separate from raw CTest.
+- A disk-full report write can truncate JSON and mask an earlier exception.
+  Preserve original bytes and report functional completion as unknown; reclaiming
+  space does not repair missing evidence. Measure reserve again before each run.
+- Draw readiness and matching upload revisions do not establish settled layout.
+  Persistent alternating canvas extents and same-response ancestor clipping are
+  a separate geometry failure; keep strict containment and the original deadline.
+  Audit viewport-derived content minimums with auto-hidden scrollbars. Cached
+  geometry getter reads and blame provenance alone do not prove causality or an
+  introducing-defect commit; do not repair this by another unchanged retry.
+- Separate intrinsic scroll demand from viewport-sized blank-canvas allocation. A generic content-size query must not observe allocation that its own scrollbars change. Preserve negative offsets on overflow axes and detached fit semantics; do not blindly enable opposing alignments. When mounting a specialized canvas, construct its complete owned subtree with the framework safe-delete RAII boundary rather than reparenting a generated control mid-construction. See [canvas ownership](../../docs/gacui-video-canvas-layout.md); its native-5 trigger remains unproven; the bounded repaired workflow and strict resize/scroll/detach regression passed, with the original failures retained.
+
+- Post-repair acceptance must keep stage PASS separate from suite PASS. The canvas resize and original adoption workflow passed, but the media suite failed because dedicated focus-routed text buttons were absent from its editor/media binding inventory. Classify those buttons by their real owner and assert their live guards; do not merely delete disabled-input coverage or expand a hardcoded caption list. See [post-repair evidence](../../docs/gacui-video-canvas-layout.md#authorized-post-repair-round).

@@ -39,6 +39,7 @@ class WorkspaceWindow {
 	SubtitleDocument& document;
 	SubtitleLoader& subtitle_loader;
 	std::vector<agi::fs::path> startup_paths;
+	bool const startup_media;
 	enum class InputPhase { Selecting,
 							Reading,
 							Resources };
@@ -213,7 +214,7 @@ class WorkspaceWindow {
 					std::shared_ptr<RowClipboard> clipboard = {}, std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {},
 					std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {},
 					AudioDisplayBackend audio_backend = AudioDisplayBackend::Configured, std::string discord_endpoint = {},
-					std::vector<agi::fs::path> startup_paths = {});
+					std::vector<agi::fs::path> startup_paths = {}, bool startup_media = false);
 	~WorkspaceWindow();
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
 	void OpenInputs(std::vector<agi::fs::path> paths);

@@ -138,7 +138,11 @@ function Mkv-ImportReadiness($Sample,[string]$Path,[string[]]$Order,$Oracle,[str
     foreach($field in 'revision','committed_revision'){Folding-RequireField $s.document $field ([long])}
     Folding-RequireField $s.ass 'row_ids' ([array]);Folding-RequireField $s.grid 'time_mode' ([long])
     foreach($id in $s.ass.row_ids){if($id -isnot [long]){throw 'Matroska publication row identity must be explicitly typed.'}}
-    if($s.ass.row_ids.Count -ne $Oracle.events.Count -or @($s.ass.row_ids|Sort-Object -Unique).Count -ne $Oracle.events.Count -or $s.document.modified -or $s.document.draft){throw 'Matroska adopted source changed its complete identities or clean state before final publication.'}
+    if($s.ass.row_ids.Count -ne $Oracle.events.Count -or @($s.ass.row_ids|Sort-Object -Unique).Count -ne $Oracle.events.Count -or $s.document.modified){throw 'Matroska adopted source changed its complete identities or clean state before final publication.'}
+    if($s.document.draft) {
+        if($Identity){throw 'Pinned Matroska publication reacquired an editor draft.'}
+        return [pscustomobject]@{ready=$false;identity=$null;boundary='awaiting editor draft retirement'}
+    }
     $candidate=[pscustomobject]@{revision=$s.document.revision;committed_revision=$s.document.committed_revision;row_ids=($s.ass.row_ids -join ',')}
     if($Identity -and ($candidate.revision -ne $Identity.revision -or $candidate.committed_revision -ne $Identity.committed_revision -or $candidate.row_ids -cne $Identity.row_ids)){throw 'Matroska final publication changed its pinned adopted revision or row identities.'}
     if($s.grid.time_mode -notin @(0,1)){throw 'Matroska publication reported an unexpected time-mode discriminator.'}

@@ -124,8 +124,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 VideoSessionSourceFactory video_source, PlaybackClock now, std::shared_ptr<UiTimerHost> timers,
 								 std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
 								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend, std::string discord_endpoint,
-								 std::vector<agi::fs::path> startup_paths)
-	: window(window), layout(new WorkspaceLayout), document(document), subtitle_loader(loader), startup_paths(std::move(startup_paths)), timeline_interactions(interactions), report_error(std::move(report_error)) {
+								 std::vector<agi::fs::path> startup_paths, bool startup_media)
+	: window(window), layout(new WorkspaceLayout), document(document), subtitle_loader(loader), startup_paths(std::move(startup_paths)), startup_media(startup_media), timeline_interactions(interactions), report_error(std::move(report_error)) {
 	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
 	video_content = layout->GetVideoPanelView().content;
 	auto secondary_source = video_source;
@@ -536,7 +536,7 @@ void WorkspaceWindow::QueueAutomationInitialize() {
 		automation_initialized = true;
 		automation_initialization_queued = false;
 		auto paths = std::exchange(startup_paths, {});
-		if (paths.size() == 1 && !aegisub::project_input::IsStandaloneMediaStartup(paths.front()))
+		if (paths.size() == 1 && !aegisub::project_input::IsStandaloneMediaStartup(paths.front(), startup_media))
 			editor->OpenPath(std::move(paths.front()));
 		else
 			OpenInputs(std::move(paths));

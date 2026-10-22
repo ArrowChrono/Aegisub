@@ -5,11 +5,14 @@
 The selected completion contract is wx-style **one project**, not multiple main
 subtitle documents. Startup accepts zero or more positional inputs; native drops
 use the same workspace owner. A sole recognized non-Matroska audio/video operand
-now uses that aggregate resource owner. Sole MKV/MKA keep ordinary subtitle-track
+now uses that aggregate resource owner. Unflagged sole MKV/MKA keep ordinary subtitle-track
 selection, and MKS/text/unknown/timeline inputs keep ordinary main-subtitle intake
 (including TXT options and reader-owned errors). Multiple startup operands and
 every drop cardinality retain project classification. See the separately scoped
 [sole-media CLI batch](gacui-sole-media-cli.md) for its composition and limits.
+The explicit [`--media` startup mode](gacui-matroska-media-cli.md) additionally
+opts one recognized MKV/MKA operand into media aggregation without changing
+the unflagged track-reader contract; it rejects non-media and multiple operands.
 `--`, invocation-relative paths, Unicode, spaces,
 ordered duplicates and option validation remain explicit. Directory traversal
 and multi-document/session creation are independent product capabilities, not

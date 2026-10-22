@@ -136,7 +136,10 @@ ctest --test-dir build-gacui-preferences-validation -C RelWithDebInfo `
 Actual runtime coverage is Windows RelWithDebInfo Automation trial, isolated
 inactive desktops, OpenGL and observed 120 DPI. Other providers/formats, non-trial
 runtime, default profile, other platforms/DPI, physical Explorer gestures and
-sanitizer/leak certification are not certified. No sole Matroska-as-media flag,
+sanitizer/leak certification are not certified. This batch added no sole Matroska-as-media flag,
 standalone timeline startup, directory traversal, new multi-document owner or
 bitmap/embedded-secondary parity is added. Earlier historical contracts/results
 remain history rather than being rewritten as tests of this extension.
+
+The later [explicit Matroska-media startup batch](gacui-matroska-media-cli.md)
+adds that opt-in without changing the historical results or unflagged behavior.

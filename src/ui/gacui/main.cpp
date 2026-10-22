@@ -3,6 +3,7 @@
 #include "localization.h"
 #include "native_entry.h"
 #include "preferences_options.h"
+#include "project_input_plan.h"
 #include "subtitle_document.h"
 #include "subtitle_loader.h"
 #include "ui_services.h"
@@ -45,6 +46,7 @@ namespace {
 struct StartupOptions {
 	std::optional<agi::fs::path> profile_directory;
 	std::vector<agi::fs::path> subtitle_files;
+	bool media = false;
 	std::optional<int> automation_port;
 	std::string error;
 };
@@ -63,6 +65,14 @@ StartupOptions ReadStartupOptions() {
 		std::wstring_view argument(arguments[i]);
 		if (!positional_only && argument == L"--") {
 			positional_only = true;
+			continue;
+		}
+		if (!positional_only && argument == L"--media") {
+			if (options.media) {
+				options.error = "Duplicate --media";
+				return options;
+			}
+			options.media = true;
 			continue;
 		}
 		if (positional_only || !argument.starts_with(L"-")) {
@@ -119,7 +129,9 @@ StartupOptions ReadStartupOptions() {
 #endif
 		}
 	}
-	if (options.automation_port && !options.profile_directory)
+	if (options.media && (options.subtitle_files.size() != 1 || !aegisub::project_input::IsStandaloneMediaStartup(options.subtitle_files.front(), true)))
+		options.error = "--media requires exactly one recognized audio or video filename";
+	else if (options.automation_port && !options.profile_directory)
 		options.error = "--automation-port requires --profile-dir";
 	return options;
 }
@@ -392,7 +404,7 @@ void GuiMain() {
 																	  aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{},
 																	  std::shared_ptr<UiTimerHost>{}, std::shared_ptr<aegisub::gacui::RowClipboard>{},
 																	  std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{},
-																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint, std::move(startup.subtitle_files));
+																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint, std::move(startup.subtitle_files), startup.media);
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		if (startup.automation_port) {
 			font_resource.emplace(profile->ArtifactsDirectory());

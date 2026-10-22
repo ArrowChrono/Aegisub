@@ -197,3 +197,24 @@ TEST(project_input_plan, StandaloneStartupPreservesMatroskaSubtitleAndOrdinaryRe
 	EXPECT_FALSE(input::IsStandaloneMediaStartup(files.Write("keys.log", "# keyframe format v1\nfps 25\n0\n")));
 	EXPECT_FALSE(input::IsStandaloneMediaStartup(files.Write("disguised.ass", "RIFF invalid media")));
 }
+
+TEST(project_input_plan, ExplicitMediaStartupOptsMatroskaIntoExistingSlotsWithoutChangingTheDefault) {
+	for (auto name : {"clip.MKV", "relative/../clip.mkv"}) {
+		EXPECT_FALSE(input::IsStandaloneMediaStartup(name));
+		EXPECT_TRUE(input::IsStandaloneMediaStartup(name, true));
+		auto const plan = input::Build({name});
+		EXPECT_EQ(std::optional<agi::fs::path>{Absolute(name)}, plan.video);
+		EXPECT_FALSE(plan.audio);
+		EXPECT_TRUE(plan.subtitles.empty());
+	}
+	EXPECT_FALSE(input::IsStandaloneMediaStartup("sound.MKA"));
+	EXPECT_TRUE(input::IsStandaloneMediaStartup("sound.MKA", true));
+	auto const audio = input::Build({"sound.MKA"});
+	EXPECT_EQ(std::optional<agi::fs::path>{Absolute("sound.MKA")}, audio.audio);
+	EXPECT_FALSE(audio.video);
+	EXPECT_TRUE(audio.subtitles.empty());
+	for (auto name : {"clip.mp4", "sound.wav"})
+		EXPECT_TRUE(input::IsStandaloneMediaStartup(name, true));
+	for (auto name : {"track.mks", "plain.ass", "plain.txt", "timing.log", "unknown", "lookalike.mkv.ass", ""})
+		EXPECT_FALSE(input::IsStandaloneMediaStartup(name, true)) << name;
+}

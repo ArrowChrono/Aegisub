@@ -90,10 +90,10 @@ TimelineKind ProbeTimeline(agi::fs::path const& path) {
 }
 }
 
-bool IsStandaloneMediaStartup(agi::fs::path const& path) {
+bool IsStandaloneMediaStartup(agi::fs::path const& path, bool explicit_media) {
 	auto extension = agi::fs::PathToString(path.extension());
 	agi::util::strings::to_lower_inplace(extension);
-	return extension != ".mkv" && extension != ".mka" && detail::ClassifyMedia(extension) != detail::MediaKind::None;
+	return (explicit_media || (extension != ".mkv" && extension != ".mka")) && detail::ClassifyMedia(extension) != detail::MediaKind::None;
 }
 
 Plan Build(std::vector<agi::fs::path> paths) {
