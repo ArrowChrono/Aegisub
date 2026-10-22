@@ -786,6 +786,13 @@ void MediaSmoke::EditorMenus() {
 		view_owner = dynamic_cast<WorkspaceLayout *>(control);
 	Require(view_owner, "XML editor menu inventory has no generated workspace view");
 	auto const view = view_owner->GetMenuView();
+	auto const text_buttons = view_owner->GetEditorMounts().text_command_buttons;
+	std::array text_names{"edit/text/undo", "edit/text/redo", "edit/text/select/all"};
+	std::array<bool, 3> text_seen{};
+	for (std::size_t index = 0; index < text_buttons.size(); ++index)
+		Require(text_buttons[index] && text_buttons[index]->GetRelatedControlHost() == view.top_level.at("Edit")->GetToolstripSubMenu() &&
+					Editor().QueryCommand(text_names[index]).exists,
+				"XML focused text command lost its owning Edit popup or registered command");
 	Require(view.editor_items.size() == 96 && view.editor_items.contains("subtitle/open/autosave") && view.editor_items.contains("subtitle/open/charset") && view.editor_items.contains("grid/tags/show") && view.editor_items.contains("grid/tags/simplify") && view.editor_items.contains("grid/tags/hide") && view.editor_items.contains("grid/selection/back") && view.editor_items.contains("grid/selection/forward") && view.editor_items.contains("grid/selection/anchor") && view.editor_items.contains("grid/line/next") && view.editor_items.contains("grid/line/prev") && view.editor_items.contains("edit/line/split/by_karaoke") && view.editor_items.contains("subtitle/insert/before/videotime") && view.editor_items.contains("subtitle/insert/after/videotime") && view.editor_items.contains("edit/line/split/before") && view.editor_items.contains("edit/line/split/after") && view.editor_items.contains("edit/line/split/estimate") && view.editor_items.contains("edit/line/split/preserve") && view.editor_items.contains("edit/line/split/video") && view.editor_items.contains("edit/line/recombine") && view.editor_items.contains("time/continuous/start") && view.editor_items.contains("time/continuous/end") && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options") && view.editor_items.contains("tool/export") && view.editor_items.contains("tool/font_portability_audit") && view.editor_items.contains("app/log") && view.editor_items.contains("tool/translation_assistant") && view.editor_items.contains("tool/resampleres") && view.editor_items.contains("subtitle/spellcheck") && view.editor_items.contains("time/shift") && view.editor_items.contains("time/snap/scene") && view.editor_items.contains("time/frame/current"), "XML editor menu view lost its bound command inventory: " + std::to_string(view.editor_items.size()));
 	auto *charset = view.editor_items.at("subtitle/open/charset");
 	auto const charset_state = Editor().QueryCommand("subtitle/open/charset");
@@ -826,10 +833,18 @@ void MediaSmoke::EditorMenus() {
 				continue;
 			auto const bound = std::ranges::find_if(view.editor_items, [item](auto const& entry) { return entry.second == item; });
 			auto const media_bound = std::ranges::find_if(view.media_items, [item](auto const& entry) { return entry.second == item; });
-			bool const registered = bound != view.editor_items.end() || media_bound != view.media_items.end();
+			auto const text_bound = std::ranges::find(text_buttons, item);
+			bool const text_registered = text_bound != text_buttons.end();
+			auto const text_index = static_cast<std::size_t>(text_bound - text_buttons.begin());
+			if (text_registered) {
+				Require(!text_seen[text_index], "XML focused text command appears more than once in the menu inventory");
+				text_seen[text_index] = true;
+			}
+			bool const registered = bound != view.editor_items.end() || media_bound != view.media_items.end() || text_registered;
 			bool const group = item->GetToolstripSubMenu() != nullptr;
 			if (registered) {
-				auto const state = bound != view.editor_items.end() ? Editor().QueryCommand(bound->first) : Commands().QueryCommand(media_bound->first);
+				auto const state = bound != view.editor_items.end() ? Editor().QueryCommand(bound->first) : text_registered ? Editor().QueryCommand(text_names[text_index])
+																															: Commands().QueryCommand(media_bound->first);
 				Require(state.exists && item->GetEnabled() == state.enabled, "An XML editor menu leaf disagrees with its live command guard");
 			}
 			else if (!group)
@@ -837,6 +852,7 @@ void MediaSmoke::EditorMenus() {
 			auto const bounds = item->GetBoundsComposition()->GetGlobalBounds();
 			layout << FromGac(root->GetText()) << '\t' << FromGac(item->GetText()) << '\t' << FromGac(item->GetAlt()) << '\t'
 				   << FromGac(item->GetShortcutText()) << '\t' << (bound != view.editor_items.end() ? bound->first : media_bound != view.media_items.end() ? media_bound->first
+																												 : text_registered                         ? text_names[text_index]
 																												 : group                                   ? "group"
 																																						   : "unbound")
 				   << '\t' << item->GetEnabled() << '\t'
@@ -855,6 +871,7 @@ void MediaSmoke::EditorMenus() {
 		root->SetSubMenuOpening(false);
 		DrainClose(*popup);
 	}
+	Require(std::ranges::all_of(text_seen, [](bool seen) { return seen; }), "XML editor inventory omitted a focused text command");
 	Require(disabled == std::vector<std::string>{"File/Attachments..."} && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
 	for (auto const *key : {"text", "text_stripped", "text_length", "text_stripped_length"}) {
 		for (auto const *scope : {"", "/selected"})
@@ -1808,6 +1825,43 @@ void MediaSmoke::XmlMediaMenus() {
 }
 
 void MediaSmoke::VideoSizingModes() {
+	Reset(true, false, true);
+	OpenVideo();
+	auto *canvas = Video().GetDisplayComposition();
+	auto const canvas_owner = canvas->GetRelatedControlHost();
+	auto const canvas_generation = Video().Snapshot().source_generation;
+	auto const canvas_state = State();
+	WorkspaceLayout *canvas_layout = nullptr;
+	for (GuiControl *control = Commands().GetMenuButton(false); control && !canvas_layout; control = control->GetParent())
+		canvas_layout = dynamic_cast<WorkspaceLayout *>(control);
+	Require(canvas_layout, "Video canvas regression requires the generated workspace owner");
+	auto *canvas_scroll = canvas_layout->GetVideoPanelView().image_scroll;
+	window->SetClientSize(Size(1440, 900));
+	std::vector<Size> canvas_views;
+	for (auto const size : {Size(340, 180), Size(460, 260), Size(340, 180)}) {
+		canvas_layout->SetVideoViewportSize(size);
+		smoke::SettleInitialDockedVideoLayout(*workspace, *window, [&] { return queue.Flush(); });
+		auto minimum = Video().GetRequestedViewportSize();
+		++minimum.x;
+		++minimum.y;
+		auto const view = canvas_scroll->GetViewSize();
+		canvas_views.push_back(view);
+		auto const bounds = canvas->GetGlobalBounds();
+		smoke::RecordVideoScrollGeometry("video-canvas-natural-demand.tsv", "small-source-resize", canvas, *window);
+		Require(minimum.x < view.x && minimum.y < view.y && canvas->GetPreferredMinSize() == minimum && bounds.GetSize() == view &&
+					!canvas_scroll->GetHorizontalScroll()->GetEnabled() && !canvas_scroll->GetVerticalScroll()->GetEnabled(),
+				"Small docked video fed its viewport allocation into source demand or failed to fill the black canvas");
+		for (auto *ancestor = canvas->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
+			auto const clip = ancestor->GetGlobalBounds();
+			Require(bounds.x1 >= clip.x1 && bounds.y1 >= clip.y1 && bounds.x2 <= clip.x2 && bounds.y2 <= clip.y2,
+					"Small docked video canvas exceeds an actual ancestor allocation after resize");
+		}
+		Require(canvas->GetRelatedControlHost() == canvas_owner && Video().Snapshot().source_generation == canvas_generation && State() == canvas_state,
+				"Video canvas resize changed its host, source or subtitle owner");
+	}
+	Require(canvas_views[0] != canvas_views[1] && canvas_views[0] == canvas_views[2],
+			"Video canvas regression did not exercise different actual viewport allocations and restore the first");
+	Pass("MediaVideoCanvasKeepsNaturalDemandAcrossViewportResize");
 	std::ofstream geometry("video-sizing-geometry.tsv");
 	geometry << "source\taction\tdetached\tzoom\tmain_width\tmain_height\timage_width\timage_height\tviewport_width\tviewport_height\tscroll_x\tscroll_y\tgeneration\n";
 	for (auto const dimensions : {Size(1280, 720), Size(720, 1280)}) {

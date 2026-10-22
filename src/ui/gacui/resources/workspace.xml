@@ -1143,12 +1143,9 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                     </att.Rows>
                                     <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
                                     <Cell Site="row:0 column:0">
-                                      <ScrollContainer ref.Name="videoViewport" ExtendToFullWidth="false" ExtendToFullHeight="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
+                                      <CustomControl ref.Name="videoViewportMount">
                                         <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
-                                        <CustomControl ref.Name="videoDisplay">
-                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                        </CustomControl>
-                                      </ScrollContainer>
+                                      </CustomControl>
                                     </Cell>
                                     <Cell ref.Name="secondaryCell" Site="row:1 column:0" MinSizeLimitation="NoLimit">
                                       <CustomControl ref.Name="secondaryStrip" Visible-bind="secondaryDisplay.Visible">

@@ -5,6 +5,7 @@
 #include <AegisubToolbarIcon.h>
 
 #include <algorithm>
+#include <memory>
 
 namespace aegisub::gacui {
 namespace {
@@ -30,6 +31,12 @@ std::array<vl::presentation::controls::GuiMenuButton *, 6> VideoContextMenu::Get
 }
 
 WorkspaceLayout::WorkspaceLayout() {
+	auto viewport = std::unique_ptr<VideoScrollContainer, decltype(&SafeDeleteControl)>(new VideoScrollContainer, SafeDeleteControl);
+	viewport->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	viewport->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+	if (!videoViewportMount->AddChild(viewport.get()))
+		throw vl::Error(L"Video viewport must attach to its XML mount.");
+	video_viewport = viewport.release();
 	auto const& palette = DarkPalette();
 	SetMenuMarkerForeground(palette.menu_marker_foreground);
 	SetMenuMarkerDisabled(palette.menu_marker_disabled);
@@ -108,8 +115,8 @@ VideoPanelView WorkspaceLayout::GetVideoPanelView() const {
 		.zoom = videoZoom,
 		.zoom_items = videoZoomItems,
 		.zoom_editor = videoZoomEditor,
-		.display = videoDisplay,
-		.image_scroll = videoViewport,
+		.display = video_viewport->GetCanvas(),
+		.image_scroll = video_viewport,
 		.visual_tools = {videoVisualNone, videoVisualDrag, videoVisualClip},
 		.visual_move = videoVisualMove,
 		.visual_images = {videoVisualImage0.Obj(), videoVisualImage1.Obj(), videoVisualImage2.Obj(), videoVisualImage3.Obj()},
@@ -439,7 +446,7 @@ void WorkspaceLayout::SetEditorPreferredHeight(vl::vint height) {
 Size WorkspaceLayout::GetRequestedVideoPaneSize(Size viewport) const {
 	auto const controls = videoContent->GetBoundsComposition()->GetCachedMinSize();
 	auto const pane = videoContent->GetBoundsComposition()->GetCachedBounds().GetSize();
-	auto const view = videoViewport->GetViewSize();
+	auto const view = video_viewport->GetViewSize();
 	auto const padding = Size(pane.x - view.x, pane.y - view.y);
 	auto const secondary_height = secondaryDisplay->GetVisible() ? secondaryStrip->GetBoundsComposition()->GetCachedMinSize().y : vl::vint{0};
 	return Size(std::max({VideoMinWidth, controls.x, viewport.x + padding.x + 1}),

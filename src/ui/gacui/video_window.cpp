@@ -359,9 +359,6 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	}
 	if (panel.display) {
 		Listen(display->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshDetachedZoom(); if (visual_tools) visual_tools->InvalidateViewport(); });
-		if (panel.image_scroll)
-			Listen(panel.image_scroll->TypedControlTemplateObject(true)->GetContainerComposition()->CachedBoundsChanged,
-				   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshCanvasSize(); });
 		RefreshAutoscroll();
 		autoscroll_connection = OPT_SUB("Video/Subtitle Sync", &VideoWindow::RefreshAutoscroll, this);
 		Listen(panel.autoscroll->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -1475,11 +1472,41 @@ void VideoWindow::RefreshViewportSize() {
 	RefreshDetachedZoom();
 }
 
+VideoScrollContainer::VideoScrollContainer() : GuiScrollContainer(theme::ThemeName::ScrollView) {
+	auto element = std::unique_ptr<GuiCustomControl, decltype(&SafeDeleteControl)>(new GuiCustomControl(theme::ThemeName::CustomControl), SafeDeleteControl);
+	element->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	if (!AddChild(element.get()))
+		throw vl::Error(L"Video canvas must belong to its scrolling container.");
+	canvas = element.release();
+	SetHorizontalAlwaysVisible(false);
+	SetVerticalAlwaysVisible(false);
+}
+
+Size VideoScrollContainer::QueryFullSize() {
+	return canvas_minimum;
+}
+
+void VideoScrollContainer::UpdateView(Rect view_bounds) {
+	GetContainerComposition()->SetPreferredMinSize(Size(std::max(canvas_minimum.x, view_bounds.Width()),
+														std::max(canvas_minimum.y, view_bounds.Height())));
+	GuiScrollContainer::UpdateView(view_bounds);
+}
+
+void VideoScrollContainer::SetCanvasMinimum(Size size) {
+	if (size.x < 0 || size.y < 0)
+		throw vl::Error(L"Video canvas minimum must be nonnegative.");
+	if (canvas_minimum == size)
+		return;
+	canvas_minimum = size;
+	CalculateView();
+}
+
 void VideoWindow::RefreshCanvasSize() {
 	if (!panel.image_scroll)
 		return;
 	if (detached_viewport) {
 		display->SetPreferredMinSize(Size());
+		panel.image_scroll->SetCanvasMinimum(Size());
 		return;
 	}
 	auto size = GetRequestedViewportSize();
@@ -1487,8 +1514,8 @@ void VideoWindow::RefreshCanvasSize() {
 		++size.x;
 		++size.y;
 	}
-	auto const view = panel.image_scroll->GetViewSize();
-	display->SetPreferredMinSize(Size(std::max(size.x, view.x), std::max(size.y, view.y)));
+	display->SetPreferredMinSize(size);
+	panel.image_scroll->SetCanvasMinimum(size);
 }
 
 void VideoWindow::RefreshDetachedZoom() {

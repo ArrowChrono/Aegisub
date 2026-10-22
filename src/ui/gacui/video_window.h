@@ -34,6 +34,19 @@ class VideoAspectDialog;
 enum class VideoAspectMode { Default, Fullscreen, Widescreen, Cinematic, Custom };
 struct CompositedVideoFrameImage;
 
+class VideoScrollContainer final : public vl::presentation::controls::GuiScrollContainer {
+	vl::presentation::Size canvas_minimum;
+	vl::presentation::controls::GuiCustomControl *canvas = nullptr;
+
+	vl::presentation::Size QueryFullSize() override;
+	void UpdateView(vl::presentation::Rect view_bounds) override;
+
+	public:
+	VideoScrollContainer();
+	[[nodiscard]] vl::presentation::controls::GuiCustomControl *GetCanvas() const { return canvas; }
+	void SetCanvasMinimum(vl::presentation::Size size);
+};
+
 enum class VideoAction { Open,
 						 Previous,
 						 Next,
@@ -55,7 +68,7 @@ struct VideoPanelView {
 	vl::presentation::controls::GuiTextList *zoom_items = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *zoom_editor = nullptr;
 	vl::presentation::controls::GuiCustomControl *display = nullptr;
-	vl::presentation::controls::GuiScrollContainer *image_scroll = nullptr;
+	VideoScrollContainer *image_scroll = nullptr;
 	std::array<vl::presentation::controls::GuiSelectableButton *, 3> visual_tools{};
 	vl::presentation::controls::GuiSelectableButton *visual_move = nullptr;
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 4> visual_images{};

@@ -589,6 +589,7 @@ try {
         'PASS MediaMenusOpenNativePopupsAndRecheckLiveState',
         'PASS MediaCustomVideoZoomClearsNativePresetSelection',
         'PASS MediaMenusUseXmlLeavesAndNativeViewState',
+        'PASS MediaVideoCanvasKeepsNaturalDemandAcrossViewportResize',
         'PASS MediaVideoSizingKeepsDockedZoomScrollsEdgesAndFitsDetached',
         'PASS MediaDetachedVideoPersistsWxLocationTitleAndWantedPreference',
         'PASS MediaVideoContextUsesOwnedWxMenuNaturalSnapshotsAndLocalClipboard',

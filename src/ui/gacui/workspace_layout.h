@@ -23,6 +23,7 @@ class VideoContextMenu final : public generated::VideoContextMenu {
 // The generated control owns the visual tree; existing C++ controllers own
 // document and media behavior. No runtime reflection is needed for these mounts.
 class WorkspaceLayout final : public generated::WorkspaceLayout {
+	VideoScrollContainer *video_viewport = nullptr;
 	bool video_visible = true;
 	bool audio_visible = true;
 	bool adjusting = false;
