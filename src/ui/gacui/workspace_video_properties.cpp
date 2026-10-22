@@ -33,12 +33,12 @@ void WorkspaceWindow::QueueVideoProperties() {
 		video_properties.reset();
 		return;
 	}
-	if (!window.GetEnabled() || editor->CommandsBlocked() || video->IsDialogOpen())
+	if (!window.GetEnabled() || PostOpenCommandsBlocked() || video->IsDialogOpen())
 		return;
 	video_properties_queued = true;
 	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
 		video_properties_queued = false;
-		if (!window.GetEnabled() || editor->CommandsBlocked() || video->IsDialogOpen())
+		if (!window.GetEnabled() || PostOpenCommandsBlocked() || video->IsDialogOpen())
 			return;
 		ContinueVideoProperties();
 	});

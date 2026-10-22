@@ -84,6 +84,7 @@ class OpenChoiceSink final : public agi::SingleChoiceInteractionSink {
 	std::stop_token stop;
 	agi::ui::WeakLifetime lifetime;
 	decltype(VideoSessionCallbacks::on_choice) request_choice;
+	std::vector<VideoSourceChoice> source_choices;
 
 	public:
 	OpenChoiceSink(std::stop_token stop, agi::ui::WeakLifetime lifetime, decltype(request_choice) request_choice)
@@ -108,8 +109,13 @@ class OpenChoiceSink final : public agi::SingleChoiceInteractionSink {
 		std::unique_lock lock(reply->mutex);
 		if (!reply->changed.wait(lock, stop, [&] { return reply->answered; }))
 			return {};
-		return stop.stop_requested() ? std::nullopt : reply->choice;
+		if (stop.stop_requested() || !reply->choice)
+			return {};
+		source_choices.push_back({.request = request, .selection = *reply->choice});
+		return reply->choice;
 	}
+
+	std::vector<VideoSourceChoice> TakeSourceChoices() { return std::move(source_choices); }
 };
 
 }
@@ -127,6 +133,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		video_session_ops::VideoProviderOpenResult opened;
 		video_session_ops::OpenedVideoSummary summary;
 		video_session_ops::PostOpenPlan plan;
+		std::vector<VideoSourceChoice> source_choices;
 		int width = 0;
 		int height = 0;
 		int frame_count = 0;
@@ -998,6 +1005,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 #ifdef WITH_SCENECHANGE
 				completed->scenechange_available = opened_provider.PrepareSceneChangeKeyframes().has_value();
 #endif
+				completed->source_choices = choice->TakeSourceChoices();
 			}
 		}
 		catch (agi::Exception const& error) {
@@ -1073,6 +1081,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		}
 		RetireProvider();
 		provider = std::move(completed.opened.provider);
+		snapshot.source_choices = std::move(completed.source_choices);
 		accepted_generation = operation->generation;
 		snapshot.source_generation = accepted_generation;
 		snapshot.loaded = true;

@@ -256,8 +256,7 @@ function Drop-WaitReady([string]$Id,[string]$Path,[string[]]$Order,[string]$Body
             $s.document.active_row -ne 0 -or ($s.document.selected_rows -join ',') -cne '0' -or $s.grid.time_mode -ne $Mode -or
             $s.grid.fields.body.text -cne $Body -or ($s.grid.subtitle_recent.path -join "`n") -cne ($Order -join "`n")){return $false}
         foreach($field in 'body','start','end','actor','style'){if(!$s.grid.fields.$field.enabled){return $false}}
-        $nativeBodies=@(Entry-Nodes (Entry-Window (Entry-Tree))|Where-Object {$_.node.elementDocument -and
-            @($_.ancestors|Where-Object control -ceq 'MultilineTextBox').Count -and (Entry-NodeText $_.node) -ceq $Body})
+        $nativeBodies=@(Grid-NativeBodies ([pscustomobject]@{state=$s;tree=(Entry-Tree)}) $Body)
         return $nativeBodies.Count -eq 1
     }
 }

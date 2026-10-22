@@ -5,6 +5,7 @@
 #include "playback_controller.h"
 #include "video_window.h"
 #include "automation_session.h"
+#include "project_input_plan.h"
 
 #include <libaegisub/signal.h>
 
@@ -21,6 +22,7 @@ class PeriodicAutosave;
 class DiscordPresenceSession;
 class ExternalFileChanges;
 class NativeFileDropTarget;
+class SecondarySubtitleView;
 class WorkspaceLayout;
 class KeyboardShortcuts;
 class ResizeRepaint;
@@ -35,7 +37,34 @@ class WorkspaceWindow {
 	vl::presentation::controls::GuiWindow& window;
 	WorkspaceLayout *layout;
 	SubtitleDocument& document;
-	std::optional<agi::fs::path> startup_subtitle_path;
+	SubtitleLoader& subtitle_loader;
+	std::vector<agi::fs::path> startup_paths;
+	enum class InputPhase { Selecting,
+							Reading,
+							Resources };
+	struct ProjectInput {
+		aegisub::project_input::Plan plan;
+		InputPhase phase = InputPhase::Selecting;
+		std::uint64_t revision = 0;
+		agi::fs::path previous_path;
+		bool main_adopted = false;
+		std::shared_ptr<SubtitleDocument> secondary;
+		bool resources_started = false;
+		bool video_failed = false;
+	};
+	std::optional<ProjectInput> project_input;
+	std::uint64_t input_generation = 0;
+	std::vector<agi::fs::path> input_paths;
+	std::unique_ptr<SingleChoiceDialog> input_destination;
+	std::unique_ptr<SecondarySubtitleView> secondary_subtitles;
+	bool input_handoff = false;
+	bool AutomationBlocksInput() const;
+	bool PostOpenCommandsBlocked() const;
+	void SelectInputDestination(std::uint64_t generation, std::optional<agi::fs::path> selected);
+	void ReadInputSubtitle(std::uint64_t generation, agi::fs::path path, SubtitleInputDestination destination);
+	void BeginInputResources();
+	void FinishInputResources();
+	void RefreshSecondarySubtitles();
 	std::shared_ptr<agi::InteractionSink> timeline_interactions;
 	agi::ui::UiActivationScope timeline_activation;
 	AssFile const *timeline_document = nullptr;
@@ -58,6 +87,8 @@ class WorkspaceWindow {
 		std::uint64_t audio_revision = 0;
 		bool loaded_video = false;
 		bool ordinary_audio = false;
+		bool explicit_video = false;
+		bool explicit_audio = false;
 		int video_position = 0;
 		int aspect_mode = 0;
 		double aspect_ratio = 0;
@@ -182,9 +213,15 @@ class WorkspaceWindow {
 					std::shared_ptr<RowClipboard> clipboard = {}, std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {},
 					std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {},
 					AudioDisplayBackend audio_backend = AudioDisplayBackend::Configured, std::string discord_endpoint = {},
-					std::optional<agi::fs::path> startup_subtitle_path = {});
+					std::vector<agi::fs::path> startup_paths = {});
 	~WorkspaceWindow();
 	WorkspaceWindow(WorkspaceWindow const&) = delete;
+	void OpenInputs(std::vector<agi::fs::path> paths);
+	[[nodiscard]] bool IsInputBusy() const { return project_input.has_value(); }
+	[[nodiscard]] std::uint64_t InputGeneration() const { return input_generation; }
+	[[nodiscard]] std::vector<agi::fs::path> const& InputPaths() const { return input_paths; }
+	[[nodiscard]] SingleChoiceDialog *GetInputDestinationDialog() const { return input_destination.get(); }
+	[[nodiscard]] SecondarySubtitleView& SecondarySubtitles() const { return *secondary_subtitles; }
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;
 	[[nodiscard]] std::string GetDiscordStatus() const;
 	void SetAutomaticSceneChangeEnabled(bool enabled);

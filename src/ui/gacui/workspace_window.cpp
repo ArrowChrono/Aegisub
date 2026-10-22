@@ -7,6 +7,7 @@
 #include "periodic_autosave.h"
 #include "external_file_changes.h"
 #include "native_file_drop.h"
+#include "secondary_subtitle_view.h"
 #include "styling_assistant_dialog.h"
 #include "align_to_video_dialog.h"
 #include "align_video_fade.h"
@@ -123,11 +124,13 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 								 VideoSessionSourceFactory video_source, PlaybackClock now, std::shared_ptr<UiTimerHost> timers,
 								 std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
 								 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, AudioDisplayBackend audio_backend, std::string discord_endpoint,
-								 std::optional<agi::fs::path> startup_subtitle_path)
-	: window(window), layout(new WorkspaceLayout), document(document), startup_subtitle_path(std::move(startup_subtitle_path)), timeline_interactions(interactions), report_error(std::move(report_error)) {
+								 std::vector<agi::fs::path> startup_paths)
+	: window(window), layout(new WorkspaceLayout), document(document), subtitle_loader(loader), startup_paths(std::move(startup_paths)), timeline_interactions(interactions), report_error(std::move(report_error)) {
 	window.GetContainerComposition()->AddChild(layout->GetBoundsComposition());
 	video_content = layout->GetVideoPanelView().content;
+	auto secondary_source = video_source;
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true, layout->GetVideoPanelView());
+	secondary_subtitles = std::make_unique<SecondarySubtitleView>(window, *layout->GetSecondaryMount(), std::move(secondary_source), this->report_error);
 	video->SetScriptPathCallback([this] { auto const& path = this->document.Path(); return path.empty() ? path : std::filesystem::absolute(path).parent_path(); });
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true, layout->GetAudioPanelView());
 	if (!clipboard)
@@ -268,6 +271,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		QueueVideoProperties();
 		QueueAutomaticSceneChange();
 		QueueAssociatedTimelineFiles();
+		RefreshSecondarySubtitles();
 	});
 	video->SetViewportSizeChangedCallback([this] {
 		requested_video_size = video->GetRequestedViewportSize();
@@ -332,7 +336,10 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 									.stop_audio = [this] { audio->Stop(); }});
 	audio->SetCommandCallback([this](std::string_view name) { media_commands->Execute(std::string(name)); });
 	auto closed = window.WindowReadyToClose.AttachLambda([this](auto *, auto&) {
-		this->startup_subtitle_path.reset();
+		this->startup_paths.clear();
+		++input_generation;
+		project_input.reset();
+		secondary_subtitles->SetVisible(false);
 		playback->Stop();
 		if (detached_video)
 			HideVideoHost(*detached_video);
@@ -429,7 +436,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	automation_document = document.ReadOnlyFile();
 	editor->SetSaveAsCallback([this](agi::fs::path const& destination) { automation->SaveAs(destination); });
 	editor->SetAutomationExport([this] { return automation->ExportContext(); });
-	editor->SetExternalCommandsBlocked([this] { return this->startup_subtitle_path.has_value() || automation->Busy() || (automation_manager && automation_manager->IsOpen()) || (automation_parameters && automation_parameters->IsOpen()); });
+	editor->SetExternalCommandsBlocked([this] { return !this->startup_paths.empty() || (project_input && !input_handoff) || AutomationBlocksInput(); });
 	connections.emplace_back(document.AddContentChangedListener([this] {
 		if (automation_document != this->document.ReadOnlyFile()) {
 			automation_document = this->document.ReadOnlyFile();
@@ -496,10 +503,22 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		this->document.Adopt(std::move(loaded), policy == SubtitleAdoptionPolicy::ExternalReload);
 	});
 	external_file_changes = std::make_unique<ExternalFileChanges>(document, GetUiTimerHost(), timeline_interactions, [this] { return editor->ReadyForExternalFilePrompt() && !timeline_pending && !timeline_loading && !associated_files; }, [this] { return editor->HasExternalReloadEdits(); }, [this] { editor->ReloadExternalFile(); }, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
+	auto *secondary_toggle = layout->GetVideoPanelView().secondary_subtitles;
+	secondary_toggle->SetEnabled(true);
+	secondary_toggle->SetSelected(OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool());
+	auto secondary_clicked = secondary_toggle->Clicked.AttachLambda([this](auto *, auto&) {
+		if (!editor->CommandsBlocked())
+			OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool());
+	});
+	window_disconnect.emplace_back([secondary_toggle, secondary_clicked] { secondary_toggle->Clicked.Detach(secondary_clicked); });
+	connections.emplace_back(OPT_SUB("Video/Secondary Subtitles/Enabled", [this, secondary_toggle](agi::OptionValue const& option) {
+		secondary_toggle->SetSelected(option.GetBool());
+		RefreshSecondarySubtitles();
+	}));
 	native_file_drop = std::make_unique<NativeFileDropTarget>(window, [this, weak = timeline_activation.GetLifetime()](std::vector<agi::fs::path> paths) {
-		if (weak.expired() || !automation_initialized || editor->CommandsBlocked())
+		if (weak.expired() || !automation_initialized || project_input || editor->CommandsBlocked())
 			return;
-		editor->OpenPaths(std::move(paths)); }, this->report_error);
+		OpenInputs(std::move(paths)); }, this->report_error);
 }
 
 void WorkspaceWindow::QueueAutomationInitialize() {
@@ -516,8 +535,11 @@ void WorkspaceWindow::QueueAutomationInitialize() {
 		}
 		automation_initialized = true;
 		automation_initialization_queued = false;
-		if (auto path = std::exchange(startup_subtitle_path, std::nullopt))
-			editor->OpenPath(std::move(*path));
+		auto paths = std::exchange(startup_paths, {});
+		if (paths.size() == 1)
+			editor->OpenPath(std::move(paths.front()));
+		else
+			OpenInputs(std::move(paths));
 		QueueAutomationRefresh();
 	});
 }
@@ -778,6 +800,11 @@ std::string WorkspaceWindow::GetDiscordStatus() const {
 
 WorkspaceWindow::~WorkspaceWindow() {
 	native_file_drop.reset();
+	timeline_activation.Deactivate();
+	++input_generation;
+	input_destination.reset();
+	project_input.reset();
+	startup_paths.clear();
 	video->SetVisualEditCallbacks({}, {});
 	editor->SetDiscordStatusProvider({});
 	discord_presence->Shutdown();
@@ -827,6 +854,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	video->SetBeforeSourceChangeCallback({});
 	video->SetBeforeTimecodesChangeCallback({});
 	video->SetTransportCallbacks({}, {}, {});
+	secondary_subtitles.reset();
 	audio->SetBeforeCommandCallback({});
 	audio->SetSeekCallback({});
 	playback.reset();
@@ -854,6 +882,8 @@ WorkspaceWindow::~WorkspaceWindow() {
 void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
 	if (timeline_document == document.ReadOnlyFile())
 		return;
+	if (project_input && project_input->phase == InputPhase::Resources)
+		project_input.reset();
 	timeline_document = document.ReadOnlyFile();
 	document_media_preserved = preserving_media_replacement;
 	++timeline_document_generation;
@@ -905,7 +935,7 @@ void WorkspaceWindow::RefreshAutomaticSceneChange() {
 void WorkspaceWindow::QueueAutomaticSceneChange() {
 	RefreshAutomaticSceneChange();
 	if (video_properties || !automatic_scenechange_pending || automatic_scenechange_queued || automatic_scenechange_starting ||
-		timeline_loading || (associated_files && associated_files->phase == AssociatedFiles::Phase::VideoOpening) || !window.GetEnabled() || editor->CommandsBlocked() ||
+		timeline_loading || (associated_files && associated_files->phase == AssociatedFiles::Phase::VideoOpening) || !window.GetEnabled() || PostOpenCommandsBlocked() ||
 		video->Snapshot().opening || video->IsDialogOpen())
 		return;
 	automatic_scenechange_queued = true;
@@ -913,7 +943,7 @@ void WorkspaceWindow::QueueAutomaticSceneChange() {
 		automatic_scenechange_queued = false;
 		RefreshAutomaticSceneChange();
 		if (video_properties || !automatic_scenechange_pending || timeline_loading || (associated_files && associated_files->phase == AssociatedFiles::Phase::VideoOpening) || !window.GetEnabled() ||
-			editor->CommandsBlocked() || video->Snapshot().opening || video->IsDialogOpen()) {
+			PostOpenCommandsBlocked() || video->Snapshot().opening || video->IsDialogOpen()) {
 			QueueAssociatedTimelineFiles();
 			return;
 		}
@@ -936,7 +966,7 @@ void WorkspaceWindow::QueueAutomaticSceneChange() {
 }
 
 bool WorkspaceWindow::CanLoadAssociatedTimelineFiles() const {
-	if (video_properties || timeline_loading || !window.GetEnabled() || editor->CommandsBlocked() || video->IsDialogOpen())
+	if (video_properties || timeline_loading || !window.GetEnabled() || PostOpenCommandsBlocked() || video->IsDialogOpen())
 		return false;
 	if (post_open_audio)
 		return !video->Snapshot().opening && !audio->Snapshot().opening && IsAutomaticSceneChangeComplete() && !video->Snapshot().scenechange_pending;
@@ -978,6 +1008,7 @@ void WorkspaceWindow::QueueAssociatedTimelineFiles() {
 		}
 		catch (...) {
 			CancelAssociatedFiles();
+			project_input.reset();
 			if (report_error)
 				report_error(std::current_exception());
 		}
@@ -1004,6 +1035,7 @@ void WorkspaceWindow::LoadAssociatedTimelineFiles() {
 		if (weak.expired())
 			return;
 		timeline_loading = false;
+		FinishInputResources();
 		QueueAutomaticSceneChange();
 		QueueAssociatedTimelineFiles();
 	});
@@ -1031,34 +1063,67 @@ void WorkspaceWindow::LoadAssociatedTimelineFiles() {
 	timeline_pending = false;
 	auto const generation = timeline_document_generation;
 	auto const mode = config::GetIntOptionOrDefault("App/Auto/Load Linked Files", 2);
-	if (mode == 0)
+	bool const aggregate = project_input && project_input->phase == InputPhase::Resources && !project_input->resources_started;
+	if (aggregate)
+		project_input->resources_started = true;
+	if (mode == 0 && !aggregate)
 		return;
-	auto const wanted = document.GetTimelineFileReferences();
-	auto const media = document.GetMediaFileReferences();
 	auto const current = video->Snapshot();
-	bool const change_video = media.video != current.path;
-	bool const change_audio = media.audio != audio->Snapshot().path;
-	bool const change_timecodes = wanted.timecodes != current.timecodes_file;
-	bool const change_keyframes = wanted.keyframes != current.keyframes_file;
-	if (!change_video && !change_audio && !change_timecodes && !change_keyframes)
-		return;
-	if (mode == 2) {
+	auto wanted = document.GetTimelineFileReferences();
+	auto media = document.GetMediaFileReferences();
+	bool const linked = !aggregate || (project_input->main_adopted && mode != 0);
+	if (!linked) {
+		media.video = current.path;
+		media.audio = audio->Snapshot().path;
+		wanted.timecodes = current.timecodes_file;
+		wanted.keyframes = current.keyframes_file;
+	}
+	auto const explicit_video = aggregate && project_input->plan.video.has_value();
+	auto const explicit_audio = aggregate && project_input->plan.audio.has_value();
+	auto const explicit_timecodes = aggregate && project_input->plan.timecodes.has_value();
+	auto const explicit_keyframes = aggregate && project_input->plan.keyframes.has_value();
+	if (aggregate) {
+		auto const& plan = project_input->plan;
+		if (plan.video) media.video = *plan.video;
+		if (plan.audio) media.audio = *plan.audio;
+		if (!linked && plan.video && *plan.video != current.path) {
+			wanted.timecodes.clear();
+			wanted.keyframes.clear();
+		}
+		if (plan.timecodes) wanted.timecodes = *plan.timecodes;
+		if (plan.keyframes) wanted.keyframes = *plan.keyframes;
+	}
+	bool change_video = media.video != current.path;
+	bool change_audio = media.audio != audio->Snapshot().path;
+	bool change_timecodes = wanted.timecodes != current.timecodes_file;
+	bool change_keyframes = wanted.keyframes != current.keyframes_file;
+	if (mode == 2 && linked && ((change_video && !explicit_video) || (change_audio && !explicit_audio) || (change_timecodes && !explicit_timecodes) || (change_keyframes && !explicit_keyframes))) {
 		std::string message = _("Do you want to load/unload the associated files?\n");
-		if (change_audio)
+		if (change_audio && !explicit_audio)
 			message += media.audio.empty() ? _("\nUnload audio") : FormatTr("\nLoad audio file: {}", agi::fs::PathToString(media.audio));
-		if (change_video)
+		if (change_video && !explicit_video)
 			message += media.video.empty() ? _("\nUnload video") : FormatTr("\nLoad video file: {}", agi::fs::PathToString(media.video));
-		if (change_timecodes)
+		if (change_timecodes && !explicit_timecodes)
 			message += wanted.timecodes.empty() ? _("\nUnload timecodes") : FormatTr("\nLoad timecodes file: {}", agi::fs::PathToString(wanted.timecodes));
-		if (change_keyframes)
+		if (change_keyframes && !explicit_keyframes)
 			message += wanted.keyframes.empty() ? _("\nUnload keyframes") : FormatTr("\nLoad keyframes file: {}", agi::fs::PathToString(wanted.keyframes));
-		if (timeline_interactions->Request({.title = _("(Un)Load files?"), .message = message, .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
-			return;
+		if (timeline_interactions->Request({.title = _("(Un)Load files?"), .message = message, .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes) {
+			if (!explicit_video) media.video = current.path;
+			if (!explicit_audio) media.audio = audio->Snapshot().path;
+			if (!explicit_timecodes) wanted.timecodes = current.timecodes_file;
+			if (!explicit_keyframes) wanted.keyframes = current.keyframes_file;
+			change_video = media.video != current.path;
+			change_audio = media.audio != audio->Snapshot().path;
+			change_timecodes = wanted.timecodes != current.timecodes_file;
+			change_keyframes = wanted.keyframes != current.keyframes_file;
+		}
 	}
 	if (weak.expired() || generation != timeline_document_generation)
 		return;
-	auto const properties = document.ReadOnlyFile()->Properties;
-	associated_files = AssociatedFiles{.media = media, .timeline = wanted, .video_revision = current.open_revision, .audio_revision = audio->Snapshot().open_revision, .video_position = properties.video_position, .aspect_mode = properties.ar_mode, .aspect_ratio = properties.ar_value, .zoom = properties.video_zoom};
+	if (!change_video && !change_audio && !change_timecodes && !change_keyframes)
+		return;
+	auto const *file = document.ReadOnlyFile();
+	associated_files = AssociatedFiles{.media = media, .timeline = wanted, .video_revision = current.open_revision, .audio_revision = audio->Snapshot().open_revision, .explicit_video = explicit_video, .explicit_audio = explicit_audio, .video_position = file && !explicit_video ? file->Properties.video_position : 0, .aspect_mode = file && !explicit_video ? file->Properties.ar_mode : 0, .aspect_ratio = file && !explicit_video ? file->Properties.ar_value : 0, .zoom = file && !explicit_video ? file->Properties.video_zoom : 0};
 	if (change_video) {
 		if (media.video.empty()) {
 			video->Close();
@@ -1095,6 +1160,12 @@ void WorkspaceWindow::ContinueAssociatedFiles() {
 			return;
 		}
 		pending.loaded_video = video->Snapshot().last_open.opened && video->Snapshot().path == pending.media.video;
+		if (!pending.loaded_video && pending.explicit_video) {
+			pending.timeline.timecodes = video->Snapshot().timecodes_file;
+			pending.timeline.keyframes = video->Snapshot().keyframes_file;
+			if (project_input)
+				project_input->video_failed = true;
+		}
 		pending.phase = AssociatedFiles::Phase::Automatic;
 		if (pending.loaded_video)
 			video->Seek(pending.video_position);
@@ -1129,7 +1200,7 @@ void WorkspaceWindow::ContinueAssociatedFiles() {
 	if (weak.expired() || generation != timeline_document_generation)
 		return;
 	auto audio_path = accepted.media.audio;
-	if (audio_path == audio->Snapshot().path && accepted.loaded_video) {
+	if (!accepted.explicit_audio && audio_path == audio->Snapshot().path && accepted.loaded_video) {
 		auto const plan = video_session_ops::PlanPostOpen(video->Snapshot().summary, OPT_GET("Video/Open Audio")->GetBool(), audio->Snapshot().path, video->Snapshot().path);
 		if (plan.auto_load_linked_audio)
 			audio_path = video->Snapshot().path;
@@ -1305,6 +1376,7 @@ void WorkspaceWindow::ChangeVideoHost(bool detached) {
 		if (detached)
 			docked_repaint = std::make_unique<ResizeRepaint>(window, report_error);
 		video->RebindWindow(detached ? *detached_video : window);
+		secondary_subtitles->RebindWindow(detached ? *detached_video : window);
 		video->SetDetachedViewport(detached);
 	}
 	catch (...) {

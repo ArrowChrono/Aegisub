@@ -1451,16 +1451,20 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 	}
 
 	void PumpCompletion() {
-		WaitForCompletionPost();
-		agi::dispatch::Thunk task;
-		{
-			std::scoped_lock lock(pending_mutex);
-			Require(pending.size() == 1, "The editor worker queued duplicate completion tasks");
-			task = std::move(pending.front());
-			pending.pop_front();
+		Require(std::this_thread::get_id() == gui_thread && loader.IsLoading(), "Editor completion requires its active loader on the GUI thread");
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (loader.IsLoading()) {
+			agi::dispatch::Thunk task;
+			{
+				std::unique_lock lock(pending_mutex);
+				Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }),
+						"The editor subtitle worker did not complete before its total deadline");
+				task = std::move(pending.front());
+				pending.pop_front();
+			}
+			task();
+			Require(std::chrono::steady_clock::now() <= deadline, "Editor completion callbacks exceeded their total deadline");
 		}
-		Require(std::this_thread::get_id() == gui_thread, "Editor completion was pumped off the GUI thread");
-		task();
 		Require(!loader.IsLoading(), "The completed editor load did not become idle");
 	}
 
@@ -2127,22 +2131,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 	}
 
 	void PumpInteractiveCompletion() {
-		Require(std::this_thread::get_id() == gui_thread && loader.IsLoading(), "Interactive completion requires its active loader on the GUI thread");
-		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-		for (;;) {
-			std::deque<agi::dispatch::Thunk> callbacks;
-			{
-				std::unique_lock lock(pending_mutex);
-				if (!loader.IsLoading() && pending.empty())
-					return;
-				Require(pending_cv.wait_until(lock, deadline, [&] { return !pending.empty(); }),
-						"The interactive subtitle worker did not complete before its total deadline");
-				callbacks.swap(pending);
-			}
-			for (auto& callback : callbacks)
-				callback();
-			Require(std::chrono::steady_clock::now() <= deadline, "Interactive completion callbacks exceeded their total deadline");
-		}
+		PumpCompletion();
 	}
 
 	void EditorTxtOptionsCancelAndAcceptPreserveOwnerUntilAdoption() {
@@ -3115,7 +3104,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			GuiEventArgs event(button->GetBoundsComposition());
 			button->Clicked.Execute(event);
 		}
-		Require(editor->CommandsBlocked() && !loader.IsLoading() && !editor->RequestClose() && !editor->QueryCommand("subtitle/save").enabled,
+		Require(editor->CommandsBlocked() && editor->HasBlockingInteraction() && !loader.IsLoading() && !editor->RequestClose() && !editor->QueryCommand("subtitle/save").enabled,
 				"Pending dropped-path completion released its gate or allowed save, loading or shutdown");
 		editor->OpenPaths({"viewport.ass", "ui.ass"});
 		editor->OpenPath("viewport.ass");
@@ -3417,6 +3406,180 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"Dropped FPS did not adopt its captured video snapshot, conversion-only owner and selected-path MRU");
 		Pass("EditorDroppedPathsMicroDvdSelectionUsesOwnedFpsAndSharedAdoption");
 		editor->SetTimecodesCallback({});
+		editor->OpenPath(original_path);
+		PumpInteractiveCompletion();
+	}
+
+	void EditorInputRequestCompletionAndSecondaryOwnership() {
+		using aegisub::gacui::SubtitleInputDestination;
+		using aegisub::gacui::SubtitleInputOutcome;
+		agi::Options options("input-request-options.json", {reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+		std::istringstream platform_defaults{std::string(reinterpret_cast<char const *>(default_config_platform), default_config_platform_size)};
+		options.ConfigNext(platform_defaults);
+		std::istringstream fixture_defaults{TxtOptionsDefaults};
+		options.ConfigNext(fixture_defaults);
+		agi::Path paths;
+		paths.SetToken("?user", std::filesystem::current_path() / "input-request-profile");
+		std::filesystem::create_directories(paths.Decode("?user"));
+		agi::MRUManager recent("input-request-mru.json", "{}");
+		recent.Add("Subtitle", "missing-secondary.ass");
+		recent.Add("Subtitle", "input-request-old.ass");
+		auto *previous_options = std::exchange(config::opt, &options);
+		auto *previous_paths = std::exchange(config::path, &paths);
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore = agi::make_scope_exit([&] { editor->SetTimecodesCallback({}); config::opt = previous_options; config::path = previous_paths; config::mru = previous_mru; });
+		auto const original_path = ui_document.Path();
+		WriteFixture("secondary-input.ass");
+		WriteTxtFixture("secondary-input.txt");
+		WriteMicroDvdFixture("secondary-input.sub", false);
+		auto const ass_bytes = ReadBytes("secondary-input.ass"), txt_bytes = ReadBytes("secondary-input.txt"), sub_bytes = ReadBytes("secondary-input.sub");
+		SetBody("Primary retained during secondary intake Ω😀");
+		editor->GetTextEditor()->SetCaret(TextPos(0, 11), TextPos(0, 3));
+		editor->GetStartEditor()->SetText(L"invalid primary input timing");
+		auto const revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const active = ui_document.ActiveRow();
+		auto const selected = ui_document.SelectedRows();
+		auto const old_recent = *recent.Get("Subtitle");
+		auto const old_interactions = dialogs->interactions.size();
+		std::vector<std::pair<int, std::string>> old_rows;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			old_rows.emplace_back(line.Id, line.GetEntryData());
+		options.Flush();
+		auto const initial_config = ReadBytes("input-request-options.json");
+		auto retained = [&] {
+			Require(ui_document.Path() == original_path && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed &&
+						ui_document.IsModified() && ui_document.CanUndo() && !ui_document.CanRedo() && ui_document.ActiveRow() == active &&
+						ui_document.SelectedRows() == selected && editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid primary input timing" &&
+						editor->GetTextEditor()->GetCaretBegin() == TextPos(0, 11) && editor->GetTextEditor()->GetCaretEnd() == TextPos(0, 3),
+					"Input request changed the primary revision, dirty owner, timing draft, caret, selection or history");
+			RequireBookmark(ui_document, bookmark);
+			std::vector<std::pair<int, std::string>> rows;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				rows.emplace_back(line.Id, line.GetEntryData());
+			options.Flush();
+			Require(rows == old_rows && *recent.Get("Subtitle") == old_recent && ReadBytes("secondary-input.ass") == ass_bytes &&
+						ReadBytes("secondary-input.txt") == txt_bytes && ReadBytes("secondary-input.sub") == sub_bytes &&
+						ReadBytes("input-request-options.json") == initial_config,
+					"Input request changed primary row identities, MRU, source bytes or unaccepted configuration");
+		};
+		std::vector<std::pair<SubtitleInputOutcome, std::shared_ptr<SubtitleDocument>>> completions;
+		auto completed = [&](SubtitleInputOutcome outcome, std::shared_ptr<SubtitleDocument> secondary) { completions.emplace_back(outcome, std::move(secondary)); };
+		std::vector<std::optional<agi::fs::path>> selections;
+		editor->SetExternalCommandsBlocked([] { return true; });
+		Require(editor->CommandsBlocked() && !editor->HasBlockingInteraction(), "External resource reservation was mistaken for an editor-owned modal interaction");
+		editor->SetExternalCommandsBlocked({});
+		editor->ChooseInputPath({"secondary-input.ass", "secondary-input.txt"}, [&](auto selected_path) { selections.push_back(std::move(selected_path)); });
+		CompleteInputChoice(0);
+		Require(selections == std::vector<std::optional<agi::fs::path>>{std::filesystem::absolute("secondary-input.ass").lexically_normal()} &&
+					!loader.IsLoading() && dialogs->interactions.size() == old_interactions,
+				"ChooseInputPath did not return one owned selection without loading or dirty prompting");
+		retained();
+		dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+		editor->OpenInputPath("secondary-input.ass", SubtitleInputDestination::Main, completed);
+		Require(completions.size() == 1 && completions.back().first == SubtitleInputOutcome::Cancelled && !completions.back().second && !loader.IsLoading(),
+				"Main dirty Cancel did not settle its input request exactly once without a secondary owner");
+		retained();
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		editor->OpenInputPath("secondary-input.txt", SubtitleInputDestination::Main, completed);
+		Require(editor->GetTextImportOptionsDialog()->IsOpen() && completions.size() == 1 && !loader.IsLoading(),
+				"Main input request settled before its owned TXT options decision");
+		editor->GetTextImportOptionsDialog()->GetActorSeparator()->LoadTextAndClearUndoRedo(L"=");
+		CompleteTxtOptions(false);
+		PumpRecoveryCallbacks();
+		Require(completions.size() == 2 && completions.back().first == SubtitleInputOutcome::Cancelled && !completions.back().second,
+				"Main TXT Cancel did not settle its request exactly once");
+		retained();
+		Pass("EditorInputRequestsSettleDirtyAndTxtCancellationExactlyOnce");
+
+		auto const settled_interactions = dialogs->interactions.size();
+		editor->OpenInputPath("secondary-input.ass", SubtitleInputDestination::Secondary, completed);
+		Require(loader.IsLoading() && completions.size() == 2 && dialogs->interactions.size() == settled_interactions,
+				"Secondary input prompted for primary dirty changes or published before its reader");
+		WaitForCompletionPost();
+		retained();
+		PumpInteractiveCompletion();
+		Require(completions.size() == 3 && completions.back().first == SubtitleInputOutcome::Completed && completions.back().second,
+				"Secondary ASS did not return one owned result");
+		auto secondary = completions.back().second;
+		auto const *file = secondary->ReadOnlyFile();
+		Require(OPT_GET("App/Auto/Backup")->GetBool(), "Secondary backup suppression witness requires the ordinary backup policy to remain enabled");
+		Require(secondary->Path() == "secondary-input.ass" && secondary->RowCount() == 2 && !secondary->IsModified() && !secondary->CanUndo() &&
+					file->GetScriptInfo("Title") == "Editable 字幕 fixture" && file->GetScriptInfo("UnknownField") == "retained value" &&
+					file->Styles.size() == 1 && file->Styles.front().font == "Arial" && file->Styles.front().fontsize == 27 &&
+					file->Extradata.size() == 1 && file->Extradata.front().key == "editor.key" && file->Extradata.front().value == "payload" &&
+					file->Events.front().Text.get() == LongText("Original") && file->Events.front().Start.GetMillisecond() == 1230 &&
+					file->Events.front().End.GetMillisecond() == 4560 && file->Events.front().Actor.get() == "語り手" &&
+					file->Events.front().ExtradataIds.get() == std::vector<std::uint32_t>{0} && file->Events.back().Comment &&
+					file->Events.back().Text.get() == "Unchanged comment",
+				"Secondary ASS lost full document metadata, style, extradata, event order, timing or literal content");
+		Require(!std::filesystem::exists(paths.Decode("?user/autoback/secondary-input.ORIGINAL.ass")), "Secondary intake created a main-document original backup");
+		retained();
+		Pass("EditorSecondaryInputOwnsFullContentWithoutPrimaryAdoptionBackupOrMru");
+
+		agi::vfr::Framerate video(20.);
+		editor->SetTimecodesCallback([&] { return &video; });
+		editor->OpenInputPath("secondary-input.sub", SubtitleInputDestination::Secondary, completed);
+		PumpLoadChoiceOpen();
+		Require(completions.size() == 3 && editor->GetLoadChoiceDialog()->GetChoices()->GetItems().Get(0)->GetText() == L"From video (20)",
+				"Secondary MicroDVD did not reuse the shared owned FPS choice stage");
+		video = agi::vfr::Framerate(30.);
+		CompleteLoadChoice(0);
+		PumpInteractiveCompletion();
+		Require(completions.size() == 4 && completions.back().first == SubtitleInputOutcome::Completed && completions.back().second &&
+					dialogs->interactions.size() == settled_interactions,
+				"Secondary FPS acceptance did not return one owned result without primary dirty prompting");
+		RequireMicroDvdRows(*completions.back().second->ReadOnlyFile(), {1225, 2475, 3725}, {2475, 3725, 4975});
+		Require(secondary->ReadOnlyFile()->Events.front().Text.get() == LongText("Original"), "Reusing secondary intake mutated an earlier returned document");
+		retained();
+		editor->OpenInputPath("secondary-input.sub", SubtitleInputDestination::Secondary, completed);
+		PumpLoadChoiceOpen();
+		CompleteLoadChoice(std::nullopt);
+		PumpInteractiveCompletion();
+		Require(completions.size() == 5 && completions.back().first == SubtitleInputOutcome::Cancelled && !completions.back().second,
+				"Secondary FPS cancellation did not settle exactly once without an empty result owner");
+		retained();
+		Pass("EditorSecondaryInputReusesOwnedFpsChoicesAndCancellation");
+
+		auto const error_count = errors.size();
+		editor->OpenInputPath("missing-secondary.ass", SubtitleInputDestination::Secondary, completed);
+		PumpInteractiveCompletion();
+		Require(completions.size() == 6 && completions.back().first == SubtitleInputOutcome::Failed && !completions.back().second && errors.size() == error_count + 1,
+				"Secondary reader failure did not report and settle exactly once");
+		retained();
+		editor->OpenInputPath("secondary-input.ass", SubtitleInputDestination::Secondary, completed);
+		WaitForCompletionPost();
+		editor->CancelLoad();
+		PumpInteractiveCompletion();
+		Require(completions.size() == 7 && completions.back().first == SubtitleInputOutcome::Cancelled && !completions.back().second && errors.size() == error_count + 1,
+				"Secondary worker cancellation failed to settle once without a publication or extra error");
+		retained();
+		editor->OpenInputPath("secondary-input.ass", SubtitleInputDestination::Secondary, completed);
+		WaitForCompletionPost();
+		Require(ui_document.ApplyText("New primary revision before secondary publication"), "Could not create a stale secondary input request");
+		auto const newer_revision = ui_document.Revision();
+		PumpInteractiveCompletion();
+		Require(completions.size() == 8 && completions.back().first == SubtitleInputOutcome::Stale && !completions.back().second &&
+					ui_document.Revision() == newer_revision && *recent.Get("Subtitle") == old_recent && errors.size() == error_count + 1,
+				"Stale secondary completion published into a newer owner, failed to settle, or reported a normal invalidation as an error");
+		{
+			SubtitleDocument detached_document;
+			aegisub::gacui::SubtitleLoader detached_loader;
+			auto detached_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+			auto detached_editor = std::make_unique<aegisub::gacui::EditorWindow>(*detached_window, detached_document, detached_loader, dialogs, dialogs, [this](auto const& error) { ReportError(error); });
+			int late_callbacks = 0;
+			detached_editor->OpenInputPath("secondary-input.ass", SubtitleInputDestination::Secondary, [&](auto, auto const&) { ++late_callbacks; });
+			Require(detached_loader.IsLoading(), "Detached-host witness did not start its secondary reader");
+			detached_loader.CancelAndWait();
+			detached_editor.reset();
+			detached_window.reset();
+			PumpRecoveryCallbacks();
+			Require(late_callbacks == 0 && !detached_document.HasDocument() && errors.size() == error_count + 1,
+					"Destroyed editor delivered a late secondary callback or adopted into its borrowed document");
+		}
+		Pass("EditorInputRequestsSettleFailureCancelAndStaleAndSuppressDestroyedHost");
+		editor->SetTimecodesCallback({});
+		dialogs->decisions.push_back(agi::InteractionResult::No);
 		editor->OpenPath(original_path);
 		PumpInteractiveCompletion();
 	}
@@ -4101,8 +4264,6 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorStyleToggleButtonsEditSelectionAndUndo");
 	}
 
-	// Run everything the host posted to the main queue. PumpCompletion is specific
-	// to a loader completion and insists on exactly one queued task.
 	void DrainMainThreadQueue() {
 		for (;;) {
 			agi::dispatch::Thunk task;
@@ -7260,6 +7421,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorExplicitSubCharsetPrecedesOwnedFpsAndHeaderImport();
 				EditorDroppedPathsChooseBeforeGuardAndRetainOwner();
 				EditorDroppedPathsFormatChoicesUseSharedOwnedPolicies();
+				EditorInputRequestCompletionAndSecondaryOwnership();
 				EditorAutosaveCommandOpensOwnedRecoveryWithoutFilenamePicker();
 				EditorRecoveryCatalogSelectionAndGuardedFormatHandoffs();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();

@@ -73,10 +73,10 @@ function Entry-Scenario {
         @{id='port-zero';args=@('--automation-port','0');message='--automation-port'},
         @{id='port-overflow';args=@('--automation-port','65536');message='--automation-port'},
         @{id='port-partial';args=@('--automation-port','9030tail');message='--automation-port'},
-        @{id='two-files';args=@('first.ass','second.ass');message='Only one subtitle file can be opened at startup'},
+        @{id='later-empty-file';args=@('first.ass','');message='Startup subtitle filename must be nonempty'},
         @{id='empty-file';args=@('');message='Startup subtitle filename must be nonempty'},
         @{id='dash-file';args=@('-startup.ass');message='Unknown command-line argument'},
-        @{id='terminator-two-files';args=@('--','first.ass','second.ass');message='Only one subtitle file can be opened at startup'}
+        @{id='terminator-later-empty-file';args=@('--','first.ass','');message='Startup subtitle filename must be nonempty'}
     )){Startup-Reject $case.id $case.args $case.message}
     $result.assertions+='EntryStartupCliSyntaxRejectsBeforeProfileOrWindow'
     $config=@{App=@{Language='en_US';'First Start'=$false;Auto=@{Save=$false;'Save on Every Change'=$false;Backup=$false;'Load Linked Files'=0}};Discord=@{Enabled=$false};Limits=@{MRU=10};Audio=@{Auto=@{Commit=$false}};Subtitle=@{'Default Resolution'=@{Auto=$false;Width=640;Height=480};Grid=@{'Show Folding Column'=$true;'Hide Overrides'=0;'Hide Overrides Char'='◇😀';'Focus Allow'=$true};'Edit Box'=@{'Display Height'=180}};'Subtitle Format'=@{TTXT=@{'Default Style Catalog'=''}}}

@@ -102,6 +102,7 @@ if(GTEST_FOUND)
         tests/tests/ass_style_resolution.cpp
         tests/tests/ass_style_parse.cpp
         tests/tests/autosave_recovery.cpp
+        tests/tests/project_input_plan.cpp
         tests/tests/audio.cpp
         tests/tests/audio_color_palette.cpp
         src/audio_colorscheme.cpp

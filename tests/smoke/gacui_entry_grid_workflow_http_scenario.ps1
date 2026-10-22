@@ -44,15 +44,29 @@ function Grid-Wait([string]$Id,[scriptblock]$Condition={param($s) $true}) {
     do {$sample=Grid-Observe $Id;if(!$sample.state.document.loading -and (& $Condition $sample.state)) {return $sample}} while($deadline.Elapsed.TotalSeconds -lt 20)
     throw ('Grid workflow did not settle within twenty seconds: '+$Id)
 }
+function Grid-NativeBodies($Sample,[string]$Text) {
+    $main=$Sample.tree.MainWindow;$field=$Sample.state.grid.fields.body.bounds;$client=$Sample.state.video.native_client_bounds
+    if($main.windowId -cne $Sample.state.window_id){throw 'Body Controls do not belong to the observed main window.'}
+    return @(Entry-Nodes $main|Where-Object {
+        if(!$_.node.elementDocument){return $false}
+        $viewers=@($_.ancestors|Where-Object control -ceq 'DocumentViewer')
+        if($viewers.Count -ne 1){return $false};$viewer=$viewers[0]
+        foreach($axis in 'x1','y1','x2','y2'){if($viewer.bounds.$axis -ne $field.$axis){return $false}}
+        if((Entry-BodyText $_.node) -cne $Text){return $false}
+        foreach($bounds in @($main.bounds,$client,$viewer.bounds)) {
+            if(!(Entry-Visible $_.node ([pscustomobject]@{bounds=$bounds})) -or !(Entry-Visible $viewer ([pscustomobject]@{bounds=$bounds}))){return $false}
+        }
+        $_|Add-Member -NotePropertyName viewer -NotePropertyValue $viewer
+        return $true
+    })
+}
 function Grid-EditorBinding($Sample) {
     $s=$Sample.state;$active=$s.document.active_row
     if($active -lt 0 -or $active -ge $s.ass.events.Count) {throw 'Replacement document has no valid active ASS row.'}
     $parts=$s.ass.events[$active].Split(',',10)
     if($parts.Count -ne 10) {throw 'Replacement active ASS event is incomplete.'}
-    $fields=$s.grid.fields;$main=$Sample.tree.MainWindow
-    $bodies=@(Entry-Nodes $main | Where-Object {$_.node.elementDocument -and
-        @($_.ancestors | Where-Object {$_.control -ceq 'MultilineTextBox'}).Count -and
-        (Entry-NodeText $_.node) -ceq $parts[9] -and (Entry-Visible $_.node $main)})
+    $fields=$s.grid.fields
+    $bodies=@(Grid-NativeBodies $Sample $parts[9])
     if($bodies.Count -gt 1) {throw 'Replacement native body is not unique.'}
     $enabled=@($fields.body,$fields.actor,$fields.style,$fields.end | Where-Object {!$_.enabled}).Count -eq 0
     $matches=$fields.body.text -ceq $parts[9] -and $fields.actor.text -ceq $parts[4] -and $fields.style.text -ceq $parts[3]
@@ -124,7 +138,14 @@ function Grid-Focus($Sample,[int]$Row) {
     $target=@{x1=[Math]::Max($b.x1,$v.x1)+4;x2=[Math]::Min($b.x2,$v.x2)-4;y1=[Math]::Max($b.y1,$v.y1);y2=[Math]::Min($b.y2,$v.y2)}
     Entry-ClickTarget (Grid-Target $Sample $target)
 }
-function Grid-Field($Sample,[string]$Name) {return Grid-Target $Sample $Sample.state.grid.fields.$Name.bounds}
+function Grid-Field($Sample,[string]$Name) {
+    if($Name -ceq 'body') {
+        $bodies=@(Grid-NativeBodies $Sample $Sample.state.grid.fields.body.text)
+        if($bodies.Count -ne 1){throw 'Body input requires its unique bound native DocumentViewer.'}
+        return Grid-Target $Sample $bodies[0].viewer.bounds
+    }
+    return Grid-Target $Sample $Sample.state.grid.fields.$Name.bounds
+}
 function Grid-Widths($Sample) {return ($Sample.state.grid.columns.width -join ',')}
 function Grid-Manual($Sample,$Baseline) {
     for($i=0;$i -lt 8;$i++) {if($Sample.state.grid.columns[$i].manual -ne ($i -in 5,7) -or ($i -in 5,7 -and $Sample.state.grid.columns[$i].width -ne $Baseline.state.grid.columns[$i].width)) {throw 'Font, resize, history or document replacement changed manual column ownership/width.'}}

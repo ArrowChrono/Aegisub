@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 class AssFile;
 struct AssFileCommitDetails;
@@ -30,6 +31,11 @@ struct VideoOpenProgress {
 	std::string title;
 	std::string message;
 	std::optional<double> fraction;
+};
+
+struct VideoSourceChoice {
+	agi::SingleChoiceInteractionRequest request;
+	int selection = 0;
 };
 
 struct VideoKeyPointScanCompletion {
@@ -78,6 +84,7 @@ struct VideoSessionSnapshot {
 	int requested_frame = -1;
 	int displayed_frame = -1;
 	std::string selected_provider;
+	std::vector<VideoSourceChoice> source_choices;
 	std::string decoder_name;
 	std::uint64_t subtitle_full_sync_count = 0;
 	std::uint64_t subtitle_incremental_sync_count = 0;

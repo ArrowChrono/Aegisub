@@ -81,6 +81,14 @@ WorkspaceLayout::WorkspaceLayout() {
 		auto bounds = pane->CachedBoundsChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
 		disconnect.emplace_back([pane, bounds] { pane->CachedBoundsChanged.Detach(bounds); });
 	}
+	auto secondary_visibility = secondaryDisplay->VisibleChanged.AttachLambda([this](auto *, auto&) {
+		secondaryCell->SetMinSizeLimitation(secondaryDisplay->GetVisible() ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
+		ClampSizes();
+	});
+	disconnect.emplace_back([this, secondary_visibility] { secondaryDisplay->VisibleChanged.Detach(secondary_visibility); });
+	auto *secondary_bounds = secondaryStrip->GetBoundsComposition();
+	auto secondary_minimum = secondary_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
+	disconnect.emplace_back([secondary_bounds, secondary_minimum] { secondary_bounds->CachedMinSizeChanged.Detach(secondary_minimum); });
 }
 
 VideoPanelView WorkspaceLayout::GetVideoPanelView() const {
@@ -365,7 +373,8 @@ void WorkspaceLayout::ClampSizes() {
 	auto const editor_min = EditorMinHeight + editor_extra_height;
 	auto height = workTable->GetCachedBounds().Height();
 	if (height > 0) {
-		auto minimum = std::max(video_visible ? VideoMinHeight : vl::vint{0},
+		auto const secondary_height = secondaryDisplay->GetVisible() ? secondaryStrip->GetBoundsComposition()->GetCachedMinSize().y : vl::vint{0};
+		auto minimum = std::max(video_visible ? VideoMinHeight + secondary_height : vl::vint{0},
 								editor_min + (audio_visible ? AudioMinHeight + SplitterSize : 0));
 		auto& preferred = video_visible || audio_visible ? media_height : subtitles_height;
 		if (automatic_editor_height)
@@ -432,8 +441,9 @@ Size WorkspaceLayout::GetRequestedVideoPaneSize(Size viewport) const {
 	auto const pane = videoContent->GetBoundsComposition()->GetCachedBounds().GetSize();
 	auto const view = videoViewport->GetViewSize();
 	auto const padding = Size(pane.x - view.x, pane.y - view.y);
+	auto const secondary_height = secondaryDisplay->GetVisible() ? secondaryStrip->GetBoundsComposition()->GetCachedMinSize().y : vl::vint{0};
 	return Size(std::max({VideoMinWidth, controls.x, viewport.x + padding.x + 1}),
-				std::max({VideoMinHeight, controls.y, viewport.y + padding.y + 1}));
+				std::max({VideoMinHeight + secondary_height, controls.y, viewport.y + padding.y + 1}));
 }
 
 Size WorkspaceLayout::GetRequestedWorkspaceSize(Size viewport) const {

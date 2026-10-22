@@ -38,12 +38,13 @@
 #include <string_view>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
 struct StartupOptions {
 	std::optional<agi::fs::path> profile_directory;
-	std::optional<agi::fs::path> subtitle_file;
+	std::vector<agi::fs::path> subtitle_files;
 	std::optional<int> automation_port;
 	std::string error;
 };
@@ -69,17 +70,13 @@ StartupOptions ReadStartupOptions() {
 				options.error = "Startup subtitle filename must be nonempty";
 				return options;
 			}
-			if (options.subtitle_file) {
-				options.error = "Only one subtitle file can be opened at startup";
-				return options;
-			}
 			std::error_code error;
 			auto path = std::filesystem::absolute(agi::fs::PathFromString(agi::charset::ConvertW(std::wstring(argument))), error);
 			if (error) {
 				options.error = "Could not resolve startup subtitle filename: " + error.message();
 				return options;
 			}
-			options.subtitle_file = path.lexically_normal();
+			options.subtitle_files.push_back(path.lexically_normal());
 			continue;
 		}
 		if (argument != L"--profile-dir" && argument != L"--automation-port") {
@@ -395,7 +392,7 @@ void GuiMain() {
 																	  aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{},
 																	  std::shared_ptr<UiTimerHost>{}, std::shared_ptr<aegisub::gacui::RowClipboard>{},
 																	  std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{},
-																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint, std::move(startup.subtitle_file));
+																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint, std::move(startup.subtitle_files));
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		if (startup.automation_port) {
 			font_resource.emplace(profile->ArtifactsDirectory());

@@ -101,7 +101,7 @@ function Folding-Wait([string]$Id,[scriptblock]$Predicate={param($s) $true}) {
         if(!$fields.body.enabled -or !$fields.actor.enabled -or !$fields.style.enabled -or !$fields.end.enabled -or
             $fields.body.text -cne $body -or $fields.actor.text -cne $parts[4] -or $fields.style.text -cne $parts[3]) {continue}
         $main=Entry-Window $sample.tree
-        $native=@(Entry-Nodes $main|Where-Object {$_.node.elementDocument -and @($_.ancestors|Where-Object {$_.control -ceq 'MultilineTextBox'}).Count -and (Entry-NodeText $_.node) -ceq $body -and (Entry-Visible $_.node $main)})
+        $native=@(Grid-NativeBodies $sample $body)
         if($native.Count -gt 1) {throw 'Settled folding document has multiple native body editors for one active source.'}
         if($native.Count -eq 1) {return $sample}
     } while($deadline.Elapsed.TotalSeconds -lt 20)

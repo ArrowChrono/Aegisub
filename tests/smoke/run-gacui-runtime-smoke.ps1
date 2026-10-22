@@ -469,6 +469,10 @@ try {
         'PASS EditorDroppedPathsRejectStaleDocumentSelectionBeforeDirtyHandoff',
         'PASS EditorDroppedPathsTxtSelectionUsesOwnedOptionsAndSharedAdoption',
         'PASS EditorDroppedPathsMicroDvdSelectionUsesOwnedFpsAndSharedAdoption',
+        'PASS EditorInputRequestsSettleDirtyAndTxtCancellationExactlyOnce',
+        'PASS EditorSecondaryInputOwnsFullContentWithoutPrimaryAdoptionBackupOrMru',
+        'PASS EditorSecondaryInputReusesOwnedFpsChoicesAndCancellation',
+        'PASS EditorInputRequestsSettleFailureCancelAndStaleAndSuppressDestroyedHost',
         'PASS EditorAutosaveCommandOpensOwnedRecoveryWithoutFilenamePicker',
         'PASS EditorRecoveryFileDeselectDisablesOpenImmediatelyAndReturnCannotAccept',
         'PASS EditorRecoveryCancelAndClosePreserveDirtyOwnerBeforeDirtyPrompt',
@@ -520,6 +524,9 @@ try {
         'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
         'PASS WorkspaceWxMainToolbarInventoryAndDisabledNativeInput',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
+        'PASS WorkspaceAggregateExplicitProjectOverridesLinkedMediaAndRejectsBusyReplay',
+        'PASS WorkspaceAggregateSubtitleAndDestinationCancelPreserveOwnerAndLoadIndependentMedia',
+        'PASS WorkspaceAggregateFailedVideoSkipsDependentTimelineAndLoadsIndependentAudio',
         'PASS WorkspaceCombinedPreferencesPreservesLiveDictionaryEngine',
         'PASS WorkspaceCombinedPreferencesApplyPreservesDraftAndPersistsEditableKeys',
         'PASS WorkspaceAppliedPreferencesVisualDragCommitsOneUndoRedo',
@@ -839,6 +846,10 @@ try {
         'PASS CompositedSurfaceRejectsInvalidFramesWithoutLosingImage',
         'PASS CompositedSurfaceRestoresForeignContext',
         'PASS CompositedSurfaceReleasesBothDestructionOrders',
+        'PASS SecondarySubtitlePreviewDrawsIndependentSubtitlesAtMainFrame',
+        'PASS SecondarySubtitlePreviewReplaysAcceptedTrackWithoutNewChoice',
+        'PASS SecondarySubtitlePreviewReportsTerminalOpenFailureOnce',
+        'PASS SecondarySubtitlePreviewRejectsStaleFramesAndRetiresOwnedSources',
         'STATUS passed'
     ) }
     if ($Suite -eq 'video' -and $ExpectBackendFailure) { $expected = @('PASS CompositedSurfaceRejectsUnavailableBackend', 'STATUS passed') }

@@ -30,6 +30,7 @@
 #include "ui/gacui/tooltip_label.h"
 #include "ui/gacui/video_window.h"
 #include "ui/gacui/single_choice_dialog.h"
+#include "ui/gacui/secondary_subtitle_view.h"
 #include "video_provider_manager.h"
 #include "include/aegisub/video_provider.h"
 #include "ui/gacui/workspace_layout.h"
@@ -519,13 +520,16 @@ class WorkspaceSmoke {
 		auto const revision = pending_document.Revision();
 		auto const error_count = errors.size();
 		{
-			WorkspaceWindow pending(*pending_window, pending_document, pending_loader, pending_dialogs, pending_dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{}, aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, aegisub::gacui::AudioDisplayBackend::Configured, {}, std::optional<agi::fs::path>{"workspace.ass"});
+			std::vector<agi::fs::path> startup_paths{"workspace.ass", "replacement.ass", "workspace.y4m", "toolbar-audio.wav"};
+			WorkspaceWindow pending(*pending_window, pending_document, pending_loader, pending_dialogs, pending_dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{}, aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, aegisub::gacui::AudioDisplayBackend::Configured, {}, startup_paths);
+			startup_paths.clear();
 			auto const open = pending.Editor().QueryCommand("subtitle/open");
 			auto const indexed = pending.MediaCommands().QueryCommand("recent/subtitle/0");
 			Require(!pending.IsAutomationInitialized() && open.exists && !open.enabled && indexed.exists && !indexed.enabled,
 					"Pending startup did not reserve the common replacement command boundary before initialization");
 			pending.Editor().Open();
 			pending.Editor().OpenPath("competing-startup.ass");
+			pending.OpenInputs({"competing-project.ass", "workspace.y4m"});
 			Require(pending.MediaCommands().Execute("recent/subtitle/0"), "A blocked indexed startup competitor was not consumed");
 			auto const handle = windows::GetWindowsForm(pending_window->GetNativeWindow())->GetWindowHandle();
 			Require(IsWindow(handle) && (GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES),
@@ -535,7 +539,8 @@ class WorkspaceSmoke {
 			Require(GlobalFlags(reinterpret_cast<HGLOBAL>(drop)) == GMEM_INVALID_HANDLE,
 					"A blocked pre-show native drop retained its transferred payload");
 			Require(!pending.Editor().GetInputChoiceDialog() && pending_dialogs->open_requests == 0 && pending_dialogs->discard_requests == 0 &&
-						!pending_loader.IsLoading() && errors.size() == error_count &&
+						!pending_loader.IsLoading() && !pending.Video().Snapshot().loaded && !pending.Video().Snapshot().opening &&
+						!pending.Audio().Snapshot().loaded && !pending.Audio().Snapshot().opening && errors.size() == error_count &&
 						!pending_document.HasDocument() && pending_document.Path().empty() && pending_document.Revision() == revision &&
 						*recent.Get("Subtitle") == std::vector<agi::fs::path>{"workspace.ass"},
 					"A pending startup competitor opened a picker or input choice, started a loader or changed document/MRU state");
@@ -547,6 +552,361 @@ class WorkspaceSmoke {
 					*recent.Get("Subtitle") == std::vector<agi::fs::path>{"workspace.ass"},
 				"Pre-show workspace destruction delivered its pending startup or queued callbacks into the former host");
 		Pass("WorkspacePendingStartupRejectsCompetingInputsAndPreShowDestruction");
+	}
+
+	void AggregateProjectInputs() {
+		auto const old_linked = OPT_GET("App/Auto/Load Linked Files")->GetInt();
+		auto const old_auto_audio = OPT_GET("Video/Open Audio")->GetBool();
+		auto const old_secondary = OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool();
+		auto restore_options = agi::make_scope_exit([&] {
+			OPT_SET("App/Auto/Load Linked Files")->SetInt(old_linked);
+			OPT_SET("Video/Open Audio")->SetBool(old_auto_audio);
+			OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(old_secondary);
+		});
+		OPT_SET("App/Auto/Load Linked Files")->SetInt(1);
+		OPT_SET("Video/Open Audio")->SetBool(true);
+		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(false);
+		auto read = [](agi::fs::path const& path) {
+			std::ifstream input(path, std::ios::binary);
+			Require(static_cast<bool>(input), "Could not read an aggregate fixture");
+			std::ostringstream contents;
+			contents << input.rdbuf();
+			Require(!input.bad(), "Aggregate fixture read failed");
+			return contents.str();
+		};
+		auto write = [](agi::fs::path const& path, std::string const& bytes) {
+			std::ofstream output(path, std::ios::binary);
+			output << bytes;
+			Require(static_cast<bool>(output), "Could not write an aggregate fixture");
+		};
+		auto absolute = [](agi::fs::path const& path) { return std::filesystem::absolute(path).lexically_normal(); };
+		auto const owner_bytes = read("workspace.ass");
+		auto chosen_bytes = owner_bytes;
+		auto const first_text = chosen_bytes.find(InitialText);
+		Require(first_text != std::string::npos, "Aggregate fixture has no first literal event");
+		chosen_bytes.replace(first_text, std::string_view(InitialText).size(), "Aggregate chosen primary Ω");
+		auto const events = chosen_bytes.find("[Events]");
+		Require(events != std::string::npos, "Aggregate fixture has no events section");
+		chosen_bytes.insert(events, "[Aegisub Project Garbage]\nVideo File: linked-decoy.y4m\nAudio File: linked-decoy.wav\nTimecodes File: linked-decoy-timecodes.txt\nKeyframes File: linked-decoy-keyframes.log\n\n");
+		write("aggregate-owner.ass", owner_bytes);
+		write("aggregate-chosen.ass", chosen_bytes);
+		for (auto const *path : {"aggregate-video-1.y4m", "aggregate-video-2.y4m"})
+			std::filesystem::copy_file("workspace.y4m", path, std::filesystem::copy_options::overwrite_existing);
+		for (auto const *path : {"aggregate-audio-1.wav", "aggregate-audio-2.wav"})
+			std::filesystem::copy_file("toolbar-audio.wav", path, std::filesystem::copy_options::overwrite_existing);
+		for (int index : {1, 2}) {
+			std::ostringstream timecodes;
+			timecodes << "# timecode format v2\n";
+			for (int frame = 0; frame < 75; ++frame)
+				timecodes << frame * (index == 1 ? 50 : 60) << '\n';
+			write("aggregate-timecodes-" + std::to_string(index) + ".txt", timecodes.str());
+		}
+		write("aggregate-keyframes-1.log", "# keyframe format v1\nfps 0\n0\n3\n8\n18\n");
+		write("aggregate-keyframes-2.log", "# keyframe format v1\nfps 0\n0\n7\n13\n");
+		agi::MRUManager recent("aggregate-mru.json", "{}");
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore_mru = agi::make_scope_exit([&] { config::mru = previous_mru; });
+		SubtitleDocument input_document;
+		aegisub::gacui::SubtitleLoader input_loader;
+		auto input_dialogs = std::make_shared<Dialogs>();
+		auto input_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+		input_window->SetClientSize(Size(1000, 800));
+		std::vector<std::string> input_errors;
+		auto input = std::make_unique<WorkspaceWindow>(*input_window, input_document, input_loader, input_dialogs, input_dialogs,
+													   [&](std::exception_ptr const& error) { input_errors.push_back(Describe(error)); });
+		input->SetAutomaticSceneChangeEnabled(true);
+		input_window->ShowWithOwner(window.get());
+		queue.Until([&] { return input->IsAutomationInitialized() && !input->GetAutomationSession()->Busy(); });
+		auto finish = [&] {
+			queue.Until([&] {
+				return !input->IsInputBusy() && !input_loader.IsLoading() && input->IsAssociatedMediaComplete() && input->IsAutomaticSceneChangeComplete() &&
+					   !input->Video().Snapshot().opening && !input->Audio().Snapshot().opening &&
+					   !input->GetAutomationSession()->Busy();
+			});
+			Require(input_window->GetEnabled() && !input->Editor().CommandsBlocked(), "Aggregate completion did not release its live owner");
+		};
+		auto choose = [&](aegisub::gacui::SingleChoiceDialog& dialog, std::optional<int> selection) {
+			Require(dialog.IsOpen() && !input_window->GetEnabled(), "Aggregate choice did not own its native modal boundary");
+			auto const handle = windows::GetWindowsForm(dialog.GetWindow()->GetNativeWindow())->GetWindowHandle();
+			if (selection)
+				dialog.GetChoices()->SetSelected(*selection, true);
+			auto *button = selection ? dialog.GetAcceptButton() : dialog.GetCancelButton();
+			GuiEventArgs clicked(button->GetBoundsComposition());
+			button->Clicked.Execute(clicked);
+			auto const deadline = Clock::now() + std::chrono::seconds(2);
+			while (IsWindow(handle) && IsWindowVisible(handle) && Clock::now() < deadline) {
+				MSG message{};
+				if (PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE))
+					DispatchMessageW(&message);
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*input_window);
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			Require(!IsWindow(handle) || !IsWindowVisible(handle), "Aggregate choice close exceeded its fixed deadline");
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*input_window);
+		};
+		auto records = [&] {
+			std::vector<std::string> result;
+			auto const *file = input_document.ReadOnlyFile();
+			result.reserve(file->Info.size() + file->Styles.size() + file->Events.size());
+			for (auto const& info : input_document.ReadOnlyFile()->Info)
+				result.push_back(info.GetEntryData());
+			for (auto const& style : input_document.ReadOnlyFile()->Styles)
+				result.push_back(style.GetEntryData());
+			for (auto const& line : input_document.ReadOnlyFile()->Events)
+				result.push_back(line.GetEntryData());
+			return result;
+		};
+		input->Editor().OpenPath(absolute("aggregate-owner.ass"));
+		Require(input_loader.IsLoading(), "The ordinary subtitle Open did not reserve its reader before returning");
+		auto const ordinary_generation = input->InputGeneration();
+		auto const ordinary_paths = input->InputPaths();
+		auto const ordinary_video_revision = input->Video().Snapshot().open_revision;
+		auto const ordinary_audio_revision = input->Audio().Snapshot().open_revision;
+		auto const ordinary_recent = *recent.Get("Subtitle");
+		input->OpenInputs({"aggregate-video-2.y4m", "aggregate-audio-2.wav"});
+		Require(input_loader.IsLoading() && input->InputGeneration() == ordinary_generation && input->InputPaths() == ordinary_paths &&
+					!input->IsInputBusy() && !input->Editor().GetInputChoiceDialog() && !input->GetInputDestinationDialog() &&
+					input->Video().Snapshot().open_revision == ordinary_video_revision && input->Audio().Snapshot().open_revision == ordinary_audio_revision &&
+					*recent.Get("Subtitle") == ordinary_recent,
+				"An aggregate request acquired an owner or media while an ordinary subtitle reader was pending");
+		queue.Until([&] { return !input_loader.IsLoading() && input->IsAssociatedMediaComplete(); });
+		queue.Flush();
+		Require(input_document.Path() == absolute("aggregate-owner.ass") && !input->IsInputBusy() && input->InputGeneration() == ordinary_generation &&
+					input->InputPaths() == ordinary_paths && input->Video().Snapshot().open_revision == ordinary_video_revision &&
+					input->Audio().Snapshot().open_revision == ordinary_audio_revision && !input->Video().Snapshot().loaded && !input->Audio().Snapshot().loaded &&
+					recent.GetEntry("Subtitle", 0) == absolute("aggregate-owner.ass"),
+				"A rejected aggregate request replayed after the ordinary subtitle reader completed");
+		auto const before_revision = input_document.Revision();
+		auto const before_records = records();
+		auto const before_recent = *recent.Get("Subtitle");
+		std::vector<agi::fs::path> batch{"aggregate-owner.ass", "aggregate-chosen.ass", "aggregate-chosen.ass", "aggregate-video-1.y4m", "aggregate-video-2.y4m",
+										 "aggregate-audio-1.wav", "aggregate-audio-2.wav", "aggregate-timecodes-1.txt", "aggregate-timecodes-2.txt", "aggregate-keyframes-1.log", "aggregate-keyframes-2.log"};
+		input->OpenInputs(batch);
+		batch.assign(2, "competing-project.ass");
+		auto *candidates = input->Editor().GetInputChoiceDialog();
+		Require(candidates && candidates->IsOpen() && input->IsInputBusy() && !input_loader.IsLoading() &&
+					input_document.Revision() == before_revision && records() == before_records && *recent.Get("Subtitle") == before_recent &&
+					!input->Video().Snapshot().loaded && !input->Audio().Snapshot().loaded,
+				"Aggregate classification or candidate selection mutated an owner before its shared reader");
+		std::array<std::string, 3> const labels{"aggregate-owner.ass", "aggregate-chosen.ass", "aggregate-chosen.ass"};
+		Require(candidates->GetChoices()->GetItems().Count() == 3, "Aggregate subtitle candidates lost order or duplicate paths");
+		for (vl::vint index = 0; index < 3; ++index)
+			Require(FromGac(candidates->GetChoices()->GetItems().Get(index)->GetText()) == labels[index], "Aggregate chooser did not retain its owned literal candidates");
+		input->OpenInputs({"aggregate-owner.ass", "aggregate-video-2.y4m"});
+		choose(*candidates, 1);
+		queue.Until([&] { return input->Video().Snapshot().opening; });
+		auto const opening_revision = input->Video().Snapshot().open_revision;
+		Require(input->IsInputBusy() && !input->IsAssociatedMediaComplete() && !input_loader.IsLoading() &&
+					input_document.Path() == absolute("aggregate-chosen.ass"),
+				"The resource-opening phase released aggregate ownership before the accepted video completed");
+		input->OpenInputs({"aggregate-owner.ass", "aggregate-video-2.y4m"});
+		auto *remaining_choice = input->Editor().GetInputChoiceDialog();
+		Require(input->IsInputBusy() && input->Video().Snapshot().open_revision == opening_revision &&
+					!input_loader.IsLoading() && (!remaining_choice || !remaining_choice->IsOpen()),
+				"A competing resource-phase request superseded the reserved aggregate owner");
+		finish();
+		auto const& first_video = input->Video().Snapshot();
+		{
+			std::ofstream trace("workspace-aggregate-first-state.tsv");
+			trace << "field	actual	expected\n";
+			auto scalar = [&](std::string_view name, auto const& actual, auto const& expected) { trace << name << '	' << actual << '	' << expected << '\n'; };
+			auto text = [&](std::string_view name, std::string const& actual, std::string const& expected) {
+				trace << name << '	' << std::quoted(actual) << '	' << std::quoted(expected) << '\n';
+			};
+			text("document.path", agi::fs::PathToString(input_document.Path()), agi::fs::PathToString(absolute("aggregate-chosen.ass")));
+			scalar("document.rows", input_document.RowCount(), 2);
+			scalar("document.modified", input_document.IsModified(), false);
+			scalar("document.can_undo", input_document.CanUndo(), false);
+			scalar("document.can_redo", input_document.CanRedo(), false);
+			scalar("document.revision", input_document.Revision(), input_document.CommittedRevision());
+			text("editor.body", FromGac(input->Editor().GetTextEditor()->GetText()), "Aggregate chosen primary Ω");
+			std::size_t row = 0;
+			for (auto const& line : input_document.ReadOnlyFile()->Events) {
+				auto const expected = row == 0 ? std::string("Aggregate chosen primary Ω") : std::string(R"({\an7\pos(30,110)\fs36\c&H00FF00&}WWW)");
+				text("event.text." + std::to_string(row), line.Text, expected);
+				trace << "event.entry." << row++ << '	' << std::quoted(line.GetEntryData()) << '	' << "source fixture event" << '\n';
+			}
+			for (auto const& info : input_document.ReadOnlyFile()->Info)
+				trace << "document.info	" << std::quoted(info.GetEntryData()) << '	' << "source fixture info" << '\n';
+			for (auto const& style : input_document.ReadOnlyFile()->Styles)
+				trace << "document.style	" << std::quoted(style.GetEntryData()) << '	' << "source fixture style" << '\n';
+			scalar("video.loaded", first_video.loaded, true);
+			scalar("video.open_revision", first_video.open_revision, opening_revision);
+			text("video.path", agi::fs::PathToString(first_video.path), agi::fs::PathToString(absolute("aggregate-video-1.y4m")));
+			scalar("video.frame_count", first_video.frame_count, 75);
+			text("video.timecodes", agi::fs::PathToString(first_video.timecodes_file), agi::fs::PathToString(absolute("aggregate-timecodes-1.txt")));
+			scalar("video.timecodes_loaded", first_video.summary.timecodes.IsLoaded(), true);
+			scalar("video.time_at_frame_2", first_video.summary.timecodes.IsLoaded() ? first_video.summary.timecodes.TimeAtFrame(2) : -1, 100);
+			text("video.keyframes_path", agi::fs::PathToString(first_video.keyframes_file), agi::fs::PathToString(absolute("aggregate-keyframes-1.log")));
+			trace << "video.keyframes	";
+			for (auto frame : first_video.summary.keyframes)
+				trace << frame << ',';
+			trace << "	0,3,8,18,\n";
+			auto const& first_audio = input->Audio().Snapshot();
+			scalar("audio.loaded", first_audio.loaded, true);
+			text("audio.path", agi::fs::PathToString(first_audio.path), agi::fs::PathToString(absolute("aggregate-audio-1.wav")));
+			scalar("audio.sample_rate", first_audio.sample_rate, 32000);
+			scalar("audio.total_samples", first_audio.total_samples, 96000);
+			auto const& subtitle_recent = *recent.Get("Subtitle");
+			text("mru.subtitle.first", subtitle_recent.empty() ? "<empty>" : agi::fs::PathToString(subtitle_recent.front()), agi::fs::PathToString(absolute("aggregate-chosen.ass")));
+			for (auto const& path : subtitle_recent)
+				trace << "mru.subtitle.entry	" << std::quoted(agi::fs::PathToString(path)) << '\n';
+			scalar("errors.count", input_errors.size(), 0);
+			for (auto const& message : input_errors)
+				trace << "error	" << std::quoted(message) << '\n';
+			scalar("input.busy", input->IsInputBusy(), false);
+			scalar("associated.complete", input->IsAssociatedMediaComplete(), true);
+			scalar("automatic_scenechange.complete", input->IsAutomaticSceneChangeComplete(), true);
+			scalar("chosen_source_bytes_preserved", read("aggregate-chosen.ass") == chosen_bytes, true);
+			trace.close();
+			Require(static_cast<bool>(trace), "Could not retain the aggregate first-state diagnostic");
+		}
+		Require(input_document.Path() == absolute("aggregate-chosen.ass") && input_document.RowCount() == 2 &&
+					input_document.ReadOnlyFile()->Events.front().Text == "Aggregate chosen primary Ω" &&
+					input_document.ReadOnlyFile()->Events.back().Text == R"({\an7\pos(30,110)\fs36\c&H00FF00&}WWW)" &&
+					!input_document.IsModified() && !input_document.CanUndo() && !input_document.CanRedo() &&
+					first_video.loaded && first_video.open_revision == opening_revision && first_video.path == absolute("aggregate-video-1.y4m") && first_video.frame_count == 75 &&
+					first_video.timecodes_file == absolute("aggregate-timecodes-1.txt") && first_video.summary.timecodes.TimeAtFrame(2) == 100 &&
+					first_video.keyframes_file == absolute("aggregate-keyframes-1.log") && first_video.summary.keyframes == std::vector<int>({0, 3, 8, 18}) &&
+					input->Audio().Snapshot().loaded && input->Audio().Snapshot().path == absolute("aggregate-audio-1.wav") &&
+					input->Audio().Snapshot().sample_rate == 32000 && input->Audio().Snapshot().total_samples == 96000 && input_errors.empty() &&
+					recent.GetEntry("Subtitle", 0) == absolute("aggregate-chosen.ass"),
+				"Aggregate explicit first-of-kind resources lost to linked files, auto audio, a busy replay or partial subtitle adoption");
+		queue.Flush();
+		Require(!input->IsInputBusy() && input_document.Path() == absolute("aggregate-chosen.ass") &&
+					input->Video().Snapshot().path == absolute("aggregate-video-1.y4m") && read("aggregate-chosen.ass") == chosen_bytes,
+				"A consumed aggregate competitor replayed after completion or rewrote its subtitle source");
+		Pass("WorkspaceAggregateExplicitProjectOverridesLinkedMediaAndRejectsBusyReplay");
+
+		auto const stable_video_revision = input->Video().Snapshot().open_revision;
+		auto const stable_audio_revision = input->Audio().Snapshot().open_revision;
+		auto const stable_recent = *recent.Get("Subtitle");
+		auto const stable_discard = input_dialogs->discard_requests;
+		auto require_stale_media_retained = [&] {
+			Require(input->Video().Snapshot().open_revision == stable_video_revision && input->Video().Snapshot().path == absolute("aggregate-video-1.y4m") &&
+						input->Audio().Snapshot().open_revision == stable_audio_revision && input->Audio().Snapshot().path == absolute("aggregate-audio-1.wav") &&
+						input->Video().Snapshot().timecodes_file == absolute("aggregate-timecodes-1.txt") &&
+						input->Video().Snapshot().keyframes_file == absolute("aggregate-keyframes-1.log") &&
+						*recent.Get("Subtitle") == stable_recent && input_dialogs->discard_requests == stable_discard && input_errors.empty() &&
+						read("aggregate-chosen.ass") == chosen_bytes && read("aggregate-owner.ass") == owner_bytes,
+					"A stale aggregate selection applied old explicit media, prompted dirty or changed MRU/source bytes");
+		};
+		input->OpenInputs({"aggregate-owner.ass", "aggregate-chosen.ass", "aggregate-video-2.y4m", "aggregate-audio-2.wav"});
+		candidates = input->Editor().GetInputChoiceDialog();
+		Require(candidates && candidates->IsOpen(), "The stale candidate witness did not reach its owned selection boundary");
+		Require(input_document.ApplyText("New owner during aggregate candidate selection Ω"), "Could not advance the owner revision during candidate selection");
+		auto const candidate_revision = input_document.Revision();
+		auto const candidate_records = records();
+		choose(*candidates, 0);
+		finish();
+		Require(input_document.Revision() == candidate_revision && input_document.Path() == absolute("aggregate-chosen.ass") && records() == candidate_records,
+				"A stale candidate result replaced the new primary document revision");
+		require_stale_media_retained();
+		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(true);
+		input->OpenInputs({"aggregate-owner.ass", "aggregate-video-2.y4m", "aggregate-audio-2.wav"});
+		auto *stale_destination = input->GetInputDestinationDialog();
+		Require(stale_destination && stale_destination->IsOpen(), "The stale destination witness did not reach its owned destination boundary");
+		Require(input_document.ApplyText("New owner during aggregate destination selection Ω"), "Could not advance the owner revision during destination selection");
+		auto const destination_revision = input_document.Revision();
+		auto const destination_records = records();
+		choose(*stale_destination, 0);
+		finish();
+		Require(input_document.Revision() == destination_revision && input_document.Path() == absolute("aggregate-chosen.ass") && records() == destination_records,
+				"A stale destination result replaced the new primary document revision");
+		require_stale_media_retained();
+		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(false);
+
+		Require(input_document.ApplyText("Retained dirty aggregate owner Ω"), "Could not dirty the aggregate cancellation owner");
+		input->Editor().GetTextEditor()->SetCaret(TextPos(0, 8), TextPos(0, 2));
+		input->Editor().GetStartEditor()->SetText(L"aggregate timing draft");
+		auto const dirty_revision = input_document.Revision(), dirty_committed = input_document.CommittedRevision();
+		auto const dirty_records = records();
+		auto const dirty_recent = *recent.Get("Subtitle");
+		auto const dirty_rows = input_document.SelectedRows();
+		auto const dirty_active = input_document.ActiveRow();
+		auto retained = [&] {
+			Require(input_document.Path() == absolute("aggregate-chosen.ass") && input_document.Revision() == dirty_revision &&
+						input_document.CommittedRevision() == dirty_committed && records() == dirty_records && input_document.IsModified() &&
+						input_document.CanUndo() && !input_document.CanRedo() && input_document.SelectedRows() == dirty_rows && input_document.ActiveRow() == dirty_active &&
+						input->Editor().HasDraft() && input->Editor().GetStartEditor()->GetText() == L"aggregate timing draft" &&
+						input->Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 8) && input->Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 2) &&
+						*recent.Get("Subtitle") == dirty_recent && read("aggregate-chosen.ass") == chosen_bytes && read("aggregate-owner.ass") == owner_bytes,
+					"An unadopted aggregate subtitle changed full primary contents, history, draft, native caret, MRU or source bytes");
+		};
+		auto const discard_before = input_dialogs->discard_requests;
+		input_dialogs->decisions.push_back(agi::InteractionResult::Cancel);
+		input->OpenInputs({"aggregate-owner.ass", "aggregate-video-2.y4m", "aggregate-audio-2.wav"});
+		finish();
+		retained();
+		Require(input_dialogs->discard_requests == discard_before + 1 && input->Video().Snapshot().path == absolute("aggregate-video-2.y4m") &&
+					input->Audio().Snapshot().path == absolute("aggregate-audio-2.wav"),
+				"Dirty Cancel did not skip only the subtitle while allowing independent explicit media");
+		input->OpenInputs({"aggregate-owner.ass", "aggregate-chosen.ass", "aggregate-audio-1.wav"});
+		candidates = input->Editor().GetInputChoiceDialog();
+		Require(candidates && candidates->IsOpen() && input_dialogs->discard_requests == discard_before + 1,
+				"Aggregate candidate selection prompted for dirty changes before choosing a subtitle");
+		choose(*candidates, std::nullopt);
+		finish();
+		retained();
+		Require(input->Audio().Snapshot().path == absolute("aggregate-audio-1.wav") && input_dialogs->discard_requests == discard_before + 1,
+				"Candidate Cancel did not preserve the primary owner and continue independent audio");
+		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(true);
+		input->OpenInputs({"aggregate-owner.ass", "aggregate-audio-2.wav"});
+		auto *destination = input->GetInputDestinationDialog();
+		Require(destination && destination->IsOpen() && destination->GetChoices()->GetItems().Count() == 2 &&
+					FromGac(destination->GetChoices()->GetItems().Get(0)->GetText()) == "Main subtitles" &&
+					FromGac(destination->GetChoices()->GetItems().Get(1)->GetText()) == "Secondary subtitles" &&
+					destination->GetChoices()->GetSelectedItemIndex() == 0 && input_dialogs->discard_requests == discard_before + 1,
+				"Aggregate destination did not expose an explicit main/secondary choice before dirty confirmation");
+		choose(*destination, std::nullopt);
+		finish();
+		retained();
+		Require(input->Audio().Snapshot().path == absolute("aggregate-audio-2.wav") && input_errors.empty() &&
+					input_dialogs->discard_requests == discard_before + 1,
+				"Destination Cancel changed the main owner, prompted dirty or discarded independent audio");
+		Pass("WorkspaceAggregateSubtitleAndDestinationCancelPreserveOwnerAndLoadIndependentMedia");
+
+		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(false);
+		auto const accepted_video = input->Video().Snapshot().path;
+		auto const accepted_video_revision = input->Video().Snapshot().open_revision;
+		auto const accepted_video_generation = input->Video().Snapshot().source_generation;
+		auto const accepted_timecodes = input->Video().Snapshot().timecodes_file;
+		auto const accepted_keyframes = input->Video().Snapshot().keyframes_file;
+		auto const accepted_timing = input->Video().Snapshot().summary.timecodes.TimeAtFrame(2);
+		auto const error_count = input_errors.size();
+		input->OpenInputs({"missing-aggregate-video.y4m", "aggregate-audio-1.wav", "aggregate-timecodes-2.txt", "aggregate-keyframes-2.log"});
+		finish();
+		retained();
+		auto const& failed_video = input->Video().Snapshot();
+		{
+			std::ofstream trace("workspace-aggregate-failed-video-state.tsv");
+			trace << "field\tactual\texpected\n"
+				  << "errors.count\t" << input_errors.size() << '\t' << error_count << '\n'
+				  << "video.last_open.kind\t" << static_cast<int>(failed_video.last_open.kind) << '\t' << static_cast<int>(aegisub::media_open::MediaKind::Video) << '\n'
+				  << "video.last_open.status\t" << static_cast<int>(failed_video.last_open.status) << '\t' << static_cast<int>(aegisub::media_open::OpenStatus::FileNotFound) << '\n'
+				  << "video.last_open.opened\t" << failed_video.last_open.opened << "\t0\n"
+				  << "video.last_open.error\t" << std::quoted(failed_video.last_open.error) << "\tnonempty\n"
+				  << "video.open_revision\t" << failed_video.open_revision << '\t' << accepted_video_revision + 1 << '\n'
+				  << "video.source_generation\t" << failed_video.source_generation << '\t' << accepted_video_generation << '\n'
+				  << "video.path\t" << std::quoted(agi::fs::PathToString(failed_video.path)) << '\t' << std::quoted(agi::fs::PathToString(accepted_video)) << '\n'
+				  << "video.timecodes\t" << std::quoted(agi::fs::PathToString(failed_video.timecodes_file)) << '\t' << std::quoted(agi::fs::PathToString(accepted_timecodes)) << '\n'
+				  << "video.keyframes\t" << std::quoted(agi::fs::PathToString(failed_video.keyframes_file)) << '\t' << std::quoted(agi::fs::PathToString(accepted_keyframes)) << '\n'
+				  << "audio.path\t" << std::quoted(agi::fs::PathToString(input->Audio().Snapshot().path)) << '\t' << std::quoted(agi::fs::PathToString(absolute("aggregate-audio-1.wav"))) << '\n';
+			trace.close();
+			Require(static_cast<bool>(trace), "Could not retain the aggregate failed-video diagnostic");
+		}
+		Require(input_errors.size() == error_count && failed_video.last_open.kind == aegisub::media_open::MediaKind::Video &&
+					failed_video.last_open.status == aegisub::media_open::OpenStatus::FileNotFound && !failed_video.last_open.opened && !failed_video.last_open.error.empty() &&
+					failed_video.open_revision == accepted_video_revision + 1 && failed_video.source_generation == accepted_video_generation && input->Video().Snapshot().loaded &&
+					input->Video().Snapshot().path == accepted_video && input->Video().Snapshot().timecodes_file == accepted_timecodes &&
+					input->Video().Snapshot().keyframes_file == accepted_keyframes && input->Video().Snapshot().summary.timecodes.TimeAtFrame(2) == accepted_timing &&
+					input->Audio().Snapshot().loaded && input->Audio().Snapshot().path == absolute("aggregate-audio-1.wav"),
+				"A failed explicit video rebound its dependent timeline inputs to an old provider or dropped independent audio");
+		Pass("WorkspaceAggregateFailedVideoSkipsDependentTimelineAndLoadsIndependentAudio");
+		input_loader.CancelAndWait();
+		input.reset();
+		queue.Flush();
+		input_window->Close();
 	}
 
 	void NativeFileDropOwnershipAndDelivery() {
@@ -3946,8 +4306,8 @@ class WorkspaceSmoke {
 				"Loaded workspace video exposed diagnostic chrome");
 		Require(view.play->GetVisible() && view.play_line->GetVisible() && view.stop->GetVisible() &&
 					view.autoscroll->GetVisible() && view.secondary_subtitles->GetVisible() &&
-					!view.secondary_subtitles->GetEnabled(),
-				"Video toolbar lost the wx commands or enabled unavailable secondary subtitles");
+					view.secondary_subtitles->GetEnabled() && view.secondary_subtitles->GetSelected() == OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool(),
+				"Video toolbar lost the wx commands or its available shared secondary-subtitle toggle state");
 		Require(view.zoom_items->GetItems().Count() == 24, "Video zoom lost the wx preset range");
 		Require(FromGac(view.frame_number->GetText()) == "0" && FromGac(view.frame_time->GetText()) == "0:00:00.000" &&
 					FromGac(view.relative_time->GetText()) == "+0ms; -990ms; 990ms",
@@ -3998,8 +4358,60 @@ class WorkspaceSmoke {
 		aegisub::gacui::smoke::CaptureWindow(*video_tooltip, "video-panel-tooltip.bmp");
 		view.autoscroll->CloseTooltip();
 		io->Run(L"!MouseMove:1,1");
+		auto const secondary_enabled = OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool();
+		auto& secondary = workspace->SecondarySubtitles();
+		auto restore_secondary = agi::make_scope_exit([&] {
+			secondary.Publish(nullptr);
+			OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(secondary_enabled);
+		});
+		auto secondary_source = std::make_shared<SubtitleDocument>();
+		secondary_source->Load("workspace.ass");
+		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(false);
+		secondary.Publish(secondary_source);
+		auto const primary_path = workspace->Video().Snapshot().path;
+		auto const primary_generation = workspace->Video().Snapshot().source_generation;
+		auto const primary_open = workspace->Video().Snapshot().open_revision;
+		auto const primary_frame = workspace->Video().Snapshot().displayed_frame;
+		auto const primary_body = FromGac(workspace->Editor().GetTextEditor()->GetText());
+		auto const primary_undo = document.CanUndo(), primary_redo = document.CanRedo();
+		auto const secondary_deadline = Clock::now() + std::chrono::seconds(20);
+		auto require_secondary_draw = [&] {
+			auto ready = [&] {
+				auto const drawn = workspace->Video().DebugSurfaceSnapshot();
+				return secondary.IsCurrentFrameDrawn() && drawn.visible && drawn.drawn_frame_number == primary_frame && drawn.drawn_revision == drawn.upload_revision;
+			};
+			while (!ready()) {
+				Require(Clock::now() < secondary_deadline, "Secondary toolbar visibility did not reach its actual drawn identity before the deadline");
+				queue.Flush();
+				window->ForceCalculateSizeImmediately();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+				GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			auto const state = secondary.Snapshot();
+			auto const drawn = workspace->Video().DebugSurfaceSnapshot();
+			Require(OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool() && view.secondary_subtitles->GetSelected() && layout->GetSecondaryMount()->GetVisible() &&
+						secondary.Document() == secondary_source.get() && secondary.Document() != &document &&
+						state.drawn_video_source_generation == primary_generation && state.drawn_video_open_revision == primary_open && state.video.displayed_frame == primary_frame &&
+						workspace->Video().Snapshot().path == primary_path && workspace->Video().Snapshot().source_generation == primary_generation &&
+						workspace->Video().Snapshot().open_revision == primary_open && workspace->Video().Snapshot().displayed_frame == primary_frame &&
+						drawn.drawn_frame_number == primary_frame && drawn.drawn_revision == drawn.upload_revision && !drawn.failed &&
+						document.Revision() == revision && document.SelectedRows() == selected && document.CanUndo() == primary_undo && document.CanRedo() == primary_redo &&
+						FromGac(workspace->Editor().GetTextEditor()->GetText()) == primary_body,
+					"Secondary toolbar show changed the primary owner or acknowledged a mismatched secondary/main drawn frame");
+		};
 		NativeToolbarClick(view.secondary_subtitles);
-		Require(document.Revision() == revision, "Unavailable secondary-subtitle input modified the document");
+		require_secondary_draw();
+		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-secondary-visible.bmp");
+		NativeToolbarClick(view.secondary_subtitles);
+		Require(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool() && !view.secondary_subtitles->GetSelected() &&
+					!layout->GetSecondaryMount()->GetVisible() && !secondary.IsCurrentFrameDrawn() && document.Revision() == revision,
+				"Secondary toolbar hide retained a visible or drawn strip or modified the primary document");
+		NativeToolbarClick(view.secondary_subtitles);
+		require_secondary_draw();
+		secondary.Publish(nullptr);
+		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(secondary_enabled);
+		Require(!layout->GetSecondaryMount()->GetVisible() && !secondary.Document(), "Secondary toolbar fixture cleanup retained its source or mount");
 		NativeToolbarClick(view.play);
 		Require(workspace->Playback().Snapshot().phase != aegisub::gacui::PlaybackPhase::Stopped, "Native video Play did not start transport");
 		Require(window->GetGraphicsHost()->SetFocus(view.frame_number->GetFocusableComposition()), "Could not focus video frame input");
@@ -5541,6 +5953,7 @@ class WorkspaceSmoke {
 			MinimumWindowStatus();
 			MainToolbarInventory();
 			OpenCombinedDocuments();
+			AggregateProjectInputs();
 			AppliedPreferencesVisualLifecycle();
 			PreferredEditorAreaHeight();
 			MainToolbarRegisteredRoutes();

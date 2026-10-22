@@ -78,6 +78,14 @@ enum class SubtitleAdoptionPolicy : std::uint8_t { OrdinaryOpen,
 												   ExternalReload,
 												   CurrentVideo };
 
+enum class SubtitleInputDestination : std::uint8_t { Main,
+													 Secondary };
+enum class SubtitleInputOutcome : std::uint8_t { Completed,
+												 Cancelled,
+												 Failed,
+												 Stale };
+using SubtitleInputCompletion = std::function<void(SubtitleInputOutcome, std::shared_ptr<SubtitleDocument>)>;
+
 enum class EditorAction : std::uint8_t { Open,
 										 Save,
 										 SaveAs,
@@ -395,7 +403,9 @@ class EditorWindow {
 		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
 	}
 
-	void RunAction(std::function<void()> const& action);
+	struct InputRequest;
+	static void CompleteInput(std::shared_ptr<InputRequest> const& input, SubtitleInputOutcome outcome, std::shared_ptr<SubtitleDocument> secondary = {});
+	void RunAction(std::function<void()> const& action, std::shared_ptr<InputRequest> const& input = {});
 	void RefreshHistoryState();
 	void RefreshState(bool refresh_metadata = true);
 	void SetActivity(vl::WString text);
@@ -439,8 +449,9 @@ class EditorWindow {
 	SubtitleTextSelection CaptureTextSelection() const;
 	void RestoreTextSelection(SubtitleTextSelection const& selection);
 	bool ConfirmDiscardChanges(bool allow_save_while_loading = false);
-	void ShowTextImportOptions(agi::fs::path path, std::string selected_encoding = {});
-	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {}, SubtitleLoader::EncodingMode encoding_mode = SubtitleLoader::EncodingMode::FormatDefault, std::string selected_encoding = {}, SubtitleAdoptionPolicy policy = SubtitleAdoptionPolicy::OrdinaryOpen, std::function<bool()> source_current = {});
+	void OpenPathRequest(agi::fs::path path, bool choose_encoding, std::shared_ptr<InputRequest> input = {});
+	void ShowTextImportOptions(agi::fs::path path, std::string selected_encoding = {}, std::shared_ptr<InputRequest> input = {});
+	void BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import = {}, SubtitleLoader::EncodingMode encoding_mode = SubtitleLoader::EncodingMode::FormatDefault, std::string selected_encoding = {}, SubtitleAdoptionPolicy policy = SubtitleAdoptionPolicy::OrdinaryOpen, std::function<bool()> source_current = {}, std::shared_ptr<InputRequest> input = {});
 	void AdoptLoadedDocument(SubtitleDocument&& loaded, SubtitleAdoptionPolicy policy);
 	SubtitleLoader::ChoiceSinkFactory LoadChoices();
 	SubtitleLoader::RunnerFactory LoadRunners();
@@ -526,6 +537,8 @@ class EditorWindow {
 	void OpenAutosave();
 	void OpenPath(agi::fs::path path, bool choose_encoding = false);
 	void OpenPaths(std::vector<agi::fs::path> paths);
+	void ChooseInputPath(std::vector<agi::fs::path> paths, std::function<void(std::optional<agi::fs::path>)> completed, std::optional<std::string> message = {});
+	void OpenInputPath(agi::fs::path path, SubtitleInputDestination destination, SubtitleInputCompletion completed);
 	void OpenSubtitlesFromVideo(agi::fs::path path, std::function<bool()> source_current);
 	[[nodiscard]] TextImportOptionsDialog *GetTextImportOptionsDialog() const { return text_import_options.get(); }
 	[[nodiscard]] SingleChoiceDialog *GetLoadChoiceDialog() const { return load_choice.get(); }
@@ -656,6 +669,7 @@ class EditorWindow {
 							  std::function<EditorCommandState(std::string_view)> query = {},
 							  std::function<std::map<std::string, std::string>()> descriptions = {});
 	[[nodiscard]] bool CommandsBlocked() const;
+	[[nodiscard]] bool HasBlockingInteraction() const;
 	[[nodiscard]] bool ReadyForExternalFilePrompt() const;
 	void ApplyVideoProperties(VideoPropertyUpdateInput const& input, VideoPropertyUpdatePlan const& plan, presentation::Revision expected_revision);
 	[[nodiscard]] bool HasExternalReloadEdits() const;

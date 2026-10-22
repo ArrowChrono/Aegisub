@@ -1792,7 +1792,24 @@ void EditorWindow::SetCommandDisplayName(std::string const& name, vl::WString co
 		found->second.display_name = caption;
 }
 
-void EditorWindow::RunAction(std::function<void()> const& action) {
+struct EditorWindow::InputRequest {
+	SubtitleInputDestination destination;
+	SubtitleInputCompletion completed;
+	presentation::Revision revision = 0;
+	agi::fs::path previous_path;
+	bool settled = false;
+};
+
+void EditorWindow::CompleteInput(std::shared_ptr<InputRequest> const& input, SubtitleInputOutcome outcome, std::shared_ptr<SubtitleDocument> secondary) {
+	if (!input || input->settled)
+		return;
+	input->settled = true;
+	auto completed = std::move(input->completed);
+	if (completed)
+		completed(outcome, std::move(secondary));
+}
+
+void EditorWindow::RunAction(std::function<void()> const& action, std::shared_ptr<InputRequest> const& input) {
 	try {
 		action();
 	}
@@ -1800,6 +1817,7 @@ void EditorWindow::RunAction(std::function<void()> const& action) {
 		SetActivity(Tr("Operation failed; unsaved text and timing are retained."));
 		RefreshState(false);
 		report_error(std::current_exception());
+		CompleteInput(input, SubtitleInputOutcome::Failed);
 	}
 }
 
@@ -3636,22 +3654,33 @@ void EditorWindow::OpenAutosave() {
 }
 
 void EditorWindow::OpenPaths(std::vector<agi::fs::path> paths) {
-	if (paths.empty() || loader.IsLoading() || CommandsBlocked())
+	ChooseInputPath(std::move(paths), [this](std::optional<agi::fs::path> selected) {
+		if (selected)
+			OpenPath(std::move(*selected));
+	});
+}
+
+void EditorWindow::ChooseInputPath(std::vector<agi::fs::path> paths, std::function<void(std::optional<agi::fs::path>)> completed, std::optional<std::string> message) {
+	if (paths.empty() || loader.IsLoading() || CommandsBlocked()) {
+		if (completed)
+			completed({});
 		return;
+	}
 	for (auto& path : paths) {
 		if (path.empty())
 			throw std::invalid_argument(_("Cannot open an empty subtitle file path."));
 		path = std::filesystem::absolute(path).lexically_normal();
 	}
 	if (paths.size() == 1) {
-		OpenPath(std::move(paths.front()));
+		if (completed)
+			completed(std::move(paths.front()));
 		return;
 	}
 	auto const revision = document.Revision();
 	auto const previous_path = document.Path();
 	agi::SingleChoiceInteractionRequest request;
 	request.title = _("Open subtitle file");
-	request.message = _("Select one subtitle file to open. Other files will not be opened.");
+	request.message = message ? std::move(*message) : _("Select one subtitle file to open. Other files will not be opened.");
 	request.default_choice = 0;
 	request.choices.reserve(paths.size());
 	auto parent_suffix = [](agi::fs::path const& path, std::size_t depth) {
@@ -3682,14 +3711,17 @@ void EditorWindow::OpenPaths(std::vector<agi::fs::path> paths) {
 		request.choices.push_back(std::move(label));
 	}
 	try {
-		input_choice = std::make_unique<SingleChoiceDialog>(request, [this, paths = std::move(paths), revision, previous_path, weak = activation.GetLifetime()](std::optional<int> selection) mutable {
+		input_choice = std::make_unique<SingleChoiceDialog>(request, [this, paths = std::move(paths), completed = std::move(completed), revision, previous_path, weak = activation.GetLifetime()](std::optional<int> selection) mutable {
 			if (weak.expired())
 				return;
 			RunAction([&] {
+				std::optional<agi::fs::path> selected;
 				if (selection && *selection >= 0 && std::cmp_less(*selection, paths.size()) &&
 					document.Revision() == revision && document.Path() == previous_path && !loader.IsLoading())
-					OpenPath(std::move(paths[*selection]));
+					selected = std::move(paths[*selection]);
 				RefreshState(false);
+				if (completed)
+					completed(std::move(selected));
 			});
 		});
 		input_choice->Show(window);
@@ -3702,11 +3734,34 @@ void EditorWindow::OpenPaths(std::vector<agi::fs::path> paths) {
 }
 
 void EditorWindow::OpenPath(agi::fs::path path, bool choose_encoding) {
-	if (path.empty() || loader.IsLoading() || CommandsBlocked() || !ConfirmDiscardChanges())
+	OpenPathRequest(std::move(path), choose_encoding);
+}
+
+void EditorWindow::OpenInputPath(agi::fs::path path, SubtitleInputDestination destination, SubtitleInputCompletion completed) {
+	if (destination != SubtitleInputDestination::Main && destination != SubtitleInputDestination::Secondary)
+		throw std::invalid_argument("Unknown subtitle input destination");
+	auto input = std::make_shared<InputRequest>();
+	input->destination = destination;
+	input->completed = std::move(completed);
+	RunAction([&] { OpenPathRequest(std::move(path), false, input); }, input);
+}
+
+void EditorWindow::OpenPathRequest(agi::fs::path path, bool choose_encoding, std::shared_ptr<InputRequest> input) {
+	if (path.empty() || loader.IsLoading() || CommandsBlocked()) {
+		CompleteInput(input, SubtitleInputOutcome::Cancelled);
 		return;
+	}
+	if ((!input || input->destination == SubtitleInputDestination::Main) && !ConfirmDiscardChanges()) {
+		CompleteInput(input, SubtitleInputOutcome::Cancelled);
+		return;
+	}
+	if (input) {
+		input->revision = document.Revision();
+		input->previous_path = document.Path();
+	}
 	if (agi::fs::HasExtension(path, "txt")) {
 		if (!choose_encoding) {
-			ShowTextImportOptions(std::move(path));
+			ShowTextImportOptions(std::move(path), {}, std::move(input));
 			return;
 		}
 		auto const revision = document.Revision();
@@ -3716,7 +3771,7 @@ void EditorWindow::OpenPath(agi::fs::path path, bool choose_encoding) {
 			throw std::logic_error("No supported subtitle encodings are available");
 		auto request = charset_choice::BuildRequest(choices);
 		try {
-			load_choice = std::make_unique<SingleChoiceDialog>(request, [this, path = std::move(path), choices = std::move(choices), revision, previous_path, weak = activation.GetLifetime()](std::optional<int> selection) mutable {
+			load_choice = std::make_unique<SingleChoiceDialog>(request, [this, path = std::move(path), choices = std::move(choices), input, revision, previous_path, weak = activation.GetLifetime()](std::optional<int> selection) mutable {
 				if (weak.expired())
 					return;
 				RunAction([&] {
@@ -3724,15 +3779,18 @@ void EditorWindow::OpenPath(agi::fs::path path, bool choose_encoding) {
 					if (!encoding || encoding->empty()) {
 						SetActivity(Tr("Character set selection cancelled; previous document and draft retained."));
 						RefreshState(false);
+						CompleteInput(input, SubtitleInputOutcome::Cancelled);
 						return;
 					}
 					if (document.Revision() != revision || document.Path() != previous_path || loader.IsLoading()) {
 						SetActivity(Tr("Text import skipped because the subtitle document changed; current edits retained."));
 						RefreshState(false);
+						CompleteInput(input, SubtitleInputOutcome::Stale);
 						return;
 					}
-					ShowTextImportOptions(std::move(path), std::move(*encoding));
-				});
+					ShowTextImportOptions(std::move(path), std::move(*encoding), input);
+				},
+						  input);
 			});
 			load_choice->Show(window);
 		}
@@ -3743,31 +3801,40 @@ void EditorWindow::OpenPath(agi::fs::path path, bool choose_encoding) {
 		RefreshState(false);
 		return;
 	}
-	BeginOpenPath(std::move(path), {}, choose_encoding ? SubtitleLoader::EncodingMode::Prompt : SubtitleLoader::EncodingMode::FormatDefault);
+	BeginOpenPath(std::move(path), {}, choose_encoding ? SubtitleLoader::EncodingMode::Prompt : SubtitleLoader::EncodingMode::FormatDefault, {}, SubtitleAdoptionPolicy::OrdinaryOpen, {}, std::move(input));
 }
 
-void EditorWindow::ShowTextImportOptions(agi::fs::path path, std::string selected_encoding) {
+void EditorWindow::ShowTextImportOptions(agi::fs::path path, std::string selected_encoding, std::shared_ptr<InputRequest> input) {
 	auto const revision = document.Revision();
 	auto const previous_path = document.Path();
 	auto const encoding_mode = selected_encoding.empty() ? SubtitleLoader::EncodingMode::FormatDefault : SubtitleLoader::EncodingMode::Selected;
-	text_import_options = std::make_unique<TextImportOptionsDialog>([this, path = std::move(path), selected_encoding = std::move(selected_encoding), encoding_mode, revision, previous_path, weak = activation.GetLifetime()](bool accepted) mutable {
-		if (weak.expired())
-			return;
-		RunAction([&] {
-			if (!accepted) {
-				SetActivity(Tr("Text import cancelled; previous document and draft retained."));
-				RefreshState(false);
+	try {
+		text_import_options = std::make_unique<TextImportOptionsDialog>([this, path = std::move(path), selected_encoding = std::move(selected_encoding), input, encoding_mode, revision, previous_path, weak = activation.GetLifetime()](bool accepted) mutable {
+			if (weak.expired())
 				return;
-			}
-			if (document.Revision() != revision || document.Path() != previous_path || loader.IsLoading()) {
-				SetActivity(Tr("Text import skipped because the subtitle document changed; current edits retained."));
-				RefreshState(false);
-				return;
-			}
-			BeginOpenPath(std::move(path), CaptureTXTImportSettings(), encoding_mode, std::move(selected_encoding));
+			RunAction([&] {
+				if (!accepted) {
+					SetActivity(Tr("Text import cancelled; previous document and draft retained."));
+					RefreshState(false);
+					CompleteInput(input, SubtitleInputOutcome::Cancelled);
+					return;
+				}
+				if (document.Revision() != revision || document.Path() != previous_path || loader.IsLoading()) {
+					SetActivity(Tr("Text import skipped because the subtitle document changed; current edits retained."));
+					RefreshState(false);
+					CompleteInput(input, SubtitleInputOutcome::Stale);
+					return;
+				}
+				BeginOpenPath(std::move(path), CaptureTXTImportSettings(), encoding_mode, std::move(selected_encoding), SubtitleAdoptionPolicy::OrdinaryOpen, {}, input);
+			},
+					  input);
 		});
-	});
-	text_import_options->Show(window);
+		text_import_options->Show(window);
+	}
+	catch (...) {
+		text_import_options.reset();
+		throw;
+	}
 	RefreshState(false);
 }
 
@@ -3812,7 +3879,7 @@ void EditorWindow::AdoptLoadedDocument(SubtitleDocument&& loaded, SubtitleAdopti
 		document.Adopt(std::move(loaded), policy == SubtitleAdoptionPolicy::ExternalReload);
 }
 
-void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import, SubtitleLoader::EncodingMode encoding_mode, std::string selected_encoding, SubtitleAdoptionPolicy policy, std::function<bool()> source_current) {
+void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSettings> text_import, SubtitleLoader::EncodingMode encoding_mode, std::string selected_encoding, SubtitleAdoptionPolicy policy, std::function<bool()> source_current, std::shared_ptr<InputRequest> input) {
 	SubtitleImportSettings settings{.text = std::move(text_import)};
 	if (agi::fs::HasExtension(path, "sub")) {
 		auto const *fps = TimingFramerate();
@@ -3821,23 +3888,32 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 	if (encoding_mode == SubtitleLoader::EncodingMode::FormatDefault && IsMatroskaSubtitlePath(path))
 		settings.matroska = CaptureMKVImportSettings();
 	cancel_requested = false;
-	loader.Start(path, [this, path, policy, source_current = std::move(source_current), weak = activation.GetLifetime()](SubtitleLoadResult result) {
+	loader.Start(path, [this, path, policy, input, source_current = std::move(source_current), weak = activation.GetLifetime()](SubtitleLoadResult result) {
 		if (weak.expired())
 			return;
 		RunAction([&] {
 			cancel_requested = false;
 			bool adopted = false;
-			if (source_current && !source_current())
+			auto outcome = SubtitleInputOutcome::Cancelled;
+			std::shared_ptr<SubtitleDocument> secondary;
+			if (source_current && !source_current()) {
 				SetActivity(Tr("Video subtitle import skipped because the video changed; current edits retained."));
+				outcome = SubtitleInputOutcome::Stale;
+			}
+			else if (input && (document.Revision() != input->revision || document.Path() != input->previous_path)) {
+				SetActivity(Tr("Subtitle input skipped because the subtitle document changed; current edits retained."));
+				outcome = SubtitleInputOutcome::Stale;
+			}
 			else if (result.cancelled)
 				SetActivity(Tr("Load cancelled; previous document and draft retained."));
 			else if (result.error) {
+				outcome = SubtitleInputOutcome::Failed;
 				SetActivity(Tr("Load failed; previous document and draft retained."));
 				try {
 					std::rethrow_exception(result.error);
 				}
 				catch (agi::fs::FileNotFound const&) {
-					if (config::mru)
+					if (config::mru && (!input || input->destination == SubtitleInputDestination::Main))
 						config::mru->Remove("Subtitle", path);
 					report_error(result.error);
 				}
@@ -3845,10 +3921,16 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 					report_error(result.error);
 				}
 			}
+			else if (input && input->destination == SubtitleInputDestination::Secondary) {
+				secondary = std::move(result.document);
+				outcome = SubtitleInputOutcome::Completed;
+				SetActivity(Tr("Loaded."));
+			}
 			else {
 				BackupLoadedSubtitles(*result.document);
 				AdoptLoadedDocument(std::move(*result.document), policy);
 				adopted = true;
+				outcome = SubtitleInputOutcome::Completed;
 				SetActivity(Tr("Loaded."));
 				// Line ids are per file, so a replaced document must not inherit the
 				// original text captured for the one it replaced.
@@ -3860,7 +3942,8 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 					config::mru->Add("Subtitle", path);
 			}
 			RefreshState(adopted);
-		}); }, std::move(settings), LoadChoices(), LoadRunners(), encoding_mode, std::move(selected_encoding));
+			CompleteInput(input, outcome, std::move(secondary));
+		}, input); }, std::move(settings), LoadChoices(), LoadRunners(), encoding_mode, std::move(selected_encoding));
 	RefreshState(false);
 }
 
@@ -4306,7 +4389,11 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 }
 
 bool EditorWindow::CommandsBlocked() const {
-	return !activation.IsActive() || !window.GetEnabled() || (external_commands_blocked && external_commands_blocked()) ||
+	return HasBlockingInteraction() || (external_commands_blocked && external_commands_blocked());
+}
+
+bool EditorWindow::HasBlockingInteraction() const {
+	return !activation.IsActive() || !window.GetEnabled() ||
 		   (text_import_options && text_import_options->IsOpen()) ||
 		   (load_choice && load_choice->IsOpen()) ||
 		   (input_choice && input_choice->IsOpen()) ||

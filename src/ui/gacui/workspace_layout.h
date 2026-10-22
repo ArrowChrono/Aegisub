@@ -62,6 +62,7 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetMenuMount() const { return menuMount; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetToolbarMount() const { return toolbarMount; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetVideoMount() const { return videoMount; }
+	[[nodiscard]] vl::presentation::controls::GuiControl *GetSecondaryMount() const { return secondaryDisplay; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetAudioMount() const { return audioMount; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetEditorMount() const { return editorMount; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetGridMount() const { return gridMount; }

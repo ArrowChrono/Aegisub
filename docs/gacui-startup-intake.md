@@ -1,5 +1,10 @@
 # Startup subtitle filename intake (FILE-06)
 
+> Historical batch record. The single-positional startup restriction and
+> subtitle-only drop scope below are superseded by the current
+> [single-project aggregation contract](gacui-project-input.md). Retained original
+> failures and acceptance remain evidence for their original source version.
+
 ## Selected input batch and remaining inventory
 
 This batch selects one positional startup subtitle filename for the Gac single

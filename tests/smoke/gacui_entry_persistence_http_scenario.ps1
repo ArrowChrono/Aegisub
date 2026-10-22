@@ -103,6 +103,20 @@ function Entry-NodeText($Node) {
     }
     return ''
 }
+function Entry-BodyText($Node) {
+    $xml=[xml]$Node.elementDocument;$content=@($xml.SelectNodes('/Doc/Content'));$paragraphs=@($xml.SelectNodes('/Doc/Content/p'))
+    if($content.Count -ne 1 -or $paragraphs.Count -ne 1 -or $content[0].ChildNodes.Count -ne 1){throw 'ASS body must expose one native document paragraph.'}
+    foreach($child in @($paragraphs[0].SelectNodes('.//node()'))) {
+        if($child.NodeType -eq [Xml.XmlNodeType]::Text){continue}
+        if($child.NodeType -ne [Xml.XmlNodeType]::Element -or $child.Name -cnotin @('nop','font','b','b-','i','i-','u','u-','s','s-','ha','va','na','div','sp','tab','br')){throw 'ASS body contains unsupported native document content.'}
+        if($child.Name -cin @('sp','tab','br') -and ($child.HasChildNodes -or $child.Attributes.Count)){throw 'ASS body contains malformed native whitespace content.'}
+    }
+    foreach($token in @($content[0].SelectNodes('.//sp|.//tab|.//br'))) {
+        $value=switch($token.Name){sp {' '};tab {"`t"};br {"`r`n"}}
+        $null=$token.ParentNode.ReplaceChild($xml.CreateTextNode($value),$token)
+    }
+    return [string]$paragraphs[0].InnerText
+}
 function Entry-Visible($Node,$Window) {
     $b=$Node.bounds;$w=$Window.bounds
     return $b.x2 -gt $b.x1 -and $b.y2 -gt $b.y1 -and $b.x1 -ge $w.x1 -and $b.y1 -ge $w.y1 -and $b.x2 -le $w.x2 -and $b.y2 -le $w.y2

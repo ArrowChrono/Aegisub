@@ -1,13 +1,20 @@
 #include "include/aegisub/video_provider.h"
+#include "app_runtime.h"
+#include "ass_dialogue.h"
+#include "ass_file.h"
+#include "options.h"
 #include "source_frame.h"
 #include "subtitle_overlay.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/resize_repaint.h"
+#include "ui/gacui/secondary_subtitle_view.h"
+#include "ui/gacui/subtitle_document.h"
 #include <d2d1_1.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 
 #include <libaegisub/exception.h>
+#include <libaegisub/dispatch.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/log.h>
 #include <libaegisub/scope_exit.h>
@@ -20,16 +27,22 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -81,6 +94,62 @@ std::string Describe(std::exception_ptr const& error) {
 HWND Handle(GuiWindow& window) {
 	return windows::GetWindowsForm(window.GetNativeWindow())->GetWindowHandle();
 }
+
+class SecondaryPreviewQueue {
+	std::mutex mutex;
+	std::deque<agi::dispatch::Thunk> pending;
+	std::thread::id owner = std::this_thread::get_id();
+
+	public:
+	AppRuntimeMainQueueHooks Hooks() {
+		return {.invoke_main = [this](agi::dispatch::Thunk task) {
+			std::scoped_lock lock(mutex);
+			pending.push_back(std::move(task)); },
+				.is_main_thread = [this] { return std::this_thread::get_id() == owner; },
+				.flush_main_jobs = [this] { return Flush(); }};
+	}
+	std::size_t Flush() {
+		std::deque<agi::dispatch::Thunk> ready;
+		{
+			std::scoped_lock lock(mutex);
+			ready.swap(pending);
+		}
+		for (auto& task : ready)
+			task();
+		return ready.size();
+	}
+};
+
+class SecondaryPreviewSource final : public VideoProvider {
+	std::shared_ptr<std::atomic<int>> living;
+
+	public:
+	explicit SecondaryPreviewSource(std::shared_ptr<std::atomic<int>> living) : living(std::move(living)) { ++*this->living; }
+	~SecondaryPreviewSource() override { --*living; }
+	void GetFrame(int index, VideoFrame& frame) override {
+		Require(index >= 0 && index < 8, "Secondary preview requested a frame outside its source");
+		frame.width = 160;
+		frame.height = 90;
+		frame.pitch = 640;
+		frame.flipped = false;
+		frame.data.assign(frame.pitch * frame.height, 0);
+		for (std::size_t offset = 0; offset < frame.data.size(); offset += 4) {
+			frame.data[offset] = static_cast<unsigned char>(index);
+			frame.data[offset + 3] = 255;
+		}
+	}
+	void SetColorSpace(std::string const&) override {}
+	[[nodiscard]] int GetFrameCount() const override { return 8; }
+	[[nodiscard]] int GetWidth() const override { return 160; }
+	[[nodiscard]] int GetHeight() const override { return 90; }
+	[[nodiscard]] double GetDAR() const override { return 16.0 / 9.0; }
+	[[nodiscard]] agi::vfr::Framerate GetFPS() const override { return agi::vfr::Framerate(25.0); }
+	[[nodiscard]] std::vector<int> GetKeyFrames() const override { return {0, 4}; }
+	[[nodiscard]] std::string GetColorSpace() const override { return "None"; }
+	[[nodiscard]] std::string GetDecoderName() const override { return "SecondaryPreviewSource"; }
+	[[nodiscard]] std::string GetWarning() const override { return {}; }
+	[[nodiscard]] bool HasAudio() const override { return false; }
+};
 
 class ForeignContext {
 	HWND window = nullptr;
@@ -978,6 +1047,212 @@ class CompositedSmoke {
 		Pass("CompositedSurfaceReleasesBothDestructionOrders");
 	}
 
+	void SecondarySubtitlePreviewOwnsIndependentDrawnFrames() {
+		using aegisub::gacui::SecondarySubtitleView;
+		using aegisub::gacui::SubtitleDocument;
+		using aegisub::gacui::VideoSession;
+		auto *previous_log = std::exchange(agi::log::log, nullptr);
+		auto restore_log = agi::make_scope_exit([&] { agi::log::log = previous_log; });
+		SecondaryPreviewQueue queue;
+		AppRuntime runtime;
+		auto const profile = std::filesystem::current_path() / "secondary-profile";
+		std::filesystem::create_directories(profile / "user");
+		std::filesystem::create_directories(profile / "local");
+		AppRuntimeInitOptions options;
+		options.shell_mode = RuntimeShellMode::Gui;
+		options.path_overrides.user_directory = std::make_shared<agi::fs::path>(profile / "user");
+		options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
+		options.path_overrides.allow_portable_config = false;
+		options.main_queue_hooks = queue.Hooks();
+		options.initialize_commands = false;
+		options.initialize_ui_locale = false;
+		options.register_automation_script_factory = false;
+		options.warm_subtitles_provider_font_cache = false;
+		options.register_export_filters = false;
+		options.install_png_handler = false;
+		std::string initialization_error;
+		Require(runtime.Initialize(std::move(options), initialization_error), "Could not initialize secondary preview runtime: " + initialization_error);
+		OPT_SET("Video/Renderer/Backend")->SetString(backend);
+		auto flush_before_shutdown = agi::make_scope_exit([&] { queue.Flush(); });
+		auto living = std::make_shared<std::atomic<int>>(0);
+		auto accepted_track_answers = std::make_shared<std::atomic<int>>(0);
+		agi::SingleChoiceInteractionRequest const track_request{.title = "Preview tracks", .message = "Choose a video track", .choices = {"Track 0", "Track 1"}, .default_choice = 0, .request_id = "secondary-preview-tracks"};
+		aegisub::gacui::VideoSessionSourceFactory factory = [living, accepted_track_answers, track_request](auto const& request, auto *, auto const& choices) {
+			if (request.path == "secondary-multitrack.scripted") {
+				auto const selected = choices->RequestSingleChoice(track_request);
+				Require(selected == 1, "The accepted non-default main video track was not replayed to the secondary decoder");
+				++*accepted_track_answers;
+			}
+			return std::make_unique<SecondaryPreviewSource>(living);
+		};
+		auto make_document = [](char const *color) {
+			auto result = std::make_shared<SubtitleDocument>();
+			result->New();
+			result->RunAutomation(result->Revision(), [](AssFile& file) {
+				file.SetScriptInfo("PlayResX", "160");
+				file.SetScriptInfo("PlayResY", "90");
+				file.Events.front().End = 2000;
+				file.Commit("Set preview resolution", AssFile::COMMIT_SCRIPTINFO);
+			});
+			Require(result->ApplyText(std::string(R"({\an7\pos(0,0)\bord0\shad0\1c&H)") + color + "&\\p1}m 0 0 l 160 0 160 90 0 90"),
+					"Could not prepare independent preview subtitle content");
+			return result;
+		};
+		auto primary_document = make_document("0000FF");
+		auto secondary_document = make_document("00FF00");
+		auto const primary_revision = primary_document->Revision();
+		auto const primary_text = primary_document->ActiveLine()->Text.get();
+		std::weak_ptr<SubtitleDocument> secondary_lifetime = secondary_document;
+		auto *mount = new GuiCustomControl(theme::ThemeName::CustomControl);
+		mount->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+		window->AddChild(mount);
+		auto remove_mount = agi::make_scope_exit([&] {
+			auto *bounds = mount->GetBoundsComposition();
+			bounds->GetParent()->RemoveChild(bounds);
+			delete mount;
+		});
+		std::vector<std::string> preview_errors;
+		auto preview = std::make_unique<SecondarySubtitleView>(*window, *mount, factory, [&](std::exception_ptr const& error) { preview_errors.push_back(Describe(error)); });
+		preview->Publish(secondary_document);
+		preview->SetVisible(true);
+		secondary_document.reset();
+		Require(!secondary_lifetime.expired() && preview->Document() != primary_document.get(), "Secondary preview did not retain its independent read-only source");
+		int primary_choice_requests = 0;
+		VideoSession primary({.on_frame_ready = [this](VideoRenderPacket const& packet, double) { surface->Present(packet, {}); },
+							  .on_error = [&](std::string const& error) { preview_errors.push_back(error); },
+							  .on_choice = [&](agi::SingleChoiceInteractionRequest const& request, std::function<void(std::optional<int>)> const& reply) {
+			Require(request.request_id == track_request.request_id && request.choices == track_request.choices,
+				"The primary decoder changed its track request identity");
+			++primary_choice_requests;
+			reply(1); }},
+							 factory);
+		primary.SetSubtitles(primary_document->ReadOnlyFile());
+		primary.Open("secondary-preview.scripted");
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		auto until = [&](auto const& done) {
+			while (!done()) {
+				Require(std::chrono::steady_clock::now() < deadline, "Secondary preview scenario exceeded its total deadline");
+				queue.Flush();
+				preview->Sync(primary.Snapshot());
+				window->ForceCalculateSizeImmediately();
+				window->GetGraphicsHost()->RequestRender();
+				Tick();
+				Require(preview_errors.empty(), preview_errors.empty() ? "" : preview_errors.front());
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+		};
+		until([&] { return primary.Snapshot().loaded && primary.Snapshot().displayed_frame == 0 && preview->IsCurrentFrameDrawn(); });
+		auto const main_pixels = surface->CaptureFrameRgba();
+		auto const secondary_pixels = preview->CaptureFrameRgba();
+		Pixel(main_pixels.rgba, main_pixels.width, main_pixels.height, 80, 45, {255, 0, 0}, "Independent main subtitles");
+		Pixel(secondary_pixels.rgba, secondary_pixels.width, secondary_pixels.height, 80, 45, {0, 255, 0}, "Independent secondary subtitles");
+		Require(preview->Snapshot().video.displayed_frame == primary.Snapshot().displayed_frame &&
+					preview->DebugSurfaceSnapshot().drawn_frame_number == primary.Snapshot().displayed_frame &&
+					primary_document->Revision() == primary_revision && primary_document->ActiveLine()->Text.get() == primary_text,
+				"Secondary subtitles changed the main source or acknowledged a different frame");
+		Pass("SecondarySubtitlePreviewDrawsIndependentSubtitlesAtMainFrame");
+		primary.Seek(5);
+		until([&] { return primary.Snapshot().displayed_frame == 5 && preview->IsCurrentFrameDrawn() && preview->Snapshot().video.displayed_frame == 5; });
+		{
+			std::ofstream timecodes("secondary-preview-timecodes.txt");
+			timecodes << "# timecode format v2\n0\n1000\n2000\n3000\n4000\n5000\n6000\n7000\n";
+			Require(static_cast<bool>(timecodes), "Could not write secondary preview timecodes");
+		}
+		primary.LoadTimecodes("secondary-preview-timecodes.txt");
+		preview->Sync(primary.Snapshot());
+		until([&] { return !primary.Snapshot().frame_pending && preview->IsCurrentFrameDrawn() && preview->Snapshot().video.timecodes_file == primary.Snapshot().timecodes_file; });
+		auto const retimed_pixels = preview->CaptureFrameRgba();
+		Pixel(retimed_pixels.rgba, retimed_pixels.width, retimed_pixels.height, 80, 45, {0, 0, 5}, "Secondary external timecodes");
+		primary.Open("secondary-preview-replacement.scripted");
+		preview->Sync(primary.Snapshot());
+		Require(!preview->IsCurrentFrameDrawn() && preview->DebugSurfaceSnapshot().frame_number == -1,
+				"Pending main replacement retained a historical secondary image");
+		primary.CancelOpen();
+		preview->Sync(primary.Snapshot());
+		until([&] { return preview->IsCurrentFrameDrawn() && preview->Snapshot().video.path == primary.Snapshot().path; });
+		primary.Open("secondary-preview-replacement.scripted");
+		preview->Sync(primary.Snapshot());
+		until([&] { return primary.Snapshot().path == "secondary-preview-replacement.scripted" && preview->Snapshot().video.path == primary.Snapshot().path && preview->IsCurrentFrameDrawn(); });
+		preview->SetVisible(false);
+		Require(!preview->IsCurrentFrameDrawn() && !mount->GetVisible(), "Hidden secondary preview still reported a drawn frame");
+		preview->SetVisible(true);
+		until([&] { return preview->IsCurrentFrameDrawn(); });
+		auto replacement_document = make_document("FF0000");
+		auto const old_source_revision = preview->Snapshot().source_revision;
+		preview->Publish(replacement_document);
+		Require(!preview->IsCurrentFrameDrawn() && secondary_lifetime.expired(), "Secondary document replacement retained a stale source or draw acknowledgement");
+		until([&] { return preview->IsCurrentFrameDrawn(); });
+		auto const replacement_pixels = preview->CaptureFrameRgba();
+		Pixel(replacement_pixels.rgba, replacement_pixels.width, replacement_pixels.height, 80, 45, {0, 0, 255}, "Replacement secondary subtitles");
+		Require(preview->Snapshot().source_revision > old_source_revision &&
+					preview->Snapshot().source_revision == preview->Snapshot().drawn_source_revision &&
+					preview->Snapshot().video_source_generation == preview->Snapshot().drawn_video_source_generation &&
+					primary_document->Revision() == primary_revision && primary_document->ActiveLine()->Text.get() == primary_text,
+				"Secondary source replacement acknowledged mismatched identities or changed the main document");
+		secondary_lifetime = replacement_document;
+		replacement_document.reset();
+		primary.Open("secondary-multitrack.scripted");
+		preview->Sync(primary.Snapshot());
+		until([&] { return primary.Snapshot().path == "secondary-multitrack.scripted" && preview->IsCurrentFrameDrawn() && preview->Snapshot().video.path == primary.Snapshot().path; });
+		Require(primary_choice_requests == 1 && *accepted_track_answers == 2 && primary.Snapshot().source_choices.size() == 1 &&
+					primary.Snapshot().source_choices.front().selection == 1 && preview->Snapshot().video.source_choices.size() == 1 &&
+					preview->Snapshot().video.source_choices.front().selection == 1,
+				"Secondary opening did not replay exactly the accepted track selection without another primary choice");
+		Pass("SecondarySubtitlePreviewReplaysAcceptedTrackWithoutNewChoice");
+		auto const accepted_generation = primary.Snapshot().source_generation;
+		auto const accepted_frame = primary.Snapshot().displayed_frame;
+		preview.reset();
+		std::vector<std::string> terminal_errors;
+		auto failed_opens = std::make_shared<std::atomic<int>>(0);
+		preview = std::make_unique<SecondarySubtitleView>(*window, *mount, [failed_opens](auto const&, auto *, auto const&) -> std::unique_ptr<VideoProvider> {
+				++*failed_opens;
+				throw VideoOpenError("secondary-source-open-failure"); }, [&](std::exception_ptr const& error) { terminal_errors.push_back(Describe(error)); });
+		preview->Publish(make_document("00FF00"));
+		preview->Sync(primary.Snapshot());
+		until([&] { return !preview->Snapshot().video.opening && terminal_errors.size() == 1; });
+		for (int input = 0; input < 8; ++input) {
+			preview->Sync(primary.Snapshot());
+			queue.Flush();
+		}
+		Require(*failed_opens == 1 && terminal_errors == std::vector<std::string>{"secondary-source-open-failure"} &&
+					!preview->IsCurrentFrameDrawn() && !preview->Snapshot().video.frame_pending && preview->DebugSurfaceSnapshot().frame_number == -1,
+				"A failed secondary open retried, suppressed its error, or retained a false ready frame");
+		preview.reset();
+		terminal_errors.clear();
+		auto mismatched_choices = std::make_shared<std::atomic<int>>(0);
+		preview = std::make_unique<SecondarySubtitleView>(*window, *mount, [track_request, mismatched_choices](auto const&, auto *, auto const& choices) -> std::unique_ptr<VideoProvider> {
+				auto changed_request = track_request;
+				std::swap(changed_request.choices[0], changed_request.choices[1]);
+				auto const answer = choices->RequestSingleChoice(changed_request);
+				Require(!answer, "Secondary decoder chose a default or mismatched track identity");
+				++*mismatched_choices;
+				throw agi::UserCancelException("secondary-track-identity-mismatch"); }, [&](std::exception_ptr const& error) { terminal_errors.push_back(Describe(error)); });
+		preview->Publish(make_document("00FF00"));
+		preview->Sync(primary.Snapshot());
+		until([&] { return !preview->Snapshot().video.opening && terminal_errors.size() == 1; });
+		for (int input = 0; input < 8; ++input) {
+			preview->Sync(primary.Snapshot());
+			queue.Flush();
+		}
+		Require(*mismatched_choices == 1 && terminal_errors.size() == 1 && !preview->IsCurrentFrameDrawn() &&
+					primary_choice_requests == 1 && primary.Snapshot().source_generation == accepted_generation &&
+					primary.Snapshot().path == "secondary-multitrack.scripted" && primary.Snapshot().displayed_frame == accepted_frame &&
+					primary_document->Revision() == primary_revision && primary_document->ActiveLine()->Text.get() == primary_text,
+				"A rejected secondary track identity retried, reported twice, requested new UI or changed the accepted primary source");
+		Pass("SecondarySubtitlePreviewReportsTerminalOpenFailureOnce");
+		primary.Close();
+		preview->Sync(primary.Snapshot());
+		Require(!preview->IsCurrentFrameDrawn() && preview->DebugSurfaceSnapshot().frame_number == -1,
+				"Closing the primary source retained a ready secondary frame");
+		preview->Publish({});
+		Require(!preview->Document() && secondary_lifetime.expired() && !mount->GetVisible(), "Clearing secondary subtitles retained the borrowed document or visible strip");
+		preview.reset();
+		primary.Shutdown();
+		queue.Flush();
+		Require(*living == 0 && preview_errors.empty(), "Secondary preview destruction retained a decoder or delivered a late failure");
+		Pass("SecondarySubtitlePreviewRejectsStaleFramesAndRetiresOwnedSources");
+	}
+
 	public:
 	void Run() {
 		Require(static_cast<bool>(report), "Could not create composited video smoke report");
@@ -1095,6 +1370,7 @@ class CompositedSmoke {
 				FractionalDpi();
 				RejectInvalidFrames();
 				ContextAndLifetime();
+				SecondarySubtitlePreviewOwnsIndependentDrawnFrames();
 				completed = true;
 			}
 			catch (...) {

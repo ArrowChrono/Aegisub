@@ -10,6 +10,7 @@
 #include "../../src/ui/gacui/subtitle_document.h"
 #include "../../src/ui/gacui/subtitle_loader.h"
 #include "../../src/ui/gacui/workspace_window.h"
+#include "../../src/ui/gacui/secondary_subtitle_view.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_attachment.h"
 #include "../../src/ass_file.h"
@@ -38,6 +39,60 @@
 
 namespace aegisub::gacui::smoke {
 
+inline json::Object ObserveEntryAss(AssFile const *file) {
+	json::Object ass_data;
+	if (file) {
+		json::Array events, styles, info, row_ids;
+		for (auto const& line : file->Events) {
+			events.emplace_back(line.GetEntryData());
+			row_ids.emplace_back(line.Id);
+		}
+		for (auto const& style : file->Styles)
+			styles.emplace_back(style.GetEntryData());
+		for (auto const& entry : file->Info)
+			info.emplace_back(entry.GetEntryData());
+		ass_data["events"] = std::move(events);
+		ass_data["styles"] = std::move(styles);
+		ass_data["info"] = std::move(info);
+		ass_data["row_ids"] = std::move(row_ids);
+		json::Array extradata, attachments;
+		for (auto const& entry : file->Extradata) {
+			json::Object value;
+			value["id"] = static_cast<json::Integer>(entry.id);
+			value["key"] = entry.key;
+			value["value"] = entry.value;
+			extradata.emplace_back(std::move(value));
+		}
+		for (auto const& attachment : file->Attachments)
+			attachments.emplace_back(attachment.GetEntryData());
+		ass_data["extradata"] = std::move(extradata);
+		ass_data["attachments"] = std::move(attachments);
+		auto const& properties = file->Properties;
+		json::Object project;
+		project["automation_scripts"] = properties.automation_scripts;
+		project["export_filters"] = properties.export_filters;
+		project["export_encoding"] = properties.export_encoding;
+		project["style_storage"] = properties.style_storage;
+		project["audio_file"] = properties.audio_file;
+		project["video_file"] = properties.video_file;
+		project["timecodes_file"] = properties.timecodes_file;
+		project["keyframes_file"] = properties.keyframes_file;
+		project["secondary_subtitles_file"] = properties.secondary_subtitles_file;
+		project["video_zoom"] = properties.video_zoom;
+		project["ar_value"] = properties.ar_value;
+		project["scroll_position"] = properties.scroll_position;
+		project["active_row"] = properties.active_row;
+		project["ar_mode"] = properties.ar_mode;
+		project["video_position"] = properties.video_position;
+		json::Object settings;
+		for (auto const& [key, value] : properties.automation_settings)
+			settings[key] = value;
+		project["automation_settings"] = std::move(settings);
+		ass_data["project_properties"] = std::move(project);
+	}
+	return ass_data;
+}
+
 inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 								   vl::presentation::controls::GuiWindow& main_window, WorkspaceWindow& workspace,
 								   SubtitleDocument const& document, SubtitleLoader const& loader,
@@ -58,6 +113,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object ass_data;
 	json::Object video_data;
 	json::Object audio_data;
+	json::Object input_data, secondary_data;
 	json::Object grid_data;
 	json::Object tools_data;
 	bool observe_grid = false;
@@ -148,55 +204,47 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		document_data["bookmark"] = std::move(bookmark_data);
 		document_data["draft"] = workspace.Editor().HasDraft();
 		document_data["loading"] = loader.IsLoading();
-		if (auto const *file = document.ReadOnlyFile()) {
-			json::Array events, styles, info, row_ids;
-			for (auto const& line : file->Events) {
-				events.emplace_back(line.GetEntryData());
-				row_ids.emplace_back(line.Id);
-			}
-			for (auto const& style : file->Styles)
-				styles.emplace_back(style.GetEntryData());
-			for (auto const& entry : file->Info)
-				info.emplace_back(entry.GetEntryData());
-			ass_data["events"] = std::move(events);
-			ass_data["styles"] = std::move(styles);
-			ass_data["info"] = std::move(info);
-			ass_data["row_ids"] = std::move(row_ids);
-			json::Array extradata, attachments;
-			for (auto const& entry : file->Extradata) {
-				json::Object value;
-				value["id"] = static_cast<json::Integer>(entry.id);
-				value["key"] = entry.key;
-				value["value"] = entry.value;
-				extradata.emplace_back(std::move(value));
-			}
-			for (auto const& attachment : file->Attachments)
-				attachments.emplace_back(attachment.GetEntryData());
-			ass_data["extradata"] = std::move(extradata);
-			ass_data["attachments"] = std::move(attachments);
-			auto const& properties = file->Properties;
-			json::Object project;
-			project["automation_scripts"] = properties.automation_scripts;
-			project["export_filters"] = properties.export_filters;
-			project["export_encoding"] = properties.export_encoding;
-			project["style_storage"] = properties.style_storage;
-			project["audio_file"] = properties.audio_file;
-			project["video_file"] = properties.video_file;
-			project["timecodes_file"] = properties.timecodes_file;
-			project["keyframes_file"] = properties.keyframes_file;
-			project["secondary_subtitles_file"] = properties.secondary_subtitles_file;
-			project["video_zoom"] = properties.video_zoom;
-			project["ar_value"] = properties.ar_value;
-			project["scroll_position"] = properties.scroll_position;
-			project["active_row"] = properties.active_row;
-			project["ar_mode"] = properties.ar_mode;
-			project["video_position"] = properties.video_position;
-			json::Object settings;
-			for (auto const& [key, value] : properties.automation_settings)
-				settings[key] = value;
-			project["automation_settings"] = std::move(settings);
-			ass_data["project_properties"] = std::move(project);
-		}
+		ass_data = ObserveEntryAss(document.ReadOnlyFile());
+
+		input_data["busy"] = workspace.IsInputBusy();
+		input_data["generation"] = static_cast<json::Integer>(workspace.InputGeneration());
+		json::Array input_paths;
+		for (auto const& path : workspace.InputPaths())
+			input_paths.emplace_back(agi::fs::PathToString(path));
+		input_data["paths"] = std::move(input_paths);
+		auto& secondary = workspace.SecondarySubtitles();
+		auto const secondary_state = secondary.Snapshot();
+		auto const secondary_surface = secondary.DebugSurfaceSnapshot();
+		secondary_data["loaded"] = secondary.Document() != nullptr;
+		secondary_data["path"] = agi::fs::PathToString(secondary.SourcePath());
+		secondary_data["revision"] = static_cast<json::Integer>(secondary.Document() ? secondary.Document()->Revision() : 0);
+		secondary_data["ass"] = ObserveEntryAss(secondary.Document() ? secondary.Document()->ReadOnlyFile() : nullptr);
+		secondary_data["frame_pending"] = secondary_state.video.opening || secondary_state.video.frame_pending || secondary_state.video.subtitles_pending;
+		secondary_data["current_frame_drawn"] = secondary_state.current_frame_drawn;
+		secondary_data["source_revision"] = static_cast<json::Integer>(secondary_state.source_revision);
+		secondary_data["drawn_source_revision"] = static_cast<json::Integer>(secondary_state.drawn_source_revision);
+		secondary_data["video_source_generation"] = static_cast<json::Integer>(secondary_state.video_source_generation);
+		secondary_data["drawn_video_source_generation"] = static_cast<json::Integer>(secondary_state.drawn_video_source_generation);
+		secondary_data["video_open_revision"] = static_cast<json::Integer>(secondary_state.video_open_revision);
+		secondary_data["drawn_video_open_revision"] = static_cast<json::Integer>(secondary_state.drawn_video_open_revision);
+		secondary_data["requested_frame"] = secondary_state.video.requested_frame;
+		secondary_data["drawn_frame_number"] = secondary_surface.drawn_frame_number;
+		secondary_data["drawn_revision"] = static_cast<json::Integer>(secondary_surface.drawn_revision);
+		auto& secondary_host = secondary.GetWindow();
+		auto *secondary_native = secondary_host.GetNativeWindow();
+		auto *secondary_form = secondary_native ? windows::GetWindowsForm(secondary_native) : nullptr;
+		if (!secondary_form)
+			throw std::runtime_error("The secondary subtitle host has no native Windows form");
+		auto secondary_hwnd = secondary_form->GetWindowHandle();
+		DWORD secondary_process = 0;
+		GetWindowThreadProcessId(secondary_hwnd, &secondary_process);
+		json::Object secondary_host_data;
+		secondary_host_data["window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(secondary_native));
+		secondary_host_data["hwnd"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(secondary_hwnd));
+		secondary_host_data["process_id"] = static_cast<json::Integer>(secondary_process);
+		secondary_host_data["visible"] = secondary_host.GetVisible() && IsWindowVisible(secondary_hwnd) && secondary_surface.visible;
+		secondary_host_data["display_host_matches"] = secondary.GetDisplayComposition()->GetRelatedControlHost() == &secondary_host;
+		secondary_data["host"] = std::move(secondary_host_data);
 
 		auto const& audio_state = workspace.Audio().Snapshot();
 		audio_data["loaded"] = audio_state.loaded;
@@ -211,6 +259,18 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		auto const& state = video.Snapshot();
 		auto const surface = video.DebugSurfaceSnapshot();
 		bool const current_frame_drawn = video.IsCurrentFrameDrawn();
+		video_data["timecodes_file"] = agi::fs::PathToString(state.timecodes_file);
+		video_data["keyframes_file"] = agi::fs::PathToString(state.keyframes_file);
+		video_data["open_error"] = state.last_open.error;
+		json::Array frame_times, keyframes;
+		if (state.summary.timecodes.IsLoaded()) {
+			for (int index = 0; index < std::min(state.frame_count, 50); ++index)
+				frame_times.emplace_back(state.summary.timecodes.TimeAtFrame(index));
+		}
+		for (auto frame_number : state.summary.keyframes)
+			keyframes.emplace_back(frame_number);
+		video_data["frame_times_ms"] = std::move(frame_times);
+		video_data["keyframes"] = std::move(keyframes);
 		video_data["loaded"] = state.loaded;
 		video_data["opening"] = state.opening;
 		video_data["path"] = agi::fs::PathToString(state.path);
@@ -353,6 +413,10 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		}
 		output << R"(,"video":)";
 		agi::JsonWriter::Write(video_data, output);
+		output << R"(,"project_input":)";
+		agi::JsonWriter::Write(input_data, output);
+		output << R"(,"secondary":)";
+		agi::JsonWriter::Write(secondary_data, output);
 		output << R"(,"audio":)";
 		agi::JsonWriter::Write(audio_data, output);
 	}

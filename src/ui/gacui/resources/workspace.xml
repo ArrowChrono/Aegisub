@@ -1136,12 +1136,36 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                   </ez:Bottom>
                                 </ez:Left>
                                 <ez:Fill>
-                                  <ScrollContainer ref.Name="videoViewport" ExtendToFullWidth="false" ExtendToFullHeight="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
-                                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
-                                    <CustomControl ref.Name="videoDisplay">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
-                                    </CustomControl>
-                                  </ScrollContainer>
+                                  <Table BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                                    <att.Rows>
+                                      <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                      <CellOption>composeType:MinSize</CellOption>
+                                    </att.Rows>
+                                    <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
+                                    <Cell Site="row:0 column:0">
+                                      <ScrollContainer ref.Name="videoViewport" ExtendToFullWidth="false" ExtendToFullHeight="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                        <CustomControl ref.Name="videoDisplay">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                        </CustomControl>
+                                      </ScrollContainer>
+                                    </Cell>
+                                    <Cell ref.Name="secondaryCell" Site="row:1 column:0" MinSizeLimitation="NoLimit">
+                                      <CustomControl ref.Name="secondaryStrip" Visible-bind="secondaryDisplay.Visible">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                        <ez:Layout Padding="2" Border="false">
+                                          <ez:Top>
+                                            <Label Text-bind="self.Localize(&quot;Secondary subtitles&quot;)"/>
+                                          </ez:Top>
+                                          <ez:Fill>
+                                            <CustomControl ref.Name="secondaryDisplay" Visible="false">
+                                              <att.BoundsComposition-set PreferredMinSize="x:0 y:120"/>
+                                            </CustomControl>
+                                          </ez:Fill>
+                                        </ez:Layout>
+                                      </CustomControl>
+                                    </Cell>
+                                  </Table>
                                 </ez:Fill>
                               </ez:Layout>
                             </Cell>

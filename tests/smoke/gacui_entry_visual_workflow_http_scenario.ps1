@@ -56,10 +56,14 @@ function Visual-Drawn($State,[string]$Backend) {
 function Visual-Pixels($State) {return [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath ('profile/artifacts/'+$State.video.filename))))}
 function Visual-Body($Tree,[string]$Expected) {
     $main=Entry-Window $Tree
-    $matches=@(Entry-Nodes $main | Where-Object {$_.node.elementDocument -and
-        @($_.ancestors | Where-Object {$_.control -ceq 'MultilineTextBox'}).Count -and
-        (Entry-NodeText $_.node) -ceq $Expected -and (Entry-Visible $_.node $main)})
-    if($matches.Count -ne 1) {throw 'Actual native multiline body is not unique or differs from expected full ASS text.'}
+    $matches=@(Entry-Nodes $main | Where-Object {
+        if(!$_.node.elementDocument){return $false}
+        $viewers=@($_.ancestors|Where-Object control -ceq 'DocumentViewer')
+        if($viewers.Count -ne 1){return $false}
+        (Entry-BodyText $_.node) -ceq $Expected -and (Entry-Visible $_.node $main) -and
+            (Entry-Visible $_.node ([pscustomobject]@{bounds=$viewers[0].bounds})) -and (Entry-Visible $viewers[0] $main)
+    })
+    if($matches.Count -ne 1) {throw 'Actual native document body is not unique or differs from expected full ASS text.'}
     return $matches[0]
 }
 function Visual-Bookmark($Sample,[string]$Body,[int]$Start,[int]$End) {

@@ -6,7 +6,9 @@
   with the shortest distinguishing parent suffix for equal filenames; keep owned
   full paths and index mapping separate from labels. Leave format/existence errors
   to the selected ordinary reader.
-  Multi-operand startup and mixed-media drop policies are separate consumers.
+  Startup and mixed-media drops now share the project-input owner; see the
+  [aggregate boundaries](gacui-project-input-boundaries.md) for staged media
+  continuation and main/secondary destinations.
 - Normalize and own external paths before any modal or asynchronous handoff,
   including a singleton. An empty list is a no-op; an empty element must not
   accidentally become the current directory.

@@ -803,7 +803,26 @@ class SessionSmoke {
 		Observer observer;
 		auto decode = std::make_shared<DecodeControl>();
 		auto gate = std::make_shared<Gate>();
-		VideoSession session(observer.Callbacks(), [decode, gate](MediaOpenRequest const& request, auto, auto const&) {
+		auto callbacks = observer.Callbacks();
+		callbacks.on_choice = [&](auto const& request, auto const& reply) {
+			observer.CheckThread();
+			observer.choices.push_back(request);
+			reply(request.default_choice);
+		};
+		VideoSession session(std::move(callbacks), [decode, gate](MediaOpenRequest const& request, auto, auto const& sink) {
+			if (request.path != "cancel-queued.fake") {
+				agi::SingleChoiceInteractionRequest track;
+				track.request_id = "source-track." + agi::fs::PathToString(request.path);
+				track.title = "Select a video track";
+				track.choices = {"Track 0", "Track 1"};
+				track.default_choice = request.path == "latest.fake" ? 0 : 1;
+				auto const choice = sink->RequestSingleChoice(track);
+				if (!choice)
+					throw agi::UserCancelException("superseded track choice cancelled");
+				Require(*choice == track.default_choice, "Superseding source did not receive its selected video track");
+				track.request_id = "mutated factory request";
+				track.choices.assign(1, "mutated factory label");
+			}
 			if (request.path == "superseded.fake")
 				gate->Enter();
 			return std::make_unique<ScriptedProvider>(decode, request.path == "latest.fake" ? 83 : 29);
@@ -811,13 +830,25 @@ class SessionSmoke {
 		auto release = agi::make_scope_exit([&] { gate->Release(); });
 		session.Open("accepted.fake");
 		WaitOpened(session, "accepted.fake");
+		Require(session.Snapshot().source_choices.size() == 1 && session.Snapshot().source_choices.front().request.request_id == "source-track.accepted.fake" &&
+					session.Snapshot().source_choices.front().request.choices == std::vector<std::string>({"Track 0", "Track 1"}) &&
+					session.Snapshot().source_choices.front().selection == 1,
+				"Accepted provider did not own its successful track receipt independently of factory request mutation");
 		session.Open("superseded.fake");
+		queue.Until([&] { return observer.choices.size() == 2; });
 		gate->WaitEntered();
 		session.Open("latest.fake");
-		Require(session.Snapshot().opening_path == "latest.fake" && session.Snapshot().path == "accepted.fake",
+		Require(session.Snapshot().opening_path == "latest.fake" && session.Snapshot().path == "accepted.fake" &&
+					session.Snapshot().source_choices.size() == 1 && session.Snapshot().source_choices.front().request.request_id == "source-track.accepted.fake",
 				"A superseding open did not remain asynchronous or discarded the accepted session early");
 		gate->Release();
 		WaitOpened(session, "latest.fake");
+		Require(session.Snapshot().source_choices.size() == 1 && session.Snapshot().source_choices.front().request.request_id == "source-track.latest.fake" &&
+					session.Snapshot().source_choices.front().selection == 0 &&
+					std::ranges::none_of(observer.states, [](auto const& state) {
+						return std::ranges::any_of(state.source_choices, [](auto const& choice) { return choice.request.request_id == "source-track.superseded.fake"; });
+					}),
+				"Superseded operation leaked its accepted answer or replaced the latest provider's matching receipt");
 		RequirePixels(observer.frames.back(), {0, 83, 71});
 		Require(std::ranges::none_of(observer.states, [](auto const& state) { return state.loaded && state.path == "superseded.fake"; }),
 				"A superseded open was briefly published on the UI thread");
@@ -827,7 +858,9 @@ class SessionSmoke {
 		session.CancelOpen();
 		queue.Until([&] { return !session.Snapshot().opening; });
 		queue.Flush();
-		Require(session.Snapshot().last_open.status == OpenStatus::Cancelled && session.Snapshot().path == "latest.fake",
+		Require(session.Snapshot().last_open.status == OpenStatus::Cancelled && session.Snapshot().path == "latest.fake" &&
+					session.Snapshot().source_choices.size() == 1 && session.Snapshot().source_choices.front().request.request_id == "source-track.latest.fake" &&
+					session.Snapshot().source_choices.front().selection == 0,
 				"Cancellation lost to a successful open completion already queued for the UI");
 		Require(observer.errors.empty(), "Superseding or cancelling an open emitted a spurious error");
 		Pass("VideoSessionSupersedesOpenAndCancelsAlreadyQueuedCompletion");
@@ -883,15 +916,24 @@ class SessionSmoke {
 	void ChoiceCancellationAndLateReply() {
 		Observer observer;
 		auto decode = std::make_shared<DecodeControl>();
-		VideoSession session(observer.Callbacks(), [decode](auto const&, auto, std::shared_ptr<agi::SingleChoiceInteractionSink> const& sink) {
+		VideoSession session(observer.Callbacks(), [decode](auto const& open, auto, std::shared_ptr<agi::SingleChoiceInteractionSink> const& sink) {
 			agi::SingleChoiceInteractionRequest request;
+			request.request_id = "video-track." + agi::fs::PathToString(open.path);
 			request.title = "Select a video track";
+			request.message = "Select the owned video stream Ω😀";
 			request.choices = {"Track 0", "Track 1"};
 			request.default_choice = 1;
 			auto choice = sink->RequestSingleChoice(request);
 			if (!choice)
 				throw agi::UserCancelException("track choice cancelled");
 			Require(*choice == 1, "The UI track selection did not reach the provider");
+			request.request_id = "mutated source request";
+			request.title.clear();
+			request.message.clear();
+			request.choices.assign(1, "mutated source label");
+			request.default_choice = 0;
+			if (open.path == "failed-choice.fake")
+				throw VideoOpenError("source failed after selecting its track");
 			return std::make_unique<ScriptedProvider>(decode);
 		});
 		session.Open("choice.fake");
@@ -901,20 +943,43 @@ class SessionSmoke {
 		auto reply = observer.choice_reply;
 		reply(1);
 		WaitOpened(session, "choice.fake");
-		session.Open("cancel-choice.fake");
+		auto require_accepted_receipt = [&] {
+			auto const& receipts = session.Snapshot().source_choices;
+			Require(receipts.size() == 1 && receipts.front().request.request_id == "video-track.choice.fake" &&
+						receipts.front().request.title == "Select a video track" && receipts.front().request.message == "Select the owned video stream Ω😀" &&
+						receipts.front().request.choices == std::vector<std::string>({"Track 0", "Track 1"}) && receipts.front().request.default_choice == 1 &&
+						receipts.front().selection == 1,
+					"Accepted source did not preserve its complete owned request and validated selected-index receipt");
+		};
+		observer.choices.front().request_id.clear();
+		observer.choices.front().choices.clear();
+		require_accepted_receipt();
+		auto const accepted_generation = session.Snapshot().source_generation;
+		session.Open("failed-choice.fake");
 		queue.Until([&] { return observer.choices.size() == 2; });
+		observer.choice_reply(1);
+		queue.Until([&] { return !session.Snapshot().opening; });
+		Require(session.Snapshot().path == "choice.fake" && session.Snapshot().source_generation == accepted_generation &&
+					session.Snapshot().last_open.status == OpenStatus::Error &&
+					session.Snapshot().last_open.error.find("source failed after selecting its track") != std::string::npos,
+				"A source failing after its track answer replaced the accepted provider or lost its opening error");
+		require_accepted_receipt();
+		session.Open("cancel-choice.fake");
+		queue.Until([&] { return observer.choices.size() == 3; });
 		auto late_reply = observer.choice_reply;
 		session.CancelOpen();
 		queue.Until([&] { return !session.Snapshot().opening; });
 		Require(session.Snapshot().last_open.status == OpenStatus::Cancelled && session.Snapshot().path == "choice.fake",
 				"Cancellation waited for a UI track-choice reply or replaced the accepted session");
+		require_accepted_receipt();
 		late_reply(0);
 		late_reply(1);
 		reply(0);
 		queue.Flush();
 		Require(session.Snapshot().last_open.status == OpenStatus::Cancelled && session.Snapshot().path == "choice.fake" && observer.errors.empty(), "A late or duplicate track reply revived a cancelled open");
+		require_accepted_receipt();
 		session.Open("shutdown-choice.fake");
-		queue.Until([&] { return observer.choices.size() == 3; });
+		queue.Until([&] { return observer.choices.size() == 4; });
 		auto unanswered = observer.choice_reply;
 		auto callbacks_before_shutdown = observer.states.size() + observer.frames.size() + observer.errors.size() + observer.choices.size();
 		// Shutdown must release the provider's unanswered choice wait itself;
@@ -923,7 +988,7 @@ class SessionSmoke {
 		queue.Flush();
 		unanswered(1);
 		queue.Flush();
-		Require(!session.Snapshot().loaded && !session.Snapshot().opening && observer.states.size() + observer.frames.size() + observer.errors.size() + observer.choices.size() == callbacks_before_shutdown,
+		Require(!session.Snapshot().loaded && !session.Snapshot().opening && session.Snapshot().source_choices.empty() && observer.states.size() + observer.frames.size() + observer.errors.size() + observer.choices.size() == callbacks_before_shutdown,
 				"Shutdown required a track reply or allowed a late choice callback to revive the session");
 		Pass("VideoSessionMarshalsTrackChoiceAndCancelsWithoutWaitingForReply");
 	}

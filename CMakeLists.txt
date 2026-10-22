@@ -991,6 +991,7 @@ set(AEGISUB_CORE_SOURCES
     src/video_property_update_requests.cpp
     src/video_renderer_backend.cpp
     src/video_session_core_ops.cpp
+    src/project_input_plan.cpp
     src/video_playback_policy.cpp
     src/video_session_ops.cpp
     src/video_snapshot_ops.cpp

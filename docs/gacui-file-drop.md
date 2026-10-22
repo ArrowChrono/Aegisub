@@ -1,5 +1,10 @@
 # Workspace subtitle-file drop (FILE-06)
 
+> Historical batch record. The single-positional startup restriction and
+> subtitle-only drop scope below are superseded by the current
+> [single-project aggregation contract](gacui-project-input.md). Retained original
+> failures and acceptance remain evidence for their original source version.
+
 ## Selected batch and remaining ownership
 
 This batch adds Windows native file drops to the existing single Gac workspace.
