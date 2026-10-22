@@ -277,6 +277,16 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		audio_data["selected_provider"] = audio_state.selected_provider;
 		audio_data["sample_rate"] = audio_state.sample_rate;
 		audio_data["total_samples"] = static_cast<json::Integer>(audio_state.total_samples);
+		json::Object audio_playback;
+		audio_playback["id"] = static_cast<json::Integer>(audio_state.playback_id);
+		audio_playback["playing"] = audio_state.playing;
+		audio_playback["starting"] = audio_state.starting;
+		audio_playback["stopping"] = audio_state.stopping;
+		audio_playback["completed"] = audio_state.completed;
+		audio_playback["first"] = static_cast<json::Integer>(audio_state.range_start_sample);
+		audio_playback["end"] = static_cast<json::Integer>(audio_state.range_end_sample);
+		audio_playback["current"] = static_cast<json::Integer>(audio_state.current_sample);
+		audio_data["playback"] = std::move(audio_playback);
 		auto& video = workspace.Video();
 		auto const& state = video.Snapshot();
 		auto const surface = video.DebugSurfaceSnapshot();
@@ -284,6 +294,12 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		video_data["timecodes_file"] = agi::fs::PathToString(state.timecodes_file);
 		video_data["keyframes_file"] = agi::fs::PathToString(state.keyframes_file);
 		video_data["open_error"] = state.last_open.error;
+		json::Object last_open;
+		last_open["kind"] = static_cast<int>(state.last_open.kind);
+		last_open["status"] = static_cast<int>(state.last_open.status);
+		last_open["opened"] = state.last_open.opened;
+		last_open["error"] = state.last_open.error;
+		video_data["last_open"] = std::move(last_open);
 		json::Array frame_times, keyframes;
 		if (state.summary.timecodes.IsLoaded()) {
 			for (int index = 0; index < std::min(state.frame_count, 50); ++index)

@@ -168,3 +168,32 @@ TEST(project_input_plan, RecognizesBomTextAndRetainsMalformedOrBinaryPrefixesFor
 	EXPECT_FALSE(plan.video);
 	EXPECT_FALSE(plan.audio);
 }
+
+TEST(project_input_plan, StandaloneStartupRoutesUnambiguousMediaThroughTheSameResourceSlots) {
+	std::array const videos{"clip.Y4M", "clip.MP4", "clip.webm", "clip.WMV", "relative/../clip.avi"};
+	for (auto name : videos) {
+		EXPECT_TRUE(input::IsStandaloneMediaStartup(name));
+		auto const plan = input::Build({name});
+		EXPECT_EQ(std::optional<agi::fs::path>{Absolute(name)}, plan.video);
+		EXPECT_FALSE(plan.audio);
+		EXPECT_TRUE(plan.subtitles.empty());
+	}
+	std::array const audios{"sound.WAV", "sound.flac", "sound.OPUS", "relative/../sound.mp3"};
+	for (auto name : audios) {
+		EXPECT_TRUE(input::IsStandaloneMediaStartup(name));
+		auto const plan = input::Build({name});
+		EXPECT_EQ(std::optional<agi::fs::path>{Absolute(name)}, plan.audio);
+		EXPECT_FALSE(plan.video);
+		EXPECT_TRUE(plan.subtitles.empty());
+	}
+}
+
+TEST(project_input_plan, StandaloneStartupPreservesMatroskaSubtitleAndOrdinaryReaderCompatibility) {
+	std::array const subtitles{"track.MKV", "track.MKA", "track.MKS", "plain.ASS", "plain.srt", "plain.TXT", "plain.sub", "plain.ttxt", "missing.unknown", "almost.mp4.ass", "", "directory"};
+	for (auto name : subtitles)
+		EXPECT_FALSE(input::IsStandaloneMediaStartup(name)) << name;
+	Files files;
+	EXPECT_FALSE(input::IsStandaloneMediaStartup(files.Write("timing.txt", "# timecode format v2\n0\n40\n")));
+	EXPECT_FALSE(input::IsStandaloneMediaStartup(files.Write("keys.log", "# keyframe format v1\nfps 25\n0\n")));
+	EXPECT_FALSE(input::IsStandaloneMediaStartup(files.Write("disguised.ass", "RIFF invalid media")));
+}

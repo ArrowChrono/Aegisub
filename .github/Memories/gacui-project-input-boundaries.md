@@ -3,10 +3,13 @@
 - Multiple input operands do not imply multiple editable document owners. wx
   aggregates resources into one project; recursive directories and multi-document
   sessions need separate product requirements.
-- Do not silently reinterpret an established single filename as media: sole
-  startup retains ordinary main-subtitle intake, while multistartup and every
-  drop use project classification. Existing Matroska/TXT startup tests still own
-  their original contracts; do not rewrite them as video tests.
+- Sole startup now aggregates recognized non-Matroska audio/video extensions.
+  MKV/MKA retain ordinary subtitle-track intake, and MKS/text/unknown/timeline
+  operands retain the ordinary reader/error boundary. This is deliberate
+  cardinality-sensitive compatibility, not content sniffing or a claim that a
+  container has only one resource kind. Multiple operands and drops still use
+  unchanged first-per-kind classification. Keep Matroska/TXT startup tests;
+  do not rewrite them as media tests or open a second subtitle owner.
 - Classify without mutating active readers. Own normalized paths, preserve
   subtitle candidates/order/duplicates and choose at most one media/timeline
   input per kind. A bounded header probe is not successful body parsing; malformed
@@ -93,3 +96,16 @@
 Evidence and limits: [project input](../../docs/gacui-project-input.md),
 [viewer intake validation](../../docs/gacui-intake-viewer-validation.md),
 [detached/lifecycle acceptance](../../docs/gacui-detached-secondary-lifecycle.md).
+
+- Media-only startup is resource adoption, not subtitle adoption. Keep empty
+  primary/history/draft/Subtitle MRU exact, test drawn video without a subtitle
+  renderer, and audition audio only after a real subtitle draft range exists.
+  Subsequent Open/Recent media retention depends on linked-file policy; verify
+  separate Subtitle/Video/Audio MRUs after normal exit, not before settings flush.
+- Shared Recent helpers capture menu transitions too. Validate the complete
+  ordered capture inventory and popup owner chains instead of assuming one
+  screenshot per scenario ID. Freeze after all writers acknowledge readiness.
+- A published capture result can still encounter a Windows sharing conflict.
+  Preserve the failure and identify the actual handle before attributing a cause;
+  a later bounded unchanged pass is not a repair or proof of nonrecurrence.
+  Sole-media evidence: [bounded CLI batch](../../docs/gacui-sole-media-cli.md).

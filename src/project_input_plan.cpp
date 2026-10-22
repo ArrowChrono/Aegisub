@@ -19,6 +19,22 @@ namespace aegisub::project_input {
 
 namespace detail {
 
+enum class MediaKind : std::uint8_t { None,
+									  Video,
+									  Audio };
+
+MediaKind ClassifyMedia(std::string_view extension) {
+	static constexpr std::array<std::string_view, 21> video_extensions{
+		".asf", ".avi", ".avs", ".d2v", ".h264", ".hevc", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".ogm", ".rm", ".rmvb", ".ts", ".webm", ".wmv", ".y4m", ".yuv"};
+	static constexpr std::array<std::string_view, 14> audio_extensions{
+		".aac", ".ac3", ".ape", ".dts", ".eac3", ".flac", ".m4a", ".mka", ".mp3", ".ogg", ".opus", ".w64", ".wav", ".wma"};
+	if (std::ranges::binary_search(video_extensions, extension))
+		return MediaKind::Video;
+	if (std::ranges::binary_search(audio_extensions, extension))
+		return MediaKind::Audio;
+	return MediaKind::None;
+}
+
 enum class TimelineKind : std::uint8_t { None,
 										 Timecodes,
 										 Keyframes };
@@ -72,7 +88,12 @@ TimelineKind ProbeTimeline(agi::fs::path const& path) {
 		return TimelineKind::Keyframes;
 	return TimelineKind::None;
 }
+}
 
+bool IsStandaloneMediaStartup(agi::fs::path const& path) {
+	auto extension = agi::fs::PathToString(path.extension());
+	agi::util::strings::to_lower_inplace(extension);
+	return extension != ".mkv" && extension != ".mka" && detail::ClassifyMedia(extension) != detail::MediaKind::None;
 }
 
 Plan Build(std::vector<agi::fs::path> paths) {
@@ -81,21 +102,18 @@ Plan Build(std::vector<agi::fs::path> paths) {
 			throw std::invalid_argument("Project input path must be nonempty");
 		path = std::filesystem::absolute(path).lexically_normal();
 	}
-	static constexpr std::array<std::string_view, 21> video_extensions{
-		".asf", ".avi", ".avs", ".d2v", ".h264", ".hevc", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".ogm", ".rm", ".rmvb", ".ts", ".webm", ".wmv", ".y4m", ".yuv"};
-	static constexpr std::array<std::string_view, 14> audio_extensions{
-		".aac", ".ac3", ".ape", ".dts", ".eac3", ".flac", ".m4a", ".mka", ".mp3", ".ogg", ".opus", ".w64", ".wav", ".wma"};
 	Plan plan;
 	plan.subtitles.reserve(paths.size());
 	for (auto& path : paths) {
 		auto extension = agi::fs::PathToString(path.extension());
 		agi::util::strings::to_lower_inplace(extension);
-		if (std::ranges::binary_search(video_extensions, extension)) {
+		auto const media = detail::ClassifyMedia(extension);
+		if (media == detail::MediaKind::Video) {
 			if (!plan.video)
 				plan.video = std::move(path);
 			continue;
 		}
-		if (std::ranges::binary_search(audio_extensions, extension)) {
+		if (media == detail::MediaKind::Audio) {
 			if (!plan.audio)
 				plan.audio = std::move(path);
 			continue;

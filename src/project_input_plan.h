@@ -17,6 +17,7 @@ struct Plan {
 };
 
 Plan Build(std::vector<agi::fs::path> paths);
+bool IsStandaloneMediaStartup(agi::fs::path const& path);
 
 }
 

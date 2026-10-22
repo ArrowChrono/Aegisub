@@ -536,7 +536,7 @@ void WorkspaceWindow::QueueAutomationInitialize() {
 		automation_initialized = true;
 		automation_initialization_queued = false;
 		auto paths = std::exchange(startup_paths, {});
-		if (paths.size() == 1)
+		if (paths.size() == 1 && !aegisub::project_input::IsStandaloneMediaStartup(paths.front()))
 			editor->OpenPath(std::move(paths.front()));
 		else
 			OpenInputs(std::move(paths));
