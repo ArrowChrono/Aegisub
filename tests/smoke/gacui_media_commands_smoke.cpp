@@ -18,6 +18,7 @@
 #include "ui/gacui/row_clipboard.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
+#include "ui/gacui/theme_palette.h"
 #include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/workspace_layout.h"
 #include "ui/gacui/runtime_host.h"
@@ -30,6 +31,7 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/hotkey.h>
 #include <libaegisub/json.h>
+#include <libaegisub/keyframe.h>
 #include <libaegisub/scope_exit.h>
 #include <algorithm>
 #include <array>
@@ -514,6 +516,7 @@ class MediaSmoke {
 	void ContextAndRemapping();
 	void FocusAndText();
 	void VideoSeekFocus();
+	void VideoTimeKeyframes();
 	void RangesAndSteps();
 	void NavigationFrame(char const *scenario, char const *command, int frame, int row, vl::WString const& chord = {});
 	void KeyframeNavigation();
@@ -1312,6 +1315,74 @@ void MediaSmoke::VideoSeekFocus() {
 	evidence.close();
 	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "Seek-focus evidence or total deadline failed");
 	Pass("MediaVideoSeekFocusTogglesPreviousControlAcrossOwnedHostsAndGuards");
+}
+void MediaSmoke::VideoTimeKeyframes() {
+	auto const deadline = Clock::now() + std::chrono::seconds(20);
+	Reset();
+	WorkspaceLayout *layout = nullptr;
+	for (GuiControl *control = Commands().GetMenuButton(false); control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	Require(layout, "Keyframe time hint has no generated panel owner");
+	auto panel = layout->GetVideoPanelView();
+	auto const before = State();
+	auto const normal = panel.frame_time->GetDocument()->GetStyle(DocumentModel::DefaultStyleName, {}).color;
+	auto const marker = DarkPalette().video_keyframe;
+	auto const highlighted = vl::presentation::Color(static_cast<unsigned char>(marker.r * 255), static_cast<unsigned char>(marker.g * 255), static_cast<unsigned char>(marker.b * 255));
+	std::ofstream evidence("video-time-keyframes.tsv");
+	evidence << "stage\trequested\tdisplayed\tdrawn\tkeyframe_revision\ttext\tred\tgreen\tblue\tframe_input\n";
+	auto verify = [&](char const *stage, int displayed, bool keyframe) {
+		auto const& state = Video().Snapshot();
+		auto const text = panel.frame_time->GetText();
+		auto const style = panel.frame_time->SummarizeStyle(TextPos(0, 0), TextPos(0, text.Length()));
+		Require(style && style->color, "Current time field has no resolved foreground");
+		auto const actual = style->color.Value();
+		evidence << stage << '\t' << state.requested_frame << '\t' << state.displayed_frame << '\t' << Video().DebugSurfaceSnapshot().drawn_frame_number
+				 << '\t' << state.keyframe_revision << '\t' << FromGac(text) << '\t' << static_cast<int>(actual.r) << '\t' << static_cast<int>(actual.g)
+				 << '\t' << static_cast<int>(actual.b) << '\t' << FromGac(panel.frame_number->GetText()) << '\n'
+				 << std::flush;
+		Require(state.displayed_frame == displayed && actual == (keyframe ? highlighted : normal), "Current time keyframe hint does not match the displayed frame");
+		Require(State() == before && Clock::now() < deadline, "Keyframe time hint mutated subtitles or exceeded its total deadline");
+	};
+	verify("provider-keyframe-zero", 0, true);
+	Video().Seek(1);
+	Require(Video().Snapshot().requested_frame == 1 && Video().Snapshot().frame_pending, "Pending keyframe fixture did not request a different frame");
+	verify("pending-nonkey-retains-key", 0, true);
+	WaitFrame(1, deadline);
+	Draw(1);
+	verify("displayed-nonkey", 1, false);
+	smoke::CaptureWindow(*window, "video-time-nonkeyframe.bmp");
+	Focus(panel.frame_number);
+	panel.frame_number->SetText(L"6");
+	Video().Seek(4);
+	verify("pending-key-retains-nonkey", 1, false);
+	WaitFrame(4, deadline);
+	Draw(4);
+	verify("displayed-key-preserves-frame-draft", 4, true);
+	smoke::CaptureWindow(*window, "video-time-keyframe.bmp");
+	Require(panel.frame_number->GetText() == L"6", "Keyframe time hint overwrote the focused frame-number draft");
+	agi::keyframe::Save("time-field-keyframes.txt", {1, 3, 99});
+	Video().LoadKeyframes("time-field-keyframes.txt");
+	verify("external-map-removes-current-key", 4, false);
+	Video().Seek(3);
+	WaitFrame(3, deadline);
+	Draw(3);
+	verify("external-map-adds-current-key", 3, true);
+	Video().CloseKeyframes();
+	verify("close-map-restores-provider", 3, false);
+	agi::keyframe::Save("time-field-empty-keyframes.txt", {});
+	Video().LoadKeyframes("time-field-empty-keyframes.txt");
+	Video().Seek(0);
+	WaitFrame(0, deadline);
+	Draw(0);
+	verify("empty-map-no-hint", 0, false);
+	Require(panel.frame_number->GetText() == L"6", "Keyframe map refresh retired the focused frame-number draft");
+	Video().Close();
+	Require(panel.frame_time->GetText().Length() == 0, "Closed video retained a current-time hint");
+	OpenVideo(deadline);
+	verify("replacement-provider-keyframe", 0, true);
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "Keyframe time hint evidence or total deadline failed");
+	Pass("MediaVideoTimeKeyframeHintTracksDisplayedFramesMapsAndInputDraft");
 }
 void MediaSmoke::DefaultDialogueKeys() {
 	Reset();
@@ -4843,6 +4914,8 @@ void MediaSmoke::Run() {
 			FocusAndText();
 			phase = "seek focus toggle";
 			VideoSeekFocus();
+			phase = "displayed frame keyframe time hint";
+			VideoTimeKeyframes();
 			phase = "audio ranges/video steps";
 			RangesAndSteps();
 			phase = "keyframe navigation";

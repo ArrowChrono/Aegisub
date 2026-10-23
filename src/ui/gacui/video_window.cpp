@@ -1,5 +1,6 @@
 #include "video_window.h"
 #include "localization.h"
+#include "theme_palette.h"
 #include "video_slider_keyframes.h"
 #include "workspace_layout.h"
 #include <GacUI.Windows.h>
@@ -1666,6 +1667,16 @@ void VideoWindow::RefreshTimeFields() {
 	}
 	auto time = state.summary.timecodes.TimeAtFrame(state.displayed_frame, agi::vfr::EXACT);
 	panel.frame_time->SetText(ToGac(agi::Time(time).GetAssFormatted(true)));
+	auto model = panel.frame_time->GetDocument();
+	auto style = vl::Ptr(new DocumentStyleProperties);
+	auto const marker = DarkPalette().video_keyframe;
+	bool const keyframe = state.displayed_frame < state.frame_count &&
+						  std::ranges::find(state.summary.keyframes, state.displayed_frame) != state.summary.keyframes.end();
+	style->color = keyframe ? Color(static_cast<unsigned char>(marker.r * 255), static_cast<unsigned char>(marker.g * 255), static_cast<unsigned char>(marker.b * 255))
+							: model->GetStyle(DocumentModel::DefaultStyleName, {}).color;
+	if (!model->EditStyle(TextPos(0, 0), TextPos(0, panel.frame_time->GetText().Length()), style))
+		throw std::logic_error("Could not project video current-time keyframe style");
+	panel.frame_time->NotifyParagraphUpdated(0, model->paragraphs.Count(), model->paragraphs.Count(), false, true);
 	if (auto range = active_line_range ? active_line_range() : std::nullopt)
 		panel.relative_time->SetText(ToGac(std::format("{:+}ms; {:+}ms; {}ms", time - range->first, time - range->second, range->second - range->first)));
 	else

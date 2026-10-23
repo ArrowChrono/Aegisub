@@ -618,6 +618,7 @@ try {
         'PASS MediaCommandsResolveOneSharedContextAndLiveRemapping',
         'PASS MediaCommandsPreserveTextAndNativeControlFocus',
         'PASS MediaVideoSeekFocusTogglesPreviousControlAcrossOwnedHostsAndGuards',
+        'PASS MediaVideoTimeKeyframeHintTracksDisplayedFramesMapsAndInputDraft',
         'PASS MediaCommandsExecuteDraftAppliedAudioAndVideoStepsOnce',
         'PASS MediaVideoKeyframeCommandsSeekStrictNeighborsWithoutStepAudio',
         'PASS MediaVideoBoundaryCommandsUseSourceOrderAndTimeModes',
