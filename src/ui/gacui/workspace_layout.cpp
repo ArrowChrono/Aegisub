@@ -248,6 +248,8 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"tool/font_portability_audit", fontPortabilityAudit},
 						 {"tool/export", fileUnbound3},
 						 {"tool/style/manager", subtitleUnbound0},
+						 {"tool/line/select", subtitleSelectLines},
+						 {"tool/time/postprocess", timingPostProcessor},
 						 {"tool/time/kanji", timingKaraokeCopier},
 						 {"tool/style/assistant", subtitleUnbound1},
 						 {"tool/translation_assistant", subtitleUnbound2},

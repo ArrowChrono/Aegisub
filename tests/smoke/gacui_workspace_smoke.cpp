@@ -18,6 +18,9 @@
 #include "ui/gacui/spell_checker_dialog.h"
 #include "ui/gacui/styling_assistant_dialog.h"
 #include "ui/gacui/subtitle_properties_dialog.h"
+#include "ui/gacui/select_lines_dialog.h"
+#include "ui/gacui/timing_processor_dialog.h"
+#include "timing_processor_preferences.h"
 #include "ui/gacui/video_jump_dialog.h"
 #include "options.h"
 #include "ui/gacui/composited_video_surface.h"
@@ -2606,6 +2609,408 @@ class WorkspaceSmoke {
 		workspace->Video().Seek(0);
 		WaitFrame(accepted, 0);
 		Pass("WorkspaceNativeMainToolbarSnapActionsPublishSharedTiming");
+	}
+
+	void Ui07DrainClose(HWND handle, Clock::time_point deadline) {
+		MSG message{};
+		for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count) {
+			Require(Clock::now() < deadline, "UI07 close exceeded its scenario deadline");
+			DispatchMessageW(&message);
+		}
+		Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE) && Clock::now() < deadline,
+				"UI07 native close did not finish within its finite bound");
+	}
+
+	void Ui07Click(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true) {
+		Require(Clock::now() < deadline && control, "UI07 native target is missing or its scenario expired");
+		host.ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(host);
+		auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+		auto const client = host.GetClientSize();
+		Require(control->GetVisible() && control->GetRelatedControlHost() == &host && control->GetEnabled() == enabled &&
+					bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y,
+				"UI07 native target has the wrong host, enabled state or client geometry");
+		for (auto *parent = control->GetBoundsComposition()->GetParent(); parent; parent = parent->GetParent()) {
+			auto const area = parent->GetGlobalBounds();
+			Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2,
+					"UI07 native target is clipped by an ancestor");
+		}
+		aegisub::gacui::smoke::OwnedKeyIo input(host);
+		input.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		Require(Clock::now() < deadline, "UI07 native input exceeded its scenario deadline");
+	}
+
+	void Ui07Menu(WorkspaceWindow& target, GuiWindow& host, aegisub::gacui::WorkspaceLayout& view,
+				  char const *menu, char const *command, Clock::time_point deadline, bool enabled = true) {
+		auto *owner = view.GetMenuView().top_level.at(menu);
+		Ui07Click(host, owner, deadline);
+		Require(owner->GetSubMenuOpening(), "UI07 native menu owner did not open its popup");
+		auto *popup = owner->GetToolstripSubMenu();
+		auto const handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
+		auto *item = target.MediaCommands().GetMenuItem(command);
+		Require(item && item->GetToolstripSubMenu() == nullptr && target.Editor().QueryCommand(command).exists &&
+					target.Editor().QueryCommand(command).enabled == enabled,
+				"UI07 regular menu leaf or shared command state is missing");
+		Ui07Click(*popup, item, deadline, enabled);
+		if (!enabled && owner->GetSubMenuOpening()) {
+			aegisub::gacui::smoke::OwnedKeyIo input(*popup);
+			input.Run(L"!KeyPress:Esc");
+		}
+		Ui07DrainClose(handle, deadline);
+		Require(!owner->GetSubMenuOpening(), "UI07 native menu popup remained open after its transaction");
+	}
+
+	void Ui07Type(GuiWindow& host, GuiSinglelineTextBox *field, wchar_t const *text, Clock::time_point deadline) {
+		Ui07Click(host, field, deadline);
+		aegisub::gacui::smoke::OwnedKeyIo input(host);
+		input.Run(L"!KeyPress:Ctrl+A");
+		input.Run(vl::WString(L"!Type:") + text);
+		Require(field->GetText() == text && Clock::now() < deadline, "UI07 native text input did not reach its exact field");
+	}
+
+	void Ui07MenuInventoryAndNoDocumentGuards() {
+		auto const deadline = Clock::now() + std::chrono::seconds(15);
+		Require(!document.HasDocument(), "UI07 no-document scenario ran after subtitle adoption");
+		auto const revision = document.Revision(), committed = document.CommittedRevision();
+		auto const selected = document.SelectedRows();
+		auto const active = document.ActiveRow(), anchor = document.AnchorRow();
+		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		std::ofstream trace("ui07-menu-inventory.tsv");
+		trace << "menu\tcommand\tindex\tprevious\tnext\tenabled\n";
+		for (auto const& route : std::array{
+				 std::array{"Subtitle", "tool/line/select", "grid/swap", "subtitle/select/all"},
+				 std::array{"Timing", "tool/time/postprocess", "time/shift", "tool/time/kanji"}}) {
+			auto *popup = layout->GetMenuView().top_level.at(route[0])->GetToolstripSubMenu();
+			auto& items = popup->GetToolstripItems();
+			auto *item = workspace->MediaCommands().GetMenuItem(route[1]);
+			auto *previous = workspace->MediaCommands().GetMenuItem(route[2]);
+			auto *next = workspace->MediaCommands().GetMenuItem(route[3]);
+			Require(item && previous && next && item->GetRelatedControlHost() == popup && item->GetToolstripSubMenu() == nullptr,
+					"UI07 command is not a real leaf of its regular native menu");
+			auto const index = items.IndexOf(item);
+			Require(index > 0 && index + 1 < items.Count() && items[index - 1] == previous && items[index + 1] == next,
+					"UI07 menu command did not preserve its reference tool group ordering");
+			Require(item->GetVisible() && item->GetText().Length() > 0 && !item->GetEnabled() &&
+						!workspace->Editor().QueryCommand(route[1]).enabled,
+					"UI07 no-document menu guard diverged from its registered command");
+			trace << route[0] << '\t' << route[1] << '\t' << index << '\t' << route[2] << '\t' << route[3] << "\t0\n";
+			Ui07Menu(*workspace, *window, *layout, route[0], route[1], deadline, false);
+		}
+		Require(!workspace->Editor().GetSelectLinesDialog() && !workspace->Editor().GetTimingProcessorDialog() &&
+					!document.HasDocument() && document.Revision() == revision && document.CommittedRevision() == committed &&
+					document.SelectedRows() == selected && document.ActiveRow() == active && document.AnchorRow() == anchor &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
+				"UI07 disabled native menu input created a dialog or changed the empty workspace");
+		trace.close();
+		Require(static_cast<bool>(trace) && Clock::now() < deadline, "UI07 menu inventory artifact close failed or scenario expired");
+		Pass("WorkspaceUi07NativeMenuInventoryAndNoDocumentGuards");
+	}
+
+	void Ui07SelectLinesNativeSingleton() {
+		auto const deadline = Clock::now() + std::chrono::seconds(15);
+		auto& editor = workspace->Editor();
+		std::array const keys{"Condition", "Mode", "Field", "Action"};
+		std::array<std::int64_t, 4> values;
+		for (std::size_t index = 0; index < keys.size(); ++index)
+			values[index] = OPT_GET(std::string("Tool/Select Lines/") + keys[index])->GetInt();
+		auto const option_text = OPT_GET("Tool/Select Lines/Text")->GetString();
+		auto const option_case = OPT_GET("Tool/Select Lines/Match/Case")->GetBool();
+		auto const option_dialogue = OPT_GET("Tool/Select Lines/Match/Dialogue")->GetBool();
+		auto const option_comment = OPT_GET("Tool/Select Lines/Match/Comment")->GetBool();
+		auto restore_values = [&] {
+			for (std::size_t index = 0; index < keys.size(); ++index)
+				OPT_SET(std::string("Tool/Select Lines/") + keys[index])->SetInt(values[index]);
+			OPT_SET("Tool/Select Lines/Text")->SetString(option_text);
+			OPT_SET("Tool/Select Lines/Match/Case")->SetBool(option_case);
+			OPT_SET("Tool/Select Lines/Match/Dialogue")->SetBool(option_dialogue);
+			OPT_SET("Tool/Select Lines/Match/Comment")->SetBool(option_comment);
+		};
+		auto restore_options = agi::make_scope_exit([&] { restore_values(); });
+		Require(document.RowCount() == 2 && document.SelectedRows() == std::vector<int>{0} && document.ActiveRow() == 0 && !editor.HasDraft(),
+				"UI07 Select Lines did not receive the restored representative two-line fixture");
+		auto entries = [&] {
+			std::vector<std::string> result;
+			for (auto const& line : document.ReadOnlyFile()->Events)
+				result.push_back(line.GetEntryData());
+			return result;
+		};
+		auto const original = entries();
+		auto const revision = document.Revision(), committed = document.CommittedRevision();
+		auto const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		int content = 0;
+		agi::signal::Connection connection = document.AddContentChangedListener([&] { ++content; });
+		Require(editor.SetTimingDraft(80, 880), "UI07 could not stage its pending timing draft");
+		auto const start = editor.GetStartEditor()->GetText(), end = editor.GetEndEditor()->GetText();
+		auto const body = editor.GetTextEditor()->GetText();
+		std::ofstream trace("ui07-select-lines.tsv");
+		trace << "phase\trevision\tcommitted\tselected-count\tactive\tdraft\tcontent\n";
+		auto record = [&](char const *phase) {
+			trace << phase << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\t' << document.SelectedRows().size()
+				  << '\t' << document.ActiveRow() << '\t' << editor.HasDraft() << '\t' << content << '\n';
+		};
+		Ui07Menu(*workspace, *window, *layout, "Subtitle", "tool/line/select", deadline);
+		auto *dialog = editor.GetSelectLinesDialog();
+		Require(dialog && dialog->IsOpen() && window->GetEnabled() && !editor.CommandsBlocked(), "UI07 Select Lines did not open its existing modeless owner");
+		auto *host = dialog->GetWindow();
+		auto *native = host->GetNativeWindow();
+		auto const handle = windows::GetWindowsForm(native)->GetWindowHandle();
+		auto const owner_handle = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		std::ofstream ownership("ui07-select-lines-owner.tsv");
+		ownership << "dialog\towner\tget_parent\tgw_owner\tstyle\tgui_parent_matches\n"
+				  << handle << '\t' << owner_handle << '\t' << GetParent(handle) << '\t' << GetWindow(handle, GW_OWNER) << '\t'
+				  << GetWindowLongPtrW(handle, GWL_STYLE) << '\t' << (native->GetParent() == window->GetNativeWindow()) << '\n';
+		ownership.close();
+		Require(static_cast<bool>(ownership), "UI07 could not retain modeless native ownership diagnostics");
+		Require(native->GetParent() == window->GetNativeWindow() && GetWindow(handle, GW_OWNER) == owner_handle,
+				"UI07 modeless dialog has the wrong native owner");
+		Ui07Menu(*workspace, *window, *layout, "Subtitle", "tool/line/select", deadline);
+		Require(editor.GetSelectLinesDialog() == dialog && dialog->GetWindow() == host && host->GetNativeWindow() == native &&
+					windows::GetWindowsForm(native)->GetWindowHandle() == handle && dialog->IsOpen(),
+				"UI07 repeated native entry replaced the Select Lines singleton");
+		Ui07Click(*window, editor.GetStartEditor(), deadline);
+		io->Run(L"!KeyPress:Ctrl+A");
+		Require(window->GetGraphicsHost()->GetFocusedComposition() == editor.GetStartEditor()->GetFocusableComposition() &&
+					editor.GetStartEditor()->GetCaretBegin() != editor.GetStartEditor()->GetCaretEnd(),
+				"UI07 modeless selection owner prevented native editor interaction");
+		Require(document.Revision() == revision && document.SelectedRows() == std::vector<int>{0}, "UI07 opening or raising selection changed the document authority");
+		record("raised-owner-editable");
+		for (auto name : {"matches", "regex", "textField", "set"})
+			Ui07Click(*host, dialog->GetButton(name), deadline);
+		auto *dialogue = dynamic_cast<GuiSelectableButton *>(dialog->GetButton("dialogue"));
+		Require(dialogue != nullptr, "UI07 Select Lines dialogue selector is missing");
+		if (!dialogue->GetSelected())
+			Ui07Click(*host, dialogue, deadline);
+		Ui07Type(*host, dialog->GetMatchText(), L"MMMM|WWW", deadline);
+		Ui07Click(*host, dialog->GetButton("apply"), deadline);
+		Require(dialog->IsOpen() && document.SelectedRows() == std::vector<int>({0, 1}) && document.ActiveRow() == 0 &&
+					entries() == original && document.CommittedRevision() == committed && content == 0 &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo && editor.HasDraft() &&
+					editor.GetStartEditor()->GetText() == start && editor.GetEndEditor()->GetText() == end && editor.GetTextEditor()->GetText() == body,
+				"UI07 matching Apply did not select both committed lines while preserving same-active draft, events and global history");
+		record("apply-two-real-matches");
+		auto const applied_revision = document.Revision();
+		Ui07Type(*host, dialog->GetMatchText(), L"unapplied query must not select lines", deadline);
+		Ui07Click(*host, dialog->GetButton("cancel"), deadline);
+		Ui07DrainClose(handle, deadline);
+		queue.Flush();
+		Require(!dialog->IsOpen() && window->GetEnabled() && !editor.CommandsBlocked() && document.Revision() == applied_revision &&
+					document.SelectedRows() == std::vector<int>({0, 1}) && document.ActiveRow() == 0 && entries() == original &&
+					document.CommittedRevision() == committed && content == 0 && document.IsModified() == modified && document.CanUndo() == undo &&
+					document.CanRedo() == redo && editor.HasDraft() && editor.GetStartEditor()->GetText() == start && editor.GetEndEditor()->GetText() == end &&
+					editor.GetTextEditor()->GetText() == body,
+				"UI07 Cancel applied its unsubmitted query or damaged selection, content, draft or history");
+		record("cancel-unapplied-query");
+		restore_values();
+		Ui07Menu(*workspace, *window, *layout, "Subtitle", "tool/line/select", deadline);
+		dialog = editor.GetSelectLinesDialog();
+		Require(dialog && dialog->IsOpen() && FromGac(dialog->GetMatchText()->GetText()) == option_text,
+				"UI07 restored selection preferences did not seed the replacement closed-dialog owner");
+		auto const restored_handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		Ui07Click(*dialog->GetWindow(), dialog->GetButton("cancel"), deadline);
+		Ui07DrainClose(restored_handle, deadline);
+		Require(!dialog->IsOpen() && OPT_GET("Tool/Select Lines/Text")->GetString() == option_text &&
+					OPT_GET("Tool/Select Lines/Match/Case")->GetBool() == option_case &&
+					OPT_GET("Tool/Select Lines/Match/Dialogue")->GetBool() == option_dialogue &&
+					OPT_GET("Tool/Select Lines/Match/Comment")->GetBool() == option_comment,
+				"UI07 closed selection dialog would re-persist temporary test preferences");
+		for (std::size_t index = 0; index < keys.size(); ++index)
+			Require(OPT_GET(std::string("Tool/Select Lines/") + keys[index])->GetInt() == values[index], "UI07 selection group preferences were not restored");
+		editor.DiscardDraft();
+		NativeGridSelectRow(0);
+		Require(entries() == original && document.SelectedRows() == std::vector<int>{0} && document.ActiveRow() == 0 && !editor.HasDraft() &&
+					document.CommittedRevision() == committed && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Capture() == initial_pixels && workspace->Video().IsCurrentFrameDrawn(),
+				"UI07 Select Lines cleanup failed to restore document, draft, history and rendered subtitle state");
+		record("restored");
+		trace.close();
+		Require(static_cast<bool>(trace) && Clock::now() < deadline, "UI07 selection artifact close failed or scenario expired");
+		Pass("WorkspaceUi07SelectLinesNativeSingletonPreservesDraftAndHistory");
+	}
+
+	void Ui07TimingPostProcessorNativeModal() {
+		auto const deadline = Clock::now() + std::chrono::seconds(15);
+		auto const preferences = aegisub::LoadTimingProcessorPreferences(*config::opt);
+		auto restore_preferences = agi::make_scope_exit([&] { aegisub::SaveTimingProcessorPreferences(*config::opt, preferences, true); });
+		auto const shared_revision = document.Revision(), shared_committed = document.CommittedRevision();
+		auto const shared_selected = document.SelectedRows();
+		auto const shared_active = document.ActiveRow(), shared_anchor = document.AnchorRow();
+		auto const shared_modified = document.IsModified(), shared_undo = document.CanUndo(), shared_redo = document.CanRedo();
+		std::vector<std::string> shared_events;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			shared_events.push_back(line.GetEntryData());
+		SubtitleDocument fixture;
+		fixture.Load("workspace.ass");
+		aegisub::gacui::SubtitleLoader fixture_loader;
+		auto fixture_dialogs = std::make_shared<Dialogs>();
+		auto host = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+		host->SetClientSize(Size(1100, 1040));
+		std::vector<std::string> fixture_errors;
+		auto target = std::make_unique<WorkspaceWindow>(*host, fixture, fixture_loader, fixture_dialogs, fixture_dialogs,
+														[&](std::exception_ptr const& error) { fixture_errors.push_back(Describe(error)); });
+		aegisub::gacui::WorkspaceLayout *view = nullptr;
+		std::vector<GuiControl *> pending{host.get()};
+		while (!pending.empty()) {
+			auto *control = pending.back();
+			pending.pop_back();
+			if (auto *candidate = dynamic_cast<aegisub::gacui::WorkspaceLayout *>(control)) {
+				Require(!view, "UI07 local workspace has duplicate compiled layouts");
+				view = candidate;
+			}
+			for (vl::vint index = 0; index < control->GetChildrenCount(); ++index)
+				pending.push_back(control->GetChild(index));
+		}
+		Require(view, "UI07 local workspace did not mount its real compiled menu layout");
+		host->Show();
+		auto until = [&](auto const& done) {
+			while (!done()) {
+				Require(Clock::now() < deadline && GetApplication()->RunOneCycle(), "UI07 local workspace did not finish before its scenario deadline");
+				queue.Flush();
+				aegisub::gacui::smoke::FlushOwnedWindowTasks(*host);
+			}
+			Require(Clock::now() < deadline, "UI07 local workspace exceeded its total scenario deadline");
+		};
+		until([&] { return target->IsAutomationInitialized(); });
+		auto& editor = target->Editor();
+		auto entries = [&] {
+			std::vector<std::string> result;
+			for (auto const& line : fixture.ReadOnlyFile()->Events)
+				result.push_back(line.GetEntryData());
+			return result;
+		};
+		auto const original = entries();
+		auto const revision = fixture.Revision(), committed = fixture.CommittedRevision();
+		auto const selected = fixture.SelectedRows();
+		auto const active = fixture.ActiveRow(), anchor = fixture.AnchorRow();
+		Require(original.size() == 2 && selected == std::vector<int>{0} && active == 0 && !fixture.IsModified() &&
+					!fixture.CanUndo() && !fixture.CanRedo() && !editor.HasDraft(),
+				"UI07 isolated timing fixture did not start with clean two-line history");
+		int content = 0;
+		agi::signal::Connection connection = fixture.AddContentChangedListener([&] { ++content; });
+		std::ofstream trace("ui07-timing-postprocessor.tsv");
+		trace << "phase\trevision\tcommitted\tcontent\tundo\tredo\towner-enabled\tblocked\n";
+		auto record = [&](char const *phase) {
+			trace << phase << '\t' << fixture.Revision() << '\t' << fixture.CommittedRevision() << '\t' << content << '\t'
+				  << fixture.CanUndo() << '\t' << fixture.CanRedo() << '\t' << host->GetEnabled() << '\t' << editor.CommandsBlocked() << '\n';
+		};
+		auto parity = [&](bool selection, bool timing) {
+			target->MediaCommands().RefreshState();
+			for (auto const& state : std::array{std::pair{"tool/line/select", selection}, std::pair{"tool/time/postprocess", timing}}) {
+				auto *item = target->MediaCommands().GetMenuItem(state.first);
+				Require(item && item->GetEnabled() == state.second && editor.QueryCommand(state.first).enabled == state.second,
+						"UI07 native menu guard diverged from its existing registered command");
+			}
+		};
+		auto unchanged = [&] {
+			Require(entries() == original && fixture.Revision() == revision && fixture.CommittedRevision() == committed &&
+						fixture.SelectedRows() == selected && fixture.ActiveRow() == active && fixture.AnchorRow() == anchor &&
+						!fixture.IsModified() && !fixture.CanUndo() && !fixture.CanRedo() && content == 0,
+					"UI07 guarded or cancelled timing interaction changed actual events, selection, revision or clean history");
+		};
+		parity(true, true);
+		editor.GetStartEditor()->SetText(L"invalid timing");
+		Require(editor.HasDraft(), "UI07 invalid timing did not create an editor draft");
+		parity(true, false);
+		Ui07Menu(*target, *host, *view, "Timing", "tool/time/postprocess", deadline, false);
+		Require(!editor.GetTimingProcessorDialog() && editor.GetStartEditor()->GetText() == L"invalid timing", "UI07 invalid-timing menu input opened a dialog or discarded its draft");
+		unchanged();
+		editor.DiscardDraft();
+		Ui07Menu(*target, *host, *view, "View", "app/options", deadline);
+		auto *options = editor.GetPreferencesDialog();
+		Require(options && options->IsOpen() && !host->GetEnabled(), "UI07 competing Preferences modal did not block its actual owner");
+		parity(false, false);
+		Require(editor.ExecuteCommand("tool/line/select") && editor.ExecuteCommand("tool/time/postprocess") &&
+					!editor.GetSelectLinesDialog() && !editor.GetTimingProcessorDialog(),
+				"UI07 another modal admitted selection or timing command reentry");
+		auto const options_handle = windows::GetWindowsForm(options->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		Ui07Click(*options->GetWindow(), options->GetControl("cancel"), deadline);
+		Ui07DrainClose(options_handle, deadline);
+		until([&] { return !options->IsOpen() && !editor.CommandsBlocked(); });
+		unchanged();
+		editor.OpenPath("replacement.ass");
+		Require(fixture_loader.IsLoading(), "UI07 loader fixture did not reserve replacement ownership");
+		parity(false, false);
+		Ui07Menu(*target, *host, *view, "Subtitle", "tool/line/select", deadline, false);
+		Ui07Menu(*target, *host, *view, "Timing", "tool/time/postprocess", deadline, false);
+		Require(!editor.GetSelectLinesDialog() && !editor.GetTimingProcessorDialog(), "UI07 loading guard admitted a native dialog entry");
+		editor.CancelLoad();
+		until([&] { return !fixture_loader.IsLoading(); });
+		unchanged();
+		record("guards-and-cancelled-loader");
+		parity(true, true);
+		Ui07Menu(*target, *host, *view, "Timing", "tool/time/postprocess", deadline);
+		auto *dialog = editor.GetTimingProcessorDialog();
+		Require(dialog && dialog->IsOpen() && !host->GetEnabled() && editor.CommandsBlocked(), "UI07 native Timing menu did not open its existing modal owner");
+		parity(false, false);
+		Require(editor.ExecuteCommand("tool/time/postprocess") && editor.GetTimingProcessorDialog() == dialog,
+				"UI07 open timing modal was replaced by command reentry");
+		auto const cancel_handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		Ui07Click(*dialog->GetWindow(), dialog->GetControl("cancel"), deadline);
+		Ui07DrainClose(cancel_handle, deadline);
+		Require(!dialog->GetWindow()->GetOpening() && dialog->IsOpen() && editor.CommandsBlocked(), "UI07 timing Cancel lost its pending-completion ownership boundary");
+		parity(false, false);
+		Require(editor.ExecuteCommand("tool/time/postprocess") && editor.GetTimingProcessorDialog() == dialog,
+				"UI07 pending modal completion admitted another timing dialog");
+		record("cancel-pending-completion");
+		until([&] { return !dialog->IsOpen() && !editor.CommandsBlocked(); });
+		unchanged();
+		record("cancel-completed-without-mutation");
+		Ui07Menu(*target, *host, *view, "Timing", "tool/time/postprocess", deadline);
+		dialog = editor.GetTimingProcessorDialog();
+		Require(dialog && dialog->IsOpen(), "UI07 second native timing entry did not open after actual completion");
+		for (auto const& setting : std::array{std::pair{"addLeadIn", false}, std::pair{"addLeadOut", true},
+											  std::pair{"adjacent", false}, std::pair{"keyframes", false}, std::pair{"onlySelection", true}}) {
+			auto *check = dynamic_cast<GuiSelectableButton *>(dialog->GetControl(setting.first));
+			Require(check, "UI07 timing dialog did not expose its production settings control");
+			if (check->GetSelected() != setting.second)
+				Ui07Click(*dialog->GetWindow(), check, deadline);
+		}
+		Ui07Click(*dialog->GetWindow(), dialog->GetControl("all"), deadline);
+		auto *lead_out = dynamic_cast<GuiSinglelineTextBox *>(dialog->GetControl("leadOut"));
+		Require(lead_out, "UI07 lead-out field is not a production numeric editor");
+		Ui07Type(*dialog->GetWindow(), lead_out, L"100", deadline);
+		Require(dialog->Settings().lead_out && !dialog->Settings().lead_in && !dialog->Settings().adjacent && !dialog->Settings().keyframes &&
+					dialog->Settings().only_selection && dialog->Settings().milliseconds[1] == 100 && dialog->Settings().styles == std::vector<std::string>{"Default"},
+				"UI07 native settings did not specify the intended selected-line lead-out operation");
+		auto expected = original;
+		auto const timing_position = expected.front().find("0:00:00.99");
+		Require(timing_position != std::string::npos, "UI07 literal source timing fixture changed");
+		expected.front().replace(timing_position, std::string_view("0:00:00.99").size(), "0:00:01.09");
+		auto const accept_handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		Ui07Click(*dialog->GetWindow(), dialog->GetControl("accept"), deadline);
+		Ui07DrainClose(accept_handle, deadline);
+		until([&] { return !dialog->IsOpen() && !editor.CommandsBlocked(); });
+		Require(entries() == expected && fixture.ReadOnlyFile()->Events.front().Start.GetMillisecond() == 0 &&
+					fixture.ReadOnlyFile()->Events.front().End.GetMillisecond() == 1090 && fixture.ReadOnlyFile()->Events.back().Start.GetMillisecond() == 1000 &&
+					fixture.ReadOnlyFile()->Events.back().End.GetMillisecond() == 2800 && fixture.Revision() == revision + 1 &&
+					fixture.CommittedRevision() == committed + 1 && content == 1 && fixture.CanUndo() && !fixture.CanRedo() && fixture.IsModified() &&
+					fixture.SelectedRows() == selected && fixture.ActiveRow() == active && !editor.HasDraft(),
+				"UI07 timing Apply did not produce exactly one literal selected-line transaction with untouched other event data");
+		record("apply-one-literal-timing-transaction");
+		Ui07Menu(*target, *host, *view, "Edit", "edit/undo", deadline);
+		Require(entries() == original && content == 2 && !fixture.CanUndo() && fixture.CanRedo() && !fixture.IsModified() &&
+					fixture.SelectedRows() == selected && fixture.ActiveRow() == active && !editor.HasDraft(),
+				"UI07 one native Undo did not restore all original events and clean history");
+		record("one-undo-restores-original-events");
+		Require(fixture_errors.empty() && !fixture_loader.IsLoading() && !editor.CommandsBlocked() && !dialog->IsOpen(), "UI07 local fixture retained an error, loader or pending modal owner at teardown");
+		connection = {};
+		target.reset();
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*host);
+		queue.Flush();
+		auto const host_handle = windows::GetWindowsForm(host->GetNativeWindow())->GetWindowHandle();
+		host->Close();
+		Ui07DrainClose(host_handle, deadline);
+		host.reset();
+		std::vector<std::string> actual_shared_events;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			actual_shared_events.push_back(line.GetEntryData());
+		Require(actual_shared_events == shared_events && document.Revision() == shared_revision && document.CommittedRevision() == shared_committed &&
+					document.SelectedRows() == shared_selected && document.ActiveRow() == shared_active && document.AnchorRow() == shared_anchor &&
+					document.IsModified() == shared_modified && document.CanUndo() == shared_undo && document.CanRedo() == shared_redo &&
+					Capture() == initial_pixels && workspace->Video().IsCurrentFrameDrawn(),
+				"UI07 isolated timing workflow changed the shared document, complete history branch or rendered subtitle state");
+		trace.close();
+		Require(static_cast<bool>(trace) && Clock::now() < deadline, "UI07 timing artifact close failed or scenario expired");
+		Pass("WorkspaceUi07TimingPostProcessorNativeModalCancelApplyUndo");
 	}
 
 	void NativeEditorMenuClick(char const *menu, EditorAction action) {
@@ -6126,6 +6531,7 @@ class WorkspaceSmoke {
 			CompiledWorkspaceLayout();
 			IndependentNativeSplitters();
 			MinimumWindowStatus();
+			Ui07MenuInventoryAndNoDocumentGuards();
 			MainToolbarInventory();
 			OpenCombinedDocuments();
 			AggregateProjectInputs();
@@ -6146,6 +6552,8 @@ class WorkspaceSmoke {
 			MainToolbarShiftTiming();
 			MainToolbarAlignToVideo();
 			MainMenuRowActions();
+			Ui07SelectLinesNativeSingleton();
+			Ui07TimingPostProcessorNativeModal();
 			EditBoxFontFollowsOptions();
 			TooltipsWrapAndRefitToTheirText();
 			AudioMountEvent();
