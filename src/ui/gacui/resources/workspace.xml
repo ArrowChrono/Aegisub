@@ -662,12 +662,13 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                   </MenuBarButton>
                   <MenuBarButton ref.Name="helpMenu" Text-bind="self.Localize(&quot;Help&quot;)" Alt="H">
                     <att.SubMenu-set>
-                      <MenuItemButton ref.Name="helpItem0" Text-bind="self.Localize(&quot;Contents&quot;)" Alt="C" Enabled="false"/>
-                      <MenuItemButton ref.Name="helpItem1" Text-bind="self.Localize(&quot;Changelog&quot;)" Alt="L" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem0" Text-bind="self.Localize(&quot;Contents&quot;)" Alt="C" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="helpItem1" Text-bind="self.Localize(&quot;Changelog&quot;)" Alt="L" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="helpItem2" Text-bind="self.Localize(&quot;Visual Typesetting&quot;)" Alt="T" AutoSelection="false"/>
                       <MenuSplitter/>
-                      <MenuItemButton ref.Name="helpItem3" Text-bind="self.Localize(&quot;Website&quot;)" Alt="W" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem3" Text-bind="self.Localize(&quot;Website&quot;)" Alt="W" AutoSelection="false"/>
                       <MenuItemButton ref.Name="helpItem4" Text-bind="self.Localize(&quot;Forums&quot;)" Alt="F" Enabled="false"/>
-                      <MenuItemButton ref.Name="helpItem5" Text-bind="self.Localize(&quot;Bug Tracker...&quot;)" Alt="B" Enabled="false"/>
+                      <MenuItemButton ref.Name="helpItem5" Text-bind="self.Localize(&quot;Bug Tracker...&quot;)" Alt="B" AutoSelection="false"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="helpItem7" Text-bind="self.Localize(&quot;Check for Updates...&quot;)" Alt="C" Enabled="false"/>
                       <MenuItemButton ref.Name="helpItem8" Text-bind="self.Localize(&quot;About...&quot;)" Alt="A"/>

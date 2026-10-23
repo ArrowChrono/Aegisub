@@ -113,6 +113,7 @@ if(GTEST_FOUND)
         tests/tests/app_launch_plan.cpp
         tests/tests/fontcollector_cli_encoding.cpp
         tests/tests/headless_service_output.cpp
+        tests/tests/help_urls.cpp
         tests/tests/avisynth_legacy_path.cpp
         tests/tests/avisynth_runtime_policy.cpp
         tests/tests/bgra_transform_test.cpp

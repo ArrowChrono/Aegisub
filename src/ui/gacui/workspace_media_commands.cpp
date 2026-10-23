@@ -8,6 +8,7 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "editor_window.h"
+#include "help_urls.h"
 #include "playback_controller.h"
 #include "options.h"
 #include "single_choice_dialog.h"
@@ -17,8 +18,10 @@
 #include "video_navigation_ops.h"
 #include "video_zoom.h"
 
-#include <GacUI.h>
+#include <GacUI.Windows.h>
+#undef GetMessage
 #include <libaegisub/signal.h>
+#include <shellapi.h>
 
 #include <map>
 #include <charconv>
@@ -34,6 +37,13 @@ namespace {
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
+
+void LaunchExternalUrl(std::string const& url) {
+	auto const wide = vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(url.data()), static_cast<vl::vint>(url.size())));
+	auto const result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.Buffer(), nullptr, nullptr, SW_SHOWNORMAL));
+	if (result <= 32)
+		throw std::runtime_error(FormatTr("Could not open the help page in the default browser (error {}).", result));
+}
 }
 
 class WorkspaceMediaCommands::Impl final {
@@ -46,6 +56,7 @@ class WorkspaceMediaCommands::Impl final {
 	VideoWindow& video;
 	PlaybackController& playback;
 	std::function<void(std::exception_ptr)> report_error;
+	std::function<void(std::string const&)> external_url_launcher = LaunchExternalUrl;
 	std::function<void(bool, bool)> set_display;
 	std::function<std::pair<bool, bool>()> display_state;
 	std::function<void()> automation_refresh;
@@ -317,6 +328,9 @@ class WorkspaceMediaCommands::Impl final {
 				about = std::make_unique<AboutDialog>();
 			about->Show(this->window); }, [] { return true; });
 
+		for (auto const *name : {"help/contents", "help/changelog", "help/video", "help/website", "help/bugs"})
+			BindItem(menu_view.media_items.at(name), name, [this, name] { external_url_launcher(aegisub::help::GlobalUrl(name)); }, [] { return true; });
+
 		struct DisplayMode {
 			char const *command;
 			bool video;
@@ -508,6 +522,9 @@ class WorkspaceMediaCommands::Impl final {
 		return {.exists = true, .enabled = !CommandsBlocked() && command.enabled(), .checked = command.checked && command.checked()};
 	}
 	void SetAutomationRefresh(std::function<void()> refresh) { automation_refresh = std::move(refresh); }
+	void SetExternalUrlLauncher(std::function<void(std::string const&)> launcher) {
+		external_url_launcher = launcher ? std::move(launcher) : LaunchExternalUrl;
+	}
 
 	bool Execute(std::string const& name, bool repeat) {
 		std::function<void()> action;
@@ -588,6 +605,7 @@ void WorkspaceMediaCommands::RefreshState() { impl->RefreshState(); }
 EditorCommandState WorkspaceMediaCommands::QueryCommand(std::string_view name) const { return impl->QueryCommand(name); }
 
 void WorkspaceMediaCommands::SetAutomationRefresh(std::function<void()> refresh) { impl->SetAutomationRefresh(std::move(refresh)); }
+void WorkspaceMediaCommands::SetExternalUrlLauncher(std::function<void(std::string const&)> launcher) { impl->SetExternalUrlLauncher(std::move(launcher)); }
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }
 std::string WorkspaceMediaCommands::KeyboardContext() const { return impl->KeyboardContext(); }
 std::map<std::string, std::string> WorkspaceMediaCommands::GetHotkeyCommandLabels() const { return impl->GetHotkeyCommandLabels(); }

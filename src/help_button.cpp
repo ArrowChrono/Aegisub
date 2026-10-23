@@ -29,7 +29,7 @@
 
 #include "help_button.h"
 
-#include "format.h"
+#include "help_urls.h"
 
 #include <libaegisub/exception.h>
 
@@ -57,7 +57,7 @@ static const char *pages[][2] = {
 	{"Styling Assistant", "Styling_Assistant"},
 	{"Timing Processor", "Timing_Post-Processor"},
 	{"Translation Assistant", "Translation_Assistant"},
-	{"Visual Typesetting", "Visual_Typesetting"},
+	{"Visual Typesetting", aegisub::help::VisualTypesettingPage},
 };
 
 namespace {
@@ -78,10 +78,5 @@ HelpButton::HelpButton(wxWindow *parent, const char *page, wxPoint position, wxS
 }
 
 void HelpButton::OpenPage(const char *pageID) {
-	auto page = url(pageID);
-	auto sep = strchr(page, '#');
-	if (sep)
-		wxLaunchDefaultBrowser(fmt_wx("http://docs.aegisub.org/3.2/%.*s/%s", sep - page, page, sep));
-	else
-		wxLaunchDefaultBrowser(fmt_wx("http://docs.aegisub.org/3.2/%s/", page));
+	wxLaunchDefaultBrowser(wxString::FromUTF8(aegisub::help::ManualPageUrl(url(pageID)).c_str()));
 }

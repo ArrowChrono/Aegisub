@@ -8,6 +8,7 @@
 #include "include/aegisub/audio_player.h"
 #include "include/aegisub/video_provider.h"
 #include "options.h"
+#include "ui/gacui/about_dialog.h"
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
@@ -336,9 +337,10 @@ class ManualTimers final : public UiTimerHost {
 class Clipboard final : public RowClipboard {
 	public:
 	int reads = 0, writes = 0;
+	std::string text = "replacement";
 	aegisub::subtitle_clipboard::Data Read() override {
 		++reads;
-		return {.text = "replacement", .exact = {}, .folds = {}};
+		return {.text = text, .exact = {}, .folds = {}};
 	}
 	void Write(aegisub::subtitle_clipboard::Data const&) override { ++writes; }
 };
@@ -426,6 +428,17 @@ struct DocumentState {
 	int active;
 	bool operator==(DocumentState const&) const = default;
 };
+struct HelpLink {
+	char const *command;
+	wchar_t const *label;
+	char const *url;
+};
+constexpr std::array HelpLinks{
+	HelpLink{.command = "help/contents", .label = L"Contents", .url = "https://mirimirim.github.io/aegisite/docs"},
+	HelpLink{.command = "help/changelog", .label = L"Changelog", .url = "https://mirimirim.github.io/aegisite/changelog/"},
+	HelpLink{.command = "help/video", .label = L"Visual Typesetting", .url = "http://docs.aegisub.org/3.2/Visual_Typesetting/"},
+	HelpLink{.command = "help/website", .label = L"Website", .url = "https://mirimirim.github.io/aegisite"},
+	HelpLink{.command = "help/bugs", .label = L"Bug Tracker...", .url = "https://github.com/AmusementClub/Aegisub/issues"}};
 class MediaSmoke {
 	std::ofstream report{"media-commands-result.txt"};
 	MainQueue queue;
@@ -507,6 +520,11 @@ class MediaSmoke {
 	void NavigationGuards();
 	void DefaultDialogueKeys();
 	void NativeMenus();
+	static void HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true);
+	static void HelpLeaf(GuiWindow& host, WorkspaceMediaCommands& commands, std::string const& command, Clock::time_point deadline);
+	void HelpLeaf(std::string const& command, Clock::time_point deadline);
+	void HelpCommands();
+	void HelpWithoutDocument();
 	void CustomZoomInput();
 	void XmlMediaMenus();
 	void VideoSizingModes();
@@ -1701,6 +1719,271 @@ void MediaSmoke::NavigationGuards() {
 	Pass("MediaVideoNavigationCommandsRespectDraftAndSourceGuards");
 }
 
+void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled) {
+	Require(Clock::now() < deadline && control, "UI09 native target is missing or its total scenario deadline expired");
+	host.ForceCalculateSizeImmediately();
+	smoke::FlushOwnedWindowTasks(host);
+	auto *composition = control->GetBoundsComposition();
+	auto const bounds = composition->GetGlobalBounds();
+	auto const client = host.GetClientSize();
+	auto *native = host.GetNativeWindow();
+	Require(native && native->IsVisible(), "UI09 input host has no visible native window");
+	auto const first = native->Convert(Point(bounds.x1, bounds.y1));
+	auto const last = native->Convert(Point(bounds.x2, bounds.y2));
+	auto const native_client = native->GetClientSize();
+	Require(first.x.value >= 0 && first.y.value >= 0 && last.x.value <= native_client.x.value && last.y.value <= native_client.y.value,
+			"UI09 complete target bounds are clipped by the actual native client");
+	Require(control->GetRelatedControlHost() == &host && control->GetVisible() && control->GetEnabled() == enabled &&
+				bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y,
+			"UI09 native target has the wrong owner, enabled state or complete client bounds");
+	for (auto *parent = composition->GetParent(); parent; parent = parent->GetParent()) {
+		auto const area = parent->GetGlobalBounds();
+		Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2,
+				"UI09 native target is clipped by an ancestor");
+	}
+	smoke::OwnedKeyIo input(host);
+	Click(input, composition);
+	Require(Clock::now() < deadline, "UI09 native input exceeded its original total deadline");
+}
+
+void MediaSmoke::HelpLeaf(GuiWindow& host, WorkspaceMediaCommands& commands, std::string const& command, Clock::time_point deadline) {
+	auto *root = commands.GetHelpMenuButton();
+	HelpClick(host, root, deadline);
+	auto *popup = root->GetToolstripSubMenu();
+	Require(root->GetSubMenuOpening() && popup && popup->GetOpening() && popup->GetNativeWindow() &&
+				popup->GetNativeWindow() != host.GetNativeWindow() && popup->GetNativeWindow()->GetParent() == host.GetNativeWindow(),
+			"UI09 Help menu did not open its distinct native owner popup");
+	auto *leaf = commands.GetMenuItem(command);
+	Require(leaf && leaf->GetRelatedControlHost() == popup, "UI09 command is not bound to its actual Help popup leaf");
+	HelpClick(*popup, leaf, deadline);
+	DrainClose(*popup);
+	Require(!root->GetSubMenuOpening() && !popup->GetOpening() && Clock::now() < deadline,
+			"UI09 Help leaf did not finish its real popup close within the scenario deadline");
+}
+
+void MediaSmoke::HelpLeaf(std::string const& command, Clock::time_point deadline) {
+	HelpLeaf(*window, Commands(), command, deadline);
+}
+
+void MediaSmoke::HelpCommands() {
+	auto const deadline = Clock::now() + std::chrono::seconds(15);
+	auto const previous_clipboard_text = clipboard->text;
+	clipboard->text = "first replacement\nsecond replacement";
+	auto restore_clipboard = agi::make_scope_exit([&] { clipboard->text = previous_clipboard_text; });
+	Reset(false, false, true);
+	document.Load("editor-menu.ass");
+	Require(document.RowCount() == 3 && document.ApplyVisualSelection({0, 2}, 0), "UI09 multilingual multi-row selection fixture was not established");
+	OpenVideo(deadline);
+	OpenAudio(deadline);
+	Editor().GetTextEditor()->SetText(LR"({\alpha&HFF&}draft body)");
+	document.EndTextEdit();
+	Require(document.ApplyText("UI09 redo branch"), "UI09 could not establish a separate redo transaction");
+	document.EndTextEdit();
+	Require(document.Undo(), "UI09 could not retain an undo and redo history branch");
+	Draft();
+	WaitFrame(Video().Snapshot().requested_frame, deadline);
+	Draw(Video().Snapshot().displayed_frame);
+	Require(document.CanUndo() && document.CanRedo() && Editor().HasDraft(), "UI09 fixture lacks simultaneous undo, redo and an unapplied timing draft");
+	std::ofstream defaults_file("help-default-hotkeys.json");
+	defaults_file << EditorHotkeyDefaults();
+	defaults_file.close();
+	Require(static_cast<bool>(defaults_file), "UI09 could not write the real shared hotkey defaults");
+	auto defaults = LoadEditorHotkeys("help-default-hotkeys.json", *config::opt);
+	hotkeys->SetHotkeyMap(defaults->GetHotkeyMap());
+	Require(hotkeys->ScanExact("Default", "F1") == "help/contents", "UI09 did not install the real shared Default F1 binding");
+	std::vector<std::string> launched;
+	Commands().SetExternalUrlLauncher([&](std::string const& url) { launched.push_back(url); });
+	auto restore_launcher = agi::make_scope_exit([&] { Commands().SetExternalUrlLauncher({}); });
+	auto event_data = [&] {
+		std::vector<std::tuple<int, std::string, std::vector<uint32_t>>> result;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			result.emplace_back(line.Id, line.GetEntryData(), line.ExtradataIds.get());
+		return result;
+	};
+	auto const events = event_data();
+	auto const before = State();
+	auto const committed = document.CommittedRevision();
+	auto const path = document.Path();
+	auto const anchor = document.AnchorRow();
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto const video = Video().Snapshot();
+	auto const audio = Audio().Snapshot();
+	auto const surface = Video().DebugSurfaceSnapshot();
+	auto const starts = player->Starts();
+	auto const calls = decode->Calls();
+	std::ofstream evidence("help-commands.tsv");
+	evidence << "stage\tcommand\tlabel\turl\tlaunch_count\trevision\tcommitted_revision\tactive_id\tselected_count\tundo\tredo\tvideo_generation\taudio_generation\n";
+	auto unchanged = [&](char const *stage) {
+		CheckDraft(before);
+		Require(event_data() == events && document.CommittedRevision() == committed && document.Path() == path && document.AnchorRow() == anchor &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
+				"UI09 Help action changed complete Events, committed history, document identity or selection anchor");
+		auto const& actual_video = Video().Snapshot();
+		auto const& actual_audio = Audio().Snapshot();
+		auto const actual_surface = Video().DebugSurfaceSnapshot();
+		Require(actual_video.loaded && !actual_video.opening && !actual_video.frame_pending && !actual_video.subtitles_pending &&
+					actual_video.path == video.path && actual_video.source_generation == video.source_generation && actual_video.open_revision == video.open_revision &&
+					actual_video.requested_frame == video.requested_frame && actual_video.displayed_frame == video.displayed_frame && actual_video.frame_revision == video.frame_revision &&
+					actual_video.subtitle_renderer_revision == video.subtitle_renderer_revision && actual_surface.drawn_frame_number == surface.drawn_frame_number &&
+					actual_surface.upload_revision == surface.upload_revision && actual_surface.drawn_revision == surface.drawn_revision && Video().IsCurrentFrameDrawn() &&
+					actual_audio.loaded && !actual_audio.opening && !actual_audio.starting && !actual_audio.stopping && !actual_audio.playing &&
+					actual_audio.path == audio.path && actual_audio.source_generation == audio.source_generation && actual_audio.open_revision == audio.open_revision &&
+					actual_audio.playback_id == audio.playback_id && actual_audio.current_sample == audio.current_sample && actual_audio.range_start_sample == audio.range_start_sample &&
+					actual_audio.range_end_sample == audio.range_end_sample && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped &&
+					player->Starts() == starts && decode->Calls() == calls,
+				"UI09 Help action changed accepted/drawn media identity, playback state or performed media work");
+		evidence << stage << "\t-\t-\t-\t" << launched.size() << '\t' << document.Revision() << '\t' << committed << '\t' << document.ActiveLine()->Id
+				 << '\t' << document.SelectedRows().size() << '\t' << undo << '\t' << redo << '\t' << actual_video.source_generation << '\t' << actual_audio.source_generation << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "UI09 evidence failed or the original scenario deadline expired");
+	};
+	auto *root = Commands().GetHelpMenuButton();
+	HelpClick(*window, root, deadline);
+	auto *popup = root->GetToolstripSubMenu();
+	Require(root->GetSubMenuOpening() && popup && popup->GetOpening(), "UI09 Help inventory has no real open popup");
+	std::vector<vl::WString> order;
+	for (auto *control : popup->GetToolstripItems()) {
+		auto *item = dynamic_cast<GuiToolstripButton *>(control);
+		order.emplace_back(item ? item->GetText() : L"|");
+	}
+	Require(order == std::vector<vl::WString>{L"Contents", L"Changelog", L"Visual Typesetting", L"|", L"Website", L"Forums", L"Bug Tracker...", L"|", L"Check for Updates...", L"About...", L"Log window"},
+			"UI09 Help popup changed exact leaf order, labels or separators");
+	auto const captions = Commands().GetHotkeyCommandLabels();
+	for (auto const& link : HelpLinks) {
+		auto *item = Commands().GetMenuItem(link.command);
+		auto const state = Commands().QueryCommand(link.command);
+		Require(item && item->GetRelatedControlHost() == popup && item->GetEnabled() && item->GetText() == link.label &&
+					state.exists && state.enabled && captions.at(link.command) == FromGac(link.label),
+				"UI09 Help command lost its exact native leaf, enabled query, label or command caption");
+	}
+	for (auto *control : popup->GetToolstripItems()) {
+		auto *item = dynamic_cast<GuiToolstripButton *>(control);
+		if (item && (item->GetText() == L"Forums" || item->GetText() == L"Check for Updates...")) {
+			HelpClick(*popup, item, deadline, false);
+			Require(root->GetSubMenuOpening() && launched.empty(), "UI09 unavailable Help operation closed its popup or launched a URL");
+		}
+	}
+	smoke::CaptureWindow(*popup, "help-default-menu.bmp");
+	root->SetSubMenuOpening(false);
+	DrainClose(*popup);
+	for (auto const& link : HelpLinks) {
+		auto const count = launched.size();
+		HelpLeaf(link.command, deadline);
+		Require(launched.size() == count + 1 && launched.back() == link.url && Editor().GetStatusLabel(2)->GetText() == link.label,
+				"UI09 native Help leaf did not launch its one exact URL or publish its exact command caption");
+		evidence << "native-leaf\t" << link.command << '\t' << FromGac(link.label) << '\t' << launched.back() << '\t' << launched.size() << '\n';
+		unchanged("native-leaf");
+	}
+	Focus(Editor().GetGrid());
+	auto const prior_manager_calls = previous->calls;
+	auto const before_f1 = launched.size();
+	Key(L"!KeyPress:F1");
+	Require(launched.size() == before_f1 + 1 && launched.back() == "https://mirimirim.github.io/aegisite/docs" && previous->calls == prior_manager_calls &&
+				Editor().GetStatusLabel(2)->GetText() == L"Contents",
+			"UI09 real Default F1 did not route once to Contents before the previous manager");
+	unchanged("native-default-f1");
+	Pass("MediaUi09NativeHelpUrlsAndDefaultF1PreserveDraftHistoryAndMedia");
+	auto const accepted = launched;
+	for (auto const& link : HelpLinks)
+		Require(Commands().Execute(link.command, true), "UI09 repeat of a known Help command was not consumed");
+	Require(Direct(VKEY::KEY_F1, false, false, true) && launched == accepted && previous->calls == prior_manager_calls,
+			"UI09 repeated F1 leaked to the previous manager or relaunched external Help");
+	unchanged("repeat-consumed");
+	auto blocked = [&](char const *stage) {
+		for (auto const& link : HelpLinks) {
+			auto const state = Commands().QueryCommand(link.command);
+			Require(state.exists && !state.enabled && Commands().Execute(link.command), "UI09 modal authority did not disable and consume a known Help command");
+		}
+		Require(Direct(VKEY::KEY_F1) && launched == accepted && previous->calls == prior_manager_calls, "UI09 modal Help dispatch launched or fell through");
+		unchanged(stage);
+	};
+	HelpLeaf("app/about", deadline);
+	auto *about = Commands().GetAboutDialog();
+	Require(about && about->IsOpen() && !window->GetEnabled() && about->GetWindow()->GetNativeWindow()->GetParent() == window->GetNativeWindow(),
+			"UI09 About did not acquire the real native modal owner");
+	blocked("about-owned");
+	HelpClick(*about->GetWindow(), about->GetAcceptButton(), deadline);
+	DrainClose(*about->GetWindow());
+	smoke::FlushOwnedWindowTasks(*window);
+	Require(!about->IsOpen() && window->GetEnabled(), "UI09 About completion did not release its owner");
+	Focus(Editor().GetGrid());
+	Require(Editor().ExecuteCommand("edit/line/paste/over"), "UI09 could not open the existing Paste Over modal");
+	auto *modal = Editor().GetPasteOverDialog();
+	Require(modal && modal->IsOpen() && !window->GetEnabled() && Editor().CommandsBlocked(), "UI09 editor modal did not acquire its owner");
+	blocked("editor-modal-owned");
+	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
+	DrainClose(*modal->GetWindow());
+	Require(modal->IsOpen() && window->GetEnabled() && Editor().CommandsBlocked(), "UI09 editor modal did not retain pending completion authority");
+	blocked("editor-modal-pending");
+	queue.Flush();
+	Require(!modal->IsOpen() && !Editor().CommandsBlocked(), "UI09 editor modal completion did not retire");
+	unchanged("modal-retired");
+	auto const errors_before = errors.size();
+	std::vector<std::string> failed_attempts;
+	Commands().SetExternalUrlLauncher([&](std::string const& url) {
+		failed_attempts.push_back(url);
+		throw std::runtime_error("Controlled UI09 URL launcher failure");
+	});
+	HelpLeaf("help/bugs", deadline);
+	Require(failed_attempts == std::vector<std::string>{"https://github.com/AmusementClub/Aegisub/issues"} && launched == accepted &&
+				errors.size() == errors_before + 1 && errors.back() == phase + ": Controlled UI09 URL launcher failure",
+			"UI09 launcher failure was retried, escaped the existing error sink or lost its exact attempted URL");
+	unchanged("launcher-error-reported");
+	evidence << "reported-error\thelp/bugs\tBug Tracker...\t" << failed_attempts.front() << '\t' << errors.back() << '\n';
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "UI09 evidence close or total scenario deadline failed");
+	errors.pop_back();
+	Pass("MediaUi09HelpRepeatModalPendingAndLauncherErrorsPreserveState");
+}
+
+void MediaSmoke::HelpWithoutDocument() {
+	auto const deadline = Clock::now() + std::chrono::seconds(15);
+	SubtitleDocument local_document;
+	SubtitleLoader local_loader;
+	auto local_player = std::make_shared<PlayerControl>();
+	auto local_decode = std::make_shared<DecodeControl>();
+	std::vector<std::string> launched;
+	auto local_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+	local_window->SetClientSize(Size(1100, 1040));
+	auto local_workspace = std::make_unique<WorkspaceWindow>(*local_window, local_document, local_loader, dialogs, dialogs, [this](auto const& error) { errors.push_back(phase + ": " + Describe(error)); }, [](auto const&, auto, auto&, auto const&) { return std::make_unique<SilentSource>(); }, [control = local_player](agi::AudioProvider *provider) { return std::make_unique<SilentPlayer>(provider, control); }, [control = local_decode](auto const&, auto, auto const&) { return std::make_unique<ColoredVideo>(control); }, PlaybackClock{}, std::make_shared<ManualTimers>(), clipboard, hotkeys);
+	auto destroy_workspace = agi::make_scope_exit([&] {
+		local_loader.CancelAndWait();
+		local_workspace.reset();
+		queue.Flush();
+		local_window.reset();
+	});
+	local_window->ShowDeactivated();
+	local_window->ForceCalculateSizeImmediately();
+	auto& local_commands = local_workspace->MediaCommands();
+	auto& local_editor = local_workspace->Editor();
+	auto& local_video = local_workspace->Video();
+	auto& local_audio = local_workspace->Audio();
+	Require(!local_document.HasDocument() && local_document.RowCount() == 0 && !local_document.ActiveLine() && local_document.SelectedRows().empty(), "UI09 no-document fixture retained subtitle state");
+	auto const revision = local_document.Revision(), committed = local_document.CommittedRevision();
+	local_commands.SetExternalUrlLauncher([&](std::string const& url) { launched.push_back(url); });
+	auto restore_launcher = agi::make_scope_exit([&] { local_commands.SetExternalUrlLauncher({}); });
+	std::ofstream evidence("help-no-document.tsv");
+	evidence << "command\turl\tlaunch_count\trevision\tcommitted_revision\n";
+	for (auto const& link : HelpLinks) {
+		auto const state = local_commands.QueryCommand(link.command);
+		Require(state.exists && state.enabled, "UI09 external Help incorrectly requires a loaded subtitle document");
+		auto const count = launched.size();
+		HelpLeaf(*local_window, local_commands, link.command, deadline);
+		Require(launched.size() == count + 1 && launched.back() == link.url && local_editor.GetStatusLabel(2)->GetText() == link.label &&
+					!local_document.HasDocument() && local_document.RowCount() == 0 && !local_document.ActiveLine() && local_document.SelectedRows().empty() &&
+					local_document.Revision() == revision && local_document.CommittedRevision() == committed && !local_document.CanUndo() && !local_document.CanRedo() &&
+					!local_document.IsModified() && !local_editor.HasDraft() && !local_video.Snapshot().loaded && !local_audio.Snapshot().loaded &&
+					local_player->Starts().empty() && local_decode->Calls().empty(),
+				"UI09 no-document native Help launch mutated empty document/history/media or launched the wrong number or URL");
+		evidence << link.command << '\t' << launched.back() << '\t' << launched.size() << '\t' << revision << '\t' << committed << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "UI09 no-document evidence or original total deadline failed");
+	}
+	evidence.close();
+	Require(static_cast<bool>(evidence), "UI09 no-document evidence could not close");
+	Pass("MediaUi09NativeHelpRemainsAvailableWithoutDocument");
+}
+
 void MediaSmoke::NativeMenus() {
 	Reset(false, false);
 	queue.Until([&] {
@@ -1760,7 +2043,7 @@ void MediaSmoke::NativeMenus() {
 	auto *help_popup = help->GetToolstripSubMenu();
 	Require(help->GetSubMenuOpening() && help_popup->GetOpening(), "Native Help click failed to open its owned popup");
 	help_popup->ForceCalculateSizeImmediately();
-	std::array help_labels{L"Contents", L"Changelog", L"Website", L"Forums", L"Bug Tracker...",
+	std::array help_labels{L"Contents", L"Changelog", L"Visual Typesetting", L"Website", L"Forums", L"Bug Tracker...",
 						   L"Check for Updates...", L"About...", L"Log window"};
 	std::size_t help_index = 0;
 	smoke::OwnedKeyIo help_io(*help_popup);
@@ -1780,12 +2063,17 @@ void MediaSmoke::NativeMenus() {
 					"Help Log window lost its bound, enabled editor command");
 			continue;
 		}
+		auto link = std::ranges::find_if(HelpLinks, [item](auto const& value) { return item->GetText() == value.label; });
+		if (link != HelpLinks.end()) {
+			Require(item == Commands().GetMenuItem(link->command) && item->GetEnabled(), "Help external URL lost its bound, enabled workspace command");
+			continue;
+		}
 		Require(!item->GetEnabled(), "Help menu enabled an unavailable operation");
 		Click(help_io, item->GetBoundsComposition());
 		Require(State() == before_unimplemented && help->GetSubMenuOpening(),
 				"Unavailable Help operation mutated the document or dismissed the popup");
 	}
-	Require(help_index == help_labels.size(), "Help menu did not contain all eight wx operations");
+	Require(help_index == help_labels.size(), "Help menu did not contain all nine declared operations");
 	help->SetSubMenuOpening(false);
 	DrainClose(*help_popup);
 	OpenMenu(true);
@@ -3968,6 +4256,10 @@ void MediaSmoke::Run() {
 			DefaultDialogueKeys();
 			phase = "native menus/live state";
 			NativeMenus();
+			phase = "UI09 native Help links and authority";
+			HelpCommands();
+			phase = "UI09 Help without document";
+			HelpWithoutDocument();
 			phase = "custom Video zoom input";
 			CustomZoomInput();
 			phase = "XML media menu leaves";
