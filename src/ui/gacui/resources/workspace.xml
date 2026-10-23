@@ -1864,14 +1864,26 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                     <Button ref.Name="editStyleEdit" Text-bind="self.Localize(&quot;Edit&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:40 y:24"/></Button>
                                   </Cell>
                                   <Cell Site="row:0 column:3">
-                                    <SinglelineTextBox ref.Name="editActor" AcceptTabInput="false">
+                                    <ComboBox ref.Name="editActorCombo" IgnoreChildControlMouseEvents="true">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:150 y:24"/>
-                                    </SinglelineTextBox>
+                                      <SinglelineTextBox ref.Name="editActor" AcceptTabInput="false">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                      </SinglelineTextBox>
+                                      <att.ListControl>
+                                        <TextList ref.Name="editActorItems" MultiSelect="false"/>
+                                      </att.ListControl>
+                                    </ComboBox>
                                   </Cell>
                                   <Cell Site="row:0 column:4">
-                                    <SinglelineTextBox ref.Name="editEffect" AcceptTabInput="false">
+                                    <ComboBox ref.Name="editEffectCombo" IgnoreChildControlMouseEvents="true">
                                       <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:150 y:24"/>
-                                    </SinglelineTextBox>
+                                      <SinglelineTextBox ref.Name="editEffect" AcceptTabInput="false">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                                      </SinglelineTextBox>
+                                      <att.ListControl>
+                                        <TextList ref.Name="editEffectItems" MultiSelect="false"/>
+                                      </att.ListControl>
+                                    </ComboBox>
                                   </Cell>
                                   <Cell Site="row:0 column:5">
                                     <Label ref.Name="editCharCount">

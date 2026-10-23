@@ -4103,6 +4103,205 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Require(args.handled, "A dialogue metadata field ignored its Return key");
 	}
 
+	static std::vector<std::string> MetadataChoices(GuiComboBoxListControl *combo) {
+		Require(combo != nullptr, "The document metadata combo is absent");
+		std::vector<std::string> values;
+		auto *items = combo->GetItemProvider();
+		values.reserve(static_cast<std::size_t>(items->Count()));
+		for (vl::vint index = 0; index < items->Count(); ++index)
+			values.push_back(FromGac(items->GetTextValue(index)));
+		return values;
+	}
+
+	void EditorActorEffectChoicesTrackWholeDocumentAndHistory() {
+		{
+			std::ofstream out("actor-effect.ass", std::ios::binary);
+			out << "[Script Info]\nScriptType: v4.00+\n[Events]\n";
+			for (int row = 0; row < 200; ++row) {
+				auto actor = row == 1 ? "語り手 🌏" : row == 2 || row == 3 ? "Alice"
+												  : row == 198             ? "alice"
+												  : row == 199             ? "آخر"
+																		   : "";
+				auto effect = row == 1 || row == 3 ? "scroll up" : row == 2 ? "効果 é🌏"
+															   : row == 199 ? "遠い効果"
+																			: "";
+				out << (row == 1 ? "Comment: " : "Dialogue: ") << "0,0:00:01.00,0:00:02.00,Default," << actor << ",0000,0000,0000," << effect << ",row-" << row << '\n';
+			}
+			Require(static_cast<bool>(out), "Could not create the document metadata choices fixture");
+		}
+		ui_document.Load("actor-effect.ass");
+		Require(ui_document.ApplyVisualSelection({0, 1, 2}, 0) && ui_document.ApplyFold(aegisub::gacui::SubtitleFoldAction::Create), "Cannot fold the metadata candidate source rows");
+		Require(ui_document.ApplyVisualSelection({0, 198}, 0), "Cannot select separated metadata targets");
+		editor->RefreshAfterVideoAlignment(true);
+		auto *actor = editor->GetActorEditor();
+		auto *effect = editor->GetEffectEditor();
+		auto *actor_combo = editor->GetActorCombo();
+		auto *effect_combo = editor->GetEffectCombo();
+		std::vector<std::string> const actors{"語り手 🌏", "Alice", "alice", "آخر"};
+		std::vector<std::string> const effects{"scroll up", "効果 é🌏", "遠い効果"};
+		Require(ui_document.SourceToDisplayRow(1) < 0 && ui_document.SourceToDisplayRow(2) < 0 && MetadataChoices(actor_combo) == actors && MetadataChoices(effect_combo) == effects,
+				"Choices did not include exact distinct nonempty values from folded, comment and offscreen source rows");
+		std::vector<std::string> before;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events) before.push_back(line.GetEntryData());
+		auto const revision = ui_document.Revision();
+		editor->GetLayerEditor()->LoadTextAndClearUndoRedo(L"7");
+		actor_combo->SetSelectedIndex(0);
+		effect_combo->SetSelectedIndex(1);
+		Require(actor->GetText() == ToGac("語り手 🌏") && effect->GetText() == ToGac("効果 é🌏") && ui_document.Revision() == revision && ui_document.ActiveLine()->Actor.get().empty() && ui_document.ActiveLine()->Layer == 0 && editor->GetLayerEditor()->GetText() == L"7",
+				"Choosing document values bypassed the visible metadata draft contract");
+		actor->LoadTextAndClearUndoRedo(ToGac("自由な演者 😀"));
+		effect->LoadTextAndClearUndoRedo(ToGac("自由な効果 Ω"));
+		PressReturn(actor);
+		std::vector<std::string> committed;
+		int row = 0;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events) {
+			committed.push_back(line.GetEntryData());
+			if (row == 0 || row == 198)
+				Require(line.Actor.get() == "自由な演者 😀" && line.Effect.get() == "自由な効果 Ω" && line.Layer == 7, "Enter did not apply the exact free metadata to every selected row");
+			else
+				Require(line.GetEntryData() == before[row], "Metadata commit changed an unselected source row");
+			++row;
+		}
+		Require(MetadataChoices(actor_combo) == std::vector<std::string>{"自由な演者 😀", "語り手 🌏", "Alice", "آخر"} && MetadataChoices(effect_combo) == std::vector<std::string>{"自由な効果 Ω", "scroll up", "効果 é🌏", "遠い効果"} && actor->GetText() == ToGac(ui_document.ActiveLine()->Actor.get()) && effect->GetText() == ToGac(ui_document.ActiveLine()->Effect.get()),
+				"Committed choices retained a removed value or omitted the free input");
+		Click(EditorAction::Undo);
+		row = 0;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events) Require(line.GetEntryData() == before[row++], "One Undo did not restore all selected metadata values and unrelated fields");
+		Require(MetadataChoices(actor_combo) == actors && MetadataChoices(effect_combo) == effects && actor->GetText().Length() == 0 && effect->GetText().Length() == 0 && ui_document.SelectedRows() == std::vector<int>({0, 198}) && ui_document.ActiveRow() == 0,
+				"Undo did not restore document choices, active projection and selected identities");
+		Click(EditorAction::Redo);
+		row = 0;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events) Require(line.GetEntryData() == committed[row++], "One Redo did not restore the complete metadata transaction");
+		Require(actor->GetText() == ToGac("自由な演者 😀") && effect->GetText() == ToGac("自由な効果 Ω") && MetadataChoices(actor_combo).front() == "自由な演者 😀", "Redo did not refresh exact metadata controls and choices");
+		Pass("EditorActorEffectChoicesTrackWholeDocumentAndHistory");
+	}
+
+	void EditorActorEffectChoicesPreserveDraftSelectionAndRebind() {
+		auto *actor = editor->GetActorEditor();
+		auto *effect = editor->GetEffectEditor();
+		auto *actor_combo = editor->GetActorCombo();
+		auto *effect_combo = editor->GetEffectCombo();
+		actor->LoadTextAndClearUndoRedo(ToGac("保留 draft 😀"));
+		effect->LoadTextAndClearUndoRedo(ToGac("保留 effect é"));
+		Require(ui_document.RunAutomation(ui_document.Revision(), [](AssFile& file) { file.Events.back().Actor = "更新された候補"; file.Events.back().Effect = "更新された効果"; file.Commit("metadata choices fixture", AssFile::COMMIT_DIAG_META); }), "Cannot update an unrelated metadata candidate");
+		Require(actor->GetText() == ToGac("保留 draft 😀") && effect->GetText() == ToGac("保留 effect é") && MetadataChoices(actor_combo).back() == "更新された候補" && MetadataChoices(effect_combo).back() == "更新された効果",
+				"Content-driven candidate refresh overwrote an uncommitted draft or retained stale choices");
+		actor_combo->SetSelectedIndex(1);
+		actor->LoadTextAndClearUndoRedo(ToGac("typed after choice"));
+		GuiItemMouseEventArgs pick(actor_combo->GetContainedListControl()->GetBoundsComposition());
+		pick.itemIndex = 1;
+		pick.left = true;
+		actor_combo->GetContainedListControl()->ItemLeftButtonDown.Execute(pick);
+		Require(actor->GetText() == ToGac("語り手 🌏") && effect->GetText() == ToGac("保留 effect é"), "Reselecting the same suggestion failed to replace only its own draft");
+		actor->LoadTextAndClearUndoRedo(ToGac("typed before keyboard choice"));
+		auto const before_choose = ui_document.Revision();
+		auto const before_committed = ui_document.CommittedRevision();
+		auto const before_undo = ui_document.CanUndo(), before_redo = ui_document.CanRedo();
+		auto *native = window->GetNativeWindow();
+		bool return_handled = false, return_source_is_combo = false;
+		std::ofstream observation("actor-effect-keyboard.tsv", std::ios::binary);
+		observation << "phase\tactor\teffect\tcombo_index\tlist_index\tmenu_open\trevision\tcommitted_revision\tcan_undo\tcan_redo\tfocus_is_combo\tfocus_is_text\treturn_handled\treturn_source_is_combo\n";
+		auto observe = [&](std::string_view phase) {
+			observation << phase << '\t' << FromGac(actor->GetText()) << '\t' << FromGac(effect->GetText()) << '\t'
+						<< actor_combo->GetSelectedIndex() << '\t' << actor_combo->GetContainedListControl()->GetSelectedItemIndex() << '\t' << actor_combo->GetSubMenuOpening() << '\t'
+						<< ui_document.Revision() << '\t' << ui_document.CommittedRevision() << '\t' << ui_document.CanUndo() << '\t' << ui_document.CanRedo() << '\t'
+						<< (window->GetGraphicsHost()->GetFocusedComposition() == actor_combo->GetFocusableComposition()) << '\t'
+						<< (window->GetGraphicsHost()->GetFocusedComposition() == actor->GetFocusableComposition()) << '\t' << return_handled << '\t' << return_source_is_combo << '\n'
+						<< std::flush;
+			Require(static_cast<bool>(observation), "Could not record metadata keyboard observation");
+		};
+		auto& key_down = actor_combo->GetBoundsComposition()->GetEventReceiver()->keyDown;
+		auto observe_key = key_down.AttachLambda([&](auto *, GuiKeyEventArgs& args) {
+			if (args.code == VKEY::KEY_RETURN) {
+				return_handled = args.handled;
+				return_source_is_combo = args.eventSource == actor_combo->GetFocusableComposition();
+				observe("stock-return");
+			}
+		});
+		auto detach_observer = agi::make_scope_exit([&] { key_down.Detach(observe_key); });
+		aegisub::gacui::smoke::OwnedKeyIo io(*window);
+		auto finish_choice_close = [&] {
+			auto *popup = actor_combo->GetSubMenu();
+			auto handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Metadata popup close exceeded its finite dispatch bound");
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			Require(!actor_combo->GetSubMenuOpening() && !popup->GetOpening(), "Metadata popup did not finish its actual native close transaction");
+		};
+		finish_choice_close();
+		auto open_choices = [&] {
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			Require(!actor_combo->GetSubMenuOpening() && window->GetNativeWindow() == native && window->GetGraphicsHost()->SetFocus(actor->GetFocusableComposition()), "Cannot prepare the real metadata dropdown input owner");
+			auto *host = actor_combo->GetSubMenuHost();
+			auto bounds = host->GetBoundsComposition()->GetGlobalBounds();
+			if (host == actor_combo)
+				bounds.x1 = std::max(bounds.x1, actor->GetBoundsComposition()->GetGlobalBounds().x2);
+			Require(bounds.Width() > 0 && bounds.Height() > 0, "The metadata dropdown has no exposed arrow allocation");
+			Point point((bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2);
+			for (GuiGraphicsComposition *ancestor = host->GetBoundsComposition(); ancestor; ancestor = ancestor->GetParent()) {
+				auto clip = ancestor->GetGlobalBounds();
+				Require(point.x >= clip.x1 && point.y >= clip.y1 && point.x < clip.x2 && point.y < clip.y2, "The metadata arrow is clipped by its actual ancestor allocation");
+			}
+			auto device = native->Convert(point);
+			auto client = native->GetClientSize();
+			Require(device.x >= 0 && device.y >= 0 && device.x < client.x && device.y < client.y, "The metadata arrow lies outside its actual native client");
+			io.Run(vl::WString(L"!LeftClick:") + vl::itow(point.x) + L"," + vl::itow(point.y));
+			auto *popup = actor_combo->GetSubMenu();
+			popup->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*popup);
+			observe("arrow-opened");
+			Require(actor_combo->GetSubMenuOpening() && popup->GetOpening() && popup->GetNativeWindow() && window->GetNativeWindow() == native && window->GetGraphicsHost()->GetFocusedComposition() == actor_combo->GetFocusableComposition(), "Native arrow input did not open the dropdown with its actual combo focus owner");
+			auto list = actor_combo->GetContainedListControl()->GetBoundsComposition()->GetGlobalBounds();
+			auto top_left = popup->GetNativeWindow()->Convert(Point(list.x1, list.y1));
+			auto bottom_right = popup->GetNativeWindow()->Convert(Point(list.x2, list.y2));
+			auto popup_client = popup->GetNativeWindow()->GetClientSize();
+			Require(list.Width() > 0 && list.Height() > 0 && top_left.x >= 0 && top_left.y >= 0 && bottom_right.x <= popup_client.x && bottom_right.y <= popup_client.y, "The actual metadata list is not fully allocated inside its native popup client");
+			Require(actor_combo->GetContainedListControl()->GetSelectedItemIndex() == -1, "Opening free input retained a stale selected suggestion");
+		};
+		open_choices();
+		io.Run(L"!KeyPress:Home");
+		observe("after-home");
+		Require(actor_combo->GetContainedListControl()->GetSelectedItemIndex() == 0 && actor->GetText() == ToGac("typed before keyboard choice"), "Stock Home did not select the first suggestion while preserving its draft");
+		io.Run(L"!KeyPress:Down");
+		observe("before-accept");
+		Require(actor_combo->GetContainedListControl()->GetSelectedItemIndex() == 1 && actor->GetText() == ToGac("typed before keyboard choice"), "Stock dropdown navigation changed the draft instead of its highlighted suggestion");
+		io.Run(L"!KeyPress:Enter");
+		finish_choice_close();
+		observe("after-accept");
+		Require(return_handled && return_source_is_combo && actor->GetText() == ToGac("語り手 🌏") && effect->GetText() == ToGac("保留 effect é") && ui_document.Revision() == before_choose, "Keyboard reselect of the same suggestion lost its draft or committed metadata");
+		Require(!actor_combo->GetSubMenuOpening() && ui_document.CommittedRevision() == before_committed && ui_document.CanUndo() == before_undo && ui_document.CanRedo() == before_redo, "Suggestion acceptance did not close its popup or changed subtitle history");
+		actor->LoadTextAndClearUndoRedo(ToGac("unmatched draft Ω"));
+		return_handled = return_source_is_combo = false;
+		open_choices();
+		io.Run(L"!KeyPress:Enter");
+		finish_choice_close();
+		observe("after-unmatched-accept");
+		Require(return_handled && return_source_is_combo && !actor_combo->GetSubMenuOpening() && actor->GetText() == ToGac("unmatched draft Ω") && effect->GetText() == ToGac("保留 effect é") && ui_document.Revision() == before_choose && ui_document.CommittedRevision() == before_committed && ui_document.CanUndo() == before_undo && ui_document.CanRedo() == before_redo, "Return without a highlighted suggestion changed a draft or committed metadata");
+		actor->LoadTextAndClearUndoRedo(L"");
+		effect->LoadTextAndClearUndoRedo(L"");
+		PressReturn(effect);
+		Require(ui_document.ActiveLine()->Actor.get().empty() && ui_document.ActiveLine()->Effect.get().empty() && actor->GetText() == ToGac(ui_document.ActiveLine()->Actor.get()) && effect->GetText() == ToGac(ui_document.ActiveLine()->Effect.get()) && MetadataChoices(actor_combo) == std::vector<std::string>{"語り手 🌏", "Alice", "更新された候補"}, "Empty free input did not clear selected metadata or left an empty/obsolete suggestion");
+		Require(ui_document.ApplyVisualSelection({199}, 199), "Cannot move to the offscreen metadata source row");
+		editor->RefreshAfterVideoAlignment(true);
+		Require(actor->GetText() == ToGac("更新された候補") && effect->GetText() == ToGac("更新された効果"), "Changing active row did not project its metadata values");
+		{
+			std::ofstream out("actor-effect-rebound.ass", std::ios::binary);
+			out << "[Script Info]\nScriptType: v4.00+\n[Events]\nDialogue: 0,0:00:03.00,0:00:04.00,Default,別の文書,0000,0000,0000,,新規\n";
+			Require(static_cast<bool>(out), "Could not create the replacement metadata fixture");
+		}
+		ui_document.Load("actor-effect-rebound.ass");
+		editor->RefreshAfterVideoAlignment(true);
+		Require(MetadataChoices(actor_combo) == std::vector<std::string>{"別の文書"} && MetadataChoices(effect_combo).empty() && actor->GetText() == ToGac("別の文書") && effect->GetText().Length() == 0 && !ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo(),
+				"Document replacement retained previous candidates, drafts or history");
+		ui_document.New();
+		editor->RefreshAfterVideoAlignment(true);
+		Require(MetadataChoices(actor_combo).empty() && MetadataChoices(effect_combo).empty() && actor->GetText().Length() == 0 && effect->GetText().Length() == 0, "A new document retained prior metadata suggestions");
+		Pass("EditorActorEffectChoicesPreserveDraftSelectionAndRebind");
+	}
+
 	void EditorMetadataControlsProjectEditAndUndoActiveRow() {
 		auto *comment = editor->GetCommentCheck();
 		auto *style = editor->GetStyleCombo();
@@ -7986,7 +8185,15 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			try {
 				window->ForceCalculateSizeImmediately();
 				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
-				if (auto mode = std::getenv("AEGISUB_GACUI_ASS_SEMANTICS_ONLY"); mode && std::string_view(mode) == "1")
+				if (auto mode = std::getenv("AEGISUB_GACUI_ACTOR_EFFECT_ONLY"); mode && std::string_view(mode) == "1") {
+					EditorActorEffectChoicesTrackWholeDocumentAndHistory();
+					EditorActorEffectChoicesPreserveDraftSelectionAndRebind();
+					Require(errors.empty(), "Metadata choices workflow reported a runtime error");
+					editor.reset();
+					completed = true;
+					window->Close();
+				}
+				else if (auto mode = std::getenv("AEGISUB_GACUI_ASS_SEMANTICS_ONLY"); mode && std::string_view(mode) == "1")
 					WorkspaceAssSemanticsChecks(previous_manager);
 				else {
 					IntegratedAssViewerSyntaxDraftAndSelectionNavigation();
@@ -8057,6 +8264,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorInputRequestCompletionAndSecondaryOwnership();
 				EditorAutosaveCommandOpensOwnedRecoveryWithoutFilenamePicker();
 				EditorRecoveryCatalogSelectionAndGuardedFormatHandoffs();
+				EditorActorEffectChoicesTrackWholeDocumentAndHistory();
+				EditorActorEffectChoicesPreserveDraftSelectionAndRebind();
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();
@@ -8120,7 +8329,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 	void Run() {
 		Require(static_cast<bool>(report), "Could not create the editor smoke report");
 		auto const semantics_mode = std::getenv("AEGISUB_GACUI_ASS_SEMANTICS_ONLY");
-		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); (mode && std::string_view(mode) == "1") || (semantics_mode && std::string_view(semantics_mode) == "1")) {
+		auto const metadata_mode = std::getenv("AEGISUB_GACUI_ACTOR_EFFECT_ONLY");
+		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); (mode && std::string_view(mode) == "1") || (semantics_mode && std::string_view(semantics_mode) == "1") || (metadata_mode && std::string_view(metadata_mode) == "1")) {
 			RunSharedEditorIntegration();
 			report << "STATUS passed\n"
 				   << std::flush;

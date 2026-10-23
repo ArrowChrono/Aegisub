@@ -80,6 +80,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <tuple>
+#include <unordered_set>
 
 namespace aegisub::gacui {
 namespace {
@@ -899,6 +901,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 		CancelVideoColorPick();
 		RefreshStyleMetadata();
+		RefreshMetadataChoices();
 		RefreshHistoryState();
 		NotifyCommandChanged();
 	}));
@@ -1184,7 +1187,11 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 		style_edit = mounts.panel.style_edit;
 		if (style_edit)
 			Listen(style_edit->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { OpenStyleEditor(BuildGacFontFamilySelectionModel()); }); });
+		actor_combo = mounts.panel.actor_combo;
+		actor_items = mounts.panel.actor_items;
 		actor_editor = mounts.panel.actor;
+		effect_combo = mounts.panel.effect_combo;
+		effect_items = mounts.panel.effect_items;
 		effect_editor = mounts.panel.effect;
 		char_count_label = mounts.panel.char_count;
 		layer_editor = mounts.panel.layer;
@@ -1211,8 +1218,20 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 		style_combo->GetBoundsComposition()->SetExpectedBounds(Rect(Point(130, 84), Size(150, 24)));
 		this->container.AddChild(style_combo);
 
-		actor_editor = make_text_field(286, 150, 84);
-		effect_editor = make_text_field(442, 150, 84);
+		auto make_choice_field = [this](int x, GuiComboBoxListControl *& combo, GuiTextList *& items, GuiSinglelineTextBox *& text) {
+			items = new GuiTextList(theme::ThemeName::TextList);
+			combo = new GuiComboBoxListControl(theme::ThemeName::ComboBox, items);
+			combo->SetIgnoreChildControlMouseEvents(true);
+			combo->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 84), Size(150, 24)));
+			combo->GetBoundsComposition()->SetPreferredMinSize(Size(150, 24));
+			this->container.AddChild(combo);
+			text = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
+			text->SetAcceptTabInput(false);
+			text->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+			combo->AddChild(text);
+		};
+		make_choice_field(286, actor_combo, actor_items, actor_editor);
+		make_choice_field(442, effect_combo, effect_items, effect_editor);
 
 		char_count_label = new GuiLabel(theme::ThemeName::Label);
 		char_count_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(600, 84), Size(60, 24)));
@@ -1324,6 +1343,36 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 
 	if (mounts.panel.body)
 		InstallTooltip(show_original_check, show_original_check->GetTooltipControl());
+
+	for (auto const& [combo, text, items] : std::array{std::tuple{actor_combo, actor_editor, actor_items}, std::tuple{effect_combo, effect_editor, effect_items}}) {
+		Listen(combo->TextChanged, [this, combo, text](auto *, auto&) {
+			if (!updating_metadata)
+				text->SetText(combo->GetText());
+		});
+		Listen(combo->AfterSubMenuOpening, [text, items](auto *, auto&) {
+			items->ClearSelection();
+			for (vl::vint index = 0; index < items->GetItems().Count(); ++index)
+				if (items->GetItems().Get(index)->GetText() == text->GetText()) {
+					items->SetSelected(index, true);
+					items->EnsureItemVisible(index);
+					break;
+				}
+		});
+		Listen(items->ItemLeftButtonDown, [this, combo, text, items](auto *, auto& args) {
+			if (updating_metadata)
+				return;
+			text->SetText(items->GetItems().Get(args.itemIndex)->GetText());
+			combo->SetSubMenuOpening(false);
+			text->SetFocused();
+		});
+		Listen(text->TextChanged, [this, combo, text](auto *, auto&) {
+			if (updating_metadata)
+				return;
+			updating_metadata = true;
+			auto reset = agi::make_scope_exit([this] { updating_metadata = false; });
+			combo->SetText(text->GetText());
+		});
+	}
 
 	Listen(comment_check->SelectedChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (updating_metadata)
@@ -1574,12 +1623,40 @@ void EditorWindow::RefreshStyleChoices() {
 		style_items->GetItems().Add(vl::Ptr(new list::TextItem(ToGac(style))));
 }
 
+void EditorWindow::RefreshMetadataChoices() {
+	auto const previous = updating_metadata;
+	updating_metadata = true;
+	auto reset = agi::make_scope_exit([this, previous] { updating_metadata = previous; });
+	for (auto const& [combo, items, text, field] : std::array{std::tuple{actor_combo, actor_items, actor_editor, &AssDialogue::Actor}, std::tuple{effect_combo, effect_items, effect_editor, &AssDialogue::Effect}}) {
+		std::unordered_set<std::string_view> seen;
+		std::vector<vl::WString> values;
+		if (auto const *file = document.ReadOnlyFile())
+			for (auto const& line : file->Events) {
+				auto const& value = (line.*field).get();
+				if (!value.empty() && seen.insert(value).second)
+					values.push_back(ToGac(value));
+			}
+		auto& choices = items->GetItems();
+		bool unchanged = std::cmp_equal(choices.Count(), values.size());
+		for (vl::vint index = 0; unchanged && index < choices.Count(); ++index)
+			unchanged = choices.Get(index)->GetText() == values[index];
+		if (!unchanged) {
+			choices.Clear();
+			for (auto const& value : values)
+				choices.Add(vl::Ptr(new list::TextItem(value)));
+		}
+		combo->SetText(text->GetText());
+	}
+}
+
 void EditorWindow::RefreshMetadata(bool refresh_values) {
 	if (!comment_check)
 		return;
 	auto const line = document.ActiveLine();
 	auto const enabled = !loader.IsLoading() && line != nullptr;
 	comment_check->SetEnabled(enabled);
+	actor_combo->SetEnabled(enabled);
+	effect_combo->SetEnabled(enabled);
 	for (auto *control : {actor_editor, effect_editor, layer_editor, margin_editors[0], margin_editors[1], margin_editors[2]})
 		control->SetEnabled(enabled);
 	if (!refresh_values) {
@@ -1601,6 +1678,7 @@ void EditorWindow::RefreshMetadata(bool refresh_values) {
 	};
 	set_text(actor_editor, line ? ToGac(line->Actor.get()) : vl::WString{});
 	set_text(effect_editor, line ? ToGac(line->Effect.get()) : vl::WString{});
+	RefreshMetadataChoices();
 	set_text(layer_editor, line ? vl::itow(line->Layer) : vl::WString{});
 	for (std::size_t index = 0; index < margin_editors.size(); ++index)
 		set_text(margin_editors[index], line ? vl::itow(line->Margin[index]) : vl::WString{});
