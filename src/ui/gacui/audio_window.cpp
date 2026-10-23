@@ -182,7 +182,8 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 												 .on_error = [this](std::string const&) { Refresh(session->Snapshot()); },
 												 .on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); },
 												 .on_waveform_changed = [this](auto const& state) { RefreshWaveform(state); },
-												 .on_content_changed = [this](auto const& state) { RunAction([&] { RefreshContent(state); }); }},
+												 .on_content_changed = [this](auto const& state) { RunAction([&] { RefreshContent(state); }); },
+												 .on_clip_export_changed = [this](auto const&) { Refresh(session->Snapshot()); }},
 											 std::move(source_factory), std::move(player_factory));
 	AudioWaveformCallbacks waveform_callbacks;
 	waveform_callbacks.on_viewport_changed = [this](auto first, auto last, int width) {
@@ -597,6 +598,12 @@ void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 			message += " | " + state.progress.message;
 		}
 	}
+	else if (session->ClipExportSnapshot().status == AudioClipExportStatus::Running) {
+		message = FormatTr("Saving audio clip: {}", agi::fs::PathToString(session->ClipExportSnapshot().path.filename()));
+	}
+	else if (session->ClipExportSnapshot().status == AudioClipExportStatus::Failed) {
+		message = FormatTr("Audio clip: {}", session->ClipExportSnapshot().error);
+	}
 	else if (!state.error.empty()) {
 		message = state.error;
 	}
@@ -608,6 +615,9 @@ void AudioWindow::Refresh(AudioSessionSnapshot const& state) {
 	}
 	else if (!session->WaveformSnapshot().error.empty()) {
 		message = FormatTr("Waveform: {}", session->WaveformSnapshot().error);
+	}
+	else if (session->ClipExportSnapshot().status == AudioClipExportStatus::Completed) {
+		message = FormatTr("Audio clip saved: {}", agi::fs::PathToString(session->ClipExportSnapshot().path.filename()));
 	}
 	else if (state.last_open.status == media_open::OpenStatus::Cancelled) {
 		message = _("Audio open cancelled; previous source retained");
@@ -651,6 +661,23 @@ void AudioWindow::Open(agi::fs::path path, std::string preferred_provider) {
 	DismissChoice();
 	session->Open(std::move(path), std::move(preferred_provider));
 }
+
+void AudioWindow::SaveClip(std::int64_t start_ms, std::int64_t end_ms) {
+	auto const generation = session->Snapshot().source_generation;
+	agi::SaveFileDialogRequest request;
+	request.title = _("Save audio clip");
+	request.default_extension = "wav";
+	request.wildcard = _("Wave files") + "|*.wav|" + _("All files") + "|*.*";
+	auto path = files->RequestSaveFile(request);
+	if (path.empty())
+		return;
+	auto const& state = session->Snapshot();
+	if (!state.loaded || state.opening || state.source_generation != generation)
+		return;
+	session->SaveClip(std::move(path), start_ms, end_ms);
+}
+
+AudioClipExportSnapshot const& AudioWindow::ClipExportSnapshot() const { return session->ClipExportSnapshot(); }
 
 void AudioWindow::Close() {
 	if (before_command) {

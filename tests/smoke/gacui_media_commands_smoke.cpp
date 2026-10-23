@@ -2540,6 +2540,11 @@ void MediaSmoke::NativeMenus() {
 	help->SetSubMenuOpening(false);
 	DrainClose(*help_popup);
 	OpenMenu(true);
+	auto const& audio_items = Commands().GetMenuButton(true)->GetToolstripSubMenu()->GetToolstripItems();
+	Require(audio_items.Count() > 3 && audio_items.Get(1) == Commands().GetMenuItem("audio/open/video") &&
+				audio_items.Get(2) == Commands().GetMenuItem("audio/save/clip") && audio_items.Get(3) == Commands().GetMenuItem("audio/close") &&
+				Commands().GetMenuItem("audio/save/clip")->GetText() == L"Create audio clip" && !Commands().GetMenuItem("audio/save/clip")->GetEnabled(),
+			"Audio clip export lost its unique shared-menu position or no-source guard");
 	Require(Commands().GetMenuItem("audio/open")->GetEnabled() && !Commands().GetMenuItem("audio/close")->GetEnabled() && !Commands().GetMenuItem("audio/play/line")->GetEnabled() && !Commands().GetMenuItem("gacui/audio/cancel-open")->GetEnabled(), "Empty-source audio menu enabled unavailable actions");
 	dialogs->path = "controlled.audio";
 	auto opens = dialogs->opens;

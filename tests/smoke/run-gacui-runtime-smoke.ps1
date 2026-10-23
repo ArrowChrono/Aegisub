@@ -826,6 +826,12 @@ try {
         'PASS AudioSessionUpdatesAuditionEndWithoutRestartOrStaleAuthority',
         'PASS AudioSessionCancelsPendingStartsOnStopCloseAndReplacement',
         'PASS AudioSessionOwnsPlayerLifetimeAndSuppressesDestroyedCallbacks',
+        'PASS AudioClipExportUsesExactSharedWavEndpointRoundingAndIdentity',
+        'PASS AudioClipExportReportsReadAndWriteFailuresWithoutRetiringMedia',
+        'PASS AudioClipExportKeepsAcceptedSourceAcrossReplacement',
+        'PASS AudioClipExportCompletesAcceptedWorkBeforeCloseRetiresSource',
+        'PASS AudioClipExportShutdownDrainsAcceptedWorkWithoutUiCallbacks',
+        'PASS AudioWorkspaceClipCommandUsesSelectedAppliedBoundsAndCancelsStaleDialogs',
         'PASS AudioWindowUsesAppliedSubtitleRangeWithFakePlayerAndVolume',
         'STATUS passed'
     ) } elseif ($Suite -eq 'timing') { @(

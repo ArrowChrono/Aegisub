@@ -366,6 +366,15 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("audio/open/video"), "audio/open/video", [this] { this->audio.Open(this->video.Snapshot().path, config::GetStringOptionOrDefault("Audio/Provider", {})); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && state.summary.has_audio; });
 		BindItem(menu_view.media_items.at("audio/open/blank"), "audio/open/blank", [this] { this->audio.Open("dummy-audio:silence?sr=44100&bd=16&ch=1&ln=396900000", config::GetStringOptionOrDefault("Audio/Provider", {})); }, [] { return true; });
 		BindItem(menu_view.media_items.at("audio/open/noise"), "audio/open/noise", [this] { this->audio.Open("dummy-audio:noise?sr=44100&bd=16&ch=1&ln=396900000", config::GetStringOptionOrDefault("Audio/Provider", {})); }, [] { return true; });
+		BindItem(menu_view.media_items.at("audio/save/clip"), "audio/save/clip", [this] {
+			std::int64_t start = std::numeric_limits<int>::max();
+			std::int64_t end = 0;
+			for (int row : this->document.SelectedRows()) {
+				auto const range = this->document.TimingRange(row).value();
+				start = std::min(start, range.first);
+				end = std::max(end, range.second);
+			}
+			this->audio.SaveClip(start, end); }, [this] { return AudioReady() && !this->document.SelectedRows().empty() && this->audio.ClipExportSnapshot().status != AudioClipExportStatus::Running; });
 		BindItem(menu_view.media_items.at("audio/close"), "audio/close", [this] { this->audio.Close(); }, [this] { auto const& state = this->audio.Snapshot(); return state.loaded || state.opening; });
 		BindItem(menu_view.media_items.at("gacui/audio/cancel-open"), "gacui/audio/cancel-open", [this] { this->audio.CancelOpen(); }, [this] { return this->audio.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("audio/play/line"), "audio/play/line", [this] { this->audio.PlaySelection(false); }, [this] { return AudioReady() && HasDraftRange(); });

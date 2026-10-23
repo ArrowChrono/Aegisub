@@ -476,6 +476,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                     <att.SubMenu-set>
                       <MenuItemButton ref.Name="mediaAudioOpen" Text-bind="self.Localize(&quot;Open audio...&quot;)" Alt="O" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaAudioFromVideo" Text-bind="self.Localize(&quot;Open Audio from Video&quot;)" Alt="V" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="mediaAudioSaveClip" Text-bind="self.Localize(&quot;Create audio clip&quot;)" Alt="S" AutoSelection="false" Enabled="false"/>
                       <MenuItemButton ref.Name="mediaAudioClose" Text-bind="self.Localize(&quot;Close audio&quot;)" Alt="C" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaGacuiAudioCancelOpen" Text-bind="self.Localize(&quot;Cancel audio open&quot;)" Alt="X" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaAudioRecent" Text-bind="self.Localize(&quot;Recent&quot;)" Alt="R">
