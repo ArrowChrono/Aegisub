@@ -2,8 +2,8 @@
 
 ## Scope and ownership
 
-This uncommitted candidate is based on `e1764a000` in the existing VIDEO-03
-worktree. It adds only two XML leaves and two existing editor-command mappings:
+This historical candidate was based on `e1764a000` in the VIDEO-03 worktree.
+It adds only two XML leaves and two existing editor-command mappings:
 
 - Subtitle: Swap Lines → **Select Lines...** → Select All.
 - Timing: Shift Times... → **Timing Post-Processor...** → Kanji Timer...
@@ -24,6 +24,10 @@ processor opens; Cancel does not undo this pre-entry commit.
 This does not implement `video/focus_seek`, change shared algorithms, theme
 Restore or Close/Exit, or modify another worktree's build directory. VIDEO-03's
 preexisting dirty changes and accepted runtime remain independently preserved.
+
+Current status: committed as `011f67b83` and merged in `318324c18`; fresh
+post-merge workspace and media suites passed. The [four-task integration record](gacui-four-task-integration.md)
+separates those runs from the historical candidate results below.
 
 ## Native behavior acceptance
 
@@ -117,10 +121,10 @@ Reproduction and evidence identities:
 
 ## Coverage boundary
 
-This is acceptance of the stated unmerged Windows x64 RelWithDebInfo candidate,
-not post-merge acceptance. The new cases do not prove translated-locale rendering,
+This section records acceptance of the then-unmerged Windows x64 RelWithDebInfo
+candidate, not the later post-merge runs. The cases do not prove translated-locale rendering,
 actual Alt-key activation, valid-draft pre-entry commit, media/keyframe processor
 combinations, other DPI settings or non-Windows hosts. Gettext keys and XML access
 keys are inspected; actual English values are pinned by the media inventory.
-Historical tool passes do not substitute for this menu-entry composition or
-future verification after merging into the current mainline.
+Historical tool passes do not substitute for this menu-entry composition or the
+separate [post-merge verification](gacui-four-task-integration.md).

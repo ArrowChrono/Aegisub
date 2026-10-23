@@ -129,8 +129,11 @@ physical A/V synchronization, other GPU/session environments or full migration.
 
 ## UI-09 global Help commands
 
-Status: implemented and focused-native accepted in an uncommitted candidate
-based on `e1764a000`. This is not a mainline or post-merge acceptance claim.
+Historical status: implemented and focused-native accepted in the then-uncommitted
+candidate based on `e1764a000`. Current status: committed as `932b0251a` and merged
+in `318324c18`, with a fresh post-merge media-suite pass. See the
+[four-task integration record](gacui-four-task-integration.md); the candidate
+results below are not relabeled as mainline runs.
 
 The default Help menu exposes Contents, Changelog, Visual Typesetting, Website
 and Bug Tracker. Visual Typesetting follows Changelog before the separator;
@@ -220,7 +223,9 @@ loaded/drawn media. They also check repeated input, About and Paste Over
 modal/pending boundaries, a throwing launcher, and the no-document state.
 They do not prove actual `ShellExecuteW` success/failure, default-launcher
 restoration, a browser window opening, or remote page loading. wx interactive,
-non-Windows, other locale/DPI and post-merge behavior remain unverified.
+non-Windows, other locale/DPI and post-merge behavior were unverified at this
+candidate checkpoint. The later merged-tree run and its unchanged coverage
+limits are recorded in the [integration report](gacui-four-task-integration.md).
 
 All build, static-analysis and native attempt records are retained under
 `build-ui09/artifacts/ui09`; individual native fixtures remain under their
@@ -232,10 +237,12 @@ findings. They are not reclassified as passing attempts.
 
 ## VIDEO-04 shared video options
 
-Status: **implemented and focused-native accepted; uncommitted and unmerged**,
-based on `e1764a000` plus the frozen VIDEO-03/UI-07/UI-09 candidate. Acceptance is
-bound to the independently authorized guard follow-up recorded below, not to
-the earlier failed candidate04 run. Post-merge acceptance has not been performed.
+Historical status: **implemented and focused-native accepted in the then-uncommitted,
+unmerged candidate**, based on `e1764a000` plus frozen VIDEO-03/UI-07/UI-09. That
+acceptance belongs to the independent guard follow-up below, not the failed
+candidate04 run. Current status: committed as `8e326c7ef`, merged in `318324c18`,
+and included in the fresh passing post-merge media suite. See the
+[four-task integration record](gacui-four-task-integration.md).
 
 The exact `video/opt/autoscroll` and `video/subtitles_provider/cycle` commands
 are registered through the existing Gac workspace dispatcher and shared
@@ -429,6 +436,8 @@ RelWithDebInfo wx/GacUI/CSRI composed workflow in the uncommitted, unmerged
 candidate. It does not establish wx interactive behavior, other operating
 systems or display configurations, real A/V synchronization, successful
 completion of that same pending-first-open operation instead of cancellation,
-or the all-renderers-unavailable boundary. Post-merge acceptance remains due.
+or the all-renderers-unavailable boundary. Post-merge acceptance was still due
+at this follow-up checkpoint; the later [merged-tree run](gacui-four-task-integration.md)
+is separate evidence and does not expand these unsupported variants.
 The final passing follow-up does not erase the original failures or dynamically
 resolve the earlier provider exception's missing type and stack.
