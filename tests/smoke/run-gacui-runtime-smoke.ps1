@@ -52,6 +52,9 @@ if (!$Worker) {
     if ($Suite -in @('editor', 'media-commands')) {
         Copy-Item -LiteralPath 'tests/fixtures/subtitle-intake' -Destination (Join-Path $RunDirectory 'subtitle-intake') -Recurse
     }
+    if ($Suite -eq 'media-commands') {
+        Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/subtitle-provider.ass.in' -Destination (Join-Path $RunDirectory 'video-provider-cycle.ass')
+    }
     if ($Suite -eq 'editor') {
         Copy-Item -LiteralPath 'tests/fixtures/charset-intake' -Destination (Join-Path $RunDirectory 'charset-intake') -Recurse
     }
@@ -619,6 +622,9 @@ try {
         'PASS MediaVideoBoundaryCommandsUseSourceOrderAndTimeModes',
         'PASS MediaVideoNavigationCommandsPreservePlaybackRanges',
         'PASS MediaVideoNavigationCommandsRespectDraftAndSourceGuards',
+        'PASS MediaVideoAutoscrollCommandSynchronizesOptionPanelAndSelection',
+        'PASS MediaVideoSubtitleProviderCycleDrawsCurrentRendererAndPreservesState',
+        'PASS MediaVideoOptionCommandsRespectRepeatModalPendingAndSourceGuards',
         'PASS MediaCommandsDefaultDialogueKeysDistinguishDynamicAndFrozenAuditions',
         'PASS MediaMenusOpenNativePopupsAndRecheckLiveState',
         'PASS MediaUi09NativeHelpUrlsAndDefaultF1PreserveDraftHistoryAndMedia',

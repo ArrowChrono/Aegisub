@@ -41,6 +41,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -186,6 +187,42 @@ TEST(provider_catalog, exposes_visible_choices_and_availability_without_gui_type
 	EXPECT_EQ("FFmpegSource", choices[0].second);
 }
 
+TEST(provider_catalog, EmptyProviderCycleHasNoTarget) {
+	EXPECT_EQ(std::nullopt, aegisub::provider_catalog::NextProviderName({}, "libass"));
+	EXPECT_EQ(std::nullopt, aegisub::provider_catalog::NextProviderName({}, ""));
+}
+
+TEST(provider_catalog, SingletonProviderCycleRetainsOnlyProvider) {
+	std::vector<std::string> const providers{"libass"};
+	EXPECT_EQ(std::optional<std::string>{"libass"}, aegisub::provider_catalog::NextProviderName(providers, "libass"));
+	EXPECT_EQ(std::optional<std::string>{"libass"}, aegisub::provider_catalog::NextProviderName(providers, "unavailable"));
+}
+
+TEST(provider_catalog, ProviderCycleAdvancesInOriginalCatalogOrder) {
+	std::vector<std::string> const providers{"CSRI/Zeta", "libass", "CSRI/Alpha"};
+	EXPECT_EQ(std::optional<std::string>{"libass"}, aegisub::provider_catalog::NextProviderName(providers, "CSRI/Zeta"));
+	EXPECT_EQ(std::optional<std::string>{"CSRI/Alpha"}, aegisub::provider_catalog::NextProviderName(providers, "libass"));
+	EXPECT_EQ((std::vector<std::string>{"CSRI/Zeta", "libass", "CSRI/Alpha"}), providers);
+}
+
+TEST(provider_catalog, ProviderCycleWrapsLastToFirst) {
+	std::vector<std::string> const providers{"CSRI/Zeta", "libass", "CSRI/Alpha"};
+	EXPECT_EQ(std::optional<std::string>{"CSRI/Zeta"}, aegisub::provider_catalog::NextProviderName(providers, "CSRI/Alpha"));
+}
+
+TEST(provider_catalog, ProviderCycleUnknownAndCaseMismatchSelectFirst) {
+	std::vector<std::string> const providers{"CSRI/Zeta", "libass", "CSRI/Alpha"};
+	for (auto const *preference : {"unavailable", "", "LIBASS", "csri/Zeta"})
+		EXPECT_EQ(std::optional<std::string>{"CSRI/Zeta"}, aegisub::provider_catalog::NextProviderName(providers, preference));
+}
+
+TEST(provider_catalog, ProviderCycleReturnsOwnedName) {
+	std::vector<std::string> providers{"CSRI/Zeta", "libass"};
+	auto const next = aegisub::provider_catalog::NextProviderName(providers, "CSRI/Zeta");
+	providers[1] = "changed";
+	providers.clear();
+	EXPECT_EQ(std::optional<std::string>{"libass"}, next);
+}
 TEST(provider_catalog_builder, reports_unavailable_runtime_without_gui_types) {
 	auto unavailable = [] { return false; };
 	auto load_error = []() -> std::string { return "missing runtime"; };

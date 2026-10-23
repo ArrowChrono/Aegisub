@@ -6,6 +6,7 @@
 #include "ass_file.h"
 #include "ass_style.h"
 #include "include/aegisub/audio_player.h"
+#include "include/aegisub/subtitles_provider.h"
 #include "include/aegisub/video_provider.h"
 #include "options.h"
 #include "ui/gacui/about_dialog.h"
@@ -518,6 +519,9 @@ class MediaSmoke {
 	void BoundaryNavigation();
 	void NavigationPlayback();
 	void NavigationGuards();
+	void VideoAutoscrollCommand();
+	void VideoSubtitleProviderCycle();
+	void VideoOptionCommandGuards();
 	void DefaultDialogueKeys();
 	void NativeMenus();
 	static void HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true);
@@ -1719,6 +1723,465 @@ void MediaSmoke::NavigationGuards() {
 	Pass("MediaVideoNavigationCommandsRespectDraftAndSourceGuards");
 }
 
+void MediaSmoke::VideoAutoscrollCommand() {
+	auto const deadline = Clock::now() + std::chrono::seconds(15);
+	bool const original = OPT_GET("Video/Subtitle Sync")->GetBool();
+	auto restore = agi::make_scope_exit([&] { OPT_SET("Video/Subtitle Sync")->SetBool(original); });
+	OPT_SET("Video/Subtitle Sync")->SetBool(false);
+	Reset(false, false, true);
+	document.Load("video-navigation.ass");
+	OpenVideo(deadline);
+	OpenAudio(deadline);
+	Video().Seek(6);
+	WaitFrame(6, deadline);
+	Draw(6);
+	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("video/opt/autoscroll", agi::hotkey::Combo("Video", "video/opt/autoscroll", "F12"));
+	hotkeys->SetHotkeyMap(map);
+	Require(hotkeys->ScanExact("Video", "F12") == "video/opt/autoscroll" && !Commands().GetMenuItem("video/opt/autoscroll"),
+			"VIDEO04 requires its genuine shared custom binding without an invented menu leaf");
+	WorkspaceLayout *layout = nullptr;
+	for (GuiControl *control = Commands().GetMenuButton(false); control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	Require(layout, "VIDEO04 autoscroll has no generated panel owner");
+	auto *button = layout->GetVideoPanelView().autoscroll;
+	Draft();
+	WaitFrame(6, deadline);
+	Draw(6);
+	auto const before = State();
+	auto events = [&] {
+		std::vector<std::tuple<int, std::string, std::vector<uint32_t>>> result;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			result.emplace_back(line.Id, line.GetEntryData(), line.ExtradataIds.get());
+		return result;
+	};
+	auto const content = events();
+	auto const committed = document.CommittedRevision();
+	auto const path = document.Path();
+	auto const anchor = document.AnchorRow();
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto const video = Video().Snapshot();
+	auto const audio = Audio().Snapshot();
+	auto const surface = Video().DebugSurfaceSnapshot();
+	auto const calls = decode->Calls();
+	auto const starts = player->Starts();
+	std::ofstream evidence("video-autoscroll-command.tsv");
+	evidence << "stage\toption\tchecked\tpanel\tactive_row\trevision\tcommitted_revision\trequested_frame\tdrawn_frame\tsource_generation\tupload_revision\tdrawn_revision\n";
+	auto record = [&](char const *stage, bool expected) {
+		auto const command = Commands().QueryCommand("video/opt/autoscroll");
+		auto const actual_surface = Video().DebugSurfaceSnapshot();
+		Require(command.exists && command.enabled && command.checked == expected && button->GetSelected() == expected && OPT_GET("Video/Subtitle Sync")->GetBool() == expected,
+				"VIDEO04 command checked state, shared option and panel selection disagree");
+		evidence << stage << '\t' << expected << '\t' << command.checked << '\t' << button->GetSelected() << '\t' << document.ActiveRow()
+				 << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\t' << Video().Snapshot().requested_frame
+				 << '\t' << actual_surface.drawn_frame_number << '\t' << Video().Snapshot().source_generation << '\t' << actual_surface.upload_revision << '\t' << actual_surface.drawn_revision << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 autoscroll evidence failed or its total deadline expired");
+	};
+	auto unchanged = [&] {
+		CheckDraft(before);
+		auto const actual_surface = Video().DebugSurfaceSnapshot();
+		Require(events() == content && document.CommittedRevision() == committed && document.Path() == path && document.AnchorRow() == anchor &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().frame_revision == video.frame_revision &&
+					Video().Snapshot().subtitle_renderer_revision == video.subtitle_renderer_revision && Video().Snapshot().requested_frame == 6 && Video().Snapshot().displayed_frame == 6 &&
+					actual_surface.upload_revision == surface.upload_revision && actual_surface.drawn_revision == surface.drawn_revision && Video().IsCurrentFrameDrawn() &&
+					Audio().Snapshot().source_generation == audio.source_generation && Audio().Snapshot().playback_id == audio.playback_id &&
+					workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && decode->Calls() == calls && player->Starts() == starts,
+				"VIDEO04 preference toggle changed document/history, draft or accepted/drawn media");
+	};
+	record("initial", false);
+	VideoFocus();
+	Key(L"!KeyPress:F12");
+	record("native-custom-hotkey-on", true);
+	unchanged();
+	HelpClick(*window, button, deadline);
+	record("native-panel-off", false);
+	unchanged();
+	OPT_SET("Video/Subtitle Sync")->SetBool(true);
+	record("external-option-on", true);
+	unchanged();
+	VideoFocus();
+	Key(L"!KeyPress:F12");
+	record("native-custom-hotkey-off", false);
+	unchanged();
+	Focus(Editor().GetGrid());
+	Key(L"!KeyPress:Down");
+	queue.Flush();
+	WaitFrame(6, deadline);
+	Draw(6);
+	Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>{1} && document.Revision() == before.revision + 1 &&
+				Video().Snapshot().requested_frame == 6 && !Editor().HasDraft(),
+			"VIDEO04 disabled autoscroll did not preserve the drawn frame across native selection");
+	record("native-selection-off", false);
+	VideoFocus();
+	Key(L"!KeyPress:F12");
+	Focus(Editor().GetGrid());
+	Key(L"!KeyPress:Up");
+	WaitFrame(2, deadline);
+	Draw(2);
+	Require(document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0} && document.Revision() == before.revision + 2 &&
+				events() == content && document.CommittedRevision() == committed && document.Path() == path &&
+				document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+				Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().requested_frame == 2 &&
+				Audio().Snapshot().source_generation == audio.source_generation && player->Starts() == starts && !Editor().HasDraft() &&
+				Editor().GetTimingRange() == WaveformRange(document.ActiveLine()->Start.GetMillisecond(), document.ActiveLine()->End.GetMillisecond()),
+			"VIDEO04 enabled autoscroll did not draw the selected line start without changing content/history/audio");
+	record("native-selection-on-drawn", true);
+	smoke::CaptureWindow(*window, "video-autoscroll-command.bmp");
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 autoscroll did not finish within its original deadline");
+	Pass("MediaVideoAutoscrollCommandSynchronizesOptionPanelAndSelection");
+}
+void MediaSmoke::VideoSubtitleProviderCycle() {
+	auto const deadline = Clock::now() + std::chrono::seconds(30);
+	auto const original_provider = OPT_GET("Subtitle/Provider")->GetString();
+	bool const original_sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+	auto restore = agi::make_scope_exit([&] {
+		OPT_SET("Subtitle/Provider")->SetString(original_provider);
+		OPT_SET("Video/Subtitle Sync")->SetBool(original_sync);
+	});
+	OPT_SET("Video/Subtitle Sync")->SetBool(false);
+	OPT_SET("Subtitle/Provider")->SetString("libass");
+	Reset(false, false, true);
+	auto const providers = SubtitlesProviderFactory::GetClasses();
+	Require(std::ranges::find(providers, "libass") != providers.end() &&
+				std::ranges::any_of(providers, [](auto const& name) { return name.starts_with("CSRI/"); }),
+			"VIDEO04 cycle acceptance requires actual libass and CSRI runtimes; missing providers are not a passing skip");
+	document.Load("video-provider-cycle.ass");
+	Editor().RefreshAfterVideoAlignment(true);
+	decode->width = 317;
+	decode->height = 239;
+	decode->timecodes = agi::vfr::Framerate(2.0);
+	OpenVideo(deadline);
+	OpenAudio(deadline);
+	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("video/subtitles_provider/cycle", agi::hotkey::Combo("Video", "video/subtitles_provider/cycle", "F5"));
+	hotkeys->SetHotkeyMap(map);
+	Require(hotkeys->ScanExact("Video", "F5") == "video/subtitles_provider/cycle" && !Commands().GetMenuItem("video/subtitles_provider/cycle"),
+			"VIDEO04 provider cycle requires the shared custom hotkey without a new menu leaf");
+	vl::WString const expected_body = LR"({\i1}Provider preview{\i0}\NUnicode café Ω)";
+	Require(document.RowCount() == 5 && document.ActiveRow() == 0 && document.ActiveText() == FromGac(expected_body) &&
+				Editor().GetTextEditor()->GetText() == expected_body && Editor().GetTextEditor()->GetText().Length() >= 4,
+			"VIDEO04 provider fixture did not synchronize its complete expected body before editing");
+	Editor().GetTextEditor()->SetText(Editor().GetTextEditor()->GetText() + L" Ω");
+	auto const expected_edited_body = expected_body + L" Ω";
+	Require(Editor().GetTextEditor()->GetText() == expected_edited_body && document.ActiveText() == FromGac(expected_edited_body) &&
+				Editor().GetTextEditor()->GetText().Length() >= 4,
+			"VIDEO04 provider fixture lost its complete body or document synchronization before setting the caret");
+	Editor().GetTextEditor()->SetCaret(TextPos(0, 1), TextPos(0, 4));
+	Require(Editor().SetTimingDraft(1200, 1900) && Editor().HasDraft() && document.CanUndo(), "VIDEO04 could not establish real provider-cycle draft and history");
+	Video().Seek(3);
+	WaitFrame(3, deadline);
+	auto const before = State();
+	auto const body = Editor().GetTextEditor()->GetText();
+	auto const range = Editor().GetTimingRange();
+	auto const caret_begin = Editor().GetTextEditor()->GetCaretBegin(), caret_end = Editor().GetTextEditor()->GetCaretEnd();
+	auto event_data = [&] {
+		std::vector<std::tuple<int, std::string, std::vector<uint32_t>>> result;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			result.emplace_back(line.Id, line.GetEntryData(), line.ExtradataIds.get());
+		return result;
+	};
+	auto const events = event_data();
+	auto const committed = document.CommittedRevision();
+	auto const path = document.Path();
+	auto const anchor = document.AnchorRow();
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto const video = Video().Snapshot();
+	auto const audio = Audio().Snapshot();
+	auto const starts = player->Starts();
+	std::ofstream evidence("video-provider-cycle.tsv");
+	evidence << "stage\texpected_provider\tconfigured_provider\tactual_provider\tsource_generation\trenderer_revision\tframe_revision\trequested_frame\tdrawn_frame\tupload_revision\tdrawn_revision\tchanged_pixels\tred_pixels\trevision\tcommitted_revision\n";
+	for (std::size_t index = 0; index < providers.size(); ++index)
+		evidence << "catalog\t" << index << '\t' << providers[index] << '\n';
+	auto unchanged = [&] {
+		Require(State() == before && event_data() == events && document.CommittedRevision() == committed && document.Path() == path && document.AnchorRow() == anchor &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo && Editor().HasDraft() &&
+					Editor().GetTextEditor()->GetText() == body && Editor().GetTimingRange() == range &&
+					Editor().GetTextEditor()->GetCaretBegin() == caret_begin && Editor().GetTextEditor()->GetCaretEnd() == caret_end &&
+					Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().path == video.path && Video().Snapshot().open_revision == video.open_revision &&
+					Audio().Snapshot().source_generation == audio.source_generation && Audio().Snapshot().path == audio.path &&
+					Audio().Snapshot().playback_id == audio.playback_id && Audio().Snapshot().range_start_sample == audio.range_start_sample &&
+					Audio().Snapshot().range_end_sample == audio.range_end_sample && !Audio().Snapshot().playing &&
+					workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && player->Starts() == starts,
+				"VIDEO04 renderer replacement changed document/draft/history, source identity or audio authority");
+	};
+	auto capture = [&](std::string const& stage, std::string const& expected_provider, int frame, bool empty) {
+		WaitFrame(frame, deadline);
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		auto const state = Video().Snapshot();
+		auto const surface = Video().DebugSurfaceSnapshot();
+		Require(state.subtitles_ready && !state.subtitles_pending && state.subtitles_error.empty() && state.subtitles_provider == expected_provider &&
+					state.requested_frame == frame && state.displayed_frame == frame && state.width == 317 && state.height == 239 &&
+					Video().IsCurrentFrameDrawn() && !surface.failed && surface.drawn_frame_number == frame && surface.drawn_revision == surface.upload_revision,
+				"VIDEO04 capture did not belong to the actual current provider and drawn frame");
+		auto const raw = Video().CaptureFrameRgba(true);
+		auto const composed = Video().CaptureFrameRgba(false);
+		Require(raw.width == 317 && raw.height == 239 && composed.width == 317 && composed.height == 239 &&
+					raw.rgba.size() == 317 * 239 * 4 && composed.rgba.size() == raw.rgba.size(),
+				"VIDEO04 provider captures lost natural-source geometry");
+		std::size_t changed = 0, red = 0;
+		for (std::size_t pixel = 0; pixel < raw.rgba.size(); pixel += 4) {
+			Require(raw.rgba[pixel + 3] == 255 && composed.rgba[pixel + 3] == 255, "VIDEO04 provider capture has nonopaque natural pixels");
+			changed += raw.rgba[pixel] != composed.rgba[pixel] || raw.rgba[pixel + 1] != composed.rgba[pixel + 1] || raw.rgba[pixel + 2] != composed.rgba[pixel + 2];
+			auto const x = pixel / 4 % 317, y = pixel / 4 / 317;
+			red += x >= 20 && x < 64 && y >= 15 && y < 33 && composed.rgba[pixel] > 200 && composed.rgba[pixel + 1] < 50 && composed.rgba[pixel + 2] < 50;
+		}
+		Require(empty ? changed == 0 && red == 0 : changed >= 1000 && changed < 317 * 239 / 3 && red >= 600,
+				"VIDEO04 actual provider pixels lack timed text/drawing or retain out-of-interval subtitles");
+		for (auto const& [suffix, pixels] : {std::pair{"-raw.rgba", &raw.rgba}, std::pair{"-subtitles.rgba", &composed.rgba}}) {
+			std::ofstream bytes(stage + suffix, std::ios::binary);
+			bytes.write(reinterpret_cast<char const *>(pixels->data()), static_cast<std::streamsize>(pixels->size()));
+			bytes.close();
+			Require(static_cast<bool>(bytes), "VIDEO04 could not retain its actual provider pixel artifact");
+		}
+		smoke::CaptureWindow(*window, stage + ".bmp");
+		evidence << stage << '\t' << expected_provider << '\t' << OPT_GET("Subtitle/Provider")->GetString() << '\t' << state.subtitles_provider
+				 << '\t' << state.source_generation << '\t' << state.subtitle_renderer_revision << '\t' << state.frame_revision << '\t' << state.requested_frame
+				 << '\t' << surface.drawn_frame_number << '\t' << surface.upload_revision << '\t' << surface.drawn_revision << '\t' << changed << '\t' << red
+				 << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 provider evidence failed or its total deadline expired");
+		unchanged();
+		return composed.rgba;
+	};
+	auto const initial_pixels = capture("video-provider-initial-libass", "libass", 3, false);
+	auto cycle = [&](std::string const& stage, std::string const& expected) {
+		auto const previous = Video().Snapshot();
+		auto const previous_surface = Video().DebugSurfaceSnapshot();
+		auto const command = Commands().QueryCommand("video/subtitles_provider/cycle");
+		Require(command.exists && command.enabled, "VIDEO04 provider cycle command is missing or unexpectedly disabled");
+		VideoFocus();
+		Key(L"!KeyPress:F5");
+		Require(OPT_GET("Subtitle/Provider")->GetString() == expected &&
+					FromGac(Editor().GetStatusLabel(2)->GetText()).find(expected) != std::string::npos,
+				"VIDEO04 native cycle did not publish the ordered provider choice and specific status");
+		auto pixels = capture(stage, expected, 3, false);
+		auto const current_surface = Video().DebugSurfaceSnapshot();
+		Require(Video().Snapshot().subtitle_renderer_revision > previous.subtitle_renderer_revision && Video().Snapshot().frame_revision > previous.frame_revision &&
+					current_surface.upload_revision > previous_surface.upload_revision,
+				"VIDEO04 provider choice did not replace its renderer and draw a new current-frame upload");
+		return pixels;
+	};
+	std::string current = "libass";
+	for (std::size_t step = 0; step < providers.size(); ++step) {
+		auto const found = std::ranges::find(providers, current);
+		auto const index = static_cast<std::size_t>(found - providers.begin());
+		current = providers.at(index + 1 == providers.size() ? 0 : index + 1);
+		auto const pixels = cycle("video-provider-cycle-" + std::to_string(step), current);
+		if (current == "libass")
+			Require(pixels == initial_pixels, "VIDEO04 returning to libass changed the unchanged subtitle image");
+	}
+	Require(current == "libass", "VIDEO04 complete catalog cycle did not wrap to its original provider");
+	OPT_SET("Subtitle/Provider")->SetString("VIDEO04 unavailable provider");
+	WaitFrame(3, deadline);
+	Require(Video().Snapshot().subtitles_ready && Video().Snapshot().subtitles_error.empty() &&
+				std::ranges::find(providers, Video().Snapshot().subtitles_provider) != providers.end() &&
+				OPT_GET("Subtitle/Provider")->GetString() == "VIDEO04 unavailable provider",
+			"VIDEO04 unknown preference did not retain its literal while the real runtime fell back");
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	cycle("video-provider-unknown-to-first", providers.front());
+	Video().Seek(0);
+	capture("video-provider-out-of-interval", providers.front(), 0, true);
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 provider cycle did not finish within its original deadline");
+	Pass("MediaVideoSubtitleProviderCycleDrawsCurrentRendererAndPreservesState");
+}
+void MediaSmoke::VideoOptionCommandGuards() {
+	auto const deadline = Clock::now() + std::chrono::seconds(30);
+	auto const original_provider = OPT_GET("Subtitle/Provider")->GetString();
+	bool const original_sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+	auto restore = agi::make_scope_exit([&] {
+		OPT_SET("Subtitle/Provider")->SetString(original_provider);
+		OPT_SET("Video/Subtitle Sync")->SetBool(original_sync);
+	});
+	Reset(false, false, true);
+	auto const providers = SubtitlesProviderFactory::GetClasses();
+	Require(providers.size() >= 2 && std::ranges::find(providers, "libass") != providers.end() &&
+				std::ranges::any_of(providers, [](auto const& name) { return name.starts_with("CSRI/"); }),
+			"VIDEO04 option guards require the same actual libass/CSRI runtime inventory");
+	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("video/opt/autoscroll", agi::hotkey::Combo("GacUI", "video/opt/autoscroll", "F12"));
+	map.emplace("video/subtitles_provider/cycle", agi::hotkey::Combo("GacUI", "video/subtitles_provider/cycle", "F5"));
+	hotkeys->SetHotkeyMap(map);
+	Require(hotkeys->ScanExact("GacUI", "F12") == "video/opt/autoscroll" && hotkeys->ScanExact("GacUI", "F5") == "video/subtitles_provider/cycle",
+			"VIDEO04 option guards did not install their genuine shared custom bindings");
+	std::ofstream evidence("video-option-command-guards.tsv");
+	evidence << "stage\tautoinitial\tautoactual\tproviderinitial\tprovideractual\tloaded\topening\tsource_generation\trenderer_revision\trequested_frame\trevision\n";
+	auto record = [&](char const *stage, bool sync, std::string const& provider) {
+		auto const& state = Video().Snapshot();
+		evidence << stage << '\t' << sync << '\t' << OPT_GET("Video/Subtitle Sync")->GetBool() << '\t' << provider << '\t' << OPT_GET("Subtitle/Provider")->GetString()
+				 << '\t' << state.loaded << '\t' << state.opening << '\t' << state.source_generation << '\t' << state.subtitle_renderer_revision
+				 << '\t' << state.requested_frame << '\t' << document.Revision() << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 option guard evidence failed or its original deadline expired");
+	};
+	std::ofstream steps("video-option-command-steps.tsv");
+	steps << "stage\tstep\tcommand\tfocus_kind\tmedia_context\tbinding_context\tmedusa_gate\texpected_sync\tactual_sync\texpected_provider\tactual_provider\tauto_exists\tauto_enabled\tauto_checked\tcycle_exists\tcycle_enabled\tcycle_checked\trevision\tcommitted_revision\tactive_row\tactive_id\tselected_rows\tmodified\tcan_undo\tcan_redo\tloaded\topening\tsource_generation\trenderer_revision\trequested_frame\tdecode_call_count\tdecode_frames\taudio_start_count\taudio_starts\taudio_generation\taudio_playback_id\tplayback_phase\n";
+	auto record_step = [&](char const *stage, char const *step, char const *command, bool expected_sync, std::string const& expected_provider) {
+		auto const focus = GetKeyboardFocus(*window, Editor().GetGrid());
+		auto const media_context = Commands().KeyboardContext();
+		auto const autoscroll = Commands().QueryCommand("video/opt/autoscroll");
+		auto const cycle = Commands().QueryCommand("video/subtitles_provider/cycle");
+		auto const video = Video().Snapshot();
+		auto const audio = Audio().Snapshot();
+		auto const calls = decode->Calls();
+		auto const starts = player->Starts();
+		std::string selected_rows, decode_frames, audio_starts;
+		for (auto row : document.SelectedRows()) {
+			if (!selected_rows.empty()) selected_rows += ',';
+			selected_rows += std::to_string(row);
+		}
+		for (auto frame : calls) {
+			if (!decode_frames.empty()) decode_frames += ',';
+			decode_frames += std::to_string(frame);
+		}
+		for (auto const& [start, count] : starts) {
+			if (!audio_starts.empty()) audio_starts += ',';
+			audio_starts += std::to_string(start);
+			audio_starts += ':';
+			audio_starts += std::to_string(count);
+		}
+		steps << stage << '\t' << step << '\t' << command << '\t' << static_cast<int>(focus) << '\t' << media_context << "\tGacUI\t"
+			  << OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool() << '\t' << expected_sync << '\t' << OPT_GET("Video/Subtitle Sync")->GetBool()
+			  << '\t' << expected_provider << '\t' << OPT_GET("Subtitle/Provider")->GetString() << '\t' << autoscroll.exists << '\t' << autoscroll.enabled << '\t' << autoscroll.checked
+			  << '\t' << cycle.exists << '\t' << cycle.enabled << '\t' << cycle.checked << '\t' << document.Revision() << '\t' << document.CommittedRevision()
+			  << '\t' << document.ActiveRow() << '\t' << (document.ActiveLine() ? document.ActiveLine()->Id : -1) << '\t' << selected_rows
+			  << '\t' << document.IsModified() << '\t' << document.CanUndo() << '\t' << document.CanRedo() << '\t' << video.loaded << '\t' << video.opening
+			  << '\t' << video.source_generation << '\t' << video.subtitle_renderer_revision << '\t' << video.requested_frame << '\t' << calls.size() << '\t' << decode_frames
+			  << '\t' << starts.size() << '\t' << audio_starts << '\t' << audio.source_generation << '\t' << audio.playback_id << '\t' << static_cast<int>(workspace->Playback().Snapshot().phase)
+			  << '\n'
+			  << std::flush;
+		Require(static_cast<bool>(steps) && Clock::now() < deadline, "VIDEO04 option step evidence failed or its original deadline expired");
+	};
+	auto operate = [&](char const *stage) {
+		auto const before = State();
+		auto const committed = document.CommittedRevision();
+		bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		auto const video = Video().Snapshot();
+		auto const starts = player->Starts();
+		bool const sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+		auto const provider = OPT_GET("Subtitle/Provider")->GetString();
+		auto const found = std::ranges::find(providers, provider);
+		auto const index = static_cast<std::size_t>(found - providers.begin());
+		auto const expected = providers.at(found == providers.end() || index + 1 == providers.size() ? 0 : index + 1);
+		for (auto const *name : {"video/opt/autoscroll", "video/subtitles_provider/cycle"}) {
+			auto const command = Commands().QueryCommand(name);
+			Require(command.exists && command.enabled, "VIDEO04 source opening/failure incorrectly disabled a source-independent option command");
+		}
+		record_step(stage, "before-focus", "", sync, provider);
+		Focus(Editor().GetGrid());
+		record_step(stage, "after-focus", "", sync, provider);
+		Key(L"!KeyPress:F12");
+		record_step(stage, "after-F12", "video/opt/autoscroll", !sync, provider);
+		Require(OPT_GET("Video/Subtitle Sync")->GetBool() == !sync && Commands().QueryCommand("video/opt/autoscroll").checked == !sync,
+				"VIDEO04 native F12 did not toggle the shared autoscroll option and checked state");
+		Require(OPT_GET("Subtitle/Provider")->GetString() == provider, "VIDEO04 native F12 unexpectedly changed the subtitle provider");
+		Key(L"!KeyPress:F5");
+		record_step(stage, "after-F5", "video/subtitles_provider/cycle", !sync, expected);
+		Require(OPT_GET("Subtitle/Provider")->GetString() == expected, "VIDEO04 native F5 did not select the independently expected next subtitle provider");
+		Require(OPT_GET("Video/Subtitle Sync")->GetBool() == !sync && Commands().QueryCommand("video/opt/autoscroll").checked == !sync,
+				"VIDEO04 native F5 unexpectedly changed the autoscroll option or checked state");
+		Require(OPT_GET("Video/Subtitle Sync")->GetBool() == !sync && Commands().QueryCommand("video/opt/autoscroll").checked == !sync &&
+					OPT_GET("Subtitle/Provider")->GetString() == expected && State() == before && document.CommittedRevision() == committed &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Video().Snapshot().loaded == video.loaded && Video().Snapshot().opening == video.opening &&
+					Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().requested_frame == video.requested_frame && player->Starts() == starts,
+				"VIDEO04 source-independent native options failed or replaced document/source authority");
+		record(stage, sync, provider);
+	};
+	auto native_key = [&](UINT key, bool repeat) {
+		smoke::RequireIsolatedKeyDesktop();
+		auto handle = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		auto const scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
+		SendMessageW(handle, WM_KEYDOWN, key, static_cast<LPARAM>(1u | (scan << 16) | (repeat ? (1u << 30) : 0u)));
+		SendMessageW(handle, WM_KEYUP, key, static_cast<LPARAM>(1u | (scan << 16) | (1u << 30) | (1u << 31)));
+	};
+	auto blocked = [&](char const *stage, bool repeat) {
+		auto const before = State();
+		auto const video = Video().Snapshot();
+		auto const calls = decode->Calls();
+		auto const starts = player->Starts();
+		bool const sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+		auto const provider = OPT_GET("Subtitle/Provider")->GetString();
+		record_step(stage, "baseline", "", sync, provider);
+		auto verify_unchanged = [&] {
+			Require(OPT_GET("Video/Subtitle Sync")->GetBool() == sync && OPT_GET("Subtitle/Provider")->GetString() == provider && State() == before &&
+						Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().subtitle_renderer_revision == video.subtitle_renderer_revision &&
+						Video().Snapshot().requested_frame == video.requested_frame && decode->Calls() == calls && player->Starts() == starts,
+					"VIDEO04 repeated or modal native option command changed preference, source, document or transport");
+		};
+		for (auto const *name : {"video/opt/autoscroll", "video/subtitles_provider/cycle"}) {
+			auto const command = Commands().QueryCommand(name);
+			Require(command.exists && command.enabled == repeat && Commands().Execute(name, repeat), "VIDEO04 modal/repeat command was missing or escaped its guard");
+			record_step(stage, "after-direct-Execute", name, sync, provider);
+			verify_unchanged();
+		}
+		native_key(VK_F12, repeat);
+		record_step(stage, "after-native-F12", "video/opt/autoscroll", sync, provider);
+		verify_unchanged();
+		native_key(VK_F5, repeat);
+		record_step(stage, "after-native-F5", "video/subtitles_provider/cycle", sync, provider);
+		verify_unchanged();
+		record(stage, sync, provider);
+	};
+	operate("no-source");
+	blocked("repeat-without-source", true);
+	dialogs->path = "broken.video";
+	Require(Commands().Execute("video/open"), "VIDEO04 failed-first-open fixture could not start");
+	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
+	Require(!Video().Snapshot().loaded && !Video().Snapshot().last_open.error.empty(), "VIDEO04 failed-first-open fixture did not fail");
+	operate("failed-first-open");
+	dialogs->path = "pending.video";
+	Require(Commands().Execute("video/open"), "VIDEO04 pending-first-open fixture could not start");
+	open_gate->WaitEntered();
+	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
+	Require(Video().Snapshot().opening && !Video().Snapshot().loaded, "VIDEO04 first open did not remain pending");
+	operate("pending-first-open");
+	Require(Commands().Execute("gacui/video/cancel-open"), "VIDEO04 initial open cancellation route is unavailable");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
+	OpenVideo(deadline);
+	OpenAudio(deadline);
+	Require(Video().Snapshot().subtitles_provider == OPT_GET("Subtitle/Provider")->GetString(), "VIDEO04 next accepted source did not adopt the configured provider");
+	blocked("repeat-with-loaded-source", true);
+	Focus(Editor().GetGrid());
+	Require(Editor().ExecuteCommand("edit/line/paste/over"), "VIDEO04 could not create its real modal fixture");
+	auto *dialog = Editor().GetPasteOverDialog();
+	Require(dialog && dialog->IsOpen() && Editor().CommandsBlocked(), "VIDEO04 modal fixture did not own command authority");
+	blocked("modal-open", false);
+	smoke::OwnedKeyIo modal_io(*dialog->GetWindow());
+	dialog->GetWindow()->ForceCalculateSizeImmediately();
+	Click(modal_io, dialog->GetButton(PasteOverAction::Cancel)->GetBoundsComposition());
+	DrainClose(*dialog->GetWindow());
+	Require(Editor().CommandsBlocked(), "VIDEO04 modal fixture lost its deferred completion boundary");
+	blocked("modal-pending-completion", false);
+	queue.Flush();
+	Require(!Editor().CommandsBlocked(), "VIDEO04 modal fixture did not retire");
+	open_gate->Rearm();
+	dialogs->path = "pending.video";
+	Require(Commands().Execute("video/open"), "VIDEO04 pending-replacement fixture could not start");
+	open_gate->WaitEntered();
+	auto const retained_generation = Video().Snapshot().source_generation;
+	Require(Video().Snapshot().opening && Video().Snapshot().loaded, "VIDEO04 replacement did not retain its accepted source");
+	operate("pending-replacement-open");
+	auto const expected_provider = OPT_GET("Subtitle/Provider")->GetString();
+	Require(Commands().Execute("gacui/video/cancel-open"), "VIDEO04 replacement cancellation route is unavailable");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
+	WaitFrame(0, deadline);
+	Draw(0);
+	Require(Video().Snapshot().source_generation == retained_generation && Video().Snapshot().subtitles_provider == expected_provider &&
+				Video().Snapshot().subtitles_ready && Video().Snapshot().subtitles_error.empty() && Video().IsCurrentFrameDrawn(),
+			"VIDEO04 cancellation lost the retained source's new provider or accepted a stale renderer");
+	record("replacement-cancel-current-provider-drawn", OPT_GET("Video/Subtitle Sync")->GetBool(), expected_provider);
+	steps.close();
+	Require(static_cast<bool>(steps) && Clock::now() < deadline, "VIDEO04 option step evidence did not close within its original deadline");
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 option guards did not finish within their original deadline");
+	Pass("MediaVideoOptionCommandsRespectRepeatModalPendingAndSourceGuards");
+}
 void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled) {
 	Require(Clock::now() < deadline && control, "UI09 native target is missing or its total scenario deadline expired");
 	host.ForceCalculateSizeImmediately();
@@ -4252,6 +4715,12 @@ void MediaSmoke::Run() {
 			NavigationPlayback();
 			phase = "navigation draft and source guards";
 			NavigationGuards();
+			phase = "VIDEO04 shared autoscroll option and native selection";
+			VideoAutoscrollCommand();
+			phase = "VIDEO04 real subtitle provider cycle";
+			VideoSubtitleProviderCycle();
+			phase = "VIDEO04 option command authority guards";
+			VideoOptionCommandGuards();
 			phase = "default dialogue keys";
 			DefaultDialogueKeys();
 			phase = "native menus/live state";

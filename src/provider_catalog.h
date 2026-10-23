@@ -2,6 +2,8 @@
 
 #include "provider_selection_diagnostics.h"
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,6 +31,17 @@ struct ProviderCatalog {
 	std::string preferred_provider;
 	std::vector<ProviderDescriptor> providers;
 };
+
+[[nodiscard]] inline std::optional<std::string> NextProviderName(std::vector<std::string> const& providers, std::string_view current) {
+	if (providers.empty())
+		return std::nullopt;
+	auto next = std::ranges::find(providers, current);
+	if (next != providers.end())
+		++next;
+	if (next == providers.end())
+		next = providers.begin();
+	return *next;
+}
 
 inline std::string DisplayName(ProviderDescriptor const& provider) {
 	if (provider.display_name.empty())

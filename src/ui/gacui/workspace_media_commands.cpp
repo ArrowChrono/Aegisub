@@ -9,6 +9,8 @@
 #include "ass_file.h"
 #include "editor_window.h"
 #include "help_urls.h"
+#include "include/aegisub/subtitles_provider.h"
+#include "provider_catalog.h"
 #include "playback_controller.h"
 #include "options.h"
 #include "single_choice_dialog.h"
@@ -462,13 +464,21 @@ class WorkspaceMediaCommands::Impl final {
                 if (!this->video.SetAspectRatio(mode)) throw std::runtime_error(_("Video aspect ratio exceeds the current viewport limits")); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this, mode] { return this->video.GetAspectMode() == mode; });
 		}
 		BindItem(menu_view.media_items.at("video/ar/custom"), "video/ar/custom", [this] { this->playback.Stop(); this->video.ShowAspectRatio(this->window); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this] { return this->video.GetAspectMode() == VideoAspectMode::Custom; });
+		BindItem(nullptr, "video/opt/autoscroll", [] { OPT_SET("Video/Subtitle Sync")->SetBool(!OPT_GET("Video/Subtitle Sync")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Video/Subtitle Sync")->GetBool(); }, Tr("Toggle autoscroll of video"));
+		BindItem(nullptr, "video/subtitles_provider/cycle", [this] {
+			auto const next = provider_catalog::NextProviderName(SubtitlesProviderFactory::GetClasses(), OPT_GET("Subtitle/Provider")->GetString());
+			if (!next)
+				return;
+			OPT_SET("Subtitle/Provider")->SetString(*next);
+			auto const message = FormatTr("Subtitles provider set to {}", *next);
+			this->editor.SetLastCommand(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(message.data()), static_cast<vl::vint>(message.size())))); }, [] { return true; }, false, {}, Tr("Cycle active subtitles provider"));
 		BindItem(menu_view.media_items.at("video/opt/scale_with_dpi"), "video/opt/scale_with_dpi", [] { OPT_SET("Video/Scale with DPI")->SetBool(!OPT_GET("Video/Scale with DPI")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Video/Scale with DPI")->GetBool(); });
 
 		BindItem(menu_view.media_items.at("video/show_overscan"), "video/show_overscan", [] { OPT_SET("Video/Overscan Mask")->SetBool(!OPT_GET("Video/Overscan Mask")->GetBool()); }, [this] { return VideoReady(); }, false, [] { return OPT_GET("Video/Overscan Mask")->GetBool(); });
 
 		Listen(video.GetButton(VideoAction::Stop)->EnabledChanged,
 			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
-		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Scale with DPI", "Video/Overscan Mask"})
+		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Subtitle Sync", "Video/Scale with DPI", "Video/Overscan Mask"})
 			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshMenus, this));
 		for (auto const& [name, button] : editor.GetMainToolbarButtons())
 			if (commands.contains(name) && !editor.QueryCommand(name).exists)
