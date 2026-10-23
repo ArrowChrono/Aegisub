@@ -189,6 +189,12 @@ AudioWindow::AudioWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		RunAction([&] { RequestWaveform(first, last, width); });
 	};
 	waveform_callbacks.on_visual_changed = [this] { RunAction([this] { RefreshSkiaView(); RefreshViewControls(); }); };
+	waveform_callbacks.on_amplitude_zoom = [this](int delta) {
+		RunAction([this, delta] {
+			auto const position = std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Vertical")->GetInt(), 1, 100);
+			SetAmplitude(static_cast<int>(position) + delta);
+		});
+	};
 	waveform_callbacks.on_video_seek = [this](std::int64_t milliseconds) { RunAction([&] { if (seek) seek(milliseconds); }); };
 	waveform_callbacks.on_timing_edit = [this](AudioTimingEdit const& edit) {
 		auto const first = edit.start, last = edit.end;

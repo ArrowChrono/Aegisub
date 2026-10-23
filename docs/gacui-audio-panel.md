@@ -69,7 +69,10 @@ old-sized content is not passed off as a valid resized frame.
 
 The original timeline renderer is used. No noninteractive imitation scrollbar
 is drawn: this increment retains the existing panel's pan/zoom controls and
-wheel behavior rather than pretending to implement all wx audio chrome.
+wheel behavior rather than pretending to implement all wx audio chrome. The
+later [AUDIO-04 input route](gacui-waveform.md#shift-wheel-amplitude-audio-04)
+connects Shift-vertical wheel to the existing amplitude/volume-link owner for
+both Legacy and Skia displays; it does not add another rendering or gain owner.
 
 Cursor-only updates retain the frame's static revision and use the original
 Presenter's retained-layer path. Content, settings, ranges, layout or focus

@@ -55,7 +55,7 @@ Requests require nonnegative, non-overflowing global column coordinates,
 **1–8192 columns**, and a finite interval from **one sample to 1000 ms per
 column**. Invalid requests fail explicitly. The window reserves one request
 column for a leading partial global column and visibly limits the viewport span
-to the supported resolution. Zoom, wheel zoom, Shift-wheel pan, pan buttons and
+to the supported resolution. Zoom, horizontal wheel zoom, wheel pan, pan buttons and
 Fit line change the viewport without changing subtitle timing.
 
 Duration/cursor conversion divides samples into seconds and a remainder before
@@ -106,6 +106,63 @@ API to retire captured-composition/button state, rather than injecting a fake
 mouse-up. Ordinary cancellation preserves existing in-control focus where
 appropriate; routed focus transfer, disabling and destruction do not restore
 focus or interfere with the host's ongoing transfer.
+
+## Shift-wheel amplitude (AUDIO-04)
+
+Shift plus vertical wheel changes amplitude by three positions per complete
+120-unit wheel step, accumulating partial steps. Shift takes priority over Ctrl
+and `Audio/Wheel Default to Zoom`. Switching between amplitude input and the
+existing wheel modes discards partial input from the previous mode. The existing
+plain/Ctrl/default horizontal-zoom and horizontal-wheel behavior is retained;
+this does not promise that every horizontal modifier combination pans.
+
+The waveform reports a position delta to its owning `AudioWindow`, which calls
+the same `SetAmplitude` used by the slider. That owner clamps to 1–100, updates
+`Audio/Zoom/Vertical` and the amplitude slider, refreshes the display, and applies
+the existing cubic playback-gain mapping only while `Audio/Link` is enabled.
+It does not overwrite the independently stored `Audio/Volume`. No second gain,
+preference, subtitle transaction or worker owner is introduced. An ownerless
+waveform consumes Shift-vertical input without changing options or the viewport.
+
+The focused workflow extends the existing waveform smoke, with explicit Legacy
+and Skia CTest variants rather than silent backend fallback:
+
+- `WaveformShiftWheelWithoutAmplitudeOwnerDoesNotPan`
+- `WaveformNativeShiftWheelUsesAmplitudeOwnerAndPreservesDraftAndSource`
+- `WaveformWheelModifiersKeepAmplitudeAndHorizontalZoomRemaindersSeparate`
+
+It uses native wheel messages in the owning window and retains pending timing,
+caret, source/history and analysis identities. The linked/unlinked volume oracle
+is independent of the implementation. `waveform-wheel-events.tsv` retains input,
+state and actual draw/presentation observations. Skia additionally covers
+waveform/spectrum transitions and current drawn-frame amplitude.
+
+The isolated batch is based on `77c5fceaf`; its protocol, test-first patches,
+compiled old-behavior binary, build failures and static-review corrections are
+retained under `build-dir/artifacts/audio04/`. GUI execution waited until the
+concurrent editor diagnostic completed and native resources were free.
+
+The bounded Windows x64 RelWithDebInfo batch ran once per variant: the retained
+old-product binary failed at the ownerless Shift-wheel assertion after four
+earlier checks passed. The final `gacui_waveform_smoke` and
+`gacui_waveform_skia_smoke` each passed all ten ordered checks (3.04 and 3.16
+seconds); `gacui_audio_smoke` passed its eight ordered checks (2.55 seconds).
+CTest reported 3/3 passed, zero failures, in 8.78 seconds. No automatic retry was
+used. The Legacy/Skia traces contain 77/83 rows and 20/22 settled input states,
+respectively, with no expected-amplitude mismatch and a final `complete` row.
+See `implemented-ctest.xml` and `native-receipts.json` in the batch directory for
+the exact result/trace owners. The old-product red does not imply that later
+owner/Link/remainder checks ran in that failing process.
+
+Both affected audio targets built. All three changed C++ translation units
+parsed successfully with the isolated clang-tidy database, with no new
+modernize/performance diagnostic on changed lines. Initial test-compilation and
+generated-header analysis failures, plus the equivalent POINT-initialization
+cleanup, remain retained. Full C++ unit tests were not run for this audio-only
+batch; historical results below are not renewed. Physical wheel hardware,
+audible output, other DPI/device combinations and non-Windows hosts remain
+outside it. Legacy natural redraw is checked, not independently certified
+amplitude pixels; Skia additionally checks current drawn-frame amplitude.
 
 ## Validation boundary
 

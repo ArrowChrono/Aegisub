@@ -71,6 +71,7 @@ class AudioWaveform::Impl {
 	std::int64_t anchor_viewport = 0;
 	NativeMouseButton drag_button = NativeMouseButton::Left;
 	vl::vint wheel_zoom_accumulator = 0;
+	vl::vint wheel_amplitude_accumulator = 0;
 	bool pointer_moved = false;
 	std::vector<std::int64_t> snap_points;
 	AudioTimingEdit timing_edit;
@@ -475,6 +476,17 @@ class AudioWaveform::Impl {
 		if (!snapshot.enabled || snapshot.duration_ms <= 0 || args.wheel == 0)
 			return;
 		CancelInteraction();
+		if (args.shift && !horizontal) {
+			wheel_zoom_accumulator = 0;
+			wheel_amplitude_accumulator += args.wheel;
+			auto const ticks = wheel_amplitude_accumulator / 120;
+			wheel_amplitude_accumulator %= 120;
+			if (ticks != 0 && callbacks.on_amplitude_zoom)
+				callbacks.on_amplitude_zoom(3 * static_cast<int>(std::clamp<vl::vint>(ticks, -80, 80)));
+			args.handled = true;
+			return;
+		}
+		wheel_amplitude_accumulator = 0;
 		auto span = static_cast<long double>(snapshot.viewport_end_ms - snapshot.viewport_start_ms);
 		auto start = static_cast<long double>(snapshot.viewport_start_ms);
 		bool const zoom = args.ctrl != OPT_GET("Audio/Wheel Default to Zoom")->GetBool();

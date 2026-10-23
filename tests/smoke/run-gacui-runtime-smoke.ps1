@@ -778,8 +778,11 @@ try {
         'PASS WaveformSessionSeparatesReadyBlocksFromUnknownAudio',
         'PASS WaveformSessionRejectsStaleRequestsSourcesAndDestroyedCallbacks',
         'PASS WaveformWindowBoundsLongRecordingQueriesAndRecoversExplicitly',
+        'PASS WaveformShiftWheelWithoutAmplitudeOwnerDoesNotPan',
         'PASS WaveformControlDrawsSignalSilenceUnknownAndTimelineMarkers',
         'PASS WaveformPointerStagesPreservedDraftAndCommitsOneSharedHistoryEntry',
+        'PASS WaveformNativeShiftWheelUsesAmplitudeOwnerAndPreservesDraftAndSource',
+        'PASS WaveformWheelModifiersKeepAmplitudeAndHorizontalZoomRemaindersSeparate',
         'PASS WaveformRefreshPreservesPlaybackAuthorityAndAppliedAudition',
         'STATUS passed'
     ) } elseif ($Suite -eq 'color-picker') { @(
