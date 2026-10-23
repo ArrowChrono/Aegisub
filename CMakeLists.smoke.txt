@@ -2433,6 +2433,16 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         LABELS "smoke;gacui;mailbox;protocol;windows"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     if(TARGET gacui-preferences-http-smoke)
+        add_test(NAME gacui_editor_theme_restore_gui_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-editor-theme-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-preferences-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/editor-theme-restore"
+                -Port 8940)
+        set_tests_properties(gacui_editor_theme_restore_gui_smoke PROPERTIES
+            TIMEOUT 450 RUN_SERIAL TRUE
+            LABELS "smoke;gacui;preferences;editor;theme;restore;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
         add_test(NAME gacui_audio_colors_unlisted_http_smoke
             COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-preferences-http-smoke.ps1"
