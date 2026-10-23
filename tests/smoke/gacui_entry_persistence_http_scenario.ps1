@@ -553,12 +553,13 @@ function Entry-NativePrompt($BeforeState,[string]$Title,[string]$ExpectedMessage
     } finally {$proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM}
 }
 $script:entryOverwriteSequence=0
-function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs,[switch]$Video,[switch]$ConfirmOverwrite,[switch]$Charset,[switch]$CharsetMenu) {
+function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$SaveAs,[switch]$Video,[switch]$ConfirmOverwrite,[switch]$Charset,[switch]$CharsetMenu,[switch]$Audio,[switch]$AudioClip,[switch]$Keyframes) {
+    if([int]$Audio.IsPresent+[int]$AudioClip.IsPresent+[int]$Keyframes.IsPresent+[int]$Charset.IsPresent+[int]$SaveAs.IsPresent+[int]$Timecodes.IsPresent+[int]$Video.IsPresent -gt 1){throw 'Select one native file chooser route.'}
     if(($CharsetMenu -and !$Charset) -or ($Charset -and ($Timecodes -or $SaveAs -or $Video -or $ConfirmOverwrite))){throw 'Explicit charset filename selection cannot be combined with another picker route.'}
     if($ConfirmOverwrite -and (!$VisualWorkflow -or !$SaveAs -or $Cancel -or !$Path)) {throw 'Owned overwrite confirmation requires the visual workflow and an accepted Save As target.'}
     $editedCancel=$Cancel -and $Path
     if($editedCancel -or $ConfirmOverwrite) {$main=Entry-Window (Entry-Tree);$mainHandle=$session.ValidateEntryWindow($main.windowId)}
-    if($Charset) {if($CharsetMenu){Entry-Menu 'File' 'Open Subtitles with Charset...'}else{Entry-Key 'Ctrl+Shift+O'}} elseif($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} elseif($Video) {Entry-Menu 'Video' 'Open Video...'} else {Entry-Key 'Ctrl+O'}
+    if($Audio){Entry-Menu 'Audio' 'Open audio...'} elseif($AudioClip){Entry-Menu 'Audio' 'Create audio clip'} elseif($Keyframes){Entry-Menu 'Video' 'Open Keyframes...'} elseif($Charset) {if($CharsetMenu){Entry-Menu 'File' 'Open Subtitles with Charset...'}else{Entry-Key 'Ctrl+Shift+O'}} elseif($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} elseif($Video) {Entry-Menu 'Video' 'Open Video...'} else {Entry-Key 'Ctrl+O'}
     $deadline=[Diagnostics.Stopwatch]::StartNew();$shell=$null
     do {
         Check-Process

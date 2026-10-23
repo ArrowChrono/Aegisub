@@ -292,7 +292,7 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 							 "edit/line/recombine", "edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks",
 							 "grid/swap", "subtitle/select/all", "edit/line/split/by_whitespace", "edit/line/split/by_karaoke",
 							 "edit/line/split/estimate", "edit/line/split/preserve", "edit/line/split/video", "edit/line/split/before", "edit/line/split/after",
-							 "subtitle/insert/before/videotime", "subtitle/insert/after/videotime", "subtitle/open/video", "subtitle/open/autosave"}) {
+							 "subtitle/insert/before/videotime", "subtitle/insert/after/videotime", "subtitle/open/video", "subtitle/open/autosave", "video/focus_seek", "audio/save/clip"}) {
 		auto state = editor.QueryCommand(name);
 		if (!state.exists || std::string_view{name} == "subtitle/open/video")
 			state = media_commands.QueryCommand(name);
@@ -311,14 +311,29 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		value["bounds"] = bounds(control->GetBoundsComposition()->GetGlobalBounds());
 		value["text"] = text(control->GetText());
 		value["enabled"] = control->GetVisuallyEnabled();
+		value["focused"] = control->GetBoundsComposition()->GetRelatedGraphicsHost()->GetFocusedComposition() == control->GetFocusableComposition();
 		fields[name] = std::move(value);
 	};
 	field("actor", editor.GetActorEditor());
+	field("effect", editor.GetEffectEditor());
+	field("actor_combo", editor.GetActorCombo());
+	field("effect_combo", editor.GetEffectCombo());
 	field("style", editor.GetStyleCombo());
 	field("body", editor.GetTextEditor());
 	field("start", editor.GetStartEditor());
 	field("end", editor.GetEndEditor());
 	result["fields"] = std::move(fields);
+	json::Object choices;
+	auto candidate_values = [&](char const *name, controls::GuiComboBoxListControl *combo) {
+		json::Array values;
+		auto *items = combo->GetItemProvider();
+		for (vl::vint index = 0; index < items->Count(); ++index)
+			values.emplace_back(text(items->GetTextValue(index)));
+		choices[name] = std::move(values);
+	};
+	candidate_values("actor", editor.GetActorCombo());
+	candidate_values("effect", editor.GetEffectCombo());
+	result["metadata_choices"] = std::move(choices);
 	return result;
 }
 
