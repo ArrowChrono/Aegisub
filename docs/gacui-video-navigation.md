@@ -10,8 +10,8 @@ workspace dispatcher:
 - `video/frame/prev/boundary`
 - `video/frame/next/boundary`
 
-It does not implement `video/focus_seek`. That focus toggle remains a separate
-missing command. The implementation and focused acceptance recorded below apply
+That increment did not implement `video/focus_seek`. Its focus toggle was a separate
+missing command; the new candidate is documented in [slider focus](gacui-video-focus.md). The implementation and focused acceptance recorded below apply
 to the then-uncommitted candidate based on `e1764a000`.
 
 Current status: committed as `7046386a6` and merged in `318324c18`; the new
@@ -19,7 +19,7 @@ merged-binary media suite passed. See the [four-task integration record](gacui-f
 for the actual post-merge configuration, evidence and remaining limits.
 
 The four command scenarios have authorized Windows GUI smoke acceptance. This
-does not establish full VIDEO-03 completion because seek-focus remains absent.
+does not establish acceptance of the separately implemented seek-focus command.
 
 ## Keyframe contract
 

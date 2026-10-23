@@ -138,6 +138,9 @@ class VideoWindow {
 	vl::presentation::controls::GuiLabel *status = nullptr;
 	vl::presentation::controls::GuiLabel *activity = nullptr;
 	vl::presentation::controls::GuiLabel *transport_status = nullptr;
+	vl::presentation::controls::GuiControl *previous_seek_focus = nullptr;
+	vl::Ptr<vl::presentation::controls::GuiDisposedFlag> previous_seek_focus_lifetime;
+	vl::presentation::controls::GuiControlHost *previous_seek_focus_host = nullptr;
 	std::vector<std::string> provider_names;
 	std::function<void(std::optional<int>)> choice_reply;
 	std::unique_ptr<SingleChoiceDialog> choice_dialog;
@@ -298,6 +301,9 @@ class VideoWindow {
 	[[nodiscard]] bool IsColorPickArmed() const { return static_cast<bool>(color_pick); }
 	void SetActiveLineRangeCallback(std::function<std::optional<std::pair<int, int>>()> callback);
 	void RefreshTimeFields();
+	[[nodiscard]] bool CanToggleSeekFocus() const;
+	void ToggleSeekFocus(vl::presentation::controls::GuiWindow& workspace);
+	void ClearSeekFocus();
 	bool SetZoom(double zoom);
 	void SetDetachedViewport(bool detached);
 	[[nodiscard]] vl::presentation::Size GetRequestedViewportSize() const;

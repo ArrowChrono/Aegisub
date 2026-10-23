@@ -513,6 +513,7 @@ class MediaSmoke {
 	void WaitStart(std::size_t count, std::pair<int64_t, int64_t> range, Clock::time_point deadline = Clock::now() + std::chrono::seconds(15));
 	void ContextAndRemapping();
 	void FocusAndText();
+	void VideoSeekFocus();
 	void RangesAndSteps();
 	void NavigationFrame(char const *scenario, char const *command, int frame, int row, vl::WString const& chord = {});
 	void KeyframeNavigation();
@@ -1181,6 +1182,136 @@ void MediaSmoke::FocusAndText() {
 	Draw(2);
 	Require(Audio().Snapshot().loaded && player->Starts().empty() && State() == before, "Native seek navigation leaked media action or mutated subtitles");
 	Pass("MediaCommandsPreserveTextAndNativeControlFocus");
+}
+void MediaSmoke::VideoSeekFocus() {
+	auto const deadline = Clock::now() + std::chrono::seconds(30);
+	Reset();
+	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("video/focus_seek", agi::hotkey::Combo("GacUI", "video/focus_seek", "F12"));
+	hotkeys->SetHotkeyMap(map);
+	Require(hotkeys->ScanExact("GacUI", "F12") == "video/focus_seek", "Seek-focus native fixture did not register its explicit binding");
+	auto const before = State();
+	auto const frame = Video().Snapshot().displayed_frame;
+	auto const starts = player->Starts();
+	auto *slider = Video().GetSeekBar();
+	std::ofstream evidence("video-seek-focus.tsv");
+	evidence << "stage\tslider_focused\texpected_focused\tcommand_enabled\tdetached\tdisplayed_frame\trevision\n";
+	auto verify = [&](char const *stage, GuiControl *expected, bool enabled = true) {
+		auto *host = expected->GetRelatedControlHost();
+		auto const actual = host->GetGraphicsHost()->GetFocusedComposition();
+		auto const command = Commands().QueryCommand("video/focus_seek");
+		evidence << stage << '\t' << slider->GetFocused() << '\t' << (actual == expected->GetFocusableComposition()) << '\t' << command.enabled
+				 << '\t' << workspace->IsVideoDetached() << '\t' << Video().Snapshot().displayed_frame << '\t' << document.Revision() << '\n'
+				 << std::flush;
+		Require(command.exists && command.enabled == enabled && actual == expected->GetFocusableComposition(), "Seek-focus command targeted the wrong control or guard state");
+		Require(State() == before && Video().Snapshot().displayed_frame == frame && player->Starts() == starts && Clock::now() < deadline,
+				"Seek-focus changed document/media state or exceeded its total deadline");
+	};
+	auto toggle = [&] { Require(Commands().Execute("video/focus_seek"), "Seek-focus command is missing"); };
+	for (auto *control : std::array<GuiControl *, 3>{Editor().GetTextEditor(), Editor().GetGrid(), Editor().GetStartEditor()}) {
+		Focus(control);
+		Key(L"!KeyPress:F12");
+		verify("docked-slider", slider);
+		Require(Commands().Execute("video/focus_seek", true), "Repeated seek-focus command was not consumed");
+		verify("repeat-keeps-slider", slider);
+		toggle();
+		verify("docked-previous", control);
+	}
+	Focus(Editor().GetTextEditor());
+	toggle();
+	Focus(Editor().GetEndEditor());
+	toggle();
+	toggle();
+	verify("manual-focus-replaces-previous", Editor().GetEndEditor());
+	for (bool destroy : {false, true}) {
+		auto owned = std::make_unique<GuiSinglelineTextBox>(theme::ThemeName::SinglelineTextBox);
+		auto *control = owned.get();
+		window->AddChild(control);
+		owned.release();
+		Focus(control);
+		toggle();
+		if (destroy) {
+			auto *bounds = control->GetBoundsComposition();
+			Require(bounds->GetParent()->RemoveChild(bounds), "Cannot detach previous-focus lifetime fixture");
+			owned.reset(control);
+			control = nullptr;
+			owned.reset();
+		}
+		else
+			control->SetVisible(false);
+		toggle();
+		verify(destroy ? "destroyed-previous-noop" : "hidden-previous-noop", slider);
+		if (control) {
+			control->SetVisible(true);
+			toggle();
+			verify("hidden-previous-record-cleared", slider);
+			auto *bounds = control->GetBoundsComposition();
+			Require(bounds->GetParent()->RemoveChild(bounds), "Cannot remove previous-focus visibility fixture");
+			owned.reset(control);
+		}
+	}
+	Focus(Editor().GetTextEditor());
+	toggle();
+	workspace->SetDisplayMode(false, true);
+	verify("hidden-video-disabled", Editor().GetTextEditor(), false);
+	toggle();
+	verify("hidden-video-noop", Editor().GetTextEditor(), false);
+	workspace->SetDisplayMode(true, true);
+	Focus(slider);
+	toggle();
+	verify("show-clears-old-return", slider);
+	Focus(Editor().GetGrid());
+	toggle();
+	workspace->SetVideoDetached(true);
+	auto *detached = workspace->GetDetachedVideoWindow();
+	Require(detached && detached->GetOpening(), "Seek-focus detached host is unavailable");
+	detached->SetFocused();
+	slider->SetFocused();
+	toggle();
+	verify("rehost-clears-old-return", slider);
+	window->SetFocused();
+	Focus(Editor().GetTextEditor());
+	toggle();
+	verify("detached-slider", slider);
+	Require(detached->GetFocused(), "Seek-focus did not activate the detached native host");
+	smoke::OwnedKeyIo detached_io(*detached);
+	detached_io.Run(L"!KeyPress:F12");
+	verify("detached-returns-main", Editor().GetTextEditor());
+	Require(window->GetFocused(), "Seek-focus did not reactivate the previous native host");
+	workspace->SetVideoDetached(false);
+	Focus(Editor().GetGrid());
+	Require(Editor().ExecuteCommand("edit/line/paste/over"), "Could not open seek-focus modal fixture");
+	auto *dialog = Editor().GetPasteOverDialog();
+	Require(dialog && dialog->IsOpen(), "Seek-focus modal fixture is unavailable");
+	auto *old_focus = window->GetGraphicsHost()->GetFocusedComposition();
+	auto blocked = [&] {
+		Require(!Commands().QueryCommand("video/focus_seek").enabled, "Seek-focus remains enabled under modal/pending authority");
+		toggle();
+		Require(window->GetGraphicsHost()->GetFocusedComposition() == old_focus, "Blocked seek-focus stole focus");
+	};
+	blocked();
+	smoke::OwnedKeyIo modal_io(*dialog->GetWindow());
+	dialog->GetWindow()->ForceCalculateSizeImmediately();
+	Click(modal_io, dialog->GetButton(PasteOverAction::Cancel)->GetBoundsComposition());
+	DrainClose(*dialog->GetWindow());
+	Require(Editor().CommandsBlocked(), "Seek-focus fixture lost pending modal completion");
+	blocked();
+	queue.Flush();
+	Focus(Editor().GetGrid());
+	dialogs->path = "pending.video";
+	Require(Commands().Execute("video/open"), "Cannot start seek-focus pending source fixture");
+	open_gate->WaitEntered();
+	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
+	old_focus = window->GetGraphicsHost()->GetFocusedComposition();
+	blocked();
+	Require(Commands().Execute("gacui/video/cancel-open"), "Cannot cancel seek-focus pending source fixture");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
+	Video().Close();
+	Require(!Commands().QueryCommand("video/focus_seek").enabled, "Seek-focus remains enabled without a source");
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "Seek-focus evidence or total deadline failed");
+	Pass("MediaVideoSeekFocusTogglesPreviousControlAcrossOwnedHostsAndGuards");
 }
 void MediaSmoke::DefaultDialogueKeys() {
 	Reset();
@@ -4710,6 +4841,8 @@ void MediaSmoke::Run() {
 			ContextAndRemapping();
 			phase = "native focus/text";
 			FocusAndText();
+			phase = "seek focus toggle";
+			VideoSeekFocus();
 			phase = "audio ranges/video steps";
 			RangesAndSteps();
 			phase = "keyframe navigation";

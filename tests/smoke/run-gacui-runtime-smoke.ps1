@@ -617,6 +617,7 @@ try {
     ) } elseif ($Suite -eq 'media-commands') { @(
         'PASS MediaCommandsResolveOneSharedContextAndLiveRemapping',
         'PASS MediaCommandsPreserveTextAndNativeControlFocus',
+        'PASS MediaVideoSeekFocusTogglesPreviousControlAcrossOwnedHostsAndGuards',
         'PASS MediaCommandsExecuteDraftAppliedAudioAndVideoStepsOnce',
         'PASS MediaVideoKeyframeCommandsSeekStrictNeighborsWithoutStepAudio',
         'PASS MediaVideoBoundaryCommandsUseSourceOrderAndTimeModes',

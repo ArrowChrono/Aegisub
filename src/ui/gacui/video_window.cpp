@@ -175,6 +175,7 @@ class VideoWindow::DpiListener final : public INativeWindowListener {
 		video.RunAction([this] { video.FinishVisualInteraction(); });
 	}
 	void Destroying() override {
+		video.ClearSeekFocus();
 		video.EndPanDrag();
 		video.RunAction([this] { if (video.visual_tools) video.visual_tools->HostDestroying(); });
 	}
@@ -526,6 +527,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 }
 
 VideoWindow::~VideoWindow() {
+	ClearSeekFocus();
 	RunAction([this] { FinishVisualInteraction(); });
 	visual_tools.reset();
 	scenechange_activation.Deactivate();
@@ -545,6 +547,7 @@ VideoWindow::~VideoWindow() {
 }
 
 void VideoWindow::RebindWindow(GuiWindow& owner) {
+	ClearSeekFocus();
 	FinishVisualInteraction();
 	EndPanDrag();
 	aspect_dialog.reset();
@@ -1059,6 +1062,7 @@ void VideoWindow::Open(agi::fs::path path, std::string preferred_provider) {
 }
 
 void VideoWindow::Close() {
+	ClearSeekFocus();
 	if (visual_tools)
 		visual_tools->SourceChanged();
 	++scenechange_generation;
@@ -1589,6 +1593,55 @@ void VideoWindow::SetActiveLineRangeCallback(std::function<std::optional<std::pa
 	RefreshTimeFields();
 }
 
+bool VideoWindow::CanToggleSeekFocus() const {
+	auto const& state = Snapshot();
+	return state.loaded && !state.opening && !state.scenechange_pending && !state.keypoint_pending && !IsDialogOpen() &&
+		   !HasPresentationFailed() && window->GetOpening() && window->GetEnabled() && seek->GetVisuallyEnabled() &&
+		   seek->GetFocusableComposition()->GetEventuallyVisible();
+}
+
+void VideoWindow::ClearSeekFocus() {
+	previous_seek_focus = nullptr;
+	previous_seek_focus_lifetime = nullptr;
+	previous_seek_focus_host = nullptr;
+}
+
+void VideoWindow::ToggleSeekFocus(GuiWindow& workspace) {
+	if (!CanToggleSeekFocus())
+		return;
+	auto *current_host = window != &workspace && window->GetFocused() ? window : &workspace;
+	auto *focused = current_host->GetGraphicsHost()->GetFocusedComposition();
+	bool on_slider = false;
+	for (auto *composition = focused; composition; composition = composition->GetParent())
+		if (composition == seek->GetBoundsComposition())
+			on_slider = true;
+	if (on_slider) {
+		auto *previous = previous_seek_focus;
+		auto lifetime = previous_seek_focus_lifetime;
+		auto *expected_host = previous_seek_focus_host;
+		ClearSeekFocus();
+		if (!lifetime || lifetime->IsDisposed())
+			return;
+		auto *host = previous->GetRelatedControlHost();
+		auto *composition = previous->GetFocusableComposition();
+		if (host != expected_host || (host != &workspace && host != window) || !host->GetOpening() || !host->GetEnabled() ||
+			!previous->GetVisuallyEnabled() || !composition || !composition->GetEventuallyVisible())
+			return;
+		host->SetFocused();
+		previous->SetFocused();
+		return;
+	}
+	ClearSeekFocus();
+	if (auto *control = focused ? focused->GetRelatedControl() : nullptr) {
+		if (control->GetFocusableComposition()) {
+			previous_seek_focus = control;
+			previous_seek_focus_lifetime = control->GetDisposedFlag();
+			previous_seek_focus_host = current_host;
+		}
+	}
+	window->SetFocused();
+	seek->SetFocused();
+}
 void VideoWindow::RefreshTimeFields() {
 	if (!panel.display)
 		return;
