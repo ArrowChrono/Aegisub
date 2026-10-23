@@ -45,6 +45,7 @@ struct AudioWaveformCallbacks {
 	std::function<void()> on_visual_changed;
 	std::function<void(std::int64_t)> on_video_seek;
 	std::function<void(AudioTimingEdit const&)> on_timing_edit;
+	std::function<void(int)> on_amplitude_zoom;
 };
 
 struct AudioWaveformSnapshot {

@@ -1452,10 +1452,28 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
         )
         set_tests_properties(gacui_waveform_smoke PROPERTIES
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            ENVIRONMENT "AEGISUB_GACUI_TEST_AUDIO_BACKEND=legacy"
             LABELS "smoke;gacui;waveform;workspace;process;windows"
             RUN_SERIAL TRUE
             TIMEOUT 135
         )
+        if(WITH_GACUI_SKIA_AUDIO)
+            add_test(NAME gacui_waveform_skia_smoke
+                COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                    -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                    -Executable "$<TARGET_FILE:gacui-waveform-smoke>"
+                    -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                    -Suite waveform
+                    -TimeoutSeconds 120
+            )
+            set_tests_properties(gacui_waveform_skia_smoke PROPERTIES
+                WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+                ENVIRONMENT "AEGISUB_GACUI_TEST_AUDIO_BACKEND=skia"
+                LABELS "smoke;gacui;waveform;skia;workspace;process;windows"
+                RUN_SERIAL TRUE
+                TIMEOUT 135
+            )
+        endif()
         add_test(NAME gacui_playback_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

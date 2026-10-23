@@ -13,6 +13,10 @@
 #include "ui/gacui/audio_session.h"
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/audio_window.h"
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+#include "ui/gacui/audio_skia_view.h"
+#include "skia/audio/skia_audio_presenter.h"
+#endif
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
@@ -39,6 +43,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <filesystem>
@@ -556,7 +561,28 @@ class WaveformSmoke {
 	void WindowNumericLimits();
 	void ControlPixelsAndInput();
 	void DraftHistoryAndAudition();
+	void WheelAmplitudeAndCompatibility();
 	void PlaybackInterference();
+	void WaitDisplay(AudioWindow& audio, std::uint64_t previous_request = 0) {
+		queue.Until([&] {
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			if (audio.UsesSkiaAudio()) {
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+				auto const state = audio.SkiaView()->DebugSnapshot();
+				auto const& content = audio.ContentData();
+				Require(content.error.empty() && state.error.empty() && !state.surface.failed, "Skia waveform display failed: " + content.error + state.error);
+				return content.request_id != 0 && content.request_id != previous_request && !content.pending && !content.tiles.empty() &&
+					   state.request_id == content.request_id && state.source_generation == audio.Snapshot().source_generation && !state.pending &&
+					   state.frame && !state.frame->tiles.empty() && state.surface.present_count > 0 && state.surface.drawn_revision == state.surface.content_revision;
+#else
+				throw std::runtime_error("Skia waveform smoke requires Skia audio support");
+#endif
+			}
+			auto const& data = audio.WaveformData();
+			Require(data.error.empty(), "Waveform display failed: " + data.error);
+			return data.request_id != 0 && data.request_id != previous_request && !data.pending && data.columns;
+		});
+	}
 	void OpenWorkspace();
 	void Click(GuiButton *button) {
 		Require(button->GetEnabled(), "Expected waveform action was disabled");
@@ -934,11 +960,28 @@ void WaveformSmoke::ControlPixelsAndInput() {
 	wheel.ctrl = true;
 	wave.GetComposition()->GetEventReceiver()->verticalWheel.Execute(wheel);
 	Require(wave.Snapshot().viewport_start_ms == 22 && wave.Snapshot().viewport_end_ms == 1046, "Pointer-centered wheel zoom lost its time anchor");
+	auto const ownerless_amplitude = OPT_GET("Audio/Zoom/Vertical")->GetInt();
 	wheel.ctrl = false;
 	wheel.shift = true;
 	wheel.wheel = -120;
+	wheel.handled = false;
 	wave.GetComposition()->GetEventReceiver()->verticalWheel.Execute(wheel);
-	Require(wave.Snapshot().viewport_start_ms == 276 && wave.Snapshot().viewport_end_ms == 1300, "Plain wheel did not scroll by native wheel pixels independently of Shift");
+	Require(wheel.handled && OPT_GET("Audio/Zoom/Vertical")->GetInt() == ownerless_amplitude && wave.Snapshot().viewport_start_ms == 22 && wave.Snapshot().viewport_end_ms == 1046 && wave.Snapshot().zoom_level == 21,
+			"Ownerless Shift-wheel panned or zoomed instead of consuming the amplitude gesture");
+	wheel.ctrl = true;
+	wheel.handled = false;
+	wave.GetComposition()->GetEventReceiver()->verticalWheel.Execute(wheel);
+	Require(wheel.handled && OPT_GET("Audio/Zoom/Vertical")->GetInt() == ownerless_amplitude && wave.Snapshot().viewport_start_ms == 22 && wave.Snapshot().viewport_end_ms == 1046 && wave.Snapshot().zoom_level == 21,
+			"Ctrl overrode the ownerless Shift-wheel amplitude gesture");
+	Pass("WaveformShiftWheelWithoutAmplitudeOwnerDoesNotPan");
+	wheel.ctrl = false;
+	wheel.shift = false;
+	wave.GetComposition()->GetEventReceiver()->verticalWheel.Execute(wheel);
+	Require(wave.Snapshot().viewport_start_ms == 276 && wave.Snapshot().viewport_end_ms == 1300, "Plain wheel did not scroll by native wheel pixels");
+	wheel.shift = true;
+	wave.GetComposition()->GetEventReceiver()->horizontalWheel.Execute(wheel);
+	Require(wave.Snapshot().viewport_start_ms == 0 && wave.Snapshot().viewport_end_ms == 1024,
+			"Shift-horizontal wheel no longer preserved horizontal panning");
 	wave.SetEnabled(false);
 	Mouse(wave, 0, 30);
 	Require(!wave.Snapshot().dragging && commits == 2, "Disabled waveform accepted a timing drag");
@@ -1064,7 +1107,17 @@ void WaveformSmoke::OpenWorkspace() {
 	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 	window->SetClientSize(Size(1100, 1040));
 	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 840));
-	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, [control = source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(control); }, PlayerFactory(player), VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, AudioDisplayBackend::Legacy);
+	auto const *requested_backend = std::getenv("AEGISUB_GACUI_TEST_AUDIO_BACKEND");
+	auto const backend_name = requested_backend ? std::string_view(requested_backend) : std::string_view("legacy");
+	Require(backend_name == "legacy" || backend_name == "skia", "Waveform smoke backend must be legacy or skia");
+	auto const use_skia = backend_name == "skia";
+#ifndef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	Require(!use_skia, "Skia waveform smoke requires Skia audio support");
+#endif
+	OPT_SET("Audio/Display/Skia/Enabled")->SetBool(use_skia);
+	auto const backend = use_skia ? AudioDisplayBackend::Configured : AudioDisplayBackend::Legacy;
+	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, [control = source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(control); }, PlayerFactory(player), VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, backend);
+	Require(workspace->Audio().UsesSkiaAudio() == use_skia, "Waveform smoke silently selected a different audio backend");
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();
 	dialogs->path = std::filesystem::absolute("waveform.wav").lexically_normal();
@@ -1072,7 +1125,7 @@ void WaveformSmoke::OpenWorkspace() {
 	Click(workspace->Audio().GetButton(AudioAction::Open));
 	queue.Until([&] { return workspace->Audio().Snapshot().loaded; });
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
-	queue.Until([&] { return workspace->Audio().WaveformData().request_id != 0 && !workspace->Audio().WaveformData().pending; });
+	WaitDisplay(workspace->Audio());
 	auto& free_wave = workspace->Audio().Waveform();
 	auto untouched = document.Revision();
 	Require(!document.HasDocument(), "Audio-only fixture unexpectedly loaded subtitles");
@@ -1164,6 +1217,228 @@ void WaveformSmoke::DraftHistoryAndAudition() {
 	Pass("WaveformPointerStagesPreservedDraftAndCommitsOneSharedHistoryEntry");
 }
 
+void WaveformSmoke::WheelAmplitudeAndCompatibility() {
+	auto& audio = workspace->Audio();
+	auto& wave = audio.Waveform();
+	auto& editor = workspace->Editor();
+	auto *body = editor.GetTextEditor();
+	Require(editor.SetTimingDraft(300, 700), "Could not stage timing for the amplitude wheel workflow");
+	body->SetCaret(TextPos(0, 1), TextPos(0, 5));
+	auto const start_text = editor.GetStartEditor()->GetText(), end_text = editor.GetEndEditor()->GetText();
+	auto const body_text = body->GetText();
+	auto const revision = document.Revision();
+	auto const committed = WaveformRange{document.ActiveLine()->Start.GetMillisecond(), document.ActiveLine()->End.GetMillisecond()};
+	auto const session = audio.Snapshot();
+	auto const saved_link = OPT_GET("Audio/Link")->GetBool();
+	auto const saved_amplitude = static_cast<int>(OPT_GET("Audio/Zoom/Vertical")->GetInt());
+	auto const saved_volume = static_cast<int>(OPT_GET("Audio/Volume")->GetInt());
+	auto const saved_default = OPT_GET("Audio/Wheel Default to Zoom")->GetBool();
+	OPT_SET("Audio/Wheel Default to Zoom")->SetBool(false);
+	audio.SetVolumeLinked(false);
+	audio.SetVolume(25);
+	audio.SetAmplitude(50);
+	wave.SetViewport(0, wave.Snapshot().width);
+	WaitDisplay(audio);
+	auto data = audio.WaveformData();
+	auto content_data = audio.ContentData();
+	auto view = wave.Snapshot();
+	Require((audio.UsesSkiaAudio() ? content_data.request_id != 0 && !content_data.tiles.empty() : data.request_id != 0 && data.columns) && view.width > 0 && view.height > 40 && editor.HasDraft(),
+			"Amplitude wheel workflow lacks a ready waveform, usable geometry or timing draft");
+	std::ofstream wheel_events("waveform-wheel-events.tsv");
+	Require(static_cast<bool>(wheel_events), "Could not create amplitude wheel event artifact");
+	wheel_events << "phase\tsequence\tdelta\tmodifiers\tmessage\texpected_amplitude\tamplitude\tamplitude_bar\tvolume\tlinked\tvolume_bar\tviewport_start\tviewport_end\tzoom\trequest\tsource\tdocument_revision\tdraft\trange_present\trange_start\trange_end\tdraw_count\tpresent_count\tcontent_revision\tdrawn_revision\tframe_amplitude\n";
+	int wheel_sequence = 0, last_delta = 0;
+	WPARAM last_modifiers = 0;
+	UINT last_message = WM_MOUSEWHEEL;
+	auto record = [&](char const *phase, int expected = -1) {
+		auto const& current = wave.Snapshot();
+		wheel_events << phase << '\t' << wheel_sequence << '\t' << last_delta << '\t' << last_modifiers << '\t' << last_message << '\t' << expected << '\t'
+					 << OPT_GET("Audio/Zoom/Vertical")->GetInt() << '\t' << audio.GetAmplitudeBar()->GetPosition() << '\t' << audio.Snapshot().volume << '\t'
+					 << OPT_GET("Audio/Link")->GetBool() << '\t' << audio.GetVolumeBar()->GetPosition() << '\t' << current.viewport_start_ms << '\t'
+					 << current.viewport_end_ms << '\t' << current.zoom_level << '\t' << (audio.UsesSkiaAudio() ? audio.ContentData().request_id : audio.WaveformData().request_id) << '\t'
+					 << audio.Snapshot().source_generation << '\t' << document.Revision() << '\t' << editor.HasDraft() << '\t' << current.range.has_value() << '\t'
+					 << (current.range ? current.range->first : -1) << '\t' << (current.range ? current.range->second : -1) << '\t' << current.draw_count;
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+		if (audio.UsesSkiaAudio()) {
+			auto const rendered = audio.SkiaView()->DebugSnapshot();
+			wheel_events << '\t' << rendered.surface.present_count << '\t' << rendered.surface.content_revision << '\t' << rendered.surface.drawn_revision << '\t'
+						 << (rendered.frame ? rendered.frame->amplitude : -1);
+		}
+		else
+#endif
+			wheel_events << "\t0\t0\t0\t-1";
+		wheel_events << '\n'
+					 << std::flush;
+		Require(static_cast<bool>(wheel_events), "Could not write amplitude wheel event artifact");
+	};
+	auto *native = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+	auto wheel = [&](int delta, WPARAM modifiers, UINT message = WM_MOUSEWHEEL) {
+		auto const bounds = wave.GetComposition()->GetGlobalBounds();
+		auto const logical = bounds.LeftTop() + Size(view.width / 2, 40);
+		auto *root = window->GetGraphicsHost()->GetMainComposition();
+		auto const root_bounds = root->GetGlobalBounds();
+		auto *hit = root->FindVisibleComposition(Point(logical.x - root_bounds.x1, logical.y - root_bounds.y1), true);
+		bool hits_waveform = false;
+		for (auto *node = hit; node; node = node->GetParent())
+			hits_waveform = hits_waveform || node == wave.GetComposition();
+		Require(hits_waveform && wave.GetControl()->GetEnabled() && wave.GetComposition()->GetEventuallyVisible() && wave.GetControl()->GetRelatedControlHost() == window.get(),
+				"Amplitude wheel point does not hit the enabled waveform in its actual host");
+		for (GuiGraphicsComposition *node = wave.GetComposition(); node; node = node->GetParent()) {
+			auto const global = node->GetGlobalBounds(), cached = node->GetCachedBounds(), client = node->GetCachedClientArea();
+			auto const offset = Size(global.x1 - cached.x1, global.y1 - cached.y1);
+			Require(Rect(client.LeftTop() + offset, client.GetSize()).Contains(logical), "Amplitude wheel point is clipped by an ancestor client area");
+		}
+		auto const point = window->GetNativeWindow()->Convert(logical);
+		POINT screen{.x = static_cast<LONG>(point.x.value), .y = static_cast<LONG>(point.y.value)};
+		auto const top_left = window->GetNativeWindow()->Convert(bounds.LeftTop());
+		auto const bottom_right = window->GetNativeWindow()->Convert(bounds.RightBottom());
+		RECT client{};
+		Require(GetClientRect(native, &client) && bounds.Width() == view.width && bounds.Height() == view.height &&
+					top_left.x.value >= client.left && top_left.y.value >= client.top && bottom_right.x.value <= client.right && bottom_right.y.value <= client.bottom &&
+					PtInRect(&client, screen) && ClientToScreen(native, &screen),
+				"Amplitude wheel geometry is not fully contained by its native client");
+		++wheel_sequence;
+		last_delta = delta;
+		last_modifiers = modifiers;
+		last_message = message;
+		record("before");
+		SendMessageW(native, message, MAKEWPARAM(modifiers, static_cast<short>(delta)), MAKELPARAM(screen.x, screen.y));
+		record("dispatched");
+	};
+	auto amplitude = [&](int expected, double gain, bool linked) {
+		WaitDisplay(audio);
+		record("settled", expected);
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+		if (audio.UsesSkiaAudio())
+			Require(std::abs(audio.SkiaView()->DebugSnapshot().frame->amplitude - std::pow(expected / 50.0, 3)) < .000001, "Shift-wheel amplitude did not reach the current drawn Skia frame");
+#endif
+		Require(OPT_GET("Audio/Zoom/Vertical")->GetInt() == expected && audio.GetAmplitudeBar()->GetPosition() == 100 - expected,
+				"Shift-wheel amplitude direction, step or slider position is incorrect");
+		Require(std::abs(audio.Snapshot().volume - gain) < .000001 && OPT_GET("Audio/Volume")->GetInt() == 25 &&
+					OPT_GET("Audio/Link")->GetBool() == linked && audio.GetVolumeBar()->GetEnabled() == !linked,
+				"Shift-wheel bypassed the linked-volume contract or rewrote independent volume options");
+		Require(wave.Snapshot().viewport_start_ms == view.viewport_start_ms && wave.Snapshot().viewport_end_ms == view.viewport_end_ms &&
+					wave.Snapshot().zoom_level == view.zoom_level && (audio.UsesSkiaAudio() ? audio.ContentData() == content_data : audio.WaveformData() == data),
+				"Amplitude-only wheel changed the viewport or replaced its analysis request");
+	};
+	wheel(60, MK_SHIFT);
+	amplitude(50, .125, false);
+	auto const before_amplitude_draw = wave.Snapshot().draw_count;
+	wheel(60, MK_SHIFT);
+	amplitude(53, .125, false);
+	Require(audio.UsesSkiaAudio() || wave.Snapshot().draw_count > before_amplitude_draw, "Amplitude change did not naturally redraw the native waveform");
+	wheel(-120, MK_SHIFT);
+	amplitude(50, .125, false);
+	wheel(240, MK_SHIFT);
+	amplitude(56, .125, false);
+	wheel(120, MK_SHIFT | MK_CONTROL);
+	amplitude(59, .125, false);
+	audio.SetAmplitude(99);
+	wheel(120, MK_SHIFT);
+	amplitude(100, .125, false);
+	wheel(120, MK_SHIFT);
+	amplitude(100, .125, false);
+	audio.SetAmplitude(2);
+	wheel(-120, MK_SHIFT);
+	amplitude(1, .125, false);
+	wheel(-120, MK_SHIFT);
+	amplitude(1, .125, false);
+	wheel(120, MK_SHIFT);
+	amplitude(4, .125, false);
+	Click(audio.GetButton(AudioAction::ToggleLink));
+	amplitude(4, .000512, true);
+	wheel(120, MK_SHIFT);
+	amplitude(7, .002744, true);
+	Require(audio.GetVolumeBar()->GetPosition() == 93, "Linked Shift-wheel did not refresh the playback volume slider");
+	Click(audio.GetButton(AudioAction::ToggleLink));
+	wheel(-120, MK_SHIFT);
+	amplitude(4, .002744, false);
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (audio.UsesSkiaAudio()) {
+		auto const was_spectrum = audio.IsSpectrum();
+		Click(audio.GetButton(AudioAction::ToggleSpectrum));
+		WaitDisplay(audio, content_data.request_id);
+		content_data = audio.ContentData();
+		wheel(120, MK_SHIFT);
+		amplitude(7, .002744, false);
+		Require(audio.IsSpectrum() != was_spectrum && audio.SkiaView()->DebugSnapshot().frame->kind ==
+														  (was_spectrum ? aegisub::skia::audio::ContentKind::Waveform : aegisub::skia::audio::ContentKind::Spectrum),
+				"Amplitude wheel cross-mode workflow did not draw the alternate content kind");
+		wheel(-120, MK_SHIFT);
+		amplitude(4, .002744, false);
+		Click(audio.GetButton(AudioAction::ToggleSpectrum));
+		WaitDisplay(audio, content_data.request_id);
+		content_data = audio.ContentData();
+	}
+#endif
+	Require(editor.HasDraft() && editor.GetStartEditor()->GetText() == start_text && editor.GetEndEditor()->GetText() == end_text &&
+				body->GetText() == body_text && body->GetCaretBegin() == TextPos(0, 1) && body->GetCaretEnd() == TextPos(0, 5) &&
+				editor.GetTimingRange() == WaveformRange{300, 700} && wave.Snapshot().range == WaveformRange{300, 700} && document.Revision() == revision &&
+				WaveformRange{document.ActiveLine()->Start.GetMillisecond(), document.ActiveLine()->End.GetMillisecond()} == committed &&
+				audio.Snapshot().path == session.path && audio.Snapshot().source_generation == session.source_generation &&
+				audio.Snapshot().open_revision == session.open_revision && audio.Snapshot().playback_id == session.playback_id && errors.empty(),
+			"Amplitude wheel changed the pending timing draft, subtitle history or source authority");
+	Pass("WaveformNativeShiftWheelUsesAmplitudeOwnerAndPreservesDraftAndSource");
+
+	for (auto const message : {WM_MOUSEWHEEL, WM_MOUSEHWHEEL}) {
+		audio.SetAmplitude(50);
+		wave.SetViewport(300, 940);
+		WaitDisplay(audio);
+		view = wave.Snapshot();
+		data = audio.WaveformData();
+		content_data = audio.ContentData();
+		wheel(60, MK_SHIFT);
+		wheel(120, 0, message);
+		auto const first = std::llround(300.0 + (message == WM_MOUSEHWHEEL ? 1 : -1) * 120.0 * 640 / view.width);
+		Require(wave.Snapshot().viewport_start_ms == first && wave.Snapshot().viewport_end_ms == first + 640 &&
+					wave.Snapshot().zoom_level == view.zoom_level && OPT_GET("Audio/Zoom/Vertical")->GetInt() == 50,
+				"Plain or horizontal wheel no longer pans independently of partial amplitude input");
+		wave.SetViewport(300, 940);
+		WaitDisplay(audio);
+		data = audio.WaveformData();
+		content_data = audio.ContentData();
+		wheel(60, MK_SHIFT);
+		amplitude(50, .002744, false);
+		wheel(60, MK_SHIFT);
+		amplitude(53, .002744, false);
+	}
+	audio.SetAmplitude(50);
+	wave.SetZoomLevel(wave.Snapshot().zoom_level);
+	WaitDisplay(audio);
+	view = wave.Snapshot();
+	data = audio.WaveformData();
+	content_data = audio.ContentData();
+	wheel(60, MK_SHIFT);
+	wheel(60, MK_CONTROL);
+	wheel(60, MK_SHIFT);
+	amplitude(50, .002744, false);
+	wheel(60, MK_SHIFT);
+	amplitude(53, .002744, false);
+	wheel(60, MK_CONTROL);
+	amplitude(53, .002744, false);
+	wheel(60, MK_CONTROL);
+	Require(wave.Snapshot().zoom_level == view.zoom_level + 1 && OPT_GET("Audio/Zoom/Vertical")->GetInt() == 53,
+			"Ctrl wheel failed to zoom independently after switching from partial amplitude input");
+	wave.SetViewport(view.viewport_start_ms, view.viewport_end_ms);
+	OPT_SET("Audio/Wheel Default to Zoom")->SetBool(true);
+	wheel(120, MK_SHIFT);
+	Require(OPT_GET("Audio/Zoom/Vertical")->GetInt() == 56 && wave.Snapshot().viewport_start_ms == view.viewport_start_ms && wave.Snapshot().viewport_end_ms == view.viewport_end_ms,
+			"Default wheel zoom overrode Shift amplitude adjustment");
+	auto const zoom = wave.Snapshot().zoom_level;
+	wheel(120, 0);
+	Require(wave.Snapshot().zoom_level == zoom + 1 && OPT_GET("Audio/Zoom/Vertical")->GetInt() == 56,
+			"Default wheel zoom compatibility changed amplitude or lost its zoom step");
+	Pass("WaveformWheelModifiersKeepAmplitudeAndHorizontalZoomRemaindersSeparate");
+	OPT_SET("Audio/Wheel Default to Zoom")->SetBool(saved_default);
+	audio.SetAmplitude(saved_amplitude);
+	audio.SetVolume(saved_volume);
+	audio.SetVolumeLinked(saved_link);
+	editor.DiscardTiming();
+	record("complete");
+	wheel_events.close();
+	Require(static_cast<bool>(wheel_events), "Could not finish amplitude wheel event artifact");
+}
+
 void WaveformSmoke::PlaybackInterference() {
 	auto& audio = workspace->Audio();
 	auto& wave = audio.Waveform();
@@ -1172,18 +1447,28 @@ void WaveformSmoke::PlaybackInterference() {
 	auto identity = audio.Snapshot().playback_id;
 	auto starts = player->Starts().size();
 	wave.SetViewport(0, 960);
-	queue.Until([&] { return !audio.WaveformData().pending; });
-	auto request = audio.WaveformData().request_id;
+	WaitDisplay(audio);
+	auto request = audio.UsesSkiaAudio() ? audio.ContentData().request_id : audio.WaveformData().request_id;
 	Click(audio.GetButton(AudioAction::ZoomIn));
 	Click(audio.GetButton(AudioAction::PanRight));
-	queue.Until([&] { return audio.WaveformData().request_id != request && !audio.WaveformData().pending; });
+	WaitDisplay(audio, request);
 	player->position = 350;
 	queue.Until([&] { return audio.Snapshot().current_sample == 350; });
 	Require(audio.Snapshot().playback_id == identity && audio.Snapshot().playing && player->Starts().size() == starts && wave.Snapshot().cursor_ms == 350 && !source->wrong_thread,
 			"Waveform viewport/cache/cursor updates restarted playback or used UI provider reads");
-	auto before = wave.Snapshot().draw_count;
-	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
-	Require(wave.Snapshot().draw_count > before, "Playing cursor did not cause real waveform drawing");
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (audio.UsesSkiaAudio()) {
+		auto const before = audio.SkiaView()->DebugSnapshot().surface.present_count;
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		Require(audio.SkiaView()->DebugSnapshot().surface.present_count > before, "Playing cursor did not cause real Skia waveform drawing");
+	}
+	else
+#endif
+	{
+		auto const before = wave.Snapshot().draw_count;
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		Require(wave.Snapshot().draw_count > before, "Playing cursor did not cause real waveform drawing");
+	}
 	Click(audio.GetButton(AudioAction::FitLine));
 	Require(wave.Snapshot().viewport_start_ms <= 250 && wave.Snapshot().viewport_end_ms >= 650 && audio.Snapshot().playback_id == identity, "Fit selection omitted the applied range or interfered with playback");
 	Click(audio.GetButton(AudioAction::ZoomOut));
@@ -1196,7 +1481,7 @@ void WaveformSmoke::PlaybackInterference() {
 	Require(audio.Snapshot().playback_id == 0 && document.Revision() == revision + 1, "Applying committed timing failed to revoke the old playback clock");
 	queue.Until([&] { return !audio.Snapshot().playing && !audio.Snapshot().stopping; });
 	Click(audio.GetButton(AudioAction::Close));
-	Require(!audio.Snapshot().loaded && !audio.WaveformData().columns && !wave.Snapshot().enabled && !audio.GetButton(AudioAction::PlaySelection)->GetEnabled(), "Closing audio left old waveform data or audition enabled");
+	Require(!audio.Snapshot().loaded && !audio.WaveformData().columns && audio.ContentData().tiles.empty() && !wave.Snapshot().enabled && !audio.GetButton(AudioAction::PlaySelection)->GetEnabled(), "Closing audio left old waveform data or audition enabled");
 	loader.CancelAndWait();
 	workspace.reset();
 	queue.Flush();
@@ -1235,6 +1520,7 @@ void WaveformSmoke::Run() {
 			WindowNumericLimits();
 			ControlPixelsAndInput();
 			DraftHistoryAndAudition();
+			WheelAmplitudeAndCompatibility();
 			PlaybackInterference();
 			completed = true;
 		}
