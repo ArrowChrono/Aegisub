@@ -18,6 +18,7 @@ class GuiToolstripButton;
 namespace aegisub::gacui {
 
 class EditorWindow;
+class SubtitleDocument;
 struct EditorCommandState;
 class AudioWindow;
 class VideoWindow;
@@ -50,7 +51,7 @@ class WorkspaceMediaCommands final {
 
 	public:
 	WorkspaceMediaCommands(vl::presentation::controls::GuiWindow& window,
-						   WorkspaceMenuView const& menu_view, EditorWindow& editor,
+						   WorkspaceMenuView const& menu_view, SubtitleDocument& document, EditorWindow& editor,
 						   AudioWindow& audio, VideoWindow& video, PlaybackController& playback,
 						   std::function<void(std::exception_ptr)> report_error,
 						   std::function<void(bool, bool)> set_display,
@@ -64,6 +65,7 @@ class WorkspaceMediaCommands final {
 	void RefreshState();
 	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const;
 	void SetAutomationRefresh(std::function<void()> refresh);
+	void SetExternalUrlLauncher(std::function<void(std::string const&)> launcher);
 	bool Execute(std::string const& name, bool repeat = false);
 	[[nodiscard]] std::string KeyboardContext() const;
 	[[nodiscard]] std::map<std::string, std::string> GetHotkeyCommandLabels() const;

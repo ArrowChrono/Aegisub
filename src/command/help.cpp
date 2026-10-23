@@ -31,7 +31,7 @@
 
 #include "command.h"
 
-#include "../help_button.h"
+#include "../help_urls.h"
 #include "../include/aegisub/context.h"
 #include "../include/aegisub/context_ui.h"
 #include "../libresrc/libresrc.h"
@@ -58,7 +58,7 @@ struct help_bugs final : public Command {
 				throw c->GetUI().parent;
 			}
 		}
-		wxLaunchDefaultBrowser(wxS("https://github.com/AmusementClub/Aegisub/issues"), wxBROWSER_NEW_WINDOW);
+		wxLaunchDefaultBrowser(wxString::FromUTF8(aegisub::help::GlobalUrl(name()).c_str()), wxBROWSER_NEW_WINDOW);
 	}
 };
 
@@ -70,7 +70,7 @@ struct help_contents final : public Command {
 	STR_HELP("Help topics")
 
 	void operator()(agi::Context *) override {
-		wxLaunchDefaultBrowser(wxS("https://mirimirim.github.io/aegisite/docs"), wxBROWSER_NEW_WINDOW);
+		wxLaunchDefaultBrowser(wxString::FromUTF8(aegisub::help::GlobalUrl(name()).c_str()), wxBROWSER_NEW_WINDOW);
 	}
 };
 
@@ -81,7 +81,7 @@ struct help_changelog final : public Command {
 	STR_HELP("View Aegisub's changelog")
 
 	void operator()(agi::Context *) override {
-		wxLaunchDefaultBrowser(wxS("https://mirimirim.github.io/aegisite/changelog/"), wxBROWSER_NEW_WINDOW);
+		wxLaunchDefaultBrowser(wxString::FromUTF8(aegisub::help::GlobalUrl(name()).c_str()), wxBROWSER_NEW_WINDOW);
 	}
 };
 
@@ -93,7 +93,7 @@ struct help_video final : public Command {
 	STR_HELP("Open the manual page for Visual Typesetting")
 
 	void operator()(agi::Context *) override {
-		HelpButton::OpenPage("Visual Typesetting");
+		wxLaunchDefaultBrowser(wxString::FromUTF8(aegisub::help::GlobalUrl(name()).c_str()));
 	}
 };
 
@@ -105,7 +105,7 @@ struct help_website final : public Command {
 	STR_HELP("Visit Aegisub's official website")
 
 	void operator()(agi::Context *) override {
-		wxLaunchDefaultBrowser(wxS("https://mirimirim.github.io/aegisite"), wxBROWSER_NEW_WINDOW);
+		wxLaunchDefaultBrowser(wxString::FromUTF8(aegisub::help::GlobalUrl(name()).c_str()), wxBROWSER_NEW_WINDOW);
 	}
 };
 }

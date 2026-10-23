@@ -46,6 +46,7 @@
 #include "../libresrc/libresrc.h"
 #include "../options.h"
 #include "../project.h"
+#include "../provider_catalog.h"
 #include "../selection_controller.h"
 #include "../ui_services.h"
 #include "../utils.h"
@@ -243,15 +244,11 @@ struct video_cycle_subtitles_provider final : public cmd::Command {
 	STR_HELP("Cycle through the available subtitles providers")
 
 	void operator()(agi::Context *c) override {
-		auto providers = SubtitlesProviderFactory::GetClasses();
-		if (providers.empty()) return;
+		auto const next = aegisub::provider_catalog::NextProviderName(SubtitlesProviderFactory::GetClasses(), OPT_GET("Subtitle/Provider")->GetString());
+		if (!next) return;
 
-		auto it = find(begin(providers), end(providers), OPT_GET("Subtitle/Provider")->GetString());
-		if (it != end(providers)) ++it;
-		if (it == end(providers)) it = begin(providers);
-
-		OPT_SET("Subtitle/Provider")->SetString(*it);
-		c->ShowStatus(from_wx(fmt_tl("Subtitles provider set to %s", *it)), 5000);
+		OPT_SET("Subtitle/Provider")->SetString(*next);
+		c->ShowStatus(from_wx(fmt_tl("Subtitles provider set to %s", *next)), 5000);
 	}
 };
 

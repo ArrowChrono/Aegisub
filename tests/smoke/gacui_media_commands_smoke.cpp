@@ -6,8 +6,10 @@
 #include "ass_file.h"
 #include "ass_style.h"
 #include "include/aegisub/audio_player.h"
+#include "include/aegisub/subtitles_provider.h"
 #include "include/aegisub/video_provider.h"
 #include "options.h"
+#include "ui/gacui/about_dialog.h"
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
@@ -47,6 +49,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <wincodec.h>
@@ -121,8 +124,7 @@ class MainQueue {
 		return ready.size();
 	}
 	template <class Predicate>
-	void Until(Predicate&& done) {
-		auto deadline = Clock::now() + std::chrono::seconds(15);
+	void Until(Predicate&& done, Clock::time_point deadline = Clock::now() + std::chrono::seconds(15)) {
 		while (!done()) {
 			agi::dispatch::Thunk task;
 			{
@@ -170,6 +172,8 @@ struct DecodeControl {
 	std::vector<int> calls;
 	int created = 0, destroyed = 0;
 	int width = 64, height = 32;
+	agi::vfr::Framerate timecodes = agi::vfr::Framerate(25.0);
+	std::vector<int> keyframes{0, 4};
 	bool corner_markers = false;
 	bool cropped = false;
 	std::thread::id ui = std::this_thread::get_id();
@@ -233,8 +237,8 @@ class ColoredVideo final : public VideoProvider {
 	[[nodiscard]] SourceFrameGeometry GetFrameGeometry() const override {
 		return {.storage_width = control->width, .storage_height = control->height, .visible_rect = {.x = control->cropped ? 16 : 0, .y = control->cropped ? 12 : 0, .width = GetWidth(), .height = GetHeight()}, .rotation = 0, .display_vflip = false, .pixel_aspect_ratio = control->cropped ? 1.5 : 1.0};
 	}
-	[[nodiscard]] agi::vfr::Framerate GetFPS() const override { return agi::vfr::Framerate(25.0); }
-	[[nodiscard]] std::vector<int> GetKeyFrames() const override { return {0, 4}; }
+	[[nodiscard]] agi::vfr::Framerate GetFPS() const override { return control->timecodes; }
+	[[nodiscard]] std::vector<int> GetKeyFrames() const override { return control->keyframes; }
 	[[nodiscard]] std::string GetColorSpace() const override { return "None"; }
 	[[nodiscard]] std::string GetDecoderName() const override { return "MediaCommandsControlled"; }
 	[[nodiscard]] bool HasAudio() const override { return true; }
@@ -334,9 +338,10 @@ class ManualTimers final : public UiTimerHost {
 class Clipboard final : public RowClipboard {
 	public:
 	int reads = 0, writes = 0;
+	std::string text = "replacement";
 	aegisub::subtitle_clipboard::Data Read() override {
 		++reads;
-		return {.text = "replacement", .exact = {}, .folds = {}};
+		return {.text = text, .exact = {}, .folds = {}};
 	}
 	void Write(aegisub::subtitle_clipboard::Data const&) override { ++writes; }
 };
@@ -424,6 +429,17 @@ struct DocumentState {
 	int active;
 	bool operator==(DocumentState const&) const = default;
 };
+struct HelpLink {
+	char const *command;
+	wchar_t const *label;
+	char const *url;
+};
+constexpr std::array HelpLinks{
+	HelpLink{.command = "help/contents", .label = L"Contents", .url = "https://mirimirim.github.io/aegisite/docs"},
+	HelpLink{.command = "help/changelog", .label = L"Changelog", .url = "https://mirimirim.github.io/aegisite/changelog/"},
+	HelpLink{.command = "help/video", .label = L"Visual Typesetting", .url = "http://docs.aegisub.org/3.2/Visual_Typesetting/"},
+	HelpLink{.command = "help/website", .label = L"Website", .url = "https://mirimirim.github.io/aegisite"},
+	HelpLink{.command = "help/bugs", .label = L"Bug Tracker...", .url = "https://github.com/AmusementClub/Aegisub/issues"}};
 class MediaSmoke {
 	std::ofstream report{"media-commands-result.txt"};
 	MainQueue queue;
@@ -444,6 +460,7 @@ class MediaSmoke {
 	std::string failure;
 	std::string phase;
 	bool completed = false;
+	Clock::time_point navigation_deadline;
 	auto& Commands() { return workspace->MediaCommands(); }
 	auto& Editor() { return workspace->Editor(); }
 	auto& Audio() { return workspace->Audio(); }
@@ -483,22 +500,35 @@ class MediaSmoke {
 		return {.id = line->Id, .start = line->Start.GetMillisecond(), .end = line->End.GetMillisecond(), .text = line->Text.get(), .revision = document.Revision(), .selected = document.SelectedRows(), .active = document.ActiveRow()};
 	}
 	void Reset(bool audio = true, bool video = true, bool empty_map = false, bool preserve_detached_preference = false);
-	void OpenAudio();
-	void OpenVideo();
+	void OpenAudio(Clock::time_point deadline = Clock::now() + std::chrono::seconds(15));
+	void OpenVideo(Clock::time_point deadline = Clock::now() + std::chrono::seconds(15));
 	void StopAudio();
-	void WaitFrame(int frame);
+	void WaitFrame(int frame, Clock::time_point deadline = Clock::now() + std::chrono::seconds(15));
 	std::vector<unsigned char> Draw(int frame);
 	void Draft();
 	void CheckDraft(DocumentState const& before);
 	GuiToolstripMenu *OpenMenu(bool audio);
 	void CloseMenu(bool audio);
 	void Leaf(bool audio, std::string const& command);
-	void WaitStart(std::size_t count, std::pair<int64_t, int64_t> range);
+	void WaitStart(std::size_t count, std::pair<int64_t, int64_t> range, Clock::time_point deadline = Clock::now() + std::chrono::seconds(15));
 	void ContextAndRemapping();
 	void FocusAndText();
 	void RangesAndSteps();
+	void NavigationFrame(char const *scenario, char const *command, int frame, int row, vl::WString const& chord = {});
+	void KeyframeNavigation();
+	void BoundaryNavigation();
+	void NavigationPlayback();
+	void NavigationGuards();
+	void VideoAutoscrollCommand();
+	void VideoSubtitleProviderCycle();
+	void VideoOptionCommandGuards();
 	void DefaultDialogueKeys();
 	void NativeMenus();
+	static void HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true);
+	static void HelpLeaf(GuiWindow& host, WorkspaceMediaCommands& commands, std::string const& command, Clock::time_point deadline);
+	void HelpLeaf(std::string const& command, Clock::time_point deadline);
+	void HelpCommands();
+	void HelpWithoutDocument();
 	void CustomZoomInput();
 	void XmlMediaMenus();
 	void VideoSizingModes();
@@ -570,19 +600,19 @@ void MediaSmoke::Reset(bool audio, bool video, bool empty_map, bool preserve_det
 	if (audio)
 		OpenAudio();
 }
-void MediaSmoke::OpenAudio() {
+void MediaSmoke::OpenAudio(Clock::time_point deadline) {
 	dialogs->path = "controlled.audio";
 	Require(Commands().Execute("audio/open"), "Audio Open command unknown");
-	queue.Until([&] { return Audio().Snapshot().loaded && !Audio().Snapshot().opening; });
+	queue.Until([&] { return Audio().Snapshot().loaded && !Audio().Snapshot().opening; }, deadline);
 	Require(Audio().Snapshot().sample_rate == 1000 && Audio().Snapshot().total_samples == 2000, "Controlled audio source was not adopted");
 }
-void MediaSmoke::OpenVideo() {
+void MediaSmoke::OpenVideo(Clock::time_point deadline) {
 	dialogs->path = "controlled.video";
 	Require(Commands().Execute("video/open"), "Video Open command unknown");
-	queue.Until([&] { auto const& state = Video().Snapshot(); return state.loaded && !state.frame_pending && !state.subtitles_pending && state.displayed_frame >= 0; });
+	queue.Until([&] { auto const& state = Video().Snapshot(); return state.loaded && !state.frame_pending && !state.subtitles_pending && state.displayed_frame >= 0; }, deadline);
 	smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "None", [&] { return queue.Flush(); });
 	Video().Seek(0);
-	WaitFrame(0);
+	WaitFrame(0, deadline);
 	if (!workspace->IsVideoDetached())
 		smoke::SettleInitialDockedVideoLayout(*workspace, *window, [&] { return queue.Flush(); });
 	Draw(0);
@@ -592,9 +622,9 @@ void MediaSmoke::StopAudio() {
 	queue.Until([&] { auto const& state = Audio().Snapshot(); return !state.playing && !state.starting && !state.stopping; });
 	Require(Audio().Snapshot().playback_id == 0, "Stopped audio retained playback authority");
 }
-void MediaSmoke::WaitFrame(int frame) {
+void MediaSmoke::WaitFrame(int frame, Clock::time_point deadline) {
 	try {
-		queue.Until([&] { auto const& state = Video().Snapshot(); return state.displayed_frame == frame && !state.frame_pending && !state.subtitles_pending; });
+		queue.Until([&] { auto const& state = Video().Snapshot(); return state.displayed_frame == frame && !state.frame_pending && !state.subtitles_pending; }, deadline);
 	}
 	catch (...) {
 		auto const& state = Video().Snapshot();
@@ -793,7 +823,26 @@ void MediaSmoke::EditorMenus() {
 		Require(text_buttons[index] && text_buttons[index]->GetRelatedControlHost() == view.top_level.at("Edit")->GetToolstripSubMenu() &&
 					Editor().QueryCommand(text_names[index]).exists,
 				"XML focused text command lost its owning Edit popup or registered command");
-	Require(view.editor_items.size() == 96 && view.editor_items.contains("subtitle/open/autosave") && view.editor_items.contains("subtitle/open/charset") && view.editor_items.contains("grid/tags/show") && view.editor_items.contains("grid/tags/simplify") && view.editor_items.contains("grid/tags/hide") && view.editor_items.contains("grid/selection/back") && view.editor_items.contains("grid/selection/forward") && view.editor_items.contains("grid/selection/anchor") && view.editor_items.contains("grid/line/next") && view.editor_items.contains("grid/line/prev") && view.editor_items.contains("edit/line/split/by_karaoke") && view.editor_items.contains("subtitle/insert/before/videotime") && view.editor_items.contains("subtitle/insert/after/videotime") && view.editor_items.contains("edit/line/split/before") && view.editor_items.contains("edit/line/split/after") && view.editor_items.contains("edit/line/split/estimate") && view.editor_items.contains("edit/line/split/preserve") && view.editor_items.contains("edit/line/split/video") && view.editor_items.contains("edit/line/recombine") && view.editor_items.contains("time/continuous/start") && view.editor_items.contains("time/continuous/end") && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options") && view.editor_items.contains("tool/export") && view.editor_items.contains("tool/font_portability_audit") && view.editor_items.contains("app/log") && view.editor_items.contains("tool/translation_assistant") && view.editor_items.contains("tool/resampleres") && view.editor_items.contains("subtitle/spellcheck") && view.editor_items.contains("time/shift") && view.editor_items.contains("time/snap/scene") && view.editor_items.contains("time/frame/current"), "XML editor menu view lost its bound command inventory: " + std::to_string(view.editor_items.size()));
+	Require(view.editor_items.size() == 98 && view.editor_items.contains("subtitle/open/autosave") && view.editor_items.contains("subtitle/open/charset") && view.editor_items.contains("grid/tags/show") && view.editor_items.contains("grid/tags/simplify") && view.editor_items.contains("grid/tags/hide") && view.editor_items.contains("grid/selection/back") && view.editor_items.contains("grid/selection/forward") && view.editor_items.contains("grid/selection/anchor") && view.editor_items.contains("grid/line/next") && view.editor_items.contains("grid/line/prev") && view.editor_items.contains("edit/line/split/by_karaoke") && view.editor_items.contains("subtitle/insert/before/videotime") && view.editor_items.contains("subtitle/insert/after/videotime") && view.editor_items.contains("edit/line/split/before") && view.editor_items.contains("edit/line/split/after") && view.editor_items.contains("edit/line/split/estimate") && view.editor_items.contains("edit/line/split/preserve") && view.editor_items.contains("edit/line/split/video") && view.editor_items.contains("edit/line/recombine") && view.editor_items.contains("time/continuous/start") && view.editor_items.contains("time/continuous/end") && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options") && view.editor_items.contains("tool/export") && view.editor_items.contains("tool/font_portability_audit") && view.editor_items.contains("app/log") && view.editor_items.contains("tool/translation_assistant") && view.editor_items.contains("tool/resampleres") && view.editor_items.contains("subtitle/spellcheck") && view.editor_items.contains("time/shift") && view.editor_items.contains("time/snap/scene") && view.editor_items.contains("time/frame/current"), "XML editor menu view lost its bound command inventory: " + std::to_string(view.editor_items.size()));
+	for (auto const& [command, menu] : {std::pair{"tool/line/select", "Subtitle"}, {"tool/time/postprocess", "Timing"}}) {
+		auto *item = view.editor_items.at(command);
+		auto const state = Editor().QueryCommand(command);
+		Require(state.exists && item->GetEnabled() == state.enabled && Commands().GetMenuItem(command) == item &&
+					item->GetRelatedControlHost() == view.top_level.at(menu)->GetToolstripSubMenu(),
+				"UI-07 default menu leaf lost its existing command, live guard or real popup owner");
+	}
+	auto *select_lines = view.editor_items.at("tool/line/select");
+	auto const& subtitle_tools = view.top_level.at("Subtitle")->GetToolstripSubMenu()->GetToolstripItems();
+	Require(FromGac(select_lines->GetText()) == "Select Lines..." && select_lines->GetAlt() == L"E" &&
+				subtitle_tools.IndexOf(select_lines) == subtitle_tools.IndexOf(view.editor_items.at("grid/swap")) + 1 &&
+				subtitle_tools.IndexOf(view.editor_items.at("subtitle/select/all")) == subtitle_tools.IndexOf(select_lines) + 1,
+			"UI-07 Select Lines lost its reference label, access key or adjacent Swap/Select All placement");
+	auto *postprocess = view.editor_items.at("tool/time/postprocess");
+	auto const& timing_tools = view.top_level.at("Timing")->GetToolstripSubMenu()->GetToolstripItems();
+	Require(FromGac(postprocess->GetText()) == "Timing Post-Processor..." && postprocess->GetAlt() == L"T" &&
+				timing_tools.IndexOf(postprocess) == timing_tools.IndexOf(view.editor_items.at("time/shift")) + 1 &&
+				timing_tools.IndexOf(view.editor_items.at("tool/time/kanji")) == timing_tools.IndexOf(postprocess) + 1,
+			"UI-07 Timing Post-Processor lost its reference label, access key or adjacent Shift/Processor/Kanji group");
 	auto *charset = view.editor_items.at("subtitle/open/charset");
 	auto const charset_state = Editor().QueryCommand("subtitle/open/charset");
 	auto *file_popup = view.top_level.at("File")->GetToolstripSubMenu();
@@ -962,8 +1011,8 @@ void MediaSmoke::EditorMenus() {
 	Pass("EditorMenusUseXmlLeavesAndNativeSharedDocumentCommands");
 }
 
-void MediaSmoke::WaitStart(std::size_t before, std::pair<int64_t, int64_t> range) {
-	queue.Until([&] { return Audio().Snapshot().playing; });
+void MediaSmoke::WaitStart(std::size_t before, std::pair<int64_t, int64_t> range, Clock::time_point deadline) {
+	queue.Until([&] { return Audio().Snapshot().playing; }, deadline);
 	auto starts = player->Starts();
 	Require(starts.size() == before + 1 && starts.back() == range, "Media action did not issue exactly one expected silent audio range");
 	Require(Audio().Snapshot().range_start_sample == range.first && Audio().Snapshot().range_end_sample == range.first + range.second, "Session's acknowledged range differs from the executed player command");
@@ -1320,6 +1369,1084 @@ void MediaSmoke::RangesAndSteps() {
 	CheckDraft(before);
 	Pass("MediaCommandsExecuteDraftAppliedAudioAndVideoStepsOnce");
 }
+void MediaSmoke::NavigationFrame(char const *scenario, char const *command, int frame, int row, vl::WString const& chord) {
+	Require(Clock::now() < navigation_deadline, "Navigation scenario exceeded its original total deadline");
+	auto const generation = Video().Snapshot().source_generation;
+	auto const previous_row = document.ActiveRow();
+	auto const previous_revision = document.Revision();
+	auto const previous_text = Editor().GetTextEditor()->GetText();
+	auto const previous_range = Editor().GetTimingRange();
+	auto const previous_caret_begin = Editor().GetTextEditor()->GetCaretBegin();
+	auto const previous_caret_end = Editor().GetTextEditor()->GetCaretEnd();
+	bool const previous_draft = Editor().HasDraft();
+	auto const command_state = Commands().QueryCommand(command);
+	std::ofstream trace("video-navigation.tsv", std::ios::app);
+	auto record = [&](char const *stage) {
+		auto const& state = Video().Snapshot();
+		auto const surface = Video().DebugSurfaceSnapshot();
+		trace << scenario << '\t' << stage << '\t' << command << '\t' << command_state.exists << '\t' << command_state.enabled
+			  << '\t' << frame << '\t' << state.requested_frame << '\t' << state.displayed_frame << '\t' << surface.drawn_frame_number
+			  << '\t' << state.source_generation << '\t' << state.frame_revision << '\t' << surface.upload_revision << '\t' << surface.drawn_revision
+			  << '\t' << document.ActiveRow() << '\t' << (document.ActiveLine() ? document.ActiveLine()->Id : -1)
+			  << '\t' << (document.ActiveLine() ? document.ActiveLine()->Start.GetMillisecond() : -1) << '\t' << (document.ActiveLine() ? document.ActiveLine()->End.GetMillisecond() : -1)
+			  << '\t' << document.Revision()
+			  << '\t' << document.CommittedRevision() << '\t' << static_cast<int>(workspace->Playback().Snapshot().phase)
+			  << '\t' << Audio().Snapshot().playback_id << '\t' << player->Starts().size() << '\t' << FromGac(chord) << '\t' << Commands().KeyboardContext() << '\n'
+			  << std::flush;
+		Require(static_cast<bool>(trace), "Could not write navigation state evidence");
+	};
+	record("before");
+	Require(command_state.exists, std::string("VIDEO-03 navigation command missing: ") + command);
+	Require(command_state.enabled, std::string("Navigation command was not enabled: ") + command);
+	if (chord.Length()) {
+		Require(Commands().KeyboardContext() == "Video", "Default navigation input did not own the Video shortcut context");
+		Key(vl::WString(L"!KeyPress:") + chord);
+	}
+	else
+		Require(Commands().Execute(command), std::string("Navigation command was not executable: ") + command);
+	WaitFrame(frame, navigation_deadline);
+	Draw(frame);
+	Require(Clock::now() < navigation_deadline, "Navigation draw exceeded its original total deadline");
+	record("drawn");
+	Require(Video().Snapshot().requested_frame == frame && Video().Snapshot().source_generation == generation &&
+				document.ActiveRow() == row && document.SelectedRows() == std::vector<int>{row},
+			"Navigation changed its source, selected the wrong source row or did not seek the expected frame");
+	Require(document.Revision() == previous_revision + (previous_row == row ? 0 : 1), "Navigation did not publish exactly its one source-row selection revision");
+	if (previous_row == row)
+		Require(Editor().GetTextEditor()->GetText() == previous_text && Editor().GetTimingRange() == previous_range && Editor().HasDraft() == previous_draft &&
+					Editor().GetTextEditor()->GetCaretBegin() == previous_caret_begin && Editor().GetTextEditor()->GetCaretEnd() == previous_caret_end,
+				"Same-line navigation changed the real editor's body, timing, draft or caret");
+	else
+		Require(!Editor().HasDraft() && FromGac(Editor().GetTextEditor()->GetText()) == document.ActiveText() &&
+					Editor().GetTimingRange() == WaveformRange(document.ActiveLine()->Start.GetMillisecond(), document.ActiveLine()->End.GetMillisecond()),
+				"Source-neighbor navigation left the real editor bound to the previous subtitle");
+	trace.close();
+	Require(static_cast<bool>(trace), "Could not close navigation state evidence");
+}
+
+void MediaSmoke::KeyframeNavigation() {
+	navigation_deadline = Clock::now() + std::chrono::seconds(15);
+	bool const step_audio = OPT_GET("Audio/Plays When Stepping Video")->GetBool();
+	OPT_SET("Audio/Plays When Stepping Video")->SetBool(true);
+	auto restore = agi::make_scope_exit([&] { OPT_SET("Audio/Plays When Stepping Video")->SetBool(step_audio); });
+	struct KeyframeCase {
+		int from;
+		char const *command;
+		int to;
+		wchar_t const *chord = L"";
+	};
+	std::array const cases{
+		KeyframeCase{.from = 0, .command = "video/frame/next/keyframe", .to = 3, .chord = L"Shift+Right"},
+		KeyframeCase{.from = 3, .command = "video/frame/next/keyframe", .to = 6},
+		KeyframeCase{.from = 6, .command = "video/frame/next/keyframe", .to = 7},
+		KeyframeCase{.from = 7, .command = "video/frame/next/keyframe", .to = 7},
+		KeyframeCase{.from = 6, .command = "video/frame/prev/keyframe", .to = 3, .chord = L"Shift+Left"},
+		KeyframeCase{.from = 3, .command = "video/frame/prev/keyframe", .to = 0},
+		KeyframeCase{.from = 0, .command = "video/frame/prev/keyframe", .to = 0},
+		KeyframeCase{.from = 4, .command = "video/frame/prev/keyframe", .to = 3},
+		KeyframeCase{.from = 4, .command = "video/frame/next/keyframe", .to = 6}};
+	for (bool vfr : {false, true}) {
+		Reset(false, false, true);
+		auto defaults = LoadEditorHotkeys("video-navigation-default-hotkeys.json", *config::opt);
+		hotkeys->SetHotkeyMap(defaults->GetHotkeyMap());
+		Require(hotkeys->ScanExact("Video", "Shift-Left") == "video/frame/prev/keyframe" && hotkeys->ScanExact("Video", "Shift-Right") == "video/frame/next/keyframe" &&
+					hotkeys->ScanExact("Video", "Ctrl-Left") == "video/frame/prev/boundary" && hotkeys->ScanExact("Video", "Ctrl-Right") == "video/frame/next/boundary",
+				"Navigation fixture did not install the real shared Video default bindings");
+		decode->keyframes = {0, 3, 6};
+		if (vfr)
+			decode->timecodes = agi::vfr::Framerate(std::vector<int>{0, 31, 77, 126, 183, 241, 306, 377});
+		OpenVideo(navigation_deadline);
+		OpenAudio(navigation_deadline);
+		Require(Video().Snapshot().summary.keyframes == std::vector<int>({0, 3, 6}), "Navigation provider keyframe fixture was not adopted");
+		Draft();
+		auto const before = State();
+		auto const committed = document.CommittedRevision();
+		bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		for (auto const& test : cases) {
+			Video().Seek(test.from);
+			WaitFrame(test.from, navigation_deadline);
+			Draw(test.from);
+			auto const calls = decode->Calls();
+			if (*test.chord)
+				VideoFocus();
+			NavigationFrame(vfr ? "keyframe-vfr" : "keyframe-cfr", test.command, test.to, 0, test.chord);
+			if (test.from == test.to)
+				Require(decode->Calls() == calls, "Keyframe source endpoint redundantly decoded a no-op");
+			CheckDraft(before);
+			Require(document.CommittedRevision() == committed && document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+						player->Starts().empty() && Audio().Snapshot().playback_id == 0 && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+					"Stopped keyframe navigation changed subtitle history or played step audio");
+		}
+	}
+	Reset(false, false);
+	decode->keyframes = {2, 5};
+	OpenVideo(navigation_deadline);
+	NavigationFrame("keyframe-nonzero-first", "video/frame/prev/keyframe", 2, 0);
+	NavigationFrame("keyframe-nonzero-first", "video/frame/next/keyframe", 5, 0);
+	NavigationFrame("keyframe-nonzero-first", "video/frame/next/keyframe", 7, 0);
+	Reset(false, false);
+	decode->keyframes.clear();
+	OpenVideo(navigation_deadline);
+	Require(Video().Snapshot().summary.keyframes.empty(), "Empty keyframe fixture unexpectedly supplied a map");
+	NavigationFrame("keyframe-empty", "video/frame/next/keyframe", 7, 0);
+	NavigationFrame("keyframe-empty", "video/frame/prev/keyframe", 0, 0);
+	Pass("MediaVideoKeyframeCommandsSeekStrictNeighborsWithoutStepAudio");
+}
+
+void MediaSmoke::BoundaryNavigation() {
+	navigation_deadline = Clock::now() + std::chrono::seconds(15);
+	bool const subtitle_sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+	OPT_SET("Video/Subtitle Sync")->SetBool(true);
+	auto restore = agi::make_scope_exit([&] { OPT_SET("Video/Subtitle Sync")->SetBool(subtitle_sync); });
+	for (bool vfr : {false, true}) {
+		Reset(false, false, true);
+		auto defaults = LoadEditorHotkeys("video-navigation-default-hotkeys.json", *config::opt);
+		hotkeys->SetHotkeyMap(defaults->GetHotkeyMap());
+		Require(hotkeys->ScanExact("Video", "Shift-Left") == "video/frame/prev/keyframe" && hotkeys->ScanExact("Video", "Shift-Right") == "video/frame/next/keyframe" &&
+					hotkeys->ScanExact("Video", "Ctrl-Left") == "video/frame/prev/boundary" && hotkeys->ScanExact("Video", "Ctrl-Right") == "video/frame/next/boundary",
+				"Navigation fixture did not install the real shared Video default bindings");
+		document.Load("video-navigation.ass");
+		if (vfr) {
+			decode->timecodes = agi::vfr::Framerate(std::vector<int>{0, 31, 77, 126, 183, 241, 306, 377});
+			Require(document.ApplyTiming(32, 185) && document.ActiveLine()->Start.GetMillisecond() == 32 && document.ActiveLine()->End.GetMillisecond() == 185,
+					"VFR boundary fixture did not preserve raw non-centisecond timing");
+		}
+		OpenVideo(navigation_deadline);
+		OpenAudio(navigation_deadline);
+		document.ApplyVisualSelection({0, 1, 2}, 0);
+		Require(document.ApplyFold(SubtitleFoldAction::Create) && document.SourceToDisplayRow(1) < 0 && document.SourceToDisplayRow(2) < 0,
+				"Boundary fixture did not hide its source-adjacent comment and out-of-time-order line");
+		document.ApplyVisualSelection({0}, 0);
+		Editor().RefreshAfterVideoAlignment(true);
+		auto content = [&] {
+			std::vector<std::tuple<int, int, int, std::string>> result;
+			for (auto const& line : document.ReadOnlyFile()->Events)
+				result.emplace_back(line.Id, line.Start.GetMillisecond(), line.End.GetMillisecond(), line.GetEntryData());
+			return result;
+		};
+		auto const before = content();
+		auto const committed = document.CommittedRevision();
+		bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		auto navigate = [&](char const *command, int frame, int row, vl::WString const& chord = {}) {
+			if (chord.Length())
+				VideoFocus();
+			NavigationFrame(vfr ? "boundary-vfr" : "boundary-cfr", command, frame, row, chord);
+			Require(content() == before && document.CommittedRevision() == committed && document.IsModified() == modified &&
+						document.CanUndo() == undo && document.CanRedo() == redo && !Editor().HasDraft() && player->Starts().empty(),
+					"Boundary navigation changed source content, committed history or started audio");
+		};
+		Video().Seek(0);
+		WaitFrame(0, navigation_deadline);
+		Draw(0);
+		navigate("video/frame/next/boundary", 2, 0, L"Ctrl+Right");
+		auto const start_calls = decode->Calls();
+		navigate("video/frame/prev/boundary", 2, 0);
+		Require(decode->Calls() == start_calls, "Previous boundary at the first subtitle start decoded a no-op");
+		navigate("video/frame/next/boundary", 4, 0);
+		navigate("video/frame/next/boundary", vfr ? 5 : 6, 1);
+		Require(document.ActiveLine()->Comment && document.SourceToDisplayRow(1) >= 0,
+				"Next boundary skipped the hidden source-adjacent comment or failed to reveal its active row");
+		navigate("video/frame/prev/boundary", 4, 0, L"Ctrl+Left");
+		navigate("video/frame/next/boundary", vfr ? 5 : 6, 1);
+		navigate("video/frame/next/boundary", vfr ? 6 : 7, 1);
+		navigate("video/frame/next/boundary", 1, 2);
+		navigate("video/frame/next/boundary", 2, 2);
+		navigate("video/frame/next/boundary", 4, 3);
+		navigate("video/frame/next/boundary", vfr ? 5 : 6, 3);
+		auto const end_calls = decode->Calls();
+		navigate("video/frame/next/boundary", vfr ? 5 : 6, 3);
+		Require(decode->Calls() == end_calls, "Next boundary at the last subtitle end decoded a no-op");
+		Video().Seek(7);
+		WaitFrame(7, navigation_deadline);
+		Draw(7);
+		navigate("video/frame/prev/boundary", vfr ? 5 : 6, 3);
+		navigate("video/frame/prev/boundary", 4, 3);
+		navigate("video/frame/prev/boundary", 2, 2);
+		Require(document.Undo() && document.FoldGroups().empty() && document.CanRedo(),
+				"Boundary selection inserted an undo entry ahead of the original fold transaction");
+	}
+	Require(Clock::now() < navigation_deadline, "Boundary navigation completion exceeded its original total deadline");
+	Pass("MediaVideoBoundaryCommandsUseSourceOrderAndTimeModes");
+}
+
+void MediaSmoke::NavigationPlayback() {
+	navigation_deadline = Clock::now() + std::chrono::seconds(15);
+	Reset(false, false);
+	document.Load("video-navigation.ass");
+	decode->keyframes = {0, 3, 6};
+	OpenVideo(navigation_deadline);
+	OpenAudio(navigation_deadline);
+	Editor().RefreshAfterVideoAlignment(true);
+	bool const subtitle_sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+	bool const step_audio = OPT_GET("Audio/Plays When Stepping Video")->GetBool();
+	auto restore = agi::make_scope_exit([&] {
+		OPT_SET("Video/Subtitle Sync")->SetBool(subtitle_sync);
+		OPT_SET("Audio/Plays When Stepping Video")->SetBool(step_audio);
+	});
+	OPT_SET("Audio/Plays When Stepping Video")->SetBool(true);
+	auto acknowledge = [&](std::size_t starts, std::pair<int64_t, int64_t> range) {
+		Require(workspace->Playback().Snapshot().phase == PlaybackPhase::WaitingForVideo,
+				"Navigation did not preserve the transport's first-draw authority");
+		workspace->Playback().Tick();
+		queue.Until([&] {
+			auto const& state = Audio().Snapshot();
+			return state.playing && state.range_start_sample == range.first && state.range_end_sample == range.first + range.second;
+		},
+					navigation_deadline);
+		WaitStart(starts, range, navigation_deadline);
+		workspace->Playback().Tick();
+		Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && workspace->Playback().Snapshot().audio_clock,
+				"Navigation playback did not adopt its exact audio range after the current draw");
+		auto const& state = Audio().Snapshot();
+		auto const surface = Video().DebugSurfaceSnapshot();
+		std::ofstream evidence("video-navigation-playback.tsv", std::ios::app);
+		evidence << starts + 1 << '\t' << range.first << '\t' << range.first + range.second << '\t' << state.range_start_sample << '\t' << state.range_end_sample
+				 << '\t' << state.playback_id << '\t' << Video().Snapshot().source_generation << '\t' << surface.drawn_frame_number << '\t' << surface.drawn_revision
+				 << '\t' << static_cast<int>(workspace->Playback().Snapshot().phase) << '\t' << document.ActiveRow() << '\n';
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Could not close navigation playback evidence");
+	};
+	workspace->Playback().PlayRange(0, 280);
+	NavigationFrame("playing-keyframe-next", "video/frame/next/keyframe", 3, 0);
+	acknowledge(0, {120, 160});
+	NavigationFrame("playing-keyframe-prev", "video/frame/prev/keyframe", 0, 0);
+	acknowledge(1, {0, 280});
+	NavigationFrame("playing-boundary-same-line", "video/frame/next/boundary", 2, 0);
+	acknowledge(2, {80, 200});
+	OPT_SET("Video/Subtitle Sync")->SetBool(false);
+	NavigationFrame("playing-boundary-end", "video/frame/next/boundary", 4, 0);
+	acknowledge(3, {160, 120});
+	NavigationFrame("playing-boundary-source-neighbor-sync-off", "video/frame/next/boundary", 6, 1);
+	acknowledge(4, {240, 40});
+	Require(Audio().Snapshot().range_end_sample == 280, "Navigation extended applied playback to the source duration");
+	workspace->Playback().Stop();
+	queue.Until([&] { return !Audio().Snapshot().playing && !Audio().Snapshot().starting && !Audio().Snapshot().stopping; }, navigation_deadline);
+	OPT_SET("Video/Subtitle Sync")->SetBool(true);
+	document.ApplyVisualSelection({0}, 0);
+	Editor().RefreshAfterVideoAlignment(true);
+	workspace->Playback().PlayRange(160, 280);
+	WaitFrame(4, navigation_deadline);
+	Draw(4);
+	acknowledge(5, {160, 120});
+	NavigationFrame("playing-boundary-source-neighbor-sync-on", "video/frame/next/boundary", 6, 1);
+	queue.Until([&] { return !Audio().Snapshot().playing && !Audio().Snapshot().starting && !Audio().Snapshot().stopping; }, navigation_deadline);
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && Audio().Snapshot().playback_id == 0 && player->Starts().size() == 6,
+			"Subtitle Sync selection did not stop the existing range before the final neighbor boundary seek");
+	Require(Clock::now() < navigation_deadline, "Navigation playback completion exceeded its original total deadline");
+	Pass("MediaVideoNavigationCommandsPreservePlaybackRanges");
+}
+
+void MediaSmoke::NavigationGuards() {
+	navigation_deadline = Clock::now() + std::chrono::seconds(15);
+	std::array<char const *, 4> const names{"video/frame/prev/keyframe", "video/frame/next/keyframe", "video/frame/prev/boundary", "video/frame/next/boundary"};
+	Reset(false, false);
+	OpenVideo(navigation_deadline);
+	OpenAudio(navigation_deadline);
+	Draft();
+	auto const draft = State();
+	auto const calls = decode->Calls();
+	for (auto const *name : {names[2], names[3]}) {
+		auto const state = Commands().QueryCommand(name);
+		Require(state.exists && !state.enabled && Commands().Execute(name), "Boundary command did not consume a blocked timing draft");
+		CheckDraft(draft);
+		Require(decode->Calls() == calls && Video().Snapshot().requested_frame == 0 && player->Starts().empty(),
+				"Blocked boundary changed frame or audio authority while preserving only part of the draft");
+	}
+	Reset(false, false);
+	auto no_execution = [&](char const *stage) {
+		Require(Clock::now() < navigation_deadline, "Navigation guard scenario exceeded its original total deadline");
+		auto const before = State();
+		auto const calls_before = decode->Calls();
+		auto const starts = player->Starts();
+		auto const frame = Video().Snapshot().requested_frame;
+		auto const generation = Video().Snapshot().source_generation;
+		for (auto const *name : names) {
+			auto const state = Commands().QueryCommand(name);
+			Require(state.exists && !state.enabled && Commands().Execute(name), std::string("Navigation source/modal guard was bypassed: ") + stage);
+		}
+		Require(State() == before && decode->Calls() == calls_before && player->Starts() == starts &&
+					Video().Snapshot().requested_frame == frame && Video().Snapshot().source_generation == generation,
+				"Guarded navigation changed document, decode, transport or accepted source");
+		std::ofstream evidence("video-navigation-guards.tsv", std::ios::app);
+		evidence << stage << '\t' << frame << '\t' << generation << '\t' << before.revision << '\t' << calls_before.size() << '\t' << starts.size() << "\tall-four-consumed\n";
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Could not close navigation guard evidence");
+	};
+	no_execution("empty-source");
+	dialogs->path = "broken.video";
+	Require(Commands().Execute("video/open"), "Navigation failed-source fixture could not open");
+	queue.Until([&] { return !Video().Snapshot().opening; }, navigation_deadline);
+	Require(!Video().Snapshot().loaded && !Video().Snapshot().last_open.error.empty(), "Navigation failed-source fixture did not fail");
+	no_execution("failed-first-open");
+	dialogs->path = "pending.video";
+	Require(Commands().Execute("video/open"), "Navigation pending-source fixture could not open");
+	open_gate->WaitEntered();
+	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
+	Require(Video().Snapshot().opening && !Video().Snapshot().loaded, "Navigation initial-open fixture was not pending");
+	no_execution("pending-first-open");
+	Require(Commands().Execute("gacui/video/cancel-open"), "Navigation pending-source cancel route was missing");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; }, navigation_deadline);
+	OpenVideo(navigation_deadline);
+	Focus(Editor().GetGrid());
+	Require(Editor().ExecuteCommand("edit/line/paste/over"), "Could not open navigation modal guard fixture");
+	auto *dialog = Editor().GetPasteOverDialog();
+	Require(dialog && dialog->IsOpen() && Editor().CommandsBlocked(), "Navigation modal fixture did not own command authority");
+	no_execution("modal-open");
+	smoke::OwnedKeyIo modal_io(*dialog->GetWindow());
+	dialog->GetWindow()->ForceCalculateSizeImmediately();
+	Click(modal_io, dialog->GetButton(PasteOverAction::Cancel)->GetBoundsComposition());
+	DrainClose(*dialog->GetWindow());
+	Require(Editor().CommandsBlocked(), "Navigation modal fixture lost its pending completion boundary");
+	no_execution("modal-pending-completion");
+	queue.Flush();
+	Require(!Editor().CommandsBlocked(), "Navigation modal fixture did not retire");
+	open_gate->Rearm();
+	dialogs->path = "pending.video";
+	Require(Commands().Execute("video/open"), "Navigation replacement fixture could not open");
+	open_gate->WaitEntered();
+	Require(Video().Snapshot().loaded && Video().Snapshot().opening, "Navigation replacement fixture lost its retained source");
+	no_execution("pending-replacement-open");
+	Require(Commands().Execute("gacui/video/cancel-open"), "Navigation replacement cancel route was missing");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; }, navigation_deadline);
+	document.ApplyVisualSelection({}, -1);
+	auto const no_active_frame = Video().Snapshot().requested_frame;
+	auto const no_active_calls = decode->Calls();
+	for (auto const *name : {names[2], names[3]}) {
+		auto const state = Commands().QueryCommand(name);
+		Require(state.exists && !state.enabled && Commands().Execute(name), "Boundary navigation did not guard a missing active subtitle");
+	}
+	Require(document.ActiveLine() == nullptr && document.SelectedRows().empty() && Video().Snapshot().requested_frame == no_active_frame && decode->Calls() == no_active_calls,
+			"Boundary navigation invented an active line or decoded without a subtitle");
+	Require(Clock::now() < navigation_deadline, "Navigation guard completion exceeded its original total deadline");
+	Pass("MediaVideoNavigationCommandsRespectDraftAndSourceGuards");
+}
+
+void MediaSmoke::VideoAutoscrollCommand() {
+	auto const deadline = Clock::now() + std::chrono::seconds(15);
+	bool const original = OPT_GET("Video/Subtitle Sync")->GetBool();
+	auto restore = agi::make_scope_exit([&] { OPT_SET("Video/Subtitle Sync")->SetBool(original); });
+	OPT_SET("Video/Subtitle Sync")->SetBool(false);
+	Reset(false, false, true);
+	document.Load("video-navigation.ass");
+	OpenVideo(deadline);
+	OpenAudio(deadline);
+	Video().Seek(6);
+	WaitFrame(6, deadline);
+	Draw(6);
+	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("video/opt/autoscroll", agi::hotkey::Combo("Video", "video/opt/autoscroll", "F12"));
+	hotkeys->SetHotkeyMap(map);
+	Require(hotkeys->ScanExact("Video", "F12") == "video/opt/autoscroll" && !Commands().GetMenuItem("video/opt/autoscroll"),
+			"VIDEO04 requires its genuine shared custom binding without an invented menu leaf");
+	WorkspaceLayout *layout = nullptr;
+	for (GuiControl *control = Commands().GetMenuButton(false); control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	Require(layout, "VIDEO04 autoscroll has no generated panel owner");
+	auto *button = layout->GetVideoPanelView().autoscroll;
+	Draft();
+	WaitFrame(6, deadline);
+	Draw(6);
+	auto const before = State();
+	auto events = [&] {
+		std::vector<std::tuple<int, std::string, std::vector<uint32_t>>> result;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			result.emplace_back(line.Id, line.GetEntryData(), line.ExtradataIds.get());
+		return result;
+	};
+	auto const content = events();
+	auto const committed = document.CommittedRevision();
+	auto const path = document.Path();
+	auto const anchor = document.AnchorRow();
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto const video = Video().Snapshot();
+	auto const audio = Audio().Snapshot();
+	auto const surface = Video().DebugSurfaceSnapshot();
+	auto const calls = decode->Calls();
+	auto const starts = player->Starts();
+	std::ofstream evidence("video-autoscroll-command.tsv");
+	evidence << "stage\toption\tchecked\tpanel\tactive_row\trevision\tcommitted_revision\trequested_frame\tdrawn_frame\tsource_generation\tupload_revision\tdrawn_revision\n";
+	auto record = [&](char const *stage, bool expected) {
+		auto const command = Commands().QueryCommand("video/opt/autoscroll");
+		auto const actual_surface = Video().DebugSurfaceSnapshot();
+		Require(command.exists && command.enabled && command.checked == expected && button->GetSelected() == expected && OPT_GET("Video/Subtitle Sync")->GetBool() == expected,
+				"VIDEO04 command checked state, shared option and panel selection disagree");
+		evidence << stage << '\t' << expected << '\t' << command.checked << '\t' << button->GetSelected() << '\t' << document.ActiveRow()
+				 << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\t' << Video().Snapshot().requested_frame
+				 << '\t' << actual_surface.drawn_frame_number << '\t' << Video().Snapshot().source_generation << '\t' << actual_surface.upload_revision << '\t' << actual_surface.drawn_revision << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 autoscroll evidence failed or its total deadline expired");
+	};
+	auto unchanged = [&] {
+		CheckDraft(before);
+		auto const actual_surface = Video().DebugSurfaceSnapshot();
+		Require(events() == content && document.CommittedRevision() == committed && document.Path() == path && document.AnchorRow() == anchor &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().frame_revision == video.frame_revision &&
+					Video().Snapshot().subtitle_renderer_revision == video.subtitle_renderer_revision && Video().Snapshot().requested_frame == 6 && Video().Snapshot().displayed_frame == 6 &&
+					actual_surface.upload_revision == surface.upload_revision && actual_surface.drawn_revision == surface.drawn_revision && Video().IsCurrentFrameDrawn() &&
+					Audio().Snapshot().source_generation == audio.source_generation && Audio().Snapshot().playback_id == audio.playback_id &&
+					workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && decode->Calls() == calls && player->Starts() == starts,
+				"VIDEO04 preference toggle changed document/history, draft or accepted/drawn media");
+	};
+	record("initial", false);
+	VideoFocus();
+	Key(L"!KeyPress:F12");
+	record("native-custom-hotkey-on", true);
+	unchanged();
+	HelpClick(*window, button, deadline);
+	record("native-panel-off", false);
+	unchanged();
+	OPT_SET("Video/Subtitle Sync")->SetBool(true);
+	record("external-option-on", true);
+	unchanged();
+	VideoFocus();
+	Key(L"!KeyPress:F12");
+	record("native-custom-hotkey-off", false);
+	unchanged();
+	Focus(Editor().GetGrid());
+	Key(L"!KeyPress:Down");
+	queue.Flush();
+	WaitFrame(6, deadline);
+	Draw(6);
+	Require(document.ActiveRow() == 1 && document.SelectedRows() == std::vector<int>{1} && document.Revision() == before.revision + 1 &&
+				Video().Snapshot().requested_frame == 6 && !Editor().HasDraft(),
+			"VIDEO04 disabled autoscroll did not preserve the drawn frame across native selection");
+	record("native-selection-off", false);
+	VideoFocus();
+	Key(L"!KeyPress:F12");
+	Focus(Editor().GetGrid());
+	Key(L"!KeyPress:Up");
+	WaitFrame(2, deadline);
+	Draw(2);
+	Require(document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0} && document.Revision() == before.revision + 2 &&
+				events() == content && document.CommittedRevision() == committed && document.Path() == path &&
+				document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+				Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().requested_frame == 2 &&
+				Audio().Snapshot().source_generation == audio.source_generation && player->Starts() == starts && !Editor().HasDraft() &&
+				Editor().GetTimingRange() == WaveformRange(document.ActiveLine()->Start.GetMillisecond(), document.ActiveLine()->End.GetMillisecond()),
+			"VIDEO04 enabled autoscroll did not draw the selected line start without changing content/history/audio");
+	record("native-selection-on-drawn", true);
+	smoke::CaptureWindow(*window, "video-autoscroll-command.bmp");
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 autoscroll did not finish within its original deadline");
+	Pass("MediaVideoAutoscrollCommandSynchronizesOptionPanelAndSelection");
+}
+void MediaSmoke::VideoSubtitleProviderCycle() {
+	auto const deadline = Clock::now() + std::chrono::seconds(30);
+	auto const original_provider = OPT_GET("Subtitle/Provider")->GetString();
+	bool const original_sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+	auto restore = agi::make_scope_exit([&] {
+		OPT_SET("Subtitle/Provider")->SetString(original_provider);
+		OPT_SET("Video/Subtitle Sync")->SetBool(original_sync);
+	});
+	OPT_SET("Video/Subtitle Sync")->SetBool(false);
+	OPT_SET("Subtitle/Provider")->SetString("libass");
+	Reset(false, false, true);
+	auto const providers = SubtitlesProviderFactory::GetClasses();
+	Require(std::ranges::find(providers, "libass") != providers.end() &&
+				std::ranges::any_of(providers, [](auto const& name) { return name.starts_with("CSRI/"); }),
+			"VIDEO04 cycle acceptance requires actual libass and CSRI runtimes; missing providers are not a passing skip");
+	document.Load("video-provider-cycle.ass");
+	Editor().RefreshAfterVideoAlignment(true);
+	decode->width = 317;
+	decode->height = 239;
+	decode->timecodes = agi::vfr::Framerate(2.0);
+	OpenVideo(deadline);
+	OpenAudio(deadline);
+	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("video/subtitles_provider/cycle", agi::hotkey::Combo("Video", "video/subtitles_provider/cycle", "F5"));
+	hotkeys->SetHotkeyMap(map);
+	Require(hotkeys->ScanExact("Video", "F5") == "video/subtitles_provider/cycle" && !Commands().GetMenuItem("video/subtitles_provider/cycle"),
+			"VIDEO04 provider cycle requires the shared custom hotkey without a new menu leaf");
+	vl::WString const expected_body = LR"({\i1}Provider preview{\i0}\NUnicode café Ω)";
+	Require(document.RowCount() == 5 && document.ActiveRow() == 0 && document.ActiveText() == FromGac(expected_body) &&
+				Editor().GetTextEditor()->GetText() == expected_body && Editor().GetTextEditor()->GetText().Length() >= 4,
+			"VIDEO04 provider fixture did not synchronize its complete expected body before editing");
+	Editor().GetTextEditor()->SetText(Editor().GetTextEditor()->GetText() + L" Ω");
+	auto const expected_edited_body = expected_body + L" Ω";
+	Require(Editor().GetTextEditor()->GetText() == expected_edited_body && document.ActiveText() == FromGac(expected_edited_body) &&
+				Editor().GetTextEditor()->GetText().Length() >= 4,
+			"VIDEO04 provider fixture lost its complete body or document synchronization before setting the caret");
+	Editor().GetTextEditor()->SetCaret(TextPos(0, 1), TextPos(0, 4));
+	Require(Editor().SetTimingDraft(1200, 1900) && Editor().HasDraft() && document.CanUndo(), "VIDEO04 could not establish real provider-cycle draft and history");
+	Video().Seek(3);
+	WaitFrame(3, deadline);
+	auto const before = State();
+	auto const body = Editor().GetTextEditor()->GetText();
+	auto const range = Editor().GetTimingRange();
+	auto const caret_begin = Editor().GetTextEditor()->GetCaretBegin(), caret_end = Editor().GetTextEditor()->GetCaretEnd();
+	auto event_data = [&] {
+		std::vector<std::tuple<int, std::string, std::vector<uint32_t>>> result;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			result.emplace_back(line.Id, line.GetEntryData(), line.ExtradataIds.get());
+		return result;
+	};
+	auto const events = event_data();
+	auto const committed = document.CommittedRevision();
+	auto const path = document.Path();
+	auto const anchor = document.AnchorRow();
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto const video = Video().Snapshot();
+	auto const audio = Audio().Snapshot();
+	auto const starts = player->Starts();
+	std::ofstream evidence("video-provider-cycle.tsv");
+	evidence << "stage\texpected_provider\tconfigured_provider\tactual_provider\tsource_generation\trenderer_revision\tframe_revision\trequested_frame\tdrawn_frame\tupload_revision\tdrawn_revision\tchanged_pixels\tred_pixels\trevision\tcommitted_revision\n";
+	for (std::size_t index = 0; index < providers.size(); ++index)
+		evidence << "catalog\t" << index << '\t' << providers[index] << '\n';
+	auto unchanged = [&] {
+		Require(State() == before && event_data() == events && document.CommittedRevision() == committed && document.Path() == path && document.AnchorRow() == anchor &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo && Editor().HasDraft() &&
+					Editor().GetTextEditor()->GetText() == body && Editor().GetTimingRange() == range &&
+					Editor().GetTextEditor()->GetCaretBegin() == caret_begin && Editor().GetTextEditor()->GetCaretEnd() == caret_end &&
+					Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().path == video.path && Video().Snapshot().open_revision == video.open_revision &&
+					Audio().Snapshot().source_generation == audio.source_generation && Audio().Snapshot().path == audio.path &&
+					Audio().Snapshot().playback_id == audio.playback_id && Audio().Snapshot().range_start_sample == audio.range_start_sample &&
+					Audio().Snapshot().range_end_sample == audio.range_end_sample && !Audio().Snapshot().playing &&
+					workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && player->Starts() == starts,
+				"VIDEO04 renderer replacement changed document/draft/history, source identity or audio authority");
+	};
+	auto capture = [&](std::string const& stage, std::string const& expected_provider, int frame, bool empty) {
+		WaitFrame(frame, deadline);
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		auto const state = Video().Snapshot();
+		auto const surface = Video().DebugSurfaceSnapshot();
+		Require(state.subtitles_ready && !state.subtitles_pending && state.subtitles_error.empty() && state.subtitles_provider == expected_provider &&
+					state.requested_frame == frame && state.displayed_frame == frame && state.width == 317 && state.height == 239 &&
+					Video().IsCurrentFrameDrawn() && !surface.failed && surface.drawn_frame_number == frame && surface.drawn_revision == surface.upload_revision,
+				"VIDEO04 capture did not belong to the actual current provider and drawn frame");
+		auto const raw = Video().CaptureFrameRgba(true);
+		auto const composed = Video().CaptureFrameRgba(false);
+		Require(raw.width == 317 && raw.height == 239 && composed.width == 317 && composed.height == 239 &&
+					raw.rgba.size() == 317 * 239 * 4 && composed.rgba.size() == raw.rgba.size(),
+				"VIDEO04 provider captures lost natural-source geometry");
+		std::size_t changed = 0, red = 0;
+		for (std::size_t pixel = 0; pixel < raw.rgba.size(); pixel += 4) {
+			Require(raw.rgba[pixel + 3] == 255 && composed.rgba[pixel + 3] == 255, "VIDEO04 provider capture has nonopaque natural pixels");
+			changed += raw.rgba[pixel] != composed.rgba[pixel] || raw.rgba[pixel + 1] != composed.rgba[pixel + 1] || raw.rgba[pixel + 2] != composed.rgba[pixel + 2];
+			auto const x = pixel / 4 % 317, y = pixel / 4 / 317;
+			red += x >= 20 && x < 64 && y >= 15 && y < 33 && composed.rgba[pixel] > 200 && composed.rgba[pixel + 1] < 50 && composed.rgba[pixel + 2] < 50;
+		}
+		Require(empty ? changed == 0 && red == 0 : changed >= 1000 && changed < 317 * 239 / 3 && red >= 600,
+				"VIDEO04 actual provider pixels lack timed text/drawing or retain out-of-interval subtitles");
+		for (auto const& [suffix, pixels] : {std::pair{"-raw.rgba", &raw.rgba}, std::pair{"-subtitles.rgba", &composed.rgba}}) {
+			std::ofstream bytes(stage + suffix, std::ios::binary);
+			bytes.write(reinterpret_cast<char const *>(pixels->data()), static_cast<std::streamsize>(pixels->size()));
+			bytes.close();
+			Require(static_cast<bool>(bytes), "VIDEO04 could not retain its actual provider pixel artifact");
+		}
+		smoke::CaptureWindow(*window, stage + ".bmp");
+		evidence << stage << '\t' << expected_provider << '\t' << OPT_GET("Subtitle/Provider")->GetString() << '\t' << state.subtitles_provider
+				 << '\t' << state.source_generation << '\t' << state.subtitle_renderer_revision << '\t' << state.frame_revision << '\t' << state.requested_frame
+				 << '\t' << surface.drawn_frame_number << '\t' << surface.upload_revision << '\t' << surface.drawn_revision << '\t' << changed << '\t' << red
+				 << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 provider evidence failed or its total deadline expired");
+		unchanged();
+		return composed.rgba;
+	};
+	auto const initial_pixels = capture("video-provider-initial-libass", "libass", 3, false);
+	auto cycle = [&](std::string const& stage, std::string const& expected) {
+		auto const previous = Video().Snapshot();
+		auto const previous_surface = Video().DebugSurfaceSnapshot();
+		auto const command = Commands().QueryCommand("video/subtitles_provider/cycle");
+		Require(command.exists && command.enabled, "VIDEO04 provider cycle command is missing or unexpectedly disabled");
+		VideoFocus();
+		Key(L"!KeyPress:F5");
+		Require(OPT_GET("Subtitle/Provider")->GetString() == expected &&
+					FromGac(Editor().GetStatusLabel(2)->GetText()).find(expected) != std::string::npos,
+				"VIDEO04 native cycle did not publish the ordered provider choice and specific status");
+		auto pixels = capture(stage, expected, 3, false);
+		auto const current_surface = Video().DebugSurfaceSnapshot();
+		Require(Video().Snapshot().subtitle_renderer_revision > previous.subtitle_renderer_revision && Video().Snapshot().frame_revision > previous.frame_revision &&
+					current_surface.upload_revision > previous_surface.upload_revision,
+				"VIDEO04 provider choice did not replace its renderer and draw a new current-frame upload");
+		return pixels;
+	};
+	std::string current = "libass";
+	for (std::size_t step = 0; step < providers.size(); ++step) {
+		auto const found = std::ranges::find(providers, current);
+		auto const index = static_cast<std::size_t>(found - providers.begin());
+		current = providers.at(index + 1 == providers.size() ? 0 : index + 1);
+		auto const pixels = cycle("video-provider-cycle-" + std::to_string(step), current);
+		if (current == "libass")
+			Require(pixels == initial_pixels, "VIDEO04 returning to libass changed the unchanged subtitle image");
+	}
+	Require(current == "libass", "VIDEO04 complete catalog cycle did not wrap to its original provider");
+	OPT_SET("Subtitle/Provider")->SetString("VIDEO04 unavailable provider");
+	WaitFrame(3, deadline);
+	Require(Video().Snapshot().subtitles_ready && Video().Snapshot().subtitles_error.empty() &&
+				std::ranges::find(providers, Video().Snapshot().subtitles_provider) != providers.end() &&
+				OPT_GET("Subtitle/Provider")->GetString() == "VIDEO04 unavailable provider",
+			"VIDEO04 unknown preference did not retain its literal while the real runtime fell back");
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	cycle("video-provider-unknown-to-first", providers.front());
+	Video().Seek(0);
+	capture("video-provider-out-of-interval", providers.front(), 0, true);
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 provider cycle did not finish within its original deadline");
+	Pass("MediaVideoSubtitleProviderCycleDrawsCurrentRendererAndPreservesState");
+}
+void MediaSmoke::VideoOptionCommandGuards() {
+	auto const deadline = Clock::now() + std::chrono::seconds(30);
+	auto const original_provider = OPT_GET("Subtitle/Provider")->GetString();
+	bool const original_sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+	auto restore = agi::make_scope_exit([&] {
+		OPT_SET("Subtitle/Provider")->SetString(original_provider);
+		OPT_SET("Video/Subtitle Sync")->SetBool(original_sync);
+	});
+	Reset(false, false, true);
+	auto const providers = SubtitlesProviderFactory::GetClasses();
+	Require(providers.size() >= 2 && std::ranges::find(providers, "libass") != providers.end() &&
+				std::ranges::any_of(providers, [](auto const& name) { return name.starts_with("CSRI/"); }),
+			"VIDEO04 option guards require the same actual libass/CSRI runtime inventory");
+	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("video/opt/autoscroll", agi::hotkey::Combo("GacUI", "video/opt/autoscroll", "F12"));
+	map.emplace("video/subtitles_provider/cycle", agi::hotkey::Combo("GacUI", "video/subtitles_provider/cycle", "F5"));
+	hotkeys->SetHotkeyMap(map);
+	Require(hotkeys->ScanExact("GacUI", "F12") == "video/opt/autoscroll" && hotkeys->ScanExact("GacUI", "F5") == "video/subtitles_provider/cycle",
+			"VIDEO04 option guards did not install their genuine shared custom bindings");
+	std::ofstream evidence("video-option-command-guards.tsv");
+	evidence << "stage\tautoinitial\tautoactual\tproviderinitial\tprovideractual\tloaded\topening\tsource_generation\trenderer_revision\trequested_frame\trevision\n";
+	auto record = [&](char const *stage, bool sync, std::string const& provider) {
+		auto const& state = Video().Snapshot();
+		evidence << stage << '\t' << sync << '\t' << OPT_GET("Video/Subtitle Sync")->GetBool() << '\t' << provider << '\t' << OPT_GET("Subtitle/Provider")->GetString()
+				 << '\t' << state.loaded << '\t' << state.opening << '\t' << state.source_generation << '\t' << state.subtitle_renderer_revision
+				 << '\t' << state.requested_frame << '\t' << document.Revision() << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 option guard evidence failed or its original deadline expired");
+	};
+	std::ofstream steps("video-option-command-steps.tsv");
+	steps << "stage\tstep\tcommand\tfocus_kind\tmedia_context\tbinding_context\tmedusa_gate\texpected_sync\tactual_sync\texpected_provider\tactual_provider\tauto_exists\tauto_enabled\tauto_checked\tcycle_exists\tcycle_enabled\tcycle_checked\trevision\tcommitted_revision\tactive_row\tactive_id\tselected_rows\tmodified\tcan_undo\tcan_redo\tloaded\topening\tsource_generation\trenderer_revision\trequested_frame\tdecode_call_count\tdecode_frames\taudio_start_count\taudio_starts\taudio_generation\taudio_playback_id\tplayback_phase\n";
+	auto record_step = [&](char const *stage, char const *step, char const *command, bool expected_sync, std::string const& expected_provider) {
+		auto const focus = GetKeyboardFocus(*window, Editor().GetGrid());
+		auto const media_context = Commands().KeyboardContext();
+		auto const autoscroll = Commands().QueryCommand("video/opt/autoscroll");
+		auto const cycle = Commands().QueryCommand("video/subtitles_provider/cycle");
+		auto const video = Video().Snapshot();
+		auto const audio = Audio().Snapshot();
+		auto const calls = decode->Calls();
+		auto const starts = player->Starts();
+		std::string selected_rows, decode_frames, audio_starts;
+		for (auto row : document.SelectedRows()) {
+			if (!selected_rows.empty()) selected_rows += ',';
+			selected_rows += std::to_string(row);
+		}
+		for (auto frame : calls) {
+			if (!decode_frames.empty()) decode_frames += ',';
+			decode_frames += std::to_string(frame);
+		}
+		for (auto const& [start, count] : starts) {
+			if (!audio_starts.empty()) audio_starts += ',';
+			audio_starts += std::to_string(start);
+			audio_starts += ':';
+			audio_starts += std::to_string(count);
+		}
+		steps << stage << '\t' << step << '\t' << command << '\t' << static_cast<int>(focus) << '\t' << media_context << "\tGacUI\t"
+			  << OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool() << '\t' << expected_sync << '\t' << OPT_GET("Video/Subtitle Sync")->GetBool()
+			  << '\t' << expected_provider << '\t' << OPT_GET("Subtitle/Provider")->GetString() << '\t' << autoscroll.exists << '\t' << autoscroll.enabled << '\t' << autoscroll.checked
+			  << '\t' << cycle.exists << '\t' << cycle.enabled << '\t' << cycle.checked << '\t' << document.Revision() << '\t' << document.CommittedRevision()
+			  << '\t' << document.ActiveRow() << '\t' << (document.ActiveLine() ? document.ActiveLine()->Id : -1) << '\t' << selected_rows
+			  << '\t' << document.IsModified() << '\t' << document.CanUndo() << '\t' << document.CanRedo() << '\t' << video.loaded << '\t' << video.opening
+			  << '\t' << video.source_generation << '\t' << video.subtitle_renderer_revision << '\t' << video.requested_frame << '\t' << calls.size() << '\t' << decode_frames
+			  << '\t' << starts.size() << '\t' << audio_starts << '\t' << audio.source_generation << '\t' << audio.playback_id << '\t' << static_cast<int>(workspace->Playback().Snapshot().phase)
+			  << '\n'
+			  << std::flush;
+		Require(static_cast<bool>(steps) && Clock::now() < deadline, "VIDEO04 option step evidence failed or its original deadline expired");
+	};
+	auto operate = [&](char const *stage) {
+		auto const before = State();
+		auto const committed = document.CommittedRevision();
+		bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+		auto const video = Video().Snapshot();
+		auto const starts = player->Starts();
+		bool const sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+		auto const provider = OPT_GET("Subtitle/Provider")->GetString();
+		auto const found = std::ranges::find(providers, provider);
+		auto const index = static_cast<std::size_t>(found - providers.begin());
+		auto const expected = providers.at(found == providers.end() || index + 1 == providers.size() ? 0 : index + 1);
+		for (auto const *name : {"video/opt/autoscroll", "video/subtitles_provider/cycle"}) {
+			auto const command = Commands().QueryCommand(name);
+			Require(command.exists && command.enabled, "VIDEO04 source opening/failure incorrectly disabled a source-independent option command");
+		}
+		record_step(stage, "before-focus", "", sync, provider);
+		Focus(Editor().GetGrid());
+		record_step(stage, "after-focus", "", sync, provider);
+		Key(L"!KeyPress:F12");
+		record_step(stage, "after-F12", "video/opt/autoscroll", !sync, provider);
+		Require(OPT_GET("Video/Subtitle Sync")->GetBool() == !sync && Commands().QueryCommand("video/opt/autoscroll").checked == !sync,
+				"VIDEO04 native F12 did not toggle the shared autoscroll option and checked state");
+		Require(OPT_GET("Subtitle/Provider")->GetString() == provider, "VIDEO04 native F12 unexpectedly changed the subtitle provider");
+		Key(L"!KeyPress:F5");
+		record_step(stage, "after-F5", "video/subtitles_provider/cycle", !sync, expected);
+		Require(OPT_GET("Subtitle/Provider")->GetString() == expected, "VIDEO04 native F5 did not select the independently expected next subtitle provider");
+		Require(OPT_GET("Video/Subtitle Sync")->GetBool() == !sync && Commands().QueryCommand("video/opt/autoscroll").checked == !sync,
+				"VIDEO04 native F5 unexpectedly changed the autoscroll option or checked state");
+		Require(OPT_GET("Video/Subtitle Sync")->GetBool() == !sync && Commands().QueryCommand("video/opt/autoscroll").checked == !sync &&
+					OPT_GET("Subtitle/Provider")->GetString() == expected && State() == before && document.CommittedRevision() == committed &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo &&
+					Video().Snapshot().loaded == video.loaded && Video().Snapshot().opening == video.opening &&
+					Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().requested_frame == video.requested_frame && player->Starts() == starts,
+				"VIDEO04 source-independent native options failed or replaced document/source authority");
+		record(stage, sync, provider);
+	};
+	auto native_key = [&](UINT key, bool repeat) {
+		smoke::RequireIsolatedKeyDesktop();
+		auto handle = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		auto const scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
+		SendMessageW(handle, WM_KEYDOWN, key, static_cast<LPARAM>(1u | (scan << 16) | (repeat ? (1u << 30) : 0u)));
+		SendMessageW(handle, WM_KEYUP, key, static_cast<LPARAM>(1u | (scan << 16) | (1u << 30) | (1u << 31)));
+	};
+	auto blocked = [&](char const *stage, bool repeat) {
+		auto const before = State();
+		auto const video = Video().Snapshot();
+		auto const calls = decode->Calls();
+		auto const starts = player->Starts();
+		bool const sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+		auto const provider = OPT_GET("Subtitle/Provider")->GetString();
+		record_step(stage, "baseline", "", sync, provider);
+		auto verify_unchanged = [&] {
+			Require(OPT_GET("Video/Subtitle Sync")->GetBool() == sync && OPT_GET("Subtitle/Provider")->GetString() == provider && State() == before &&
+						Video().Snapshot().source_generation == video.source_generation && Video().Snapshot().subtitle_renderer_revision == video.subtitle_renderer_revision &&
+						Video().Snapshot().requested_frame == video.requested_frame && decode->Calls() == calls && player->Starts() == starts,
+					"VIDEO04 repeated or modal native option command changed preference, source, document or transport");
+		};
+		for (auto const *name : {"video/opt/autoscroll", "video/subtitles_provider/cycle"}) {
+			auto const command = Commands().QueryCommand(name);
+			Require(command.exists && command.enabled == repeat && Commands().Execute(name, repeat), "VIDEO04 modal/repeat command was missing or escaped its guard");
+			record_step(stage, "after-direct-Execute", name, sync, provider);
+			verify_unchanged();
+		}
+		native_key(VK_F12, repeat);
+		record_step(stage, "after-native-F12", "video/opt/autoscroll", sync, provider);
+		verify_unchanged();
+		native_key(VK_F5, repeat);
+		record_step(stage, "after-native-F5", "video/subtitles_provider/cycle", sync, provider);
+		verify_unchanged();
+		record(stage, sync, provider);
+	};
+	operate("no-source");
+	blocked("repeat-without-source", true);
+	dialogs->path = "broken.video";
+	Require(Commands().Execute("video/open"), "VIDEO04 failed-first-open fixture could not start");
+	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
+	Require(!Video().Snapshot().loaded && !Video().Snapshot().last_open.error.empty(), "VIDEO04 failed-first-open fixture did not fail");
+	operate("failed-first-open");
+	dialogs->path = "pending.video";
+	Require(Commands().Execute("video/open"), "VIDEO04 pending-first-open fixture could not start");
+	open_gate->WaitEntered();
+	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
+	Require(Video().Snapshot().opening && !Video().Snapshot().loaded, "VIDEO04 first open did not remain pending");
+	operate("pending-first-open");
+	Require(Commands().Execute("gacui/video/cancel-open"), "VIDEO04 initial open cancellation route is unavailable");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
+	OpenVideo(deadline);
+	OpenAudio(deadline);
+	Require(Video().Snapshot().subtitles_provider == OPT_GET("Subtitle/Provider")->GetString(), "VIDEO04 next accepted source did not adopt the configured provider");
+	blocked("repeat-with-loaded-source", true);
+	Focus(Editor().GetGrid());
+	Require(Editor().ExecuteCommand("edit/line/paste/over"), "VIDEO04 could not create its real modal fixture");
+	auto *dialog = Editor().GetPasteOverDialog();
+	Require(dialog && dialog->IsOpen() && Editor().CommandsBlocked(), "VIDEO04 modal fixture did not own command authority");
+	blocked("modal-open", false);
+	smoke::OwnedKeyIo modal_io(*dialog->GetWindow());
+	dialog->GetWindow()->ForceCalculateSizeImmediately();
+	Click(modal_io, dialog->GetButton(PasteOverAction::Cancel)->GetBoundsComposition());
+	DrainClose(*dialog->GetWindow());
+	Require(Editor().CommandsBlocked(), "VIDEO04 modal fixture lost its deferred completion boundary");
+	blocked("modal-pending-completion", false);
+	queue.Flush();
+	Require(!Editor().CommandsBlocked(), "VIDEO04 modal fixture did not retire");
+	open_gate->Rearm();
+	dialogs->path = "pending.video";
+	Require(Commands().Execute("video/open"), "VIDEO04 pending-replacement fixture could not start");
+	open_gate->WaitEntered();
+	auto const retained_generation = Video().Snapshot().source_generation;
+	Require(Video().Snapshot().opening && Video().Snapshot().loaded, "VIDEO04 replacement did not retain its accepted source");
+	operate("pending-replacement-open");
+	auto const expected_provider = OPT_GET("Subtitle/Provider")->GetString();
+	Require(Commands().Execute("gacui/video/cancel-open"), "VIDEO04 replacement cancellation route is unavailable");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
+	WaitFrame(0, deadline);
+	Draw(0);
+	Require(Video().Snapshot().source_generation == retained_generation && Video().Snapshot().subtitles_provider == expected_provider &&
+				Video().Snapshot().subtitles_ready && Video().Snapshot().subtitles_error.empty() && Video().IsCurrentFrameDrawn(),
+			"VIDEO04 cancellation lost the retained source's new provider or accepted a stale renderer");
+	record("replacement-cancel-current-provider-drawn", OPT_GET("Video/Subtitle Sync")->GetBool(), expected_provider);
+	steps.close();
+	Require(static_cast<bool>(steps) && Clock::now() < deadline, "VIDEO04 option step evidence did not close within its original deadline");
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 option guards did not finish within their original deadline");
+	Pass("MediaVideoOptionCommandsRespectRepeatModalPendingAndSourceGuards");
+}
+void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled) {
+	Require(Clock::now() < deadline && control, "UI09 native target is missing or its total scenario deadline expired");
+	host.ForceCalculateSizeImmediately();
+	smoke::FlushOwnedWindowTasks(host);
+	auto *composition = control->GetBoundsComposition();
+	auto const bounds = composition->GetGlobalBounds();
+	auto const client = host.GetClientSize();
+	auto *native = host.GetNativeWindow();
+	Require(native && native->IsVisible(), "UI09 input host has no visible native window");
+	auto const first = native->Convert(Point(bounds.x1, bounds.y1));
+	auto const last = native->Convert(Point(bounds.x2, bounds.y2));
+	auto const native_client = native->GetClientSize();
+	Require(first.x.value >= 0 && first.y.value >= 0 && last.x.value <= native_client.x.value && last.y.value <= native_client.y.value,
+			"UI09 complete target bounds are clipped by the actual native client");
+	Require(control->GetRelatedControlHost() == &host && control->GetVisible() && control->GetEnabled() == enabled &&
+				bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y,
+			"UI09 native target has the wrong owner, enabled state or complete client bounds");
+	for (auto *parent = composition->GetParent(); parent; parent = parent->GetParent()) {
+		auto const area = parent->GetGlobalBounds();
+		Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2,
+				"UI09 native target is clipped by an ancestor");
+	}
+	smoke::OwnedKeyIo input(host);
+	Click(input, composition);
+	Require(Clock::now() < deadline, "UI09 native input exceeded its original total deadline");
+}
+
+void MediaSmoke::HelpLeaf(GuiWindow& host, WorkspaceMediaCommands& commands, std::string const& command, Clock::time_point deadline) {
+	auto *root = commands.GetHelpMenuButton();
+	HelpClick(host, root, deadline);
+	auto *popup = root->GetToolstripSubMenu();
+	Require(root->GetSubMenuOpening() && popup && popup->GetOpening() && popup->GetNativeWindow() &&
+				popup->GetNativeWindow() != host.GetNativeWindow() && popup->GetNativeWindow()->GetParent() == host.GetNativeWindow(),
+			"UI09 Help menu did not open its distinct native owner popup");
+	auto *leaf = commands.GetMenuItem(command);
+	Require(leaf && leaf->GetRelatedControlHost() == popup, "UI09 command is not bound to its actual Help popup leaf");
+	HelpClick(*popup, leaf, deadline);
+	DrainClose(*popup);
+	Require(!root->GetSubMenuOpening() && !popup->GetOpening() && Clock::now() < deadline,
+			"UI09 Help leaf did not finish its real popup close within the scenario deadline");
+}
+
+void MediaSmoke::HelpLeaf(std::string const& command, Clock::time_point deadline) {
+	HelpLeaf(*window, Commands(), command, deadline);
+}
+
+void MediaSmoke::HelpCommands() {
+	auto const deadline = Clock::now() + std::chrono::seconds(15);
+	auto const previous_clipboard_text = clipboard->text;
+	clipboard->text = "first replacement\nsecond replacement";
+	auto restore_clipboard = agi::make_scope_exit([&] { clipboard->text = previous_clipboard_text; });
+	Reset(false, false, true);
+	document.Load("editor-menu.ass");
+	Require(document.RowCount() == 3 && document.ApplyVisualSelection({0, 2}, 0), "UI09 multilingual multi-row selection fixture was not established");
+	OpenVideo(deadline);
+	OpenAudio(deadline);
+	Editor().GetTextEditor()->SetText(LR"({\alpha&HFF&}draft body)");
+	document.EndTextEdit();
+	Require(document.ApplyText("UI09 redo branch"), "UI09 could not establish a separate redo transaction");
+	document.EndTextEdit();
+	Require(document.Undo(), "UI09 could not retain an undo and redo history branch");
+	Draft();
+	WaitFrame(Video().Snapshot().requested_frame, deadline);
+	Draw(Video().Snapshot().displayed_frame);
+	Require(document.CanUndo() && document.CanRedo() && Editor().HasDraft(), "UI09 fixture lacks simultaneous undo, redo and an unapplied timing draft");
+	std::ofstream defaults_file("help-default-hotkeys.json");
+	defaults_file << EditorHotkeyDefaults();
+	defaults_file.close();
+	Require(static_cast<bool>(defaults_file), "UI09 could not write the real shared hotkey defaults");
+	auto defaults = LoadEditorHotkeys("help-default-hotkeys.json", *config::opt);
+	hotkeys->SetHotkeyMap(defaults->GetHotkeyMap());
+	Require(hotkeys->ScanExact("Default", "F1") == "help/contents", "UI09 did not install the real shared Default F1 binding");
+	std::vector<std::string> launched;
+	Commands().SetExternalUrlLauncher([&](std::string const& url) { launched.push_back(url); });
+	auto restore_launcher = agi::make_scope_exit([&] { Commands().SetExternalUrlLauncher({}); });
+	auto event_data = [&] {
+		std::vector<std::tuple<int, std::string, std::vector<uint32_t>>> result;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			result.emplace_back(line.Id, line.GetEntryData(), line.ExtradataIds.get());
+		return result;
+	};
+	auto const events = event_data();
+	auto const before = State();
+	auto const committed = document.CommittedRevision();
+	auto const path = document.Path();
+	auto const anchor = document.AnchorRow();
+	bool const modified = document.IsModified(), undo = document.CanUndo(), redo = document.CanRedo();
+	auto const video = Video().Snapshot();
+	auto const audio = Audio().Snapshot();
+	auto const surface = Video().DebugSurfaceSnapshot();
+	auto const starts = player->Starts();
+	auto const calls = decode->Calls();
+	std::ofstream evidence("help-commands.tsv");
+	evidence << "stage\tcommand\tlabel\turl\tlaunch_count\trevision\tcommitted_revision\tactive_id\tselected_count\tundo\tredo\tvideo_generation\taudio_generation\n";
+	auto unchanged = [&](char const *stage) {
+		CheckDraft(before);
+		Require(event_data() == events && document.CommittedRevision() == committed && document.Path() == path && document.AnchorRow() == anchor &&
+					document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
+				"UI09 Help action changed complete Events, committed history, document identity or selection anchor");
+		auto const& actual_video = Video().Snapshot();
+		auto const& actual_audio = Audio().Snapshot();
+		auto const actual_surface = Video().DebugSurfaceSnapshot();
+		Require(actual_video.loaded && !actual_video.opening && !actual_video.frame_pending && !actual_video.subtitles_pending &&
+					actual_video.path == video.path && actual_video.source_generation == video.source_generation && actual_video.open_revision == video.open_revision &&
+					actual_video.requested_frame == video.requested_frame && actual_video.displayed_frame == video.displayed_frame && actual_video.frame_revision == video.frame_revision &&
+					actual_video.subtitle_renderer_revision == video.subtitle_renderer_revision && actual_surface.drawn_frame_number == surface.drawn_frame_number &&
+					actual_surface.upload_revision == surface.upload_revision && actual_surface.drawn_revision == surface.drawn_revision && Video().IsCurrentFrameDrawn() &&
+					actual_audio.loaded && !actual_audio.opening && !actual_audio.starting && !actual_audio.stopping && !actual_audio.playing &&
+					actual_audio.path == audio.path && actual_audio.source_generation == audio.source_generation && actual_audio.open_revision == audio.open_revision &&
+					actual_audio.playback_id == audio.playback_id && actual_audio.current_sample == audio.current_sample && actual_audio.range_start_sample == audio.range_start_sample &&
+					actual_audio.range_end_sample == audio.range_end_sample && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped &&
+					player->Starts() == starts && decode->Calls() == calls,
+				"UI09 Help action changed accepted/drawn media identity, playback state or performed media work");
+		evidence << stage << "\t-\t-\t-\t" << launched.size() << '\t' << document.Revision() << '\t' << committed << '\t' << document.ActiveLine()->Id
+				 << '\t' << document.SelectedRows().size() << '\t' << undo << '\t' << redo << '\t' << actual_video.source_generation << '\t' << actual_audio.source_generation << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "UI09 evidence failed or the original scenario deadline expired");
+	};
+	auto *root = Commands().GetHelpMenuButton();
+	HelpClick(*window, root, deadline);
+	auto *popup = root->GetToolstripSubMenu();
+	Require(root->GetSubMenuOpening() && popup && popup->GetOpening(), "UI09 Help inventory has no real open popup");
+	std::vector<vl::WString> order;
+	for (auto *control : popup->GetToolstripItems()) {
+		auto *item = dynamic_cast<GuiToolstripButton *>(control);
+		order.emplace_back(item ? item->GetText() : L"|");
+	}
+	Require(order == std::vector<vl::WString>{L"Contents", L"Changelog", L"Visual Typesetting", L"|", L"Website", L"Forums", L"Bug Tracker...", L"|", L"Check for Updates...", L"About...", L"Log window"},
+			"UI09 Help popup changed exact leaf order, labels or separators");
+	auto const captions = Commands().GetHotkeyCommandLabels();
+	for (auto const& link : HelpLinks) {
+		auto *item = Commands().GetMenuItem(link.command);
+		auto const state = Commands().QueryCommand(link.command);
+		Require(item && item->GetRelatedControlHost() == popup && item->GetEnabled() && item->GetText() == link.label &&
+					state.exists && state.enabled && captions.at(link.command) == FromGac(link.label),
+				"UI09 Help command lost its exact native leaf, enabled query, label or command caption");
+	}
+	for (auto *control : popup->GetToolstripItems()) {
+		auto *item = dynamic_cast<GuiToolstripButton *>(control);
+		if (item && (item->GetText() == L"Forums" || item->GetText() == L"Check for Updates...")) {
+			HelpClick(*popup, item, deadline, false);
+			Require(root->GetSubMenuOpening() && launched.empty(), "UI09 unavailable Help operation closed its popup or launched a URL");
+		}
+	}
+	smoke::CaptureWindow(*popup, "help-default-menu.bmp");
+	root->SetSubMenuOpening(false);
+	DrainClose(*popup);
+	for (auto const& link : HelpLinks) {
+		auto const count = launched.size();
+		HelpLeaf(link.command, deadline);
+		Require(launched.size() == count + 1 && launched.back() == link.url && Editor().GetStatusLabel(2)->GetText() == link.label,
+				"UI09 native Help leaf did not launch its one exact URL or publish its exact command caption");
+		evidence << "native-leaf\t" << link.command << '\t' << FromGac(link.label) << '\t' << launched.back() << '\t' << launched.size() << '\n';
+		unchanged("native-leaf");
+	}
+	Focus(Editor().GetGrid());
+	auto const prior_manager_calls = previous->calls;
+	auto const before_f1 = launched.size();
+	Key(L"!KeyPress:F1");
+	Require(launched.size() == before_f1 + 1 && launched.back() == "https://mirimirim.github.io/aegisite/docs" && previous->calls == prior_manager_calls &&
+				Editor().GetStatusLabel(2)->GetText() == L"Contents",
+			"UI09 real Default F1 did not route once to Contents before the previous manager");
+	unchanged("native-default-f1");
+	Pass("MediaUi09NativeHelpUrlsAndDefaultF1PreserveDraftHistoryAndMedia");
+	auto const accepted = launched;
+	for (auto const& link : HelpLinks)
+		Require(Commands().Execute(link.command, true), "UI09 repeat of a known Help command was not consumed");
+	Require(Direct(VKEY::KEY_F1, false, false, true) && launched == accepted && previous->calls == prior_manager_calls,
+			"UI09 repeated F1 leaked to the previous manager or relaunched external Help");
+	unchanged("repeat-consumed");
+	auto blocked = [&](char const *stage) {
+		for (auto const& link : HelpLinks) {
+			auto const state = Commands().QueryCommand(link.command);
+			Require(state.exists && !state.enabled && Commands().Execute(link.command), "UI09 modal authority did not disable and consume a known Help command");
+		}
+		Require(Direct(VKEY::KEY_F1) && launched == accepted && previous->calls == prior_manager_calls, "UI09 modal Help dispatch launched or fell through");
+		unchanged(stage);
+	};
+	HelpLeaf("app/about", deadline);
+	auto *about = Commands().GetAboutDialog();
+	Require(about && about->IsOpen() && !window->GetEnabled() && about->GetWindow()->GetNativeWindow()->GetParent() == window->GetNativeWindow(),
+			"UI09 About did not acquire the real native modal owner");
+	blocked("about-owned");
+	HelpClick(*about->GetWindow(), about->GetAcceptButton(), deadline);
+	DrainClose(*about->GetWindow());
+	smoke::FlushOwnedWindowTasks(*window);
+	Require(!about->IsOpen() && window->GetEnabled(), "UI09 About completion did not release its owner");
+	Focus(Editor().GetGrid());
+	Require(Editor().ExecuteCommand("edit/line/paste/over"), "UI09 could not open the existing Paste Over modal");
+	auto *modal = Editor().GetPasteOverDialog();
+	Require(modal && modal->IsOpen() && !window->GetEnabled() && Editor().CommandsBlocked(), "UI09 editor modal did not acquire its owner");
+	blocked("editor-modal-owned");
+	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
+	DrainClose(*modal->GetWindow());
+	Require(modal->IsOpen() && window->GetEnabled() && Editor().CommandsBlocked(), "UI09 editor modal did not retain pending completion authority");
+	blocked("editor-modal-pending");
+	queue.Flush();
+	Require(!modal->IsOpen() && !Editor().CommandsBlocked(), "UI09 editor modal completion did not retire");
+	unchanged("modal-retired");
+	auto const errors_before = errors.size();
+	std::vector<std::string> failed_attempts;
+	Commands().SetExternalUrlLauncher([&](std::string const& url) {
+		failed_attempts.push_back(url);
+		throw std::runtime_error("Controlled UI09 URL launcher failure");
+	});
+	HelpLeaf("help/bugs", deadline);
+	Require(failed_attempts == std::vector<std::string>{"https://github.com/AmusementClub/Aegisub/issues"} && launched == accepted &&
+				errors.size() == errors_before + 1 && errors.back() == phase + ": Controlled UI09 URL launcher failure",
+			"UI09 launcher failure was retried, escaped the existing error sink or lost its exact attempted URL");
+	unchanged("launcher-error-reported");
+	evidence << "reported-error\thelp/bugs\tBug Tracker...\t" << failed_attempts.front() << '\t' << errors.back() << '\n';
+	evidence.close();
+	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "UI09 evidence close or total scenario deadline failed");
+	errors.pop_back();
+	Pass("MediaUi09HelpRepeatModalPendingAndLauncherErrorsPreserveState");
+}
+
+void MediaSmoke::HelpWithoutDocument() {
+	auto const deadline = Clock::now() + std::chrono::seconds(15);
+	SubtitleDocument local_document;
+	SubtitleLoader local_loader;
+	auto local_player = std::make_shared<PlayerControl>();
+	auto local_decode = std::make_shared<DecodeControl>();
+	std::vector<std::string> launched;
+	auto local_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+	local_window->SetClientSize(Size(1100, 1040));
+	auto local_workspace = std::make_unique<WorkspaceWindow>(*local_window, local_document, local_loader, dialogs, dialogs, [this](auto const& error) { errors.push_back(phase + ": " + Describe(error)); }, [](auto const&, auto, auto&, auto const&) { return std::make_unique<SilentSource>(); }, [control = local_player](agi::AudioProvider *provider) { return std::make_unique<SilentPlayer>(provider, control); }, [control = local_decode](auto const&, auto, auto const&) { return std::make_unique<ColoredVideo>(control); }, PlaybackClock{}, std::make_shared<ManualTimers>(), clipboard, hotkeys);
+	auto destroy_workspace = agi::make_scope_exit([&] {
+		local_loader.CancelAndWait();
+		local_workspace.reset();
+		queue.Flush();
+		local_window.reset();
+	});
+	local_window->ShowDeactivated();
+	local_window->ForceCalculateSizeImmediately();
+	auto& local_commands = local_workspace->MediaCommands();
+	auto& local_editor = local_workspace->Editor();
+	auto& local_video = local_workspace->Video();
+	auto& local_audio = local_workspace->Audio();
+	Require(!local_document.HasDocument() && local_document.RowCount() == 0 && !local_document.ActiveLine() && local_document.SelectedRows().empty(), "UI09 no-document fixture retained subtitle state");
+	auto const revision = local_document.Revision(), committed = local_document.CommittedRevision();
+	local_commands.SetExternalUrlLauncher([&](std::string const& url) { launched.push_back(url); });
+	auto restore_launcher = agi::make_scope_exit([&] { local_commands.SetExternalUrlLauncher({}); });
+	std::ofstream evidence("help-no-document.tsv");
+	evidence << "command\turl\tlaunch_count\trevision\tcommitted_revision\n";
+	for (auto const& link : HelpLinks) {
+		auto const state = local_commands.QueryCommand(link.command);
+		Require(state.exists && state.enabled, "UI09 external Help incorrectly requires a loaded subtitle document");
+		auto const count = launched.size();
+		HelpLeaf(*local_window, local_commands, link.command, deadline);
+		Require(launched.size() == count + 1 && launched.back() == link.url && local_editor.GetStatusLabel(2)->GetText() == link.label &&
+					!local_document.HasDocument() && local_document.RowCount() == 0 && !local_document.ActiveLine() && local_document.SelectedRows().empty() &&
+					local_document.Revision() == revision && local_document.CommittedRevision() == committed && !local_document.CanUndo() && !local_document.CanRedo() &&
+					!local_document.IsModified() && !local_editor.HasDraft() && !local_video.Snapshot().loaded && !local_audio.Snapshot().loaded &&
+					local_player->Starts().empty() && local_decode->Calls().empty(),
+				"UI09 no-document native Help launch mutated empty document/history/media or launched the wrong number or URL");
+		evidence << link.command << '\t' << launched.back() << '\t' << launched.size() << '\t' << revision << '\t' << committed << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence) && Clock::now() < deadline, "UI09 no-document evidence or original total deadline failed");
+	}
+	evidence.close();
+	Require(static_cast<bool>(evidence), "UI09 no-document evidence could not close");
+	Pass("MediaUi09NativeHelpRemainsAvailableWithoutDocument");
+}
+
 void MediaSmoke::NativeMenus() {
 	Reset(false, false);
 	queue.Until([&] {
@@ -1379,7 +2506,7 @@ void MediaSmoke::NativeMenus() {
 	auto *help_popup = help->GetToolstripSubMenu();
 	Require(help->GetSubMenuOpening() && help_popup->GetOpening(), "Native Help click failed to open its owned popup");
 	help_popup->ForceCalculateSizeImmediately();
-	std::array help_labels{L"Contents", L"Changelog", L"Website", L"Forums", L"Bug Tracker...",
+	std::array help_labels{L"Contents", L"Changelog", L"Visual Typesetting", L"Website", L"Forums", L"Bug Tracker...",
 						   L"Check for Updates...", L"About...", L"Log window"};
 	std::size_t help_index = 0;
 	smoke::OwnedKeyIo help_io(*help_popup);
@@ -1399,12 +2526,17 @@ void MediaSmoke::NativeMenus() {
 					"Help Log window lost its bound, enabled editor command");
 			continue;
 		}
+		auto link = std::ranges::find_if(HelpLinks, [item](auto const& value) { return item->GetText() == value.label; });
+		if (link != HelpLinks.end()) {
+			Require(item == Commands().GetMenuItem(link->command) && item->GetEnabled(), "Help external URL lost its bound, enabled workspace command");
+			continue;
+		}
 		Require(!item->GetEnabled(), "Help menu enabled an unavailable operation");
 		Click(help_io, item->GetBoundsComposition());
 		Require(State() == before_unimplemented && help->GetSubMenuOpening(),
 				"Unavailable Help operation mutated the document or dismissed the popup");
 	}
-	Require(help_index == help_labels.size(), "Help menu did not contain all eight wx operations");
+	Require(help_index == help_labels.size(), "Help menu did not contain all nine declared operations");
 	help->SetSubMenuOpening(false);
 	DrainClose(*help_popup);
 	OpenMenu(true);
@@ -3541,6 +4673,30 @@ void MediaSmoke::Run() {
 										<< "Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
 										<< "Style: Review,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n"
 										<< "[Events]\nDialogue: 0,0:00:00.08,0:00:00.24,Default,,0,0,0,,\n";
+	std::ofstream navigation_fixture("video-navigation.ass");
+	navigation_fixture << "[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 32\nYCbCr Matrix: None\n[Events]\n"
+					   << "Dialogue: 1,0:00:00.05,0:00:00.18,Default,First,0,0,0,,{\\alpha&HFF&}first\n"
+					   << "Comment: 2,0:00:00.21,0:00:00.32,Default,Hidden,0,0,0,,{\\alpha&HFF&}source neighbor\n"
+					   << "Dialogue: 3,0:00:00.02,0:00:00.10,Default,Earlier,0,0,0,,{\\alpha&HFF&}out of time order\n"
+					   << "Dialogue: 4,0:00:00.13,0:00:00.25,Default,Last,0,0,0,,{\\alpha&HFF&}last\n";
+	navigation_fixture.close();
+	Require(static_cast<bool>(navigation_fixture), "Could not write navigation subtitle fixture");
+	std::ofstream navigation_hotkeys("video-navigation-default-hotkeys.json");
+	navigation_hotkeys << EditorHotkeyDefaults();
+	navigation_hotkeys.close();
+	Require(static_cast<bool>(navigation_hotkeys), "Could not write the real shared navigation hotkey defaults");
+	std::ofstream navigation_trace("video-navigation.tsv");
+	navigation_trace << "scenario\tstage\tcommand\texists\tenabled\texpected_frame\trequested_frame\tdisplayed_frame\tdrawn_frame\tsource_generation\tframe_revision\tupload_revision\tdrawn_revision\tactive_source_row\tactive_id\tactive_start_ms\tactive_end_ms\trevision\tcommitted_revision\tplayback_phase\taudio_playback_id\taudio_starts\tnative_chord\tcontext\n";
+	navigation_trace.close();
+	Require(static_cast<bool>(navigation_trace), "Could not initialize navigation evidence");
+	std::ofstream navigation_playback("video-navigation-playback.tsv");
+	navigation_playback << "audio_start_index\texpected_start_sample\texpected_end_sample\tactual_start_sample\tactual_end_sample\tplayback_id\tsource_generation\tdrawn_frame\tdrawn_revision\tplayback_phase\tactive_source_row\n";
+	navigation_playback.close();
+	Require(static_cast<bool>(navigation_playback), "Could not initialize navigation playback evidence");
+	std::ofstream navigation_guards("video-navigation-guards.tsv");
+	navigation_guards << "stage\trequested_frame\tsource_generation\trevision\tdecode_calls\taudio_starts\tresult\n";
+	navigation_guards.close();
+	Require(static_cast<bool>(navigation_guards), "Could not initialize navigation guard evidence");
 	GuiWindow driver(theme::ThemeName::Window);
 	driver.SetClientSize(Size(160, 100));
 	GetApplication()->DelayExecuteInMainThread([&] {
@@ -3551,10 +4707,28 @@ void MediaSmoke::Run() {
 			FocusAndText();
 			phase = "audio ranges/video steps";
 			RangesAndSteps();
+			phase = "keyframe navigation";
+			KeyframeNavigation();
+			phase = "subtitle boundary navigation";
+			BoundaryNavigation();
+			phase = "navigation playback ranges";
+			NavigationPlayback();
+			phase = "navigation draft and source guards";
+			NavigationGuards();
+			phase = "VIDEO04 shared autoscroll option and native selection";
+			VideoAutoscrollCommand();
+			phase = "VIDEO04 real subtitle provider cycle";
+			VideoSubtitleProviderCycle();
+			phase = "VIDEO04 option command authority guards";
+			VideoOptionCommandGuards();
 			phase = "default dialogue keys";
 			DefaultDialogueKeys();
 			phase = "native menus/live state";
 			NativeMenus();
+			phase = "UI09 native Help links and authority";
+			HelpCommands();
+			phase = "UI09 Help without document";
+			HelpWithoutDocument();
 			phase = "custom Video zoom input";
 			CustomZoomInput();
 			phase = "XML media menu leaves";

@@ -5,17 +5,25 @@
 
 #include "audio_waveform.h"
 #include "audio_window.h"
+#include "ass_dialogue.h"
+#include "ass_file.h"
 #include "editor_window.h"
+#include "help_urls.h"
+#include "include/aegisub/subtitles_provider.h"
+#include "provider_catalog.h"
 #include "playback_controller.h"
 #include "options.h"
 #include "single_choice_dialog.h"
+#include "subtitle_document.h"
 #include "ui_dispatch.h"
 #include "video_window.h"
 #include "video_navigation_ops.h"
 #include "video_zoom.h"
 
-#include <GacUI.h>
+#include <GacUI.Windows.h>
+#undef GetMessage
 #include <libaegisub/signal.h>
+#include <shellapi.h>
 
 #include <map>
 #include <charconv>
@@ -31,17 +39,26 @@ namespace {
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
+
+void LaunchExternalUrl(std::string const& url) {
+	auto const wide = vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(url.data()), static_cast<vl::vint>(url.size())));
+	auto const result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.Buffer(), nullptr, nullptr, SW_SHOWNORMAL));
+	if (result <= 32)
+		throw std::runtime_error(FormatTr("Could not open the help page in the default browser (error {}).", result));
+}
 }
 
 class WorkspaceMediaCommands::Impl final {
 	static constexpr std::string_view SubtitleRecentPrefix = "recent/subtitle/";
 	agi::ui::UiActivationScope activation;
 	GuiWindow& window;
+	SubtitleDocument& document;
 	EditorWindow& editor;
 	AudioWindow& audio;
 	VideoWindow& video;
 	PlaybackController& playback;
 	std::function<void(std::exception_ptr)> report_error;
+	std::function<void(std::string const&)> external_url_launcher = LaunchExternalUrl;
 	std::function<void(bool, bool)> set_display;
 	std::function<std::pair<bool, bool>()> display_state;
 	std::function<void()> automation_refresh;
@@ -114,6 +131,49 @@ class WorkspaceMediaCommands::Impl final {
 		int const target = aegisub::video_navigation_ops::ComputeRelativeFrameJump(state.requested_frame, direction * static_cast<int>(step));
 		if (target != state.requested_frame)
 			video.Seek(target);
+	}
+
+	void JumpKeyframe(bool forward) {
+		auto const& state = video.Snapshot();
+		int const target = forward
+							   ? video_navigation_ops::ComputeNextKeyframe(state.summary.keyframes, state.requested_frame, state.frame_count - 1)
+							   : video_navigation_ops::ComputePreviousKeyframe(state.summary.keyframes, state.requested_frame);
+		if (target != state.requested_frame)
+			video.Seek(target);
+	}
+
+	void JumpBoundary(bool forward) {
+		auto const *line = document.ActiveLine();
+		auto const& events = document.ReadOnlyFile()->Events;
+		auto neighbor = events.iterator_to(*line);
+		int neighbor_row = line->Row;
+		std::optional<int> neighbor_time;
+		if (forward) {
+			if (++neighbor != events.end()) {
+				neighbor_row = neighbor->Row;
+				neighbor_time = neighbor->Start.GetMillisecond();
+			}
+		}
+		else if (neighbor != events.begin()) {
+			--neighbor;
+			neighbor_row = neighbor->Row;
+			neighbor_time = neighbor->End.GetMillisecond();
+		}
+		auto const& state = video.Snapshot();
+		auto const& timecodes = state.summary.timecodes;
+		int const start = timecodes.FrameAtTime(line->Start.GetMillisecond(), agi::vfr::START);
+		int const end = timecodes.FrameAtTime(line->End.GetMillisecond(), agi::vfr::END);
+		auto const target = forward
+								? video_navigation_ops::PlanNextBoundaryJump(state.requested_frame, start, end, neighbor_time)
+								: video_navigation_ops::PlanPreviousBoundaryJump(state.requested_frame, start, end, neighbor_time);
+		if (target.kind == video_navigation_ops::JumpTargetKind::None)
+			return;
+		int const frame = target.kind == video_navigation_ops::JumpTargetKind::Frame
+							  ? target.value
+							  : timecodes.FrameAtTime(target.value, target.time_mode);
+		if (target.change_active_line && document.ApplyVisualSelection({neighbor_row}, neighbor_row))
+			editor.RefreshAfterVideoAlignment(true);
+		video.Seek(frame);
 	}
 
 	void AdjustTiming(std::int64_t start_delta, std::int64_t end_delta) {
@@ -233,12 +293,12 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	public:
-	Impl(GuiWindow& window, WorkspaceMenuView const& menu_view, EditorWindow& editor,
+	Impl(GuiWindow& window, WorkspaceMenuView const& menu_view, SubtitleDocument& document, EditorWindow& editor,
 		 AudioWindow& audio, VideoWindow& video, PlaybackController& playback,
 		 std::function<void(std::exception_ptr)> report_error,
 		 std::function<void(bool, bool)> set_display, std::function<std::pair<bool, bool>()> display_state,
 		 std::function<void()> toggle_detached, std::function<bool()> const& is_detached)
-		: window(window), editor(editor), audio(audio), video(video), playback(playback), report_error(std::move(report_error)),
+		: window(window), document(document), editor(editor), audio(audio), video(video), playback(playback), report_error(std::move(report_error)),
 		  set_display(std::move(set_display)), display_state(std::move(display_state)), bar(menu_view.bar), recent_menus(menu_view.recent_menus),
 		  set_recent_items(menu_view.set_recent_items), set_recent_enabled(menu_view.set_recent_enabled) {
 		for (auto const& [name, menu] : menu_view.top_level)
@@ -269,6 +329,9 @@ class WorkspaceMediaCommands::Impl final {
 			if (!about || !about->IsOpen())
 				about = std::make_unique<AboutDialog>();
 			about->Show(this->window); }, [] { return true; });
+
+		for (auto const *name : {"help/contents", "help/changelog", "help/video", "help/website", "help/bugs"})
+			BindItem(menu_view.media_items.at(name), name, [this, name] { external_url_launcher(aegisub::help::GlobalUrl(name)); }, [] { return true; });
 
 		struct DisplayMode {
 			char const *command;
@@ -384,6 +447,10 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
 		BindItem(nullptr, "video/frame/prev", [this] { StepVideo(-1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, Tr("Previous Frame"));
 		BindItem(nullptr, "video/frame/next", [this] { StepVideo(1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, Tr("Next Frame"));
+		for (auto const& [name, forward] : {std::pair{"video/frame/prev/keyframe", false}, {"video/frame/next/keyframe", true}})
+			BindItem(nullptr, name, [this, forward] { JumpKeyframe(forward); }, [this] { return VideoReady(); }, true, {}, forward ? Tr("Next Keyframe") : Tr("Previous Keyframe"));
+		for (auto const& [name, forward] : {std::pair{"video/frame/prev/boundary", false}, {"video/frame/next/boundary", true}})
+			BindItem(nullptr, name, [this, forward] { JumpBoundary(forward); }, [this] { return VideoReady() && this->editor.CanAlignToVideoInput(); }, true, {}, forward ? Tr("Next Boundary") : Tr("Previous Boundary"));
 		for (auto const& [name, direction] : {std::pair{"video/frame/prev/large", -1}, {"video/frame/next/large", 1}})
 			BindItem(menu_view.media_items.at(name), name, [this, direction] { FastJumpVideo(direction); }, [this] { return VideoReady(); }, true);
 		for (auto const& [name, direction] : {std::pair{"video/zoom/in", 1}, {"video/zoom/out", -1}})
@@ -397,13 +464,21 @@ class WorkspaceMediaCommands::Impl final {
                 if (!this->video.SetAspectRatio(mode)) throw std::runtime_error(_("Video aspect ratio exceeds the current viewport limits")); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this, mode] { return this->video.GetAspectMode() == mode; });
 		}
 		BindItem(menu_view.media_items.at("video/ar/custom"), "video/ar/custom", [this] { this->playback.Stop(); this->video.ShowAspectRatio(this->window); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this] { return this->video.GetAspectMode() == VideoAspectMode::Custom; });
+		BindItem(nullptr, "video/opt/autoscroll", [] { OPT_SET("Video/Subtitle Sync")->SetBool(!OPT_GET("Video/Subtitle Sync")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Video/Subtitle Sync")->GetBool(); }, Tr("Toggle autoscroll of video"));
+		BindItem(nullptr, "video/subtitles_provider/cycle", [this] {
+			auto const next = provider_catalog::NextProviderName(SubtitlesProviderFactory::GetClasses(), OPT_GET("Subtitle/Provider")->GetString());
+			if (!next)
+				return;
+			OPT_SET("Subtitle/Provider")->SetString(*next);
+			auto const message = FormatTr("Subtitles provider set to {}", *next);
+			this->editor.SetLastCommand(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(message.data()), static_cast<vl::vint>(message.size())))); }, [] { return true; }, false, {}, Tr("Cycle active subtitles provider"));
 		BindItem(menu_view.media_items.at("video/opt/scale_with_dpi"), "video/opt/scale_with_dpi", [] { OPT_SET("Video/Scale with DPI")->SetBool(!OPT_GET("Video/Scale with DPI")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Video/Scale with DPI")->GetBool(); });
 
 		BindItem(menu_view.media_items.at("video/show_overscan"), "video/show_overscan", [] { OPT_SET("Video/Overscan Mask")->SetBool(!OPT_GET("Video/Overscan Mask")->GetBool()); }, [this] { return VideoReady(); }, false, [] { return OPT_GET("Video/Overscan Mask")->GetBool(); });
 
 		Listen(video.GetButton(VideoAction::Stop)->EnabledChanged,
 			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
-		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Scale with DPI", "Video/Overscan Mask"})
+		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Subtitle Sync", "Video/Scale with DPI", "Video/Overscan Mask"})
 			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshMenus, this));
 		for (auto const& [name, button] : editor.GetMainToolbarButtons())
 			if (commands.contains(name) && !editor.QueryCommand(name).exists)
@@ -457,6 +532,9 @@ class WorkspaceMediaCommands::Impl final {
 		return {.exists = true, .enabled = !CommandsBlocked() && command.enabled(), .checked = command.checked && command.checked()};
 	}
 	void SetAutomationRefresh(std::function<void()> refresh) { automation_refresh = std::move(refresh); }
+	void SetExternalUrlLauncher(std::function<void(std::string const&)> launcher) {
+		external_url_launcher = launcher ? std::move(launcher) : LaunchExternalUrl;
+	}
 
 	bool Execute(std::string const& name, bool repeat) {
 		std::function<void()> action;
@@ -526,17 +604,18 @@ class WorkspaceMediaCommands::Impl final {
 };
 
 WorkspaceMediaCommands::WorkspaceMediaCommands(GuiWindow& window, WorkspaceMenuView const& menu_view,
-											   EditorWindow& editor, AudioWindow& audio, VideoWindow& video, PlaybackController& playback,
+											   SubtitleDocument& document, EditorWindow& editor, AudioWindow& audio, VideoWindow& video, PlaybackController& playback,
 											   std::function<void(std::exception_ptr)> report_error,
 											   std::function<void(bool, bool)> set_display,
 											   std::function<std::pair<bool, bool>()> display_state,
 											   std::function<void()> toggle_detached, std::function<bool()> const& is_detached)
-	: impl(std::make_unique<Impl>(window, menu_view, editor, audio, video, playback, std::move(report_error), std::move(set_display), std::move(display_state), std::move(toggle_detached), is_detached)) {}
+	: impl(std::make_unique<Impl>(window, menu_view, document, editor, audio, video, playback, std::move(report_error), std::move(set_display), std::move(display_state), std::move(toggle_detached), is_detached)) {}
 WorkspaceMediaCommands::~WorkspaceMediaCommands() = default;
 void WorkspaceMediaCommands::RefreshState() { impl->RefreshState(); }
 EditorCommandState WorkspaceMediaCommands::QueryCommand(std::string_view name) const { return impl->QueryCommand(name); }
 
 void WorkspaceMediaCommands::SetAutomationRefresh(std::function<void()> refresh) { impl->SetAutomationRefresh(std::move(refresh)); }
+void WorkspaceMediaCommands::SetExternalUrlLauncher(std::function<void(std::string const&)> launcher) { impl->SetExternalUrlLauncher(std::move(launcher)); }
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }
 std::string WorkspaceMediaCommands::KeyboardContext() const { return impl->KeyboardContext(); }
 std::map<std::string, std::string> WorkspaceMediaCommands::GetHotkeyCommandLabels() const { return impl->GetHotkeyCommandLabels(); }

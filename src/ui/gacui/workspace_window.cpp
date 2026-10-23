@@ -299,7 +299,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		connections.emplace_back(OPT_SUB(option, &WorkspaceWindow::RefreshAudioMarkers, this));
 	connections.emplace_back(document.AddContentChangedListener([this] { ScheduleAssociatedTimelineFiles(); }));
 	ScheduleAssociatedTimelineFiles();
-	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
+	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), document, *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
 								 [this](std::string const& name, bool repeat) { return ExecuteAutomationCommand(name, repeat) || media_commands->Execute(name, repeat); },
 								 [this] {

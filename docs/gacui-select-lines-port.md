@@ -1,5 +1,9 @@
 # GacUI Select Lines port
 
+The unmerged [UI-07 candidate](gacui-default-tool-menus.md) now adds the default
+menu entry through the existing command/owner. Its focused Windows GUI cases pass;
+the older entry-scope evidence below is not reused as a candidate pass.
+
 The production `tool/line/select` command opens a single modeless Select window.
 The owner remains editable; invoking the command again raises the same window.
 This follows `DialogManager::Show` in `src/dialog_manager.h`, not the modal

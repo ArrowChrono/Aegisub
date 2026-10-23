@@ -52,6 +52,9 @@ if (!$Worker) {
     if ($Suite -in @('editor', 'media-commands')) {
         Copy-Item -LiteralPath 'tests/fixtures/subtitle-intake' -Destination (Join-Path $RunDirectory 'subtitle-intake') -Recurse
     }
+    if ($Suite -eq 'media-commands') {
+        Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/subtitle-provider.ass.in' -Destination (Join-Path $RunDirectory 'video-provider-cycle.ass')
+    }
     if ($Suite -eq 'editor') {
         Copy-Item -LiteralPath 'tests/fixtures/charset-intake' -Destination (Join-Path $RunDirectory 'charset-intake') -Recurse
     }
@@ -549,6 +552,7 @@ try {
         'PASS WorkspaceNativeResizePreservesAdjustedSplitterTracks',
         'PASS WorkspaceNativeSplittersResizeIndependentRegions',
         'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
+        'PASS WorkspaceUi07NativeMenuInventoryAndNoDocumentGuards',
         'PASS WorkspaceWxMainToolbarInventoryAndDisabledNativeInput',
         'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
         'PASS WorkspaceAggregateExplicitProjectOverridesLinkedMediaAndRejectsBusyReplay',
@@ -588,6 +592,8 @@ try {
         'PASS WorkspaceNativeAlignToVideoRealGradientRawAndRoundedFade',
         'PASS WorkspaceAlignToVideoInsetsResizeAndScanningState',
         'PASS WorkspaceNativeRegularMenusExecuteRowAndHistoryActionsOnce',
+        'PASS WorkspaceUi07SelectLinesNativeSingletonPreservesDraftAndHistory',
+        'PASS WorkspaceUi07TimingPostProcessorNativeModalCancelApplyUndo',
         'PASS WorkspaceEditBoxFontFollowsOptions',
         'PASS WorkspaceTooltipsWrapAndRefitToTheirText',
         'PASS WorkspaceCompiledAudioMountKeepsExistingControlEvents',
@@ -612,8 +618,18 @@ try {
         'PASS MediaCommandsResolveOneSharedContextAndLiveRemapping',
         'PASS MediaCommandsPreserveTextAndNativeControlFocus',
         'PASS MediaCommandsExecuteDraftAppliedAudioAndVideoStepsOnce',
+        'PASS MediaVideoKeyframeCommandsSeekStrictNeighborsWithoutStepAudio',
+        'PASS MediaVideoBoundaryCommandsUseSourceOrderAndTimeModes',
+        'PASS MediaVideoNavigationCommandsPreservePlaybackRanges',
+        'PASS MediaVideoNavigationCommandsRespectDraftAndSourceGuards',
+        'PASS MediaVideoAutoscrollCommandSynchronizesOptionPanelAndSelection',
+        'PASS MediaVideoSubtitleProviderCycleDrawsCurrentRendererAndPreservesState',
+        'PASS MediaVideoOptionCommandsRespectRepeatModalPendingAndSourceGuards',
         'PASS MediaCommandsDefaultDialogueKeysDistinguishDynamicAndFrozenAuditions',
         'PASS MediaMenusOpenNativePopupsAndRecheckLiveState',
+        'PASS MediaUi09NativeHelpUrlsAndDefaultF1PreserveDraftHistoryAndMedia',
+        'PASS MediaUi09HelpRepeatModalPendingAndLauncherErrorsPreserveState',
+        'PASS MediaUi09NativeHelpRemainsAvailableWithoutDocument',
         'PASS MediaCustomVideoZoomClearsNativePresetSelection',
         'PASS MediaMenusUseXmlLeavesAndNativeViewState',
         'PASS MediaVideoCanvasKeepsNaturalDemandAcrossViewportResize',

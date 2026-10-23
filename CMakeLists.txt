@@ -845,6 +845,7 @@ set(AEGISUB_CORE_SOURCES
     src/core_api_facade.cpp
     src/core_host_context.cpp
     src/ebu_export_settings.cpp
+    src/help_urls.cpp
     src/numeric_utils.cpp
     src/perspective_ass_bounds.cpp
     src/perspective_apply_plan.cpp

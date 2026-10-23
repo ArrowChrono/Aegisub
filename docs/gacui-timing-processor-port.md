@@ -1,5 +1,9 @@
 # GacUI Timing Post-Processor port
 
+The unmerged [UI-07 candidate](gacui-default-tool-menus.md) now adds the default
+menu entry through the existing command/owner. Its focused Windows GUI cases pass;
+the older entry-scope evidence below is not reused as a candidate pass.
+
 The production `tool/time/postprocess` command and main toolbar button open a
 modal Timing Post-Processor. The ez XML resource retains the wx grouping: styles
 and All/None on the left; Options, Lead-in/Lead-out, adjacency thresholds and bias,
@@ -12,7 +16,7 @@ discards even when a numeric textbox owns focus. The manager is reset before
 native window teardown. Invalid, negative,
 empty or overflowing input disables OK rather than silently substituting a value.
 
-Current source `a69b80fc5` has the real command and toolbar adapter, but no
+At source `a69b80fc5` has the real command and toolbar adapter, but no
 default Timing-menu leaf for `tool/time/postprocess`. That menu-reachability
 gap is separate from the implemented processor and its retained acceptance;
 see the [migration ledger](gacui-migration-ledger.md#workspace-commands-and-window-behavior).
