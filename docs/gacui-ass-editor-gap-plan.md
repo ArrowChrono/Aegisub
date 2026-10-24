@@ -1,8 +1,13 @@
-# ASS 编辑器：STC 差距与最小下一批
+# ASS 编辑器：历史 STC 差距计划
 
+## 当前排期入口（2026-10-24）
+
+smart Home/End、配对／skip／空对 Backspace、ASS 标签／参数／转义双击选择已实现、完成 [Phase 1 实际 GUI 验收](gacui-ass-input-acceptance.md)并合入。下面带“下一批”的矩阵与完成标准是 7052 基线的历史计划，不用于再次排开发或验收 Phase 1。
+
+当前缺失能力及验收任务只查[迁移台账](gacui-migration-ledger.md#next-work-and-dependencies)；独立 Theme Restore 和 Close/Exit 也已有各自通过记录，新的共同边界见 ACCEPT-05。以下历史结果不改写为当时已通过。
 ## 实施更新（2026-10-22）
 
-三项 policy 已在从7052bef9c创建的干净 agent/ass-editor-semantics worktree 中实现，复用共享 helper 与既有字幕 owner；新增四个同窗集成场景已先于实现落盘，新增 GUI 场景本轮仅编译、不启动 native 验收。必要构建／console测试／静态结果及未知项见[实施记录](gacui-ass-editor-semantics.md)。以下差距矩阵保留为实施前的7052审计快照；其中 smart Home/End、pairs、tag/escape double-click 已不再是源码缺失，但新增行为尚无本轮 GUI 运行验收。不要据此自动启动下一批或扩大 parity。
+三项 policy 已在从7052bef9c创建的干净 agent/ass-editor-semantics worktree 中实现，复用共享 helper 与既有字幕 owner；新增四个同窗集成场景已先于实现落盘，新增 GUI 场景本轮仅编译、不启动 native 验收。必要构建／console测试／静态结果及未知项见[实施记录](gacui-ass-editor-semantics.md)。以下差距矩阵保留为实施前的7052审计快照；其中 smart Home/End、pairs、tag/escape double-click 已不再是源码缺失，当时尚无该轮 GUI 运行验收，后续结果由文首的 Phase 1 收口记录补充。不要据此自动启动下一批或扩大 parity。
 
 ## 计划形成时的决策与证据边界（2026-10-22）
 
@@ -10,7 +15,7 @@
 
 本次仅做源码审计、计划和已完成 worktree 的证据保全／清理；不修改产品或测试，不构建、不运行 native，不新增验收预算。依据为已合入的 `7052bef9c` 与当前工作区实际调用链；工作区另有未提交输入／恢复等增量，审计不等于该组合已经运行验收。原 `12/0/0`、`5/1/6`、各自耗尽的 `1/1` 及更早失败保持各自版本和判定，见[整合记录](gacui-shared-editor-integration.md)。历史可行性记录不重新成为本批前置门槛。
 
-## 按字幕工作流对照
+## 按字幕工作流对照（7052 历史快照）
 
 这里区分“已有功能”“应用 ASS policy 未接”“公共能力入口未接”和“尚未验收”；未接 ASS policy 不等于 GacUI 底层缺陷。源码链接指向实现，符号是定位依据，不以旧 parity 描述代替源码。
 

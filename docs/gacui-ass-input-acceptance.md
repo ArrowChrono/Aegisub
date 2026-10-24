@@ -101,5 +101,5 @@ CTest 的 3.71617 秒是单次完整测试耗时，不是编辑响应延迟、�
 - 没有物理鼠标／真实系统消息队列输入、真实 IME、Linux 或 macOS 行为验收。同步 `SendMessageW` 只证明本 Windows fixture 的实际 WndProc 路由；不证明鼠标微移／double-click-and-drag 策略。
 - 真实 Gac 主入口 locale facet 的动态状态没有单独观测；当前通过的是专用 fixture 的实际 `before/after`，不从源码链推导产品入口已运行通过。
 - 普通 editor 未在最终 patch 重跑；独立 native 对照未在最终 patch 重跑；历史完整 C++ suite 不能替代本次 GUI，也不从本次 GUI 推导完整 suite 结果。
-- **主题 Restore 是 Phase 2，close/exit 是 Phase 3，两批尚未开始。** 本文件中的 `window->Close()` 和 policy retirement 不等于这两批工作流通过；后续需分别明确成功标准、当前源码／binary、独立有界授权和产物。
-- 本链授权已全部消耗，不自动重试；后续 phase 须按各自范围重新明确有界授权，不沿用本批次数。
+- 后续独立的 [Theme Restore GUI 验收](gacui-editor-theme-gui-acceptance.md)及 [Close/Exit 六场景验收](gacui-close-exit-lifecycle.md)均已完成并合入；它们的通过来自各自运行，不是本文件的 `window->Close()` 或 policy retirement。当前新增缺口是[合并后组合 ACCEPT-05](gacui-migration-ledger.md#acceptance-and-release-obligations)，不再按“Phase 2/3 尚未开始”排期。
+- 本链授权已全部消耗，不自动重试；后续独立工作按各自范围明确有界授权，不沿用本批次数。

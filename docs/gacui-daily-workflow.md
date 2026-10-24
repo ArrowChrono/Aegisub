@@ -108,8 +108,10 @@ missing proof/files rather than inferring success from console text.
 Covered configuration is Windows native AutomationService with basic owned
 native-window and file-picker handling. This does not cover real IME, UIA
 parity, arbitrary media providers, non-Windows hosts, fractional-DPI drift,
-close/exit alias changes, or exhaustive module behavior. The two-process
-composition is not an input-latency, throughput or scheduling benchmark.
+the later daily+Close/Exit merged composition, or exhaustive module behavior.
+Close/Exit is separately implemented and accepted; the combined gap is
+[ACCEPT-05](gacui-migration-ledger.md#acceptance-and-release-obligations).
+The two-process composition is not an input-latency, throughput or scheduling benchmark.
 
 ## First integrated GUI attempt
 

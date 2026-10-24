@@ -14,7 +14,7 @@ their stated source and acceptance scope, not a second current backlog. Later
 implementation does not retroactively pass an earlier failed or unverified
 gate; focused topics retain their actual accepted scenarios and limits.
 
-The current documentation inventory is source-bound to `a69b80fc5`, following
+The original 2026-10-20 documentation inventory was source-bound to `a69b80fc5`, following
 semantic merge `a953b8c9e` of the previous Gac parent `d216071aa` with `exp`
 through `ee5e16ce8`. That merge's
 identity and [selected integration evidence](#current-integration-evidence) are

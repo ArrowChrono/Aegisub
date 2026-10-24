@@ -1,5 +1,8 @@
 # ASS 智能输入：实施与验证记录
 
+## 后续状态入口（2026-10-24）
+
+本文保存 2026-10-22 实施时的构建、CompileOnly／NotRun 与失败记录；三项语义后来完成了 [Phase 1 实际 GUI 验收](gacui-ass-input-acceptance.md)并已合入，不能将下文旧 checkpoint 当作当前缺失能力或尚待整块验收。当前排期查[迁移台账](gacui-migration-ledger.md#next-work-and-dependencies)，不追改原实施轮次结果。
 ## 范围（2026-10-22）
 
 从已提交主线 7052bef9c 在干净 worktree 上创建 agent/ass-editor-semantics，实现[最小计划](gacui-ass-editor-gap-plan.md)的三项 ASS policy。创建时原主工作区的未提交 project-input／secondary-view／恢复增量不迁入、不覆盖；已提交 c12 autosave recovery 和 c986 drop 属于必须保留的基线。实施期间原主线另提交了9d5ab8622（project-input 聚合），本树未自动 rebase 或合入；本轮构建与测试只绑定7052基线加本批差异，后续整合须按符号保留新的 intake/gate，不能整份覆盖。

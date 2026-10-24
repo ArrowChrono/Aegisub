@@ -15,11 +15,12 @@ The original two failures and first supplemental failure remain unchanged;
 this result does not retrospectively pass those attempts. No retry or rebuild
 was performed, and there is no remaining authorization for another GUI run.
 
-The main checkout and the other chat's Close/Exit work were not modified,
-stashed, reset or merged into this branch. Each feature and this integration
-use separate managed worktrees and build directories. GUI/native slots were
-serialized with the other chat and released after owned processes exited.
-No worktree or ignored failure artifact has been deleted or archived.
+During the recorded acceptance runs, this branch did not modify or merge the
+separate Close/Exit work; the runs used independent worktrees/build directories
+and serialized GUI/native slots. Later merge `f30af471a` joined this accepted
+branch and Close/Exit on `exp-probe-gac`. That merge adds no runtime result for
+their new combination; see ACCEPT-05 in the [current ledger](gacui-migration-ledger.md#acceptance-and-release-obligations).
+Original run/failure evidence and worktree ownership remain historical records.
 
 ## Atomic feature history
 
@@ -177,8 +178,11 @@ as the historical unaccepted handoff, not overwritten with this new result.
 
 The defined same-profile restart/continued-edit workflow is now accepted within
 this configuration. That does not add feature scope or accept other compositions.
-The main checkout's separate Close/Exit changes must be reconciled by ownership
-before merging this branch there; these results do not accept that combination.
+Merge `f30af471a` has reconciled this branch with the independently accepted
+[Close/Exit lifecycle](gacui-close-exit-lifecycle.md). Both implementations are
+now present; the merged-tree runtime combination is still ACCEPT-05 in the
+[current ledger](gacui-migration-ledger.md#acceptance-and-release-obligations).
+Do not schedule the delivered daily affordances or Close/Exit commands again.
 
 No claims are made for Linux/macOS, real IME/physical keyboard, exhaustive DPI or
 monitor matrices, full wx color/instant-commit parity, release packaging, or all

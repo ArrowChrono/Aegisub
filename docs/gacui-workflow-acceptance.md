@@ -5,8 +5,10 @@
 The [migration ledger](gacui-migration-ledger.md) is the current overall
 implementation/backlog index, including older missing operations and recent exp
 increments. This document owns the individual composition evidence and its
-limits, not an all-features completion claim. The 2026-10-20 ledger update is
-source-only and adds no runtime pass.
+limits, not an all-features completion claim. The original 2026-10-20 survey
+and the 2026-10-24 post-merge ledger reconciliation are documentation audits,
+not new runtime passes. Current sequencing belongs to the ledger, not to an old
+workflow checkpoint.
 
 This inventory follows the editor-height, ASS style-projection, dictionary,
 video-provider and first visual-tools integrations. It describes observable

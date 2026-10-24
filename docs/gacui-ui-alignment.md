@@ -15,7 +15,7 @@ source, failures, images and acceptance scope. Their last paragraph is not a
 reliable missing-feature list: later focused topics supersede old counts and
 scope exclusions without retroactively passing earlier failed gates.
 
-The current inventory is source-bound to `a69b80fc5`, after semantic merge
+The original 2026-10-20 inventory was source-bound to `a69b80fc5`, after semantic merge
 `a953b8c9e` integrated the previous Gac parent `d216071aa` with exp through
 `ee5e16ce8`. Its selected regression evidence is recorded separately. This documentation audit
 adds no runtime evidence and does not expand those selected results into full
