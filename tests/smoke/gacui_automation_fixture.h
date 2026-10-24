@@ -33,7 +33,9 @@ class AutomationFixturePlugin : public Object, public IGuiPlugin {
 		GetNativeServiceSubstitution()->Unsubstitute(&clipboard);
 	}
 };
+#ifndef AEGISUB_AUTOMATION_FIXTURE_MANUAL_REGISTRATION
 GUI_REGISTER_PLUGIN(AutomationFixturePlugin)
+#endif
 
 inline void Require(bool condition, char const *message) {
 	if (!condition)

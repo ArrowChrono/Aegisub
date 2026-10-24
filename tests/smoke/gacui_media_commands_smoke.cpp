@@ -1,4 +1,8 @@
 #include "gacui_owned_io.h"
+#define AEGISUB_AUTOMATION_FIXTURE_MANUAL_REGISTRATION
+#include "gacui_automation_fixture.h"
+#undef AEGISUB_AUTOMATION_FIXTURE_MANUAL_REGISTRATION
+#include <VlppOS.Windows.h>
 #include "gacui_video_property_prompt.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
@@ -13,6 +17,7 @@
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
+#include "ui/gacui/automation_session.h"
 #include "ui/gacui/paste_over_dialog.h"
 #include "ui/gacui/single_choice_dialog.h"
 #include "ui/gacui/row_clipboard.h"
@@ -35,6 +40,7 @@
 #include <libaegisub/scope_exit.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -46,6 +52,8 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -61,6 +69,7 @@ using namespace aegisub::gacui;
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
+using vl::WString;
 using Clock = std::chrono::steady_clock;
 
 void Require(bool value, std::string_view why) {
@@ -152,9 +161,9 @@ class Gate {
 		changed.notify_all();
 		Require(changed.wait_for(lock, std::chrono::seconds(10), [&] { return released; }), "Controlled media-open gate exceeded its deadline");
 	}
-	void WaitEntered() {
+	void WaitEntered(Clock::time_point deadline = Clock::now() + std::chrono::seconds(10)) {
 		std::unique_lock lock(mutex);
-		Require(changed.wait_for(lock, std::chrono::seconds(10), [&] { return entered; }), "Media worker did not enter its controlled gate");
+		Require(changed.wait_until(lock, std::min(deadline, Clock::now() + std::chrono::seconds(10)), [&] { return entered; }), "Media worker did not enter its controlled gate");
 	}
 	void Release() {
 		{
@@ -442,6 +451,22 @@ constexpr std::array HelpLinks{
 	HelpLink{.command = "help/video", .label = L"Visual Typesetting", .url = "http://docs.aegisub.org/3.2/Visual_Typesetting/"},
 	HelpLink{.command = "help/website", .label = L"Website", .url = "https://mirimirim.github.io/aegisite"},
 	HelpLink{.command = "help/bugs", .label = L"Bug Tracker...", .url = "https://github.com/AmusementClub/Aegisub/issues"}};
+class SmallCommandsAutomationPlugin final : public smoke::AutomationFixturePlugin {
+	bool active = false;
+
+	public:
+	GUI_PLUGIN_NAME(Custom_SmallCommandsAutomationPlugin) {
+		GUI_PLUGIN_DEPEND(Custom_DefaultSkinPlugin);
+	}
+	void Load(bool controller, bool remote) override {
+		active = std::getenv("AEGISUB_GACUI_SMALL_COMMANDS") != nullptr;
+		if (active) AutomationFixturePlugin::Load(controller, remote);
+	}
+	void Unload(bool controller, bool remote) override {
+		if (active) AutomationFixturePlugin::Unload(controller, remote);
+	}
+};
+GUI_REGISTER_PLUGIN(SmallCommandsAutomationPlugin)
 class MediaSmoke {
 	std::ofstream report{"media-commands-result.txt"};
 	MainQueue queue;
@@ -463,6 +488,17 @@ class MediaSmoke {
 	std::string phase;
 	bool completed = false;
 	Clock::time_point navigation_deadline;
+	Clock::time_point small_deadline;
+	std::unique_ptr<vl::inter_process::windows_http::HttpClientApi> http;
+	vl::WString http_route;
+	bool http_started = false;
+	int http_sequence = 0;
+	vl::WString HttpRequest(vl::WString const& method, vl::WString const& route, vl::WString const& body = {});
+	void HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target = nullptr, std::optional<Point> offset = {});
+	void StopHttp(Clock::time_point deadline, GuiWindow& drain_host);
+	void HttpCommand(std::string const& name);
+	void HttpText(GuiControl *control, vl::WString const& value);
+	bool RecordSmallCommandsReadiness(char const *stage);
 	auto& Commands() { return workspace->MediaCommands(); }
 	auto& Editor() { return workspace->Editor(); }
 	auto& Audio() { return workspace->Audio(); }
@@ -476,7 +512,12 @@ class MediaSmoke {
 																 << " audio-menu=" << Commands().GetMenuButton(true)->GetSubMenuOpening()
 																 << " video-menu=" << Commands().GetMenuButton(false)->GetSubMenuOpening() << '\n';
 	}
-	void Key(vl::WString const& command) { io->Run(command); }
+	void Key(vl::WString const& command) {
+		if (http)
+			HttpInput(*window, command);
+		else
+			io->Run(command);
+	}
 	void Escape() { Key(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE)); }
 	void Focus(GuiGraphicsComposition *composition) { Require(window->GetGraphicsHost()->SetFocus(composition), "Cannot focus the owned media control"); }
 	void Focus(GuiControl *control) { Focus(control->GetFocusableComposition() ? control->GetFocusableComposition() : control->GetBoundsComposition()); }
@@ -488,7 +529,12 @@ class MediaSmoke {
 		Require(bounds.Width() > 0 && bounds.Height() > 0, "Cannot click an empty native control");
 		target.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 	}
-	void Click(GuiControl *control) { Click(*io, control->GetBoundsComposition()); }
+	void Click(GuiControl *control) {
+		if (http)
+			HttpInput(*window, L"!LeftClick:", control->GetBoundsComposition());
+		else
+			Click(*io, control->GetBoundsComposition());
+	}
 	void AudioFocus() {
 		Focus(Audio().Waveform().GetComposition());
 		Require(Commands().KeyboardContext() == "Audio", "Actual waveform focus was not Audio context");
@@ -513,6 +559,7 @@ class MediaSmoke {
 	void CloseMenu(bool audio);
 	void Leaf(bool audio, std::string const& command);
 	void WaitStart(std::size_t count, std::pair<int64_t, int64_t> range, Clock::time_point deadline = Clock::now() + std::chrono::seconds(15));
+	void ToolbarCommand(Clock::time_point deadline);
 	void ContextAndRemapping();
 	void FocusAndText();
 	void VideoSeekFocus();
@@ -528,8 +575,8 @@ class MediaSmoke {
 	void VideoOptionCommandGuards();
 	void DefaultDialogueKeys();
 	void NativeMenus();
-	static void HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true);
-	static void HelpLeaf(GuiWindow& host, WorkspaceMediaCommands& commands, std::string const& command, Clock::time_point deadline);
+	void HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true);
+	void HelpLeaf(GuiWindow& host, WorkspaceMediaCommands& commands, std::string const& command, Clock::time_point deadline);
 	void HelpLeaf(std::string const& command, Clock::time_point deadline);
 	void HelpCommands();
 	void HelpWithoutDocument();
@@ -593,12 +640,14 @@ void MediaSmoke::Reset(bool audio, bool video, bool empty_map, bool preserve_det
 	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](auto const& error) { errors.push_back(phase + ": " + Describe(error)); }, [gate = open_gate](auto const& request, auto, auto&, auto const&) {
             if (request.path == "pending.audio") gate->Enter();
             return std::make_unique<SilentSource>(); }, [control = player](agi::AudioProvider *provider) { return std::make_unique<SilentPlayer>(provider, control); }, [control = decode, gate = open_gate](auto const& request, auto, auto const&) {
-            if (request.path == "pending.video") gate->Enter();
+            if (request.path == "pending.video" || request.path.filename() == "pending-input.y4m") gate->Enter();
             if (request.path == "broken.video") throw std::runtime_error("Controlled video container cannot be opened");
             return std::make_unique<ColoredVideo>(control); }, PlaybackClock{}, std::make_shared<ManualTimers>(), clipboard, hotkeys);
 	io = std::make_unique<smoke::OwnedKeyIo>(*window);
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();
+	if (http)
+		queue.Until([&] { return RecordSmallCommandsReadiness("reset"); }, small_deadline);
 	if (video)
 		OpenVideo();
 	if (audio)
@@ -612,13 +661,16 @@ void MediaSmoke::OpenAudio(Clock::time_point deadline) {
 }
 void MediaSmoke::OpenVideo(Clock::time_point deadline) {
 	dialogs->path = "controlled.video";
-	Require(Commands().Execute("video/open"), "Video Open command unknown");
+	if (http)
+		HttpCommand("video/open");
+	else
+		Require(Commands().Execute("video/open"), "Video Open command unknown");
 	queue.Until([&] { auto const& state = Video().Snapshot(); return state.loaded && !state.frame_pending && !state.subtitles_pending && state.displayed_frame >= 0; }, deadline);
-	smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "None", [&] { return queue.Flush(); });
+	smoke::CancelVideoPropertyPrompts(*workspace, *window, document, "None", [&] { return queue.Flush(); }, http ? std::function<void(GuiWindow&, GuiControl *)>{[this](GuiWindow& owner, GuiControl *control) { HttpInput(owner, L"!LeftClick:", control->GetBoundsComposition()); }} : std::function<void(GuiWindow&, GuiControl *)>{}, deadline);
 	Video().Seek(0);
 	WaitFrame(0, deadline);
 	if (!workspace->IsVideoDetached())
-		smoke::SettleInitialDockedVideoLayout(*workspace, *window, [&] { return queue.Flush(); });
+		smoke::SettleInitialDockedVideoLayout(*workspace, *window, [&] { return queue.Flush(); }, deadline);
 	Draw(0);
 }
 void MediaSmoke::StopAudio() {
@@ -675,9 +727,21 @@ std::vector<unsigned char> MediaSmoke::Draw(int frame) {
 	return pixels;
 }
 void MediaSmoke::Draft() {
-	Editor().GetTextEditor()->SetText(LR"({\alpha&HFF&}draft body)");
-	Editor().GetTextEditor()->SetCaret(TextPos(0, 1), TextPos(0, 4));
-	Require(Editor().SetTimingDraft(120, 200), "Could not establish a timing draft");
+	if (http) {
+		HttpText(Editor().GetTextEditor(), LR"({\alpha&HFF&}draft body)");
+		HttpText(Editor().GetStartEditor(), L"0:00:00.12");
+		HttpText(Editor().GetEndEditor(), L"0:00:00.20");
+		HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+		Key(L"!KeyPress:Ctrl+Home");
+		Key(L"!KeyPress:Right");
+		for (int index = 0; index < 3; ++index) Key(L"!KeyPress:Shift+Right");
+		Require(Editor().HasDraft() && Editor().GetTimingRange() == WaveformRange(120, 200), "HTTP typing did not establish the requested timing draft");
+	}
+	else {
+		Editor().GetTextEditor()->SetText(LR"({\alpha&HFF&}draft body)");
+		Editor().GetTextEditor()->SetCaret(TextPos(0, 1), TextPos(0, 4));
+		Require(Editor().SetTimingDraft(120, 200), "Could not establish a timing draft");
+	}
 	Require(Audio().Waveform().Snapshot().range == WaveformRange(120, 200), "Draft did not reach current audio range");
 }
 void MediaSmoke::CheckDraft(DocumentState const& before) {
@@ -703,7 +767,10 @@ void MediaSmoke::Leaf(bool audio, std::string const& command) {
 	auto *leaf = Commands().GetMenuItem(command);
 	Require(leaf && leaf->GetEnabled(), "Required visible menu leaf is disabled");
 	smoke::OwnedKeyIo popup_io(*root->GetToolstripSubMenu());
-	Click(popup_io, leaf->GetBoundsComposition());
+	if (http)
+		HttpInput(*root->GetToolstripSubMenu(), L"!LeftClick:", leaf->GetBoundsComposition());
+	else
+		Click(popup_io, leaf->GetBoundsComposition());
 	DrainClose(*root->GetToolstripSubMenu());
 	Require(!root->GetSubMenuOpening(), "Native leaf click did not dismiss its popup");
 }
@@ -768,7 +835,10 @@ void MediaSmoke::EditorLeaf(std::string const& command, std::string const& artif
 	if (group) {
 		Require(group->GetEnabled(), "XML editor sort menu is disabled");
 		smoke::OwnedKeyIo root_io(*root_popup);
-		Click(root_io, group->GetBoundsComposition());
+		if (http)
+			HttpInput(*root_popup, L"!LeftClick:", group->GetBoundsComposition());
+		else
+			Click(root_io, group->GetBoundsComposition());
 		Require(group->GetSubMenuOpening(), "Native XML editor sort input did not open its child");
 		popup->ForceCalculateSizeImmediately();
 		if (!artifact.empty())
@@ -777,7 +847,10 @@ void MediaSmoke::EditorLeaf(std::string const& command, std::string const& artif
 	CheckMenuSelectionMark(command, true);
 	Require(leaf->GetBoundsComposition()->GetEventuallyVisible(), "Native XML editor menu input addressed a hidden leaf");
 	smoke::OwnedKeyIo popup_io(*popup);
-	Click(popup_io, leaf->GetBoundsComposition());
+	if (http)
+		HttpInput(*popup, L"!LeftClick:", leaf->GetBoundsComposition());
+	else
+		Click(popup_io, leaf->GetBoundsComposition());
 	DrainClose(*popup);
 	DrainClose(*root_popup);
 	Require(!root->GetSubMenuOpening(), "Native XML editor menu leaf did not dismiss its root");
@@ -2397,7 +2470,7 @@ void MediaSmoke::VideoOptionCommandGuards() {
 void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled) {
 	Require(Clock::now() < deadline && control, "UI09 native target is missing or its total scenario deadline expired");
 	host.ForceCalculateSizeImmediately();
-	smoke::FlushOwnedWindowTasks(host);
+	smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, deadline);
 	auto *composition = control->GetBoundsComposition();
 	auto const bounds = composition->GetGlobalBounds();
 	auto const client = host.GetClientSize();
@@ -2416,8 +2489,12 @@ void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_poi
 		Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2,
 				"UI09 native target is clipped by an ancestor");
 	}
-	smoke::OwnedKeyIo input(host);
-	Click(input, composition);
+	if (http)
+		HttpInput(host, L"!LeftClick:", composition);
+	else {
+		smoke::OwnedKeyIo input(host);
+		Click(input, composition);
+	}
 	Require(Clock::now() < deadline, "UI09 native input exceeded its original total deadline");
 }
 
@@ -4855,6 +4932,321 @@ void MediaSmoke::Lifetime() {
 	}
 	Pass("MediaCommandsRestoreManagersAndRevokeDestroyedOwners");
 }
+void MediaSmoke::HttpCommand(std::string const& name) {
+	auto const previous = hotkeys->GetHotkeyMap();
+	auto map = previous;
+	map.emplace(name, agi::hotkey::Combo("GacUI", name, "Ctrl-F12"));
+	hotkeys->SetHotkeyMap(map);
+	auto restore = agi::make_scope_exit([&] { hotkeys->SetHotkeyMap(previous); });
+	Require(hotkeys->ScanExact("GacUI", KeyChord({.code = VKEY::KEY_F12, .ctrl = true})) == name, "HTTP setup command did not own its explicit configured shortcut");
+	HttpInput(*window, L"!KeyPress:Ctrl+F12");
+}
+
+void MediaSmoke::HttpText(GuiControl *control, vl::WString const& value) {
+	auto *owner = dynamic_cast<GuiWindow *>(control->GetRelatedControlHost());
+	Require(owner, "HTTP text input has no actual window owner");
+	HttpInput(*owner, L"!LeftClick:", control->GetBoundsComposition());
+	HttpInput(*owner, L"!KeyPress:Ctrl+A");
+	HttpInput(*owner, L"!Type:" + value);
+}
+vl::WString MediaSmoke::HttpRequest(vl::WString const& method, vl::WString const& route, vl::WString const& body) {
+	using namespace vl::inter_process::windows_http;
+	using Result = vl::Variant<HttpResponse, HttpError>;
+	struct Completion {
+		std::optional<Result> result;
+		std::atomic<bool> ready = false;
+	};
+	auto completed = std::make_shared<Completion>();
+	auto const request_deadline = std::min(small_deadline, Clock::now() + std::chrono::seconds(5));
+	auto const remaining = std::chrono::duration_cast<std::chrono::milliseconds>(request_deadline - Clock::now()).count();
+	Require(http && remaining > 0, "Small commands HTTP request exceeded its original total deadline");
+	vl::inter_process::windows_http::HttpRequest request;
+	request.query = http_route + route;
+	request.method = method;
+	request.contentType = L"application/json; charset=utf8";
+	request.SetBodyUtf8(body);
+	request.resolveTimeout = request.connectTimeout = request.sendTimeout = request.receiveTimeout = static_cast<vl::vint>(std::min<std::int64_t>(remaining, 5000));
+	auto const number = ++http_sequence;
+	auto const name = "small-commands-http-" + std::to_string(number);
+	std::ofstream intent("small-commands-http-requests.tsv", std::ios::app);
+	intent << number << '\t' << GetCurrentProcessId() << '\t' << FromGac(method) << '\t' << FromGac(request.query) << '\t'
+		   << FromGac(request.contentType) << '\t' << request.body.Count() << "\tsubmitting\n";
+	intent.close();
+	Require(static_cast<bool>(intent) && Clock::now() < request_deadline, "HTTP request intent could not be retained within its deadline");
+	http->HttpQuery(request, [completed](Result result) {
+		completed->result.emplace(std::move(result));
+		completed->ready.store(true, std::memory_order_release);
+	});
+	auto *async = dynamic_cast<SharedAsyncService *>(GetCurrentController()->AsyncService());
+	Require(async && async->IsInMainThread(nullptr), "Small commands HTTP wait is not on the owned UI service");
+	while (!completed->ready.load(std::memory_order_acquire)) {
+		Require(Clock::now() < request_deadline, "Small commands HTTP completion exceeded its bounded request deadline");
+		async->ExecuteAsyncTasks();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	if (auto error = completed->result->TryGet<HttpError>()) {
+		std::ofstream(name + ".error.txt") << FromGac(error->operation) << '\n'
+										   << error->errorCode << '\n'
+										   << FromGac(error->message);
+		throw std::runtime_error("Small commands HTTP transport failed: " + FromGac(error->message));
+	}
+	auto const& response = completed->result->Get<HttpResponse>();
+	std::ofstream bytes(name + ".raw", std::ios::binary);
+	if (response.body.Count()) bytes.write(&response.body[0], response.body.Count());
+	bytes.close();
+	Require(static_cast<bool>(bytes), "Small commands HTTP raw response could not be retained");
+	std::ofstream receipts("small-commands-http.tsv", std::ios::app);
+	receipts << number << '\t' << GetCurrentProcessId() << '\t' << FromGac(method) << '\t' << FromGac(request.query) << '\t' << response.statusCode << '\n';
+	receipts.close();
+	vl::WString text;
+	Require(static_cast<bool>(receipts) && response.statusCode == 200 && response.TryGetBodyUtf8(text) && Clock::now() < small_deadline,
+			"Small commands HTTP status, strict UTF-8, receipts or original deadline failed");
+	return text;
+}
+
+void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target, std::optional<Point> offset) {
+	smoke::RequireIsolatedKeyDesktop();
+	host.ForceCalculateSizeImmediately();
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	auto *native = host.GetNativeWindow();
+	Require(native && host.GetOpening() && native->IsVisible(), "HTTP input has no open actual host");
+	auto *service = dynamic_cast<windows::WindowsAutomationService *>(GetCurrentController()->AutomationService());
+	Require(service && service == &smoke::AutomationFixturePlugin::instance->automation, "HTTP input requires the installed Windows automation service");
+	auto const identity = vl::u64tow(static_cast<vl::vuint64_t>(reinterpret_cast<std::uintptr_t>(native)));
+	auto const handle = windows::GetWindowsForm(native)->GetWindowHandle();
+	DWORD process = 0;
+	Require(GetWindowThreadProcessId(handle, &process) && process == GetCurrentProcessId(),
+			"HTTP input native HWND is not owned by this fixture PID");
+	auto const response = HttpRequest(L"GET", L"/Controls");
+	std::istringstream stream(FromGac(response));
+	auto tree = agi::json_util::parse(stream);
+	auto const& root = static_cast<json::Object const&>(tree);
+	Require(static_cast<json::String const&>(root.at("WindowManagement")) == "MultiWindow", "HTTP Controls did not return complete native multi-window state");
+	std::vector<json::Object const *> window_nodes{&static_cast<json::Object const&>(root.at("MainWindow"))};
+	for (auto const *group : {"SubWindows", "Popups"})
+		for (auto const& item : static_cast<json::Array const&>(root.at(group)))
+			window_nodes.push_back(&static_cast<json::Object const&>(item));
+	json::Object const *match = nullptr;
+	for (auto const *item : window_nodes)
+		if (static_cast<json::String const&>(item->at("windowId")) == FromGac(identity)) {
+			Require(!match, "HTTP Controls duplicated the exact native window ID");
+			match = item;
+		}
+	DWORD observed_process = 0;
+	Require(match && static_cast<json::String const&>(match->at("title")) == FromGac(host.GetText()) &&
+				host.GetNativeWindow() == native && host.GetOpening() && windows::GetWindowsForm(native)->GetWindowHandle() == handle &&
+				GetWindowThreadProcessId(handle, &observed_process) && observed_process == GetCurrentProcessId(),
+			"Fresh HTTP Controls did not retain the same native ID, title and owned host");
+	if (target) {
+		Require(target->GetRelatedControlHost() == &host && target->GetEventuallyVisible(), "HTTP input target changed its actual composition host");
+		auto bounds = target->GetGlobalBounds();
+		auto const client = host.GetClientSize();
+		auto const native_client = native->GetClientSize();
+		auto const first = native->Convert(Point(bounds.x1, bounds.y1)), last = native->Convert(Point(bounds.x2, bounds.y2));
+		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y &&
+					first.x.value >= 0 && first.y.value >= 0 && last.x.value <= native_client.x.value && last.y.value <= native_client.y.value,
+				"HTTP target allocation is not wholly contained by the current native client");
+		std::vector<GuiGraphicsComposition *> path;
+		for (auto *node = target; node; node = node->GetParent()) {
+			path.push_back(node);
+			auto const clip = node->GetGlobalBounds();
+			Require(bounds.x1 >= clip.x1 && bounds.y1 >= clip.y1 && bounds.x2 <= clip.x2 && bounds.y2 <= clip.y2,
+					"HTTP target is clipped by its actual ancestor allocation");
+			if (node == host.GetBoundsComposition()) break;
+		}
+		Require(path.back() == host.GetBoundsComposition(), "HTTP target has no path from its real host composition");
+		auto const *observed = &static_cast<json::Object const&>(match->at("composition"));
+		for (auto index = path.size(); index-- > 0;) {
+			auto const expected = path[index]->GetGlobalBounds();
+			auto const& actual = static_cast<json::Object const&>(observed->at("bounds"));
+			Require(static_cast<json::Integer const&>(actual.at("x1")) == expected.x1 && static_cast<json::Integer const&>(actual.at("y1")) == expected.y1 &&
+						static_cast<json::Integer const&>(actual.at("x2")) == expected.x2 && static_cast<json::Integer const&>(actual.at("y2")) == expected.y2,
+					"Fresh Controls differs from the exact live target/ancestor allocation");
+			if (index) {
+				std::size_t child_index = 0;
+				for (auto *child : path[index]->Children()) {
+					if (child == path[index - 1]) break;
+					if (child->GetEventuallyVisible()) ++child_index;
+				}
+				observed = &static_cast<json::Object const&>(static_cast<json::Array const&>(observed->at("children")).at(child_index));
+			}
+		}
+		auto const point = offset.value_or(Point(bounds.Width() / 2, bounds.Height() / 2));
+		Require(point.x >= 0 && point.y >= 0 && point.x < bounds.Width() && point.y < bounds.Height(), "HTTP pointer is outside the freshly resolved target allocation");
+		command += vl::itow(bounds.x1 + point.x) + L"," + vl::itow(bounds.y1 + point.y);
+	}
+	Require(HttpRequest(L"POST", L"/IO/" + identity, command) == L"Queued", "HTTP IO did not acknowledge the exact queued input");
+	smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, small_deadline);
+	Require(Clock::now() < small_deadline, "HTTP input application exceeded its original deadline");
+}
+
+void MediaSmoke::StopHttp(Clock::time_point deadline, GuiWindow& drain_host) {
+	if (!http_started) return;
+	auto const stop_deadline = std::min(deadline, Clock::now() + std::chrono::seconds(5));
+	std::atomic<bool> done = false;
+	std::exception_ptr stop_error, pump_error, drain_error;
+	http_started = false;
+	std::thread stop([client = std::move(http), &done, &stop_error]() mutable {
+		try {
+			if (client) client->Stop();
+			client.reset();
+			windows::StopWindowsHttpAutomationService();
+		}
+		catch (...) {
+			stop_error = std::current_exception();
+		}
+		done.store(true, std::memory_order_release);
+	});
+	auto *async = dynamic_cast<SharedAsyncService *>(GetCurrentController()->AsyncService());
+	while (!done.load(std::memory_order_acquire)) {
+		if (Clock::now() >= stop_deadline) {
+			std::ofstream("small-commands-cleanup.txt") << "failed: SDK HTTP stop/drain exceeded its bounded deadline\n"
+														<< std::flush;
+			TerminateProcess(GetCurrentProcess(), 124);
+			std::terminate();
+		}
+		try {
+			async->ExecuteAsyncTasks();
+		}
+		catch (...) {
+			if (!pump_error) pump_error = std::current_exception();
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	stop.join();
+	try {
+		smoke::FlushOwnedWindowTasks(drain_host, smoke::RequireIsolatedKeyDesktop, stop_deadline);
+	}
+	catch (...) {
+		drain_error = std::current_exception();
+	}
+	std::ofstream receipt("small-commands-cleanup.txt");
+	receipt << (stop_error || pump_error || drain_error ? "failed\n" : "passed: HTTP client callbacks drained, service stopped and final UI barrier completed\n");
+	if (stop_error) receipt << "stop: " << Describe(stop_error) << "\n";
+	if (pump_error) receipt << "pump: " << Describe(pump_error) << "\n";
+	if (drain_error) receipt << "final-ui-drain: " << Describe(drain_error) << "\n";
+	receipt.close();
+	Require(static_cast<bool>(receipt), "HTTP cleanup receipt was not written");
+	if (stop_error) std::rethrow_exception(stop_error);
+	if (pump_error) std::rethrow_exception(pump_error);
+	if (drain_error) std::rethrow_exception(drain_error);
+}
+
+bool MediaSmoke::RecordSmallCommandsReadiness(char const *stage) {
+	Require(Clock::now() < small_deadline, "Small commands readiness exceeded the original scenario deadline");
+	auto const initialized = workspace->IsAutomationInitialized();
+	auto const automation_busy = workspace->GetAutomationSession()->Busy();
+	auto const associated_complete = workspace->IsAssociatedMediaComplete();
+	auto const scenechange_complete = workspace->IsAutomaticSceneChangeComplete();
+	auto const input_busy = workspace->IsInputBusy();
+	auto const loading = loader.IsLoading();
+	auto const blocked = Editor().CommandsBlocked();
+	auto const& video = Video().Snapshot();
+	auto const& audio = Audio().Snapshot();
+	auto *native = window->GetNativeWindow();
+	Require(native && window->GetOpening(), "Small commands readiness lost its real window owner");
+	auto const ready = initialized && !automation_busy && associated_complete && scenechange_complete && !input_busy && !loading && !blocked && !video.opening && !audio.opening;
+	std::ofstream trace("small-commands-readiness.tsv", std::ios::app);
+	trace << "phase=" << phase << "\tstage=" << stage << "\tpid=" << GetCurrentProcessId()
+		  << "\tnative_opaque=" << reinterpret_cast<std::uintptr_t>(native)
+		  << "\thwnd=" << reinterpret_cast<std::uintptr_t>(windows::GetWindowsForm(native)->GetWindowHandle())
+		  << "\twindow_enabled=" << window->GetEnabled() << "\tautomation_initialized=" << initialized << "\tautomation_busy=" << automation_busy
+		  << "\tassociated_complete=" << associated_complete << "\tscenechange_complete=" << scenechange_complete << "\tinput_busy=" << input_busy
+		  << "\tinput_generation=" << workspace->InputGeneration() << "\tloader_loading=" << loading << "\tcommands_blocked=" << blocked
+		  << "\tvideo_opening=" << video.opening << "\taudio_opening=" << audio.opening
+		  << "\tvideo_source_generation=" << video.source_generation << "\taudio_source_generation=" << audio.source_generation
+		  << "\trevision=" << document.Revision() << "\tcommitted_revision=" << document.CommittedRevision() << "\tready=" << ready
+		  << "\tremaining_ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(small_deadline - Clock::now()).count() << '\n';
+	trace.close();
+	Require(static_cast<bool>(trace) && Clock::now() < small_deadline, "Small commands readiness evidence failed or exceeded the original deadline");
+	return ready;
+}
+void MediaSmoke::ToolbarCommand(Clock::time_point deadline) {
+	Reset(false, false, true);
+	OPT_SET("App/Show Toolbar")->SetBool(true);
+	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("app/toggle/toolbar", agi::hotkey::Combo("GacUI", "app/toggle/toolbar", "F11"));
+	hotkeys->SetHotkeyMap(map);
+	WorkspaceLayout *layout = nullptr;
+	for (GuiControl *control = Commands().GetViewMenuButton(); control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	Require(layout, "Toolbar command fixture has no XML workspace owner");
+	Draft();
+	auto const before = State();
+	auto const committed = document.CommittedRevision();
+	auto const undo = document.CanUndo(), redo = document.CanRedo(), modified = document.IsModified();
+	auto unchanged = [&] {
+		CheckDraft(before);
+		Require(document.CommittedRevision() == committed && document.CanUndo() == undo && document.CanRedo() == redo && document.IsModified() == modified &&
+					!Audio().Snapshot().loaded && !Video().Snapshot().loaded && Clock::now() < deadline,
+				"Toolbar visibility changed history, media or exceeded its original deadline");
+	};
+	auto verify = [&](bool visible) {
+		auto *item = Commands().GetMenuItem("app/toggle/toolbar");
+		auto const state = Commands().QueryCommand("app/toggle/toolbar");
+		auto const expected = visible ? L"Hide Toolbar" : L"Show Toolbar";
+		Require(item && state.exists && state.enabled && item->GetEnabled() && !state.checked && item->GetText() == expected &&
+					Commands().GetHotkeyCommandLabels().at("app/toggle/toolbar") == FromGac(expected) &&
+					OPT_GET("App/Show Toolbar")->GetBool() == visible && layout->GetToolbarMount()->GetVisible() == visible,
+				"Toolbar option, real mount, dynamic caption and available command disagree");
+		unchanged();
+	};
+	verify(true);
+	Key(L"!KeyPress:F11");
+	verify(false);
+	Require(Commands().Execute("app/toggle/toolbar", true), "Toolbar repeat was not consumed");
+	verify(false);
+	auto *root = Commands().GetViewMenuButton();
+	HelpClick(*window, root, deadline);
+	auto *popup = root->GetToolstripSubMenu();
+	Require(root->GetSubMenuOpening() && popup->GetOpening() && popup->GetNativeWindow()->GetParent() == window->GetNativeWindow(),
+			"Toolbar View root did not open its actual owned popup");
+	std::vector<GuiControl *> order;
+	for (auto *item : popup->GetToolstripItems())
+		order.push_back(item);
+	Require(order.size() >= 2 && order.back() == Commands().GetMenuItem("app/toggle/toolbar") &&
+				!dynamic_cast<GuiToolstripButton *>(order[order.size() - 2]) &&
+				std::count(order.begin(), order.end(), Commands().GetMenuItem("app/toggle/toolbar")) == 1,
+			"Toolbar command is not the unique final View group after a separator");
+	HelpClick(*popup, Commands().GetMenuItem("app/toggle/toolbar"), deadline);
+	DrainClose(*popup);
+	Require(!root->GetSubMenuOpening() && !popup->GetOpening(), "Toolbar menu leaf did not complete popup close");
+	verify(true);
+	EditorLeaf("edit/line/paste/over");
+	auto *modal = Editor().GetPasteOverDialog();
+	Require(modal && modal->IsOpen() && !Commands().QueryCommand("app/toggle/toolbar").enabled && Commands().Execute("app/toggle/toolbar") &&
+				OPT_GET("App/Show Toolbar")->GetBool(),
+			"Toolbar bypassed the current modal authority");
+	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
+	DrainClose(*modal->GetWindow());
+	queue.Flush();
+	verify(true);
+	queue.Until([&] { return RecordSmallCommandsReadiness("before-input"); }, deadline);
+	auto const input_generation = workspace->InputGeneration();
+	workspace->OpenInputs({"pending-input.y4m"});
+	RecordSmallCommandsReadiness("after-input");
+	Require(workspace->IsInputBusy() && workspace->InputGeneration() == input_generation + 1,
+			"Toolbar busy fixture did not acquire a fresh real project-input owner");
+	queue.Until([&] { return Video().Snapshot().opening; }, deadline);
+	open_gate->WaitEntered(deadline);
+	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
+	Require(workspace->IsInputBusy() && window->GetEnabled() && !Editor().HasBlockingInteraction() && Editor().CommandsBlocked() &&
+				!Commands().QueryCommand("app/toggle/toolbar").enabled && !Commands().GetMenuItem("app/toggle/toolbar")->GetEnabled(),
+			"Toolbar shared-busy fixture was not the nonmodal project-input resource owner");
+	Require(Commands().Execute("app/toggle/toolbar"), "Toolbar shared-busy command was not consumed");
+	Key(L"!KeyPress:F11");
+	Require(OPT_GET("App/Show Toolbar")->GetBool() && layout->GetToolbarMount()->GetVisible(),
+			"Toolbar command or configured key bypassed the real project-input busy owner");
+	unchanged();
+	Video().CancelOpen();
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening && !workspace->IsInputBusy(); }, deadline);
+	verify(true);
+	smoke::CaptureWindow(*window, "small-commands-toolbar.bmp");
+	Require(Clock::now() < deadline, "Toolbar artifact exceeded the original scenario deadline");
+	Pass("SmallCommandsToolbarHotkeyAndDynamicMenuPreserveDraftsWithoutMedia");
+}
+
 void MediaSmoke::Run() {
 	Require(static_cast<bool>(report), "Cannot create media-command smoke report");
 	smoke::RequireIsolatedKeyDesktop();
@@ -4918,65 +5310,94 @@ void MediaSmoke::Run() {
 	driver.SetClientSize(Size(160, 100));
 	GetApplication()->DelayExecuteInMainThread([&] {
 		try {
-			phase = "context/remapping";
-			ContextAndRemapping();
-			phase = "native focus/text";
-			FocusAndText();
-			phase = "seek focus toggle";
-			VideoSeekFocus();
-			phase = "displayed frame keyframe time hint";
-			VideoTimeKeyframes();
-			phase = "audio ranges/video steps";
-			RangesAndSteps();
-			phase = "keyframe navigation";
-			KeyframeNavigation();
-			phase = "subtitle boundary navigation";
-			BoundaryNavigation();
-			phase = "navigation playback ranges";
-			NavigationPlayback();
-			phase = "navigation draft and source guards";
-			NavigationGuards();
-			phase = "VIDEO04 shared autoscroll option and native selection";
-			VideoAutoscrollCommand();
-			phase = "VIDEO04 real subtitle provider cycle";
-			VideoSubtitleProviderCycle();
-			phase = "VIDEO04 option command authority guards";
-			VideoOptionCommandGuards();
-			phase = "default dialogue keys";
-			DefaultDialogueKeys();
-			phase = "native menus/live state";
-			NativeMenus();
-			phase = "UI09 native Help links and authority";
-			HelpCommands();
-			phase = "UI09 Help without document";
-			HelpWithoutDocument();
-			phase = "custom Video zoom input";
-			CustomZoomInput();
-			phase = "XML media menu leaves";
-			XmlMediaMenus();
-			phase = "Video docked scroll and detached fit";
-			VideoSizingModes();
-			phase = "detached title location and preference lifecycle";
-			DetachedLifecyclePersistence();
-			phase = "owned Video context menu snapshots and local clipboard";
-			VideoContextMenu();
-			phase = "shared Video context commands native shortcuts and guards";
-			VideoContextShortcuts();
-			phase = "XML editor menu leaves";
-			EditorMenus();
-			phase = "current-video subtitle intake";
-			CurrentVideoSubtitles();
-			phase = "owner popup keyboard";
-			PopupKeyboard();
-			phase = "modal/opening guards";
-			Guards();
-			phase = "owner lifetime";
-			Lifetime();
+			if (std::getenv("AEGISUB_GACUI_SMALL_COMMANDS")) {
+				auto const deadline = Clock::now() + std::chrono::seconds(90);
+				small_deadline = deadline;
+				auto const *port_text = std::getenv("AEGISUB_GACUI_SMALL_COMMANDS_PORT");
+				Require(port_text, "Small commands requires an explicitly prechecked HTTP port");
+				auto const port = std::stoi(port_text);
+				Require(port >= 1024 && port <= 65535 && smoke::AutomationFixturePlugin::instance &&
+							GetCurrentController()->AutomationService() == &smoke::AutomationFixturePlugin::instance->automation,
+						"Small commands has no owned AutomationService or valid HTTP port");
+				http_route = L"/Automation/AegisubSmallCommands-" + vl::itow(GetCurrentProcessId());
+				windows::StartWindowsHttpAutomationService(http_route.Sub(1, http_route.Length() - 1), port);
+				http_started = true;
+				http = std::make_unique<vl::inter_process::windows_http::HttpClientApi>(L"localhost", port);
+				phase = "small commands toolbar";
+				ToolbarCommand(deadline);
+				StopHttp(deadline, driver);
+				Require(Clock::now() < deadline, "Small command stages exceeded the original total deadline");
+			}
+			else {
+				phase = "context/remapping";
+				ContextAndRemapping();
+				phase = "native focus/text";
+				FocusAndText();
+				phase = "seek focus toggle";
+				VideoSeekFocus();
+				phase = "displayed frame keyframe time hint";
+				VideoTimeKeyframes();
+				phase = "audio ranges/video steps";
+				RangesAndSteps();
+				phase = "keyframe navigation";
+				KeyframeNavigation();
+				phase = "subtitle boundary navigation";
+				BoundaryNavigation();
+				phase = "navigation playback ranges";
+				NavigationPlayback();
+				phase = "navigation draft and source guards";
+				NavigationGuards();
+				phase = "VIDEO04 shared autoscroll option and native selection";
+				VideoAutoscrollCommand();
+				phase = "VIDEO04 real subtitle provider cycle";
+				VideoSubtitleProviderCycle();
+				phase = "VIDEO04 option command authority guards";
+				VideoOptionCommandGuards();
+				phase = "default dialogue keys";
+				DefaultDialogueKeys();
+				phase = "native menus/live state";
+				NativeMenus();
+				phase = "UI09 native Help links and authority";
+				HelpCommands();
+				phase = "UI09 Help without document";
+				HelpWithoutDocument();
+				phase = "custom Video zoom input";
+				CustomZoomInput();
+				phase = "XML media menu leaves";
+				XmlMediaMenus();
+				phase = "Video docked scroll and detached fit";
+				VideoSizingModes();
+				phase = "detached title location and preference lifecycle";
+				DetachedLifecyclePersistence();
+				phase = "owned Video context menu snapshots and local clipboard";
+				VideoContextMenu();
+				phase = "shared Video context commands native shortcuts and guards";
+				VideoContextShortcuts();
+				phase = "XML editor menu leaves";
+				EditorMenus();
+				phase = "current-video subtitle intake";
+				CurrentVideoSubtitles();
+				phase = "owner popup keyboard";
+				PopupKeyboard();
+				phase = "modal/opening guards";
+				Guards();
+				phase = "owner lifetime";
+				Lifetime();
+			}
 			Require(errors.empty(), "Media smoke reported an error: " + (errors.empty() ? std::string{} : errors.front()));
 			completed = true;
 		}
 		catch (...) {
 			failure = phase + ": " + Describe(std::current_exception());
+			std::ofstream("small-commands-primary.txt") << failure;
+			if (http_started) {
+				try {
+					StopHttp(Clock::now() + std::chrono::seconds(5), driver);
+				}
+				catch (...) {
+					std::ofstream("small-commands-cleanup.txt", std::ios::app) << Describe(std::current_exception());
+				}
+			}
 			if (open_gate)
 				open_gate->Release();
 			loader.CancelAndWait();
@@ -4989,6 +5410,8 @@ void MediaSmoke::Run() {
 	GetApplication()->Run(&driver);
 	Require(failure.empty(), failure);
 	Require(completed, "Media-command smoke closed before completion");
+	if (std::getenv("AEGISUB_GACUI_SMALL_COMMANDS"))
+		Require(Clock::now() < small_deadline, "Small commands final result exceeded its original total deadline");
 	report << "STATUS passed\n"
 		   << std::flush;
 }
@@ -4996,9 +5419,10 @@ void MediaSmoke::Run() {
 void GuiMain() {
 	try {
 		CountedClipboardService clipboard;
-		GetNativeServiceSubstitution()->Substitute(&clipboard, false);
-		auto unsubstitute = agi::make_scope_exit([&] { GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
-		Require(GetCurrentController()->ClipboardService() == &clipboard, "Mandatory in-process clipboard substitution was not installed");
+		bool const native_suite = !std::getenv("AEGISUB_GACUI_SMALL_COMMANDS");
+		if (native_suite) GetNativeServiceSubstitution()->Substitute(&clipboard, false);
+		auto unsubstitute = agi::make_scope_exit([&] { if (native_suite) GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
+		Require(GetCurrentController()->ClipboardService() == (native_suite ? &clipboard : &smoke::AutomationFixturePlugin::instance->clipboard), "Mandatory in-process clipboard substitution was not installed");
 		MediaSmoke smoke;
 		smoke.Run();
 	}

@@ -61,6 +61,64 @@ It must not refresh committed metadata over pending actor/effect/layer/margin
 text. The complete Preferences E2E preservation oracle exposed that distinction;
 the final handler restores Video Jump enablement without rewriting inputs.
 
+## Toolbar visibility command
+
+`app/toggle/toolbar` toggles the existing `App/Show Toolbar` option. The existing
+EditorWindow option subscriber owns the real mount and row sizing; there is no
+second visibility state. One View menu leaf and the command catalog use wx's
+current-action name, **Hide Toolbar** or **Show Toolbar**. The command does not
+require loaded audio/video; the shared modal/busy owner still blocks execution.
+No default shortcut is added. Configured shortcuts use the normal dispatcher.
+
+`gacui_small_commands_smoke` selects the existing media-command component runner's
+`-SmallCommands` mode. Only this mode uses the existing AutomationService HTTP
+server and SDK HTTP client for native input; other component modes retain their
+existing transport. Every input retains raw responses and fresh Controls identity/
+allocation evidence; the three-stage run and successful shutdown share one 90-second
+deadline, with a separate bounded failure cleanup. No new desktop/session owner is
+introduced. `SmallCommandsToolbarHotkeyAndDynamicMenuPreserveDraftsWithoutMedia`
+asserts the configured key, real menu, actual mount, modal and real project-input
+resource-busy refusal, repeat handling,
+and body/timing/history preservation without media. Runtime evidence below is
+bound to the final combined source, not inferred from registration or compilation.
+
+## Small-command follow-on verification
+
+The final combined B tree passed `gacui_small_commands_smoke` in RelWithDebInfo
+on an inactive private desktop using AutomationService HTTP, with no global input.
+All three named Toolbar, AspectAliases and VisualTools stages passed once in order;
+CTest completed in 14.73 seconds and the worker supervisor in 14,326.9 milliseconds.
+The unchanged 90-second scenario deadline includes all stages and normal shutdown;
+110/120/135-second process, supervisor and CTest bounds remain separate.
+
+Evidence is in
+`build-dir/artifacts/gacui-media-commands-384cc66a1ad64b588c5cfd0e75fee3e2`:
+three original BMPs, exact case results, 99 strict-UTF-8 complete-JSON Controls
+responses, 99 matching `Queued` IO responses, request-intent receipts, and the
+successful HTTP callback/service/final-UI-barrier cleanup. Readiness records show
+actual initialization and associated-media completion before the sole project
+input call; its owner advances from generation 0/not busy to generation 1/busy
+without changing the retained document revision or accepted source generation.
+
+This evidence uses overall build 5 and reviewed source diff
+`0fe449f58d7e1e36103f0e4782d2406d90e4d0e6`. The final combined tree was built and
+run together; intermediate atomic commits were not each run as standalone GUI
+versions. Separate default clang-tidy runs include the changed C++ and header
+ranges and report no new modernize/performance warnings. The full C++ and merged
+cross-feature workflow gates are separate from this component acceptance.
+
+Earlier failed evidence is retained. The first GUI attempt failed fast after the
+new fixture supplied a Content-Type contrary to the pinned SDK contract; it now
+uses exactly `application/json; charset=utf8` with the original raw IO body.
+Two separately authorized debugger attempts failed to capture a stack, so no
+stack-based crash diagnosis is claimed. The second GUI attempt stopped at the
+new fixture's fresh project-input assertion: it had not awaited the owner's real
+startup/associated readiness. The corrected fixture waits through the existing
+application queue under the original deadline, without changing product guards
+or retrying the input call. Its new observations do not retrospectively identify
+which guard rejected that earlier run. The prior codegen timeout also remains an
+unresolved build-environment observation, not a proved product regression.
+
 ## Earlier registration acceptance
 
 The native workspace scenario exercises toolbar Properties edit/Undo, invalid

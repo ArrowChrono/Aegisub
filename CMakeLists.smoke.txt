@@ -1530,6 +1530,16 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             RUN_SERIAL TRUE
             TIMEOUT 135
         )
+        add_test(NAME gacui_small_commands_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-media-commands-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite media-commands -SmallCommands -TimeoutSeconds 120)
+        set_tests_properties(gacui_small_commands_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;media;workspace;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 135)
         add_test(NAME gacui_video_details_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

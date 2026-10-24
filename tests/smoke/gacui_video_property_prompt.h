@@ -16,8 +16,10 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/path.h>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <filesystem>
 #include <iterator>
 #include <optional>
@@ -69,7 +71,7 @@ inline void RecordVideoScrollGeometry(char const *file, char const *stage,
 }
 
 template <class Flush>
-void SettleInitialDockedVideoLayout(WorkspaceWindow& workspace, vl::presentation::controls::GuiWindow& owner, Flush&& flush) {
+void SettleInitialDockedVideoLayout(WorkspaceWindow& workspace, vl::presentation::controls::GuiWindow& owner, Flush&& flush, std::chrono::steady_clock::time_point total_deadline = std::chrono::steady_clock::time_point::max()) {
 	using namespace vl::presentation;
 	using namespace vl::presentation::controls;
 	auto& video = workspace.Video();
@@ -126,16 +128,16 @@ void SettleInitialDockedVideoLayout(WorkspaceWindow& workspace, vl::presentation
 				state.displayed_frame >= 0 && surface.drawn_frame_number == state.displayed_frame && surface.drawn_revision == surface.upload_revision && video.IsCurrentFrameDrawn();
 		return std::pair{std::move(geometry), ready};
 	};
-	auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	auto const deadline = std::min(total_deadline, std::chrono::steady_clock::now() + std::chrono::seconds(5));
 	std::ofstream diagnostic("initial-video-layout.txt", std::ios::app);
 	for (int pass = 0; pass < 32 && std::chrono::steady_clock::now() < deadline; ++pass) {
 		auto const before = observe();
 		owner.ForceCalculateSizeImmediately();
-		FlushOwnedWindowTasks(owner);
+		FlushOwnedWindowTasks(owner, RequireIsolatedKeyDesktop, deadline);
 		flush();
 		owner.ForceCalculateSizeImmediately();
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
-		FlushOwnedWindowTasks(owner);
+		FlushOwnedWindowTasks(owner, RequireIsolatedKeyDesktop, deadline);
 		auto const after = observe();
 		diagnostic << "pass=" << pass << " ready_before=" << before.second << " ready_after=" << after.second << " stable=" << (before.first == after.first) << " geometry=";
 		for (auto value : after.first)
@@ -172,7 +174,7 @@ struct VideoPropertyCancellation {
 template <class Flush>
 VideoPropertyCancellation CancelVideoPropertyPrompts(WorkspaceWindow& workspace,
 													 vl::presentation::controls::GuiWindow& owner, SubtitleDocument& document,
-													 std::string const& expected_matrix, Flush&& flush) {
+													 std::string const& expected_matrix, Flush&& flush, std::function<void(vl::presentation::controls::GuiWindow&, vl::presentation::controls::GuiControl *)> const& click = {}, std::chrono::steady_clock::time_point total_deadline = std::chrono::steady_clock::time_point::max()) {
 	using namespace vl::presentation;
 	using namespace vl::presentation::controls;
 	auto require = [](bool condition, char const *message) {
@@ -201,10 +203,10 @@ VideoPropertyCancellation CancelVideoPropertyPrompts(WorkspaceWindow& workspace,
 	};
 	auto const config_before = read_config();
 	VideoPropertyCancellation result;
-	auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	auto const deadline = std::min(total_deadline, std::chrono::steady_clock::now() + std::chrono::seconds(5));
 	auto drain = [&] {
 		for (int pass = 0; pass < 32 && std::chrono::steady_clock::now() < deadline; ++pass) {
-			FlushOwnedWindowTasks(owner);
+			FlushOwnedWindowTasks(owner, RequireIsolatedKeyDesktop, deadline);
 			if (flush() == 0)
 				return;
 		}
@@ -226,7 +228,10 @@ VideoPropertyCancellation CancelVideoPropertyPrompts(WorkspaceWindow& workspace,
 					bounds.Width() > 0 && bounds.Height() > 0 && bounds.Left() >= 0 && bounds.Top() >= 0 && bounds.Right() <= client.x && bounds.Bottom() <= client.y,
 				"Video property Cancel is not reachable in the owned native window");
 		auto hwnd = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
-		OwnedKeyIo(*window).Run(L"!LeftClick:" + vl::itow(bounds.Left() + bounds.Width() / 2) + L"," + vl::itow(bounds.Top() + bounds.Height() / 2));
+		if (click)
+			click(*window, button);
+		else
+			OwnedKeyIo(*window).Run(L"!LeftClick:" + vl::itow(bounds.Left() + bounds.Width() / 2) + L"," + vl::itow(bounds.Top() + bounds.Height() / 2));
 		MSG message{};
 		for (int count = 0; count < 32 && PeekMessageW(&message, hwnd, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
 			DispatchMessageW(&message);
@@ -260,5 +265,4 @@ VideoPropertyCancellation CancelVideoPropertyPrompts(WorkspaceWindow& workspace,
 			"Cancelling video property prompts changed persisted configuration or remembered choices");
 	return result;
 }
-
 }

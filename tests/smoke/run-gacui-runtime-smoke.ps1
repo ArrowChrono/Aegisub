@@ -10,6 +10,8 @@ param(
     [switch] $ExpectBackendFailure,
     [switch] $RetireLostContext,
     [switch] $SceneChange,
+    [switch] $SmallCommands,
+    [ValidateRange(1024, 65535)] [int] $Port = 8947,
     [switch] $AssSemantics,
     [switch] $AssNativeMouseDiagnostic,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
@@ -18,6 +20,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($SmallCommands -and $Suite -ne 'media-commands') { throw 'SmallCommands requires the media-commands suite.' }
 if (($AssSemantics -or $AssNativeMouseDiagnostic) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
 if ($AssSemantics -and $AssNativeMouseDiagnostic) { throw 'ASS acceptance and native mouse diagnosis are distinct modes.' }
 if (($ExpectBackendFailure -or $RetireLostContext) -and $Suite -ne 'video') { throw 'Renderer failure injection requires the video suite.' }
@@ -88,6 +91,17 @@ if (!$Worker) {
         $start.ArgumentList.Add($FixtureDirectory)
     }
     if ($SceneChange) { $start.ArgumentList.Add('-SceneChange') }
+    if ($SmallCommands) {
+        $probe=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$Port)
+        try { $probe.Start() } finally { $probe.Stop() }
+        $start.ArgumentList.Add('-SmallCommands'); $start.ArgumentList.Add('-Port'); $start.ArgumentList.Add([string]$Port)
+    }
+    $null = $start.Environment.Remove('AEGISUB_GACUI_SMALL_COMMANDS')
+    $null = $start.Environment.Remove('AEGISUB_GACUI_SMALL_COMMANDS_PORT')
+    if ($SmallCommands) {
+        $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS'] = '1'
+        $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS_PORT'] = [string]$Port
+    }
     if ($AssSemantics) { $start.ArgumentList.Add('-AssSemantics') }
     if ($AssNativeMouseDiagnostic) { $start.ArgumentList.Add('-AssNativeMouseDiagnostic') }
     if ($Suite -in @('video', 'visual-tools')) {
@@ -146,6 +160,9 @@ if (!$Worker) {
             elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
             isolated_desktop = $true
             global_input = $false
+            small_commands = $SmallCommands.IsPresent
+            input_transport = $(if ($SmallCommands) { 'AutomationService HTTP Controls/IO' } else { 'owned native IO' })
+            http_port = $(if ($SmallCommands) { $Port } else { $null })
             compatibility_pipeline_forced = $CompatibilityPipeline.IsPresent
             video_renderer = $VideoRenderer
             expected_backend_failure = $ExpectBackendFailure.IsPresent
@@ -613,6 +630,9 @@ try {
         'PASS VideoJumpStopsPlaybackAndGuardsDetachedModalLifecycle',
         'PASS VideoJumpRejectsStaleAcceptanceAndReleasesSourceShutdownAuthority',
         'PASS VideoJumpNativeFormGeometryPreservesLabelsEditorsAndFooter',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'media-commands' -and $SmallCommands) { @(
+        'PASS SmallCommandsToolbarHotkeyAndDynamicMenuPreserveDraftsWithoutMedia',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-commands') { @(
         'PASS MediaCommandsResolveOneSharedContextAndLiveRemapping',

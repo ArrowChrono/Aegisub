@@ -40,7 +40,7 @@ inline void RequireIsolatedKeyDesktop() {
 		throw std::runtime_error("Refusing native key IO on the active input desktop");
 }
 
-inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window, void (&require_desktop)() = RequireIsolatedKeyDesktop) {
+inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window, void (&require_desktop)() = RequireIsolatedKeyDesktop, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5)) {
 	using namespace vl::presentation;
 	require_desktop();
 	auto *native = window.GetNativeWindow();
@@ -55,7 +55,7 @@ inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window,
 	catch (...) {
 		std::terminate();
 	}
-	auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	if (auto const local_limit = std::chrono::steady_clock::now() + std::chrono::seconds(5); deadline > local_limit) deadline = local_limit;
 	std::exception_ptr failure;
 	for (int attempt = 0; attempt < 32 && !*finished && std::chrono::steady_clock::now() < deadline; ++attempt) {
 		try {

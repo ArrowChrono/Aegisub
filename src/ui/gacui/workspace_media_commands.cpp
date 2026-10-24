@@ -262,6 +262,9 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	void RefreshMenus() {
+		auto& toolbar = commands.at("app/toggle/toolbar");
+		toolbar.caption = OPT_GET("App/Show Toolbar")->GetBool() ? Tr("Hide Toolbar") : Tr("Show Toolbar");
+		toolbar.item->SetText(toolbar.caption);
 		bool const blocked = CommandsBlocked();
 		for (auto const& [name, command] : commands) {
 			if (command.item) {
@@ -345,6 +348,8 @@ class WorkspaceMediaCommands::Impl final {
 				 DisplayMode{.command = "app/display/full", .video = true, .audio = true}}) {
 			BindItem(menu_view.media_items.at(mode.command), mode.command, [this, mode] { this->set_display(mode.video, mode.audio); RefreshMenus(); }, [] { return true; }, false, [this, mode] { return this->display_state() == std::pair{mode.video, mode.audio}; });
 		}
+
+		BindItem(menu_view.media_items.at("app/toggle/toolbar"), "app/toggle/toolbar", [] { OPT_SET("App/Show Toolbar")->SetBool(!OPT_GET("App/Show Toolbar")->GetBool()); }, [] { return true; });
 
 		bool const can_detach = static_cast<bool>(toggle_detached);
 		BindItem(menu_view.media_items.at("video/detach"), "video/detach", std::move(toggle_detached), [this, can_detach] { return can_detach && this->video.Snapshot().loaded; }, false, is_detached);
@@ -488,7 +493,7 @@ class WorkspaceMediaCommands::Impl final {
 
 		Listen(video.GetButton(VideoAction::Stop)->EnabledChanged,
 			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
-		for (auto const *option : {"Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Subtitle Sync", "Video/Scale with DPI", "Video/Overscan Mask"})
+		for (auto const *option : {"App/Show Toolbar", "Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Subtitle Sync", "Video/Scale with DPI", "Video/Overscan Mask"})
 			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshMenus, this));
 		for (auto const& [name, button] : editor.GetMainToolbarButtons())
 			if (commands.contains(name) && !editor.QueryCommand(name).exists)
