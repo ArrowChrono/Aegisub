@@ -617,6 +617,8 @@ try {
     ) } elseif ($Suite -eq 'media-commands') { @(
         'PASS MediaCommandsResolveOneSharedContextAndLiveRemapping',
         'PASS MediaCommandsPreserveTextAndNativeControlFocus',
+        'PASS MediaVideoSeekFocusTogglesPreviousControlAcrossOwnedHostsAndGuards',
+        'PASS MediaVideoTimeKeyframeHintTracksDisplayedFramesMapsAndInputDraft',
         'PASS MediaCommandsExecuteDraftAppliedAudioAndVideoStepsOnce',
         'PASS MediaVideoKeyframeCommandsSeekStrictNeighborsWithoutStepAudio',
         'PASS MediaVideoBoundaryCommandsUseSourceOrderAndTimeModes',
@@ -826,6 +828,12 @@ try {
         'PASS AudioSessionUpdatesAuditionEndWithoutRestartOrStaleAuthority',
         'PASS AudioSessionCancelsPendingStartsOnStopCloseAndReplacement',
         'PASS AudioSessionOwnsPlayerLifetimeAndSuppressesDestroyedCallbacks',
+        'PASS AudioClipExportUsesExactSharedWavEndpointRoundingAndIdentity',
+        'PASS AudioClipExportReportsReadAndWriteFailuresWithoutRetiringMedia',
+        'PASS AudioClipExportKeepsAcceptedSourceAcrossReplacement',
+        'PASS AudioClipExportCompletesAcceptedWorkBeforeCloseRetiresSource',
+        'PASS AudioClipExportShutdownDrainsAcceptedWorkWithoutUiCallbacks',
+        'PASS AudioWorkspaceClipCommandUsesSelectedAppliedBoundsAndCancelsStaleDialogs',
         'PASS AudioWindowUsesAppliedSubtitleRangeWithFakePlayerAndVolume',
         'STATUS passed'
     ) } elseif ($Suite -eq 'timing') { @(

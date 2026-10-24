@@ -230,7 +230,11 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		std::string error;
 		bool operator==(PlaybackUpdate const&) const = default;
 	};
+	struct ClipExportOperation {
+		AudioClipExportSnapshot result;
+	};
 	struct Work {
+		std::shared_ptr<ClipExportOperation> clip_export;
 		std::shared_ptr<OpenOperation> open;
 		std::shared_ptr<PlayOperation> play;
 		std::shared_ptr<WaveformOperation> waveform;
@@ -252,6 +256,9 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 	AudioSessionSnapshot snapshot;
 	AudioWaveformDataSnapshot waveform_snapshot;
 	AudioContentDataSnapshot content_snapshot;
+	AudioClipExportSnapshot clip_export_snapshot;
+	std::shared_ptr<ClipExportOperation> current_clip_export;
+	std::uint64_t next_clip_export_id = 0;
 	std::shared_ptr<OpenOperation> current_open;
 	std::shared_ptr<PlayOperation> current_play;
 	std::shared_ptr<WaveformOperation> current_waveform;
@@ -724,26 +731,55 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		}
 	}
 
+	void RunClipExport(std::shared_ptr<ClipExportOperation> const& operation) {
+		auto& result = operation->result;
+		auto *export_source = source && source->generation == result.source_generation ? source.get() : candidate && candidate->generation == result.source_generation ? candidate.get()
+																																									   : nullptr;
+		if (!export_source)
+			throw std::logic_error("An accepted audio clip lost its owned source");
+		try {
+			agi::SaveAudioClip(*export_source->provider, result.path, result.start_ms, result.end_ms);
+			result.status = AudioClipExportStatus::Completed;
+		}
+		catch (...) {
+			result.status = AudioClipExportStatus::Failed;
+			result.error = CurrentError();
+		}
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation] {
+			auto owner = weak.lock();
+			if (!owner || owner->shut_down || owner->current_clip_export != operation)
+				return;
+			owner->clip_export_snapshot = operation->result;
+			owner->current_clip_export.reset();
+			if (owner->callbacks.on_clip_export_changed)
+				owner->callbacks.on_clip_export_changed(owner->clip_export_snapshot);
+		});
+	}
+
 	void StartWorker() {
 		worker = std::jthread([this](std::stop_token const& stop) {
 			bool more_waveform_work = false;
-			while (!stop.stop_requested()) {
+			while (true) {
 				Work work;
+				bool stop_after_work;
 				double volume;
 				{
 					std::unique_lock lock(mutex);
-					auto has_work = [&] { return pending.open || pending.play || pending.accept || pending.update_end || pending.close || pending.stop || pending.set_volume || pending.waveform || pending.cancel_waveform || pending.content || pending.cancel_content || content_ready; };
+					auto has_work = [&] { return pending.clip_export || pending.open || pending.play || pending.accept || pending.update_end || pending.close || pending.stop || pending.set_volume || pending.waveform || pending.cancel_waveform || pending.content || pending.cancel_content || content_ready; };
 					if (source || candidate)
 						changed.wait_for(lock, stop, std::chrono::milliseconds(more_waveform_work ? 0 : 25), has_work);
 					else
 						changed.wait(lock, stop, has_work);
 					work = std::move(pending);
+					stop_after_work = stop.stop_requested();
 					pending = {};
 					content_ready = false;
 					playback.revision = revision;
 					volume = requested_volume;
 				}
-				if (stop.stop_requested())
+				if (work.clip_export)
+					RunClipExport(work.clip_export);
+				if (stop_after_work)
 					break;
 				if (work.cancel_waveform) {
 					waveform_operation.reset();
@@ -994,6 +1030,34 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		Notify();
 	}
 
+	std::uint64_t SaveClip(agi::fs::path path, std::int64_t start_ms, std::int64_t end_ms) {
+		RequireActive();
+		if (!snapshot.loaded || snapshot.opening)
+			throw agi::InvalidInputException(_("Open an audio source before saving a clip"));
+		if (current_clip_export)
+			throw agi::InvalidInputException(_("An audio clip is already being saved"));
+		if (path.empty() || start_ms < 0 || end_ms < 0 || start_ms > std::numeric_limits<int>::max() || end_ms > std::numeric_limits<int>::max())
+			throw agi::InvalidInputException(_("Audio clip export requires a destination and nonnegative 32-bit milliseconds"));
+		auto operation = std::make_shared<ClipExportOperation>();
+		operation->result = {.request_id = ++next_clip_export_id,
+							 .source_generation = accepted_generation,
+							 .source_path = snapshot.path,
+							 .path = std::move(path),
+							 .start_ms = static_cast<int>(start_ms),
+							 .end_ms = static_cast<int>(end_ms),
+							 .status = AudioClipExportStatus::Running};
+		current_clip_export = operation;
+		clip_export_snapshot = operation->result;
+		{
+			std::scoped_lock lock(mutex);
+			pending.clip_export = operation;
+		}
+		changed.notify_one();
+		if (callbacks.on_clip_export_changed)
+			callbacks.on_clip_export_changed(clip_export_snapshot);
+		return operation->result.request_id;
+	}
+
 	std::uint64_t PlayRange(std::int64_t start_ms, std::int64_t end_ms) {
 		RequireActive();
 		if (!snapshot.loaded || snapshot.opening)
@@ -1102,7 +1166,7 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		{
 			std::scoped_lock lock(mutex);
 			++revision;
-			pending = {.close = true, .stop = true, .cancel_waveform = true, .cancel_content = true};
+			pending = {.clip_export = std::move(pending.clip_export), .close = true, .stop = true, .cancel_waveform = true, .cancel_content = true};
 		}
 		changed.notify_one();
 		NotifyWaveform();
@@ -1119,6 +1183,10 @@ struct AudioSession::Impl : std::enable_shared_from_this<Impl> {
 		changed.notify_one();
 		if (worker.joinable())
 			worker.join();
+		if (current_clip_export) {
+			clip_export_snapshot = current_clip_export->result;
+			current_clip_export.reset();
+		}
 		lifetime.reset();
 	}
 };
@@ -1140,6 +1208,15 @@ void AudioSession::CancelOpen() {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	owner->CancelOpen();
+}
+std::uint64_t AudioSession::SaveClip(agi::fs::path path, std::int64_t start_ms, std::int64_t end_ms) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	return owner->SaveClip(std::move(path), start_ms, end_ms);
+}
+AudioClipExportSnapshot const& AudioSession::ClipExportSnapshot() const {
+	agi::ui::VerifyAccess();
+	return impl->clip_export_snapshot;
 }
 std::uint64_t AudioSession::PlayRange(std::int64_t start_ms, std::int64_t end_ms) {
 	agi::ui::VerifyAccess();

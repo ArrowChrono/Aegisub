@@ -10,6 +10,7 @@
 #include "ui/gacui/subtitle_loader.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/workspace_window.h"
+#include "ui/gacui/workspace_media_commands.h"
 
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/background_runner.h>
@@ -31,6 +32,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -46,6 +48,7 @@
 namespace {
 
 using aegisub::gacui::AudioAction;
+using aegisub::gacui::AudioClipExportStatus;
 using aegisub::gacui::AudioSession;
 using aegisub::gacui::AudioSessionCallbacks;
 using aegisub::gacui::AudioSessionPlayerFactory;
@@ -175,6 +178,8 @@ struct SourceState {
 	std::atomic<bool> alive = false;
 	std::atomic<std::atomic<std::int64_t> *> frontier = nullptr;
 	std::atomic<bool> wrong_thread = false;
+	std::shared_ptr<Gate> read_gate;
+	std::atomic<bool> fail_reads = false;
 	std::thread::id ui_thread = smoke_ui_thread;
 };
 
@@ -186,6 +191,10 @@ class ScriptedSource final : public agi::AudioProvider {
 		if (std::this_thread::get_id() == state->ui_thread) {
 			state->wrong_thread = true;
 		}
+		if (state->read_gate)
+			state->read_gate->Enter();
+		if (state->fail_reads)
+			throw agi::AudioDecodeError("Controlled clip read failure");
 		auto *samples = static_cast<int16_t *>(destination);
 		for (std::int64_t i = 0; i < count; ++i) {
 			samples[i] = Sample(start + i);
@@ -429,16 +438,25 @@ void WriteFixtures() {
 	std::ofstream ass("audio.ass", std::ios::binary);
 	ass << "[Script Info]\nScriptType: v4.00+\n[Events]\n"
 		   "Dialogue: 0,0:00:00.02,0:00:00.07,Default,,0,0,0,,first audio line\n"
-		   "Dialogue: 0,0:00:00.20,0:00:00.30,Default,,0,0,0,,second audio line\n";
+		   "Dialogue: 0,0:00:00.20,0:00:00.30,Default,,0,0,0,,second audio line\n"
+		   "Dialogue: 0,0:00:00.05,0:00:00.15,Default,,0,0,0,,third audio line\n";
 	Require(static_cast<bool>(ass), "Could not write the applied audio-range subtitle fixture");
 }
 
 class Dialogs final : public agi::FileDialogService, public agi::InteractionSink {
 	public:
 	agi::fs::path path;
+	agi::fs::path save_path;
+	std::function<void()> on_save;
+	int save_requests = 0;
 	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const&) override { return path; }
 	std::vector<agi::fs::path> RequestOpenFiles(agi::OpenFilesDialogRequest const&) override { throw std::runtime_error("Unexpected audio multi-open"); }
-	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const&) override { throw std::runtime_error("Unexpected audio SaveAs"); }
+	agi::fs::path RequestSaveFile(agi::SaveFileDialogRequest const& request) override {
+		Require(request.default_extension == "wav" && request.prompt_overwrite, "The clip dialog lost its WAV/overwrite contract");
+		++save_requests;
+		if (on_save) on_save();
+		return save_path;
+	}
 	agi::fs::path RequestSelectDirectory(agi::SelectDirectoryDialogRequest const&) override { throw std::runtime_error("Unexpected audio directory prompt"); }
 	agi::InteractionResult Request(agi::InteractionRequest const&) override { throw std::runtime_error("Unexpected audio discard prompt"); }
 };
@@ -476,6 +494,7 @@ class AudioSmoke {
 	void PendingStarts();
 	void DynamicSelectionEnd();
 	void Lifetime();
+	void ClipExports();
 	void WindowControls();
 
 	public:
@@ -513,6 +532,7 @@ class AudioSmoke {
 		DynamicSelectionEnd();
 		PendingStarts();
 		Lifetime();
+		ClipExports();
 		WindowControls();
 		report << "STATUS passed\n"
 			   << std::flush;
@@ -898,6 +918,98 @@ void AudioSmoke::Lifetime() {
 	Pass("AudioSessionOwnsPlayerLifetimeAndSuppressesDestroyedCallbacks");
 }
 
+void CheckClip(agi::fs::path const& path, int rate, int first, int end) {
+	std::ifstream input(path, std::ios::binary);
+	std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(input), {}};
+	auto u16 = [&](std::size_t offset) { return static_cast<unsigned>(bytes.at(offset)) | (static_cast<unsigned>(bytes.at(offset + 1)) << 8); };
+	auto u32 = [&](std::size_t offset) { return u16(offset) | (u16(offset + 2) << 16); };
+	auto start_sample = (static_cast<std::int64_t>(first) * rate + 999) / 1000;
+	auto end_sample = std::min<std::int64_t>((static_cast<std::int64_t>(end) * rate + 999) / 1000, rate);
+	auto count = end_sample - start_sample;
+	Require(bytes.size() == 44 + count * 2, "The clip file duration or payload length differs from the selected range");
+	Require(std::string(bytes.begin(), bytes.begin() + 4) == "RIFF" && std::string(bytes.begin() + 8, bytes.begin() + 16) == "WAVEfmt " && std::string(bytes.begin() + 36, bytes.begin() + 40) == "data", "The clip WAV chunk identifiers are invalid");
+	Require(u32(4) == bytes.size() - 8 && u32(16) == 16 && u16(20) == 1 && u16(22) == 1 && u32(24) == rate && u32(28) == rate * 2 && u16(32) == 2 && u16(34) == 16 && u32(40) == count * 2, "The clip WAV metadata is invalid");
+	for (std::int64_t i = 0; i < count; ++i)
+		Require(u16(static_cast<std::size_t>(44 + i * 2)) == static_cast<std::uint16_t>(Sample(start_sample + i)), "The clip contains samples outside the accepted source/range");
+}
+
+void AudioSmoke::ClipExports() {
+	Observer observer;
+	auto state = std::make_shared<SourceState>();
+	auto replacement_state = std::make_shared<SourceState>();
+	auto record = std::make_shared<PlayerRecord>();
+	AudioSession session(observer.Callbacks(), [state, replacement_state](auto const& request, auto, auto&, auto const&) { auto replacing = request.path == "replacement.audio"; auto rate = replacing ? 48000 : 44100; return std::make_unique<ScriptedSource>(replacing ? replacement_state : state, rate, rate); }, PlayerFactory(record));
+	RequireInvalid([&] { session.SaveClip("no-source.wav", 1, 2); });
+	Require(!std::filesystem::exists("no-source.wav"), "An invalid export created a destination");
+	session.Open("original.audio");
+	WaitOpened(session, "original.audio");
+	auto generation = session.Snapshot().source_generation;
+	RequireInvalid([&] { session.SaveClip("negative.wav", -1, 2); });
+	auto id = session.SaveClip("fractional-clip.wav", 1, 2);
+	Require(session.ClipExportSnapshot().request_id == id && session.ClipExportSnapshot().source_generation == generation && session.ClipExportSnapshot().source_path == "original.audio" && session.ClipExportSnapshot().status == AudioClipExportStatus::Running, "Accepted clip identity was not published synchronously");
+	RequireInvalid([&] { session.SaveClip("duplicate.wav", 20, 50); });
+	queue.Until([&] { return session.ClipExportSnapshot().status != AudioClipExportStatus::Running; });
+	Require(session.ClipExportSnapshot().status == AudioClipExportStatus::Completed && session.ClipExportSnapshot().error.empty(), "The fractional clip did not complete");
+	CheckClip("fractional-clip.wav", 44100, 1, 2);
+	Pass("AudioClipExportUsesExactSharedWavEndpointRoundingAndIdentity");
+
+	state->fail_reads = true;
+	session.SaveClip("failed-read.wav", 10, 70);
+	queue.Until([&] { return session.ClipExportSnapshot().status != AudioClipExportStatus::Running; });
+	Require(session.ClipExportSnapshot().status == AudioClipExportStatus::Failed && !session.ClipExportSnapshot().error.empty() && session.Snapshot().loaded && session.Snapshot().path == "original.audio" && session.Snapshot().source_generation == generation && session.Snapshot().error.empty(), "Export read failure polluted the accepted media state");
+	state->fail_reads = false;
+	std::filesystem::create_directory("clip-directory");
+	session.SaveClip("clip-directory", 10, 70);
+	queue.Until([&] { return session.ClipExportSnapshot().status != AudioClipExportStatus::Running; });
+	Require(session.ClipExportSnapshot().status == AudioClipExportStatus::Failed && !session.ClipExportSnapshot().error.empty(), "An unwritable destination did not produce a terminal export error");
+	Play(session, 20, 70);
+	Stop(session);
+	Pass("AudioClipExportReportsReadAndWriteFailuresWithoutRetiringMedia");
+
+	state->read_gate = std::make_shared<Gate>();
+	session.SaveClip("replacement-clip.wav", 31, 121);
+	state->read_gate->WaitEntered();
+	session.Open("replacement.audio");
+	state->read_gate->Release();
+	queue.Until([&] { return session.ClipExportSnapshot().status != AudioClipExportStatus::Running; });
+	Require(session.ClipExportSnapshot().status == AudioClipExportStatus::Completed && session.ClipExportSnapshot().source_generation == generation && session.ClipExportSnapshot().source_path == "original.audio", "Replacement changed the accepted export source identity");
+	WaitOpened(session, "replacement.audio");
+	Require(session.Snapshot().source_generation != generation && session.Snapshot().sample_rate == 48000, "Replacement did not adopt its independent source");
+	CheckClip("replacement-clip.wav", 44100, 31, 121);
+	Pass("AudioClipExportKeepsAcceptedSourceAcrossReplacement");
+
+	replacement_state->read_gate = std::make_shared<Gate>();
+	session.SaveClip("close-clip.wav", 21, 89);
+	replacement_state->read_gate->WaitEntered();
+	session.Close();
+	Require(!session.Snapshot().loaded && replacement_state->alive && session.ClipExportSnapshot().status == AudioClipExportStatus::Running, "Close destroyed the provider borrowed by an accepted export");
+	replacement_state->read_gate->Release();
+	queue.Until([&] { return session.ClipExportSnapshot().status != AudioClipExportStatus::Running; });
+	Require(session.ClipExportSnapshot().status == AudioClipExportStatus::Completed && !session.Snapshot().loaded, "A close invalidated the accepted export or resurrected its media");
+	CheckClip("close-clip.wav", 48000, 21, 89);
+	session.Shutdown();
+	Require(!state->alive && !state->wrong_thread && !replacement_state->alive && !replacement_state->wrong_thread, "Export accessed or destroyed its provider on the UI thread");
+	record->CheckComplete();
+	Pass("AudioClipExportCompletesAcceptedWorkBeforeCloseRetiresSource");
+
+	auto shutdown_state = std::make_shared<SourceState>();
+	auto shutdown_record = std::make_shared<PlayerRecord>();
+	int callbacks = 0;
+	auto observed = observer.Callbacks();
+	observed.on_clip_export_changed = [&](auto const&) { ++callbacks; };
+	AudioSession pending(std::move(observed), [shutdown_state](auto const&, auto, auto&, auto const&) { return std::make_unique<ScriptedSource>(shutdown_state, 44100, 44100); }, PlayerFactory(shutdown_record));
+	pending.Open("shutdown.audio");
+	WaitOpened(pending, "shutdown.audio");
+	pending.SaveClip("shutdown-clip.wav", 999, 1001);
+	auto before_shutdown = callbacks;
+	pending.Shutdown();
+	queue.Flush();
+	Require(pending.ClipExportSnapshot().status == AudioClipExportStatus::Completed && callbacks == before_shutdown && !shutdown_state->alive && !shutdown_state->wrong_thread, "Shutdown dropped accepted work, published a late callback, or retained its source");
+	CheckClip("shutdown-clip.wav", 44100, 999, 1001);
+	shutdown_record->CheckComplete();
+	Pass("AudioClipExportShutdownDrainsAcceptedWorkWithoutUiCallbacks");
+}
+
 void AudioSmoke::WindowControls() {
 	aegisub::gacui::SubtitleDocument document;
 	aegisub::gacui::SubtitleLoader loader;
@@ -914,6 +1026,7 @@ void AudioSmoke::WindowControls() {
 		GuiEventArgs event(button->GetBoundsComposition());
 		button->Clicked.Execute(event);
 	};
+	Require(!workspace->MediaCommands().QueryCommand("audio/save/clip").enabled, "The clip command was enabled without audio and selected subtitles");
 	Require(!workspace->Audio().GetButton(AudioAction::PlayLine)->GetEnabled(), "The audio workspace allowed playback without source or line");
 	dialogs->path = "audio.ass";
 	click(workspace->Editor().GetButton(EditorAction::Open));
@@ -923,6 +1036,31 @@ void AudioSmoke::WindowControls() {
 	queue.Until([&] { return workspace->Audio().Snapshot().loaded && !workspace->Audio().Snapshot().opening; });
 	Require(workspace->Audio().Snapshot().selected_provider == "PCM" && workspace->Audio().GetButton(AudioAction::PlayLine)->GetEnabled(),
 			"The actual audio controls did not open the PCM provider or enable the applied line");
+	auto& commands = workspace->MediaCommands();
+	Require(document.ApplyAutomationSelection({}, -1), "Could not clear the clip selection");
+	Require(!commands.QueryCommand("audio/save/clip").enabled, "The clip command was enabled without selected rows");
+	Require(document.ApplyAutomationSelection({0, 2}, 2), "Could not select nonadjacent clip rows");
+	Require(commands.QueryCommand("audio/save/clip").enabled, "The workspace clip command did not become enabled");
+	auto revision = document.Revision();
+	auto modified = document.IsModified();
+	auto source_generation = workspace->Audio().Snapshot().source_generation;
+	Require(commands.Execute("audio/save/clip") && dialogs->save_requests == 1 && workspace->Audio().ClipExportSnapshot().request_id == 0, "Cancelling the clip dialog created export work");
+	Require(document.Revision() == revision && document.IsModified() == modified, "Cancelling export changed the document");
+	dialogs->save_path = "selected-lines.wav";
+	Require(workspace->Editor().SetTimingDraft(600, 700), "Could not prepare the unrelated timing draft");
+	Require(commands.Execute("audio/save/clip"), "The workspace did not route its clip command");
+	queue.Until([&] { return workspace->Audio().ClipExportSnapshot().status != AudioClipExportStatus::Running; });
+	Require(workspace->Audio().ClipExportSnapshot().status == AudioClipExportStatus::Completed && workspace->Audio().Snapshot().source_generation == source_generation && document.Revision() == revision && document.IsModified() == modified && workspace->Editor().HasDraft(), "Export changed document/media/draft state or did not complete");
+	CheckClip("selected-lines.wav", 48000, 20, 150);
+	click(workspace->Editor().GetButton(EditorAction::Discard));
+	dialogs->save_path = "stale-dialog.wav";
+	dialogs->on_save = [&] { workspace->Audio().Close(); };
+	Require(commands.Execute("audio/save/clip") && !std::filesystem::exists("stale-dialog.wav"), "A stale save dialog wrote through a closed source");
+	dialogs->on_save = {};
+	workspace->Audio().Open("audio.wav", "PCM");
+	queue.Until([&] { return workspace->Audio().Snapshot().loaded && !workspace->Audio().Snapshot().opening; });
+	Require(document.ApplyAutomationSelection({0}, 0), "Could not restore the active audition row");
+	Pass("AudioWorkspaceClipCommandUsesSelectedAppliedBoundsAndCancelsStaleDialogs");
 	workspace->Audio().SetVolumeLinked(false);
 	workspace->Audio().GetVolumeBar()->SetPosition(63);
 	Require(workspace->Editor().SetTimingDraft(100, 150), "Could not stage the current-line audition");
@@ -946,6 +1084,7 @@ void AudioSmoke::WindowControls() {
 	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
 	CheckPlayback(record->Plays().back(), 9600, 4800);
 	click(workspace->Audio().GetButton(AudioAction::Close));
+	Require(!workspace->MediaCommands().QueryCommand("audio/save/clip").enabled, "Closing audio left clip export enabled");
 	Require(!workspace->Audio().Snapshot().loaded && !workspace->Audio().GetButton(AudioAction::PlayLine)->GetEnabled(),
 			"Closing the source through the audio controls left playback enabled");
 	loader.CancelAndWait();

@@ -69,6 +69,22 @@ struct AudioWaveformDataSnapshot {
 	bool operator==(AudioWaveformDataSnapshot const&) const = default;
 };
 
+enum class AudioClipExportStatus { NotStarted,
+								   Running,
+								   Completed,
+								   Failed };
+
+struct AudioClipExportSnapshot {
+	std::uint64_t request_id = 0;
+	std::uint64_t source_generation = 0;
+	agi::fs::path source_path;
+	agi::fs::path path;
+	int start_ms = 0;
+	int end_ms = 0;
+	AudioClipExportStatus status = AudioClipExportStatus::NotStarted;
+	std::string error;
+};
+
 struct AudioSessionCallbacks {
 	std::function<void(AudioSessionSnapshot const&)> on_state_changed;
 	std::function<void(std::string const&)> on_error;
@@ -77,6 +93,7 @@ struct AudioSessionCallbacks {
 		on_choice;
 	std::function<void(AudioWaveformDataSnapshot const&)> on_waveform_changed;
 	std::function<void(AudioContentDataSnapshot const&)> on_content_changed;
+	std::function<void(AudioClipExportSnapshot const&)> on_clip_export_changed;
 };
 
 using AudioSessionSourceFactory = std::function<std::unique_ptr<agi::AudioProvider>(
@@ -103,6 +120,8 @@ class AudioSession {
 
 	void Open(agi::fs::path path, std::string preferred_provider = {});
 	void CancelOpen();
+	std::uint64_t SaveClip(agi::fs::path path, std::int64_t start_ms, std::int64_t end_ms);
+	[[nodiscard]] AudioClipExportSnapshot const& ClipExportSnapshot() const;
 	// Millisecond half-open range; like AudioController, sample start and
 	// duration are rounded up separately. A range beyond the decoded cache
 	// frontier is rejected rather than played as uncached silence.

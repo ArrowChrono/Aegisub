@@ -1,5 +1,6 @@
 #include "workspace_window.h"
 #include "runtime_host.h"
+#include "event_connections.h"
 #include "localization.h"
 #include "native_entry.h"
 #include "preferences_options.h"
@@ -10,10 +11,10 @@
 
 #include "app_runtime.h"
 #include "automation_runtime_profile.h"
+#include "options.h"
 #include "ui_dispatch.h"
 #include "version.h"
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
-#include "event_connections.h"
 #include "ui_timer.h"
 #include "gacui_window_capture.h"
 #include "gacui_entry_workflow_observation.h"
@@ -40,6 +41,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace {
 
@@ -371,6 +373,21 @@ void GuiMain() {
 		return;
 	}
 
+	bool restore_maximized = OPT_GET("App/Maximized")->GetBool();
+	bool last_non_minimized_maximized = restore_maximized;
+	aegisub::gacui::EventConnections window_connections;
+	window_connections.Listen(window->BoundsChanged, [&](auto *, auto&) {
+		auto const state = window->GetNativeWindow()->GetSizeState();
+		if (state != vl::presentation::INativeWindow::Minimized)
+			last_non_minimized_maximized = state == vl::presentation::INativeWindow::Maximized;
+	});
+	window_connections.Listen(window->WindowOpened, [&](auto *, auto&) {
+		if (std::exchange(restore_maximized, false))
+			window->ShowMaximized();
+	});
+	window_connections.Listen(window->WindowReadyToClose, [&](auto *, auto&) {
+		OPT_SET("App/Maximized")->SetBool(last_non_minimized_maximized);
+	});
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 	bool http_started = false;
 	bool http_failed = false;
@@ -441,6 +458,7 @@ void GuiMain() {
 		}
 #endif
 		vl::presentation::controls::GetApplication()->Run(window.get());
+		config::opt->Flush();
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		if (font_resource) font_resource->RequireReleased();
 		succeeded = !http_failed;

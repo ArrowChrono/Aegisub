@@ -161,6 +161,8 @@ class AudioWindow {
 	void Open(agi::fs::path path, std::string preferred_provider = {});
 	void Close();
 	void CancelOpen();
+	void SaveClip(std::int64_t start_ms, std::int64_t end_ms);
+	[[nodiscard]] AudioClipExportSnapshot const& ClipExportSnapshot() const;
 	void PlayLine();
 	void Stop();
 	void PlaySelection(bool dynamic = true);

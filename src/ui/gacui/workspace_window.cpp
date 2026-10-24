@@ -1221,6 +1221,8 @@ void WorkspaceWindow::ContinueAssociatedFiles() {
 }
 
 void WorkspaceWindow::SetDisplayMode(bool video, bool audio) {
+	if (!video)
+		this->video->ClearSeekFocus();
 	if (IsVideoVisible() == video && IsAudioVisible() == audio)
 		return;
 	// Leave no focus on a control whose ancestors are about to become hidden.

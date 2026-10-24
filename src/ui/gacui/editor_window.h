@@ -158,7 +158,11 @@ struct EditorPanelView {
 	vl::presentation::controls::GuiComboBoxListControl *style = nullptr;
 	vl::presentation::controls::GuiTextList *style_items = nullptr;
 	vl::presentation::controls::GuiButton *style_edit = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *actor_combo = nullptr;
+	vl::presentation::controls::GuiTextList *actor_items = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *actor = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *effect_combo = nullptr;
+	vl::presentation::controls::GuiTextList *effect_items = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *effect = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *layer = nullptr;
 	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 3> margins{};
@@ -345,7 +349,11 @@ class EditorWindow {
 	vl::presentation::controls::GuiComboBoxListControl *style_combo = nullptr;
 	vl::presentation::controls::GuiTextList *style_items = nullptr;
 	vl::presentation::controls::GuiButton *style_edit = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *actor_combo = nullptr;
+	vl::presentation::controls::GuiTextList *actor_items = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *actor_editor = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *effect_combo = nullptr;
+	vl::presentation::controls::GuiTextList *effect_items = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *effect_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *layer_editor = nullptr;
 	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 3> margin_editors{};
@@ -499,6 +507,7 @@ class EditorWindow {
 	void CommitMetadataField(SubtitleMetadataEdit const& edit);
 	void RefreshStyleChoices();
 	void RefreshStyleMetadata();
+	void RefreshMetadataChoices();
 
 	// The style toggles rewrite the body through the shared tag editor, so the
 	// control is reloaded afterwards: the document, not the control, produced the
@@ -726,6 +735,8 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetEndEditor() const { return end_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiSelectableButton *GetCommentCheck() const { return comment_check; }
 	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetStyleCombo() const { return style_combo; }
+	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetActorCombo() const { return actor_combo; }
+	[[nodiscard]] vl::presentation::controls::GuiComboBoxListControl *GetEffectCombo() const { return effect_combo; }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetActorEditor() const { return actor_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetEffectEditor() const { return effect_editor; }
 	[[nodiscard]] vl::presentation::controls::GuiSinglelineTextBox *GetLayerEditor() const { return layer_editor; }

@@ -10,6 +10,7 @@
 #include "../../src/ui/gacui/subtitle_document.h"
 #include "../../src/ui/gacui/subtitle_loader.h"
 #include "../../src/ui/gacui/workspace_window.h"
+#include "../../src/ui/gacui/workspace_layout.h"
 #include "../../src/ui/gacui/secondary_subtitle_view.h"
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_attachment.h"
@@ -287,6 +288,17 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		audio_playback["end"] = static_cast<json::Integer>(audio_state.range_end_sample);
 		audio_playback["current"] = static_cast<json::Integer>(audio_state.current_sample);
 		audio_data["playback"] = std::move(audio_playback);
+		auto const& clip_export = workspace.Audio().ClipExportSnapshot();
+		json::Object clip_data;
+		clip_data["request_id"] = static_cast<json::Integer>(clip_export.request_id);
+		clip_data["source_generation"] = static_cast<json::Integer>(clip_export.source_generation);
+		clip_data["source_path"] = agi::fs::PathToString(clip_export.source_path);
+		clip_data["path"] = agi::fs::PathToString(clip_export.path);
+		clip_data["start_ms"] = clip_export.start_ms;
+		clip_data["end_ms"] = clip_export.end_ms;
+		clip_data["status"] = static_cast<int>(clip_export.status);
+		clip_data["error"] = clip_export.error;
+		audio_data["clip_export"] = std::move(clip_data);
 		auto& video = workspace.Video();
 		auto const& state = video.Snapshot();
 		auto const surface = video.DebugSurfaceSnapshot();
@@ -321,6 +333,25 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		video_data["frame_pending"] = state.frame_pending;
 		video_data["requested_frame"] = state.requested_frame;
 		video_data["displayed_frame"] = state.displayed_frame;
+		video_data["seek_focused"] = video.GetWindow().GetGraphicsHost()->GetFocusedComposition() == video.GetSeekBar()->GetFocusableComposition();
+		WorkspaceLayout *layout = nullptr;
+		for (auto *control = static_cast<controls::GuiControl *>(workspace.MediaCommands().GetMenuButton(false)); control && !layout; control = control->GetParent())
+			layout = dynamic_cast<WorkspaceLayout *>(control);
+		if (!layout)
+			throw std::runtime_error("The real video panel has no workspace layout owner");
+		auto const panel = layout->GetVideoPanelView();
+		auto const time_text = panel.frame_time->GetText();
+		video_data["frame_time_text"] = agi::charset::ConvertW(std::wstring(time_text.Buffer(), time_text.Length()));
+		auto const time_style = panel.frame_time->SummarizeStyle(TextPos(0, 0), TextPos(0, time_text.Length()));
+		json::Array time_color;
+		if (time_style && time_style->color) {
+			auto const color = time_style->color.Value();
+			time_color.emplace_back(static_cast<int>(color.r));
+			time_color.emplace_back(static_cast<int>(color.g));
+			time_color.emplace_back(static_cast<int>(color.b));
+			time_color.emplace_back(static_cast<int>(color.a));
+		}
+		video_data["frame_time_color"] = std::move(time_color);
 		video_data["subtitles_ready"] = state.subtitles_ready;
 		video_data["subtitles_pending"] = state.subtitles_pending;
 		video_data["subtitle_provider_preference"] = ReadPreferencesOptions().subtitle_provider;
