@@ -14,6 +14,7 @@
 #include "include/aegisub/video_provider.h"
 #include "options.h"
 #include "ui/gacui/about_dialog.h"
+#include "ui/gacui/video_aspect_dialog.h"
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
@@ -560,6 +561,7 @@ class MediaSmoke {
 	void Leaf(bool audio, std::string const& command);
 	void WaitStart(std::size_t count, std::pair<int64_t, int64_t> range, Clock::time_point deadline = Clock::now() + std::chrono::seconds(15));
 	void ToolbarCommand(Clock::time_point deadline);
+	void AspectAliases(Clock::time_point deadline);
 	void ContextAndRemapping();
 	void FocusAndText();
 	void VideoSeekFocus();
@@ -5247,6 +5249,112 @@ void MediaSmoke::ToolbarCommand(Clock::time_point deadline) {
 	Pass("SmallCommandsToolbarHotkeyAndDynamicMenuPreserveDraftsWithoutMedia");
 }
 
+void MediaSmoke::AspectAliases(Clock::time_point deadline) {
+	Reset(false, false, true);
+	constexpr std::array suffixes{"default", "full", "wide", "cinematic", "custom"};
+	auto map = hotkeys->GetHotkeyMap();
+	for (std::size_t index = 0; index < suffixes.size(); ++index) {
+		auto const name = std::string("video/aspect/") + suffixes[index];
+		map.emplace(name, agi::hotkey::Combo("GacUI", name, "F" + std::to_string(index + 1)));
+		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled,
+				"Aspect alias is missing or enabled before an accepted source");
+	}
+	hotkeys->SetHotkeyMap(map);
+	OpenVideo(deadline);
+	Draft();
+	auto const before = State();
+	auto const generation = Video().Snapshot().source_generation;
+	auto const committed = document.CommittedRevision();
+	auto const undo = document.CanUndo(), redo = document.CanRedo(), modified = document.IsModified();
+	auto unchanged = [&] {
+		CheckDraft(before);
+		Require(document.CommittedRevision() == committed && document.CanUndo() == undo && document.CanRedo() == redo && document.IsModified() == modified &&
+					Video().Snapshot().source_generation == generation && Clock::now() < deadline,
+				"Aspect alias changed document history, accepted source or exceeded the total deadline");
+	};
+	auto verify = [&](std::size_t active) {
+		for (std::size_t index = 0; index < suffixes.size(); ++index) {
+			auto const alias = std::string("video/aspect/") + suffixes[index];
+			auto const canonical = std::string("video/ar/") + suffixes[index];
+			auto const query = Commands().QueryCommand(alias);
+			auto const original = Commands().QueryCommand(canonical);
+			auto *item = Commands().GetMenuItem(canonical);
+			Require(query.exists && query.enabled && query.enabled == original.enabled && query.checked == (index == active) &&
+						query.checked == original.checked && item == Commands().GetMenuItem(alias) && item->GetSelected() == query.checked &&
+						Commands().GetHotkeyCommandLabels().at(alias) == Commands().GetHotkeyCommandLabels().at(canonical),
+					"Aspect execution alias disagrees with its one canonical menu/radio/caption owner");
+		}
+		unchanged();
+	};
+	constexpr std::array modes{VideoAspectMode::Default, VideoAspectMode::Fullscreen, VideoAspectMode::Widescreen, VideoAspectMode::Cinematic};
+	constexpr std::array ratios{2.0, 4.0 / 3.0, 16.0 / 9.0, 2.35};
+	for (std::size_t index = 0; index < modes.size(); ++index) {
+		Key(L"!KeyPress:F" + vl::itow(static_cast<vl::vint>(index + 1)));
+		Require(Video().GetAspectMode() == modes[index] && std::abs(Video().GetAspectRatio() - ratios[index]) < 1e-9,
+				"Configured wx aspect shortcut did not set its exact existing display ratio");
+		verify(index);
+	}
+	HttpCommand("video/ar/wide");
+	verify(2);
+	Require(Commands().Execute("video/aspect/full", true), "Known repeated aspect alias was not consumed");
+	verify(2);
+	HttpCommand("video/play");
+	WaitFrame(0, deadline);
+	Draw(0);
+	workspace->Playback().Tick();
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing, "Custom aspect fixture did not reach real drawn-frame playback");
+	Key(L"!KeyPress:F5");
+	auto *dialog = Video().GetAspectDialog();
+	Require(dialog && dialog->IsOpen() && !window->GetEnabled() && dialog->GetWindow()->GetNativeWindow()->GetParent() == window->GetNativeWindow() &&
+				workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && !Commands().QueryCommand("video/aspect/full").enabled,
+			"Custom alias did not stop playback and acquire the existing real modal owner");
+	HelpClick(*dialog->GetWindow(), dialog->GetControl("cancel"), deadline);
+	DrainClose(*dialog->GetWindow());
+	queue.Flush();
+	Require(!Video().GetAspectDialog() && window->GetEnabled() && workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped,
+			"Custom Cancel changed transport or retained its completed dialog owner");
+	verify(2);
+	HttpCommand("video/detach");
+	auto *detached = workspace->GetDetachedVideoWindow();
+	Require(detached && detached->GetOpening() && Video().GetDisplayComposition()->GetRelatedControlHost() == detached,
+			"Aspect detached fixture did not move the actual video owner");
+	HttpInput(*detached, L"!KeyPress:F5");
+	dialog = Video().GetAspectDialog();
+	Require(dialog && dialog->IsOpen() && dialog->GetWindow()->GetNativeWindow()->GetParent() == window->GetNativeWindow(),
+			"Detached custom alias did not retain the canonical workspace modal owner");
+	auto *input = dynamic_cast<GuiSinglelineTextBox *>(dialog->GetControl("aspectInput"));
+	Require(input, "Custom aspect form lost its existing editable input");
+	HttpInput(*dialog->GetWindow(), L"!LeftClick:", input->GetBoundsComposition());
+	HttpInput(*dialog->GetWindow(), L"!KeyPress:Ctrl+A");
+	HttpInput(*dialog->GetWindow(), L"!Type:3:2");
+	HelpClick(*dialog->GetWindow(), dialog->GetControl("accept"), deadline);
+	DrainClose(*dialog->GetWindow());
+	queue.Flush();
+	Require(Video().GetAspectMode() == VideoAspectMode::Custom && Video().GetAspectRatio() == 1.5,
+			"Detached custom alias did not parse and accept its existing display ratio");
+	verify(4);
+	HttpCommand("video/detach");
+	dialogs->path = "pending.video";
+	HttpCommand("video/open");
+	open_gate->WaitEntered(deadline);
+	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
+	Require(Video().Snapshot().opening && Commands().QueryCommand("app/toggle/toolbar").enabled,
+			"Actual source replacement did not retain the independent toolbar command");
+	for (auto const *suffix : suffixes) {
+		auto const name = std::string("video/aspect/") + suffix;
+		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Aspect alias bypassed the real source-opening guard");
+	}
+	Require(Video().GetAspectMode() == VideoAspectMode::Custom && Video().GetAspectRatio() == 1.5 && !Video().GetAspectDialog(),
+			"Blocked aspect aliases changed the retained source ratio or opened a form");
+	HttpCommand("gacui/video/cancel-open");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
+	verify(4);
+	smoke::CaptureWindow(*window, "small-commands-aspect.bmp");
+	Require(Clock::now() < deadline, "Aspect artifact exceeded the original scenario deadline");
+	Pass("SmallCommandsAspectAliasesShareRadioCustomCancelPlaybackAndBusyOwner");
+}
+
 void MediaSmoke::Run() {
 	Require(static_cast<bool>(report), "Cannot create media-command smoke report");
 	smoke::RequireIsolatedKeyDesktop();
@@ -5325,6 +5433,8 @@ void MediaSmoke::Run() {
 				http = std::make_unique<vl::inter_process::windows_http::HttpClientApi>(L"localhost", port);
 				phase = "small commands toolbar";
 				ToolbarCommand(deadline);
+				phase = "small commands aspect aliases";
+				AspectAliases(deadline);
 				StopHttp(deadline, driver);
 				Require(Clock::now() < deadline, "Small command stages exceeded the original total deadline");
 			}

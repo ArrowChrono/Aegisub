@@ -49,6 +49,19 @@ void LaunchExternalUrl(std::string const& url) {
 }
 
 class WorkspaceMediaCommands::Impl final {
+	static constexpr std::pair<std::string_view, std::string_view> AspectAliases[]{
+		{"video/aspect/default", "video/ar/default"},
+		{"video/aspect/full", "video/ar/full"},
+		{"video/aspect/wide", "video/ar/wide"},
+		{"video/aspect/cinematic", "video/ar/cinematic"},
+		{"video/aspect/custom", "video/ar/custom"}};
+
+	static std::string_view CanonicalName(std::string_view name) {
+		for (auto const& [alias, canonical] : AspectAliases)
+			if (name == alias)
+				return canonical;
+		return name;
+	}
 	static constexpr std::string_view SubtitleRecentPrefix = "recent/subtitle/";
 	agi::ui::UiActivationScope activation;
 	GuiWindow& window;
@@ -449,7 +462,7 @@ class WorkspaceMediaCommands::Impl final {
 		}
 		video.SetContextCommandCallbacks([this](std::string const& name) { return Execute(name, false); },
 										 [this](std::string_view name) {
-											 auto const found = commands.find(name);
+											 auto const found = commands.find(CanonicalName(name));
 											 return found != commands.end() && !CommandsBlocked() && found->second.enabled();
 										 });
 		BindItem(nullptr, "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; }, false, {}, Tr("Cancel Open"));
@@ -540,7 +553,7 @@ class WorkspaceMediaCommands::Impl final {
 	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const {
 		if (ResolveSubtitleRecent(name))
 			return {.exists = true, .enabled = RecentEnabled("Subtitle")};
-		auto const found = commands.find(name);
+		auto const found = commands.find(CanonicalName(name));
 		if (found == commands.end())
 			return {};
 		auto const& command = found->second;
@@ -560,7 +573,7 @@ class WorkspaceMediaCommands::Impl final {
 			action = [this, path = std::move(*path)] { editor.OpenPath(path); };
 		}
 		else {
-			auto const found = commands.find(name);
+			auto const found = commands.find(CanonicalName(name));
 			if (found == commands.end())
 				return false;
 			auto const& command = found->second;
@@ -587,6 +600,8 @@ class WorkspaceMediaCommands::Impl final {
 			auto bytes = vl::wtou8(command.caption);
 			labels.emplace(name, bytes.Length() ? std::string(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())) : name);
 		}
+		for (auto const& [alias, canonical] : AspectAliases)
+			labels.emplace(alias, labels.at(std::string(canonical)));
 		if (config::mru) {
 			auto const& paths = *config::mru->Get("Subtitle");
 			for (std::size_t index = 0; index < paths.size(); ++index) {
@@ -611,7 +626,7 @@ class WorkspaceMediaCommands::Impl final {
 	[[nodiscard]] AboutDialog *GetAboutDialog() const { return about.get(); }
 	[[nodiscard]] GuiToolstripButton *GetHelpMenuButton() const { return help_menu; }
 	[[nodiscard]] GuiToolstripButton *GetMenuItem(std::string const& name) const {
-		auto const found = commands.find(name);
+		auto const found = commands.find(CanonicalName(name));
 		return found == commands.end() ? nullptr : found->second.item;
 	}
 	[[nodiscard]] GuiToolstripButton *GetRecentMenuButton(std::string const& type) const { return recent_menus.at(type); }

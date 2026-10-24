@@ -22,6 +22,29 @@ generation are committed. AR commands remain disabled before that first frame,
 so a user's new selection cannot be overwritten by a delayed source reset.
 Failed or cancelled source replacement retains the accepted source mode.
 
+## Shared command compatibility
+
+The exact wx IDs `video/aspect/{default,full,wide,cinematic,custom}` resolve to
+the existing `video/ar/*` command records for execution, enabled/radio queries,
+menu lookup and configured-command labels. They do not add menu copies or
+aspect state. The original Gac command IDs remain supported. Custom retains
+the existing stop-before-dialog and Cancel-without-resume behavior, including
+when the video is detached; the dialog belongs to the workspace command owner.
+The source-opening and modal guards remain those of the existing aspect owner.
+No default hotkeys are changed.
+
+The bounded `gacui_small_commands_smoke` stage
+`SmallCommandsAspectAliasesShareRadioCustomCancelPlaybackAndBusyOwner` checks
+configured shortcuts, all presets and radio state, real Custom Cancel after
+actual drawn-frame playback, detached Custom acceptance, real blocked source
+replacement, and unchanged body/timing/history. This exact stage passed in the
+final combined RelWithDebInfo follow-on run recorded in
+[small-command verification](gacui-main-toolbar.md#small-command-follow-on-verification),
+with the original failed attempts retained. Its `small-commands-aspect.bmp` and
+HTTP request/response evidence are in the same run artifact. The intermediate
+alias-only commit was not independently GUI-tested, and the historical suite
+below is not used to certify these new aliases.
+
 ## Native verification
 
 `gacui_video_aspect_http_smoke` passes using a real Dummy source and native

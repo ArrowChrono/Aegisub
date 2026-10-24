@@ -633,6 +633,7 @@ try {
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-commands' -and $SmallCommands) { @(
         'PASS SmallCommandsToolbarHotkeyAndDynamicMenuPreserveDraftsWithoutMedia',
+        'PASS SmallCommandsAspectAliasesShareRadioCustomCancelPlaybackAndBusyOwner',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-commands') { @(
         'PASS MediaCommandsResolveOneSharedContextAndLiveRemapping',
