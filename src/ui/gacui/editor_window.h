@@ -272,6 +272,8 @@ class EditorWindow {
 	std::unique_ptr<SpellCheckerDialog> spell_checker_dialog;
 	std::unique_ptr<PreferencesDialog> preferences_dialog;
 	void ShowPreferences();
+	std::unique_ptr<SingleChoiceDialog> language_dialog;
+	void ShowLanguage();
 	void ShowSpellChecker();
 	std::unique_ptr<StylingAssistantDialog> styling_assistant_dialog;
 	std::function<StylingAssistantMedia()> styling_media;
@@ -641,6 +643,7 @@ class EditorWindow {
 	void SetVideoResolutionCallback(std::function<std::optional<VideoResolution>()> callback) { video_resolution = std::move(callback); }
 	[[nodiscard]] SpellCheckerDialog *GetSpellCheckerDialog() const { return spell_checker_dialog.get(); }
 	[[nodiscard]] PreferencesDialog *GetPreferencesDialog() const { return preferences_dialog.get(); }
+	[[nodiscard]] SingleChoiceDialog *GetLanguageDialog() const { return language_dialog.get(); }
 	void SetTimingProcessorReferenceCallback(std::function<TimingProcessorReference()> callback) {
 		timing_processor_reference = std::move(callback);
 		RefreshVideoState();

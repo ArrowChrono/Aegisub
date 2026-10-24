@@ -15252,3 +15252,7 @@ msgstr ""
 #: packages/win_installer/fragment_strings.iss:1
 msgid "Update Checker:"
 msgstr ""
+
+#: ../src/ui/gacui/editor_window.cpp
+msgid "Please choose a language. The change will take effect the next time you start Aegisub."
+msgstr ""

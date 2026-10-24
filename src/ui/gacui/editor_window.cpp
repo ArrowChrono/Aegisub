@@ -570,6 +570,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	SetCommandDisplayName("subtitle/select/visible", Tr("Select Visible"));
 	SetCommandDisplayName("grid/tag/cycle_hiding", Tr("Cycle Tag Hiding Mode"));
 	RegisterCommand("app/log", nullptr, [this] { ShowLogViewer(); });
+	RegisterCommand("app/language", nullptr, [this] { ShowLanguage(); });
+	commands.at("app/language").enabled = [] { return config::opt != nullptr; };
+	SetCommandDisplayName("app/language", Tr("Language"));
 	RegisterCommand("tool/font_portability_audit", nullptr, [this] { ShowFontPortabilityAudit(0); });
 	RegisterCommand("tool/font_collector/normalize", nullptr, [this] { ShowFontPortabilityAudit(1); });
 	RegisterCommand("tool/font_variant_audit", nullptr, [this] { ShowFontPortabilityAudit(2); });
@@ -1986,6 +1989,7 @@ EditorWindow::~EditorWindow() {
 	translation_assistant.reset();
 	spell_checker_dialog.reset();
 	preferences_dialog.reset();
+	language_dialog.reset();
 	styling_assistant_dialog.reset();
 	select_lines_dialog.reset();
 	log_viewer_dialog.reset();
@@ -3532,6 +3536,28 @@ void EditorWindow::SetDiscordStatusProvider(std::function<std::string()> provide
 		preferences_dialog->SetDiscordStatusProvider(discord_status_provider);
 }
 
+void EditorWindow::ShowLanguage() {
+	if (!config::opt || CommandsBlocked())
+		return;
+	auto languages = BuildGacuiRuntimeLocaleHost().get_available_languages();
+	auto const& configured = OPT_GET("App/Language")->GetString();
+	auto current = std::ranges::find(languages, configured);
+	if (current == languages.end())
+		current = std::ranges::find(languages, "en_US");
+	agi::SingleChoiceInteractionRequest request;
+	request.title = _("Language");
+	request.message = _("Please choose a language. The change will take effect the next time you start Aegisub.");
+	request.choices = languages;
+	request.default_choice = static_cast<int>(std::distance(languages.begin(), current));
+	request.request_id = "locale_choice.ui_language";
+	language_dialog = std::make_unique<SingleChoiceDialog>(request, [this, languages = std::move(languages)](std::optional<int> selection) {
+		if (selection)
+			OPT_SET("App/Language")->SetString(languages.at(static_cast<std::size_t>(*selection)));
+		NotifyCommandChanged();
+	});
+	language_dialog->Show(window);
+}
+
 void EditorWindow::ShowPreferences() {
 	if (CommandsBlocked())
 		return;
@@ -4666,7 +4692,7 @@ bool EditorWindow::HasBlockingInteraction() const {
 		   (karaoke_copier_dialog && karaoke_copier_dialog->IsOpen()) ||
 		   (translation_assistant && translation_assistant->IsOpen()) || (shift_times_dialog && shift_times_dialog->IsOpen()) ||
 		   (export_dialog && export_dialog->IsOpen()) ||
-		   (preferences_dialog && preferences_dialog->IsOpen()) || (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
+		   (preferences_dialog && preferences_dialog->IsOpen()) || (language_dialog && language_dialog->IsOpen()) || (paste_over_dialog && paste_over_dialog->IsOpen()) || (color_picker_dialog && color_picker_dialog->IsOpen()) ||
 		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (font_portability_audit_dialog && font_portability_audit_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner()) || (attachment_manager_dialog && attachment_manager_dialog->IsOpen());
 }
 

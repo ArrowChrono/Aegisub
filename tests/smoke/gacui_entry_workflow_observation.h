@@ -2,6 +2,9 @@
 #define AEGISUB_GACUI_ENTRY_WORKFLOW_OBSERVATION_H
 
 #include "gacui_entry_grid_observation.h"
+#include "../../src/ui/gacui/single_choice_dialog.h"
+#include "../../src/ui/gacui/localization.h"
+#include <clocale>
 #include "gacui_entry_tools_observation.h"
 #include "gacui_entry_font_resource.h"
 
@@ -117,6 +120,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object input_data, secondary_data;
 	json::Object grid_data;
 	json::Object tools_data;
+	json::Object language_data;
 	bool observe_grid = false;
 	std::string font_action;
 	CompositedVideoFrameImage frame;
@@ -186,6 +190,23 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			tools_data = ObserveEntryTools(workspace.Editor());
 		}
 
+		language_data["configured"] = OPT_GET("App/Language")->GetString();
+		language_data["sdk_locale"] = agi::charset::ConvertW(std::wstring(controls::GetApplication()->GetLocale().GetName().Buffer()));
+		language_data["gettext_cancel"] = TranslationContext::Get().Translate("Cancel");
+		language_data["numeric_locale"] = std::string(std::setlocale(LC_NUMERIC, nullptr));
+		language_data["command_enabled"] = workspace.Editor().QueryCommand("app/language").enabled;
+		json::Object language_dialog;
+		auto *dialog = workspace.Editor().GetLanguageDialog();
+		language_dialog["open"] = dialog && dialog->IsOpen();
+		if (dialog && dialog->IsOpen()) {
+			language_dialog["window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(dialog->GetWindow()->GetNativeWindow()));
+			language_dialog["selected"] = static_cast<json::Integer>(dialog->GetChoices()->GetSelectedItemIndex());
+			json::Array choices;
+			for (vl::vint index = 0; index < dialog->GetChoices()->GetItems().Count(); ++index)
+				choices.emplace_back(agi::charset::ConvertW(std::wstring(dialog->GetChoices()->GetItems().Get(index)->GetText().Buffer())));
+			language_dialog["choices"] = std::move(choices);
+		}
+		language_data["dialog"] = std::move(language_dialog);
 		document_data["path"] = agi::fs::PathToString(document.Path());
 		document_data["revision"] = static_cast<json::Integer>(document.Revision());
 		document_data["committed_revision"] = static_cast<json::Integer>(document.CommittedRevision());
@@ -455,6 +476,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	output << R"(,"font_resource":)";
 	agi::JsonWriter::Write(font_resource.Observe(), output);
 	if (success) {
+		output << R"(,"language":)";
+		agi::JsonWriter::Write(language_data, output);
 		output << R"(,"document":)";
 		agi::JsonWriter::Write(document_data, output);
 		output << R"(,"ass":)";

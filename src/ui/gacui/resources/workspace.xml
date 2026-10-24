@@ -611,6 +611,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                   <MenuBarButton ref.Name="viewMenu" Text-bind="self.Localize(&quot;View&quot;)" Alt="W">
                     <att.SubMenu-set>
                       <MenuItemButton ref.Name="appPreferences" Text-bind="self.Localize(&quot;Options...&quot;)" Alt="O" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="appLanguage" Text-bind="self.Localize(&quot;Language&quot;)" Alt="L" AutoSelection="false"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="gridTagsShow" Text-bind="self.Localize(&quot;Show Tags&quot;)" Alt="T" AutoSelection="false">
                         <Bounds ref.Name="gridTagsShowMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="gridTagsShow.Selected">

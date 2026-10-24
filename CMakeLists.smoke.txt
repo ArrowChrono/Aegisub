@@ -2520,6 +2520,15 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         TIMEOUT 130 RUN_SERIAL TRUE
         LABELS "smoke;gacui;preferences;mru;process;windows"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    add_test(NAME gacui_entry_language_selection_http_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+            -Executable $<TARGET_FILE:AegisubGac>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-language-selection"
+            -Port 8952 -LanguageSelectionWorkflow)
+    set_tests_properties(gacui_entry_language_selection_http_smoke PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 325 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;localization;language;process;windows")
     add_test(NAME gacui_entry_persistence_http_smoke
         COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
             -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"

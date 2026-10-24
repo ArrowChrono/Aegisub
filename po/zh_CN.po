@@ -15850,3 +15850,7 @@ msgstr "自动更新："
 
 #~ msgid "{} matches were replaced."
 #~ msgstr "已替换 {} 项匹配。"
+
+#: ../src/ui/gacui/editor_window.cpp
+msgid "Please choose a language. The change will take effect the next time you start Aegisub."
+msgstr "请选择语言。更改将在下次启动 Aegisub 时生效。"

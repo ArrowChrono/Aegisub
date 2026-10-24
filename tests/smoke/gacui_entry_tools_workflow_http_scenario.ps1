@@ -1,3 +1,4 @@
+. (Join-Path $PSScriptRoot 'gacui_entry_native_window.ps1')
 $script:toolsSequence=0
 $script:toolsInputSequence=0
 $script:toolsIdentity=$null
@@ -31,28 +32,19 @@ function Tools-Wait([string]$Id,[scriptblock]$Condition) {
     } while($true)
 }
 function Tools-Native($Sample,$Window,[long]$ExpectedHwnd=0) {
-    if('native_windows' -cnotin $Sample.state.tools.PSObject.Properties.Name) {throw 'Fresh tools observation omitted its actual native-window identity map.'}
-    $mapped=@($Sample.state.tools.native_windows|Where-Object window_id -CEQ $Window.windowId)
-    if($mapped.Count -ne 1) {throw 'Controls tools window does not identify exactly one actual native-window mapping in this observation.'}
-    foreach($field in 'window_id','hwnd','process_id','visible','enabled') {if($field -cnotin $mapped[0].PSObject.Properties.Name) {throw ('Native tools identity mapping omitted a required field: '+$field)}}
-    if(($mapped[0].hwnd -isnot [int] -and $mapped[0].hwnd -isnot [long]) -or $mapped[0].hwnd -le 0 -or $mapped[0].process_id -ne $session.Process.Id -or
-        $mapped[0].visible -isnot [bool] -or !$mapped[0].visible -or $mapped[0].enabled -isnot [bool] -or !$mapped[0].enabled) {throw 'Mapped tools window is not an actual enabled visible current-process native window.'}
-    $hwnd=$session.ValidateOwnedWindow([long]$mapped[0].hwnd)
-    if($hwnd -ne $mapped[0].hwnd) {throw 'Owned-desktop validation changed the mapped tools native-window identity.'}
-    if($ExpectedHwnd -and $hwnd -ne $ExpectedHwnd) {throw 'Controls/native tools identity differs from the current read-only publication.'}
-    $inventory=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
-    $native=@($inventory|Where-Object {$_.Handle -eq $hwnd -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Enabled})
-    if($native.Count -ne 1) {throw 'Tools input requires one visible enabled current-process native window.'}
-    $current=$native[0];$visited=@{};$chain=@()
+    $proof=Entry-NativeWindow $Sample $Window;$hwnd=$proof.hwnd
+    if(!$proof.window.Enabled){throw 'Tools input requires one visible enabled current-process native window.'}
+    if($ExpectedHwnd -and $hwnd -ne $ExpectedHwnd){throw 'Controls/native tools identity differs from the current read-only publication.'}
+    $inventory=$proof.inventory;$current=$proof.window;$visited=@{};$chain=@()
     do {
-        if($visited.ContainsKey([string]$current.Handle) -or $chain.Count -ge $inventory.Count) {throw 'Tools native owner chain contains a cycle.'}
+        if($visited.ContainsKey([string]$current.Handle) -or $chain.Count -ge $inventory.Count){throw 'Tools native owner chain contains a cycle.'}
         $visited[[string]$current.Handle]=$true;$chain+=$current
-        if($current.Handle -eq $Sample.state.hwnd) {break}
+        if($current.Handle -eq $Sample.state.hwnd){break}
         $parents=@($inventory|Where-Object {$_.Handle -eq $current.Owner -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Enabled})
-        if($parents.Count -ne 1) {throw 'Modeless tools window does not reach its enabled original native owner.'}
+        if($parents.Count -ne 1){throw 'Modeless tools window does not reach its enabled original native owner.'}
         $current=$parents[0]
     } while($true)
-    return [pscustomobject]@{hwnd=$hwnd;mapping=$mapped[0];client=$session.OwnedClientBounds($hwnd);dpi=$session.OwnedWindowDpi($hwnd);owners=$chain}
+    return [pscustomobject]@{hwnd=$hwnd;mapping=$proof.mapping;client=$proof.client;dpi=$proof.dpi;owners=$chain}
 }
 function Tools-Geometry($Sample,$Target,[long]$ExpectedHwnd=0) {
     $proof=Tools-Native $Sample $Target.window $ExpectedHwnd;$b=$Target.node.bounds
