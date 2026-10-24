@@ -18,8 +18,9 @@ was performed, and there is no remaining authorization for another GUI run.
 During the recorded acceptance runs, this branch did not modify or merge the
 separate Close/Exit work; the runs used independent worktrees/build directories
 and serialized GUI/native slots. Later merge `f30af471a` joined this accepted
-branch and Close/Exit on `exp-probe-gac`. That merge adds no runtime result for
-their new combination; see ACCEPT-05 in the [current ledger](gacui-migration-ledger.md#acceptance-and-release-obligations).
+branch and Close/Exit on `exp-probe-gac`. The merge itself added no runtime
+result for their combination; the later bounded A2 and Final results are recorded
+below and in ACCEPT-05 in the [current ledger](gacui-migration-ledger.md#acceptance-and-release-obligations).
 Original run/failure evidence and worktree ownership remain historical records.
 
 ## Atomic feature history
@@ -180,8 +181,8 @@ The defined same-profile restart/continued-edit workflow is now accepted within
 this configuration. That does not add feature scope or accept other compositions.
 Merge `f30af471a` has reconciled this branch with the independently accepted
 [Close/Exit lifecycle](gacui-close-exit-lifecycle.md). Both implementations are
-now present; the merged-tree runtime combination is still ACCEPT-05 in the
-[current ledger](gacui-migration-ledger.md#acceptance-and-release-obligations).
+now present; the bounded merged-tree runtime combination passed under ACCEPT-05
+in the [current ledger](gacui-migration-ledger.md#acceptance-and-release-obligations).
 Do not schedule the delivered daily affordances or Close/Exit commands again.
 
 ### Post-merge composition: A2
@@ -196,9 +197,25 @@ SDK-illegal Escape value; its PowerShell-only correction was reviewed. Final2
 stopped after 25.60 seconds because a fixture Ctrl+Alt shortcut was queued but
 not dispatched under the existing AltGr/native-input guard introduced by
 `dd245b37ac`. This is a fixture/input failure, not a B/C product failure; the
-product guard remains unchanged. Final's successful View popup does not validate
-A2's separate invalid popup HWND proof. The complete merged-tree gate remains
-open. See the [Final result](gacui-final-integration.md) and
+product guard remains unchanged.
+
+A separately authorized single follow-up passed on Windows x64
+RelWithDebInfo / 120 DPI: CTest 39.70 seconds, worker 38,036 ms, supervisor
+39,154 ms; all 13 exact ordered markers completed, and both process IDs
+103312 → 21464 exited normally with code 0. The two lifetimes used the same
+profile and document without reseeding. Independent readback confirmed 420
+original HTTP responses (300 strict UTF-8 complete JSON and 120 exact Queued
+responses), the 134,946-byte PCM export against the selected source range and
+independent sample formula, byte-identical saved/restarted ASS files, and the
+continued edit. Three original captures were reviewed; cleanup confirmed no
+owned process, worker or port 8932 listener remained.
+
+This bounded pass closes ACCEPT-05 for the tested configuration. It is separate
+from A2's invalid popup HWND/client/DPI proof; Final's View popup does not repair
+or retroactively validate that earlier proof. Independent review cross-checked
+the new Actor/Effect/File popup identities, owners, native clients, raw Controls
+and fresh input receipts. No broader platform or exhaustive-DPI acceptance is
+claimed. See the [Final result](gacui-final-integration.md) and
 [ACCEPT-05](gacui-migration-ledger.md#acceptance-and-release-obligations).
 
 No claims are made for Linux/macOS, real IME/physical keyboard, exhaustive DPI or

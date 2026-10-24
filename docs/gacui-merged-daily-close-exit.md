@@ -221,9 +221,10 @@ composition must use the existing observation's real opaque-ID-to-HWND mapping
 and validate the actual owned popup before input. Any later successful final
 run is separate evidence and must not rewrite A2 as having performed that check.
 
-The later B/C-integrated [Final composition](gacui-final-integration.md) used
-both of its allowed calls but failed in the new initial toolbar fixture before
-completing any stage. Its early View-popup observation does not replace the
-missing historical Actor/Effect/File popup proof. ACCEPT-05 therefore remains
-open; the separately successful B/C scenarios and integrated build/C++ gates
-do not close this combined-workflow obligation.
+The later B/C-integrated [Final composition](gacui-final-integration.md) failed
+both original calls in its new initial toolbar fixture before completing any
+stage. A separately authorized single follow-up then passed all thirteen stages
+and two normal lifetimes, including actual current popup-native mapping. That
+new result closes the bounded merged-tree ACCEPT-05 obligation for its tested
+version and configuration. It does not replace the missing historical
+Actor/Effect/File popup proof or rewrite either original Final failure.

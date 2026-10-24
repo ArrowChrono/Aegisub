@@ -2,6 +2,7 @@
 
 #include "../../src/ui/gacui/editor_window.h"
 #include "../../src/ui/gacui/preferences_dialog.h"
+#include "../../src/ui/gacui/workspace_layout.h"
 #include "../../src/ui/gacui/workspace_media_commands.h"
 #include "../../src/ui/gacui/subtitle_grid.h"
 #include "../../src/ass_dialogue.h"
@@ -327,6 +328,50 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	preferences_data["open"] = preferences_open;
 	preferences_data["apply_enabled"] = preferences_open && preferences->GetControl("apply")->GetEnabled();
 	result["preferences"] = std::move(preferences_data);
+	WorkspaceLayout *layout = nullptr;
+	for (controls::GuiControl *control = media_commands.GetMenuButton(false); control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	if (!layout)
+		throw std::runtime_error("The real entry observer has no workspace layout owner");
+	json::Object integrated;
+	auto *toolbar = layout->GetToolbarMount();
+	integrated["toolbar_id"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(toolbar));
+	integrated["toolbar_visible"] = toolbar->GetVisible();
+	integrated["toolbar_option"] = OPT_GET("App/Show Toolbar")->GetBool();
+	json::Object integrated_commands;
+	for (auto const *name : {"app/toggle/toolbar", "video/aspect/default", "video/aspect/full", "video/aspect/wide", "video/aspect/cinematic", "video/aspect/custom",
+							 "video/ar/default", "video/ar/full", "video/ar/wide", "video/ar/cinematic", "video/ar/custom", "video/tool/drag", "video/tool/clip", "video/tool/cross"}) {
+		auto const state = media_commands.QueryCommand(name);
+		auto *item = media_commands.GetMenuItem(name);
+		json::Object command;
+		command["exists"] = state.exists;
+		command["enabled"] = state.enabled;
+		command["checked"] = state.checked;
+		command["item_id"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(item));
+		command["label"] = item ? text(item->GetText()) : std::string{};
+		command["native_enabled"] = item ? json::UnknownElement(item->GetEnabled()) : json::UnknownElement(json::Null());
+		command["native_selected"] = item ? json::UnknownElement(item->GetSelected()) : json::UnknownElement(json::Null());
+		integrated_commands[name] = std::move(command);
+	}
+	integrated["commands"] = std::move(integrated_commands);
+	json::Array visual_tools;
+	for (auto *button : layout->GetVideoPanelView().visual_tools) {
+		auto *composition = button->GetBoundsComposition();
+		auto *host = button->GetRelatedControlHost();
+		json::Object tool;
+		tool["bounds"] = bounds(composition->GetGlobalBounds());
+		tool["visible"] = composition->GetEventuallyVisible();
+		tool["enabled"] = button->GetVisuallyEnabled();
+		tool["selected"] = button->GetSelected();
+		tool["window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(host ? host->GetNativeWindow() : nullptr));
+		json::Array ancestors;
+		for (auto *parent = composition->GetParent(); parent; parent = parent->GetParent())
+			ancestors.emplace_back(bounds(parent->GetGlobalBounds()));
+		tool["ancestors"] = std::move(ancestors);
+		visual_tools.emplace_back(std::move(tool));
+	}
+	integrated["visual_tools"] = std::move(visual_tools);
+	result["integrated"] = std::move(integrated);
 	json::Object fields;
 	auto field = [&](char const *name, controls::GuiControl *control) {
 		json::Object value;

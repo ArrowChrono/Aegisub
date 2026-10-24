@@ -385,6 +385,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		video_data["current_frame_drawn"] = current_frame_drawn;
 		video_data["visual_pending"] = video.DebugVisualInteractionPending();
 		video_data["visual_mode"] = static_cast<int>(video.GetVisualTool());
+		video_data["aspect_mode"] = static_cast<int>(video.GetAspectMode());
+		video_data["aspect_ratio"] = video.GetAspectRatio();
 		video_data["frame_number"] = surface.frame_number;
 		video_data["upload_revision"] = static_cast<json::Integer>(surface.upload_revision);
 		video_data["drawn_revision"] = static_cast<json::Integer>(surface.drawn_revision);

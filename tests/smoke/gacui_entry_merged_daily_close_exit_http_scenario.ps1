@@ -41,21 +41,32 @@ function MergedDaily-PendingPreferences($Before) {
     return $cancelled
 }
 function MergedDaily-FileMenu([ValidateSet('Close','Exit')][string]$Item,[string]$Id,[switch]$ExitsProcess) {
+    $before=Grid-Observe ($Id+'-before-menu');MergedDaily-Commands $before $true
     Entry-Click 'File'
-    $tree=Entry-Wait {param($t) @(foreach($popup in $t.Popups){Entry-Nodes $popup|Where-Object {(Entry-NodeText $_.node) -ceq $Item}}).Count -eq 1}
-    $target=@(foreach($popup in $tree.Popups){Entry-Nodes $popup|Where-Object {(Entry-NodeText $_.node) -ceq $Item}})[0]
-    Entry-CaptureImage $Id $tree -NativeWindow $target.window
+    $identity=@{owner=$before.state.window_id;window=$null;hwnd=$null;native=$null};$deadline=[Diagnostics.Stopwatch]::StartNew();$target=$null
+    do {
+        Check-Process
+        if($deadline.ElapsedMilliseconds -ge 5000){break}
+        $snapshot=Grid-Observe ($Id+'-menu-ready')
+        if($deadline.ElapsedMilliseconds -ge 5000){break}
+        $target=Daily-Candidate $snapshot $Item $identity
+        if($target){break}
+        Start-Sleep -Milliseconds 40
+    } while($deadline.ElapsedMilliseconds -lt 5000)
+    if(!$target -or $deadline.ElapsedMilliseconds -ge 5000){throw [TimeoutException]::new('File popup did not complete its original five-second native layout deadline.')}
+    Entry-CaptureImage $Id $snapshot.tree -NativeWindow $target.window
+    Check-Process
+    if($deadline.ElapsedMilliseconds -ge 5000){throw [TimeoutException]::new('File popup capture exceeded its original input deadline.')}
     $snapshot=Grid-Observe ($Id+'-menu');MergedDaily-Commands $snapshot $true
-    $targets=@(foreach($popup in $snapshot.tree.Popups){Entry-Nodes $popup|Where-Object {(Entry-NodeText $_.node) -ceq $Item}})
-    if($targets.Count -ne 1 -or $targets[0].window.windowId -cne $target.window.windowId){throw 'File popup identity changed before command input.'}
-    $target=$targets[0]
-    if(!(Entry-Visible $target.node $target.window)){throw 'File command label is clipped by its actual popup.'}
-    foreach($ancestor in $target.ancestors){if(!(Entry-Visible $target.node ([pscustomobject]@{bounds=$ancestor.bounds}))){throw 'File command label is clipped by an ancestor.'}}
-    $handle=$session.ValidateEntryWindow([string]$target.window.windowId);$clientBounds=$session.OwnedClientBounds($handle);$dpi=$session.OwnedWindowDpi($handle);$b=$target.node.bounds
-    if($dpi -le 0 -or $b.x1 -lt 0 -or $b.y1 -lt 0 -or [long]$b.x2*$dpi -gt [long]$clientBounds.Right*96 -or [long]$b.y2*$dpi -gt [long]$clientBounds.Bottom*96){throw 'File command target is outside its owned native popup allocation.'}
+    if($deadline.ElapsedMilliseconds -ge 5000){throw [TimeoutException]::new('File popup observation exceeded its original input deadline.')}
+    $target=Daily-Candidate $snapshot $Item $identity
+    if(!$target){throw 'File popup lost its complete native allocation after capture.'}
+    $native=$identity.native;$handle=$native.hwnd;$clientBounds=$native.client;$dpi=$native.dpi;$b=$target.node.bounds
     $command=if($Item -ceq 'Close'){'subtitle/close'}else{'app/exit'}
     if($snapshot.state.grid.close_commands.$command.cached_enabled -isnot [bool] -or !$snapshot.state.grid.close_commands.$command.cached_enabled){throw 'Rendered File popup has a disabled command item.'}
-    [ordered]@{id=$Id;command=$command;process_id=$session.Process.Id;owner=$snapshot.state.hwnd;window_id=$target.window.windowId;hwnd=$handle;target=$b;ancestors=@($target.ancestors|ForEach-Object bounds);dpi=$dpi;native_client=$clientBounds;controls_sequence=$sequence;input_sequence=$sequence+1}|ConvertTo-Json -Depth 8|Set-Content (Join-Path $outputPath ($Id+'-menu.json')) -Encoding utf8NoBOM
+    [ordered]@{id=$Id;command=$command;process_id=$session.Process.Id;owner=$snapshot.state.hwnd;window_id=$target.window.windowId;hwnd=$handle;native_mapping=$native.mapping;owner_chain=$native.owner_chain;target=$b;ancestors=@($target.ancestors|ForEach-Object bounds);dpi=$dpi;native_client=$clientBounds;observation_sequence=$snapshot.state.sequence;controls_sequence=$sequence;input_sequence=$sequence+1;ready_elapsed_ms=$deadline.ElapsedMilliseconds}|ConvertTo-Json -Depth 10|Set-Content (Join-Path $outputPath ($Id+'-menu.json')) -Encoding utf8NoBOM
+    Check-Process
+    if($deadline.ElapsedMilliseconds -ge 5000){throw [TimeoutException]::new('File popup target exceeded its original input deadline.')}
     try {Entry-ClickTarget $target}
     catch {
         $failure=$_;$remaining=$workerTimeout*1000-$watch.ElapsedMilliseconds
@@ -108,9 +119,9 @@ function MergedDaily-Stop([ValidateSet('Close','Exit')][string]$Item) {
     MainMaximized-Config ($phase+'-closed') $true;MergedDaily-Colors
     if((Entry-Config).Subtitle.Grid.'Font Size' -ne 10){throw 'Cancelled Preferences font value was persisted at normal exit.'}
 }
-function Assert-MergedDailyReport($Report,[string]$Directory) {
-    if(($Report.assertions -join "`n") -cne ($script:mergedDailyCases -join "`n") -or $Report.scenario -cne 'real-entry-merged-daily-close-exit'){throw 'Merged daily report lacks its exact ordered combined workflow markers.'}
-    Assert-DailyReport $Report $Directory 'real-entry-merged-daily-close-exit' $script:mergedDailyCases
+function Assert-MergedDailyReport($Report,[string]$Directory,[string]$Scenario='real-entry-merged-daily-close-exit',[string[]]$Cases=$script:mergedDailyCases) {
+    if(($Report.assertions -join "`n") -cne ($Cases -join "`n") -or $Report.scenario -cne $Scenario){throw 'Merged daily report lacks its exact ordered combined workflow markers.'}
+    Assert-DailyReport $Report $Directory $Scenario $Cases
     foreach($phase in @(@('daily-edit','close'),@('daily-restart','exit'))) {
         $exit=Get-Content -LiteralPath (Join-Path $Directory ('merged-'+$phase[0]+'-'+$phase[1]+'-exit.json')) -Raw|ConvertFrom-Json
         $launch=@($Report.launches|Where-Object phase -CEQ $phase[0])

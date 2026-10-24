@@ -11,6 +11,7 @@
 ## 输入与完成
 
 - Controls 取树与 IO 执行依赖 UI 线程推进，但 IO 的 HTTP Queued 应答可先返回。Queued 只表示排队，Controls 返回也不等于动作／作业完成；按专题不变量等待真实发布，不能读旧文件证明 UI 存活。
+- SDK 的 IO 键名／modifier 语法与应用 dispatcher 是否受理是两层契约。配置快捷键前核对完整有效 seed、迁移和各 context/fallback 的冲突，以及文本、timing、菜单和控件的提前消费路径；合法键名或 Queued 不证明命令可达。Gac 的 Ctrl+Alt/OS 保留给 native 输入，不为 fixture 绕过 AltGr 边界。
 - fixture 的嵌套等待须允许服务 UI 回调执行；主队列可含合法焦点和异常转发任务，队列个数／清空不代表 loader 完成。场景内输入、观察、作业等待共享不可重置截止时间；失败清理另守有限 cleanup deadline，不延长业务验收。
 - 命中层、焦点 composition 和文本 owner 分开核对；纯观察层 mouse-transparent。菜单续键发给建立 Alt 导航状态的 owner listener，不因 popup 可见就改发 popup listener。
 - IO 命令不保证与 Windows 消息序列等价，例如官方双击在 Up 前还有 held Move。需要静止双击时先做同窗口／文本／坐标的有界对照，不以偏移或改选区求绿。
@@ -19,6 +20,7 @@
 ## 呈现与几何
 
 - 用同一实际窗口的新鲜 Controls 建 targets，验证 allocation、祖先裁剪和 native client 包含；Resize、重挂或 modal 返回后重新取树。正尺寸／EventuallyVisible 不等于可操作。
+- Controls opaque window ID、框架 native identity 与 OS HWND 是不同身份域；通过同轮观测映射，再由当前 session 核对 live/PID/owner 与实际 client/DPI。不能因标识可转为数字就当作 HWND，也不能用返回 main HWND 的 helper 为 popup 作 containment 证明。
 - 读取、上传、绘制、布局和持续播放采样是不同边界；关联本轮 source/frame/draw 身份与单调性。初始 current-frame acceptance 不要求后续捕获永远停在旧 target，loaded／drawn 也不证明布局 settled。
 - 标签数据、BMP 结构和颜色集合不证明可读像素或语法角色映射；按场景检查实际可见内容与代表性图像。
 

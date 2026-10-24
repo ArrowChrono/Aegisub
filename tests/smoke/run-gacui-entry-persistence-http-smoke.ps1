@@ -1,7 +1,8 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[switch]$IntegratedCommands,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
+if($IntegratedCommands -and !$MergedDailyCloseExitWorkflow){throw 'IntegratedCommands requires the merged daily Close/Exit workflow.'}
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
@@ -501,6 +502,7 @@ if(!$Worker) {
     if($MainMaximizedWorkflow) {$start.ArgumentList.Add('-MainMaximizedWorkflow')}
     if($DailyWorkflow) {$start.ArgumentList.Add('-DailyWorkflow')}
     if($MergedDailyCloseExitWorkflow) {$start.ArgumentList.Add('-MergedDailyCloseExitWorkflow')}
+    if($IntegratedCommands) {$start.ArgumentList.Add('-IntegratedCommands')}
     if($LanguageSelectionWorkflow) {$start.ArgumentList.Add('-LanguageSelectionWorkflow')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
@@ -536,7 +538,10 @@ if(!$Worker) {
         . (Join-Path $repo 'tests/smoke/gacui_entry_daily_workflow_http_scenario.ps1')
         if($MergedDailyCloseExitWorkflow) {
             . (Join-Path $repo 'tests/smoke/gacui_entry_merged_daily_close_exit_http_scenario.ps1')
-            Assert-MergedDailyReport $report $RunDirectory
+            if($IntegratedCommands) {
+                . (Join-Path $repo 'tests/smoke/gacui_entry_final_integration_http_scenario.ps1')
+                Assert-IntegratedReport $report $RunDirectory
+            } else {Assert-MergedDailyReport $report $RunDirectory}
         } else {Assert-DailyReport $report $RunDirectory}
     }
     if($MainMaximizedWorkflow) {
@@ -1563,13 +1568,19 @@ if($MainMaximizedWorkflow) {
     $result.scenario='real-entry-main-maximized'
 }
 if($DailyWorkflow -or $MergedDailyCloseExitWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_native_window.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_grid_workflow_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_main_maximized_http_scenario.ps1')
+    if($IntegratedCommands){. (Join-Path $repo 'tests/smoke/gacui_entry_language_selection_http_scenario.ps1')}
     . (Join-Path $repo 'tests/smoke/gacui_entry_daily_workflow_http_scenario.ps1')
     $result.scenario='real-entry-daily-workflow'
     if($MergedDailyCloseExitWorkflow) {
         . (Join-Path $repo 'tests/smoke/gacui_entry_merged_daily_close_exit_http_scenario.ps1')
         $result.scenario='real-entry-merged-daily-close-exit'
+        if($IntegratedCommands) {
+            . (Join-Path $repo 'tests/smoke/gacui_entry_final_integration_http_scenario.ps1')
+            $result.scenario='real-entry-final-integration'
+        }
     }
 }
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
@@ -1596,6 +1607,12 @@ finally {
         $result.status='failed';$result.normal_exit=$false;$result.failures+='Language final artifact staging exceeded the original whole-run deadline.'
         $result | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
         throw [TimeoutException]::new('Language final artifact staging exceeded the original whole-run deadline.')
+    }
+    if($IntegratedCommands -and $result.status -ceq 'passed' -and $watch.ElapsedMilliseconds -ge $workerTimeout*1000) {
+        $result.status='failed';$result.failures+='Final integration exceeded its original deadline while writing the report.'
+        $result.elapsed_ms=$watch.ElapsedMilliseconds
+        $result|ConvertTo-Json -Depth 20|Set-Content (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
+        throw [TimeoutException]::new('Final integration exceeded its original whole-run deadline.')
     }
     if($cleanupFailure) {throw $cleanupFailure}
 }
