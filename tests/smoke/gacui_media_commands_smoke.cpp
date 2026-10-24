@@ -30,6 +30,7 @@
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/workspace_window.h"
 #include "ui_timer.h"
+#include "visual_tool_drag_snapshot.h"
 
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/dispatch.h>
@@ -562,6 +563,7 @@ class MediaSmoke {
 	void WaitStart(std::size_t count, std::pair<int64_t, int64_t> range, Clock::time_point deadline = Clock::now() + std::chrono::seconds(15));
 	void ToolbarCommand(Clock::time_point deadline);
 	void AspectAliases(Clock::time_point deadline);
+	void VisualToolCommands(Clock::time_point deadline);
 	void ContextAndRemapping();
 	void FocusAndText();
 	void VideoSeekFocus();
@@ -5355,6 +5357,159 @@ void MediaSmoke::AspectAliases(Clock::time_point deadline) {
 	Pass("SmallCommandsAspectAliasesShareRadioCustomCancelPlaybackAndBusyOwner");
 }
 
+void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
+	Reset(false, false, true);
+	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("video/tool/drag", agi::hotkey::Combo("GacUI", "video/tool/drag", "F6"));
+	map.emplace("video/tool/clip", agi::hotkey::Combo("GacUI", "video/tool/clip", "F7"));
+	hotkeys->SetHotkeyMap(map);
+	for (auto const *name : {"video/tool/drag", "video/tool/clip"})
+		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled, "Visual command is missing or enabled without video");
+	Require(!Commands().QueryCommand("video/tool/cross").exists && !Commands().Execute("video/tool/cross"), "Cross acquired an unproven None mapping");
+	OpenVideo(deadline);
+	WorkspaceLayout *layout = nullptr;
+	for (GuiControl *control = Commands().GetViewMenuButton(); control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	Require(layout, "Visual command fixture has no actual XML owner");
+	auto const panel = layout->GetVideoPanelView();
+	auto verify = [&](VideoVisualTool mode) {
+		Require(Video().GetVisualTool() == mode && panel.visual_tools.at(static_cast<std::size_t>(mode))->GetSelected() &&
+					Commands().QueryCommand("video/tool/drag").checked == (mode == VideoVisualTool::Drag) &&
+					Commands().QueryCommand("video/tool/clip").checked == (mode == VideoVisualTool::RectClip) && Clock::now() < deadline,
+				"Visual command radio query and actual rail disagree with their existing tool owner");
+	};
+	Draft();
+	auto const draft_state = State();
+	Key(L"!KeyPress:F6");
+	verify(VideoVisualTool::Drag);
+	CheckDraft(draft_state);
+	Key(L"!KeyPress:F7");
+	verify(VideoVisualTool::RectClip);
+	CheckDraft(draft_state);
+	HttpCommand("app/display/subs");
+	Require(!Commands().QueryCommand("video/tool/drag").enabled && Commands().Execute("video/tool/drag"), "Hidden video permitted visual tool selection");
+	verify(VideoVisualTool::RectClip);
+	HttpCommand("app/display/video_subs");
+	EditorLeaf("edit/line/paste/over");
+	auto *modal = Editor().GetPasteOverDialog();
+	Require(modal && modal->IsOpen() && !Commands().QueryCommand("video/tool/drag").enabled && Commands().Execute("video/tool/drag"),
+			"Visual command bypassed its editor modal authority");
+	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
+	DrainClose(*modal->GetWindow());
+	queue.Flush();
+	verify(VideoVisualTool::RectClip);
+	CheckDraft(draft_state);
+	HttpCommand("gacui/edit/discard");
+	HttpText(Editor().GetTextEditor(), LR"({\alpha&HFF&\pos(16,16)}preview command)");
+	Require(!Editor().HasDraft() && Editor().CanVisualEditInput(), "Visual preview fixture retained an unapplied edit");
+	Video().SetZoom(4.0);
+	Video().Seek(3);
+	WaitFrame(3, deadline);
+	Key(L"!KeyPress:F6");
+	auto tick = [&] {
+		Require(Clock::now() < deadline, "Visual interaction exceeded the original total deadline");
+		queue.Flush();
+		smoke::FlushOwnedWindowTasks(*window, smoke::RequireIsolatedKeyDesktop, deadline);
+		window->ForceCalculateSizeImmediately();
+		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	};
+	auto until = [&](auto predicate) {
+		while (!predicate()) {
+			tick();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	};
+	until([&] {
+		auto const surface = Video().DebugSurfaceSnapshot();
+		return Video().IsCurrentFrameDrawn() && surface.drawn_revision == surface.upload_revision &&
+			   dynamic_cast<VisualToolDragSnapshot const *>(surface.drawn_visual_tool_snapshot.get());
+	});
+	auto const before = State();
+	auto const original_text = document.ActiveText();
+	auto const committed = document.CommittedRevision();
+	auto const source = Video().Snapshot().source_generation;
+	auto const before_surface = Video().DebugSurfaceSnapshot();
+	auto const *drag = dynamic_cast<VisualToolDragSnapshot const *>(before_surface.drawn_visual_tool_snapshot.get());
+	Require(drag && drag->features.size() == 1 && drag->features.front().line_id == before.id,
+			"Visual preview did not draw exactly the active line's position handle");
+	auto *display = Video().GetDisplayComposition();
+	auto const bounds = display->GetGlobalBounds();
+	auto const feature = drag->features.front().pos;
+	Point const start{bounds.x1 + static_cast<vl::vint>(std::lround(feature.X())), bounds.y1 + static_cast<vl::vint>(std::lround(feature.Y()))};
+	Point const end{start.x + 16, start.y + 8};
+	auto const native_client = window->GetNativeWindow()->GetClientSize();
+	for (auto const point : {start, end}) {
+		auto const native_point = window->GetNativeWindow()->Convert(point);
+		Require(native_point.x.value >= 0 && native_point.y.value >= 0 && native_point.x.value < native_client.x.value && native_point.y.value < native_client.y.value,
+				"Visual input point is outside its actual native owner");
+		for (GuiGraphicsComposition *ancestor = display; ancestor; ancestor = ancestor->GetParent()) {
+			auto const area = ancestor->GetGlobalBounds();
+			Require(point.x >= area.x1 && point.y >= area.y1 && point.x < area.x2 && point.y < area.y2, "Visual input point is clipped by its actual ancestor");
+		}
+	}
+	Point delivered;
+	auto *receiver = display->GetEventReceiver();
+	auto moved = receiver->mouseMove.AttachLambda([&](auto *, GuiMouseEventArgs& args) { delivered = {args.x, args.y}; });
+	auto remove_observer = agi::make_scope_exit([&] { receiver->mouseMove.Detach(moved); });
+	auto mouse = [&](wchar_t const *action, Point point) { HttpInput(*window, vl::WString(action), display, Point(point.x - bounds.x1, point.y - bounds.y1)); };
+	mouse(L"!MouseMove:", start);
+	until([&] {
+		auto const surface = Video().DebugSurfaceSnapshot();
+		return surface.drawn_revision == surface.upload_revision && surface.drawn_visual_tool_snapshot &&
+			   surface.drawn_visual_tool_snapshot->HitTest(Vector2D(static_cast<float>(delivered.x), static_cast<float>(delivered.y))).has_value();
+	});
+	mouse(L"!LeftDown:", start);
+	Require(window->GetNativeWindow()->IsCapturing() && Video().DebugVisualInteractionPending(), "Visual command fixture did not start a real captured preview");
+	auto const accepted_before_preview = Video().DebugAcceptedFrameCount();
+	mouse(L"!MouseMove:", end);
+	until([&] {
+		auto const surface = Video().DebugSurfaceSnapshot();
+		return surface.drawn_revision == surface.upload_revision && surface.drawn_visual_tool_snapshot != before_surface.drawn_visual_tool_snapshot &&
+			   Video().DebugAcceptedFrameCount() > accepted_before_preview && Video().IsCurrentFrameDrawn();
+	});
+	Require(State() == before && document.CommittedRevision() == committed && Video().DebugVisualInteractionPending(),
+			"Unreleased visual preview changed the committed subtitle owner");
+	Key(L"!KeyPress:F7");
+	Require(Video().GetVisualTool() == VideoVisualTool::RectClip && !window->GetNativeWindow()->IsCapturing() &&
+				!Video().DebugVisualInteractionPending() && document.CommittedRevision() == committed + 1 && document.ActiveText() != original_text,
+			"Tool-switch shortcut did not finalize and release its preview before pointer-up");
+	auto const switched_text = document.ActiveText();
+	mouse(L"!LeftUp:", end);
+	Require(document.CommittedRevision() == committed + 1 && document.ActiveText() == switched_text,
+			"Retired pointer-up added a second commit after the tool-switch transaction");
+	verify(VideoVisualTool::RectClip);
+	until([&] { return !Video().DebugVisualInteractionPending() && Video().IsCurrentFrameDrawn(); });
+	auto const changed_text = document.ActiveText();
+	Require(!window->GetNativeWindow()->IsCapturing() && changed_text != original_text && changed_text.find("\\pos(") != std::string::npos &&
+				changed_text.ends_with("}preview command") && document.ActiveLine()->Start.GetMillisecond() == before.start && document.ActiveLine()->End.GetMillisecond() == before.end &&
+				document.SelectedRows() == before.selected && document.ActiveRow() == before.active && Video().Snapshot().source_generation == source &&
+				Video().Snapshot().displayed_frame == 3 && !Editor().HasDraft(),
+			"Configured tool switch lost preview commit, timing, source or capture ownership");
+	EditorLeaf("edit/undo");
+	Require(document.ActiveText() == original_text, "Tool-switch preview did not commit exactly one undo transaction");
+	EditorLeaf("edit/redo");
+	Require(document.ActiveText() == changed_text, "Tool-switch preview did not retain its exact redo value");
+	HttpCommand("video/detach");
+	auto *detached = workspace->GetDetachedVideoWindow();
+	Require(detached && detached->GetOpening(), "Visual command detached host was not opened");
+	HttpInput(*detached, L"!KeyPress:F6");
+	verify(VideoVisualTool::Drag);
+	HttpCommand("video/detach");
+	dialogs->path = "pending.video";
+	HttpCommand("video/open");
+	open_gate->WaitEntered(deadline);
+	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
+	Require(!Commands().QueryCommand("video/tool/clip").enabled && Commands().Execute("video/tool/clip") && Video().GetVisualTool() == VideoVisualTool::Drag,
+			"Visual command bypassed the actual pending-source owner");
+	HttpCommand("gacui/video/cancel-open");
+	open_gate->Release();
+	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
+	verify(VideoVisualTool::Drag);
+	smoke::CaptureWindow(*window, "small-commands-visual.bmp");
+	Require(Clock::now() < deadline, "Visual artifact exceeded the original total deadline");
+	Pass("SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce");
+}
+
 void MediaSmoke::Run() {
 	Require(static_cast<bool>(report), "Cannot create media-command smoke report");
 	smoke::RequireIsolatedKeyDesktop();
@@ -5435,6 +5590,8 @@ void MediaSmoke::Run() {
 				ToolbarCommand(deadline);
 				phase = "small commands aspect aliases";
 				AspectAliases(deadline);
+				phase = "small commands visual tools";
+				VisualToolCommands(deadline);
 				StopHttp(deadline, driver);
 				Require(Clock::now() < deadline, "Small command stages exceeded the original total deadline");
 			}

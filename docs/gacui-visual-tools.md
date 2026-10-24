@@ -14,6 +14,43 @@ editing helpers. The host retains selection, pointer capture, preview scheduling
 toolbar state, and document-history ownership. The shared editing code owns the
 drag and rectangular-clip interaction rules and ASS tag interpretation.
 
+## Shared Drag and Clip commands
+
+`video/tool/drag` and `video/tool/clip` select the existing tool owner and report
+radio state from that owner. Configured shortcuts work in the docked and detached
+hosts. Selection requires accepted video, no source/keyframe job, a usable
+presentation and the visible enabled actual video host; existing shared modal
+command guards still apply. Tool selection itself does not require committing
+body/timing drafts. `video/tool/cross` remains unknown: None is not established
+as an equivalent wx crosshair tool. No default shortcuts or duplicate tool menus
+are introduced, and this does not extend Skia visual tools.
+
+A tool change calls the existing `SetMode`/`Finish` transition. A legal unreleased
+preview is finalized as one history transaction before the new mode is selected;
+it is not unconditionally cancelled. Existing edit permission/revision rejection
+and capture retirement remain in that owner.
+
+`SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce` in the bounded
+`gacui_small_commands_smoke` combination checks configured keys and actual rail
+state, body/timing preservation, hidden/modal/source-opening guards, a captured
+preview with current drawn evidence followed by one exact Undo/Redo transaction,
+and detached key routing. This exact stage passed in the final combined
+RelWithDebInfo follow-on run recorded in
+[small-command verification](gacui-main-toolbar.md#small-command-follow-on-verification).
+The switch assertion checks Finish, capture release and one committed revision
+before pointer-up; pointer-up must not commit again. Undo/Redo compare the exact
+before/after text captured around that transaction. The original
+`small-commands-visual.bmp` is retained with the HTTP evidence. The intermediate
+visual-command commit was not independently GUI-tested, and earlier visual-tool
+results are not used to certify these new command routes.
+
+Preview setup uses the ASS editor's actual smart typing: a leading opening brace
+wraps a nonempty selection rather than replacing it literally. This scenario
+therefore freezes the actual resulting text and drawn handle before the preview;
+it does not certify the helper as a literal-text replacement API. Draft
+preservation is asserted separately before that setup, while transaction and
+Undo/Redo equality use the resulting immutable before/after values.
+
 ## Rendering and input
 
 The visual overlay is part of the existing composited video surface:

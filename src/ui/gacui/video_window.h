@@ -283,6 +283,7 @@ class VideoWindow {
 	void BindVisualTools(SubtitleDocument& document);
 	void SetVisualEditCallbacks(std::function<bool()> allowed, std::function<void(bool)> applied);
 	void RefreshVisualToolState();
+	[[nodiscard]] bool CanSetVisualTool() const;
 	void SetVisualTool(VideoVisualTool tool);
 	[[nodiscard]] VideoVisualTool GetVisualTool() const;
 	void ToggleVisualMove();

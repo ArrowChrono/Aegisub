@@ -1202,6 +1202,11 @@ void VideoWindow::RefreshVisualToolState() {
 	if (visual_tools)
 		visual_tools->RefreshToolbar();
 }
+bool VideoWindow::CanSetVisualTool() const {
+	auto const& state = Snapshot();
+	return visual_tools && state.loaded && !state.opening && !state.scenechange_pending && !state.keypoint_pending &&
+		   !HasPresentationFailed() && window->GetOpening() && window->GetEnabled() && display->GetEventuallyVisible();
+}
 void VideoWindow::SetVisualTool(VideoVisualTool tool) {
 	if (visual_tools)
 		visual_tools->SetMode(tool);
