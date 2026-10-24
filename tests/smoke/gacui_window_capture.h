@@ -20,14 +20,14 @@ namespace aegisub::gacui::smoke {
 // Read the owned window's actual final composition before its DISCARD swapchain
 // is presented. Neither the input desktop nor the post-Present backbuffer is an
 // oracle. The last transparent element observes the render without drawing.
-inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::filesystem::path const& path) {
+inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::filesystem::path const& path, void (&require_desktop)() = RequireIsolatedKeyDesktop) {
 	using namespace vl::presentation;
 	using namespace vl::presentation::compositions;
 	using Microsoft::WRL::ComPtr;
-	RequireIsolatedKeyDesktop();
+	require_desktop();
 	for (int phase = 0; phase < 2; ++phase) {
 		window.GetBoundsComposition()->ForceCalculateSizeImmediately();
-		FlushOwnedWindowTasks(window);
+		FlushOwnedWindowTasks(window, require_desktop);
 	}
 	auto check = [](HRESULT result, char const *stage) {
 		if (FAILED(result)) {
@@ -117,5 +117,4 @@ inline void CaptureWindow(vl::presentation::controls::GuiWindow& window, std::fi
 	if (!output)
 		throw std::runtime_error("Could not write the owned-window capture");
 }
-
 }

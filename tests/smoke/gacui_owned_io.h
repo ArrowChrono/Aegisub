@@ -40,9 +40,9 @@ inline void RequireIsolatedKeyDesktop() {
 		throw std::runtime_error("Refusing native key IO on the active input desktop");
 }
 
-inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window) {
+inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window, void (&require_desktop)() = RequireIsolatedKeyDesktop) {
 	using namespace vl::presentation;
-	RequireIsolatedKeyDesktop();
+	require_desktop();
 	auto *native = window.GetNativeWindow();
 	auto *service = dynamic_cast<SharedAsyncService *>(windows::GetWindowsNativeController()->AsyncService());
 	if (!native || !service || !service->IsInMainThread(native))

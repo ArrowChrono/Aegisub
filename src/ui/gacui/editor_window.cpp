@@ -533,6 +533,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
 	RegisterCommand("subtitle/open/charset", nullptr, [this] { Open(true); });
 	RegisterCommand("subtitle/open/autosave", nullptr, [this] { OpenAutosave(); });
+	for (auto const *name : {"subtitle/close", "app/exit"}) {
+		RegisterCommand(name, nullptr, [this] { this->window.Close(); });
+		commands.at(name).enabled = [this] { return this->window.GetEnabled(); };
+	}
 	if (auto *button = mounts.toolbar_buttons[22])
 		BindCommand("tool/translation_assistant", button, [this] { ShowTranslationAssistant(); });
 	else

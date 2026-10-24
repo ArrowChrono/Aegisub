@@ -197,6 +197,9 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="fileUnbound6" Text-bind="self.Localize(&quot;Font Collector...&quot;)" Alt="F" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fontUsageInventory" Text-bind="self.Localize(&quot;Font Usage List...&quot;)" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fontPortabilityAudit" Text-bind="self.Localize(&quot;Audit Font Portability...&quot;)" AutoSelection="false"/>
+                      <MenuSplitter/>
+                      <MenuItemButton ref.Name="fileClose" Text-bind="self.Localize(&quot;Close&quot;)" Alt="L" AutoSelection="false"/>
+                      <MenuItemButton ref.Name="fileExit" Text-bind="self.Localize(&quot;Exit&quot;)" Alt="X" AutoSelection="false" ShortcutText="Ctrl-Q"/>
                     </att.SubMenu-set>
                   </MenuBarButton>
                   <MenuBarButton ref.Name="editMenu" Text-bind="self.Localize(&quot;Edit&quot;)" Alt="E">

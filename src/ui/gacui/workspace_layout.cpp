@@ -233,6 +233,8 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 		.top_level = {{"File", fileMenu}, {"Edit", editMenu}, {"Subtitle", subtitleMenu}, {"Timing", timingMenu}, {"Video", videoMenu}, {"Audio", audioMenu}, {"Automation", automationMenu}, {"View", viewMenu}, {"Help", helpMenu}},
 		.editor_items = {{"app/log", helpItem9},
 						 {"app/options", appPreferences},
+						 {"subtitle/close", fileClose},
+						 {"app/exit", fileExit},
 						 {"grid/tags/show", gridTagsShow},
 						 {"grid/tags/simplify", gridTagsSimplify},
 						 {"grid/tags/hide", gridTagsHide},
