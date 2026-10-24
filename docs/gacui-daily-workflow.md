@@ -16,13 +16,14 @@ observation must match the request sequence, current process, window and native
 handle. A completed export must also match the accepted request and source
 identities. No stage resets the scenario deadline.
 
-The test source was prepared before integration. Combined native GUI acceptance
-is **not achieved**: the original two attempts and the separately authorized
-single supplemental attempt all failed. The latest candidate (`candidate04`)
-has only offline validation and is **NotRun** in the GUI. Offline
-PowerShell parsing and PCM-oracle checks do not imply UI acceptance. The parent
-integration run owns the two-run total budget, including failures/diagnostics;
-this scenario does not grant extra retries.
+The test source was prepared before integration. **Combined native GUI acceptance
+was achieved on 2026-10-24** in the separately authorized `gui-04` execution of
+unchanged `candidate04`, commit `13ef5a5b68168d6fd210ee45756c5afe59082432`.
+All seven exact markers and two normal process lifetimes passed. The original
+two attempts and first supplemental attempt remain failed; their evidence and
+budgets were not reset. The second supplemental authorization was one run only
+and is now consumed at 1/1. Offline checks are not credited as GUI passes, and
+this scenario does not grant retries.
 
 ## Requirement matrix
 
@@ -148,7 +149,7 @@ and no normal exit receipt exists. The original two-run GUI budget is exhausted.
 The next test revision was run only under the separately authorized supplemental
 attempt below; offline observation/mutation checks alone are not combined-workflow
 acceptance.
-## Supplemental integrated GUI attempt and final offline candidate
+## First supplemental attempt and the then-offline candidate
 
 The user authorized one additional complete attempt without resetting the two
 original failures. That sole supplemental attempt (`gui-03`) completed exactly
@@ -170,12 +171,40 @@ startup"). The prior synthetic restart-gate validation and static review missed
 that entry-route distinction; this was another harness contract error, not
 observed evidence of a product regression.
 
-The latest candidate corrects only that route predicate. It retains exact live
+The subsequent candidate corrected only that route predicate. It retains exact live
 media and drawn-frame checks, complete content/checkpoint assertions, native
 binding, both normal-exit requirements and every original deadline. Its offline
 positive uses the actual third-run restart observation rather than a fabricated
-aggregate transaction; negative mutations must still be rejected. This corrected
-candidate has not run in the GUI. The failed sixth marker, continued editing and
-saving after restart, and the second normal close remain unaccepted. No fourth
-attempt is authorized. All three original result directories remain unchanged;
-the original budget is exhausted at 2/2 and the separate supplement at 1/1.
+aggregate transaction; negative mutations must still be rejected. At that handoff
+the corrected candidate was GUI NotRun, the sixth marker remained failed, and
+continued editing/save/second normal close were unaccepted. No fourth attempt
+was authorized at that point. All three failed result directories and their
+exhausted budgets (2/2 and 1/1) remain unchanged after the later run below.
+
+## Second supplemental attempt: complete workflow accepted
+
+The user separately authorized exactly one additional complete run with the
+same 300-second scenario limit and no product/EXE changes. GUI/native access was
+coordinated with the Close/Exit chat before launch and released after cleanup.
+The frozen `candidate04` script and existing executable were not modified or
+rebuilt. All seven markers above passed in their exact order, with two distinct
+normal-exit receipts: `daily-edit` PID 85636 and `daily-restart` PID 56708,
+both exit 0. Worker time was 20.201 seconds; supervisor time was 21.591 seconds,
+exit 0 and no timeout. No automatic retry occurred.
+
+The actual run is
+`build-dir/artifacts/daily/gui-04/gacui-entry-persistence-3916386d490e4bd597256f77d5c43c80-profile Ω space/`.
+It contains complete `daily-proof.json`, marker/native/HTTP evidence and all
+required ASS/WAV artifacts. Independent readback confirmed every exported PCM
+sample, the unchanged saved/restarted four-event document, exact frame-26
+checkpoint, same profile/EXE, actual maximized restart, restored media/drawn
+frame, and the intended continued Actor edit in `daily-final.ass` before the
+second normal exit. Thus the two previously unfinished markers are now proven
+by this complete execution, not by reclassifying the earlier partial run.
+
+`build-dir/artifacts/daily/gui-04-closeout.json` binds the source/script/EXE and
+raw results. `gui-04-cleanup.json` records zero owned processes and no port 8932
+listener. The separate `gui-supplement-02-budget.json` is 1/1 PASS; prior failed
+budgets and `final-handoff.json` remain unchanged. Configuration, broader
+coverage limits and historical failures remain as recorded in the
+[integration report](gacui-daily-integration.md).
