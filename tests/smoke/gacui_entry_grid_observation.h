@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../src/ui/gacui/editor_window.h"
+#include "../../src/ui/gacui/preferences_dialog.h"
 #include "../../src/ui/gacui/workspace_media_commands.h"
 #include "../../src/ui/gacui/subtitle_grid.h"
 #include "../../src/ass_dialogue.h"
@@ -305,6 +306,27 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		commands[name] = std::move(command);
 	}
 	result["fold_commands"] = std::move(commands);
+	json::Object close_commands;
+	for (auto const *name : {"subtitle/close", "app/exit"}) {
+		auto const editor_state = editor.QueryCommand(name);
+		auto const media_state = media_commands.QueryCommand(name);
+		auto *item = media_commands.GetMenuItem(name);
+		json::Object command;
+		command["editor_exists"] = editor_state.exists;
+		command["editor_enabled"] = editor_state.enabled;
+		command["media_exists"] = media_state.exists;
+		command["media_enabled"] = media_state.enabled;
+		command["item_exists"] = item != nullptr;
+		command["cached_enabled"] = item ? json::UnknownElement(item->GetEnabled()) : json::UnknownElement(json::Null());
+		close_commands[name] = std::move(command);
+	}
+	result["close_commands"] = std::move(close_commands);
+	auto *preferences = editor.GetPreferencesDialog();
+	bool const preferences_open = preferences && preferences->IsOpen();
+	json::Object preferences_data;
+	preferences_data["open"] = preferences_open;
+	preferences_data["apply_enabled"] = preferences_open && preferences->GetControl("apply")->GetEnabled();
+	result["preferences"] = std::move(preferences_data);
 	json::Object fields;
 	auto field = [&](char const *name, controls::GuiControl *control) {
 		json::Object value;

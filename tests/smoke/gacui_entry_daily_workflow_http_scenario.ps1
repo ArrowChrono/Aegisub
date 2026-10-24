@@ -6,10 +6,10 @@ $script:dailyCases=@(
     'EntryDailySavePreservesMetadataMediaAndCompleteSubtitleContent',
     'EntryDailyNormalCloseRestartsSameProfileMaximizedAndSavedDocument',
     'EntryDailyRestartContinuesMetadataEditingAndNormalSaveClose')
-function Assert-DailyReport($Report,[string]$Directory) {
-    if($Report.scenario -cne 'real-entry-daily-workflow' -or $Report.status -cne 'passed' -or
+function Assert-DailyReport($Report,[string]$Directory,[string]$Scenario='real-entry-daily-workflow',[string[]]$Cases=$script:dailyCases) {
+    if($Report.scenario -cne $Scenario -or $Report.status -cne 'passed' -or
        $Report.normal_exit -isnot [bool] -or !$Report.normal_exit -or $Report.assertions -isnot [array] -or
-       ($Report.assertions -join "`n") -cne ($script:dailyCases -join "`n") -or
+       ($Report.assertions -join "`n") -cne ($Cases -join "`n") -or
        $Report.failures -isnot [array] -or $Report.failures.Count -ne 0 -or $Report.launches.Count -ne 2 -or
        ($Report.launches.phase -join ',') -cne 'daily-edit,daily-restart' -or @($Report.launches.process_id|Sort-Object -Unique).Count -ne 2 -or @($Report.launches|Where-Object exit_code -NE 0).Count) {throw 'Daily workflow report lacks its exact ordered behavior cases and two normal owned lifetimes.'}
     foreach($launch in $Report.launches){if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0){throw 'Daily workflow lacks typed process ownership and normal exit receipts.'}}
@@ -42,17 +42,36 @@ function Daily-Select($Sample,[int]$First,[int]$Second) {
     try {Grid-Focus $selected $Second} finally {$null=Entry-Request 'IO' $selected.state.window_id '!KeyUp:Ctrl'}
     return Grid-Wait 'select-separated' {param($s) $s.document.active_row -eq $Second -and ($s.document.selected_rows -join ',') -ceq (@($First,$Second|Sort-Object) -join ',')}
 }
+function Daily-Candidate($Tree,[string]$Value,$Identity) {
+    if($Tree.MainWindow.windowId -cne $Identity.owner){throw 'Metadata candidate observation changed the original main-window identity.'}
+    if($Tree.Popups.Count -gt 1){throw 'Metadata selection opened more than one actual popup.'}
+    if(!$Tree.Popups.Count) {
+        if($Identity.window){throw 'Metadata popup disappeared before its input target became ready.'}
+        return $null
+    }
+    $popup=$Tree.Popups[0];$handle=$session.ValidateEntryWindow([string]$popup.windowId)
+    if($null -eq $Identity.window){$Identity.window=$popup.windowId;$Identity.hwnd=$handle}
+    elseif($Identity.window -cne $popup.windowId -or $Identity.hwnd -ne $handle){throw 'Metadata popup changed native identity while awaiting its actual layout.'}
+    $matches=@(Entry-Nodes $popup|Where-Object {(Entry-NodeText $_.node) -ceq $Value})
+    if($matches.Count -gt 1){throw 'Metadata candidate is not unique in its actual popup.'}
+    if(!$matches.Count){return $null}
+    $hit=$matches[0]
+    if(!(Entry-Visible $hit.node $hit.window)){return $null}
+    foreach($ancestor in $hit.ancestors){if(!(Entry-Visible $hit.node ([pscustomobject]@{bounds=$ancestor.bounds}))){return $null}}
+    $clientBounds=$session.OwnedClientBounds($handle);$dpi=$session.OwnedWindowDpi($handle);$b=$hit.node.bounds
+    if($dpi -le 0){throw 'Metadata popup has an invalid native DPI.'}
+    if([long]$b.x1*$dpi -lt [long]$clientBounds.Left*96 -or [long]$b.y1*$dpi -lt [long]$clientBounds.Top*96 -or
+       [long]$b.x2*$dpi -gt [long]$clientBounds.Right*96 -or [long]$b.y2*$dpi -gt [long]$clientBounds.Bottom*96){return $null}
+    return $hit
+}
 function Daily-Choose([string]$Field,[string]$Value) {
     $before=Grid-Observe ('choose-'+$Field+'-before');$combo=$before.state.grid.fields.($Field+'_combo').bounds;$edit=$before.state.grid.fields.$Field.bounds
     if($edit.x1 -lt $combo.x1 -or $edit.y1 -lt $combo.y1 -or $edit.y2 -gt $combo.y2 -or $edit.x2 -ge $combo.x2){throw 'Editable metadata combo does not allocate a distinct native drop-down area.'}
     $arrow=@{x1=$edit.x2;x2=$combo.x2;y1=$combo.y1;y2=$combo.y2}
     Entry-ClickTarget (Grid-Target $before $arrow)
-    $tree=Entry-Wait {param($t) @(foreach($popup in $t.Popups){Entry-Nodes $popup|Where-Object {(Entry-NodeText $_.node) -ceq $Value}}).Count -eq 1}
-    $hit=@(foreach($popup in $tree.Popups){Entry-Nodes $popup|Where-Object {(Entry-NodeText $_.node) -ceq $Value}})[0]
-    if(!(Entry-Visible $hit.node $hit.window)){throw 'Metadata candidate is clipped by its actual popup client.'}
-    foreach($ancestor in $hit.ancestors){if(!(Entry-Visible $hit.node ([pscustomobject]@{bounds=$ancestor.bounds}))){throw 'Metadata candidate is clipped by an actual ancestor.'}}
-    $handle=$session.ValidateEntryWindow([string]$hit.window.windowId);$clientBounds=$session.OwnedClientBounds($handle);$dpi=$session.OwnedWindowDpi($handle);$b=$hit.node.bounds
-    if($b.x1 -lt 0 -or $b.y1 -lt 0 -or [long]$b.x2*$dpi -gt [long]$clientBounds.Right*96 -or [long]$b.y2*$dpi -gt [long]$clientBounds.Bottom*96){throw 'Complete metadata candidate is not inside its native popup client.'}
+    $identity=@{owner=$before.state.window_id;window=$null;hwnd=$null;target=$null}
+    $null=Entry-Wait {param($t) $identity.target=Daily-Candidate $t $Value $identity;return $null -ne $identity.target}
+    $hit=$identity.target
     Entry-ClickTarget $hit
     $null=Entry-Wait {param($t) @($t.Popups|Where-Object windowId -CEQ $hit.window.windowId).Count -eq 0}
     $after=Grid-Wait ('choose-'+$Field+'-draft') {param($s) $s.grid.fields.$Field.text -ceq $Value}
@@ -122,8 +141,14 @@ function Daily-Pcm([string]$Path) {
 }
 function Entry-Scenario {
     $config=@{App=@{Language='en_US';'First Start'=$false;Maximized=$false;'Save UI State'=$true;Auto=@{Save=$false;'Save on Every Change'=$false;Backup=$false;'Load Linked Files'=1}};Discord=@{Enabled=$false};Audio=@{Provider='PCM';Auto=@{Commit=$false}};Subtitle=@{Grid=@{'Hide Overrides'=0;'Focus Allow'=$true};'Edit Box'=@{'Display Height'=180}};Video=@{'Script Resolution Mismatch'=0;'Subtitle Sync'=$false;'Open Audio'=$false;Dummy=@{Last=@{Width=640;Height=480;Length=300};FPS=25.0}}}
+    if($MergedDailyCloseExitWorkflow) {
+        $config.Subtitle.Grid['Font Size']=10
+        $config.Colour=@{Subtitle=@{Background='rgb(23, 29, 37)';Syntax=@{Normal='rgb(17, 34, 51)';'Drawing X'='rgb(12, 34, 56)';Background=@{Error='rgb(90, 80, 70)'};'Karaoke Variable'='rgb(65, 43, 21)'}}}
+    }
     $config|ConvertTo-Json -Depth 16|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
-    @{Default=@{'subtitle/open'=@('Ctrl-O');'subtitle/save'=@('Ctrl-S');'edit/undo'=@('Ctrl-Z');'edit/redo'=@('Ctrl-Y');'video/jump'=@('Ctrl-G');'video/focus_seek'=@('F6')}}|ConvertTo-Json -Depth 6|Set-Content (Join-Path $outputPath 'profile/user/hotkey.json') -Encoding utf8NoBOM
+    $hotkeys=@{Default=@{'subtitle/open'=@('Ctrl-O');'subtitle/save'=@('Ctrl-S');'edit/undo'=@('Ctrl-Z');'edit/redo'=@('Ctrl-Y');'video/jump'=@('Ctrl-G');'video/focus_seek'=@('F6')}}
+    if($MergedDailyCloseExitWorkflow){$hotkeys.Default['app/options']=@('Ctrl-Shift-P')}
+    $hotkeys|ConvertTo-Json -Depth 6|Set-Content (Join-Path $outputPath 'profile/user/hotkey.json') -Encoding utf8NoBOM
     $raw=[IO.File]::ReadAllText((Join-Path $repo 'tests/smoke/fixtures/gacui/entry-visual-workflow.ass.in')) -replace '(PlayResX|LayoutResX): 320','$1: 640' -replace '(PlayResY|LayoutResY): 180','$1: 480'
     $header=(@($raw -split '\r?\n'|Where-Object {$_ -cnotmatch '^(Dialogue|Comment):'}) -join "`n").TrimEnd()
     $script:gridStyles=@($header -split '\r?\n'|Where-Object {$_ -cmatch '^Style:'})
@@ -186,15 +211,22 @@ function Entry-Scenario {
     } while($deadline.Elapsed.TotalSeconds -lt 60)
     if(!$export){throw 'Owned audio clip did not complete within its bounded 60-second job deadline.'}
     $pcm=Daily-Pcm $clip;Entry-Evidence $dailyCases[3] $export.tree
+    if($MergedDailyCloseExitWorkflow){$export=MergedDaily-PendingPreferences $export}
     Grid-Focus $export 1;$reset=Grid-Wait 'discard-pending-by-rebind' {param($s) $s.document.active_row -eq 1 -and !$s.document.draft}
     Daily-Content $reset $events 1 @(1);Daily-Choices $reset $events
+    if($MergedDailyCloseExitWorkflow) {
+        $reset=MergedDaily-CancelCloseAndContinue $reset $events $document
+        Grid-EditEvent $events 1 2 '0:00:01.83'
+    }
     Entry-Key 'Ctrl+S';$saved=Grid-Wait 'daily-saved' {param($s) !$s.document.modified -and !$s.document.draft}
     Daily-Content $saved $events 1 @(1);Daily-Saved $document $events 'daily-saved'
+    if($MergedDailyCloseExitWorkflow -and ($saved.state.document.committed_revision -ne $reset.state.document.committed_revision+1 -or !$saved.state.document.can_undo -or $saved.state.document.can_redo)){throw 'Merged daily Save did not apply exactly one pending timing transaction and retain history at its clean checkpoint.'}
     if($saved.state.ass.project_properties.video_position -ne 26){throw 'Save did not checkpoint the intended video frame in document properties.'}
     if(!$saved.state.audio.loaded -or !$saved.state.video.loaded -or $saved.state.audio.source_generation -ne $loaded.state.audio.source_generation -or $saved.state.video.source_generation -ne $nonkey.state.video.source_generation){throw 'Save changed accepted media ownership.'}
     Entry-Evidence $dailyCases[4] $saved.tree
     $null=MainMaximized-Change 'daily-before-close-maximized' Maximize
-    MainMaximized-Stop $true;$script:gridIdentity=$null
+    if($MergedDailyCloseExitWorkflow){MergedDaily-Stop 'Close'}else{MainMaximized-Stop $true}
+    $script:gridIdentity=$null
     $arguments=@('--profile-dir',(Join-Path $outputPath 'profile'),'--automation-port',[string]$Port,$document)
     $null=Entry-Start 'daily-restart' -Arguments $arguments -ReadyTitle 'AegisubGac | daily-workflow.ass' -ExpectedAutomationModals 3
     $restartProcess=$session.Process.Id;$maximized=MainMaximized-Wait 'daily-restart-maximized' $true
@@ -220,6 +252,7 @@ function Entry-Scenario {
     $continued=Daily-Commit $continued $events 'actor' 1 @(1) 'restart-enter'
     Entry-Key 'Ctrl+S';$final=Grid-Wait 'daily-final-save' {param($s) !$s.document.modified -and !$s.document.draft};Daily-Content $final $events 1 @(1);Daily-Saved $document $events 'daily-final'
     Entry-Evidence $dailyCases[6] $final.tree
-    MainMaximized-Stop $true
+    if($MergedDailyCloseExitWorkflow){MergedDaily-Stop 'Exit'}else{MainMaximized-Stop $true}
     [ordered]@{first_process=$firstProcess;restart_process=$restartProcess;same_profile=$true;document='daily-workflow.ass';restart_maximized=$maximized.state.Maximized;clip=$export.state.audio.clip_export;pcm=$pcm;keyframe_frames=@(24,25,26);normal_time_color=$plain.state.video.frame_time_color;keyframe_time_color=$keyframe.state.video.frame_time_color;normal_exit=$true}|ConvertTo-Json -Depth 10|Set-Content (Join-Path $outputPath 'daily-proof.json') -Encoding utf8NoBOM
+    if($MergedDailyCloseExitWorkflow){Check-Process}
 }
