@@ -184,6 +184,23 @@ now present; the merged-tree runtime combination is still ACCEPT-05 in the
 [current ledger](gacui-migration-ledger.md#acceptance-and-release-obligations).
 Do not schedule the delivered daily affordances or Close/Exit commands again.
 
+### Post-merge composition: A2
+
+A2 completed the continuous daily workflow, including the exact PCM export and
+same-profile restart. Its popup native HWND/client/DPI proof is invalid because
+the helper returned the main-window HWND. This invalidates that popup proof;
+the other recorded A2 workflow evidence remains valid within its checked scope.
+Final1 and Final2 each stopped before their first stage, exhausting the 2/2
+allowance. Final1 stopped after 5.71 seconds because the helper used an
+SDK-illegal Escape value; its PowerShell-only correction was reviewed. Final2
+stopped after 25.60 seconds because a fixture Ctrl+Alt shortcut was queued but
+not dispatched under the existing AltGr/native-input guard introduced by
+`dd245b37ac`. This is a fixture/input failure, not a B/C product failure; the
+product guard remains unchanged. Final's successful View popup does not validate
+A2's separate invalid popup HWND proof. The complete merged-tree gate remains
+open. See the [Final result](gacui-final-integration.md) and
+[ACCEPT-05](gacui-migration-ledger.md#acceptance-and-release-obligations).
+
 No claims are made for Linux/macOS, real IME/physical keyboard, exhaustive DPI or
 monitor matrices, full wx color/instant-commit parity, release packaging, or all
 older unresolved reports. Current windows/process observations are not latency

@@ -2,11 +2,14 @@
 
 ## Outcome
 
-**A2 passed the complete merged daily and Close/Exit composition on 2026-10-24.**
-The accepted source is `06ad738eb` plus this test wiring and the bounded fixture
-correction described below. The product behavior was not changed. This closes
-ACCEPT-05 for the tested Windows x64 RelWithDebInfo configuration, with entry
-automation and Skia audio enabled; it does not certify later B/C integration.
+**A2 executed the complete merged workflow successfully on 2026-10-24, but a
+later static review found a popup-native identity evidence gap.** The tested
+source is `06ad738eb` plus this test wiring and the bounded fixture correction
+described below. The product behavior was not changed. The raw successful run
+does not fully close ACCEPT-05: `Daily-Candidate` and `MergedDaily-FileMenu` used
+the main-window HWND when claiming actual popup-native containment. The tested configuration was Windows
+x64 RelWithDebInfo, with entry automation and Skia audio enabled; it does not
+certify later B/C integration.
 
 The worker reported all nine exact markers in the requirement matrix, in order,
 `failures=[]` and `normal_exit=true`. Worker time was **33.272 seconds**, CTest
@@ -31,7 +34,7 @@ ASS text matched; the final ASS retained the continued body edit and added the
 intended `Restart 演者 🌏` actor. These checks supplement, rather than replace,
 the live request/source/drawn and transaction assertions.
 
-Accepted raw artifacts:
+Successful workflow raw artifacts (not a complete popup-native proof):
 
 ```text
 build-gacui-preferences-validation/artifacts/entry-merged-daily-close-exit/
@@ -161,9 +164,10 @@ Effect observation exists, so whether that popup would subsequently settle is
 still unknown. The changed grid-font seed is not evidence of causation, and no
 product merge regression has been established.
 
-The correction keeps the original five-second `Entry-Wait`, but waits for the
-unique target, complete ancestor containment and actual native-client containment
-together. It binds the first popup window/HWND and rejects identity replacement.
+The correction keeps the original five-second `Entry-Wait` and waits for the
+unique target and complete ancestor containment together. It also attempted to
+check popup-native containment and bind the first popup HWND, but the later
+review below invalidated that native part of the claim.
 There is no coordinate adjustment, clipping tolerance, timeout extension or
 new input attempt. The combined scenario also checks its original total worker
 deadline after final profile checks and proof output, before reporting success.
@@ -186,3 +190,40 @@ After independent review, the one remaining A2 invocation passed as recorded
 above. It does not retroactively pass A1, determine how A1's aborted Effect popup
 would have settled, or establish a general product/layout race fix. A1's raw
 failure and the offline setup failure remain unchanged.
+
+## Later native-identity review
+
+During C's pre-GUI review, the shared runner's `ValidateEntryWindow` was traced
+to its actual implementation: it validates the opaque identifier's numeric
+shape, then returns the main HWND, not the HWND associated with that identifier.
+The incorrect native-client use originated in `13ef5a5b68`'s `Daily-Choose`;
+`50956c3f4` moved it into `Daily-Candidate` and added an invalid HWND-stability
+claim. The new `MergedDaily-FileMenu` in `50956c3f4` made the same incorrect native
+mapping assumption. Thus A2's popup opaque-ID stability, fresh Controls, actual ancestor containment, delivered
+input and downstream workflow results remain recorded, but its HWND stability,
+native client and DPI checks were against the main window. Synthetic replay had
+stubbed a correct mapping and did not exercise this helper contract.
+
+Readback of A2's original Controls and IO receipts confirms that Actor and Effect
+inputs targeted the correct opaque popup IDs and produced the expected drafts
+without prematurely changing the document. The original observer maps those IDs
+to HWNDs different from the main window, but its samples see the popups closed
+and do not contain their client bounds or DPI. Those artifacts therefore cannot
+retroactively prove live popup-native containment or owner identity at input time.
+
+The scope includes metadata candidates and the actual File-menu popup, not the
+separately mapped unsaved-prompt or Preferences HWNDs. The main-only calls and
+HTTP routing do not turn this helper into a popup mapping API.
+
+This is a fixture evidence defect, not a newly reproduced product defect. A's
+two calls remain consumed; no third A run is authorized or performed. The final
+composition must use the existing observation's real opaque-ID-to-HWND mapping
+and validate the actual owned popup before input. Any later successful final
+run is separate evidence and must not rewrite A2 as having performed that check.
+
+The later B/C-integrated [Final composition](gacui-final-integration.md) used
+both of its allowed calls but failed in the new initial toolbar fixture before
+completing any stage. Its early View-popup observation does not replace the
+missing historical Actor/Effect/File popup proof. ACCEPT-05 therefore remains
+open; the separately successful B/C scenarios and integrated build/C++ gates
+do not close this combined-workflow obligation.
