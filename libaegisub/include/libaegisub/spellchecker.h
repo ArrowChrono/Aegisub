@@ -23,6 +23,7 @@ namespace agi {
 class SpellChecker {
 public:
 	virtual ~SpellChecker() { }
+	[[nodiscard]] virtual bool IsAvailable() const = 0;
 
 	/// Add word to the dictionary
 	/// @param word Word to add

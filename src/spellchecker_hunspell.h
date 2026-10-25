@@ -34,6 +34,7 @@ class Hunspell;
 
 /// @brief Hunspell-based spell checker implementation
 class HunspellSpellChecker final : public agi::SpellChecker {
+	bool available = false;
 	/// Hunspell instance
 	std::unique_ptr<Hunspell> hunspell;
 
@@ -68,6 +69,7 @@ class HunspellSpellChecker final : public agi::SpellChecker {
 public:
 	HunspellSpellChecker();
 	~HunspellSpellChecker();
+	[[nodiscard]] bool IsAvailable() const override { return available; }
 
 	void AddWord(std::string const& word) override;
 	void RemoveWord(std::string const& word) override;

@@ -15,6 +15,7 @@
 - fixture 的嵌套等待须允许服务 UI 回调执行；主队列可含合法焦点和异常转发任务，队列个数／清空不代表 loader 完成。场景内输入、观察、作业等待共享不可重置截止时间；失败清理另守有限 cleanup deadline，不延长业务验收。
 - 命中层、焦点 composition 和文本 owner 分开核对；纯观察层 mouse-transparent。菜单续键发给建立 Alt 导航状态的 owner listener，不因 popup 可见就改发 popup listener。
 - IO 命令不保证与 Windows 消息序列等价，例如官方双击在 Up 前还有 held Move。需要静止双击时先做同窗口／文本／坐标的有界对照，不以偏移或改选区求绿。
+- 当前 IO 会在 popup 输入前显式激活目标，且直接 listener 鼠标分发不经过 Windows `ClosePopupsOf` 原生消息路径。交互菜单须区分自身 popup/submenu 焦点交接与外部离开，并在拥有主窗口交互的层次撤销旧意图；不把主窗口 LostFocus 一律等同于整个菜单会话失焦。来源与实际对照见 [inline spelling](../../docs/gacui-inline-spelling.md)。
 - 原生 modal 可能阻塞 HTTP；按活动 native 请求处理后重新获取 Controls。最终退出也可能早于最后 HTTP 应答，以原 process handle、WindowClosed 和真实 teardown 收据判定，不能要求已退出 UI 继续应答。
 
 ## 呈现与几何

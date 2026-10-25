@@ -10,7 +10,7 @@ namespace aegisub::gacui {
 
 using namespace vl::presentation;
 
-void ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette) {
+std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette, agi::SpellChecker *spellchecker) {
 	struct Paragraph {
 		vl::WString text;
 		std::size_t begin;
@@ -33,14 +33,21 @@ void ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette c
 	}
 
 	auto tokens = agi::ass::TokenizeDialogueBody(dialogue);
-	agi::ass::MarkDrawings(dialogue, tokens);
-	auto const styles = agi::ass::SyntaxHighlight(dialogue, tokens, nullptr);
+	if (spellchecker)
+		agi::ass::SplitWords(dialogue, tokens);
+	else
+		agi::ass::MarkDrawings(dialogue, tokens);
+	auto const styles = agi::ass::SyntaxHighlight(dialogue, tokens, spellchecker);
+	std::vector<AssSpellingRange> misspellings;
 	std::size_t token_begin = 0;
 	std::size_t paragraph_index = 0;
 	for (auto const& token : styles) {
 		if (token.length > dialogue.size() - token_begin)
 			throw std::logic_error("ASS syntax ranges exceed the dialogue text");
 		auto const token_end = token_begin + token.length;
+		bool const spelling = token.type == agi::ass::SyntaxStyle::SPELLING;
+		if (spelling)
+			misspellings.push_back({.start = token_begin, .length = token.length});
 		while (paragraph_index < paragraphs.size() && paragraphs[paragraph_index].begin < token_end) {
 			auto& paragraph = paragraphs[paragraph_index];
 			auto const begin = std::max(token_begin, paragraph.begin);
@@ -51,7 +58,9 @@ void ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette c
 					reinterpret_cast<char8_t const *>(dialogue.data() + begin), static_cast<vl::vint>(end - begin)));
 				auto run = vl::Ptr(new DocumentStylePropertiesRun);
 				run->style = vl::Ptr(new DocumentStyleProperties);
-				run->style->color = palette.at(static_cast<std::size_t>(token.type));
+				run->style->color = palette.at(static_cast<std::size_t>(spelling ? agi::ass::SyntaxStyle::NORMAL : token.type));
+				if (spelling)
+					run->style->underline = true;
 				run->runs.Add(text);
 				paragraph.projection->runs.Add(run);
 			}
@@ -73,5 +82,6 @@ void ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette c
 		model->paragraphs[static_cast<vl::vint>(i)]->runs = std::move(paragraphs[i].projection->runs);
 	if (!paragraphs.empty())
 		editor.NotifyParagraphUpdated(0, model->paragraphs.Count(), model->paragraphs.Count(), false, true);
+	return misspellings;
 }
 }

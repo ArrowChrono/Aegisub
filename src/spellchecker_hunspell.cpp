@@ -199,6 +199,7 @@ static bool check_path(agi::fs::path const& path, std::string const& language, a
 }
 
 void HunspellSpellChecker::OnLanguageChanged() {
+	available = false;
 	hunspell.reset();
 
 	auto language = OPT_GET("Tool/Spell Checker/Language")->GetString();
@@ -244,6 +245,7 @@ void HunspellSpellChecker::OnLanguageChanged() {
 			// wrote words in the wrong charset
 		}
 	}
+	available = true;
 }
 
 void HunspellSpellChecker::OnPathChanged() {

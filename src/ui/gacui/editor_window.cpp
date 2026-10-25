@@ -44,6 +44,7 @@
 #include "options.h"
 #include "command_help.generated.h"
 #include "include/aegisub/toolbar.h"
+#include "include/aegisub/spellchecker.h"
 #include "paste_over_dialog.h"
 #include "progress_dialog.h"
 #include "row_clipboard.h"
@@ -67,6 +68,7 @@
 #include <libaegisub/log.h>
 #include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
+#include <libaegisub/spellchecker.h>
 #include <libaegisub/vfr.h>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -846,10 +848,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(editor->GetFocusableComposition()->GetEventReceiver()->lostFocus,
 		   [this](GuiGraphicsComposition *, GuiEventArgs&) {
 			   HideBodyCalltip();
+			   HideBodySpellingMenu();
 			   body_double_click_selection.reset();
 			   RunAction([this] { RefreshState(false); });
 		   });
-	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { HideBodyCalltip(); body_double_click_selection.reset(); });
+	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { HideBodyCalltip(); QueueBodySpellingFocusCheck(); body_double_click_selection.reset(); });
 	Listen(window.WindowGotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
 	Listen(window.BoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
 	for (auto *composition = BodyDocumentComposition(); composition; composition = composition->GetParent())
@@ -917,11 +920,13 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(duration_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { duration_editor->ClearUndoRedo(); });
 	Listen(window.WindowClosing, [this](GuiGraphicsComposition *, GuiRequestEventArgs& args) {
 		HideBodyCalltip();
+		HideBodySpellingMenu();
 		args.cancel = true;
 		RunAction([&] { args.cancel = !RequestClose(); });
 	});
 	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		HideBodyCalltip();
+		HideBodySpellingMenu();
 		body_double_click_selection.reset();
 		activation.Deactivate();
 	});
@@ -938,6 +943,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	auto const show_initial = config::GetBoolOptionOrDefault("Subtitle/Show Original", false);
 	show_original_check->SetSelected(show_initial);
 	SetShowOriginal(show_initial);
+	if (config::opt && config::path)
+		body_spellchecker = SpellCheckerFactory::GetSpellChecker();
 	LoadEditor();
 	RefreshState();
 	ApplyEditorFont();
@@ -947,6 +954,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// since wandered. wx invalidates its session through the same signals.
 	document_connections.emplace_back(document.AddContentChangedListener([this] {
 		QueueBodyCalltipUpdate();
+		HideBodySpellingMenu();
 		body_double_click_selection.reset();
 		if (shift_times_dialog && shift_times_dialog->IsOpen())
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
@@ -956,18 +964,23 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RefreshHistoryState();
 		NotifyCommandChanged();
 	}));
+	document_connections.emplace_back(document.AddFileSavedListener([this] { QueueBodySpellingUpdate(); }));
 	document_connections.emplace_back(document.AddSelectedSetChangedListener([this] {
+		HideBodySpellingMenu();
 		if (shift_times_dialog && shift_times_dialog->IsOpen())
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 	}));
 	document_connections.emplace_back(document.AddActiveLineChangedListener([this] {
 		HideBodyCalltip();
+		HideBodySpellingMenu();
 		body_double_click_selection.reset();
 		CancelVideoColorPick();
 		if (translation_assistant && translation_assistant->IsOpen())
 			RefreshRows(true);
 	}));
 	if (config::opt) {
+		option_connections.emplace_back(OPT_SUB("Tool/Spell Checker/Language", &EditorWindow::QueueBodySpellingUpdate, this));
+		option_connections.emplace_back(OPT_SUB("Path/Dictionary", &EditorWindow::QueueBodySpellingUpdate, this));
 		option_connections.emplace_back(OPT_SUB("App/Call Tips", &EditorWindow::QueueBodyCalltipUpdate, this));
 		option_connections.emplace_back(OPT_SUB("Subtitle/Highlight/Syntax", &EditorWindow::RefreshBodySyntax, this));
 		option_connections.emplace_back(OPT_SUB("Colour/Subtitle/Background", &EditorWindow::RefreshBodySyntax, this));
@@ -1055,8 +1068,230 @@ void EditorWindow::RefreshBodySyntax() {
 	control_template->SetOwnedElement(body_background);
 	control_template->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
 	document_element->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
-	ApplyAssSyntaxStyle(*editor, palette);
+	body_spelling_state = {
+		.provider_present = static_cast<bool>(body_spellchecker),
+		.enabled = !OPT_GET("Tool/Spell Checker/Language")->GetString().empty(),
+		.available = body_spellchecker && body_spellchecker->IsAvailable(),
+		.syntax_enabled = OPT_GET("Subtitle/Highlight/Syntax")->GetBool(),
+		.language = OPT_GET("Tool/Spell Checker/Language")->GetString(),
+		.source_text = document.ActiveText(),
+		.checker = body_spellchecker.get(),
+		.source = document.ReadOnlyFile(),
+		.revision = document.Revision(),
+		.line_id = document.ActiveLine() ? document.ActiveLine()->Id : 0};
+	auto *checker = body_spelling_state.enabled && body_spelling_state.available && body_spelling_state.syntax_enabled && !body_spelling_update_queued
+						? body_spellchecker.get()
+						: nullptr;
+	for (auto const& range : ApplyAssSyntaxStyle(*editor, palette, checker)) {
+		auto const start = TextOffsetOf(body_spelling_state.source_text, static_cast<int>(range.start));
+		auto const end = TextOffsetOf(body_spelling_state.source_text, static_cast<int>(range.start + range.length));
+		body_spelling_state.misspellings.push_back({.start_byte = range.start, .length_byte = range.length, .start_utf16 = start, .end_utf16 = end, .start_caret = BodyCaretPosition(start), .end_caret = BodyCaretPosition(end)});
+	}
 	QueueBodyCalltipUpdate();
+}
+
+void EditorWindow::QueueBodySpellingUpdate() {
+	HideBodySpellingMenu();
+	if (!activation.IsActive() || body_spelling_update_queued)
+		return;
+	body_spelling_update_queued = true;
+	agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
+		body_spelling_update_queued = false;
+		RunAction([this] { RefreshBodySyntax(); });
+	});
+}
+
+bool EditorWindow::BodySpellingOwnsFocus() const {
+	if (window.GetFocused())
+		return true;
+	auto *menu_native = body_spelling_menu ? body_spelling_menu->GetNativeWindow() : nullptr;
+	if (!menu_native)
+		return false;
+	for (auto *candidate : GetApplication()->GetWindows()) {
+		auto *native = candidate->GetNativeWindow();
+		if (!native || !native->IsActivated())
+			continue;
+		for (auto *owner = native; owner; owner = owner->GetParent())
+			if (owner == menu_native)
+				return true;
+	}
+	return false;
+}
+
+void EditorWindow::QueueBodySpellingFocusCheck() {
+	if (!activation.IsActive() || !body_spelling_menu)
+		return;
+	auto const interaction = body_spelling_interaction;
+	agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this, interaction] {
+		if (interaction == body_spelling_interaction && !BodySpellingOwnsFocus())
+			HideBodySpellingMenu();
+	});
+}
+
+void EditorWindow::HideBodySpellingMenu() {
+	++body_spelling_interaction;
+	body_spelling_menu_state = {};
+	if (body_spelling_menu && body_spelling_menu->GetOpening() && !body_spelling_menu_closing) {
+		body_spelling_menu_closing = true;
+		body_spelling_menu->Hide();
+	}
+}
+
+BodySpellingMenuState EditorWindow::GetBodySpellingMenuState() const {
+	auto state = body_spelling_menu_state;
+	state.visible = body_spelling_menu && body_spelling_menu->GetOpening();
+	return state;
+}
+
+bool EditorWindow::IsBodySpellingTargetCurrent(BodySpellingMenuState const& target, std::uint64_t interaction) const {
+	return interaction == body_spelling_interaction && !body_spelling_update_queued && BodySpellingOwnsFocus() && CanUseBodySemantics() &&
+		   document.ReadOnlyFile() == target.source && document.Revision() == target.revision &&
+		   document.ActiveLine()->Id == target.line_id && document.ActiveText() == target.source_text &&
+		   SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText())) == target.source_text &&
+		   OPT_GET("Tool/Spell Checker/Language")->GetString() == target.language;
+}
+
+void EditorWindow::ApplyBodySpellingSuggestion(BodySpellingMenuState const& target, std::uint64_t interaction, std::string const& replacement) {
+	if (!IsBodySpellingTargetCurrent(target, interaction) || target.language.empty() || !body_spellchecker || !body_spellchecker->IsAvailable())
+		return;
+	auto const start = target.start_utf16;
+	auto const end = start + TextOffsetOf(replacement, static_cast<int>(replacement.size()));
+	SubtitleTextSelection const after{.insertion_point = end, .selection_start = start, .selection_end = end};
+	auto const previous = native_edit_in_progress;
+	native_edit_in_progress = true;
+	auto restore_native_edit = agi::make_scope_exit([this, previous] { native_edit_in_progress = previous; });
+	document.EndTextEdit();
+	auto end_edit = agi::make_scope_exit([this] { document.EndTextEdit(); });
+	document.ApplySpellCheckReplacement(target.revision, target.line_id, target.source_text, target.start_byte, target.length_byte, replacement, after);
+	HideBodySpellingMenu();
+	ReloadBodyText();
+	{
+		refreshing_rows = true;
+		auto reset = agi::make_scope_exit([this] { refreshing_rows = false; });
+		grid->RefreshRows(false);
+	}
+	editor->EnsureCaretVisible();
+	RefreshState(false);
+}
+
+bool EditorWindow::ShowBodySpellingMenu(TextPos caret, Point anchor, bool keyboard) {
+	if (!config::opt || !CanUseBodySemantics() || body_spelling_update_queued || body_spelling_menu_closing)
+		return false;
+	if (body_spelling_menu && body_spelling_menu->GetOpening()) {
+		HideBodySpellingMenu();
+		return true;
+	}
+	auto const& text = document.ActiveText();
+	auto const position = static_cast<std::size_t>(ByteOffsetOf(text, BodyBookmarkOffset(caret)));
+	auto tokens = agi::ass::TokenizeDialogueBody(text);
+	agi::ass::SplitWords(text, tokens);
+	std::size_t start = 0;
+	std::size_t length = 0;
+	for (auto const& token : tokens) {
+		if (start + token.length > position) {
+			if (token.type == agi::ass::DialogueTokenType::WORD)
+				length = token.length;
+			break;
+		}
+		start += token.length;
+	}
+	if (!length)
+		return false;
+	HideBodyCalltip();
+	HideBodySpellingMenu();
+	auto const interaction = body_spelling_interaction;
+	BodySpellingMenuState target{
+		.keyboard = keyboard,
+		.language = OPT_GET("Tool/Spell Checker/Language")->GetString(),
+		.source_text = text,
+		.word = text.substr(start, length),
+		.start_byte = start,
+		.length_byte = length,
+		.start_utf16 = TextOffsetOf(text, static_cast<int>(start)),
+		.end_utf16 = TextOffsetOf(text, static_cast<int>(start + length)),
+		.hit_caret = caret,
+		.source = document.ReadOnlyFile(),
+		.revision = document.Revision(),
+		.line_id = document.ActiveLine()->Id};
+	bool const available = body_spellchecker && !target.language.empty() && body_spellchecker->IsAvailable();
+	if (body_spellchecker) {
+		target.languages = body_spellchecker->GetLanguageList();
+		if (available)
+			target.suggestions = body_spellchecker->GetSuggestions(target.word);
+	}
+	body_spelling_menu = std::make_unique<GuiToolstripMenu>(theme::ThemeName::Menu, editor);
+	body_spelling_menu->SetText(Tr("Spell Checker"));
+	body_spelling_menu->WindowLostFocus.AttachLambda([this, weak = activation.GetLifetime(), interaction](auto *, auto&) {
+		if (!weak.expired() && interaction == body_spelling_interaction)
+			QueueBodySpellingFocusCheck();
+	});
+	body_spelling_menu->WindowClosing.AttachLambda([this, weak = activation.GetLifetime()](auto *, auto&) {
+		if (!weak.expired() && body_spelling_menu->GetOpening())
+			body_spelling_menu_closing = true;
+	});
+	body_spelling_menu->WindowClosed.AttachLambda([this, weak = activation.GetLifetime(), interaction](auto *, auto&) {
+		if (weak.expired()) return;
+		body_spelling_menu_closing = false;
+		agi::ui::MainAsyncIfAlive(weak, [this, interaction] {
+			if (body_spelling_interaction == interaction) {
+				++body_spelling_interaction;
+				body_spelling_menu_state = {};
+			}
+			QueueBodyCalltipUpdate();
+		});
+	});
+	auto add_item = [this](GuiToolstripMenu& menu, vl::WString const& name, vl::WString const& label) {
+		auto item = std::make_unique<GuiToolstripButton>(theme::ThemeName::MenuItemButton);
+		item->SetText(label);
+		item->SetAlt(L"");
+		item->SetAutoSelection(false);
+		auto *result = item.get();
+		menu.GetToolstripItems().Add(result);
+		item.release();
+		body_spelling_menu->SetNamedObject(name, vl::reflection::description::BoxValue(result));
+		return result;
+	};
+	if (target.suggestions.empty()) {
+		auto message = !body_spellchecker ? Tr("No spellchecker available.") : target.language.empty() ? Tr("Spell checking is disabled")
+																		   : !available                ? Tr("The selected spellchecker dictionary is unavailable.")
+																									   : Tr("No correction suggestions");
+		add_item(*body_spelling_menu, L"bodySpellingStatus", message)->SetEnabled(false);
+	}
+	for (std::size_t i = 0; i < target.suggestions.size(); ++i) {
+		auto *item = add_item(*body_spelling_menu, ToGac("bodySpellingSuggestion" + std::to_string(i)), ToGac(target.suggestions[i]));
+		item->Clicked.AttachLambda([this, weak = activation.GetLifetime(), target, interaction, replacement = target.suggestions[i]](auto *, auto&) {
+			if (!weak.expired())
+				RunAction([&] { ApplyBodySpellingSuggestion(target, interaction, replacement); });
+		});
+	}
+	if (body_spellchecker) {
+		auto *languages = add_item(*body_spelling_menu, L"bodySpellingLanguage", Tr("Spell checker language"));
+		languages->CreateToolstripSubMenu({});
+		languages->GetToolstripSubMenu()->WindowLostFocus.AttachLambda([this, weak = activation.GetLifetime(), interaction](auto *, auto&) {
+			if (!weak.expired() && interaction == body_spelling_interaction)
+				QueueBodySpellingFocusCheck();
+		});
+		auto add_language = [&](std::string const& code, vl::WString const& name, vl::WString const& label) {
+			auto *item = add_item(*languages->GetToolstripSubMenu(), name, label);
+			item->SetSelected(code == target.language);
+			item->Clicked.AttachLambda([this, weak = activation.GetLifetime(), target, interaction, code](auto *, auto&) {
+				if (!weak.expired())
+					RunAction([&] {
+						if (IsBodySpellingTargetCurrent(target, interaction))
+							OPT_SET("Tool/Spell Checker/Language")->SetString(code);
+					});
+			});
+		};
+		add_language({}, L"bodySpellingDisable", Tr("Disable"));
+		for (std::size_t i = 0; i < target.languages.size(); ++i)
+			add_language(target.languages[i], ToGac("bodySpellingLanguage" + std::to_string(i)), ToGac(target.languages[i]));
+	}
+	body_spelling_menu_state = target;
+	auto *root = body_spelling_menu->GetMainComposition();
+	root->ForceCalculateSizeImmediately();
+	body_spelling_menu->SetClientSize(root->GetCachedMinSize());
+	body_spelling_menu->ShowPopup(editor, anchor);
+	return true;
 }
 
 void EditorWindow::HideBodyCalltip() {
@@ -1085,6 +1320,7 @@ void EditorWindow::QueueBodyCalltipUpdate() {
 
 void EditorWindow::RefreshBodyCalltip() {
 	if (!config::GetBoolOptionOrDefault("App/Call Tips", true) || !CanUseBodySemantics() ||
+		(body_spelling_menu && body_spelling_menu->GetOpening()) ||
 		!window.GetFocused() || GetActiveTextEditor() != editor || !editor->GetBoundsComposition()->GetEventuallyVisible()) {
 		HideBodyCalltip();
 		return;
@@ -1204,6 +1440,15 @@ bool EditorWindow::CanUseBodySemantics() const {
 bool EditorWindow::OnBodyKey(NativeWindowKeyInfo const& info) {
 	if (info.ctrl || info.alt || info.osSuper)
 		return false;
+	if ((info.code == VKEY::KEY_APPS && !info.shift) || (info.code == VKEY::KEY_F10 && info.shift)) {
+		if (!CanUseBodySemantics()) return false;
+		auto const caret = editor->GetCaretEnd();
+		auto const bounds = editor->GetCaretBounds(caret, false);
+		auto const offset = BodyDocumentComposition()->GetGlobalBounds().LeftTop() - editor->GetBoundsComposition()->GetGlobalBounds().LeftTop();
+		bool shown = false;
+		RunAction([&] { shown = ShowBodySpellingMenu(caret, Point(bounds.x1 + offset.x, bounds.y2 + offset.y), true); });
+		return shown;
+	}
 	if (info.code == VKEY::KEY_BACK && !info.shift)
 		return ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey::Backspace);
 	if ((info.code != VKEY::KEY_HOME && info.code != VKEY::KEY_END) || !CanUseBodySemantics())
@@ -1271,15 +1516,27 @@ bool EditorWindow::ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey key) {
 	return true;
 }
 
-void EditorWindow::OnBodyMouseDown(GuiGraphicsComposition *sender, GuiMouseEventArgs const& args) {
-	if (!body_double_click_selection)
-		return;
+void EditorWindow::OnBodyMouseDown(GuiGraphicsComposition *sender, GuiMouseEventArgs& args) {
+	if (body_spelling_menu && body_spelling_menu->GetOpening())
+		HideBodySpellingMenu();
 	bool inside_body = false;
 	for (auto *composition = args.compositionSource; composition; composition = composition->GetParent())
 		if (composition == editor->GetBoundsComposition()) {
 			inside_body = true;
 			break;
 		}
+	if (inside_body && args.button == NativeMouseButton::Right && !args.ctrl && !args.alt && !args.shift && !args.osSuper && CanUseBodySemantics()) {
+		auto const sender_bounds = sender->GetGlobalBounds();
+		auto const point = Point(args.x + sender_bounds.x1, args.y + sender_bounds.y1);
+		auto const bounds = BodyDocumentComposition()->GetGlobalBounds();
+		if (bounds.Contains(point)) {
+			auto const caret = editor->CalculateCaretFromPoint(Point(point.x - bounds.x1, point.y - bounds.y1));
+			auto const editor_bounds = editor->GetBoundsComposition()->GetGlobalBounds();
+			RunAction([&] { args.handled = ShowBodySpellingMenu(caret, Point(point.x - editor_bounds.x1, point.y - editor_bounds.y1), false); });
+		}
+	}
+	if (!body_double_click_selection)
+		return;
 	if (!inside_body || args.button != NativeMouseButton::Left || args.ctrl || args.alt || args.shift || args.osSuper || !CanUseBodySemantics()) {
 		body_double_click_selection.reset();
 		return;
@@ -1952,6 +2209,7 @@ void EditorWindow::FocusBody() {
 
 void EditorWindow::ReloadBodyText() {
 	HideBodyCalltip();
+	HideBodySpellingMenu();
 	body_double_click_selection.reset();
 	updating_editor = true;
 	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
@@ -2141,11 +2399,14 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 
 EditorWindow::~EditorWindow() {
 	HideBodyCalltip();
+	HideBodySpellingMenu();
 	body_calltip.reset();
 	body_calltip_content.reset();
 	body_double_click_selection.reset();
 	loader.Cancel();
 	activation.Deactivate();
+	body_spelling_menu.reset();
+	body_spellchecker.reset();
 	input_choice.reset();
 	autosave_recovery_dialog.reset();
 	load_choice.reset();
@@ -2496,6 +2757,7 @@ void EditorWindow::RestoreTextSelection(SubtitleTextSelection const& selection) 
 
 void EditorWindow::LoadEditor() {
 	HideBodyCalltip();
+	HideBodySpellingMenu();
 	body_double_click_selection.reset();
 	updating_editor = true;
 	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
@@ -4888,7 +5150,10 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 		return true;
 	if (auto *popup = GetOwnedPopup(window)) {
 		if (info.code == VKEY::KEY_ESCAPE && !info.ctrl && !info.alt && !info.shift && !info.osSuper) {
-			popup->Hide();
+			if (body_spelling_menu && body_spelling_menu->GetOpening())
+				HideBodySpellingMenu();
+			else
+				popup->Hide();
 			return true;
 		}
 		if (info.alt)
@@ -4902,6 +5167,8 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 		return false;
 	if (auto handled = OnTimingClipboardKey(info))
 		return *handled;
+	if (info.code == VKEY::KEY_APPS && !info.ctrl && !info.alt && !info.shift && GetActiveTextEditor() == editor)
+		return OnBodyKey(info);
 	auto chord = KeyChord(info);
 	if (chord.empty())
 		return false;

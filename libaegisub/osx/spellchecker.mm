@@ -53,6 +53,11 @@ public:
         OnLanguageChanged(*opt);
     }
 
+    [[nodiscard]] bool IsAvailable() const override {
+        auto checker = [NSSpellChecker sharedSpellChecker];
+        return checker && [language.get() length] != 0 && [[checker availableLanguages] containsObject:language.get()];
+    }
+
     std::vector<std::string> GetLanguageList() override {
         return array_to_vector([[NSSpellChecker sharedSpellChecker] availableLanguages]);
     }

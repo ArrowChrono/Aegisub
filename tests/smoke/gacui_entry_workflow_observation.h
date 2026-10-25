@@ -2,6 +2,7 @@
 #define AEGISUB_GACUI_ENTRY_WORKFLOW_OBSERVATION_H
 
 #include "gacui_entry_grid_observation.h"
+#include "gacui_entry_inline_spelling_observation.h"
 #include "../../src/ui/gacui/single_choice_dialog.h"
 #include "../../src/ui/gacui/localization.h"
 #include <clocale>
@@ -119,6 +120,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object audio_data;
 	json::Object input_data, secondary_data;
 	json::Object grid_data;
+	json::Object inline_spelling_data;
 	json::Object tools_data;
 	json::Object language_data;
 	bool observe_grid = false;
@@ -187,6 +189,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			font_resource.Apply(font_action);
 		if (observe_grid) {
 			grid_data = ObserveEntryGrid(workspace.Editor(), document, workspace.MediaCommands());
+			inline_spelling_data = ObserveEntryInlineSpelling(workspace.Editor(), document);
 			tools_data = ObserveEntryTools(workspace.Editor());
 		}
 
@@ -487,6 +490,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		if (observe_grid) {
 			output << R"(,"grid":)";
 			agi::JsonWriter::Write(grid_data, output);
+			output << R"(,"inline_spelling":)";
+			agi::JsonWriter::Write(inline_spelling_data, output);
 			output << R"(,"tools":)";
 			agi::JsonWriter::Write(tools_data, output);
 		}

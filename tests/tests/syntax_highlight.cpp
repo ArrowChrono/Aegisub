@@ -18,6 +18,7 @@
 #include <main.h>
 
 class MockSpellChecker : public agi::SpellChecker {
+	[[nodiscard]] bool IsAvailable() const override { return true; }
 	void AddWord(std::string const&) override { }
 	void RemoveWord(std::string const&) override { }
 	bool CanAddWord(std::string const&) override { return false; }

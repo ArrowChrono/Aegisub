@@ -548,6 +548,14 @@ if(GTEST_FOUND)
     endif()
     aegisub_enable_wx_utf8_guard(gtest-run)
     target_include_directories(gtest-run PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
+    if(WITH_HUNSPELL)
+        target_sources(gtest-run PRIVATE
+            tests/tests/spellchecker_hunspell.cpp
+            src/spellchecker_hunspell.cpp
+        )
+        target_compile_definitions(gtest-run PRIVATE WITH_HUNSPELL)
+        target_link_libraries(gtest-run PRIVATE hunspell)
+    endif()
     if(WITH_FFMS2)
         target_sources(gtest-run PRIVATE
             tests/tests/ffms_color_metadata.cpp

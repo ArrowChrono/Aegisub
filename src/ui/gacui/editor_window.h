@@ -35,6 +35,7 @@ class FileDialogService;
 class InteractionSink;
 class NotificationSink;
 class BackgroundRunnerFactory;
+class SpellChecker;
 namespace hotkey {
 class Hotkey;
 }
@@ -64,6 +65,47 @@ struct BodyCalltipState {
 	vl::presentation::Rect anchor_bounds;
 	presentation::Revision revision = 0;
 	AssFile const *source = nullptr;
+};
+
+struct BodySpellingRange {
+	std::size_t start_byte = 0;
+	std::size_t length_byte = 0;
+	int start_utf16 = 0;
+	int end_utf16 = 0;
+	vl::presentation::TextPos start_caret;
+	vl::presentation::TextPos end_caret;
+};
+
+struct BodySpellingState {
+	bool provider_present = false;
+	bool enabled = false;
+	bool available = false;
+	bool syntax_enabled = false;
+	std::string language;
+	std::string source_text;
+	agi::SpellChecker const *checker = nullptr;
+	AssFile const *source = nullptr;
+	presentation::Revision revision = 0;
+	int line_id = 0;
+	std::vector<BodySpellingRange> misspellings;
+};
+
+struct BodySpellingMenuState {
+	bool visible = false;
+	bool keyboard = false;
+	std::string language;
+	std::string source_text;
+	std::string word;
+	std::size_t start_byte = 0;
+	std::size_t length_byte = 0;
+	int start_utf16 = 0;
+	int end_utf16 = 0;
+	vl::presentation::TextPos hit_caret;
+	AssFile const *source = nullptr;
+	presentation::Revision revision = 0;
+	int line_id = 0;
+	std::vector<std::string> suggestions;
+	std::vector<std::string> languages;
 };
 
 class SubtitleGrid;
@@ -268,6 +310,13 @@ class EditorWindow {
 	bool body_calltip_update_queued = false;
 	bool body_calltip_update_requested = false;
 	bool body_calltip_closing = false;
+	std::unique_ptr<agi::SpellChecker> body_spellchecker;
+	std::unique_ptr<vl::presentation::controls::GuiToolstripMenu> body_spelling_menu;
+	BodySpellingState body_spelling_state;
+	BodySpellingMenuState body_spelling_menu_state;
+	std::uint64_t body_spelling_interaction = 0;
+	bool body_spelling_update_queued = false;
+	bool body_spelling_menu_closing = false;
 	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
 	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> main_toolbar_buttons;
 	vl::presentation::controls::GuiControl *main_toolbar_mount = nullptr;
@@ -460,6 +509,13 @@ class EditorWindow {
 	// face means the platform's own GUI font.
 	void ApplyEditorFont();
 	void RefreshBodySyntax();
+	void QueueBodySpellingUpdate();
+	void QueueBodySpellingFocusCheck();
+	bool BodySpellingOwnsFocus() const;
+	void HideBodySpellingMenu();
+	bool ShowBodySpellingMenu(vl::presentation::TextPos caret, vl::presentation::Point anchor, bool keyboard);
+	bool IsBodySpellingTargetCurrent(BodySpellingMenuState const& target, std::uint64_t interaction) const;
+	void ApplyBodySpellingSuggestion(BodySpellingMenuState const& target, std::uint64_t interaction, std::string const& replacement);
 	void QueueBodyCalltipUpdate();
 	void RefreshBodyCalltip();
 	void HideBodyCalltip();
@@ -468,7 +524,7 @@ class EditorWindow {
 	bool OnBodyKey(vl::presentation::NativeWindowKeyInfo const& info);
 	bool OnBodyChar(vl::presentation::compositions::GuiCharEventArgs const& args);
 	bool ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey key);
-	void OnBodyMouseDown(vl::presentation::compositions::GuiGraphicsComposition *sender, vl::presentation::compositions::GuiMouseEventArgs const& args);
+	void OnBodyMouseDown(vl::presentation::compositions::GuiGraphicsComposition *sender, vl::presentation::compositions::GuiMouseEventArgs& args);
 	bool OnBodyDoubleClick(vl::presentation::compositions::GuiGraphicsComposition *sender, vl::presentation::compositions::GuiMouseEventArgs const& args);
 	void ApplyGridFont();
 	void RefreshGridFrameHighlight();
@@ -787,6 +843,9 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiDocumentViewer *GetTextEditor() const { return editor; }
 	[[nodiscard]] vl::presentation::controls::GuiDocumentViewer *GetActiveTextEditor() const;
 	[[nodiscard]] BodyCalltipState GetBodyCalltipState() const;
+	[[nodiscard]] BodySpellingState const& GetBodySpellingState() const { return body_spelling_state; }
+	[[nodiscard]] BodySpellingMenuState GetBodySpellingMenuState() const;
+	[[nodiscard]] vl::presentation::controls::GuiToolstripMenu *GetBodySpellingMenu() const { return body_spelling_menu.get(); }
 	[[nodiscard]] vl::presentation::controls::GuiTooltip *GetBodyCalltipWindow() const { return body_calltip.get(); }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetBodyCalltipContent() const;
 	bool ReplaceBodySelection(std::string const& text);
