@@ -1,5 +1,12 @@
 # GacUI Host Probe: Requirements and Acceptance Gates
 
+> Current actions (2026-10-26): use the [migration ledger](gacui-migration-ledger.md)
+> and [post-investigation plan with complete next-session prompt](gacui-next-session-plan.md).
+> NumericSpinner is delivered; LUA-05 shared P1+W1 code is imported but merged-tree
+> Gac validation remains pending; endpoint underline is the sole next new consumer.
+> Plugin Bridge is explicitly deferred. The dated summaries and unchecked boxes
+> below are historical evidence, not a second current backlog.
+
 <a id="current-roadmap-reconciliation"></a>
 
 ## Current roadmap reconciliation (2026-10-20)

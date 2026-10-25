@@ -214,11 +214,17 @@ a CPU fallback or full Workspace graphics acceptance.
   parsing. The integrated neutral-runtime acceptance has 22 cases and 167 checks,
   including precise and tiny values, legacy parser semantics and locale behavior;
   see `build-dir/artifacts/lua-precision-gac-final/result.json` and its `process-result.json`
-  result. The verified save/restore chain stays within the same AssFile. The
-  current ProjectProperties writer does not emit `automation_settings`, and this
-  task does not extend ASS disk persistence. wx text and step controls still have
-  their separate display and quantization rules.
-- Plugin Bridge/.NET, Lua Workspace source editing and its LuaLS owner remain
+  result. That precision acceptance stays within the same AssFile; its original
+  no-disk scope is historical. The later P1+W1 shared repair `7b2737f28`, imported
+  to Gac as `a83fcaa92`, writes the existing settings map, fixes the parser prefix
+  and protects Lua-owned trailing whitespace. exp literal/typed tests do not
+  establish Gac UI persistence: post-merge build/tests and the real Export,
+  project Save/Save As, close/reopen chain remain unrun in this integration.
+  See the [shared contract](../.github/Memories/lua-export-settings-persistence.md)
+  and [current verification plan](gacui-next-session-plan.md). wx display and
+  quantization rules, Save gates, dirty/autosave and macro scope stay unchanged.
+- Plugin Bridge/.NET is explicitly deferred by the user (2026-10-26), not the
+  next implementation task. Lua Workspace source editing and its LuaLS owner remain
   unmigrated Gac capabilities. External DAP Live Debug is implemented as described
   above; it must not be classified as wholly missing Lua debugging or equated with
   the missing IDE/workspace features.

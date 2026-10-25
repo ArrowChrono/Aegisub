@@ -1,5 +1,13 @@
 # Aegisub Gac 后续实施只读调查总索引
 
+> **后续整合说明（2026-10-26）：** 以下四报告及原索引正文保留在固定调查
+> baseline，描述的是当时的调查与建议，不是最新行动状态。用户已选择 A 的
+> P1+W1；exp `7b2737f28` 已移植为 Gac `a83fcaa92`；NumericSpinner 已完成于
+> `fd8bace5c`；调查分支已合并于 `f02592d5b`；Plugin Bridge 被用户明确延后。
+> 最新排期、未运行的整合验收与下一 session 完整 prompt 见
+> [当前计划](../../gacui-next-session-plan.md)。不要再执行原索引中等待政策决定或
+> 等待 NumericSpinner 完成的步骤，也不要把原只读零运行收据扩写成整合后通过。
+
 ## 0. 固定身份与隔离收据
 
 - 日期：2026-10-26（Asia/Shanghai）。本 chat 与「接入字幕数值步进箭头」是独立 session；本批使用新建的 managed worktree `gac-readonly-abcd`，分支 `agent/gac-readonly-abcd`。

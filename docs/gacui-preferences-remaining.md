@@ -1,6 +1,24 @@
 # Remaining GacUI Preferences: runtime-first inventory
 
-## Current source reconciliation (2026-10-25)
+## Current action reconciliation (2026-10-26)
+
+NumericSpinner is delivered at `fd8bace5c`, including live numeric input and
+bounded acceptance; it is no longer a pending arrow/layout decision. The sole
+next finite presentation consumer is
+`Colour/Subtitle/Syntax/Underline/Drawing Endpoint`: the shared token classes and
+stock underline are already sufficient, while Gac projection, scoped refresh and
+Preferences pending wiring remain missing. syntax-off suppresses endpoint
+underline. Recheck actual symbols on the merged tree, not old preview numbers.
+
+See the [C evidence](investigations/gac-2026-10-26-baseline-9a7c4b4/C-pref04-consumers.md)
+and [complete current plan/prompt](gacui-next-session-plan.md), including the
+imported LUA-05 baseline gate and NumericSpinner raw/caret/draft invariants.
+This is a plan, not a delivered endpoint consumer or a new GUI pass. Marker,
+swatch, karaoke and advanced visual boundaries remain unchanged. No new disabled
+control count or completion percentage was computed; the dated inventory below
+retains its original source and acceptance scope.
+
+## Earlier source reconciliation (2026-10-25)
 
 The [migration ledger](gacui-migration-ledger.md#preferences-runtime-and-supported-targets)
 owns the current feature classification. The [bounded calltip consumer](gacui-ass-calltips.md),
