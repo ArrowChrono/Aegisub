@@ -789,9 +789,28 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		if (binding.button)
 			Listen(binding.button->Clicked, [this, name = std::string(binding.name)](GuiGraphicsComposition *, GuiEventArgs&) { ExecuteCommand(name); });
 	}
+	struct BlockMoveBinding {
+		char const *name;
+		subtitle_edit_ops::BlockMoveDirection direction;
+		GuiToolstripButton *button;
+		vl::WString caption;
+	};
+	std::array block_moves{
+		BlockMoveBinding{.name = "gacui/edit/block/left", .direction = subtitle_edit_ops::BlockMoveDirection::Left, .button = mounts.block_move_buttons[0], .caption = Tr("Move ASS Block Left")},
+		BlockMoveBinding{.name = "gacui/edit/block/right", .direction = subtitle_edit_ops::BlockMoveDirection::Right, .button = mounts.block_move_buttons[1], .caption = Tr("Move ASS Block Right")}};
+	for (auto const& binding : block_moves) {
+		RegisterCommand(binding.name, nullptr, [this, direction = binding.direction] { MoveBodyBlock(direction); });
+		commands.at(binding.name).enabled = [this] { return CanUseBodySemantics() && editor->GetEditMode() == GuiDocumentEditMode::Editable; };
+		SetCommandDisplayName(binding.name, binding.caption);
+		if (binding.button)
+			Listen(binding.button->Clicked, [this, name = std::string(binding.name)](GuiGraphicsComposition *, GuiEventArgs&) { ExecuteCommand(name); });
+	}
 	if (mounts.edit_menu)
-		Listen(mounts.edit_menu->BeforeSubMenuOpening, [this, text_commands](GuiGraphicsComposition *, GuiEventArgs&) {
+		Listen(mounts.edit_menu->BeforeSubMenuOpening, [this, text_commands, block_moves](GuiGraphicsComposition *, GuiEventArgs&) {
 			for (auto const& binding : text_commands)
+				if (binding.button)
+					binding.button->SetEnabled(QueryCommand(binding.name).enabled);
+			for (auto const& binding : block_moves)
 				if (binding.button)
 					binding.button->SetEnabled(QueryCommand(binding.name).enabled);
 		});
@@ -1582,6 +1601,51 @@ bool EditorWindow::ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey key) {
 		RefreshState();
 	});
 	return true;
+}
+
+void EditorWindow::MoveBodyBlock(subtitle_edit_ops::BlockMoveDirection direction) {
+	if (!CanUseBodySemantics() || editor->GetEditMode() != GuiDocumentEditMode::Editable)
+		return;
+	auto const text = document.ActiveText();
+	auto const before = CaptureTextSelection();
+	auto const tokens = agi::ass::TokenizeDialogueBody(text);
+	auto const caret = ByteOffsetOf(text, before.insertion_point);
+	auto const anchor = ByteOffsetOf(text, before.insertion_point == before.selection_start ? before.selection_end : before.selection_start);
+	auto const edit = subtitle_edit_ops::MoveBlockAtPosition(text, tokens, caret, direction);
+	if (!edit.handled)
+		return;
+
+	auto const in_block = [&](int position) { return position >= edit.block_start && position <= edit.block_end; };
+	auto const next = subtitle_edit_ops::ReplaceRangeWithText(text, edit.replace_start, edit.replace_end, edit.replacement);
+	auto const next_caret = in_block(caret) ? caret + edit.delta : caret;
+	auto const next_anchor = in_block(anchor) && in_block(caret) ? anchor + edit.delta : next_caret;
+	SubtitleTextSelection const after{
+		.insertion_point = TextOffsetOf(next, next_caret),
+		.selection_start = TextOffsetOf(next, std::min(next_anchor, next_caret)),
+		.selection_end = TextOffsetOf(next, std::max(next_anchor, next_caret))};
+	if (next == text) {
+		RestoreTextSelection(after);
+		FocusBody();
+		editor->EnsureCaretVisible();
+		return;
+	}
+
+	auto const previous = native_edit_in_progress;
+	native_edit_in_progress = true;
+	auto restore_native_edit = agi::make_scope_exit([this, previous] { native_edit_in_progress = previous; });
+	document.EndTextEdit();
+	auto end_edit = agi::make_scope_exit([this] { document.EndTextEdit(); });
+	document.UpdateText(next, before, after);
+	ReloadBodyText();
+	{
+		refreshing_rows = true;
+		auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+		grid->RefreshRows(false);
+	}
+	FocusBody();
+	editor->EnsureCaretVisible();
+	SetActivity({});
+	RefreshState(false);
 }
 
 void EditorWindow::OnBodyMouseDown(GuiGraphicsComposition *sender, GuiMouseEventArgs& args) {
@@ -4080,6 +4144,8 @@ void EditorWindow::ShowPreferences() {
 				descriptions[name] = _(std::string(help));
 	descriptions["gacui/edit/apply"] = _("Apply pending edits to the current subtitle line");
 	descriptions["gacui/edit/discard"] = _("Discard pending edits to the current subtitle line");
+	descriptions["gacui/edit/block/left"] = _("Move the ASS override, comment or escape block at the body caret one step left");
+	descriptions["gacui/edit/block/right"] = _("Move the ASS override, comment or escape block at the body caret one step right");
 	descriptions["gacui/subtitle/cancel-load"] = _("Cancel loading the subtitle file");
 	descriptions["gacui/tool/check-fonts"] = _("Check fonts used by the subtitle document");
 	descriptions["gacui/audio/cancel-open"] = _("Cancel opening the audio file");
@@ -5293,7 +5359,8 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	bool handled;
 	if (found == commands.end())
 		handled = workspace_command && workspace_command(command, info.autoRepeatKeyDown);
-	else if (info.autoRepeatKeyDown || (found->second.grid_only && focus != KeyboardFocus::Grid))
+	else if (info.autoRepeatKeyDown || (found->second.grid_only && focus != KeyboardFocus::Grid) ||
+			 ((command == "gacui/edit/block/left" || command == "gacui/edit/block/right") && !body_focused))
 		handled = true;
 	else
 		handled = ExecuteCommand(command);

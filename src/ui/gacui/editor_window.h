@@ -275,6 +275,7 @@ struct EditorMounts {
 	std::array<std::array<vl::presentation::controls::GuiToolstripButton *, 10>, 2> sort_buttons{};
 	vl::presentation::controls::GuiToolstripButton *edit_menu = nullptr;
 	std::array<vl::presentation::controls::GuiToolstripButton *, 3> text_command_buttons{};
+	std::array<vl::presentation::controls::GuiToolstripButton *, 2> block_move_buttons{};
 	std::vector<vl::presentation::controls::GuiDocumentViewer *> additional_text_editors;
 };
 
@@ -540,6 +541,7 @@ class EditorWindow {
 	bool OnBodyKey(vl::presentation::NativeWindowKeyInfo const& info);
 	bool OnBodyChar(vl::presentation::compositions::GuiCharEventArgs const& args);
 	bool ApplyBodyAutoClose(subtitle_edit_ops::AutoCloseKey key);
+	void MoveBodyBlock(subtitle_edit_ops::BlockMoveDirection direction);
 	void OnBodyMouseDown(vl::presentation::compositions::GuiGraphicsComposition *sender, vl::presentation::compositions::GuiMouseEventArgs& args);
 	bool OnBodyDoubleClick(vl::presentation::compositions::GuiGraphicsComposition *sender, vl::presentation::compositions::GuiMouseEventArgs const& args);
 	void ApplyGridFont();

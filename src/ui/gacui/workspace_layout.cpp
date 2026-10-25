@@ -161,6 +161,7 @@ EditorMounts WorkspaceLayout::GetEditorMounts() const {
 	mounts.status_panel = GetStatusView();
 	mounts.edit_menu = editMenu;
 	mounts.text_command_buttons = {editTextUndo, editTextRedo, editTextSelectAll};
+	mounts.block_move_buttons = {editBlockLeft, editBlockRight};
 	mounts.buttons[static_cast<std::size_t>(EditorAction::New)] = mainButton0;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Open)] = mainButton1;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::Save)] = mainButton2;

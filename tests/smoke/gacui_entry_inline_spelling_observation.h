@@ -112,6 +112,7 @@ inline json::Object ObserveEntryInlineSpelling(EditorWindow& editor, SubtitleDoc
 		rect.y2 += document_bounds.y1;
 		return bounds(rect);
 	};
+	result["caret_bounds"] = actual_bounds(viewer->GetCaretEnd(), false);
 	auto tokens = agi::ass::TokenizeDialogueBody(source);
 	agi::ass::SplitWords(source, tokens);
 	json::Array words, syntax;

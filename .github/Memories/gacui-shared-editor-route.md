@@ -9,6 +9,12 @@
 - 观测半开文字范围时，`GetCaretBounds` 的起点用 following-side（false）、排他终点用 preceding-side（true）；否则会借用后续 emoji/异体字体的 metrics。当前投影若承诺绑定 general Revision，还须监听只发 `file_saved` 的保存边界并实际刷新，不能在 getter 中重贴 revision。依据见 [inline spelling](../../docs/gacui-inline-spelling.md)。
 - 普通正文输入复用 UpdateText 的 selected＋active 语义；只替换当前行的命令使用 ApplyText（不带 timing 的 ApplyEdit），不能将正文广播到其他选中行。精确 before/after bookmark 与全局历史仍由 SubtitleDocument 拥有。纯导航、close-skip、双击只有选区效果。grid-only 刷新不清 timing draft。真实输入事件与程序化 ApplyEdit 必须沿各自处理链建立 oracle，不能互换。
 
+## 普通 ASS 块步进移动
+
+- Edit 菜单的 Move ASS Block Left/Right 使用 `gacui/edit/block/left`、`gacui/edit/block/right`，进入既有 Preferences Hotkeys；不新增默认绑定，不承诺默认 Alt+Left/Right。菜单使用当前正文保留的 caret，热键只认实际正文焦点；其他 viewer/metadata/timing/grid/modal/popup 不借用正文目标。
+- 每次完整 source 重新 tokenize，复用 MoveBlockAtPosition。两端均在块内时随 UTF-8 delta 移动并保留方向，否则按 wx 收起；新 UTF-16 bookmark 必须从替换后的完整 source 换算。确有内容改变时普通 UpdateText 一次广播 selected＋active，前后 EndTextEdit 隔离事务；byte-identical/unhandled 不调用 UpdateText，避免覆盖不同正文的选中行。只刷新正文及 grid，不能用会清草稿的全量 RefreshRows。
+- 2026-10-25 本批 A4 五阶段＋I1 六阶段实际通过，各两次正常生命周期；A4 20 项 literal 矩阵，I1 同 profile/document/window 串联菜单、热键、calltip、真实 spelling/thesaurus、toolbar、draft/history、Save/Close 和不 reseed 重启。共享编辑直接测试 58/58（含 nudge 9 项），全 C++ 2993＝2971 pass＋22 skip、0 fail/error；两份生产 cpp tidy 无新增 modernize/performance。实际 focused4/5、composition1/2，A5/I2 未用，A1/A2/A3 新场景错误及全部失败保留。Windows x64 RelWithDebInfo/120 DPI 之外、强制 loading/no-active/read-only GUI 门控不作覆盖承诺；EDIT-12 仅关闭该子能力，EDIT-13/14 和 GAC-EDITOR-MARKER-001 状态不变。详见[契约、验收与恢复](../../docs/gacui-ass-block-movement.md)。
+
 ## Thesaurus 共享契约、接入与验收边界
 
 - 2026-10-25 初始静态核证：共享 OnLanguageChanged 在取消旧 load 前对空语言／缺文件提前返回，旧结果仍可发布；原始引入为 dbf5af1d4914。后续仅获 cancellation 修复授权，按 exp-first 提交 bd705c79dc4e876f8b12d910dd611101299fd049，将取消前移到所有 early return 之前；已合入 Gac，合入后定向 13/13、全 C++ 2984 = 2962 pass + 22 skip、0 fail/error，受影响 target 构建及独立 tidy 通过。不能以 Gac stale guard 遮盖共享发布错误；契约见[共享加载生命周期](thesaurus-load-lifecycle.md)。

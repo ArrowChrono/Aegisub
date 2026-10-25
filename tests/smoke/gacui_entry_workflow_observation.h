@@ -361,6 +361,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		video_data["requested_frame"] = state.requested_frame;
 		video_data["displayed_frame"] = state.displayed_frame;
 		video_data["seek_focused"] = video.GetWindow().GetGraphicsHost()->GetFocusedComposition() == video.GetSeekBar()->GetFocusableComposition();
+		video_data["display_focused"] = video.GetWindow().GetGraphicsHost()->GetFocusedComposition() == video.GetDisplayComposition();
+		video_data["keyboard_context"] = workspace.MediaCommands().KeyboardContext();
 		WorkspaceLayout *layout = nullptr;
 		for (auto *control = static_cast<controls::GuiControl *>(workspace.MediaCommands().GetMenuButton(false)); control && !layout; control = control->GetParent())
 			layout = dynamic_cast<WorkspaceLayout *>(control);

@@ -53,6 +53,18 @@ remains in the recorded working artifact locations; no archive completion is
 claimed here. This does not change descriptor counts or close EDIT-13.
 This count reconciliation is not a new full Preferences GUI test run.
 
+## ASS block command Hotkeys (2026-10-25)
+
+The existing catalog now includes localized `gacui/edit/block/left` and
+`gacui/edit/block/right`, paired with the real Edit text-group menu items. They
+have no new defaults. The bounded [block-move A4/I1 workflows](gacui-ass-block-movement.md)
+verify actual Apply/Cancel/OK, the complete persisted map, body-only activation,
+same-profile restart without reseeding and exact saved ASS/configuration.
+This adds commands to the existing Hotkeys owner, not a page, descriptor, parallel
+store or marker consumer. Its separate budget was focused 4/5 and composition
+1/2; A1/A2/A3 failures remain retained. EDIT-12 closes only this sub-capability;
+default Alt-arrow parity, EDIT-13/14 and the shelved marker decision are unchanged.
+
 ## Shelved marker consumer (2026-10-25)
 
 The user explicitly shelved current-line character markers/error hints and

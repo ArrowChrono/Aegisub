@@ -1,12 +1,13 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[switch]$IntegratedCommands,[switch]$CalltipWorkflow,[switch]$CalltipIntegration,[switch]$InlineSpellingWorkflow,[switch]$InlineSpellingIntegration,[switch]$InlineThesaurusWorkflow,[switch]$InlineThesaurusIntegration,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[switch]$IntegratedCommands,[switch]$CalltipWorkflow,[switch]$CalltipIntegration,[switch]$InlineSpellingWorkflow,[switch]$InlineSpellingIntegration,[switch]$InlineThesaurusWorkflow,[switch]$InlineThesaurusIntegration,[switch]$BlockMoveWorkflow,[switch]$BlockMoveIntegration,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 if($IntegratedCommands -and !$MergedDailyCloseExitWorkflow){throw 'IntegratedCommands requires the merged daily Close/Exit workflow.'}
 if($CalltipIntegration -and !$CalltipWorkflow){throw 'CalltipIntegration requires the focused calltip workflow.'}
 if($InlineSpellingIntegration -and !$InlineSpellingWorkflow){throw 'InlineSpellingIntegration requires the focused inline spelling workflow.'}
 if($InlineThesaurusIntegration -and !$InlineThesaurusWorkflow){throw 'InlineThesaurusIntegration requires the focused inline thesaurus workflow.'}
-if(($CalltipWorkflow -or $InlineSpellingWorkflow -or $InlineThesaurusWorkflow) -and ($FailureDebugger -or $env:AEGISUB_GRID_FAILURE_CDB)){throw 'Inline assistance workflows have no native debugger authorization.'}
+if($BlockMoveIntegration -and !$BlockMoveWorkflow){throw 'BlockMoveIntegration requires the focused block move workflow.'}
+if(($CalltipWorkflow -or $InlineSpellingWorkflow -or $InlineThesaurusWorkflow -or $BlockMoveWorkflow) -and ($FailureDebugger -or $env:AEGISUB_GRID_FAILURE_CDB)){throw 'Inline assistance workflows have no native debugger authorization.'}
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
 $executablePath=(Resolve-Path -LiteralPath $Executable).Path
@@ -14,7 +15,7 @@ if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugg
 if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
 $workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10
-if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SelectionNavigationWorkflow.IsPresent+[int]$TagDisplayWorkflow.IsPresent+[int]$SubtitleRecentWorkflow.IsPresent+[int]$TtxtWorkflow.IsPresent+[int]$TxtWorkflow.IsPresent+[int]$MicrodvdWorkflow.IsPresent+[int]$MatroskaWorkflow.IsPresent+[int]$CharsetWorkflow.IsPresent+[int]$TextCharsetWorkflow.IsPresent+[int]$File03CompositionWorkflow.IsPresent+[int]$ProjectInputWorkflow.IsPresent+[int]$DetachedSecondaryWorkflow.IsPresent+[int]$SoleMediaWorkflow.IsPresent+[int]$MatroskaMediaWorkflow.IsPresent+[int]$FileDropWorkflow.IsPresent+[int]$AutosaveRecoveryWorkflow.IsPresent+[int]$StartupWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$Edit08FamilyWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent+[int]$MainMaximizedWorkflow.IsPresent+[int]$DailyWorkflow.IsPresent+[int]$MergedDailyCloseExitWorkflow.IsPresent+[int]$LanguageSelectionWorkflow.IsPresent+[int]$CalltipWorkflow.IsPresent+[int]$InlineSpellingWorkflow.IsPresent+[int]$InlineThesaurusWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+if([int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SelectionNavigationWorkflow.IsPresent+[int]$TagDisplayWorkflow.IsPresent+[int]$SubtitleRecentWorkflow.IsPresent+[int]$TtxtWorkflow.IsPresent+[int]$TxtWorkflow.IsPresent+[int]$MicrodvdWorkflow.IsPresent+[int]$MatroskaWorkflow.IsPresent+[int]$CharsetWorkflow.IsPresent+[int]$TextCharsetWorkflow.IsPresent+[int]$File03CompositionWorkflow.IsPresent+[int]$ProjectInputWorkflow.IsPresent+[int]$DetachedSecondaryWorkflow.IsPresent+[int]$SoleMediaWorkflow.IsPresent+[int]$MatroskaMediaWorkflow.IsPresent+[int]$FileDropWorkflow.IsPresent+[int]$AutosaveRecoveryWorkflow.IsPresent+[int]$StartupWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$Edit08FamilyWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent+[int]$MainMaximizedWorkflow.IsPresent+[int]$DailyWorkflow.IsPresent+[int]$MergedDailyCloseExitWorkflow.IsPresent+[int]$LanguageSelectionWorkflow.IsPresent+[int]$CalltipWorkflow.IsPresent+[int]$InlineSpellingWorkflow.IsPresent+[int]$InlineThesaurusWorkflow.IsPresent+[int]$BlockMoveWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
 $textCharsetWorkflowCases=@(
     'EntryTextCharsetFilenameAndDirtyCancelPrecedeAnyCharsetOrTextOptions',
     'EntryTextCharsetTxtCharsetCancelRetainsCompleteDirtyOwnerAndConfiguration',
@@ -514,6 +515,8 @@ if(!$Worker) {
     if($InlineSpellingIntegration) {$start.ArgumentList.Add('-InlineSpellingIntegration')}
     if($InlineThesaurusWorkflow) {$start.ArgumentList.Add('-InlineThesaurusWorkflow')}
     if($InlineThesaurusIntegration) {$start.ArgumentList.Add('-InlineThesaurusIntegration')}
+    if($BlockMoveWorkflow) {$start.ArgumentList.Add('-BlockMoveWorkflow')}
+    if($BlockMoveIntegration) {$start.ArgumentList.Add('-BlockMoveIntegration')}
     foreach($name in @('TEMP','TMP')) {$start.Environment[$name]=Join-Path $RunDirectory 'temp'}
     $start.Environment['USERPROFILE']=Join-Path $RunDirectory 'os-profile'
     $start.Environment['APPDATA']=Join-Path $RunDirectory 'os-profile/AppData/Roaming'
@@ -547,6 +550,10 @@ if(!$Worker) {
     if($InlineThesaurusWorkflow) {
         . (Join-Path $repo 'tests/smoke/gacui_entry_inline_thesaurus_http_scenario.ps1')
         Assert-InlineThesaurusReport $report $RunDirectory $InlineThesaurusIntegration.IsPresent
+    }
+    if($BlockMoveWorkflow) {
+        . (Join-Path $repo 'tests/smoke/gacui_entry_block_move_http_scenario.ps1')
+        Assert-BlockMoveReport $report $RunDirectory $BlockMoveIntegration.IsPresent
     }
     if($CalltipWorkflow) {
         . (Join-Path $repo 'tests/smoke/gacui_entry_calltip_http_scenario.ps1')
@@ -1679,6 +1686,15 @@ if($InlineThesaurusWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_inline_thesaurus_http_scenario.ps1')
     $result.scenario=if($InlineThesaurusIntegration){'real-entry-inline-thesaurus-integration'}else{'real-entry-inline-thesaurus'}
 }
+if($BlockMoveWorkflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_grid_workflow_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_calltip_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_inline_spelling_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_inline_thesaurus_http_scenario.ps1')
+    . (Join-Path $repo 'tests/smoke/gacui_entry_block_move_http_scenario.ps1')
+    $result.scenario=if($BlockMoveIntegration){'real-entry-block-move-integration'}else{'real-entry-block-move'}
+}
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
 catch {
     $failureException=$_.Exception
@@ -1699,7 +1715,7 @@ finally {
     $client.Dispose();$handler.Dispose()
     $result.elapsed_ms=$watch.ElapsedMilliseconds
     $result | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
-    if(($LanguageSelectionWorkflow -or $CalltipWorkflow -or $InlineSpellingWorkflow -or $InlineThesaurusWorkflow) -and $watch.ElapsedMilliseconds -ge $workerTimeout*1000) {
+    if(($LanguageSelectionWorkflow -or $CalltipWorkflow -or $InlineSpellingWorkflow -or $InlineThesaurusWorkflow -or $BlockMoveWorkflow) -and $watch.ElapsedMilliseconds -ge $workerTimeout*1000) {
         $result.status='failed';$result.normal_exit=$false;$result.failures+='Entry final artifact staging exceeded the original whole-run deadline.'
         $result | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
         throw [TimeoutException]::new('Entry final artifact staging exceeded the original whole-run deadline.')

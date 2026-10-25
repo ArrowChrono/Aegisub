@@ -10,4 +10,7 @@
 
 - ASS call tips 的有效内容与参数原位更新；失焦／重绑取消待发布意图，关闭中的新意图等实际关闭完成后再发布。Windows 对已隐藏 popup 仍可能再次通知 WindowClosing，不能为它建立等待不到 WindowClosed 的新事务；外部关闭仅在仍 opening 时接收。屏幕锚点依赖真实挂接祖先链的 bounds，正文局部矩形不变不代表全局位置不变；沿该链订阅布局变化，不用工具栏专用偏移补偿。依据见[calltip 专题](../../docs/gacui-ass-calltips.md)。
 
+- 块移动验收的 A1/A2 表明可见文字不是唯一 owner：主 Edit 与样式 Edit 同名，Hotkeys 的 Command 列标题与表单标签同名。必须用实际 MenuBar/MenuBarButton 或排除 ListView 的表单 Label/SinglelineTextBox，并核对祖先裁剪和当前 native client；不能凭匹配第一项选择。
+- A3 把 Ctrl+Space 的 seek 焦点误作 Video context；既有 KeyboardContext 只认实际 display composition（bd8fb264ce），ToggleSeekFocus 刻意进入 seek（15ac506b71）。保留 seek 负例，再实际点击显示面并观测精确 focus/context 后验证 Video Alt 箭头；不改 SDK/键路由或延长等待。A4/I1 通过，三个失败仍保留。Gac staged Save 不生成 wx 的 generator 头，Save UI State=false 也不写 UI 属性；独立保存 oracle 应遵守实际 owning serializer。依据见[块移动证据](../../docs/gacui-ass-block-movement.md#retained-directed-failures)。
+
 文本单位、正文事务和历史只在[共享编辑器](gacui-shared-editor-route.md#文本与历史)定义；具体场景、对照与历史结果见[ASS 验收](../../docs/gacui-ass-input-acceptance.md)。

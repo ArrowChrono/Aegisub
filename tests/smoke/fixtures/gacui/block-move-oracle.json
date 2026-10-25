@@ -1,0 +1,32 @@
+{
+ "cases": [
+  {"id":"OverrideAcrossAscii","row":0,"anchor":7,"caret":7,"direction":"Left","expected":"中😀{\\pos(120,240)\\bord2}AB{note}C\\N\\n\\h tail\\\\Q orbit speling café","after_anchor":6,"after_caret":6},
+  {"id":"OverrideAcrossNonBmp","row":0,"source":"中😀{\\pos(120,240)\\bord2}AB{note}C\\N\\n\\h tail\\\\Q orbit speling café","anchor":6,"caret":6,"direction":"Left","expected":"中{\\pos(120,240)\\bord2}😀AB{note}C\\N\\n\\h tail\\\\Q orbit speling café","after_anchor":4,"after_caret":4,"continued":true},
+  {"id":"ForwardInsideSelection","row":0,"anchor":7,"caret":10,"direction":"Right","expected":"中😀AB{\\pos(120,240)\\bord2}{note}C\\N\\n\\h tail\\\\Q orbit speling café","after_anchor":8,"after_caret":11},
+  {"id":"ReverseInsideSelection","row":0,"anchor":10,"caret":7,"direction":"Left","expected":"中😀{\\pos(120,240)\\bord2}AB{note}C\\N\\n\\h tail\\\\Q orbit speling café","after_anchor":9,"after_caret":6},
+  {"id":"CrossBlockSelectionCollapses","row":0,"anchor":0,"caret":7,"direction":"Right","expected":"中😀AB{\\pos(120,240)\\bord2}{note}C\\N\\n\\h tail\\\\Q orbit speling café","after_anchor":8,"after_caret":8},
+  {"id":"CommentAcrossCodepoint","row":0,"anchor":27,"caret":27,"direction":"Right","expected":"中😀A{\\pos(120,240)\\bord2}BC{note}\\N\\n\\h tail\\\\Q orbit speling café","after_anchor":28,"after_caret":28},
+  {"id":"PublicBoundaryForwardBias","row":2,"anchor":5,"caret":5,"direction":"Left","expected":"{\\i1}{\\b1}X","after_anchor":0,"after_caret":0},
+  {"id":"BlockHeadHit","row":2,"anchor":0,"caret":0,"direction":"Right","expected":"{\\i1}{\\b1}X","after_anchor":5,"after_caret":5},
+  {"id":"BlockTailHit","row":2,"anchor":10,"caret":10,"direction":"Right","expected":"{\\b1}X{\\i1}","after_anchor":11,"after_caret":11},
+  {"id":"LeadingBlockNoop","row":2,"anchor":2,"caret":2,"direction":"Left","expected":"{\\b1}{\\i1}X","after_anchor":2,"after_caret":2,"noop":true},
+  {"id":"ConsecutiveEscapesUpper","row":3,"anchor":2,"caret":2,"direction":"Right","expected":"A\\n\\N\\hB","after_anchor":4,"after_caret":4},
+  {"id":"ConsecutiveEscapesLower","row":3,"anchor":4,"caret":4,"direction":"Right","expected":"A\\N\\h\\nB","after_anchor":6,"after_caret":6},
+  {"id":"ConsecutiveEscapesHardSpace","row":3,"anchor":6,"caret":6,"direction":"Right","expected":"A\\N\\nB\\h","after_anchor":7,"after_caret":7},
+  {"id":"BackslashRunLeft","row":4,"anchor":5,"caret":5,"direction":"Left","expected":"a{\\i1}\\\\b","after_anchor":3,"after_caret":3},
+  {"id":"BackslashRunRight","row":4,"anchor":5,"caret":5,"direction":"Right","expected":"a\\\\b{\\i1}","after_anchor":6,"after_caret":6},
+  {"id":"EscapedBraceLexerDeadEnd","row":5,"anchor":4,"caret":4,"direction":"Right","expected":"\\{{\\i1}x","after_anchor":4,"after_caret":4,"noop":true},
+  {"id":"UnclosedBlockNoop","row":6,"anchor":13,"caret":13,"direction":"Right","expected":"plain 中😀 {\\i1","after_anchor":13,"after_caret":13,"noop":true},
+  {"id":"PlainTextNoop","row":6,"anchor":3,"caret":3,"direction":"Left","expected":"plain 中😀 {\\i1","after_anchor":3,"after_caret":3,"noop":true},
+  {"id":"IdenticalBytesMoveBookmarkOnly","row":7,"anchor":2,"caret":2,"direction":"Right","expected":"{\\i1}{\\i1}","after_anchor":7,"after_caret":7,"noop":true},
+  {"id":"TrailingBlockNoop","row":7,"anchor":8,"caret":8,"direction":"Right","expected":"{\\i1}{\\i1}","after_anchor":8,"after_caret":8,"noop":true}
+ ],
+ "composition": {
+  "menu":"中😀{\\pos(120,240)\\bord2}AB{note}C\\N\\n\\h tail\\\\Q orbit speling café",
+  "keyboard":"中{\\pos(120,240)\\bord2}😀AB{note}C\\N\\n\\h tail\\\\Q orbit speling café",
+  "calltip":"中{\\pos(190,240)\\bord2}😀AB{note}C\\N\\n\\h tail\\\\Q orbit speling café",
+  "spelling":"中{\\pos(190,240)\\bord2}😀AB{note}C\\N\\n\\h tail\\\\Q orbit spelling café",
+  "thesaurus":"中{\\pos(190,240)\\bord2}😀AB{note}C\\N\\n\\h tail\\\\Q course (formal) spelling café",
+  "restart":"中😀{\\pos(190,240)\\bord2}AB{note}C\\N\\n\\h tail\\\\Q course (formal) spelling café"
+ }
+}

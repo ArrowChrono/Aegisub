@@ -323,17 +323,35 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		close_commands[name] = std::move(command);
 	}
 	result["close_commands"] = std::move(close_commands);
+	WorkspaceLayout *layout = nullptr;
+	for (controls::GuiControl *control = media_commands.GetMenuButton(false); control && !layout; control = control->GetParent())
+		layout = dynamic_cast<WorkspaceLayout *>(control);
+	if (!layout)
+		throw std::runtime_error("The real entry observer has no workspace layout owner");
+	auto const block_buttons = layout->GetEditorMounts().block_move_buttons;
+	json::Object block_commands;
+	for (std::size_t index = 0; index < block_buttons.size(); ++index) {
+		auto const *name = index == 0 ? "gacui/edit/block/left" : "gacui/edit/block/right";
+		auto const state = editor.QueryCommand(name);
+		auto *item = block_buttons[index];
+		json::Object command;
+		command["exists"] = state.exists;
+		command["enabled"] = state.enabled;
+		command["item_enabled"] = item ? json::UnknownElement(item->GetEnabled()) : json::UnknownElement(json::Null());
+		command["item_visible_enabled"] = item ? json::UnknownElement(item->GetVisuallyEnabled()) : json::UnknownElement(json::Null());
+		block_commands[name] = std::move(command);
+	}
+	result["block_commands"] = std::move(block_commands);
+	json::Object block_selection;
+	block_selection["anchor"] = static_cast<json::Integer>(editor.GetTextEditor()->GetCaretBegin().column);
+	block_selection["caret"] = static_cast<json::Integer>(editor.GetTextEditor()->GetCaretEnd().column);
+	result["block_selection"] = std::move(block_selection);
 	auto *preferences = editor.GetPreferencesDialog();
 	bool const preferences_open = preferences && preferences->IsOpen();
 	json::Object preferences_data;
 	preferences_data["open"] = preferences_open;
 	preferences_data["apply_enabled"] = preferences_open && preferences->GetControl("apply")->GetEnabled();
 	result["preferences"] = std::move(preferences_data);
-	WorkspaceLayout *layout = nullptr;
-	for (controls::GuiControl *control = media_commands.GetMenuButton(false); control && !layout; control = control->GetParent())
-		layout = dynamic_cast<WorkspaceLayout *>(control);
-	if (!layout)
-		throw std::runtime_error("The real entry observer has no workspace layout owner");
 	json::Object integrated;
 	auto *toolbar = layout->GetToolbarMount();
 	integrated["toolbar_id"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(toolbar));
@@ -390,6 +408,11 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	field("body", editor.GetTextEditor());
 	field("start", editor.GetStartEditor());
 	field("end", editor.GetEndEditor());
+	field("layer", editor.GetLayerEditor());
+	field("margin_left", editor.GetMarginEditor(0));
+	field("margin_right", editor.GetMarginEditor(1));
+	field("margin_vertical", editor.GetMarginEditor(2));
+	field("original", editor.GetOriginalEditor());
 	result["fields"] = std::move(fields);
 	auto const tip = editor.GetBodyCalltipState();
 	json::Object calltip;
