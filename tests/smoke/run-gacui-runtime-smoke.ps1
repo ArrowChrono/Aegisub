@@ -536,6 +536,8 @@ try {
         'PASS EditorRecoveryEmptyConfiguredDirectoriesUseSourceParentWithoutGlobalScriptMutation',
         'PASS EditorRecoveryScriptRelativeDirectoriesUseLocalSourceTokenAndPreserveOwnerOnCancel',
         'PASS EditorRecoveryUntitledEmptyDirectoriesUseCwdAndCancelPreservesOwner',
+        'PASS EditorActorEffectChoicesTrackWholeDocumentAndHistory',
+        'PASS EditorActorEffectChoicesPreserveDraftSelectionAndRebind',
         'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
         'PASS EditorNumericFieldsStepWithArrowKeys',
