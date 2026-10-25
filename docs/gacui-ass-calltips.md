@@ -140,6 +140,22 @@ changed for I2.
 
 ## Preserved failures and source-bound attribution
 
+### Evidence location after cleanup
+
+The user-requested cleanup on 2026-10-25 consolidated the retained evidence in
+`artifacts/gac-calltips-20261025/evidence.zip`. Its `managed-A/` and `primary/`
+prefixes contain the original repository-relative paths recorded below. Those
+paths now identify archive entries, not live artifact directories. All 4,155
+entries were read back with ZIP CRC validation; the archive digest and selected
+A4/I2 binary-binding checks are recorded in `archive-receipt.json` beside it.
+The archive includes the raw failed and successful runs, source patches, traces,
+EXE/PDB snapshots, configuration, and the two early binlogs under the nested
+`managed-A/build-dir/build-dir/artifacts/calltips-20261025/` path. It is evidence,
+not an independently verified distributable runtime package. Restoring a Git
+worktree alone does not restore these ignored artifacts; extract the needed
+archive entries separately. Final delivery and acceptance summaries also remain
+uncompressed beside the archive. Cleanup does not alter any recorded result.
+
 Managed-A evidence root: `build-dir/artifacts/calltips-20261025/`.
 Raw run directories below are relative to that worktree's repository root.
 
