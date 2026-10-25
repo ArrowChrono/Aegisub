@@ -25,9 +25,11 @@ ASS call tips now have focused and primary-worktree composition acceptance,
 including the existing Preferences off/on transaction, shared toolbar/history
 workflow and same-profile save/restart. A1–A3 and I1 failures remain retained.
 Current-line [inline spelling](gacui-inline-spelling.md) is also delivered;
-it is not a missing consumer. The selected [thesaurus preflight](gacui-inline-thesaurus.md)
-is paused for an exp-first shared cancellation repair and explicit readiness-API
-approval, with no product change or GUI entry. This does not change descriptor counts.
+it is not a missing consumer. The selected [thesaurus consumer](gacui-inline-thesaurus.md)
+remains paused for explicit readiness-API approval. The separately authorized
+exp-first shared cancellation repair (`bd705c79d`) is integrated into Gac with
+separate builds and direct/full C++ validation; it adds neither a consumer nor a readiness
+API. Thesaurus GUI remains 0/4. This does not change descriptor counts.
 This count reconciliation is not a new full Preferences GUI test run.
 
 ## Selection rule and historical baseline

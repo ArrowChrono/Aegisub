@@ -11,8 +11,9 @@
 
 ## Thesaurus 前置门槛
 
-- 2026-10-25 静态核证：共享 OnLanguageChanged 在取消旧 load 前对空语言／缺文件提前返回，旧结果仍可发布；原始引入为 dbf5af1d4914，后续取消与 lifetime 改造未修复。当前 exp 与 Gac 共享源码相同，须获授权后 exp-first 修复，不能以 Gac stale guard 遮盖。
-- Lookup 为空、语言列表存在或 UI lifetime 有效均不证明词库 ready；共享层当前没有加载状态／完成通知。三态查询＋通知仅为待批准方案，不能沿用 SpellChecker::IsAvailable 的授权。Path/Dictionary 当前仅使语言列表失效，不是热重载。调查而非运行复现，GUI 0/4；见 [thesaurus preflight](../../docs/gacui-inline-thesaurus.md)。
+- 2026-10-25 初始静态核证：共享 OnLanguageChanged 在取消旧 load 前对空语言／缺文件提前返回，旧结果仍可发布；原始引入为 dbf5af1d4914。后续仅获 cancellation 修复授权，按 exp-first 提交 bd705c79dc4e876f8b12d910dd611101299fd049，将取消前移到所有 early return 之前；已合入 Gac，合入后定向 13/13、全 C++ 2984 = 2962 pass + 22 skip、0 fail/error，受影响 target 构建及独立 tidy 通过。不能以 Gac stale guard 遮盖共享发布错误；契约见[共享加载生命周期](thesaurus-load-lifecycle.md)。
+- 真实 wrapper 测试在修复前复现 Disable／missing-language 两项失败（13 项中 11 pass、2 fail）；exp 最终定向 13/13，全 C++ 2841 = 2839 pass + 2 skip、0 fail/error。新测试四处单 mutex lock_guard 等价改为 scoped_lock 后断言和等待边界不变，最终新 modernize/performance 告警为 0。wx 仅构建通过，不是 runtime 验收；原始红失败与初始 source-only 调查均保留。
+- Lookup 为空、语言列表存在或 UI lifetime 有效均不证明词库 ready；共享层当前没有加载状态／完成通知。三态查询＋通知仍为待批准方案，cancellation 修复不包含此授权，也不能沿用 SpellChecker::IsAvailable 的授权。Path/Dictionary 当前仅使语言列表失效，不是热重载。Gac thesaurus consumer 仍缺失，EDIT-13 仍 Partial，GUI 0/4；见 [thesaurus preflight 与共享修复](../../docs/gacui-inline-thesaurus.md)。
 
 ## 宿主
 
