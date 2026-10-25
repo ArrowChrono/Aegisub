@@ -3,6 +3,7 @@
 Source baseline: `85e7208ca` (2026-10-25). This is source-only investigation and
 a recommendation, not a second-window implementation or GUI/native acceptance.
 The current single-workspace workflow is intentional, not classified as a bug.
+The narrow Windows loop follow-up below uses `27b0cc853` (2026-10-25).
 
 ## Verified starting point
 
@@ -19,6 +20,63 @@ loader, activation and workspace around one AppRuntime and main queue.
 window with the native message loop; the framework also has a window collection.
 That does not make repeatedly calling the current GuiMain a multiwindow design,
 nor establish how a replacement main-window owner should keep the loop alive.
+
+## Windows loop follow-up: first-window closure is not independent
+
+Source call chain, at the follow-up baseline:
+
+1. [GuiMain](../src/ui/gacui/main.cpp), lines 460-461, calls
+   `GuiApplication::Run(window.get())`, then flushes config after it returns.
+2. [GuiApplication::Run](../vendor/gacui/Import/GacUI.cpp), lines 383-390,
+   retains that `GuiWindow*` and passes its native window to
+   `INativeWindowService::Run`. The public contract in
+   [GacUI.h](../vendor/gacui/Import/GacUI.h), lines 10550-10557, is one main
+   window, not an application-owned workspace collection.
+3. [WindowsController::Run](../vendor/gacui/Import/GacUI.Windows.cpp), lines
+   2107-2118, records that native window's exact HWND in `mainWindowHandle`,
+   shows it and pumps `GetMessage`/`DispatchMessage` through `RunOneCycleInternal`
+   (lines 2097-2104).
+4. `GuiControlHost::Close` (`GacUI.cpp`, lines 2670-2674) calls native
+   `Hide(true)`, which posts `WM_CLOSE` (`GacUI.Windows.cpp`, lines 1708-1710).
+   `BeforeClosing` can cancel; only an accepted close raises `AfterClosing`
+   (lines 611-627). The controller hides an accepted window and suppresses the
+   default procedure only for a non-main window (lines 1998-2006).
+5. On **`WM_DESTROY` for the recorded main HWND**, the controller destroys the
+   remaining native windows and posts `WM_QUIT` (lines 2015-2044); the pump
+   returns false when `GetMessage` returns zero (lines 2099-2100). This identity
+   check survives `DestroyNativeWindow` clearing the `mainWindow` pointer
+   (lines 2076-2088).
+
+Thus another registered/visible workspace does **not** keep the current `Run`
+alive after the first main window is destroyed. This is direct source evidence,
+not a two-window runtime test. Registration only updates collections
+(`GacUI.cpp`, lines 296-319); the quit branch does not count them. Non-main
+`WM_CLOSE` normally hides rather than destroys, so successful close and complete
+workspace retirement must also remain distinct.
+
+`RunOneCycle` is an existing pump primitive, not a demonstrated replacement
+app-lifetime contract. Calling it without `Run` does not establish either main
+identity; for example, Windows UIA `BindWindows` returns without binding roots
+when `GuiApplication::GetMainWindow()` is null (`GacUI.Windows.cpp`, lines
+17249-17252). The inspected public application/window-service interfaces expose
+no separate main-window reassignment or app-stop operation. A bare
+`Show`/`RunOneCycle` loop is therefore an implementation candidate requiring
+service/lifetime validation, not a proved drop-in solution. `GetWindows` also
+includes menus and hidden popups (`GacUI.h`, lines 10561-10563), not just live
+workspaces. The controller's existing internal `GodWindow` serves timers and
+clipboard ownership (`GacUI.Windows.cpp`, lines 1943-1952, 2235-2246); it does not prevent the recorded
+main HWND's quit branch and is not a replacement workspace owner.
+
+**Gate:** no-go for merely registering another workspace under the current
+`Run(firstWorkspace)`. Before implementation, establish an app-owned pump/stop
+contract independent of any one document HWND, maintain the live-window identity
+needed by native/automation services, and retire only the accepted workspace
+after its callbacks/jobs are finished. No hidden dummy document window should
+be needed. The app, not native main-window destruction, must decide final stop
+and the single persistence boundary. Whether the last workspace closes the
+application, which window geometry is persisted, and Exit's sequential partial
+closure versus all-window preflight remain user choices. No GUI, native runtime,
+hosted/remote-mode or non-Windows acceptance was performed in this follow-up.
 
 ## Candidate comparison
 
@@ -86,8 +144,9 @@ GuiMain or by treating process launch as automatically equivalent.
    existing close flow. Whether to use wx-compatible sequential partial closure
    or an all-window preflight is a product decision. Do not promise rollback of
    already saved/closed workspaces.
-4. Last Window Closed triggers app shutdown only after all accepted window-close
-   transactions finish. Do not deactivate delivery needed by save/cancel prompts.
+4. Under the proposed exit-on-last-window policy, app shutdown starts only after
+   all accepted window-close transactions finish. Do not deactivate delivery
+   needed by save/cancel prompts.
    Once a window's close is accepted, invalidate its callback lifetime before
    joining its jobs and retiring the workspace. Current entry cleanup is
    activation deactivation -> loader cancel/join -> workspace destruction ->
@@ -98,13 +157,13 @@ GuiMain or by treating process launch as automatically equivalent.
 
 The current [Close/Exit contract](../.github/Memories/gacui-close-exit-lifecycle.md)
 and its accepted single-window cancellation/save behavior remain unchanged.
-Exact loop lifetime, Exit cancellation policy, window geometry persistence,
-simultaneous playback/macro behavior and whether independent-process launch is
+The replacement app-loop contract, Exit cancellation policy, window geometry
+persistence, simultaneous playback/macro behavior and whether independent-process launch is
 also wanted remain decisions; this document does not lock the final architecture.
 
 ## Smallest next phase and representative acceptance
 
-First choose the owner/Exit/profile policy and prove the framework loop can
+First choose the owner/Exit/profile policy and prove the replacement app loop can
 outlive the first document window without leaking an invisible owner. Then make
 one app-owner change and add New Window; do not mix updater or new script features
 into that phase. Reuse per-workspace document/media/automation components.
