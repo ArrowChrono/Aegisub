@@ -382,3 +382,69 @@ that exact external snapshot, preventing a duplicate prompt from racing the
 invalid draft. No external-change production code, deadline or subsequent
 assertion was changed. A single strict full rerun passed all 19 groups with
 normal process exit; the focused five-case report remains separately scoped.
+
+## GAC-EDITOR-MARKER-001: Current-line character markers shelved
+
+### Decision and classification
+
+On 2026-10-25 the user explicitly shelved current-line whitespace/invisible
+character markers and policy-based error hints, declining upstream changes.
+Do not restart this feature, edit vendor, or introduce a build-local SDK
+interface adaptation without a new explicit decision. This is a statically
+identified presentation-capability boundary, not a reproduced upstream
+regression or a claim that an external issue has been filed. No introducing
+bug commit was established.
+
+The inspection was bound to application HEAD
+`3632f8aa19e1a736326630906a2d0e144bfff16a` and pinned GacUI Release
+`1351fc7fba67c467a058023a58abff1d1f4f6a83`. The shared
+`subtitle_character_markers` scanner, display/error policies and ICU names
+already exist; their availability does not establish a Gac presentation consumer.
+
+### Confirmed stock boundaries
+
+- `WindowsDirect2DParagraph::GetCaretBounds` returns an empty rectangle for
+  positions rejected by `IsValidCaret` (`Import/GacUI.Windows.cpp:4188-4192`,
+  `4299-4310`). Shaping-cluster endpoints are not independent scalar positions
+  for every ZWJ/variation-selector occurrence. Nearest-caret fallback cannot
+  establish distinct per-occurrence hit rectangles.
+- `DocumentImageRun` and `DocumentEmbeddedObjectRun` expose replacement text;
+  `ExtractTextVisitor` includes or omits it according to its mode
+  (`Import/GacUI.cpp:46757-46758`, `46811-46825`). Replacing source scalars with
+  these runs violates the unchanged viewer-text contract.
+- The paragraph interface has source-range `SetInlineObject`, but the stock
+  document consumer has no public equivalent decoration entry point
+  (`Import/GacUI.h:11855-11865`, `19117-19133`, `20331`). Accessing protected
+  caches or replacing the text engine was not accepted as an integration route.
+- `DocumentParagraphRun` and `IGuiGraphicsParagraph` do not expose reserved
+  annotation space per soft-wrapped visual line. `SetParagraphPadding` separates
+  model paragraphs rather than those visual lines (`Import/GacUI.h:11564-11576`,
+  `11806-11918`; `Import/GacUI.cpp:30499`). This inspection did not find a
+  stock-only overlay meeting dense-marker separation, unchanged source,
+  non-obscuring text and wrap/scroll/resize ownership together.
+
+This checkout contains the generated Release Import files, not upstream Source.
+Its guidelines prohibit direct edits to Import. Existing project-local runtime
+adaptations are not authorization for a new header/source presentation contract.
+No SDK, text-model or renderer change was made in this batch.
+
+### Preserved work and future closure
+
+The incomplete Preferences/View draft and fixture/oracle scaffolding were
+preserved as eight tracked-file changes and three new files, then removed from
+the live source tree. Exact backup bytes were checked; the six original user
+dirty files remained unchanged and unstaged. See the
+[shelf and restoration precautions](../artifacts/gac-character-markers-20261025/shelved/README.md)
+and [closeout receipt](../artifacts/gac-character-markers-20261025/shelved-status.json).
+
+Builds, unit-test runs, focused GUI entries, composition entries and native/CDB
+diagnostics were all zero. An attempted generic XML parse failed on Gac's
+existing `ez` prefix; it was not an SDK resource validation or product failure.
+No feature acceptance, commit or push occurred. EDIT-13/PREF-04 remain Partial;
+the delivered assistance consumers are not reopened.
+
+Reconsider only after an explicit scope decision or a suitable SDK capability
+becomes available. Any future solution must preserve original source and
+grapheme editing semantics, distinguish adjacent marker occurrences, bind hover
+to current source/revision, and pass real geometry plus same-session composition
+acceptance. Static shared tests alone cannot close this issue.

@@ -53,6 +53,18 @@ remains in the recorded working artifact locations; no archive completion is
 claimed here. This does not change descriptor counts or close EDIT-13.
 This count reconciliation is not a new full Preferences GUI test run.
 
+## Shelved marker consumer (2026-10-25)
+
+The user explicitly shelved current-line character markers/error hints and
+requested no upstream changes. The stock SDK geometry/presentation boundary is
+recorded as [GAC-EDITOR-MARKER-001](gacui-sdk-known-issues.md#gac-editor-marker-001-current-line-character-markers-shelved).
+The incomplete Preferences/View draft was preserved outside the live source
+and withdrawn; marker/error/context-policy and marker-color previews therefore
+remain readonly. No descriptor count, runtime acceptance or delivered
+syntax/calltip/spelling/thesaurus status changed. A future batch must not
+silently enable these controls or bypass the decision with build-local SDK
+interface changes.
+
 ## Selection rule and historical baseline
 
 This inventory is anchored at `6ee51ef3c`, after the Margin spin step and Grid
