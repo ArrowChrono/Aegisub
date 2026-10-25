@@ -39,6 +39,7 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	std::vector<std::function<void()>> disconnect;
 
 	void ClampSizes();
+	[[nodiscard]] vl::vint GetEditorMinimumHeight() const;
 
 	public:
 	WorkspaceLayout();

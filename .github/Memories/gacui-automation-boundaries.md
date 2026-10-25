@@ -33,6 +33,8 @@
 
 ## 配置与结果
 
+- 数值 spinner A1 证明 Ctrl-click 最后一条 selection 仍保留该行，不能把错误空选假设归为产品 bug。需要真实空选时走 Select Lines 的精确 Actor 匹配＋Subtract，核验实际对话框全部选项及配置副作用。A2 的 PowerShell `@($x,$y+$delta)` 可生成三项坐标；明确括号算术，再检查实际 IO 字符串。resize 恢复后重新等待 normal root 并从 fresh geometry 取点击目标，不能复用 minimum 样本。两次失败和后续 A3/I1 通过均保留，见[数值步进验收](../../docs/gacui-numeric-metadata-spinners.md#retained-failures-and-corrections)。
+
 - HTTP 正文用原始字节及严格 UTF-8 解码；入口已取消即拒绝返回，保留状态码和精确 IO 回应。JSON 保留数组、大小写键及 missing/null/false，按实际结构设置有限深度。
 - 配置接受、worker 拥有快照、正常退出持久化分别验证，不为测试加即时 Flush。独立 seed 须提供完整 defaults／Path 等 owner；重启复用同一 profile 和真实保存产物，不重新 seed。
 - pending／取消阶段核对原配置字节，正常退出核对完整 typed 数据；精确毫秒和 ASS 厘秒序列化使用各自 oracle。MRU 默认内存值不表示文件存在，未发生改变前保留其真实缺失／原字节。

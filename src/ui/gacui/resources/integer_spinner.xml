@@ -10,6 +10,37 @@
     </Folder>
   </Folder>
   <Folder name="Controls">
+    <Script name="NumericSpinnerStepRequest">
+      <Workflow><![CDATA[
+        module numericspinner;
+        using system::*;
+
+        namespace aegisub
+        {
+          namespace gacui
+          {
+            namespace generated
+            {
+              class NumericSpinnerStepRequest
+              {
+                @cpp:Private
+                var action : (func (bool) : void) = null;
+
+                new(execute : (func (bool) : void))
+                {
+                  action = execute;
+                }
+
+                func Execute(increase : bool) : void
+                {
+                  action(increase);
+                }
+              }
+            }
+          }
+        }
+      ]]></Workflow>
+    </Script>
     <Instance name="IntegerSpinnerResource">
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::NumericSpinner">
         <ref.Members><![CDATA[
@@ -25,6 +56,16 @@
           var formatValue : (func (double, int) : (string)) = func(value : double, places : int) : string { return ""; };
           @cpp:Private
           var normalizeStep : (func (double, double, double) : (double)) = func(current : double, step : double, candidate : double) : double { return candidate; };
+          @cpp:Private
+          var hostStepRequest : NumericSpinnerStepRequest^ = null;
+          func GetHostStepRequest() : NumericSpinnerStepRequest^ { return hostStepRequest; }
+          func SetHostStepRequest(value : NumericSpinnerStepRequest^) : void
+          {
+            hostStepRequest = value;
+            HostStepRequestChanged();
+          }
+          event HostStepRequestChanged();
+          prop HostStepRequest : NumericSpinnerStepRequest^ {GetHostStepRequest, SetHostStepRequest : HostStepRequestChanged}
           func GetNormalizeStep() : (func (double, double, double) : (double)) { return normalizeStep; }
           func SetNormalizeStep(value : (func (double, double, double) : (double))) : void
           {
@@ -89,12 +130,16 @@
               if (ValueInRange(value)) { self.Text = FormatValue(value, DecimalPlaces); }
             }
           }
+          func CalculateStep(value : double, increase : bool) : double
+          {
+            var candidate = increase ? value + StepValue : value - StepValue;
+            return NormalizeStep(value, StepValue, candidate);
+          }
           func StepText(increase : bool) : string
           {
             if (not Valid) { return ""; }
             var value = cast double ParsedValue;
-            var candidate = increase ? value + StepValue : value - StepValue;
-            candidate = NormalizeStep(value, StepValue, candidate);
+            var candidate = CalculateStep(value, increase);
             var text = FormatValue(candidate, DecimalPlaces);
             if (text == "") { return ""; }
             var parsed = ParseText(text, DecimalPlaces);
@@ -104,9 +149,18 @@
             if ((increase and normalized <= value) or (not increase and normalized >= value)) { return ""; }
             return text;
           }
-          func CanStep(increase : bool) : bool { return StepText(increase) != ""; }
+          func CanStep(increase : bool) : bool
+          {
+            if (HostStepRequest is not null) { return self.VisuallyEnabled and ConfigurationValid(); }
+            return StepText(increase) != "";
+          }
           func Step(increase : bool) : void
           {
+            if (HostStepRequest is not null)
+            {
+              if (self.VisuallyEnabled and ConfigurationValid()) { HostStepRequest.Execute(increase); }
+              return;
+            }
             var text = StepText(increase);
             if (text != "") { self.Text = text; }
           }
@@ -144,13 +198,13 @@
             </ez:Column>
             <ez:Column CellOption="composeType:Absolute absolute:22">
               <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                <Button ref.Name="increaseButton" Text="▲" Font="size:6" Enabled-bind="self.observe as _ (_.CanStep(true) on _.TextChanged, _.MinimumChanged, _.MaximumChanged, _.StepValueChanged, _.DecimalPlacesChanged, _.ParseTextChanged, _.FormatValueChanged, _.NormalizeStepChanged)">
+                <Button ref.Name="increaseButton" Text="▲" Font="size:6" Enabled-bind="self.observe as _ (_.CanStep(true) on _.TextChanged, _.MinimumChanged, _.MaximumChanged, _.StepValueChanged, _.DecimalPlacesChanged, _.ParseTextChanged, _.FormatValueChanged, _.NormalizeStepChanged, _.HostStepRequestChanged, _.VisuallyEnabledChanged)">
                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                   <ev.Clicked-eval><![CDATA[{ self.Step(true); }]]></ev.Clicked-eval>
                 </Button>
               </ez:Row>
               <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                <Button ref.Name="decreaseButton" Text="▼" Font="size:6" Enabled-bind="self.observe as _ (_.CanStep(false) on _.TextChanged, _.MinimumChanged, _.MaximumChanged, _.StepValueChanged, _.DecimalPlacesChanged, _.ParseTextChanged, _.FormatValueChanged, _.NormalizeStepChanged)">
+                <Button ref.Name="decreaseButton" Text="▼" Font="size:6" Enabled-bind="self.observe as _ (_.CanStep(false) on _.TextChanged, _.MinimumChanged, _.MaximumChanged, _.StepValueChanged, _.DecimalPlacesChanged, _.ParseTextChanged, _.FormatValueChanged, _.NormalizeStepChanged, _.HostStepRequestChanged, _.VisuallyEnabledChanged)">
                   <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                   <ev.Clicked-eval><![CDATA[{ self.Step(false); }]]></ev.Clicked-eval>
                 </Button>

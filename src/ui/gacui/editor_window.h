@@ -44,6 +44,10 @@ class Hotkey;
 
 namespace aegisub::gacui {
 
+namespace generated {
+class NumericSpinner;
+}
+
 class AssCalltipContent;
 
 struct BodyCalltipState {
@@ -242,8 +246,8 @@ struct EditorPanelView {
 	vl::presentation::controls::GuiComboBoxListControl *effect_combo = nullptr;
 	vl::presentation::controls::GuiTextList *effect_items = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *effect = nullptr;
-	vl::presentation::controls::GuiSinglelineTextBox *layer = nullptr;
-	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 3> margins{};
+	generated::NumericSpinner *layer = nullptr;
+	std::array<generated::NumericSpinner *, 3> margins{};
 	vl::presentation::controls::GuiLabel *char_count = nullptr;
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 10> button_images{};
 	std::array<vl::presentation::controls::GuiSelectableButton *, 3> modes{};
@@ -453,6 +457,8 @@ class EditorWindow {
 	vl::presentation::controls::GuiSinglelineTextBox *effect_editor = nullptr;
 	vl::presentation::controls::GuiSinglelineTextBox *layer_editor = nullptr;
 	std::array<vl::presentation::controls::GuiSinglelineTextBox *, 3> margin_editors{};
+	generated::NumericSpinner *layer_spinner = nullptr;
+	std::array<generated::NumericSpinner *, 3> margin_spinners{};
 	vl::presentation::controls::GuiLabel *char_count_label = nullptr;
 	vl::Ptr<vl::presentation::elements::GuiSolidBackgroundElement> char_count_background;
 	std::vector<std::string> style_names;
@@ -613,7 +619,9 @@ class EditorWindow {
 	void ApplyOriginalTextEdit(EditorAction action);
 	void RefreshMetadata(bool refresh_values = true);
 	void RefreshCharacterCount();
-	void CommitMetadataField(SubtitleMetadataEdit const& edit);
+	enum class MetadataRefresh { AllFields,
+								 PreserveDrafts };
+	void CommitMetadataField(SubtitleMetadataEdit const& edit, MetadataRefresh refresh = MetadataRefresh::AllFields);
 	void RefreshStyleChoices();
 	void RefreshStyleMetadata();
 	void RefreshMetadataChoices();

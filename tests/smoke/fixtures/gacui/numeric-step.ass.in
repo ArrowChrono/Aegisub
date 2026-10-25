@@ -1,0 +1,38 @@
+[Script Info]
+ScriptType: v4.00+
+Title: Numeric metadata steps Ω
+PlayResX: 320
+PlayResY: 180
+LayoutResX: 320
+LayoutResY: 180
+YCbCr Matrix: TV.601
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Note,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 5,0:00:01.00,0:00:03.00,Default,人物Ω,12,-23,34,move,中😀A{\pos(120,240)\bord2}B{note}C\N\n\h tail\\Q orbit speling café
+Dialogue: 9,0:00:04.00,0:00:06.00,Default,Other,100,200,300,selection,other body {\i1}must not parse independently
+Dialogue: 0,0:00:07.00,0:00:09.00,Default,Boundary,-9999,9999,-10000,bias,{\b1}{\i1}X
+Dialogue: 2147483646,0:00:10.00,0:00:12.00,Default,Escapes,0,0,0,escape,A\N\n\hB
+Dialogue: 2147483647,0:00:13.00,0:00:15.00,Default,Slashes,10000,-10000,10000,slash,a\\{\i1}b
+Dialogue: 5,0:00:16.00,0:00:18.00,Default,Errors,1,2,3,error,\{{\i1}x
+Dialogue: 6,0:00:19.00,0:00:21.00,Default,Incomplete,1,2,3,error,plain 中😀 {\i1
+Dialogue: 7,0:00:22.00,0:00:24.00,Default,Identical,1,2,3,same,{\i1}{\i1}
+Dialogue: 8,0:00:25.00,0:00:27.00,Default,Long,1,2,3,wrap,good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good good 中😀{\i1}Z
+Comment: 9,0:00:28.00,0:00:30.00,Note,Fold,1,2,3,preserve,{=0=1}fold {note} source
+Dialogue: 10,0:00:31.00,0:00:33.00,Default,Hidden,1,2,3,preserve,hidden different source
+Dialogue: 11,0:00:34.00,0:00:36.00,Default,FoldEnd,1,2,3,preserve,{=2}fold end retained
+
+[Graphics]
+filename: block-move-payload.bin
+!!!!
+
+[Aegisub Extradata]
+Data: 0,block-move/unrelated,eretained payload
+Data: 1,_aegi_folddata,e0;1;101
+Data: 2,_aegi_folddata,e1;1;101

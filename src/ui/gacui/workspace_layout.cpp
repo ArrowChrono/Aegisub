@@ -96,6 +96,9 @@ WorkspaceLayout::WorkspaceLayout() {
 	auto *secondary_bounds = secondaryStrip->GetBoundsComposition();
 	auto secondary_minimum = secondary_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
 	disconnect.emplace_back([secondary_bounds, secondary_minimum] { secondary_bounds->CachedMinSizeChanged.Detach(secondary_minimum); });
+	auto *editor_bounds = editorMount->GetBoundsComposition();
+	auto editor_minimum = editor_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
+	disconnect.emplace_back([editor_bounds, editor_minimum] { editor_bounds->CachedMinSizeChanged.Detach(editor_minimum); });
 }
 
 VideoPanelView WorkspaceLayout::GetVideoPanelView() const {
@@ -383,19 +386,21 @@ WorkspaceLayout::~WorkspaceLayout() {
 		detach();
 }
 
+vl::vint WorkspaceLayout::GetEditorMinimumHeight() const {
+	return std::max(EditorMinHeight + editor_extra_height, editorMount->GetBoundsComposition()->GetCachedMinSize().y);
+}
+
 void WorkspaceLayout::ClampSizes() {
 	if (adjusting)
 		return;
 	adjusting = true;
-	auto const editor_min = EditorMinHeight + editor_extra_height;
+	auto const editor_min = GetEditorMinimumHeight();
 	auto height = workTable->GetCachedBounds().Height();
 	if (height > 0) {
 		auto const secondary_height = secondaryDisplay->GetVisible() ? secondaryStrip->GetBoundsComposition()->GetCachedMinSize().y : vl::vint{0};
 		auto minimum = std::max(video_visible ? VideoMinHeight + secondary_height : vl::vint{0},
 								editor_min + (audio_visible ? AudioMinHeight + SplitterSize : 0));
-		auto& preferred = video_visible || audio_visible ? media_height : subtitles_height;
-		if (automatic_editor_height)
-			preferred = std::max(preferred, minimum - editor_extra_height);
+		auto const preferred = video_visible || audio_visible ? media_height : subtitles_height;
 		auto const requested = preferred + (automatic_editor_height ? editor_extra_height : 0);
 		auto upper = std::clamp(requested, minimum,
 								std::max(minimum, height - SplitterSize - GridMinHeight));
@@ -465,7 +470,7 @@ Size WorkspaceLayout::GetRequestedVideoPaneSize(Size viewport) const {
 
 Size WorkspaceLayout::GetRequestedWorkspaceSize(Size viewport) const {
 	auto const pane = GetRequestedVideoPaneSize(viewport);
-	auto const editor = EditorMinHeight + editor_extra_height + (audio_visible ? AudioMinHeight + SplitterSize : 0);
+	auto const editor = GetEditorMinimumHeight() + (audio_visible ? AudioMinHeight + SplitterSize : 0);
 	auto const outside = table->GetCachedBounds().Height() - workTable->GetCachedBounds().Height();
 	auto const horizontal_outside = table->GetCachedBounds().Width() - mediaTable->GetCachedBounds().Width();
 	return Size(pane.x + SplitterSize + EditorMinWidth + horizontal_outside, std::max(pane.y, editor) + SplitterSize + GridMinHeight + outside);

@@ -44,13 +44,15 @@ changes.
   regression aggregate, all 11 changed-C++ static contexts and retained earlier
   failures. This is not all-DPI/platform, exhaustive adapter/guard or full
   wx/Gac acceptance.
-- **Design decision, not an automatic regression fix:** layer/margin fields
-  retain the keyboard half of the spin contract. Visible arrows remain subject
-  to the measured width/minimum tradeoff below. The reusable `NumericSpinner`
-  now exists, but its 64-DIP text minimum plus 22-DIP arrows, invalid-input and
-  boundary handling, and staged-text behavior are not drop-in replacements for
-  the dialogue fields' committed-value fallback, clamping and immediate commit.
-  No supported window minimum is changed by this reconciliation.
+- **Numeric-step follow-on accepted (2026-10-26):** Layer and all three margins
+  reuse the application `NumericSpinner` with one optional host request, shared
+  mouse/keyboard dispatch and unchanged default-consumer behavior. The user's
+  follow-on decision makes complete integer input live-commit while preserving
+  raw text/caret; Actor/Effect remain Enter-committed. Semantic Flow wrapping
+  preserves readable extremes and time widths without raising the supported
+  window minimum. Focused A3 and same-session/restart I1 passed on Windows x64
+  at DPI 120. Historical widths below are not current measurements; see the
+  [numeric contract, failures and acceptance limits](gacui-numeric-metadata-spinners.md).
 - **Combination/environment acceptance remains:** full paired wx/Gac editing
   and AV review, proportions, other supported DPI/transitions, real IME, native
   clipboard transport and physical presentation are not implied by the focused
@@ -156,8 +158,10 @@ limits. Use the current reconciliation above before selecting any of these items
    longer an implementation oracle: disabled toolbar entries deliberately carry
    their command names. Use the actual command binding/state and the fresh
    `main-toolbar-inventory.tsv` artifact instead.
-3. **Spin arrows, still undecided.** The measurement that makes it a trade rather
-   than a cosmetic choice is in the edit-box gap section below.
+3. **Spin arrows were undecided at this checkpoint.** The 2026-10-26
+   [numeric-spinner follow-on](gacui-numeric-metadata-spinners.md) resolves this
+   sub-item with explicit host semantics and local semantic wrapping. The old
+   measurement below remains historical evidence, not a present limitation.
 4. **Whole-workspace proportion review** at 120 DPI, and coverage beyond the single
    DPI the environment currently measures and beyond the supported window minimum.
 
@@ -508,7 +512,7 @@ one caption-free middle-left row like wx, each keeps its width as a preferred
 minimum so the workspace table move cannot collapse it, and each row ends in a
 filler column so the last field stops absorbing the leftover space.
 
-**Open gap: no spin control exists in GacUI's theme.** The pinned framework
+**Historical checkpoint, superseded for these fields on 2026-10-26:** the pinned framework
 headers contain no spin, numeric-up-down or equivalent control, so wx's arrow
 widgets cannot be themed into existence. The port took only the keyboard half of
 wx's `wxSP_ARROW_KEYS` plus `EVT_SPINCTRL` contract: Up and Down step and commit
@@ -518,14 +522,24 @@ margin increment follows `Subtitle/Edit Box/Margin Spin Step` through the
 store-optional wrapper so a host with no options store still works.
 `EditorNumericFieldsStepWithArrowKeys` covers that path.
 
-Visible arrows remain undecided, and the measurement is the reason. Drawing them
-inside the current field widths keeps the row at 575 logical px but leaves layer a
+At that checkpoint, visible arrows remained undecided. Drawing them
+inside those field widths kept the row at 575 logical px but left layer a
 32 px text area and each margin 36 px, which cannot display the clamped extremes
 `2147483647` and `-10000`. Drawing them beside the fields makes the row 639 px
 against the 620 px `EditorMinWidth`, so either the supported window minimum rises
 or the three time fields shrink to pay for it. wx itself does not face this choice
 because it wraps its button bar onto a second line when the pane is narrow, which
-is the two-row shape this port already has.
+was the two-row shape this port then had.
+
+The current application-owned spinner is now integrated rather than requiring a
+framework theme control. The four allocations are Layer 116 and each Margin 86;
+the three margins and formatting tools retain their own Flow groups and wrap
+without shrinking time fields or fonts. The actual 1040-by-740 logical minimum
+at DPI 120 remains supported. Complete content minimum, intrinsic Commands Bar
+minimum and requested splitter height have distinct owners. Current mouse/key,
+live-input, default-consumer and geometry evidence is in
+[numeric metadata spinners](gacui-numeric-metadata-spinners.md); the old
+575/639/620 measurements above must not be reused as current allocation data.
 
 The duration field that comparison found as a read-only label is now the editable
 time control wx has: it sits between end and the margins with the same width and

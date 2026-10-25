@@ -1,3 +1,4 @@
+#include "AegisubIntegerSpinner.h"
 #include "gacui_owned_io.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
@@ -1545,11 +1546,11 @@ class WorkspaceSmoke {
 		auto const& editor = workspace->Editor();
 		Require(panel.body == editor.GetTextEditor() && panel.start == editor.GetStartEditor() && panel.end == editor.GetEndEditor() &&
 					panel.duration == editor.GetDurationEditor() && panel.comment == editor.GetCommentCheck() && panel.style == editor.GetStyleCombo() &&
-					panel.actor == editor.GetActorEditor() && panel.effect == editor.GetEffectEditor() && panel.layer == editor.GetLayerEditor() &&
+					panel.actor == editor.GetActorEditor() && panel.effect == editor.GetEffectEditor() && panel.layer->GetTextEditor() == editor.GetLayerEditor() &&
 					panel.show_original == editor.GetShowOriginalCheck() && panel.original == editor.GetOriginalEditor(),
 				"The workspace editor used fallback controls instead of its declared XML panel");
 		for (int index = 0; index < 3; ++index) {
-			Require(panel.margins[static_cast<std::size_t>(index)] == editor.GetMarginEditor(index) &&
+			Require(panel.margins[static_cast<std::size_t>(index)]->GetTextEditor() == editor.GetMarginEditor(index) &&
 						panel.modes[static_cast<std::size_t>(index)] == editor.GetTimeModeButton(static_cast<SubtitleTimeDisplayMode>(index)),
 					"The editor lost an XML margin field or time-mode button");
 		}
@@ -3806,20 +3807,70 @@ class WorkspaceSmoke {
 		Pass("WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes");
 	}
 
-	void Drag(GuiGraphicsComposition *splitter, vl::vint dx, vl::vint dy) {
+	void Drag(GuiGraphicsComposition *splitter, vl::vint dx, vl::vint dy, char const *trace_name = nullptr) {
 		auto bounds = splitter->GetGlobalBounds();
 		Require(splitter->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0,
 				"Cannot drag an empty or hidden workspace splitter");
 		auto x = (bounds.x1 + bounds.x2) / 2, y = (bounds.y1 + bounds.y2) / 2;
+		std::ofstream drag_trace;
+		if (trace_name) {
+			drag_trace.open(trace_name);
+			Require(static_cast<bool>(drag_trace), "Cannot create the bounded splitter trace");
+			drag_trace << "phase\tcoordinate-space\tx\ty\tdx\tdy\trow0-option\trow0-cell-height\twork-height\twork-padding"
+						  "\tsplitter-cached-y1\tsplitter-cached-y2\tsplitter-global-y1\tsplitter-global-y2"
+						  "\tcommands-height\tcommands-min-height\tcommands-parent-height\tcommands-parent-min-height"
+						  "\teditor-height\teditor-min-height\tedit-table-min-height\tclient-width\tclient-height"
+						  "\troot-x1\troot-y1\troot-x2\troot-y2\n";
+		}
+		auto trace = [&](char const *phase, vl::vint input_x, vl::vint input_y, char const *coordinate_space = "requested-logical") {
+			if (!trace_name)
+				return;
+			auto *table = layout->GetWorkTable();
+			auto const cached = splitter->GetCachedBounds();
+			auto const global = splitter->GetGlobalBounds();
+			auto *commands = workspace->Editor().GetCommandButtonsRow();
+			auto *editor_mount = layout->GetEditorMount()->GetBoundsComposition();
+			auto const root = window->GetBoundsComposition()->GetGlobalBounds();
+			auto const client = window->GetClientSize();
+			drag_trace << phase << '\t' << coordinate_space << '\t' << input_x << '\t' << input_y << '\t' << dx << '\t' << dy << '\t'
+					   << table->GetRowOption(0).absolute << '\t' << table->GetSitedCell(0, 0)->GetCachedBounds().Height() << '\t'
+					   << table->GetCachedBounds().Height() << '\t' << table->GetCellPadding() << '\t'
+					   << cached.y1 << '\t' << cached.y2 << '\t' << global.y1 << '\t' << global.y2 << '\t'
+					   << commands->GetCachedBounds().Height() << '\t' << commands->GetCachedMinSize().y << '\t'
+					   << commands->GetParent()->GetCachedBounds().Height() << '\t' << commands->GetParent()->GetCachedMinSize().y << '\t'
+					   << editor_mount->GetCachedBounds().Height() << '\t' << editor_mount->GetCachedMinSize().y << '\t'
+					   << layout->GetEditorMounts().panel.table->GetCachedMinSize().y << '\t' << client.x << '\t' << client.y << '\t'
+					   << root.x1 << '\t' << root.y1 << '\t' << root.x2 << '\t' << root.y2 << '\n'
+					   << std::flush;
+			Require(static_cast<bool>(drag_trace), "Could not write the bounded splitter trace");
+		};
 		auto mouse = [&](wchar_t const *action, vl::vint px, vl::vint py) {
 			io->Run(vl::WString(action) + vl::itow(px) + L"," + vl::itow(py));
 		};
-		mouse(L"!LeftDown:", x, y);
-		Require(window->GetNativeWindow()->IsCapturing(), "Native splitter press did not capture its own window");
-		mouse(L"!MouseMove:", x + dx, y + dy);
-		mouse(L"!LeftUp:", x + dx, y + dy);
-		window->ForceCalculateSizeImmediately();
-		Require(!window->GetNativeWindow()->IsCapturing(), "Native splitter release retained mouse capture");
+		auto input = [&] {
+			trace("before", x, y);
+			mouse(L"!LeftDown:", x, y);
+			trace("down", x, y);
+			Require(window->GetNativeWindow()->IsCapturing(), "Native splitter press did not capture its own window");
+			mouse(L"!MouseMove:", x + dx, y + dy);
+			trace("move", x + dx, y + dy);
+			mouse(L"!LeftUp:", x + dx, y + dy);
+			trace("up", x + dx, y + dy);
+			window->ForceCalculateSizeImmediately();
+			Require(!window->GetNativeWindow()->IsCapturing(), "Native splitter release retained mouse capture");
+		};
+		if (trace_name) {
+			auto *receiver = splitter->GetEventReceiver();
+			auto down = receiver->mouseDown.AttachLambda([&](auto *, GuiMouseEventArgs& args) { trace("event-down", args.x, args.y, "event-local"); });
+			auto disconnect_down = agi::make_scope_exit([&] { receiver->mouseDown.Detach(down); });
+			auto move = receiver->mouseMove.AttachLambda([&](auto *, GuiMouseEventArgs& args) { trace("event-move", args.x, args.y, "event-local"); });
+			auto disconnect_move = agi::make_scope_exit([&] { receiver->mouseMove.Detach(move); });
+			auto up = receiver->mouseUp.AttachLambda([&](auto *, GuiMouseEventArgs& args) { trace("event-up", args.x, args.y, "event-local"); });
+			auto disconnect_up = agi::make_scope_exit([&] { receiver->mouseUp.Detach(up); });
+			input();
+		}
+		else
+			input();
 	}
 
 	void IndependentNativeSplitters() {
@@ -4023,7 +4074,7 @@ class WorkspaceSmoke {
 		workspace->Editor().GetShowOriginalCheck()->SetSelected(true);
 		auto const expanded = settled("automatic-extra-controls");
 		aegisub::gacui::smoke::CaptureWindow(*window, "editor-height-auto-wrapped.bmp");
-		Drag(layout->GetMainSplitter(), 0, 24);
+		Drag(layout->GetMainSplitter(), 0, 24, "editor-height-drag-trace.tsv");
 		Require(settled("automatic-extra-controls-drag") == expanded + 24 && height_option->GetInt() == -1,
 				"Automatic divider drag counted the visible extra controls twice or persisted the session height");
 		workspace->Editor().GetShowOriginalCheck()->SetSelected(false);
@@ -4043,8 +4094,8 @@ class WorkspaceSmoke {
 				"Legal maximum height did not reserve Grid space while retaining its preference");
 		height_option->SetInt(-1);
 		auto const restored_auto = settled("restore-auto");
-		Require(restored_auto == 480 + 134 + 10 + workspace->Editor().GetCommandButtonsRow()->GetCachedBounds().Height(),
-				"Restore did not use automatic base height plus the current Original and Commands Bar geometry");
+		Require(restored_auto == 480 + 134 + 10 + workspace->Editor().GetCommandButtonsRow()->GetCachedMinSize().y,
+				"Restore did not use automatic base height plus Original and the Commands Bar intrinsic content minimum");
 		auto const restored_geometry = WorkspaceGeometry();
 		auto const restored_commands = workspace->Editor().GetCommandButtonsRow()->GetCachedBounds();
 		auto const restored_commands_min = workspace->Editor().GetCommandButtonsRow()->GetCachedMinSize();
@@ -6170,6 +6221,11 @@ class WorkspaceSmoke {
 		auto accepted = workspace->Video().DebugAcceptedFrameCount();
 		auto can_undo = document.CanUndo(), can_redo = document.CanRedo(), modified = document.IsModified();
 		workspace->SetDisplayMode(true, true);
+		CheckDisplayGeometry(true, true);
+		auto const before_drag = layout->GetWorkTable()->GetRowOption(0).absolute;
+		Drag(layout->GetMainSplitter(), 0, 24);
+		Require(layout->GetWorkTable()->GetRowOption(0).absolute == before_drag + 24,
+				"Display-mode fixture did not establish its independently dragged upper-region request");
 		auto full = WorkspaceGeometry();
 		auto main_height = layout->GetWorkTable()->GetRowOption(0).absolute;
 		auto audio_height = layout->GetAudioTable()->GetRowOption(0).absolute;

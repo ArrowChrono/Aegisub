@@ -6,13 +6,22 @@ with bundled default 1. Invalid text remains visible and disables acceptance;
 manual subtitle margin entry still accepts any integer in the original
 -10000..10000 range, without quantizing it to a step multiple.
 
-The existing editor key handler, metadata edit service, selected-row update and
-history pipeline remain authoritative. Each unmodified Up/Down key reads the
-current shared option, so Apply, OK and confirmed Restore affect an already-open
-editor immediately. The fixed construction-time capture originated in
+The editor's NumericSpinner host request, metadata edit service, selected-row
+update and history pipeline remain authoritative. Each mouse-arrow or unmodified
+Up/Down request reads the current shared option, so Apply, OK and confirmed
+Restore affect an already-open editor immediately. The former parallel editor
+key handler is removed. The fixed construction-time capture originated in
 `65ecc9548`; the readonly Preferences placeholder left that consumer unreachable
 from the native settings UI. No second configuration store or spin algorithm is
 introduced. Layer stepping remains one.
+
+Since the user's 2026-10-26 follow-on decision, complete integers typed in the
+four editor numeric fields commit immediately without replacing raw text/caret;
+empty or unparsable input stays draft. Parseable out-of-field-range integers
+retain Gac's clamp rule. This does not change the Preferences spinner's staged
+input/acceptance semantics or Actor/Effect's Enter contract. Full selected-row
+margin tuples, explicit-step fallback, refresh and history boundaries are
+specified in [numeric metadata spinners](gacui-numeric-metadata-spinners.md).
 
 ## Reproduce
 
@@ -33,7 +42,7 @@ selection edits use independent expected event values. Existing history is
 preserved across preference-only operations; full Undo-stack replay is not
 claimed by this scene.
 
-## Verification
+## Historical verification
 
 The focused run passed all 22 named assertions in 20.120 seconds, with normal
 exit, a native final-composition BMP paired with its complete JSON state, all
@@ -68,3 +77,19 @@ main-entry persistence passed all 27 assertions in 38.477 seconds, including
 two normal process exits, fresh-profile persistence and the existing rejected
 CLI cases. The final production build and complete C++ test target both returned
 zero again after the step-provider move.
+
+## Numeric-spinner follow-on verification (2026-10-26)
+
+The existing Margin Spin Preferences fixture again passed all 22 groups with
+normal exit (worker 22875.9538 ms), and complete generic Preferences passed all
+14 current groups (78771.6061 ms). The original bounded fixture deadlines remain.
+An existing Restore oracle had not followed the now-editable 15-color editor
+palette; `678a749aa` fixes only that exact comparison scope with independent
+UI/disk values and retains pre-Restore sentinel checks. Its initial failure is
+not discarded.
+
+Real-entry A3 and same-session I1 then passed Apply/Cancel/OK, continued
+mouse/keyboard consumption, same-profile non-reseeded restart and step-7 saved
+output with complete config/hotkey oracles. See the
+[final validation record](gacui-numeric-metadata-spinners.md#validation-record)
+for the source/binary binding, all failures, budget and platform/DPI limits.

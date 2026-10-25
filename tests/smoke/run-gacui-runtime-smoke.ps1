@@ -385,6 +385,7 @@ try {
         'PASS CustomFontEditorOwnerTeardownPreservesPreviewAndPendingCommit',
         'STATUS passed'
     ) } elseif ($Suite -eq 'style-editor') { @(
+        'PASS NumericSpinnerHostRequestPreservesDefaultContract',
         'PASS StyleEditorFirstNumericErrorAndAtomicDraftRepair',
         'PASS StyleEditorTenNumericContractsAndBoundaryInputs',
         'PASS StyleEditorEmptyBlurAndEnterKeepNumericDefaults',
@@ -541,6 +542,7 @@ try {
         'PASS EditorMetadataControlsProjectEditAndUndoActiveRow',
         'PASS EditorStyleToggleButtonsEditSelectionAndUndo',
         'PASS EditorNumericFieldsStepWithArrowKeys',
+        'PASS EditorNumericTypingCommitsSelectedMetadataWithoutReprojectingDrafts',
         'PASS EditorDurationFieldMovesEachSelectedRowEnd',
         'PASS EditorShowOriginalRowEditsAndRestoresTheInitialText',
         'PASS EditorNextLineButtonCommitsDraftAndAdvances',

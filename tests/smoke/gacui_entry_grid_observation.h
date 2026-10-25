@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AegisubIntegerSpinner.h"
 #include "../../src/ui/gacui/editor_window.h"
 #include "../../src/ui/gacui/preferences_dialog.h"
 #include "../../src/ui/gacui/workspace_layout.h"
@@ -15,6 +16,7 @@
 #include <GacUI.Windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -328,6 +330,20 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		layout = dynamic_cast<WorkspaceLayout *>(control);
 	if (!layout)
 		throw std::runtime_error("The real entry observer has no workspace layout owner");
+	auto *host = layout->GetRelatedControlHost();
+	auto *root = host->GetBoundsComposition();
+	auto const preferred = root->GetPreferredMinSize();
+	auto const minimum = root->GetCachedMinSize();
+	auto const client = host->GetNativeWindow()->Convert(host->GetNativeWindow()->GetClientSize());
+	json::Object workspace_geometry;
+	workspace_geometry["preferred_minimum"] = bounds(Rect(0, 0, preferred.x, preferred.y));
+	workspace_geometry["cached_minimum"] = bounds(Rect(0, 0, minimum.x, minimum.y));
+	workspace_geometry["logical_client"] = bounds(Rect(0, 0, client.x, client.y));
+	workspace_geometry["root"] = bounds(root->GetGlobalBounds());
+	workspace_geometry["main_splitter"] = bounds(layout->GetMainSplitter()->GetGlobalBounds());
+	workspace_geometry["audio_splitter"] = bounds(layout->GetAudioSplitter()->GetGlobalBounds());
+	workspace_geometry["video_splitter"] = bounds(layout->GetVideoSplitter()->GetGlobalBounds());
+	result["workspace_geometry"] = std::move(workspace_geometry);
 	auto const block_buttons = layout->GetEditorMounts().block_move_buttons;
 	json::Object block_commands;
 	for (std::size_t index = 0; index < block_buttons.size(); ++index) {
@@ -413,7 +429,45 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	field("margin_right", editor.GetMarginEditor(1));
 	field("margin_vertical", editor.GetMarginEditor(2));
 	field("original", editor.GetOriginalEditor());
+	field("duration", editor.GetDurationEditor());
+	for (int index = 0; index < 3; ++index)
+		field(("time_mode_" + std::to_string(index)).c_str(), editor.GetTimeModeButton(static_cast<SubtitleTimeDisplayMode>(index)));
+	int format_index = 0;
+	for (auto action : {EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout, EditorAction::Font,
+						EditorAction::ColorPrimary, EditorAction::ColorSecondary, EditorAction::ColorOutline, EditorAction::ColorShadow})
+		field(("format_" + std::to_string(format_index++)).c_str(), editor.GetButton(action));
 	result["fields"] = std::move(fields);
+	json::Object numeric;
+	auto observe_numeric = [&](char const *name, controls::GuiSinglelineTextBox *input) {
+		generated::NumericSpinner *spinner = nullptr;
+		for (auto *parent = input->GetParent(); parent && !spinner; parent = parent->GetParent())
+			spinner = dynamic_cast<generated::NumericSpinner *>(parent);
+		if (!spinner)
+			return;
+		json::Object value;
+		value["bounds"] = bounds(spinner->GetBoundsComposition()->GetGlobalBounds());
+		value["valid"] = spinner->GetValid();
+		value["minimum"] = spinner->GetMinimum();
+		value["maximum"] = spinner->GetMaximum();
+		value["step"] = spinner->GetStepValue();
+		value["caret_begin"] = bounds(input->GetCaretBounds(TextPos(0, 0), false));
+		value["caret_end"] = bounds(input->GetCaretBounds(TextPos(0, input->GetText().Length()), true));
+		for (auto const& [key, button] : std::array<std::pair<char const *, controls::GuiButton *>, 2>{{{"up", spinner->GetIncreaseButton()}, {"down", spinner->GetDecreaseButton()}}}) {
+			json::Object target;
+			target["bounds"] = bounds(button->GetBoundsComposition()->GetGlobalBounds());
+			target["text"] = text(button->GetText());
+			target["enabled"] = button->GetVisuallyEnabled();
+			target["focused"] = button->GetBoundsComposition()->GetRelatedGraphicsHost()->GetFocusedComposition() == button->GetFocusableComposition();
+			value[key] = std::move(target);
+		}
+		numeric[name] = std::move(value);
+	};
+	observe_numeric("layer", editor.GetLayerEditor());
+	observe_numeric("margin_left", editor.GetMarginEditor(0));
+	observe_numeric("margin_right", editor.GetMarginEditor(1));
+	observe_numeric("margin_vertical", editor.GetMarginEditor(2));
+	result["numeric"] = std::move(numeric);
+	result["margin_spin_step"] = OPT_GET("Subtitle/Edit Box/Margin Spin Step")->GetInt();
 	auto const tip = editor.GetBodyCalltipState();
 	json::Object calltip;
 	calltip["enabled"] = tip.enabled;

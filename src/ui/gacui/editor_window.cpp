@@ -1,6 +1,8 @@
 #include "editor_window.h"
 #include "ass_syntax_style.h"
 #include "AegisubAssCalltip.h"
+#include "AegisubIntegerSpinner.h"
+#include "numeric_spinner.h"
 #include "text_offsets.h"
 #include "localization.h"
 #include "translation_service.h"
@@ -530,8 +532,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			this->container.AddChild(control);
 			return control;
 		};
-		start_editor = make_time_editor(64);
-		end_editor = make_time_editor(164);
+		start_editor = make_time_editor(134);
+		end_editor = make_time_editor(236);
 	}
 	BuildMetadataControls(mounts);
 	BuildOriginalControls(mounts);
@@ -1756,9 +1758,9 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 		effect_items = mounts.panel.effect_items;
 		effect_editor = mounts.panel.effect;
 		char_count_label = mounts.panel.char_count;
-		layer_editor = mounts.panel.layer;
+		layer_spinner = mounts.panel.layer;
 		duration_editor = mounts.panel.duration;
-		margin_editors = mounts.panel.margins;
+		margin_spinners = mounts.panel.margins;
 	}
 	else {
 		auto make_text_field = [this](int x, int width, int y) {
@@ -1799,14 +1801,22 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 		char_count_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(600, 84), Size(60, 24)));
 		this->container.AddChild(char_count_label);
 
-		// wx middle-left order on that one row: layer, then start and end from the
-		// constructor, then the duration and the three left/right/vertical margins.
-		layer_editor = make_text_field(12, 48, 116);
-		duration_editor = make_text_field(264, 96, 116);
-		margin_editors[0] = make_text_field(364, 52, 116);
-		margin_editors[1] = make_text_field(420, 52, 116);
-		margin_editors[2] = make_text_field(476, 52, 116);
+		auto make_spinner = [this](int x, int width) {
+			auto *control = new generated::NumericSpinner;
+			control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(width, 26)));
+			control->GetBoundsComposition()->SetPreferredMinSize(Size(width, 26));
+			this->container.AddChild(control);
+			return control;
+		};
+		layer_spinner = make_spinner(12, 116);
+		duration_editor = make_text_field(338, 96, 116);
+		margin_spinners[0] = make_spinner(440, 86);
+		margin_spinners[1] = make_spinner(532, 86);
+		margin_spinners[2] = make_spinner(624, 86);
 	}
+	layer_editor = layer_spinner->GetTextEditor();
+	for (std::size_t index = 0; index < margin_editors.size(); ++index)
+		margin_editors[index] = margin_spinners[index]->GetTextEditor();
 
 	char_count_background = vl::Ptr<elements::GuiSolidBackgroundElement>(elements::GuiSolidBackgroundElement::Create());
 	char_count_label->GetBoundsComposition()->SetOwnedElement(char_count_background);
@@ -1984,42 +1994,41 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 		});
 	}
 
-	// wx's spin controls carry wxSP_ARROW_KEYS and commit on the spinctrl event, so
-	// an arrow key steps the value and writes it at once rather than waiting for
-	// Enter. GacUI's theme has no spin control at all, so these fields keep the
-	// text-box appearance and take only the keyboard half of that behaviour; the
-	// visible arrows are recorded as an open item in docs/gacui-ui-alignment.md.
-	// The safe wrapper tolerates a host with no options store, unlike OPT_GET.
-	auto step_field = [this](GuiSinglelineTextBox *control, int minimum, int maximum, std::function<int()> step,
-							 std::function<int()> committed, std::function<void(int)> write) {
-		Listen(control->GetFocusableComposition()->GetEventReceiver()->keyDown,
-			   [this, control, minimum, maximum, step = std::move(step), committed = std::move(committed), write = std::move(write)](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
-				   int const direction = args.code == VKEY::KEY_UP ? 1 : args.code == VKEY::KEY_DOWN ? -1
-																									 : 0;
-				   if (!direction || args.ctrl || args.alt || args.shift || args.osSuper)
-					   return;
-				   args.handled = true;
-				   // A field whose text is not a number still holds the row's value in
-				   // a spin control, so step from that rather than from nothing.
-				   int const from = ParseMetadataInteger(control->GetText(), minimum, maximum).value_or(committed());
-				   int const next = static_cast<int>(std::clamp<std::int64_t>(static_cast<std::int64_t>(from) + (static_cast<std::int64_t>(direction) * step()), minimum, maximum));
-				   control->LoadTextAndClearUndoRedo(vl::itow(next));
-				   write(next);
-			   });
+	auto configure_numeric_field = [this](generated::NumericSpinner *spinner, int minimum, int maximum, std::function<int()> step,
+										  std::function<int()> committed, std::function<void(int, MetadataRefresh)> write) {
+		ConfigureNumericSpinner(*spinner);
+		spinner->SetMinimum(minimum);
+		spinner->SetMaximum(maximum);
+		spinner->SetNormalizeStep([minimum, maximum](double, double, double candidate) {
+			return std::clamp(candidate, static_cast<double>(minimum), static_cast<double>(maximum));
+		});
+		auto *control = spinner->GetTextEditor();
+		spinner->SetHostStepRequest(vl::Ptr(new generated::NumericSpinnerStepRequest([this, weak = activation.GetLifetime(), spinner, control, minimum, maximum, step = std::move(step), committed = std::move(committed), write](bool increase) {
+			if (weak.expired() || updating_metadata || loader.IsLoading() || CommandsBlocked() || !document.ActiveLine())
+				return;
+			int const from = ParseMetadataInteger(control->GetText(), minimum, maximum).value_or(committed());
+			spinner->SetStepValue(step());
+			write(static_cast<int>(spinner->CalculateStep(from, increase)), MetadataRefresh::AllFields);
+		})));
+		disconnect.emplace_back([spinner] { spinner->SetHostStepRequest({}); });
+		Listen(control->TextChanged, [this, control, minimum, maximum, write = std::move(write)](GuiGraphicsComposition *, GuiEventArgs&) {
+			if (updating_metadata || loader.IsLoading() || CommandsBlocked() || !document.ActiveLine())
+				return;
+			if (auto value = ParseMetadataInteger(control->GetText(), minimum, maximum))
+				write(*value, MetadataRefresh::PreserveDrafts);
+		});
 	};
-	step_field(layer_editor, 0, 0x7fffffff, [] { return 1; }, [this] {
+	configure_numeric_field(layer_spinner, 0, 0x7fffffff, [] { return 1; }, [this] {
 				   auto const *line = document.ActiveLine();
-				   return line ? line->Layer : 0; }, [this](int value) { CommitMetadataField(SubtitleMetadataEdit{.layer = value}); });
+				   return line->Layer; }, [this](int value, MetadataRefresh refresh) { CommitMetadataField(SubtitleMetadataEdit{.layer = value}, refresh); });
 	for (std::size_t index = 0; index < margin_editors.size(); ++index)
-		step_field(margin_editors[index], -10000, 10000, [] { return std::clamp(config::GetIntOptionOrDefault("Subtitle/Edit Box/Margin Spin Step", 1), 1, 10000); }, [this, index] {
+		configure_numeric_field(margin_spinners[index], -10000, 10000, [] { return std::clamp(config::GetIntOptionOrDefault("Subtitle/Edit Box/Margin Spin Step", 1), 1, 10000); }, [this, index] {
 					   auto const *line = document.ActiveLine();
-					   return line ? line->Margin[index] : 0; }, [this, index](int value) {
+					   return line->Margin[index]; }, [this, index](int value, MetadataRefresh refresh) {
 					   auto const *line = document.ActiveLine();
-					   if (!line)
-						   return;
 					   auto margins = line->Margin;
 					   margins[index] = value;
-					   CommitMetadataField(SubtitleMetadataEdit{.margins = margins}); });
+					   CommitMetadataField(SubtitleMetadataEdit{.margins = margins}, refresh); });
 }
 
 void EditorWindow::BuildOriginalControls(EditorMounts const& mounts) {
@@ -2267,19 +2276,27 @@ void EditorWindow::RefreshCharacterCount() {
 	char_count_background->SetColor(background);
 }
 
-void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit) {
+void EditorWindow::CommitMetadataField(SubtitleMetadataEdit const& edit, MetadataRefresh refresh) {
 	auto const previous = native_edit_in_progress;
 	native_edit_in_progress = true;
 	auto restore_native_edit = agi::make_scope_exit([this, previous] { native_edit_in_progress = previous; });
-	if (updating_metadata || loader.IsLoading() || !document.ActiveLine())
+	if (updating_metadata || loader.IsLoading() || CommandsBlocked() || !document.ActiveLine())
 		return;
-	RunAction([this, edit] {
+	RunAction([this, edit, refresh] {
 		if (document.ApplyMetadata(edit, true)) {
 			SetActivity(Tr("Dialogue metadata updated."));
-			RefreshRows(false);
-			RefreshState();
+			if (refresh == MetadataRefresh::PreserveDrafts) {
+				refreshing_rows = true;
+				auto reset = agi::make_scope_exit([this] { refreshing_rows = false; });
+				grid->RefreshRows(false);
+				RefreshState(false);
+			}
+			else {
+				RefreshRows(false);
+				RefreshState();
+			}
 		}
-		else {
+		else if (refresh == MetadataRefresh::AllFields) {
 			RefreshMetadata();
 		}
 	});
@@ -5090,7 +5107,7 @@ void EditorWindow::UpdateEditorHeightRequest() {
 	auto extra = show_original ? OriginalRowHeight : 0;
 	if (command_buttons_row && command_buttons_row->GetVisible()) {
 		auto const margin = command_buttons_row->GetAlignmentToParent();
-		extra += command_buttons_row->GetCachedBounds().Height() + margin.top + margin.bottom + edit_table->GetCellPadding();
+		extra += command_buttons_row->GetCachedMinSize().y + margin.top + margin.bottom + edit_table->GetCellPadding();
 	}
 	if (extra != editor_requested_extra_height) {
 		editor_requested_extra_height = extra;
@@ -5150,7 +5167,10 @@ void EditorWindow::RefreshCommandButtons() {
 		command_buttons_row->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
 		command_buttons_row->SetRowPadding(2);
 		command_buttons_row->SetColumnPadding(2);
-		command_buttons_row->CachedBoundsChanged.AttachLambda([this](auto *, auto&) { UpdateEditorHeightRequest(); });
+		command_buttons_row->CachedMinSizeChanged.AttachLambda([this, weak = activation.GetLifetime()](auto *, auto&) {
+			if (!weak.expired())
+				UpdateEditorHeightRequest();
+		});
 		command_buttons_cell->AddChild(command_buttons_row);
 		bool separator = false;
 		for (auto const& entry : entries) {
@@ -5225,6 +5245,9 @@ void EditorWindow::RefreshCommandButtons() {
 void EditorWindow::NotifyCommandChanged() {
 	if (!activation.IsActive())
 		return;
+	bool const numeric_enabled = !loader.IsLoading() && document.ActiveLine() && !CommandsBlocked();
+	for (auto *spinner : {layer_spinner, margin_spinners[0], margin_spinners[1], margin_spinners[2]})
+		spinner->SetEnabled(numeric_enabled);
 	RefreshSelectionNavigationState();
 	RefreshVideoCommandState();
 	if (auto command = commands.find("edit/line/split/by_karaoke"); command != commands.end() && command->second.button)

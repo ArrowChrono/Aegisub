@@ -21,6 +21,13 @@ history or alternate commit path is introduced. This intentionally preserves
 Gac's explicit-Enter semantics: wx commits Actor/Effect text and dropdown changes
 immediately; this change does **not** adopt that different commit policy.
 
+The 2026-10-26 [numeric-spinner follow-on](gacui-numeric-metadata-spinners.md)
+changes only Layer and the three margins to complete-integer live commit.
+Actor/Effect choice and text changes still stage drafts for Enter; a numeric
+live commit preserves those drafts rather than committing or reprojecting them.
+Explicit numeric stepping retains its existing full-refresh boundary, so this
+is not a promise that every metadata operation preserves every visible draft.
+
 Content notifications rebuild only changed candidate lists and never replace
 visible drafts. Normal active-row projection and source replacement still own
 text-field refresh. Undo, Redo, and a new/replaced document refresh candidates
@@ -44,7 +51,12 @@ artifacts belong under `build-dir/artifacts/actor-effect`; the fixture emits
 `editor-result.txt` and its reproducible ASS inputs in the runner's artifact
 working directory.
 
-## Validation record
+## Historical Actor/Effect validation record
+
+This section retains the original Actor/Effect batch's results and limits, not
+the current aggregate state. The 2026-10-26 numeric follow-on and its completed
+editor/default-consumer/real-entry verification are recorded in
+[numeric metadata spinners](gacui-numeric-metadata-spinners.md#validation-record).
 
 The isolated Windows x64 RelWithDebInfo configuration builds `AegisubGac`,
 `gacui-editor-smoke`, and `gtest-run`. The complete console run reports 2,838

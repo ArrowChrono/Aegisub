@@ -4143,11 +4143,12 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"Choices did not include exact distinct nonempty values from folded, comment and offscreen source rows");
 		std::vector<std::string> before;
 		for (auto const& line : ui_document.ReadOnlyFile()->Events) before.push_back(line.GetEntryData());
-		auto const revision = ui_document.Revision();
 		editor->GetLayerEditor()->LoadTextAndClearUndoRedo(L"7");
+		Require(ui_document.ActiveLine()->Layer == 7, "Complete numeric input did not commit before choosing Actor and Effect drafts");
+		auto const revision = ui_document.Revision();
 		actor_combo->SetSelectedIndex(0);
 		effect_combo->SetSelectedIndex(1);
-		Require(actor->GetText() == ToGac("語り手 🌏") && effect->GetText() == ToGac("効果 é🌏") && ui_document.Revision() == revision && ui_document.ActiveLine()->Actor.get().empty() && ui_document.ActiveLine()->Layer == 0 && editor->GetLayerEditor()->GetText() == L"7",
+		Require(actor->GetText() == ToGac("語り手 🌏") && effect->GetText() == ToGac("効果 é🌏") && ui_document.Revision() == revision && ui_document.ActiveLine()->Actor.get().empty() && ui_document.ActiveLine()->Layer == 7 && editor->GetLayerEditor()->GetText() == L"7",
 				"Choosing document values bypassed the visible metadata draft contract");
 		actor->LoadTextAndClearUndoRedo(ToGac("自由な演者 😀"));
 		effect->LoadTextAndClearUndoRedo(ToGac("自由な効果 Ω"));
@@ -4759,6 +4760,65 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("EditorNumericFieldsStepWithArrowKeys");
 	}
 
+	void EditorNumericTypingCommitsSelectedMetadataWithoutReprojectingDrafts() {
+		WriteFixture("numeric-input.ass");
+		Open("numeric-input.ass");
+		PumpCompletion();
+		Require(ui_document.ApplyVisualSelection({0, 1}, 0), "Numeric input fixture could not select its Dialogue and Comment");
+		editor->RefreshAfterVideoAlignment(true);
+		std::vector<std::string> before;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			before.push_back(line.GetEntryData());
+		auto *layer = editor->GetLayerEditor();
+		auto *left = editor->GetMarginEditor(0);
+		auto *right = editor->GetMarginEditor(1);
+		auto *vertical = editor->GetMarginEditor(2);
+		editor->GetActorEditor()->LoadTextAndClearUndoRedo(L"Pending actor");
+		editor->GetEffectEditor()->LoadTextAndClearUndoRedo(L"Pending effect");
+		editor->GetEndEditor()->LoadTextAndClearUndoRedo(L"invalid time");
+		right->LoadTextAndClearUndoRedo(L"-");
+		layer->SelectAll();
+		layer->SetSelectionText(L"+0042");
+		Require(ui_document.ActiveLine()->Layer == 42 && layer->GetText() == L"+0042" &&
+					layer->GetCaretBegin() == TextPos(0, 5) && layer->GetCaretEnd() == TextPos(0, 5),
+				"Complete numeric typing did not commit immediately without rewriting its raw text or caret");
+		left->LoadTextAndClearUndoRedo(L"-10001");
+		Require(ui_document.ActiveLine()->Margin == std::array<int, 3>{-10000, 22, 33} && left->GetText() == L"-10001" && right->GetText() == L"-" && layer->GetText() == L"+0042",
+				"Live margin clamp rewrote raw input or discarded another pending numeric field");
+		right->LoadTextAndClearUndoRedo(L"17");
+		vertical->LoadTextAndClearUndoRedo(L"9");
+		for (auto const& line : ui_document.ReadOnlyFile()->Events) {
+			Require(line.Layer == 42 && line.Margin == std::array<int, 3>{-10000, 17, 9}, "Live fields did not broadcast the active committed margin triple to every selected row");
+		}
+		Require(editor->GetActorEditor()->GetText() == L"Pending actor" && editor->GetEffectEditor()->GetText() == L"Pending effect" &&
+					editor->GetEndEditor()->GetText() == L"invalid time" && editor->HasDraft() && ui_document.ActiveLine()->Actor.get() == "語り手" &&
+					ui_document.ActiveLine()->Effect.get() == "review" && ui_document.ActiveLine()->End == 4560,
+				"Live numeric typing applied or discarded unrelated metadata or timing drafts");
+		auto const revision = ui_document.Revision();
+		for (auto const *invalid : {L"", L"-", L"bad", L"2147483648"}) {
+			layer->LoadTextAndClearUndoRedo(invalid);
+			Require(ui_document.Revision() == revision && ui_document.ActiveLine()->Layer == 42 && layer->GetText() == invalid,
+					"Incomplete, invalid or unrepresentable numeric input committed or normalized text");
+		}
+		PressReturn(editor->GetActorEditor());
+		Require(ui_document.ActiveLine()->Actor.get() == "Pending actor" && ui_document.ActiveLine()->Effect.get() == "Pending effect" &&
+					!editor->HasDraft() && layer->GetText() == L"42" && left->GetText() == L"-10000",
+				"Explicit Enter did not retain its distinct metadata refresh contract");
+		Click(EditorAction::Undo);
+		std::size_t row = 0;
+		for (auto const& line : ui_document.ReadOnlyFile()->Events)
+			Require(line.GetEntryData() == before[row++], "One global Undo did not restore the coalesced numeric and Enter transaction");
+		Require(!ui_document.CanUndo() && ui_document.CanRedo() && !ui_document.IsModified(), "Live numeric typing introduced an extra local history boundary");
+		Require(ui_document.ApplyVisualSelection({1}, 0), "Numeric input fixture could not keep active outside selection");
+		editor->RefreshAfterVideoAlignment(true);
+		layer->LoadTextAndClearUndoRedo(L"8");
+		Require(ui_document.ActiveLine()->Layer == 3 && ui_document.ReadOnlyFile()->Events.back().Layer == 8 && layer->GetText() == L"8" &&
+					ui_document.SelectedRows() == std::vector<int>{1} && ui_document.ActiveRow() == 0,
+				"Live numeric input appended the selection-external active row or reprojected its source value");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("EditorNumericTypingCommitsSelectedMetadataWithoutReprojectingDrafts");
+	}
+
 	// Show Original reveals a read-only copy of the text the line had when it was
 	// first selected, plus the four commands that act on it. The original is keyed to
 	// the line, so navigating away and back keeps showing that text rather than the
@@ -5107,10 +5167,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		for (auto const& [control, pending] : std::array{
 				 std::pair{actor, ToGac("新しい演者 🌏")},
 				 std::pair{effect, ToGac("効果 é🌏")},
-				 std::pair{layer, vl::WString(L"7")},
-				 std::pair{editor->GetMarginEditor(0), vl::WString(L"44")},
-				 std::pair{editor->GetMarginEditor(1), vl::WString(L"-55")},
-				 std::pair{editor->GetMarginEditor(2), vl::WString(L"66")},
+				 std::pair{layer, vl::WString(L"7x")},
+				 std::pair{editor->GetMarginEditor(0), vl::WString(L"44x")},
+				 std::pair{editor->GetMarginEditor(1), vl::WString(L"-55x")},
+				 std::pair{editor->GetMarginEditor(2), vl::WString(L"66x")},
 				 std::pair{layer, vl::WString(L"-")},
 				 std::pair{editor->GetMarginEditor(0), vl::WString(L"-")}}) {
 			auto const original = control->GetText();
@@ -5273,7 +5333,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		for (auto const& [control, value] : std::array{
 				 std::pair{editor->GetActorEditor(), ToGac("未確定 🌏")},
 				 std::pair{editor->GetEffectEditor(), ToGac("効果 é")},
-				 std::pair{editor->GetLayerEditor(), vl::WString(L"7")},
+				 std::pair{editor->GetLayerEditor(), vl::WString(L"7x")},
 				 std::pair{editor->GetMarginEditor(0), vl::WString(L"-")},
 				 std::pair{editor->GetStartEditor(), vl::WString(L"0:00:01.50")},
 				 std::pair{editor->GetStartEditor(), vl::WString(L"invalid")}}) {
@@ -5482,7 +5542,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		for (auto const& [control, value] : std::array{
 				 std::pair{editor->GetActorEditor(), ToGac("未確定 🌏")},
 				 std::pair{editor->GetEffectEditor(), ToGac("効果 é")},
-				 std::pair{editor->GetLayerEditor(), vl::WString(L"7")},
+				 std::pair{editor->GetLayerEditor(), vl::WString(L"7x")},
 				 std::pair{editor->GetMarginEditor(0), vl::WString(L"-")},
 				 std::pair{editor->GetStartEditor(), vl::WString(L"0:00:01.50")},
 				 std::pair{editor->GetStartEditor(), vl::WString(L"invalid")}}) {
@@ -5636,7 +5696,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		for (auto const& [control, value] : std::array{
 				 std::pair{editor->GetActorEditor(), ToGac("未確定 🌏")},
 				 std::pair{editor->GetEffectEditor(), ToGac("効果 é")},
-				 std::pair{editor->GetLayerEditor(), vl::WString(L"7")},
+				 std::pair{editor->GetLayerEditor(), vl::WString(L"7x")},
 				 std::pair{editor->GetMarginEditor(0), vl::WString(L"-")},
 				 std::pair{editor->GetStartEditor(), vl::WString(L"0:00:01.50")},
 				 std::pair{editor->GetStartEditor(), vl::WString(L"invalid")}}) {
@@ -8283,6 +8343,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				EditorMetadataControlsProjectEditAndUndoActiveRow();
 				EditorStyleToggleButtonsEditSelectionAndUndo();
 				EditorNumericFieldsStepWithArrowKeys();
+				EditorNumericTypingCommitsSelectedMetadataWithoutReprojectingDrafts();
 				EditorDurationFieldMovesEachSelectedRowEnd();
 				EditorShowOriginalRowEditsAndRestoresTheInitialText();
 				EditorNextLineButtonCommitsDraftAndAdvances();

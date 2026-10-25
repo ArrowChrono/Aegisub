@@ -1,0 +1,12 @@
+[
+  {"id":"layer-zero-down","row":2,"field":"layer","direction":"down","value":0,"mouse":true,"noop":true},
+  {"id":"layer-before-max-up","row":3,"field":"layer","direction":"up","value":2147483647,"mouse":false},
+  {"id":"layer-max-up","row":4,"field":"layer","direction":"up","value":2147483647,"mouse":true,"noop":true},
+  {"id":"layer-max-down","row":4,"field":"layer","direction":"down","value":2147483646,"mouse":false},
+  {"id":"margin-negative-down","row":2,"field":"margin_left","direction":"down","value":-10000,"mouse":true},
+  {"id":"margin-positive-up","row":2,"field":"margin_right","direction":"up","value":10000,"mouse":false},
+  {"id":"margin-min-down","row":2,"field":"margin_vertical","direction":"down","value":-10000,"mouse":true,"noop":true},
+  {"id":"margin-max-up","row":4,"field":"margin_vertical","direction":"up","value":10000,"mouse":false,"noop":true},
+  {"id":"margin-zero-up","row":3,"field":"margin_left","direction":"up","value":1,"mouse":true},
+  {"id":"margin-zero-down","row":3,"field":"margin_right","direction":"down","value":-1,"mouse":false}
+]

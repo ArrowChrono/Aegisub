@@ -11,6 +11,7 @@
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/localization.h"
+#include "ui/gacui/numeric_spinner.h"
 #include "ui/gacui/row_clipboard.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/style_editor_dialog.h"
@@ -22,6 +23,7 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/vfr.h>
+#include <algorithm>
 #include <array>
 #include <deque>
 #include <filesystem>
@@ -137,6 +139,61 @@ class StyleSmoke {
 	}
 	void Pass(char const *name) { report << "PASS " << name << '\n'
 										 << std::flush; }
+	void NumericSpinnerHostRequestPreservesDefaultContract() {
+		auto spinner = std::make_unique<generated::NumericSpinner>();
+		ConfigureNumericSpinner(*spinner);
+		spinner->SetMinimum(-11);
+		spinner->SetMaximum(13);
+		spinner->SetStepValue(3);
+		spinner->SetText(L"12");
+		Require(!spinner->GetHostStepRequest() && spinner->GetValid() && !spinner->CanStep(true) && spinner->CanStep(false),
+				"Default spinner changed its nonaligned boundary contract");
+		spinner->Step(true);
+		Require(spinner->GetText() == L"12", "Default spinner clamped a rejected whole step");
+		spinner->SetText(L"invalid");
+		spinner->Step(false);
+		Require(!spinner->GetValid() && !spinner->CanStep(true) && !spinner->CanStep(false) && spinner->GetText() == L"invalid",
+				"Default spinner rewrote or enabled invalid input");
+
+		std::vector<bool> requests;
+		int text_changes = 0;
+		auto subscription = spinner->TextChanged.AttachLambda([&](auto *, auto&) { ++text_changes; });
+		spinner->SetHostStepRequest(vl::Ptr(new generated::NumericSpinnerStepRequest([&](bool increase) { requests.push_back(increase); })));
+		Require(!spinner->GetValid() && spinner->CanStep(true) && spinner->CanStep(false),
+				"Host policy disguised invalid input or blocked an authorized request");
+		spinner->Step(true);
+		spinner->Step(false);
+		Require(requests == std::vector<bool>{true, false} && text_changes == 0 && spinner->GetText() == L"invalid" && !spinner->GetValid(),
+				"Explicit host requests changed text, validity, or dispatched more than once");
+		spinner->SetText(L"13");
+		text_changes = 0;
+		compositions::GuiEventArgs click(spinner->GetIncreaseButton()->GetBoundsComposition());
+		spinner->GetIncreaseButton()->Clicked.Execute(click);
+		compositions::GuiKeyEventArgs key(spinner->GetTextEditor()->GetFocusableComposition());
+		key.code = VKEY::KEY_DOWN;
+		spinner->GetTextEditor()->GetFocusableComposition()->GetEventReceiver()->keyDown.Execute(key);
+		Require(key.handled && requests == std::vector<bool>{true, false, true, false} && text_changes == 0 && spinner->GetText() == L"13",
+				"Mouse and keyboard host requests do not share one dispatch without internal stepping");
+		spinner->SetEnabled(false);
+		spinner->Step(true);
+		Require(requests.size() == 4 && !spinner->CanStep(true) && !spinner->CanStep(false),
+				"Disabled host spinner emitted an edit request");
+		spinner->SetEnabled(true);
+		spinner->SetStepValue(0);
+		spinner->Step(false);
+		Require(requests.size() == 4 && !spinner->CanStep(true), "Invalid host configuration emitted an edit request");
+		spinner->SetStepValue(3);
+		spinner->SetHostStepRequest({});
+		Require(!spinner->CanStep(true) && spinner->CanStep(false), "Removing host policy retained permissive boundary buttons");
+		spinner->SetNormalizeStep([](double, double, double candidate) { return std::clamp(candidate, -11.0, 13.0); });
+		spinner->SetText(L"12");
+		Require(spinner->CalculateStep(12, true) == 13, "CalculateStep did not use the existing NormalizeStep policy");
+		spinner->Step(true);
+		Require(spinner->GetText() == L"13" && !spinner->CanStep(true) && requests.size() == 4,
+				"Unconfigured host path changed normalized stepping or continued dispatching host requests");
+		spinner->TextChanged.Detach(subscription);
+		Pass("NumericSpinnerHostRequestPreservesDefaultContract");
+	}
 	StyleEditorDialog& Dialog() {
 		if (managed_editor && managed_editor->IsOpen())
 			return *managed_editor;
@@ -929,6 +986,7 @@ class StyleSmoke {
 		bool completed = false;
 		GetApplication()->DelayExecuteInMainThread([&] {
 			try {
+				NumericSpinnerHostRequestPreservesDefaultContract();
 				Scenario();
 				VisibilityLayouts();
 				LocalizedValidation();

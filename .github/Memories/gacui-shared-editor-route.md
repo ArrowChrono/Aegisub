@@ -9,6 +9,15 @@
 - 观测半开文字范围时，`GetCaretBounds` 的起点用 following-side（false）、排他终点用 preceding-side（true）；否则会借用后续 emoji/异体字体的 metrics。当前投影若承诺绑定 general Revision，还须监听只发 `file_saved` 的保存边界并实际刷新，不能在 getter 中重贴 revision。依据见 [inline spelling](../../docs/gacui-inline-spelling.md)。
 - 普通正文输入复用 UpdateText 的 selected＋active 语义；只替换当前行的命令使用 ApplyText（不带 timing 的 ApplyEdit），不能将正文广播到其他选中行。精确 before/after bookmark 与全局历史仍由 SubtitleDocument 拥有。纯导航、close-skip、双击只有选区效果。grid-only 刷新不清 timing draft。真实输入事件与程序化 ApplyEdit 必须沿各自处理链建立 oracle，不能互换。
 
+## 数值 metadata spinner
+
+- Layer 与三项 Margin 复用应用 XML NumericSpinner；单个可选宿主请求统一鼠标和无 modifier Up/Down，不叠加旧 key handler、不伪造 TextChanged。无请求策略的默认消费者保持 staged/invalid/boundary/EmptyDefault/decimal 契约；业务对象不进入通用组件。
+- 用户于 2026-10-26 明确改为完整整数普通输入即时提交，保留 raw/caret 和其他草稿；Actor/Effect 仍 Enter。测试不得再把合法 numeric LoadText 当作未提交草稿。空、非法及 int32 overflow 留草稿；逐字符输入最终 overflow 仍可能先提交合法前缀。Gac parser 接受空白/正号，可解析的字段越界先 clamp；如 Margin 10001 下步进 1 得 9999。
+- metadata owner 的 ApplyMetadata(edit,true) 是 coalesce，目标仅 selected_rows，不追加 selection 外 active。Margin 每次从当前 active committed 完整三元组替换一个 index 后广播；active 在 selection 外时，后一个输入可覆盖前一个 selected margin 编辑。边界同值仍请求 owner 判断全目标 no-op。每次执行读取当前 owner/行/选区/已接受步长，不捕获旧行或数值；disconnect 清请求且回调检查 weak lifetime。
+- live numeric commit 不全量投影；显式 Step/Enter 成功内容提交仍 RefreshRows/LoadEditor，重投影 metadata 并清 timing draft；真 no-op 仅 RefreshMetadata、保留 timing draft。不可误套正文块移动的保留规则。Enter 仍收集全部合法 numeric 和可见 Actor/Effect，共用全局历史。
+- 编辑区 complete content minimum 与 base/extra 取 max；allocation clamp 不写回 requested height。Commands Bar 使用当前宽度的 intrinsic minimum，不能把取整后的 allocated height 反馈成 request。四字段局部加宽和语义分组换行，不提高主窗口 minimum、不缩时间框/字体。
+- 本批 A1/A2 场景错误保留，A3 七阶段和 I1 八阶段实际通过；focused3/3、composition1/2，I2未用。I1 同 profile/document/window/process 串联数值、Preferences、菜单块移动、calltip、spelling/thesaurus、metadata/history、布局及正常 Save/Close，不 reseed 重启继续 step7。editor129/style12/workspace64、Preferences14/Margin22；最终全 C++2993＝2971 pass＋22 skip，0 fail/error；五个 cpp tidy 无新增 modernize/performance。Windows x64 RelWithDebInfo/120 DPI；forced loading/closing retained-old-request 仅静态核验，不算 GUI 覆盖。只关闭 UI-06 可见数值步进子项，marker 等非目标不变。见[完整契约、失败、证据与恢复](../../docs/gacui-numeric-metadata-spinners.md)。
+
 ## 普通 ASS 块步进移动
 
 - Edit 菜单的 Move ASS Block Left/Right 使用 `gacui/edit/block/left`、`gacui/edit/block/right`，进入既有 Preferences Hotkeys；不新增默认绑定，不承诺默认 Alt+Left/Right。菜单使用当前正文保留的 caret，热键只认实际正文焦点；其他 viewer/metadata/timing/grid/modal/popup 不借用正文目标。

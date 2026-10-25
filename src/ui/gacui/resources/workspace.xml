@@ -97,7 +97,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
       </Instance>
     </Instance>
     <Instance name="WorkspaceLayoutResource">
-      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WorkspaceLayout">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::WorkspaceLayout" xmlns:common="aegisub::gacui::generated::*">
         <ref.Members><![CDATA[
           prop MenuMarkerForeground : Color = cast Color "#00000000" {}
           prop MenuMarkerDisabled : Color = cast Color "#00000000" {}
@@ -1828,7 +1828,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         </Cell>
                         <Cell Site="row:1 column:0">
                           <CustomControl ref.Name="editorMount">
-                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
                             <Button ref.Name="editApply" Text-bind="self.Localize(&quot;Apply text + timing&quot;)" Visible="false"/>
                             <Button ref.Name="editDiscard" Text-bind="self.Localize(&quot;Discard timing&quot;)" Visible="false"/>
                             <Table ref.Name="editTable" AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6">
@@ -1903,9 +1903,9 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                               <Cell Site="row:1 column:0">
                                 <Flow AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren" RowPadding="6" ColumnPadding="6">
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <SinglelineTextBox ref.Name="editLayer" AcceptTabInput="false">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:48 y:24"/>
-                                    </SinglelineTextBox>
+                                    <common:NumericSpinner ref.Name="editLayer" Minimum="0" Maximum="2147483647">
+                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:116 y:26"/>
+                                    </common:NumericSpinner>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
                                     <SinglelineTextBox ref.Name="editStart" AcceptTabInput="false">
@@ -1923,127 +1923,135 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                     </SinglelineTextBox>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <SinglelineTextBox ref.Name="editMargin0" AcceptTabInput="false">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:52 y:24"/>
-                                    </SinglelineTextBox>
+                                    <ez:Layout Padding="6" Border="false">
+                                      <ez:Left>
+                                        <common:NumericSpinner ref.Name="editMargin0" Minimum="-10000" Maximum="10000">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:86 y:26"/>
+                                        </common:NumericSpinner>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <common:NumericSpinner ref.Name="editMargin1" Minimum="-10000" Maximum="10000">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:86 y:26"/>
+                                        </common:NumericSpinner>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <common:NumericSpinner ref.Name="editMargin2" Minimum="-10000" Maximum="10000">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:86 y:26"/>
+                                        </common:NumericSpinner>
+                                      </ez:Left>
+                                    </ez:Layout>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <SinglelineTextBox ref.Name="editMargin1" AcceptTabInput="false">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:52 y:24"/>
-                                    </SinglelineTextBox>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <SinglelineTextBox ref.Name="editMargin2" AcceptTabInput="false">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:52 y:24"/>
-                                    </SinglelineTextBox>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editBold" TooltipWidth="300">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
-                                        <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
-                                          <ImageFrame ref.Name="editImage0" Stretch="true" Enabled-bind="editBold.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
-                                      <att.TooltipControl>
-                                        <Label><att.Text-bind>self.Localize("Toggle bold (\\b) for the current selection or at the current cursor position")</att.Text-bind></Label>
-                                      </att.TooltipControl>
-                                    </Button>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editItalic" TooltipWidth="300">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
-                                        <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
-                                          <ImageFrame ref.Name="editImage1" Stretch="true" Enabled-bind="editItalic.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
-                                      <att.TooltipControl>
-                                        <Label><att.Text-bind>self.Localize("Toggle italics (\\i) for the current selection or at the current cursor position")</att.Text-bind></Label>
-                                      </att.TooltipControl>
-                                    </Button>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editUnderline" TooltipWidth="300">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
-                                        <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
-                                          <ImageFrame ref.Name="editImage2" Stretch="true" Enabled-bind="editUnderline.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
-                                      <att.TooltipControl>
-                                        <Label><att.Text-bind>self.Localize("Toggle underline (\\u) for the current selection or at the current cursor position")</att.Text-bind></Label>
-                                      </att.TooltipControl>
-                                    </Button>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editStrikeout" TooltipWidth="300">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
-                                        <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
-                                          <ImageFrame ref.Name="editImage3" Stretch="true" Enabled-bind="editStrikeout.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
-                                      <att.TooltipControl>
-                                        <Label><att.Text-bind>self.Localize("Toggle strikeout (\\s) for the current selection or at the current cursor position")</att.Text-bind></Label>
-                                      </att.TooltipControl>
-                                    </Button>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editFont" TooltipWidth="300">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
-                                        <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
-                                          <ImageFrame ref.Name="editImage4" Stretch="true" Enabled-bind="editFont.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
-                                      <att.TooltipControl>
-                                        <Label><att.Text-bind>self.Localize("Select a font face and size")</att.Text-bind></Label>
-                                      </att.TooltipControl>
-                                    </Button>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editColorPrimary" TooltipWidth="300">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
-                                        <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
-                                          <ImageFrame ref.Name="editImage5" Stretch="true" Enabled-bind="editColorPrimary.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
-                                      <att.TooltipControl>
-                                        <Label><att.Text-bind>self.Localize("Set the primary fill color (\\c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
-                                      </att.TooltipControl>
-                                    </Button>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editColorSecondary" TooltipWidth="300">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
-                                        <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
-                                          <ImageFrame ref.Name="editImage6" Stretch="true" Enabled-bind="editColorSecondary.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
-                                      <att.TooltipControl>
-                                        <Label><att.Text-bind>self.Localize("Set the secondary (karaoke) fill color (\\2c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
-                                      </att.TooltipControl>
-                                    </Button>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editColorOutline" TooltipWidth="300">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
-                                        <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
-                                          <ImageFrame ref.Name="editImage7" Stretch="true" Enabled-bind="editColorOutline.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
-                                      <att.TooltipControl>
-                                        <Label><att.Text-bind>self.Localize("Set the outline color (\\3c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
-                                      </att.TooltipControl>
-                                    </Button>
-                                  </FlowItem>
-                                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
-                                    <Button ref.Name="editColorShadow" TooltipWidth="300">
-                                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
-                                        <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
-                                          <ImageFrame ref.Name="editImage8" Stretch="true" Enabled-bind="editColorShadow.VisuallyEnabled"/>
-                                        </Bounds>
-                                      </att.BoundsComposition-set>
-                                      <att.TooltipControl>
-                                        <Label><att.Text-bind>self.Localize("Set the shadow color (\\4c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
-                                      </att.TooltipControl>
-                                    </Button>
+                                    <ez:Layout Padding="6" Border="false">
+                                      <ez:Left>
+                                        <Button ref.Name="editBold" TooltipWidth="300">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                                            <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                                              <ImageFrame ref.Name="editImage0" Stretch="true" Enabled-bind="editBold.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label><att.Text-bind>self.Localize("Toggle bold (\\b) for the current selection or at the current cursor position")</att.Text-bind></Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <Button ref.Name="editItalic" TooltipWidth="300">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                                            <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                                              <ImageFrame ref.Name="editImage1" Stretch="true" Enabled-bind="editItalic.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label><att.Text-bind>self.Localize("Toggle italics (\\i) for the current selection or at the current cursor position")</att.Text-bind></Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <Button ref.Name="editUnderline" TooltipWidth="300">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                                            <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                                              <ImageFrame ref.Name="editImage2" Stretch="true" Enabled-bind="editUnderline.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label><att.Text-bind>self.Localize("Toggle underline (\\u) for the current selection or at the current cursor position")</att.Text-bind></Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <Button ref.Name="editStrikeout" TooltipWidth="300">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                                            <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                                              <ImageFrame ref.Name="editImage3" Stretch="true" Enabled-bind="editStrikeout.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label><att.Text-bind>self.Localize("Toggle strikeout (\\s) for the current selection or at the current cursor position")</att.Text-bind></Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <Button ref.Name="editFont" TooltipWidth="300">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                                            <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                                              <ImageFrame ref.Name="editImage4" Stretch="true" Enabled-bind="editFont.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label><att.Text-bind>self.Localize("Select a font face and size")</att.Text-bind></Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <Button ref.Name="editColorPrimary" TooltipWidth="300">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                                            <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                                              <ImageFrame ref.Name="editImage5" Stretch="true" Enabled-bind="editColorPrimary.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label><att.Text-bind>self.Localize("Set the primary fill color (\\c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <Button ref.Name="editColorSecondary" TooltipWidth="300">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                                            <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                                              <ImageFrame ref.Name="editImage6" Stretch="true" Enabled-bind="editColorSecondary.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label><att.Text-bind>self.Localize("Set the secondary (karaoke) fill color (\\2c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <Button ref.Name="editColorOutline" TooltipWidth="300">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                                            <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                                              <ImageFrame ref.Name="editImage7" Stretch="true" Enabled-bind="editColorOutline.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label><att.Text-bind>self.Localize("Set the outline color (\\3c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <Button ref.Name="editColorShadow" TooltipWidth="300">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                                            <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                                              <ImageFrame ref.Name="editImage8" Stretch="true" Enabled-bind="editColorShadow.VisuallyEnabled"/>
+                                            </Bounds>
+                                          </att.BoundsComposition-set>
+                                          <att.TooltipControl>
+                                            <Label><att.Text-bind>self.Localize("Set the shadow color (\\4c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
+                                          </att.TooltipControl>
+                                        </Button>
+                                      </ez:Left>
+                                    </ez:Layout>
                                   </FlowItem>
                                   <FlowItem MinSizeLimitation="LimitToElementAndChildren">
                                     <Button ref.Name="editNextLine" TooltipWidth="300">

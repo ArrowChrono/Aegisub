@@ -4,6 +4,7 @@
 #include "../../src/ui/gacui/font_usage_inventory_dialog.h"
 #include "../../src/ui/gacui/search_replace_dialog.h"
 #include "../../src/ui/gacui/search_results_dialog.h"
+#include "../../src/ui/gacui/select_lines_dialog.h"
 #include "../../src/font_family_catalog_cache.h"
 
 #include <libaegisub/cajun/elements.h>
@@ -76,6 +77,27 @@ inline json::Object ObserveEntryTools(EditorWindow& editor) {
 		native_windows.emplace_back(std::move(identity));
 	}
 	result["native_windows"] = std::move(native_windows);
+	json::Object selection;
+	auto *select_lines = editor.GetSelectLinesDialog();
+	selection["open"] = select_lines && select_lines->IsOpen();
+	if (select_lines && select_lines->IsOpen()) {
+		window_identity(selection, select_lines->GetWindow());
+		selection["text"] = text(select_lines->GetMatchText()->GetText());
+		json::Object fields;
+		json::Object targets;
+		targets["text"] = target(select_lines->GetMatchText(), "SinglelineTextBox");
+		for (auto name : {"matches", "unmatching", "caseSensitive", "exact", "contains", "regex", "textField", "styleField", "actorField", "effectField", "dialogue", "comments", "set", "add", "subtract", "intersect"}) {
+			auto *button = dynamic_cast<controls::GuiSelectableButton *>(select_lines->GetButton(name));
+			if (!button)
+				throw std::runtime_error("Select Lines option is not a selectable native control");
+			fields[name] = button->GetSelected();
+			targets[name] = target(button, "SelectableButton");
+		}
+		targets["accept"] = target(select_lines->GetButton("accept"), "Button");
+		selection["fields"] = std::move(fields);
+		selection["targets"] = std::move(targets);
+	}
+	result["select_lines"] = std::move(selection);
 	json::Object query;
 	auto *search = editor.GetSearchReplaceDialog();
 	query["open"] = search && search->IsOpen();
