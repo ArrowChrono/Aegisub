@@ -1,0 +1,20 @@
+[Script Info]
+ScriptType: v4.00+
+Title: Inline thesaurus and dictionaries Ω
+PlayResX: 320
+PlayResY: 180
+LayoutResX: 320
+LayoutResY: 180
+YCbCr Matrix: TV.601
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Note,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,人物Ω,12,23,34,thesaurus,中😀orbit🧪文 orbit {\fnorbit\pos(120,240)}speling\N café qzxqzx
+Dialogue: 1,0:00:04.00,0:00:06.00,Default,Other,0,0,0,keyboard,中😀orbit🧪文 café qzxqzx
+Comment: 2,0:00:07.00,0:00:09.00,Note,Note,1,2,3,preserve,Keep metadata, punctuation Ω and {\i1}tags

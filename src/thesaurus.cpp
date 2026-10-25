@@ -84,21 +84,41 @@ static bool check_path(agi::fs::path const& path, std::string const& language, a
 	return agi::fs::FileExists(idx) && agi::fs::FileExists(dat);
 }
 
+Thesaurus::State Thesaurus::GetState() const {
+	agi::ui::VerifyAccess();
+	return state;
+}
+
+void Thesaurus::SetState(State next) {
+	agi::ui::VerifyAccess();
+	if (state == next)
+		return;
+	state = next;
+	state_changed();
+}
+
 void Thesaurus::OnLanguageChanged() {
+	agi::ui::VerifyAccess();
 	if (cancel_load)
 		cancel_load->store(true, std::memory_order_relaxed);
+	cancel_load.reset();
 	impl.reset();
 
 	auto language = OPT_GET("Tool/Thesaurus/Language")->GetString();
-	if (language.empty()) return;
+	if (language.empty()) {
+		SetState(State::Unavailable);
+		return;
+	}
 
 	agi::fs::path idx, dat;
 
 	auto path = config::path->Decode(OPT_GET("Path/Dictionary")->GetString() + "/");
 	if (!check_path(path, language, idx, dat)) {
 		path = config::path->Decode("?data/dictionaries/");
-		if (!check_path(path, language, idx, dat))
+		if (!check_path(path, language, idx, dat)) {
+			SetState(State::Unavailable);
 			return;
+		}
 	}
 
 	LOG_I("thesaurus/file") << "Using thesaurus: " << agi::fs::PathToString(dat);
@@ -106,21 +126,23 @@ void Thesaurus::OnLanguageChanged() {
 	cancel_load = std::make_shared<std::atomic_bool>(false);
 	auto cancel = cancel_load;
 	auto lifetime = GetAsyncUiLifetime();
-	agi::dispatch::Background().Async([=]{
+	agi::dispatch::Background().Async([this, dat, idx, cancel, lifetime] {
+		std::unique_ptr<agi::Thesaurus> thes;
 		try {
-			auto thes = agi::make_unique<agi::Thesaurus>(dat, idx);
-			agi::ui::MainSyncIfAlive(lifetime, [&thes, cancel, this]{
-				if (!cancel->load(std::memory_order_relaxed)) {
-					impl = std::move(thes);
-					if (cancel_load == cancel)
-						cancel_load.reset();
-				}
-			});
+			thes = agi::make_unique<agi::Thesaurus>(dat, idx);
 		}
 		catch (agi::Exception const& e) {
 			LOG_E("thesaurus") << e.GetMessage();
 		}
+		agi::ui::MainAsyncIfAlive(lifetime, [thes = std::move(thes), cancel, this]() mutable {
+			if (cancel->load(std::memory_order_relaxed) || cancel_load != cancel)
+				return;
+			impl = std::move(thes);
+			cancel_load.reset();
+			SetState(impl ? State::Ready : State::Unavailable);
+		});
 	});
+	SetState(State::Loading);
 }
 
 void Thesaurus::OnPathChanged() {

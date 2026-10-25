@@ -30,6 +30,7 @@ add_library(aegisub_gacui_host STATIC
     spell_checker_dialog.cpp
     subtitle_document_spell_check.cpp
     ../../spellchecker.cpp
+    ../../thesaurus.cpp
     translation_assistant_dialog.cpp
     subtitle_document_translation.cpp
     select_lines_dialog.cpp

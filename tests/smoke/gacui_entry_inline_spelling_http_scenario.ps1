@@ -125,14 +125,14 @@ function Spelling-Language($Sample,[string]$Code) {
     if([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'profile/user/config.json'))) -cne $configBytes){throw 'Inline language selection flushed shared configuration before its normal persistence boundary.'}
     return $after
 }
-function Spelling-History($Before,[string]$Id,[string]$Key,$Events,[int]$Start,[int]$End,[bool]$Dirty,[bool]$Undo,[bool]$Redo) {
+function Spelling-History($Before,[string]$Id,[string]$Key,$Events,[int]$Start,[int]$End,[bool]$Dirty,[bool]$Undo,[bool]$Redo,[int]$Active=0,[int[]]$Selected=@(0)) {
     Entry-Key $Key
-    $after=Grid-Wait $Id {param($s) $s.document.revision -gt $Before.state.document.revision -and $s.grid.fields.body.text -ceq $Events[0].Split(',',10)[9]}
-    Grid-Content $after $Events 0 @(0)
+    $after=Grid-Wait $Id {param($s) $s.document.revision -gt $Before.state.document.revision -and $s.grid.fields.body.text -ceq $Events[$Active].Split(',',10)[9]}
+    Grid-Content $after $Events $Active $Selected
     $expected=ConvertFrom-Json ($Before.state.ass|ConvertTo-Json -Depth 24) -AsHashtable;$expected.events=@($Events)
     if((Config-Diff $expected (ConvertFrom-Json ($after.state.ass|ConvertTo-Json -Depth 24) -AsHashtable)).Count -or
        $after.state.document.modified -ne $Dirty -or $after.state.document.can_undo -ne $Undo -or $after.state.document.can_redo -ne $Redo -or $after.state.document.draft){throw 'A single history action did not restore the exact complete ASS checkpoint.'}
-    Visual-Bookmark $after $Events[0].Split(',',10)[9] $Start $End
+    Visual-Bookmark $after $Events[$Active].Split(',',10)[9] $Start $End
     return $after
 }
 function Spelling-Seed {

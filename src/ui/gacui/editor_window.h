@@ -10,6 +10,7 @@
 #include "subtitle_timing_ops.h"
 #include "subtitle_edit_ops.h"
 #include "time_display_mode.h"
+#include "thesaurus.h"
 #include "ui_dispatch.h"
 #include "ui_timer.h"
 
@@ -90,9 +91,16 @@ struct BodySpellingState {
 	std::vector<BodySpellingRange> misspellings;
 };
 
+struct BodyThesaurusState {
+	bool provider_present = false;
+	std::string language;
+	Thesaurus::State state = Thesaurus::State::Unavailable;
+};
+
 struct BodySpellingMenuState {
 	bool visible = false;
 	bool keyboard = false;
+	std::uint64_t interaction = 0;
 	std::string language;
 	std::string source_text;
 	std::string word;
@@ -106,6 +114,10 @@ struct BodySpellingMenuState {
 	int line_id = 0;
 	std::vector<std::string> suggestions;
 	std::vector<std::string> languages;
+	std::string thesaurus_language;
+	Thesaurus::State thesaurus_state = Thesaurus::State::Unavailable;
+	std::vector<Thesaurus::Entry> thesaurus_entries;
+	std::vector<std::string> thesaurus_languages;
 };
 
 class SubtitleGrid;
@@ -311,6 +323,8 @@ class EditorWindow {
 	bool body_calltip_update_requested = false;
 	bool body_calltip_closing = false;
 	std::unique_ptr<agi::SpellChecker> body_spellchecker;
+	std::unique_ptr<Thesaurus> body_thesaurus;
+	agi::signal::Connection body_thesaurus_connection;
 	std::unique_ptr<vl::presentation::controls::GuiToolstripMenu> body_spelling_menu;
 	BodySpellingState body_spelling_state;
 	BodySpellingMenuState body_spelling_menu_state;
@@ -514,8 +528,10 @@ class EditorWindow {
 	bool BodySpellingOwnsFocus() const;
 	void HideBodySpellingMenu();
 	bool ShowBodySpellingMenu(vl::presentation::TextPos caret, vl::presentation::Point anchor, bool keyboard);
-	bool IsBodySpellingTargetCurrent(BodySpellingMenuState const& target, std::uint64_t interaction) const;
-	void ApplyBodySpellingSuggestion(BodySpellingMenuState const& target, std::uint64_t interaction, std::string const& replacement);
+	bool IsBodyWordTargetCurrent(BodySpellingMenuState const& target, std::uint64_t interaction) const;
+	enum class BodySuggestionKind { Spelling,
+									Thesaurus };
+	void ApplyBodyWordSuggestion(BodySpellingMenuState const& target, std::uint64_t interaction, std::string const& replacement, BodySuggestionKind kind);
 	void QueueBodyCalltipUpdate();
 	void RefreshBodyCalltip();
 	void HideBodyCalltip();
@@ -844,6 +860,7 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiDocumentViewer *GetActiveTextEditor() const;
 	[[nodiscard]] BodyCalltipState GetBodyCalltipState() const;
 	[[nodiscard]] BodySpellingState const& GetBodySpellingState() const { return body_spelling_state; }
+	[[nodiscard]] BodyThesaurusState GetBodyThesaurusState() const;
 	[[nodiscard]] BodySpellingMenuState GetBodySpellingMenuState() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripMenu *GetBodySpellingMenu() const { return body_spelling_menu.get(); }
 	[[nodiscard]] vl::presentation::controls::GuiTooltip *GetBodyCalltipWindow() const { return body_calltip.get(); }

@@ -1,0 +1,38 @@
+{
+  "events": [
+    "Dialogue: 0,0:00:01.00,0:00:03.00,Default,人物Ω,12,23,34,thesaurus,中😀orbit🧪文 orbit {\\fnorbit\\pos(120,240)}speling\\N café qzxqzx",
+    "Dialogue: 1,0:00:04.00,0:00:06.00,Default,Other,0,0,0,keyboard,中😀orbit🧪文 café qzxqzx",
+    "Comment: 2,0:00:07.00,0:00:09.00,Note,Note,1,2,3,preserve,Keep metadata, punctuation Ω and {\\i1}tags"
+  ],
+  "bodies": {
+    "original": "中😀orbit🧪文 orbit {\\fnorbit\\pos(120,240)}speling\\N café qzxqzx",
+    "parenthetical": "中😀orbit🧪文 course (formal) {\\fnorbit\\pos(120,240)}speling\\N café qzxqzx",
+    "single_word": "中😀circle🧪文 course (formal) {\\fnorbit\\pos(120,240)}speling\\N café qzxqzx",
+    "phrase": "中😀flight path🧪文 course (formal) {\\fnorbit\\pos(120,240)}speling\\N café qzxqzx",
+    "unicode": "中😀flight path🧪文 course (formal) {\\fnorbit\\pos(120,240)}speling\\N petit café qzxqzx",
+    "integrated": "中😀flight path🧪文 course (formal) {\\fnorbit\\pos(120,240)}spelling\\N petit café qzxqzx",
+    "restarted": "中😀flight path🧪文 course (formal) {\\fnorbit\\pos(120,240)}speling\\N petit coffee shop qzxqzx",
+    "integrated_restarted": "中😀flight path🧪文 course (formal) {\\fnorbit\\pos(120,240)}spelling\\N petit coffee shop qzxqzx"
+  },
+  "targets": {
+    "first_orbit": { "word": "orbit", "start_utf16": 3, "end_utf16": 8, "start_byte": 7, "length_byte": 5 },
+    "second_orbit": { "word": "orbit", "start_utf16": 12, "end_utf16": 17, "start_byte": 20, "length_byte": 5 }
+  },
+  "groups": {
+    "en_US": {
+      "orbit": [
+        { "definition": "(noun) orbit", "suggestions": ["course (formal)", "flight path"] },
+        { "definition": "(verb) orbit", "suggestions": ["circle", "travel around"] },
+        { "definition": "(obsolete) orbit", "suggestions": [] }
+      ],
+      "café": [ { "definition": "(noun) café", "suggestions": ["coffeehouse", "petit café"] } ]
+    },
+    "en_GB": {
+      "orbit": [
+        { "definition": "(noun) orbit", "suggestions": ["trajectory", "circuit"] },
+        { "definition": "(verb) orbit", "suggestions": ["revolve", "make the rounds"] }
+      ],
+      "café": [ { "definition": "(noun) café", "suggestions": ["coffee shop"] } ]
+    }
+  }
+}

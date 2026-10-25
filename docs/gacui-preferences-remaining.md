@@ -17,7 +17,7 @@ is enabled by Edit and is not another readonly option. Runtime gates and draft
 dependencies still determine supported enabled states.
 
 Remaining consumers are the updater, karaoke keyframe/syllable display,
-STC/editor assistance/marker and visual palettes, wx Skia-grid switches,
+unmatched editor assistance/markers and visual palettes, wx Skia-grid switches,
 Lua Workspace/LuaLS and seven unregistered AVS/PortAudio/OSS backend fields.
 Backup, Commands Bar, Hotkeys, the supported General/Audio/Video settings and
 consumer-backed advanced providers are not wholesale unported pages. Ordinary
@@ -25,11 +25,32 @@ ASS call tips now have focused and primary-worktree composition acceptance,
 including the existing Preferences off/on transaction, shared toolbar/history
 workflow and same-profile save/restart. A1–A3 and I1 failures remain retained.
 Current-line [inline spelling](gacui-inline-spelling.md) is also delivered;
-it is not a missing consumer. The selected [thesaurus consumer](gacui-inline-thesaurus.md)
-remains paused for explicit readiness-API approval. The separately authorized
-exp-first shared cancellation repair (`bd705c79d`) is integrated into Gac with
-separate builds and direct/full C++ validation; it adds neither a consumer nor a readiness
-API. Thesaurus GUI remains 0/4. This does not change descriptor counts.
+it is not a missing consumer. The bounded [thesaurus consumer](gacui-inline-thesaurus.md)
+and separately approved three-state shared API now have focused **A4 (four stages)**
+and primary composition **I1 (five stages)** acceptance. Each completed three normal
+process lifetimes on Windows x64 RelWithDebInfo at 120 DPI. I1 composes thesaurus,
+real spelling, calltips, toolbar, draft/history and Save/Close in one profile and
+document session, then continues editing after same-profile restart without
+reseeding. This is source/patch/binary-bound acceptance, not a claim of a post-commit GUI
+rerun. Shared tests pass 22/22; full C++ is
+2,993 = 2,971 passed + 22 skipped, with no failures/errors. The exp-first
+cancellation repair (`bd705c79d`) remains separately integrated and validated.
+The first three thesaurus focused attempts failed in new scenario assumptions: A1 Apps
+IO token mapping, A2 character input through an open protected menu, and A3
+Ctrl+S through the same menu boundary. A3 completed the first two stages but
+not save/rebind/restart. A4/I1 retain those failures and verify the corrected
+natural input contracts rather than weakening the product's popup guards.
+Save completion requires a new document revision and current source/text
+projection; composition waits for actual menu closure before Undo, and all
+three closes bind fresh Controls to the actual owned main HWND and normal exit.
+The thesaurus budget is **focused 4/5 consumed and composition 1/2 consumed**;
+thesaurus A5 and I2 remain unused, not extra passes or transferable retries.
+Other platforms/DPI configurations, physical keyboard/IME/clipboard and direct
+text/save mutation while the word popup remains open were not validated. In the
+accepted natural routes, body/File interaction retires the menu before editing
+or saving; this does not prove those later events caused retirement. Evidence
+remains in the recorded working artifact locations; no archive completion is
+claimed here. This does not change descriptor counts or close EDIT-13.
 This count reconciliation is not a new full Preferences GUI test run.
 
 ## Selection rule and historical baseline
@@ -71,7 +92,7 @@ oracles, complete-owner preservation and bounded isolated-profile evidence.
 | Video script resolution — now closed | Existing default-ASS creation plus shared video-property policy, request builders and resampler. | The real accepted-video workflow now binds to the initiating document and commits through the existing Gac document/history chain before enabling Auto, width/height and mismatch Preferences. Apply only changes options; see [Script Resolution closure](gacui-script-resolution-preferences.md). The missing-entry description was the inventory baseline, not the current state. |
 | Video fast-jump step — now closed | Shared relative-frame helper plus the existing GacUI Seek/playback chain. | Native GacUI large-jump menu/dispatcher entries and the Preferences spinner now complete this chain. See [Fast jump closure](gacui-fast-jump-preferences.md); the missing-entry finding above describes the original inventory baseline, not the current implementation. |
 | Grid palette and CPS — now closed | The original baseline had only Inframe. Native Gac row/header templates now consume all 13 shared palette keys; the new 65-pixel CPS column reuses shared C++ counting, formatting and warning/error colors. | The existing RGB swatches and Apply/OK/Cancel/Restore transaction now reach these consumers. Inframe remains alpha 64 with selected/comment suppression; palette changes refresh styles without changing the owner document/selection/draft. All seven accepted final3 E2E groups passed: 18 palette cases, complete GridFont/Frame/Display/Focus scenes, 13 generic groups and 31 real-entry assertions. Standalone Grid passed 20 groups, and the final C++ rerun passed 2843 tests with 23 skips and zero failures out of 2866; see [current Grid palette status](gacui-grid-color-preferences.md). |
-| Ordinary ASS call tips; remaining Interface markers/styling/assistance | The stock Gac viewer now consumes shared `GetCalltip` through the existing `App/Call Tips` option and native Preferences checkbox. Historical wx/STC descriptor guards retain source provenance. | [Focused and primary calltip acceptance](gacui-ass-calltips.md) covers real parameter input, rendered highlight, pending timing, option/focus/row transitions, exact history and same-profile restart; I2 also accepts shared toolbar/history composition and ancestor-layout repositioning. A1–A3/I1 failures remain retained. Current-line [inline spelling](gacui-inline-spelling.md) is delivered within its A5/I2 scope. [Thesaurus](gacui-inline-thesaurus.md) remains missing and blocked at shared prerequisites; markers, swatches and unmatched presentation controls remain separate consumers. Margin spin, Grid font and already-projected options are not remaining candidates. |
+| Ordinary ASS call tips; remaining Interface markers/styling/assistance | The stock Gac viewer now consumes shared `GetCalltip` through the existing `App/Call Tips` option and native Preferences checkbox. Historical wx/STC descriptor guards retain source provenance. | [Focused and primary calltip acceptance](gacui-ass-calltips.md) covers real parameter input, rendered highlight, pending timing, option/focus/row transitions, exact history and same-profile restart; I2 also accepts shared toolbar/history composition and ancestor-layout repositioning. A1–A3/I1 failures remain retained. Current-line [inline spelling](gacui-inline-spelling.md) is delivered within its A5/I2 scope. Bounded current-line [thesaurus](gacui-inline-thesaurus.md) passed its four-stage A4 and five-stage I1, each with three normal lifetimes; its A1/A2/A3 scenario failures remain retained, and commit identity is recorded in Git and the final delivery receipt. Thesaurus focused 4/5 and composition 1/2 are consumed; A5/I2 are unused. EDIT-13 remains Partial: markers, swatches and unmatched presentation controls are separate consumers, and the scoped Windows acceptance is not platform or physical-input parity. Margin spin, Grid font and already-projected options are not remaining candidates. |
 | Visual Tools | The descriptor inventory contains a dedicated group including Skia tool settings. | Explicitly excluded by the requested scope and the current project policy. No new Visual Tools work or consumer audit is claimed. |
 
 This is a directed runtime-readiness review, not a claim that every disabled

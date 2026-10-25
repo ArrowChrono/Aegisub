@@ -2575,6 +2575,24 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
     set_tests_properties(gacui_entry_inline_spelling_integration_http_smoke PROPERTIES
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 325 RUN_SERIAL TRUE
         LABELS "smoke;gacui;spelling;editor;integration;persistence;windows")
+    add_test(NAME gacui_entry_inline_thesaurus_http_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+            -Executable $<TARGET_FILE:AegisubGac>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-inline-thesaurus"
+            -Port 9044 -InlineThesaurusWorkflow)
+    set_tests_properties(gacui_entry_inline_thesaurus_http_smoke PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 325 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;thesaurus;editor;process;windows")
+    add_test(NAME gacui_entry_inline_thesaurus_integration_http_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+            -Executable $<TARGET_FILE:AegisubGac>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-inline-thesaurus-integration"
+            -Port 9045 -InlineThesaurusWorkflow -InlineThesaurusIntegration)
+    set_tests_properties(gacui_entry_inline_thesaurus_integration_http_smoke PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 325 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;thesaurus;editor;integration;persistence;windows")
     add_test(NAME gacui_entry_persistence_http_smoke
         COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
             -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"

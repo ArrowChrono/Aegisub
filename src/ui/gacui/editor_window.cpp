@@ -929,6 +929,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		HideBodySpellingMenu();
 		body_double_click_selection.reset();
 		activation.Deactivate();
+		body_thesaurus_connection.Disconnect();
+		body_thesaurus.reset();
 	});
 	Listen(window.EnabledChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		QueueBodyCalltipUpdate();
@@ -943,8 +945,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	auto const show_initial = config::GetBoolOptionOrDefault("Subtitle/Show Original", false);
 	show_original_check->SetSelected(show_initial);
 	SetShowOriginal(show_initial);
-	if (config::opt && config::path)
+	if (config::opt && config::path) {
 		body_spellchecker = SpellCheckerFactory::GetSpellChecker();
+		body_thesaurus = std::make_unique<Thesaurus>();
+		body_thesaurus_connection = body_thesaurus->AddStateChangedListener([this] { HideBodySpellingMenu(); });
+	}
 	LoadEditor();
 	RefreshState();
 	ApplyEditorFont();
@@ -980,6 +985,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	}));
 	if (config::opt) {
 		option_connections.emplace_back(OPT_SUB("Tool/Spell Checker/Language", &EditorWindow::QueueBodySpellingUpdate, this));
+		option_connections.emplace_back(OPT_SUB("Tool/Thesaurus/Language", &EditorWindow::HideBodySpellingMenu, this));
 		option_connections.emplace_back(OPT_SUB("Path/Dictionary", &EditorWindow::QueueBodySpellingUpdate, this));
 		option_connections.emplace_back(OPT_SUB("App/Call Tips", &EditorWindow::QueueBodyCalltipUpdate, this));
 		option_connections.emplace_back(OPT_SUB("Subtitle/Highlight/Syntax", &EditorWindow::RefreshBodySyntax, this));
@@ -1137,22 +1143,34 @@ void EditorWindow::HideBodySpellingMenu() {
 	}
 }
 
+BodyThesaurusState EditorWindow::GetBodyThesaurusState() const {
+	return {.provider_present = static_cast<bool>(body_thesaurus),
+			.language = config::opt ? OPT_GET("Tool/Thesaurus/Language")->GetString() : std::string{},
+			.state = body_thesaurus ? body_thesaurus->GetState() : Thesaurus::State::Unavailable};
+}
+
 BodySpellingMenuState EditorWindow::GetBodySpellingMenuState() const {
 	auto state = body_spelling_menu_state;
 	state.visible = body_spelling_menu && body_spelling_menu->GetOpening();
 	return state;
 }
 
-bool EditorWindow::IsBodySpellingTargetCurrent(BodySpellingMenuState const& target, std::uint64_t interaction) const {
+bool EditorWindow::IsBodyWordTargetCurrent(BodySpellingMenuState const& target, std::uint64_t interaction) const {
 	return interaction == body_spelling_interaction && !body_spelling_update_queued && BodySpellingOwnsFocus() && CanUseBodySemantics() &&
 		   document.ReadOnlyFile() == target.source && document.Revision() == target.revision &&
 		   document.ActiveLine()->Id == target.line_id && document.ActiveText() == target.source_text &&
 		   SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText())) == target.source_text &&
-		   OPT_GET("Tool/Spell Checker/Language")->GetString() == target.language;
+		   OPT_GET("Tool/Spell Checker/Language")->GetString() == target.language &&
+		   OPT_GET("Tool/Thesaurus/Language")->GetString() == target.thesaurus_language &&
+		   GetBodyThesaurusState().state == target.thesaurus_state;
 }
 
-void EditorWindow::ApplyBodySpellingSuggestion(BodySpellingMenuState const& target, std::uint64_t interaction, std::string const& replacement) {
-	if (!IsBodySpellingTargetCurrent(target, interaction) || target.language.empty() || !body_spellchecker || !body_spellchecker->IsAvailable())
+void EditorWindow::ApplyBodyWordSuggestion(BodySpellingMenuState const& target, std::uint64_t interaction, std::string const& replacement, BodySuggestionKind kind) {
+	if (!IsBodyWordTargetCurrent(target, interaction))
+		return;
+	if (kind == BodySuggestionKind::Spelling && (target.language.empty() || !body_spellchecker || !body_spellchecker->IsAvailable()))
+		return;
+	if (kind == BodySuggestionKind::Thesaurus && (target.thesaurus_language.empty() || !body_thesaurus || body_thesaurus->GetState() != Thesaurus::State::Ready))
 		return;
 	auto const start = target.start_utf16;
 	auto const end = start + TextOffsetOf(replacement, static_cast<int>(replacement.size()));
@@ -1162,7 +1180,13 @@ void EditorWindow::ApplyBodySpellingSuggestion(BodySpellingMenuState const& targ
 	auto restore_native_edit = agi::make_scope_exit([this, previous] { native_edit_in_progress = previous; });
 	document.EndTextEdit();
 	auto end_edit = agi::make_scope_exit([this] { document.EndTextEdit(); });
-	document.ApplySpellCheckReplacement(target.revision, target.line_id, target.source_text, target.start_byte, target.length_byte, replacement, after);
+	if (kind == BodySuggestionKind::Spelling)
+		document.ApplySpellCheckReplacement(target.revision, target.line_id, target.source_text, target.start_byte, target.length_byte, replacement, after);
+	else {
+		auto text = target.source_text;
+		text.replace(target.start_byte, target.length_byte, replacement);
+		document.ApplyText(text, document.TextSelection(), after);
+	}
 	HideBodySpellingMenu();
 	ReloadBodyText();
 	{
@@ -1202,6 +1226,7 @@ bool EditorWindow::ShowBodySpellingMenu(TextPos caret, Point anchor, bool keyboa
 	auto const interaction = body_spelling_interaction;
 	BodySpellingMenuState target{
 		.keyboard = keyboard,
+		.interaction = interaction,
 		.language = OPT_GET("Tool/Spell Checker/Language")->GetString(),
 		.source_text = text,
 		.word = text.substr(start, length),
@@ -1213,6 +1238,14 @@ bool EditorWindow::ShowBodySpellingMenu(TextPos caret, Point anchor, bool keyboa
 		.source = document.ReadOnlyFile(),
 		.revision = document.Revision(),
 		.line_id = document.ActiveLine()->Id};
+	auto const thesaurus = GetBodyThesaurusState();
+	target.thesaurus_language = thesaurus.language;
+	target.thesaurus_state = thesaurus.state;
+	if (body_thesaurus) {
+		target.thesaurus_languages = body_thesaurus->GetLanguageList();
+		if (!target.thesaurus_language.empty() && target.thesaurus_state == Thesaurus::State::Ready)
+			target.thesaurus_entries = body_thesaurus->Lookup(target.word);
+	}
 	bool const available = body_spellchecker && !target.language.empty() && body_spellchecker->IsAvailable();
 	if (body_spellchecker) {
 		target.languages = body_spellchecker->GetLanguageList();
@@ -1220,7 +1253,7 @@ bool EditorWindow::ShowBodySpellingMenu(TextPos caret, Point anchor, bool keyboa
 			target.suggestions = body_spellchecker->GetSuggestions(target.word);
 	}
 	body_spelling_menu = std::make_unique<GuiToolstripMenu>(theme::ThemeName::Menu, editor);
-	body_spelling_menu->SetText(Tr("Spell Checker"));
+	body_spelling_menu->SetText(Tr("Text suggestions"));
 	body_spelling_menu->WindowLostFocus.AttachLambda([this, weak = activation.GetLifetime(), interaction](auto *, auto&) {
 		if (!weak.expired() && interaction == body_spelling_interaction)
 			QueueBodySpellingFocusCheck();
@@ -1251,6 +1284,33 @@ bool EditorWindow::ShowBodySpellingMenu(TextPos caret, Point anchor, bool keyboa
 		body_spelling_menu->SetNamedObject(name, vl::reflection::description::BoxValue(result));
 		return result;
 	};
+	auto add_submenu = [this, interaction](GuiToolstripButton& item) {
+		item.CreateToolstripSubMenu({});
+		auto *menu = item.GetToolstripSubMenu();
+		menu->WindowLostFocus.AttachLambda([this, weak = activation.GetLifetime(), interaction](auto *, auto&) {
+			if (!weak.expired() && interaction == body_spelling_interaction)
+				QueueBodySpellingFocusCheck();
+		});
+		return menu;
+	};
+	auto add_languages = [&](std::string const& prefix, vl::WString const& label, std::string const& option,
+							 std::string const& current, std::vector<std::string> const& choices) {
+		auto *languages = add_submenu(*add_item(*body_spelling_menu, ToGac(prefix + "Language"), label));
+		auto add_language = [&](std::string const& code, vl::WString const& name, vl::WString const& caption) {
+			auto *item = add_item(*languages, name, caption);
+			item->SetSelected(code == current);
+			item->Clicked.AttachLambda([this, weak = activation.GetLifetime(), target, interaction, option, code](auto *, auto&) {
+				if (!weak.expired())
+					RunAction([&] {
+						if (IsBodyWordTargetCurrent(target, interaction))
+							OPT_SET(option)->SetString(code);
+					});
+			});
+		};
+		add_language({}, ToGac(prefix + "Disable"), Tr("Disable"));
+		for (std::size_t i = 0; i < choices.size(); ++i)
+			add_language(choices[i], ToGac(prefix + "Language" + std::to_string(i)), ToGac(choices[i]));
+	};
 	if (target.suggestions.empty()) {
 		auto message = !body_spellchecker ? Tr("No spellchecker available.") : target.language.empty() ? Tr("Spell checking is disabled")
 																		   : !available                ? Tr("The selected spellchecker dictionary is unavailable.")
@@ -1261,31 +1321,39 @@ bool EditorWindow::ShowBodySpellingMenu(TextPos caret, Point anchor, bool keyboa
 		auto *item = add_item(*body_spelling_menu, ToGac("bodySpellingSuggestion" + std::to_string(i)), ToGac(target.suggestions[i]));
 		item->Clicked.AttachLambda([this, weak = activation.GetLifetime(), target, interaction, replacement = target.suggestions[i]](auto *, auto&) {
 			if (!weak.expired())
-				RunAction([&] { ApplyBodySpellingSuggestion(target, interaction, replacement); });
+				RunAction([&] { ApplyBodyWordSuggestion(target, interaction, replacement, BodySuggestionKind::Spelling); });
 		});
 	}
-	if (body_spellchecker) {
-		auto *languages = add_item(*body_spelling_menu, L"bodySpellingLanguage", Tr("Spell checker language"));
-		languages->CreateToolstripSubMenu({});
-		languages->GetToolstripSubMenu()->WindowLostFocus.AttachLambda([this, weak = activation.GetLifetime(), interaction](auto *, auto&) {
-			if (!weak.expired() && interaction == body_spelling_interaction)
-				QueueBodySpellingFocusCheck();
-		});
-		auto add_language = [&](std::string const& code, vl::WString const& name, vl::WString const& label) {
-			auto *item = add_item(*languages->GetToolstripSubMenu(), name, label);
-			item->SetSelected(code == target.language);
-			item->Clicked.AttachLambda([this, weak = activation.GetLifetime(), target, interaction, code](auto *, auto&) {
-				if (!weak.expired())
-					RunAction([&] {
-						if (IsBodySpellingTargetCurrent(target, interaction))
-							OPT_SET("Tool/Spell Checker/Language")->SetString(code);
-					});
-			});
-		};
-		add_language({}, L"bodySpellingDisable", Tr("Disable"));
-		for (std::size_t i = 0; i < target.languages.size(); ++i)
-			add_language(target.languages[i], ToGac("bodySpellingLanguage" + std::to_string(i)), ToGac(target.languages[i]));
+	if (body_spellchecker)
+		add_languages("bodySpelling", Tr("Spell checker language"), "Tool/Spell Checker/Language", target.language, target.languages);
+	if (target.thesaurus_entries.empty()) {
+		auto message = !body_thesaurus ? Tr("No thesaurus available.") : target.thesaurus_language.empty()                     ? Tr("Thesaurus is disabled")
+																	 : target.thesaurus_state == Thesaurus::State::Loading     ? Tr("Loading thesaurus...")
+																	 : target.thesaurus_state == Thesaurus::State::Unavailable ? Tr("The selected thesaurus dictionary is unavailable.")
+																															   : Tr("No thesaurus suggestions");
+		add_item(*body_spelling_menu, L"bodyThesaurusStatus", message)->SetEnabled(false);
 	}
+	else {
+		auto *suggestions = add_submenu(*add_item(*body_spelling_menu, L"bodyThesaurusSuggestions", Tr("Thesaurus suggestions")));
+		for (std::size_t group = 0; group < target.thesaurus_entries.size(); ++group) {
+			auto const& entry = target.thesaurus_entries[group];
+			auto *item = add_item(*suggestions, ToGac("bodyThesaurusGroup" + std::to_string(group)), ToGac(entry.first));
+			if (entry.second.empty()) {
+				item->SetEnabled(false);
+				continue;
+			}
+			auto *candidates = add_submenu(*item);
+			for (std::size_t candidate = 0; candidate < entry.second.size(); ++candidate) {
+				auto *choice = add_item(*candidates, ToGac("bodyThesaurusSuggestion" + std::to_string(group) + "_" + std::to_string(candidate)), ToGac(entry.second[candidate]));
+				choice->Clicked.AttachLambda([this, weak = activation.GetLifetime(), target, interaction, replacement = entry.second[candidate]](auto *, auto&) {
+					if (!weak.expired())
+						RunAction([&] { ApplyBodyWordSuggestion(target, interaction, replacement, BodySuggestionKind::Thesaurus); });
+				});
+			}
+		}
+	}
+	if (body_thesaurus)
+		add_languages("bodyThesaurus", Tr("Thesaurus language"), "Tool/Thesaurus/Language", target.thesaurus_language, target.thesaurus_languages);
 	body_spelling_menu_state = target;
 	auto *root = body_spelling_menu->GetMainComposition();
 	root->ForceCalculateSizeImmediately();
@@ -2407,6 +2475,8 @@ EditorWindow::~EditorWindow() {
 	activation.Deactivate();
 	body_spelling_menu.reset();
 	body_spellchecker.reset();
+	body_thesaurus_connection.Disconnect();
+	body_thesaurus.reset();
 	input_choice.reset();
 	autosave_recovery_dialog.reset();
 	load_choice.reset();

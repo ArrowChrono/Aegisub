@@ -28,8 +28,17 @@ namespace agi { class Thesaurus; }
 /// @class Thesaurus
 /// @brief A wrapper around agi::Thesarus adding wx and Aegisub-specific stuff
 class Thesaurus {
+	public:
+	enum class State : unsigned char { Unavailable,
+									   Loading,
+									   Ready };
+
+	private:
 	/// The actual thesaurus implementation
 	std::unique_ptr<agi::Thesaurus> impl;
+	State state = State::Unavailable;
+	agi::signal::Signal<> state_changed;
+	void SetState(State next);
 	/// A cached list of languages available
 	mutable std::vector<std::string> languages;
 
@@ -59,6 +68,8 @@ public:
 
 	/// Get a list of language codes which thesauri are available for
 	std::vector<std::string> GetLanguageList() const;
+	[[nodiscard]] State GetState() const;
+	DEFINE_SIGNAL_ADDERS(state_changed, AddStateChangedListener)
 
 	agi::ui::WeakLifetime GetAsyncUiLifetime() const { return ui_activation.GetLifetime(); }
 };

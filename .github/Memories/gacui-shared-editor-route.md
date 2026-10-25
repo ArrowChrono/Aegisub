@@ -9,11 +9,17 @@
 - 观测半开文字范围时，`GetCaretBounds` 的起点用 following-side（false）、排他终点用 preceding-side（true）；否则会借用后续 emoji/异体字体的 metrics。当前投影若承诺绑定 general Revision，还须监听只发 `file_saved` 的保存边界并实际刷新，不能在 getter 中重贴 revision。依据见 [inline spelling](../../docs/gacui-inline-spelling.md)。
 - 普通正文输入复用 UpdateText 的 selected＋active 语义；只替换当前行的命令使用 ApplyText（不带 timing 的 ApplyEdit），不能将正文广播到其他选中行。精确 before/after bookmark 与全局历史仍由 SubtitleDocument 拥有。纯导航、close-skip、双击只有选区效果。grid-only 刷新不清 timing draft。真实输入事件与程序化 ApplyEdit 必须沿各自处理链建立 oracle，不能互换。
 
-## Thesaurus 前置门槛
+## Thesaurus 共享契约、接入与验收边界
 
 - 2026-10-25 初始静态核证：共享 OnLanguageChanged 在取消旧 load 前对空语言／缺文件提前返回，旧结果仍可发布；原始引入为 dbf5af1d4914。后续仅获 cancellation 修复授权，按 exp-first 提交 bd705c79dc4e876f8b12d910dd611101299fd049，将取消前移到所有 early return 之前；已合入 Gac，合入后定向 13/13、全 C++ 2984 = 2962 pass + 22 skip、0 fail/error，受影响 target 构建及独立 tidy 通过。不能以 Gac stale guard 遮盖共享发布错误；契约见[共享加载生命周期](thesaurus-load-lifecycle.md)。
 - 真实 wrapper 测试在修复前复现 Disable／missing-language 两项失败（13 项中 11 pass、2 fail）；exp 最终定向 13/13，全 C++ 2841 = 2839 pass + 2 skip、0 fail/error。新测试四处单 mutex lock_guard 等价改为 scoped_lock 后断言和等待边界不变，最终新 modernize/performance 告警为 0。wx 仅构建通过，不是 runtime 验收；原始红失败与初始 source-only 调查均保留。
-- Lookup 为空、语言列表存在或 UI lifetime 有效均不证明词库 ready；共享层当前没有加载状态／完成通知。三态查询＋通知仍为待批准方案，cancellation 修复不包含此授权，也不能沿用 SpellChecker::IsAvailable 的授权。Path/Dictionary 当前仅使语言列表失效，不是热重载。Gac thesaurus consumer 仍缺失，EDIT-13 仍 Partial，GUI 0/4；见 [thesaurus preflight 与共享修复](../../docs/gacui-inline-thesaurus.md)。
+- 后续已单独获准并实现 UI-thread `Unavailable/Loading/Ready` 查询＋状态变化通知；Lookup 为空、语言列表存在或 UI lifetime 有效仍不证明 ready。通知表示当前 enum 变化，不承诺不可变请求边沿历史。Ready 只表示当前词库安装成功。发布用 MainAsyncIfAlive move-owned 结果，核对 lifetime/cancel/current token，避免新 consumer 的 shutdown join 等待 UI publication；先写的回归在同步草稿上实际失败，异步实现后直接测试 22/22、全 C++ 2993 = 2971 pass + 22 skip、0 fail/error。Path/Dictionary 仍仅清语言缓存，不增加热重载。
+- 当前 Gac consumer 已实现并在 A4/I1 的有限 Windows 工作流内验收：共享 spelling word menu、独立 thesaurus language、分组原始候选、active-only ApplyText 与精确全局 history；空分组仅作禁用 label，括号注释不剥除。关闭先断开 listener 再销毁 provider，语言/state/文档/焦点等边界撤销旧意图。不把组装的场景当成已执行覆盖。
+- 原定向 A1/A2 均失败，原 2/2 已用尽；这两次不能作为完整验收。A1 是新 scenario 错假定实际 SDK 能往返 Apps token；用户明确批准后，A2 在同一私有 session 对核对 PID/HWND/thread 的窗口定向 VK_APPS down/up，取得两次真实菜单，但不属物理键盘验收。A2 又错假定打开 owned popup 时 !Type 会穿透正文；107 份 fresh state 显示正文/ASS/menu 未变。既有 previewCharInput 保护源自 bd8fb264ce，不应移除；错误预期归本批未提交 scenario，不是产品取消失效。首阶段通过不等于第二阶段或重启/组合通过。保留全部失败、6 项原始用户 dirty 与未覆盖的直接文本突变因果边界；EDIT-13 仍 Partial。见 [当前实现与失败证据](../../docs/gacui-inline-thesaurus.md)。
+
+- 用户后来仅追加 A3 一次（含相同受限定向 Apps 输入），并明确验收后提交当前 exp-probe-gac，不合入 exp。A3 已失败：前两阶段和纠正后的字符隔离/正文重入/Undo 通过；第一次 SaveAs 成功，但词菜单打开时 Ctrl+S 被既有 OnKey popup 边界消费，102 份 fresh state 保持 revision19/committed13/menu interaction76 不变，第二次 Save 未发生。错误归本批未提交 scenario，不是 file_saved 撤销失效。在 A3 checkpoint，原 2＋追加 1 已全部使用（3/3），组合 0/2 未运行；当时按约定停止，没有自行 A4。直接文本突变及保存事件本身撤销仍打开菜单的因果边界均未动态覆盖。该 checkpoint 尚未验收；之后的新增授权及通过记录见下条。本批未新建 managed worktree，当前含六项用户 dirty 的工作区不能删除。
+
+- 用户随后明确要求同 session 持续完成，并额外批准最多 A4/A5 两次。A4 四个定向阶段和 I1 五个同 profile 组合阶段均通过，各有三个正常退出生命周期；实际 focused4/5、composition1/2，A5/I2未使用。新场景保留 popup 内 Ctrl+S/字符不穿透检查，经真实 File 菜单保存、等待新 revision 与当前投影；组合 spelling 后先等 native menu 退役再 Undo；三次关闭使用 fresh Controls→native 主 HWND 映射。保存/重绑/重启/缺GB词库恢复和独立语言持久化均有本轮证据，无reseed。全部失败仍保留；直接text/save取消仍打开popup、Loading UI、其它平台/DPI及物理键盘不作动态覆盖承诺。
 
 ## 宿主
 
