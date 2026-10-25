@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Xml name="Metadata"><ResourceMetadata Name="AegisubAssCalltip" Version="1.0" /></Xml>
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubAssCalltip</Text>
+      <Text name="CppResource">AegisubAssCalltipResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Controls">
+    <Instance name="AssCalltipContentResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AssCalltipContent">
+        <CustomControl>
+          <ez:Layout Padding="0" Border="false">
+            <ez:Left><Label ref.Name="calltipPrefix"/></ez:Left>
+            <ez:Left><Label ref.Name="calltipParameter"/></ez:Left>
+            <ez:Left><Label ref.Name="calltipSuffix"/></ez:Left>
+          </ez:Layout>
+        </CustomControl>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

@@ -185,7 +185,7 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue076)
 	EXPOSE(previewValue077)
 	EXPOSE(previewValue078)
-	EXPOSE(previewValue079)
+	EXPOSE(callTips)
 	EXPOSE(timeEditOverwrite)
 	EXPOSE(previewValue081)
 	EXPOSE(previewValue082)
@@ -770,7 +770,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue076", layout->previewValue076},
 			{"previewValue077", layout->previewValue077},
 			{"previewValue078", layout->previewValue078},
-			{"previewValue079", layout->previewValue079},
+			{"callTips", layout->callTips},
 			{"timeEditOverwrite", layout->timeEditOverwrite},
 			{"previewValue081", layout->previewValue081},
 			{"previewValue082", layout->previewValue082},
@@ -1117,6 +1117,7 @@ void PreferencesDialog::CaptureVideoDraft(PreferencesDraft& state) const {
 void PreferencesDialog::CaptureInterfaceDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	auto& options = state.options;
+	options.call_tips = layout->GetCallTips();
 	options.font_face = Narrow(layout->GetFontFace());
 	if (layout->GetDictionaryAvailable())
 		options.dictionary_path = Narrow(layout->GetDictionaryPath());
@@ -1594,6 +1595,7 @@ void PreferencesDialog::Load() {
 	layout->SetBackupEnabled(baseline.backup_enabled);
 	layout->SetBackupPath(Wide(baseline.backup_path));
 	layout->SetScreenshotPath(Wide(baseline.screenshot_path));
+	layout->SetCallTips(baseline.call_tips);
 	layout->SetFontFace(Wide(baseline.font_face));
 #ifdef WITH_HUNSPELL
 	layout->SetDictionaryAvailable(true);

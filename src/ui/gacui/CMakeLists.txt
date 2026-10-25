@@ -94,6 +94,8 @@ aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
     resources/toolbar_icon.xml AegisubToolbarIcon)
 aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
     resources/wrapping_label.xml AegisubWrappingLabel)
+aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
+    resources/ass_calltip.xml AegisubAssCalltip)
 target_compile_options(aegisub_gacui_common_widgets_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_common_widgets_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)

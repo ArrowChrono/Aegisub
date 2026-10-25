@@ -1,5 +1,6 @@
 #include "editor_window.h"
 #include "ass_syntax_style.h"
+#include "AegisubAssCalltip.h"
 #include "text_offsets.h"
 #include "localization.h"
 #include "translation_service.h"
@@ -56,6 +57,7 @@
 #include "tooltip_label.h"
 #include "ui_services.h"
 
+#include <libaegisub/calltip_provider.h>
 #include <libaegisub/character_count.h>
 #include <libaegisub/charset_conv.h>
 #include <libaegisub/fs.h>
@@ -84,6 +86,34 @@
 #include <unordered_set>
 
 namespace aegisub::gacui {
+class AssCalltipContent final : public generated::AssCalltipContent {
+	public:
+	AssCalltipContent();
+	void SetTip(std::string const& text, std::size_t highlight_start, std::size_t highlight_end);
+};
+
+AssCalltipContent::AssCalltipContent() {
+	auto font = calltipParameter->GetDisplayFont();
+	font.bold = true;
+	calltipParameter->SetFont(font);
+	std::vector<vl::presentation::compositions::GuiGraphicsComposition *> pending{GetBoundsComposition()};
+	while (!pending.empty()) {
+		auto *node = pending.back();
+		pending.pop_back();
+		node->SetTransparentToMouse(true);
+		for (auto *child : node->Children()) pending.push_back(child);
+	}
+}
+
+void AssCalltipContent::SetTip(std::string const& text, std::size_t highlight_start, std::size_t highlight_end) {
+	auto wide = [](std::string const& bytes) {
+		return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(bytes.data()), static_cast<vl::vint>(bytes.size())));
+	};
+	calltipPrefix->SetText(wide(text.substr(0, highlight_start)));
+	calltipParameter->SetText(wide(text.substr(highlight_start, highlight_end - highlight_start)));
+	calltipSuffix->SetText(wide(text.substr(highlight_end)));
+}
+
 namespace {
 
 using namespace vl::presentation;
@@ -811,12 +841,21 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { UpdateBody(); }); });
 	Listen(editor->GetFocusableComposition()->GetEventReceiver()->charInput,
 		   [this](GuiGraphicsComposition *, GuiCharEventArgs&) { RunAction([this] { RefreshState(false); }); });
+	Listen(editor->GetFocusableComposition()->GetEventReceiver()->gotFocus,
+		   [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
 	Listen(editor->GetFocusableComposition()->GetEventReceiver()->lostFocus,
 		   [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			   HideBodyCalltip();
 			   body_double_click_selection.reset();
 			   RunAction([this] { RefreshState(false); });
 		   });
-	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { body_double_click_selection.reset(); });
+	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { HideBodyCalltip(); body_double_click_selection.reset(); });
+	Listen(window.WindowGotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
+	Listen(window.BoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
+	for (auto *composition = BodyDocumentComposition(); composition; composition = composition->GetParent())
+		Listen(composition->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
+	Listen(editor->GetHorizontalScroll()->PositionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
+	Listen(editor->GetVerticalScroll()->PositionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
 	Listen(window.GetBoundsComposition()->GetEventReceiver()->mouseDown,
 		   [this](GuiGraphicsComposition *sender, GuiMouseEventArgs& args) { OnBodyMouseDown(sender, args); });
 	Listen(editor->GetBoundsComposition()->GetEventReceiver()->mouseDoubleClick,
@@ -857,6 +896,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   }
 		   });
 	Listen(editor->SelectionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		QueueBodyCalltipUpdate();
 		if (!updating_editor && !this->loader.IsLoading() && InspectBodyInput(*editor, editor->GetText()) == BodyTextState::Ready) {
 			auto const selection = CaptureTextSelection();
 			if (selection.insertion_point != before_selection.insertion_point ||
@@ -876,14 +916,17 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	Listen(end_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { end_editor->ClearUndoRedo(); });
 	Listen(duration_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { duration_editor->ClearUndoRedo(); });
 	Listen(window.WindowClosing, [this](GuiGraphicsComposition *, GuiRequestEventArgs& args) {
+		HideBodyCalltip();
 		args.cancel = true;
 		RunAction([&] { args.cancel = !RequestClose(); });
 	});
 	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		HideBodyCalltip();
 		body_double_click_selection.reset();
 		activation.Deactivate();
 	});
 	Listen(window.EnabledChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		QueueBodyCalltipUpdate();
 		if (spell_checker_dialog && spell_checker_dialog->IsOpen())
 			RefreshState(false);
 		else
@@ -903,6 +946,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// an undo while it waits ends the wait instead of tagging wherever the caret has
 	// since wandered. wx invalidates its session through the same signals.
 	document_connections.emplace_back(document.AddContentChangedListener([this] {
+		QueueBodyCalltipUpdate();
 		body_double_click_selection.reset();
 		if (shift_times_dialog && shift_times_dialog->IsOpen())
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
@@ -917,12 +961,14 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 	}));
 	document_connections.emplace_back(document.AddActiveLineChangedListener([this] {
+		HideBodyCalltip();
 		body_double_click_selection.reset();
 		CancelVideoColorPick();
 		if (translation_assistant && translation_assistant->IsOpen())
 			RefreshRows(true);
 	}));
 	if (config::opt) {
+		option_connections.emplace_back(OPT_SUB("App/Call Tips", &EditorWindow::QueueBodyCalltipUpdate, this));
 		option_connections.emplace_back(OPT_SUB("Subtitle/Highlight/Syntax", &EditorWindow::RefreshBodySyntax, this));
 		option_connections.emplace_back(OPT_SUB("Colour/Subtitle/Background", &EditorWindow::RefreshBodySyntax, this));
 		for (std::size_t i = 0; i < BodySyntaxColorNames.size(); ++i) {
@@ -1010,7 +1056,127 @@ void EditorWindow::RefreshBodySyntax() {
 	control_template->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
 	document_element->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
 	ApplyAssSyntaxStyle(*editor, palette);
+	QueueBodyCalltipUpdate();
 }
+
+void EditorWindow::HideBodyCalltip() {
+	body_calltip_update_requested = false;
+	body_calltip_state = {};
+	if (body_calltip) {
+		body_calltip->SetTemporaryContentControl(nullptr);
+		if (body_calltip->GetOpening() && !body_calltip_closing) {
+			body_calltip_closing = true;
+			body_calltip->Hide();
+		}
+	}
+}
+
+void EditorWindow::QueueBodyCalltipUpdate() {
+	if (!activation.IsActive()) return;
+	body_calltip_update_requested = true;
+	if (body_calltip_closing || body_calltip_update_queued) return;
+	body_calltip_update_queued = true;
+	agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
+		body_calltip_update_queued = false;
+		if (!body_calltip_closing && std::exchange(body_calltip_update_requested, false))
+			RefreshBodyCalltip();
+	});
+}
+
+void EditorWindow::RefreshBodyCalltip() {
+	if (!config::GetBoolOptionOrDefault("App/Call Tips", true) || !CanUseBodySemantics() ||
+		!window.GetFocused() || GetActiveTextEditor() != editor || !editor->GetBoundsComposition()->GetEventuallyVisible()) {
+		HideBodyCalltip();
+		return;
+	}
+	auto const text = SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText()));
+	auto const caret = editor->GetCaretEnd();
+	auto const caret_utf16 = BodyBookmarkOffset(caret);
+	auto const caret_byte = ByteOffsetOf(text, caret_utf16);
+	auto const tokens = agi::ass::TokenizeDialogueBody(text);
+	auto const tip = agi::GetCalltip(tokens, text, static_cast<std::size_t>(caret_byte));
+	if (!tip.text) {
+		HideBodyCalltip();
+		return;
+	}
+	auto const tag_utf16 = TextOffsetOf(text, static_cast<int>(tip.tag_position));
+	auto const tag_caret = BodyCaretPosition(tag_utf16);
+	auto *composition = BodyDocumentComposition();
+	auto const document_bounds = composition->GetGlobalBounds();
+	auto anchor = editor->GetCaretBounds(tag_caret, false);
+	anchor.x1 += document_bounds.x1;
+	anchor.x2 += document_bounds.x1;
+	anchor.y1 += document_bounds.y1;
+	anchor.y2 += document_bounds.y1;
+	if (anchor.Height() <= 0) {
+		HideBodyCalltip();
+		return;
+	}
+	for (auto *ancestor = composition; ancestor; ancestor = ancestor->GetParent()) {
+		auto const bounds = ancestor->GetGlobalBounds();
+		if (!ancestor->GetVisible() || anchor.x1 < bounds.x1 || anchor.x2 > bounds.x2 || anchor.y1 < bounds.y1 || anchor.y2 > bounds.y2) {
+			HideBodyCalltip();
+			return;
+		}
+	}
+	auto const editor_bounds = editor->GetBoundsComposition()->GetGlobalBounds();
+	anchor.x1 -= editor_bounds.x1;
+	anchor.x2 -= editor_bounds.x1;
+	anchor.y1 -= editor_bounds.y1;
+	anchor.y2 -= editor_bounds.y1;
+	if (!body_calltip) {
+		body_calltip_content = std::make_unique<AssCalltipContent>();
+		body_calltip = std::make_unique<GuiTooltip>(theme::ThemeName::Tooltip);
+		body_calltip->WindowClosing.AttachLambda([this, weak = activation.GetLifetime()](GuiGraphicsComposition *, GuiRequestEventArgs&) {
+			if (weak.expired()) return;
+			if (!body_calltip_closing && body_calltip->GetOpening()) {
+				body_calltip_update_requested = false;
+				body_calltip_state = {};
+				body_calltip_closing = true;
+			}
+		});
+		body_calltip->WindowClosed.AttachLambda([this, weak = activation.GetLifetime()](GuiGraphicsComposition *, GuiEventArgs&) {
+			if (weak.expired()) return;
+			body_calltip_closing = false;
+			body_calltip_state = {};
+			if (body_calltip_update_requested) QueueBodyCalltipUpdate();
+		});
+	}
+	std::string const display_text = tip.text;
+	body_calltip_content->SetTip(display_text, tip.highlight_start, tip.highlight_end);
+	body_calltip->SetTemporaryContentControl(body_calltip_content.get());
+	auto *popup_root = body_calltip->GetMainComposition();
+	popup_root->ForceCalculateSizeImmediately();
+	body_calltip->SetClientSize(popup_root->GetCachedMinSize());
+	body_calltip->ShowPopup(editor, anchor, true);
+	body_calltip_state = {
+		.text = display_text,
+		.source_text = text,
+		.highlight_start_byte = tip.highlight_start,
+		.highlight_end_byte = tip.highlight_end,
+		.tag_byte = tip.tag_position,
+		.caret_byte = static_cast<std::size_t>(caret_byte),
+		.highlight_start_utf16 = TextOffsetOf(display_text, static_cast<int>(tip.highlight_start)),
+		.highlight_end_utf16 = TextOffsetOf(display_text, static_cast<int>(tip.highlight_end)),
+		.tag_utf16 = tag_utf16,
+		.caret_utf16 = caret_utf16,
+		.line_id = document.ActiveLine()->Id,
+		.tag_caret = tag_caret,
+		.caret = caret,
+		.anchor_bounds = anchor,
+		.revision = document.Revision(),
+		.source = document.ReadOnlyFile()};
+}
+
+BodyCalltipState EditorWindow::GetBodyCalltipState() const {
+	auto state = body_calltip_state;
+	state.enabled = config::GetBoolOptionOrDefault("App/Call Tips", true);
+	state.visible = body_calltip && body_calltip->GetOpening();
+	state.focused = window.GetFocused() && GetActiveTextEditor() == editor;
+	return state;
+}
+
+GuiControl *EditorWindow::GetBodyCalltipContent() const { return body_calltip_content.get(); }
 
 GuiGraphicsComposition *EditorWindow::BodyDocumentComposition() const {
 	GuiGraphicsComposition *document_composition = nullptr;
@@ -1785,6 +1951,7 @@ void EditorWindow::FocusBody() {
 }
 
 void EditorWindow::ReloadBodyText() {
+	HideBodyCalltip();
 	body_double_click_selection.reset();
 	updating_editor = true;
 	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
@@ -1973,6 +2140,9 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 }
 
 EditorWindow::~EditorWindow() {
+	HideBodyCalltip();
+	body_calltip.reset();
+	body_calltip_content.reset();
 	body_double_click_selection.reset();
 	loader.Cancel();
 	activation.Deactivate();
@@ -2325,6 +2495,7 @@ void EditorWindow::RestoreTextSelection(SubtitleTextSelection const& selection) 
 }
 
 void EditorWindow::LoadEditor() {
+	HideBodyCalltip();
 	body_double_click_selection.reset();
 	updating_editor = true;
 	auto reset = agi::make_scope_exit([&] { updating_editor = false; });
@@ -2504,6 +2675,7 @@ bool EditorWindow::HasUncommittableInput() const {
 }
 
 void EditorWindow::UpdateBody() {
+	QueueBodyCalltipUpdate();
 	body_double_click_selection.reset();
 	auto const previous = native_edit_in_progress;
 	native_edit_in_progress = true;

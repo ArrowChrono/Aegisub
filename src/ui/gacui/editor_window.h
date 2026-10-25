@@ -42,6 +42,30 @@ class Hotkey;
 
 namespace aegisub::gacui {
 
+class AssCalltipContent;
+
+struct BodyCalltipState {
+	bool enabled = false;
+	bool visible = false;
+	bool focused = false;
+	std::string text;
+	std::string source_text;
+	std::size_t highlight_start_byte = 0;
+	std::size_t highlight_end_byte = 0;
+	std::size_t tag_byte = 0;
+	std::size_t caret_byte = 0;
+	int highlight_start_utf16 = 0;
+	int highlight_end_utf16 = 0;
+	int tag_utf16 = 0;
+	int caret_utf16 = 0;
+	int line_id = 0;
+	vl::presentation::TextPos tag_caret;
+	vl::presentation::TextPos caret;
+	vl::presentation::Rect anchor_bounds;
+	presentation::Revision revision = 0;
+	AssFile const *source = nullptr;
+};
+
 class SubtitleGrid;
 class SubtitleLoader;
 class TimingTextInput;
@@ -238,6 +262,12 @@ class EditorWindow {
 	std::vector<std::function<void()>> disconnect;
 	std::vector<agi::signal::Connection> option_connections;
 	vl::Ptr<vl::presentation::elements::GuiSolidBackgroundElement> body_background;
+	std::unique_ptr<AssCalltipContent> body_calltip_content;
+	std::unique_ptr<vl::presentation::controls::GuiTooltip> body_calltip;
+	BodyCalltipState body_calltip_state;
+	bool body_calltip_update_queued = false;
+	bool body_calltip_update_requested = false;
+	bool body_calltip_closing = false;
 	std::array<vl::presentation::controls::GuiButton *, 37> buttons{};
 	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> main_toolbar_buttons;
 	vl::presentation::controls::GuiControl *main_toolbar_mount = nullptr;
@@ -430,6 +460,9 @@ class EditorWindow {
 	// face means the platform's own GUI font.
 	void ApplyEditorFont();
 	void RefreshBodySyntax();
+	void QueueBodyCalltipUpdate();
+	void RefreshBodyCalltip();
+	void HideBodyCalltip();
 	vl::presentation::compositions::GuiGraphicsComposition *BodyDocumentComposition() const;
 	bool CanUseBodySemantics() const;
 	bool OnBodyKey(vl::presentation::NativeWindowKeyInfo const& info);
@@ -753,6 +786,9 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiLabel *GetCharCountLabel() const { return char_count_label; }
 	[[nodiscard]] vl::presentation::controls::GuiDocumentViewer *GetTextEditor() const { return editor; }
 	[[nodiscard]] vl::presentation::controls::GuiDocumentViewer *GetActiveTextEditor() const;
+	[[nodiscard]] BodyCalltipState GetBodyCalltipState() const;
+	[[nodiscard]] vl::presentation::controls::GuiTooltip *GetBodyCalltipWindow() const { return body_calltip.get(); }
+	[[nodiscard]] vl::presentation::controls::GuiControl *GetBodyCalltipContent() const;
 	bool ReplaceBodySelection(std::string const& text);
 	[[nodiscard]] auto const& GetMainToolbarButtons() const { return main_toolbar_buttons; }
 	void RefreshConfiguredCommandButtons() { RefreshCommandButtons(); }

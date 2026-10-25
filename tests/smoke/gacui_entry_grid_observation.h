@@ -62,6 +62,7 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 				auto detach = agi::make_scope_exit([&] { renderer->SetRenderTarget(nullptr); });
 				json::Object value;
 				value["text"] = text(label->GetText());
+				value["bold"] = label->GetFont().bold;
 				value["bounds"] = bounds(node->GetGlobalBounds());
 				value["required_width"] = static_cast<json::Integer>(renderer->GetMinSize().x);
 				result.emplace_back(std::move(value));
@@ -390,6 +391,81 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	field("start", editor.GetStartEditor());
 	field("end", editor.GetEndEditor());
 	result["fields"] = std::move(fields);
+	auto const tip = editor.GetBodyCalltipState();
+	json::Object calltip;
+	calltip["enabled"] = tip.enabled;
+	calltip["visible"] = tip.visible;
+	calltip["focused"] = tip.focused;
+	calltip["text"] = tip.text;
+	calltip["source_text"] = tip.source_text;
+	calltip["highlight_start_byte"] = static_cast<json::Integer>(tip.highlight_start_byte);
+	calltip["highlight_end_byte"] = static_cast<json::Integer>(tip.highlight_end_byte);
+	calltip["highlight_start_utf16"] = tip.highlight_start_utf16;
+	calltip["highlight_end_utf16"] = tip.highlight_end_utf16;
+	calltip["tag_byte"] = static_cast<json::Integer>(tip.tag_byte);
+	calltip["caret_byte"] = static_cast<json::Integer>(tip.caret_byte);
+	calltip["tag_utf16"] = tip.tag_utf16;
+	calltip["caret_utf16"] = tip.caret_utf16;
+	calltip["line_id"] = tip.line_id;
+	calltip["revision"] = static_cast<json::Integer>(tip.revision);
+	calltip["source_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(tip.source));
+	calltip["document_source_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(document.ReadOnlyFile()));
+	calltip["focus_hwnd"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(GetFocus()));
+	calltip["anchor_bounds"] = bounds(tip.anchor_bounds);
+	auto caret_data = [](TextPos const& value) {
+		json::Object result;
+		result["row"] = static_cast<json::Integer>(value.row);
+		result["column"] = static_cast<json::Integer>(value.column);
+		return result;
+	};
+	calltip["tag_caret"] = caret_data(tip.tag_caret);
+	calltip["caret"] = caret_data(tip.caret);
+	auto *tip_window = editor.GetBodyCalltipWindow();
+	calltip["window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(tip_window ? tip_window->GetNativeWindow() : nullptr));
+	calltip["labels"] = tip.visible ? labels(editor.GetBodyCalltipContent()->GetBoundsComposition()) : json::Array{};
+	if (tip.visible) {
+		auto *body = editor.GetTextEditor();
+		auto *body_root = body->GetBoundsComposition();
+		compositions::GuiGraphicsComposition *document_composition = nullptr;
+		std::vector<compositions::GuiGraphicsComposition *> pending{body_root};
+		while (!pending.empty()) {
+			auto *node = pending.back();
+			pending.pop_back();
+			if (node->GetOwnedElement().Cast<elements::GuiDocumentElement>()) {
+				if (document_composition)
+					throw std::runtime_error("The calltip observer found multiple body document elements");
+				document_composition = node;
+			}
+			for (auto *child : node->Children())
+				pending.push_back(child);
+		}
+		if (!document_composition)
+			throw std::runtime_error("The calltip observer has no actual body document element");
+		auto const body_bounds = body_root->GetGlobalBounds();
+		auto const document_bounds = document_composition->GetGlobalBounds();
+		auto measured = body->GetCaretBounds(tip.tag_caret, false);
+		measured.x1 += document_bounds.x1 - body_bounds.x1;
+		measured.x2 += document_bounds.x1 - body_bounds.x1;
+		measured.y1 += document_bounds.y1 - body_bounds.y1;
+		measured.y2 += document_bounds.y1 - body_bounds.y1;
+		calltip["measured_anchor_bounds"] = bounds(measured);
+		auto *owner = body->GetRelatedControlHost()->GetNativeWindow();
+		auto const control_origin = owner->Convert(body_bounds.LeftTop());
+		auto const client_origin = owner->GetClientBoundsInScreen().LeftTop();
+		NativeRect target(owner->Convert(measured.LeftTop()), owner->Convert(measured.GetSize()));
+		target.x1 += control_origin.x + client_origin.x;
+		target.x2 += control_origin.x + client_origin.x;
+		target.y1 += control_origin.y + client_origin.y;
+		target.y2 += control_origin.y + client_origin.y;
+		auto native_bounds = [&](NativeRect const& value) {
+			return bounds(Rect(value.x1.value, value.y1.value, value.x2.value, value.y2.value));
+		};
+		calltip["native_tag_bounds"] = native_bounds(target);
+		calltip["native_popup_bounds"] = native_bounds(tip_window->GetNativeWindow()->GetBounds());
+		calltip["native_owner_client_bounds"] = native_bounds(owner->GetClientBoundsInScreen());
+		calltip["native_screen_bounds"] = native_bounds(GetCurrentController()->ScreenService()->GetScreen(owner)->GetClientBounds());
+	}
+	result["calltip"] = std::move(calltip);
 	json::Object choices;
 	auto candidate_values = [&](char const *name, controls::GuiComboBoxListControl *combo) {
 		json::Array values;

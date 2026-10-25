@@ -8,4 +8,6 @@
 - 直接消费 locale API 的 target 链接 Boost::locale，继承 DLL ABI 编译要求，不依赖静态库 LINK_ONLY 或硬编码宏。
 - Ctrl+A 后输入 { 会包裹选区；需替换先清空，需一次 Undo 则建立真实单一事务，不循环 Undo 求相等。
 
+- ASS call tips 的有效内容与参数原位更新；失焦／重绑取消待发布意图，关闭中的新意图等实际关闭完成后再发布。Windows 对已隐藏 popup 仍可能再次通知 WindowClosing，不能为它建立等待不到 WindowClosed 的新事务；外部关闭仅在仍 opening 时接收。屏幕锚点依赖真实挂接祖先链的 bounds，正文局部矩形不变不代表全局位置不变；沿该链订阅布局变化，不用工具栏专用偏移补偿。依据见[calltip 专题](../../docs/gacui-ass-calltips.md)。
+
 文本单位、正文事务和历史只在[共享编辑器](gacui-shared-editor-route.md#文本与历史)定义；具体场景、对照与历史结果见[ASS 验收](../../docs/gacui-ass-input-acceptance.md)。

@@ -1,12 +1,13 @@
 # Remaining GacUI Preferences: runtime-first inventory
 
-## Current source reconciliation (2026-10-20)
+## Current source reconciliation (2026-10-25)
 
 The [migration ledger](gacui-migration-ledger.md#preferences-runtime-and-supported-targets)
-owns the current feature classification. At source `a69b80fc5`, there are 15
-pages and 213 descriptors. The actual XML has **82 literal-disabled,
-snapshot-preview-bound controls: 81 option-backed previews plus one Advanced
-notice**. General has 1, Audio 1, Visual Tools 15, Interface 26, Colors 26,
+owns the current feature classification. The [bounded calltip consumer](gacui-ass-calltips.md),
+accepted by focused A4 and primary composition I2 with their retained source
+bindings, retains 15 pages and 213 descriptors. The actual XML has **81
+literal-disabled, snapshot-preview-bound controls: 80 option-backed previews
+plus one Advanced notice**. General has 1, Audio 1, Visual Tools 15, Interface 25, Colors 26,
 Lua/Automation 5, Advanced 1, Advanced Audio 4 and Advanced Video 3.
 
 Those counts are not missing-feature counts or runtime enabled totals. Map the
@@ -19,8 +20,11 @@ Remaining consumers are the updater, karaoke keyframe/syllable display,
 STC/editor assistance/marker and visual palettes, wx Skia-grid switches,
 Lua Workspace/LuaLS and seven unregistered AVS/PortAudio/OSS backend fields.
 Backup, Commands Bar, Hotkeys, the supported General/Audio/Video settings and
-consumer-backed advanced providers are not wholesale unported pages. This is a
-source-only update, not a new Preferences test run.
+consumer-backed advanced providers are not wholesale unported pages. Ordinary
+ASS call tips now have focused and primary-worktree composition acceptance,
+including the existing Preferences off/on transaction, shared toolbar/history
+workflow and same-profile save/restart. A1–A3 and I1 failures remain retained.
+This count reconciliation is not a new full Preferences GUI test run.
 
 ## Selection rule and historical baseline
 
@@ -61,7 +65,7 @@ oracles, complete-owner preservation and bounded isolated-profile evidence.
 | Video script resolution — now closed | Existing default-ASS creation plus shared video-property policy, request builders and resampler. | The real accepted-video workflow now binds to the initiating document and commits through the existing Gac document/history chain before enabling Auto, width/height and mismatch Preferences. Apply only changes options; see [Script Resolution closure](gacui-script-resolution-preferences.md). The missing-entry description was the inventory baseline, not the current state. |
 | Video fast-jump step — now closed | Shared relative-frame helper plus the existing GacUI Seek/playback chain. | Native GacUI large-jump menu/dispatcher entries and the Preferences spinner now complete this chain. See [Fast jump closure](gacui-fast-jump-preferences.md); the missing-entry finding above describes the original inventory baseline, not the current implementation. |
 | Grid palette and CPS — now closed | The original baseline had only Inframe. Native Gac row/header templates now consume all 13 shared palette keys; the new 65-pixel CPS column reuses shared C++ counting, formatting and warning/error colors. | The existing RGB swatches and Apply/OK/Cancel/Restore transaction now reach these consumers. Inframe remains alpha 64 with selected/comment suppression; palette changes refresh styles without changing the owner document/selection/draft. All seven accepted final3 E2E groups passed: 18 palette cases, complete GridFont/Frame/Display/Focus scenes, 13 generic groups and 31 real-entry assertions. Standalone Grid passed 20 groups, and the final C++ rerun passed 2843 tests with 23 skips and zero failures out of 2866; see [current Grid palette status](gacui-grid-color-preferences.md). |
-| Interface STC markers, call tips, styling and related edit controls | wx `subs_edit_ctrl_stc.cpp` consumes marker/error-highlighting settings; descriptors identify wx/STC capability conditions. | GacUI’s editor is not the wx STC control. A matching GacUI behavior/rendering consumer is absent from the inspected chain. Margin spin, Grid font and already-projected options are not remaining candidates. |
+| Ordinary ASS call tips; remaining Interface markers/styling/assistance | The stock Gac viewer now consumes shared `GetCalltip` through the existing `App/Call Tips` option and native Preferences checkbox. Historical wx/STC descriptor guards retain source provenance. | [Focused and primary calltip acceptance](gacui-ass-calltips.md) covers real parameter input, rendered highlight, pending timing, option/focus/row transitions, exact history and same-profile restart; I2 also accepts shared toolbar/history composition and ancestor-layout repositioning. A1–A3/I1 failures remain retained. Inline spelling/thesaurus, markers, swatches and unmatched presentation controls remain separate consumers. Margin spin, Grid font and already-projected options are not remaining candidates. |
 | Visual Tools | The descriptor inventory contains a dedicated group including Skia tool settings. | Explicitly excluded by the requested scope and the current project policy. No new Visual Tools work or consumer audit is claimed. |
 
 This is a directed runtime-readiness review, not a claim that every disabled

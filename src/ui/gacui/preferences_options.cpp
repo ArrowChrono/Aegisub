@@ -148,6 +148,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.backup_path = OPT_GET("Path/Auto/Backup")->GetString();
 	result.screenshot_path = OPT_GET("Path/Screenshot")->GetString();
 	result.dictionary_path = OPT_GET("Path/Dictionary")->GetString();
+	result.call_tips = OPT_GET("App/Call Tips")->GetBool();
 	result.font_face = OPT_GET("Subtitle/Edit Box/Font Face")->GetString();
 	result.font_size = OPT_GET("Subtitle/Edit Box/Font Size")->GetInt();
 	result.editor_preferred_height = OPT_GET("Subtitle/Edit Box/Display Height")->GetInt();
@@ -338,7 +339,7 @@ void ResetPreferencesOptions() {
 	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
 	OPT_SET("Video/Open Audio")->Reset();
-	for (auto const *option : {"Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Edit Box/Display Height", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
+	for (auto const *option : {"App/Call Tips", "Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Edit Box/Display Height", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
 		OPT_SET(option)->Reset();
 	for (auto const *option : grid_color_options)
 		OPT_SET(option)->Reset();
@@ -531,6 +532,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 	if (OPT_GET("Path/Dictionary")->GetString() != options.dictionary_path)
 		OPT_SET("Path/Dictionary")->SetString(options.dictionary_path);
 #endif
+	if (OPT_GET("App/Call Tips")->GetBool() != options.call_tips)
+		OPT_SET("App/Call Tips")->SetBool(options.call_tips);
 	if (OPT_GET("Subtitle/Edit Box/Font Face")->GetString() != options.font_face)
 		OPT_SET("Subtitle/Edit Box/Font Face")->SetString(options.font_face);
 	if (OPT_GET("Subtitle/Edit Box/Display Height")->GetInt() != options.editor_preferred_height)

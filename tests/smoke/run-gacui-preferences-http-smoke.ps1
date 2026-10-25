@@ -1141,7 +1141,7 @@ function Check-Readonly($State) {
     $script:discordAvailable=[bool]$State.discord_available
     $labels=@('General','Default styles','Discord','Audio','Video','Visual Tools','Interface','Colors','Commands Bar','Hotkeys','Backup','Automation','Advanced','Audio','Video') | ForEach-Object { Expected-PreferencesCaption $_ }
     $editable = @($script:mediaNames | Where-Object { ($_ -cne 'backupPath' -or $State.fields.backupEnabled) -and ($_ -notin @('autosaveIntervalSpinner','autosavePath') -or $State.fields.autosaveEnabled) })
-    $editable += 'editorPreferredHeight'
+    $editable += 'callTips','editorPreferredHeight'
     if ($State.dictionary_available) { $editable += 'previewValue084' }
     $editable += 'showToolbar','saveUiState','toolbarIconSize','undoLevels','mruLimit','marginSpinStep','translationSkipWhitespace','fastJumpStepSpinner','videoSliderKeyframes','scriptResolutionAuto','scriptResolutionMismatch'
     $editable += 'characterLimit','cpsWarningThreshold','cpsErrorThreshold','showDecimalCps'

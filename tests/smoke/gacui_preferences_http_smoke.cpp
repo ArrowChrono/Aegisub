@@ -1190,6 +1190,7 @@ class Fixture final : public INativeControllerListener {
 			case 4: return "linkedFilePolicy";
 			case 5: return "undoLevels";
 			case 6: return "mruLimit";
+			case 79: return "callTips";
 			case 80: return "timeEditOverwrite";
 			case 85: return "editorPreferredHeight";
 			case 86: return "marginSpinStep";

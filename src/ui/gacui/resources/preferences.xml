@@ -36,6 +36,7 @@ prop CharacterLimit : string = "" {}
 prop CpsWarningThreshold : string = "" {}
 prop CpsErrorThreshold : string = "" {}
 prop ShowDecimalCps : bool = false {}
+prop CallTips : bool = true {}
 prop FontFace : string = "" {}
 prop DictionaryPath : string = "" {}
 prop DictionaryAvailable : bool = false {}
@@ -1506,16 +1507,13 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel079" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Enable call tips")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel079" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Enable call tips")'/>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue079" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 79 ? self.PreviewValues[79] : self.Localize(&quot;Unavailable&quot;)">
+                                        <CheckBox ref.Name="callTips" Selected-bind="self.CallTips">
+                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.CallTips != callTips.Selected) { self.CallTips = callTips.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
