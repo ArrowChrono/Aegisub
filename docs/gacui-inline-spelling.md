@@ -162,3 +162,24 @@ keyboard-only menu selection, or full replay of retired callbacks. Stale action
 guards have source review; actual GUI retirement covers reachable user paths.
 No thesaurus, replace-all, background/full-document service, new user-dictionary
 UI, autocomplete, markers/swatches, Lua/code-mode or drag parity is added.
+
+## Evidence closeout (2026-10-25)
+
+The raw spelling evidence is retained in
+`artifacts/session-closeout-20261025/inline-spelling-evidence.zip`, with entries
+under `primary/<original repository-relative path>`. The adjacent
+`archive-receipt.json` records all 7,311 entries, complete CRC verification,
+stable source inventory and selected binary/result hashes. A1-A4/I1 failures,
+A5/I2 acceptance, source snapshots and static-analysis outputs remain included.
+Only the verified archived directory copies were removed; small root-level
+delivery, binding and result receipts remain directly readable at their original
+artifact location. Restore only the required entries to their original relative
+paths when following an earlier raw-evidence reference. This is not a standalone
+distributable package and cleanup adds no runtime acceptance.
+
+The completed calltip checkout was removed after clean/ignored/submodule checks;
+its `agent/gac-ass-calltips` branch and `650ed1c0` commit remain available, as does
+`artifacts/gac-calltips-20261025/evidence.zip`. Current build trees, unrelated
+worktrees and user changes were retained. The closeout directory also contains
+`worktree-cleanup.json`, `migration-progress.txt` and `next-session-prompt.txt`.
+The latter is a proposed new-session request, not work executed by this closeout.
