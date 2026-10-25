@@ -4737,6 +4737,20 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Require(ui_document.ActiveLine()->Layer == 1 && FromGac(layer->GetText()) == "1",
 				"A non-numeric entry did not step from the committed row value");
 
+		layer->LoadTextAndClearUndoRedo(L"2147483646");
+		PressArrow(layer, VKEY::KEY_UP);
+		Require(ui_document.ActiveLine()->Layer == 2147483647 && layer->GetText() == L"2147483647",
+				"Layer stepping did not reach the signed integer maximum");
+		auto const boundary_entry = ui_document.ActiveLine()->GetEntryData();
+		auto const boundary_revision = ui_document.Revision();
+		PressArrow(layer, VKEY::KEY_UP);
+		Require(ui_document.ActiveLine()->GetEntryData() == boundary_entry && layer->GetText() == L"2147483647" &&
+					ui_document.Revision() == boundary_revision,
+				"Layer maximum Up overflowed or created a no-op history transaction");
+		PressArrow(layer, VKEY::KEY_DOWN);
+		Require(ui_document.ActiveLine()->Layer == 2147483646 && layer->GetText() == L"2147483646",
+				"Layer maximum Down did not step exactly once");
+
 		PressArrow(margin_l, VKEY::KEY_UP);
 		Require(ui_document.ActiveLine()->Margin[0] == 1 && ui_document.ActiveLine()->Margin[1] == 0,
 				"Up did not step only the left margin");

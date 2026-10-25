@@ -2002,7 +2002,7 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 				   // A field whose text is not a number still holds the row's value in
 				   // a spin control, so step from that rather than from nothing.
 				   int const from = ParseMetadataInteger(control->GetText(), minimum, maximum).value_or(committed());
-				   int const next = std::clamp(from + (direction * step()), minimum, maximum);
+				   int const next = static_cast<int>(std::clamp<std::int64_t>(static_cast<std::int64_t>(from) + (static_cast<std::int64_t>(direction) * step()), minimum, maximum));
 				   control->LoadTextAndClearUndoRedo(vl::itow(next));
 				   write(next);
 			   });
