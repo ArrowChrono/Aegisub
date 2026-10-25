@@ -854,6 +854,36 @@ function Ensure-Target([string] $Name) {
     return $state
 }
 $script:expectedLeadIn=137
+$script:restoredEditorPalette=$false
+$script:editorPaletteDefaults=[ordered]@{
+    'Colour/Subtitle/Background'=@('#1E1E1E / A:0','rgb(30, 30, 30)')
+    'Colour/Subtitle/Syntax/Normal'=@('#DCDCDC / A:0','rgb(220, 220, 220)')
+    'Colour/Subtitle/Syntax/Comment'=@('#6A9955 / A:0','rgb(106, 153, 85)')
+    'Colour/Subtitle/Syntax/Drawing Command'=@('#DCDCAA / A:0','rgb(220, 220, 170)')
+    'Colour/Subtitle/Syntax/Drawing X'=@('#B5CEA8 / A:0','rgb(181, 206, 168)')
+    'Colour/Subtitle/Syntax/Drawing Y'=@('#9CDCFE / A:0','rgb(156, 220, 254)')
+    'Colour/Subtitle/Syntax/Brackets'=@('#FFD26F / A:0','rgb(255, 210, 111)')
+    'Colour/Subtitle/Syntax/Slashes'=@('#D4D4D4 / A:0','rgb(212, 212, 212)')
+    'Colour/Subtitle/Syntax/Tags'=@('#569CD6 / A:0','rgb(86, 156, 214)')
+    'Colour/Subtitle/Syntax/Parameters'=@('#CE9178 / A:0','rgb(206, 145, 120)')
+    'Colour/Subtitle/Syntax/Error'=@('#FF6C6C / A:0','rgb(255, 108, 108)')
+    'Colour/Subtitle/Syntax/Background/Error'=@('#642323 / A:0','rgb(100, 35, 35)')
+    'Colour/Subtitle/Syntax/Line Break'=@('#C586C0 / A:0','rgb(197, 134, 192)')
+    'Colour/Subtitle/Syntax/Karaoke Template'=@('#4EC9B0 / A:0','rgb(78, 201, 176)')
+    'Colour/Subtitle/Syntax/Karaoke Variable'=@('#DCDCAA / A:0','rgb(220, 220, 170)')
+}
+function Assert-EditorPaletteDefaults($State=$null,$Config=$null) {
+    foreach($key in $script:editorPaletteDefaults.Keys) {
+        if($null -ne $State) {
+            $preview=@($State.previews|Where-Object key -CEQ $key)
+            if($preview.Count -ne 1 -or $preview[0].value -cne $script:editorPaletteDefaults[$key][0]){throw ('Restored editor color preview differs from its independent literal: '+$key)}
+        }
+        if($null -ne $Config) {
+            $value=$Config;foreach($part in $key.Split('/')){$value=$value.$part}
+            if($value -cne $script:editorPaletteDefaults[$key][1]){throw ('Restored editor color persistence differs from its independent literal: '+$key)}
+        }
+    }
+}
 $script:mediaNames=@('audioLockScrollOnCursor','audioLineBoundariesThickness','audioInactiveLinesDisplayMode','audioInactiveComments','audioCursorTime','linkedFilePolicy','defaultStyleNewFiles','defaultStyleMicroDvd','defaultStyleSrt','defaultStyleTtxt','defaultStylePlainText','wheelZoom','snapMarkers','audioFocus','audioWhenVideoStepping','dragTiming','audioPlayBefore','audioPlayAfter','audioPlayBegin','audioPlayEnd','dragSensitivitySpinner','dragDeadZoneSpinner','snapDistanceSpinner','videoPosition','subtitleSync','videoOpenAudio','videoWheelAction','videoCtrlScroll','videoShiftScroll','defaultZoom','screenshotPath','timeEditOverwrite','gridFocusOnClick','gridFrameHighlight','gridOverrideReplacement','autosaveEnabled','autosaveIntervalSpinner','autosavePath','autosaveOnEveryChange','backupEnabled','backupPath','reloadExternalChanges','automationBasePath','automationIncludePath','automationAutoloadPath','automationTraceLevel','automationAutoreloadMode')
 function Same-Media($State, [bool[]] $Flags, [int[]] $Values, [string] $Path) {
     if (($State.options.media_flags -join ',') -cne ($Flags -join ',') -or
@@ -873,8 +903,10 @@ function Same-Options($State, [bool[]] $Flags, [string] $Face, [int] $Size, [int
         $State.options.font_size -ne $Size -or $State.options.find_history -ne $History -or $State.sentinel -ne $script:expectedLeadIn) {
         throw 'Complete nine-option literal oracle or unrelated sentinel differs.'
     }
+    $expectedNormal=if($script:restoredEditorPalette){'220,220,220,0'}else{'17,34,51,0'}
     if ($State.unported.bool -ne $true -or $State.unported.int -ne $script:expectedLeadIn -or $State.unported.double -ne 0.375 -or
-        $State.unported.string -cne 'preview-cache' -or ($State.unported.color -join ',') -cne '17,34,51,0') { throw 'Independent unported bool/int/double/string/color sentinels changed.' }
+        $State.unported.string -cne 'preview-cache' -or ($State.unported.color -join ',') -cne $expectedNormal) { throw 'Independent unported sentinels or phase-specific editor color differ.' }
+    if($script:restoredEditorPalette -and $State.open){Assert-EditorPaletteDefaults -State $State}
 }
 function Same-Document($State, $Events) {
     if (($State.events -join "`n") -cne ($Events -join "`n") -or $State.modified -or $State.can_undo -or $State.can_redo -or $State.draft) {
@@ -899,7 +931,8 @@ function Disk-Defaults {
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
         $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Limits.MRU -ne 16 -or $config.Limits.'Undo Levels' -ne 50 -or $config.App.'Save UI State' -ne $true -or $config.Audio.Lead.IN -ne 100 -or $config.Audio.'Lock Scroll on Cursor' -ne $false -or
         $config.Player.Audio.OSS.Device -cne 'preview-cache' -or $config.Colour.'Visual Tools'.'Shaded Area Alpha' -ne 0.375 -or
-        $config.Colour.Subtitle.Syntax.Normal -cne 'rgb(17, 34, 51)') { throw 'Immediate persisted config differs from nine independent default literals plus untouched bool/int/double/string/color sentinels.' }
+        $config.Colour.Subtitle.Syntax.Normal -cne 'rgb(220, 220, 220)') { throw 'Immediate persisted config differs from independent defaults, untouched unported sentinels or the restored editor color.' }
+    Assert-EditorPaletteDefaults -Config $config
     if ($config.Audio.'Wheel Default to Zoom' -ne $false -or $config.Audio.Snap.Enable -ne $true -or $config.Audio.Auto.Focus -ne $false -or
         $config.Audio.'Drag Timing' -ne $true -or $config.Audio.Display.Draw.'Video Position' -ne $true -or $config.Video.'Subtitle Sync' -ne $true -or
         $config.Audio.'Start Drag Sensitivity' -ne 8 -or $config.Audio.'Drag Dead Zone' -ne 5 -or $config.Audio.Snap.Distance -ne 8 -or
@@ -942,10 +975,18 @@ function Disk-Defaults {
     foreach ($key in $expectedBackground.Keys) { if ($palette.Background.$key -cne $expectedBackground[$key]) { throw "Restore must persist independent Grid background default: $key." } }
     if ($config.Video.Renderer.Backend -cne 'opengl') { throw 'Restore must persist the independent OpenGL renderer default.' }
     $script:expectedLeadIn=100
+    $script:restoredEditorPalette=$true
     return $raw
 }
-function Without-LiveOptions([string] $Raw) {
+function Without-LiveOptions([string] $Raw,[switch] $EditorPalette) {
     $config=$Raw | ConvertFrom-Json -AsHashtable
+    if($EditorPalette) {
+        foreach($key in $script:editorPaletteDefaults.Keys) {
+            $parts=$key.Split('/');$parent=$config
+            for($i=0;$i -lt $parts.Count-1;$i++){$parent=$parent[$parts[$i]]}
+            $null=$parent.Remove($parts[-1])
+        }
+    }
     if ($script:discordAvailable) { foreach ($key in @('Enabled','Application ID','Application Name','Large Image Key')) { $null=$config.Discord.Remove($key) } }
     foreach ($key in @('Prefer Localized Family Names','Use Contains Matching','Auto Expand List On Input','Compact Vertical Font List')) { $null=$config.Subtitle.Font.Remove($key) }
     foreach ($key in @('Standard','Selection','Collision','Header','Left Column','Active Border','Lines','CPS Error')) { $null=$config.Colour.'Subtitle Grid'.Remove($key) }
@@ -4341,7 +4382,7 @@ try {
     $hotkeyLiteral = Read-SharedText (Join-Path $repo 'tests/smoke/fixtures/gacui/preferences-hotkeys.json.in')
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/hotkey.json')) -cne $hotkeyLiteral) { throw 'Initial persisted Hotkeys bytes do not match independent source literal.' }
     $beforeRestoreGeneration = $s.generation
-    $beforeRestoreStore=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'))
+    $beforeRestoreStore=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -EditorPalette
     Click 'restore'
     $s = Wait-State { param($s) $s.confirm -and $null -ne $s.targets.confirmNo }
     Click 'confirmNo'
@@ -4353,6 +4394,7 @@ try {
     $null = Wait-State { param($s) $s.confirm -and $null -ne $s.targets.confirmYes }
     Click 'confirmYes'
     $script:expectedLeadIn=100
+    $script:restoredEditorPalette=$true
     $s = Wait-State { param($s) !$s.confirm -and $s.open -and $s.generation -eq ($beforeRestoreGeneration+1) -and !$s.fields.apply_enabled -and $s.counter -ceq '4' }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
@@ -4360,7 +4402,7 @@ try {
     Hotkeys-DefaultOracle $s
     Media-Defaults $s
     $immediate = Disk-Defaults
-    if ((Without-LiveOptions $immediate) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the capability-gated editable approved editable keys.' }
+    if ((Without-LiveOptions $immediate -EditorPalette) -cne $beforeRestoreStore) { throw 'Restore changed persisted options outside the capability-gated editable approved editable keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'), $immediate)
     Click 'cancel'
     $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }
@@ -4372,7 +4414,7 @@ try {
     Click 'cancel'; $s = Wait-State { param($s) !$s.open }
     Same-Options $s @($true,$false,$false,$false,$true,$true) '' 10 16
     Same-Draft $s $draftBaseline $events
-    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only capability-gated editable default literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; sentinel unchanged and complete active/persisted default Hotkeys restored'
+    $result.assertions += 'Native Yes/No restore while nine-key edits are pending: No preserves draft; Yes immediately resets only capability-gated editable defaults including all 15 independent editor palette literals, Flushes, discards pending edits, closes/reopens; later Cancel does not undo defaults; unported sentinels unchanged and complete active/persisted default Hotkeys restored'
     $null = Disk-Defaults
     Same-Draft $s $draftBaseline $events
     Click 'discardDraft'
@@ -4385,6 +4427,7 @@ try {
     $fixtureResult = Read-SharedText (Join-Path $outputPath 'fixture-result.txt')
     if (!$fixtureResult.StartsWith('STATUS passed', [StringComparison]::Ordinal)) { throw $fixtureResult }
     $config = (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) | ConvertFrom-Json
+    Assert-EditorPaletteDefaults -Config $config
     if ($config.App.Auto.'Load Linked Files' -ne 2 -or $config.Video.'Open Audio' -ne $true -or $config.Subtitle.'Time Edit'.'Insert Mode' -ne $true -or $config.Subtitle.Font.'Prefer Localized Family Names' -ne $true -or $config.Subtitle.Font.'Use Contains Matching' -ne $false -or
         $config.Subtitle.Font.'Auto Expand List On Input' -ne $false -or $config.Subtitle.Font.'Compact Vertical Font List' -ne $false -or
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or

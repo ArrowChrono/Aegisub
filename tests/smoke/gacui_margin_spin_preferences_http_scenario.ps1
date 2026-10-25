@@ -145,11 +145,13 @@ function Run-MarginSpin {
     $s=Wait-State {param($s) !$s.confirm}
     if($s.fields.margin_spin.text -cne '19' -or $s.generation -ne $generation) {throw 'Restore No discarded pending step or reopened Preferences.'}
     MarginSpin-Options $s 11 -Disk;MarginSpin-Unchanged $s $before;MarginSpin-Case 'MarginSpinRestoreNoPreservesDraftAndOwner' $s
-    $scope=Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
+    $scope=Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))) -EditorPalette
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.fields.margin_spin.text -ceq '1'}
     MarginSpin-Options $s 1 -Disk;MarginSpin-Unchanged $s $before
-    if((Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))) -cne $scope) {throw 'Restore changed unrelated persisted configuration.'}
+    $restoredConfig=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
+    Assert-EditorPaletteDefaults -State $s -Config ($restoredConfig|ConvertFrom-Json)
+    if((Without-LiveOptions $restoredConfig -EditorPalette) -cne $scope) {throw 'Restore changed unrelated persisted configuration.'}
     MarginSpin-Case 'MarginSpinRestoreYesImmediatelyPersistsDefaultWithExactScope' $s
     Click 'cancel';$s=Wait-State {param($s) !$s.open};MarginSpin-Options $s 1 -Disk
     $s=MarginSpin-Key 'Down' -9983 'MarginSpinRestoreThenCancelKeepsDefaultInExistingEditor'
