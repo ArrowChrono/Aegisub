@@ -5,7 +5,7 @@
 The shared Windows native-path defect was reproduced and repaired **exp-first**,
 then imported into Gac. Focused R2 passed all six cases, including actual recovery,
 rebuilt typed Export, normal Save As, every-change persistence and same-profile
-restart. The separate post-repair integration composition is **pending**.
+restart. The separate post-repair integration composition also passed all seven exact cases; see the integrated evidence below.
 This does not unconditionally close LUA-05 or any cross-platform/release gate.
 
 Historical A1/A2 remain failed with their original **2/2** budget exhausted;
@@ -174,14 +174,70 @@ The shared native-path defect is located and repaired, and focused recovery is
 accepted in the stated configuration. A1's independent native filename-control
 failure remains unexplained; later absence does not establish its repair.
 Historical A1/A2 remain **2/2 used**; new directed R1/R2 are **2/2 used**.
-The post-repair integration composition is **0/1, pending**, not replaced by R2.
+At the A workline commit, post-repair composition was **0/1, pending**, not replaced by R2.
 Its `recovery-composition` selector adds
 `EntrySettingsRecoveredNumericHistoryPreservesExportMetadata` via a real mouse
 spinner step and Undo/Redo on the recovered owner before the same save/restart
-chain; only root may authorize that one run on integrated source/binary.
+chain. Root subsequently used its one separate allowance on the integrated source/binary, as recorded below.
 
 Settings-only dirty/autosave remains a product decision. Save-enabled was not
 exposed by that snapshot and stays null, not false. Global codec, unknown-filter
 payload and macro persistence were not changed. Crash writer, other platforms/
 DPI, physical keyboard/IME/clipboard, media-reference relocation and unconditional
 LUA-05/release acceptance remain outside this focused result.
+
+## Integrated composition acceptance
+
+The A commit `5f0314c06` was imported as `819df6af5` after shared repair
+`316a1dc1a`. Root built its own `build-nowx/RelWithDebInfo/AegisubGac.exe` on
+that combined source, preserving Gac ON / wx OFF / test OFF / smoke and trial ON.
+The incremental no-wx build exited 0 in 20,094 ms. The actual EXE SHA-256 was
+`67769997E4C06471E99B21842DF82C32ABF6B4FCCE4AEC7592169C6608A28762`.
+The separate wx-enabled build produced both product targets and actually ran
+`test-aegisub`: **2983 total, 2943 passed, 40 skipped, 0 failed/disabled**.
+Its source was `316a1dc1a`; the later import has identical C++/CMake/unit sources.
+
+Exactly one `recovery-composition` invocation passed the six focused cases plus
+`EntrySettingsRecoveredNumericHistoryPreservesExportMetadata`. Business time was
+38,683 ms, cleanup 1 ms, supervisor 39,259 ms, with fixed 300/20/325-second limits
+and a predeclared 340-second outer process guard. Both normal lifetimes exited 0
+(PIDs 97300 and 104476), and UIA completed exactly two requests normally. Actual
+Export owner/chooser DPI was 120. Source, binary and five scenario hashes stayed
+frozen throughout the run; no A binary or prior ordinary workflow was substituted.
+
+The selected real periodic file had **264 UTF-16 units** and its generated
+original backup **273**. Both were 2550 bytes, equal to the independent complete
+ASS expected file. The same recovered owner underwent real mouse step / Undo /
+Redo, margin 12 -> 13 -> 12 -> 13, with complete ASS/row IDs/source/bookmark and
+accepted Export map preserved. Save As kept that owner/history. Every-change
+then wrote the selected current target, and same-profile restart loaded margin
+13, rebuilt/re-executed the real typed Export form and continued to margin 14.
+Target/confirmed writer revisions were 27 (periodic), 58 (first every-change)
+and 2 (restart every-change); retained full byte oracles matched at each step.
+
+Both every-change first observations were already clean (revision 61 -> 61 and
+2 -> 2), so the dirty-first publication branch remains unexecuted. Copy-directory
+identity is asserted across the first every-change interval; the second normal
+startup adds its legitimate 2548-byte original backup. This is not a claim that
+the catalog never grows. All original source/selected-copy preservation checks
+remain strict. The primary reviewer inspected original editor/form captures and
+independently compared periodic/intermediate/final ASS bytes; the independent
+review checked actual inputs, identities and complete state/configuration.
+
+The **new directed budget is 2/2** and **post-fix composition 1/1**, now exhausted.
+Historical A1/A2 and failed R1 remain retained. No additional GUI or CLI run was
+used to obtain this result. This closes this selected Recovery acceptance gap,
+not all of LUA-05, crash recovery, other platforms/DPI or release readiness.
+
+In the integration worktree, compact receipts are under
+`build-dir/artifacts/lua05-followup/`; raw evidence is under
+`build-dir/artifacts/lua05/comp-run1/gacui-entry-persistence-61000ec48b214232b8f3750c41ffa0e3-profile Ω space/`.
+With a newly approved run budget and fresh artifact directory, reproduce from
+the repository root using:
+
+```powershell
+pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
+  -Executable build-nowx/RelWithDebInfo/AegisubGac.exe `
+  -ArtifactsRoot build-dir/artifacts/lua05/new-run01 `
+  -Port 8946 -EndpointBatch recovery-composition
+```

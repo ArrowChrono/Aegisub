@@ -1,6 +1,92 @@
 # Gac font CLI, Recovery and seek-diagnosis batch
 
-## Result and scope
+## Current result after the separately authorized Recovery follow-up
+
+**The selected LUA-05 Recovery workflow is now accepted in the recorded Windows
+configuration, including a fresh seven-stage integration composition.** B remains
+source-only diagnosis and C retains its separately recorded CLI/startup evidence.
+The original-batch sections below are historical snapshots, not current
+instructions to repeat the failed Recovery attempts. All their failures remain.
+
+The shared defect was reproduced with real native binaries and repaired first
+on `exp` as `043e624f5`, then imported as `316a1dc1a`. Ordinary long paths bypassed
+the existing adapter in file mapping, access checks, and Copy including parent
+preparation. Existing files could therefore receive Windows error 3 and be
+reported missing. Mapping dates to `3222275750`, access to `f75b29425`, Copy to
+`2db687cc3`; `fe1c356c5` covered streams/metadata, not those boundaries.
+No metadata codec, dirty/history policy, manifest, registry or filename changed.
+The [Recovery follow-up](gacui-lua05-recovery-followup.md) records the native
+chain, test-first evidence, retained failures and actual focused/integrated runs.
+
+| Formal change | Branch / source | Integration |
+| --- | --- | --- |
+| Shared native-path repair and four behavior tests | `exp`: `043e624f5` | `316a1dc1a` |
+| Five necessary scenario/helper files and follow-up evidence | `agent/gac-lua05-recovery-acceptance`: `5f0314c06` | `819df6af5` |
+
+| Follow-up validation | Actual result |
+| --- | --- |
+| Red test-first shared cases | 4/4 failed on unchanged production; raw XML retained |
+| First patched targeted run | 62/63 passed; the remaining long-parent failure was diagnosed with CDB, not dropped |
+| Final exp targeted / full C++ | 63/63; `test-aegisub` 2864 total = 2862 passed + 2 skipped, 0 failed |
+| Independent clang-tidy | Four changed cpp files, valid baseline/current comparison; no new main-file modernize/performance warning; other warnings retained |
+| R1 directed diagnostic | Failed after three checkpoints; captured the exact existing-file error; 27.655 s + 173 ms cleanup |
+| R2 directed Recovery | All six exact checkpoints, 37.965 s + 1 ms cleanup, two normal lifetimes |
+| Fresh integration build / full C++ | `AegisubGac`, `Aegisub`, `test-aegisub`; 2983 total = 2943 passed + 40 skipped, 0 failed |
+| Fresh no-wx Gac product | `build-nowx`, exit 0, 20.094 s; existing configuration preserved |
+| Post-fix integration Recovery composition | All seven exact checkpoints, 38.683 s + 1 ms cleanup; supervisor 39.259 s, no timeout; two normal lifetimes |
+
+The integration GUI source was `819df6af5d4f7c1d2a04bc36afb0387ab2be4198`, tree
+`b528dfde0a4968f205273c317cbf3876bfaf67dd`. Its own fresh no-wx EXE SHA-256 was
+`67769997E4C06471E99B21842DF82C32ABF6B4FCCE4AEC7592169C6608A28762`.
+The full C++ suite ran at `316a1dc1a`; Git confirms `819df6af5` adds only five
+PowerShell files and one topic, with identical C++/CMake/unit-test sources.
+The final reconciliation is documentation only, not another GUI invocation.
+Windows x64 / MSVC / RelWithDebInfo / automation trial ON / actual 120 DPI is
+the accepted configuration. Plugin Bridge remains OFF in integration.
+
+The combined run used the actual 264-unit selected copy and 273-unit generated
+original backup, not the A tree's 262/271-unit paths. The recovered owner then
+accepted a real NumericSpinner mouse step, Undo and Redo (margin 12/13/12/13),
+retaining the complete Export map; Save As and every-change retained that owner,
+and same-profile restart rebuilt/re-executed Export before a further step to 14.
+Independent complete writer bytes, current source/row identities, draft/history,
+profile, hotkeys and normal owned-close receipts were checked. The primary
+reviewer also inspected the original recovered-editor and rebuilt-form images.
+
+Historical A1/A2 remain 2/2 exhausted. The new directed budget is **2/2 used**
+(R1 failed, R2 passed); its separate post-fix composition is **1/1 used**.
+Each follow-up kept 300 s business + 20 s cleanup / 325 s supervisor; the
+composition had a fixed 340 s outer process guard. No failure was retried outside
+these allowances. Initial A composition remains unrun; this is the separately
+approved follow-up composition, not a renamed earlier ordinary workflow.
+C CLI/startup processes were not rerun after this shared-path repair and their
+older binary bindings below remain explicit. B real-input diagnosis is unrun.
+
+Both automatic-save first observations were already clean in R2 and composition:
+the dirty-first helper branch was not executed. Strict full copy-directory
+equality covers the first every-change interval; normal restart legitimately
+adds its original backup. Crash writer, manual Ctrl+S in this Recovery scenario,
+UNC/permission matrices, other platforms/DPI, physical input/audio and release
+packaging remain outside the claim. A1's native filename-control root cause is
+still unknown. The earlier Save As/1175 and GAC-VIDEO-001/002 boundaries remain.
+
+Integration receipts are at `build-dir/artifacts/lua05-followup/`, including
+`freeze-composition.json`, `integration-unit.xml`, `integration-unit-summary.json`,
+`build-nowx-result.json`, `integration-composition-summary.json`,
+`process-closeout.json` and `budget.json`. Raw GUI evidence is at
+`build-dir/artifacts/lua05/comp-run1/gacui-entry-persistence-61000ec48b214232b8f3750c41ffa0e3-profile Ω space/`.
+Exp and A ignored artifacts remain in their own retained worktrees, with relative
+locations in the follow-up topic. The original probe's three modified documents,
+five untracked files, branch and tracked diff remain unchanged.
+
+The settings-only dirty/autosave decision, wx-like VIDEO-02 policy, UI-10 versus
+LUA-03 priority and Color Alpha persistence are still undecided. Recommend only
+**a separately scoped VIDEO-02 diagnostic-observation package**: implement the
+minimal missing owned gesture/delivery observations and run the already specified
+bounded real-input matrix before selecting playback semantics. Do not start
+player refactoring or the explicitly deferred work on that recommendation alone.
+
+## Original-batch result and scope (historical)
 
 This batch started from `9c211b2ac` and used independent A/B/C worktrees plus
 `agent/gac-next-integration`. It did not reset or update the original branch.
