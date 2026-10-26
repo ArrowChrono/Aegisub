@@ -1,5 +1,7 @@
 # Gac 整合、端点下划线与有限验收记录
 
+> 本文保留端点批次的历史记录。当前 A/B/C 交付与组合后的实际验收见[后续批次记录](gacui-next-batch-acceptance.md)；不要据旧行动顺序重复已交付能力，也不要把普通保存组合通过当作 Recovery 闭环通过。
+
 ## 基线与范围
 
 整合起点 `bf8d580f3ebdd18d36fb945925ba69ab8e6d7068` 包含 NumericSpinner `fd8bace5c0f556e6510d5e71ecac51c441063bbc`、exp P1+W1 `7b2737f2819c5000d5f2494d47eeb9e8f9968078` 的 Gac 移植 `a83fcaa925cb008b7982c2eb2a144e8a88dbed2a`、调查合并 `f02592d5baefbfccd5c7baa33ecbaf6aab09bb3c`。历史调查固定在 `9a7c4b4`，不是源码快照。
