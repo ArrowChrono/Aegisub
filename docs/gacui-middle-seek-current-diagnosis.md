@@ -1,5 +1,17 @@
 # VIDEO-02 current-source diagnosis and contract choices
 
+## Product decision: defer wx-like behavior
+
+On 2026-10-26 the user explicitly chose **not to implement wx-like middle-seek
+behavior in the current session**. Retain the current Gac gesture and playback
+semantics while investigating the remaining defects. The wx comparison and
+Option B below are an evaluation record, not an implementation instruction.
+A later decision must select press/preview/commit/cancel, natural-completion
+versus explicit-Stop intent, same-target handling and START/EXACT mapping as a
+coherent contract. It must preserve source ownership, freshness, actual draw
+and matching audio acknowledgements; it must not claim gapless physical audio
+from command counts or callback completion.
+
 ## Scope and result
 
 Source baseline: `9c211b2acf69a0421294f21e4ec2bad420debd02`, inspected on
