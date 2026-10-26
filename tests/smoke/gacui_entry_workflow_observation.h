@@ -363,8 +363,16 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		video_data["timing_revision"] = static_cast<json::Integer>(state.timing_revision);
 		video_data["frame_revision"] = static_cast<json::Integer>(state.frame_revision);
 		video_data["frame_pending"] = state.frame_pending;
+		video_data["playback_request_pending"] = state.playback_request_pending;
+		video_data["last_frame_error"] = state.last_frame_error;
+		video_data["frame_count"] = state.frame_count;
 		video_data["requested_frame"] = state.requested_frame;
 		video_data["displayed_frame"] = state.displayed_frame;
+		auto *seek = video.GetSeekBar();
+		video_data["seek_bounds"] = bounds_data(seek->GetBoundsComposition()->GetGlobalBounds());
+		video_data["seek_total_size"] = static_cast<json::Integer>(seek->GetTotalSize());
+		video_data["seek_page_size"] = static_cast<json::Integer>(seek->GetPageSize());
+		video_data["seek_enabled"] = seek->GetVisuallyEnabled();
 		video_data["seek_focused"] = video.GetWindow().GetGraphicsHost()->GetFocusedComposition() == video.GetSeekBar()->GetFocusableComposition();
 		video_data["display_focused"] = video.GetWindow().GetGraphicsHost()->GetFocusedComposition() == video.GetDisplayComposition();
 		video_data["keyboard_context"] = workspace.MediaCommands().KeyboardContext();
@@ -374,6 +382,16 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		if (!layout)
 			throw std::runtime_error("The real video panel has no workspace layout owner");
 		auto const panel = layout->GetVideoPanelView();
+		for (auto const& [name, button] : {std::pair{"frame_up", panel.frame_up}, {"frame_down", panel.frame_down}}) {
+			video_data[std::string(name) + "_bounds"] = bounds_data(button->GetBoundsComposition()->GetGlobalBounds());
+			video_data[std::string(name) + "_enabled"] = button->GetVisuallyEnabled();
+		}
+		auto const frame_text = panel.frame_number->GetText();
+		video_data["frame_input_text"] = agi::charset::ConvertW(std::wstring(frame_text.Buffer(), frame_text.Length()));
+		video_data["frame_input_bounds"] = bounds_data(panel.frame_number->GetBoundsComposition()->GetGlobalBounds());
+		video_data["frame_input_focused"] = panel.frame_number->GetFocused();
+		video_data["next_command_enabled"] = workspace.MediaCommands().QueryCommand("video/frame/next").enabled;
+		video_data["previous_command_enabled"] = workspace.MediaCommands().QueryCommand("video/frame/prev").enabled;
 		auto const time_text = panel.frame_time->GetText();
 		video_data["frame_time_text"] = agi::charset::ConvertW(std::wstring(time_text.Buffer(), time_text.Length()));
 		auto const time_style = panel.frame_time->SummarizeStyle(TextPos(0, 0), TextPos(0, time_text.Length()));

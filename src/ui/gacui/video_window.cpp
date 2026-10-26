@@ -57,6 +57,13 @@ vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
 }
 
+bool HasFrameInputFocus(GuiWindow& window, GuiSinglelineTextBox& input) {
+	for (auto *composition = window.GetGraphicsHost()->GetFocusedComposition(); composition; composition = composition->GetParent())
+		if (composition == input.GetBoundsComposition())
+			return true;
+	return false;
+}
+
 std::string WrapSceneChangeError(std::string const& text) {
 	std::string wrapped;
 	wrapped.reserve(text.size());
@@ -1578,11 +1585,13 @@ void VideoWindow::JumpToInputFrame(int step) {
 	auto const& state = Snapshot();
 	if (!state.loaded || state.opening)
 		return;
-	auto text = vl::wtoa(panel.frame_number->GetText());
-	int frame = 0;
-	auto result = std::from_chars(text.Buffer(), text.Buffer() + text.Length(), frame);
-	if (result.ec != std::errc{} || result.ptr != text.Buffer() + text.Length())
-		frame = std::max(0, state.displayed_frame);
+	int frame = state.requested_frame;
+	if (step == 0 || playback_active || HasFrameInputFocus(*window, *panel.frame_number)) {
+		auto text = vl::wtoa(panel.frame_number->GetText());
+		auto result = std::from_chars(text.Buffer(), text.Buffer() + text.Length(), frame);
+		if (result.ec != std::errc{} || result.ptr != text.Buffer() + text.Length())
+			frame = std::max(0, state.displayed_frame);
+	}
 	frame = std::clamp(frame, 0, state.frame_count - 1);
 	if (step > 0 && frame + 1 < state.frame_count)
 		++frame;
@@ -1658,11 +1667,7 @@ void VideoWindow::RefreshTimeFields() {
 	panel.zoom->SetEnabled(state.loaded && !state.opening && !state.scenechange_pending);
 	panel.frame_time->SetEnabled(state.loaded);
 	panel.relative_time->SetEnabled(state.loaded);
-	bool focused = false;
-	for (auto *composition = window->GetGraphicsHost()->GetFocusedComposition(); composition; composition = composition->GetParent())
-		if (composition == panel.frame_number->GetBoundsComposition())
-			focused = true;
-	if (!focused || panel.frame_number->GetText() == vl::itow(std::max(0, last_displayed_frame)))
+	if (!HasFrameInputFocus(*window, *panel.frame_number) || panel.frame_number->GetText() == vl::itow(std::max(0, last_displayed_frame)))
 		panel.frame_number->SetText(vl::itow(std::max(0, state.displayed_frame)));
 	last_displayed_frame = state.displayed_frame;
 	if (!state.loaded || state.displayed_frame < 0) {
