@@ -289,3 +289,120 @@ Historical raw `build-dir/artifacts/gacui-media-seek` and `gacui-playback` direc
 were absent in the original workspace and the integration tree when inspected.
 The historical commits and documentation remain evidence of their recorded
 results, but this follow-up does not claim those raw artifacts were revalidated.
+
+## Bounded repeat: observation export path boundary
+
+A later, separately authorized repeat batch did not reset B1-B3 or the integrated
+post-fix allowance. Its first video invocation failed, and its second invocation
+was cancelled without starting. The unchanged reviewed executable was
+`BF83DB8BB3D98E057E9FF7962A5A4F60382BCBF9E5C9974C9998759875B4497E`.
+Raw evidence remains under
+`build-dir/artifacts/video-leftovers-repeat-20261027-01-native-touch/gacui-entry-persistence-881422ddca624211865cbefcc06bbc6e-profile Ω space`.
+
+The recorded error is a three-second HttpClient timeout on Controls request 368,
+after the third canonical F8 reverse input in the VFR lifetime. Business elapsed
+was 57.102 seconds, cleanup 210 ms and outer elapsed 59.566 seconds. The first CFR
+lifetime exited normally. Only eight case records and 53 checkpoints completed;
+this invocation is **failed**, not a second complete acceptance. Its independent
+partial reconciliation verifies 33 drawn RGBA files and 20 request checkpoints,
+with maximum channel error one and complete document/ASS preservation, but does
+not establish the outcome of the timed-out observation.
+
+The last completed workflow observation was sequence 99, showing VFR frame 46
+requested, displayed and drawn, with no pending request or frame/open error.
+`workflow-frame-99.rgba` exists at a 259-unit native path;
+`workflow-frame-100.rgba` would be 260 units and is absent. The artifacts directory
+itself is 236 units; request, temporary JSON and published JSON paths are 253,
+256 and 252 units. The retained native inventory records a visible enabled
+`Unsaved subtitle changes` modal owned by the visible but disabled main window.
+The target was still alive according to its retained CreateProcessW handle.
+
+These are the recorded facts. **The retained stderr contains the HTTP timeout,
+not a frame-write exception message or native exception stack.** The causal
+interpretation comes from those facts plus source inspection: the workflow
+observation helper writes the frame through a raw-path `ofstream` outside its
+observation catch; a write/close failure escapes to the main capture timer, whose
+catch reports startup failure and closes the window. Closing a dirty document
+can expose the observed unsaved-changes modal and block the pending Controls
+response. The sequence-99/100 path boundary and that owner chain support an
+observation-export failure, rather than proving a video decode/presentation
+regression. No debugger was run in this failed repeat.
+
+Commit `2471fe711d` introduced the helper's raw-path frame and JSON streams and
+`MoveFileExW` publication. The owner-local repair now resolves each complete
+request, frame, temporary JSON and published-result path through the existing
+`agi::fs::detail::NativePath` adapter. Resolving only the directory is insufficient:
+the adapter adds a Windows extended prefix at the complete input's length
+boundary, so a 236-unit directory alone would remain unchanged before a child
+filename crosses 260. A local path builder centralizes that conversion and throws
+`std::system_error` on resolution failure; JSON continues to contain only the
+relative frame filename.
+
+The repair leaves sequence numbers, fixture paths, request/decode/draw checks,
+close-error checks and `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`
+publication unchanged. It adds no retry or exception suppression and does not
+use the retrying `Save::Close` path. No production UI, scenario or supervisor is
+changed. This existing E2E failure predates the repair; no post-implementation
+unit test is added.
+
+### Integrated repair acceptance, 2026-10-27
+
+The separately authorized repair invocation is complete: **1/1 used, passed**.
+It is not the cancelled second repeat and does not erase any earlier failure or
+budget. The unchanged limits were 600 seconds business, 60 seconds cleanup,
+665 seconds supervisor and 700 seconds outer; individual HTTP requests remain
+limited to three seconds. Failure-only CDB capture was configured and forwarded
+to the runner, but the successful run did not invoke the collector or create a
+dump. This is not dynamic validation of that collector.
+
+The executed source is base `0fcb9b43de019882884e5b5028675788c64add9c` plus
+observation-header blob `bd6d93c921f4af2dff7824e2c4395a26ac683980`. Only
+reconciliation documentation changed after the source freeze. The actual
+integration-tree `build-nowx/RelWithDebInfo/AegisubGac.exe` SHA-256 is
+`4351C9B599304EFC57E64AAE4E3332D57909953CF41BBFF138AB6FB7726C02EB`.
+The scope remains Windows x64, RelWithDebInfo, 120 DPI and FFmpegSource CFR/VFR;
+this is not acceptance of other platforms/providers or physical audio/display.
+
+| Actual validation | Result |
+| --- | --- |
+| No-wx `AegisubGac` rebuild | Exit 0, 27.937 seconds; existing build configuration preserved |
+| Full `test-aegisub` target | Exit 0, 40.488 seconds; XML contains 2986 cases = 2946 completed + 40 skipped, zero failures/errors |
+| Complete real-entry video workflow | Seven case IDs / 13 case records / 64 checkpoints / 42 drawn / four captures, zero failures |
+| Deadlines and normal shutdown | Business 40.467 seconds, cleanup 1 ms, supervisor 41.002 seconds, outer 41.876 seconds; no timeout; both same-profile lifetimes exited normally with code 0 |
+| Primary pixel reconciliation | All 42 drawn RGBA files independently decoded, maximum channel error 1 under the unchanged limit 4; nine drawn files have paths of at least 260 UTF-16 units |
+| Independent compile-database clang-tidy | Automation macro enabled; corrected exact-header filter completed with exit 0, no compiler errors and no new modernize-/performance- diagnostics |
+
+The first tidy invocation parsed successfully but its existing filter did not
+match the Windows header path; that coverage limitation is retained. The
+separately corrected filter exposes 70 header diagnostics, with one on an added
+line (`readability-braces-around-statements`); it is not a warning-free result.
+Neither invocation changed the compile database, source macros or checks.
+
+The run-root preflight deliberately preserves the failed boundary: the observer
+directory is 236 UTF-16 units, frame 99 is 259 and frame 100 is 260. The actual
+`workflow-frame-100.rgba` now exists with 230400 bytes, and
+`grid-100-reverse-2.json` publishes VFR requested/displayed/surface/drawn frame
+45, current-drawn true, no pending request and no frame/open error. Independent
+pixels decode frame 45, and the workflow continues through sequence 120 without
+resetting its sequence or shortening that boundary.
+
+All 64 checkpoints preserve complete document/ASS state, selection anchor and
+the timing draft against their source baseline. Undo restores the source events;
+source ASS bytes and both staged media remain unchanged. The final Controls
+responses have no SubWindows; their empty-title popup is a frame-input tooltip,
+not the earlier unsaved-changes modal. Both owned product processes exited.
+
+Raw output is under
+`build-dir/artifacts/video-observation-repair-20261027-1-native-touch/gacui-entry-persistence-5e19dbd533b04c879f7243d68ef1ff03-profile Ω space/`.
+Budget, source/binary freezes, preflight, build/full-C++ XML, outer receipt,
+summary and primary pixel reconciliation are retained under
+`build-dir/artifacts/observation-native-path-repair/`. The saved
+`run-gui-once.ps1` records the reproduction command and fixed supervision limits;
+re-running it requires a new allowance, because this one is exhausted. Tidy raw
+logs remain in the video workline's `build-dir/artifacts/observation-path-candidate/`.
+
+This closes the observed long-path defect in the test observation writer for
+the stated integration scenario. The earlier exception chain remains an
+inference without a failure-time native stack; the successful boundary crossing
+does not retrospectively create that missing evidence. Historical VIDEO-002,
+the unrelated Save As timeout and 1175 retain their unknown root causes.

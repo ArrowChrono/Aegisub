@@ -28,6 +28,7 @@
 #include <libaegisub/cajun/writer.h>
 #include <libaegisub/charset_conv_win.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/fs_native.h>
 #include <libaegisub/scope_exit.h>
 
 #include <GacUI.Windows.h>
@@ -106,7 +107,14 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 								   SubtitleDocument const& document, SubtitleLoader const& loader,
 								   std::string (*describe_exception)(std::exception_ptr const&), EntryPrivateFontResource& font_resource) {
 	using namespace vl::presentation;
-	auto request_path = directory / agi::fs::PathFromString("workflow.request");
+	auto workflow_path = [&directory](std::string const& filename) {
+		std::error_code error;
+		auto path = agi::fs::detail::NativePath(directory / agi::fs::PathFromString(filename), error);
+		if (error)
+			throw std::system_error(error, "Could not resolve the workflow observation path");
+		return path;
+	};
+	auto request_path = workflow_path("workflow.request");
 	if (!std::filesystem::exists(request_path))
 		return;
 	std::uint64_t sequence = 0;
@@ -491,13 +499,13 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		failure = describe_exception(std::current_exception());
 	}
 	if (success && !frame_filename.empty()) {
-		std::ofstream output(directory / agi::fs::PathFromString(frame_filename), std::ios::binary | std::ios::trunc);
+		std::ofstream output(workflow_path(frame_filename), std::ios::binary | std::ios::trunc);
 		output.write(reinterpret_cast<char const *>(frame.rgba.data()), static_cast<std::streamsize>(frame.rgba.size()));
 		output.close();
 		if (!output)
 			throw std::runtime_error("Could not write the workflow observation frame");
 	}
-	auto temporary = directory / agi::fs::PathFromString("workflow.result.tmp");
+	auto temporary = workflow_path("workflow.result.tmp");
 	std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
 	output << R"({"sequence":)" << sequence << R"(,"window_id":")" << window_id
 		   << R"(","process_id":)" << GetCurrentProcessId() << R"(,"hwnd":)" << hwnd_value
@@ -542,7 +550,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	output.close();
 	if (!output)
 		throw std::runtime_error("Could not write the workflow observation result");
-	auto result_path = directory / agi::fs::PathFromString("workflow.result");
+	auto result_path = workflow_path("workflow.result");
 	if (!MoveFileExW(temporary.c_str(), result_path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
 		throw std::runtime_error("Could not publish the workflow observation result");
 }

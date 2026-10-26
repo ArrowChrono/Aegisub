@@ -5,7 +5,46 @@ not reopen deferred feature work or implement wx-like middle-seek behavior.
 The user confirmed `exp-probe-gac` as the integration destination and required
 preservation of all existing uncommitted work. No push is authorized.
 
-## Final combined-version acceptance, 2026-10-27
+## Latest bounded repetitions and observer repair, 2026-10-27
+
+The newly approved repeat batch allowed at most two runs per line / eight total
+within 30 minutes including cleanup, without relaxing each scenario's limits.
+**Six ran (four passed, two failed); two further runs were cancelled without
+starting after the first failure on their line.** All runtime ended before the
+fixed batch deadline. No product changes were made during that batch, and no old
+budget was reset.
+
+| Line | Actual new result | Conclusion |
+| --- | --- | --- |
+| A1 Export filename guard | Two Recovery runs, each 6/6; original 211-UTF-16 filename path preserved | Guard not reproduced; root cause still unknown. These use the A workline's `316a1dc1a` binary, with equivalence checked only for the relevant ASS-only picker path, not a current full-product regression. |
+| Save As / HTTP Controls | Two Observation runs, each 10 checks and 142/142 HTTP responses, normal exit | Old timeout not reproduced; failure-only collector armed but not invoked. |
+| Managed File.Replace 1175 fixture | First run failed; second cancelled | Not 1175: the old 45-row boundary completed, then Save As initial readiness remained `file_loading=true` in the last published state. Failure preceded filename input and acceptance; it is distinct from the old post-picker Controls timeout. |
+| Video Next workflow | First run failed; second cancelled | Controls timed out after the VFR reverse input; frame 99 exists at path length 259, frame 100 is absent at 260, and an unsaved-changes modal is visible. This exposed a separate test observation-output defect, not an established decoder failure. |
+
+The new fixture picker stall remains unresolved: the retained state cannot
+separate pending enumeration, unprocessed completion or stopped publication.
+Its CDB error blocks had zero hits, no dump was captured, and 4219 CLR
+first-chance notifications are retained as possible timing perturbation.
+The full batch summaries are in `build-dir/artifacts/bounded-reproduction-20261027/`;
+the original A, C and video workline artifacts are retained, not replaced by
+successful integration results.
+
+A separately authorized **one-run repair verification** then passed the same
+259-to-260 observation-file boundary and the complete video workflow on the
+actual integration build: seven IDs, 13 records, 64 checkpoints, 42 independently
+checked drawn frames, two normal same-profile lifetimes. The observation helper
+now normalizes each complete artifact path through the existing native-path
+adapter; no video/playback policy, retry, scenario or timeout was changed.
+Introducing commit: `2471fe711d`. Exact source/binary identity, raw results,
+full-C++ skips, the failure-chain evidence limit and the exhausted **1/1**
+allowance are recorded in the [video follow-up](gacui-video-leftovers.md#integrated-repair-acceptance-2026-10-27).
+
+This repair does not close A1, the old save timeout, 1175, the new fixture picker
+stall or the original VIDEO-002 report. wx-like remains deferred, not implemented.
+The earlier acceptance below retains its original version binding and is not a
+claim that those earlier tests were rerun after this observation-only repair.
+
+## Earlier combined-version acceptance, 2026-10-27
 
 The two newly reproduced defects are repaired and accepted in the named Windows
 configuration. **This is not a claim that every historical leftover is fixed.**
@@ -18,8 +57,8 @@ and the exact historical VIDEO-002 cause retain their unknowns below.
 | Paused, unfocused visible-frame intent repair | video workline `632516c9ae7becd3e908bef134f3fbd00055a50e` -> Gac `bf0264a11` |
 | Explicit wx-like deferral | `d2600fdfb`; no playback-policy implementation |
 
-The final executed source is `bf0264a112c73563b92faf18be6cc0a25009cbf4`,
-tree `df88223d1f827663db7ee171403574014cdbe6aa`. Later reconciliation changes
+That earlier executed source is `bf0264a112c73563b92faf18be6cc0a25009cbf4`,
+tree `df88223d1f827663db7ee171403574014cdbe6aa`. Its immediate reconciliation changes
 only documentation. Windows x64, RelWithDebInfo and 120 DPI are the GUI scope.
 The no-wx product is rebuilt in this integration worktree, not borrowed from B.
 Its SHA-256 is
