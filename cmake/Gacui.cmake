@@ -38,6 +38,7 @@ add_library(aegisub_gacui_runtime STATIC
     "${_gacui_windows_source}"
     "${_gacui_import}/Skins/DarkSkin/DarkSkin.cpp"
     "${PROJECT_SOURCE_DIR}/src/ui/gacui/native_entry.cpp"
+    "${PROJECT_SOURCE_DIR}/src/ui/gacui/native_main.cpp"
 )
 target_compile_features(aegisub_gacui_runtime PUBLIC cxx_std_20)
 target_include_directories(aegisub_gacui_runtime SYSTEM PUBLIC "${_gacui_import}")

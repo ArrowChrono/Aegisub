@@ -28,7 +28,7 @@ class DefaultSkinPlugin : public Object, public IGuiPlugin {
 };
 GUI_REGISTER_PLUGIN(DefaultSkinPlugin)
 
-int CALLBACK WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+int aegisub::gacui::RunNativeEntry() {
 	auto result = SetupWindowsDirect2DRenderer();
 	return exit_code ? exit_code : result;
 }

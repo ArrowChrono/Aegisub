@@ -1101,7 +1101,6 @@ TEST(host_boundary_policy, shared_headless_entry_bootstrap_sources_live_in_named
 		"src/app_entry.cpp",
 	};
 	std::set<std::string> const expected_headless_entry_bootstrap_entries = {
-		"src/app_launch_plan.cpp",
 		"src/automation_command_executor.cpp",
 		"src/automation_process_supervisor.cpp",
 		"src/automation_scenario.cpp",
@@ -1122,6 +1121,16 @@ TEST(host_boundary_policy, shared_headless_entry_bootstrap_sources_live_in_named
 	EXPECT_FALSE(entry_expansion_hits.empty());
 	EXPECT_FALSE(runtime_common_init_expansion_hits.empty());
 	EXPECT_FALSE(headless_entry_bootstrap_expansion_hits.empty());
+	EXPECT_EQ(1u, FindLiteralHits(cmake_lists, "add_library(aegisub_standalone_cli STATIC").size());
+	for (auto const *source : {"src/app_launch_plan.cpp", "src/fontcollector_subcommand.cpp", "src/standalone_cli.cpp"}) {
+		EXPECT_EQ(1u, FindLiteralHits(cmake_lists, source).size()) << source;
+		EXPECT_TRUE(FindLiteralHits(root / "CMakeLists.test.txt", source).empty()) << source;
+	}
+	EXPECT_EQ(1u, FindLiteralHits(cmake_lists, "target_link_libraries(Aegisub PRIVATE aegisub_standalone_cli)").size());
+	EXPECT_EQ(1u, FindLiteralHits(root / "src" / "ui" / "gacui" / "CMakeLists.txt",
+								  "target_link_libraries(AegisubGac PRIVATE aegisub_standalone_cli shell32)")
+					  .size());
+	EXPECT_EQ(1u, FindLiteralHits(root / "CMakeLists.test.txt", "target_link_libraries(gtest-run PRIVATE aegisub_standalone_cli)").size());
 }
 
 TEST(host_boundary_policy, shared_runtime_common_init_sources_live_in_named_cmake_pack) {

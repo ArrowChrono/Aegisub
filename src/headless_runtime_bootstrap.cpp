@@ -21,7 +21,7 @@
 #include "automation_runtime_profile.h"
 #include "automation_scenario.h"
 #include "automation_scenario_runner.h"
-#include "fontcollector_subcommand.h"
+#include "standalone_cli.h"
 #include "headless_automation_cli.h"
 #include "headless_service_cli.h"
 #include "headless_service_output.h"
@@ -563,24 +563,8 @@ int RunHeadlessService(
 }
 
 int RunPlainProcessLaunchPlan(AppLaunchPlan const& plan) {
-	if (plan.immediate_exit_code) {
-		auto& output = *plan.immediate_exit_code == 0 ? std::cout : std::cerr;
-		output << plan.immediate_output;
-		if (!plan.immediate_output.empty() && plan.immediate_output.back() != '\n')
-			output << '\n';
-		return *plan.immediate_exit_code;
-	}
-	if (plan.RequestedFontCollector()) {
-		if (!plan.ParseSucceeded()) {
-			std::cerr << plan.error << std::endl;
-			return 64;
-		}
-		if (!plan.fontcollector_options) {
-			std::cerr << "fontcollector launch plan has no subcommand options" << std::endl;
-			return 64;
-		}
-		return aegisub::fontcollector_subcommand::Run(*plan.fontcollector_options);
-	}
+	if (auto result = TryRunStandaloneCli(plan))
+		return *result;
 	if (!plan.RequestedHeadless())
 		return 1;
 	if (!plan.ParseSucceeded()) {

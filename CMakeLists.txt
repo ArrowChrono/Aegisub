@@ -758,7 +758,6 @@ set(AEGISUB_GUI_BOOTSTRAP_WX_HOST_SOURCES
 )
 
 set(AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES
-    src/app_launch_plan.cpp
     src/automation_command_executor.cpp
     src/automation_process_supervisor.cpp
     src/automation_scenario.cpp
@@ -1526,7 +1525,6 @@ add_executable(Aegisub WIN32
     # spline cluster (depends on VisualToolBase)
     src/spline.cpp
     src/spline_curve.cpp
-    src/fontcollector_subcommand.cpp
     ${AEGISUB_SHARED_EXE_ENTRY_SOURCES}
     ${AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES}
 )
@@ -2243,10 +2241,25 @@ target_include_directories(aegisub_fontcollector
 target_link_libraries(aegisub_fontcollector PRIVATE aegisub_core)
 aegisub_stage_libass_runtime(aegisub_fontcollector)
 
+if(AEGISUB_BUILD_WX_HOST OR AEGISUB_BUILD_GACUI_HOST)
+    add_library(aegisub_standalone_cli STATIC
+        src/app_launch_plan.cpp
+        src/fontcollector_subcommand.cpp
+        src/standalone_cli.cpp
+    )
+    target_compile_features(aegisub_standalone_cli PRIVATE cxx_std_20)
+    target_link_libraries(aegisub_standalone_cli PUBLIC aegisub_fontcollector_api PRIVATE CLI11::CLI11)
+    set_target_properties(aegisub_standalone_cli PROPERTIES CXX_EXTENSIONS OFF)
+    if(WIN32)
+        target_sources(aegisub_standalone_cli PRIVATE src/process_entry_windows.cpp)
+        target_link_libraries(aegisub_standalone_cli PRIVATE shell32)
+    endif()
+endif()
+
 # Keep the GUI/CLI executable self-contained.  The shared target is an SDK
 # artifact and is not a runtime dependency of Aegisub.
 if(AEGISUB_BUILD_WX_HOST)
-    target_link_libraries(Aegisub PRIVATE aegisub_fontcollector_api)
+    target_link_libraries(Aegisub PRIVATE aegisub_standalone_cli)
 endif()
 
 set(AEGISUB_CORE_API_SHARED_EXPORT_TARGETS
