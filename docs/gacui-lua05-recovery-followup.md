@@ -241,3 +241,61 @@ pwsh -NoProfile -File tests/smoke/run-gacui-entry-persistence-http-smoke.ps1 `
   -ArtifactsRoot build-dir/artifacts/lua05/new-run01 `
   -Port 8946 -EndpointBatch recovery-composition
 ```
+
+## Native-picker follow-up: A1 remains open
+
+A separately authorized stage investigated A1's filename-control guard, not the
+repaired Recovery native-path failure. Its allowance is **three directed
+diagnostics plus one repair acceptance**. Exactly one invocation, `native-01`,
+was used: **1/3 directed, 0/1 repair acceptance**. Historical A1/A2 remain **2/2**,
+Recovery R1/R2 remain **2/2**, and post-fix composition remains **1/1**. The
+original failures are retained, not withdrawn or converted into passes.
+
+The A checkout was safely moved to `scratch/gac-native-picker-diagnosis` at
+`222b7bf7e`. The actual retained EXE/PDB came from the `316a1dc1a` build described
+above; their hashes and association matched its receipt. Only docs and smoke
+PowerShell differ between those revisions, with no product-source changes.
+The original no-wx RelWithDebInfo configuration was retained. Two diagnostic
+script drafts and the runner/scenario inputs were frozen; no product rebuild
+or new product-source identity is claimed.
+
+The single full `recovery` invocation passed the **six focused cases listed
+above, in this scenario only**. A1's guard did not trigger. The initial Export
+path retained the original **211 UTF-16 units**, was read back exactly, and was
+accepted through the real chooser. Actual owner/chooser DPI was 120. Business
+time was 61,063 ms, cleanup 2 ms, and supervisor time 62,105 ms under the unchanged
+300/20/325-second limits. Both product lifetimes and the two-request UIA client
+exited normally with code 0; no abort or forced cleanup was required. Known
+product/UIA/supervisor PIDs were absent afterward, and frozen inputs were unchanged.
+
+The candidate diagnostics preserve the already-collected pre-input child tree,
+without another pre-input query. Only a TypePath failure invokes the bounded
+32-level raw-HWND ancestry/liveness observation, one same-process Edit/chooser
+identity-checked WM_GETTEXT read (1000 ms, fixed buffer, immediate native error
+capture), and the existing bounded UIA Read. Length, possible truncation,
+read-before/read-after identity and unavailable observations are explicit;
+snapshots do not prove continuous HWND lifetime. Original input, guards and
+timeouts remain unchanged, and capture/staging failures do not replace the
+original TypePath exception. Parse/diff checks and compile-only validation of
+the embedded C# passed; independent review found no preflight blocker. However,
+**the failure-only ancestry, WM_GETTEXT and UIA branches did not execute in
+native-01 and are not runtime-validated by its success**.
+
+The 47 captured pre-input children contained one Edit, Win32 ID 1001, beneath a
+ComboBox. Exact path readback and successful Export establish its role for this
+invocation. A1 recorded the same class/ID/visible/enabled values but no parent
+class or complete child tree, so the old role cannot be proved from this newer
+tree. Win32 control ID is not UI AutomationId; no filename UIA read occurred in
+this successful run. Neither wrong-field selection nor a concrete trigger was
+established. **A1's root cause and bug-introducing commit remain unknown; this is
+non-reproduction, not repair.** No unchanged second attempt was performed.
+
+Relative to the A checkout, the new budget, final freeze, diagnostic patch,
+compile-only logs and `native01-summary.json` are under
+`build-dir/artifacts/lua05/native-picker/`. The summary explicitly records
+`a1_guard_reproduced=false` and `failure_only_observers_executed=false`. Full
+raw evidence, including `recovery-initial-picker.json`, result and supervisor,
+is under
+`build-dir/artifacts/lua05/native-01/gacui-entry-persistence-0cdb3f76c1fd404baef6bb71b5a0c517-profile Ω space/`.
+The two script changes remain diagnostic candidates pending curation, not a
+product fix or a claim that A1 has been accepted.

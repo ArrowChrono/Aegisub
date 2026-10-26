@@ -1,6 +1,16 @@
 # Gac font CLI, Recovery and seek-diagnosis batch
 
-## Current result after the separately authorized Recovery follow-up
+## Subsequent legacy-failure work
+
+The [legacy follow-up](gacui-legacy-failure-followup.md) records the separately
+requested investigations, two newly reproduced repairs, the actual combined
+source `bf0264a11`, full C++ 2986 = 2946 passed + 40 skipped, separate CLI and
+final video/editor/profile acceptance. It retains the old unreproduced failures
+as unresolved, and records the user's explicit wx-like deferral. The completed
+Recovery result below remains a prior version-bound checkpoint, not an
+instruction to repeat it or a claim of a new Recovery run after the video repair.
+
+## Recovery follow-up result (historical checkpoint)
 
 **The selected LUA-05 Recovery workflow is now accepted in the recorded Windows
 configuration, including a fresh seven-stage integration composition.** B remains
