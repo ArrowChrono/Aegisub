@@ -77,6 +77,7 @@ class ExportDialog {
 	~ExportDialog();
 	void Show(vl::presentation::controls::GuiWindow& owner);
 	bool IsOpen() const { return open || pending; }
+	[[nodiscard]] bool IsBusy() const { return busy; }
 	auto *GetWindow() const { return window.get(); }
 	auto GetLifetime() const { return activation.GetLifetime(); }
 	auto *GetControl(std::string const& name) const { return controls.at(name); }

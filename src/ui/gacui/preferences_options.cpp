@@ -167,6 +167,7 @@ PreferencesOptions ReadPreferencesOptions() {
 		result.grid_colors[index] = OPT_GET(grid_color_options[index])->GetColor();
 	for (std::size_t index = 0; index < editor_color_options.size(); ++index)
 		result.editor_colors[index] = OPT_GET(editor_color_options[index])->GetColor();
+	result.drawing_endpoint_underline = OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool();
 	result.character_limit = OPT_GET("Subtitle/Character Limit")->GetInt();
 	result.cps_warning_threshold = OPT_GET("Subtitle/Character Counter/CPS Warning Threshold")->GetInt();
 	result.cps_error_threshold = OPT_GET("Subtitle/Character Counter/CPS Error Threshold")->GetInt();
@@ -345,6 +346,7 @@ void ResetPreferencesOptions() {
 		OPT_SET(option)->Reset();
 	for (auto const *option : editor_color_options)
 		OPT_SET(option)->Reset();
+	OPT_SET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (auto const *option : audio_color_options)
 		OPT_SET(option)->Reset();
@@ -566,6 +568,8 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 	for (std::size_t index = 0; index < editor_color_options.size(); ++index)
 		if (OPT_GET(editor_color_options[index])->GetColor() != options.editor_colors[index])
 			OPT_SET(editor_color_options[index])->SetColor(options.editor_colors[index]);
+	if (OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool() != options.drawing_endpoint_underline)
+		OPT_SET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->SetBool(options.drawing_endpoint_underline);
 	if (OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool() != options.grid_frame_highlight)
 		OPT_SET("Subtitle/Grid/Highlight Subtitles in Frame")->SetBool(options.grid_frame_highlight);
 	if (OPT_GET("Subtitle/Character Limit")->GetInt() != options.character_limit)

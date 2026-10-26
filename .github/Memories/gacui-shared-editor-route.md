@@ -18,6 +18,10 @@
 - 编辑区 complete content minimum 与 base/extra 取 max；allocation clamp 不写回 requested height。Commands Bar 使用当前宽度的 intrinsic minimum，不能把取整后的 allocated height 反馈成 request。四字段局部加宽和语义分组换行，不提高主窗口 minimum、不缩时间框/字体。
 - 本批 A1/A2 场景错误保留，A3 七阶段和 I1 八阶段实际通过；focused3/3、composition1/2，I2未用。I1 同 profile/document/window/process 串联数值、Preferences、菜单块移动、calltip、spelling/thesaurus、metadata/history、布局及正常 Save/Close，不 reseed 重启继续 step7。editor129/style12/workspace64、Preferences14/Margin22；最终全 C++2993＝2971 pass＋22 skip，0 fail/error；五个 cpp tidy 无新增 modernize/performance。Windows x64 RelWithDebInfo/120 DPI；forced loading/closing retained-old-request 仅静态核验，不算 GUI 覆盖。只关闭 UI-06 可见数值步进子项，marker 等非目标不变。见[完整契约、失败、证据与恢复](../../docs/gacui-numeric-metadata-spinners.md)。
 
+## 普通 ASS 曲线端点下划线
+
+- 通用投影只接收显式显示策略；EditorWindow 以 syntax 和既有 endpoint bool 的合取局部刷新，Preferences 沿 typed/pending 生命周期接线。专用 Restore Editor Theme Colors 仍只恢复原 15 色，不能暗改 bool。验收状态见[端点专题](../../docs/gacui-endpoint-underline.md)，不能把组件通过视为真实入口或组合通过。
+- Numeric PreserveDrafts 会推进文档 general revision 而保留未变化的 body projection；旧投影必须有明确 source/line/body/checker/option 与 metadata-only checkpoint 证明，不能泛化成 revision 小于等于即通过，也不能在 getter 偷贴当前戳。实际 option 改变仍需新投影；词菜单的当前交互 revision 检查不因此放宽。
 ## 普通 ASS 块步进移动
 
 - Edit 菜单的 Move ASS Block Left/Right 使用 `gacui/edit/block/left`、`gacui/edit/block/right`，进入既有 Preferences Hotkeys；不新增默认绑定，不承诺默认 Alt+Left/Right。菜单使用当前正文保留的 caret，热键只认实际正文焦点；其他 viewer/metadata/timing/grid/modal/popup 不借用正文目标。

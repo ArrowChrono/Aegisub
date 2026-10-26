@@ -1010,6 +1010,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		option_connections.emplace_back(OPT_SUB("Path/Dictionary", &EditorWindow::QueueBodySpellingUpdate, this));
 		option_connections.emplace_back(OPT_SUB("App/Call Tips", &EditorWindow::QueueBodyCalltipUpdate, this));
 		option_connections.emplace_back(OPT_SUB("Subtitle/Highlight/Syntax", &EditorWindow::RefreshBodySyntax, this));
+		option_connections.emplace_back(OPT_SUB("Colour/Subtitle/Syntax/Underline/Drawing Endpoint", &EditorWindow::RefreshBodySyntax, this));
 		option_connections.emplace_back(OPT_SUB("Colour/Subtitle/Background", &EditorWindow::RefreshBodySyntax, this));
 		for (std::size_t i = 0; i < BodySyntaxColorNames.size(); ++i) {
 			if (i == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_X || i == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_Y)
@@ -1075,10 +1076,11 @@ void EditorWindow::ApplyEditorFont() {
 void EditorWindow::RefreshBodySyntax() {
 	if (!config::opt || InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)
 		return;
+	auto const syntax_enabled = OPT_GET("Subtitle/Highlight/Syntax")->GetBool();
 	auto const normal = OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor();
 	AssSyntaxPalette palette;
 	palette.fill(Color(normal.r, normal.g, normal.b));
-	if (OPT_GET("Subtitle/Highlight/Syntax")->GetBool()) {
+	if (syntax_enabled) {
 		for (std::size_t i = 1; i < palette.size(); ++i) {
 			auto const color = OPT_GET(std::string("Colour/Subtitle/Syntax/") + BodySyntaxColorNames[i])->GetColor();
 			palette[i] = Color(color.r, color.g, color.b);
@@ -1099,7 +1101,7 @@ void EditorWindow::RefreshBodySyntax() {
 		.provider_present = static_cast<bool>(body_spellchecker),
 		.enabled = !OPT_GET("Tool/Spell Checker/Language")->GetString().empty(),
 		.available = body_spellchecker && body_spellchecker->IsAvailable(),
-		.syntax_enabled = OPT_GET("Subtitle/Highlight/Syntax")->GetBool(),
+		.syntax_enabled = syntax_enabled,
 		.language = OPT_GET("Tool/Spell Checker/Language")->GetString(),
 		.source_text = document.ActiveText(),
 		.checker = body_spellchecker.get(),
@@ -1109,7 +1111,7 @@ void EditorWindow::RefreshBodySyntax() {
 	auto *checker = body_spelling_state.enabled && body_spelling_state.available && body_spelling_state.syntax_enabled && !body_spelling_update_queued
 						? body_spellchecker.get()
 						: nullptr;
-	for (auto const& range : ApplyAssSyntaxStyle(*editor, palette, checker)) {
+	for (auto const& range : ApplyAssSyntaxStyle(*editor, palette, syntax_enabled && OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool(), checker)) {
 		auto const start = TextOffsetOf(body_spelling_state.source_text, static_cast<int>(range.start));
 		auto const end = TextOffsetOf(body_spelling_state.source_text, static_cast<int>(range.start + range.length));
 		body_spelling_state.misspellings.push_back({.start_byte = range.start, .length_byte = range.length, .start_utf16 = start, .end_utf16 = end, .start_caret = BodyCaretPosition(start), .end_caret = BodyCaretPosition(end)});

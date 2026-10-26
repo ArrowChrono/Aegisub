@@ -234,7 +234,7 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue127)
 	EXPOSE(previewValue128)
 	EXPOSE(previewValue129)
-	EXPOSE(previewValue130)
+	EXPOSE(drawingEndpointUnderline)
 	EXPOSE(previewValue131)
 	EXPOSE(previewValue132)
 	EXPOSE(previewValue133)
@@ -846,7 +846,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue127", layout->previewValue127},
 			{"previewValue128", layout->previewValue128},
 			{"previewValue129", layout->previewValue129},
-			{"previewValue130", layout->previewValue130},
+			{"drawingEndpointUnderline", layout->drawingEndpointUnderline},
 			{"previewValue131", layout->previewValue131},
 			{"previewValue132", layout->previewValue132},
 			{"previewValue133", layout->previewValue133},
@@ -1147,6 +1147,7 @@ void PreferencesDialog::CaptureColorsDraft(PreferencesDraft& state) const {
 	options.audio_waveform_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->GetAudioWaveformSchemeIndex(), audio_scheme_choices, baseline.audio_waveform_scheme) : baseline.audio_waveform_scheme;
 	options.grid_colors = grid_colors;
 	options.editor_colors = editor_colors;
+	options.drawing_endpoint_underline = layout->GetDrawingEndpointUnderline();
 }
 void PreferencesDialog::CaptureCommandsBarDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
@@ -1596,6 +1597,7 @@ void PreferencesDialog::Load() {
 	layout->SetBackupPath(Wide(baseline.backup_path));
 	layout->SetScreenshotPath(Wide(baseline.screenshot_path));
 	layout->SetCallTips(baseline.call_tips);
+	layout->SetDrawingEndpointUnderline(baseline.drawing_endpoint_underline);
 	layout->SetFontFace(Wide(baseline.font_face));
 #ifdef WITH_HUNSPELL
 	layout->SetDictionaryAvailable(true);

@@ -2,6 +2,8 @@
 #define AEGISUB_GACUI_ENTRY_WORKFLOW_OBSERVATION_H
 
 #include "gacui_entry_grid_observation.h"
+#include "gacui_entry_ass_settings_observation.h"
+#include "gacui_entry_endpoint_observation.h"
 #include "gacui_entry_inline_spelling_observation.h"
 #include "gacui_entry_inline_thesaurus_observation.h"
 #include "../../src/ui/gacui/single_choice_dialog.h"
@@ -124,6 +126,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object inline_spelling_data;
 	json::Object inline_thesaurus_data;
 	json::Object tools_data;
+	json::Object ass_settings_export_data, endpoint_style_data;
 	json::Object language_data;
 	bool observe_grid = false;
 	std::string font_action;
@@ -194,6 +197,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			inline_spelling_data = ObserveEntryInlineSpelling(workspace.Editor(), document);
 			inline_thesaurus_data = ObserveEntryInlineThesaurus(workspace.Editor(), document);
 			tools_data = ObserveEntryTools(workspace.Editor());
+			ass_settings_export_data = ObserveEntryAssSettingsExport(workspace.Editor());
+			endpoint_style_data = ObserveEntryEndpointUnderline(workspace.Editor());
 		}
 
 		language_data["configured"] = OPT_GET("App/Language")->GetString();
@@ -501,6 +506,10 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			agi::JsonWriter::Write(inline_thesaurus_data, output);
 			output << R"(,"tools":)";
 			agi::JsonWriter::Write(tools_data, output);
+			output << R"(,"ass_settings_export":)";
+			agi::JsonWriter::Write(ass_settings_export_data, output);
+			output << R"(,"endpoint_style":)";
+			agi::JsonWriter::Write(endpoint_style_data, output);
 		}
 		output << R"(,"video":)";
 		agi::JsonWriter::Write(video_data, output);

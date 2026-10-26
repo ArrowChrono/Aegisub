@@ -38,6 +38,7 @@
 #include <libaegisub/log.h>
 #include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
+#include <libaegisub/spellchecker.h>
 #include <libaegisub/vfr.h>
 
 #include <boost/locale/boundary/facets.hpp>
@@ -5918,8 +5919,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			auto history_event = isolated->UndoRedoChanged.AttachLambda([&](auto *, auto&) { ++history_changes; });
 			auto detach_events = agi::make_scope_exit([&] { isolated->TextChanged.Detach(text_event); isolated->UndoRedoChanged.Detach(history_event); });
 			auto palette = SyntaxPalette();
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
 			Require(isolated->GetText() == source && isolated->GetCaretBegin() == begin && isolated->GetCaretEnd() == end,
 					"Syntax projection changed Unicode text, paragraph breaks or reverse selection");
 			Require(text_changes == 0 && history_changes == 0,
@@ -5947,19 +5948,66 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			Require(isolated->Redo() && isolated->GetText() == source && isolated->Redo() && isolated->GetText() == source + L"!" && !isolated->CanRedo(),
 					"Native redo did not replay the original text transactions after syntax projection");
 			isolated->LoadTextAndClearUndoRedo(L"{\\p1}m 0 0 b 10 20 30 40 50 60{\\p0}");
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
 			require_color(TextPos(0, 13), TextPos(0, 15), Color(20, 100, 180));
 			require_color(TextPos(0, 16), TextPos(0, 18), Color(120, 40, 150));
 			require_color(TextPos(0, 19), TextPos(0, 21), Color(20, 100, 180));
 			require_color(TextPos(0, 22), TextPos(0, 24), Color(120, 40, 150));
 			require_color(TextPos(0, 25), TextPos(0, 27), Color(40, 100, 170));
 			require_color(TextPos(0, 28), TextPos(0, 30), Color(130, 90, 10));
+			std::string const endpoint_source = "你😀{\\p1}m 0 0 b 10 20 30 40 50 60{\\p0}尾";
+			Require(endpoint_source.substr(32, 3) == "50 " && endpoint_source.substr(35, 2) == "60" && endpoint_source.substr(29, 2) == "40",
+					"The independent endpoint byte oracle no longer describes its literal");
+			isolated->LoadTextAndClearUndoRedo(L"seed");
+			isolated->SetCaret(TextPos(0, 0), TextPos(0, 4));
+			isolated->SetSelectionText(ToGac(endpoint_source));
+			isolated->SetCaret(TextPos(0, isolated->GetText().Length()), TextPos(0, isolated->GetText().Length()));
+			isolated->SetSelectionText(L"!");
+			Require(isolated->Undo() && isolated->CanUndo() && isolated->CanRedo(), "Endpoint fixture did not establish both native histories");
+			isolated->SetCaret(TextPos(0, 33), TextPos(0, 25));
+			text_changes = history_changes = 0;
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, true);
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, true);
+			for (auto const& range : {std::pair{28, 31}, std::pair{31, 33}}) {
+				auto const style = isolated->GetDocument()->SummarizeStyle(TextPos(0, range.first), TextPos(0, range.second));
+				Require(style && style->underline && style->underline.Value(), "Literal cubic endpoint range did not receive underline");
+			}
+			auto const control = isolated->GetDocument()->SummarizeStyle(TextPos(0, 25), TextPos(0, 27));
+			Require(control && (!control->underline || !control->underline.Value()), "Endpoint underline leaked into the adjacent control-point Y");
+			require_color(TextPos(0, 28), TextPos(0, 31), Color(40, 100, 170));
+			require_color(TextPos(0, 31), TextPos(0, 33), Color(130, 90, 10));
+			Require(FromGac(isolated->GetText()) == endpoint_source && isolated->GetCaretBegin() == TextPos(0, 33) && isolated->GetCaretEnd() == TextPos(0, 25) && text_changes == 0 && history_changes == 0,
+					"Endpoint projection changed Unicode source, reverse selection or native events");
+			Require(isolated->Redo() && FromGac(isolated->GetText()) == endpoint_source + "!" && isolated->Undo() && FromGac(isolated->GetText()) == endpoint_source && isolated->Undo() && isolated->GetText() == L"seed",
+					"Endpoint projection inserted history or lost native Undo/Redo");
+			auto const previous_locale = std::locale();
+			auto restore_locale = agi::make_scope_exit([previous_locale] { std::locale::global(previous_locale); });
+			std::locale::global(boost::locale::generator().generate(""));
+			class EndpointSpellChecker final : public agi::SpellChecker {
+				[[nodiscard]] bool IsAvailable() const override { return true; }
+				void AddWord(std::string const&) override {}
+				void RemoveWord(std::string const&) override {}
+				bool CanAddWord(std::string const&) override { return false; }
+				bool CanRemoveWord(std::string const&) override { return false; }
+				bool CheckWord(std::string const& word) override { return word != "incorrect"; }
+				std::vector<std::string> GetSuggestions(std::string const&) override { return {}; }
+				std::vector<std::string> GetLanguageList() override { return {}; }
+			} checker;
+			isolated->LoadTextAndClearUndoRedo(ToGac(endpoint_source + " incorrect"));
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false, &checker);
+			auto spelling = isolated->GetDocument()->SummarizeStyle(TextPos(0, 40), TextPos(0, 49));
+			auto endpoint = isolated->GetDocument()->SummarizeStyle(TextPos(0, 28), TextPos(0, 33));
+			Require(spelling && spelling->underline && spelling->underline.Value() && endpoint && (!endpoint->underline || !endpoint->underline.Value()),
+					"Disabled endpoint underline removed independent spelling underline or decorated an endpoint");
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
+			spelling = isolated->GetDocument()->SummarizeStyle(TextPos(0, 40), TextPos(0, 49));
+			Require(spelling && (!spelling->underline || !spelling->underline.Value()), "The existing no-checker spelling gate retained old underline");
 			isolated->LoadTextAndClearUndoRedo(L"");
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
 			Require(isolated->GetText() == L"" && !isolated->CanUndo() && !isolated->CanRedo() && isolated->GetCaretBegin() == TextPos(0, 0),
 					"Syntax projection changed empty text or created history");
 			isolated->LoadTextAndClearUndoRedo(source);
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette);
+			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
 			aegisub::gacui::smoke::CaptureWindow(*host, "ass-syntax-native-lifecycle.bmp");
 		}
 		Pass("AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges");
@@ -6011,10 +6059,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-plain.bmp");
 		auto const body_bounds = body->GetBoundsComposition()->GetGlobalBounds();
 		auto const tag_bounds = body->GetCaretBounds(TextPos(0, 6), true);
-		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette);
+		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette, false);
 		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-colors.bmp");
 		palette[agi::ass::SyntaxStyle::TAG] = Color(210, 0, 130);
-		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette);
+		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette, false);
 		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-recolored.bmp");
 		auto const plain_blue = CapturedBodyColorMask("ass-syntax-plain.bmp", body_bounds, Color(0, 64, 220));
 		auto const plain_magenta = CapturedBodyColorMask("ass-syntax-plain.bmp", body_bounds, Color(210, 0, 130));
@@ -6050,6 +6098,90 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Pass("AssSyntaxProjectionPreservesDocumentAndRendersColors");
 	}
 
+	void AssEndpointOptionRefreshPreservesDraftsAndHistory() {
+		Require(config::opt != nullptr, "Endpoint option test requires its configured host owner");
+		OpenUnicodeOverrideFixture();
+		auto *body = editor->GetTextEditor();
+		std::string const literal = "你😀{\\p1}m 0 0 b 10 20 30 40 50 60{\\p0}尾";
+		body->SetCaret(TextPos(0, 0), TextPos(0, body->GetText().Length()));
+		body->SetSelectionText(ToGac(literal));
+		auto events = [&] {
+			std::vector<std::string> result;
+			for (auto const& line : ui_document.ReadOnlyFile()->Events)
+				result.push_back(line.GetEntryData());
+			return result;
+		};
+		auto const before_numeric = events();
+		auto *layer = editor->GetLayerEditor();
+		PressArrow(layer, VKEY::KEY_UP);
+		layer->LoadTextAndClearUndoRedo(L"+0042");
+		layer->SetCaret(TextPos(0, 4), TextPos(0, 2));
+		editor->GetMarginEditor(1)->LoadTextAndClearUndoRedo(L"-");
+		editor->GetActorEditor()->LoadTextAndClearUndoRedo(L"pending actor");
+		editor->GetEffectEditor()->LoadTextAndClearUndoRedo(L"pending effect");
+		editor->GetEndEditor()->LoadTextAndClearUndoRedo(L"invalid time");
+		body->SetCaret(TextPos(0, 33), TextPos(0, 25));
+		auto const syntax_before = OPT_GET("Subtitle/Highlight/Syntax")->GetBool();
+		auto const endpoint_before = OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool();
+		auto restore = agi::make_scope_exit([&] {
+			OPT_SET("Subtitle/Highlight/Syntax")->SetBool(syntax_before);
+			OPT_SET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->SetBool(endpoint_before);
+		});
+		auto const source = ui_document.ReadOnlyFile();
+		auto const committed_events = events();
+		auto const revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		auto const bookmark = ui_document.TextSelection();
+		auto const modified = ui_document.IsModified(), can_undo = ui_document.CanUndo(), can_redo = ui_document.CanRedo();
+		int text_changes = 0, history_changes = 0;
+		auto text_event = body->TextChanged.AttachLambda([&](auto *, auto&) { ++text_changes; });
+		auto history_event = body->UndoRedoChanged.AttachLambda([&](auto *, auto&) { ++history_changes; });
+		auto detach = agi::make_scope_exit([&] { body->TextChanged.Detach(text_event); body->UndoRedoChanged.Detach(history_event); });
+		int sequence = 0;
+		for (auto const& state : {std::pair{true, true}, std::pair{true, false}, std::pair{false, true}, std::pair{false, false}, std::pair{true, false}, std::pair{true, true}}) {
+			OPT_SET("Subtitle/Highlight/Syntax")->SetBool(state.first);
+			OPT_SET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->SetBool(state.second);
+			for (auto const& range : {std::pair{28, 31}, std::pair{31, 33}, std::pair{25, 27}}) {
+				auto const style = body->GetDocument()->SummarizeStyle(TextPos(0, range.first), TextPos(0, range.second));
+				bool const underlined = style && style->underline && style->underline.Value();
+				Require(style && underlined == (range.first != 25 && state.first && state.second), "Endpoint option/syntax matrix differs at an independent literal UTF-16 range");
+			}
+			Require(source == ui_document.ReadOnlyFile() && events() == committed_events && ui_document.ActiveRow() == active && ui_document.SelectedRows() == selected && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed && ui_document.IsModified() == modified && ui_document.CanUndo() == can_undo && ui_document.CanRedo() == can_redo,
+					"A pure endpoint style transition changed the source, selected/active metadata or global history");
+			Require(FromGac(body->GetText()) == literal && body->GetCaretBegin() == TextPos(0, 33) && body->GetCaretEnd() == TextPos(0, 25) && text_changes == 0 && history_changes == 0 && !body->CanUndo() && !body->CanRedo(),
+					"An endpoint transition changed the body, reverse selection or native events/history");
+			RequireBookmark(ui_document, bookmark);
+			Require(ui_document.ActiveLine()->Layer == 42 && layer->GetText() == L"+0042" && layer->GetCaretBegin() == TextPos(0, 4) && layer->GetCaretEnd() == TextPos(0, 2) && editor->GetMarginEditor(1)->GetText() == L"-" && editor->GetActorEditor()->GetText() == L"pending actor" && editor->GetEffectEditor()->GetText() == L"pending effect" && editor->GetEndEditor()->GetText() == L"invalid time" && editor->HasDraft(),
+					"An endpoint transition canonicalized committed raw numeric input or discarded another draft");
+			if (sequence < 2)
+				aegisub::gacui::smoke::CaptureWindow(*window, sequence == 0 ? "endpoint-on.bmp" : "endpoint-off.bmp");
+			++sequence;
+		}
+		PressArrow(layer, VKEY::KEY_DOWN);
+		Require(layer->GetText() == L"41" && !editor->HasDraft(), "Explicit endpoint fixture step did not finish drafts at its existing full-refresh boundary");
+		auto const after_step = events();
+		Click(EditorAction::Undo);
+		Require(events() == before_numeric, "Endpoint style transitions changed the exact coalesced metadata Undo");
+		Click(EditorAction::Redo);
+		Require(events() == after_step, "Endpoint style transitions changed the exact metadata Redo");
+		GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+		click.left = true;
+		click.itemIndex = 1;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		auto plain = body->GetDocument()->SummarizeStyle(TextPos(0, 0), TextPos(0, body->GetText().Length()));
+		Require(plain && (!plain->underline || !plain->underline.Value()), "Rebinding a plain row retained an endpoint decoration");
+		Require(ui_document.ActiveRow() == 1 && FromGac(body->GetText()) == ui_document.ActiveText(), "Plain-row input did not rebind the active source");
+		GuiItemMouseEventArgs drawing_click(editor->GetGrid()->GetBoundsComposition());
+		drawing_click.left = true;
+		drawing_click.itemIndex = active;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(drawing_click);
+		Require(ui_document.ActiveRow() == active && ui_document.ActiveText() == literal, "Drawing-row input did not rebind the active source");
+		auto rebound = body->GetDocument()->SummarizeStyle(TextPos(0, 28), TextPos(0, 33));
+		Require(FromGac(body->GetText()) == literal && rebound && rebound->underline && rebound->underline.Value(), "Rebinding the drawing row lost the enabled endpoint policy");
+		dialogs->decisions.push_back(agi::InteractionResult::No);
+		Pass("AssEndpointOptionRefreshPreservesDraftsAndHistory");
+	}
 	void WorkerChoiceFailuresAndQueuedCancellationSettleWithoutUi() {
 		enum class Boundary : std::uint8_t { HandlerThrows,
 											 OwnerExpires,
@@ -8259,7 +8391,14 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			try {
 				window->ForceCalculateSizeImmediately();
 				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
-				if (auto mode = std::getenv("AEGISUB_GACUI_ACTOR_EFFECT_ONLY"); mode && std::string_view(mode) == "1") {
+				if (auto mode = std::getenv("AEGISUB_GACUI_ENDPOINT_STYLE_ONLY"); mode && std::string_view(mode) == "1") {
+					AssEndpointOptionRefreshPreservesDraftsAndHistory();
+					Require(errors.empty(), "Endpoint style workflow reported a runtime error");
+					editor.reset();
+					completed = true;
+					window->Close();
+				}
+				else if (auto mode = std::getenv("AEGISUB_GACUI_ACTOR_EFFECT_ONLY"); mode && std::string_view(mode) == "1") {
 					EditorActorEffectChoicesTrackWholeDocumentAndHistory();
 					EditorActorEffectChoicesPreserveDraftSelectionAndRebind();
 					Require(errors.empty(), "Metadata choices workflow reported a runtime error");
@@ -8405,7 +8544,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Require(static_cast<bool>(report), "Could not create the editor smoke report");
 		auto const semantics_mode = std::getenv("AEGISUB_GACUI_ASS_SEMANTICS_ONLY");
 		auto const metadata_mode = std::getenv("AEGISUB_GACUI_ACTOR_EFFECT_ONLY");
-		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); (mode && std::string_view(mode) == "1") || (semantics_mode && std::string_view(semantics_mode) == "1") || (metadata_mode && std::string_view(metadata_mode) == "1")) {
+		auto const endpoint_mode = std::getenv("AEGISUB_GACUI_ENDPOINT_STYLE_ONLY");
+		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); (mode && std::string_view(mode) == "1") || (semantics_mode && std::string_view(semantics_mode) == "1") || (metadata_mode && std::string_view(metadata_mode) == "1") || (endpoint_mode && std::string_view(endpoint_mode) == "1")) {
 			RunSharedEditorIntegration();
 			report << "STATUS passed\n"
 				   << std::flush;

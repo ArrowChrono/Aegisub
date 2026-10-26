@@ -2469,6 +2469,28 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
         LABELS "smoke;gacui;mailbox;protocol;windows"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     if(TARGET gacui-preferences-http-smoke)
+        add_test(NAME gacui_drawing_endpoint_style_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-editor-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/endpoint-style"
+                -Suite editor -DrawingEndpoint
+                -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+                -TimeoutSeconds 60)
+        set_tests_properties(gacui_drawing_endpoint_style_smoke PROPERTIES
+            TIMEOUT 85 RUN_SERIAL TRUE
+            LABELS "smoke;gacui;editor;drawing-endpoint;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        add_test(NAME gacui_drawing_endpoint_preferences_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-endpoint-preferences-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-preferences-http-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/drawing-endpoint-preferences"
+                -Port 8956)
+        set_tests_properties(gacui_drawing_endpoint_preferences_smoke PROPERTIES
+            TIMEOUT 215 RUN_SERIAL TRUE
+            LABELS "smoke;gacui;preferences;editor;drawing-endpoint;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
         add_test(NAME gacui_editor_theme_restore_gui_smoke
             COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-editor-theme-smoke.ps1"
@@ -2611,6 +2633,33 @@ if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
     set_tests_properties(gacui_entry_block_move_integration_http_smoke PROPERTIES
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 325 RUN_SERIAL TRUE
         LABELS "smoke;gacui;editor;block-move;integration;persistence;windows")
+    add_test(NAME gacui_entry_ass_settings_roundtrip_http_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+            -Executable $<TARGET_FILE:AegisubGac>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-ass-settings-roundtrip"
+            -Port 9050 -EndpointBatch settings)
+    set_tests_properties(gacui_entry_ass_settings_roundtrip_http_smoke PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 340 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;automation;settings;persistence;process;windows")
+    add_test(NAME gacui_entry_drawing_endpoint_http_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+            -Executable $<TARGET_FILE:AegisubGac>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-drawing-endpoint"
+            -Port 9051 -EndpointBatch underline)
+    set_tests_properties(gacui_entry_drawing_endpoint_http_smoke PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 340 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;editor;drawing-endpoint;process;windows")
+    add_test(NAME gacui_entry_endpoint_settings_composition_http_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"
+            -Executable $<TARGET_FILE:AegisubGac>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts/entry-endpoint-settings-composition"
+            -Port 9052 -EndpointBatch composition)
+    set_tests_properties(gacui_entry_endpoint_settings_composition_http_smoke PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 340 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;editor;drawing-endpoint;automation;integration;persistence;windows")
     add_test(NAME gacui_entry_numeric_step_http_smoke
         COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -ExecutionPolicy Bypass
             -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-entry-persistence-http-smoke.ps1"

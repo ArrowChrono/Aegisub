@@ -1200,6 +1200,7 @@ function Check-Readonly($State) {
     $editable += 'audioCacheType','audioCachePath','videoRenderer','videoCacheMemory'
     if ($State.fields.subtitle_provider.enabled) { $editable += 'subtitleProvider' }
     if ($State.discord_available) { $editable += 'discordEnabled','discordApplicationId','discordApplicationName','discordLargeImageKey' }
+    $editable += 'drawingEndpointUnderline'
     $editable += 'commandButtonsEnabled','previewValue166'
     $editable += 'debugListenPortSpinner','debugRequireToken'
     if (@($State.previews | Where-Object name -ceq 'debugRequireToken')[0].value -ceq 'true') { $editable += 'debugToken' }

@@ -10,7 +10,7 @@ namespace aegisub::gacui {
 
 using namespace vl::presentation;
 
-std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette, agi::SpellChecker *spellchecker) {
+std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette, bool underline_drawing_endpoints, agi::SpellChecker *spellchecker) {
 	struct Paragraph {
 		vl::WString text;
 		std::size_t begin;
@@ -46,6 +46,7 @@ std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& e
 			throw std::logic_error("ASS syntax ranges exceed the dialogue text");
 		auto const token_end = token_begin + token.length;
 		bool const spelling = token.type == agi::ass::SyntaxStyle::SPELLING;
+		bool const endpoint = token.type == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_X || token.type == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_Y;
 		if (spelling)
 			misspellings.push_back({.start = token_begin, .length = token.length});
 		while (paragraph_index < paragraphs.size() && paragraphs[paragraph_index].begin < token_end) {
@@ -59,8 +60,8 @@ std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& e
 				auto run = vl::Ptr(new DocumentStylePropertiesRun);
 				run->style = vl::Ptr(new DocumentStyleProperties);
 				run->style->color = palette.at(static_cast<std::size_t>(spelling ? agi::ass::SyntaxStyle::NORMAL : token.type));
-				if (spelling)
-					run->style->underline = true;
+				if (spelling || endpoint)
+					run->style->underline = spelling || underline_drawing_endpoints;
 				run->runs.Add(text);
 				paragraph.projection->runs.Add(run);
 			}

@@ -1,0 +1,59 @@
+script_name = 'ASS settings boundary fixture'
+script_description = 'Typed literal Export settings and deliberate rejection routes'
+script_author = 'Aegisub tests'
+script_version = '1.0'
+
+local function wait_for_owned_gate()
+ local directory = aegisub.decode_path('?user') .. '/artifacts/'
+ local request = assert(io.open(directory .. 'ass-settings-request.txt', 'rb'))
+ local id = assert(request:read('*a'))
+ assert(request:close())
+ assert(id:match('^[A-Za-z][A-Za-z0-9-]+$'), 'ASS settings gate request identity')
+ local stem = directory .. 'ass-settings-' .. id
+ local ready = assert(io.open(stem .. '-started.tmp', 'wb'))
+ assert(ready:write(id))
+ assert(ready:flush())
+ assert(ready:close())
+ assert(os.rename(stem .. '-started.tmp', stem .. '-started.txt'))
+ local started = os.time()
+ repeat
+  local release = io.open(stem .. '-release.txt', 'rb')
+  if release then
+   local actual = release:read('*a')
+   assert(release:close())
+   if actual == id then return end
+  end
+  assert(os.time() - started < 15, 'ASS settings gate exceeded its original 15-second deadline')
+ until false
+end
+aegisub.register_filter('ASS settings Ω', 'ASS project Export settings boundary', 2000,
+ function(subs, config)
+  assert(type(config.assText) == 'string', 'ASS settings text type')
+  assert(type(config.assInteger) == 'number' and config.assInteger == math.floor(config.assInteger), 'ASS settings integer type')
+  assert(type(config.assDecimal) == 'number', 'ASS settings decimal type')
+  assert(type(config.assEnabled) == 'boolean' and type(config.assFail) == 'boolean' and type(config.assCancel) == 'boolean', 'ASS settings boolean types')
+  wait_for_owned_gate()
+  if config.assCancel then aegisub.cancel() end
+  if config.assFail then error('ASS settings deliberate failure') end
+  assert(config.assText == '值Ω😀:|#,tail  ', 'ASS settings literal text including two final spaces')
+  assert(config.assInteger == 42, 'ASS settings literal integer')
+  assert(math.abs(config.assDecimal - 0.3) < 1e-12, 'ASS settings literal decimal')
+  assert(config.assEnabled == true, 'ASS settings literal enabled value')
+  for i=1,#subs do
+   local line = subs[i]
+   if line.class == 'dialogue' then
+    line.text = line.text .. '|ass-settings:值Ω😀:|#,tail  :42:0.3:true'
+    subs[i] = line
+   end
+  end
+ end,
+ function()
+  return {
+   {class='edit',name='assText',value='default',x=0,y=0,width=3},
+   {class='intedit',name='assInteger',value=7,min=-100,max=100,x=0,y=1},
+   {class='floatedit',name='assDecimal',value=0.2,min=-10,max=10,step=0.1,x=1,y=1},
+   {class='checkbox',name='assEnabled',label='Enabled',value=false,x=2,y=1},
+   {class='checkbox',name='assFail',label='Deliberate failure',value=false,x=0,y=2},
+   {class='checkbox',name='assCancel',label='Deliberate cancellation',value=false,x=1,y=2}
+  }
+ end)

@@ -13,6 +13,7 @@ param(
     [switch] $SmallCommands,
     [ValidateRange(1024, 65535)] [int] $Port = 8947,
     [switch] $AssSemantics,
+    [switch] $DrawingEndpoint,
     [switch] $AssNativeMouseDiagnostic,
     [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
@@ -21,8 +22,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($SmallCommands -and $Suite -ne 'media-commands') { throw 'SmallCommands requires the media-commands suite.' }
-if (($AssSemantics -or $AssNativeMouseDiagnostic) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
-if ($AssSemantics -and $AssNativeMouseDiagnostic) { throw 'ASS acceptance and native mouse diagnosis are distinct modes.' }
+if (($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
+if ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent + [int]$DrawingEndpoint.IsPresent -gt 1) { throw 'ASS component modes are distinct.' }
 if (($ExpectBackendFailure -or $RetireLostContext) -and $Suite -ne 'video') { throw 'Renderer failure injection requires the video suite.' }
 if ($VideoRenderer -ne 'opengl' -and $Suite -notin @('video', 'visual-tools')) { throw 'Renderer variants require the video or visual-tools suite.' }
 if ($ExpectBackendFailure -and ($VideoRenderer -ne 'libplacebo' -or $RetireLostContext)) { throw 'Unavailable-backend validation requires libplacebo without context-retirement injection.' }
@@ -61,7 +62,7 @@ if (!$Worker) {
     if ($Suite -eq 'editor') {
         Copy-Item -LiteralPath 'tests/fixtures/charset-intake' -Destination (Join-Path $RunDirectory 'charset-intake') -Recurse
     }
-    if ($AssSemantics -or $AssNativeMouseDiagnostic) {
+    if ($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint) {
         Copy-Item -LiteralPath 'src/libresrc/default_config.json' -Destination (Join-Path $RunDirectory 'syntax-default-config.json')
     }
     if ($ExpectBackendFailure) {
@@ -102,6 +103,7 @@ if (!$Worker) {
         $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS'] = '1'
         $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS_PORT'] = [string]$Port
     }
+    if ($DrawingEndpoint) { $start.ArgumentList.Add('-DrawingEndpoint') }
     if ($AssSemantics) { $start.ArgumentList.Add('-AssSemantics') }
     if ($AssNativeMouseDiagnostic) { $start.ArgumentList.Add('-AssNativeMouseDiagnostic') }
     if ($Suite -in @('video', 'visual-tools')) {
@@ -167,6 +169,7 @@ if (!$Worker) {
             video_renderer = $VideoRenderer
             expected_backend_failure = $ExpectBackendFailure.IsPresent
             retire_lost_context = $RetireLostContext.IsPresent
+            drawing_endpoint_style = $DrawingEndpoint.IsPresent
             ass_semantics = $AssSemantics.IsPresent
             ass_native_mouse_diagnostic = $AssNativeMouseDiagnostic.IsPresent
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -305,6 +308,7 @@ try {
         $env:AEGISUB_GACUI_ASS_SEMANTICS_ONLY = $(if ($AssSemantics -or $AssNativeMouseDiagnostic) { '1' } else { $null })
         $env:AEGISUB_GACUI_ASS_NATIVE_MOUSE_DIAGNOSTIC = $(if ($AssNativeMouseDiagnostic) { '1' } else { $null })
         $env:AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY = $null
+        $env:AEGISUB_GACUI_ENDPOINT_STYLE_ONLY = $(if ($DrawingEndpoint) { '1' } else { $null })
     }
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($Suite -eq 'workspace') {
@@ -339,7 +343,10 @@ try {
     }
     if ($exitCode -ne 0) { throw ('The runtime process exited with code ' + $exitCode) }
     $lines = @(Get-Content -LiteralPath (Join-Path $outputPath ($Suite + '-result.txt')))
-    $expected = if ($AssNativeMouseDiagnostic) { @(
+    $expected = if ($DrawingEndpoint) { @(
+        'PASS AssEndpointOptionRefreshPreservesDraftsAndHistory',
+        'STATUS passed'
+    ) } elseif ($AssNativeMouseDiagnostic) { @(
         'PASS AssSmartBoundaryNavigationUsesSourceOffsets',
         'PASS AssPairInputUsesOneGlobalHistoryOwner',
         'PASS AssNativeMouseContrastRecordsIoAndNativeOutcomes',

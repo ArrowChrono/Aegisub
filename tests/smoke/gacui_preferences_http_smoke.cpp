@@ -485,6 +485,8 @@ class Fixture final : public INativeControllerListener {
 	bool const backend_locale_mode = std::filesystem::exists("backend-locale-mode.txt");
 	bool const layout_matrix_mode = std::filesystem::exists("layout-matrix-mode.txt");
 	bool const editor_colors_mode = std::filesystem::exists("editor-colors-mode.txt");
+	bool const endpoint_underline_mode = std::filesystem::exists("endpoint-underline-mode.txt");
+	bool endpoint_accepted = false;
 	int editor_colors_step = 0, editor_colors_cycle = 0, editor_colors_closed = 0, editor_colors_closed_queued = 0;
 	std::chrono::steady_clock::time_point editor_colors_deadline;
 	std::uint64_t editor_colors_rendered = 0, editor_colors_render_boundary = 0, editor_colors_owner_rendered = 0, editor_colors_owner_render_boundary = 0;
@@ -1181,6 +1183,8 @@ class Fixture final : public INativeControllerListener {
 		output << '}';
 	}
 	std::string PreviewName(std::size_t index) {
+		if (std::string_view(PreferencesPlaceholderFields()[index].option_key) == "Colour/Subtitle/Syntax/Underline/Drawing Endpoint")
+			return "drawingEndpointUnderline";
 		auto const field = index < 115 ? index : index < 163 ? index + 2
 															 : index + 3;
 		switch (field) {
@@ -3602,12 +3606,219 @@ class Fixture final : public INativeControllerListener {
 		editor_colors_step = 4;
 	}
 
+	json::Object EndpointPreferencesResult(char const *status) {
+		json::Object result;
+		result["status"] = status;
+		result["case_id"] = "PreferencesDrawingEndpointUnderlineTransactions";
+		result["case_ids"] = EditorThemeClone(editor_colors_cases);
+		result["deadline_seconds"] = int64_t{180};
+		result["cleanup_seconds"] = int64_t{20};
+		result["closed_transactions"] = int64_t{editor_colors_closed};
+		result["accepted"] = OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool();
+		result["config"] = EditorThemeConfig();
+		return result;
+	}
+
+	void DrawingEndpointUnderlineTransactions() {
+		constexpr auto key = "Colour/Subtitle/Syntax/Underline/Drawing Endpoint";
+		if (editor_colors_step == 5 || editor_colors_step == 7)
+			return;
+		if (editor_colors_step == 0) {
+			editor_colors_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
+			OPT_SET(key)->SetBool(true);
+			auto const enabled = ReadPreferencesOptions();
+			OPT_SET(key)->SetBool(false);
+			auto const disabled = ReadPreferencesOptions();
+			Require(enabled != disabled, "Preferences typed baseline omits the existing drawing endpoint underline bool");
+			WritePreferencesOptions(enabled);
+			Require(OPT_GET(key)->GetBool(), "Preferences typed writer did not publish the enabled endpoint bool");
+			WritePreferencesOptions(disabled);
+			Require(!OPT_GET(key)->GetBool(), "Preferences typed writer did not publish the disabled endpoint bool");
+			editor_colors_cases.emplace_back("PreferencesDrawingEndpointTypedReadWrite");
+			editor_colors_baseline = disabled;
+			editor_colors_config = EditorThemeConfig();
+			editor_colors_config_bytes = EditorThemeConfigBytes();
+			document.New();
+			Require(document.ApplyText("你😀{\\p1}m 0 0 b 10 20 30 40 50 60{\\p0}尾"), "Endpoint Preferences fixture could not create its independent ASS literal");
+			document.SaveAs("endpoint-preferences-owner.ass");
+			editor->RefreshAfterAutomation();
+			Require(editor->SetTimingDraft(1234, 5678), "Endpoint Preferences fixture could not establish its independent timing draft");
+			auto *body = editor->GetTextEditor();
+			body->SetCaret(TextPos(0, 33), TextPos(0, 28));
+			editor_colors_owner_check = [this, body, source = document.ActiveText(), revision = document.Revision(),
+										 committed = document.CommittedRevision(), selected = document.SelectedRows(), active = document.ActiveRow(),
+										 row_id = document.ActiveLine()->Id, undo = document.CanUndo(), redo = document.CanRedo(), text = body->GetText()] {
+				Require(editor->GetTextEditor() == body && document.ActiveText() == source && document.Revision() == revision &&
+							document.CommittedRevision() == committed && document.SelectedRows() == selected && document.ActiveRow() == active &&
+							document.ActiveLine()->Id == row_id && !document.IsModified() && document.CanUndo() == undo && document.CanRedo() == redo &&
+							body->GetText() == text && body->GetCaretBegin() == TextPos(0, 33) && body->GetCaretEnd() == TextPos(0, 28) &&
+							!body->CanUndo() && !body->CanRedo() && editor->HasDraft() &&
+							editor->GetTimingRange() == std::pair<std::int64_t, std::int64_t>{1234, 5678},
+						"Endpoint Preferences changed source, row identity, reverse selection, pending timing or global history");
+			};
+			editor_colors_step = 6;
+		}
+		Require(std::chrono::steady_clock::now() < editor_colors_deadline, "Endpoint Preferences exceeded its non-resetting 180-second deadline");
+		editor_colors_owner_check();
+		auto const accepted = endpoint_accepted;
+		auto expected_config = EditorThemeClone(editor_colors_config);
+		auto& colour = static_cast<json::Object&>(expected_config)["Colour"];
+		auto& subtitle = static_cast<json::Object&>(colour)["Subtitle"];
+		auto& syntax = static_cast<json::Object&>(subtitle)["Syntax"];
+		static_cast<json::Object&>(static_cast<json::Object&>(syntax)["Underline"])["Drawing Endpoint"] = accepted;
+		auto assert_accepted = [&] {
+			Require(OPT_GET(key)->GetBool() == accepted && ReadPreferencesOptions().editor_colors == editor_colors_baseline.editor_colors &&
+						EditorThemeCanonical(EditorThemeConfig()) == EditorThemeCanonical(expected_config),
+					"Endpoint Preferences changed an unaccepted value, the palette or unrelated complete configuration");
+			if (editor_colors_cycle == 0)
+				Require(EditorThemeConfigBytes() == editor_colors_config_bytes, "Pending or cancelled endpoint Preferences rewrote the complete configuration bytes");
+		};
+		auto click = [this](char const *name) {
+			auto *button = dynamic_cast<GuiButton *>(preferences->GetControl(name));
+			Require(button && button->GetVisuallyEnabled() && EditorThemeAllocated(name), "Endpoint Preferences requires its actual enabled and allocated button");
+			GuiEventArgs event(button->GetBoundsComposition());
+			button->Clicked.Execute(event);
+		};
+		if (editor_colors_step == 4) {
+			if (editor_colors_closed_queued < editor_colors_cycle + 1)
+				return;
+			Require(editor_colors_closed == editor_colors_cycle + 1 && editor_colors_closed_queued == editor_colors_cycle + 1 &&
+						!preferences->IsOpen() && !editor_colors_window->GetOpening() && owner.GetEnabled() && !owner.GetBlockedByModalWindow(),
+					"Endpoint Preferences close did not complete its exact modal-owner transaction");
+			assert_accepted();
+			if (editor_colors_cycle == 3) {
+				ResetPreferencesOptions();
+				Require(OPT_GET(key)->GetBool(), "Global Preferences Restore did not reset the existing endpoint bool to its true default");
+				editor_colors_cases.emplace_back("PreferencesDrawingEndpointGlobalRestoreResetsBool");
+				EditorThemeArtifact("endpoint-preferences-result.json", EndpointPreferencesResult("passed"));
+				editor->DiscardTiming();
+				editor_colors_step = 5;
+				owner.Close();
+				return;
+			}
+			++editor_colors_cycle;
+			editor_colors_step = 6;
+		}
+		if (editor_colors_step == 6) {
+			auto const command = editor->QueryCommand("app/options");
+			if (!owner.GetOpening() || !owner.GetNativeWindow()->IsVisible() || !owner.GetEnabled() || owner.GetBlockedByModalWindow() || !command.enabled)
+				return;
+			editor_colors_step = 7;
+			editor->ExecuteCommand("app/options");
+			preferences = editor->GetPreferencesDialog();
+			Require(preferences && preferences->IsOpen(), "Endpoint Preferences command did not open its real dialog");
+			editor_colors_window = preferences->GetWindow();
+			if (editor_colors_cycle == 0) {
+				editor_colors_window->WindowClosed.AttachLambda([this](auto *, auto&) {
+					++editor_colors_closed;
+					GetApplication()->InvokeInMainThread(nullptr, [this] { ++editor_colors_closed_queued; });
+				});
+				auto element = Ptr<elements::GuiDirect2DElement>(elements::GuiDirect2DElement::Create());
+				element->Rendering.AttachLambda([this](auto *, auto&) { ++editor_colors_rendered; });
+				auto observer = std::make_unique<GuiBoundsComposition>();
+				observer->SetAlignmentToParent(Margin(0, 0, 0, 0));
+				observer->SetOwnedElement(element);
+				Require(editor_colors_window->GetContainerComposition()->AddChild(observer.get()), "Endpoint Preferences could not observe its actual rendered dialog");
+				observer.release();
+			}
+			EditorThemeRenderBoundary();
+			editor_colors_preview_scrolling = false;
+			editor_colors_preview_index = 0;
+			editor_colors_step = 1;
+			return;
+		}
+		Require(preferences->IsOpen() && editor_colors_window->GetOpening() && editor_colors_window->GetNativeWindow()->IsVisible() &&
+					editor_colors_window->GetNativeWindow()->GetParent() == owner.GetNativeWindow(),
+				"Endpoint Preferences lost its actual native owner");
+		if (editor_colors_rendered <= editor_colors_render_boundary)
+			return;
+		if (preferences->SelectedPage() != 7) {
+			auto *pages = preferences->GetPageTree();
+			for (vint index = 0; index < pages->GetItemProvider()->Count(); ++index) {
+				auto node = pages->GetNodeItemView()->RequestNode(index);
+				auto data = pages->Nodes()->GetTreeViewData(node.Obj());
+				if (vl::reflection::description::UnboxValue<vint>(data->tag) == 7) {
+					pages->SetSelected(index, true);
+					break;
+				}
+			}
+			EditorThemeRenderBoundary();
+			return;
+		}
+		auto *checkbox = dynamic_cast<GuiSelectableButton *>(preferences->GetControl("drawingEndpointUnderline"));
+		Require(checkbox && checkbox->GetVisuallyEnabled(), "Endpoint Preferences lacks its enabled bound checkbox");
+		if (editor_colors_step == 1 && !EditorThemeAllocated("drawingEndpointUnderline")) {
+			Require(!editor_colors_preview_scrolling, "Endpoint checkbox remained clipped after scrolling its actual Colors owner");
+			EditorThemeScrollTo("drawingEndpointUnderline");
+			editor_colors_preview_scrolling = true;
+			return;
+		}
+		if (editor_colors_step == 2) {
+			Require(!checkbox->GetSelected() && OPT_GET(key)->GetBool(), "Pending endpoint draft was lost before dedicated palette Restore");
+			if (!EditorThemeAllocated("restoreEditorColors")) {
+				Require(!editor_colors_preview_scrolling, "Dedicated palette Restore remained clipped after scrolling its actual Colors owner");
+				EditorThemeScrollTo("restoreEditorColors");
+				editor_colors_preview_scrolling = true;
+				return;
+			}
+			click("restoreEditorColors");
+			Require(!checkbox->GetSelected() && OPT_GET(key)->GetBool() && preferences->GetControl("apply")->GetEnabled(),
+					"Dedicated palette Restore reset or accepted the non-color endpoint bool");
+			EditorThemeRenderBoundary();
+			editor_colors_step = 3;
+			return;
+		}
+		if (editor_colors_step == 3) {
+			Require(!checkbox->GetSelected() && OPT_GET(key)->GetBool(), "Dedicated theme Restore altered the pending or accepted endpoint bool");
+			if (!EditorThemePreviewReady(editor_theme_dark))
+				return;
+			assert_accepted();
+			editor_colors_cases.emplace_back("PreferencesDrawingEndpointPaletteRestoreKeepsBool");
+			click("cancel");
+			editor_colors_step = 4;
+			return;
+		}
+		Require(editor_colors_step == 1 && checkbox->GetSelected() == accepted && !preferences->GetControl("apply")->GetEnabled(),
+				"Reopened endpoint Preferences did not load its exact accepted baseline");
+		assert_accepted();
+		if (editor_colors_cycle == 3) {
+			editor_colors_cases.emplace_back("PreferencesDrawingEndpointOkAndReopen");
+			click("cancel");
+			editor_colors_step = 4;
+			return;
+		}
+		checkbox->SetSelected(!accepted);
+		Require(preferences->GetControl("apply")->GetEnabled() && OPT_GET(key)->GetBool() == accepted,
+				"Pending endpoint checkbox did not stay local to Preferences");
+		assert_accepted();
+		if (editor_colors_cycle == 0) {
+			editor_colors_cases.emplace_back("PreferencesDrawingEndpointPendingCancelPreservesProfile");
+			click("cancel");
+			editor_colors_step = 4;
+			return;
+		}
+		click(editor_colors_cycle == 1 ? "apply" : "accept");
+		Require(OPT_GET(key)->GetBool() == !accepted, "Accepting Preferences did not publish the pending endpoint bool");
+		endpoint_accepted = !accepted;
+		if (editor_colors_cycle == 2) {
+			editor_colors_step = 4;
+			return;
+		}
+		Require(preferences->IsOpen() && !preferences->GetControl("apply")->GetEnabled(), "Endpoint Apply did not keep a clean open baseline");
+		editor_colors_cases.emplace_back("PreferencesDrawingEndpointApplyKeepsOpenBaseline");
+		checkbox->SetSelected(false);
+		editor_colors_preview_scrolling = false;
+		editor_colors_step = 2;
+	}
+
 	public:
 	void GlobalTimer() override {
 		if (!running || editor_colors_capturing)
 			return;
 		try {
-			if (editor_colors_mode)
+			if (endpoint_underline_mode)
+				DrawingEndpointUnderlineTransactions();
+			else if (editor_colors_mode)
 				EditorThemeRestoreStagesCancelApplyAndReopen();
 			else
 				Observe();
@@ -3616,10 +3827,10 @@ class Fixture final : public INativeControllerListener {
 			error = FixtureFailureText(std::current_exception());
 			std::ofstream("fixture-result.txt") << "STATUS failed\n"
 												<< error;
-			if (editor_colors_mode) {
-				auto result = EditorThemeResult("failed");
+			if (endpoint_underline_mode || editor_colors_mode) {
+				auto result = endpoint_underline_mode ? EndpointPreferencesResult("failed") : EditorThemeResult("failed");
 				result["detail"] = error;
-				EditorThemeArtifact("editor-colors-selfcheck-result.json", result);
+				EditorThemeArtifact(endpoint_underline_mode ? "endpoint-preferences-result.json" : "editor-colors-selfcheck-result.json", result);
 				workspace.reset();
 				editor = nullptr;
 				preferences = nullptr;

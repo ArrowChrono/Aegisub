@@ -37,6 +37,7 @@ prop CpsWarningThreshold : string = "" {}
 prop CpsErrorThreshold : string = "" {}
 prop ShowDecimalCps : bool = false {}
 prop CallTips : bool = true {}
+prop DrawingEndpointUnderline : bool = true {}
 prop FontFace : string = "" {}
 prop DictionaryPath : string = "" {}
 prop DictionaryAvailable : bool = false {}
@@ -2337,17 +2338,10 @@ prop PreviewValues : string[] = {} {}
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
-                                      <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel130" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Underline drawing curve endpoints")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
-                                      </ez:Column>
-                                      <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue130" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 128 ? self.PreviewValues[128] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                      <ez:Column CellSpan="2">
+                                        <CheckBox ref.Name="drawingEndpointUnderline" Text-bind='self.Localize("Underline drawing curve endpoints")' Selected-bind="self.DrawingEndpointUnderline">
+                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.DrawingEndpointUnderline != drawingEndpointUnderline.Selected) { self.DrawingEndpointUnderline = drawingEndpointUnderline.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
