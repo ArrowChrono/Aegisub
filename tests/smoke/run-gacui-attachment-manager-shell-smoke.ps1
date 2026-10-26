@@ -127,8 +127,10 @@ public static class AttachmentShellInput {
         if (d==null || o==null || d.ProcessId!=pid || o.ProcessId!=pid || d.Owner!=owner || d.Class!="#32770" || !d.Visible || !d.Enabled || !o.Visible || o.Enabled)
             throw new InvalidOperationException("Shell dialog PID, desktop, owner, class or modal state changed");
         var c=Array.Find(Children(dialog),x=>x.Handle==control);
-        if (c==null || c.ProcessId!=pid || c.Class!=cls || (id>=0 && c.Id!=id) || !c.Visible || !c.Enabled)
-            throw new InvalidOperationException("Shell control PID, ancestry, class, ID or enabled state changed");
+        if (c==null || c.ProcessId!=pid || c.Class!=cls || (id>=0 && c.Id!=id) || !c.Visible || !c.Enabled) {
+            var actual=c ?? Read(new IntPtr(control));
+            throw new InvalidOperationException("Shell control PID, ancestry, class, ID or enabled state changed; expected handle="+control+", pid="+pid+", descendant-of="+dialog+", class="+cls+", id="+id+", visible=True, enabled=True; actual descendant="+(c!=null)+", pid="+actual.ProcessId+", parent="+actual.Parent+", owner="+actual.Owner+", class="+actual.Class+", id="+actual.Id+", visible="+actual.Visible+", enabled="+actual.Enabled);
+        }
     }
     static void Send(long control, uint msg, UIntPtr w, IntPtr l) {
         UIntPtr result;
@@ -136,13 +138,24 @@ public static class AttachmentShellInput {
             throw new TimeoutException("Native shell input exceeded one second or failed");
     }
     public static void TypePath(IntPtr desktop,uint pid,long dialog,long owner,long edit,string path) {
-        Validate(desktop,pid,dialog,owner,edit,"Edit",-1);
-        Send(edit,0xB1,UIntPtr.Zero,new IntPtr(-1));
-        foreach (char ch in path) { Validate(desktop,pid,dialog,owner,edit,"Edit",-1); Send(edit,0x102,new UIntPtr(ch),IntPtr.Zero); }
-        IntPtr buffer=Marshal.AllocHGlobal((path.Length+1)*2);
-        try { Send(edit,0xD,new UIntPtr((uint)path.Length+1),buffer);
-            if (Marshal.PtrToStringUni(buffer)!=path) throw new InvalidOperationException("Shell edit did not receive the exact typed destination");
-        } finally { Marshal.FreeHGlobal(buffer); }
+        string phase="initial-validate"; int character=-1;
+        try {
+            Validate(desktop,pid,dialog,owner,edit,"Edit",-1);
+            phase="select-all"; Send(edit,0xB1,UIntPtr.Zero,new IntPtr(-1));
+            character=0;
+            foreach (char ch in path) {
+                phase="character-validate"; Validate(desktop,pid,dialog,owner,edit,"Edit",-1);
+                phase="character-input"; Send(edit,0x102,new UIntPtr(ch),IntPtr.Zero); character++;
+            }
+            phase="readback"; IntPtr buffer=Marshal.AllocHGlobal((path.Length+1)*2);
+            try { Send(edit,0xD,new UIntPtr((uint)path.Length+1),buffer);
+                if (Marshal.PtrToStringUni(buffer)!=path) throw new InvalidOperationException("Shell edit did not receive the exact typed destination");
+            } finally { Marshal.FreeHGlobal(buffer); }
+        } catch (InvalidOperationException error) {
+            throw new InvalidOperationException("Native filename input phase="+phase+", char-index="+character+": "+error.Message,error);
+        } catch (TimeoutException error) {
+            throw new TimeoutException("Native filename input phase="+phase+", char-index="+character+": "+error.Message,error);
+        }
     }
     public static void Click(IntPtr desktop,uint pid,long dialog,long owner,long button,int id) {
         Validate(desktop,pid,dialog,owner,button,"Button",id);

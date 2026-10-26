@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[switch]$IntegratedCommands,[switch]$CalltipWorkflow,[switch]$CalltipIntegration,[switch]$InlineSpellingWorkflow,[switch]$InlineSpellingIntegration,[switch]$InlineThesaurusWorkflow,[switch]$InlineThesaurusIntegration,[switch]$BlockMoveWorkflow,[switch]$BlockMoveIntegration,[switch]$NumericStepWorkflow,[switch]$NumericStepIntegration,[ValidateSet('','settings','underline','composition')][string]$EndpointBatch='',[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[switch]$IntegratedCommands,[switch]$CalltipWorkflow,[switch]$CalltipIntegration,[switch]$InlineSpellingWorkflow,[switch]$InlineSpellingIntegration,[switch]$InlineThesaurusWorkflow,[switch]$InlineThesaurusIntegration,[switch]$BlockMoveWorkflow,[switch]$BlockMoveIntegration,[switch]$NumericStepWorkflow,[switch]$NumericStepIntegration,[ValidateSet('','settings','underline','composition','recovery','recovery-composition')][string]$EndpointBatch='',[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 if($EndpointBatch) {
     if($NumericStepWorkflow -or $NumericStepIntegration) {throw 'EndpointBatch owns its numeric helper selection; do not combine workflow selectors.'}
@@ -565,7 +565,10 @@ if(!$Worker) {
     }
     if($EndpointBatch) {
         . (Join-Path $repo 'tests/smoke/gacui_entry_endpoint_batch_http_scenario.ps1')
-        Assert-EndpointBatchReport $report $RunDirectory $EndpointBatch
+        if($EndpointBatch -cin @('recovery','recovery-composition')) {
+            . (Join-Path $repo 'tests/smoke/gacui_entry_ass_settings_recovery_http_scenario.ps1')
+            Assert-AssSettingsRecoveryReport $report $RunDirectory $EndpointBatch
+        } else {Assert-EndpointBatchReport $report $RunDirectory $EndpointBatch}
     } elseif($NumericStepWorkflow) {
         . (Join-Path $repo 'tests/smoke/gacui_entry_numeric_step_http_scenario.ps1')
         Assert-NumericStepReport $report $RunDirectory $NumericStepIntegration.IsPresent
@@ -1725,6 +1728,15 @@ if($EndpointBatch) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_ass_settings_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_endpoint_underline_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_endpoint_batch_http_scenario.ps1')
+    if($EndpointBatch -cin @('recovery','recovery-composition')) {
+        . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
+        . (Join-Path $repo 'tests/smoke/gacui_entry_folding_workflow_http_scenario.ps1')
+        . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_recent_http_scenario.ps1')
+        . (Join-Path $repo 'tests/smoke/gacui_autosave_recovery_http_scenario.ps1')
+        . (Join-Path $repo 'tests/smoke/gacui_general_save_ui_http_scenario.ps1')
+        . (Join-Path $repo 'tests/smoke/gacui_entry_calltip_http_scenario.ps1')
+        . (Join-Path $repo 'tests/smoke/gacui_entry_ass_settings_recovery_http_scenario.ps1')
+    }
     $result.scenario='real-entry-endpoint-'+$EndpointBatch
 }
 try {Entry-Scenario;$result.normal_exit=$true;$result.status='passed'}
@@ -1739,7 +1751,7 @@ catch {
 }
 finally {
     if($EndpointBatch){$result.business_elapsed_ms=$watch.ElapsedMilliseconds;$endpointCleanupWatch=[Diagnostics.Stopwatch]::StartNew()}
-    if(($MergedDailyCloseExitWorkflow -or $VisualWorkflow -or $SubtitleProviderWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow) -and $script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
+    if((($EndpointBatch -cin @('recovery','recovery-composition')) -or $MergedDailyCloseExitWorkflow -or $VisualWorkflow -or $SubtitleProviderWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow) -and $script:isolatedUiaClient) {$null=Stop-IsolatedDesktopUia -Abort}
     if($session) {$session.Dispose()}
     $cleanupFailure=$null
     if($LiveDebug) {

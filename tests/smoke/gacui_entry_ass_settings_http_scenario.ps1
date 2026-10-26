@@ -194,6 +194,8 @@ function AssSettings-Picker($Before,[string]$Path,[string]$Id,[switch]$Cancel) {
     if(!$shell){throw 'Real Export chooser lacks a unique current-process Export owner, filename and action button.'}
     $proof=[ordered]@{id=$Id;process_id=$session.Process.Id;window_id=$owner.window_id;owner=$shell.owner;dialog=$shell.dialog;edit=$shell.edit;button=$shell.button;cancel=$Cancel.IsPresent;requested_path=$Path;actual_path=$null;posted=$false}
     try {
+        $proof.owner_dpi=$session.OwnedWindowDpi($shell.owner.Handle)
+        $proof.chooser_dpi=$session.OwnedWindowDpi($shell.dialog.Handle)
         if(!$Cancel){
             [AttachmentShellInput]::TypePath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle,$Path)
             $proof.actual_path=[AttachmentShellInput]::ReadPath($session.OwnedDesktopHandle,[uint32]$session.Process.Id,$shell.dialog.Handle,$shell.owner.Handle,$shell.edit.Handle)

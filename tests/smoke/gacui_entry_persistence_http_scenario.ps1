@@ -549,6 +549,42 @@ function Entry-NativePrompt($BeforeState,[string]$Title,[string]$ExpectedMessage
             Start-Sleep -Milliseconds 40
         } while($deadline.Elapsed.TotalSeconds -lt 5)
         if($ExitsProcess){throw 'Terminal native prompt did not exit within five seconds.'}
+        if($EndpointBatch -cin @('recovery','recovery-composition')) {
+            $diagnostic=[ordered]@{artifact=$Artifact;started_elapsed_ms=$watch.ElapsedMilliseconds;post_choice_elapsed_ms=$deadline.ElapsedMilliseconds;process_id=$session.Process.Id;main_hwnd=$BeforeState.hwnd;original_dialog=$dialog.Handle;original_dialog_closed=$proof.dialog_closed;requested_choice=$Choice;windows=@();owned_modals=@();capture_error=$null;staging_error=$null;native_error_code=$null;native_error_code_source='not exposed by modal observation';input_sent=$false}
+            $proof.post_choice_diagnostic=$diagnostic
+            try {
+                Check-Process
+                $windows=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+                $diagnostic.windows=@($windows|Where-Object {$_.ProcessId -eq $session.Process.Id})
+                $owner=@($windows|Where-Object {$_.Handle -eq $BeforeState.hwnd -and $_.ProcessId -eq $session.Process.Id -and $_.Class -ceq 'VczhWindow' -and $_.Visible})
+                if($owner.Count -ne 1){throw 'Recovery failure diagnostic lost its original main-window identity.'}
+                $diagnostic.owner=$owner[0];$diagnostic.owner_dpi=$session.OwnedWindowDpi($owner[0].Handle)
+                $modals=@($windows|Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Owner -eq $BeforeState.hwnd -and $_.Class -ceq '#32770' -and $_.Visible})
+                foreach($modal in $modals) {
+                    Check-Process
+                    $entry=[ordered]@{window=$modal;dpi=$null;children=@();children_captured=$false;native_text_scope='GetWindowTextW captions; control text is observed through UIA';uia_artifact=$null;uia=$null;uia_read_complete=$false;uia_error=$null;uia_started_remaining_ms=$null;identity_after=$null;identity_preserved=$false}
+                    $diagnostic.owned_modals+=,$entry
+                    $entry.dpi=$session.OwnedWindowDpi($modal.Handle)
+                    $entry.children=@([AttachmentShellInput]::Children($modal.Handle))
+                    $entry.children_captured=$true
+                    $entry.uia_artifact=$Artifact+'-post-choice-owned-'+$diagnostic.owned_modals.Count
+                    try {
+                        Check-Process
+                        $entry.uia_started_remaining_ms=$workerTimeout*1000-$watch.ElapsedMilliseconds
+                        if($entry.uia_started_remaining_ms -le 15000){throw 'Recovery diagnostic lacks remaining business time for the bounded ten-second UIA Read and disposal.'}
+                        $semantic=Invoke-IsolatedDesktopUia -Handle $modal.Handle -Title $modal.Text -Desktop $BeforeState.desktop_name -Artifact $entry.uia_artifact -Action Read
+                        $entry.uia=$semantic.observation;$entry.uia_read_complete=$true
+                    } catch {$entry.uia_error=$_.Exception.Message}
+                    $current=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle)|Where-Object {$_.Handle -eq $modal.Handle -and $_.ProcessId -eq $session.Process.Id})
+                    if($current.Count -eq 1){$entry.identity_after=$current[0];$entry.identity_preserved=$current[0].Owner -eq $BeforeState.hwnd -and $current[0].Class -ceq '#32770' -and $current[0].Visible}
+                }
+            } catch {$diagnostic.capture_error=$_.Exception.Message}
+            finally {
+                $diagnostic.completed_elapsed_ms=$watch.ElapsedMilliseconds
+                try {$diagnostic|ConvertTo-Json -Depth 12|Set-Content (Join-Path $outputPath ($Artifact+'-post-choice-modal.json')) -Encoding utf8NoBOM}
+                catch {$diagnostic.staging_error=$_.Exception.Message}
+            }
+        }
         throw 'Native prompt choice did not restore its required main-window/modal state within five seconds.'
     } finally {$proof | ConvertTo-Json -Depth 10 | Set-Content $proofPath -Encoding utf8NoBOM}
 }
