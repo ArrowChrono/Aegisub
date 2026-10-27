@@ -5,7 +5,151 @@ not reopen deferred feature work or implement wx-like middle-seek behavior.
 The user confirmed `exp-probe-gac` as the integration destination and required
 preservation of all existing uncommitted work. No push is authorized.
 
-## Latest bounded repetitions and observer repair, 2026-10-27
+## Save As picker readiness: diagnosed and repaired, 2026-10-27
+
+This follow-up addresses the new **initial readiness** failure in the canonical
+`ExternalChanges` fixture. It is not the old production native-picker-return
+Controls timeout and is not a reproduction of managed `File.Replace` 1175.
+The fixture replaces the native dialog service with GacUI `FakeDialogService`;
+the shipping Windows dialog normally uses a different `GetSaveFileName` route.
+wx-like remains deferred and unchanged.
+
+### Root cause and actual asynchronous chain
+
+The observer directory was 190 UTF-16 units, but a real existing child named
+`external-AutomaticOverwriteModalSecondChangeRetainsNewAuthorAndDirty-state.json`
+made its complete path 270 units. The SDK enumerates all directory entries before
+applying the selected file filter, so an unshown JSON entry can affect an ASS
+picker. A short directory alone does not establish that its children fit.
+
+The first, unmodified-business invocation reproduced the original five-second
+ready failure without a continuously attached debugger. Its failure-only full
+dump showed the UI thread still observing the modal window, while the actual
+`FileDialogViewModel` had `isLoadingFiles=true`, `loadingTaskId=1`, and its queue
+had `executing=true` with zero queued tasks and no active enumeration worker.
+The main asynchronous task queue was empty; its remaining delays were ordinary
+Gac UI timers, not a pending file-enumeration completion.
+
+A later breakpoint on the original binary's verified rejection branch recorded
+`GetFullPathNameW` requiring **271** characters for that **270**-unit input, while
+the SDK supplied a fixed **261**-character buffer. The failure branch constructs
+and throws `ArgumentException`; this was a pre-throw branch observation, not a
+captured application exception record. The final directed trace supplied the
+actual caller chain:
+
+`ThreadPoolQueueFunc` -> `FileDialogTaskQueue::Execute` worker ->
+`FileDialogViewModel::RefreshFiles` worker -> `WindowsFileSystemImpl::GetFiles`
+-> `FilePath::operator/` -> `FilePath` constructor ->
+`WindowsFileSystemImpl::Initialize` capacity rejection.
+
+Source inspection completes the ownership chain: the exception leaves the
+worker before it queues its UI completion; the SDK thread-pool wrapper catches
+and discards it. The dialog queue never reaches its normal empty-queue reset,
+and the UI completion that clears `isLoadingFiles` is never posted. The Save As
+filename/accept steps therefore cannot begin. This is not slow subtitle saving
+or a demonstrated deadlock in the UI thread.
+
+The fixed-buffer implementation entered Aegisub with native-host commit
+`6fe4ea06c404e22682ea45d2a1ca8b2288787ea7`, whose pinned SDK already contained it
+and whose runtime compiled `VlppOS.Windows.cpp`. The packaged SDK implementation
+is traceable to import commit `c4302be57721ef2da67bbcd907871497d71c536d`.
+`5aac6279f` is a later SDK upgrade, not this defect's Aegisub introduction.
+
+### Repair boundary
+
+The existing fingerprint-checked CMake adaptation now prepares a build-local
+`VlppOS.Windows.cpp`; it does not edit the pinned submodule. Only
+`WindowsFileSystemImpl::Initialize` changes: current-directory, full-path,
+short-name and long-name queries allocate the capacity returned by the API,
+accept only a complete successful fill, and construct strings from the written
+length. Short/long-name lookup may still return zero for a nonexistent Save As
+target; the already resolved full path remains valid in that existing case.
+
+No path is shortened, no larger fixed limit or new extended-path prefix is
+introduced, and no scenario, assertion, timeout, file filter, playback policy
+or general thread-pool exception policy is changed. This removes the observed
+normalization exception, not every possible cause of a worker exception.
+Other SDK filesystem operations and general asynchronous error propagation
+remain outside this repair; it is not a claim of universal Windows long-path
+support, UNC/drive-relative redesign or cross-platform acceptance.
+
+### Five-invocation budget and retained failures
+
+The newly authorized allowance was **at most five runtime invocations**. Each
+retained the original 190-second business, 200-second canonical supervisor,
+five-second HTTP and five-second ready waits; the external limit was 300 seconds
+including at most 60 seconds cleanup. Failure capture was at most 45 seconds,
+also bounded by the original supervisor's remaining time. The arm phase of the
+three breakpoint diagnostics was separately limited to 15 seconds within those
+same deadlines. All five invocations are consumed; earlier budgets are not reset.
+
+| Invocation | Actual outcome and evidence limit |
+| --- | --- |
+| 1 | Same readiness failure; failure-only capture completed and detached successfully. Full hang dump and all-thread stacks retained. No continuous debugger before the failure. |
+| 2 | Diagnostic failure: global C++ EH filtering first caught a Windows input-method component exception, not the candidate defect. HTTP timed out before Save As opened; nested command path escaping caused dump error 123. No dump; not a picker-hang reproduction. |
+| 3 | Exact SDK capacity-rejection branch hit: existing input length 270, required capacity 271, actual capacity 261. A CDB conditional-command syntax error stopped the later stack/dump commands. Partial evidence only; forced debugger detach and the original scenario failure are retained. |
+| 4 | Exact caller stack and a memory dump obtained at that same branch, with actual detach and live target afterward. One memory page was skipped; CDB then failed with a nested-script error and debugger access violation. The collector remains **failed**, not a complete successful capture. The diagnostic pause itself affects the ready-wait observation. |
+| 5 | Actual repaired integration fixture: original complete `ExternalChanges` workflow **43/43 passed**, normal exit, no timeout. Business/worker report 57.671 seconds, canonical supervisor 59.046 seconds, outer 59.642 seconds, outer cleanup 28 ms. Failure-only collector configured but not invoked. |
+
+All owned processes and the fixture listener were cleared. The last invocation
+used an output directory of 198 UTF-16 units; the corresponding previously
+failing child is **278** units and exists. It did not evade the failure by moving
+to a shorter path or deleting long-named evidence. The original named checks
+include `SaveAsNativeBasenameResolvesExactOutputDestination`,
+`SaveAsStopsWatchingPreviousTarget`, `NewRetiresPreviousWatchResult` and
+`LoadRetiresPreviousTargetWatch`; acceptance is the full unchanged workflow,
+not just observing `file_loading=false`. Recorded snapshots show the loading
+state becoming ready about 708 ms after the click receipt, within the unchanged
+five-second condition wait; this is one scenario observation, not a benchmark.
+
+### Version-bound build and analysis
+
+Executed source: base `3e23c05df19ee49483a0ae02380cfb5818d754db` plus
+`cmake/Gacui.cmake` blob `ab16ef40f846bc7321de2b343f39e728f2416081` and
+`cmake/GacuiAsyncDelay.cmake` blob `bffe90378dbda7683ad2268bfa10e9cc4bc8e8e8`.
+The later documentation reconciliation does not change the tested code.
+Windows x64 / RelWithDebInfo is the validated configuration. Native/logical
+client dimensions show approximately 1.25x scaling; no direct DPI field was
+retained, so this run does not independently establish a numeric DPI value.
+
+| Actual validation | Result |
+| --- | --- |
+| `gacui-preferences-http-smoke` build | Exit 0, 59.497 seconds after the retained configuration correction |
+| Separate no-wx `AegisubGac` build | Exit 0, 28.646 seconds; existing configuration preserved |
+| Full `test-aegisub` | Exit 0, 43.698 seconds; XML: 2986 cases = 2946 completed + 40 skipped, zero failures/errors |
+| Independent fresh compile database | Runtime entry selected, not gacgen; patched source matches both actual builds; generated DB unchanged |
+| Full baseline/current clang-tidy | Both exit 0, no printed errors; zero new modernize/performance diagnostics; three added readability diagnostics retained (complexity and two integer-to-bool conditions) |
+
+The actual fixture SHA-256 is
+`C6A66B9F6BB345A8829B5AF380483BCB09898C3E24E4776F88349A6EB0E19D8A`;
+the separately built no-wx product SHA-256 is
+`1E908F3A6068287B2599292E74971350ACB6E242CF9BF63C3E608F8175C642BE`.
+Both generated project files compile the patched SDK source, not the original
+vendor TU. Only the previously approved third-party libass DLL was staged for
+the final fixture; no product binary was borrowed from the diagnostic worktree.
+The full-C++ run preceded that deployment step and retains its own 40 skips.
+
+The first configure failure is retained: a preparatory .NET text read removed
+the source BOM while CMake preserves it. The expected source fingerprint was
+corrected using an actual CMake read/hash; the guard was not weakened. The first
+tidy environment-preparation quoting failure is also retained; corrected
+preparation used the original fixed phase deadline, not a new analysis allowance.
+
+Budget, freezes, all five summaries, build/full-C++ results, tidy logs and final
+merge receipts are under `build-dir/artifacts/picker-readiness-20261027/`.
+Raw invocations 1-4 remain in the `gac-font-cli` worktree under
+`build-gacui/replace-native-diagnosis/picker-20261027-01` through
+`picker-20261027-04`. Raw final integration output is under
+`build-gacui/replace-native-diagnosis/picker-20261027-05/artifacts/gacui-preferences-http-fac75cbc6dc0449f8baddd4a5ae01859/`.
+The retained runtime script/arguments reproduce the scenario but do not grant
+another run after the exhausted allowance.
+
+This closes the specifically diagnosed fixture readiness failure in the named
+configuration. A1, the old production Save As Controls timeout, historical 1175
+and original VIDEO-002 retain their separate unknowns. No new CLI, Recovery,
+shipping native-chooser GUI, physical-audio or other-platform acceptance is claimed.
+
+## Earlier bounded repetitions and observer repair, 2026-10-27
 
 The newly approved repeat batch allowed at most two runs per line / eight total
 within 30 minutes including cleanup, without relaxing each scenario's limits.
@@ -21,8 +165,9 @@ budget was reset.
 | Managed File.Replace 1175 fixture | First run failed; second cancelled | Not 1175: the old 45-row boundary completed, then Save As initial readiness remained `file_loading=true` in the last published state. Failure preceded filename input and acceptance; it is distinct from the old post-picker Controls timeout. |
 | Video Next workflow | First run failed; second cancelled | Controls timed out after the VFR reverse input; frame 99 exists at path length 259, frame 100 is absent at 260, and an unsaved-changes modal is visible. This exposed a separate test observation-output defect, not an established decoder failure. |
 
-The new fixture picker stall remains unresolved: the retained state cannot
-separate pending enumeration, unprocessed completion or stopped publication.
+At the end of that earlier batch the fixture picker stall remained unresolved;
+the later diagnosis and repair above supersede that status. The original state
+alone could not distinguish enumeration, completion or publication failure.
 Its CDB error blocks had zero hits, no dump was captured, and 4219 CLR
 first-chance notifications are retained as possible timing perturbation.
 The full batch summaries are in `build-dir/artifacts/bounded-reproduction-20261027/`;
@@ -39,7 +184,7 @@ Introducing commit: `2471fe711d`. Exact source/binary identity, raw results,
 full-C++ skips, the failure-chain evidence limit and the exhausted **1/1**
 allowance are recorded in the [video follow-up](gacui-video-leftovers.md#integrated-repair-acceptance-2026-10-27).
 
-This repair does not close A1, the old save timeout, 1175, the new fixture picker
+That observer-only repair did not close A1, the old save timeout, 1175, the new fixture picker
 stall or the original VIDEO-002 report. wx-like remains deferred, not implemented.
 The earlier acceptance below retains its original version binding and is not a
 claim that those earlier tests were rerun after this observation-only repair.

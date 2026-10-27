@@ -60,6 +60,122 @@ function(aegisub_prepare_gacui_windows_extents source output)
     configure_file("${template}" "${output}" COPYONLY)
 endfunction()
 
+function(aegisub_prepare_gacui_windows_paths source output)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+    file(READ "${source}" _gacui_patched)
+    string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
+    string(SHA256 source_sha256 "${_gacui_patched}")
+    if(NOT source_sha256 STREQUAL "7b607bbe25b207a5a0f91affe8ae5616484005acb67d5862516c7122b59475e8")
+        message(FATAL_ERROR
+            "The pinned VlppOS Windows source fingerprint changed; review the path adaptation before updating the runtime")
+    endif()
+
+    set(before [=[
+				if (fullPath != L"")
+				{
+					if (fullPath.Length() < 2 || fullPath[1] != L':')
+					{
+						wchar_t buffer[MAX_PATH + 1] = { 0 };
+						auto result = GetCurrentDirectory(sizeof(buffer) / sizeof(*buffer), buffer);
+						if (result > MAX_PATH + 1 || result == 0)
+						{
+							throw ArgumentException(L"Failed to call GetCurrentDirectory.", L"vl::filesystem::FilePath::Initialize", L"");
+						}
+						fullPath = WString(buffer) + L"\\" + fullPath;
+					}
+					{
+						wchar_t buffer[MAX_PATH + 1] = { 0 };
+						if (fullPath.Length() == 2 && fullPath[1] == L':')
+						{
+							fullPath += L"\\";
+						}
+						auto result = GetFullPathName(fullPath.Buffer(), sizeof(buffer) / sizeof(*buffer), buffer, NULL);
+						if (result > MAX_PATH + 1 || result == 0)
+						{
+							throw ArgumentException(L"The path is illegal.", L"vl::filesystem::FilePath::FilePath", L"_filePath");
+						}
+
+						{
+							wchar_t shortPath[MAX_PATH + 1];
+							wchar_t longPath[MAX_PATH + 1];
+							if (GetShortPathName(buffer, shortPath, MAX_PATH) > 0)
+							{
+								if (GetLongPathName(shortPath, longPath, MAX_PATH) > 0)
+								{
+									memcpy(buffer, longPath, sizeof(buffer));
+								}
+							}
+						}
+						fullPath = buffer;
+					}
+				}
+]=])
+    set(after [=[
+				if (fullPath != L"")
+				{
+					if (fullPath.Length() < 2 || fullPath[1] != L':')
+					{
+						auto bufferSize = GetCurrentDirectory(0, nullptr);
+						Array<wchar_t> buffer(bufferSize);
+						auto result = bufferSize ? GetCurrentDirectory(bufferSize, &buffer[0]) : 0;
+						if (result == 0 || result >= bufferSize)
+						{
+							throw ArgumentException(L"Failed to call GetCurrentDirectory.", L"vl::filesystem::FilePath::Initialize", L"");
+						}
+						fullPath = WString::CopyFrom(&buffer[0], result) + L"\\" + fullPath;
+					}
+					{
+						if (fullPath.Length() == 2 && fullPath[1] == L':')
+						{
+							fullPath += L"\\";
+						}
+						auto bufferSize = GetFullPathName(fullPath.Buffer(), 0, nullptr, nullptr);
+						Array<wchar_t> buffer(bufferSize);
+						auto result = bufferSize ? GetFullPathName(fullPath.Buffer(), bufferSize, &buffer[0], nullptr) : 0;
+						if (result == 0 || result >= bufferSize)
+						{
+							throw ArgumentException(L"The path is illegal.", L"vl::filesystem::FilePath::FilePath", L"_filePath");
+						}
+						fullPath = WString::CopyFrom(&buffer[0], result);
+
+						auto shortSize = GetShortPathName(fullPath.Buffer(), nullptr, 0);
+						if (shortSize > 0)
+						{
+							Array<wchar_t> shortPath(shortSize);
+							auto shortLength = GetShortPathName(fullPath.Buffer(), &shortPath[0], shortSize);
+							if (shortLength >= shortSize)
+							{
+								throw ArgumentException(L"Failed to call GetShortPathName.", L"vl::filesystem::FilePath::Initialize", L"");
+							}
+							if (shortLength > 0)
+							{
+								auto longSize = GetLongPathName(&shortPath[0], nullptr, 0);
+								if (longSize > 0)
+								{
+									Array<wchar_t> longPath(longSize);
+									auto longLength = GetLongPathName(&shortPath[0], &longPath[0], longSize);
+									if (longLength >= longSize)
+									{
+										throw ArgumentException(L"Failed to call GetLongPathName.", L"vl::filesystem::FilePath::Initialize", L"");
+									}
+									if (longLength > 0)
+									{
+										fullPath = WString::CopyFrom(&longPath[0], longLength);
+									}
+								}
+							}
+						}
+					}
+				}
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+    get_filename_component(output_directory "${output}" DIRECTORY)
+    file(MAKE_DIRECTORY "${output_directory}")
+    set(template "${output}.in")
+    file(WRITE "${template}" "${_gacui_patched}")
+    configure_file("${template}" "${output}" COPYONLY)
+endfunction()
+
 function(aegisub_prepare_gacui_async_delay source output)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
     file(READ "${source}" _gacui_patched)

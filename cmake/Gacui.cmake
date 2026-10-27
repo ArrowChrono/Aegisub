@@ -19,8 +19,10 @@ set(_gacui_import "${_gacui_source}/Import")
 include("${CMAKE_CURRENT_LIST_DIR}/GacuiAsyncDelay.cmake")
 set(_gacui_runtime_source "${PROJECT_BINARY_DIR}/gacui-patched/GacUI.cpp")
 set(_gacui_windows_source "${PROJECT_BINARY_DIR}/gacui-patched/GacUI.Windows.cpp")
+set(_gacui_windows_paths_source "${PROJECT_BINARY_DIR}/gacui-patched/VlppOS.Windows.cpp")
 aegisub_prepare_gacui_async_delay("${_gacui_import}/GacUI.cpp" "${_gacui_runtime_source}")
 aegisub_prepare_gacui_windows_extents("${_gacui_import}/GacUI.Windows.cpp" "${_gacui_windows_source}")
+aegisub_prepare_gacui_windows_paths("${_gacui_import}/VlppOS.Windows.cpp" "${_gacui_windows_paths_source}")
 # The released UIA provider relies on SDK min/max macros despite our global
 # NOMINMAX: https://github.com/vczh-libraries/Release/releases/tag/1.5.0.0
 set_source_files_properties("${_gacui_windows_source}" PROPERTIES
@@ -29,7 +31,7 @@ add_library(aegisub_gacui_runtime STATIC
     "${_gacui_import}/Vlpp.cpp"
     "${_gacui_import}/Vlpp.Windows.cpp"
     "${_gacui_import}/VlppOS.cpp"
-    "${_gacui_import}/VlppOS.Windows.cpp"
+    "${_gacui_windows_paths_source}"
     "${_gacui_import}/VlppRegex.cpp"
     "${_gacui_import}/VlppReflection.cpp"
     "${_gacui_import}/VlppGlrParser.cpp"
@@ -58,3 +60,4 @@ unset(_gacui_import)
 unset(_gacui_source)
 unset(_gacui_runtime_source)
 unset(_gacui_windows_source)
+unset(_gacui_windows_paths_source)
