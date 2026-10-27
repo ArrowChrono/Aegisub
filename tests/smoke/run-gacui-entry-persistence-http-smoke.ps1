@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[switch]$IntegratedCommands,[switch]$CalltipWorkflow,[switch]$CalltipIntegration,[switch]$InlineSpellingWorkflow,[switch]$InlineSpellingIntegration,[switch]$InlineThesaurusWorkflow,[switch]$InlineThesaurusIntegration,[switch]$BlockMoveWorkflow,[switch]$BlockMoveIntegration,[switch]$NumericStepWorkflow,[switch]$NumericStepIntegration,[ValidateSet('','settings','underline','composition','recovery','recovery-composition')][string]$EndpointBatch='',[switch]$VideoLeftoversWorkflow,[switch]$Video02Workflow,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[switch]$IntegratedCommands,[switch]$CalltipWorkflow,[switch]$CalltipIntegration,[switch]$InlineSpellingWorkflow,[switch]$InlineSpellingIntegration,[switch]$InlineThesaurusWorkflow,[switch]$InlineThesaurusIntegration,[switch]$BlockMoveWorkflow,[switch]$BlockMoveIntegration,[switch]$NumericStepWorkflow,[switch]$NumericStepIntegration,[ValidateSet('','settings','underline','composition','recovery','recovery-composition')][string]$EndpointBatch='',[switch]$VideoLeftoversWorkflow,[switch]$Video02Workflow,[switch]$PickerReadinessDiagnostic,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 if($EndpointBatch) {
     if($NumericStepWorkflow -or $NumericStepIntegration) {throw 'EndpointBatch owns its numeric helper selection; do not combine workflow selectors.'}
@@ -13,6 +13,7 @@ if($InlineThesaurusIntegration -and !$InlineThesaurusWorkflow){throw 'InlineThes
 if($BlockMoveIntegration -and !$BlockMoveWorkflow){throw 'BlockMoveIntegration requires the focused block move workflow.'}
 if($NumericStepIntegration -and !$NumericStepWorkflow){throw 'NumericStepIntegration requires the focused numeric-step workflow.'}
 if(($CalltipWorkflow -or $InlineSpellingWorkflow -or $InlineThesaurusWorkflow -or $BlockMoveWorkflow -or $NumericStepWorkflow) -and ($FailureDebugger -or $env:AEGISUB_GRID_FAILURE_CDB)){throw 'Inline assistance workflows have no native debugger authorization.'}
+if($PickerReadinessDiagnostic -and !$Video02Workflow){throw 'Picker readiness diagnostic requires VIDEO-02 setup.'}
 if($Video02Workflow -and $env:AEGISUB_GRID_FAILURE_CDB){throw 'VIDEO-02 requires the explicit failure debugger; its legacy collector is not permitted.'}
 $repo=(Get-Location).Path
 if(!(Test-Path -LiteralPath 'CMakeLists.txt')) {throw 'Run from the repository root.'}
@@ -477,6 +478,7 @@ if(!$Worker) {
     if($FailureDebugger) {$start.ArgumentList.Add('-FailureDebugger');$start.ArgumentList.Add($FailureDebugger)}
     if($VideoLeftoversWorkflow) {$start.ArgumentList.Add('-VideoLeftoversWorkflow')}
     if($Video02Workflow) {$start.ArgumentList.Add('-Video02Workflow')}
+    if($PickerReadinessDiagnostic) {$start.ArgumentList.Add('-PickerReadinessDiagnostic')}
     if($GeneralMru) {$start.ArgumentList.Add('-GeneralMru')}
     if($GeneralUndo) {$start.ArgumentList.Add('-GeneralUndo')}
     if($GeneralSaveUi) {$start.ArgumentList.Add('-GeneralSaveUi')}
@@ -557,6 +559,7 @@ if(!$Worker) {
     $report=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
     if($Video02Workflow) {
         . (Join-Path $repo 'tests/smoke/gacui_entry_video02_http_scenario.ps1')
+        if($PickerReadinessDiagnostic){Assert-PickerReadinessDiagnosticReport $report $RunDirectory;return}
         Assert-Video02Report $report $RunDirectory
     }
     if($VideoLeftoversWorkflow) {

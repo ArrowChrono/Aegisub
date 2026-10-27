@@ -597,19 +597,30 @@ function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$
     if($editedCancel -or $ConfirmOverwrite) {$main=Entry-Window (Entry-Tree);$mainHandle=$session.ValidateEntryWindow($main.windowId)}
     if($Audio){Entry-Menu 'Audio' 'Open audio...'} elseif($AudioClip){Entry-Menu 'Audio' 'Create audio clip'} elseif($Keyframes){Entry-Menu 'Video' 'Open Keyframes...'} elseif($Charset) {if($CharsetMenu){Entry-Menu 'File' 'Open Subtitles with Charset...'}else{Entry-Key 'Ctrl+Shift+O'}} elseif($SaveAs) {Entry-Menu 'File' 'Save Subtitles as...'} elseif($Timecodes) {Entry-Menu 'Video' 'Open Timecodes File...'} elseif($Video) {Entry-Menu 'Video' 'Open Video...'} else {Entry-Key 'Ctrl+O'}
     $deadline=[Diagnostics.Stopwatch]::StartNew();$shell=$null
-    do {
-        Check-Process
-        $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
-        $dialogs=@($tops | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Visible -and $_.Enabled})
-        if($dialogs.Count -eq 1) {
-            $owners=@($tops | Where-Object {$_.Handle -eq $dialogs[0].Owner -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and !$_.Enabled})
-            $children=@([AttachmentShellInput]::Children($dialogs[0].Handle))
-            $edits=@($children | Where-Object {$_.Class -ceq 'Edit' -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Enabled})
-            $buttons=@($children | Where-Object {$_.Class -ceq 'Button' -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Enabled -and $_.Id -eq $(if($Cancel){2}else{1})})
-            if($owners.Count -eq 1 -and $edits.Count -eq 1 -and $buttons.Count -eq 1) {$shell=@{dialog=$dialogs[0];owner=$owners[0];edit=$edits[0];button=$buttons[0]};break}
+    $pickerTimeline=if($Video02Workflow){,[Collections.Generic.List[object]]::new()}else{$null}
+    $pickerFailure=$null
+    try {
+        do {
+            Check-Process
+            $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle))
+            if($null -ne $pickerTimeline){$pickerTimeline.Add([ordered]@{elapsed_ms=$deadline.ElapsedMilliseconds;windows=@($tops|Where-Object ProcessId -EQ $session.Process.Id)})}
+            $dialogs=@($tops | Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Class -ceq '#32770' -and $_.Visible -and $_.Enabled})
+            if($dialogs.Count -eq 1) {
+                $owners=@($tops | Where-Object {$_.Handle -eq $dialogs[0].Owner -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and !$_.Enabled})
+                $children=@([AttachmentShellInput]::Children($dialogs[0].Handle))
+                $edits=@($children | Where-Object {$_.Class -ceq 'Edit' -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Enabled})
+                $buttons=@($children | Where-Object {$_.Class -ceq 'Button' -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Enabled -and $_.Id -eq $(if($Cancel){2}else{1})})
+                if($owners.Count -eq 1 -and $edits.Count -eq 1 -and $buttons.Count -eq 1) {$shell=@{dialog=$dialogs[0];owner=$owners[0];edit=$edits[0];button=$buttons[0]};break}
+            }
+            Start-Sleep -Milliseconds 40
+        } while($deadline.Elapsed.TotalSeconds -lt 5)
+    } catch {$pickerFailure=$_;throw}
+    finally {
+        if($null -ne $pickerTimeline) {
+            try {ConvertTo-Json -InputObject $pickerTimeline.ToArray() -Depth 7|Set-Content (Join-Path $outputPath ('picker-timeline-'+$sequence+'.json')) -Encoding utf8NoBOM}
+            catch {if(!$pickerFailure){throw};$result.picker_timeline_error=$_.Exception.Message}
         }
-        Start-Sleep -Milliseconds 40
-    } while($deadline.Elapsed.TotalSeconds -lt 5)
+    }
     if(!$shell) {
         $tops | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath 'unexpected-picker.json') -Encoding utf8NoBOM
         throw 'A unique real file picker on the owned desktop was not observed.'

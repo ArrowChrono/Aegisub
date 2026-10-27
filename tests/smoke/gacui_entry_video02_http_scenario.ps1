@@ -327,6 +327,12 @@ function Video02-Run {
     $events=@("Dialogue: 2,0:00:00.40,$sourceEndText,Default,Actor Ω,12,23,34,fx,{\pos(-1000,-1000)}VIDEO-02 café 日本語",'Dialogue: 1,0:00:00.80,0:00:01.60,Note,Second,4,5,6,,{\pos(-1000,-1000)}Second retained line','Comment: 0,0:00:01.20,0:00:02.00,Default,Comment,0,0,0,,Retained comment Ω','Dialogue: 0,0:00:02.00,0:00:03.00,Default,Fourth,7,8,9,,{\pos(-1000,-1000)}Fourth retained line')
     $document=Join-Path $outputPath 'video02-owner.ass';[IO.File]::WriteAllText($document,$header+"`n"+($events -join "`n")+"`n",[Text.UTF8Encoding]::new($false));$sourceBytes=[Convert]::ToBase64String([IO.File]::ReadAllBytes($document));Copy-Item -LiteralPath $document -Destination (Join-Path $outputPath 'video02-initial.ass')
     Entry-Picker $document;$bound=Grid-WaitDocumentBinding 'video02-document' $document 4;Grid-Content $bound $events 0 @(0)
+    if($PickerReadinessDiagnostic) {
+        $result.scenario='real-entry-picker-readiness-diagnostic';$result.acceptance_status='diagnostic_only'
+        $result.picker_readiness=[ordered]@{source_media_loaded=$true;document_rows=$bound.state.grid.total_rows;document_modified=$bound.state.document.modified;binding_checkpoint=('grid-'+$bound.state.sequence+'-video02-document.json')}
+        Entry-Stop
+        $result.assertions=@('VideoAudioSubtitlePickersReadyAndDocumentBound');return
+    }
     $script:gridIdentity=@{instance=$bound.state.grid.instance;hwnd=$bound.state.hwnd;window=$bound.state.window_id}
     Video02-ReplaceBody '{\pos(-1000,-1000)}Unsaved history café 日本語 Ω'
     $edited=Video02-Wait 'body-history' {param($s) $s.document.modified -and $s.document.can_undo -and $s.grid.fields.body.text -ceq '{\pos(-1000,-1000)}Unsaved history café 日本語 Ω'}
@@ -448,4 +454,28 @@ function Assert-Video02Report($Report,[string]$Directory) {
            (Video02-Version $state.video.accepted_version) -cne (Video02-Version $state.video.uploaded_version) -or (Video02-Version $state.video.accepted_version) -cne (Video02-Version $state.video.drawn_version)) {throw 'VIDEO-02 retained checkpoint lost its current source/frame/tuple/revision identity.'}
         Video02-Pixels $state $checkpoint.expected_frame $Directory
     }
+}
+
+function Assert-PickerReadinessDiagnosticReport($Report,[string]$Directory) {
+    $timelines=@(Get-ChildItem -LiteralPath $Directory -Filter 'picker-timeline-*.json')
+    if($Report.scenario -cne 'real-entry-picker-readiness-diagnostic' -or $Report.acceptance_status -cne 'diagnostic_only' -or
+       $Report.status -cne 'passed' -or !$Report.normal_exit -or $Report.launches.Count -ne 1 -or $Report.launches[0].exit_code -ne 0 -or
+       $Report.business_elapsed_ms -ge 180000 -or $Report.cleanup_elapsed_ms -ge 15000 -or $Report.failures.Count -or
+       ($Report.assertions -join ',') -cne 'VideoAudioSubtitlePickersReadyAndDocumentBound' -or $timelines.Count -ne 3) {throw 'Picker readiness diagnostic lacks bounded setup and normal-exit evidence.'}
+    $checkpoint=$Report.picker_readiness.binding_checkpoint
+    if([IO.Path]::GetFileName($checkpoint) -cne $checkpoint){throw 'Picker checkpoint escaped its run directory.'}
+    $state=Get-Content (Join-Path $Directory $checkpoint) -Raw|ConvertFrom-Json
+    if(!$state.success -or $state.document.loading -or $state.document.modified -or $state.grid.total_rows -ne 4 -or
+       $state.process_id -ne $Report.launches[0].process_id -or [IO.Path]::GetFileName($state.document.path) -cne 'video02-owner.ass' -or
+       !$state.video.loaded -or $state.video.opening -or !$state.audio.loaded -or $state.audio.opening) {throw 'Picker setup lacks completed media and original four-row document binding.'}
+    $titles=@()
+    foreach($file in $timelines) {
+        $samples=@(Get-Content -LiteralPath $file.FullName -Raw|ConvertFrom-Json)
+        $last=$samples[-1];$ready=@($last.windows|Where-Object {$_.Class -ceq '#32770' -and $_.Visible -and $_.Enabled})
+        if($ready.Count -ne 1 -or $last.elapsed_ms -ge 5000){throw 'Picker timeline does not end in unique readiness within five seconds.'}
+        $owners=@($last.windows|Where-Object {$_.Handle -eq $ready[0].Owner -and $_.Handle -eq $state.hwnd -and $_.ProcessId -eq $state.process_id -and $_.Visible -and !$_.Enabled})
+        if($ready[0].ProcessId -ne $state.process_id -or $owners.Count -ne 1){throw 'Picker readiness timeline lost the original disabled main owner.'}
+        $titles+=$ready[0].Text
+    }
+    if(($titles|Sort-Object) -join '|' -cne 'Open ASS / SSA / SRT / TTXT / TXT / MicroDVD / Matroska subtitles|Open audio|Open video'){throw 'Picker readiness diagnostic omitted a setup route.'}
 }

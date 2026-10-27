@@ -349,3 +349,44 @@ continuation. The full unit/build/tidy results above remain tied to those inputs
 failure-time native evidence if it reappears under a newly authorized diagnostic.
 Do not treat that unknown as fixed, infer wx-like parity, or close unrelated
 historical video reports because this selected workflow passed.
+
+### Retained run-09 picker investigation
+
+A separate allowance of five invocations was consumed without resetting any
+previous ledger. Each retained the 180-second business, 15-second cleanup,
+200-second supervisor, 205-second outer and three-second HTTP limits. Failure
+collection remained bounded to eight seconds inside cleanup, using only the
+owned process and preserving its stacks and ordinary minidump.
+
+| Invocation | Result | Subtitle picker readiness |
+| --- | --- | --- |
+| 1 | Setup completed; failed the B2 first-press active/audio-owner gate; stacks and dump captured | 303 ms |
+| 2 | Setup completed; failed the same B2 gate; stacks and dump captured | 288 ms |
+| 3 | Picker-only diagnostic completed with normal exit0 | 319 ms |
+| 4 | Picker-only diagnostic completed with normal exit0 | 260 ms |
+| 5 | Picker-only diagnostic completed with normal exit0 | 284 ms |
+
+`-Video02Workflow -PickerReadinessDiagnostic` runs the unchanged video, audio
+and subtitle setup, verifies the original four-row document binding, and closes
+normally before B1. Its report is explicitly `diagnostic_only`, not VIDEO-02
+acceptance. The full B1–B7 assertions remain unchanged. VIDEO-02 picker calls
+retain owned top-window visibility/enabled/owner samples throughout the original
+five-second readiness wait; hidden dialogs are still ineligible. The separate
+report validator checks the three real picker routes, completed media/document
+binding and normal owned exit. Offline checks reject a full-acceptance claim,
+nonzero exit and missing setup assertion; the existing run-12 full report still
+passes its unchanged validator. Revalidating that report is not a new GUI run.
+
+Source tracing establishes a synchronous file-dialog chain:
+`FileDialogService::RequestOpenFile` → `SelectFiles` → main-thread `Invoke`
+(or synchronous `MainInvoke` from another thread) → GacUI `ShowFileDialog` →
+Win32 `GetOpenFileName`. Native selection returns before document loading and
+editor binding complete. This does not establish a lost asynchronous callback.
+The service was introduced by `b1777b5a3`, but that historical origin is not
+evidence that the commit introduced the hidden-picker failure.
+
+Run-09 was not reproduced in this allowance. Its root cause and introducing
+commit remain unknown; no speculative product fix was made. The two new B2
+failures remain failures and their dumps cannot explain the old picker stall.
+Future investigation still requires a newly authorized failure-time capture of
+that specific stall. wx-like behavior remains deferred.
