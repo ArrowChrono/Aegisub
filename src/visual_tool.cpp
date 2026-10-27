@@ -779,22 +779,10 @@ bool VisualToolBase::GetLineMove(AssDialogue *diag, Vector2D& p1, Vector2D& p2, 
 }
 
 void VisualToolBase::GetLineRotation(AssDialogue *diag, float& rx, float& ry, float& rz) {
-	rx = ry = rz = 0.f;
-
-	auto core = c->GetCore();
-	if (AssStyle *style = core.ass->GetStyle(diag->Style))
-		rz = style->angle;
-
-	auto blocks = diag->ParseTags();
-
-	if (param_vec tag = find_tag(blocks, "\\frx"))
-		rx = tag->front().Get(rx);
-	if (param_vec tag = find_tag(blocks, "\\fry"))
-		ry = tag->front().Get(ry);
-	if (param_vec tag = find_tag(blocks, "\\frz"))
-		rz = tag->front().Get(rz);
-	else if ((tag = find_tag(blocks, "\\fr")))
-		rz = tag->front().Get(rz);
+	auto const line = aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res);
+	rx = line.rotation_x;
+	ry = line.rotation_y;
+	rz = line.rotation_z;
 }
 
 void VisualToolBase::GetLineShear(AssDialogue *diag, float& fax, float& fay) {
@@ -809,22 +797,7 @@ void VisualToolBase::GetLineShear(AssDialogue *diag, float& fax, float& fay) {
 }
 
 void VisualToolBase::GetLineScale(AssDialogue *diag, Vector2D &scale) {
-	float x = 100.f, y = 100.f;
-
-	auto core = c->GetCore();
-	if (AssStyle *style = core.ass->GetStyle(diag->Style)) {
-		x = style->scalex;
-		y = style->scaley;
-	}
-
-	auto blocks = diag->ParseTags();
-
-	if (param_vec tag = find_tag(blocks, "\\fscx"))
-		x = tag->front().Get(x);
-	if (param_vec tag = find_tag(blocks, "\\fscy"))
-		y = tag->front().Get(y);
-
-	scale = Vector2D(x, y);
+	scale = aegisub::visual_edit::ReadLine(*diag, c->GetCore().ass->GetStyle(diag->Style), script_res).scale;
 }
 
 void VisualToolBase::GetLineClip(AssDialogue *diag, Vector2D& p1, Vector2D& p2, bool& inverse) {

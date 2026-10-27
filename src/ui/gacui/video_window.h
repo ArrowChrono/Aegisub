@@ -70,10 +70,10 @@ struct VideoPanelView {
 	vl::presentation::controls::GuiSinglelineTextBox *zoom_editor = nullptr;
 	vl::presentation::controls::GuiCustomControl *display = nullptr;
 	VideoScrollContainer *image_scroll = nullptr;
-	std::array<vl::presentation::controls::GuiSelectableButton *, 3> visual_tools{};
+	std::array<vl::presentation::controls::GuiSelectableButton *, 5> visual_tools{};
 	vl::presentation::controls::GuiSelectableButton *visual_move = nullptr;
-	std::array<vl::presentation::elements::GuiImageFrameElement *, 4> visual_images{};
-	std::array<vl::presentation::controls::GuiLabel *, 4> visual_labels{};
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 6> visual_images{};
+	std::array<vl::presentation::controls::GuiLabel *, 6> visual_labels{};
 	std::array<vl::presentation::controls::GuiButton *, 9> buttons{};
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 5> images{};
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
@@ -291,6 +291,7 @@ class VideoWindow {
 	void FinishVisualInteraction();
 	[[nodiscard]] bool IsVisualSelectionUpdate() const;
 	[[nodiscard]] bool DebugVisualInteractionPending() const;
+	[[nodiscard]] VideoVisualInteractionSnapshot DebugVisualInteractionSnapshot() const noexcept;
 	void SetScriptPathCallback(std::function<agi::fs::path()> callback) { script_path = std::move(callback); }
 	// Arms a one-shot colour sample on the display. The pane owns the pointer
 	// while the pick waits: it takes the focus that answers Escape, shows a

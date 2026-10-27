@@ -22,6 +22,19 @@
 
 namespace aegisub::gacui {
 
+namespace {
+visual_edit::Mode ControllerMode(VideoVisualTool mode) {
+	switch (mode) {
+		case VideoVisualTool::Drag: return visual_edit::Mode::Drag;
+		case VideoVisualTool::RectClip: return visual_edit::Mode::RectClip;
+		case VideoVisualTool::RotateZ: return visual_edit::Mode::RotateZ;
+		case VideoVisualTool::Scale: return visual_edit::Mode::Scale;
+		case VideoVisualTool::None: break;
+	}
+	throw std::logic_error("No controller for the inactive visual tool");
+}
+}
+
 VideoVisualTools::VideoVisualTools(VideoWindow& video, SubtitleDocument& document)
 	: video(video), document(document), revision(document.Revision()) {
 	auto timers = GetUiTimerHost();
@@ -65,9 +78,18 @@ visual_edit::Viewport VideoVisualTools::CurrentViewport() const {
 	auto const area = video.display->GetCachedClientArea();
 	float const sx = surface.width > 0 ? static_cast<float>(area.Width()) / surface.width : 1.0f;
 	float const sy = surface.height > 0 ? static_cast<float>(area.Height()) / surface.height : 1.0f;
+	int layout_width = 0, layout_height = 0;
+	if (auto file = document.ReadOnlyFile())
+		file->GetLayoutResolution(layout_width, layout_height);
+	if (layout_width <= 0 || layout_height <= 0) {
+		layout_width = video.Snapshot().width;
+		layout_height = video.Snapshot().height;
+	}
+	Vector2D const layout_size = layout_width > 0 && layout_height > 0 ? Vector2D(layout_width, layout_height) : Vector2D(video.script_width, video.script_height);
 	return {.video_position = {surface.viewport.x * sx, (surface.height - surface.viewport.y - surface.viewport.height) * sy},
 			.video_size = {std::max(1.0f, surface.viewport.width * sx), std::max(1.0f, surface.viewport.height * sy)},
-			.script_size = {video.script_width, video.script_height}};
+			.script_size = {video.script_width, video.script_height},
+			.layout_size = layout_size};
 }
 
 void VideoVisualTools::Synchronize() {
@@ -171,7 +193,7 @@ void VideoVisualTools::SetMode(VideoVisualTool value) {
 		return;
 	Finish();
 	mode = value;
-	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(mode == VideoVisualTool::Drag ? visual_edit::Mode::Drag : visual_edit::Mode::RectClip);
+	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
 	line_ids.clear();
 	presentation.Reset();
 	displayed.reset();
@@ -283,11 +305,15 @@ void VideoVisualTools::ApplyResult(visual_edit::Result const& result) {
 		RefreshToolbar();
 }
 
+VideoVisualInteractionSnapshot VideoVisualTools::DebugInteractionSnapshot() const noexcept {
+	return {.controller_interacting = controller && controller->IsInteracting(), .captured = captured, .interaction_id = presentation.InteractionId()};
+}
+
 void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args) {
 	if (presentation_failed || !controller || !video.Snapshot().loaded || video.Snapshot().opening || !video.Snapshot().subtitles_ready || video.playback_active || video.IsDialogOpen())
 		return;
 	Tick(false, phase != visual_edit::PointerPhase::Release);
-	if ((phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) && (!CanEdit() || !presentation.Matches(displayed)))
+	if ((phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) && (!CanEdit() || (!controller->IsInteracting() && presentation.IsActive()) || !presentation.Matches(displayed)))
 		return;
 	ApplyResult(controller->Pointer({.phase = phase, .position = {static_cast<float>(args.x), static_cast<float>(args.y)}, .left_down = args.left, .shift = args.shift, .control = args.ctrl, .alt = args.alt}, displayed.get()));
 	args.handled = true;
@@ -323,7 +349,9 @@ void VideoVisualTools::Finish() {
 	auto reset = agi::make_scope_exit([this] { own_change = false; });
 	bool const changed = !controller->DraftChanges().empty();
 	if (changed && (!CanEdit() || !document.ApplyVisualEdit(revision, controller->DraftChanges(),
-															(mode == VideoVisualTool::Drag ? _("positioning") : _("Clip"))))) {
+															(mode == VideoVisualTool::Drag ? _("positioning") : mode == VideoVisualTool::RectClip ? _("Clip")
+																											: mode == VideoVisualTool::RotateZ    ? _("Rotate Z")
+																																				  : _("Scale"))))) {
 		video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
 																  .visual_interaction_id = presentation.InteractionId(),
 																  .force_current_frame_render = true,
@@ -388,7 +416,7 @@ void VideoVisualTools::PresentationFailed() {
 	displayed.reset();
 	presentation.Reset();
 	video.surface->SetVisualToolSnapshot({});
-	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(mode == VideoVisualTool::Drag ? visual_edit::Mode::Drag : visual_edit::Mode::RectClip);
+	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
 	Synchronize();
 	RefreshToolbar();
 }
@@ -433,7 +461,7 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 			Finish();
 	}
 	auto const current = CurrentViewport();
-	if (controller && (current.video_position != viewport.video_position || current.video_size != viewport.video_size || current.script_size != viewport.script_size)) {
+	if (controller && (current.video_position != viewport.video_position || current.video_size != viewport.video_size || current.script_size != viewport.script_size || current.layout_size != viewport.layout_size)) {
 		Finish();
 		viewport = current;
 		controller->SetViewport(viewport);
@@ -472,7 +500,7 @@ void VideoVisualTools::RefreshToolbar() {
 		button->SetVisible(mode == VideoVisualTool::Drag);
 		bool const has_move = controller && controller->ActiveLineHasMove();
 		if (button->GetSelected() != has_move)
-			SetBitmapImage(*video.panel.visual_images[3], has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move), 16);
+			SetBitmapImage(*video.panel.visual_images[5], has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move), 16);
 		button->SetEnabled(mode == VideoVisualTool::Drag && controller && controller->ActiveLine().has_value() && video.Snapshot().subtitles_ready && CanEdit() && !presentation.IsActive() && presentation.Matches(displayed));
 		button->SetSelected(has_move);
 	}

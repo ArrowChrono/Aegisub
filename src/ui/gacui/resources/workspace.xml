@@ -1125,6 +1125,28 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                     </ToolstripButton>
                                   </ez:Top>
                                   <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualRotateZ" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoVisualImage3" Stretch="true" Enabled-bind="videoVisualRotateZ.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl>
+                                        <Label ref.Name="videoVisualLabel3"/>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualScale" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoVisualImage4" Stretch="true" Enabled-bind="videoVisualScale.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl>
+                                        <Label ref.Name="videoVisualLabel4"/>
+                                      </att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
                                     <ToolstripButton ref.Name="videoVisualClip" AutoSelection="false" Enabled="false">
                                       <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
                                       <att.ContainerComposition-set>
@@ -1139,10 +1161,10 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                     <ToolstripButton ref.Name="videoVisualMove" AutoSelection="false" Enabled="false" Visible="false">
                                       <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
                                       <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage3" Stretch="true" Enabled-bind="videoVisualMove.VisuallyEnabled"/>
+                                        <ImageFrame ref.Name="videoVisualImage5" Stretch="true" Enabled-bind="videoVisualMove.VisuallyEnabled"/>
                                       </att.ContainerComposition-set>
                                       <att.TooltipControl>
-                                        <Label ref.Name="videoVisualLabel3"/>
+                                        <Label ref.Name="videoVisualLabel5"/>
                                       </att.TooltipControl>
                                     </ToolstripButton>
                                   </ez:Bottom>

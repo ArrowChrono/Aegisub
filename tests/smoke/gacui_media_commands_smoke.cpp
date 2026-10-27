@@ -5362,8 +5362,10 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	auto map = hotkeys->GetHotkeyMap();
 	map.emplace("video/tool/drag", agi::hotkey::Combo("GacUI", "video/tool/drag", "F6"));
 	map.emplace("video/tool/clip", agi::hotkey::Combo("GacUI", "video/tool/clip", "F7"));
+	map.emplace("video/tool/rotate/z", agi::hotkey::Combo("GacUI", "video/tool/rotate/z", "F8"));
+	map.emplace("video/tool/scale", agi::hotkey::Combo("GacUI", "video/tool/scale", "F9"));
 	hotkeys->SetHotkeyMap(map);
-	for (auto const *name : {"video/tool/drag", "video/tool/clip"})
+	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/scale"})
 		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled, "Visual command is missing or enabled without video");
 	Require(!Commands().QueryCommand("video/tool/cross").exists && !Commands().Execute("video/tool/cross"), "Cross acquired an unproven None mapping");
 	OpenVideo(deadline);
@@ -5375,7 +5377,9 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	auto verify = [&](VideoVisualTool mode) {
 		Require(Video().GetVisualTool() == mode && panel.visual_tools.at(static_cast<std::size_t>(mode))->GetSelected() &&
 					Commands().QueryCommand("video/tool/drag").checked == (mode == VideoVisualTool::Drag) &&
-					Commands().QueryCommand("video/tool/clip").checked == (mode == VideoVisualTool::RectClip) && Clock::now() < deadline,
+					Commands().QueryCommand("video/tool/clip").checked == (mode == VideoVisualTool::RectClip) &&
+					Commands().QueryCommand("video/tool/rotate/z").checked == (mode == VideoVisualTool::RotateZ) &&
+					Commands().QueryCommand("video/tool/scale").checked == (mode == VideoVisualTool::Scale) && Clock::now() < deadline,
 				"Visual command radio query and actual rail disagree with their existing tool owner");
 	};
 	Draft();
@@ -5383,17 +5387,26 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Key(L"!KeyPress:F6");
 	verify(VideoVisualTool::Drag);
 	CheckDraft(draft_state);
+	Key(L"!KeyPress:F8");
+	verify(VideoVisualTool::RotateZ);
+	CheckDraft(draft_state);
+	Key(L"!KeyPress:F9");
+	verify(VideoVisualTool::Scale);
+	CheckDraft(draft_state);
 	Key(L"!KeyPress:F7");
 	verify(VideoVisualTool::RectClip);
 	CheckDraft(draft_state);
 	HttpCommand("app/display/subs");
-	Require(!Commands().QueryCommand("video/tool/drag").enabled && Commands().Execute("video/tool/drag"), "Hidden video permitted visual tool selection");
+	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/scale"})
+		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Hidden video permitted visual tool selection");
 	verify(VideoVisualTool::RectClip);
 	HttpCommand("app/display/video_subs");
 	EditorLeaf("edit/line/paste/over");
 	auto *modal = Editor().GetPasteOverDialog();
 	Require(modal && modal->IsOpen() && !Commands().QueryCommand("video/tool/drag").enabled && Commands().Execute("video/tool/drag"),
 			"Visual command bypassed its editor modal authority");
+	for (auto const *name : {"video/tool/rotate/z", "video/tool/scale"})
+		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Transform command bypassed its editor modal authority");
 	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
 	DrainClose(*modal->GetWindow());
 	queue.Flush();
@@ -5489,9 +5502,78 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Require(document.ActiveText() == original_text, "Tool-switch preview did not commit exactly one undo transaction");
 	EditorLeaf("edit/redo");
 	Require(document.ActiveText() == changed_text, "Tool-switch preview did not retain its exact redo value");
+	auto transform_hold = [&](VideoVisualTool mode, wchar_t const *key, GuiWindow& owner, char const *artifact) {
+		HttpInput(owner, key);
+		verify(mode);
+		until([&] {
+			auto const surface = Video().DebugSurfaceSnapshot();
+			auto const area = display->GetCachedClientArea();
+			return display->GetRelatedControlHost() == &owner && surface.logical_width == area.Width() && surface.logical_height == area.Height() &&
+				   Video().IsCurrentFrameDrawn() && surface.drawn_revision == surface.upload_revision && surface.drawn_visual_tool_snapshot;
+		});
+		auto const surface = Video().DebugSurfaceSnapshot();
+		auto const area = display->GetCachedClientArea();
+		Require(area.Width() > 60 && area.Height() > 60, "Actual transform host cannot contain its intended hold points");
+		Point const first{24, 24}, last{36, 32};
+		Require(!surface.drawn_visual_tool_snapshot->HitTest(Vector2D(24, 24)), "The transform body hold unexpectedly targets a drawn origin marker");
+		auto const global = display->GetGlobalBounds();
+		auto const client = owner.GetNativeWindow()->GetClientSize();
+		for (auto local : {first, last}) {
+			Point const point{global.x1 + local.x, global.y1 + local.y};
+			auto const device = owner.GetNativeWindow()->Convert(point);
+			Require(device.x.value >= 0 && device.y.value >= 0 && device.x.value < client.x.value && device.y.value < client.y.value, "Transform hold point is outside its actual native owner");
+			for (GuiGraphicsComposition *ancestor = display; ancestor; ancestor = ancestor->GetParent()) {
+				auto const bounds = ancestor->GetGlobalBounds();
+				Require(point.x >= bounds.x1 && point.y >= bounds.y1 && point.x < bounds.x2 && point.y < bounds.y2, "Transform hold point is clipped by its actual ancestor");
+			}
+		}
+		auto const state = State();
+		auto const text = document.ActiveText();
+		auto const revision = document.CommittedRevision();
+		auto const accepted = Video().DebugAcceptedFrameCount();
+		HttpInput(owner, L"!MouseMove:", display, first);
+		HttpInput(owner, L"!LeftDown:", display, first);
+		Require(owner.GetNativeWindow()->IsCapturing() && Video().DebugVisualInteractionPending(), "Transform command did not capture its actual host");
+		HttpInput(owner, L"!MouseMove:", display, last);
+		until([&] { return Video().DebugAcceptedFrameCount() > accepted && Video().IsCurrentFrameDrawn() && Video().DebugSurfaceSnapshot().drawn_visual_tool_snapshot != surface.drawn_visual_tool_snapshot; });
+		Require(State() == state && document.CommittedRevision() == revision, "Transform command preview modified committed document, timing, selection or draft state");
+		smoke::CaptureWindow(owner, std::string(artifact) + "-preview.bmp");
+		HttpInput(owner, L"!KeyPress:F7");
+		verify(VideoVisualTool::RectClip);
+		Require(!owner.GetNativeWindow()->IsCapturing() && document.CommittedRevision() == revision + 1 && document.ActiveText() != text, "Transform tool switch did not finish exactly one actual preview transaction");
+		auto const transformed = document.ActiveText();
+		HttpInput(owner, L"!LeftUp:", display, last);
+		Require(document.CommittedRevision() == revision + 1 && document.ActiveText() == transformed, "Late transform release committed twice");
+		until([&] { return !Video().DebugVisualInteractionPending() && Video().IsCurrentFrameDrawn(); });
+		EditorLeaf("edit/undo");
+		Require(document.ActiveText() == text, "Transform command Undo did not exactly restore its pre-preview ASS");
+		EditorLeaf("edit/redo");
+		Require(document.ActiveText() == transformed, "Transform command Redo did not exactly restore its completed ASS");
+		smoke::CaptureWindow(owner, std::string(artifact) + "-history.bmp");
+	};
+	transform_hold(VideoVisualTool::RotateZ, L"!KeyPress:F8", *window, "small-commands-rotate");
 	HttpCommand("video/detach");
 	auto *detached = workspace->GetDetachedVideoWindow();
 	Require(detached && detached->GetOpening(), "Visual command detached host was not opened");
+	transform_hold(VideoVisualTool::Scale, L"!KeyPress:F9", *detached, "small-commands-detached-scale");
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	Key(L"!KeyPress:Ctrl+A");
+	Key(L"!KeyPress:Delete");
+	std::ofstream draft_preparation("small-commands-detached-draft-preparation.tsv");
+	draft_preparation << "body_utf16_length\tdocument_revision\n"
+					  << Editor().GetTextEditor()->GetText().Length() << '\t' << document.Revision() << '\n';
+	draft_preparation.close();
+	Require(static_cast<bool>(draft_preparation) && Editor().GetTextEditor()->GetText().Length() == 0, "Detached transform draft preparation did not clear and record the prior ASS through native input");
+	Draft();
+	auto const detached_draft = State();
+	CheckDraft(detached_draft);
+	HttpInput(*detached, L"!KeyPress:F8");
+	verify(VideoVisualTool::RotateZ);
+	CheckDraft(detached_draft);
+	HttpInput(*detached, L"!KeyPress:F9");
+	verify(VideoVisualTool::Scale);
+	CheckDraft(detached_draft);
+	HttpCommand("gacui/edit/discard");
 	HttpInput(*detached, L"!KeyPress:F6");
 	verify(VideoVisualTool::Drag);
 	HttpCommand("video/detach");
@@ -5499,8 +5581,9 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HttpCommand("video/open");
 	open_gate->WaitEntered(deadline);
 	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
-	Require(!Commands().QueryCommand("video/tool/clip").enabled && Commands().Execute("video/tool/clip") && Video().GetVisualTool() == VideoVisualTool::Drag,
-			"Visual command bypassed the actual pending-source owner");
+	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/scale"})
+		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name) && Video().GetVisualTool() == VideoVisualTool::Drag,
+				"Visual command bypassed the actual pending-source owner");
 	HttpCommand("gacui/video/cancel-open");
 	open_gate->Release();
 	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);

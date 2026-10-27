@@ -1,11 +1,31 @@
 #include <main.h>
 
 #include "../../src/visual_edit_controller.h"
+#include "../../src/video_overlay_draw_context.h"
 #include "../../src/visual_tool_drag_snapshot.h"
 
 using namespace aegisub::visual_edit;
 
 namespace {
+class TransformOverlayRecorder final : public VideoOverlayDrawContext {
+	public:
+	std::vector<std::pair<Vector2D, Vector2D>> lines;
+	void SetLineColour(agi::Color const&, float, int) override {}
+	void SetFillColour(agi::Color const&, float) override {}
+	void SetInvert() override {}
+	void ClearInvert() override {}
+	void DrawLine(Vector2D first, Vector2D second) override { lines.emplace_back(first, second); }
+	void DrawLines(size_t, float const *, size_t) override {}
+	void DrawLineStrip(Vector2D const *, size_t) override {}
+	void DrawRectangle(Vector2D, Vector2D) override {}
+	void DrawPolygon(Vector2D const *, size_t) override {}
+	void DrawMultiPolygon(std::vector<float> const&, std::vector<int> const&, std::vector<int> const&, Vector2D, Vector2D, bool) override {}
+	void DrawCircle(Vector2D, float) override {}
+	void DrawTriangle(Vector2D, Vector2D, Vector2D) override {}
+	VideoOverlayTextExtent MeasureText(std::string const&, VideoOverlayTextStyle const&) override { return {}; }
+	void DrawText(std::string const&, int, int, VideoOverlayTextStyle const&) override {}
+};
+
 Line MakeLine(int id, int row, std::string text, Vector2D position) {
 	Line line;
 	line.id = id;
@@ -354,4 +374,137 @@ TEST(visual_edit_controller, prepared_press_can_preserve_times_for_all_selected_
 	ASSERT_EQ(2u, controller.DraftChanges().size());
 	EXPECT_EQ(R"({\move(30,50,60,70,10,100)}A)", controller.DraftChanges()[0].text);
 	EXPECT_EQ(R"({\clip(0,0,20,20)\move(110,140,160,170,40,140)}B)", controller.DraftChanges()[1].text);
+}
+
+TEST(visual_edit_controller, rotate_z_uses_active_angle_for_selection_and_replaces_legacy_alias) {
+	auto first = MakeLine(1, 0, R"({\fr30\org(100,100)}日本語)", {140, 140});
+	first.origin = Vector2D(100, 100);
+	first.rotation_z = 30;
+	auto second = MakeLine(2, 1, R"({\frz75\b1}العربية)", {200, 200});
+	second.rotation_z = 75;
+	Controller controller(Mode::RotateZ);
+	controller.Reset({first, second}, {1, 2}, 1, {}, Canvas());
+	auto snapshot = controller.CaptureSnapshot(std::make_shared<VisualToolRenderContext>(), {});
+	ASSERT_TRUE(snapshot);
+	EXPECT_TRUE(controller.Pointer(Input(PointerPhase::Press, {200, 100}, true), snapshot.get()).interaction_began);
+	controller.Pointer(Input(PointerPhase::Move, {100, 0}, true), snapshot.get());
+	ASSERT_EQ(2u, controller.DraftChanges().size());
+	EXPECT_EQ(R"({\org(100,100)\frz120}日本語)", controller.DraftChanges()[0].text);
+	EXPECT_EQ(R"({\b1\frz120}العربية)", controller.DraftChanges()[1].text);
+	EXPECT_EQ(first.text, controller.DraftChanges()[0].original_text);
+	auto result = controller.FinishInteraction();
+	EXPECT_TRUE(result.interaction_ended);
+	EXPECT_EQ(CaptureAction::Release, result.capture);
+	controller.AcceptChanges();
+	EXPECT_TRUE(controller.DraftChanges().empty());
+	EXPECT_FALSE(controller.Pointer(Input(PointerPhase::Release, {100, 0})).interaction_ended);
+}
+
+TEST(visual_edit_controller, rotate_origin_uses_each_lines_fallback_and_anisotropic_viewport) {
+	auto first = MakeLine(1, 0, R"({\org(100,100)\frz20}A)", {150, 150});
+	first.origin = Vector2D(100, 100);
+	auto second = MakeLine(2, 1, R"({\pos(200,150)}B)", {200, 150});
+	Controller controller(Mode::RotateZ);
+	controller.Reset({first, second}, {1, 2}, 1, {}, {.video_position = {10, 20}, .video_size = {1280, 480}, .script_size = {640, 480}});
+	auto snapshot = controller.CaptureSnapshot(std::make_shared<VisualToolRenderContext>(), {});
+	ASSERT_TRUE(snapshot);
+	ASSERT_TRUE(snapshot->HitTest({210, 120}));
+	controller.Pointer(Input(PointerPhase::Press, {210, 120}, true), snapshot.get());
+	controller.Pointer(Input(PointerPhase::Release, {250, 150}), snapshot.get());
+	ASSERT_EQ(2u, controller.DraftChanges().size());
+	EXPECT_EQ(R"({\frz20\org(120,130)}A)", controller.DraftChanges()[0].text);
+	EXPECT_EQ(R"({\pos(200,150)\org(220,180)}B)", controller.DraftChanges()[1].text);
+	EXPECT_EQ((std::set<int>{1, 2}), controller.SelectedLines());
+}
+
+TEST(visual_edit_controller, scale_preserves_selection_and_uses_display_delta_with_snap_and_ratio) {
+	auto first = MakeLine(1, 0, R"({\fscx150\fscy80\pos(100,100)}A)", {100, 100});
+	first.scale = {150, 80};
+	auto second = MakeLine(2, 1, R"({\b1}B)", {300, 300});
+	Controller controller(Mode::Scale);
+	controller.Reset({first, second}, {1, 2}, 1, {}, {.video_position = {10, 20}, .video_size = {1280, 960}, .script_size = {640, 480}});
+	controller.Pointer(Input(PointerPhase::Press, {400, 400}, true));
+	controller.Pointer(Input(PointerPhase::Move, {440, 380}, true, true));
+	ASSERT_EQ(2u, controller.DraftChanges().size());
+	EXPECT_EQ(R"({\pos(100,100)\fscx200\fscy100}A)", controller.DraftChanges()[0].text);
+	EXPECT_EQ(R"({\b1\fscx200\fscy100}B)", controller.DraftChanges()[1].text);
+	controller.Pointer(Input(PointerPhase::Release, {440, 380}, false, false, true));
+	ASSERT_EQ(2u, controller.DraftChanges().size());
+	EXPECT_EQ(R"({\pos(100,100)\fscx200\fscy106}A)", controller.DraftChanges()[0].text);
+	EXPECT_EQ((std::set<int>{1, 2}), controller.SelectedLines());
+}
+
+TEST(visual_edit_controller, transform_empty_interactions_and_invisible_active_lines_do_not_edit) {
+	for (auto mode : {Mode::RotateZ, Mode::Scale}) {
+		auto line = MakeLine(1, 0, R"({\pos(100,100)\frz30\fscx150}A)", {100, 100});
+		Controller controller(mode);
+		controller.Reset({line}, {1}, 1, {}, Canvas());
+		controller.Pointer(Input(PointerPhase::Press, {200, 200}, true));
+		controller.Pointer(Input(PointerPhase::Release, {200, 200}));
+		EXPECT_TRUE(controller.DraftChanges().empty());
+		controller.SetFrame({.number = 101});
+		EXPECT_FALSE(controller.CaptureSnapshot(std::make_shared<VisualToolRenderContext>(), {}));
+		EXPECT_FALSE(controller.Pointer(Input(PointerPhase::Press, {200, 200}, true)).interaction_began);
+	}
+}
+
+TEST(visual_edit_controller, transform_active_outside_selection_tracks_preview_without_editing_active) {
+	for (auto mode : {Mode::RotateZ, Mode::Scale}) {
+		auto active = MakeLine(1, 0, R"({\pos(200,200)\frz30\fscx120\fscy80}Active)", {200, 200});
+		active.rotation_z = mode == Mode::RotateZ ? 30 : 0;
+		active.scale = mode == Mode::Scale ? Vector2D(120, 80) : Vector2D(100, 100);
+		auto selected = MakeLine(2, 1, R"({\b1}Selected)", {300, 300});
+		Controller controller(mode);
+		controller.Reset({active, selected}, {2}, 1, {}, Canvas());
+		auto context = std::make_shared<VisualToolRenderContext>();
+		auto before = controller.CaptureSnapshot(context, {});
+		controller.Pointer(Input(PointerPhase::Press, {300, 200}, true), before.get());
+		controller.Pointer(Input(PointerPhase::Move, mode == Mode::RotateZ ? Vector2D(200, 100) : Vector2D(340, 180), true), before.get());
+		ASSERT_EQ(1u, controller.DraftChanges().size());
+		EXPECT_EQ(2, controller.DraftChanges()[0].id);
+		EXPECT_EQ(std::optional<int>(1), controller.ActiveLine());
+		EXPECT_EQ((std::set<int>{2}), controller.SelectedLines());
+		auto preview = controller.CaptureSnapshot(context, {});
+		TransformOverlayRecorder drawn;
+		preview->Draw(drawn);
+		size_t const axis = mode == Mode::RotateZ ? 3 : 0;
+		ASSERT_GT(drawn.lines.size(), axis);
+		if (mode == Mode::RotateZ) {
+			EXPECT_EQ(R"({\b1\frz120}Selected)", controller.DraftChanges()[0].text);
+			EXPECT_NEAR(225, drawn.lines[axis].first.X(), .001f);
+			EXPECT_NEAR(243.30127f, drawn.lines[axis].first.Y(), .001f);
+		}
+		else {
+			EXPECT_EQ(R"({\b1\fscx170\fscy105}Selected)", controller.DraftChanges()[0].text);
+			EXPECT_EQ(Vector2D(295, 116), drawn.lines[0].first);
+			EXPECT_EQ(Vector2D(295, 284), drawn.lines[0].second);
+		}
+		controller.FinishInteraction();
+		TransformOverlayRecorder retired;
+		controller.CaptureSnapshot(context, {})->Draw(retired);
+		ASSERT_GT(retired.lines.size(), axis);
+		EXPECT_NE(drawn.lines[axis], retired.lines[axis]);
+		TransformOverlayRecorder retained;
+		preview->Draw(retained);
+		EXPECT_EQ(drawn.lines, retained.lines);
+	}
+}
+
+TEST(visual_edit_controller, transform_return_to_press_restores_exact_source_and_erases_drafts) {
+	for (auto mode : {Mode::RotateZ, Mode::Scale}) {
+		auto line = MakeLine(1, 0, R"({\fr30\fscx150.5\b1}Text{\i1}続き)", {200, 200});
+		line.rotation_z = 30;
+		line.scale = {150.5f, 80.f};
+		Controller controller(mode);
+		controller.Reset({line}, {1}, 1, {}, Canvas());
+		controller.Pointer(Input(PointerPhase::Press, {300, 200}, true));
+		controller.Pointer(Input(PointerPhase::Move, {320, 180}, true));
+		ASSERT_EQ(1u, controller.DraftChanges().size());
+		controller.Pointer(Input(PointerPhase::Move, {300, 200}, true));
+		EXPECT_TRUE(controller.DraftChanges().empty());
+		ASSERT_EQ(1u, controller.IncrementalChanges().size());
+		EXPECT_EQ(line.text, controller.IncrementalChanges()[0].text);
+		controller.Pointer(Input(PointerPhase::Release, {300, 200}));
+		EXPECT_TRUE(controller.DraftChanges().empty());
+	}
 }

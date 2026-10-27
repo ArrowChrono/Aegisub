@@ -16,7 +16,9 @@
 namespace aegisub::visual_edit {
 
 enum class Mode : std::uint8_t { Drag,
-								 RectClip };
+								 RectClip,
+								 RotateZ,
+								 Scale };
 enum class PointerPhase : std::uint8_t { Enter,
 										 Move,
 										 Leave,
@@ -51,6 +53,10 @@ struct Line {
 	std::optional<Move> move;
 	std::optional<Vector2D> origin;
 	RectClip clip;
+	Vector2D scale{100, 100};
+	float rotation_x = 0;
+	float rotation_y = 0;
+	float rotation_z = 0;
 	int position_to_move_start_ms = 0;
 	int position_to_move_end_ms = 0;
 };
@@ -59,6 +65,7 @@ struct Viewport {
 	Vector2D video_position;
 	Vector2D video_size;
 	Vector2D script_size;
+	Vector2D layout_size{0, 0};
 };
 
 struct Frame {

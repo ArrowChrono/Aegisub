@@ -1,4 +1,10 @@
 # GacUI visual tools: first batch
+The accepted first-batch contract below remains the Drag/rectangular-Clip
+baseline. The current Z-rotation/X/Y-scale implementation and its scoped Windows/OpenGL
+acceptance are recorded in the
+[rotation/scale batch topic](gacui-rotation-scale-batch.md). That narrow
+follow-up does not authorize the other deferred tools or certify its new modes
+using the historical results below.
 
 ## Scope
 

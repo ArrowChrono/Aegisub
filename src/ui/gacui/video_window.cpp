@@ -209,16 +209,16 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			SetBitmapImage(*panel.images[i], images[i], 16);
 		for (auto *control : std::array<GuiControl *, 10>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles, panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom})
 			InstallTooltip(control, control->GetTooltipControl());
-		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_move_conv_move)};
-		auto const visual_text = std::array{_("None"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Toggle between \\move and \\pos")};
+		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move)};
+		auto const visual_text = std::array{_("None"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Scale"), _("Toggle between \\move and \\pos")};
 		for (std::size_t i = 0; i < visual_images.size(); ++i) {
 			SetBitmapImage(*panel.visual_images[i], visual_images[i], 16);
 			panel.visual_labels[i]->SetText(ToGac(visual_text[i]));
-			auto button = i < 3 ? panel.visual_tools[i] : panel.visual_move;
+			auto button = i < panel.visual_tools.size() ? panel.visual_tools[i] : panel.visual_move;
 			InstallTooltip(button, button->GetTooltipControl());
 			windows::SetWindowsUIAutomationLabel(button, panel.visual_labels[i]);
 			Listen(button->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {
-				RunAction([this, i] { if (i < 3) SetVisualTool(static_cast<VideoVisualTool>(i)); else ToggleVisualMove(); });
+				RunAction([this, i] { if (i < this->panel.visual_tools.size()) SetVisualTool(static_cast<VideoVisualTool>(i)); else ToggleVisualMove(); });
 			});
 		}
 		panel.zoom->SetSelectedIndex(std::clamp<std::int64_t>(OPT_GET("Video/Default Zoom")->GetInt(), 0, 23));
@@ -1238,6 +1238,10 @@ bool VideoWindow::IsVisualSelectionUpdate() const {
 }
 bool VideoWindow::DebugVisualInteractionPending() const {
 	return visual_tools && visual_tools->IsPresentationPending();
+}
+
+VideoVisualInteractionSnapshot VideoWindow::DebugVisualInteractionSnapshot() const noexcept {
+	return visual_tools ? visual_tools->DebugInteractionSnapshot() : VideoVisualInteractionSnapshot{};
 }
 
 bool VideoWindow::BeginColorPick(VideoColorPickCallback on_result) {

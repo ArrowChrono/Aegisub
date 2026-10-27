@@ -128,6 +128,7 @@ if (!$Worker) {
     }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $start
+    $start.Environment['AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE'] = [string]([Environment]::TickCount64 + $TimeoutSeconds * 1000)
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $timedOut = $false
     $exitCode = -1
@@ -302,7 +303,111 @@ function Invoke-ToolbarUiaProbe($RequestPath, $Phase, $Session, $RemainingMillis
     }
 }
 
+function Save-RuntimeFailureEvidence($Session, $Receipt, [long]$SupervisorDeadline) {
+    $began = [Environment]::TickCount64
+    $deadline = [Math]::Min($began + 8000, $SupervisorDeadline - 7000)
+    $record = [ordered]@{status='not_started'; pid=$Receipt.pid; path=$Receipt.path; start_utc=$Receipt.start_utc; max_ms=8000; cleanup_reserved_ms=7000; deadline_tick=$deadline; dump_present=$false; dump_complete=$null; detached=$null; collector_exit_code=$null; error=$null}
+    $debugger = $null
+    $started = $false
+    $stdout = $null
+    $stderr = $null
+    try {
+        if (!$Session -or !$Receipt) { $record.status='no_owned_target'; return }
+        $target = $Session.Process
+        if ($target.HasExited) { $record.status='target_exited'; return }
+        if ($target.Id -ne $Receipt.pid -or $target.StartTime.ToUniversalTime().ToString('O') -cne $Receipt.start_utc -or
+            ![string]::Equals($target.MainModule.FileName, $Receipt.path, [StringComparison]::OrdinalIgnoreCase)) { throw 'Owned runtime failure target changed PID, executable or start time.' }
+        $record.windows = @([RuntimeFailureNative]::Windows($Session.OwnedDesktopHandle, $target.Id) | ForEach-Object { @{hwnd=$_[0]; pid=$_[1]; tid=$_[2]} })
+        $record.thread_ids = @($target.Threads | ForEach-Object Id)
+        if ($deadline - [Environment]::TickCount64 -lt 2000) { $record.status='deadline_exhausted'; return }
+        $commands = '.lastevent; .effmach; ~* kb 0n64; .dump /m "failure.dmp"; qd'
+        [IO.File]::WriteAllText((Join-Path $outputPath 'failure.cdb'), $commands, [Text.Encoding]::ASCII)
+        $start = [Diagnostics.ProcessStartInfo]::new($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER)
+        $start.WorkingDirectory = $outputPath
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $symbols = [IO.Path]::GetDirectoryName($Receipt.path)
+        $start.Environment['_NT_SYMBOL_PATH'] = $symbols
+        $start.Environment['_NT_ALT_SYMBOL_PATH'] = ''
+        foreach ($argument in @('-pd','-p',[string]$target.Id,'-y',$symbols,'-cf','failure.cdb','-logo','failure-cdb.log')) { $start.ArgumentList.Add($argument) }
+        if ($target.HasExited) { $record.status='target_exited'; return }
+        if ($target.Id -ne $Receipt.pid -or $target.StartTime.ToUniversalTime().ToString('O') -cne $Receipt.start_utc -or
+            ![string]::Equals($target.MainModule.FileName, $Receipt.path, [StringComparison]::OrdinalIgnoreCase)) { throw 'Owned runtime target identity changed immediately before CDB attach.' }
+        $debugger = [Diagnostics.Process]::new()
+        $debugger.StartInfo = $start
+        if (!$debugger.Start()) { throw 'Owned runtime failure debugger did not start.' }
+        $started = $true
+        $record.collector_pid = $debugger.Id
+        $stdout = $debugger.StandardOutput.ReadToEndAsync()
+        $stderr = $debugger.StandardError.ReadToEndAsync()
+        $remaining = [int][Math]::Max(0, [Math]::Min(6000, $deadline - [Environment]::TickCount64 - 2000))
+        if ($remaining -gt 0 -and $debugger.WaitForExit($remaining)) { $record.collector_exit_code=$debugger.ExitCode; $record.status='completed' }
+        else { $record.status='timed_out' }
+    } catch { $record.status='capture_failed'; $record.error=$_.Exception.Message }
+    finally {
+        if ($debugger) {
+            try {
+                if ($started -and !$debugger.HasExited) {
+                    $record.forced_collector_termination=$true
+                    $record.target_execution_after_capture='unknown_after_forced_collector_exit'
+                    $debugger.Kill()
+                    $remaining = [int][Math]::Max(0, [Math]::Min(1000, $deadline - [Environment]::TickCount64))
+                    if ($remaining -gt 0) { $null=$debugger.WaitForExit($remaining) }
+                }
+                if ($stdout -and $stderr) {
+                    $remaining = [int][Math]::Max(0, $deadline - [Environment]::TickCount64)
+                    if ($remaining -gt 0) { $null=[Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout,$stderr),$remaining) }
+                    $record.output_complete=$stdout.IsCompletedSuccessfully -and $stderr.IsCompletedSuccessfully
+                    $transport=''
+                    if ($stdout.IsCompletedSuccessfully) { $transport+=$stdout.Result }
+                    if ($stderr.IsCompletedSuccessfully) { $transport+=$stderr.Result }
+                    [IO.File]::WriteAllText((Join-Path $outputPath 'failure-cdb-transport.log'),$transport)
+                    $record.dump_complete=if($transport -cmatch '(?m)^Dump successfully written\r?$'){$true}elseif($record.output_complete){$false}else{$null}
+                    $record.detached=if($transport -cmatch '(?m)^Detached\r?$'){$true}elseif($record.output_complete){$false}else{$null}
+                }
+            } catch { $record.status='capture_failed'; $record.cleanup_error=$_.Exception.Message }
+            finally { $debugger.Dispose() }
+        }
+        $record.dump_present=Test-Path -LiteralPath (Join-Path $outputPath 'failure.dmp') -PathType Leaf
+        $record.elapsed_ms=[Environment]::TickCount64-$began
+        if ($record.status -ceq 'completed' -and ($record.collector_exit_code -ne 0 -or !$record.dump_present -or $record.dump_complete -ne $true -or $record.detached -ne $true)) { $record.status='capture_failed' }
+        $record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outputPath 'failure-debugger.json') -Encoding utf8NoBOM
+    }
+}
+if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
+    if (!(Test-Path -LiteralPath $env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER -PathType Leaf)) { throw 'Requested runtime failure debugger does not exist.' }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class RuntimeFailureNative {
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    delegate bool Callback(IntPtr window, IntPtr data);
+    [DllImport("user32.dll", SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool EnumDesktopWindows(IntPtr desktop, Callback callback, IntPtr data);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool EnumChildWindows(IntPtr window, Callback callback, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    public static long[][] Windows(IntPtr desktop, int owner) {
+        var result = new List<long[]>();
+        Callback child = (window, data) => { uint process; uint thread=GetWindowThreadProcessId(window,out process); if(process==owner) result.Add(new long[]{window.ToInt64(),process,thread}); return true; };
+        Callback root = (window, data) => { uint process; GetWindowThreadProcessId(window,out process); if(process==owner) { child(window,IntPtr.Zero); EnumChildWindows(window,child,IntPtr.Zero); } return true; };
+        if(!EnumDesktopWindows(desktop,root,IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        GC.KeepAlive(child); GC.KeepAlive(root); return result.ToArray();
+    }
+}
+'@
+}
+
 $session = $null
+$ownedReceipt = $null
 try {
     if ($Suite -eq 'editor') {
         $env:AEGISUB_GACUI_ASS_SEMANTICS_ONLY = $(if ($AssSemantics -or $AssNativeMouseDiagnostic) { '1' } else { $null })
@@ -311,6 +416,11 @@ try {
         $env:AEGISUB_GACUI_ENDPOINT_STYLE_ONLY = $(if ($DrawingEndpoint) { '1' } else { $null })
     }
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
+    if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
+        $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=$session.Process.MainModule.FileName; start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
+        if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime launch receipt does not match the requested executable.' }
+        $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-process.json') -Encoding utf8NoBOM
+    }
     if ($Suite -eq 'workspace') {
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $phases = @('initial', 'opposite', 'disabled')
@@ -888,6 +998,8 @@ try {
         'PASS VisualToolsNativeStyledFallbackUsesAlignmentAndDialogueMargins',
         'PASS VisualToolsNativeMixedMotionDoubleClickKeepsCanonicalHandlesAndHistory',
         'PASS VisualToolsNativeRectClipPreservesInverseAndOneUndo',
+        'PASS VisualToolsNativeRotateZPreservesPreviewIdentityAndExactHistory',
+        'PASS VisualToolsNativeScaleUsesInheritedPercentagesAndExactHistory',
         'PASS VisualToolsPanZoomAndSimulatedFractionalDpiKeepHitTestingAligned',
         'PASS VisualToolsMixedTagReturnPreservesNormalizationAndExactUndo',
         'PASS VisualToolsReturnToOriginRestoresLivePreviewWithoutHistory',
@@ -1133,6 +1245,13 @@ try {
             }
         }
     }
+} catch {
+    $primary = $_
+    if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
+        try { Save-RuntimeFailureEvidence $session $ownedReceipt ([long]$env:AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE) }
+        catch { [IO.File]::WriteAllText((Join-Path $outputPath 'failure-collector-error.txt'),$_.Exception.ToString()) }
+    }
+    throw $primary
 } finally {
     if ($null -ne $session) { $session.Dispose() }
 }

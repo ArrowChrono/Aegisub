@@ -23,7 +23,15 @@ class VideoWindow;
 class SubtitleDocument;
 enum class VideoVisualTool { None,
 							 Drag,
-							 RectClip };
+							 RectClip,
+							 RotateZ,
+							 Scale };
+
+struct VideoVisualInteractionSnapshot {
+	bool controller_interacting = false;
+	bool captured = false;
+	std::uint64_t interaction_id = 0;
+};
 
 class VideoVisualTools final {
 	VideoWindow& video;
@@ -74,6 +82,7 @@ class VideoVisualTools final {
 	[[nodiscard]] VideoVisualTool GetMode() const { return mode; }
 	[[nodiscard]] bool IsSelectionUpdate() const { return own_selection; }
 	[[nodiscard]] bool IsPresentationPending() const { return presentation.IsActive(); }
+	[[nodiscard]] VideoVisualInteractionSnapshot DebugInteractionSnapshot() const noexcept;
 	void Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args);
 	void Leave();
 	void ToggleMove();
@@ -84,5 +93,4 @@ class VideoVisualTools final {
 	void PresentationFailed();
 	void Present(VideoRenderPacket const& packet);
 };
-
 }

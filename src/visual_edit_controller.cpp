@@ -21,6 +21,9 @@
 #include "visual_feature.h"
 #include "visual_frame_visibility_index.h"
 #include "visual_tool_drag_snapshot.h"
+#include "visual_tool_transform_policy.h"
+#include "visual_tool_scale_policy.h"
+#include "visual_tool_transform_overlay.h"
 
 #include <libaegisub/format.h>
 
@@ -92,6 +95,63 @@ class ClipSnapshot final : public VisualToolRenderSnapshot {
 		}
 	}
 };
+class TransformSnapshot final : public VisualToolRenderSnapshot {
+	public:
+	Mode mode = Mode::RotateZ;
+	Line line;
+	Viewport viewport;
+	Style style;
+
+	using VisualToolRenderSnapshot::VisualToolRenderSnapshot;
+	[[nodiscard]] Vector2D ToCanvas(Vector2D point) const { return point * viewport.video_size / viewport.script_size + viewport.video_position; }
+	[[nodiscard]] std::optional<VisualToolFeatureKey> HitTest(Vector2D const& point) const override {
+		if (mode != Mode::RotateZ)
+			return {};
+		VisualDraggableFeature marker;
+		marker.type = DRAG_BIG_TRIANGLE;
+		marker.pos = ToCanvas(line.origin.value_or(line.position));
+		if (marker.IsMouseOver(point))
+			return VisualToolFeatureKey{.line_id = line.id, .type = DRAG_BIG_TRIANGLE};
+		return {};
+	}
+	void Draw(VideoOverlayDrawContext& target) const override {
+		float const perspective = video_overlay_helpers::GetLayoutResAdjustedPerspectiveZScale(viewport.script_size, viewport.layout_size);
+		if (mode == Mode::RotateZ) {
+			VisualDraggableFeature marker;
+			marker.type = DRAG_BIG_TRIANGLE;
+			marker.pos = ToCanvas(line.origin.value_or(line.position));
+			target.SetLineColour(VideoOverlayColourFromRgb(style.line_secondary), 1, 1);
+			target.SetFillColour(VideoOverlayColourFromRgb(style.highlight_primary), .3f);
+			marker.Draw(target);
+			visual_transform::DrawRotateZOverlay(target, {
+															 .origin = marker.pos,
+															 .pos = ToCanvas(line.position),
+															 .scale = line.scale,
+															 .rotation_x = line.rotation_x,
+															 .rotation_y = line.rotation_y,
+															 .angle = line.rotation_z,
+															 .perspective_z_scale = perspective,
+															 .primary_colour = style.line_primary,
+															 .secondary_colour = style.line_secondary,
+															 .highlight_colour = style.highlight_primary,
+														 });
+		}
+		else
+			visual_transform::DrawScaleOverlay(target, {
+														   .scale = line.scale,
+														   .pos = ToCanvas(line.position),
+														   .video_res = viewport.video_size,
+														   .rx = line.rotation_x,
+														   .ry = line.rotation_y,
+														   .rz = line.rotation_z,
+														   .perspective_z_scale = perspective,
+														   .line_color_primary = style.line_primary,
+														   .line_color_secondary = style.line_secondary,
+														   .highlight_color = style.highlight_primary,
+														   .video_position = viewport.video_position,
+													   });
+	}
+};
 }
 
 struct Controller::Impl {
@@ -120,6 +180,12 @@ struct Controller::Impl {
 	Frame frame;
 	Viewport viewport;
 	Vector2D drag_start;
+	Vector2D transform_origin;
+	Line transform_active_source;
+	Line transform_active_preview;
+	Vector2D initial_scale;
+	float rotation_anchor = 0;
+	float initial_angle = 0;
 	bool dragging = false;
 	bool holding = false;
 	bool prepared = false;
@@ -186,7 +252,7 @@ struct Controller::Impl {
 				if (visibility.Visible().contains(const_cast<Line *>(&line)))
 					AddLineFeatures(line);
 		}
-		else if (ActiveVisible()) {
+		else if (mode == Mode::RectClip && ActiveVisible()) {
 			auto const& clip = GetLine(*active).clip;
 			SetClipFeatures(ToCanvas(clip.first), ToCanvas(clip.second));
 		}
@@ -206,7 +272,7 @@ struct Controller::Impl {
 		bool active_changed = active != active_line;
 		selected = std::move(value);
 		active = active_line;
-		if (active_changed && mode == Mode::RectClip)
+		if (active_changed && mode != Mode::Drag)
 			RebuildFeatures();
 	}
 
@@ -438,10 +504,97 @@ struct Controller::Impl {
 		WriteClip();
 	}
 
+	[[nodiscard]] bool IsTransform() const { return mode == Mode::RotateZ || mode == Mode::Scale; }
+
+	Result TransformPointer(PointerInput const& input, VisualToolRenderSnapshot const *displayed, bool defer_begin) {
+		Result result;
+		if (input.phase == PointerPhase::Leave)
+			return result;
+		if (!dragging && !holding) {
+			if (input.phase != PointerPhase::Press || !ActiveVisible() || selected.empty())
+				return result;
+			drag_start = input.position;
+			auto const& line = GetLine(*active);
+			transform_active_source = transform_active_preview = line;
+			transform_origin = ToCanvas(line.origin.value_or(line.position));
+			initial_angle = line.rotation_z;
+			rotation_anchor = visual_transform::RotationAnchor(initial_angle, transform_origin, input.position);
+			initial_scale = line.scale;
+			prepared_feature.reset();
+			if (mode == Mode::RotateZ) {
+				if (displayed) {
+					if (auto hit = displayed->HitTest(input.position); hit && hit->line_id == active && hit->type == DRAG_BIG_TRIANGLE)
+						prepared_feature = MakeKey(*hit);
+				}
+				else {
+					VisualDraggableFeature marker;
+					marker.type = DRAG_BIG_TRIANGLE;
+					marker.pos = transform_origin;
+					if (marker.IsMouseOver(input.position))
+						prepared_feature = Key{*active, DRAG_BIG_TRIANGLE, 0};
+				}
+			}
+			prepared = true;
+			if (!defer_begin)
+				return BeginPress();
+			return result;
+		}
+		if (input.position != drag_start || !drafts.empty()) {
+			auto delta = ToScript(input.position) - ToScript(drag_start);
+			if (input.shift && dragging)
+				delta = (input.position - drag_start).SingleAxis() * viewport.script_size / viewport.video_size;
+			float const angle = visual_transform::RotateZ(rotation_anchor, transform_origin, input.position, input.control);
+			auto const scale = mode == Mode::Scale ? visual_tool_scale_policy::ScaleDrag(initial_scale, input.position - drag_start, input.shift, input.alt, input.control) : std::optional<Vector2D>(initial_scale);
+			if (scale) {
+				transform_active_preview = transform_active_source;
+				if (dragging && delta != Vector2D(0, 0))
+					transform_active_preview.origin = transform_active_source.origin.value_or(transform_active_source.position) + delta;
+				else if (mode == Mode::RotateZ && !dragging)
+					transform_active_preview.rotation_z = angle;
+				else if (mode == Mode::Scale)
+					transform_active_preview.scale = *scale;
+				for (int id : selected) {
+					auto& line = GetLine(id);
+					auto const& source = planned_sources.at(id);
+					auto previous = line.text;
+					line = source;
+					if (dragging && delta != Vector2D(0, 0)) {
+						line.origin = source.origin.value_or(source.position) + delta;
+						Write(line, "\\org", line.origin->PStr());
+					}
+					else if (mode == Mode::RotateZ && !dragging && angle != initial_angle) {
+						line.rotation_z = angle;
+						Write(line, "\\frz", agi::format("%.4g", angle));
+					}
+					else if (mode == Mode::Scale && *scale != initial_scale) {
+						line.scale = *scale;
+						Write(line, "\\fscx", std::to_string(static_cast<int>(scale->X())));
+						Write(line, "\\fscy", std::to_string(static_cast<int>(scale->Y())));
+					}
+					if (previous != line.text)
+						dirty.insert(id);
+				}
+			}
+			result.geometry_changed = true;
+		}
+		if (!input.left_down) {
+			dragging = holding = false;
+			result.capture = CaptureAction::Release;
+			result.interaction_ended = true;
+		}
+		return result;
+	}
+
 	Result BeginPress(bool preserve_move_times = false, bool planned = false) {
 		if (!prepared)
 			return {};
 		prepared = false;
+		if (IsTransform()) {
+			CapturePlannedSources();
+			dragging = mode == Mode::RotateZ && prepared_feature.has_value();
+			holding = !dragging;
+			return {.capture = CaptureAction::Capture, .interaction_began = true, .geometry_changed = true};
+		}
 		if (planned)
 			CapturePlannedSources();
 		if (prepared_feature && feature_index.contains(*prepared_feature)) {
@@ -548,7 +701,7 @@ void Controller::SetFrame(Frame frame) {
 	bool was_active_visible = impl->ActiveVisible();
 	impl->visibility.Advance(impl->frame.number, frame.number, entered, exited);
 	impl->frame = frame;
-	if (impl->mode == Mode::RectClip) {
+	if (impl->mode != Mode::Drag) {
 		if (was_active_visible != impl->ActiveVisible())
 			impl->RebuildFeatures();
 	}
@@ -592,7 +745,7 @@ void Controller::UpdateLines(std::span<Line const> replacements) {
 			intervals.push_back({.first_frame = line.first_frame, .last_frame = line.last_frame, .line = &line});
 		s.visibility.Rebuild(intervals, s.frame.number);
 	}
-	if (s.mode == Mode::RectClip) {
+	if (s.mode != Mode::Drag) {
 		if (s.active && ids.contains(*s.active)) {
 			s.RebuildFeatures();
 			s.picked = std::move(picked);
@@ -631,6 +784,11 @@ Result Controller::Pointer(PointerInput const& input, VisualToolRenderSnapshot c
 	auto& s = *impl;
 	s.BeginOperation();
 	Result result;
+	if (s.IsTransform()) {
+		result = s.TransformPointer(input, displayed_snapshot, defer_begin);
+		s.EndOperation();
+		return result;
+	}
 	if (input.phase == PointerPhase::Leave) {
 		if (!s.dragging)
 			s.hovered.reset();
@@ -789,6 +947,14 @@ std::shared_ptr<const VisualToolRenderSnapshot> Controller::CaptureSnapshot(std:
 	}
 	if (!s.ActiveVisible())
 		return {};
+	if (s.IsTransform()) {
+		auto snapshot = std::make_shared<TransformSnapshot>(context);
+		snapshot->mode = s.mode;
+		snapshot->line = s.dragging || s.holding ? s.transform_active_preview : s.GetLine(*s.active);
+		snapshot->viewport = s.viewport;
+		snapshot->style = style;
+		return snapshot;
+	}
 	auto snapshot = std::make_shared<ClipSnapshot>(context);
 	snapshot->style = style;
 	snapshot->video_position = s.viewport.video_position;

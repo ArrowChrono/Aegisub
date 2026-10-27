@@ -472,8 +472,10 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/play/line", [this] {
 			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, Tr("Play Applied Line"));
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserStop); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
-		for (auto const& [name, tool] : {std::pair{"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}})
-			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Drag ? Tr("Drag") : Tr("Clip"));
+		for (auto const& [name, tool] : {std::pair{"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/scale", VideoVisualTool::Scale}})
+			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Drag ? Tr("Drag") : tool == VideoVisualTool::RectClip ? Tr("Clip")
+																																																					   : tool == VideoVisualTool::RotateZ    ? Tr("Rotate Z")
+																																																															 : Tr("Scale"));
 		BindItem(nullptr, "video/focus_seek", [this] { this->video.ToggleSeekFocus(this->window); }, [this] { return this->video.CanToggleSeekFocus(); }, false, {}, Tr("Toggle video slider focus"));
 		BindItem(nullptr, "video/frame/prev", [this] { StepVideo(-1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, Tr("Previous Frame"));
 		BindItem(nullptr, "video/frame/next", [this] { StepVideo(1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, Tr("Next Frame"));

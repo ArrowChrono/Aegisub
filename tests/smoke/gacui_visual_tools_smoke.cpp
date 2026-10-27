@@ -3,6 +3,9 @@
 #include "app_runtime.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_info.h"
+#include "ass_attachment.h"
+#include "ass_style.h"
 #include "options.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/runtime_host.h"
@@ -25,7 +28,9 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iterator>
+#include <locale>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -145,7 +150,8 @@ void WriteScenarioFixture(char const *filename, std::string_view events) {
 	output << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n[V4+ Styles]\n"
 			  "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
 			  "Style: Default,Arial,10,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,7,10,10,10,1\n"
-			  "Style: Anchored,Arial,14,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,3,17,31,23,1\n[Events]\n"
+			  "Style: Anchored,Arial,14,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,3,17,31,23,1\n"
+			  "Style: Transform,Arial,18,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,120,80,0,17,1,1,0,5,12,13,14,1\n[Events]\n"
 			  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
 		   << events;
 	output.close();
@@ -595,6 +601,338 @@ class Smoke final {
 		History(result, "visual-tools-rect-clip");
 		Pass("VisualToolsNativeRectClipPreservesInverseAndOneUndo");
 	}
+	void RotateAndScale(bool rotation) {
+		WriteScenarioFixture("visual-tools-transform.ass",
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,甲,0,0,0,,{\\pos(110,90)\\org(90,70)\\frz30\\fscx135\\fscy75\\bord2}旋转 café\\Nالعربية\n"
+							 "Dialogue: 1,0:00:00.00,0:00:02.00,Transform,乙,0,0,0,,{\\pos(200,110)\\clip(10,15,290,165)\\i1}inherited 日本語\n"
+							 "Dialogue: 2,0:00:03.00,0:00:04.00,Default,Sentinel,0,0,0,,{\\pos(40,150)\\frz270\\fscx50\\fscy150}untouched future row\n");
+		video->SetVisualTool(VideoVisualTool::None);
+		auto accepted = video->DebugAcceptedFrameCount();
+		document.Load("visual-tools-transform.ass");
+		document.ApplyAutomationSelection({0, 1}, rotation ? 0 : 1);
+		video->Seek(0);
+		Settled(accepted);
+		auto const before = Texts(document);
+		auto const revision = document.Revision();
+		auto const selection = document.SelectedRows();
+		auto const active = document.ActiveRow();
+		auto const active_id = document.ActiveLine()->Id;
+		std::vector<std::string> baseline_events, baseline_styles, baseline_info;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			baseline_events.push_back(line.GetEntryData());
+		for (auto const& style : document.ReadOnlyFile()->Styles)
+			baseline_styles.push_back(style.GetEntryData());
+		for (auto const& info : document.ReadOnlyFile()->Info)
+			baseline_info.push_back(info.GetEntryData());
+		Require(document.ReadOnlyFile()->Attachments.empty() && document.ReadOnlyFile()->Extradata.empty(), "The controlled transform fixture unexpectedly contains attachments or extradata");
+		auto require_info_sections = [&](SubtitleDocument const& current) {
+			std::vector<std::string> info_entries;
+			for (auto const& info : current.ReadOnlyFile()->Info)
+				info_entries.push_back(info.GetEntryData());
+			Require(info_entries == baseline_info, "Transform or save/reopen changed complete Script Info entries");
+			Require(current.ReadOnlyFile()->Attachments.empty() && current.ReadOnlyFile()->Extradata.empty(), "Transform or save/reopen introduced attachments or extradata into the controlled fixture");
+		};
+		if (!rotation) {
+			OPT_SET("Video/Scroll Action")->SetInt(ZOOM_VIDEO);
+			auto const center = PointAt(160, 90);
+			Mouse(L"!MouseMove:", center);
+			input->Run(L"!MouseWheelUp:1");
+			Tick();
+			Mouse(L"!MiddleDown:", center);
+			Mouse(L"!MouseMove:", Point(center.x + 16, center.y + 8));
+			Mouse(L"!MiddleUp:", Point(center.x + 16, center.y + 8));
+			Tick();
+			auto const transformed = video->DebugSurfaceSnapshot().content_transform;
+			Require(transformed.zoom > 1 && transformed.pan_x != 0 && transformed.pan_y != 0, "Scale setup did not establish an actual nondefault zoom/pan viewport");
+		}
+		auto const plain = video->CaptureRgba();
+		video->SetVisualTool(rotation ? VideoVisualTool::RotateZ : VideoVisualTool::Scale);
+		Tick();
+		auto baseline = video->DebugSurfaceSnapshot();
+		Require(video->IsCurrentFrameDrawn() && baseline.drawn_revision == baseline.upload_revision && baseline.drawn_visual_tool_snapshot,
+				"A transform tool did not publish its actually completed immutable snapshot");
+		auto const baseline_pixels = video->CaptureFrameRgba().rgba;
+		auto const overlay = video->CaptureRgba();
+		Require(overlay.size() == plain.size() && overlay != plain, "The transform overlay did not change actual composited pixels");
+		auto const begin = PointAt(rotation ? 145 : 170, rotation ? 70 : 85);
+		auto const end = PointAt(rotation ? 90 : 194, rotation ? 125 : 73);
+		Mouse(L"!MouseMove:", begin);
+		Tick();
+		Mouse(L"!LeftDown:", begin);
+		Mouse(L"!LeftUp:", begin);
+		Until([&] { return !video->DebugVisualInteractionPending() && video->IsCurrentFrameDrawn(); }, "An empty transform hold did not retire its presentation");
+		Require(Texts(document) == before && document.Revision() == revision && !document.CanUndo(), "An empty transform hold normalized text or created history");
+		Mouse(L"!LeftDown:", begin);
+		auto const start = delivered_pointer;
+		Require(window->GetNativeWindow()->IsCapturing() && video->DebugVisualInteractionPending(), "A transform hold did not capture its owning native window");
+		accepted = video->DebugAcceptedFrameCount();
+		Mouse(L"!MouseMove:", end);
+		auto const finish = delivered_pointer;
+		Settled(accepted);
+		auto const preview = video->DebugSurfaceSnapshot();
+		auto const preview_pixels = video->CaptureFrameRgba().rgba;
+		Require(preview_pixels.size() == baseline_pixels.size() && preview_pixels != baseline_pixels, "Transform preview did not change real subtitle pixels independently of its tool overlay");
+		std::ofstream raw_pixels(rotation ? "visual-tools-rotate-preview.rgba" : "visual-tools-scale-preview.rgba", std::ios::binary);
+		raw_pixels.write(reinterpret_cast<char const *>(preview_pixels.data()), static_cast<std::streamsize>(preview_pixels.size()));
+		raw_pixels.close();
+		Require(static_cast<bool>(raw_pixels), "Could not retain actual transform subtitle preview pixels");
+		Require(Texts(document) == before && document.Revision() == revision && !document.CanUndo(), "A transform preview mutated committed text or history");
+		Require(preview.drawn_visual_tool_snapshot && preview.drawn_visual_tool_snapshot != baseline.drawn_visual_tool_snapshot &&
+					preview.drawn_revision == preview.upload_revision && preview.drawn_frame_version == preview.uploaded_frame_version &&
+					preview.drawn_frame_number == video->Snapshot().displayed_frame,
+				"A transform preview did not replace the completed snapshot and exact drawn frame identity");
+		bool const captured = window->GetNativeWindow()->IsCapturing();
+		Require(captured && video->DebugVisualInteractionPending(), "Presented transform preview lost live native capture or its interaction owner");
+		CaptureWindow(*window, rotation ? "visual-tools-rotate-preview.bmp" : "visual-tools-scale-preview.bmp");
+		std::ofstream evidence(rotation ? "visual-tools-rotate-drawn.json" : "visual-tools-scale-drawn.json");
+		evidence << "{\"mode\":" << (rotation ? 3 : 4) << ",\"active_id\":" << active_id << ",\"source_generation\":" << video->Snapshot().source_generation
+				 << ",\"committed_revision\":" << revision << ",\"preview_upload_revision\":" << preview.upload_revision << ",\"preview_drawn_revision\":" << preview.drawn_revision
+				 << ",\"drawn_frame\":" << preview.drawn_frame_number << ",\"captured\":" << (captured ? "true" : "false") << ",\"preview_only\":true}\n";
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Could not retain transform draw/document/native-capture evidence");
+		accepted = video->DebugAcceptedFrameCount();
+		auto const preview_frame_revision = video->Snapshot().frame_revision;
+		bool final_press_checked = false;
+		std::uint64_t retired_final_id = 0;
+		bool release_delivered = false;
+		auto clear_final_observer = agi::make_scope_exit([&] { video->SetStateChangedCallback({}); });
+		video->SetStateChangedCallback([&] {
+			if (final_press_checked || document.Revision() != revision + 1 || video->Snapshot().frame_revision <= preview_frame_revision)
+				return;
+			final_press_checked = true;
+			if (!release_delivered) {
+				release_delivered = true;
+				Mouse(L"!LeftUp:", end);
+			}
+			auto const final_upload = video->DebugSurfaceSnapshot();
+			auto const final_interaction = video->DebugVisualInteractionSnapshot();
+			retired_final_id = final_interaction.interaction_id;
+			Require(video->DebugVisualInteractionPending() && final_upload.drawn_revision != final_upload.upload_revision && !final_interaction.controller_interacting && !final_interaction.captured && retired_final_id != 0 && !window->GetNativeWindow()->IsCapturing(), "The deterministic transform Final callback did not expose an undrawn, retired-controller pending transaction");
+			auto const final_text = Texts(document);
+			Mouse(L"!LeftDown:", end);
+			auto const after_press = video->DebugSurfaceSnapshot();
+			auto const pressed_interaction = video->DebugVisualInteractionSnapshot();
+			bool const sdk_captured = window->GetNativeWindow()->IsCapturing();
+			bool const final_pending = video->DebugVisualInteractionPending();
+			bool const text_equal = Texts(document) == final_text;
+			auto const press_revision = document.Revision();
+			std::ofstream down_evidence(rotation ? "visual-tools-rotate-final-admission-down.json" : "visual-tools-scale-final-admission-down.json");
+			auto write_version = [&](auto const& version) {
+				if (version)
+					down_evidence << "{\"provider\":" << version->provider << ",\"content\":" << version->content << ",\"request\":" << version->request << '}';
+				else
+					down_evidence << "null";
+			};
+			down_evidence << "{\"expected_interaction_id\":" << retired_final_id << ",\"actual_interaction_id\":" << pressed_interaction.interaction_id
+						  << ",\"controller_interacting\":" << (pressed_interaction.controller_interacting ? "true" : "false") << ",\"visual_captured\":" << (pressed_interaction.captured ? "true" : "false")
+						  << ",\"sdk_captured\":" << (sdk_captured ? "true" : "false") << ",\"final_pending\":" << (final_pending ? "true" : "false") << ",\"text_equal\":" << (text_equal ? "true" : "false")
+						  << ",\"expected_document_revision\":" << revision + 1 << ",\"actual_document_revision\":" << press_revision << ",\"final_upload_revision\":" << final_upload.upload_revision << ",\"after_upload_revision\":" << after_press.upload_revision
+						  << ",\"final_drawn_revision\":" << final_upload.drawn_revision << ",\"after_drawn_revision\":" << after_press.drawn_revision << ",\"final_uploaded_frame\":" << final_upload.frame_number << ",\"after_uploaded_frame\":" << after_press.frame_number
+						  << ",\"final_drawn_frame\":" << final_upload.drawn_frame_number << ",\"after_drawn_frame\":" << after_press.drawn_frame_number
+						  << ",\"final_drawn_snapshot\":" << reinterpret_cast<std::uintptr_t>(final_upload.drawn_visual_tool_snapshot.get()) << ",\"after_drawn_snapshot\":" << reinterpret_cast<std::uintptr_t>(after_press.drawn_visual_tool_snapshot.get())
+						  << ",\"drawn_snapshot_same\":" << (after_press.drawn_visual_tool_snapshot == final_upload.drawn_visual_tool_snapshot ? "true" : "false") << ",\"final_uploaded_version\":";
+			write_version(final_upload.uploaded_frame_version);
+			down_evidence << ",\"after_uploaded_version\":";
+			write_version(after_press.uploaded_frame_version);
+			down_evidence << ",\"final_drawn_version\":";
+			write_version(final_upload.drawn_frame_version);
+			down_evidence << ",\"after_drawn_version\":";
+			write_version(after_press.drawn_frame_version);
+			down_evidence << "}\n";
+			down_evidence.flush();
+			down_evidence.close();
+			Require(static_cast<bool>(down_evidence), "Could not retain all pending-Final Down operands before checking admission");
+			Require(sdk_captured, "Ordinary native Down did not acquire the SDK-owned mouse capture");
+			Require(!pressed_interaction.controller_interacting, "A press during undrawn Final restarted the visual controller");
+			Require(!pressed_interaction.captured, "A press during undrawn Final acquired visual-tool capture");
+			Require(pressed_interaction.interaction_id == retired_final_id, "A press during undrawn Final replaced its presentation interaction identity");
+			Require(final_pending, "A press during undrawn Final retired the still-pending presentation");
+			Require(text_equal && press_revision == revision + 1, "A press during undrawn Final changed committed document text or revision");
+			Require(after_press.upload_revision == final_upload.upload_revision && after_press.uploaded_frame_version == final_upload.uploaded_frame_version, "A press during undrawn Final replaced its upload or frame version");
+			Require(after_press.drawn_visual_tool_snapshot == final_upload.drawn_visual_tool_snapshot, "A press during undrawn Final replaced the previously drawn snapshot");
+			Mouse(L"!LeftUp:", end);
+			auto const released_interaction = video->DebugVisualInteractionSnapshot();
+			Require(!window->GetNativeWindow()->IsCapturing() && !released_interaction.controller_interacting && !released_interaction.captured && released_interaction.interaction_id == retired_final_id && video->DebugVisualInteractionPending() && document.Revision() == revision + 1, "SDK pointer release changed the pending Final owner or retained native capture");
+			std::ofstream admission(rotation ? "visual-tools-rotate-final-admission.json" : "visual-tools-scale-final-admission.json");
+			admission << "{\"interaction_id_before\":" << retired_final_id << ",\"interaction_id_after_down\":" << pressed_interaction.interaction_id << ",\"interaction_id_after_up\":" << released_interaction.interaction_id
+					  << ",\"controller_interacting_after_down\":" << (pressed_interaction.controller_interacting ? "true" : "false") << ",\"visual_captured_after_down\":" << (pressed_interaction.captured ? "true" : "false")
+					  << ",\"sdk_captured_after_down\":" << (sdk_captured ? "true" : "false") << ",\"upload_revision\":" << after_press.upload_revision << ",\"drawn_revision\":" << after_press.drawn_revision << ",\"document_revision\":" << document.Revision() << "}\n";
+			admission.close();
+			Require(static_cast<bool>(admission), "Could not retain owner-specific Final admission evidence");
+		});
+		if (rotation) {
+			window->GetNativeWindow()->ReleaseCapture();
+			Tick();
+			Require(!window->GetNativeWindow()->IsCapturing() && document.Revision() == revision + 1, "Rotation capture loss did not finish exactly one valid transaction before late release");
+		}
+		if (!release_delivered) {
+			release_delivered = true;
+			Mouse(L"!LeftUp:", end);
+		}
+		Settled(accepted);
+		Until([&] { return !video->DebugVisualInteractionPending() && video->IsCurrentFrameDrawn(); }, "Transform Final was not acknowledged after its immediate next press was rejected");
+		Require(final_press_checked, "The transform never observed the deterministic pending-Final admission boundary");
+		video->SetStateChangedCallback({});
+		clear_final_observer.release();
+		auto const retired_interaction = video->DebugVisualInteractionSnapshot();
+		Require(!retired_interaction.controller_interacting && !retired_interaction.captured && retired_interaction.interaction_id == 0, "The drawn Final did not fully retire its visual owner");
+		Mouse(L"!LeftDown:", end);
+		auto const next_interaction = video->DebugVisualInteractionSnapshot();
+		Require(window->GetNativeWindow()->IsCapturing() && next_interaction.controller_interacting && next_interaction.captured && next_interaction.interaction_id != 0 && next_interaction.interaction_id != retired_final_id, "A transform press did not acquire a new visual owner after the matching Final was actually drawn");
+		Mouse(L"!LeftUp:", end);
+		Until([&] { return !video->DebugVisualInteractionPending() && video->IsCurrentFrameDrawn(); }, "The post-Final empty transform did not retire");
+		auto const result = Texts(document);
+		Require(document.Revision() == revision + 1 && document.CanUndo() && !document.CanRedo() && !window->GetNativeWindow()->IsCapturing(),
+				"A transform release did not commit exactly one transaction and retire capture");
+		auto scalar = [&](std::string const& text, char const *name) {
+			std::regex expression(std::string("\\\\") + name + R"((-?[0-9]+(?:\.[0-9]+)?))");
+			std::smatch match;
+			Require(std::regex_search(text, match, expression), std::string("Transform output lacks ") + name);
+			Require(std::distance(std::sregex_iterator(text.begin(), text.end(), expression), std::sregex_iterator()) == 1, "Transform output duplicated a scalar override");
+			return std::stod(match[1]);
+		};
+		std::regex const owned(rotation ? R"(\\frz-?[0-9]+(?:\.[0-9]+)?)" : R"(\\fsc[xy]-?[0-9]+(?:\.[0-9]+)?)");
+		for (int row = 0; row < 2; ++row) {
+			Require(std::regex_replace(result[row], owned, "") == std::regex_replace(before[row], owned, ""), "Transform changed non-owned ASS overrides or multilingual body bytes");
+			if (rotation) {
+				double const ox = (baseline.viewport.x + 90.0 * baseline.viewport.width / 320.0) * baseline.logical_width / baseline.width;
+				double const oy = (baseline.height - baseline.viewport.y - baseline.viewport.height + 70.0 * baseline.viewport.height / 180.0) * baseline.logical_height / baseline.height;
+				double angle = 30 + (std::atan2(oy - start.y, ox - start.x) - std::atan2(oy - finish.y, ox - finish.x)) * 180 / std::acos(-1.0);
+				angle = std::fmod(angle + 360, 360);
+				std::ostringstream serialized;
+				serialized.imbue(std::locale::classic());
+				serialized << std::setprecision(4) << angle;
+				Near({scalar(result[row], "frz")}, {std::stod(serialized.str())}, 0, "Native rotation uses the continuous logical origin and four-significant-digit ASS serialization");
+			}
+			else {
+				Near({scalar(result[row], "fscx"), scalar(result[row], "fscy")},
+					 {static_cast<double>(static_cast<int>(std::max(0.0, 120 + (finish.x - start.x) * 1.25))), static_cast<double>(static_cast<int>(std::max(0.0, 80 - (finish.y - start.y) * 1.25)))},
+					 0, "Native scale uses inherited active percentages and logical pointer displacement");
+			}
+		}
+		Require(result[2] == before[2], "A transform changed an unselected future row");
+		int row = 0;
+		for (auto const& line : document.ReadOnlyFile()->Events) {
+			auto expected = baseline_events[row].substr(0, baseline_events[row].size() - before[row].size()) + result[row];
+			Require(line.GetEntryData() == expected, "Transform altered timing/style/actor/layer/margins or complete ASS metadata");
+			++row;
+		}
+		Require(document.SelectedRows() == selection && document.ActiveRow() == active && document.ActiveLine()->Id == active_id, "Transform changed selected or active subtitle identity");
+		auto const path = rotation ? "visual-tools-rotate-output.ass" : "visual-tools-scale-output.ass";
+		require_info_sections(document);
+		document.SaveAs(path);
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == before && !document.CanUndo(), "One transform Undo did not exactly restore all selected ASS text");
+		Settled(accepted);
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Redo() && Texts(document) == result && !document.CanRedo() && !document.IsModified(), "One transform Redo did not restore the exact saved transaction");
+		Settled(accepted);
+		SubtitleDocument reopened;
+		reopened.Load(path);
+		require_info_sections(reopened);
+		Require(Texts(reopened) == result && !reopened.CanUndo() && !reopened.IsModified(), "Saved transform did not reopen with exact complete text and pristine history");
+		row = 0;
+		for (auto const& line : reopened.ReadOnlyFile()->Events) {
+			Require(line.GetEntryData() == baseline_events[row].substr(0, baseline_events[row].size() - before[row].size()) + result[row], "Reopened transform changed complete ASS event metadata");
+			++row;
+		}
+		std::vector<std::string> reopened_styles;
+		for (auto const& style : reopened.ReadOnlyFile()->Styles)
+			reopened_styles.push_back(style.GetEntryData());
+		Require(reopened_styles == baseline_styles, "Transform save/reopen altered complete styles");
+		CaptureWindow(*window, rotation ? "visual-tools-rotate-history.bmp" : "visual-tools-scale-history.bmp");
+		auto begin_preview = [&] {
+			Mouse(L"!MouseMove:", begin);
+			Tick();
+			auto const accepted_before = video->DebugAcceptedFrameCount();
+			Mouse(L"!LeftDown:", begin);
+			Mouse(L"!MouseMove:", end);
+			Settled(accepted_before);
+			Require(window->GetNativeWindow()->IsCapturing() && video->DebugVisualInteractionPending(), "Transform invalidation setup did not retain a real presented preview");
+		};
+		std::ofstream boundaries(rotation ? "visual-tools-rotate-boundaries.tsv" : "visual-tools-scale-boundaries.tsv");
+		boundaries << "boundary\tdocument_before\tdocument_after\tsource_generation\tframe\tzoom\tupload\tdrawn\tnative_capture\tcontroller_interacting\tvisual_capture\tinteraction_id\n";
+		for (int boundary = 0; boundary < 3; ++boundary) {
+			begin_preview();
+			auto const boundary_revision = document.Revision();
+			auto const boundary_generation = video->Snapshot().source_generation;
+			auto const previous_zoom = video->DebugSurfaceSnapshot().content_transform.zoom;
+			if (boundary == 0)
+				video->Seek(1);
+			else if (boundary == 1)
+				video->SetSubtitles(document.ReadOnlyFile());
+			else {
+				OPT_SET("Video/Scroll Action")->SetInt(ZOOM_VIDEO);
+				input->Run(L"!MouseWheelUp:1");
+			}
+			Until([&] { return video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending() && video->Snapshot().displayed_frame == (boundary == 0 ? 1 : 0) && (boundary != 2 || video->DebugSurfaceSnapshot().content_transform.zoom > previous_zoom); }, "Transform frame/rebind/viewport boundary did not finish and draw its intended new state");
+			auto const boundary_result = Texts(document);
+			auto const surface = video->DebugSurfaceSnapshot();
+			auto const interaction = video->DebugVisualInteractionSnapshot();
+			bool const native_capture = window->GetNativeWindow()->IsCapturing();
+			boundaries << boundary << '\t' << boundary_revision << '\t' << document.Revision() << '\t' << video->Snapshot().source_generation << '\t' << video->Snapshot().displayed_frame << '\t'
+					   << surface.content_transform.zoom << '\t' << surface.upload_revision << '\t' << surface.drawn_revision << '\t' << native_capture << '\t' << interaction.controller_interacting << '\t' << interaction.captured << '\t' << interaction.interaction_id << '\n'
+					   << std::flush;
+			Require(document.Revision() == boundary_revision + 1 && boundary_result != result && !native_capture && !interaction.controller_interacting && !interaction.captured && interaction.interaction_id == 0,
+					"Transform frame/rebind/viewport boundary did not finish exactly one valid transaction and retire its owner");
+			Require(video->Snapshot().source_generation == boundary_generation && surface.drawn_revision == surface.upload_revision && surface.drawn_frame_version == surface.uploaded_frame_version && surface.drawn_frame_number == video->Snapshot().displayed_frame && surface.drawn_visual_tool_snapshot,
+					"Transform frame/rebind/viewport boundary lost its exact actual drawn source/frame/snapshot identity");
+			Mouse(L"!LeftUp:", end);
+			Tick();
+			Require(Texts(document) == boundary_result && document.Revision() == boundary_revision + 1 && !window->GetNativeWindow()->IsCapturing(), "Late transform input added another frame/rebind/viewport boundary commit");
+			accepted = video->DebugAcceptedFrameCount();
+			Require(document.Undo() && Texts(document) == result, "Frame/rebind/viewport transform boundary did not undo exactly to its prior complete ASS");
+			Settled(accepted);
+			if (boundary == 0) {
+				video->Seek(0);
+				Until([&] { return video->Snapshot().displayed_frame == 0 && video->IsCurrentFrameDrawn(); }, "Could not restore the transform frame after its boundary check");
+			}
+			if (boundary == 2) {
+				video->ExecuteContextCommand("video/pan_reset");
+				Until([&] { auto const transform = video->DebugSurfaceSnapshot().content_transform; return video->IsCurrentFrameDrawn() && transform.zoom == 1 && transform.pan_x == 0 && transform.pan_y == 0; }, "Could not restore the transform viewport after its boundary check");
+			}
+		}
+		boundaries.close();
+		Require(static_cast<bool>(boundaries), "Could not retain transform frame/rebind/viewport boundary evidence");
+		begin_preview();
+		auto const old_generation = video->Snapshot().source_generation;
+		auto const before_source_revision = document.Revision();
+		video->Open("visual-tools.y4m", "YUV4MPEG");
+		Until([&] { return video->Snapshot().loaded && !video->Snapshot().opening && video->Snapshot().source_generation > old_generation && video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending(); }, "Transform source replacement did not retire and draw its new generation");
+		auto const source_result = Texts(document);
+		Require(document.Revision() == before_source_revision + 1 && source_result != result && !window->GetNativeWindow()->IsCapturing(), "Source replacement did not finish exactly one valid transform before changing generation");
+		Mouse(L"!MouseMove:", end);
+		Mouse(L"!LeftUp:", end);
+		Tick();
+		Require(Texts(document) == source_result && document.Revision() == before_source_revision + 1, "Old transform input overwrote the new source generation or committed twice");
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == result, "Source-boundary transform was not exactly one undoable transaction");
+		Settled(accepted);
+		begin_preview();
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.ApplyText(rotation ? "{\\pos(50,40)}external rotation wins" : "{\\pos(50,40)}external scale wins"), "Could not publish a newer document revision during a transform preview");
+		auto const external = Texts(document);
+		auto const external_revision = document.Revision();
+		Mouse(L"!MouseMove:", end);
+		Mouse(L"!LeftUp:", end);
+		Settled(accepted);
+		Require(Texts(document) == external && document.Revision() == external_revision && !window->GetNativeWindow()->IsCapturing(), "A stale transform preview overwrote a newer document revision");
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == result, "A stale transform added history after the external edit");
+		Settled(accepted);
+		begin_preview();
+		accepted = video->DebugAcceptedFrameCount();
+		document.Load("visual-tools-fixture.ass");
+		auto const replacement_id = document.ActiveLine()->Id;
+		Mouse(L"!MouseMove:", end);
+		Mouse(L"!LeftUp:", end);
+		Settled(accepted);
+		Require(replacement_id != active_id && document.ActiveLine()->Id == replacement_id && Texts(document) == original && !document.CanUndo() && !window->GetNativeWindow()->IsCapturing(), "A stale transform resurrected old line identities or history after document replacement");
+		video->ExecuteContextCommand("video/pan_reset");
+		Tick();
+		Pass(rotation ? "VisualToolsNativeRotateZPreservesPreviewIdentityAndExactHistory" : "VisualToolsNativeScaleUsesInheritedPercentagesAndExactHistory");
+		Reset();
+	}
 	void TransformAndDpi() {
 		Reset({0});
 		video->SetVisualTool(VideoVisualTool::Drag);
@@ -1021,6 +1359,8 @@ class Smoke final {
 				StyledFallbackDrag();
 				MixedMotionDoubleClick();
 				RectClip();
+				RotateAndScale(true);
+				RotateAndScale(false);
 				TransformAndDpi();
 				ReturnToOrigin();
 				Retirement();

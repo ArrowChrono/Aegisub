@@ -89,6 +89,20 @@ Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D scrip
 	}
 	if (auto origin = Point(Find(blocks, "\\org"), 0, 1))
 		line.origin = origin;
+	line.scale = style ? Vector2D(static_cast<float>(style->scalex), static_cast<float>(style->scaley)) : Vector2D(100, 100);
+	line.rotation_z = style ? style->angle : 0;
+	if (auto tag = Find(blocks, "\\frx"))
+		line.rotation_x = tag->front().Get(line.rotation_x);
+	if (auto tag = Find(blocks, "\\fry"))
+		line.rotation_y = tag->front().Get(line.rotation_y);
+	if (auto tag = Find(blocks, "\\frz"))
+		line.rotation_z = tag->front().Get(line.rotation_z);
+	else if (auto tag = Find(blocks, "\\fr"))
+		line.rotation_z = tag->front().Get(line.rotation_z);
+	if (auto tag = Find(blocks, "\\fscx"))
+		line.scale = Vector2D(tag->front().Get(line.scale.X()), line.scale.Y());
+	if (auto tag = Find(blocks, "\\fscy"))
+		line.scale = Vector2D(line.scale.X(), tag->front().Get(line.scale.Y()));
 	auto clip = Find(blocks, "\\iclip");
 	line.clip.inverse = clip != nullptr;
 	if (!clip)
