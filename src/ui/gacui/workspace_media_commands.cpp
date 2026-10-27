@@ -442,16 +442,16 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("audio/opt/spectrum"), "audio/opt/spectrum", [this] { this->audio.SetSpectrum(!this->audio.IsSpectrum()); }, [this] { return AudioReady() && this->audio.UsesSkiaAudio(); }, false, [this] { return this->audio.IsSpectrum(); });
 
 		BindItem(menu_view.media_items.at("video/open"), "video/open", [this] { this->video.Open(); }, [] { return true; });
-		BindItem(menu_view.media_items.at("video/open/dummy"), "video/open/dummy", [this] { this->playback.Stop(); this->video.ShowDummyVideo(this->window); }, [this] { return !this->video.Snapshot().opening; });
+		BindItem(menu_view.media_items.at("video/open/dummy"), "video/open/dummy", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.ShowDummyVideo(this->window); }, [this] { return !this->video.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("video/details"), "video/details", [this] { this->video.ShowDetails(this->window); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && !state.opening; });
 		BindItem(menu_view.media_items.at("video/close"), "video/close", [this] { this->video.Close(); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded || state.opening; });
-		BindItem(menu_view.media_items.at("video/jump"), "video/jump", [this] { this->playback.Stop(); this->video.ShowJumpTo(this->window); }, [this] { return VideoReady() && this->video.Snapshot().summary.timecodes.IsLoaded(); });
+		BindItem(menu_view.media_items.at("video/jump"), "video/jump", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.ShowJumpTo(this->window); }, [this] { return VideoReady() && this->video.Snapshot().summary.timecodes.IsLoaded(); });
 		for (auto const& [name, mode] : {std::pair{"video/jump/start", agi::vfr::START}, {"video/jump/end", agi::vfr::END}})
 			BindItem(menu_view.media_items.at(name), name, [this, mode] { this->video.JumpToLineBoundary(mode); }, [this] { return VideoReady(); });
 		BindItem(menu_view.media_items.at("timecode/open"), "timecode/open", [this] { this->video.OpenTimecodes(); }, [this] { return !this->video.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("timecode/save"), "timecode/save", [this] { this->video.SaveTimecodes(); }, [this] { return !this->video.Snapshot().opening && this->video.Snapshot().summary.timecodes.IsLoaded(); });
 		BindItem(menu_view.media_items.at("timecode/close"), "timecode/close", [this] { this->video.CloseTimecodes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().timecodes_file.empty(); });
-		BindItem(menu_view.media_items.at("video/keyframes/generate"), "video/keyframes/generate", [this] { this->playback.Stop(); this->video.GenerateSceneChangeKeyframes(); }, [this] { return VideoReady() && this->video.Snapshot().scenechange_available; });
+		BindItem(menu_view.media_items.at("video/keyframes/generate"), "video/keyframes/generate", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.GenerateSceneChangeKeyframes(); }, [this] { return VideoReady() && this->video.Snapshot().scenechange_available; });
 		BindItem(menu_view.media_items.at("keyframe/open"), "keyframe/open", [this] { this->video.OpenKeyframes(); }, [this] { return !this->video.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("keyframe/save"), "keyframe/save", [this] { this->video.SaveKeyframes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().summary.keyframes.empty(); });
 		BindItem(menu_view.media_items.at("keyframe/close"), "keyframe/close", [this] { this->video.CloseKeyframes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().keyframes_file.empty(); });
@@ -467,11 +467,11 @@ class WorkspaceMediaCommands::Impl final {
 										 });
 		BindItem(nullptr, "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; }, false, {}, Tr("Cancel Open"));
 		BindItem(nullptr, "video/play", [this] {
-			if (PlayingVideo()) this->playback.Stop();
+			if (PlayingVideo()) this->playback.Stop(PlaybackDiagnosticCause::UserStop);
 			else { this->set_display(true, this->display_state().second); this->playback.Play(); } }, [this] { return PlayingVideo() || (VideoReady() && !this->audio.Snapshot().opening); }, false, {}, Tr("Play or Stop"));
 		BindItem(nullptr, "video/play/line", [this] {
 			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, Tr("Play Applied Line"));
-		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
+		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserStop); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
 		for (auto const& [name, tool] : {std::pair{"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}})
 			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Drag ? Tr("Drag") : Tr("Clip"));
 		BindItem(nullptr, "video/focus_seek", [this] { this->video.ToggleSeekFocus(this->window); }, [this] { return this->video.CanToggleSeekFocus(); }, false, {}, Tr("Toggle video slider focus"));
@@ -486,14 +486,14 @@ class WorkspaceMediaCommands::Impl final {
 		for (auto const& [name, direction] : {std::pair{"video/zoom/in", 1}, {"video/zoom/out", -1}})
 			BindItem(nullptr, name, [this, direction] { this->video.SetZoom(std::max(kVideoZoomStep, this->video.GetZoom() + direction * kVideoZoomStep)); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, {}, direction > 0 ? Tr("Zoom In") : Tr("Zoom Out"));
 		for (auto const& [name, zoom] : {std::pair{"video/zoom/50", .5}, {"video/zoom/100", 1.}, {"video/zoom/200", 2.}}) {
-			BindItem(menu_view.media_items.at(name), name, [this, zoom] { this->playback.Stop(); this->video.SetZoom(zoom); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, [this, zoom] { return this->video.GetZoom() == zoom; });
+			BindItem(menu_view.media_items.at(name), name, [this, zoom] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.SetZoom(zoom); }, [this, is_detached] { return VideoReady() && (!is_detached || !is_detached()); }, false, [this, zoom] { return this->video.GetZoom() == zoom; });
 		}
 		for (auto [name, mode] : {std::pair{"video/ar/default", VideoAspectMode::Default}, {"video/ar/full", VideoAspectMode::Fullscreen}, {"video/ar/wide", VideoAspectMode::Widescreen}, {"video/ar/cinematic", VideoAspectMode::Cinematic}}) {
 			BindItem(menu_view.media_items.at(name), name, [this, mode] {
-                this->playback.Stop();
+                this->playback.Stop(PlaybackDiagnosticCause::UserCommand);
                 if (!this->video.SetAspectRatio(mode)) throw std::runtime_error(_("Video aspect ratio exceeds the current viewport limits")); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this, mode] { return this->video.GetAspectMode() == mode; });
 		}
-		BindItem(menu_view.media_items.at("video/ar/custom"), "video/ar/custom", [this] { this->playback.Stop(); this->video.ShowAspectRatio(this->window); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this] { return this->video.GetAspectMode() == VideoAspectMode::Custom; });
+		BindItem(menu_view.media_items.at("video/ar/custom"), "video/ar/custom", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.ShowAspectRatio(this->window); }, [this] { return this->video.CanSetAspectRatio(); }, false, [this] { return this->video.GetAspectMode() == VideoAspectMode::Custom; });
 		BindItem(nullptr, "video/opt/autoscroll", [] { OPT_SET("Video/Subtitle Sync")->SetBool(!OPT_GET("Video/Subtitle Sync")->GetBool()); }, [] { return true; }, false, [] { return OPT_GET("Video/Subtitle Sync")->GetBool(); }, Tr("Toggle autoscroll of video"));
 		BindItem(nullptr, "video/subtitles_provider/cycle", [this] {
 			auto const next = provider_catalog::NextProviderName(SubtitlesProviderFactory::GetClasses(), OPT_GET("Subtitle/Provider")->GetString());

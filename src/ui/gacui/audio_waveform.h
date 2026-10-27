@@ -4,6 +4,7 @@
 #include "audio_timing_edit.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -26,6 +27,37 @@ class GuiBoundsComposition;
 namespace aegisub::gacui {
 
 using WaveformRange = std::pair<std::int64_t, std::int64_t>;
+
+enum class AudioWaveformSeekKind : std::uint8_t { Press,
+												  HeldMove,
+												  Release,
+												  Cancel };
+enum class AudioWaveformSeekCancelCause : std::uint8_t { None,
+														 External,
+														 NewPress,
+														 Escape,
+														 FocusLost,
+														 WindowFocusLost,
+														 CaptureLost,
+														 CancelMode,
+														 ButtonNotHeld,
+														 Wheel,
+														 DurationChanged,
+														 ViewportChanged,
+														 RangeRebound,
+														 Disabled,
+														 NativeDestroyed,
+														 Shutdown };
+
+struct AudioWaveformSeekEvent {
+	std::chrono::steady_clock::time_point timestamp;
+	AudioWaveformSeekKind kind;
+	std::uint64_t gesture_id = 0;
+	std::int64_t target_ms = 0;
+	bool moved = false;
+	bool routes_seek = false;
+	AudioWaveformSeekCancelCause cancel_cause = AudioWaveformSeekCancelCause::None;
+};
 
 struct AudioWaveformContextRange {
 	WaveformRange range;
@@ -112,6 +144,8 @@ class AudioWaveform final {
 	void SetCursor(std::optional<std::int64_t> milliseconds, bool playback = false);
 	void SetEnabled(bool enabled);
 	void CancelInteraction();
+	void SetSeekDiagnosticCallback(std::function<void(AudioWaveformSeekEvent const&)> callback);
+	[[nodiscard]] std::uint64_t CurrentSeekGestureId() const;
 	[[nodiscard]] AudioWaveformSnapshot const& Snapshot() const;
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetControl() const;
 	[[nodiscard]] vl::presentation::compositions::GuiBoundsComposition *GetComposition() const;

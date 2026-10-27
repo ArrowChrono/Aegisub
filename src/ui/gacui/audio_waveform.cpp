@@ -57,6 +57,9 @@ class AudioWaveform::Impl {
 	GuiBoundsComposition *composition;
 	vl::Ptr<elements::GuiDirect2DElement> element;
 	AudioWaveformCallbacks callbacks;
+	std::function<void(AudioWaveformSeekEvent const&)> seek_diagnostic;
+	std::uint64_t seek_gesture_serial = 0;
+	std::uint64_t seek_gesture_id = 0;
 	std::function<void(std::exception_ptr)> report_error;
 	std::vector<std::function<void()>> disconnect;
 	std::vector<agi::signal::Connection> option_connections;
@@ -105,15 +108,15 @@ class AudioWaveform::Impl {
 		auto serial = ++capture_loss_serial;
 		agi::ui::MainAsyncIfAlive(lifetime, [this, serial] {
 			if (capture_loss_pending && capture_loss_serial == serial)
-				CancelSafely(this);
+				CancelSafely(this, AudioWaveformSeekCancelCause::CaptureLost);
 		});
 	}
 
-	static void CancelSafely(Impl *self, CancelFocus focus = CancelFocus::Preserve) noexcept {
+	static void CancelSafely(Impl *self, AudioWaveformSeekCancelCause cause, CancelFocus focus = CancelFocus::Preserve) noexcept {
 		try {
 			auto error = self->report_error;
 			try {
-				self->CancelInteraction(focus);
+				self->CancelInteraction(focus, cause);
 			}
 			catch (...) {
 				if (error) {
@@ -131,7 +134,7 @@ class AudioWaveform::Impl {
 		if (message == WM_NCDESTROY) {
 			RemoveWindowSubclass(hwnd, CaptureProc, id);
 			self->native_handle = nullptr;
-			CancelSafely(self, CancelFocus::Release);
+			CancelSafely(self, AudioWaveformSeekCancelCause::NativeDestroyed, CancelFocus::Release);
 			return DefSubclassProc(hwnd, message, wparam, lparam);
 		}
 		// Retire a prior dispatch's loss before routing the next real input:
@@ -139,7 +142,7 @@ class AudioWaveform::Impl {
 		if (self->capture_loss_pending &&
 			((message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) ||
 			 (message >= WM_KEYFIRST && message <= WM_KEYLAST))) {
-			CancelSafely(self);
+			CancelSafely(self, AudioWaveformSeekCancelCause::CaptureLost);
 			DWORD_PTR current = 0;
 			if (!GetWindowSubclass(hwnd, CaptureProc, id, &current) || current != data)
 				return DefSubclassProc(hwnd, message, wparam, lparam);
@@ -150,11 +153,11 @@ class AudioWaveform::Impl {
 			self->releasing_mouse = true;
 		}
 		if (message == WM_CANCELMODE) {
-			CancelSafely(self);
+			CancelSafely(self, AudioWaveformSeekCancelCause::CancelMode);
 		}
 		else if (message == WM_CAPTURECHANGED && !self->releasing_mouse && reinterpret_cast<HWND>(lparam) != hwnd) {
 			if (lparam) {
-				CancelSafely(self);
+				CancelSafely(self, AudioWaveformSeekCancelCause::CaptureLost);
 			}
 			else {
 				// Official GacUI native IO routes MouseUp without WM_LBUTTONUP.
@@ -164,7 +167,7 @@ class AudioWaveform::Impl {
 					self->DeferCaptureLoss();
 				}
 				catch (...) {
-					CancelSafely(self);
+					CancelSafely(self, AudioWaveformSeekCancelCause::CaptureLost);
 				}
 			}
 		}
@@ -356,11 +359,18 @@ class AudioWaveform::Impl {
 			PublishTiming(false);
 	}
 
+	void ObserveSeek(AudioWaveformSeekKind kind, vl::vint x, bool routes_seek,
+					 AudioWaveformSeekCancelCause cause = AudioWaveformSeekCancelCause::None) const noexcept {
+		if (seek_diagnostic && drag == Drag::Seek) {
+			seek_diagnostic({.timestamp = std::chrono::steady_clock::now(), .kind = kind, .gesture_id = seek_gesture_id, .target_ms = TimeAt(x), .moved = pointer_moved, .routes_seek = routes_seek, .cancel_cause = cause});
+		}
+	}
+
 	void MouseDown(GuiMouseEventArgs& args) {
 		if ((args.button != NativeMouseButton::Left && args.button != NativeMouseButton::Right && args.button != NativeMouseButton::Middle) ||
 			!snapshot.enabled || snapshot.duration_ms <= 0 || snapshot.width <= 0)
 			return;
-		CancelInteraction();
+		CancelInteraction(CancelFocus::Preserve, AudioWaveformSeekCancelCause::NewPress);
 		if (auto *host = composition->GetRelatedGraphicsHost())
 			host->SetFocus(composition);
 		original_range = snapshot.range;
@@ -382,6 +392,7 @@ class AudioWaveform::Impl {
 			if (!callbacks.on_video_seek)
 				return;
 			drag = Drag::Seek;
+			seek_gesture_id = ++seek_gesture_serial;
 		}
 		else if (args.y < ruler_height) {
 			if (args.button != NativeMouseButton::Left)
@@ -429,6 +440,7 @@ class AudioWaveform::Impl {
 		if (!snapshot.playback_cursor)
 			SetCursor({});
 		args.handled = true;
+		ObserveSeek(AudioWaveformSeekKind::Press, args.x, true);
 		// wx does not jump an end marker merely because left-down is nearby.
 		if (drag == Drag::Translate) {
 			if (auto_commit_gesture)
@@ -445,6 +457,7 @@ class AudioWaveform::Impl {
 		edge_timer->Stop();
 		args.handled = true;
 		bool const timing = drag != Drag::Timeline && drag != Drag::Seek;
+		ObserveSeek(AudioWaveformSeekKind::Release, args.x, pointer_moved);
 		if (pointer_moved || drag_button == NativeMouseButton::Right)
 			Preview(args.x, args.shift);
 		if (!snapshot.dragging)
@@ -453,6 +466,7 @@ class AudioWaveform::Impl {
 		auto edit = CurrentEdit(true);
 		snapshot.dragging = false;
 		drag = Drag::None;
+		seek_gesture_id = 0;
 		original_range.reset();
 		original_context.clear();
 		if (timing && range) {
@@ -475,7 +489,7 @@ class AudioWaveform::Impl {
 	void Wheel(GuiMouseEventArgs& args, bool horizontal) {
 		if (!snapshot.enabled || snapshot.duration_ms <= 0 || args.wheel == 0)
 			return;
-		CancelInteraction();
+		CancelInteraction(CancelFocus::Preserve, AudioWaveformSeekCancelCause::Wheel);
 		if (args.shift && !horizontal) {
 			wheel_zoom_accumulator = 0;
 			wheel_amplitude_accumulator += args.wheel;
@@ -766,11 +780,12 @@ class AudioWaveform::Impl {
 				if (!(drag_button == NativeMouseButton::Right ? args.right : drag_button == NativeMouseButton::Middle ? args.middle
 																													  : args.left) ||
 					capture_loss_pending)
-					CancelInteraction();
+					CancelInteraction(CancelFocus::Preserve, capture_loss_pending ? AudioWaveformSeekCancelCause::CaptureLost : AudioWaveformSeekCancelCause::ButtonNotHeld);
 				else {
 					args.handled = true;
 					if (drag == Drag::Timeline || drag == Drag::Seek || marker_drag.ShouldDrag(static_cast<int>(args.x))) {
 						pointer_moved = true;
+						ObserveSeek(AudioWaveformSeekKind::HeldMove, args.x, true);
 						Preview(args.x, args.shift);
 						UpdateEdgeTimer();
 					}
@@ -790,11 +805,11 @@ class AudioWaveform::Impl {
 		Listen(events->keyDown, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
 			if (args.code == VKEY::KEY_ESCAPE && snapshot.dragging) {
 				args.handled = true;
-				CancelInteraction();
+				CancelInteraction(CancelFocus::Preserve, AudioWaveformSeekCancelCause::Escape);
 			}
 		});
-		Listen(events->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { CancelInteraction(CancelFocus::Changing); });
-		Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { CancelInteraction(); });
+		Listen(events->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { CancelInteraction(CancelFocus::Changing, AudioWaveformSeekCancelCause::FocusLost); });
+		Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { CancelInteraction(CancelFocus::Preserve, AudioWaveformSeekCancelCause::WindowFocusLost); });
 		try {
 			auto *native = window.GetNativeWindow();
 			auto *form = native ? windows::GetWindowsForm(native) : nullptr;
@@ -819,7 +834,7 @@ class AudioWaveform::Impl {
 		if (native_handle) {
 			RemoveWindowSubclass(native_handle, CaptureProc, reinterpret_cast<UINT_PTR>(this));
 		}
-		CancelInteraction(CancelFocus::Release);
+		CancelInteraction(CancelFocus::Release, AudioWaveformSeekCancelCause::Shutdown);
 		for (auto const& detach : disconnect) {
 			detach();
 		}
@@ -828,16 +843,18 @@ class AudioWaveform::Impl {
 		}
 	}
 
-	void CancelInteraction(CancelFocus focus = CancelFocus::Preserve) {
+	void CancelInteraction(CancelFocus focus = CancelFocus::Preserve, AudioWaveformSeekCancelCause cause = AudioWaveformSeekCancelCause::External) {
 		edge_timer->Stop();
 		ClearPendingCaptureLoss();
 		if (!snapshot.dragging) {
 			return;
 		}
+		ObserveSeek(AudioWaveformSeekKind::Cancel, pointer_x, false, cause);
 		bool const retain = auto_commit_gesture && !timing_edit.begin && drag != Drag::Timeline && drag != Drag::Seek;
 		auto edit = CurrentEdit(true);
 		snapshot.dragging = false;
 		drag = Drag::None;
+		seek_gesture_id = 0;
 		if (!retain)
 			snapshot.range = original_range;
 		original_context.clear();
@@ -884,7 +901,7 @@ class AudioWaveform::Impl {
 		if (snapshot.duration_ms == duration) {
 			return;
 		}
-		CancelInteraction();
+		CancelInteraction(CancelFocus::Preserve, AudioWaveformSeekCancelCause::DurationChanged);
 		snapshot.duration_ms = duration;
 		SetViewport(snapshot.viewport_start_ms, snapshot.viewport_end_ms, true);
 	}
@@ -922,7 +939,7 @@ class AudioWaveform::Impl {
 			}
 		}
 		else if (!preserve_drag) {
-			CancelInteraction();
+			CancelInteraction(CancelFocus::Preserve, AudioWaveformSeekCancelCause::ViewportChanged);
 		}
 		snapshot.viewport_start_ms = start;
 		snapshot.viewport_end_ms = end;
@@ -936,7 +953,7 @@ class AudioWaveform::Impl {
 		if (snapshot.dragging && (value == original_range || (snapshot.publishing_timing && value == snapshot.range))) {
 			return;
 		}
-		CancelInteraction();
+		CancelInteraction(CancelFocus::Preserve, AudioWaveformSeekCancelCause::RangeRebound);
 		snapshot.range = value;
 		RequestRender();
 	}
@@ -981,7 +998,7 @@ class AudioWaveform::Impl {
 
 	void SetEnabled(bool enabled) {
 		if (!enabled) {
-			CancelInteraction(CancelFocus::Release);
+			CancelInteraction(CancelFocus::Release, AudioWaveformSeekCancelCause::Disabled);
 		}
 		snapshot.enabled = enabled;
 		control->SetEnabled(enabled);
@@ -989,6 +1006,8 @@ class AudioWaveform::Impl {
 	}
 
 	[[nodiscard]] AudioWaveformSnapshot const& Snapshot() const { return snapshot; }
+	void SetSeekDiagnosticCallback(std::function<void(AudioWaveformSeekEvent const&)> callback) { seek_diagnostic = std::move(callback); }
+	[[nodiscard]] std::uint64_t CurrentSeekGestureId() const { return seek_gesture_id; }
 	[[nodiscard]] GuiControl *GetControl() const { return control; }
 	[[nodiscard]] GuiBoundsComposition *GetComposition() const { return composition; }
 };
@@ -1009,6 +1028,8 @@ void AudioWaveform::SetSnapPoints(std::vector<std::int64_t> points) { impl->SetS
 void AudioWaveform::SetCursor(std::optional<std::int64_t> value, bool playback) { impl->SetCursor(value, playback); }
 void AudioWaveform::SetEnabled(bool enabled) { impl->SetEnabled(enabled); }
 void AudioWaveform::CancelInteraction() { impl->CancelInteraction(); }
+void AudioWaveform::SetSeekDiagnosticCallback(std::function<void(AudioWaveformSeekEvent const&)> callback) { impl->SetSeekDiagnosticCallback(std::move(callback)); }
+std::uint64_t AudioWaveform::CurrentSeekGestureId() const { return impl->CurrentSeekGestureId(); }
 AudioWaveformSnapshot const& AudioWaveform::Snapshot() const { return impl->Snapshot(); }
 GuiControl *AudioWaveform::GetControl() const { return impl->GetControl(); }
 GuiBoundsComposition *AudioWaveform::GetComposition() const { return impl->GetComposition(); }

@@ -30,6 +30,15 @@ class AlignToVideoDialog;
 struct AlignToVideoParameters;
 class AutomationParameterDialog;
 
+struct WorkspaceSeekEvent {
+	std::chrono::steady_clock::time_point timestamp;
+	std::uint64_t gesture_id = 0;
+	std::int64_t target_ms = 0;
+	int mapped_frame = -1;
+	std::uint64_t video_generation = 0;
+	std::uint64_t audio_generation = 0;
+};
+
 // A workspace for the existing document/history and media adapters.
 // Video can move to an owned secondary host without replacing its session.
 // The document, loader, GuiWindow and AppRuntime outlive this controller.
@@ -148,6 +157,7 @@ class WorkspaceWindow {
 	bool preserving_media_replacement = false;
 	bool document_media_preserved = false;
 	std::unique_ptr<PlaybackController> playback;
+	std::function<void(WorkspaceSeekEvent const&)> seek_diagnostic;
 	std::unique_ptr<WorkspaceMediaCommands> media_commands;
 	std::unique_ptr<AlignToVideoDialog> align_dialog;
 	std::unique_ptr<AutomationSession> automation;
@@ -241,6 +251,7 @@ class WorkspaceWindow {
 	[[nodiscard]] VideoWindow& Video() const { return *video; }
 	[[nodiscard]] AudioWindow& Audio() const { return *audio; }
 	[[nodiscard]] PlaybackController& Playback() const { return *playback; }
+	void SetSeekDiagnosticCallback(std::function<void(WorkspaceSeekEvent const&)> callback);
 	[[nodiscard]] WorkspaceMediaCommands& MediaCommands() const { return *media_commands; }
 	[[nodiscard]] AlignToVideoDialog *GetAlignToVideoDialog() const { return align_dialog.get(); }
 	[[nodiscard]] SingleChoiceDialog *GetVideoPropertyChoiceDialog() const { return video_property_choice.get(); }

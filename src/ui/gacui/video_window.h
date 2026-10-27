@@ -24,6 +24,7 @@ class SceneChangeProgressDialog;
 class VideoJumpDialog;
 class CompositedVideoSurface;
 struct CompositedVideoSurfaceSnapshot;
+struct CompositedVideoDeliveryEvent;
 class ResizeRepaint;
 class VideoContextMenu;
 class VideoSliderKeyframes;
@@ -322,6 +323,8 @@ class VideoWindow {
 	[[nodiscard]] bool HasPresentationFailed() const;
 	// Diagnostics read the retained surface, without submitting another frame.
 	[[nodiscard]] std::uint64_t DebugAcceptedFrameCount() const { return accepted_frames; }
+	void SetSessionDeliveryObserver(std::function<void(VideoSessionDeliveryEvent const&)> observer);
+	void SetSurfaceDeliveryObserver(std::function<void(CompositedVideoDeliveryEvent const&)> observer);
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSurfaceSnapshot() const;
 	[[nodiscard]] VideoSliderKeyframesSnapshot const& DebugSliderKeyframesSnapshot() const;
 	std::vector<unsigned char> CaptureRgba();

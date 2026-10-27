@@ -11,6 +11,7 @@
 #include <clocale>
 #include "gacui_entry_tools_observation.h"
 #include "gacui_entry_font_resource.h"
+#include "gacui_entry_video02_observation.h"
 
 #include "../../src/ui/gacui/composited_video_surface.h"
 #include "../../src/ui/gacui/preferences_options.h"
@@ -105,7 +106,8 @@ inline json::Object ObserveEntryAss(AssFile const *file) {
 inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 								   vl::presentation::controls::GuiWindow& main_window, WorkspaceWindow& workspace,
 								   SubtitleDocument const& document, SubtitleLoader const& loader,
-								   std::string (*describe_exception)(std::exception_ptr const&), EntryPrivateFontResource& font_resource) {
+								   std::string (*describe_exception)(std::exception_ptr const&), EntryPrivateFontResource& font_resource,
+								   EntryVideo02Trace const *video02_trace = nullptr) {
 	using namespace vl::presentation;
 	auto workflow_path = [&directory](std::string const& filename) {
 		std::error_code error;
@@ -129,6 +131,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object ass_data;
 	json::Object video_data;
 	json::Object audio_data;
+	json::Object playback_data, waveform_data;
 	json::Object input_data, secondary_data;
 	json::Object grid_data;
 	json::Object inline_spelling_data;
@@ -327,7 +330,51 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		audio_playback["first"] = static_cast<json::Integer>(audio_state.range_start_sample);
 		audio_playback["end"] = static_cast<json::Integer>(audio_state.range_end_sample);
 		audio_playback["current"] = static_cast<json::Integer>(audio_state.current_sample);
+		audio_playback["position_sampled_at_us"] = audio_state.position_sampled_at == std::chrono::steady_clock::time_point{}
+													   ? json::UnknownElement(json::Null())
+													   : json::UnknownElement(Video02Time(audio_state.position_sampled_at));
 		audio_data["playback"] = std::move(audio_playback);
+		auto const& playback_state = workspace.Playback().Snapshot();
+		playback_data["phase"] = Video02Phase(playback_state.phase);
+		playback_data["audio_clock"] = playback_state.audio_clock;
+		playback_data["target_frame"] = playback_state.target_frame;
+		playback_data["error"] = playback_state.error;
+		if (video02_trace && video02_trace->Enabled()) {
+			auto& waveform = workspace.Audio().Waveform();
+			auto const& waveform_state = waveform.Snapshot();
+			auto *waveform_display = waveform.GetComposition();
+			auto *waveform_host = waveform_display->GetRelatedControlHost();
+			auto *waveform_native = waveform_host ? waveform_host->GetNativeWindow() : nullptr;
+			auto *waveform_form = waveform_native ? windows::GetWindowsForm(waveform_native) : nullptr;
+			if (!waveform_form) throw std::runtime_error("The waveform has no native Windows host");
+			auto waveform_hwnd = waveform_form->GetWindowHandle();
+			DWORD waveform_process = 0;
+			GetWindowThreadProcessId(waveform_hwnd, &waveform_process);
+			auto waveform_client = waveform_native->Convert(waveform_native->GetClientSize());
+			auto waveform_clip = ancestor_clip_bounds(waveform_display);
+			waveform_clip.x1 = std::max(waveform_clip.x1, vl::vint{0});
+			waveform_clip.y1 = std::max(waveform_clip.y1, vl::vint{0});
+			waveform_clip.x2 = std::min(waveform_clip.x2, waveform_client.x);
+			waveform_clip.y2 = std::min(waveform_clip.y2, waveform_client.y);
+			waveform_data["bounds"] = bounds_data(waveform_display->GetGlobalBounds());
+			waveform_data["clip_bounds"] = bounds_data(waveform_clip);
+			waveform_data["native_client_bounds"] = bounds_data(Rect(0, 0, waveform_client.x, waveform_client.y));
+			waveform_data["viewport_start_ms"] = static_cast<json::Integer>(waveform_state.viewport_start_ms);
+			waveform_data["viewport_end_ms"] = static_cast<json::Integer>(waveform_state.viewport_end_ms);
+			waveform_data["duration_ms"] = static_cast<json::Integer>(waveform_state.duration_ms);
+			waveform_data["width"] = waveform_state.width;
+			waveform_data["height"] = waveform_state.height;
+			waveform_data["enabled"] = waveform_state.enabled;
+			waveform_data["dragging"] = waveform_state.dragging;
+			waveform_data["gesture_id"] = static_cast<json::Integer>(waveform.CurrentSeekGestureId());
+			waveform_data["focused"] = waveform.GetControl()->GetFocused();
+			json::Object waveform_host_data;
+			waveform_host_data["window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(waveform_native));
+			waveform_host_data["hwnd"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(waveform_hwnd));
+			waveform_host_data["process_id"] = static_cast<json::Integer>(waveform_process);
+			waveform_host_data["display_host_matches"] = waveform_host == &main_window;
+			waveform_data["host"] = std::move(waveform_host_data);
+		}
 		auto const& clip_export = workspace.Audio().ClipExportSnapshot();
 		json::Object clip_data;
 		clip_data["request_id"] = static_cast<json::Integer>(clip_export.request_id);
@@ -342,6 +389,10 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		auto& video = workspace.Video();
 		auto const& state = video.Snapshot();
 		auto const surface = video.DebugSurfaceSnapshot();
+		video_data["submitted_version"] = Video02Version(state.submitted_frame_version);
+		video_data["accepted_version"] = Video02Version(state.accepted_frame_version);
+		video_data["uploaded_version"] = Video02Version(surface.uploaded_frame_version);
+		video_data["drawn_version"] = Video02Version(surface.drawn_frame_version);
 		bool const current_frame_drawn = video.IsCurrentFrameDrawn();
 		video_data["timecodes_file"] = agi::fs::PathToString(state.timecodes_file);
 		video_data["keyframes_file"] = agi::fs::PathToString(state.keyframes_file);
@@ -517,6 +568,15 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	output << R"(,"font_resource":)";
 	agi::JsonWriter::Write(font_resource.Observe(), output);
 	if (success) {
+		output << R"(,"observed_at_us":)" << Video02Time(std::chrono::steady_clock::now());
+		output << R"(,"playback":)";
+		agi::JsonWriter::Write(playback_data, output);
+		output << R"(,"waveform":)";
+		agi::JsonWriter::Write(waveform_data, output);
+		if (video02_trace) {
+			output << R"(,"diagnostic_trace":)";
+			agi::JsonWriter::Write(video02_trace->Observe(), output);
+		}
 		output << R"(,"language":)";
 		agi::JsonWriter::Write(language_data, output);
 		output << R"(,"document":)";

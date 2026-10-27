@@ -1740,6 +1740,9 @@ bool VideoWindow::IsCurrentFrameDrawn() const {
 
 bool VideoWindow::HasPresentationFailed() const { return surface->DebugSnapshot().failed; }
 
+void VideoWindow::SetSessionDeliveryObserver(std::function<void(VideoSessionDeliveryEvent const&)> observer) { session->SetDeliveryObserver(std::move(observer)); }
+void VideoWindow::SetSurfaceDeliveryObserver(std::function<void(CompositedVideoDeliveryEvent const&)> observer) { surface->SetDeliveryObserver(std::move(observer)); }
+
 CompositedVideoSurfaceSnapshot VideoWindow::DebugSurfaceSnapshot() const { return surface->DebugSnapshot(); }
 
 std::vector<unsigned char> VideoWindow::CaptureRgba() { return surface->CaptureRgba(); }

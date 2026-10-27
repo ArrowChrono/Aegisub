@@ -9,6 +9,7 @@
 #include "video_session_core_ops.h"
 #include "visual_text_edit.h"
 
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -54,6 +55,26 @@ enum class SceneChangeOutcome { NotStarted,
 								Generated,
 								CacheLoaded };
 
+enum class VideoSessionDeliveryStage : std::uint8_t { Requested,
+													  Accepted,
+													  ReusedAccepted,
+													  RejectedBeforeUpload,
+													  RejectedAfterUpload };
+
+struct VideoSessionDeliveryEvent {
+	VideoSessionDeliveryStage stage = VideoSessionDeliveryStage::Requested;
+	std::chrono::steady_clock::time_point timestamp;
+	std::uint64_t source_generation = 0;
+	std::uint64_t current_source_generation = 0;
+	std::uint64_t frame_revision = 0;
+	int frame_number = -1;
+	int requested_frame = -1;
+	double time_ms = 0.0;
+	VideoRenderDeliveryVersion version;
+	bool frame_pending = false;
+	bool playback_request_pending = false;
+};
+
 struct VideoSessionSnapshot {
 	bool loaded = false;
 	bool opening = false;
@@ -68,6 +89,8 @@ struct VideoSessionSnapshot {
 	std::uint64_t source_generation = 0;
 	// Accepted upload identity, not proof that the host has drawn the frame.
 	std::uint64_t frame_revision = 0;
+	std::optional<VideoRenderDeliveryVersion> submitted_frame_version;
+	std::optional<VideoRenderDeliveryVersion> accepted_frame_version;
 	std::uint64_t timing_revision = 0;
 	std::uint64_t keyframe_revision = 0;
 	bool frame_pending = false;
@@ -177,6 +200,7 @@ class VideoSession {
 	// Idempotent terminal shutdown. Joins workers without requiring UI callbacks;
 	// a decoder that cannot interrupt an in-flight native call may delay the join.
 	void Shutdown();
+	void SetDeliveryObserver(std::function<void(VideoSessionDeliveryEvent const&)> observer);
 	[[nodiscard]] VideoSessionSnapshot const& Snapshot() const;
 	[[nodiscard]] std::optional<VideoSessionDetails> Details() const;
 	[[nodiscard]] std::optional<VideoPropertyUpdateInput> PropertyUpdateInput(AssFile const *file, VideoResolutionMismatchMode mode) const;

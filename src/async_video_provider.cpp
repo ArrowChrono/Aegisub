@@ -1104,7 +1104,8 @@ void AsyncVideoProvider::UpdateSubtitles(
 	ScheduleProcessing();
 }
 
-void AsyncVideoProvider::RequestFrame(int new_frame, double new_time, bool supersede_in_flight) throw() {
+VideoRenderDeliveryVersion AsyncVideoProvider::RequestFrame(int new_frame, double new_time, bool supersede_in_flight) throw() {
+	VideoRenderDeliveryVersion submitted;
 	{
 		std::lock_guard<std::mutex> lock(pending_mutex);
 		pending_time = new_time;
@@ -1113,8 +1114,13 @@ void AsyncVideoProvider::RequestFrame(int new_frame, double new_time, bool super
 		pending_check_updated = false;
 		if (supersede_in_flight)
 			++request_version;
+		submitted = {
+			.provider = provider_version,
+			.content = content_version.load(std::memory_order_relaxed),
+			.request = request_version.load(std::memory_order_relaxed)};
 	}
 	ScheduleProcessing();
+	return submitted;
 }
 
 void AsyncVideoProvider::CancelPendingFrameRequests() noexcept {

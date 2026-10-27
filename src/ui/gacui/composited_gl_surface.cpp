@@ -437,6 +437,8 @@ class CompositedGlSurface::Impl final {
 		snapshot.visible = true;
 		snapshot.drawn_revision = snapshot.content_revision;
 		++snapshot.present_count;
+		if (callbacks.on_draw_submitted)
+			callbacks.on_draw_submitted(snapshot.drawn_revision);
 	}
 
 	void ReportError() noexcept {

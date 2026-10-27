@@ -338,10 +338,16 @@ void GuiMain() {
 	AppRuntime runtime;
 	aegisub::gacui::SubtitleLoader loader;
 	std::unique_ptr<aegisub::gacui::WorkspaceWindow> workspace;
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+	std::unique_ptr<aegisub::gacui::smoke::EntryVideo02Trace> video02_trace;
+#endif
 	bool succeeded = false;
 	auto cleanup = agi::make_scope_exit([&] {
 		activation.Deactivate();
 		loader.CancelAndWait();
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		video02_trace.reset();
+#endif
 		workspace.reset();
 		main_queue.Flush();
 		runtime.Shutdown();
@@ -392,9 +398,14 @@ void GuiMain() {
 	bool http_started = false;
 	bool http_failed = false;
 	bool capture_busy = false;
+	bool workflow_pending = false;
+	std::exception_ptr workflow_error;
+	agi::ui::UiActivationScope workflow_activation;
 	std::optional<aegisub::gacui::smoke::EntryPrivateFontResource> font_resource;
 	std::unique_ptr<UiTimer> capture_timer;
 	auto stop_http_service = [&] {
+		workflow_activation.Deactivate();
+		workflow_pending = false;
 		if (capture_timer)
 			capture_timer->Stop();
 		if (http_started) {
@@ -425,20 +436,49 @@ void GuiMain() {
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		if (startup.automation_port) {
 			font_resource.emplace(profile->ArtifactsDirectory());
+			video02_trace = std::make_unique<aegisub::gacui::smoke::EntryVideo02Trace>(*workspace,
+																					   agi::fs::FileExists(profile->ArtifactsDirectory() / "video02.trace-enable"));
 			entry_connections.Listen(window->WindowOpened, [&](auto *, auto&) {
 				if (http_started || http_failed)
 					return;
 				try {
 					vl::presentation::windows::StartWindowsHttpAutomationService(L"Automation/AegisubGac-" + vl::itow(GetCurrentProcessId()), *startup.automation_port);
 					http_started = true;
+					workflow_activation.Activate();
 					capture_timer = timer_host->CreateTimer([&, directory = profile->ArtifactsDirectory()] {
 						if (capture_busy)
 							return;
 						capture_busy = true;
 						auto release_capture = agi::make_scope_exit([&] { capture_busy = false; });
 						try {
+							if (workflow_error)
+								std::rethrow_exception(std::exchange(workflow_error, {}));
 							ProcessCaptureRequest(directory);
-							aegisub::gacui::smoke::ProcessWorkflowRequest(directory, *window, *workspace, document, loader, DescribeException, *font_resource);
+							auto observe_workflow = [&, directory] {
+								aegisub::gacui::smoke::ProcessWorkflowRequest(directory, *window, *workspace, document, loader, DescribeException, *font_resource, video02_trace.get());
+							};
+							if (!video02_trace->Enabled()) {
+								observe_workflow();
+							}
+							else if (!workflow_pending && agi::fs::FileExists(directory / "workflow.request")) {
+								workflow_pending = true;
+								auto *host = window->GetGraphicsHost();
+								host->InvokeAfterRendering([&, lifetime = workflow_activation.GetLifetime(), observe_workflow = std::move(observe_workflow)] {
+									if (lifetime.expired())
+										return;
+									workflow_pending = false;
+									capture_busy = true;
+									auto release_workflow_capture = agi::make_scope_exit([&] { capture_busy = false; });
+									try {
+										observe_workflow();
+									}
+									catch (...) {
+										workflow_error = std::current_exception();
+									}
+								},
+														   {window.get(), 0});
+								host->RequestRender();
+							}
 						}
 						catch (...) {
 							http_failed = true;
@@ -458,6 +498,10 @@ void GuiMain() {
 		}
 #endif
 		vl::presentation::controls::GetApplication()->Run(window.get());
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		if (workflow_error)
+			std::rethrow_exception(std::exchange(workflow_error, {}));
+#endif
 		config::opt->Flush();
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		if (font_resource) font_resource->RequireReleased();

@@ -18,6 +18,20 @@ or A/V synchronization failure. Preserve the current product behavior in this
 batch; a continuity change needs an explicitly selected contract and separately
 authorized diagnostic run.
 
+## Selected runtime follow-up
+
+The later [causal observation and selected acceptance](gacui-middle-seek-observation.md)
+records a completed Windows x64 RelWithDebInfo / 120 DPI B1–B7 real-entry sequence,
+including current-frame pixels, actual audio acknowledgements, Escape and normal
+save/close. It also retains every failed invocation and the unresolved hidden
+subtitle-picker stall. Capture-loss, physical A/V continuity and other platforms
+remain unverified. The read-only baseline analysis below is historical; its
+original diagnostic budget is exhausted, not authority for another run.
+
+The user selected **retain current Gac behavior**. wx-like click/drag behavior is
+recorded for later evaluation and was not implemented. The follow-up does not
+close GAC-VIDEO-001/002 or claim complete wx semantic parity.
+
 ## Current call chains and input phases
 
 Line references below describe the reviewed baseline, not an assertion that
@@ -108,7 +122,7 @@ The separate [complex-media gate](gacui-media-seek.md) is not middle-gesture or
 physical A/V acceptance. The original GAC-VIDEO-001/002 reports retain their
 separate scope; this diagnosis closes neither.
 
-## Optional next diagnostic, not executed or authorized here
+## Original diagnostic proposal (historical scope)
 
 If visible/transport behavior must be measured before selecting parity, propose
 one separately authorized private-desktop AutomationService/HTTP entry, Windows

@@ -98,6 +98,10 @@ class CompositedVideoSurface::Impl final {
 	std::unique_ptr<OpenGLVideoRenderer> overlay_renderer;
 	CompositedVideoSurfaceSnapshot snapshot;
 	std::optional<VideoRenderPacket> uploaded_source;
+	std::optional<VideoRenderDeliveryVersion> rendered_frame_version;
+	std::uint64_t drawn_delivery_revision = 0;
+	bool uploaded_source_reused = false;
+	std::function<void(CompositedVideoDeliveryEvent const&)> delivery_observer;
 	std::shared_ptr<const VisualToolRenderSnapshot> visual_tool_snapshot;
 	std::shared_ptr<const VisualToolRenderSnapshot> rendered_visual_tool_snapshot;
 	int rendered_frame_number = -1;
@@ -226,6 +230,27 @@ class CompositedVideoSurface::Impl final {
 		}
 		rendered_visual_tool_snapshot = visual_tool_snapshot;
 		rendered_frame_number = snapshot.frame_number;
+		rendered_frame_version = snapshot.uploaded_frame_version;
+	}
+
+	void ObserveDelivery(CompositedVideoDeliveryStage stage, int frame,
+						 std::optional<VideoRenderDeliveryVersion> version) const {
+		if (!delivery_observer)
+			return;
+		auto const state = surface->DebugSnapshot();
+		delivery_observer({.stage = stage,
+						   .timestamp = std::chrono::steady_clock::now(),
+						   .frame_number = frame,
+						   .version = version,
+						   .upload_revision = state.content_revision,
+						   .drawn_revision = state.drawn_revision,
+						   .source_reused = uploaded_source_reused});
+	}
+
+	void OnDrawSubmitted(std::uint64_t revision) {
+		drawn_delivery_revision = revision;
+		snapshot.drawn_frame_version = rendered_frame_version;
+		ObserveDelivery(CompositedVideoDeliveryStage::Drawn, rendered_frame_number, rendered_frame_version);
 	}
 
 	public:
@@ -241,6 +266,7 @@ class CompositedVideoSurface::Impl final {
 											 overlay_renderer.reset();
 											 renderer.reset(); },
 																				 .prepare = [this](CompositedGlLayout const& layout) { snapshot.logical_width = layout.logical_width; snapshot.logical_height = layout.logical_height; monitor_scale_x = layout.scale_x; monitor_scale = layout.scale_y; dpi_scale = scale_with_dpi ? monitor_scale : 1.0; },
+																				 .on_draw_submitted = [this](std::uint64_t revision) { OnDrawSubmitted(revision); },
 																			 },
 														std::move(report_error));
 		surface->WithCurrentContext([this] {
@@ -250,7 +276,10 @@ class CompositedVideoSurface::Impl final {
 		});
 	}
 
-	void Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay, bool reuse_source = false) {
+	void Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay, bool reuse_source = false,
+				 std::optional<VideoRenderDeliveryVersion> version = std::nullopt) {
+		snapshot.uploaded_frame_version.reset();
+		snapshot.drawn_frame_version.reset();
 		surface->Invalidate();
 		if (!frame.IsValid() || frame.pixel_format != SourceFramePixelFormat::Bgra8 || frame_number < 0)
 			throw std::invalid_argument("Composited video requires a valid BGRA frame and nonnegative index");
@@ -306,11 +335,14 @@ class CompositedVideoSurface::Impl final {
 		if (!reuse_source)
 			uploaded_source.reset();
 		visual_tool_snapshot.reset();
+		snapshot.uploaded_frame_version = version;
+		uploaded_source_reused = reuse_source;
+		ObserveDelivery(CompositedVideoDeliveryStage::Uploaded, frame_number, version);
 	}
 
 	void Present(VideoRenderPacket const& packet, std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot) {
 		bool const reuse_source = CanReuseSource(packet);
-		Present(packet.source_frame, packet.frame_number, packet.has_subtitle_overlay ? &packet.subtitle_overlay : nullptr, reuse_source);
+		Present(packet.source_frame, packet.frame_number, packet.has_subtitle_overlay ? &packet.subtitle_overlay : nullptr, reuse_source, packet.delivery_version);
 		if (!reuse_source) {
 			uploaded_source = packet;
 			uploaded_source->subtitle_overlay_storage.reset();
@@ -420,6 +452,10 @@ class CompositedVideoSurface::Impl final {
 	void RebindWindow(GuiWindow& window) { surface->RebindWindow(window); }
 
 	void Clear() {
+		snapshot.uploaded_frame_version.reset();
+		snapshot.drawn_frame_version.reset();
+		rendered_frame_version.reset();
+		uploaded_source_reused = false;
 		surface->Invalidate();
 		if (renderer)
 			surface->WithCurrentContext([this] { renderer->Reset(); overlay_renderer->Reset(); });
@@ -433,7 +469,10 @@ class CompositedVideoSurface::Impl final {
 		source_height = 0;
 		frame_width = 0;
 		frame_height = 0;
+		ObserveDelivery(CompositedVideoDeliveryStage::Cleared, -1, std::nullopt);
 	}
+
+	void SetDeliveryObserver(std::function<void(CompositedVideoDeliveryEvent const&)> observer) { delivery_observer = std::move(observer); }
 
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSnapshot() const {
 		auto const state = surface->DebugSnapshot();
@@ -447,6 +486,8 @@ class CompositedVideoSurface::Impl final {
 		result.upload_revision = state.content_revision;
 		result.drawn_revision = state.drawn_revision;
 		bool const drawn = !state.failed && state.visible && state.drawn_revision == state.content_revision;
+		if (!drawn || drawn_delivery_revision != state.drawn_revision)
+			result.drawn_frame_version.reset();
 		result.drawn_frame_number = drawn ? rendered_frame_number : -1;
 		result.drawn_visual_tool_snapshot = drawn && rendered_frame_number >= 0 ? rendered_visual_tool_snapshot : nullptr;
 		result.present_count = state.present_count;
@@ -598,6 +639,7 @@ void CompositedVideoSurface::SetFitViewport(bool fit) { impl->SetFitViewport(fit
 void CompositedVideoSurface::SetOverscanMask(bool enabled) { impl->SetOverscanMask(enabled); }
 std::pair<double, double> CompositedVideoSurface::GetSourceDisplaySize() const { return impl->GetSourceDisplaySize(); }
 void CompositedVideoSurface::Clear() { impl->Clear(); }
+void CompositedVideoSurface::SetDeliveryObserver(std::function<void(CompositedVideoDeliveryEvent const&)> observer) { impl->SetDeliveryObserver(std::move(observer)); }
 CompositedVideoSurfaceSnapshot CompositedVideoSurface::DebugSnapshot() const { return impl->DebugSnapshot(); }
 uint64_t CompositedVideoSurface::DebugInteropRenderCount() const { return impl->DebugInteropRenderCount(); }
 CompositedVideoFrameImage CompositedVideoSurface::CaptureFrameRgba(bool raw) { return impl->CaptureFrameRgba(raw); }

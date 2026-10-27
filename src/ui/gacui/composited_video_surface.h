@@ -2,11 +2,14 @@
 
 #include "render_types.h"
 #include "video_display_layout.h"
+#include "video_render_packet.h"
 
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -32,6 +35,20 @@ struct CompositedVideoFrameImage {
 	std::vector<unsigned char> rgba;
 };
 
+enum class CompositedVideoDeliveryStage : std::uint8_t { Uploaded,
+														 Drawn,
+														 Cleared };
+
+struct CompositedVideoDeliveryEvent {
+	CompositedVideoDeliveryStage stage = CompositedVideoDeliveryStage::Uploaded;
+	std::chrono::steady_clock::time_point timestamp;
+	int frame_number = -1;
+	std::optional<VideoRenderDeliveryVersion> version;
+	std::uint64_t upload_revision = 0;
+	std::uint64_t drawn_revision = 0;
+	bool source_reused = false;
+};
+
 struct CompositedVideoSurfaceSnapshot {
 	// Dimensions and viewport of the last allocated shared output texture.
 	int width = 0;
@@ -51,6 +68,8 @@ struct CompositedVideoSurfaceSnapshot {
 	// Upload or target invalidation invalidates the previous draw acknowledgement.
 	std::uint64_t upload_revision = 0;
 	std::uint64_t drawn_revision = 0;
+	std::optional<VideoRenderDeliveryVersion> uploaded_frame_version;
+	std::optional<VideoRenderDeliveryVersion> drawn_frame_version;
 	int drawn_frame_number = -1;
 	std::shared_ptr<const VisualToolRenderSnapshot> drawn_visual_tool_snapshot;
 	// DrawBitmap submissions, not successful parent swap-chain presentations.
@@ -99,6 +118,7 @@ class CompositedVideoSurface final {
 	[[nodiscard]] std::pair<double, double> GetSourceDisplaySize() const;
 	[[nodiscard]] bool TrySetZoom(double zoom, bool scale_with_dpi);
 	void RebindWindow(vl::presentation::controls::GuiWindow& window);
+	void SetDeliveryObserver(std::function<void(CompositedVideoDeliveryEvent const&)> observer);
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSnapshot() const;
 	// Completed GL render/unlock transactions; reused textures do not increment.
 	[[nodiscard]] uint64_t DebugInteropRenderCount() const;

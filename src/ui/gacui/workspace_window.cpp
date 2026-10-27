@@ -159,14 +159,14 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	audio->SetTimingEditCallback([this](AudioTimingEdit const& edit) { return editor->SetAudioTimingDraft(edit, audio_marker_rows); });
 	playback = std::make_unique<PlaybackController>(*video, *audio, std::move(now), std::move(timers));
 	editor->SetStylingAssistantMedia([this] { return StylingAssistantMedia{
-												  .audio_available = [this] { return audio->Snapshot().loaded; }, .video_available = [this] { return video->Snapshot().loaded; }, .play_audio = [this] { audio->PlaySelection(); }, .play_video = [this] { playback->PlayLine(); }, .seek = [this] { if(auto* line = this->document.ActiveLine(); line && video->Snapshot().loaded) { playback->Stop(); video->SeekTime(line->Start); } }}; });
+												  .audio_available = [this] { return audio->Snapshot().loaded; }, .video_available = [this] { return video->Snapshot().loaded; }, .play_audio = [this] { audio->PlaySelection(); }, .play_video = [this] { playback->PlayLine(); }, .seek = [this] { if(auto* line = this->document.ActiveLine(); line && video->Snapshot().loaded) { playback->Stop(PlaybackDiagnosticCause::UserCommand); video->SeekTime(line->Start); } }}; });
 	playback->SetRangeCallback([this]() -> std::optional<std::pair<int, int>> {
 		if (auto const *line = this->document.ActiveLine())
 			return std::pair{line->Start.GetMillisecond(), line->End.GetMillisecond()};
 		return std::nullopt;
 	});
 	video->SetTransportCallbacks([this] { SetDisplayMode(true, IsAudioVisible()); playback->Play(); },
-								 [this] { SetDisplayMode(true, IsAudioVisible()); playback->PlayLine(); }, [this] { playback->Stop(); });
+								 [this] { SetDisplayMode(true, IsAudioVisible()); playback->PlayLine(); }, [this] { playback->Stop(PlaybackDiagnosticCause::UserStop); });
 	video->SetActiveLineRangeCallback([this]() -> std::optional<std::pair<int, int>> {
 		if (auto const *line = this->document.ActiveLine())
 			return std::pair{line->Start.GetMillisecond(), line->End.GetMillisecond()};
@@ -174,7 +174,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	});
 	video->SetSeekCallback([this](int frame) { playback->Seek(frame); });
 	video->SetBeforeSourceChangeCallback([this] {
-		playback->Stop();
+		playback->Stop(PlaybackDiagnosticCause::SourceReplacement);
 		video_property_choice.reset();
 		video_properties.reset();
 		video_open_document = this->document.ReadOnlyFile();
@@ -186,7 +186,10 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		auto const& state = video->Snapshot();
 		if (state.loaded && !state.opening) {
 			SetDisplayMode(true, IsAudioVisible());
-			playback->Seek(state.summary.timecodes.FrameAtTime(static_cast<int>(milliseconds), agi::vfr::START));
+			auto const frame = state.summary.timecodes.FrameAtTime(static_cast<int>(milliseconds), agi::vfr::START);
+			if (seek_diagnostic)
+				seek_diagnostic({.timestamp = std::chrono::steady_clock::now(), .gesture_id = audio->Waveform().CurrentSeekGestureId(), .target_ms = milliseconds, .mapped_frame = frame, .video_generation = state.source_generation, .audio_generation = audio->Snapshot().source_generation});
+			playback->Seek(frame);
 		}
 	});
 	audio->SetRangeCallback([this]() -> std::optional<std::pair<std::int64_t, std::int64_t>> {
@@ -340,7 +343,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		++input_generation;
 		project_input.reset();
 		secondary_subtitles->SetVisible(false);
-		playback->Stop();
+		playback->Stop(PlaybackDiagnosticCause::Destruction);
 		if (detached_video)
 			HideVideoHost(*detached_video);
 	});
@@ -694,7 +697,7 @@ bool WorkspaceWindow::ExecuteAutomationCommand(std::string const& name, bool rep
 			automation->DocumentAdopted();
 		}
 		else if (editor->CanRunAutomation()) {
-			playback->Stop();
+			playback->Stop(PlaybackDiagnosticCause::UserCommand);
 			automation->RunMacro(name);
 			editor->RefreshAfterAutomation();
 		}
@@ -709,6 +712,10 @@ bool WorkspaceWindow::ExecuteAutomationCommand(std::string const& name, bool rep
 
 vl::presentation::controls::GuiToolstripButton *WorkspaceWindow::GetAutomationMenu() const { return layout->GetAutomationMenu(); }
 
+void WorkspaceWindow::SetSeekDiagnosticCallback(std::function<void(WorkspaceSeekEvent const&)> callback) {
+	seek_diagnostic = std::move(callback);
+}
+
 bool WorkspaceWindow::CanAlignToVideo() const {
 	auto const& state = video->Snapshot();
 	return editor->CanAlignToVideoInput() &&
@@ -720,7 +727,7 @@ bool WorkspaceWindow::CanAlignToVideo() const {
 void WorkspaceWindow::ShowAlignToVideo() {
 	if (!CanAlignToVideo())
 		return;
-	playback->Stop();
+	playback->Stop(PlaybackDiagnosticCause::UserCommand);
 	video->CancelColorPick();
 	auto const& state = video->Snapshot();
 	auto const frame = state.requested_frame;

@@ -36,7 +36,26 @@ PlaybackController::PlaybackController(VideoWindow& video, AudioWindow& audio,
 	timer = timers->CreateTimer([this] { Tick(); });
 }
 
-PlaybackController::~PlaybackController() { Stop(); }
+PlaybackController::~PlaybackController() { Stop(PlaybackDiagnosticCause::Destruction); }
+
+void PlaybackController::SetDiagnosticCallback(std::function<void(PlaybackDiagnosticEvent const&)> callback) {
+	diagnostic = std::move(callback);
+}
+
+void PlaybackController::Observe(PlaybackDiagnosticKind kind, PlaybackDiagnosticCause cause, PlaybackPhase next_phase,
+								 int requested_frame, std::optional<int> requested_range_end) const noexcept {
+	if (!diagnostic)
+		return;
+	auto const& v = video.Snapshot();
+	auto const& a = audio.Snapshot();
+	diagnostic({.timestamp = Clock::now(), .kind = kind, .cause = cause, .phase = snapshot.phase, .next_phase = next_phase, .audio_clock = snapshot.audio_clock, .uses_audio = uses_audio, .target_frame = snapshot.target_frame, .requested_frame = requested_frame, .start_ms = start_ms, .audio_end_ms = audio_end_ms, .end_frame = end_frame, .range_end_ms = range_end_ms, .requested_range_end_ms = requested_range_end, .expected_audio_id = audio_playback, .video_generation = video_generation, .audio_generation = audio_generation, .observed_audio_id = a.playback_id, .observed_video_generation = v.source_generation, .observed_audio_generation = a.source_generation, .observed_audio_starting = a.starting, .observed_audio_playing = a.playing, .observed_audio_stopping = a.stopping, .observed_audio_completed = a.completed, .observed_audio_sampled_at = a.position_sampled_at, .observed_audio_current_sample = a.current_sample, .observed_audio_range_start_sample = a.range_start_sample, .observed_audio_range_end_sample = a.range_end_sample, .observed_audio_sample_rate = a.sample_rate});
+}
+
+void PlaybackController::SetPhase(PlaybackPhase phase, PlaybackDiagnosticCause cause) {
+	if (snapshot.phase != phase)
+		Observe(PlaybackDiagnosticKind::Phase, cause, phase);
+	snapshot.phase = phase;
+}
 
 bool PlaybackController::Active() const {
 	return snapshot.phase != PlaybackPhase::Stopped && snapshot.phase != PlaybackPhase::Error;
@@ -61,8 +80,10 @@ void PlaybackController::SetRangeCallback(std::function<std::optional<std::pair<
 	RefreshRangeState();
 }
 
-void PlaybackController::Stop() {
+void PlaybackController::Stop(PlaybackDiagnosticCause cause) {
+	Observe(PlaybackDiagnosticKind::Stop, cause, PlaybackPhase::Stopped);
 	timer->Stop();
+	SetPhase(PlaybackPhase::Stopped, cause);
 	snapshot = {};
 	video.CancelPlaybackFrames();
 	auto const& state = audio.Snapshot();
@@ -74,14 +95,16 @@ void PlaybackController::Stop() {
 }
 
 void PlaybackController::Fail(std::string error) {
-	Stop();
-	snapshot.phase = PlaybackPhase::Error;
+	Stop(PlaybackDiagnosticCause::Error);
+	SetPhase(PlaybackPhase::Error, PlaybackDiagnosticCause::Error);
 	snapshot.error = std::move(error);
 	RefreshRangeState();
 }
 
 void PlaybackController::Begin(int frame, std::optional<int> range_end) {
-	Stop();
+	auto const cause = Active() ? PlaybackDiagnosticCause::ActiveRestart : PlaybackDiagnosticCause::None;
+	Observe(PlaybackDiagnosticKind::Begin, cause, PlaybackPhase::WaitingForVideo, frame, range_end);
+	Stop(cause);
 	auto const& v = video.Snapshot();
 	auto const& a = audio.Snapshot();
 	if (!v.loaded || v.opening || a.opening) {
@@ -100,7 +123,7 @@ void PlaybackController::Begin(int frame, std::optional<int> range_end) {
 	video_generation = v.source_generation;
 	audio_generation = a.source_generation;
 	uses_audio = a.loaded;
-	snapshot.phase = PlaybackPhase::WaitingForVideo;
+	SetPhase(PlaybackPhase::WaitingForVideo, cause);
 	snapshot.target_frame = frame;
 	phase_started = now();
 	// Reuse an accepted frame only if the session's content version is current.
@@ -139,18 +162,20 @@ void PlaybackController::PlayLine() {
 }
 
 void PlaybackController::Seek(int frame) {
+	Observe(PlaybackDiagnosticKind::Seek, PlaybackDiagnosticCause::None, snapshot.phase, frame);
 	if (Active()) {
 		if (frame < end_frame) {
 			Begin(frame, range_end_ms);
 			return;
 		}
-		Stop();
+		Stop(PlaybackDiagnosticCause::RangeExit);
 	}
 	video.SeekForPlayback(frame);
 }
 
 void PlaybackController::Finish(int frame) {
-	snapshot.phase = PlaybackPhase::Finishing;
+	Observe(PlaybackDiagnosticKind::Finish, PlaybackDiagnosticCause::NaturalCompletion, PlaybackPhase::Finishing, frame);
+	SetPhase(PlaybackPhase::Finishing, PlaybackDiagnosticCause::NaturalCompletion);
 	snapshot.target_frame = frame;
 	phase_started = now();
 	if (audio_playback)
@@ -165,7 +190,7 @@ void PlaybackController::Update() {
 	auto const& v = video.Snapshot();
 	auto const& a = audio.Snapshot();
 	if (!v.loaded || v.opening || v.source_generation != video_generation || a.opening || a.source_generation != audio_generation) {
-		Stop();
+		Stop(PlaybackDiagnosticCause::SourceReplacement);
 		return;
 	}
 	if (!v.last_frame_error.empty()) {
@@ -184,19 +209,20 @@ void PlaybackController::Update() {
 			return;
 		}
 		if (snapshot.phase == PlaybackPhase::Finishing) {
-			Stop();
+			Stop(PlaybackDiagnosticCause::NaturalCompletion);
 			return;
 		}
 		if (uses_audio) {
-			snapshot.phase = PlaybackPhase::WaitingForAudio;
+			SetPhase(PlaybackPhase::WaitingForAudio);
 			phase_started = time;
 			// No controller callback is run synchronously from this operation.
 			// The returned command ID is checked against the next worker update.
 			audio_playback = audio.PlayRangeForVideo(start_ms, audio_end_ms);
+			Observe(PlaybackDiagnosticKind::AudioStart, PlaybackDiagnosticCause::None, snapshot.phase);
 			return;
 		}
 		clock_started = time;
-		snapshot.phase = PlaybackPhase::Playing;
+		SetPhase(PlaybackPhase::Playing);
 	}
 
 	std::int64_t authority_ms = start_ms;
@@ -207,7 +233,7 @@ void PlaybackController::Update() {
 			return;
 		}
 		if (a.playback_id != audio_playback) {
-			Stop();
+			Stop(PlaybackDiagnosticCause::OwnershipLoss);
 			return;
 		}
 		auto audio_end = (a.range_end_sample * 1000 + a.sample_rate - 1) / a.sample_rate;
@@ -224,7 +250,7 @@ void PlaybackController::Update() {
 			return;
 		}
 		snapshot.audio_clock = true;
-		snapshot.phase = PlaybackPhase::Playing;
+		SetPhase(PlaybackPhase::Playing);
 		// Use the worker's sample time, not callback delivery time. A delayed UI
 		// notification must not restart an already advancing clock at an old sample.
 		auto elapsed = std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(time - a.position_sampled_at).count());

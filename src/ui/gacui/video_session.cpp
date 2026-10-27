@@ -194,7 +194,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::uint64_t keyframe_revision = 0;
 	std::shared_ptr<SceneChangeOperation> current_scenechange;
 	std::shared_ptr<KeyPointOperation> current_keypoint;
-	std::optional<VideoRenderDeliveryVersion> accepted_frame_version;
+	std::function<void(VideoSessionDeliveryEvent const&)> delivery_observer;
 	bool shut_down = false;
 	struct SubtitleRow {
 		AssDialogue const *source;
@@ -932,25 +932,47 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		ApplySubtitles(changed, full, std::move(options));
 		FinishSubtitleUpdate();
 	}
+	void ObserveDelivery(VideoSessionDeliveryStage stage, std::uint64_t generation, int frame,
+						 double time, VideoRenderDeliveryVersion version) const {
+		if (delivery_observer)
+			delivery_observer({.stage = stage,
+							   .timestamp = std::chrono::steady_clock::now(),
+							   .source_generation = generation,
+							   .current_source_generation = snapshot.source_generation,
+							   .frame_revision = snapshot.frame_revision,
+							   .frame_number = frame,
+							   .requested_frame = snapshot.requested_frame,
+							   .time_ms = time,
+							   .version = version,
+							   .frame_pending = snapshot.frame_pending,
+							   .playback_request_pending = snapshot.playback_request_pending});
+	}
+
 	AsyncVideoProviderEventSink EventSink(std::uint64_t generation) {
 		auto weak = weak_from_this();
 		AsyncVideoProviderEventSink sink;
 		sink.on_frame_ready = [weak, generation](VideoRenderPacket packet, double time) {
 			auto owner = weak.lock();
-			if (!owner || owner->shut_down || owner->subtitle_sync_required || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || !owner->provider->IsCurrent(packet, owner->snapshot.requested_frame))
+			if (!owner || owner->shut_down || owner->subtitle_sync_required || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || !owner->provider->IsCurrent(packet, owner->snapshot.requested_frame)) {
+				if (owner)
+					owner->ObserveDelivery(VideoSessionDeliveryStage::RejectedBeforeUpload, generation, packet.frame_number, time, packet.delivery_version);
 				return;
+			}
 			auto frame = packet.frame_number;
 			auto version = packet.delivery_version;
 			if (owner->callbacks.on_frame_ready)
 				owner->callbacks.on_frame_ready(std::move(packet), time);
-			if (owner->shut_down || owner->subtitle_sync_required || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || owner->snapshot.requested_frame != frame || !owner->provider->IsCurrent(version))
+			if (owner->shut_down || owner->subtitle_sync_required || owner->snapshot.subtitles_pending || owner->accepted_generation != generation || !owner->provider || owner->snapshot.requested_frame != frame || !owner->provider->IsCurrent(version)) {
+				owner->ObserveDelivery(VideoSessionDeliveryStage::RejectedAfterUpload, generation, frame, time, version);
 				return;
+			}
 			owner->snapshot.displayed_frame = frame;
-			owner->accepted_frame_version = version;
+			owner->snapshot.accepted_frame_version = version;
 			owner->snapshot.frame_revision = ++owner->next_frame_revision;
 			owner->snapshot.frame_pending = false;
 			owner->snapshot.playback_request_pending = false;
 			owner->snapshot.last_frame_error.clear();
+			owner->ObserveDelivery(VideoSessionDeliveryStage::Accepted, generation, frame, time, version);
 			owner->Notify();
 			if (owner->QueuePlaybackFrame())
 				owner->Notify();
@@ -1042,7 +1064,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		snapshot.playback_request_pending = false;
 		snapshot.desired_playback_frame = -1;
 		snapshot.last_frame_error.clear();
-		accepted_frame_version.reset();
+		snapshot.accepted_frame_version.reset();
+		snapshot.submitted_frame_version.reset();
 		if (current_renderer)
 			current_renderer->cancellation.request_stop();
 		current_renderer.reset();
@@ -1153,7 +1176,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		snapshot.desired_playback_frame = -1;
 		snapshot.playback_request_pending = false;
 		snapshot.frame_pending = false;
-		accepted_frame_version.reset();
+		snapshot.accepted_frame_version.reset();
+		snapshot.submitted_frame_version.reset();
 		if (provider) {
 			auto frame = snapshot.displayed_frame >= 0 ? snapshot.displayed_frame : snapshot.requested_frame;
 			frame = std::clamp(frame, 0, snapshot.frame_count - 1);
@@ -1218,7 +1242,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		// Match VideoController: AsyncVideoProvider's packet/subtitle timeline
 		// uses milliseconds, despite the legacy RequestFrame header comment.
 		auto time = snapshot.summary.timecodes.TimeAtFrame(snapshot.requested_frame);
-		provider->RequestFrame(snapshot.requested_frame, time, true);
+		snapshot.submitted_frame_version = provider->RequestFrame(snapshot.requested_frame, time, true);
+		ObserveDelivery(VideoSessionDeliveryStage::Requested, accepted_generation, snapshot.requested_frame, time, *snapshot.submitted_frame_version);
 	}
 
 	void Seek(int frame) {
@@ -1249,8 +1274,11 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			return false;
 		if (subtitle_sync_required)
 			ApplySubtitles();
-		if (!snapshot.frame_pending && snapshot.displayed_frame == snapshot.desired_playback_frame && accepted_frame_version && provider->IsCurrent(*accepted_frame_version))
+		if (!snapshot.frame_pending && snapshot.displayed_frame == snapshot.desired_playback_frame && snapshot.accepted_frame_version && provider->IsCurrent(*snapshot.accepted_frame_version)) {
+			ObserveDelivery(VideoSessionDeliveryStage::ReusedAccepted, accepted_generation, snapshot.displayed_frame,
+							snapshot.summary.timecodes.TimeAtFrame(snapshot.displayed_frame), *snapshot.accepted_frame_version);
 			return false;
+		}
 		snapshot.playback_request_pending = true;
 		RequestFrame(snapshot.desired_playback_frame);
 		return true;
@@ -1269,6 +1297,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void CancelPlaybackFrames() {
 		if (snapshot.desired_playback_frame < 0)
 			return;
+		snapshot.submitted_frame_version.reset();
 		if (provider) {
 			provider->CancelPendingFrameRequests();
 			if (snapshot.displayed_frame >= 0) {
@@ -1485,6 +1514,11 @@ void VideoSession::Shutdown() {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	owner->Shutdown();
+}
+
+void VideoSession::SetDeliveryObserver(std::function<void(VideoSessionDeliveryEvent const&)> observer) {
+	agi::ui::VerifyAccess();
+	impl->delivery_observer = std::move(observer);
 }
 
 VideoSessionSnapshot const& VideoSession::Snapshot() const {

@@ -49,6 +49,7 @@ struct CompositedGlCallbacks {
 	// Lightweight CPU preparation using exact physical bounds, before GL access.
 	// Session work must be deferred; never pump messages or perform provider I/O.
 	std::function<void(CompositedGlLayout const&)> prepare;
+	std::function<void(std::uint64_t)> on_draw_submitted;
 };
 
 struct CompositedGlSurfaceSnapshot {
