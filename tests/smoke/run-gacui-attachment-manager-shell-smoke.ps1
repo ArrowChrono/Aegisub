@@ -88,7 +88,7 @@ using System.Text;
 public static class AttachmentShellInput {
     public sealed class Window {
         public long Handle, Owner, Parent;
-        public uint ProcessId;
+        public uint ProcessId, ThreadId;
         public string Class, Text;
         public int Id;
         public bool Visible, Enabled;
@@ -105,11 +105,26 @@ public static class AttachmentShellInput {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, UIntPtr w, IntPtr l, uint f, uint t, out UIntPtr r);
+    [StructLayout(LayoutKind.Sequential)] public struct GuiThreadInfo {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int Left, Top, Right, Bottom;
+    }
+    [DllImport("user32.dll", SetLastError=true)] static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    public static object ReadGuiThread(uint thread) {
+        if(thread==0) throw new ArgumentOutOfRangeException(nameof(thread));
+        var info=new GuiThreadInfo {Size=(uint)Marshal.SizeOf<GuiThreadInfo>()};
+        bool success=GetGUIThreadInfo(thread,ref info);
+        int error=success?0:Marshal.GetLastWin32Error();
+        return new {ThreadId=thread,Success=success,Error=error,Flags=success?(uint?)info.Flags:null,
+            Active=success?(long?)info.Active.ToInt64():null,Focus=success?(long?)info.Focus.ToInt64():null,Capture=success?(long?)info.Capture.ToInt64():null,
+            MenuOwner=success?(long?)info.MenuOwner.ToInt64():null,MoveSize=success?(long?)info.MoveSize.ToInt64():null,Caret=success?(long?)info.Caret.ToInt64():null};
+    }
     static Window Read(IntPtr h) {
-        uint p; GetWindowThreadProcessId(h, out p);
+        uint p; uint thread=GetWindowThreadProcessId(h, out p);
         var c=new StringBuilder(256); GetClassNameW(h,c,c.Capacity);
         var s=new StringBuilder(32768); GetWindowTextW(h,s,s.Capacity);
-        return new Window { Handle=h.ToInt64(), Owner=GetWindow(h,4).ToInt64(), Parent=GetParent(h).ToInt64(), ProcessId=p,
+        return new Window { Handle=h.ToInt64(), Owner=GetWindow(h,4).ToInt64(), Parent=GetParent(h).ToInt64(), ProcessId=p, ThreadId=thread,
             Class=c.ToString(), Text=s.ToString(), Id=GetDlgCtrlID(h), Visible=IsWindowVisible(h), Enabled=IsWindowEnabled(h) };
     }
     public static Window[] TopWindows(IntPtr desktop) {

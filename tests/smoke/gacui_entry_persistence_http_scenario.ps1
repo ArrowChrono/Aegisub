@@ -622,7 +622,19 @@ function Entry-Picker([string]$Path,[switch]$Cancel,[switch]$Timecodes,[switch]$
         }
     }
     if(!$shell) {
-        $tops | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath 'unexpected-picker.json') -Encoding utf8NoBOM
+        if($Video02Workflow) {
+            try {
+                $ownWindows=@($tops|Where-Object ProcessId -EQ $session.Process.Id)
+                $nativePickers=@($ownWindows|Where-Object {$_.Class -ceq '#32770' -and $_.Text -ne ''})
+                $threadIds=@($ownWindows.ThreadId|Where-Object {$_ -gt 0}|Sort-Object -Unique)
+                $script:entryPickerFailureSnapshot=[ordered]@{request_sequence=$sequence;process_id=$session.Process.Id;elapsed_ms=$watch.ElapsedMilliseconds;tick=[Environment]::TickCount64;picker_wait_ms=$deadline.ElapsedMilliseconds;windows=$ownWindows;threads=@();children=@()}
+                foreach($thread in $threadIds){$script:entryPickerFailureSnapshot.threads+=@([AttachmentShellInput]::ReadGuiThread($thread))}
+                foreach($picker in $nativePickers){$script:entryPickerFailureSnapshot.children+=@{dialog=$picker.Handle;thread_id=$picker.ThreadId;windows=@([AttachmentShellInput]::Children($picker.Handle))}}
+                $script:entryPickerFailureSnapshot|ConvertTo-Json -Depth 9|Set-Content (Join-Path $outputPath 'failure-picker-native.json') -Encoding utf8NoBOM
+            } catch {$result.picker_failure_snapshot_error=$_.Exception.Message}
+        }
+        try {$tops | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath 'unexpected-picker.json') -Encoding utf8NoBOM}
+        catch {$result.unexpected_picker_artifact_error=$_.Exception.Message}
         throw 'A unique real file picker on the owned desktop was not observed.'
     }
     if($Charset) {

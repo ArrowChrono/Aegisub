@@ -7,7 +7,7 @@ function Entry-Video02FailureDebuggerPlan($Target,[string]$ExpectedExecutable,[l
     if($budget -le 2000){$plan.status='deadline_exhausted';return [pscustomobject]$plan}
     $plan.status='ready';$plan.process_id=$Target.Id;$plan.target_started_utc=$Target.StartTime.ToUniversalTime().ToString('O')
     $plan.collector_deadline_tick=$NowTick+$budget;$plan.wait_deadline_tick=$NowTick+[Math]::Min(6000,$budget-2000)
-    $plan.commands='.lastevent; .effmach; lmv m AegisubGac; ~* kn 0n12; .dump /m "failure.dmp"; .detach; q'
+    $plan.commands='.lastevent; .effmach; lmv m AegisubGac; ~; ~* kn 0n64; .dump /m "failure.dmp"; .detach; q'
     $plan.arguments=@('-pd','-p',[string]$plan.process_id,'-y',[IO.Path]::GetDirectoryName($ExpectedExecutable),'-cf','failure.cdb','-logo','failure-cdb.log')
     return [pscustomobject]$plan
 }

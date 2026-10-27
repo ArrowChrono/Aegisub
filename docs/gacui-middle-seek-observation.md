@@ -390,3 +390,12 @@ commit remain unknown; no speculative product fix was made. The two new B2
 failures remain failures and their dumps cannot explain the old picker stall.
 Future investigation still requires a newly authorized failure-time capture of
 that specific stall. wx-like behavior remains deferred.
+
+
+### Current session disposition
+
+The user accepted closing the retained run-09 investigation after three further
+bounded setup-only repetitions did not reproduce it. This is administrative
+acceptance, not a proven root-cause repair; historical failures remain retained.
+See [native picker diagnostics](gacui-native-picker-diagnostics.md) for the
+cross-thread native bridge, capture boundaries and final allowance results.
