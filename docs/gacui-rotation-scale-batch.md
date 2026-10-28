@@ -8,7 +8,8 @@ gitlink update or application-owner refactor is delivered. The source audit is
 retained in [the UI-10 record](gacui-ui10-sdk-lifetime-gate.md).
 
 Z rotation and X/Y scale are implemented and accepted for the Windows x64,
-RelWithDebInfo, OpenGL and libplacebo native-automation workflows below. This is a narrow
+RelWithDebInfo, OpenGL (including forced fixed-function compatibility) and
+libplacebo native-automation workflows below. This is a narrow
 VIS-02 extension, not approval of XY rotation, vector Clip, perspective,
 measurement, tracking, Static Shear, Geometry Linking, Best Fit, drawing or
 ASSDraw. It is not a default-host switch, wx retirement, Skia visual migration
@@ -147,9 +148,9 @@ maximum is best effort after cleanup reserve. Failed fixture processes exited
 before collection; actual receipts say target_exited with no dump and null
 completion/detach. No live debugger-capture success is claimed.
 
-Remaining unverified configurations include forced compatibility
-for the new modes, Skia visuals, physical input/scan-out, other GPU/DPI/platforms,
-GUI origin/modifier gestures and explicit new-mode collapsed-fold scenarios.
+Remaining unverified configurations include Skia visuals, physical input/scan-out,
+other GPU/DPI/platforms, GUI origin/modifier gestures and explicit new-mode
+collapsed-fold scenarios.
 Older Drag-only or other-renderer results do not close those limits.
 
 ## Evidence and delivery
@@ -200,12 +201,11 @@ correct path, with matching PID and stable start time. Owned-handle termination
 and bounded cleanup complete. This probe launches no GUI or Aegisub and is not
 substituted for renderer acceptance. Independent review finds no blocking issue.
 
-The third GUI start remains unused: disk space fell below the 15 GiB reserve,
+The third GUI start remained unused in that window: disk space fell below the 15 GiB reserve,
 and no complete 240-second launch window remained after 04:20:43 UTC.
-No timeout or reserve was relaxed. Compatibility acceptance remains open until the
-complete scene runs with both actual OpenGL backend and the explicit forced
-fixed-function pipeline message in its own renderer log; the request flag alone
-is insufficient.
+No timeout or reserve was relaxed. Compatibility acceptance was left open; the
+later acceptance below requires actual OpenGL and the explicit forced pipeline
+message, not only the request flag.
 
 Supplemental run directories are R1
 `gacui-visual-tools-af121917937a429b938112c819c7fe5f` and R2
@@ -216,3 +216,42 @@ failure is retained in its sibling run directory.
 Rebuildable OBJ/PCH files were removed to restore headroom. Duplicate failed
 candidate EXE/PDB copies were removed from integration artifacts only after
 matching their retained delivery-archive copies by hash; no failure was erased.
+
+### Final forced-compatibility acceptance
+
+The user authorized the remaining single start in a new window from
+2026-10-28 04:42:53 UTC to 05:12:53 UTC. R3,
+`gacui_visual_tools_compatibility_smoke`, passes all 14 exact ordered cases in
+5.49 seconds under Windows x64 RelWithDebInfo, on source revision `f4283385c`.
+The visual EXE still matches the production build at `21f1e6db3`; only the runner
+identity fix and documentation changed after that build. No source, fixture or
+assertion was modified during this final window.
+
+The backend receipt reports requested and actual `opengl`. Its own renderer log
+contains two explicit forced fixed-function compatibility pipeline messages,
+confirming execution of the force branch rather than merely a request flag or
+automatic shader fallback. The supervisor reports normal completion, exit zero,
+no timeout, private-desktop native input and no global input. The owned process
+is no longer present. This does not claim a per-instance pipeline snapshot field.
+
+Both `VisualToolsNativeRotateZPreservesPreviewIdentityAndExactHistory` and
+`VisualToolsNativeScaleUsesInheritedPercentagesAndExactHistory` pass, alongside
+all original Drag/Clip/lifecycle cases. The parent inspected both preview images
+and verified the drawn revisions, stable Final owner and unchanged document
+while Final is pending. Each mode's frame/rebind/viewport boundary rows show
+exactly one revision increment, upload matching draw, and retired captures and
+interaction ID. Exact Undo/Redo and saved Events/Styles/Info assertions pass.
+The controlled fixture still has no attachment/extradata sections; this is not
+arbitrary whole-file byte-equivalence certification.
+
+Continuous preview records actual `libass` / `PremultipliedOverlay`, 120 samples,
+48 selected rows, 144 document rows, zero source uploads, zero full syncs, two
+overlay uploads and two incremental syncs covering 96 rows. These are dispatch/
+tick observations, not physical-input or scan-out latency measurements.
+
+R3 is `gacui-visual-tools-256240fdb912407296e2504fddd04dd5`. Its complete raw
+artifacts and the separate `compatibility-final` budget, CTest XML and acceptance
+receipt are retained under the delivery archive. R2 and all earlier failures
+remain unchanged. The final window uses one of one starts; no directed attempts
+remain. Original business150/native170/supervisor180/CTest195/outer240-second
+limits were retained, without retries. No other VIS-02 tool was added.
