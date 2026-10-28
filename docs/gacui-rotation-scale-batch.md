@@ -8,7 +8,7 @@ gitlink update or application-owner refactor is delivered. The source audit is
 retained in [the UI-10 record](gacui-ui10-sdk-lifetime-gate.md).
 
 Z rotation and X/Y scale are implemented and accepted for the Windows x64,
-RelWithDebInfo, OpenGL/native-automation workflows below. This is a narrow
+RelWithDebInfo, OpenGL and libplacebo native-automation workflows below. This is a narrow
 VIS-02 extension, not approval of XY rotation, vector Clip, perspective,
 measurement, tracking, Static Shear, Geometry Linking, Best Fit, drawing or
 ASSDraw. It is not a default-host switch, wx retirement, Skia visual migration
@@ -134,7 +134,7 @@ additional directed attempts; A3/A4 used 2/5. Original composition allocation:
 I1/I2 used 2/2. UI-10 is cancelled and used zero. No category is borrowed.
 The original 60-minute GUI deadline is not reset. A proposed compatibility run
 was refused before process launch because its complete fixed window would no
-longer fit; it consumed no attempt. No further GUI launch follows that cutoff.
+longer fit; it consumed no attempt. No further GUI launch followed that original cutoff. The user subsequently authorized the three remaining directed starts in a new 60-minute window; the supplemental record below does not reset the earlier attempts.
 
 Directed limits remain business150/native170/supervisor180/CTest195/outer240
 seconds. Composition remains business90/native110/supervisor120/CTest135/
@@ -147,7 +147,7 @@ maximum is best effort after cleanup reserve. Failed fixture processes exited
 before collection; actual receipts say target_exited with no dump and null
 completion/detach. No live debugger-capture success is claimed.
 
-Remaining unverified configurations include libplacebo and forced compatibility
+Remaining unverified configurations include forced compatibility
 for the new modes, Skia visuals, physical input/scan-out, other GPU/DPI/platforms,
 GUI origin/modifier gestures and explicit new-mode collapsed-fold scenarios.
 Older Drag-only or other-renderer results do not close those limits.
@@ -166,3 +166,53 @@ files remain byte-for-byte unchanged and are not included in batch commits.
 Protected migration ledger/roadmap content is not overwritten. No push occurs.
 Managed archive rejects completed A/B trees because another task owns/uses them;
 no manual deletion or bypass occurs. Integration build/evidence remain available.
+## Supplemental renderer acceptance
+
+The supplemental window starts at 2026-10-28 03:24:43 UTC and ends at
+04:24:43 UTC, with three starts maximum shared between both renderer variants.
+All original directed per-attempt deadlines remain unchanged. No other VIS-02
+capability is included. Only the integration cache enables the existing optional
+libplacebo smoke registration; the delivery-workspace cache is untouched.
+
+R1, `gacui_visual_tools_libplacebo_smoke`, passes all 14 exact ordered cases on
+production revision `21f1e6db3` without rebuilding or changing its visual binary.
+Both requested and actual backend are `libplacebo`. Rotate/scale drawn snapshots,
+Final-owner admission, all three boundary rows, exact history and saved ASS
+assertions pass. Representative preview images were inspected. The continuous
+preview uses actual `libass` / `PremultipliedOverlay`, with 120 samples, 48 selected
+rows and 144 document rows; zero source uploads and full syncs are recorded.
+This does not imply physical-input, scan-out or other GPU/platform acceptance.
+
+R2, `gacui_visual_tools_compatibility_smoke`, fails during launch receipt
+validation, before any of the 14 cases completes. The recorded executable path
+is null. The consumer introduced by `21f1e6db3` reads `Process.MainModule`
+immediately after `CreateProcessW`, which does not establish module-list
+readiness. The failure is not evidence that the compatibility renderer failed.
+The failure collector rejects the incomplete identity; no dump or successful
+detach is claimed. The original failure remains retained.
+
+The runner now queries `QueryFullProcessImageNameW` through `SafeProcessHandle`
+at all three identity reads, preserving exact PID, start-time and path checks.
+It adds no delay, retry, expected-path fallback or relaxed scene assertion.
+A single hidden, suspended console probe compiles the actual helper extracted
+from the runner: MainModule is null while the kernel image query returns the
+correct path, with matching PID and stable start time. Owned-handle termination
+and bounded cleanup complete. This probe launches no GUI or Aegisub and is not
+substituted for renderer acceptance. Independent review finds no blocking issue.
+
+The third GUI start remains unused: disk space fell below the 15 GiB reserve,
+and no complete 240-second launch window remained after 04:20:43 UTC.
+No timeout or reserve was relaxed. Compatibility acceptance remains open until the
+complete scene runs with both actual OpenGL backend and the explicit forced
+fixed-function pipeline message in its own renderer log; the request flag alone
+is insufficient.
+
+Supplemental run directories are R1
+`gacui-visual-tools-af121917937a429b938112c819c7fe5f` and R2
+`gacui-visual-tools-4a65eef972594d6b89ecaef0f2a82411`. The ignored
+`artifacts/ui10-visual-session/renderer-acceptance` archive contains the budget,
+CTest XML, identity diagnosis, patch and deterministic probe; the original
+failure is retained in its sibling run directory.
+Rebuildable OBJ/PCH files were removed to restore headroom. Duplicate failed
+candidate EXE/PDB copies were removed from integration artifacts only after
+matching their retained delivery-archive copies by hash; no failure was erased.
