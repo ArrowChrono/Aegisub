@@ -316,7 +316,7 @@ function Save-RuntimeFailureEvidence($Session, $Receipt, [long]$SupervisorDeadli
         $target = $Session.Process
         if ($target.HasExited) { $record.status='target_exited'; return }
         if ($target.Id -ne $Receipt.pid -or $target.StartTime.ToUniversalTime().ToString('O') -cne $Receipt.start_utc -or
-            ![string]::Equals($target.MainModule.FileName, $Receipt.path, [StringComparison]::OrdinalIgnoreCase)) { throw 'Owned runtime failure target changed PID, executable or start time.' }
+            ![string]::Equals([RuntimeFailureNative]::ImagePath($target), $Receipt.path, [StringComparison]::OrdinalIgnoreCase)) { throw 'Owned runtime failure target changed PID, executable or start time.' }
         $record.windows = @([RuntimeFailureNative]::Windows($Session.OwnedDesktopHandle, $target.Id) | ForEach-Object { @{hwnd=$_[0]; pid=$_[1]; tid=$_[2]} })
         $record.thread_ids = @($target.Threads | ForEach-Object Id)
         if ($deadline - [Environment]::TickCount64 -lt 2000) { $record.status='deadline_exhausted'; return }
@@ -335,7 +335,7 @@ function Save-RuntimeFailureEvidence($Session, $Receipt, [long]$SupervisorDeadli
         foreach ($argument in @('-pd','-p',[string]$target.Id,'-y',$symbols,'-cf','failure.cdb','-logo','failure-cdb.log')) { $start.ArgumentList.Add($argument) }
         if ($target.HasExited) { $record.status='target_exited'; return }
         if ($target.Id -ne $Receipt.pid -or $target.StartTime.ToUniversalTime().ToString('O') -cne $Receipt.start_utc -or
-            ![string]::Equals($target.MainModule.FileName, $Receipt.path, [StringComparison]::OrdinalIgnoreCase)) { throw 'Owned runtime target identity changed immediately before CDB attach.' }
+            ![string]::Equals([RuntimeFailureNative]::ImagePath($target), $Receipt.path, [StringComparison]::OrdinalIgnoreCase)) { throw 'Owned runtime target identity changed immediately before CDB attach.' }
         $debugger = [Diagnostics.Process]::new()
         $debugger.StartInfo = $start
         if (!$debugger.Start()) { throw 'Owned runtime failure debugger did not start.' }
@@ -385,6 +385,17 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 public static class RuntimeFailureNative {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool QueryFullProcessImageNameW(Microsoft.Win32.SafeHandles.SafeProcessHandle process,
+        uint flags, [Out] char[] path, ref uint size);
+    public static string ImagePath(System.Diagnostics.Process process) {
+        var path = new char[32768];
+        uint size = (uint)path.Length;
+        if (!QueryFullProcessImageNameW(process.SafeHandle, 0, path, ref size))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "QueryFullProcessImageName failed");
+        return new string(path, 0, checked((int)size));
+    }
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     [return: MarshalAs(UnmanagedType.Bool)]
     delegate bool Callback(IntPtr window, IntPtr data);
@@ -417,7 +428,7 @@ try {
     }
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
-        $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=$session.Process.MainModule.FileName; start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
+        $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
         if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime launch receipt does not match the requested executable.' }
         $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-process.json') -Encoding utf8NoBOM
     }
