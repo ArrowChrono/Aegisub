@@ -108,6 +108,7 @@ struct RenderedViewportCapture {
 };
 
 class VideoDisplay final : public wxGLCanvas {
+	friend class GuiTestWxBoundary;
 	/// Signals the display is connected to
 	std::vector<agi::signal::Connection> connections;
 	agi::signal::Signal<int> FramePresented;

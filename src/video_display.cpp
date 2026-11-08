@@ -3115,7 +3115,8 @@ void VideoDisplay::OnMouseEvent(wxMouseEvent& event) {
 	else if (event.Dragging() && event.MiddleIsDown())
 		Pan(current_pos - last_mouse_pos);
 
-	last_mouse_pos = mouse_pos = current_pos;
+	if (!(event.Entering() && tool && tool->IgnoresMouseBoundaryEvents()))
+		last_mouse_pos = mouse_pos = current_pos;
 
 	bool const interaction_was_active = IsVisualToolInteracting();
 	if (tool)
@@ -3125,7 +3126,8 @@ void VideoDisplay::OnMouseEvent(wxMouseEvent& event) {
 }
 
 void VideoDisplay::OnMouseLeave(wxMouseEvent& event) {
-	mouse_pos = Vector2D();
+	if (!tool || !tool->IgnoresMouseBoundaryEvents())
+		mouse_pos = Vector2D();
 	if (zoom_preview)
 		zoom_preview->UpdateAt(std::nullopt, wxPoint());
 	if (tool)

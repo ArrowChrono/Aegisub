@@ -50,6 +50,7 @@
 #include "format.h"
 #include "frame_main.h"
 #include "gui_wx_runtime_entry_host.h"
+#include "gui_test_wx_boundary.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "options.h"
@@ -102,6 +103,10 @@ void AegisubApp::OnAssertFailure(const wxChar *file, int line, const wxChar *fun
 		return value ? from_wx(wxString(value)) : std::string();
 	};
 	LOG_A("wx/assert") << narrow(file) << ":" << line << ":" << narrow(func) << "() " << narrow(cond) << ": " << narrow(msg);
+#ifdef __WXMSW__
+	if (RecordWxBoundaryTestAssertion(file, line, func, cond, msg))
+		return;
+#endif
 	wxApp::OnAssertFailure(file, line, func, cond, msg);
 }
 
@@ -381,6 +386,14 @@ void AegisubApp::StartGuiTest() {
 
 	if (launch_plan->gui_test_host) {
 		auto *frame = frames.front();
+#ifdef __WXMSW__
+		InstallWxBoundaryTestHost(*frame, *frame->context, artifacts, [this, save_json](std::string const& name, json::Object object) {
+			if (!save_json(name, std::move(object))) {
+				gui_test_exit_code = 2;
+				ScheduleGuiTestClose();
+			}
+		});
+#endif
 		frame->Bind(wxEVT_MENU, [frame, artifacts, save_json, sequence = 0](wxCommandEvent&) mutable {
 			auto const name = "viewport-" + std::to_string(++sequence);
 			json::Object result;
