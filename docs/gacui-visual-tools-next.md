@@ -1,0 +1,110 @@
+# GacUI visual tools：当前范围与后续移植计划
+
+## 基线与状态
+
+2026-11-08 的功能基线是 Gac `ae317f713`、wx `0ab0f2c59`。两端已完成本轮
+共享 transform／批量 GL 收敛和本地原子历史整理；未发布到远程。本页记录后续
+计划，不表示缺失工具已经实现，也不授权用旧运行结果验收新实现。
+
+当前能力以[宿主模式](../src/ui/gacui/video_visual_tools.h)、
+[命令绑定](../src/ui/gacui/workspace_media_commands.cpp)和
+[共享 controller](../src/visual_edit_controller.cpp)为准。旧迁移台账和 roadmap
+把旋转、缩放整体写为 Deferred 的条目是历史状态；它们不能覆盖后续已交付能力。
+[首批工具记录](gacui-visual-tools.md)只描述当时的 Drag／矩形 Clip 范围。
+
+| 已接通的编辑工具 | 当前范围与边界 |
+|---|---|
+| Drag／Position | 位置、move 起终点、已有 origin、双击定位；包含 `\pos`／`\move` 转换子工具 |
+| 矩形 Clip | 创建与手柄编辑，保留矩形 `\clip`／`\iclip` 语义；不包含向量路径 |
+| Rotate Z | Z 旋转、每行 origin／位置回退、修饰键、选中源行编辑 |
+| Rotate XY | X/Y 旋转与 origin、Shift/Ctrl、已有 Z/shear 的投影及 LayoutRes 对透视尺度的调整、近相机裁剪和端点渐变；保留原 ASS X/Y scale 不等于网格使用该缩放 |
+| Scale | X/Y 缩放、Shift 约束、Ctrl 吸附、Alt 比例锁定；不含 wx Normalize／Nudge 命令对等 |
+
+这些模式通过真实 Gac 输入、共享 controller、不可变绘制快照、预览和文档提交接通。
+None 是关闭态，不是已移植的 wx Cross。按
+[wx 的九个主模式](../src/command/vis_tool.cpp)计数是 **5/9**；若加入独立
+Motion Track 对话框／ROI 工具，是 **5/10**。该数量不是工作量完成百分比，
+也不表示已接通工具的所有子命令都已对等。
+
+## 尚未移植与已有工具的缺项
+
+| 能力 | 缺口 | 可复用基础／前置边界 |
+|---|---|---|
+| Cross／Standard | 独立十字准线、坐标文字与完整工具行为 | 对照 `VisualToolCross`；Drag 的双击定位只覆盖部分相似能力 |
+| Static Shear | `fax`／`fay` 手柄、拖动、Nudge、轴重置 | ASS 读取与现有 shear 投影已经存在，不能当作编辑能力；需共享规则和文字反馈 |
+| Vector Clip | 控制点拖动、直线、移动点、贝塞尔、转换、插入、删除、自由绘制、平滑自由绘制九个子模式 | 复用既有 spline／路径算法；明确控制点、命中和提交所有权，覆盖 inverse／缩放路径 |
+| Measure：Segment | 测量辅助线、选择、删除、标签和交互生命周期 | 复用 guide 数据与规则；Measure 独立事件实现不能机械套用 generic tool 的边界处理 |
+| Measure：PerspectiveQuad | 四角编辑、Fit／Best Fit、fax/frz-only、Apply、重置及目标选择 | 复用 `perspective_*` 求解器；Rotate XY 不等于四角透视拟合／应用 |
+| Motion Track | 对话框、ROI、任务状态、取消和结果应用的 Gac 接入 | 跟踪算法／session 已存在；宿主 UI、异步发布与单次历史仍需移植 |
+| 已有工具的命令对等 | 键盘 Nudge、Scale X/Y Normalize、Geometry Linking、各工具明确需要的 Reset | 先核对 wx 的适用模式、步长和提交语义，不能仅注册同名快捷键 |
+| Visual Tools 设置 | 坐标字体、自动隐藏、透视参数、Nudge 步长等实际消费者接线 | 当前仍有 placeholder；逐项核对现存 descriptor，不复活已移除的 Skia visual 设置 |
+
+共同的真实缺口是文字绘制。Gac 当前直接使用的
+[`OpenGLVideoOverlayDrawContext`](../src/video_overlay_draw_context_opengl.cpp)
+中 `MeasureText`／`DrawText` 会报告没有 text renderer；wx legacy adapter 有自己的
+文字实现。因此 Cross、Measure 和 Shear 标签不能仅靠加按钮接通。应先定义文字测量、
+绘制、逻辑／设备单位和资源寿命，再选择最小的现有宿主适配；不提前实现 Vulkan、
+D3D、D2D visual 后端，也不恢复 Skia visual tools。音频、字幕网格、Lua drawing 的
+独立 Skia 用途不属于删除范围。
+
+## 建议推进顺序
+
+每阶段先冻结范围、对照基线和成功标准，再独立交付。下表是建议依赖顺序，尚无新工具
+实现或运行预算；用户的实际工作流优先级可以调整独立项，不机械按旧 VIS 编号扩展。
+
+| 阶段 | 范围 | 结束条件 |
+|---|---|---|
+| 1. 已有工具对等 | 逐项补 Nudge、Scale Normalize 和相应步长设置；对照现有 shared policy 接入命令 | wx/Gac 同输入结果一致；焦点、modal、busy、同坐标修饰键、no-op、Undo/Redo 明确；不新增第二套历史 |
+| 2. 文字与轻量工具 | 先完成文字边界，再交付 Cross，随后 Static Shear／Reset | 实际像素可读、字体／DPI 和资源生命周期成立；Shear 有 shared 行为及两宿主验证 |
+| 3. 向量裁剪 | 先冻结九种模式的共同路径表示，再按完整可用子集逐批接入 | 曲线／控制点编辑、逆裁剪、路径 scale、复杂选择与历史验证；每批标明未交付子模式 |
+| 4. Measure 与 Perspective | 先 Segment／guide 生命周期，再四角求解、Fit／Best Fit 和 Apply | 区分临时 guide 与字幕改写；退化几何、失败求解、取消／失捕获、批量目标和精确历史有独立断言 |
+| 5. Geometry Linking | 在被链接工具的编辑语义稳定后接入跨工具规则 | 每个受支持编辑组合只应用一次变换；未选中行、无关 tags、clip／move 时间及 no-op 不被误改 |
+| 6. Motion Track | 复用共享 session／后端，接入 ROI、进度、取消及应用 | 重绑／退出取消作业，结果按 source/generation/revision/目标准入；预览和最终应用不重复提交 |
+| 7. 组合收尾 | 跨工具切换、docked／detached、设置和 renderer 组合 | 同 profile/document/进程的代表性工作流通过；重启持久化另列，不用各组件通过替代组合验收 |
+
+Visual Tools 设置跟随实际消费者分批关闭，不能一次把 placeholder 页全部宣布完成。
+Geometry Linking 可在所需工具对稳定后提前做有界子集，但必须列出工具组合，不承诺未移植工具。
+
+## 每批都要保留的验证边界
+
+- **先对照旧 wx 的真实行为和成本。** 缺陷先明确根因、引入提交和所属层；
+  已证实的共享既有 bug 按仓库 exp-first 规则处理，新抽取／Gac 集成问题在拥有层解决。
+  不把整个宿主架构倒灌进另一个前端。
+- **行为与生命周期。** 验证 source row 选择（包括折叠隐藏选中行）、active 在／不在
+  selection、草稿、返回初值精确 no-op、Undo/Redo、Save/reopen、capture loss、
+  active-without-capture、迟到 Motion/Up、切换帧／文档／工具和宿主关闭。
+  命中只使用实际已绘制的 snapshot；终止性失败不自动重试。
+- **几何与像素。** 非零旋转／shear、各向异性 viewport、pan／zoom、近相机、退化／非法
+  输入、透明度与后续 2D 图元状态均按工具适用范围覆盖；截图变化不等于独立几何正确。
+- **两宿主性能分别测量。** Draw P95 上限为
+  `max(各自旧基线 × 1.10, 各自旧基线 + 0.01 ms)`，整帧 P95 上限为
+  `max(各自旧基线 × 1.10, 各自旧基线 + 0.05 ms)`。继续检查准备、更新、收尾和
+  wx 的 prepare＋draw＋finish 组合成本。已有更紧的冻结上限按原协议保留；
+  不把 wx 比率套到 Gac，不借相位变化或移动计时边界求通过。
+- **实际 renderer 与宿主。** 按改动范围覆盖普通 OpenGL、libplacebo、强制 fixed-function
+  的实际选择证据，以及 docked／detached。Gac `OnRendering` 不含 parent Present、
+  GPU completion 或 scanout，不能称为这些边界的延迟。物理输入、多 DPI／GPU／平台
+  和未运行配置单独列明。
+- **有界运行、可恢复结果。** 启动前固定次数／总截止时间；保留失败和原始 trace，
+  绑定实际源码、EXE/PDB、驱动 DLL 与配置。恢复过实验源码后必须重建匹配二进制；
+  .NET apphost EXE 相同不证明驱动 DLL 相同。
+
+## 本轮验收如何供后续复用
+
+详细数据由[共享 transform 收敛记录](shared-visual-transform-port.md)拥有。本页只保留
+影响下一批决策的结论：
+
+- 最终 Gac 构建与完整 C++ 验证通过：2,999 passed、19 skipped、0 failed。
+  最近三个 renderer 的四姿态配对分别通过 Draw 与完整 `OnRendering`，合计各 12/12。
+- docked Z/XY、detached Scale/XY 和 origin／修饰键／折叠源行有来源明确的真实 GUI
+  证据。最终原子历史整理后的 Gac 二进制未重新执行全套 GUI；复用只限依赖代码未变的
+  原范围，不是每个 renderer × workspace × 物理输入的完整矩阵。
+- wx 原严格结果仍为 Draw 0/4、Combined 0/4、Frame 4/4。用户于 2026-11-08
+  接受该**特定剩余差额**作为合入例外；阈值没有放宽。例外不自动延伸到下一批工具，
+  也不能将本轮失败改写为通过。
+- 旧 `66311309`／`322c35b` 是诊断历史，不是当前产品基线；本轮已分别从
+  `33a2b455`／`e3bf38baf` 整理为原子历史。历史证据恢复使用交付归档中的
+  manifest／bundle 和源码补丁，不依赖已清理的 worktree 或备份分支仍存在。
+
+后续移植前先读[共享实现与性能经验](../.github/Memories/visual-tools-shared-port.md)；
+自动化传输和桌面规则继续由[自动化边界](../.github/Memories/gacui-automation-boundaries.md)拥有。

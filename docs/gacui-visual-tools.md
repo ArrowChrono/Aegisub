@@ -1,4 +1,11 @@
 # GacUI visual tools: first batch
+For the current five editing tools, missing tool families and staged follow-up,
+see [the current inventory and plan](gacui-visual-tools-next.md). Reusable
+sharing and performance lessons are in the
+[visual-tools memory](../.github/Memories/visual-tools-shared-port.md).
+The first-batch text below remains historical evidence, not the current global
+capability list.
+
 The accepted first-batch contract below remains the Drag/rectangular-Clip
 baseline. The current Z-rotation/X/Y-scale implementation and its scoped Windows/OpenGL
 acceptance are recorded in the

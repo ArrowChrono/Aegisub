@@ -1,0 +1,97 @@
+# Visual tools 共享实现与移植经验
+
+当前能力和阶段计划只在[移植清单](../../docs/gacui-visual-tools-next.md)维护；
+版本、运行、失败和性能例外只在[收敛证据](../../docs/shared-visual-transform-port.md)维护。
+本页保存后续工具仍适用的设计与诊断经验，不以历史通过代替新消费者验收。
+
+## 共享什么，宿主保留什么
+
+- 共享实际相同的 ASS 读取／改写、交互与几何规则、不可变 overlay 数据和 GL 后端。
+  wx 保留 native capture、live 编辑和历史；Gac 保留 draft、revision/source-generation
+  准入、actual-drawn snapshot 和 Final 呈现所有权。不能为了统一接口复制两套算法，
+  也不能把一端的整个宿主生命周期搬给另一端。
+- 先观察成熟实现的工作粒度再抽象。历史 `66311309` 将旧 wx XY 的网格／轴／箭头三批
+  GL 提交替换为 CPU 投影和逐段调用，网格最多约 992 次线段调用，构成最初退化链路。
+  共享几何不要求逐线虚调用；`DrawPerspectiveBatches` 保留三批提交，同时保留
+  近相机可见片段和端点渐变。未来后端的边界以当前几何和绘制职责为限，不预建框架。
+- 后续工具接入时应避免重复完整解析：同一次 refresh／snapshot 尽量读取同一行一次，
+  `SetOverride(AssDialogue&)` 可作为原地修改入口，避免字符串入口反复构造临时完整行。
+  这是一条设计约束，不表示所有现有调用点已经合并为一次读取。Commit 并非总会进入
+  自身 DoRefresh：本地 SkipSelf 路径必须先查调用链，不能用静态重复解析直接解释所有
+  Commit 尾部。
+- Gac 通用 GL context 的 `MeasureText`／`DrawText` 目前显式不支持文字；
+  Cross、Shear、Measure 的标签是实际前置能力。已有求解器、枚举、图标或 ASS tag
+  解析均不证明工具 UI 已移植。只在实际消费者需要时补最小宿主文字边界。
+
+## GL 状态契约先于删调用
+
+- Owned pass 必须由宿主真正拥有状态，建立并收尾到约定的 2D 基线；无需保存任意入口
+  clip equation／shade。独立 unowned context 仍须保留调用者状态和严格自检。
+  两者的测试契约不同，不能用人为跨 batch 改状态的测试反推 owned 热路径必须回读一切，
+  也不能删除真实调用者仍依赖的恢复行为。
+- 错误检查集中到明确拥有层，但必须可见。当前正常 wx `Finish()` 已只剩一次检查且
+  没有恢复调用；Gac 还需恢复 alpha mask 并检查。删除、采样或把检查移出计时区间
+  会改变契约，不是已证明安全的优化。异常展开仍恢复资源，意外错误不得吞掉。
+- GL capability 缓存要有上下文所有权。`GL_MAX_CLIP_PLANES` 的查询不应每帧重复，
+  但也不能未经证明跨不同 context／设备共享进程全局静态值。使用实际宿主初始化
+  和有效性边界；clip、shade、颜色写掩码、client arrays、矩阵的后续 2D 行为有真实
+  WGL 用例和像素证据。
+- 投影省略必须有几何条件：当前 owned 且 `depth >= 1` 才省去投影压平／重建，
+  小 depth 和 unowned 保留原路径。不能从常见 depth=1000 推广到任意输入。
+
+## 静态数据、缓存与动态校验
+
+- 编译期已验证的几何与验证结果绑定到不可变类型；不要给通用输入加可伪造的
+  `prevalidated=true`。prepared 数据拥有顶点／颜色，动态 transform 的有限性、
+  `perspective_z_scale > 0` 和溢出边界仍每次检查；通用动态入口继续完整验证。
+- 颜色预打包依赖不可变 opacity 和 secondary colour，缓存必须跨帧存活且失效条件明确。
+  每帧重建的 pass／context 不是跨帧缓存 owner；也不能仅凭数组长度或裸地址假定数据
+  没变。初次构造和更新成本必须计入，不把 Draw 节省隐藏到 snapshot 更新中。
+- 校验与颜色填充合并不一定更快。带 throw 的逐顶点检查和
+  `std::max({ ... })` 曾产生不利的编译代码；源代码更短不是优化证据。只在有受控
+  配对和实际反汇编证据时归因，不预设删除多少条指令就节约多少微秒。
+
+## 测量不得改变结论
+
+- 为两端分别冻结旧基线、计时边界、样本数和比较公式；同时看 Prepare、Draw（含
+  Finish）、Combined、更新、整帧和外部同步输入总成本。不能相减不同样本的 P95，
+  不能把一个宿主或 renderer 的门槛移给另一个。
+- 观测器可以成为瓶颈。曾有 64 条 trace 的同步 flush 与每帧 12 条记录形成每
+  16 帧一次的 Combined 尖峰；先按同帧原始 timestamp 和调用边界证明污染。
+  延迟序列化／排空后仍保留物理采样点，报告排空及外部全成本；观测树优化不能当产品加速。
+- Commit 内 UI／worker 会竞争同一日志锁。有界 flush deferral 必须覆盖所有相关线程、
+  有容量／溢出／异常证据、证明作用域内未物理 flush，并在边界显式完成；转移到外层的
+  成本继续可见。该实验不要求把诊断记录器或探针提交为产品框架。
+- 本次 duration trace 的 `t_monotonic_ns` 是结束时间；listener 归属先核对生产者语义，
+  用 `[end-duration, end]`，嵌套区间求并集避免重复计算。原始 Commit 顺序是
+  PushState → AnnounceCommitDetails → AnnounceCommit；不能跨轮拼数据或倒置顺序归因。
+- Scene 与 Swap 的 VSync 等待点可换相。保留全部样本并按相位辅助分析，不能挑快相通过；
+  同相仍需两端对照。温度、低 GPU 利用率或等待位置不证明 CPU 频率／cache 根因，
+  缺硬件计数时只报告观察。未插桩区间的静默也不能直接命名为某个 listener 或线程抢占。
+
+## 输入、验收与收敛
+
+- generic tool 的 capture 中 Enter 曾落入拖拽／按住分支重复更新；Leave 则提前返回，
+  但会清空坐标并请求反馈。修复只作用于有效捕获的活跃交互，并协调宿主 mouse_pos。
+  Idle hover、正常 Motion／异地 LeftUp 的坐标和
+  修饰键、capture loss／active-without-capture 均要保留各自语义。
+  Measure 有独立 handler，不能为合成输入失败顺带改其提交／取消逻辑。
+- SendMessage 的按键位不等于物理鼠标状态。仅凭 Enter／Leave trace 不能断定原生
+  产生原因；需要 capture HWND、光标位置和消息来源。更新补充窗口的额外事件也不能
+  直接解释不相交的 Draw cohort。UI 自动化共同规则见[自动化边界](gacui-automation-boundaries.md)。
+- 在同一文档／进程验证选中源行、折叠隐藏行、origin／修饰键、精确 no-op／历史、
+  工具切换与 docked／detached 生命周期。组件、不同 renderer、重启、物理输入和
+  最终重建二进制分别绑定证据；未运行不当作通过。
+- 每个优化先限定诊断问题、改动范围、启动次数与停止条件。无收益或不通过就撤回源码，
+  保留失败证据，重建后才复用二进制。最终 wx 差额经用户明确接受才合入；
+  这是一次例外，不是提高阈值或后续工具的默认豁免。
+- 记录可复现的根因和最终行为，提交按完整依赖整理；不要留下巨大实验提交再叠 fix-up。
+  不同历史不能整仓 reset／盲目合并。清理前保存 dirty 源码、ignored fixtures、原始
+  证据和嵌套 Git 历史；junction 只处理链接本身，分支删除前保留可独立恢复的 bundle。
+
+实现入口：
+[交互策略](../../src/visual_tool_transform_policy.h)、
+[overlay 与缓存](../../src/visual_tool_transform_overlay.h)、
+[静态／prepared 批次](../../src/video_overlay_perspective_batches.h)、
+[GL pass／context](../../src/video_overlay_draw_context_opengl.cpp)、
+[Gac owner](../../src/ui/gacui/video_visual_tools.cpp)。

@@ -2,12 +2,14 @@
 
 ## Current integration status, 2026-11-08
 
-The uncommitted convergence candidate is not accepted under the original
-strict wx performance contract. The latest valid wx pair fails all four
-Draw and Combined gates and passes all four Frame gates. Gac passes all
-twelve Draw and full-render gates across the three tested renderers.
-The detailed current pairs and bounded optimization decision are recorded
-near the end of this document.
+Local atomic integration is complete: wx `0ab0f2c59` on `33a2b455` and Gac
+`ae317f713` on `e3bf38baf`. No push occurred. The latest valid wx pair still
+fails all four original strict Draw and Combined gates and passes all four
+Frame gates; the user accepted that specific gap as a merge exception on
+2026-11-08. Gac passes all twelve Draw and full-render gates across the three
+tested renderers. Thresholds and measured failures remain unchanged.
+Detailed pairs and the bounded optimization decision are recorded near the
+end of this document.
 
 Both sessions' correctness evidence has now been reconciled against the
 current source. The final wx ten-case boundary suite includes capture loss,
@@ -20,10 +22,14 @@ updates. This does not claim physical input or every workspace/renderer
 combination.
 
 No further small optimization is supported by the retained measurements.
-Work proceeds to atomic integration preparation while preserving the wx
-failure as an explicit merge decision. No branch has been rewritten or
-merged. The historical acceptance below describes its recorded revision
-and older gate, not acceptance of the current convergence candidate.
+Final reconstructed builds and complete C++ suites passed; the reconstructed
+wx binaries also completed the recorded native integration. Gac's earlier
+GUI/performance evidence retains its source-dependency scope and is not a
+fresh full GUI run of the reconstructed binaries. The historical acceptance
+below describes its recorded revision and older gate. Current missing tools
+and the next-port sequence are in the [follow-up plan](gacui-visual-tools-next.md);
+reusable lessons are in the
+[visual-tools memory](../.github/Memories/visual-tools-shared-port.md).
 
 ## Historical delivered baseline
 
@@ -1533,6 +1539,6 @@ not the measured failures or the strict thresholds:
 
 The retained paired result remains wx Draw 0/4, Combined 0/4 and Frame 4/4;
 Gac remains Draw 12/12 and full OnRendering 12/12. No sample was excluded,
-measurement boundary moved or threshold increased. The authorized next
-step is validated atomic local-history replacement; publication is not
-part of this acceptance.
+measurement boundary moved or threshold increased. The authorized atomic
+local-history replacement is complete at the branch tips named above;
+publication is not part of this acceptance.

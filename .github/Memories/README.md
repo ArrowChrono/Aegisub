@@ -6,6 +6,7 @@
 |---|---|
 | AutomationService、HTTP、桌面、native 对话框、GUI 等待与结果验证 | [自动化边界](gacui-automation-boundaries.md) |
 | 共享编辑器、焦点命令、文本单位与历史 | [共享编辑器](gacui-shared-editor-route.md) |
+| Visual tools 共享边界、GL 批量路径、性能测量与后续移植 | [视觉工具移植经验](visual-tools-shared-port.md) |
 | ASS 导航、配对与双击策略 | [ASS 输入](gacui-ass-input-validation.md) |
 | 编辑器颜色与 Restore | [主题](gacui-editor-theme-gui-validation.md) |
 | 普通读取、选项、取消与 adoption | [普通接入](gacui-intake-acceptance-boundaries.md) |
