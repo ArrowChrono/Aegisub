@@ -12,6 +12,7 @@ class LegacyVideoOverlayDrawContext final : public OpenGLVideoOverlayDrawContext
 
 public:
 	LegacyVideoOverlayDrawContext(OpenGLWrapper &gl, OpenGLText &text);
+	LegacyVideoOverlayDrawContext(OpenGLWrapper &gl, OpenGLText &text, OpenGLWindowOverlayPass &pass);
 	VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) override;
 	void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) override;
 };

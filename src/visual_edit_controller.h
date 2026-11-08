@@ -18,6 +18,7 @@ namespace aegisub::visual_edit {
 enum class Mode : std::uint8_t { Drag,
 								 RectClip,
 								 RotateZ,
+								 RotateXY,
 								 Scale };
 enum class PointerPhase : std::uint8_t { Enter,
 										 Move,
@@ -57,6 +58,8 @@ struct Line {
 	float rotation_x = 0;
 	float rotation_y = 0;
 	float rotation_z = 0;
+	float fax = 0;
+	float fay = 0;
 	int position_to_move_start_ms = 0;
 	int position_to_move_end_ms = 0;
 };

@@ -4,8 +4,11 @@
 #pragma once
 
 #include "vector2d.h"
+#include "video_overlay_perspective_batches.h"
 
 #include <cstddef>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -35,6 +38,13 @@ struct VideoOverlayTextStyle {
 	bool outline = true;
 };
 
+struct VideoOverlayPerspectiveTransform {
+	Vector2D origin;
+	float angle_x, angle_y, angle_z;
+	float fax, fay;
+	float perspective_z_scale;
+};
+
 class VideoOverlayDrawContext {
 public:
 	virtual ~VideoOverlayDrawContext() = default;
@@ -43,6 +53,17 @@ public:
 	virtual void SetFillColour(agi::Color const& colour, float alpha = 1.0f) = 0;
 	virtual void SetInvert() = 0;
 	virtual void ClearInvert() = 0;
+
+	virtual void DrawPerspectiveBatches(std::span<VideoOverlayPerspectiveVertex const>,
+										std::span<VideoOverlayPerspectiveVertex const>, std::span<VideoOverlayPerspectiveVertex const>,
+										VideoOverlayPerspectiveTransform const&, agi::Color const&, agi::Color const&, int) {
+		throw std::logic_error("This overlay context does not support perspective lines");
+	}
+	virtual void DrawPreparedPerspectiveBatches(VideoOverlayPreparedPerspectiveBatches const& prepared,
+												VideoOverlayPerspectiveTransform const& transform, agi::Color const& primary, int width) {
+		DrawPerspectiveBatches(prepared.Grid(), prepared.Axes(), prepared.Arrows(), transform,
+							   primary, prepared.SecondaryColour(), width);
+	}
 
 	virtual void DrawLine(Vector2D p1, Vector2D p2) = 0;
 	virtual void DrawLines(size_t dim, float const *lines, size_t n) = 0;

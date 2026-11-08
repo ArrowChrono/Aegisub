@@ -7,11 +7,14 @@
 #include "ass_attachment.h"
 #include "ass_style.h"
 #include "options.h"
+#include "source_frame.h"
+#include "video_frame.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/video_window.h"
 #include "visual_tool_drag_snapshot.h"
+#include "video_overlay_draw_context.h"
 
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
@@ -24,6 +27,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -158,6 +162,108 @@ void WriteScenarioFixture(char const *filename, std::string_view events) {
 	Require(static_cast<bool>(output), "Could not finish the styled visual scenario fixture");
 }
 
+std::vector<std::string> NearCameraFixture() {
+	std::vector<std::string> lines{R"({\pos(250,200)\org(220,180)\frx75\fry80\frz15\fax0.2\fay-0.1\fscx135\fscy75}near-camera visible front ray)"};
+	std::ofstream subtitle("visual-tools-near-camera.ass", std::ios::binary);
+	subtitle << "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 480\nLayoutResX: 640\nLayoutResY: 38400\n[V4+ Styles]\n"
+				"Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+				"Style: Default,Arial,18,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,5,10,10,10,1\n[Events]\n"
+				"Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+			 << "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,," << lines.front() << '\n';
+	subtitle.close();
+	Require(static_cast<bool>(subtitle), "Could not finish the near-camera subtitle fixture");
+	std::ofstream media("visual-tools-near-camera.y4m", std::ios::binary);
+	media << "YUV4MPEG2 W640 H480 F25:1 Ip A1:1 C420jpeg\n";
+	std::vector<char> const luma(640 * 480, 64), chroma(320 * 240, static_cast<char>(128));
+	for (int frame = 0; frame < 2; ++frame) {
+		media << "FRAME\n";
+		media.write(luma.data(), static_cast<std::streamsize>(luma.size()));
+		media.write(chroma.data(), static_cast<std::streamsize>(chroma.size()));
+		media.write(chroma.data(), static_cast<std::streamsize>(chroma.size()));
+	}
+	media.close();
+	Require(static_cast<bool>(media), "Could not finish the near-camera real Y4M fixture");
+	return lines;
+}
+
+class NearCameraLineWitness final : public VideoOverlayDrawContext {
+	agi::Color colour;
+	float alpha = 1;
+	int width = 1;
+
+	public:
+	struct Line {
+		Vector2D first, second;
+		agi::Color colour;
+		float alpha;
+		int width;
+	};
+	std::vector<Line> lines;
+	struct PerspectiveBatch {
+		std::vector<VideoOverlayPerspectiveVertex> grid;
+		VideoOverlayPerspectiveTransform transform;
+		agi::Color primary, secondary;
+		int width = 0;
+	};
+	std::vector<PerspectiveBatch> batches;
+	void DrawPerspectiveBatches(std::span<VideoOverlayPerspectiveVertex const> grid,
+		std::span<VideoOverlayPerspectiveVertex const>, std::span<VideoOverlayPerspectiveVertex const>,
+		VideoOverlayPerspectiveTransform const& transform, agi::Color const& primary, agi::Color const& secondary, int thickness) override {
+		PerspectiveBatch batch;
+		batch.grid.assign(grid.begin(), grid.end());
+		batch.transform = transform;
+		batch.primary = primary;
+		batch.secondary = secondary;
+		batch.width = thickness;
+		batches.push_back(std::move(batch));
+	}
+	void SetLineColour(agi::Color const& value, float opacity, int thickness) override {
+		colour = value;
+		alpha = opacity;
+		width = thickness;
+	}
+	void SetFillColour(agi::Color const&, float) override {}
+	void SetInvert() override {}
+	void ClearInvert() override {}
+	void DrawLine(Vector2D first, Vector2D second) override {
+		lines.push_back({.first = first, .second = second, .colour = colour, .alpha = alpha, .width = width});
+	}
+	void DrawLines(size_t dimensions, float const *points, size_t count) override {
+		Require(dimensions == 2 && points && count % 2 == 0, "The near-camera line witness received an unsupported line batch");
+		for (size_t i = 0; i < count; i += 2)
+			DrawLine(Vector2D(points[i * 2], points[i * 2 + 1]), Vector2D(points[i * 2 + 2], points[i * 2 + 3]));
+	}
+	void DrawLineStrip(Vector2D const *points, size_t count) override {
+		for (size_t i = 1; i < count; ++i)
+			DrawLine(points[i - 1], points[i]);
+	}
+	void DrawRectangle(Vector2D, Vector2D) override {}
+	void DrawPolygon(Vector2D const *, size_t) override {}
+	void DrawMultiPolygon(std::vector<float> const&, std::vector<int> const&, std::vector<int> const&, Vector2D, Vector2D, bool) override {}
+	void DrawCircle(Vector2D, float) override {}
+	void DrawTriangle(Vector2D, Vector2D, Vector2D) override {}
+	VideoOverlayTextExtent MeasureText(std::string const&, VideoOverlayTextStyle const&) override { return {}; }
+	void DrawText(std::string const&, int, int, VideoOverlayTextStyle const&) override {}
+};
+
+class IsolatedPerspectiveGrid final : public VisualToolRenderSnapshot {
+	std::vector<VideoOverlayPerspectiveVertex> grid;
+	VideoOverlayPerspectiveTransform transform;
+	agi::Color primary, secondary;
+	int width;
+public:
+	IsolatedPerspectiveGrid(std::shared_ptr<const VisualToolRenderContext> context,
+		std::vector<VideoOverlayPerspectiveVertex> vertices, VideoOverlayPerspectiveTransform const& projection,
+		agi::Color const& primary_colour, agi::Color const& secondary_colour, int thickness)
+		: VisualToolRenderSnapshot(std::move(context)), grid(std::move(vertices)), transform(projection),
+		  primary(primary_colour), secondary(secondary_colour), width(thickness) {}
+	void Draw(VideoOverlayDrawContext& target) const override {
+		std::array<VideoOverlayPerspectiveVertex, 2> const origin{{{.x = 0.f, .y = 0.f, .z = 0.f, .opacity = 1.f},
+																   {.x = 0.f, .y = 0.f, .z = 0.f, .opacity = 1.f}}};
+		target.DrawPerspectiveBatches(grid, origin, origin, transform, primary, secondary, width);
+	}
+};
+
 struct SubtitleActivation {
 	std::uint64_t sequence = 0;
 	std::int64_t time = 0;
@@ -202,6 +308,7 @@ class Smoke final {
 	std::unique_ptr<OwnedKeyIo> input;
 	std::vector<std::function<void()>> pointer_disconnect;
 	Point delivered_pointer;
+	bool delivered_shift = false, delivered_control = false, delivered_alt = false;
 	std::uint64_t pointer_event_count = 0;
 	std::ofstream pointer_trace{"visual-tools-pointer.tsv"};
 	std::ofstream state_trace{"visual-tools-state.tsv"};
@@ -209,6 +316,7 @@ class Smoke final {
 	std::string requested_backend;
 	std::shared_ptr<SubtitleActivationState> subtitle_activation = std::make_shared<SubtitleActivationState>();
 	bool completed = false;
+	bool near_camera_only = false;
 	Clock::time_point const suite_deadline = Clock::now() + std::chrono::seconds(150);
 
 	void TraceState(char const *stage, Point point) {
@@ -305,8 +413,8 @@ class Smoke final {
 		return {static_cast<double>(end.x - start.x) * 320 * state.width / (state.viewport.width * area.Width()),
 				static_cast<double>(end.y - start.y) * 180 * state.height / (state.viewport.height * area.Height())};
 	}
-	void Mouse(wchar_t const *action, Point point) {
-		input->Run(vl::WString(action) + vl::itow(point.x) + L"," + vl::itow(point.y));
+	void Mouse(wchar_t const *action, Point point, wchar_t const *modifiers = L"") {
+		input->Run(vl::WString(action) + vl::itow(point.x) + L"," + vl::itow(point.y) + modifiers);
 		Check();
 		TraceState(vl::wtoa(vl::WString(action)).Buffer(), delivered_pointer);
 		auto const state = video->DebugSurfaceSnapshot();
@@ -314,7 +422,7 @@ class Smoke final {
 		pointer_trace << vl::wtoa(vl::WString(action)).Buffer() << '\t' << point.x << '\t' << point.y << '\t'
 					  << delivered_pointer.x << '\t' << delivered_pointer.y << '\t' << pointer_event_count << '\t'
 					  << area.Width() << '\t' << area.Height() << '\t' << state.width << '\t' << state.height << '\t'
-					  << state.viewport.width << '\t' << state.viewport.height << '\n'
+					  << state.viewport.width << '\t' << state.viewport.height << '\t' << delivered_shift << '\t' << delivered_control << '\t' << delivered_alt << '\n'
 					  << std::flush;
 	}
 	std::array<double, 2> Drag(double x1, double y1, double x2, double y2, bool release = true) {
@@ -381,6 +489,277 @@ class Smoke final {
 		require_bookmark();
 		Settled(accepted);
 		CaptureWindow(*window, std::string(artifact) + ".bmp");
+	}
+	void RotateXYNearCamera() {
+		Require(video->Snapshot().width == 640 && video->Snapshot().height == 480, "The near-camera consumer did not open the canonical source dimensions");
+		video->SetVisualTool(VideoVisualTool::None);
+		document.ApplyAutomationSelection({0}, 0);
+		Require(video->SetZoom(1), "The near-camera consumer rejected its explicit native zoom");
+		Until([&] {
+			auto const state = video->DebugSurfaceSnapshot();
+			return video->IsCurrentFrameDrawn() && state.drawn_revision == state.upload_revision && !state.drawn_visual_tool_snapshot &&
+				   video->Snapshot().subtitles_ready && !video->Snapshot().subtitles_pending;
+		},
+			  "The plain near-camera frame did not reach its actual-drawn baseline");
+		auto const activation = subtitle_activation->Latest();
+		Require(video->Snapshot().subtitles_provider == "libass" && activation.sequence > 0 && activation.message == "Activated subtitles provider: libass (mode=PremultipliedOverlay)",
+				"The near-camera fixture did not actually activate the requested libass overlay provider");
+		auto const baseline = video->DebugSurfaceSnapshot();
+		auto const plain = video->CaptureRgba();
+		auto const revision = document.Revision();
+		auto const active_id = document.ActiveLine()->Id;
+		video->SetVisualTool(VideoVisualTool::RotateXY);
+		Until([&] {
+			auto const state = video->DebugSurfaceSnapshot();
+			return video->IsCurrentFrameDrawn() && state.drawn_revision == state.upload_revision && state.drawn_visual_tool_snapshot &&
+				   state.drawn_frame_version && state.drawn_frame_version == state.uploaded_frame_version && state.drawn_frame_number == 0;
+		},
+			  "The near-camera RotateXY overlay did not acquire an immutable actually-drawn snapshot");
+		auto const before = video->DebugSurfaceSnapshot();
+		auto const area = video->GetDisplayComposition()->GetCachedClientArea();
+		auto const bounds = video->GetDisplayComposition()->GetGlobalBounds();
+		Require(window->GetOpening() && window->GetNativeWindow() && before.visible && before.width > 0 && before.height > 0 &&
+					before.logical_width == area.Width() && before.logical_height == area.Height() && before.viewport.width > 0 && before.viewport.height > 0,
+				"The near-camera surface does not describe the actual allocated native display");
+		double const sx = before.logical_width / before.width, sy = before.logical_height / before.height;
+		Vector2D const origin(static_cast<float>((before.viewport.x + 220.0 * before.viewport.width / 640.0) * sx),
+							  static_cast<float>((before.height - before.viewport.y - before.viewport.height + 180.0 * before.viewport.height / 480.0) * sy));
+		auto const marker = before.drawn_visual_tool_snapshot->HitTest(origin);
+		Require(marker && marker->line_id && *marker->line_id == active_id, "The near-camera drawn origin marker does not address the actual active subtitle source");
+		NearCameraLineWitness witness;
+		before.drawn_visual_tool_snapshot->Draw(witness);
+		Require(witness.batches.size() == 1, "The near-camera snapshot did not retain one perspective grid model");
+		auto const& model = witness.batches.front();
+		Require((model.transform.origin - origin).Len() <= .01f && model.transform.angle_x == 75.f && model.transform.angle_y == 80.f &&
+				model.transform.angle_z == 15.f && std::abs(model.transform.fax - .2f) <= .000001f &&
+				std::abs(model.transform.fay + .1f) <= .000001f && model.transform.perspective_z_scale == 640.f &&
+				model.primary == agi::Color(255, 0, 255) && model.secondary == agi::Color(0, 255, 0) && model.width == 2 && model.grid.size() == 248,
+			"The near-camera snapshot model differs from the fixed independently calibrated scene");
+		std::array<std::array<bool, 31>, 4> seen{};
+		int matching_rays = 0;
+		std::vector<VideoOverlayPerspectiveVertex> target_ray, other_rays;
+		std::ofstream geometry("visual-tools-near-camera-lines.tsv");
+		geometry << "x1\ty1\tz1\topacity1\tx2\ty2\tz2\topacity2\tnegative_x_front_ray\n" << std::setprecision(12);
+		for (size_t i = 0; i < model.grid.size(); i += 2) {
+			auto const& a = model.grid[i];
+			auto const& b = model.grid[i + 1];
+			bool const vertical = a.x == b.x && ((a.y == 0 && std::abs(b.y) == 320) || (b.y == 0 && std::abs(a.y) == 320));
+			bool const horizontal = a.y == b.y && ((a.x == 0 && std::abs(b.x) == 320) || (b.x == 0 && std::abs(a.x) == 320));
+			Require(a.z == 0 && b.z == 0 && vertical != horizontal, "The near-camera grid contains an unexpected model segment");
+			auto const& center = (vertical ? a.y == 0 : a.x == 0) ? a : b;
+			auto const& edge = &center == &a ? b : a;
+			float const fixed = vertical ? center.x : center.y;
+			Require(std::isfinite(fixed) && fixed >= -300.f && fixed <= 300.f, "The near-camera grid has an invalid fixed coordinate");
+			int const offset = static_cast<int>(fixed / 20.f);
+			Require(offset >= -15 && offset <= 15 && fixed == offset * 20.f && edge.opacity == 0.f &&
+					std::abs(center.opacity - (1.f - std::abs(offset) * .06f)) <= .000001f,
+				"The near-camera grid has an unexpected spacing or endpoint opacity");
+			int const direction = (vertical ? 0 : 2) + ((vertical ? edge.y : edge.x) < 0 ? 1 : 0);
+			Require(!seen[direction][offset + 15], "The near-camera grid duplicated a model ray");
+			seen[direction][offset + 15] = true;
+			bool const front = !vertical && offset == 0 && edge.x == -320;
+			matching_rays += front;
+			auto& selected_rays = front ? target_ray : other_rays;
+			selected_rays.push_back(a);
+			selected_rays.push_back(b);
+			geometry << a.x << '\t' << a.y << '\t' << a.z << '\t' << a.opacity << '\t' << b.x << '\t' << b.y << '\t' << b.z << '\t' << b.opacity << '\t' << front << '\n';
+		}
+		geometry.close();
+		Require(static_cast<bool>(geometry), "Could not retain the near-camera perspective model witness");
+		auto const overlay = video->CaptureRgba();
+		auto const after = video->DebugSurfaceSnapshot();
+		Require(plain.size() == overlay.size() && overlay.size() == static_cast<std::size_t>(before.width) * before.height * 4,
+				"The near-camera comparison did not capture both actual allocated RGBA surfaces");
+		auto write_rgba = [](char const *name, std::vector<unsigned char> const& bytes) {
+			std::ofstream output(name, std::ios::binary);
+			output.write(reinterpret_cast<char const *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+			output.close();
+			Require(static_cast<bool>(output), "Could not retain the near-camera actual framebuffer bytes");
+		};
+		write_rgba("visual-tools-near-camera-plain.rgba", plain);
+		write_rgba("visual-tools-near-camera-overlay.rgba", overlay);
+		Check();
+		CaptureWindow(*window, "visual-tools-near-camera.bmp");
+		auto image = GetCurrentController()->ImageService()->CreateImageFromFile(vl::WString(L"visual-tools-near-camera.bmp"));
+		Require(image && image->GetFrameCount() == 1 && image->GetFrame(0), "The owned near-camera final composition could not be decoded");
+		vl::stream::MemoryStream encoded;
+		image->SaveToStream(encoded, INativeImage::Png);
+		std::vector<unsigned char> png(static_cast<std::size_t>(encoded.Size()));
+		encoded.SeekFromBegin(0);
+		Require(encoded.Read(png.data(), static_cast<vl::vint>(png.size())) == static_cast<vl::vint>(png.size()) && png.size() >= 20 &&
+					std::memcmp(png.data(), "\x89PNG\r\n\x1a\n", 8) == 0 && std::memcmp(png.data() + png.size() - 12, "\0\0\0\0IEND\xae\x42\x60\x82", 12) == 0,
+				"The owned near-camera composition could not be encoded as complete PNG bytes");
+		auto verified = GetCurrentController()->ImageService()->CreateImageFromMemory(png.data(), static_cast<vl::vint>(png.size()));
+		Require(verified && verified->GetFrameCount() == 1 && verified->GetFrame(0) && verified->GetFrame(0)->GetSize() == image->GetFrame(0)->GetSize(),
+				"The retained near-camera PNG does not decode to the owned final composition dimensions");
+		write_rgba("visual-tools-near-camera.png", png);
+		auto const after_png = video->DebugSurfaceSnapshot();
+		auto same_drawn_identity = [&](CompositedVideoSurfaceSnapshot const& state) {
+			return before.drawn_visual_tool_snapshot && before.drawn_visual_tool_snapshot->context && state.drawn_visual_tool_snapshot &&
+				   before.drawn_visual_tool_snapshot == state.drawn_visual_tool_snapshot && before.drawn_visual_tool_snapshot->context == state.drawn_visual_tool_snapshot->context &&
+				   before.uploaded_frame_version && before.drawn_frame_version && state.uploaded_frame_version == before.uploaded_frame_version && state.drawn_frame_version == before.drawn_frame_version &&
+				   before.uploaded_frame_version == before.drawn_frame_version && state.drawn_revision == before.drawn_revision && state.upload_revision == before.upload_revision && state.drawn_revision == state.upload_revision &&
+				   state.drawn_frame_number == before.drawn_frame_number && state.frame_number == before.frame_number && state.width == before.width && state.height == before.height &&
+				   state.logical_width == before.logical_width && state.logical_height == before.logical_height && state.viewport.x == before.viewport.x && state.viewport.y == before.viewport.y && state.viewport.width == before.viewport.width && state.viewport.height == before.viewport.height;
+		};
+		bool const stable_identity = same_drawn_identity(after) && same_drawn_identity(after_png) && before.drawn_frame_number == video->Snapshot().displayed_frame &&
+									 video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending() && document.Revision() == revision && Texts(document) == original && document.ActiveLine()->Id == active_id &&
+									 baseline.drawn_frame_version && baseline.drawn_frame_version == before.drawn_frame_version && baseline.drawn_frame_number == before.drawn_frame_number;
+		Require(target_ray.size() == 2 && other_rays.size() == 246, "The isolated near-camera model has the wrong ray partition");
+		auto isolation_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+		isolation_window->GetNativeWindow()->SetBounds(window->GetNativeWindow()->GetBounds());
+		auto *isolation_area = new GuiBoundsComposition;
+		isolation_area->SetExpectedBounds(bounds);
+		isolation_window->GetBoundsComposition()->AddChild(isolation_area);
+		std::exception_ptr isolation_failure;
+		CompositedVideoSurface isolation(*isolation_window, *isolation_area, [&](std::exception_ptr const& error) { if (!isolation_failure) isolation_failure = error; }, requested_backend);
+		VideoFrame isolation_frame{.data = std::vector<unsigned char>(640 * 480 * 4, 64), .width = 640, .height = 480, .pitch = 640 * 4, .flipped = false};
+		for (std::size_t alpha = 3; alpha < isolation_frame.data.size(); alpha += 4) isolation_frame.data[alpha] = 255;
+		isolation.Present(MakeSourceFrameView(isolation_frame), 0);
+		isolation.SetZoom(1, true);
+		isolation_window->ShowDeactivated();
+		isolation_window->ForceCalculateSizeImmediately();
+		auto check_isolation = [&] {
+			FlushOwnedWindowTasks(*isolation_window);
+			isolation_window->ForceCalculateSizeImmediately();
+			if (isolation_failure) std::rethrow_exception(isolation_failure);
+			Require(!isolation.DebugSnapshot().failed, "The independent Gac isolation surface failed");
+		};
+		auto matches_surface = [&](CompositedVideoSurfaceSnapshot const& surface) {
+			return surface.width == before.width && surface.height == before.height &&
+				surface.logical_width == before.logical_width && surface.logical_height == before.logical_height &&
+				surface.viewport.x == before.viewport.x && surface.viewport.y == before.viewport.y &&
+				surface.viewport.width == before.viewport.width && surface.viewport.height == before.viewport.height &&
+				surface.renderer_backend == requested_backend && surface.drawn_frame_number == 0 && surface.drawn_revision == surface.upload_revision;
+		};
+		Until([&] {
+			check_isolation();
+			auto const surface = isolation.DebugSnapshot();
+			return isolation.DebugInteropRenderCount() > 0 && surface.visible && !surface.drawn_visual_tool_snapshot && matches_surface(surface);
+		}, "The Gac isolation surface did not draw the matching plain frame");
+		Require(isolation_area->GetGlobalBounds() == bounds &&
+					isolation.DebugSnapshot().scale_x == before.scale_x && isolation.DebugSnapshot().scale_y == before.scale_y,
+				"The isolation surface did not preserve the original client-relative allocation and DPI");
+		{
+			auto const isolated = isolation.DebugSnapshot();
+			std::ofstream geometry_state("visual-tools-near-camera-isolation.tsv");
+			geometry_state << "surface\twidth\theight\tlogical_width\tlogical_height\tscale_x\tscale_y\tviewport_x\tviewport_y\tviewport_width\tviewport_height\tdrawn_frame\tupload_revision\tdrawn_revision\n";
+			auto write_state = [&](char const *name, CompositedVideoSurfaceSnapshot const& state) {
+				geometry_state << name << '\t' << state.width << '\t' << state.height << '\t' << state.logical_width << '\t' << state.logical_height
+							   << '\t' << state.scale_x << '\t' << state.scale_y << '\t' << state.viewport.x << '\t' << state.viewport.y
+							   << '\t' << state.viewport.width << '\t' << state.viewport.height << '\t' << state.drawn_frame_number
+							   << '\t' << state.upload_revision << '\t' << state.drawn_revision << '\n';
+			};
+			write_state("original", before);
+			write_state("isolation", isolated);
+			geometry_state.close();
+			Require(static_cast<bool>(geometry_state), "Could not retain the matched isolation geometry");
+		}
+		auto const isolation_plain = isolation.CaptureRgba();
+		auto capture_isolated = [&](std::vector<VideoOverlayPerspectiveVertex> const& rays) {
+			auto snapshot = std::make_shared<IsolatedPerspectiveGrid>(before.drawn_visual_tool_snapshot->context,
+																	  rays, model.transform, model.primary, model.secondary, model.width);
+			auto const previous = isolation.DebugInteropRenderCount();
+			isolation.SetVisualToolSnapshot(snapshot);
+			Until([&] {
+				check_isolation();
+				auto const surface = isolation.DebugSnapshot();
+				return isolation.DebugInteropRenderCount() > previous && surface.drawn_visual_tool_snapshot == snapshot && matches_surface(surface);
+			}, "The isolated Gac grid did not reach its own matching drawn snapshot");
+			auto const pixels = isolation.CaptureRgba();
+			Require(matches_surface(isolation.DebugSnapshot()) && isolation.DebugSnapshot().drawn_visual_tool_snapshot == snapshot,
+				"Isolated Gac readback changed its frame or snapshot identity");
+			return pixels;
+		};
+		auto const isolation_others = capture_isolated(other_rays);
+		auto const isolation_target = capture_isolated(target_ray);
+		auto const isolation_full = capture_isolated(model.grid);
+		Require(isolation_plain.size() == plain.size() && isolation_others.size() == plain.size() &&
+			isolation_target.size() == plain.size() && isolation_full.size() == plain.size(), "The isolated Gac buffers have inconsistent dimensions");
+		write_rgba("visual-tools-near-camera-isolation-plain.rgba", isolation_plain);
+		write_rgba("visual-tools-near-camera-isolation-others.rgba", isolation_others);
+		write_rgba("visual-tools-near-camera-isolation-target.rgba", isolation_target);
+		write_rgba("visual-tools-near-camera-isolation-full.rgba", isolation_full);
+		Require(same_drawn_identity(video->DebugSurfaceSnapshot()), "The separate Gac isolation surface changed the original drawn snapshot");
+
+		std::ofstream state("visual-tools-near-camera-state.json");
+		state << std::boolalpha << std::setprecision(12) << R"({"case":"VisualToolsNativeRotateXYNearCameraPreservesVisibleFrontRay","backend":")" << requested_backend
+			  << R"(","subtitle_provider":"libass","subtitle_activation_sequence":)" << activation.sequence << ",\"active_source_id\":" << active_id << ",\"document_revision\":" << revision
+			  << R"(,"pose":{"frx":75,"fry":80,"frz":15,"fax":0.2,"fay":-0.1,"layout_res_y":38400,"perspective_scale":640},"canonical_origin":[220,180],"canonical_right_edge":[640,400.9604],"logical_origin":[)"
+			  << origin.X() << ',' << origin.Y() << R"(],"logical_ray_delta":[420,220.9604],"matching_secondary_front_model_rays":)" << matching_rays << ",\"stable_drawn_identity\":" << stable_identity;
+		auto write_surface = [&](char const *stage, CompositedVideoSurfaceSnapshot const& surface) {
+			state << ",\"" << stage << R"(":{"physical":[)" << surface.width << ',' << surface.height << "],\"logical\":[" << surface.logical_width << ',' << surface.logical_height
+				  << "],\"scale\":[" << surface.scale_x << ',' << surface.scale_y << "],\"viewport\":[" << surface.viewport.x << ',' << surface.viewport.y << ',' << surface.viewport.width << ',' << surface.viewport.height
+				  << "],\"upload_revision\":" << surface.upload_revision << ",\"drawn_revision\":" << surface.drawn_revision << ",\"uploaded_frame\":" << surface.frame_number << ",\"drawn_frame\":" << surface.drawn_frame_number
+				  << ",\"snapshot\":" << reinterpret_cast<std::uintptr_t>(surface.drawn_visual_tool_snapshot.get()) << ",\"context\":" << reinterpret_cast<std::uintptr_t>(surface.drawn_visual_tool_snapshot ? surface.drawn_visual_tool_snapshot->context.get() : nullptr);
+			auto write_version = [&](char const *name, auto const& version) {
+				state << ",\"" << name << "\":";
+				if (version)
+					state << "{\"provider\":" << version->provider << ",\"content\":" << version->content << ",\"request\":" << version->request << '}';
+				else
+					state << "null";
+			};
+			write_version("uploaded_version", surface.uploaded_frame_version);
+			write_version("drawn_version", surface.drawn_frame_version);
+			state << '}';
+		};
+		write_surface("plain", baseline);
+		write_surface("before_readback", before);
+		write_surface("after_readback", after);
+		write_surface("after_final_png", after_png);
+		state << R"(,"isolation_surface":{"ownership":"separate","gl_context_identity":"not_observed"})";
+		state << ",\"display_bounds\":[" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << R"(],"pixel_contract":{"logical_half_extent":2,"minimum_new_green_pixels":4,"green_minimum":200,"green_channel_advantage":100},"bands":[)";
+		bool bands_unclipped = true, raster_visible = true, isolated_ray = true;
+		for (int index = 0; int const offset : {80, 160, 240, 320}) {
+			Vector2D const center = origin + Vector2D(static_cast<float>(offset), static_cast<float>(offset * 220.9604 / 420));
+			int const x1 = static_cast<int>(std::floor((center.X() - 2) / sx)), x2 = static_cast<int>(std::ceil((center.X() + 2) / sx));
+			int const y1 = static_cast<int>(std::floor((center.Y() - 2) / sy)), y2 = static_cast<int>(std::ceil((center.Y() + 2) / sy));
+			bool unclipped = x1 >= 0 && y1 >= 0 && x2 <= before.width && y2 <= before.height;
+			for (GuiGraphicsComposition *ancestor = video->GetDisplayComposition(); ancestor; ancestor = ancestor->GetParent()) {
+				auto const clip = ancestor->GetGlobalBounds();
+				unclipped = unclipped && bounds.x1 + center.X() - 2 >= clip.x1 && bounds.y1 + center.Y() - 2 >= clip.y1 &&
+							bounds.x1 + center.X() + 2 <= clip.x2 && bounds.y1 + center.Y() + 2 <= clip.y2;
+			}
+			int green_pixels = 0, plain_green_pixels = 0;
+			int other_changed_pixels = 0, full_target_mismatches = 0, shared_target_pixels = 0;
+			if (unclipped) {
+				auto is_green = [](auto const& pixels, std::size_t pixel) {
+					return pixels[pixel + 1] >= 200 && static_cast<int>(pixels[pixel + 1]) - pixels[pixel] >= 100 && static_cast<int>(pixels[pixel + 1]) - pixels[pixel + 2] >= 100;
+				};
+				for (int y = y1; y < y2; ++y)
+					for (int x = x1; x < x2; ++x) {
+						auto const pixel = (static_cast<std::size_t>(y) * before.width + x) * 4;
+						bool const actual_new_green = is_green(overlay, pixel) && !is_green(plain, pixel);
+						bool const isolated_new_green = is_green(isolation_target, pixel) && !is_green(isolation_plain, pixel);
+						plain_green_pixels += is_green(plain, pixel);
+						green_pixels += actual_new_green;
+						shared_target_pixels += actual_new_green && isolated_new_green;
+						bool other_changed = false, full_differs = false;
+						for (std::size_t channel = 0; channel < 3; ++channel) {
+							other_changed = isolation_others[pixel + channel] != isolation_plain[pixel + channel] || other_changed;
+							full_differs = isolation_full[pixel + channel] != isolation_target[pixel + channel] || full_differs;
+						}
+						other_changed_pixels += other_changed;
+						full_target_mismatches += full_differs;
+					}
+			}
+			bands_unclipped = bands_unclipped && unclipped;
+			raster_visible = raster_visible && green_pixels >= 4 && plain_green_pixels == 0;
+			isolated_ray = isolated_ray && other_changed_pixels == 0 && full_target_mismatches == 0 && shared_target_pixels >= 4;
+			state << (index++ ? "," : "") << "{\"offset_x\":" << offset << ",\"logical_center\":[" << center.X() << ',' << center.Y() << "],\"physical_band\":[" << x1 << ',' << y1 << ',' << x2 << ',' << y2
+				  << "],\"unclipped\":" << unclipped << ",\"new_green_pixels\":" << green_pixels << ",\"plain_green_pixels\":" << plain_green_pixels << ",\"other_changed_pixels\":" << other_changed_pixels << ",\"full_target_mismatches\":" << full_target_mismatches
+				  << ",\"shared_target_pixels\":" << shared_target_pixels << '}';
+		}
+		state << "],\"bands_unclipped\":" << bands_unclipped << ",\"isolated_expected_ray\":" << isolated_ray << ",\"raster_visible\":" << raster_visible << "}\n";
+		state.close();
+		Require(static_cast<bool>(state), "Could not retain complete near-camera geometry, identity and pixel evidence");
+		Check();
+		Require(stable_identity, "Near-camera readback or final capture changed the positive actually-drawn frame/snapshot/context identity");
+		Require(bands_unclipped, "A predeclared near-camera stroke band does not fit the actual native display and ancestor clipping");
+		Require(isolated_ray, "Another grid segment changed the isolated near-camera stroke band or the original frame did not overlap the isolated target ray");
+		Require(matching_rays == 1, "The actually-drawn RotateXY snapshot lost the continuous secondary width2 negative-X front ray toward canonical (640,400.9604)");
+		Require(raster_visible, "The actual RotateXY framebuffer lost the independently expected green front-ray stroke in one or more fixed bands");
+		Pass("VisualToolsNativeRotateXYNearCameraPreservesVisibleFrontRay");
 	}
 	void RenderedHandles() {
 		video->SetVisualTool(VideoVisualTool::None);
@@ -601,9 +980,14 @@ class Smoke final {
 		History(result, "visual-tools-rect-clip");
 		Pass("VisualToolsNativeRectClipPreservesInverseAndOneUndo");
 	}
-	void RotateAndScale(bool rotation) {
+	void RotateAndScale(VideoVisualTool mode) {
+		bool const xy = mode == VideoVisualTool::RotateXY;
+		bool const rotation = mode != VideoVisualTool::Scale;
+		auto artifact = [&](char const *suffix) { return std::string("visual-tools-") + (xy ? "rotate-xy" : rotation ? "rotate"
+																													 : "scale") +
+														 suffix; };
 		WriteScenarioFixture("visual-tools-transform.ass",
-							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,甲,0,0,0,,{\\pos(110,90)\\org(90,70)\\frz30\\fscx135\\fscy75\\bord2}旋转 café\\Nالعربية\n"
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,甲,0,0,0,,{\\pos(110,90)\\org(90,70)\\frx15\\fry25\\frz30\\fax0.2\\fay-0.1\\fscx135\\fscy75\\bord2}旋转 café\\Nالعربية\n"
 							 "Dialogue: 1,0:00:00.00,0:00:02.00,Transform,乙,0,0,0,,{\\pos(200,110)\\clip(10,15,290,165)\\i1}inherited 日本語\n"
 							 "Dialogue: 2,0:00:03.00,0:00:04.00,Default,Sentinel,0,0,0,,{\\pos(40,150)\\frz270\\fscx50\\fscy150}untouched future row\n");
 		video->SetVisualTool(VideoVisualTool::None);
@@ -646,7 +1030,7 @@ class Smoke final {
 			Require(transformed.zoom > 1 && transformed.pan_x != 0 && transformed.pan_y != 0, "Scale setup did not establish an actual nondefault zoom/pan viewport");
 		}
 		auto const plain = video->CaptureRgba();
-		video->SetVisualTool(rotation ? VideoVisualTool::RotateZ : VideoVisualTool::Scale);
+		video->SetVisualTool(mode);
 		Tick();
 		auto baseline = video->DebugSurfaceSnapshot();
 		Require(video->IsCurrentFrameDrawn() && baseline.drawn_revision == baseline.upload_revision && baseline.drawn_visual_tool_snapshot,
@@ -672,7 +1056,7 @@ class Smoke final {
 		auto const preview = video->DebugSurfaceSnapshot();
 		auto const preview_pixels = video->CaptureFrameRgba().rgba;
 		Require(preview_pixels.size() == baseline_pixels.size() && preview_pixels != baseline_pixels, "Transform preview did not change real subtitle pixels independently of its tool overlay");
-		std::ofstream raw_pixels(rotation ? "visual-tools-rotate-preview.rgba" : "visual-tools-scale-preview.rgba", std::ios::binary);
+		std::ofstream raw_pixels(artifact("-preview.rgba"), std::ios::binary);
 		raw_pixels.write(reinterpret_cast<char const *>(preview_pixels.data()), static_cast<std::streamsize>(preview_pixels.size()));
 		raw_pixels.close();
 		Require(static_cast<bool>(raw_pixels), "Could not retain actual transform subtitle preview pixels");
@@ -683,9 +1067,9 @@ class Smoke final {
 				"A transform preview did not replace the completed snapshot and exact drawn frame identity");
 		bool const captured = window->GetNativeWindow()->IsCapturing();
 		Require(captured && video->DebugVisualInteractionPending(), "Presented transform preview lost live native capture or its interaction owner");
-		CaptureWindow(*window, rotation ? "visual-tools-rotate-preview.bmp" : "visual-tools-scale-preview.bmp");
-		std::ofstream evidence(rotation ? "visual-tools-rotate-drawn.json" : "visual-tools-scale-drawn.json");
-		evidence << "{\"mode\":" << (rotation ? 3 : 4) << ",\"active_id\":" << active_id << ",\"source_generation\":" << video->Snapshot().source_generation
+		CaptureWindow(*window, artifact("-preview.bmp"));
+		std::ofstream evidence(artifact("-drawn.json"));
+		evidence << "{\"mode\":" << static_cast<int>(mode) << ",\"active_id\":" << active_id << ",\"source_generation\":" << video->Snapshot().source_generation
 				 << ",\"committed_revision\":" << revision << ",\"preview_upload_revision\":" << preview.upload_revision << ",\"preview_drawn_revision\":" << preview.drawn_revision
 				 << ",\"drawn_frame\":" << preview.drawn_frame_number << ",\"captured\":" << (captured ? "true" : "false") << ",\"preview_only\":true}\n";
 		evidence.close();
@@ -716,7 +1100,9 @@ class Smoke final {
 			bool const final_pending = video->DebugVisualInteractionPending();
 			bool const text_equal = Texts(document) == final_text;
 			auto const press_revision = document.Revision();
-			std::ofstream down_evidence(rotation ? "visual-tools-rotate-final-admission-down.json" : "visual-tools-scale-final-admission-down.json");
+			bool const final_draw_invalidated = final_upload.drawn_revision != final_upload.upload_revision && final_upload.drawn_frame_number == -1 && !final_upload.drawn_visual_tool_snapshot;
+			bool const after_draw_invalidated = after_press.drawn_revision != after_press.upload_revision && after_press.drawn_frame_number == -1 && !after_press.drawn_visual_tool_snapshot;
+			std::ofstream down_evidence(artifact("-final-admission-down.json"));
 			auto write_version = [&](auto const& version) {
 				if (version)
 					down_evidence << "{\"provider\":" << version->provider << ",\"content\":" << version->content << ",\"request\":" << version->request << '}';
@@ -730,7 +1116,7 @@ class Smoke final {
 						  << ",\"final_drawn_revision\":" << final_upload.drawn_revision << ",\"after_drawn_revision\":" << after_press.drawn_revision << ",\"final_uploaded_frame\":" << final_upload.frame_number << ",\"after_uploaded_frame\":" << after_press.frame_number
 						  << ",\"final_drawn_frame\":" << final_upload.drawn_frame_number << ",\"after_drawn_frame\":" << after_press.drawn_frame_number
 						  << ",\"final_drawn_snapshot\":" << reinterpret_cast<std::uintptr_t>(final_upload.drawn_visual_tool_snapshot.get()) << ",\"after_drawn_snapshot\":" << reinterpret_cast<std::uintptr_t>(after_press.drawn_visual_tool_snapshot.get())
-						  << ",\"drawn_snapshot_same\":" << (after_press.drawn_visual_tool_snapshot == final_upload.drawn_visual_tool_snapshot ? "true" : "false") << ",\"final_uploaded_version\":";
+						  << ",\"final_draw_invalidated\":" << (final_draw_invalidated ? "true" : "false") << ",\"after_draw_invalidated\":" << (after_draw_invalidated ? "true" : "false") << ",\"final_uploaded_version\":";
 			write_version(final_upload.uploaded_frame_version);
 			down_evidence << ",\"after_uploaded_version\":";
 			write_version(after_press.uploaded_frame_version);
@@ -749,11 +1135,11 @@ class Smoke final {
 			Require(final_pending, "A press during undrawn Final retired the still-pending presentation");
 			Require(text_equal && press_revision == revision + 1, "A press during undrawn Final changed committed document text or revision");
 			Require(after_press.upload_revision == final_upload.upload_revision && after_press.uploaded_frame_version == final_upload.uploaded_frame_version, "A press during undrawn Final replaced its upload or frame version");
-			Require(after_press.drawn_visual_tool_snapshot == final_upload.drawn_visual_tool_snapshot, "A press during undrawn Final replaced the previously drawn snapshot");
+			Require(final_draw_invalidated && after_draw_invalidated, "The pending-Final surface must expose invalidated draw geometry before and after the rejected press");
 			Mouse(L"!LeftUp:", end);
 			auto const released_interaction = video->DebugVisualInteractionSnapshot();
 			Require(!window->GetNativeWindow()->IsCapturing() && !released_interaction.controller_interacting && !released_interaction.captured && released_interaction.interaction_id == retired_final_id && video->DebugVisualInteractionPending() && document.Revision() == revision + 1, "SDK pointer release changed the pending Final owner or retained native capture");
-			std::ofstream admission(rotation ? "visual-tools-rotate-final-admission.json" : "visual-tools-scale-final-admission.json");
+			std::ofstream admission(artifact("-final-admission.json"));
 			admission << "{\"interaction_id_before\":" << retired_final_id << ",\"interaction_id_after_down\":" << pressed_interaction.interaction_id << ",\"interaction_id_after_up\":" << released_interaction.interaction_id
 					  << ",\"controller_interacting_after_down\":" << (pressed_interaction.controller_interacting ? "true" : "false") << ",\"visual_captured_after_down\":" << (pressed_interaction.captured ? "true" : "false")
 					  << ",\"sdk_captured_after_down\":" << (sdk_captured ? "true" : "false") << ",\"upload_revision\":" << after_press.upload_revision << ",\"drawn_revision\":" << after_press.drawn_revision << ",\"document_revision\":" << document.Revision() << "}\n";
@@ -791,10 +1177,22 @@ class Smoke final {
 			Require(std::distance(std::sregex_iterator(text.begin(), text.end(), expression), std::sregex_iterator()) == 1, "Transform output duplicated a scalar override");
 			return std::stod(match[1]);
 		};
-		std::regex const owned(rotation ? R"(\\frz-?[0-9]+(?:\.[0-9]+)?)" : R"(\\fsc[xy]-?[0-9]+(?:\.[0-9]+)?)");
+		std::regex const owned(xy ? R"(\\fr[xy]-?[0-9]+(?:\.[0-9]+)?)" : rotation ? R"(\\frz-?[0-9]+(?:\.[0-9]+)?)"
+																				  : R"(\\fsc[xy]-?[0-9]+(?:\.[0-9]+)?)");
 		for (int row = 0; row < 2; ++row) {
 			Require(std::regex_replace(result[row], owned, "") == std::regex_replace(before[row], owned, ""), "Transform changed non-owned ASS overrides or multilingual body bytes");
-			if (rotation) {
+			if (xy) {
+				auto serialized_angle = [](double value) {
+					std::ostringstream output;
+					output.imbue(std::locale::classic());
+					output << std::setprecision(4) << std::fmod(value + 360, 360);
+					return std::stod(output.str());
+				};
+				Near({scalar(result[row], "frx"), scalar(result[row], "fry")},
+					 {serialized_angle(15 - (finish.y - start.y) * 2), serialized_angle(25 + (finish.x - start.x) * 2)}, 0,
+					 "Native XY rotation uses logical display displacement and four-significant-digit ASS serialization");
+			}
+			else if (rotation) {
 				double const ox = (baseline.viewport.x + 90.0 * baseline.viewport.width / 320.0) * baseline.logical_width / baseline.width;
 				double const oy = (baseline.height - baseline.viewport.y - baseline.viewport.height + 70.0 * baseline.viewport.height / 180.0) * baseline.logical_height / baseline.height;
 				double angle = 30 + (std::atan2(oy - start.y, ox - start.x) - std::atan2(oy - finish.y, ox - finish.x)) * 180 / std::acos(-1.0);
@@ -818,7 +1216,7 @@ class Smoke final {
 			++row;
 		}
 		Require(document.SelectedRows() == selection && document.ActiveRow() == active && document.ActiveLine()->Id == active_id, "Transform changed selected or active subtitle identity");
-		auto const path = rotation ? "visual-tools-rotate-output.ass" : "visual-tools-scale-output.ass";
+		auto const path = artifact("-output.ass");
 		require_info_sections(document);
 		document.SaveAs(path);
 		accepted = video->DebugAcceptedFrameCount();
@@ -840,7 +1238,7 @@ class Smoke final {
 		for (auto const& style : reopened.ReadOnlyFile()->Styles)
 			reopened_styles.push_back(style.GetEntryData());
 		Require(reopened_styles == baseline_styles, "Transform save/reopen altered complete styles");
-		CaptureWindow(*window, rotation ? "visual-tools-rotate-history.bmp" : "visual-tools-scale-history.bmp");
+		CaptureWindow(*window, artifact("-history.bmp"));
 		auto begin_preview = [&] {
 			Mouse(L"!MouseMove:", begin);
 			Tick();
@@ -850,7 +1248,7 @@ class Smoke final {
 			Settled(accepted_before);
 			Require(window->GetNativeWindow()->IsCapturing() && video->DebugVisualInteractionPending(), "Transform invalidation setup did not retain a real presented preview");
 		};
-		std::ofstream boundaries(rotation ? "visual-tools-rotate-boundaries.tsv" : "visual-tools-scale-boundaries.tsv");
+		std::ofstream boundaries(artifact("-boundaries.tsv"));
 		boundaries << "boundary\tdocument_before\tdocument_after\tsource_generation\tframe\tzoom\tupload\tdrawn\tnative_capture\tcontroller_interacting\tvisual_capture\tinteraction_id\n";
 		for (int boundary = 0; boundary < 3; ++boundary) {
 			begin_preview();
@@ -930,7 +1328,189 @@ class Smoke final {
 		Require(replacement_id != active_id && document.ActiveLine()->Id == replacement_id && Texts(document) == original && !document.CanUndo() && !window->GetNativeWindow()->IsCapturing(), "A stale transform resurrected old line identities or history after document replacement");
 		video->ExecuteContextCommand("video/pan_reset");
 		Tick();
-		Pass(rotation ? "VisualToolsNativeRotateZPreservesPreviewIdentityAndExactHistory" : "VisualToolsNativeScaleUsesInheritedPercentagesAndExactHistory");
+		Pass(xy ? "VisualToolsNativeRotateXYUsesProjectedPreviewAndExactHistory" : rotation ? "VisualToolsNativeRotateZPreservesPreviewIdentityAndExactHistory"
+																							: "VisualToolsNativeScaleUsesInheritedPercentagesAndExactHistory");
+		Reset();
+	}
+	void TransformOriginsModifiersAndFoldedSources() {
+		struct Case {
+			char const *name;
+			VideoVisualTool mode;
+			bool origin = false;
+			bool shift = false;
+			bool control = false;
+			bool alt = false;
+		};
+		std::array const cases{
+			Case{.name = "xy-origin-shift", .mode = VideoVisualTool::RotateXY, .origin = true, .shift = true},
+			Case{.name = "z-origin", .mode = VideoVisualTool::RotateZ, .origin = true},
+			Case{.name = "xy-shift-control", .mode = VideoVisualTool::RotateXY, .shift = true, .control = true},
+			Case{.name = "z-control", .mode = VideoVisualTool::RotateZ, .control = true},
+			Case{.name = "scale-shift", .mode = VideoVisualTool::Scale, .shift = true},
+			Case{.name = "scale-control", .mode = VideoVisualTool::Scale, .control = true},
+			Case{.name = "scale-alt", .mode = VideoVisualTool::Scale, .alt = true},
+			Case{.name = "scale-shift-control-alt", .mode = VideoVisualTool::Scale, .shift = true, .control = true, .alt = true},
+		};
+		WriteScenarioFixture("visual-tools-folded-transforms.ass",
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,甲,0,0,0,,{\\pos(110,90)\\org(90,70)\\frx15\\fry25\\frz30\\fax0.2\\fay-0.1\\fscx135\\fscy75\\bord2}原点 café\\Nالعربية\n"
+							 "Dialogue: 1,0:00:00.00,0:00:02.00,Transform,乙,0,0,0,,{\\pos(200,110)\\clip(10,15,290,165)\\i1}hidden selected 日本語\n"
+							 "Dialogue: 2,0:00:03.00,0:00:04.00,Anchored,丙,0,0,0,,{\\move(40,130,70,145,0,1000)\\frx-10\\fry12\\frz7}hidden selected future\n"
+							 "Dialogue: 0,0:00:03.00,0:00:04.00,Default,Sentinel,0,0,0,,{\\pos(160,150)\\fscx65}unselected future sentinel\n");
+		std::ofstream evidence("visual-tools-folded-transforms.tsv");
+		evidence << "case\trow\tsource_id\tdisplay_row\tselected\tbefore_revision\tafter_revision\tshift\tcontrol\talt\ttext\n";
+		for (auto const& test : cases) {
+			video->SetVisualTool(VideoVisualTool::None);
+			auto accepted = video->DebugAcceptedFrameCount();
+			document.Load("visual-tools-folded-transforms.ass");
+			document.ApplyAutomationSelection({0, 1, 2}, 0);
+			Require(document.ApplyFold(SubtitleFoldAction::Create), "Could not create the actual collapsed transform fold");
+			video->Seek(0);
+			Settled(accepted);
+			auto const before = Texts(document);
+			auto const selected = document.SelectedRows();
+			auto const revision = document.Revision();
+			std::vector<int> source_ids;
+			std::vector<std::string> baseline_events;
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				source_ids.push_back(line.Id);
+				baseline_events.push_back(line.GetEntryData());
+			}
+			Require(selected == std::vector<int>({0, 1, 2}) && document.ActiveRow() == 0 && document.DisplayRowCount() == 2 &&
+						document.SourceToDisplayRow(0) == 0 && document.SourceToDisplayRow(1) < 0 && document.SourceToDisplayRow(2) < 0 &&
+						document.FoldGroups().size() == 1 && document.FoldGroups().front().collapsed,
+					"The transform fixture did not retain selected hidden source rows in its actual collapsed projection");
+			video->SetVisualTool(test.mode);
+			Tick();
+			auto const begin = PointAt(test.origin ? 90 : 145, 70);
+			auto const end = test.mode == VideoVisualTool::RotateZ && !test.origin ? PointAt(90, 125) : Point(begin.x + 27, begin.y - 5);
+			std::wstring modifiers;
+			if (test.shift) modifiers += L",shift";
+			if (test.control) modifiers += L",ctrl";
+			if (test.alt) modifiers += L",alt";
+			Mouse(L"!MouseMove:", begin, modifiers.c_str());
+			Tick();
+			auto const baseline = video->DebugSurfaceSnapshot();
+			Require(baseline.drawn_visual_tool_snapshot && baseline.drawn_revision == baseline.upload_revision && video->IsCurrentFrameDrawn(),
+					"Folded transform did not have an actual completed baseline snapshot");
+			auto const hit = baseline.drawn_visual_tool_snapshot->HitTest(Vector2D(static_cast<float>(delivered_pointer.x), static_cast<float>(delivered_pointer.y)));
+			Require(test.origin ? hit && hit->line_id && *hit->line_id == source_ids[0] : !hit,
+					"The actual drawn transform geometry disagrees with the intended origin/body input target");
+			auto const pixels = video->CaptureFrameRgba().rgba;
+			Mouse(L"!LeftDown:", begin, modifiers.c_str());
+			auto const start = delivered_pointer;
+			Require(video->DebugVisualInteractionSnapshot().controller_interacting && video->DebugVisualInteractionSnapshot().captured &&
+						video->DebugVisualInteractionSnapshot().interaction_id != 0,
+					"Folded transform did not acquire a real visual interaction owner");
+			accepted = video->DebugAcceptedFrameCount();
+			Mouse(L"!MouseMove:", end, modifiers.c_str());
+			auto const finish = delivered_pointer;
+			Require(delivered_shift == test.shift && delivered_control == test.control && delivered_alt == test.alt,
+					"The actual delivered transform mouse event did not contain the requested modifier combination");
+			Settled(accepted);
+			auto const preview = video->DebugSurfaceSnapshot();
+			Require(preview.drawn_visual_tool_snapshot && preview.drawn_visual_tool_snapshot != baseline.drawn_visual_tool_snapshot &&
+						preview.drawn_revision == preview.upload_revision && preview.drawn_frame_version == preview.uploaded_frame_version &&
+						video->CaptureFrameRgba().rgba != pixels && Texts(document) == before && document.Revision() == revision,
+					"Folded transform did not present a distinct actual subtitle preview while preserving its committed baseline");
+			CaptureWindow(*window, std::string("visual-tools-") + test.name + "-preview.bmp");
+			accepted = video->DebugAcceptedFrameCount();
+			Mouse(L"!LeftUp:", end, modifiers.c_str());
+			Settled(accepted);
+			Until([&] { return !video->DebugVisualInteractionPending() && video->IsCurrentFrameDrawn(); }, "Folded transform did not retire its drawn Final");
+			auto const result = Texts(document);
+			Require(document.Revision() == revision + 1 && document.SelectedRows() == selected && document.ActiveLine()->Id == source_ids[0] &&
+						result[3] == before[3] && !window->GetNativeWindow()->IsCapturing(),
+					"Folded transform lost source identity, selection, sentinel or its one-transaction boundary");
+			auto scalar = [&](std::string const& text, char const *name) {
+				std::regex const expression(std::string("\\\\") + name + R"((-?[0-9]+(?:\.[0-9]+)?))");
+				std::smatch match;
+				Require(std::regex_search(text, match, expression) && std::distance(std::sregex_iterator(text.begin(), text.end(), expression), std::sregex_iterator()) == 1,
+						"Folded transform output lacks exactly one expected scalar tag");
+				return std::stod(match[1]);
+			};
+			std::regex const owned(test.origin ? R"(\\org\([^)]*\))" : test.mode == VideoVisualTool::RotateXY ? R"(\\fr[xy]-?[0-9]+(?:\.[0-9]+)?)"
+																   : test.mode == VideoVisualTool::RotateZ    ? R"(\\frz-?[0-9]+(?:\.[0-9]+)?)"
+																											  : R"(\\fsc[xy]-?[0-9]+(?:\.[0-9]+)?)");
+			auto dx = static_cast<double>(finish.x - start.x), dy = static_cast<double>(finish.y - start.y);
+			if (test.shift) {
+				if (std::abs(dx) > std::abs(dy))
+					dy = 0;
+				else
+					dx = 0;
+			}
+			int row = 0;
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				Require(line.Id == source_ids[row] && line.GetEntryData() == baseline_events[row].substr(0, baseline_events[row].size() - before[row].size()) + result[row],
+						"Folded transform replaced a stable source ID or changed complete event metadata");
+				evidence << test.name << '\t' << row << '\t' << line.Id << '\t' << document.SourceToDisplayRow(row) << '\t' << (row < 3) << '\t'
+						 << revision << '\t' << document.Revision() << '\t' << test.shift << '\t' << test.control << '\t' << test.alt << '\t' << line.Text.get() << '\n'
+						 << std::flush;
+				if (row < 3) {
+					Require(result[row] != before[row] && std::regex_replace(result[row], owned, "") == std::regex_replace(before[row], owned, ""),
+							"A selected hidden source was not transformed or non-owned ASS tags/body bytes changed");
+					if (test.origin) {
+						auto delta = ScriptDelta(start, finish);
+						if (test.shift) {
+							if (std::abs(finish.x - start.x) > std::abs(finish.y - start.y))
+								delta[1] = 0;
+							else
+								delta[0] = 0;
+						}
+						std::array<std::array<double, 2>, 3> const origins{{{90, 70}, {200, 110}, {40, 130}}};
+						auto coordinate = [](double value) { return std::round(value * 1000) / 1000; };
+						Near(Tag(result[row], "org"), {coordinate(origins[row][0] + delta[0]), coordinate(origins[row][1] + delta[1])}, 0,
+							 "Origin drag translates every selected source's own explicit origin or position fallback with three-decimal serialization");
+					}
+					else if (test.mode == VideoVisualTool::RotateXY) {
+						double rx = 15 - dy * 2, ry = 25 + dx * 2;
+						if (test.control) {
+							rx = std::floor(rx / 30 + .5) * 30;
+							ry = std::floor(ry / 30 + .5) * 30;
+						}
+						Near({scalar(result[row], "frx"), scalar(result[row], "fry")}, {std::fmod(rx + 360, 360), std::fmod(ry + 360, 360)}, 0,
+							 "XY Shift and Ctrl use the dominant logical axis and nearest thirty degrees for every selected source");
+					}
+					else if (test.mode == VideoVisualTool::RotateZ) {
+						double const ox = (baseline.viewport.x + 90.0 * baseline.viewport.width / 320.0) * baseline.logical_width / baseline.width;
+						double const oy = (baseline.height - baseline.viewport.y - baseline.viewport.height + 70.0 * baseline.viewport.height / 180.0) * baseline.logical_height / baseline.height;
+						double const angle = 30 + (std::atan2(oy - start.y, ox - start.x) - std::atan2(oy - finish.y, ox - finish.x)) * 180 / std::acos(-1.0);
+						Near({scalar(result[row], "frz")}, {std::fmod(std::floor(angle / 30 + .5) * 30 + 360, 360)}, 0, "Z Ctrl snaps the continuous logical-origin angle for all selected sources");
+					}
+					else {
+						double sx_delta = dx, sy_delta = -dy;
+						if (test.alt) {
+							if (std::abs(sx_delta) > std::abs(sy_delta))
+								sy_delta = sx_delta * (75.0 / 135);
+							else
+								sx_delta = sy_delta * (135.0 / 75);
+						}
+						double sx = std::max(0.0, 135 + sx_delta * 1.25), sy = std::max(0.0, 75 + sy_delta * 1.25);
+						if (test.control) {
+							sx = std::floor(sx / 25 + .5) * 25;
+							sy = std::floor(sy / 25 + .5) * 25;
+						}
+						Near({scalar(result[row], "fscx"), scalar(result[row], "fscy")}, {static_cast<double>(static_cast<int>(sx)), static_cast<double>(static_cast<int>(sy))}, 0,
+							 "Scale modifiers use active percentages, logical displacement, dominant axis, ratio and twenty-five-percent snapping");
+					}
+				}
+				++row;
+			}
+			auto const path = std::string("visual-tools-") + test.name + "-output.ass";
+			document.SaveAs(path);
+			SubtitleDocument reopened;
+			reopened.Load(path);
+			Require(Texts(reopened) == result && reopened.SourceToDisplayRow(1) < 0 && reopened.SourceToDisplayRow(2) < 0, "Saved transform lost exact source text or its collapsed fold on reopen");
+			accepted = video->DebugAcceptedFrameCount();
+			Require(document.Undo() && Texts(document) == before && document.SourceToDisplayRow(1) < 0 && document.SourceToDisplayRow(2) < 0,
+					"One transform Undo did not restore exact text while retaining the earlier collapsed fold");
+			Settled(accepted);
+			accepted = video->DebugAcceptedFrameCount();
+			Require(document.Redo() && Texts(document) == result && !document.CanRedo(), "One transform Redo did not restore exact hidden-source edits");
+			Settled(accepted);
+		}
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Could not retain source-ID, projection, modifier and committed-text transform evidence");
+		Pass("VisualToolsNativeTransformOriginsModifiersAndFoldedSources");
 		Reset();
 	}
 	void TransformAndDpi() {
@@ -1298,7 +1878,9 @@ class Smoke final {
 		RequireIsolatedKeyDesktop();
 		Require(static_cast<bool>(report), "Cannot create visual-tools report");
 		state_trace << "stage\taccepted\tframe_revision\tcontent_revision\tupload_revision\tdrawn_revision\tframe_pending\trequested_frame\tdisplayed_frame\tdocument_revision\tvisual_pending\tactive_row\tactive_id\tlocal_x\tlocal_y\tdrawn_snapshot\thit\thit_line\tselected_rows\tactive_features\ttext\n";
-		original = Fixture();
+		auto const *near_camera = std::getenv("AEGISUB_GACUI_VISUAL_NEAR_CAMERA");
+		near_camera_only = near_camera && std::string_view(near_camera) == "1";
+		original = near_camera_only ? NearCameraFixture() : Fixture();
 		auto const profile = std::filesystem::current_path() / "profile";
 		std::filesystem::create_directories(profile / "user");
 		std::filesystem::create_directories(profile / "local");
@@ -1327,6 +1909,13 @@ class Smoke final {
 		requested_backend = backend ? backend : "opengl";
 		Require(requested_backend == "opengl" || requested_backend == "libplacebo", "The visual-tools smoke requested an unsupported video renderer");
 		OPT_SET("Video/Renderer/Backend")->SetString(requested_backend);
+		if (near_camera_only) {
+			OPT_SET("Subtitle/Provider")->SetString("libass");
+			OPT_SET("Video/Scale with DPI")->SetBool(true);
+			OPT_SET("Colour/Visual Tools/Lines Primary")->SetColor(agi::Color(255, 0, 255));
+			OPT_SET("Colour/Visual Tools/Lines Secondary")->SetColor(agi::Color(0, 255, 0));
+			OPT_SET("Colour/Visual Tools/Highlight Primary")->SetColor(agi::Color(0, 0, 255));
+		}
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		window->SetText(L"Visual tools smoke");
 		window->SetClientSize(Size(900, 720));
@@ -1335,6 +1924,9 @@ class Smoke final {
 		auto observe = [this](auto& event) {
 			auto handler = event.AttachLambda([this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 				delivered_pointer = Point(args.x, args.y);
+				delivered_shift = args.shift;
+				delivered_control = args.ctrl;
+				delivered_alt = args.alt;
 				++pointer_event_count;
 			});
 			pointer_disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
@@ -1343,31 +1935,37 @@ class Smoke final {
 		observe(receiver->mouseDown);
 		observe(receiver->mouseMove);
 		observe(receiver->mouseUp);
-		pointer_trace << "action\trequested_x\trequested_y\tlocal_x\tlocal_y\tevents\tlogical_width\tlogical_height\tfbo_width\tfbo_height\tviewport_width\tviewport_height\n";
-		document.Load("visual-tools-fixture.ass");
+		pointer_trace << "action\trequested_x\trequested_y\tlocal_x\tlocal_y\tevents\tlogical_width\tlogical_height\tfbo_width\tfbo_height\tviewport_width\tviewport_height\tshift\tcontrol\talt\n";
+		document.Load(near_camera_only ? "visual-tools-near-camera.ass" : "visual-tools-fixture.ass");
 		video->BindVisualTools(document);
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
-				video->Open("visual-tools.y4m", "YUV4MPEG");
+				video->Open(near_camera_only ? "visual-tools-near-camera.y4m" : "visual-tools.y4m", "YUV4MPEG");
 				Until([&] { return video->Snapshot().loaded && video->Snapshot().displayed_frame == 0 && video->IsCurrentFrameDrawn() && video->DebugSurfaceSnapshot().overlay_upload_count > 0; }, "Real video provider did not open and draw the fixture");
 				Require(video->DebugSurfaceSnapshot().renderer_backend == requested_backend, "The visual-tools surface silently substituted the requested main video renderer");
 				std::ofstream backend_report("visual-tools-backend.txt");
 				backend_report << "requested=" << requested_backend << "\nactual=" << video->DebugSurfaceSnapshot().renderer_backend << '\n';
 				backend_report.close();
 				Require(static_cast<bool>(backend_report), "Cannot retain the actual visual-tools video backend evidence");
-				MixedDrag();
-				StyledFallbackDrag();
-				MixedMotionDoubleClick();
-				RectClip();
-				RotateAndScale(true);
-				RotateAndScale(false);
-				TransformAndDpi();
-				ReturnToOrigin();
-				Retirement();
-				SubtitleRebind();
-				FinalAcknowledgementAfterInvalidation();
-				FailedAndCancelledOpen();
-				ContinuousPreview();
+				if (near_camera_only)
+					RotateXYNearCamera();
+				else {
+					MixedDrag();
+					StyledFallbackDrag();
+					MixedMotionDoubleClick();
+					RectClip();
+					RotateAndScale(VideoVisualTool::RotateZ);
+					RotateAndScale(VideoVisualTool::RotateXY);
+					RotateAndScale(VideoVisualTool::Scale);
+					TransformOriginsModifiersAndFoldedSources();
+					TransformAndDpi();
+					ReturnToOrigin();
+					Retirement();
+					SubtitleRebind();
+					FinalAcknowledgementAfterInvalidation();
+					FailedAndCancelledOpen();
+					ContinuousPreview();
+				}
 				completed = true;
 			}
 			catch (...) {

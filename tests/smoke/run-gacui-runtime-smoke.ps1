@@ -10,6 +10,7 @@ param(
     [switch] $ExpectBackendFailure,
     [switch] $RetireLostContext,
     [switch] $SceneChange,
+    [switch] $NearCamera,
     [switch] $SmallCommands,
     [ValidateRange(1024, 65535)] [int] $Port = 8947,
     [switch] $AssSemantics,
@@ -21,6 +22,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($NearCamera -and $Suite -ne 'visual-tools') { throw 'NearCamera requires the visual-tools suite.' }
 if ($SmallCommands -and $Suite -ne 'media-commands') { throw 'SmallCommands requires the media-commands suite.' }
 if (($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
 if ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent + [int]$DrawingEndpoint.IsPresent -gt 1) { throw 'ASS component modes are distinct.' }
@@ -92,6 +94,11 @@ if (!$Worker) {
         $start.ArgumentList.Add($FixtureDirectory)
     }
     if ($SceneChange) { $start.ArgumentList.Add('-SceneChange') }
+    $null = $start.Environment.Remove('AEGISUB_GACUI_VISUAL_NEAR_CAMERA')
+    if ($NearCamera) {
+        $start.ArgumentList.Add('-NearCamera')
+        $start.Environment['AEGISUB_GACUI_VISUAL_NEAR_CAMERA'] = '1'
+    }
     if ($SmallCommands) {
         $probe=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$Port)
         try { $probe.Start() } finally { $probe.Stop() }
@@ -168,6 +175,7 @@ if (!$Worker) {
             http_port = $(if ($SmallCommands) { $Port } else { $null })
             compatibility_pipeline_forced = $CompatibilityPipeline.IsPresent
             video_renderer = $VideoRenderer
+            near_camera = $NearCamera.IsPresent
             expected_backend_failure = $ExpectBackendFailure.IsPresent
             retire_lost_context = $RetireLostContext.IsPresent
             drawing_endpoint_style = $DrawingEndpoint.IsPresent
@@ -426,6 +434,7 @@ try {
         $env:AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY = $null
         $env:AEGISUB_GACUI_ENDPOINT_STYLE_ONLY = $(if ($DrawingEndpoint) { '1' } else { $null })
     }
+    $env:AEGISUB_GACUI_VISUAL_NEAR_CAMERA = $(if ($NearCamera) { '1' } else { $null })
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
         $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
@@ -1004,13 +1013,18 @@ try {
         'PASS VisualEditCommitsMultipleRowsAsOneUndoEntry',
         'PASS VisualEditRejectsStaleAndDuplicateBatchesAtomically',
         'STATUS passed'
+    ) } elseif ($Suite -eq 'visual-tools' -and $NearCamera) { @(
+        'PASS VisualToolsNativeRotateXYNearCameraPreservesVisibleFrontRay',
+        'STATUS passed'
     ) } elseif ($Suite -eq 'visual-tools') { @(
         'PASS VisualToolsNativeMixedDragCommitsOneUndoAndRendersHandles',
         'PASS VisualToolsNativeStyledFallbackUsesAlignmentAndDialogueMargins',
         'PASS VisualToolsNativeMixedMotionDoubleClickKeepsCanonicalHandlesAndHistory',
         'PASS VisualToolsNativeRectClipPreservesInverseAndOneUndo',
         'PASS VisualToolsNativeRotateZPreservesPreviewIdentityAndExactHistory',
+        'PASS VisualToolsNativeRotateXYUsesProjectedPreviewAndExactHistory',
         'PASS VisualToolsNativeScaleUsesInheritedPercentagesAndExactHistory',
+        'PASS VisualToolsNativeTransformOriginsModifiersAndFoldedSources',
         'PASS VisualToolsPanZoomAndSimulatedFractionalDpiKeepHitTestingAligned',
         'PASS VisualToolsMixedTagReturnPreservesNormalizationAndExactUndo',
         'PASS VisualToolsReturnToOriginRestoresLivePreviewWithoutHistory',

@@ -103,6 +103,10 @@ Line ReadLine(AssDialogue const& dialogue, AssStyle const *style, Vector2D scrip
 		line.scale = Vector2D(tag->front().Get(line.scale.X()), line.scale.Y());
 	if (auto tag = Find(blocks, "\\fscy"))
 		line.scale = Vector2D(line.scale.X(), tag->front().Get(line.scale.Y()));
+	if (auto tag = Find(blocks, "\\fax"))
+		line.fax = tag->front().Get(line.fax);
+	if (auto tag = Find(blocks, "\\fay"))
+		line.fay = tag->front().Get(line.fay);
 	auto clip = Find(blocks, "\\iclip");
 	line.clip.inverse = clip != nullptr;
 	if (!clip)
@@ -149,9 +153,7 @@ std::vector<Line> BuildLines(AssFile const& file, agi::vfr::Framerate const& tim
 	return lines;
 }
 
-std::string SetOverride(std::string const& text, std::string const& tag, std::string const& value) {
-	AssDialogue line{AssDialogueBase{}};
-	line.Text = text;
+void SetOverride(AssDialogue& line, std::string const& tag, std::string const& value) {
 	std::string remove;
 	if (tag == "\\1c")
 		remove = "\\c";
@@ -166,13 +168,20 @@ std::string SetOverride(std::string const& text, std::string const& tag, std::st
 	else if (tag == "\\iclip")
 		remove = "\\clip";
 	auto blocks = line.ParseTags();
-	if (blocks.front()->GetType() != AssBlockType::OVERRIDE)
-		return "{" + tag + value + "}" + text;
+	if (blocks.front()->GetType() != AssBlockType::OVERRIDE) {
+		line.Text = "{" + tag + value + "}" + line.Text.get();
+		return;
+	}
 	auto& block = static_cast<AssDialogueBlockOverride&>(*blocks.front());
 	std::erase_if(block.Tags, [&](auto const& existing) { return existing.Name == tag || existing.Name == remove; });
 	block.AddTag(tag + value);
 	line.UpdateText(blocks);
-	return line.Text.get();
 }
 
+std::string SetOverride(std::string const& text, std::string const& tag, std::string const& value) {
+	AssDialogue line{AssDialogueBase{}};
+	line.Text = text;
+	SetOverride(line, tag, value);
+	return line.Text.get();
+}
 }

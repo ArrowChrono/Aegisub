@@ -46,6 +46,7 @@ public:
 	void SetFillColour(agi::Color const& col, float alpha = 1.0f);
 	void SetLineColour(wxColour const& col, float alpha = 1.0f, int width = 1);
 	void SetFillColour(wxColour const& col, float alpha = 1.0f);
+	void ApplyLineColour() const;
 	void SetModeLine() const;
 	void SetModeFill() const;
 

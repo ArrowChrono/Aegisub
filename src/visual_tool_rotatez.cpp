@@ -20,6 +20,8 @@
 
 #include "visual_tool_rotatez.h"
 
+#include "ass_dialogue.h"
+#include "ass_file.h"
 #include "compat.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
@@ -27,6 +29,7 @@
 #include "selection_controller.h"
 #include "video_overlay_draw_context.h"
 #include "video_overlay_helpers.h"
+#include "visual_ass_edit.h"
 #include "visual_tool_render_snapshot.h"
 #include "visual_tool_transform_policy.h"
 #include "visual_tool_transform_overlay.h"
@@ -203,9 +206,9 @@ void VisualToolRotateZ::DrawOverlay(VideoOverlayDrawContext &context) {
 															   .rotation_y = rotation_y,
 															   .angle = angle,
 															   .perspective_z_scale = video_overlay_helpers::GetLayoutResAdjustedPerspectiveZScale(script_res, layout_res),
-															   .primary_colour = to_wx(line_color_primary_opt->GetColor()).GetRGB(),
-															   .secondary_colour = to_wx(line_color_secondary_opt->GetColor()).GetRGB(),
-															   .highlight_colour = to_wx(highlight_color_primary_opt->GetColor()).GetRGB(),
+															   .primary_colour = line_color_primary_opt->GetColor(),
+															   .secondary_colour = line_color_secondary_opt->GetColor(),
+															   .highlight_colour = highlight_color_primary_opt->GetColor(),
 														   });
 	if (mouse_pos && (mouse_pos - org->pos).SquareLen() > 100) {
 		context.SetLineColour(from_wx(to_wx(line_color_secondary_opt->GetColor())), 1.0f, 1);
@@ -243,14 +246,13 @@ void VisualToolRotateZ::UpdateDrag(Feature *feature) {
 void VisualToolRotateZ::DoRefresh() {
 	if (!active_line) return;
 
-	pos = FromScriptCoords(GetLinePosition(active_line));
-	if (!(org->pos = GetLineOrigin(active_line)))
-		org->pos = pos;
-	else
-		org->pos = FromScriptCoords(org->pos);
-
-	GetLineRotation(active_line, rotation_x, rotation_y, angle);
-	GetLineScale(active_line, scale);
+	auto const line = aegisub::visual_edit::ReadLine(*active_line, c->GetCore().ass->GetStyle(active_line->Style), script_res);
+	pos = FromScriptCoords(line.position);
+	org->pos = FromScriptCoords(line.origin.value_or(line.position));
+	rotation_x = line.rotation_x;
+	rotation_y = line.rotation_y;
+	angle = line.rotation_z;
+	scale = line.scale;
 }
 
 bool VisualToolRotateZ::Nudge(Vector2D direction, VisualNudgeMagnitude magnitude) {

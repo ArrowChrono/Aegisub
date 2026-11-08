@@ -795,14 +795,9 @@ void VisualToolBase::GetLineRotation(AssDialogue *diag, float& rx, float& ry, fl
 }
 
 void VisualToolBase::GetLineShear(AssDialogue *diag, float& fax, float& fay) {
-	fax = fay = 0.f;
-
-	auto blocks = diag->ParseTags();
-
-	if (param_vec tag = find_tag(blocks, "\\fax"))
-		fax = tag->front().Get(fax);
-	if (param_vec tag = find_tag(blocks, "\\fay"))
-		fay = tag->front().Get(fay);
+	auto const line = aegisub::visual_edit::ReadLine(*diag, nullptr, script_res);
+	fax = line.fax;
+	fay = line.fay;
 }
 
 void VisualToolBase::GetLineScale(AssDialogue *diag, Vector2D &scale) {
@@ -886,7 +881,7 @@ void VisualToolBase::SetOverride(AssDialogue *line, std::string const& tag, std:
 	perf_trace::VideoUiDurationScope override_trace("visual_tool.override");
 	std::string const original_text = line->Text.get();
 
-	line->Text = aegisub::visual_edit::SetOverride(original_text, tag, value);
+	aegisub::visual_edit::SetOverride(*line, tag, value);
 
 	bool const text_changed = original_text != line->Text.get();
 	if (override_trace.IsActive())
@@ -1061,15 +1056,17 @@ void VisualToolBase::CaptureGeometrySnapshot(AssDialogue *line) {
 		return;
 	int script_width, script_height;
 	c->GetCore().ass->GetResolution(ScriptResolutionType::PlayRes, script_width, script_height);
-	GeometryState state;
-	state.position = GetLinePosition(line);
-	state.origin = GetLineOrigin(line);
-	if (!state.origin)
-		state.origin = state.position;
-	GetLineScale(line, state.scale);
-	GetLineRotation(line, state.rx, state.ry, state.rz);
-	GetLineShear(line, state.fax, state.fay);
 	auto const *style = c->GetCore().ass->GetStyle(line->Style);
+	auto const geometry = aegisub::visual_edit::ReadLine(*line, style, script_res);
+	GeometryState state;
+	state.position = geometry.position;
+	state.origin = geometry.origin.value_or(geometry.position);
+	state.scale = geometry.scale;
+	state.rx = geometry.rotation_x;
+	state.ry = geometry.rotation_y;
+	state.rz = geometry.rotation_z;
+	state.fax = geometry.fax;
+	state.fay = geometry.fay;
 	geometry_snapshots.try_emplace(line, *line, state, style, script_width, script_height);
 }
 AssDialogue *VisualToolBase::GeometrySource(AssDialogue *line) {
@@ -1203,7 +1200,7 @@ std::optional<std::map<AssDialogue *, std::string>> VisualToolBase::PlanGeometry
 			candidate.Text = linked.text;
 		}
 		for (auto const& edit : edits)
-			candidate.Text = aegisub::visual_edit::SetOverride(candidate.Text.get(), edit.tag, edit.value);
+			aegisub::visual_edit::SetOverride(candidate, edit.tag, edit.value);
 		planned.emplace(line, candidate.Text.get());
 	}
 	return planned;

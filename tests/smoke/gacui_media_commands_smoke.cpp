@@ -5363,9 +5363,10 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	map.emplace("video/tool/drag", agi::hotkey::Combo("GacUI", "video/tool/drag", "F6"));
 	map.emplace("video/tool/clip", agi::hotkey::Combo("GacUI", "video/tool/clip", "F7"));
 	map.emplace("video/tool/rotate/z", agi::hotkey::Combo("GacUI", "video/tool/rotate/z", "F8"));
+	map.emplace("video/tool/rotate/xy", agi::hotkey::Combo("GacUI", "video/tool/rotate/xy", "F10"));
 	map.emplace("video/tool/scale", agi::hotkey::Combo("GacUI", "video/tool/scale", "F9"));
 	hotkeys->SetHotkeyMap(map);
-	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/scale"})
+	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
 		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled, "Visual command is missing or enabled without video");
 	Require(!Commands().QueryCommand("video/tool/cross").exists && !Commands().Execute("video/tool/cross"), "Cross acquired an unproven None mapping");
 	OpenVideo(deadline);
@@ -5379,9 +5380,17 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 					Commands().QueryCommand("video/tool/drag").checked == (mode == VideoVisualTool::Drag) &&
 					Commands().QueryCommand("video/tool/clip").checked == (mode == VideoVisualTool::RectClip) &&
 					Commands().QueryCommand("video/tool/rotate/z").checked == (mode == VideoVisualTool::RotateZ) &&
+					Commands().QueryCommand("video/tool/rotate/xy").checked == (mode == VideoVisualTool::RotateXY) &&
 					Commands().QueryCommand("video/tool/scale").checked == (mode == VideoVisualTool::Scale) && Clock::now() < deadline,
 				"Visual command radio query and actual rail disagree with their existing tool owner");
 	};
+	window->ForceCalculateSizeImmediately();
+	vl::vint previous_bottom = 0;
+	for (auto mode : {VideoVisualTool::None, VideoVisualTool::Drag, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::RectClip}) {
+		auto const bounds = panel.visual_tools.at(static_cast<std::size_t>(mode))->GetBoundsComposition()->GetGlobalBounds();
+		Require(bounds.Height() > 0 && bounds.y1 >= previous_bottom, "The actual XML rail does not preserve the supported wx tool order");
+		previous_bottom = bounds.y2;
+	}
 	Draft();
 	auto const draft_state = State();
 	Key(L"!KeyPress:F6");
@@ -5390,6 +5399,12 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Key(L"!KeyPress:F8");
 	verify(VideoVisualTool::RotateZ);
 	CheckDraft(draft_state);
+	Key(L"!KeyPress:F10");
+	verify(VideoVisualTool::RotateXY);
+	CheckDraft(draft_state);
+	HelpClick(*window, panel.visual_tools.at(static_cast<std::size_t>(VideoVisualTool::RotateXY)), deadline);
+	verify(VideoVisualTool::RotateXY);
+	CheckDraft(draft_state);
 	Key(L"!KeyPress:F9");
 	verify(VideoVisualTool::Scale);
 	CheckDraft(draft_state);
@@ -5397,7 +5412,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	verify(VideoVisualTool::RectClip);
 	CheckDraft(draft_state);
 	HttpCommand("app/display/subs");
-	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/scale"})
+	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Hidden video permitted visual tool selection");
 	verify(VideoVisualTool::RectClip);
 	HttpCommand("app/display/video_subs");
@@ -5405,7 +5420,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	auto *modal = Editor().GetPasteOverDialog();
 	Require(modal && modal->IsOpen() && !Commands().QueryCommand("video/tool/drag").enabled && Commands().Execute("video/tool/drag"),
 			"Visual command bypassed its editor modal authority");
-	for (auto const *name : {"video/tool/rotate/z", "video/tool/scale"})
+	for (auto const *name : {"video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Transform command bypassed its editor modal authority");
 	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
 	DrainClose(*modal->GetWindow());
@@ -5552,10 +5567,12 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 		smoke::CaptureWindow(owner, std::string(artifact) + "-history.bmp");
 	};
 	transform_hold(VideoVisualTool::RotateZ, L"!KeyPress:F8", *window, "small-commands-rotate");
+	transform_hold(VideoVisualTool::RotateXY, L"!KeyPress:F10", *window, "small-commands-rotate-xy");
 	HttpCommand("video/detach");
 	auto *detached = workspace->GetDetachedVideoWindow();
 	Require(detached && detached->GetOpening(), "Visual command detached host was not opened");
 	transform_hold(VideoVisualTool::Scale, L"!KeyPress:F9", *detached, "small-commands-detached-scale");
+	transform_hold(VideoVisualTool::RotateXY, L"!KeyPress:F10", *detached, "small-commands-detached-rotate-xy");
 	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
 	Key(L"!KeyPress:Ctrl+A");
 	Key(L"!KeyPress:Delete");
@@ -5570,6 +5587,9 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HttpInput(*detached, L"!KeyPress:F8");
 	verify(VideoVisualTool::RotateZ);
 	CheckDraft(detached_draft);
+	HttpInput(*detached, L"!KeyPress:F10");
+	verify(VideoVisualTool::RotateXY);
+	CheckDraft(detached_draft);
 	HttpInput(*detached, L"!KeyPress:F9");
 	verify(VideoVisualTool::Scale);
 	CheckDraft(detached_draft);
@@ -5581,7 +5601,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HttpCommand("video/open");
 	open_gate->WaitEntered(deadline);
 	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
-	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/scale"})
+	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name) && Video().GetVisualTool() == VideoVisualTool::Drag,
 				"Visual command bypassed the actual pending-source owner");
 	HttpCommand("gacui/video/cancel-open");

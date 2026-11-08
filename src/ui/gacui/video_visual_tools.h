@@ -25,6 +25,7 @@ enum class VideoVisualTool { None,
 							 Drag,
 							 RectClip,
 							 RotateZ,
+							 RotateXY,
 							 Scale };
 
 struct VideoVisualInteractionSnapshot {

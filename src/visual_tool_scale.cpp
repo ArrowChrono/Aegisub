@@ -20,6 +20,8 @@
 
 #include "visual_tool_scale.h"
 
+#include "ass_dialogue.h"
+#include "ass_file.h"
 #include "compat.h"
 #include "include/aegisub/context.h"
 #include "libresrc/libresrc.h"
@@ -29,6 +31,7 @@
 #include "utils.h"
 #include "video_overlay_draw_context.h"
 #include "video_overlay_helpers.h"
+#include "visual_ass_edit.h"
 #include "visual_tool_render_snapshot.h"
 #include "visual_tool_scale_policy.h"
 #include "visual_tool_transform_overlay.h"
@@ -298,9 +301,12 @@ void VisualToolScale::DoRefresh() {
 		return;
 	}
 
-	GetLineScale(active_line, scale);
-	GetLineRotation(active_line, rx, ry, rz);
-	pos = FromScriptCoords(GetLinePosition(active_line));
+	auto const line = aegisub::visual_edit::ReadLine(*active_line, c->GetCore().ass->GetStyle(active_line->Style), script_res);
+	scale = line.scale;
+	rx = line.rotation_x;
+	ry = line.rotation_y;
+	rz = line.rotation_z;
+	pos = FromScriptCoords(line.position);
 	UpdateToolbarState();
 }
 

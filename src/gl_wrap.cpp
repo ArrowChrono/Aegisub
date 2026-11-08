@@ -285,6 +285,10 @@ void OpenGLWrapper::SetFillColour(agi::Color const& col, float alpha) {
 	fill_a = alpha;
 }
 
+void OpenGLWrapper::ApplyLineColour() const {
+	glColor4f(line_r, line_g, line_b, line_a);
+}
+
 void OpenGLWrapper::SetModeLine() const {
 	glColor4f(line_r, line_g, line_b, line_a);
 	glEnable(GL_BLEND);

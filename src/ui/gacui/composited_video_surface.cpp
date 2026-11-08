@@ -112,6 +112,7 @@ class CompositedVideoSurface::Impl final {
 	double monitor_scale = 1.0;
 	double monitor_scale_x = 1.0;
 	GLint maximum_viewport[2]{};
+	int maximum_clip_planes = 0;
 	bool scale_with_dpi = false;
 	bool fit_viewport = false;
 	bool overscan_mask = false;
@@ -214,18 +215,12 @@ class CompositedVideoSurface::Impl final {
 				glDisable(GL_BLEND);
 			}
 			if (visual_tool_snapshot) {
-				legacy_gl::ResetCompatibilityState();
-				glViewport(0, 0, target.width, target.height);
-				glMatrixMode(GL_PROJECTION);
-				glLoadIdentity();
-				glOrtho(0.0, snapshot.logical_width, snapshot.logical_height, 0.0, -1.0, 1.0);
-				glMatrixMode(GL_MODELVIEW);
-				glLoadIdentity();
-				glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+				OpenGLWindowOverlayPass pass(target.width, target.height,
+											 snapshot.logical_width, snapshot.logical_height, 1.0, false, maximum_clip_planes);
 				OpenGLWrapper gl;
-				OpenGLVideoOverlayDrawContext draw(gl);
+				OpenGLVideoOverlayDrawContext draw(gl, pass);
 				visual_tool_snapshot->Draw(draw);
-				glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+				pass.Finish();
 			}
 		}
 		rendered_visual_tool_snapshot = visual_tool_snapshot;
@@ -264,7 +259,8 @@ class CompositedVideoSurface::Impl final {
 											 if (!current && (overlay_renderer || renderer))
 												 std::terminate();
 											 overlay_renderer.reset();
-											 renderer.reset(); },
+											 renderer.reset();
+											 maximum_clip_planes = 0; },
 																				 .prepare = [this](CompositedGlLayout const& layout) { snapshot.logical_width = layout.logical_width; snapshot.logical_height = layout.logical_height; monitor_scale_x = layout.scale_x; monitor_scale = layout.scale_y; dpi_scale = scale_with_dpi ? monitor_scale : 1.0; },
 																				 .on_draw_submitted = [this](std::uint64_t revision) { OnDrawSubmitted(revision); },
 																			 },
@@ -273,6 +269,7 @@ class CompositedVideoSurface::Impl final {
 			glGetIntegerv(GL_MAX_VIEWPORT_DIMS, maximum_viewport);
 			if (glGetError() != GL_NO_ERROR || maximum_viewport[0] <= 0 || maximum_viewport[1] <= 0)
 				throw std::runtime_error("Could not query OpenGL viewport limits");
+			maximum_clip_planes = legacy_gl::QueryMaxClipPlanes();
 		});
 	}
 

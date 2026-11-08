@@ -28,6 +28,7 @@ visual_edit::Mode ControllerMode(VideoVisualTool mode) {
 		case VideoVisualTool::Drag: return visual_edit::Mode::Drag;
 		case VideoVisualTool::RectClip: return visual_edit::Mode::RectClip;
 		case VideoVisualTool::RotateZ: return visual_edit::Mode::RotateZ;
+		case VideoVisualTool::RotateXY: return visual_edit::Mode::RotateXY;
 		case VideoVisualTool::Scale: return visual_edit::Mode::Scale;
 		case VideoVisualTool::None: break;
 	}
@@ -351,6 +352,7 @@ void VideoVisualTools::Finish() {
 	if (changed && (!CanEdit() || !document.ApplyVisualEdit(revision, controller->DraftChanges(),
 															(mode == VideoVisualTool::Drag ? _("positioning") : mode == VideoVisualTool::RectClip ? _("Clip")
 																											: mode == VideoVisualTool::RotateZ    ? _("Rotate Z")
+																											: mode == VideoVisualTool::RotateXY   ? _("Rotate XY")
 																																				  : _("Scale"))))) {
 		video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
 																  .visual_interaction_id = presentation.InteractionId(),
@@ -500,7 +502,7 @@ void VideoVisualTools::RefreshToolbar() {
 		button->SetVisible(mode == VideoVisualTool::Drag);
 		bool const has_move = controller && controller->ActiveLineHasMove();
 		if (button->GetSelected() != has_move)
-			SetBitmapImage(*video.panel.visual_images[5], has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move), 16);
+			SetBitmapImage(*video.panel.visual_images.back(), has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move), 16);
 		button->SetEnabled(mode == VideoVisualTool::Drag && controller && controller->ActiveLine().has_value() && video.Snapshot().subtitles_ready && CanEdit() && !presentation.IsActive() && presentation.Matches(displayed));
 		button->SetSelected(has_move);
 	}

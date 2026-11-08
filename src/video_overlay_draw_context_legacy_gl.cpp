@@ -12,6 +12,10 @@ LegacyVideoOverlayDrawContext::LegacyVideoOverlayDrawContext(OpenGLWrapper& gl, 
 	: OpenGLVideoOverlayDrawContext(gl), text(text) {
 }
 
+LegacyVideoOverlayDrawContext::LegacyVideoOverlayDrawContext(OpenGLWrapper& gl, OpenGLText& text, OpenGLWindowOverlayPass& pass)
+	: OpenGLVideoOverlayDrawContext(gl, pass), text(text) {
+}
+
 VideoOverlayTextExtent LegacyVideoOverlayDrawContext::MeasureText(std::string const& value, VideoOverlayTextStyle const& style) {
 	text.SetFont(style.face, style.size, style.bold, style.italic);
 	int width = 0;
