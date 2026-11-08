@@ -7,6 +7,12 @@
 `dfef672609`。范围、失败和实际运行见[命令移植验收](gacui-visual-commands.md)；
 未发布到远程，不能用旧 transform 运行结果验收这些新增命令。
 
+2026-11-09 已补充文字测量／绘制基础，契约、像素和生命周期验证见
+[文字基础验收](gacui-visual-text.md)。工具模式仍为 5/9；本批没有接入
+Cross、Shear 或 Measure UI。功能验证通过；用户于 2026-11-09 接受 wx 冻结 Draw
+上限的 Neutral 差异并授权提交。原始门槛未通过的事实保留为本批验收例外，
+不延伸到后续渲染改动。
+
 当前能力以[宿主模式](../src/ui/gacui/video_visual_tools.h)、
 [命令绑定](../src/ui/gacui/workspace_media_commands.cpp)和
 [共享 controller](../src/visual_edit_controller.cpp)为准。旧迁移台账和 roadmap
@@ -40,13 +46,12 @@ Motion Track 对话框／ROI 工具，是 **5/10**。该数量不是工作量完
 | 已有工具的命令对等 | Geometry Linking、各工具明确需要的 Reset、detached 编辑命令路由 | Z／XY／Scale Nudge 和 Normalize 已接入；detached Ctrl+Z/Y 原有路由缺口未修复，不能宣布完整键盘对等 |
 | Visual Tools 设置 | 坐标字体、自动隐藏、透视参数，以及未移植工具的步长消费者 | Rotate／Scale／Origin 的普通与大步长六项已可编辑并被实际命令消费；其余保留 placeholder，不复活 Skia visual 设置 |
 
-共同的真实缺口是文字绘制。Gac 当前直接使用的
-[`OpenGLVideoOverlayDrawContext`](../src/video_overlay_draw_context_opengl.cpp)
-中 `MeasureText`／`DrawText` 会报告没有 text renderer；wx legacy adapter 有自己的
-文字实现。因此 Cross、Measure 和 Shear 标签不能仅靠加按钮接通。应先定义文字测量、
-绘制、逻辑／设备单位和资源寿命，再选择最小的现有宿主适配；不提前实现 Vulkan、
-D3D、D2D visual 后端，也不恢复 Skia visual tools。音频、字幕网格、Lua drawing 的
-独立 Skia 用途不属于删除范围。
+Gac 的 [`OpenGLTextVideoOverlayDrawContext`](../src/video_overlay_draw_context_opengl.cpp)
+现已借用表面拥有的文字 renderer，支持逻辑测量、Unicode 整段布局、独立 DPI
+栅格化和 GL 绘制；原有基础 context 保持其布局和显式拒绝文字调用的行为。
+wx 保留原有文字实现。Cross、Measure 和 Shear 仍需各自接入真实交互和标签消费者；
+前置文字能力通过不等于工具 UI 完成。本批没有新增 Vulkan、D3D、D2D visual
+后端，也没有恢复 Skia visual tools。
 
 ## 建议推进顺序
 
@@ -56,7 +61,7 @@ D3D、D2D visual 后端，也不恢复 Skia visual tools。音频、字幕网格
 | 阶段 | 范围 | 结束条件 |
 |---|---|---|
 | 1. 已有工具对等 | 已交付 Z／XY／Scale Nudge、Normalize、六项步长设置；剩余 detached 键盘组合 | 已验证 docked 默认键、正文焦点、modal、连续输入、no-op、Undo/Redo；Gac 以 500 ms 草稿批次提交，数值 no-op 保留原文，和 wx live canonicalization 的差异见验收记录 |
-| 2. 文字与轻量工具 | 先完成文字边界，再交付 Cross，随后 Static Shear／Reset | 实际像素可读、字体／DPI 和资源生命周期成立；Shear 有 shared 行为及两宿主验证 |
+| 2. 文字与轻量工具 | 文字边界已验收，用户接受本批冻结性能差异；下一步 Cross，随后 Static Shear／Reset | 文字基础已验证实际像素、字体、模拟 DPI 和资源生命周期；后续工具需单独完成行为和性能验证 |
 | 3. 向量裁剪 | 先冻结九种模式的共同路径表示，再按完整可用子集逐批接入 | 曲线／控制点编辑、逆裁剪、路径 scale、复杂选择与历史验证；每批标明未交付子模式 |
 | 4. Measure 与 Perspective | 先 Segment／guide 生命周期，再四角求解、Fit／Best Fit 和 Apply | 区分临时 guide 与字幕改写；退化几何、失败求解、取消／失捕获、批量目标和精确历史有独立断言 |
 | 5. Geometry Linking | 在被链接工具的编辑语义稳定后接入跨工具规则 | 每个受支持编辑组合只应用一次变换；未选中行、无关 tags、clip／move 时间及 no-op 不被误改 |

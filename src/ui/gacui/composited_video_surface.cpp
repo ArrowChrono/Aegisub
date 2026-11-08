@@ -3,6 +3,7 @@
 #include "composited_gl_surface.h"
 #include "gl_wrap.h"
 #include "video_overlay_draw_context_opengl.h"
+#include "video_overlay_text_win.h"
 #include "video_render_packet.h"
 #include "visual_tool_render_snapshot.h"
 #include "source_frame.h"
@@ -12,6 +13,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <GacUI.Windows.h>
+#ifdef DrawText
+#undef DrawText
+#endif
 #include "legacy_gl_draw.h"
 #include "video_renderer_opengl.h"
 #ifdef WITH_LIBPLACEBO
@@ -20,6 +25,7 @@
 #include "video_render_opengl_proc_loader.h"
 
 #include <libaegisub/scope_exit.h>
+#include <libaegisub/charset_conv_win.h>
 #include <GL/glext.h>
 
 #include <algorithm>
@@ -96,6 +102,7 @@ class CompositedVideoSurface::Impl final {
 	std::string const configured_backend;
 	std::unique_ptr<IVideoRenderer> renderer;
 	std::unique_ptr<OpenGLVideoRenderer> overlay_renderer;
+	std::unique_ptr<OpenGLVideoOverlayText> overlay_text;
 	CompositedVideoSurfaceSnapshot snapshot;
 	std::optional<VideoRenderPacket> uploaded_source;
 	std::optional<VideoRenderDeliveryVersion> rendered_frame_version;
@@ -218,7 +225,8 @@ class CompositedVideoSurface::Impl final {
 				OpenGLWindowOverlayPass pass(target.width, target.height,
 											 snapshot.logical_width, snapshot.logical_height, 1.0, false, maximum_clip_planes);
 				OpenGLWrapper gl;
-				OpenGLVideoOverlayDrawContext draw(gl, pass);
+				overlay_text->SetScale(monitor_scale_x, monitor_scale);
+				OpenGLTextVideoOverlayDrawContext draw(gl, pass, *overlay_text);
 				visual_tool_snapshot->Draw(draw);
 				pass.Finish();
 			}
@@ -258,6 +266,7 @@ class CompositedVideoSurface::Impl final {
 																				 .release_context = [this](bool current) noexcept {
 											 if (!current && (overlay_renderer || renderer))
 												 std::terminate();
+											 overlay_text.reset();
 											 overlay_renderer.reset();
 											 renderer.reset();
 											 maximum_clip_planes = 0; },
@@ -270,6 +279,11 @@ class CompositedVideoSurface::Impl final {
 			if (glGetError() != GL_NO_ERROR || maximum_viewport[0] <= 0 || maximum_viewport[1] <= 0)
 				throw std::runtime_error("Could not query OpenGL viewport limits");
 			maximum_clip_planes = legacy_gl::QueryMaxClipPlanes();
+			auto *provider = vl::presentation::elements_windows_d2d::GetWindowsDirect2DObjectProvider();
+			auto const family = vl::presentation::GetCurrentController()->ResourceService()->GetDefaultFont().fontFamily;
+			overlay_text = std::make_unique<OpenGLVideoOverlayText>(
+				*provider->GetDirectWriteFactory(), *provider->GetDirect2DFactory(), *provider->GetWICImagingFactory(),
+				agi::charset::ConvertW(std::wstring(family.Buffer(), family.Length())));
 		});
 	}
 

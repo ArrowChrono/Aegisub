@@ -264,6 +264,49 @@ public:
 	}
 };
 
+class IsolatedTextOverlay final : public VisualToolRenderSnapshot {
+	public:
+	struct Label {
+		char const *name;
+		std::string text;
+		int x, y;
+		VideoOverlayTextStyle style;
+	};
+	std::array<Label, 5> labels{{
+		{.name = "unicode_multiline", .text = "定位 Caf\u00e9 e\u0301\n字幕 مرحبا", .x = 24, .y = 24, .style = {.face = "Segoe UI", .size = 16, .colour = agi::Color(40, 230, 240), .outline = false}},
+		{.name = "italic", .text = "Italic fj", .x = 24, .y = 95, .style = {.face = "Segoe UI", .size = 20, .italic = true, .colour = agi::Color(230, 60, 220), .outline = false}},
+		{.name = "bold_outline", .text = "Bold 42", .x = 24, .y = 145, .style = {.face = "Segoe UI", .size = 18, .bold = true, .colour = agi::Color(255, 170, 40), .outline = true}},
+		{.name = "transparent", .text = "Invisible outline", .x = 24, .y = 195, .style = {.face = "Segoe UI", .size = 16, .colour = agi::Color(255, 255, 255, 255), .outline = true}},
+		{.name = "half_alpha_default_face", .text = "Default 50%", .x = 24, .y = 245, .style = {.size = 16, .colour = agi::Color(240, 40, 40, 128), .outline = false}},
+	}};
+	mutable std::array<VideoOverlayTextExtent, 5> measured;
+	mutable VideoOverlayTextExtent empty, trailing, single_line;
+	mutable std::uint64_t draw_count = 0;
+
+	explicit IsolatedTextOverlay(bool outline)
+		: VisualToolRenderSnapshot(std::make_shared<VisualToolRenderContext>()) {
+		labels[2].style.outline = outline;
+	}
+	void Draw(VideoOverlayDrawContext& target) const override {
+		target.SetLineColour(agi::Color(30, 240, 30), 0, 1);
+		target.SetFillColour(agi::Color(30, 240, 30));
+		target.DrawRectangle(Vector2D(360, 28), Vector2D(390, 58));
+		for (std::size_t i = 0; i < labels.size(); ++i) {
+			auto const& label = labels[i];
+			measured[i] = target.MeasureText(label.text, label.style);
+			target.DrawText(label.text, label.x, label.y, label.style);
+		}
+		empty = target.MeasureText("", labels[1].style);
+		trailing = target.MeasureText(labels[1].text + "   ", labels[1].style);
+		single_line = target.MeasureText("定位 Caf\u00e9 e\u0301", labels[0].style);
+		target.DrawText("", 360, 195, labels[1].style);
+		target.SetLineColour(agi::Color(240, 240, 30), 0, 1);
+		target.SetFillColour(agi::Color(240, 240, 30));
+		target.DrawRectangle(Vector2D(360, 98), Vector2D(390, 128));
+		++draw_count;
+	}
+};
+
 struct SubtitleActivation {
 	std::uint64_t sequence = 0;
 	std::int64_t time = 0;
@@ -1743,6 +1786,243 @@ class Smoke final {
 		Pass("VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries");
 		Reset();
 	}
+	void TextMeasurementAndDrawing() {
+		std::ofstream geometry("visual-tools-text-geometry.tsv");
+		geometry << "owner\tstep\tsimulated_dpi\tactual_os_dpi\twidth\theight\tlogical_width\tlogical_height\tscale_x\tscale_y\tlabel\tmeasured_width\tmeasured_height\tchanged_pixels\tfill_pixels\toutline_pixels\n";
+		std::ofstream layout_evidence("visual-tools-text-layout.tsv");
+		layout_evidence << "owner\tstep\tnative_window\trequested_dpi\tactual_os_dpi\tnative_client_width\tnative_client_height\tconverted_100_x\tconverted_100_y\tarea_x1\tarea_y1\tarea_x2\tarea_y2\tcached_x1\tcached_y1\tcached_x2\tcached_y2\tcontainer_x1\tcontainer_y1\tcontainer_x2\tcontainer_y2\tphysical_width\tphysical_height\tlogical_width\tlogical_height\tscale_x\tscale_y\tvisible\topening\tframe\tupload_revision\tdrawn_revision\n";
+		std::ofstream dpi_evidence("visual-tools-text-dpi-injection.tsv");
+		dpi_evidence << "owner\tstep\tnative_window\trender_target\tinjected_dpi\tactual_os_dpi\ttarget_dpi_x\ttarget_dpi_y\ttarget_pixel_width\ttarget_pixel_height\ttarget_logical_width\ttarget_logical_height\tnative_client_width\tnative_client_height\tconverted_100_x\tconverted_100_y\n";
+		std::optional<std::array<VideoOverlayTextExtent, 5>> baseline_extents;
+		std::optional<std::vector<unsigned char>> baseline_pixels;
+		int baseline_width = 0, baseline_height = 0;
+		for (int owner = 0; owner < 2; ++owner) {
+			auto text_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
+			text_window->SetClientSize(Size(600, 420));
+			auto *area = new GuiBoundsComposition;
+			area->SetAlignmentToParent(Margin(0, 0, 0, 0));
+			text_window->GetContainerComposition()->AddChild(area);
+			std::exception_ptr text_failure;
+			auto surface = std::make_unique<CompositedVideoSurface>(*text_window, *area, [&](std::exception_ptr const& error) { if (!text_failure) text_failure = error; }, requested_backend);
+			VideoFrame frame{.data = std::vector<unsigned char>(640 * 480 * 4, 64), .width = 640, .height = 480, .pitch = 640 * 4, .flipped = false};
+			for (std::size_t alpha = 3; alpha < frame.data.size(); alpha += 4)
+				frame.data[alpha] = 255;
+			surface->Present(MakeSourceFrameView(frame), owner);
+			surface->SetFitViewport(true);
+			text_window->ShowDeactivated();
+			text_window->ForceCalculateSizeImmediately();
+			auto const hwnd = windows::GetWindowsForm(text_window->GetNativeWindow())->GetWindowHandle();
+			RECT bounds{};
+			Require(GetWindowRect(hwnd, &bounds) != 0, "Cannot read the owned text test window");
+			auto *d2d_provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
+			Microsoft::WRL::ComPtr<ID2D1RenderTarget> injected_target;
+			int injected_dpi = 0;
+			auto check_text = [&] {
+				FlushOwnedWindowTasks(*text_window);
+				text_window->ForceCalculateSizeImmediately();
+				if (text_failure)
+					std::rethrow_exception(text_failure);
+				Require(!surface->DebugSnapshot().failed, "The text test composited surface failed");
+				if (injected_target) {
+					auto *current_target = d2d_provider->GetNativeWindowDirect2DRenderTarget(text_window->GetNativeWindow());
+					Require(current_target == injected_target.Get(), "The simulated text DPI target was recreated after its single injection");
+					float target_dpi_x = 0, target_dpi_y = 0;
+					current_target->GetDpi(&target_dpi_x, &target_dpi_y);
+					Require(target_dpi_x == injected_dpi && target_dpi_y == injected_dpi,
+							"The simulated text DPI target changed after its single injection");
+				}
+			};
+			auto drawn = [&](std::shared_ptr<IsolatedTextOverlay> const& expected, std::uint64_t previous) {
+				check_text();
+				auto const state = surface->DebugSnapshot();
+				return surface->DebugInteropRenderCount() > previous && state.visible &&
+					   state.drawn_revision == state.upload_revision && state.drawn_frame_number == owner &&
+					   state.drawn_visual_tool_snapshot == expected;
+			};
+			std::array<int, 5> const dpi_steps{96, 120, 96, 120, 96};
+			for (std::size_t step = 0; step < dpi_steps.size(); ++step) {
+				int const dpi = dpi_steps[step];
+				auto previous = surface->DebugInteropRenderCount();
+				injected_target.Reset();
+				SendMessageW(hwnd, WM_DPICHANGED, MAKELONG(dpi, dpi), reinterpret_cast<LPARAM>(&bounds));
+				check_text();
+				injected_target = d2d_provider->GetNativeWindowDirect2DRenderTarget(text_window->GetNativeWindow());
+				Require(static_cast<bool>(injected_target), "The owned text window has no D2D target for its simulated DPI");
+				injected_dpi = dpi;
+				injected_target->SetDpi(static_cast<float>(dpi), static_cast<float>(dpi));
+				float target_dpi_x = 0, target_dpi_y = 0;
+				injected_target->GetDpi(&target_dpi_x, &target_dpi_y);
+				auto const target_pixels = injected_target->GetPixelSize();
+				auto const target_logical = injected_target->GetSize();
+				auto const injected_native_client = text_window->GetNativeWindow()->GetClientSize();
+				auto const injected_conversion = text_window->GetNativeWindow()->Convert(Point(100, 100));
+				dpi_evidence << owner << '\t' << step << '\t' << reinterpret_cast<std::uintptr_t>(hwnd) << '\t'
+							 << reinterpret_cast<std::uintptr_t>(injected_target.Get()) << '\t' << dpi << '\t' << GetDpiForWindow(hwnd) << '\t'
+							 << target_dpi_x << '\t' << target_dpi_y << '\t' << target_pixels.width << '\t' << target_pixels.height << '\t'
+							 << target_logical.width << '\t' << target_logical.height << '\t'
+							 << injected_native_client.x.value << '\t' << injected_native_client.y.value << '\t'
+							 << injected_conversion.x.value << '\t' << injected_conversion.y.value << '\n'
+							 << std::flush;
+				Require(static_cast<bool>(dpi_evidence), "Cannot retain the simulated text DPI injection evidence");
+				Require(target_dpi_x == dpi && target_dpi_y == dpi &&
+							injected_conversion.x.value * 96 == 100 * dpi && injected_conversion.y.value * 96 == 100 * dpi,
+						"The simulated native notification and explicit D2D target DPI do not agree");
+				surface->Present(MakeSourceFrameView(frame), owner);
+				Until([&] { return drawn({}, previous); }, "The text fixture did not draw its plain frame after the DPI transition");
+				auto const state = surface->DebugSnapshot();
+				double const scale = dpi / 96.0;
+				auto const native_client = text_window->GetNativeWindow()->GetClientSize();
+				auto const conversion = text_window->GetNativeWindow()->Convert(Point(100, 100));
+				auto const area_bounds = area->GetGlobalBounds();
+				auto const cached_area = area->GetCachedClientArea();
+				auto const container_bounds = text_window->GetContainerComposition()->GetGlobalBounds();
+				layout_evidence << owner << '\t' << step << '\t' << reinterpret_cast<std::uintptr_t>(hwnd) << '\t'
+								<< dpi << '\t' << GetDpiForWindow(hwnd) << '\t' << native_client.x.value << '\t' << native_client.y.value << '\t'
+								<< conversion.x.value << '\t' << conversion.y.value << '\t'
+								<< area_bounds.x1 << '\t' << area_bounds.y1 << '\t' << area_bounds.x2 << '\t' << area_bounds.y2 << '\t'
+								<< cached_area.x1 << '\t' << cached_area.y1 << '\t' << cached_area.x2 << '\t' << cached_area.y2 << '\t'
+								<< container_bounds.x1 << '\t' << container_bounds.y1 << '\t' << container_bounds.x2 << '\t' << container_bounds.y2 << '\t'
+								<< state.width << '\t' << state.height << '\t' << state.logical_width << '\t' << state.logical_height << '\t'
+								<< state.scale_x << '\t' << state.scale_y << '\t' << state.visible << '\t' << text_window->GetOpening() << '\t'
+								<< state.drawn_frame_number << '\t' << state.upload_revision << '\t' << state.drawn_revision << '\n'
+								<< std::flush;
+				Require(static_cast<bool>(layout_evidence), "Cannot retain the native text fixture layout evidence");
+				std::ostringstream layout_failure;
+				layout_failure << "The text fixture did not acquire its intended logical allocation and native DPI: owner=" << owner << " step=" << step
+							   << " requested_dpi=" << dpi << " actual_os_dpi=" << GetDpiForWindow(hwnd)
+							   << " native_client=" << native_client.x.value << ',' << native_client.y.value
+							   << " converted_100=" << conversion.x.value << ',' << conversion.y.value
+							   << " area=" << area_bounds.x1 << ',' << area_bounds.y1 << ',' << area_bounds.x2 << ',' << area_bounds.y2
+							   << " cached=" << cached_area.x1 << ',' << cached_area.y1 << ',' << cached_area.x2 << ',' << cached_area.y2
+							   << " container=" << container_bounds.x1 << ',' << container_bounds.y1 << ',' << container_bounds.x2 << ',' << container_bounds.y2
+							   << " physical=" << state.width << ',' << state.height << " logical=" << state.logical_width << ',' << state.logical_height
+							   << " scale=" << state.scale_x << ',' << state.scale_y;
+				Require(state.scale_x == scale && state.scale_y == scale &&
+							state.logical_width >= 420 && state.logical_height >= 300,
+						layout_failure.str());
+				auto const plain = surface->CaptureRgba();
+				Require(plain.size() == static_cast<std::size_t>(state.width) * state.height * 4, "Text baseline readback has the wrong dimensions");
+				auto outlined = std::make_shared<IsolatedTextOverlay>(true);
+				previous = surface->DebugInteropRenderCount();
+				surface->SetVisualToolSnapshot(outlined);
+				Until([&] { return drawn(outlined, previous); }, "The text overlay did not reach its matching actually drawn snapshot");
+				auto const pixels = surface->CaptureRgba();
+				Require(outlined->draw_count > 0 && pixels.size() == plain.size(), "The text overlay did not complete drawing");
+				auto const stem = "visual-tools-text-owner-" + std::to_string(owner) + "-step-" + std::to_string(step);
+				CaptureWindow(*text_window, stem + ".bmp");
+				Require(drawn(outlined, previous), "Text capture changed the actual video frame or overlay snapshot identity");
+				auto save_pixels = [&](char const *suffix, std::vector<unsigned char> const& data) {
+					std::ofstream rgba(stem + suffix, std::ios::binary);
+					rgba.write(reinterpret_cast<char const *>(data.data()), static_cast<std::streamsize>(data.size()));
+					Require(static_cast<bool>(rgba), "Cannot retain native text pixel evidence");
+				};
+				save_pixels("-plain.rgba", plain);
+				save_pixels("-outlined.rgba", pixels);
+				auto unoutlined = std::make_shared<IsolatedTextOverlay>(false);
+				previous = surface->DebugInteropRenderCount();
+				surface->SetVisualToolSnapshot(unoutlined);
+				Until([&] { return drawn(unoutlined, previous); }, "The outline-free text snapshot did not finish drawing");
+				auto const no_outline = surface->CaptureRgba();
+				save_pixels("-no-outline.rgba", no_outline);
+				Require(no_outline.size() == plain.size() && outlined->measured == unoutlined->measured,
+						"Text outline changed logical measurement or target dimensions");
+				Require(outlined->empty == VideoOverlayTextExtent(0, 0) &&
+							outlined->trailing.width > outlined->measured[1].width &&
+							outlined->trailing.height == outlined->measured[1].height &&
+							outlined->measured[0].height > outlined->single_line.height,
+						"The Gac text adapter lost empty, trailing-space or multiline measurement semantics");
+				if (baseline_extents)
+					Require(outlined->measured == *baseline_extents, "Text logical extents drifted across native DPI or surface recreation");
+				else
+					baseline_extents = outlined->measured;
+				auto pixel_offset = [&](int x, int y) { return (static_cast<std::size_t>(y) * state.width + x) * 4; };
+				for (std::size_t label_index = 0; label_index < outlined->labels.size(); ++label_index) {
+					auto const& label = outlined->labels[label_index];
+					auto const extent = outlined->measured[label_index];
+					Require(extent.width > 0 && extent.width < 280 && extent.height > 0 && extent.height < 65,
+							"The native text measurement escaped its independently allocated logical label region");
+					int const left = static_cast<int>(std::floor((label.x - 4) * state.width / state.logical_width));
+					int const top = static_cast<int>(std::floor((label.y - 4) * state.height / state.logical_height));
+					int const right = static_cast<int>(std::ceil((label.x + extent.width + 4) * state.width / state.logical_width));
+					int const bottom = static_cast<int>(std::ceil((label.y + extent.height + 4) * state.height / state.logical_height));
+					Require(left >= 0 && top >= 0 && right <= state.width && bottom <= state.height,
+							"The measured text region is clipped by the native surface");
+					int const second_line = static_cast<int>(std::floor((label.y + outlined->single_line.height) * state.height / state.logical_height));
+					std::size_t changed = 0, fill = 0, outline = 0, lower_line_pixels = 0;
+					for (int y = top; y < bottom; ++y)
+						for (int x = left; x < right; ++x) {
+							auto const offset = pixel_offset(x, y);
+							Require(pixels[offset + 3] == plain[offset + 3], "Text drawing changed the composited pass alpha channel");
+							if (!std::equal(pixels.begin() + offset, pixels.begin() + offset + 3, plain.begin() + offset)) {
+								++changed;
+								if (y >= second_line)
+									++lower_line_pixels;
+							}
+							if (label_index == 4) {
+								if (pixels[offset] > plain[offset] + 30 && pixels[offset + 1] < plain[offset + 1]) {
+									Require(pixels[offset] <= (plain[offset] + label.style.colour.r) / 2 + 2, "The default-face text ignored ASS half opacity");
+									++fill;
+								}
+							}
+							else if (std::abs(static_cast<int>(pixels[offset]) - label.style.colour.r) <= 3 &&
+									 std::abs(static_cast<int>(pixels[offset + 1]) - label.style.colour.g) <= 3 &&
+									 std::abs(static_cast<int>(pixels[offset + 2]) - label.style.colour.b) <= 3)
+								++fill;
+							if (label_index == 2 && pixels[offset] + 8 < no_outline[offset] &&
+								pixels[offset + 1] + 8 < no_outline[offset + 1] && pixels[offset + 2] + 8 < no_outline[offset + 2])
+								++outline;
+						}
+					geometry << owner << '\t' << step << '\t' << dpi << '\t' << GetDpiForWindow(hwnd) << '\t'
+							 << state.width << '\t' << state.height << '\t' << state.logical_width << '\t' << state.logical_height << '\t'
+							 << state.scale_x << '\t' << state.scale_y << '\t' << label.name << '\t' << extent.width << '\t' << extent.height << '\t'
+							 << changed << '\t' << fill << '\t' << outline << '\n'
+							 << std::flush;
+					if (label_index == 3)
+						Require(changed == 0, "Fully transparent text or its outline changed native video pixels");
+					else
+						Require(changed > 30 && fill > 20, "A measured text label did not produce its expected native colour pixels");
+					if (label_index == 2)
+						Require(outline > 20, "The optional black text outline did not contribute native pixels");
+					if (label_index == 0)
+						Require(lower_line_pixels > 20, "The localized multiline label did not render its second shaped line");
+				}
+				for (int rectangle = 0; rectangle < 2; ++rectangle) {
+					auto const offset = pixel_offset(static_cast<int>(375 * state.width / state.logical_width),
+													 static_cast<int>((43 + rectangle * 70) * state.height / state.logical_height));
+					std::array<unsigned char, 3> const expected = rectangle == 0
+																	  ? std::array<unsigned char, 3>{30, 240, 30}
+																	  : std::array<unsigned char, 3>{240, 240, 30};
+					Require(std::equal(expected.begin(), expected.end(), pixels.begin() + offset) &&
+								std::equal(expected.begin(), expected.end(), no_outline.begin() + offset),
+							"Text rendering disturbed a shape drawn before or after the labels");
+				}
+				if (dpi == 96) {
+					if (baseline_pixels)
+						Require(state.width == baseline_width && state.height == baseline_height && pixels == *baseline_pixels,
+								"Repeated DPI resets or context recreation changed the same text and video pixels");
+					else {
+						baseline_width = state.width;
+						baseline_height = state.height;
+						baseline_pixels = pixels;
+					}
+				}
+				Require(drawn(unoutlined, previous), "Text pixel validation changed the actual video frame or overlay snapshot identity");
+			}
+			injected_target.Reset();
+			surface.reset();
+			text_window->Close();
+			text_window.reset();
+			Tick();
+		}
+		geometry.close();
+		layout_evidence.close();
+		dpi_evidence.close();
+		Require(static_cast<bool>(geometry), "Cannot retain native text measurement and pixel geometry");
+		Require(static_cast<bool>(layout_evidence), "Cannot retain native text layout history");
+		Require(static_cast<bool>(dpi_evidence), "Cannot retain simulated native and D2D text DPI history");
+		Pass("VisualToolsNativeTextMeasuresAndDrawsStylesAtSimulatedFractionalDpi");
+		Pass("VisualToolsNativeTextRecreatesSurfaceWithoutMetricOrPixelDrift");
+	}
 	void TransformAndDpi() {
 		Reset({0});
 		video->SetVisualTool(VideoVisualTool::Drag);
@@ -2189,6 +2469,7 @@ class Smoke final {
 					RotateAndScale(VideoVisualTool::Scale);
 					TransformOriginsModifiersAndFoldedSources();
 					DiscreteCommands();
+					TextMeasurementAndDrawing();
 					TransformAndDpi();
 					ReturnToOrigin();
 					Retirement();

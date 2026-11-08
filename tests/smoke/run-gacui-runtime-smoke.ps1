@@ -1030,6 +1030,8 @@ try {
         'PASS VisualToolsNativeNormalizeUsesEachHiddenSourceRatioAndExactHistory',
         'PASS VisualToolsNativeDiscreteCommandsRejectOwnerGateAndUnsupportedModes',
         'PASS VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries',
+        'PASS VisualToolsNativeTextMeasuresAndDrawsStylesAtSimulatedFractionalDpi',
+        'PASS VisualToolsNativeTextRecreatesSurfaceWithoutMetricOrPixelDrift',
         'PASS VisualToolsPanZoomAndSimulatedFractionalDpiKeepHitTestingAligned',
         'PASS VisualToolsMixedTagReturnPreservesNormalizationAndExactUndo',
         'PASS VisualToolsReturnToOriginRestoresLivePreviewWithoutHistory',

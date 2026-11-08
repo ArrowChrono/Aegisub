@@ -332,6 +332,7 @@ add_library(aegisub_gacui_video_surface STATIC
     video_visual_tools.cpp
     ../../gl_wrap.cpp
     ../../video_overlay_draw_context_opengl.cpp
+    ../../video_overlay_text_win.cpp
     video_color_zoom.cpp
     video_window.cpp
     video_slider_keyframes.cpp
@@ -358,6 +359,7 @@ target_compile_options(aegisub_gacui_video_surface PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_video_surface PRIVATE "${PROJECT_BINARY_DIR}/src")
 target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_host aegisub_gacui_gl_surface)
 target_link_libraries(aegisub_gacui_video_surface PRIVATE aegisub_core_features)
+target_link_libraries(aegisub_gacui_video_surface PRIVATE windowscodecs)
 if(WITH_LIBPLACEBO AND HAVE_LIBPLACEBO)
     target_sources(aegisub_gacui_video_surface PRIVATE ../../video_renderer_placebo_gl.cpp)
 endif()

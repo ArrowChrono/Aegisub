@@ -2,7 +2,8 @@
 
 当前能力和阶段计划只在[移植清单](../../docs/gacui-visual-tools-next.md)维护；
 transform 版本、运行、失败和性能例外在[收敛证据](../../docs/shared-visual-transform-port.md)维护，
-离散命令的验证在[命令移植验收](../../docs/gacui-visual-commands.md)维护。
+离散命令的验证在[命令移植验收](../../docs/gacui-visual-commands.md)维护，
+文字契约和验证在[文字基础验收](../../docs/gacui-visual-text.md)维护。
 本页保存后续工具仍适用的设计与诊断经验，不以历史通过代替新消费者验收。
 
 ## 共享什么，宿主保留什么
@@ -20,9 +21,13 @@ transform 版本、运行、失败和性能例外在[收敛证据](../../docs/sh
   这是一条设计约束，不表示所有现有调用点已经合并为一次读取。Commit 并非总会进入
   自身 DoRefresh：本地 SkipSelf 路径必须先查调用链，不能用静态重复解析直接解释所有
   Commit 尾部。
-- Gac 通用 GL context 的 `MeasureText`／`DrawText` 目前显式不支持文字；
-  Cross、Shear、Measure 的标签是实际前置能力。已有求解器、枚举、图标或 ASS tag
-  解析均不证明工具 UI 已移植。只在实际消费者需要时补最小宿主文字边界。
+- Gac 文字 renderer 由 surface 拥有，专用文字 adapter 只借用；CPU 测量不接触 GL，
+  GPU mask 在所属 context 释放前销毁。逻辑字号／advance 与实际 DPI 栅格尺寸分离，
+  overhang 和 outline 不改变测量契约。Cross、Shear、Measure 仍需实际消费者接入，
+  已有求解器、枚举、图标和文字基础均不证明工具 UI 已移植。
+- 模拟 `WM_DPICHANGED` 只证明 native 转换收到通知；新建 D2D canvas 从实际 OS
+  查询 DPI。模拟绘制测试需在布局完成后单次设置所属 target 的 DPI，并持续检查
+  target 身份、实际 DPI 和 logical allocation；不能把 message 参数当实际栅格比例。
 
 ## GL 状态契约先于删调用
 
