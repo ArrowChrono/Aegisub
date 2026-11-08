@@ -93,6 +93,7 @@ class PreferencesDialog {
 						   Discord = 2,
 						   Audio = 3,
 						   Video = 4,
+						   VisualTools = 5,
 						   Interface = 6,
 						   Colors = 7,
 						   CommandsBar = 8,
@@ -124,6 +125,12 @@ class PreferencesDialog {
 							SnapDistance,
 							AudioOverlayFontSize,
 							FastJumpStep,
+							VisualRotateStep,
+							VisualRotateLargeStep,
+							VisualScaleStep,
+							VisualScaleLargeStep,
+							VisualOriginStep,
+							VisualOriginLargeStep,
 							ScriptResolutionWidth,
 							ScriptResolutionHeight,
 							AutosaveInterval,
@@ -149,6 +156,7 @@ class PreferencesDialog {
 							DefaultStyle4,
 							DiscordApplicationId };
 	enum class DraftReason { Integer,
+							 Decimal,
 							 Selection,
 							 DiscordApplicationId };
 	struct DraftIssue {
@@ -173,6 +181,7 @@ class PreferencesDialog {
 	void CaptureDiscordDraft(PreferencesDraft& state) const;
 	void CaptureAudioDraft(PreferencesDraft& state) const;
 	void CaptureVideoDraft(PreferencesDraft& state) const;
+	void CaptureVisualToolsDraft(PreferencesDraft& state) const;
 	void CaptureInterfaceDraft(PreferencesDraft& state) const;
 	void CaptureColorsDraft(PreferencesDraft& state) const;
 	void CaptureCommandsBarDraft(PreferencesDraft& state) const;

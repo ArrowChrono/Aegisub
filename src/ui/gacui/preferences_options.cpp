@@ -48,6 +48,10 @@ constexpr std::array<char const *, 15> editor_color_options{
 constexpr std::array<char const *, 4> audio_playback_options{
 	audio_playback_section::BeforeOption, audio_playback_section::AfterOption,
 	audio_playback_section::BeginOption, audio_playback_section::EndOption};
+constexpr std::array<char const *, 6> visual_nudge_options{
+	"Tool/Visual/Nudge/Rotate Step", "Tool/Visual/Nudge/Rotate Step Large",
+	"Tool/Visual/Nudge/Scale Step", "Tool/Visual/Nudge/Scale Step Large",
+	"Tool/Visual/Nudge/Origin Step", "Tool/Visual/Nudge/Origin Step Large"};
 constexpr std::array<char const *, 5> default_style_catalog_options{
 	"Subtitle Format/ASS/Default Style Catalog", "Subtitle Format/MicroDVD/Default Style Catalog",
 	"Subtitle Format/SRT/Default Style Catalog", "Subtitle Format/TTXT/Default Style Catalog",
@@ -99,6 +103,8 @@ void InitializeGridColorDefaults() {
 }
 PreferencesOptions ReadPreferencesOptions() {
 	PreferencesOptions result;
+	for (std::size_t index = 0; index < visual_nudge_options.size(); ++index)
+		result.visual_nudge_steps[index] = OPT_GET(visual_nudge_options[index])->GetDouble();
 	result.show_toolbar = OPT_GET("App/Show Toolbar")->GetBool();
 	result.toolbar_icon_size = OPT_GET("App/Toolbar Icon Size")->GetInt();
 	result.audio_skia_enabled = OPT_GET("Audio/Display/Skia/Enabled")->GetBool();
@@ -230,6 +236,8 @@ PreferencesOptions ReadPreferencesOptions() {
 	return result;
 }
 void ResetPreferencesOptions() {
+	for (auto const *option : visual_nudge_options)
+		OPT_SET(option)->Reset();
 	OPT_SET("App/Show Toolbar")->Reset();
 	OPT_SET("App/Toolbar Icon Size")->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
@@ -357,6 +365,9 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	for (std::size_t index = 0; index < visual_nudge_options.size(); ++index)
+		if (OPT_GET(visual_nudge_options[index])->GetDouble() != options.visual_nudge_steps[index])
+			OPT_SET(visual_nudge_options[index])->SetDouble(options.visual_nudge_steps[index]);
 	if (OPT_GET("App/Show Toolbar")->GetBool() != options.show_toolbar)
 		OPT_SET("App/Show Toolbar")->SetBool(options.show_toolbar);
 	if (OPT_GET("App/Toolbar Icon Size")->GetInt() != options.toolbar_icon_size)

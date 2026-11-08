@@ -5264,6 +5264,8 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 	auto found = commands.find(name);
 	if (found == commands.end())
 		return workspace_command && workspace_command(name, false);
+	if (!CommandsBlocked() && before_command)
+		RunAction(before_command);
 	if (!CommandsBlocked() && (!found->second.button || found->second.button->GetEnabled()) && (!found->second.enabled || found->second.enabled())) {
 		SetLastCommand(found->second.display_name);
 		RunAction(found->second.execute);
@@ -5375,8 +5377,10 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 		else if (!explicit_always && PreserveControlInput(window, info))
 			return false;
 	}
+	if (command.empty() && context.starts_with("Visual "))
+		command = hotkeys->ScanExact(context, chord);
 	if (command.empty())
-		command = hotkeys->Scan(context, chord, false);
+		command = hotkeys->Scan(context.starts_with("Visual ") ? "Video" : context, chord, false);
 	// Host-only defaults never replace an explicit shared/unsupported match.
 	if (command.empty())
 		command = hotkeys->ScanExact("GacUI", chord);

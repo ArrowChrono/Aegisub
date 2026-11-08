@@ -209,16 +209,24 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			SetBitmapImage(*panel.images[i], images[i], 16);
 		for (auto *control : std::array<GuiControl *, 10>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles, panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom})
 			InstallTooltip(control, control->GetTooltipControl());
-		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move)};
-		auto const visual_text = std::array{_("None"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos")};
+		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100)};
+		auto const visual_text = std::array{_("None"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos"), _("Normalize X scale to 100%"), _("Normalize Y scale to 100%")};
 		for (std::size_t i = 0; i < visual_images.size(); ++i) {
 			SetBitmapImage(*panel.visual_images[i], visual_images[i], 16);
 			panel.visual_labels[i]->SetText(ToGac(visual_text[i]));
-			auto button = i < panel.visual_tools.size() ? panel.visual_tools[i] : panel.visual_move;
+			auto button = i < panel.visual_tools.size() ? panel.visual_tools[i] : i == 6 ? panel.visual_move
+																						 : panel.visual_normalize[i - 7];
 			InstallTooltip(button, button->GetTooltipControl());
 			windows::SetWindowsUIAutomationLabel(button, panel.visual_labels[i]);
 			Listen(button->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {
-				RunAction([this, i] { if (i < this->panel.visual_tools.size()) SetVisualTool(static_cast<VideoVisualTool>(i)); else ToggleVisualMove(); });
+				RunAction([this, i] {
+					if (i < this->panel.visual_tools.size())
+						SetVisualTool(static_cast<VideoVisualTool>(i));
+					else if (i == 6)
+						ToggleVisualMove();
+					else
+						NormalizeVisualScale(i == 7 ? visual_tool_scale_policy::Axis::X : visual_tool_scale_policy::Axis::Y);
+				});
 			});
 		}
 		panel.zoom->SetSelectedIndex(std::clamp<std::int64_t>(OPT_GET("Video/Default Zoom")->GetInt(), 0, 23));
@@ -402,6 +410,9 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		});
 	}
 
+	Listen(display->GetEventReceiver()->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		RunAction([this] { FinishVisualInteraction(); });
+	});
 	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		mouse_position = Point(args.x, args.y);
 		if (args.button == NativeMouseButton::Middle && !args.handled && !color_pick &&
@@ -1226,6 +1237,33 @@ VideoVisualTool VideoWindow::GetVisualTool() const {
 void VideoWindow::ToggleVisualMove() {
 	if (visual_tools)
 		visual_tools->ToggleMove();
+}
+
+char const *VideoWindow::VisualToolKeyboardContext() const {
+	switch (GetVisualTool()) {
+		case VideoVisualTool::RotateZ: return "Visual Rotate Z";
+		case VideoVisualTool::RotateXY: return "Visual Rotate XY";
+		case VideoVisualTool::Scale: return "Visual Scale";
+		default: return "Video";
+	}
+}
+
+bool VideoWindow::CanNudgeVisualTool() const {
+	return visual_tools && !color_pick && !pan_drag_position && visual_tools->CanNudge();
+}
+
+void VideoWindow::NudgeVisualTool(Vector2D direction, bool large) {
+	if (visual_tools && !color_pick && !pan_drag_position)
+		visual_tools->Nudge(direction, large);
+}
+
+bool VideoWindow::CanNormalizeVisualScale(visual_tool_scale_policy::Axis axis) const {
+	return visual_tools && !color_pick && !pan_drag_position && visual_tools->CanNormalizeScale(axis);
+}
+
+void VideoWindow::NormalizeVisualScale(visual_tool_scale_policy::Axis axis) {
+	if (visual_tools && !color_pick && !pan_drag_position)
+		visual_tools->NormalizeScale(axis);
 }
 
 void VideoWindow::FinishVisualInteraction() {

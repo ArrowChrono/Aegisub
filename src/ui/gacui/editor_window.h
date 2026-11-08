@@ -313,6 +313,7 @@ class EditorWindow {
 	std::map<std::string, CommandEntry, std::less<>> commands;
 	std::function<void()> command_changed;
 	std::function<void()> before_save;
+	std::function<void()> before_command;
 	std::function<void(SubtitleDocument&&, SubtitleAdoptionPolicy)> document_adopt;
 	std::function<void(agi::fs::path const&)> save_as_callback;
 	std::function<bool()> external_commands_blocked;
@@ -826,6 +827,7 @@ class EditorWindow {
 	// re-publish through this callback while it is set.
 	void SetCommandChangedCallback(std::function<void()> callback);
 	void SetBeforeSaveCallback(std::function<void()> callback) { before_save = std::move(callback); }
+	void SetBeforeCommandCallback(std::function<void()> callback) { before_command = std::move(callback); }
 	void SetSaveAsCallback(std::function<void(agi::fs::path const&)> callback) { save_as_callback = std::move(callback); }
 	void SetExternalCommandsBlocked(std::function<bool()> callback) { external_commands_blocked = std::move(callback); }
 	[[nodiscard]] bool CanRunAutomation() const;

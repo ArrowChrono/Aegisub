@@ -477,6 +477,18 @@ class WorkspaceMediaCommands::Impl final {
 																																																					   : tool == VideoVisualTool::RotateZ    ? Tr("Rotate Z")
 																																																					   : tool == VideoVisualTool::RotateXY   ? Tr("Rotate XY")
 																																																															 : Tr("Scale"));
+		for (bool large : {false, true}) {
+			auto const bind_nudge = [this, large](char const *direction, Vector2D delta, vl::WString const& caption) {
+				auto name = std::string("video/tool/nudge/") + direction + (large ? "/large" : "");
+				BindItem(nullptr, name, [this, delta, large] { this->video.NudgeVisualTool(delta, large); }, [this] { return VideoReady() && this->video.CanNudgeVisualTool(); }, true, {}, caption);
+			};
+			bind_nudge("left", {-1, 0}, large ? Tr("Nudge left (large)") : Tr("Nudge left"));
+			bind_nudge("right", {1, 0}, large ? Tr("Nudge right (large)") : Tr("Nudge right"));
+			bind_nudge("up", {0, -1}, large ? Tr("Nudge up (large)") : Tr("Nudge up"));
+			bind_nudge("down", {0, 1}, large ? Tr("Nudge down (large)") : Tr("Nudge down"));
+		}
+		for (auto axis : {visual_tool_scale_policy::Axis::X, visual_tool_scale_policy::Axis::Y})
+			BindItem(nullptr, axis == visual_tool_scale_policy::Axis::X ? "video/tool/scale/normalize/x" : "video/tool/scale/normalize/y", [this, axis] { this->video.NormalizeVisualScale(axis); }, [this, axis] { return VideoReady() && this->video.CanNormalizeVisualScale(axis); }, false, {}, axis == visual_tool_scale_policy::Axis::X ? Tr("Normalize X scale to 100%") : Tr("Normalize Y scale to 100%"));
 		BindItem(nullptr, "video/focus_seek", [this] { this->video.ToggleSeekFocus(this->window); }, [this] { return this->video.CanToggleSeekFocus(); }, false, {}, Tr("Toggle video slider focus"));
 		BindItem(nullptr, "video/frame/prev", [this] { StepVideo(-1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, Tr("Previous Frame"));
 		BindItem(nullptr, "video/frame/next", [this] { StepVideo(1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, Tr("Next Frame"));
@@ -590,6 +602,8 @@ class WorkspaceMediaCommands::Impl final {
 		}
 		auto on_error = report_error;
 		try {
+			if (!name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/"))
+				video.FinishVisualInteraction();
 			action();
 		}
 		catch (...) {
@@ -622,7 +636,7 @@ class WorkspaceMediaCommands::Impl final {
 		if (focused == audio.Waveform().GetComposition())
 			return "Audio";
 		if (focused == video.GetDisplayComposition())
-			return "Video";
+			return video.VisualToolKeyboardContext();
 		return {};
 	}
 

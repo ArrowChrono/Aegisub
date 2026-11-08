@@ -775,6 +775,7 @@ try {
     ) } elseif ($Suite -eq 'media-commands' -and $SmallCommands) { @(
         'PASS SmallCommandsToolbarHotkeyAndDynamicMenuPreserveDraftsWithoutMedia',
         'PASS SmallCommandsAspectAliasesShareRadioCustomCancelPlaybackAndBusyOwner',
+        'PASS SmallCommandsVisualDefaultKeysRespectFocusModalAndPendingHistory',
         'PASS SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-commands') { @(
@@ -1025,6 +1026,10 @@ try {
         'PASS VisualToolsNativeRotateXYUsesProjectedPreviewAndExactHistory',
         'PASS VisualToolsNativeScaleUsesInheritedPercentagesAndExactHistory',
         'PASS VisualToolsNativeTransformOriginsModifiersAndFoldedSources',
+        'PASS VisualToolsNativeRepeatedNudgeUsesSettingsHiddenSourcesAndOneIdleCommit',
+        'PASS VisualToolsNativeNormalizeUsesEachHiddenSourceRatioAndExactHistory',
+        'PASS VisualToolsNativeDiscreteCommandsRejectOwnerGateAndUnsupportedModes',
+        'PASS VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries',
         'PASS VisualToolsPanZoomAndSimulatedFractionalDpiKeepHitTestingAligned',
         'PASS VisualToolsMixedTagReturnPreservesNormalizationAndExactUndo',
         'PASS VisualToolsReturnToOriginRestoresLivePreviewWithoutHistory',

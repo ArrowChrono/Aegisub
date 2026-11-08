@@ -35,6 +35,8 @@
 #include <string_view>
 #include <map>
 #include <algorithm>
+#include <charconv>
+#include <stdexcept>
 #include <vector>
 #include <utility>
 namespace aegisub::gacui {
@@ -454,6 +456,9 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->previewValue085);
 	ConfigureNumericSpinner(*layout->marginSpinStep);
 	ConfigureNumericSpinner(*layout->fastJumpStepSpinner);
+	for (auto *spinner : {layout->previewValue070, layout->previewValue071, layout->previewValue072,
+						  layout->previewValue073, layout->previewValue074, layout->previewValue075})
+		ConfigureNumericSpinner(*spinner);
 	ConfigureNumericSpinner(*layout->scriptResolutionWidthSpinner);
 	ConfigureNumericSpinner(*layout->scriptResolutionHeightSpinner);
 	ConfigureNumericSpinner(*layout->spectrumCacheMemorySpinner);
@@ -784,6 +789,12 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"fastJumpStep", layout->fastJumpStepSpinner->GetTextEditor()},
 			{"fastJumpUp", layout->fastJumpStepSpinner->GetIncreaseButton()},
 			{"fastJumpDown", layout->fastJumpStepSpinner->GetDecreaseButton()},
+			{"visualRotateStep", layout->previewValue070->GetTextEditor()},
+			{"visualRotateLargeStep", layout->previewValue071->GetTextEditor()},
+			{"visualScaleStep", layout->previewValue072->GetTextEditor()},
+			{"visualScaleLargeStep", layout->previewValue073->GetTextEditor()},
+			{"visualOriginStep", layout->previewValue074->GetTextEditor()},
+			{"visualOriginLargeStep", layout->previewValue075->GetTextEditor()},
 			{"scriptResolutionWidth", layout->scriptResolutionWidthSpinner->GetTextEditor()},
 			{"scriptResolutionWidthUp", layout->scriptResolutionWidthSpinner->GetIncreaseButton()},
 			{"scriptResolutionWidthDown", layout->scriptResolutionWidthSpinner->GetDecreaseButton()},
@@ -983,6 +994,7 @@ PreferencesDialog::PreferencesDraft PreferencesDialog::CaptureDraft() const {
 	CaptureDiscordDraft(state);
 	CaptureAudioDraft(state);
 	CaptureVideoDraft(state);
+	CaptureVisualToolsDraft(state);
 	CaptureInterfaceDraft(state);
 	CaptureColorsDraft(state);
 	CaptureCommandsBarDraft(state);
@@ -991,6 +1003,22 @@ PreferencesDialog::PreferencesDraft PreferencesDialog::CaptureDraft() const {
 	CaptureAdvancedAudioDraft(state);
 	CaptureAdvancedVideoDraft(state);
 	return state;
+}
+void PreferencesDialog::CaptureVisualToolsDraft(PreferencesDraft& state) const {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	std::array spinners{layout->previewValue070, layout->previewValue071, layout->previewValue072,
+						layout->previewValue073, layout->previewValue074, layout->previewValue075};
+	std::array fields{DraftField::VisualRotateStep, DraftField::VisualRotateLargeStep, DraftField::VisualScaleStep,
+					  DraftField::VisualScaleLargeStep, DraftField::VisualOriginStep, DraftField::VisualOriginLargeStep};
+	std::array captions{Tr("Rotate step (degrees)"), Tr("Rotate large step (degrees)"), Tr("Scale step (percent)"),
+						Tr("Scale large step (percent)"), Tr("Origin step (pixels)"), Tr("Origin large step (pixels)")};
+	for (std::size_t index = 0; index < spinners.size(); ++index) {
+		auto *spinner = spinners[index];
+		if (spinner->GetValid())
+			state.options.visual_nudge_steps[index] = spinner->GetParsedValue().Value();
+		else
+			state.issues.push_back({.field = fields[index], .page = DraftPage::VisualTools, .reason = DraftReason::Decimal, .raw = spinner->GetText(), .caption = captions[index]});
+	}
 }
 void PreferencesDialog::CaptureGeneralDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
@@ -1622,6 +1650,15 @@ void PreferencesDialog::Load() {
 	layout->SetEditorPreferredHeight(itow(baseline.editor_preferred_height));
 	layout->SetMarginSpinStep(itow(baseline.margin_spin_step));
 	layout->SetFastJumpStep(itow(baseline.fast_jump_step));
+	std::array visual_nudge_spinners{layout->previewValue070, layout->previewValue071, layout->previewValue072,
+									 layout->previewValue073, layout->previewValue074, layout->previewValue075};
+	for (std::size_t index = 0; index < visual_nudge_spinners.size(); ++index) {
+		std::array<char, 64> buffer;
+		auto const formatted = std::to_chars(buffer.data(), buffer.data() + buffer.size(), baseline.visual_nudge_steps[index]);
+		if (formatted.ec != std::errc{})
+			throw std::logic_error("Visual Nudge preference cannot be formatted");
+		visual_nudge_spinners[index]->SetText(Wide(std::string(buffer.data(), formatted.ptr)));
+	}
 	layout->SetScriptResolutionAuto(baseline.script_resolution_auto);
 	layout->SetScriptResolutionWidth(itow(baseline.script_resolution_width));
 	layout->SetScriptResolutionHeight(itow(baseline.script_resolution_height));
@@ -1735,6 +1772,7 @@ void PreferencesDialog::Refresh() {
 			case DraftPage::Discord: page = Tr("Discord"); break;
 			case DraftPage::Audio: page = Tr("Audio"); break;
 			case DraftPage::Video: page = Tr("Video"); break;
+			case DraftPage::VisualTools: page = Tr("Visual Tools"); break;
 			case DraftPage::Interface: page = Tr("Interface"); break;
 			case DraftPage::Colors: page = Tr("Colors"); break;
 			case DraftPage::CommandsBar: page = Tr("Commands Bar"); break;
@@ -1746,6 +1784,8 @@ void PreferencesDialog::Refresh() {
 		validation_text = page + L": " + issue.caption + L"\n";
 		validation_text += issue.reason == DraftReason::DiscordApplicationId
 							   ? Tr("Enter a non-zero decimal Discord Application ID.")
+						   : issue.reason == DraftReason::Decimal
+							   ? Tr("Enter a number with at most two decimal places: rotate steps 0.01–180, scale steps 0.01–100, and origin steps 0.01–1000.")
 							   : Tr("Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.");
 	}
 	layout->SetValidationText(validation_text);

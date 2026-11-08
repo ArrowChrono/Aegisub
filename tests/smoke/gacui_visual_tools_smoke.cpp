@@ -1513,6 +1513,236 @@ class Smoke final {
 		Pass("VisualToolsNativeTransformOriginsModifiersAndFoldedSources");
 		Reset();
 	}
+	void DiscreteCommands() {
+		using Axis = visual_tool_scale_policy::Axis;
+		struct Setting {
+			char const *name;
+			double value;
+			double original;
+		};
+		std::array settings{
+			Setting{.name = "Tool/Visual/Nudge/Rotate Step", .value = 0.25, .original = 0},
+			Setting{.name = "Tool/Visual/Nudge/Rotate Step Large", .value = 2.5, .original = 0},
+			Setting{.name = "Tool/Visual/Nudge/Scale Step", .value = 0.5, .original = 0},
+			Setting{.name = "Tool/Visual/Nudge/Scale Step Large", .value = 12.5, .original = 0},
+			Setting{.name = "Tool/Visual/Nudge/Origin Step", .value = 0.25, .original = 0},
+			Setting{.name = "Tool/Visual/Nudge/Origin Step Large", .value = 2.5, .original = 0},
+		};
+		for (auto& setting : settings) {
+			setting.original = OPT_GET(setting.name)->GetDouble();
+			OPT_SET(setting.name)->SetDouble(setting.value);
+		}
+		auto restore_settings = agi::make_scope_exit([&] {
+			for (auto const& setting : settings)
+				OPT_SET(setting.name)->SetDouble(setting.original);
+		});
+		WriteScenarioFixture("visual-tools-commands.ass",
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,甲,0,0,0,,{\\pos(110,90)\\org(90,70)\\frx15\\fry25\\frz30\\fscx150\\fscy75\\fax0.2\\bord2}active café\n"
+							 "Dialogue: 1,0:00:00.00,0:00:02.00,Default,乙,0,0,0,,{\\move(40,70,100,90,0,1500)\\org(40,70)\\frx-5\\fry10\\frz7\\fscx80\\fscy120\\iclip(10,15,290,165)}hidden 日本語\n"
+							 "Dialogue: 2,0:00:03.00,0:00:04.00,Default,丙,0,0,0,,{\\pos(200,110)\\org(200,110)\\frx7\\fry-3\\frz15\\fscx50\\fscy25\\i1}hidden future\n"
+							 "Dialogue: 0,0:00:03.00,0:00:04.00,Default,Sentinel,0,0,0,,{\\pos(160,150)\\fscx65}unselected future sentinel\n");
+		std::ofstream evidence("visual-tools-commands.tsv");
+		evidence << "case\trow\tsource_id\tdisplay_row\tbefore_revision\tafter_revision\ttext\texpected\n";
+		auto load = [&] {
+			video->SetVisualTool(VideoVisualTool::None);
+			auto const accepted = video->DebugAcceptedFrameCount();
+			document.Load("visual-tools-commands.ass");
+			document.ApplyAutomationSelection({0, 1, 2}, 0);
+			Require(document.ApplyFold(SubtitleFoldAction::Create), "Could not create the discrete-command collapsed fold");
+			video->Seek(0);
+			Settled(accepted);
+			Require(document.SelectedRows() == std::vector<int>({0, 1, 2}) && document.ActiveRow() == 0 &&
+						document.DisplayRowCount() == 2 && document.SourceToDisplayRow(1) < 0 && document.SourceToDisplayRow(2) < 0,
+					"Discrete commands lack the intended hidden selected source rows");
+		};
+		auto set_scalar = [](std::string& text, char const *name, char const *value) {
+			std::regex const expression(std::string("\\\\") + name + R"([-+]?[0-9]+(?:\.[0-9]+)?)");
+			Require(std::distance(std::sregex_iterator(text.begin(), text.end(), expression), std::sregex_iterator()) == 1,
+					"The independent discrete-command oracle must replace exactly one scalar tag");
+			text = std::regex_replace(text, expression, "");
+			text.insert(text.find('}'), std::string("\\") + name + value);
+		};
+		auto ready = [&] {
+			Until([&] { return video->CanNudgeVisualTool() && video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending(); },
+				  "The discrete-command tool did not reach a genuinely drawn editable baseline");
+		};
+		auto verify_history = [&](std::vector<std::string> const& before, std::vector<std::string> const& expected,
+								  std::uint64_t revision, std::uint64_t committed, char const *name) {
+			Until([&] { return !video->DebugVisualInteractionPending() && video->IsCurrentFrameDrawn(); },
+				  "The discrete-command Final did not reach the actual renderer");
+			int row = 0;
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				evidence << name << '\t' << row << '\t' << line.Id << '\t' << document.SourceToDisplayRow(row) << '\t'
+						 << revision << '\t' << document.Revision() << '\t' << line.Text.get() << '\t' << expected.at(row) << '\n'
+						 << std::flush;
+				++row;
+			}
+			Require(Texts(document) == expected && document.Revision() == revision + 1 && document.CommittedRevision() == committed + 1 &&
+						document.SelectedRows() == std::vector<int>({0, 1, 2}) && document.ActiveRow() == 0,
+					"Discrete commands did not produce the exact selected-source result in one history transaction");
+			auto const path = std::string("visual-tools-") + name + ".ass";
+			document.SaveAs(path);
+			auto const saved_revision = document.Revision();
+			auto accepted = video->DebugAcceptedFrameCount();
+			Require(document.Undo() && Texts(document) == before && document.Revision() == saved_revision + 1,
+					"One discrete-command Undo did not restore every selected source and its exact text");
+			Settled(accepted);
+			accepted = video->DebugAcceptedFrameCount();
+			Require(document.Redo() && Texts(document) == expected && !document.CanRedo() && !document.IsModified() &&
+						document.Revision() == saved_revision + 2,
+					"One discrete-command Redo did not restore the saved transaction");
+			Settled(accepted);
+			SubtitleDocument reopened;
+			reopened.Load(path);
+			Require(Texts(reopened) == expected && !reopened.CanUndo() && !reopened.IsModified(),
+					"Saved discrete-command text did not reopen with pristine history");
+			CaptureWindow(*window, std::string("visual-tools-") + name + ".bmp");
+		};
+		for (auto mode : {VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale}) {
+			load();
+			video->SetVisualTool(mode);
+			ready();
+			auto const before = Texts(document);
+			auto expected = before;
+			auto const revision = document.Revision();
+			auto const committed = document.CommittedRevision();
+			bool allowed = false;
+			video->SetVisualEditCallbacks([&] { return allowed; }, {});
+			auto reset_callback = agi::make_scope_exit([&] { video->SetVisualEditCallbacks({}, {}); });
+			Require(!video->CanNudgeVisualTool(), "The owning editor gate did not disable Nudge");
+			video->NudgeVisualTool({1, 0}, false);
+			Require(Texts(document) == before && document.Revision() == revision && !video->DebugVisualInteractionPending(),
+					"A rejected Nudge changed content, history, or presentation");
+			allowed = true;
+			Require(video->CanNudgeVisualTool(), "The owning editor gate did not re-enable Nudge");
+			video->NudgeVisualTool({1, 0}, false);
+			Require(video->CanNudgeVisualTool(), "A pending Nudge preview rejected the next repeat");
+			video->NudgeVisualTool({1, 0}, false);
+			video->NudgeVisualTool({0, -1}, true);
+			Require(Texts(document) == before && document.Revision() == revision && document.CommittedRevision() == committed &&
+						video->DebugVisualInteractionPending() && !window->GetNativeWindow()->IsCapturing(),
+					"The rapid Nudge burst did not retain one uncaptured draft until idle");
+			for (std::size_t row = 0; row < 3; ++row) {
+				if (mode == VideoVisualTool::RotateZ) {
+					set_scalar(expected[row], "frz", "30.5");
+					std::array const origins{"\\org(90,67.5)", "\\org(40,67.5)", "\\org(200,107.5)"};
+					expected[row] = std::regex_replace(expected[row], std::regex(R"(\\org\([^)]*\))"), "");
+					expected[row].insert(expected[row].find('}'), origins[row]);
+				}
+				else if (mode == VideoVisualTool::RotateXY) {
+					set_scalar(expected[row], "frx", "17.5");
+					set_scalar(expected[row], "fry", "25.5");
+				}
+				else {
+					set_scalar(expected[row], "fscx", "151");
+					set_scalar(expected[row], "fscy", "87.5");
+				}
+			}
+			char const *name = mode == VideoVisualTool::RotateZ ? "nudge-z" : mode == VideoVisualTool::RotateXY ? "nudge-xy"
+																												: "nudge-scale";
+			verify_history(before, expected, revision, committed, name);
+		}
+		Pass("VisualToolsNativeRepeatedNudgeUsesSettingsHiddenSourcesAndOneIdleCommit");
+		load();
+		video->SetVisualTool(VideoVisualTool::Scale);
+		ready();
+		auto const before = Texts(document);
+		auto expected = before;
+		auto const revision = document.Revision();
+		auto const committed = document.CommittedRevision();
+		for (std::size_t row = 0; row < 3; ++row) {
+			set_scalar(expected[row], "fscx", "100");
+			set_scalar(expected[row], "fscy", row == 1 ? "150" : "50");
+		}
+		Require(video->CanNormalizeVisualScale(Axis::X), "A valid folded selection could not normalize X scale");
+		video->NormalizeVisualScale(Axis::X);
+		verify_history(before, expected, revision, committed, "normalize-scale-x");
+		ready();
+		auto const normalized_revision = document.Revision();
+		auto const normalized_committed = document.CommittedRevision();
+		video->NormalizeVisualScale(Axis::X);
+		Tick();
+		Require(Texts(document) == expected && document.Revision() == normalized_revision &&
+					document.CommittedRevision() == normalized_committed && !video->DebugVisualInteractionPending() && !document.IsModified(),
+				"Repeated Normalize created history, presentation, or text changes for an exact no-op");
+		Pass("VisualToolsNativeNormalizeUsesEachHiddenSourceRatioAndExactHistory");
+		video->SetVisualTool(VideoVisualTool::Drag);
+		Tick();
+		Require(!video->CanNudgeVisualTool() && !video->CanNormalizeVisualScale(Axis::X),
+				"An unsupported visual mode enabled a discrete transform command");
+		video->NudgeVisualTool({1, 0}, false);
+		video->NormalizeVisualScale(Axis::X);
+		Require(Texts(document) == expected && document.Revision() == normalized_revision && !video->DebugVisualInteractionPending(),
+				"An unsupported visual mode accepted a discrete transform command");
+		load();
+		video->SetVisualTool(VideoVisualTool::Scale);
+		ready();
+		auto const scale_before = Texts(document);
+		auto scale_nudged = scale_before;
+		auto scale_normalized = scale_before;
+		for (std::size_t row = 0; row < 3; ++row) {
+			set_scalar(scale_nudged[row], "fscx", "150.5");
+			set_scalar(scale_nudged[row], "fscy", "75");
+			set_scalar(scale_normalized[row], "fscx", "200.667");
+			set_scalar(scale_normalized[row], "fscy", "100");
+		}
+		auto const boundary_revision = document.Revision();
+		auto const boundary_committed = document.CommittedRevision();
+		video->NudgeVisualTool({1, 0}, false);
+		Require(video->DebugVisualInteractionPending() && document.Revision() == boundary_revision,
+				"Normalize boundary fixture did not begin with an uncommitted Nudge");
+		Require(video->CanNormalizeVisualScale(Axis::Y), "Pending Nudge disabled its explicit Normalize boundary");
+		video->NormalizeVisualScale(Axis::Y);
+		Require(document.Revision() == boundary_revision + 1 && Texts(document) == scale_nudged &&
+					video->DebugVisualInteractionPending() && !video->CanNudgeVisualTool(),
+				"Immediate Normalize failed to commit the Nudge and await its actual Final before beginning another edit");
+		Until([&] { return !video->DebugVisualInteractionPending() && video->IsCurrentFrameDrawn(); },
+			  "Nudge then Normalize did not complete both actual presentation boundaries");
+		Require(Texts(document) == scale_normalized && document.Revision() == boundary_revision + 2 &&
+					document.CommittedRevision() == boundary_committed + 2,
+				"Nudge and Normalize did not produce two independent exact transactions");
+		auto accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == scale_nudged, "First chained Undo failed to restore the Nudge result");
+		Settled(accepted);
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == scale_before, "Second chained Undo failed to restore the pre-Nudge baseline");
+		Settled(accepted);
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Redo() && Texts(document) == scale_nudged && document.Redo() && Texts(document) == scale_normalized &&
+					!document.CanRedo(),
+				"Chained Redo did not restore the Nudge and Normalize in their original order");
+		Settled(accepted);
+		load();
+		video->SetVisualTool(VideoVisualTool::RotateZ);
+		ready();
+		auto const press_before = Texts(document);
+		auto press_expected = press_before;
+		for (std::size_t row = 0; row < 3; ++row)
+			set_scalar(press_expected[row], "frz", "30.25");
+		auto const press_revision = document.Revision();
+		auto const press_point = PointAt(145, 80);
+		Mouse(L"!MouseMove:", press_point);
+		Tick();
+		video->NudgeVisualTool({1, 0}, false);
+		auto const burst_identity = video->DebugVisualInteractionSnapshot().interaction_id;
+		Mouse(L"!LeftDown:", press_point);
+		auto const pressed = video->DebugVisualInteractionSnapshot();
+		Require(Texts(document) == press_expected && document.Revision() == press_revision + 1 &&
+					video->DebugVisualInteractionPending() && !pressed.controller_interacting && !pressed.captured &&
+					pressed.interaction_id == burst_identity,
+				"A press after Nudge failed to close the burst or started a new interaction before its Final was drawn");
+		Mouse(L"!LeftUp:", press_point);
+		Until([&] { return !video->DebugVisualInteractionPending() && video->IsCurrentFrameDrawn(); },
+			  "A rejected post-Nudge press did not retire its committed Final");
+		Require(Texts(document) == press_expected && document.Revision() == press_revision + 1 &&
+					!window->GetNativeWindow()->IsCapturing(),
+				"Late post-Nudge release committed another edit or retained native capture");
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Could not retain discrete-command source and history evidence");
+		Pass("VisualToolsNativeDiscreteCommandsRejectOwnerGateAndUnsupportedModes");
+		Pass("VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries");
+		Reset();
+	}
 	void TransformAndDpi() {
 		Reset({0});
 		video->SetVisualTool(VideoVisualTool::Drag);
@@ -1958,6 +2188,7 @@ class Smoke final {
 					RotateAndScale(VideoVisualTool::RotateXY);
 					RotateAndScale(VideoVisualTool::Scale);
 					TransformOriginsModifiersAndFoldedSources();
+					DiscreteCommands();
 					TransformAndDpi();
 					ReturnToOrigin();
 					Retirement();

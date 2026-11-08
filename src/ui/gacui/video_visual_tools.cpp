@@ -94,6 +94,8 @@ visual_edit::Viewport VideoVisualTools::CurrentViewport() const {
 }
 
 void VideoVisualTools::Synchronize() {
+	pending_normalize.reset();
+	nudge_final_pending = false;
 	if (synchronizing)
 		return;
 	synchronizing = true;
@@ -127,6 +129,7 @@ void VideoVisualTools::Synchronize() {
 void VideoVisualTools::SelectionChanged() {
 	if (own_selection || own_change || !controller || !video.Snapshot().summary.timecodes.IsLoaded())
 		return;
+	pending_normalize.reset();
 	if (line_ids.size() != static_cast<std::size_t>(document.RowCount())) {
 		Synchronize();
 		return;
@@ -148,6 +151,8 @@ void VideoVisualTools::DocumentChanged(AssFileCommitDetails const& details) {
 	video.RefreshTimeFields();
 	video.session->UpdateSubtitles(document.ReadOnlyFile(), details);
 	if (!own_change && preview) {
+		nudging = false;
+		command_description.clear();
 		controller->FinishInteraction();
 		ReleaseCapture();
 		dirty = false;
@@ -159,6 +164,7 @@ void VideoVisualTools::DocumentChanged(AssFileCommitDetails const& details) {
 	}
 	if (own_change)
 		return;
+	pending_normalize.reset();
 	if (video.before_source_change)
 		video.before_source_change();
 	AssDialogue const *single = details.single_line;
@@ -192,6 +198,7 @@ void VideoVisualTools::DocumentChanged(AssFileCommitDetails const& details) {
 void VideoVisualTools::SetMode(VideoVisualTool value) {
 	if (mode == value)
 		return;
+	pending_normalize.reset();
 	Finish();
 	mode = value;
 	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
@@ -300,7 +307,7 @@ void VideoVisualTools::ApplyResult(visual_edit::Result const& result) {
 	}
 	else if (result.geometry_changed && !presentation.IsActive())
 		Publish(CaptureSnapshot());
-	if (result.interaction_ended || (preview && !controller->IsInteracting()))
+	if (result.interaction_ended || (preview && !controller->IsInteracting() && !nudging))
 		Finish();
 	if (result.toolbar_changed || result.selection_changed)
 		RefreshToolbar();
@@ -314,6 +321,11 @@ void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation
 	if (presentation_failed || !controller || !video.Snapshot().loaded || video.Snapshot().opening || !video.Snapshot().subtitles_ready || video.playback_active || video.IsDialogOpen())
 		return;
 	Tick(false, phase != visual_edit::PointerPhase::Release);
+	if (phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) {
+		pending_normalize.reset();
+		if (nudging)
+			Finish();
+	}
 	if ((phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) && (!CanEdit() || (!controller->IsInteracting() && presentation.IsActive()) || !presentation.Matches(displayed)))
 		return;
 	ApplyResult(controller->Pointer({.phase = phase, .position = {static_cast<float>(args.x), static_cast<float>(args.y)}, .left_down = args.left, .shift = args.shift, .control = args.ctrl, .alt = args.alt}, displayed.get()));
@@ -339,6 +351,11 @@ void VideoVisualTools::SubmitPreview() {
 }
 
 void VideoVisualTools::Finish() {
+	if (nudging && preview)
+		nudge_final_pending = true;
+	nudging = false;
+	pending_normalize.reset();
+	auto clear_description = agi::make_scope_exit([this] { command_description.clear(); });
 	if (!controller)
 		return;
 	controller->FinishInteraction();
@@ -350,9 +367,10 @@ void VideoVisualTools::Finish() {
 	auto reset = agi::make_scope_exit([this] { own_change = false; });
 	bool const changed = !controller->DraftChanges().empty();
 	if (changed && (!CanEdit() || !document.ApplyVisualEdit(revision, controller->DraftChanges(),
-															(mode == VideoVisualTool::Drag ? _("positioning") : mode == VideoVisualTool::RectClip ? _("Clip")
-																											: mode == VideoVisualTool::RotateZ    ? _("Rotate Z")
-																											: mode == VideoVisualTool::RotateXY   ? _("Rotate XY")
+															(!command_description.empty() ? command_description : mode == VideoVisualTool::Drag   ? _("positioning")
+																											  : mode == VideoVisualTool::RectClip ? _("Clip")
+																											  : mode == VideoVisualTool::RotateZ  ? _("Rotate Z")
+																											  : mode == VideoVisualTool::RotateXY ? _("Rotate XY")
 																																				  : _("Scale"))))) {
 		video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
 																  .visual_interaction_id = presentation.InteractionId(),
@@ -384,12 +402,64 @@ void VideoVisualTools::ToggleMove() {
 	Finish();
 }
 
+bool VideoVisualTools::CanCommand() const {
+	auto const& state = video.Snapshot();
+	return controller && video.CanSetVisualTool() && state.subtitles_ready && !video.playback_active &&
+		   !video.IsDialogOpen() && CanEdit() && !controller->IsInteracting() &&
+		   revision == document.Revision() && generation == state.source_generation &&
+		   frame_number == state.displayed_frame && state.requested_frame == state.displayed_frame &&
+		   presentation.Matches(displayed);
+}
+
+bool VideoVisualTools::CanNudge() const {
+	return !pending_normalize && CanCommand() && (!presentation.IsActive() || nudging) && controller->CanNudge();
+}
+
+void VideoVisualTools::Nudge(Vector2D direction, bool large) {
+	Tick(false);
+	if (!CanNudge())
+		return;
+	auto const step = mode == VideoVisualTool::Scale
+						  ? (large ? "Tool/Visual/Nudge/Scale Step Large" : "Tool/Visual/Nudge/Scale Step")
+						  : (large ? "Tool/Visual/Nudge/Rotate Step Large" : "Tool/Visual/Nudge/Rotate Step");
+	auto result = controller->Nudge(direction, static_cast<float>(OPT_GET(step)->GetDouble()),
+									static_cast<float>(OPT_GET(large ? "Tool/Visual/Nudge/Origin Step Large" : "Tool/Visual/Nudge/Origin Step")->GetDouble()));
+	if (!result.geometry_changed)
+		return;
+	nudging = true;
+	nudge_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+	command_description = _("visual typesetting");
+	ApplyResult(result);
+}
+
+bool VideoVisualTools::CanNormalizeScale(visual_tool_scale_policy::Axis axis) const {
+	return !pending_normalize && CanCommand() && (!presentation.IsActive() || nudging || nudge_final_pending) && controller->CanNormalizeScale(axis);
+}
+
+void VideoVisualTools::NormalizeScale(visual_tool_scale_policy::Axis axis) {
+	Tick(false);
+	if (!CanNormalizeScale(axis))
+		return;
+	if (presentation.IsActive()) {
+		Finish();
+		pending_normalize = axis;
+		RefreshToolbar();
+		Schedule();
+		return;
+	}
+	command_description = _("scale normalization");
+	ApplyResult(controller->NormalizeScale(axis));
+	command_description.clear();
+}
+
 void VideoVisualTools::InvalidateViewport() {
+	pending_normalize.reset();
 	Finish();
 	Schedule();
 }
 
 void VideoVisualTools::SourceChanged() {
+	pending_normalize.reset();
 	Finish();
 	generation = 0;
 	presentation.Reset();
@@ -399,6 +469,7 @@ void VideoVisualTools::SourceChanged() {
 }
 
 void VideoVisualTools::HostDestroying() {
+	pending_normalize.reset();
 	Finish();
 	timer->Stop();
 }
@@ -407,6 +478,9 @@ void VideoVisualTools::PresentationFailed() {
 	if (presentation_failed)
 		return;
 	presentation_failed = true;
+	pending_normalize.reset();
+	nudging = false;
+	command_description.clear();
 	timer->Stop();
 	ReleaseCapture();
 	video.session->CancelVisualPreview();
@@ -434,6 +508,7 @@ void VideoVisualTools::Present(VideoRenderPacket const& packet) {
 		return;
 	}
 	if (frame_number != packet.frame_number) {
+		pending_normalize.reset();
 		Finish();
 		frame_number = packet.frame_number;
 		controller->SetFrame(CurrentFrame(frame_number));
@@ -457,6 +532,8 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 		timer->Stop();
 		return;
 	}
+	if (nudging && std::chrono::steady_clock::now() >= nudge_deadline)
+		Finish();
 	if (captured && check_capture) {
 		auto native = video.window->GetNativeWindow();
 		if (!native || !native->IsCapturing())
@@ -464,6 +541,7 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 	}
 	auto const current = CurrentViewport();
 	if (controller && (current.video_position != viewport.video_position || current.video_size != viewport.video_size || current.script_size != viewport.script_size || current.layout_size != viewport.layout_size)) {
+		pending_normalize.reset();
 		Finish();
 		viewport = current;
 		controller->SetViewport(viewport);
@@ -478,7 +556,18 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 		awaiting_draw = false;
 		if (pending_final && presentation.OnFinalPresented(pending_final)) {
 			pending_final = 0;
+			nudge_final_pending = false;
 			Publish(CaptureSnapshot());
+		}
+		RefreshToolbar();
+	}
+	if (pending_normalize && !presentation.IsActive() && !awaiting_draw) {
+		auto const axis = *pending_normalize;
+		pending_normalize.reset();
+		if (CanNormalizeScale(axis)) {
+			command_description = _("scale normalization");
+			ApplyResult(controller->NormalizeScale(axis));
+			command_description.clear();
 		}
 		RefreshToolbar();
 	}
@@ -502,10 +591,15 @@ void VideoVisualTools::RefreshToolbar() {
 		button->SetVisible(mode == VideoVisualTool::Drag);
 		bool const has_move = controller && controller->ActiveLineHasMove();
 		if (button->GetSelected() != has_move)
-			SetBitmapImage(*video.panel.visual_images.back(), has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move), 16);
+			SetBitmapImage(*video.panel.visual_images[6], has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move), 16);
 		button->SetEnabled(mode == VideoVisualTool::Drag && controller && controller->ActiveLine().has_value() && video.Snapshot().subtitles_ready && CanEdit() && !presentation.IsActive() && presentation.Matches(displayed));
 		button->SetSelected(has_move);
 	}
+	for (std::size_t i = 0; i < video.panel.visual_normalize.size(); ++i)
+		if (auto button = video.panel.visual_normalize[i]) {
+			button->SetVisible(mode == VideoVisualTool::Scale);
+			button->SetEnabled(CanNormalizeScale(i == 0 ? visual_tool_scale_policy::Axis::X : visual_tool_scale_policy::Axis::Y));
+		}
 }
 
 }

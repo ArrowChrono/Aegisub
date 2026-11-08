@@ -2,9 +2,10 @@
 
 ## 基线与状态
 
-2026-11-08 的功能基线是 Gac `ae317f713`、wx `0ab0f2c59`。两端已完成本轮
-共享 transform／批量 GL 收敛和本地原子历史整理；未发布到远程。本页记录后续
-计划，不表示缺失工具已经实现，也不授权用旧运行结果验收新实现。
+2026-11-08 的共享 transform／批量 GL 基线是 Gac `ae317f713`、wx `0ab0f2c59`。
+本批继续接入已有工具的离散命令和六项步长设置，共享部分同步到 exp
+`dfef672609`。范围、失败和实际运行见[命令移植验收](gacui-visual-commands.md)；
+未发布到远程，不能用旧 transform 运行结果验收这些新增命令。
 
 当前能力以[宿主模式](../src/ui/gacui/video_visual_tools.h)、
 [命令绑定](../src/ui/gacui/workspace_media_commands.cpp)和
@@ -16,9 +17,9 @@
 |---|---|
 | Drag／Position | 位置、move 起终点、已有 origin、双击定位；包含 `\pos`／`\move` 转换子工具 |
 | 矩形 Clip | 创建与手柄编辑，保留矩形 `\clip`／`\iclip` 语义；不包含向量路径 |
-| Rotate Z | Z 旋转、每行 origin／位置回退、修饰键、选中源行编辑 |
-| Rotate XY | X/Y 旋转与 origin、Shift/Ctrl、已有 Z/shear 的投影及 LayoutRes 对透视尺度的调整、近相机裁剪和端点渐变；保留原 ASS X/Y scale 不等于网格使用该缩放 |
-| Scale | X/Y 缩放、Shift 约束、Ctrl 吸附、Alt 比例锁定；不含 wx Normalize／Nudge 命令对等 |
+| Rotate Z | Z 旋转、每行 origin／位置回退、修饰键、选中源行编辑；方向键 Nudge，Alt 大步长，上下键移动各行 origin |
+| Rotate XY | X/Y 旋转与 origin、Shift/Ctrl、方向键 Nudge／Alt 大步长、已有 Z/shear 的投影及 LayoutRes 对透视尺度的调整、近相机裁剪和端点渐变；保留原 ASS X/Y scale 不等于网格使用该缩放 |
+| Scale | X/Y 缩放、Shift 约束、Ctrl 吸附、Alt 比例锁定；Nudge／Alt 大步长和逐行保持比例的 X/Y Normalize 子工具 |
 
 这些模式通过真实 Gac 输入、共享 controller、不可变绘制快照、预览和文档提交接通。
 None 是关闭态，不是已移植的 wx Cross。按
@@ -36,8 +37,8 @@ Motion Track 对话框／ROI 工具，是 **5/10**。该数量不是工作量完
 | Measure：Segment | 测量辅助线、选择、删除、标签和交互生命周期 | 复用 guide 数据与规则；Measure 独立事件实现不能机械套用 generic tool 的边界处理 |
 | Measure：PerspectiveQuad | 四角编辑、Fit／Best Fit、fax/frz-only、Apply、重置及目标选择 | 复用 `perspective_*` 求解器；Rotate XY 不等于四角透视拟合／应用 |
 | Motion Track | 对话框、ROI、任务状态、取消和结果应用的 Gac 接入 | 跟踪算法／session 已存在；宿主 UI、异步发布与单次历史仍需移植 |
-| 已有工具的命令对等 | 键盘 Nudge、Scale X/Y Normalize、Geometry Linking、各工具明确需要的 Reset | 先核对 wx 的适用模式、步长和提交语义，不能仅注册同名快捷键 |
-| Visual Tools 设置 | 坐标字体、自动隐藏、透视参数、Nudge 步长等实际消费者接线 | 当前仍有 placeholder；逐项核对现存 descriptor，不复活已移除的 Skia visual 设置 |
+| 已有工具的命令对等 | Geometry Linking、各工具明确需要的 Reset、detached 编辑命令路由 | Z／XY／Scale Nudge 和 Normalize 已接入；detached Ctrl+Z/Y 原有路由缺口未修复，不能宣布完整键盘对等 |
+| Visual Tools 设置 | 坐标字体、自动隐藏、透视参数，以及未移植工具的步长消费者 | Rotate／Scale／Origin 的普通与大步长六项已可编辑并被实际命令消费；其余保留 placeholder，不复活 Skia visual 设置 |
 
 共同的真实缺口是文字绘制。Gac 当前直接使用的
 [`OpenGLVideoOverlayDrawContext`](../src/video_overlay_draw_context_opengl.cpp)
@@ -49,12 +50,12 @@ D3D、D2D visual 后端，也不恢复 Skia visual tools。音频、字幕网格
 
 ## 建议推进顺序
 
-每阶段先冻结范围、对照基线和成功标准，再独立交付。下表是建议依赖顺序，尚无新工具
-实现或运行预算；用户的实际工作流优先级可以调整独立项，不机械按旧 VIS 编号扩展。
+每阶段先冻结范围、对照基线和成功标准，再独立交付。下表是建议依赖顺序；
+用户的实际工作流优先级可以调整独立项，不机械按旧 VIS 编号扩展。
 
 | 阶段 | 范围 | 结束条件 |
 |---|---|---|
-| 1. 已有工具对等 | 逐项补 Nudge、Scale Normalize 和相应步长设置；对照现有 shared policy 接入命令 | wx/Gac 同输入结果一致；焦点、modal、busy、同坐标修饰键、no-op、Undo/Redo 明确；不新增第二套历史 |
+| 1. 已有工具对等 | 已交付 Z／XY／Scale Nudge、Normalize、六项步长设置；剩余 detached 键盘组合 | 已验证 docked 默认键、正文焦点、modal、连续输入、no-op、Undo/Redo；Gac 以 500 ms 草稿批次提交，数值 no-op 保留原文，和 wx live canonicalization 的差异见验收记录 |
 | 2. 文字与轻量工具 | 先完成文字边界，再交付 Cross，随后 Static Shear／Reset | 实际像素可读、字体／DPI 和资源生命周期成立；Shear 有 shared 行为及两宿主验证 |
 | 3. 向量裁剪 | 先冻结九种模式的共同路径表示，再按完整可用子集逐批接入 | 曲线／控制点编辑、逆裁剪、路径 scale、复杂选择与历史验证；每批标明未交付子模式 |
 | 4. Measure 与 Perspective | 先 Segment／guide 生命周期，再四角求解、Fit／Best Fit 和 Apply | 区分临时 guide 与字幕改写；退化几何、失败求解、取消／失捕获、批量目标和精确历史有独立断言 |

@@ -303,6 +303,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	connections.emplace_back(document.AddContentChangedListener([this] { ScheduleAssociatedTimelineFiles(); }));
 	ScheduleAssociatedTimelineFiles();
 	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), document, *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
+	editor->SetBeforeCommandCallback([this] { video->FinishVisualInteraction(); });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
 								 [this](std::string const& name, bool repeat) { return ExecuteAutomationCommand(name, repeat) || media_commands->Execute(name, repeat); },
 								 [this] {
@@ -837,6 +838,7 @@ WorkspaceWindow::~WorkspaceWindow() {
 	video->CancelKeyPointRange();
 	align_dialog.reset();
 	editor->SetBeforeSaveCallback({});
+	editor->SetBeforeCommandCallback({});
 	for (auto const& disconnect : window_disconnect)
 		disconnect();
 	detached_keyboard.reset();
@@ -1344,7 +1346,10 @@ bool WorkspaceWindow::DetachedKey(NativeWindowKeyInfo const& info) {
 	if (command.empty()) {
 		if (!display && PreserveControlInput(*detached_video, info))
 			return false;
-		command = keys->Scan(display ? "Video" : "Default", chord, false);
+		if (display)
+			command = keys->ScanExact(video->VisualToolKeyboardContext(), chord);
+		if (command.empty())
+			command = keys->Scan(display ? "Video" : "Default", chord, false);
 	}
 	if (command.empty())
 		command = keys->ScanExact("GacUI", chord);

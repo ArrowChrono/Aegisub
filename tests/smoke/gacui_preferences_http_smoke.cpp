@@ -1522,6 +1522,13 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << ']';
 		auto sentinel_color = OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor();
+		output << R"(,"visual_nudge_steps":[)";
+		for (std::size_t index = 0; index < options.visual_nudge_steps.size(); ++index) {
+			if (index)
+				output << ',';
+			output << options.visual_nudge_steps[index];
+		}
+		output << ']';
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"editor_preferred_height":)" << options.editor_preferred_height << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"fast_jump_step":)" << options.fast_jump_step
 			   << R"(,"script_resolution_auto":)" << options.script_resolution_auto << R"(,"script_resolution_width":)" << options.script_resolution_width
 			   << R"(,"script_resolution_height":)" << options.script_resolution_height << R"(,"script_resolution_mismatch":)" << options.script_resolution_mismatch << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_colors[5].r) << ',' << static_cast<int>(options.grid_colors[5].g) << ',' << static_cast<int>(options.grid_colors[5].b) << ']' << R"(,"translation_skip_whitespace":)" << options.translation_skip_whitespace << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
@@ -2388,6 +2395,20 @@ class Fixture final : public INativeControllerListener {
 					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"default":)" << numeric->GetDefaultValue()
 					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
 			}
+			output << R"("visual_nudge":[)";
+			bool nudge_comma = false;
+			for (auto const *name : {"previewValue070", "previewValue071", "previewValue072", "previewValue073", "previewValue074", "previewValue075"}) {
+				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl(name));
+				Require(numeric && numeric->GetRelatedControlHost() == preferences->GetWindow(), "Visual Nudge must expose the actual hosted NumericSpinner");
+				if (nudge_comma)
+					output << ',';
+				nudge_comma = true;
+				output << R"({"name":)" << Json(name) << R"(,"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
+					   << R"(,"enabled":)" << numeric->GetEnabled() << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
+					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"places":)" << numeric->GetDecimalPlaces() << R"(,"default":)" << numeric->GetDefaultValue()
+					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << '}';
+			}
+			output << "],";
 			for (auto const& [name, id] : std::array<std::pair<char const *, char const *>, 2>{{{"script_resolution_width", "scriptResolutionWidthSpinner"}, {"script_resolution_height", "scriptResolutionHeightSpinner"}}}) {
 				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl(id));
 				Require(numeric, "Script resolution must use native NumericSpinner controls");

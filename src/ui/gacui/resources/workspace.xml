@@ -1179,6 +1179,24 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                       </att.TooltipControl>
                                     </ToolstripButton>
                                   </ez:Bottom>
+                                  <ez:Bottom>
+                                    <ToolstripButton ref.Name="videoVisualNormalizeX" AutoSelection="false" Enabled="false" Visible="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoVisualImage7" Stretch="true" Enabled-bind="videoVisualNormalizeX.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl><Label ref.Name="videoVisualLabel7"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Bottom>
+                                  <ez:Bottom>
+                                    <ToolstripButton ref.Name="videoVisualNormalizeY" AutoSelection="false" Enabled="false" Visible="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoVisualImage8" Stretch="true" Enabled-bind="videoVisualNormalizeY.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl><Label ref.Name="videoVisualLabel8"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Bottom>
                                 </ez:Left>
                                 <ez:Fill>
                                   <Table BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">

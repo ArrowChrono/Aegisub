@@ -5608,6 +5608,148 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	open_gate->Release();
 	queue.Until([&] { return !Video().Snapshot().opening; }, deadline);
 	verify(VideoVisualTool::Drag);
+	auto defaults = LoadEditorHotkeys("visual-command-default-hotkeys.json", *config::opt);
+	hotkeys->SetHotkeyMap(defaults->GetHotkeyMap());
+	Require(hotkeys->ScanExact("Visual Rotate Z", "Right") == "video/tool/nudge/right" &&
+				hotkeys->ScanExact("Visual Rotate Z", "Alt-Up") == "video/tool/nudge/up/large" &&
+				hotkeys->ScanExact("Visual Scale", "Right") == "video/tool/nudge/right",
+			"The shipped visual keyboard contexts do not own the expected plain and large steps");
+	auto const rotate_step = OPT_GET("Tool/Visual/Nudge/Rotate Step")->GetDouble();
+	auto const origin_large = OPT_GET("Tool/Visual/Nudge/Origin Step Large")->GetDouble();
+	auto const scale_step = OPT_GET("Tool/Visual/Nudge/Scale Step")->GetDouble();
+	auto restore_steps = agi::make_scope_exit([&] {
+		OPT_SET("Tool/Visual/Nudge/Rotate Step")->SetDouble(rotate_step);
+		OPT_SET("Tool/Visual/Nudge/Origin Step Large")->SetDouble(origin_large);
+		OPT_SET("Tool/Visual/Nudge/Scale Step")->SetDouble(scale_step);
+	});
+	OPT_SET("Tool/Visual/Nudge/Rotate Step")->SetDouble(0.25);
+	OPT_SET("Tool/Visual/Nudge/Origin Step Large")->SetDouble(2.5);
+	OPT_SET("Tool/Visual/Nudge/Scale Step")->SetDouble(0.5);
+	std::ofstream command_evidence("small-commands-visual-keyboard.tsv");
+	command_evidence << "case\trevision\tcommitted_revision\tframe\tsource\tpending\ttext\n";
+	auto record_command = [&](char const *name) {
+		command_evidence << name << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\t'
+						 << Video().Snapshot().displayed_frame << '\t' << Video().Snapshot().source_generation << '\t'
+						 << Video().DebugVisualInteractionPending() << '\t' << document.ActiveText() << '\n'
+						 << std::flush;
+		Require(static_cast<bool>(command_evidence), "Could not retain visual keyboard command evidence");
+	};
+	auto command_ready = [&] {
+		until([&] { return Video().CanNudgeVisualTool() && Video().IsCurrentFrameDrawn() && !Video().DebugVisualInteractionPending(); });
+	};
+	auto command_done = [&] {
+		until([&] { return Video().IsCurrentFrameDrawn() && !Video().DebugVisualInteractionPending(); });
+	};
+	auto focus_video = [&] {
+		HttpInput(*window, L"!LeftClick:", display, Point(24, 24));
+		command_done();
+		Require(window->GetGraphicsHost()->GetFocusedComposition() == display &&
+					Commands().KeyboardContext() == Video().VisualToolKeyboardContext(),
+				"Real display input did not retain the selected tool's keyboard context");
+	};
+	auto const keyboard_baseline = LR"({\alpha&HFF&\pos(16,16)\org(12,14)\frz30\fscx100\fscy100}keyboard command)";
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	Key(L"!KeyPress:Ctrl+A");
+	Key(L"!KeyPress:Backspace");
+	Require(document.ActiveText().empty(), "Visual keyboard setup did not delete the selected prior body before brace input");
+	HttpText(Editor().GetTextEditor(), keyboard_baseline);
+	Require(!Editor().HasDraft() && document.ActiveText() == FromGac(keyboard_baseline),
+			"Visual keyboard fixture did not commit the exact independently supplied ASS baseline");
+	HttpCommand("video/tool/rotate/z");
+	command_ready();
+	focus_video();
+	auto const keyboard_before = document.ActiveText();
+	auto const keyboard_revision = document.Revision();
+	auto const keyboard_committed = document.CommittedRevision();
+	auto const keyboard_frame = Video().Snapshot().displayed_frame;
+	auto const keyboard_source = Video().Snapshot().source_generation;
+	Key(L"!KeyPress:Right");
+	Key(L"!KeyPress:Alt+Up");
+	record_command("z-key-burst");
+	Require(document.ActiveText() == keyboard_before && document.Revision() == keyboard_revision &&
+				document.CommittedRevision() == keyboard_committed && Video().DebugVisualInteractionPending(),
+			"Plain and Alt keyboard Nudge did not retain one pending burst");
+	command_done();
+	auto const keyboard_result = R"({\alpha&HFF&\pos(16,16)\fscx100\fscy100\frz30.25\org(12,11.5)}keyboard command)";
+	record_command("z-key-final");
+	Require(document.ActiveText() == keyboard_result && document.Revision() == keyboard_revision + 1 &&
+				document.CommittedRevision() == keyboard_committed + 1 && Video().Snapshot().displayed_frame == keyboard_frame &&
+				Video().Snapshot().source_generation == keyboard_source,
+			"Default tool keys changed the video frame/source or missed custom decimal rotation/origin steps");
+	Key(L"!KeyPress:Ctrl+Z");
+	command_done();
+	Require(document.ActiveText() == keyboard_before, "One real Undo key did not restore the completed Nudge burst");
+	command_ready();
+	auto const immediate_revision = document.CommittedRevision();
+	Key(L"!KeyPress:Right");
+	Key(L"!KeyPress:Right");
+	Require(Video().DebugVisualInteractionPending() && document.CommittedRevision() == immediate_revision,
+			"The repeated-key fixture did not reach an uncommitted Nudge burst");
+	Key(L"!KeyPress:Ctrl+Z");
+	command_done();
+	record_command("z-immediate-undo");
+	Require(document.ActiveText() == keyboard_before && document.CommittedRevision() == immediate_revision + 2 && document.CanRedo(),
+			"Immediate Undo did not first finish and then undo exactly the current Nudge burst");
+	Key(L"!KeyPress:Ctrl+Y");
+	command_done();
+	Require(document.ActiveText() == R"({\alpha&HFF&\pos(16,16)\org(12,14)\fscx100\fscy100\frz30.5}keyboard command)",
+			"Redo did not restore both repeated plain-key steps as one transaction");
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	auto const body_text = document.ActiveText();
+	auto const body_revision = document.Revision();
+	Key(L"!KeyPress:Left");
+	Key(L"!KeyPress:Right");
+	tick();
+	Require(document.ActiveText() == body_text && document.Revision() == body_revision &&
+				!Video().DebugVisualInteractionPending() && Video().Snapshot().displayed_frame == keyboard_frame,
+			"Body caret arrows escaped text focus and executed a visual Nudge or video seek");
+	HttpCommand("video/tool/scale");
+	command_ready();
+	focus_video();
+	auto const scale_before = document.ActiveText();
+	auto const scale_revision = document.CommittedRevision();
+	Key(L"!KeyPress:Right");
+	Require(Video().DebugVisualInteractionPending() && document.CommittedRevision() == scale_revision,
+			"Scale keyboard fixture did not retain its pending burst");
+	HttpCommand("video/tool/scale/normalize/y");
+	command_done();
+	record_command("scale-nudge-normalize-y");
+	auto const scale_nudged = R"({\alpha&HFF&\pos(16,16)\org(12,14)\frz30.5\fscx100.5\fscy100}keyboard command)";
+	Require(document.ActiveText() == scale_nudged && document.CommittedRevision() == scale_revision + 1,
+			"Nudge followed by already-normal Y did not preserve the single changed transaction");
+	Require(panel.visual_normalize[0] && panel.visual_normalize[0]->GetEnabled(), "The XML Scale Normalize X button is unavailable");
+	HelpClick(*window, panel.visual_normalize[0], deadline);
+	command_done();
+	record_command("scale-normalize-x-toolbar");
+	auto const normalized_text = document.ActiveText();
+	Require(normalized_text == R"({\alpha&HFF&\pos(16,16)\org(12,14)\frz30.5\fscx100\fscy99.502}keyboard command)" &&
+				document.CommittedRevision() == scale_revision + 2 && Video().Snapshot().displayed_frame == keyboard_frame,
+			"Actual Scale toolbar normalization missed its ratio-preserving independent history entry");
+	EditorLeaf("edit/undo");
+	command_done();
+	Require(document.ActiveText() == scale_nudged, "One Normalize Undo did not restore only its preceding Nudge");
+	EditorLeaf("edit/undo");
+	command_done();
+	Require(document.ActiveText() == scale_before, "The next Undo did not restore the preceding Scale Nudge baseline");
+	EditorLeaf("edit/line/paste/over");
+	modal = Editor().GetPasteOverDialog();
+	Require(modal && modal->IsOpen() && Editor().CommandsBlocked(), "Visual keyboard modal did not acquire editor authority");
+	auto const modal_before = document.ActiveText();
+	auto const modal_revision = document.CommittedRevision();
+	for (auto const *name : {"video/tool/nudge/right", "video/tool/nudge/up/large", "video/tool/scale/normalize/x"})
+		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled && Commands().Execute(name),
+				"Visual discrete command escaped active modal authority");
+	HttpInput(*modal->GetWindow(), L"!KeyPress:Right");
+	HttpInput(*modal->GetWindow(), L"!KeyPress:Alt+Up");
+	Require(document.ActiveText() == modal_before && document.CommittedRevision() == modal_revision &&
+				!Video().DebugVisualInteractionPending() && Video().Snapshot().displayed_frame == keyboard_frame,
+			"Keys owned by the real modal edited subtitle geometry or sought video");
+	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
+	DrainClose(*modal->GetWindow());
+	queue.Flush();
+	Require(!Editor().CommandsBlocked(), "Visual keyboard modal did not retire its authority");
+	record_command("modal-retired");
+	Pass("SmallCommandsVisualDefaultKeysRespectFocusModalAndPendingHistory");
 	smoke::CaptureWindow(*window, "small-commands-visual.bmp");
 	Require(Clock::now() < deadline, "Visual artifact exceeded the original total deadline");
 	Pass("SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce");

@@ -1,7 +1,8 @@
 # Visual tools 共享实现与移植经验
 
 当前能力和阶段计划只在[移植清单](../../docs/gacui-visual-tools-next.md)维护；
-版本、运行、失败和性能例外只在[收敛证据](../../docs/shared-visual-transform-port.md)维护。
+transform 版本、运行、失败和性能例外在[收敛证据](../../docs/shared-visual-transform-port.md)维护，
+离散命令的验证在[命令移植验收](../../docs/gacui-visual-commands.md)维护。
 本页保存后续工具仍适用的设计与诊断经验，不以历史通过代替新消费者验收。
 
 ## 共享什么，宿主保留什么
@@ -71,6 +72,19 @@
 
 ## 输入、验收与收敛
 
+- Nudge 的规则不能统一为逐行加法：Z 水平、XY 和 Scale 使用 active 基准给 selected
+  源行赋值；Z 竖直使用各行自己的 origin／position；Normalize 才逐行保持各自比例。
+  工具 context 必须在 Video 的方向键逐帧 fallback 前查 exact binding，正文、modal
+  和 detached 各有独立路由。API-to-renderer 通过不证明这些按键路径成立。
+- Gac 连续 Nudge 保留一次 preview，500 ms idle、失焦或其他命令先收尾。Normalize
+  排队只等自己的 Final 和新 matching baseline 实际绘制，pending 状态必须覆盖整个
+  交接；不能在 Final reset 到新基线 drawn 之间报告完成。文档／选区／工具／帧／宿主
+  变化撤销待执行意图。Nudge 后的 Press 先结束批次，仍按已有 actual-drawn 准入拒绝
+  尚未完成 Final 的新命中。
+- 构造 ASS 输入时注意正文自动配对：对已有选区直接 Type 以 `{` 开头的文本会包裹
+  选区；需要替换整段的 fixture 应先真实删除选区并核对空正文，再输入并核对完整
+  baseline。SetOverride 会移除目标 tag 再追加到首个 block，精确文本 oracle 须遵循
+  序列化契约，不能只在原位置替换数字。
 - generic tool 的 capture 中 Enter 曾落入拖拽／按住分支重复更新；Leave 则提前返回，
   但会清空坐标并请求反馈。修复只作用于有效捕获的活跃交互，并协调宿主 mouse_pos。
   Idle hover、正常 Motion／异地 LeftUp 的坐标和

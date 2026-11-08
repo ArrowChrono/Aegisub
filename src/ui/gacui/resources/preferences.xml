@@ -57,6 +57,12 @@ prop UndoLevels : string = "" {}
 prop EditorPreferredHeight : string = "" {}
 prop MarginSpinStep : string = "" {}
 prop FastJumpStep : string = "" {}
+prop VisualRotateStep : string = "" {}
+prop VisualRotateLargeStep : string = "" {}
+prop VisualScaleStep : string = "" {}
+prop VisualScaleLargeStep : string = "" {}
+prop VisualOriginStep : string = "" {}
+prop VisualOriginLargeStep : string = "" {}
 prop ScriptResolutionAuto : bool = true {}
 prop ScriptResolutionWidth : string = "" {}
 prop ScriptResolutionHeight : string = "" {}
@@ -1354,86 +1360,68 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel070" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Rotate step (degrees)")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel070" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Rotate step (degrees)")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue070" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 69 ? self.PreviewValues[69] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue070" Text-bind="self.VisualRotateStep" Minimum="0.01" Maximum="180" DefaultValue="1" StepValue="0.1" DecimalPlaces="2">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualRotateStep != previewValue070.Text) { self.VisualRotateStep = previewValue070.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel071" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Rotate large step (degrees)")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel071" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Rotate large step (degrees)")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue071" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 70 ? self.PreviewValues[70] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue071" Text-bind="self.VisualRotateLargeStep" Minimum="0.01" Maximum="180" DefaultValue="15" StepValue="0.1" DecimalPlaces="2">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualRotateLargeStep != previewValue071.Text) { self.VisualRotateLargeStep = previewValue071.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel072" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Scale step (percent)")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel072" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Scale step (percent)")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue072" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 71 ? self.PreviewValues[71] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue072" Text-bind="self.VisualScaleStep" Minimum="0.01" Maximum="100" DefaultValue="1" StepValue="0.1" DecimalPlaces="2">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualScaleStep != previewValue072.Text) { self.VisualScaleStep = previewValue072.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel073" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Scale large step (percent)")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel073" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Scale large step (percent)")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue073" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 72 ? self.PreviewValues[72] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue073" Text-bind="self.VisualScaleLargeStep" Minimum="0.01" Maximum="100" DefaultValue="10" StepValue="0.1" DecimalPlaces="2">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualScaleLargeStep != previewValue073.Text) { self.VisualScaleLargeStep = previewValue073.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel074" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Origin step (pixels)")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel074" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Origin step (pixels)")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue074" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 73 ? self.PreviewValues[73] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue074" Text-bind="self.VisualOriginStep" Minimum="0.01" Maximum="1000" DefaultValue="1" StepValue="0.1" DecimalPlaces="2">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualOriginStep != previewValue074.Text) { self.VisualOriginStep = previewValue074.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel075" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Origin large step (pixels)")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel075" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Origin large step (pixels)")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue075" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 74 ? self.PreviewValues[74] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue075" Text-bind="self.VisualOriginLargeStep" Minimum="0.01" Maximum="1000" DefaultValue="10" StepValue="0.1" DecimalPlaces="2">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualOriginLargeStep != previewValue075.Text) { self.VisualOriginLargeStep = previewValue075.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
