@@ -1209,9 +1209,9 @@ function Check-Readonly($State) {
     $status=@($State.previews | Where-Object role -ceq 'status')
     if($status.Count -ne 1 -or $status[0].name -cne 'previewValue016' -or $status[0].kind -cne 'label' -or $status[0].input_capable -or $status[0].value -cne $State.options.discord.status) {throw 'Discord status role must be exactly one actual noneditable GuiLabel projecting runtime status.'}
     $actualEditable=@(@($State.previews | Where-Object {$_.enabled -and $_.input_capable}).name | Sort-Object)
-    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 213 -or
+    if ($State.layout.tree_inventory.Count -ne 15 -or $State.previews.Count -ne 212 -or
         ($actualEditable -join ',') -cne ($editable -join ',') -or $State.fields.backup_browse_enabled -ne $State.fields.backupEnabled -or $State.fields.autosave_browse_enabled -ne $State.fields.autosaveEnabled) {
-        [ordered]@{expected_pages=15;actual_pages=$State.layout.tree_inventory.Count;expected_fields=213;actual_fields=$State.previews.Count;
+        [ordered]@{expected_pages=15;actual_pages=$State.layout.tree_inventory.Count;expected_fields=212;actual_fields=$State.previews.Count;
             backup_enabled=$State.fields.backupEnabled;backup_browse_enabled=$State.fields.backup_browse_enabled;
             expected_editable=$editable;actual_editable=$actualEditable;previews=$State.previews} |
             ConvertTo-Json -Depth 30 | Set-Content -LiteralPath (Join-Path $outputPath 'readonly-inventory-failure.json') -Encoding utf8NoBOM
@@ -1246,7 +1246,7 @@ function Attempt-Readonly([string] $Id, [int] $Tag, [string] $Label, [string] $O
     $null=Request 'IO' $resolved.id '!Type:BLOCKED'
     $state=Wait-State {param($s) $s.preference_chars -ge ($before+7)}
     Check-Readonly $state
-    if (($state.previews | ConvertTo-Json -Depth 5 -Compress) -cne $beforePreview) { throw 'Native readonly typing changed the complete 213-field UI snapshot.' }
+    if (($state.previews | ConvertTo-Json -Depth 5 -Compress) -cne $beforePreview) { throw 'Native readonly typing changed the complete 212-field UI snapshot.' }
     if (@($state.previews | Where-Object name -ceq $field.name)[0].value -cne $field.value) { throw 'Native typing edited a disabled unported preview field.' }
     return $state
 }
@@ -4237,7 +4237,7 @@ try {
     Same-Document $s $events
     if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $readonlyConfig) { throw 'Readonly native selection/scroll/type operations changed complete persisted option-store bytes.' }
     $s=Select-Page 0
-    $result.assertions += 'Complete stable-tag 15-page native tree and capability-gated 213 actual descriptor fields with the exact capability/Backup/Autosave-gated editable inventory including five Automation fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
+    $result.assertions += 'Complete stable-tag 15-page native tree and capability-gated 212 actual descriptor fields with the exact capability/Backup/Autosave-gated editable inventory including five Automation fields project independent bool/int/color/double/string sentinels; Audio/Colors/Advanced pages select and native-scroll, processed typing cannot edit values, unavailable models stay unavailable, and complete persisted config plus ASS/history remain unchanged; three readonly captures retained'
     $spinConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     Text 'findHistory' '7'; Click 'historyUp'
     $s = Wait-State {param($s) $s.fields.findHistory -ceq '8'}

@@ -158,7 +158,7 @@ $provider = if ($lsmasPath) {
 $config = @{
     App = @{ 'First Start' = $false; Auto = @{ Backup = $false; 'Check For Updates' = $false; 'Load Linked Files' = 0; Save = $false; 'Save on Every Change' = $false } }
     Audio = @{ Provider = $provider; Spectrum = $false; Display = @{ Skia = @{ Enabled = $false } }; Cache = @{ Type = 1 } }
-    Video = @{ Provider = $provider; 'Open Audio' = $true; 'Skia Tools' = @{ Enabled = $false } }
+    Video = @{ Provider = $provider; 'Open Audio' = $true }
 }
 $config | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $profile 'user/config.json') -Encoding utf8NoBOM
 

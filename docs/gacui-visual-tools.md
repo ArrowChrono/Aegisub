@@ -29,7 +29,7 @@ presentation and the visible enabled actual video host; existing shared modal
 command guards still apply. Tool selection itself does not require committing
 body/timing drafts. `video/tool/cross` remains unknown: None is not established
 as an equivalent wx crosshair tool. No default shortcuts or duplicate tool menus
-are introduced, and this does not extend Skia visual tools.
+are introduced.
 
 A tool change calls the existing `SetMode`/`Finish` transition. A legal unreleased
 preview is finalized as one history transaction before the new mode is selected;

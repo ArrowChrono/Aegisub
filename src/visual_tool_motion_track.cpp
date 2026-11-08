@@ -677,9 +677,6 @@ void VisualToolMotionTrack::DrawWith(VideoOverlayDrawContext& draw) {
 }
 
 void VisualToolMotionTrack::Draw() {
-	// The legacy GL pass calls Draw(); only the Skia overlay pass calls
-	// DrawOverlay(), and Skia is off by default. Leaving this empty made the ROI
-	// box invisible in every default configuration.
 	LegacyVideoOverlayDrawContext draw(gl, *gl_text);
 	DrawWith(draw);
 }

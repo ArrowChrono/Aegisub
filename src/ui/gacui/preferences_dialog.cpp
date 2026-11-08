@@ -169,7 +169,6 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(scriptResolutionWidthSpinner)
 	EXPOSE(scriptResolutionHeightSpinner)
 	EXPOSE(scriptResolutionMismatch)
-	EXPOSE(previewValue063)
 	EXPOSE(previewValue064)
 	EXPOSE(previewValue065)
 	EXPOSE(previewValue066)
@@ -754,7 +753,6 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"scriptResolutionWidthSpinner", layout->scriptResolutionWidthSpinner},
 			{"scriptResolutionHeightSpinner", layout->scriptResolutionHeightSpinner},
 			{"scriptResolutionMismatch", layout->scriptResolutionMismatch},
-			{"previewValue063", layout->previewValue063},
 			{"previewValue064", layout->previewValue064},
 			{"previewValue065", layout->previewValue065},
 			{"previewValue066", layout->previewValue066},

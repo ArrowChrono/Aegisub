@@ -1185,8 +1185,9 @@ class Fixture final : public INativeControllerListener {
 	std::string PreviewName(std::size_t index) {
 		if (std::string_view(PreferencesPlaceholderFields()[index].option_key) == "Colour/Subtitle/Syntax/Underline/Drawing Endpoint")
 			return "drawingEndpointUnderline";
-		auto const field = index < 115 ? index : index < 163 ? index + 2
-															 : index + 3;
+		auto const control_index = index < 63 ? index : index + 1;
+		auto const field = control_index < 115 ? control_index : control_index < 163 ? control_index + 2
+																 : control_index + 3;
 		switch (field) {
 			case 1: return "showToolbar";
 			case 2: return "saveUiState";
