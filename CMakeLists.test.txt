@@ -737,6 +737,7 @@ if(GTEST_FOUND)
         message(STATUS
             "gtest-run reuses ${_aegisub_test_production_source_count} Aegisub production objects")
     endif()
+    target_link_libraries(gtest-run PRIVATE ass::headers)
     target_link_libraries(gtest-run PRIVATE aegisub_standalone_cli)
     target_link_libraries(gtest-run PRIVATE aegisub_app_runtime aegisub_features libaegisub luajit CLI11::CLI11 "GTest::GTest" "Iconv::Iconv" pugixml::pugixml "ZLIB::ZLIB" "Boost::locale" aegisub_wx_host_dependencies)
     target_include_directories(gtest-run PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc")
