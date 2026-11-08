@@ -1222,6 +1222,10 @@ function Check-Readonly($State) {
         if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
     }
     $expected=@{'Audio/Display/Draw/Keyframes in Karaoke Mode'='true'; 'Colour/Subtitle/Syntax/Normal'='#112233 / A:0'; 'Colour/Visual Tools/Shaded Area Alpha'='0.375'; 'Player/Audio/OSS/Device'='preview-cache'}
+    if($script:restoredEditorPalette) {
+        Assert-EditorPaletteDefaults -State $State
+        $expected['Colour/Subtitle/Syntax/Normal']=$script:editorPaletteDefaults['Colour/Subtitle/Syntax/Normal'][0]
+    }
     foreach ($key in $expected.Keys) {
         $field=@($State.previews | Where-Object key -ceq $key)
         if ($field.Count -ne 1 -or $field[0].value -cne $expected[$key]) { throw 'Readonly preview does not project the independent unported bool/int/color/double/string literal.' }
