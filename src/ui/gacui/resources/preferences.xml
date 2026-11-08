@@ -57,6 +57,7 @@ prop UndoLevels : string = "" {}
 prop EditorPreferredHeight : string = "" {}
 prop MarginSpinStep : string = "" {}
 prop FastJumpStep : string = "" {}
+prop VisualCoordinateFontSize : string = "" {}
 prop VisualRotateStep : string = "" {}
 prop VisualRotateLargeStep : string = "" {}
 prop VisualScaleStep : string = "" {}
@@ -1272,16 +1273,13 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel065" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Coordinate font size")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel065" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Coordinate font size")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue065" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 64 ? self.PreviewValues[64] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue065" Text-bind="self.VisualCoordinateFontSize" Minimum="6" Maximum="72" DefaultValue="12" StepValue="1">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualCoordinateFontSize != previewValue065.Text) { self.VisualCoordinateFontSize = previewValue065.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

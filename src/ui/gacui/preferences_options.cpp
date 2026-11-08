@@ -103,6 +103,7 @@ void InitializeGridColorDefaults() {
 }
 PreferencesOptions ReadPreferencesOptions() {
 	PreferencesOptions result;
+	result.visual_coordinate_font_size = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
 	for (std::size_t index = 0; index < visual_nudge_options.size(); ++index)
 		result.visual_nudge_steps[index] = OPT_GET(visual_nudge_options[index])->GetDouble();
 	result.show_toolbar = OPT_GET("App/Show Toolbar")->GetBool();
@@ -236,6 +237,7 @@ PreferencesOptions ReadPreferencesOptions() {
 	return result;
 }
 void ResetPreferencesOptions() {
+	OPT_SET("Tool/Visual/Coordinate Font Size")->Reset();
 	for (auto const *option : visual_nudge_options)
 		OPT_SET(option)->Reset();
 	OPT_SET("App/Show Toolbar")->Reset();
@@ -365,6 +367,8 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	if (OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt() != options.visual_coordinate_font_size)
+		OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(options.visual_coordinate_font_size);
 	for (std::size_t index = 0; index < visual_nudge_options.size(); ++index)
 		if (OPT_GET(visual_nudge_options[index])->GetDouble() != options.visual_nudge_steps[index])
 			OPT_SET(visual_nudge_options[index])->SetDouble(options.visual_nudge_steps[index]);

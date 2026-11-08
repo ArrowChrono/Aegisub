@@ -456,6 +456,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->previewValue085);
 	ConfigureNumericSpinner(*layout->marginSpinStep);
 	ConfigureNumericSpinner(*layout->fastJumpStepSpinner);
+	ConfigureNumericSpinner(*layout->previewValue065);
 	for (auto *spinner : {layout->previewValue070, layout->previewValue071, layout->previewValue072,
 						  layout->previewValue073, layout->previewValue074, layout->previewValue075})
 		ConfigureNumericSpinner(*spinner);
@@ -789,6 +790,9 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"fastJumpStep", layout->fastJumpStepSpinner->GetTextEditor()},
 			{"fastJumpUp", layout->fastJumpStepSpinner->GetIncreaseButton()},
 			{"fastJumpDown", layout->fastJumpStepSpinner->GetDecreaseButton()},
+			{"visualCoordinateFontSize", layout->previewValue065->GetTextEditor()},
+			{"visualCoordinateFontSizeUp", layout->previewValue065->GetIncreaseButton()},
+			{"visualCoordinateFontSizeDown", layout->previewValue065->GetDecreaseButton()},
 			{"visualRotateStep", layout->previewValue070->GetTextEditor()},
 			{"visualRotateLargeStep", layout->previewValue071->GetTextEditor()},
 			{"visualScaleStep", layout->previewValue072->GetTextEditor()},
@@ -1006,6 +1010,7 @@ PreferencesDialog::PreferencesDraft PreferencesDialog::CaptureDraft() const {
 }
 void PreferencesDialog::CaptureVisualToolsDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	CaptureInteger(state, DraftPage::VisualTools, DraftField::VisualCoordinateFontSize, *layout->previewValue065, layout->GetVisualCoordinateFontSize(), Tr("Coordinate font size"), state.options.visual_coordinate_font_size);
 	std::array spinners{layout->previewValue070, layout->previewValue071, layout->previewValue072,
 						layout->previewValue073, layout->previewValue074, layout->previewValue075};
 	std::array fields{DraftField::VisualRotateStep, DraftField::VisualRotateLargeStep, DraftField::VisualScaleStep,
@@ -1650,6 +1655,7 @@ void PreferencesDialog::Load() {
 	layout->SetEditorPreferredHeight(itow(baseline.editor_preferred_height));
 	layout->SetMarginSpinStep(itow(baseline.margin_spin_step));
 	layout->SetFastJumpStep(itow(baseline.fast_jump_step));
+	layout->SetVisualCoordinateFontSize(itow(baseline.visual_coordinate_font_size));
 	std::array visual_nudge_spinners{layout->previewValue070, layout->previewValue071, layout->previewValue072,
 									 layout->previewValue073, layout->previewValue074, layout->previewValue075};
 	for (std::size_t index = 0; index < visual_nudge_spinners.size(); ++index) {

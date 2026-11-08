@@ -3,7 +3,8 @@
 当前能力和阶段计划只在[移植清单](../../docs/gacui-visual-tools-next.md)维护；
 transform 版本、运行、失败和性能例外在[收敛证据](../../docs/shared-visual-transform-port.md)维护，
 离散命令的验证在[命令移植验收](../../docs/gacui-visual-commands.md)维护，
-文字契约和验证在[文字基础验收](../../docs/gacui-visual-text.md)维护。
+文字契约和验证在[文字基础验收](../../docs/gacui-visual-text.md)维护，
+Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/gacui-visual-cross.md)维护。
 本页保存后续工具仍适用的设计与诊断经验，不以历史通过代替新消费者验收。
 
 ## 共享什么，宿主保留什么
@@ -23,11 +24,16 @@ transform 版本、运行、失败和性能例外在[收敛证据](../../docs/sh
   Commit 尾部。
 - Gac 文字 renderer 由 surface 拥有，专用文字 adapter 只借用；CPU 测量不接触 GL，
   GPU mask 在所属 context 释放前销毁。逻辑字号／advance 与实际 DPI 栅格尺寸分离，
-  overhang 和 outline 不改变测量契约。Cross、Shear、Measure 仍需实际消费者接入，
+  overhang 和 outline 不改变测量契约。Cross 已接入实际消费者；Shear、Measure 仍需接入，
   已有求解器、枚举、图标和文字基础均不证明工具 UI 已移植。
 - 模拟 `WM_DPICHANGED` 只证明 native 转换收到通知；新建 D2D canvas 从实际 OS
   查询 DPI。模拟绘制测试需在布局完成后单次设置所属 target 的 DPI，并持续检查
   target 身份、实际 DPI 和 logical allocation；不能把 message 参数当实际栅格比例。
+- Cross 的精度策略由实际逻辑视频宽度与脚本宽度比较决定；不是统一三位小数。
+  label 和 ASS 写回共享该规则，Shift 只镜像 label。测试需显式建立自己的 viewport，
+  不继承前一 DPI／zoom 场景的比例；量测使用实际逻辑 allocation 与设备 extent。
+- 字幕历史恢复会重建 controller；悬停状态属于宿主输入，重放时必须降为无按键
+  Move，不能重放 DoubleClick。播放可继续发布 Cross 的非编辑反馈，编辑仍受门控。
 
 ## GL 状态契约先于删调用
 
@@ -74,6 +80,16 @@ transform 版本、运行、失败和性能例外在[收敛证据](../../docs/sh
 - Scene 与 Swap 的 VSync 等待点可换相。保留全部样本并按相位辅助分析，不能挑快相通过；
   同相仍需两端对照。温度、低 GPU 利用率或等待位置不证明 CPU 频率／cache 根因，
   缺硬件计数时只报告观察。未插桩区间的静默也不能直接命名为某个 listener 或线程抢占。
+- wx Cross 不捕获鼠标，不能沿用 XY 按住交互的性能驱动假设。live Draw 的计时应包括
+  preparation、Draw 和 Finish；snapshot Draw 不是该路径。wx MSW 会过滤同屏幕坐标
+  的重复 motion；显式 Leave 后发送同坐标 motion 可能无法恢复 hover。保留 native
+  边界收据并发送实际不同位置的移动，不用 capture 或全局鼠标位移规避工具契约。
+- 不同位置的 native motion 仍曾无法恢复 Cross hover，不能把重复消息过滤当作完整
+  根因。可用已观测的合成 wx motion 独立测量真实 Draw／Frame，但须明确输入边界，
+  不能借此宣布 native hover 投递通过。
+- WPF 位图辅助代码可能延迟初始化 PresentationCore 并改变驱动进程 DPI 默认值。
+  线程 DPI lease 若先保存了继承上下文，退出恢复时可能不再等于进入前上下文。
+  应先初始化辅助框架再获取 lease；应用正常退出、计时有效和驱动完整退出是不同结论。
 
 ## 输入、验收与收敛
 

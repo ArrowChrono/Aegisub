@@ -472,11 +472,12 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/play/line", [this] {
 			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, Tr("Play Applied Line"));
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserStop); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
-		for (auto const& [name, tool] : {std::pair{"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}})
-			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Drag ? Tr("Drag") : tool == VideoVisualTool::RectClip ? Tr("Clip")
-																																																					   : tool == VideoVisualTool::RotateZ    ? Tr("Rotate Z")
-																																																					   : tool == VideoVisualTool::RotateXY   ? Tr("Rotate XY")
-																																																															 : Tr("Scale"));
+		for (auto const& [name, tool] : {std::pair{"video/tool/cross", VideoVisualTool::Cross}, {"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}})
+			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Cross ? Tr("Standard") : tool == VideoVisualTool::Drag   ? Tr("Drag")
+																																																							: tool == VideoVisualTool::RectClip ? Tr("Clip")
+																																																							: tool == VideoVisualTool::RotateZ  ? Tr("Rotate Z")
+																																																							: tool == VideoVisualTool::RotateXY ? Tr("Rotate XY")
+																																																																: Tr("Scale"));
 		for (bool large : {false, true}) {
 			auto const bind_nudge = [this, large](char const *direction, Vector2D delta, vl::WString const& caption) {
 				auto name = std::string("video/tool/nudge/") + direction + (large ? "/large" : "");

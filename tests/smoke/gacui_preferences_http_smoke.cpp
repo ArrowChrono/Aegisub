@@ -1522,6 +1522,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << ']';
 		auto sentinel_color = OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor();
+		output << R"(,"visual_coordinate_font_size":)" << options.visual_coordinate_font_size;
 		output << R"(,"visual_nudge_steps":[)";
 		for (std::size_t index = 0; index < options.visual_nudge_steps.size(); ++index) {
 			if (index)
@@ -2393,6 +2394,14 @@ class Fixture final : public INativeControllerListener {
 				output << R"("fast_jump_step":{"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
 					   << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
 					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"default":)" << numeric->GetDefaultValue()
+					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
+			}
+			{
+				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue065"));
+				Require(numeric && numeric->GetRelatedControlHost() == preferences->GetWindow(), "Coordinate font must expose the actual hosted NumericSpinner");
+				output << R"("visual_coordinate_font_size":{"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
+					   << R"(,"enabled":)" << numeric->GetEnabled() << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
+					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"places":)" << numeric->GetDecimalPlaces() << R"(,"default":)" << numeric->GetDefaultValue()
 					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << "},";
 			}
 			output << R"("visual_nudge":[)";

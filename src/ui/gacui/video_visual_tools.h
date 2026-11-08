@@ -6,6 +6,7 @@
 #include <libaegisub/signal.h>
 
 #include <cstdint>
+#include <array>
 #include <chrono>
 #include <memory>
 #include <vector>
@@ -27,7 +28,11 @@ enum class VideoVisualTool { None,
 							 RectClip,
 							 RotateZ,
 							 RotateXY,
-							 Scale };
+							 Scale,
+							 Cross };
+inline constexpr std::array VideoVisualToolbarModes{
+	VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RectClip,
+	VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale};
 
 struct VideoVisualInteractionSnapshot {
 	bool controller_interacting = false;
@@ -45,6 +50,7 @@ class VideoVisualTools final {
 	std::vector<int> line_ids;
 	VisualToolPresentation presentation;
 	visual_edit::Viewport viewport;
+	std::optional<visual_edit::PointerInput> cross_hover;
 	int frame_number = -1;
 	std::shared_ptr<const VisualToolRenderSnapshot> displayed;
 	std::shared_ptr<const VisualToolRenderSnapshot> pending;

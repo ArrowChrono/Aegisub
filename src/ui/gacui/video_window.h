@@ -22,6 +22,7 @@ class SubtitleDocument;
 class SingleChoiceDialog;
 class SceneChangeProgressDialog;
 class VideoJumpDialog;
+class VideoBlankCursor;
 class CompositedVideoSurface;
 struct CompositedVideoSurfaceSnapshot;
 struct CompositedVideoDeliveryEvent;
@@ -126,6 +127,9 @@ class VideoWindow {
 	VideoAspectMode aspect_mode = VideoAspectMode::Default;
 	std::uint64_t aspect_generation = 0;
 	std::optional<vl::presentation::Point> mouse_position;
+	std::unique_ptr<VideoBlankCursor> blank_cursor;
+	bool visual_pointer_inside = false;
+	void RefreshVisualCursor();
 	std::optional<vl::presentation::Point> pan_drag_position;
 	std::function<bool(std::string const&)> execute_context_command;
 	std::function<bool(std::string_view)> query_context_command;

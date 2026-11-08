@@ -47,6 +47,13 @@
 #include <stdexcept>
 
 namespace aegisub::gacui {
+class VideoBlankCursor final {
+	vl::presentation::windows::WindowsCursor cursor{static_cast<HCURSOR>(nullptr)};
+
+	public:
+	vl::presentation::INativeCursor *Get() { return &cursor; }
+};
+
 namespace {
 
 using namespace vl::presentation;
@@ -210,7 +217,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		for (auto *control : std::array<GuiControl *, 10>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles, panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom})
 			InstallTooltip(control, control->GetTooltipControl());
 		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100)};
-		auto const visual_text = std::array{_("None"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos"), _("Normalize X scale to 100%"), _("Normalize Y scale to 100%")};
+		auto const visual_text = std::array{_("Standard"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos"), _("Normalize X scale to 100%"), _("Normalize Y scale to 100%")};
 		for (std::size_t i = 0; i < visual_images.size(); ++i) {
 			SetBitmapImage(*panel.visual_images[i], visual_images[i], 16);
 			panel.visual_labels[i]->SetText(ToGac(visual_text[i]));
@@ -221,7 +228,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			Listen(button->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {
 				RunAction([this, i] {
 					if (i < this->panel.visual_tools.size())
-						SetVisualTool(static_cast<VideoVisualTool>(i));
+						SetVisualTool(VideoVisualToolbarModes[i]);
 					else if (i == 6)
 						ToggleVisualMove();
 					else
@@ -362,6 +369,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	dpi_listener = std::make_unique<DpiListener>(window, *this);
 	color_zoom = std::make_unique<VideoColorZoom>(this->report_error);
 	context_menu = std::make_unique<VideoContextMenu>();
+	Listen(context_menu->GetMenu()->WindowOpened, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshVisualCursor(); });
+	Listen(context_menu->GetMenu()->WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshVisualCursor(); });
 	auto items = context_menu->GetButtons();
 	for (std::size_t index = 0; index < items.size(); ++index) {
 		std::string name = ContextCommandNames[index];
@@ -413,12 +422,18 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	Listen(display->GetEventReceiver()->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		RunAction([this] { FinishVisualInteraction(); });
 	});
+	Listen(display->GetEventReceiver()->mouseEnter, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		visual_pointer_inside = true;
+		RefreshVisualCursor();
+	});
 	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		mouse_position = Point(args.x, args.y);
+		visual_pointer_inside = true;
 		if (args.button == NativeMouseButton::Middle && !args.handled && !color_pick &&
 			Snapshot().loaded && !Snapshot().opening && !IsDialogOpen() && !choice_reply) {
 			FinishVisualInteraction();
 			pan_drag_position = Point(args.x, args.y);
+			RefreshVisualCursor();
 			this->window->GetGraphicsHost()->SetFocus(display);
 			args.handled = true;
 			return;
@@ -449,6 +464,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	});
 	Listen(display->GetEventReceiver()->mouseMove, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
 		mouse_position = Point(args.x, args.y);
+		visual_pointer_inside = true;
+		RefreshVisualCursor();
 		if (pan_drag_position) {
 			auto native = this->window->GetNativeWindow();
 			if (!args.middle || !native || !native->IsCapturing() || Snapshot().opening || IsDialogOpen() || color_pick)
@@ -484,6 +501,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	Listen(display->GetEventReceiver()->verticalWheel, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { HandleWheel(args, false); });
 	Listen(display->GetEventReceiver()->horizontalWheel, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) { HandleWheel(args, true); });
 	Listen(display->GetEventReceiver()->mouseLeave, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		visual_pointer_inside = false;
+		RefreshVisualCursor();
 		if (auto native = this->window->GetNativeWindow(); !native || !native->IsCapturing())
 			EndPanDrag();
 		if (color_pick)
@@ -549,6 +568,8 @@ VideoWindow::~VideoWindow() {
 	ClearSeekFocus();
 	RunAction([this] { FinishVisualInteraction(); });
 	visual_tools.reset();
+	visual_pointer_inside = false;
+	RefreshVisualCursor();
 	scenechange_activation.Deactivate();
 	scenechange_dialog.reset();
 	EndPanDrag();
@@ -574,6 +595,8 @@ void VideoWindow::RebindWindow(GuiWindow& owner) {
 	context_menu->GetMenu()->Hide();
 	if (window == &owner)
 		return;
+	visual_pointer_inside = false;
+	RefreshVisualCursor();
 	CancelJump();
 	DismissChoice();
 	auto next_repaint = std::make_unique<ResizeRepaint>(owner, report_error);
@@ -642,6 +665,24 @@ void VideoWindow::EndPanDrag() {
 	pan_drag_position.reset();
 	if (auto native = window->GetNativeWindow(); native && native->IsCapturing())
 		native->ReleaseCapture();
+	RefreshVisualCursor();
+}
+
+void VideoWindow::RefreshVisualCursor() {
+	auto *resources = GetCurrentController()->ResourceService();
+	INativeCursor *cursor = nullptr;
+	if (color_pick)
+		cursor = resources->GetSystemCursor(INativeCursor::Cross);
+	else if (GetVisualTool() == VideoVisualTool::Cross && visual_pointer_inside && Snapshot().loaded &&
+			 !Snapshot().opening && !pan_drag_position && !IsDialogOpen() && (!context_menu || !context_menu->GetMenu()->GetOpening())) {
+		if (!blank_cursor)
+			blank_cursor = std::make_unique<VideoBlankCursor>();
+		cursor = blank_cursor->Get();
+	}
+	display->SetAssociatedCursor(cursor);
+	if (auto native = window->GetNativeWindow())
+		if (visual_pointer_inside || (blank_cursor && native->GetWindowCursor() == blank_cursor->Get()))
+			native->SetWindowCursor(cursor ? cursor : resources->GetDefaultSystemCursor());
 }
 
 void VideoWindow::HandleWheel(GuiMouseEventArgs& args, bool horizontal) {
@@ -956,6 +997,7 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 	}
 	if (!state.loaded || state.opening)
 		EndPanDrag();
+	RefreshVisualCursor();
 	if (aspect_dialog && (!state.loaded || state.opening || state.source_generation != aspect_generation))
 		aspect_dialog->Cancel();
 
@@ -1297,7 +1339,7 @@ bool VideoWindow::BeginColorPick(VideoColorPickCallback on_result) {
 	FinishColorPick({});
 	color_pick = std::move(on_result);
 	color_pick_generation = state.source_generation;
-	display->SetAssociatedCursor(GetCurrentController()->ResourceService()->GetSystemCursor(INativeCursor::Cross));
+	RefreshVisualCursor();
 	// The escape hatch belongs to the pane, so the pane keeps the keyboard.
 	this->window->GetGraphicsHost()->SetFocus(display);
 	// Read the magnifier's cache now rather than under the first mouse move, so the
@@ -1314,7 +1356,7 @@ void VideoWindow::FinishColorPick(VideoColorPickResult const& result) {
 	if (!color_pick)
 		return;
 	auto callback = std::move(color_pick);
-	display->SetAssociatedCursor(nullptr);
+	RefreshVisualCursor();
 	color_zoom->Hide();
 	color_zoom_target.reset();
 	color_zoom_frame.reset();

@@ -5366,17 +5366,22 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	map.emplace("video/tool/rotate/xy", agi::hotkey::Combo("GacUI", "video/tool/rotate/xy", "F10"));
 	map.emplace("video/tool/scale", agi::hotkey::Combo("GacUI", "video/tool/scale", "F9"));
 	hotkeys->SetHotkeyMap(map);
-	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
 		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled, "Visual command is missing or enabled without video");
-	Require(!Commands().QueryCommand("video/tool/cross").exists && !Commands().Execute("video/tool/cross"), "Cross acquired an unproven None mapping");
 	OpenVideo(deadline);
 	WorkspaceLayout *layout = nullptr;
 	for (GuiControl *control = Commands().GetViewMenuButton(); control && !layout; control = control->GetParent())
 		layout = dynamic_cast<WorkspaceLayout *>(control);
 	Require(layout, "Visual command fixture has no actual XML owner");
 	auto const panel = layout->GetVideoPanelView();
+	auto tool_button = [&](VideoVisualTool mode) {
+		auto const found = std::ranges::find(VideoVisualToolbarModes, mode);
+		Require(found != VideoVisualToolbarModes.end(), "The requested visual tool has no toolbar identity");
+		return panel.visual_tools.at(static_cast<std::size_t>(found - VideoVisualToolbarModes.begin()));
+	};
 	auto verify = [&](VideoVisualTool mode) {
-		Require(Video().GetVisualTool() == mode && panel.visual_tools.at(static_cast<std::size_t>(mode))->GetSelected() &&
+		Require(Video().GetVisualTool() == mode && tool_button(mode)->GetSelected() &&
+					Commands().QueryCommand("video/tool/cross").checked == (mode == VideoVisualTool::Cross) &&
 					Commands().QueryCommand("video/tool/drag").checked == (mode == VideoVisualTool::Drag) &&
 					Commands().QueryCommand("video/tool/clip").checked == (mode == VideoVisualTool::RectClip) &&
 					Commands().QueryCommand("video/tool/rotate/z").checked == (mode == VideoVisualTool::RotateZ) &&
@@ -5386,13 +5391,16 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	};
 	window->ForceCalculateSizeImmediately();
 	vl::vint previous_bottom = 0;
-	for (auto mode : {VideoVisualTool::None, VideoVisualTool::Drag, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::RectClip}) {
-		auto const bounds = panel.visual_tools.at(static_cast<std::size_t>(mode))->GetBoundsComposition()->GetGlobalBounds();
+	for (auto mode : {VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::RectClip}) {
+		auto const bounds = tool_button(mode)->GetBoundsComposition()->GetGlobalBounds();
 		Require(bounds.Height() > 0 && bounds.y1 >= previous_bottom, "The actual XML rail does not preserve the supported wx tool order");
 		previous_bottom = bounds.y2;
 	}
 	Draft();
 	auto const draft_state = State();
+	HelpClick(*window, tool_button(VideoVisualTool::Cross), deadline);
+	verify(VideoVisualTool::Cross);
+	CheckDraft(draft_state);
 	Key(L"!KeyPress:F6");
 	verify(VideoVisualTool::Drag);
 	CheckDraft(draft_state);
@@ -5402,7 +5410,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Key(L"!KeyPress:F10");
 	verify(VideoVisualTool::RotateXY);
 	CheckDraft(draft_state);
-	HelpClick(*window, panel.visual_tools.at(static_cast<std::size_t>(VideoVisualTool::RotateXY)), deadline);
+	HelpClick(*window, tool_button(VideoVisualTool::RotateXY), deadline);
 	verify(VideoVisualTool::RotateXY);
 	CheckDraft(draft_state);
 	Key(L"!KeyPress:F9");
@@ -5412,7 +5420,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	verify(VideoVisualTool::RectClip);
 	CheckDraft(draft_state);
 	HttpCommand("app/display/subs");
-	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Hidden video permitted visual tool selection");
 	verify(VideoVisualTool::RectClip);
 	HttpCommand("app/display/video_subs");
@@ -5420,7 +5428,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	auto *modal = Editor().GetPasteOverDialog();
 	Require(modal && modal->IsOpen() && !Commands().QueryCommand("video/tool/drag").enabled && Commands().Execute("video/tool/drag"),
 			"Visual command bypassed its editor modal authority");
-	for (auto const *name : {"video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
+	for (auto const *name : {"video/tool/cross", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Transform command bypassed its editor modal authority");
 	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
 	DrainClose(*modal->GetWindow());
@@ -5601,7 +5609,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HttpCommand("video/open");
 	open_gate->WaitEntered(deadline);
 	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
-	for (auto const *name : {"video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name) && Video().GetVisualTool() == VideoVisualTool::Drag,
 				"Visual command bypassed the actual pending-source owner");
 	HttpCommand("gacui/video/cancel-open");
@@ -5612,7 +5620,8 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	hotkeys->SetHotkeyMap(defaults->GetHotkeyMap());
 	Require(hotkeys->ScanExact("Visual Rotate Z", "Right") == "video/tool/nudge/right" &&
 				hotkeys->ScanExact("Visual Rotate Z", "Alt-Up") == "video/tool/nudge/up/large" &&
-				hotkeys->ScanExact("Visual Scale", "Right") == "video/tool/nudge/right",
+				hotkeys->ScanExact("Visual Scale", "Right") == "video/tool/nudge/right" &&
+				hotkeys->ScanExact("Video", "A") == "video/tool/cross",
 			"The shipped visual keyboard contexts do not own the expected plain and large steps");
 	auto const rotate_step = OPT_GET("Tool/Visual/Nudge/Rotate Step")->GetDouble();
 	auto const origin_large = OPT_GET("Tool/Visual/Nudge/Origin Step Large")->GetDouble();
@@ -5647,6 +5656,56 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 					Commands().KeyboardContext() == Video().VisualToolKeyboardContext(),
 				"Real display input did not retain the selected tool's keyboard context");
 	};
+	HttpCommand("video/tool/drag");
+	command_done();
+	focus_video();
+	auto const cross_state = State();
+	Key(L"!KeyPress:A");
+	verify(VideoVisualTool::Cross);
+	command_done();
+	Require(State() == cross_state && Commands().KeyboardContext() == "Video" && !Video().DebugVisualInteractionPending(),
+			"The default A shortcut did not select Cross without altering document or history");
+	auto const hover_revision = document.Revision();
+	HttpInput(*window, L"!MouseMove:", display, Point(30, 22));
+	command_done();
+	auto const docked_cross = Video().DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+	Require(docked_cross && !docked_cross->HitTest(Vector2D(30, 22)) && document.Revision() == hover_revision,
+			"The docked Cross native hover did not draw its non-draggable snapshot");
+	auto *cross_cursor = display->GetAssociatedCursor();
+	Require(cross_cursor && !cross_cursor->IsSystemCursor() && window->GetNativeWindow()->GetWindowCursor() == cross_cursor,
+			"The docked Cross did not own its actual native hidden cursor");
+	HttpCommand("video/tool/drag");
+	verify(VideoVisualTool::Drag);
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	Key(L"!KeyPress:A");
+	verify(VideoVisualTool::Drag);
+	Require(document.Revision() == hover_revision, "The physical A key in body focus executed a geometry edit");
+	HttpCommand("video/detach");
+	auto *cross_detached = workspace->GetDetachedVideoWindow();
+	Require(cross_detached && cross_detached->GetOpening(), "Cross did not acquire its real detached native owner");
+	HttpInput(*cross_detached, L"!LeftClick:", display, Point(25, 21));
+	HttpInput(*cross_detached, L"!KeyPress:A");
+	verify(VideoVisualTool::Cross);
+	HttpInput(*cross_detached, L"!MouseMove:", display, Point(31, 27));
+	command_done();
+	auto const detached_cross = Video().DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+	Require(detached_cross && detached_cross != docked_cross && !detached_cross->HitTest(Vector2D(31, 27)) &&
+				!cross_detached->GetNativeWindow()->IsCapturing() && State() == cross_state,
+			"Detached Cross reused stale owner geometry, captured a hover or changed the document");
+	Require(display->GetAssociatedCursor() == cross_cursor && cross_detached->GetNativeWindow()->GetWindowCursor() == cross_cursor &&
+				window->GetNativeWindow()->GetWindowCursor() != cross_cursor,
+			"Cross hidden cursor did not transfer exclusively to its detached native owner");
+	Require(Video().BeginColorPick([](VideoColorPickResult const&) {}), "Cross color-pick fixture did not arm its owning interaction");
+	Require(display->GetAssociatedCursor() == GetCurrentController()->ResourceService()->GetSystemCursor(INativeCursor::Cross),
+			"Cross hidden cursor overrode the color-pick owner's cursor");
+	Video().CancelColorPick();
+	Require(display->GetAssociatedCursor() == cross_cursor && cross_detached->GetNativeWindow()->GetWindowCursor() == cross_cursor,
+			"Color-pick cancellation did not restore the current Cross cursor owner");
+	HttpCommand("video/tool/scale");
+	verify(VideoVisualTool::Scale);
+	Require(display->GetAssociatedCursor() == nullptr, "Leaving Cross retained its hidden cursor on the real display");
+	HttpCommand("video/detach");
+	Pass("SmallCommandsCrossStandardAndDefaultKeyUseOwnedVideoFocus");
 	auto const keyboard_baseline = LR"({\alpha&HFF&\pos(16,16)\org(12,14)\frz30\fscx100\fscy100}keyboard command)";
 	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
 	Key(L"!KeyPress:Ctrl+A");

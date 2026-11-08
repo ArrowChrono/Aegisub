@@ -377,6 +377,48 @@ void ExpectedAutosave(json::UnknownElement& tree, bool enabled, std::int64_t int
 	static_cast<json::Object&>(paths)["Save"] = path;
 }
 
+constexpr std::array coordinate_font_phases{
+	"CoordinateFontApply", "CoordinateFontReopenAndReset", "CoordinateFontRestoredReopen"};
+
+void CoordinateFontState(std::int64_t expected) {
+	Require(ReadPreferencesOptions().visual_coordinate_font_size == expected, "Coordinate font draft projection differs from independent literal");
+	Require(OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt() == expected, "Coordinate font actual option differs from independent literal");
+	Require(OPT_GET("Tool/Visual/Autohide")->GetBool(), "Read-only visual Autohide preference changed");
+}
+
+void CoordinateFontPhase(fs::path const& artifacts, fs::path const& config, std::string const& phase) {
+	if (phase == "CoordinateFontApply") {
+		Require(ReadPreferencesOptions().visual_coordinate_font_size == 12, "Coordinate font default differs from wx default");
+		OPT_SET("Tool/Visual/Autohide")->SetBool(true);
+		config::opt->Flush();
+		auto baseline = Read(config);
+		Write(artifacts / "coordinate-font-baseline-config.json", baseline);
+		auto pending = ReadPreferencesOptions();
+		pending.visual_coordinate_font_size = 26;
+		CoordinateFontState(12);
+		Require(Canonical(Read(config)) == Canonical(baseline), "Coordinate font draft changed persisted settings before Apply");
+		WritePreferencesOptions(pending);
+		CoordinateFontState(26);
+		auto& tool = static_cast<json::Object&>(static_cast<json::Object&>(baseline)["Tool"]);
+		static_cast<json::Object&>(tool["Visual"])["Coordinate Font Size"] = std::int64_t{26};
+		Require(Canonical(Read(config)) == Canonical(baseline), "Coordinate font Apply changed settings outside its editable key");
+		Write(artifacts / "coordinate-font-applied-config.json", Read(config));
+	}
+	else if (phase == "CoordinateFontReopenAndReset") {
+		CoordinateFontState(26);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "coordinate-font-applied-config.json")), "Coordinate font fresh process did not retain complete applied settings");
+		ResetPreferencesOptions();
+		CoordinateFontState(12);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "coordinate-font-baseline-config.json")), "Coordinate font Restore changed unrelated settings");
+		Write(artifacts / "coordinate-font-restored-config.json", Read(config));
+	}
+	else {
+		Require(phase == "CoordinateFontRestoredReopen", "Unknown coordinate font process phase");
+		CoordinateFontState(12);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "coordinate-font-baseline-config.json")), "Coordinate font fresh process did not retain restored defaults");
+	}
+}
+
 constexpr std::array visual_nudge_phases{
 	"VisualNudgeApply", "VisualNudgeReopenAndReset", "VisualNudgeRestoredReopen"};
 constexpr std::array visual_nudge_keys{
@@ -469,8 +511,10 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	if (!phase.starts_with("GridColor") || !phase.ends_with("Seed"))
 		InitializeGridColorDefaults();
 
-	if (phase.starts_with("GridColor") || phase.starts_with("EditorColor") || phase.starts_with("VisualNudge")) {
-		if (phase.starts_with("VisualNudge"))
+	if (phase.starts_with("GridColor") || phase.starts_with("EditorColor") || phase.starts_with("VisualNudge") || phase.starts_with("CoordinateFont")) {
+		if (phase.starts_with("CoordinateFont"))
+			CoordinateFontPhase(artifacts, config, phase);
+		else if (phase.starts_with("VisualNudge"))
 			VisualNudgePhase(artifacts, config, phase);
 		else if (phase.starts_with("EditorColor"))
 			EditorColorPhase(artifacts, config, phase);
@@ -883,7 +927,7 @@ void Child(fs::path const& artifacts, std::string const& phase, DWORD timeout_ms
 
 int main(int argc, char **argv) {
 	if (argc != 2 && argc != 3 && argc != 4) {
-		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--visual-nudge | --editor-colors | --grid-colors | --dictionary | --editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
+		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--coordinate-font | --visual-nudge | --editor-colors | --grid-colors | --dictionary | --editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
 		return 2;
 	}
 	fs::path artifacts;
@@ -907,11 +951,12 @@ int main(int argc, char **argv) {
 		if (argc == 4) {
 			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
 			std::string const requested = argv[3];
-			Require(std::ranges::find(visual_nudge_phases, requested) != visual_nudge_phases.end() || std::ranges::find(editor_color_phases, requested) != editor_color_phases.end() || std::ranges::find(grid_color_phases, requested) != grid_color_phases.end() || requested == "dictionary-apply" || requested == "dictionary-reset" || requested == "dictionary-verify" || requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
+			Require(std::ranges::find(coordinate_font_phases, requested) != coordinate_font_phases.end() || std::ranges::find(visual_nudge_phases, requested) != visual_nudge_phases.end() || std::ranges::find(editor_color_phases, requested) != editor_color_phases.end() || std::ranges::find(grid_color_phases, requested) != grid_color_phases.end() || requested == "dictionary-apply" || requested == "dictionary-reset" || requested == "dictionary-verify" || requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
 			phase = requested;
 			Phase(artifacts, phase);
 		}
 		else {
+			bool const coordinate_font = argc == 3 && std::string(argv[2]) == "--coordinate-font";
 			bool const visual_nudge = argc == 3 && std::string(argv[2]) == "--visual-nudge";
 			bool const editor_colors = argc == 3 && std::string(argv[2]) == "--editor-colors";
 			bool const grid_colors = argc == 3 && std::string(argv[2]) == "--grid-colors";
@@ -923,7 +968,7 @@ int main(int argc, char **argv) {
 			bool const dictionary = argc == 3 && std::string(argv[2]) == "--dictionary";
 			bool const editor_height = argc == 3 && std::string(argv[2]) == "--editor-height";
 			bool const linked = argc == 3 && std::string(argv[2]) == "--linked-media";
-			Require(argc == 2 || visual_nudge || editor_colors || grid_colors || dictionary || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
+			Require(argc == 2 || coordinate_font || visual_nudge || editor_colors || grid_colors || dictionary || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
 			auto const root = artifacts;
 			fs::create_directories(root);
 			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
@@ -935,28 +980,30 @@ int main(int argc, char **argv) {
 			latest["run_directory"] = name;
 			Write(root / "latest-run.json", latest);
 			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
-			if (visual_nudge) {
+			if (visual_nudge || coordinate_font) {
+				auto const& phases = coordinate_font ? coordinate_font_phases : visual_nudge_phases;
+				std::string const name = coordinate_font ? "Coordinate font" : "Visual Nudge";
 				auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 				json::Array cases;
-				for (auto const *child_phase : visual_nudge_phases) {
+				for (auto const *child_phase : phases) {
 					phase = child_phase;
 					auto const remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-					Require(remaining > 0, "Visual Nudge restart workflow exceeded its non-resetting total deadline");
+					Require(remaining > 0, (name + " restart workflow exceeded its non-resetting total deadline").c_str());
 					Child(artifacts, phase, static_cast<DWORD>(std::min<std::int64_t>(remaining, 30000)));
 					auto const child = Read(artifacts / (phase + "-result.json"));
 					auto const& child_result = static_cast<json::Object const&>(child);
 					Require(static_cast<std::string const&>(child_result.at("status")) == "passed" &&
 								static_cast<std::string const&>(child_result.at("phase")) == phase &&
 								!static_cast<bool>(child_result.at("gui_created")),
-							"Visual Nudge process result does not identify its successful headless phase");
+							(name + " process result does not identify its successful headless phase").c_str());
 					cases.emplace_back(phase);
 				}
-				Require(std::chrono::steady_clock::now() < deadline, "Visual Nudge restart workflow exceeded its total deadline during result validation");
+				Require(std::chrono::steady_clock::now() < deadline, (name + " restart workflow exceeded its total deadline during result validation").c_str());
 				json::Object result;
 				result["status"] = "passed";
-				result["scenario"] = "headless-preferences-visual-nudge-persistence";
+				result["scenario"] = coordinate_font ? "headless-preferences-coordinate-font-persistence" : "headless-preferences-visual-nudge-persistence";
 				result["case_ids"] = std::move(cases);
-				result["fresh_processes"] = static_cast<int64_t>(visual_nudge_phases.size());
+				result["fresh_processes"] = static_cast<int64_t>(phases.size());
 				result["total_timeout_seconds"] = int64_t{60};
 				result["gui_created"] = false;
 				result["gui_consumer_acceptance"] = false;

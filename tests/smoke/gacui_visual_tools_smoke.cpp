@@ -15,6 +15,7 @@
 #include "ui/gacui/video_window.h"
 #include "visual_tool_drag_snapshot.h"
 #include "video_overlay_draw_context.h"
+#include "video_overlay_text_win.h"
 
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
@@ -304,6 +305,58 @@ class IsolatedTextOverlay final : public VisualToolRenderSnapshot {
 		target.SetFillColour(agi::Color(240, 240, 30));
 		target.DrawRectangle(Vector2D(360, 98), Vector2D(390, 128));
 		++draw_count;
+	}
+};
+
+class CrossDrawWitness final : public VideoOverlayDrawContext {
+	VideoOverlayTextRenderer& text_renderer;
+	bool inverted = false;
+	agi::Color line_colour;
+	int line_width = 0;
+
+	public:
+	struct Segment {
+		Vector2D first, second;
+		bool inverted;
+		agi::Color colour;
+		int width;
+	};
+	struct Label {
+		std::string text;
+		int x, y;
+		VideoOverlayTextStyle style;
+		VideoOverlayTextExtent extent;
+		bool inverted;
+	};
+	std::vector<Segment> segments;
+	std::vector<Label> labels;
+	int line_batches = 0;
+	explicit CrossDrawWitness(VideoOverlayTextRenderer& renderer) : text_renderer(renderer) {}
+	void SetLineColour(agi::Color const& colour, float, int width) override {
+		line_colour = colour;
+		line_width = width;
+	}
+	void SetFillColour(agi::Color const&, float) override {}
+	void SetInvert() override { inverted = true; }
+	void ClearInvert() override { inverted = false; }
+	void DrawLine(Vector2D first, Vector2D second) override {
+		segments.push_back({.first = first, .second = second, .inverted = inverted, .colour = line_colour, .width = line_width});
+	}
+	void DrawLines(size_t dimensions, float const *points, size_t count) override {
+		Require(dimensions == 2 && count == 4 && points, "The Cross snapshot changed its two-ray batch contract");
+		++line_batches;
+		for (size_t i = 0; i < count; i += 2)
+			DrawLine(Vector2D(points[i * 2], points[i * 2 + 1]), Vector2D(points[i * 2 + 2], points[i * 2 + 3]));
+	}
+	void DrawLineStrip(Vector2D const *, size_t) override { throw std::runtime_error("Cross emitted a line strip"); }
+	void DrawRectangle(Vector2D, Vector2D) override { throw std::runtime_error("Cross emitted a rectangle"); }
+	void DrawPolygon(Vector2D const *, size_t) override { throw std::runtime_error("Cross emitted a polygon"); }
+	void DrawMultiPolygon(std::vector<float> const&, std::vector<int> const&, std::vector<int> const&, Vector2D, Vector2D, bool) override { throw std::runtime_error("Cross emitted a multipolygon"); }
+	void DrawCircle(Vector2D, float) override { throw std::runtime_error("Cross emitted a circle"); }
+	void DrawTriangle(Vector2D, Vector2D, Vector2D) override { throw std::runtime_error("Cross emitted a triangle"); }
+	VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) override { return text_renderer.MeasureText(text, style); }
+	void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) override {
+		labels.push_back({.text = text, .x = x, .y = y, .style = style, .extent = text_renderer.MeasureText(text, style), .inverted = inverted});
 	}
 };
 
@@ -1786,6 +1839,471 @@ class Smoke final {
 		Pass("VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries");
 		Reset();
 	}
+	void CrossCoordinatesAndHover() {
+		Reset({0, 1, 2, 48});
+		auto *provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
+		OpenGLVideoOverlayText text_renderer(*provider->GetDirectWriteFactory(), *provider->GetDirect2DFactory(),
+											 *provider->GetWICImagingFactory(), "Verdana");
+		auto const old_font_size = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
+		auto restore = agi::make_scope_exit([&] {
+			video->SetVisualTool(VideoVisualTool::None);
+			OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(old_font_size);
+		});
+		OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(12);
+		std::ofstream geometry("visual-tools-cross-geometry.tsv");
+		geometry << "case\tpointer_x\tpointer_y\tcanvas_width\tcanvas_height\tvideo_x\tvideo_y\tvideo_width\tvideo_height\tlabel\tx\ty\twidth\theight\tfont_size\tsource_uploads\toverlay_uploads\n";
+		std::ofstream label_diagnostics("visual-tools-cross-label-diagnostics.tsv");
+		label_diagnostics << "case\tactual_label\texpected_label\tpointer_x\tpointer_y\tlogical_width\tlogical_height\tphysical_width\tphysical_height\tnative_scale_x\tnative_scale_y\tvideo_x\tvideo_y\tvideo_width\tvideo_height\tscript_width\tscript_height\tscript_x\tscript_y\tshift\tactual_face\tactual_size\texpected_size\tbold\titalic\toutline\tinverted\tr\tg\tb\ta\n"
+						  << std::setprecision(10);
+		auto number = [](float value, bool fractional) {
+			if (!fractional)
+				return std::to_string(static_cast<int>(value));
+			std::ostringstream stream;
+			stream.imbue(std::locale::classic());
+			stream << std::fixed << std::setprecision(3) << value;
+			auto result = stream.str();
+			while (result.back() == '0')
+				result.pop_back();
+			if (result.back() == '.')
+				result.pop_back();
+			return result;
+		};
+		auto read = [&] {
+			auto const surface = video->DebugSurfaceSnapshot();
+			Require(video->IsCurrentFrameDrawn() && surface.drawn_revision == surface.upload_revision &&
+						surface.drawn_frame_number == video->Snapshot().displayed_frame && surface.drawn_visual_tool_snapshot,
+					"The Cross witness does not refer to the current completed native draw");
+			CrossDrawWitness witness(text_renderer);
+			surface.drawn_visual_tool_snapshot->Draw(witness);
+			Require(!surface.drawn_visual_tool_snapshot->HitTest(Vector2D(static_cast<float>(delivered_pointer.x), static_cast<float>(delivered_pointer.y))),
+					"The Cross snapshot exposed a draggable handle");
+			return witness;
+		};
+		auto hover = [&](Point point, bool shift, char const *name, int font_size) {
+			auto const previous = video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+			Mouse(L"!MouseMove:", point, shift ? L",shift" : L"");
+			Until([&] {
+				auto const state = video->DebugSurfaceSnapshot();
+				return state.drawn_revision == state.upload_revision && state.drawn_visual_tool_snapshot &&
+					   state.drawn_visual_tool_snapshot != previous;
+			},
+				  "Cross hover did not reach its new actually drawn snapshot");
+			auto const surface = video->DebugSurfaceSnapshot();
+			auto witness = read();
+			Require(witness.segments.size() == 2 && witness.line_batches == 1 && witness.labels.size() == 1,
+					"The actual Cross snapshot omitted its single batched rays or coordinate label");
+			auto const px = static_cast<float>(delivered_pointer.x);
+			auto const py = static_cast<float>(delivered_pointer.y);
+			Require(witness.segments[0].first == Vector2D(0.0f, py) && witness.segments[0].second == Vector2D(static_cast<float>(surface.logical_width), py) &&
+						witness.segments[1].first == Vector2D(px, 0.0f) && witness.segments[1].second == Vector2D(px, static_cast<float>(surface.logical_height)),
+					"Cross rays did not span the whole logical canvas independently of the video rectangle");
+			for (auto const& segment : witness.segments)
+				Require(segment.inverted && segment.colour == agi::Color(255, 255, 255) && segment.width == 1,
+						"The Cross rays lost their white one-unit invert style");
+			float const logical_per_pixel_x = static_cast<float>(surface.logical_width) / surface.width;
+			float const logical_per_pixel_y = static_cast<float>(surface.logical_height) / surface.height;
+			float const vx = surface.viewport.x * logical_per_pixel_x;
+			float const vy = (surface.height - surface.viewport.y - surface.viewport.height) * logical_per_pixel_y;
+			float const vw = surface.viewport.width * logical_per_pixel_x;
+			float const vh = surface.viewport.height * logical_per_pixel_y;
+			float const sx = ((shift ? 2 * vx + vw - px : px) - vx) * 320 / vw;
+			float const sy = ((shift ? 2 * vy + vh - py : py) - vy) * 180 / vh;
+			auto const& label = witness.labels.front();
+			auto const expected = number(sx, vw > 320) + "," + number(sy, vw > 320);
+			int script_width = 0, script_height = 0;
+			document.ReadOnlyFile()->GetResolution(ScriptResolutionType::PlayRes, script_width, script_height);
+			label_diagnostics << name << '\t' << label.text << '\t' << expected << '\t' << px << '\t' << py << '\t'
+							  << surface.logical_width << '\t' << surface.logical_height << '\t' << surface.width << '\t' << surface.height << '\t'
+							  << surface.scale_x << '\t' << surface.scale_y << '\t' << vx << '\t' << vy << '\t' << vw << '\t' << vh << '\t'
+							  << script_width << '\t' << script_height << '\t' << sx << '\t' << sy << '\t' << shift << '\t'
+							  << label.style.face << '\t' << label.style.size << '\t' << font_size << '\t' << label.style.bold << '\t'
+							  << label.style.italic << '\t' << label.style.outline << '\t' << label.inverted << '\t'
+							  << static_cast<int>(label.style.colour.r) << '\t' << static_cast<int>(label.style.colour.g) << '\t'
+							  << static_cast<int>(label.style.colour.b) << '\t' << static_cast<int>(label.style.colour.a) << '\n'
+							  << std::flush;
+			Require(static_cast<bool>(label_diagnostics), "Cannot retain actual and expected Cross label operands");
+			Require(script_width == 320 && script_height == 180, "The Cross scene changed its independent script-resolution fixture");
+			Require(label.text == expected && !label.inverted && label.style.face == "Verdana" && label.style.size == font_size &&
+						label.style.bold && !label.style.italic && label.style.outline && label.style.colour == agi::Color(255, 255, 255),
+					"The drawn Cross label disagrees with independent viewport coordinates, Shift mirroring or configured style");
+			Require(label.x == (px > surface.logical_width / 2 ? static_cast<int>(px) - label.extent.width - 4 : static_cast<int>(px) + 4) &&
+						label.y == (py < surface.logical_height / 2 ? static_cast<int>(py) + 3 : static_cast<int>(py) - label.extent.height - 3),
+					"The measured Cross label is not anchored to the intended canvas quadrant");
+			geometry << name << '\t' << px << '\t' << py << '\t' << surface.logical_width << '\t' << surface.logical_height << '\t'
+					 << vx << '\t' << vy << '\t' << vw << '\t' << vh << '\t' << label.text << '\t' << label.x << '\t' << label.y << '\t'
+					 << label.extent.width << '\t' << label.extent.height << '\t' << label.style.size << '\t' << surface.source_upload_count << '\t' << surface.overlay_upload_count << '\n'
+					 << std::flush;
+			Require(static_cast<bool>(geometry), "Cannot retain Cross input, measurement and viewport evidence");
+			return witness;
+		};
+		Tick();
+		auto const plain = video->CaptureRgba();
+		auto const baseline = video->DebugSurfaceSnapshot();
+		auto const revision = document.Revision();
+		auto const selected = document.SelectedRows();
+		auto const source = video->Snapshot().source_generation;
+		auto const accepted = video->DebugAcceptedFrameCount();
+		video->SetVisualTool(VideoVisualTool::Cross);
+		auto const display_bounds = video->GetDisplayComposition()->GetGlobalBounds();
+		auto const point = Point(display_bounds.x1 + 97, display_bounds.y1 + 71);
+		auto initial = hover(point, false, "plain", 12);
+		auto *hidden_cursor = video->GetDisplayComposition()->GetAssociatedCursor();
+		Require(hidden_cursor && !hidden_cursor->IsSystemCursor() && window->GetNativeWindow()->GetWindowCursor() == hidden_cursor,
+				"Cross hover did not assign its owned hidden cursor to the actual native host");
+		auto const pixels = video->CaptureRgba();
+		auto const drawn = video->DebugSurfaceSnapshot();
+		Require(pixels.size() == plain.size() && pixels.size() == static_cast<std::size_t>(drawn.width) * drawn.height * 4,
+				"Cross pixel evidence does not match the actual surface allocation");
+		auto invert_at = [&](double logical_x, double logical_y) {
+			int const px = static_cast<int>(std::lround(logical_x * drawn.width / drawn.logical_width));
+			int const py = static_cast<int>(std::lround(logical_y * drawn.height / drawn.logical_height));
+			bool inverted_pixel = false;
+			for (int y = std::max(0, py - 2); y <= std::min(drawn.height - 1, py + 2); ++y)
+				for (int x = std::max(0, px - 2); x <= std::min(drawn.width - 1, px + 2); ++x) {
+					auto const offset = (static_cast<std::size_t>(y) * drawn.width + x) * 4;
+					if (std::abs(static_cast<int>(pixels[offset]) + plain[offset] - 255) <= 1 &&
+						std::abs(static_cast<int>(pixels[offset + 1]) + plain[offset + 1] - 255) <= 1 &&
+						std::abs(static_cast<int>(pixels[offset + 2]) + plain[offset + 2] - 255) <= 1 &&
+						pixels[offset + 3] == plain[offset + 3])
+						inverted_pixel = true;
+				}
+			Require(inverted_pixel, "The actual Cross pixels did not invert the independent full-canvas ray sample");
+		};
+		invert_at(4, delivered_pointer.y);
+		invert_at(drawn.logical_width - 5, delivered_pointer.y);
+		invert_at(delivered_pointer.x, 4);
+		invert_at(delivered_pointer.x, drawn.logical_height - 5);
+		auto const label = initial.labels.front();
+		int white_pixels = 0;
+		for (int y = std::max(0, static_cast<int>(label.y * drawn.height / drawn.logical_height)); y < std::min(drawn.height, static_cast<int>((label.y + label.extent.height) * drawn.height / drawn.logical_height)); ++y)
+			for (int x = std::max(0, static_cast<int>(label.x * drawn.width / drawn.logical_width)); x < std::min(drawn.width, static_cast<int>((label.x + label.extent.width) * drawn.width / drawn.logical_width)); ++x) {
+				auto const offset = (static_cast<std::size_t>(y) * drawn.width + x) * 4;
+				if (pixels[offset] >= 250 && pixels[offset + 1] >= 250 && pixels[offset + 2] >= 250 &&
+					plain[offset] < 200 && plain[offset + 1] < 200 && plain[offset + 2] < 200)
+					++white_pixels;
+			}
+		Require(white_pixels > 12, "The actual Cross coordinate label produced no independent white glyph pixels");
+		CaptureWindow(*window, "visual-tools-cross-native-label.bmp");
+		std::ofstream rgba("visual-tools-cross-native-label.rgba", std::ios::binary);
+		rgba.write(reinterpret_cast<char const *>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+		Require(static_cast<bool>(rgba), "Cannot retain actual Cross RGBA pixels");
+		auto mirrored = hover(Point(point.x + 11, point.y + 13), true, "shift", 12);
+		Require(mirrored.labels.front().text != initial.labels.front().text, "Shift and pointer movement left the coordinate label stale");
+		for (auto const& corner : std::array<Point, 3>{Point(display_bounds.x2 - 13, display_bounds.y1 + 17),
+													   Point(display_bounds.x1 + 17, display_bounds.y2 - 13), Point(display_bounds.x2 - 13, display_bounds.y2 - 13)})
+			hover(corner, false, "corner", 12);
+		Mouse(L"!LeftDown:", point);
+		Require(!video->DebugVisualInteractionSnapshot().captured && !video->DebugVisualInteractionSnapshot().controller_interacting,
+				"Cross mouse-down acquired visual capture or started a drag controller");
+		Mouse(L"!MouseMove:", Point(point.x + 28, point.y + 19));
+		Mouse(L"!LeftUp:", Point(point.x + 28, point.y + 19));
+		Require(Texts(document) == original && document.Revision() == revision && document.SelectedRows() == selected &&
+					!document.CanUndo() && !video->DebugVisualInteractionPending() && !window->GetNativeWindow()->IsCapturing(),
+				"Cross click or held move changed selection, history, subtitle geometry or retained capture");
+		auto const before_resize = hover(point, false, "font_before", 12).labels.front().extent;
+		OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(24);
+		Until([&] {
+			auto const state = video->DebugSurfaceSnapshot();
+			if (state.drawn_revision != state.upload_revision || !state.drawn_visual_tool_snapshot)
+				return false;
+			auto const witness = read();
+			return witness.labels.size() == 1 && witness.labels.front().style.size == 24;
+		},
+			  "Coordinate font setting did not invalidate the completed Cross snapshot");
+		auto const enlarged = read().labels.front();
+		Require(enlarged.extent.width > before_resize.width && enlarged.extent.height > before_resize.height,
+				"The current coordinate font setting did not remeasure the native label");
+		OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(12);
+		hover(Point(point.x + 1, point.y), false, "font_restored", 12);
+		std::ofstream timing("visual-tools-cross-hover-timing.tsv");
+		timing << "sample\telapsed_ms\tsource_uploads\toverlay_uploads\taccepted_frames\n";
+		for (int i = 0; i < 24; ++i) {
+			auto const start = Clock::now();
+			hover(Point(point.x + 5 + (i % 12) * 3, point.y + 5 + (i % 12) * 2), false, i < 12 ? "cold_hover" : "warm_hover", 12);
+			auto const state = video->DebugSurfaceSnapshot();
+			timing << i << '\t' << std::chrono::duration<double, std::milli>(Clock::now() - start).count() << '\t'
+				   << state.source_upload_count << '\t' << state.overlay_upload_count << '\t' << video->DebugAcceptedFrameCount() << '\n';
+		}
+		Require(static_cast<bool>(timing) && video->DebugSurfaceSnapshot().source_upload_count == baseline.source_upload_count &&
+					video->DebugSurfaceSnapshot().overlay_upload_count == baseline.overlay_upload_count && video->DebugAcceptedFrameCount() == accepted &&
+					video->Snapshot().source_generation == source,
+				"Cross-only hover uploaded video/subtitles or refreshed the ASS frame");
+		video->SetPlaybackStatus({}, true, false);
+		auto stop_playback = agi::make_scope_exit([&] { video->SetPlaybackStatus({}, false, false); });
+		hover(Point(point.x + 41, point.y + 29), false, "playback_hover", 12);
+		Require(document.Revision() == revision && document.SelectedRows() == selected && Texts(document) == original &&
+					!document.CanUndo() && !video->DebugVisualInteractionPending() && !window->GetNativeWindow()->IsCapturing() &&
+					video->GetDisplayComposition()->GetAssociatedCursor() == hidden_cursor && window->GetNativeWindow()->GetWindowCursor() == hidden_cursor,
+				"Playback Cross hover changed document/history/capture or lost its matching native cursor");
+		video->SetPlaybackStatus({}, false, false);
+		stop_playback.release();
+		auto const seek_bounds = video->GetSeekBar()->GetBoundsComposition()->GetGlobalBounds();
+		Mouse(L"!MouseMove:", Point((seek_bounds.x1 + seek_bounds.x2) / 2, (seek_bounds.y1 + seek_bounds.y2) / 2));
+		Until([&] {
+			auto const state = video->DebugSurfaceSnapshot();
+			return state.drawn_revision == state.upload_revision && video->IsCurrentFrameDrawn() && !state.drawn_visual_tool_snapshot;
+		},
+			  "Cross mouse leave retained the coordinate rays or label");
+		Require(video->CaptureRgba() == plain, "Cross mouse leave did not restore the exact plain native pixels");
+		Require(!video->GetDisplayComposition()->GetAssociatedCursor() && window->GetNativeWindow()->GetWindowCursor() != hidden_cursor,
+				"Cross mouse leave retained the hidden cursor on its native owner");
+		document.ApplyAutomationSelection({}, -1);
+		Tick();
+		hover(point, false, "no_active", 12);
+		Require(document.ActiveLine() == nullptr && document.SelectedRows().empty(), "Cross hover manufactured a selection without an active subtitle");
+		video->ExecuteContextCommand("video/pan_reset");
+		OPT_SET("Video/Scroll Action")->SetInt(ZOOM_VIDEO);
+		Mouse(L"!MouseMove:", point);
+		input->Run(L"!MouseWheelUp:2");
+		Tick();
+		Mouse(L"!MiddleDown:", point);
+		Require(!video->GetDisplayComposition()->GetAssociatedCursor() && window->GetNativeWindow()->GetWindowCursor() != hidden_cursor,
+				"Cross hid the cursor while the middle-button pan owner was active");
+		Mouse(L"!MouseMove:", Point(point.x + 18, point.y + 9));
+		Mouse(L"!MiddleUp:", Point(point.x + 18, point.y + 9));
+		Tick();
+		auto const transformed = video->DebugSurfaceSnapshot();
+		Require(transformed.content_transform.zoom > 1 && transformed.content_transform.pan_x != 0 && transformed.content_transform.pan_y != 0,
+				"Cross viewport fixture did not acquire real zoom and pan");
+		hover(Point(point.x + 21, point.y + 11), true, "pan_zoom", 12);
+		auto const hwnd = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+		RECT native_bounds{};
+		Require(GetWindowRect(hwnd, &native_bounds) != 0, "Cannot read the native Cross DPI owner");
+		auto const old_dpi = GetDpiForWindow(hwnd);
+		auto restore_dpi = agi::make_scope_exit([&] { SendMessageW(hwnd, WM_DPICHANGED, MAKELONG(old_dpi, old_dpi), reinterpret_cast<LPARAM>(&native_bounds)); });
+		SendMessageW(hwnd, WM_DPICHANGED, MAKELONG(120, 120), reinterpret_cast<LPARAM>(&native_bounds));
+		Tick();
+		Require(window->GetNativeWindow()->Convert(Point(100, 100)).x.value == 125, "The Cross simulated DPI input conversion did not change");
+		hover(PointAt(120, 80), false, "simulated_dpi_120", 12);
+		CaptureWindow(*window, "visual-tools-cross-simulated-dpi-120.bmp");
+		SendMessageW(hwnd, WM_DPICHANGED, MAKELONG(old_dpi, old_dpi), reinterpret_cast<LPARAM>(&native_bounds));
+		restore_dpi.release();
+		video->ExecuteContextCommand("video/pan_reset");
+		Tick();
+		Pass("VisualToolsNativeCrossHoverUsesFullCanvasLabelsAndNativePixels");
+		Reset();
+	}
+	void CrossDoubleClickHistory() {
+		WriteScenarioFixture("visual-tools-cross-translation.ass",
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,Active,0,0,0,,{\\move(80,60,160,90,100,900)\\org(70,50)\\clip(20,15,290,170)}active moving\n"
+							 "Dialogue: 1,0:00:03.00,0:00:04.00,Default,Hidden move,0,0,0,,{\\move(25,35,65,75,0,0)\\org(15,25)\\iclip(25,30,275,165)}hidden moving\n"
+							 "Dialogue: 2,0:00:03.00,0:00:04.00,Default,Hidden pos,0,0,0,,{\\pos(130,110)\\org(120,100)\\bord2}hidden static\n"
+							 "Dialogue: 3,0:00:00.00,0:00:02.00,Default,Sentinel,0,0,0,,{\\pos(210,130)\\org(200,120)}unselected\n");
+		video->SetVisualTool(VideoVisualTool::None);
+		auto accepted = video->DebugAcceptedFrameCount();
+		document.Load("visual-tools-cross-translation.ass");
+		document.ApplyAutomationSelection({0, 1, 2}, 0);
+		video->Seek(12);
+		Settled(accepted);
+		auto const previous_zoom = video->GetZoom();
+		auto restore_zoom = agi::make_scope_exit([&] { video->SetZoom(previous_zoom); });
+		video->ExecuteContextCommand("video/pan_reset");
+		Require(video->SetZoom(2.0), "Cross translation fixture could not select its explicit wide viewport");
+		Until([&] {
+			auto const drawn = video->DebugSurfaceSnapshot();
+			return video->IsCurrentFrameDrawn() && drawn.drawn_revision == drawn.upload_revision &&
+				   drawn.viewport.width * drawn.logical_width / drawn.width > 320;
+		},
+			  "Cross translation fixture did not draw its explicit fractional-coordinate viewport");
+		auto const before = Texts(document);
+		auto const revision = document.Revision();
+		auto const committed = document.CommittedRevision();
+		auto const selection = document.SelectedRows();
+		auto const surface = video->DebugSurfaceSnapshot();
+		auto const area = video->GetDisplayComposition()->GetCachedClientArea();
+		auto const target = PointAt(150, 100);
+		video->SetVisualTool(VideoVisualTool::Cross);
+		Tick();
+		{
+			Mouse(L"!MouseMove:", target);
+			Until([&] {
+				auto const drawn = video->DebugSurfaceSnapshot();
+				return video->IsCurrentFrameDrawn() && drawn.drawn_revision == drawn.upload_revision && drawn.drawn_visual_tool_snapshot;
+			},
+				  "Playback rejection fixture did not draw its active Cross baseline");
+			auto const *active = document.ActiveLine();
+			Require(active && !active->Comment && active->Start.GetMillisecond() <= 480 && active->End.GetMillisecond() > 480 &&
+						video->Snapshot().displayed_frame == 12 && document.SelectedRows() == selection && !selection.empty(),
+					"Playback rejection fixture does not have a visible active row and selected edit targets");
+			auto const interaction = video->DebugVisualInteractionSnapshot();
+			auto const can_undo = document.CanUndo(), can_redo = document.CanRedo();
+			bool const captured = window->GetNativeWindow()->IsCapturing();
+			Require(!captured && !interaction.captured && !interaction.controller_interacting && !video->DebugVisualInteractionPending(),
+					"Playback rejection fixture retained an earlier interaction");
+			video->SetPlaybackStatus({}, true, false);
+			auto stop_playback = agi::make_scope_exit([&] { video->SetPlaybackStatus({}, false, false); });
+			auto const denied_target = PointAt(215, 128);
+			auto const previous_snapshot = video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+			Mouse(L"!MouseMove:", denied_target);
+			Until([&] {
+				auto const drawn = video->DebugSurfaceSnapshot();
+				return video->IsCurrentFrameDrawn() && drawn.drawn_revision == drawn.upload_revision &&
+					   drawn.drawn_visual_tool_snapshot && drawn.drawn_visual_tool_snapshot != previous_snapshot;
+			},
+				  "Playback rejection fixture did not draw the distinct native pointer before edit input");
+			auto unchanged = [&] {
+				auto const current = video->DebugVisualInteractionSnapshot();
+				Require(Texts(document) == before && document.Revision() == revision && document.CommittedRevision() == committed &&
+							document.SelectedRows() == selection && document.ActiveRow() == 0 && document.CanUndo() == can_undo &&
+							document.CanRedo() == can_redo && current.interaction_id == interaction.interaction_id &&
+							current.captured == interaction.captured && current.controller_interacting == interaction.controller_interacting &&
+							!video->DebugVisualInteractionPending(),
+						"Playback edit input changed text, revisions, selection, history or visual interaction ownership");
+			};
+			Mouse(L"!LeftDown:", denied_target);
+			unchanged();
+			Mouse(L"!LeftUp:", denied_target);
+			unchanged();
+			Mouse(L"!LeftDbClick:", denied_target);
+			unchanged();
+			Require(window->GetNativeWindow()->IsCapturing() == captured, "Playback rejected edit retained SDK pointer capture after release");
+			Until([&] {
+				auto const drawn = video->DebugSurfaceSnapshot();
+				return video->IsCurrentFrameDrawn() && drawn.drawn_revision == drawn.upload_revision && drawn.drawn_visual_tool_snapshot;
+			},
+				  "Playback rejected edit did not retain its actual drawn coordinate feedback");
+			auto *provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
+			OpenGLVideoOverlayText text_renderer(*provider->GetDirectWriteFactory(), *provider->GetDirect2DFactory(),
+												 *provider->GetWICImagingFactory(), "Verdana");
+			CrossDrawWitness observed(text_renderer);
+			video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot->Draw(observed);
+			Require(observed.labels.size() == 1 && observed.segments.size() == 2 &&
+						observed.segments[0].first.Y() == static_cast<float>(delivered_pointer.y) &&
+						observed.segments[1].first.X() == static_cast<float>(delivered_pointer.x),
+					"Playback rejected edit lost the current native pointer label or ray position");
+			std::ofstream playback_admission("visual-tools-cross-playback-admission.tsv");
+			playback_admission << "revision\tcommitted_revision\tinteraction_id\tpointer_x\tpointer_y\tlabel\tcan_undo\tcan_redo\tcaptured\n"
+							   << document.Revision() << '\t' << document.CommittedRevision() << '\t' << interaction.interaction_id << '\t'
+							   << delivered_pointer.x << '\t' << delivered_pointer.y << '\t' << observed.labels.front().text << '\t'
+							   << document.CanUndo() << '\t' << document.CanRedo() << '\t' << window->GetNativeWindow()->IsCapturing() << '\n';
+			Require(static_cast<bool>(playback_admission), "Cannot retain playback edit rejection evidence");
+			video->SetPlaybackStatus({}, false, false);
+			stop_playback.release();
+		}
+		bool final_checked = false;
+		auto clear_callback = agi::make_scope_exit([&] { video->SetStateChangedCallback({}); });
+		auto const frame_revision = video->Snapshot().frame_revision;
+		video->SetStateChangedCallback([&] {
+			if (final_checked || document.CommittedRevision() != committed + 1 || video->Snapshot().frame_revision <= frame_revision)
+				return;
+			final_checked = true;
+			auto const pending = video->DebugVisualInteractionSnapshot();
+			auto const upload = video->DebugSurfaceSnapshot();
+			auto const text = Texts(document);
+			Require(video->DebugVisualInteractionPending() && !pending.controller_interacting && !pending.captured &&
+						pending.interaction_id != 0 && upload.drawn_revision != upload.upload_revision,
+					"Cross Final callback did not observe an actually undrawn discrete edit");
+			Mouse(L"!LeftDbClick:", PointAt(250, 140));
+			auto const after = video->DebugVisualInteractionSnapshot();
+			Require(Texts(document) == text && document.CommittedRevision() == committed + 1 &&
+						after.interaction_id == pending.interaction_id && !after.controller_interacting && !after.captured,
+					"A late Cross double-click edited the subtitle or replaced the pending Final owner");
+			std::ofstream admission("visual-tools-cross-final-admission.tsv");
+			admission << "interaction_id\tcommitted_revision\tupload_revision\tdrawn_revision\n"
+					  << pending.interaction_id << '\t'
+					  << document.CommittedRevision() << '\t' << upload.upload_revision << '\t' << upload.drawn_revision << '\n';
+			Require(static_cast<bool>(admission), "Cannot retain the Cross Final admission evidence");
+		});
+		Mouse(L"!MouseMove:", target);
+		Until([&] {
+			auto const state = video->DebugSurfaceSnapshot();
+			return state.drawn_revision == state.upload_revision && state.drawn_visual_tool_snapshot;
+		},
+			  "The Cross double-click fixture did not first draw its native hover snapshot");
+		auto const pointer = delivered_pointer;
+		Mouse(L"!LeftDbClick:", target, L",shift");
+		Until([&] { return final_checked && video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending(); },
+			  "Cross double-click did not commit, reject the pending-Final event and present its final frame");
+		video->SetStateChangedCallback({});
+		clear_callback.release();
+		double const x = (pointer.x * static_cast<double>(surface.width) / area.Width() - surface.viewport.x) * 320 / surface.viewport.width;
+		double const y = (pointer.y * static_cast<double>(surface.height) / area.Height() - (surface.height - surface.viewport.y - surface.viewport.height)) * 180 / surface.viewport.height;
+		double const dx = x - 80, dy = y - 60;
+		auto const result = Texts(document);
+		std::ofstream translation_geometry("visual-tools-cross-translation-geometry.tsv");
+		translation_geometry << "logical_width\tphysical_width\tviewport_width\tlogical_video_width\tpointer_x\tpointer_y\tscript_x\tscript_y\tdelta_x\tdelta_y\n"
+							 << std::setprecision(10) << surface.logical_width << '\t' << surface.width << '\t' << surface.viewport.width << '\t'
+							 << surface.viewport.width * surface.logical_width / surface.width << '\t' << pointer.x << '\t' << pointer.y << '\t'
+							 << x << '\t' << y << '\t' << dx << '\t' << dy << '\n';
+		for (auto const& text : result)
+			translation_geometry << text << '\n';
+		translation_geometry.flush();
+		Require(static_cast<bool>(translation_geometry), "Cannot retain Cross translation precision and serialized-row evidence");
+		Near(Tag(result[0], "move"), {x, y, 160 + dx, 90 + dy, 100, 900}, 0.002, "Cross active move-start translation");
+		Near(Tag(result[0], "org"), {70 + dx, 50 + dy}, 0.002, "Cross active origin");
+		Near(Tag(result[1], "move"), {25 + dx, 35 + dy, 65 + dx, 75 + dy}, 0.002, "Cross hidden zero-time motion");
+		Near(Tag(result[1], "org"), {15 + dx, 25 + dy}, 0.002, "Cross hidden moving origin");
+		Near(Tag(result[2], "pos"), {130 + dx, 110 + dy}, 0.002, "Cross hidden static position");
+		Near(Tag(result[2], "org"), {120 + dx, 100 + dy}, 0.002, "Cross hidden static origin");
+		Near(Tag(result[0], "clip"), {20, 15, 290, 170}, 0, "Cross unchanged clip");
+		Near(Tag(result[1], "iclip"), {25, 30, 275, 165}, 0, "Cross unchanged inverse clip");
+		auto without_geometry = [](std::string const& text) {
+			return std::regex_replace(std::regex_replace(std::regex_replace(text, std::regex(R"(\\move\([^)]*\))"), "<move>"),
+														 std::regex(R"(\\pos\([^)]*\))"), "<pos>"),
+									  std::regex(R"(\\org\([^)]*\))"), "<org>");
+		};
+		Require(without_geometry(result[0]) == R"({\clip(20,15,290,170)<move><org>}active moving)" &&
+					without_geometry(result[1]) == R"({\iclip(25,30,275,165)<move><org>}hidden moving)" &&
+					without_geometry(result[2]) == R"({\bord2<pos><org>}hidden static)" && result[3] == before[3],
+				"Cross translation changed unrelated ASS tags, unselected text or exact override normalization");
+		Require(document.Revision() == revision + 1 && document.CommittedRevision() == committed + 1 &&
+					document.SelectedRows() == selection && document.ActiveRow() == 0 && !window->GetNativeWindow()->IsCapturing(),
+				"Cross double-click changed selection, captured pointer or produced more than one transaction");
+		int row = 0;
+		for (auto const& line : document.ReadOnlyFile()->Events) {
+			Require(line.Layer == row && line.Start.GetMillisecond() == (row == 1 || row == 2 ? 3000 : 0) &&
+						line.End.GetMillisecond() == (row == 1 || row == 2 ? 4000 : 2000),
+					"Cross translation modified row identity, layer or hidden timing");
+			++row;
+		}
+		auto *provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
+		OpenGLVideoOverlayText text_renderer(*provider->GetDirectWriteFactory(), *provider->GetDirect2DFactory(),
+											 *provider->GetWICImagingFactory(), "Verdana");
+		Mouse(L"!MouseMove:", target);
+		Until([&] {
+			auto const drawn = video->DebugSurfaceSnapshot();
+			return drawn.drawn_revision == drawn.upload_revision && drawn.drawn_visual_tool_snapshot;
+		},
+			  "Cross history fixture did not first draw its parked native pointer");
+		auto const parked = delivered_pointer;
+		auto witness = [&] {
+			auto const drawn = video->DebugSurfaceSnapshot();
+			Require(drawn.drawn_revision == drawn.upload_revision && drawn.drawn_visual_tool_snapshot && video->IsCurrentFrameDrawn(),
+					"History reset lost Cross feedback while the native pointer remained parked");
+			CrossDrawWitness observed(text_renderer);
+			drawn.drawn_visual_tool_snapshot->Draw(observed);
+			Require(observed.labels.size() == 1 && observed.segments.size() == 2 &&
+						observed.segments[0].first.Y() == static_cast<float>(parked.y) && observed.segments[1].first.X() == static_cast<float>(parked.x),
+					"Cross history feedback no longer represents the last native pointer");
+			auto *cursor = video->GetDisplayComposition()->GetAssociatedCursor();
+			Require(cursor && !cursor->IsSystemCursor() && window->GetNativeWindow()->GetWindowCursor() == cursor,
+					"Cross history feedback and native hidden cursor have different owners");
+			return observed.labels.front();
+		};
+		auto const parked_label = witness();
+		auto const parked_events = pointer_event_count;
+		auto require_parked = [&] {
+			auto const label = witness();
+			Require(pointer_event_count == parked_events && label.text == parked_label.text && label.x == parked_label.x &&
+						label.y == parked_label.y && label.extent == parked_label.extent,
+					"Undo/Redo changed the Cross coordinate label without a new native pointer event");
+		};
+		document.SaveAs("visual-tools-cross-translation-output.ass");
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == before && !document.CanUndo() && document.SelectedRows() == selection && document.ActiveRow() == 0,
+				"Cross Undo did not restore exact active, hidden and unselected rows in one boundary");
+		Settled(accepted);
+		require_parked();
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Redo() && Texts(document) == result && !document.CanRedo() && !document.IsModified() && document.SelectedRows() == selection,
+				"Cross Redo did not restore the complete saved discrete edit and selection");
+		Settled(accepted);
+		require_parked();
+		CaptureWindow(*window, "visual-tools-cross-translation.bmp");
+		Pass("VisualToolsNativeCrossDoubleClickTranslatesHiddenRowsAndExactHistory");
+		Pass("VisualToolsNativeCrossRejectsLateDoubleClickBeforeFinalDraw");
+		Reset();
+	}
 	void TextMeasurementAndDrawing() {
 		std::ofstream geometry("visual-tools-text-geometry.tsv");
 		geometry << "owner\tstep\tsimulated_dpi\tactual_os_dpi\twidth\theight\tlogical_width\tlogical_height\tscale_x\tscale_y\tlabel\tmeasured_width\tmeasured_height\tchanged_pixels\tfill_pixels\toutline_pixels\n";
@@ -2469,6 +2987,8 @@ class Smoke final {
 					RotateAndScale(VideoVisualTool::Scale);
 					TransformOriginsModifiersAndFoldedSources();
 					DiscreteCommands();
+					CrossCoordinatesAndHover();
+					CrossDoubleClickHistory();
 					TextMeasurementAndDrawing();
 					TransformAndDpi();
 					ReturnToOrigin();

@@ -125,6 +125,7 @@ class PreferencesDialog {
 							SnapDistance,
 							AudioOverlayFontSize,
 							FastJumpStep,
+							VisualCoordinateFontSize,
 							VisualRotateStep,
 							VisualRotateLargeStep,
 							VisualScaleStep,

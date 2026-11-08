@@ -775,6 +775,7 @@ try {
     ) } elseif ($Suite -eq 'media-commands' -and $SmallCommands) { @(
         'PASS SmallCommandsToolbarHotkeyAndDynamicMenuPreserveDraftsWithoutMedia',
         'PASS SmallCommandsAspectAliasesShareRadioCustomCancelPlaybackAndBusyOwner',
+        'PASS SmallCommandsCrossStandardAndDefaultKeyUseOwnedVideoFocus',
         'PASS SmallCommandsVisualDefaultKeysRespectFocusModalAndPendingHistory',
         'PASS SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce',
         'STATUS passed'
@@ -1030,6 +1031,9 @@ try {
         'PASS VisualToolsNativeNormalizeUsesEachHiddenSourceRatioAndExactHistory',
         'PASS VisualToolsNativeDiscreteCommandsRejectOwnerGateAndUnsupportedModes',
         'PASS VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries',
+        'PASS VisualToolsNativeCrossHoverUsesFullCanvasLabelsAndNativePixels',
+        'PASS VisualToolsNativeCrossDoubleClickTranslatesHiddenRowsAndExactHistory',
+        'PASS VisualToolsNativeCrossRejectsLateDoubleClickBeforeFinalDraw',
         'PASS VisualToolsNativeTextMeasuresAndDrawsStylesAtSimulatedFractionalDpi',
         'PASS VisualToolsNativeTextRecreatesSurfaceWithoutMetricOrPixelDrift',
         'PASS VisualToolsPanZoomAndSimulatedFractionalDpiKeepHitTestingAligned',

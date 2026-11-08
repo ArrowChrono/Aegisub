@@ -25,6 +25,7 @@ namespace aegisub::gacui {
 namespace {
 visual_edit::Mode ControllerMode(VideoVisualTool mode) {
 	switch (mode) {
+		case VideoVisualTool::Cross: return visual_edit::Mode::Cross;
 		case VideoVisualTool::Drag: return visual_edit::Mode::Drag;
 		case VideoVisualTool::RectClip: return visual_edit::Mode::RectClip;
 		case VideoVisualTool::RotateZ: return visual_edit::Mode::RotateZ;
@@ -55,6 +56,12 @@ VideoVisualTools::VideoVisualTools(VideoWindow& video, SubtitleDocument& documen
 	}));
 	connections.emplace_back(document.AddSelectedSetChangedListener([this] { this->video.RunAction([this] { SelectionChanged(); }); }));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { this->video.RunAction([this] { SelectionChanged(); }); }));
+	connections.emplace_back(OPT_SUB("Tool/Visual/Coordinate Font Size", [this](agi::OptionValue const&) {
+		this->video.RunAction([this] {
+			if (mode == VideoVisualTool::Cross && controller && !presentation.IsActive())
+				Publish(CaptureSnapshot());
+		});
+	}));
 	video.session->SetSubtitles(document.ReadOnlyFile());
 	if (auto file = document.ReadOnlyFile())
 		file->GetResolution(ScriptResolutionType::PlayRes, video.script_width, video.script_height);
@@ -90,7 +97,8 @@ visual_edit::Viewport VideoVisualTools::CurrentViewport() const {
 	return {.video_position = {surface.viewport.x * sx, (surface.height - surface.viewport.y - surface.viewport.height) * sy},
 			.video_size = {std::max(1.0f, surface.viewport.width * sx), std::max(1.0f, surface.viewport.height * sy)},
 			.script_size = {video.script_width, video.script_height},
-			.layout_size = layout_size};
+			.layout_size = layout_size,
+			.canvas_size = {static_cast<float>(area.Width()), static_cast<float>(area.Height())}};
 }
 
 void VideoVisualTools::Synchronize() {
@@ -119,6 +127,8 @@ void VideoVisualTools::Synchronize() {
 	auto active = document.ActiveRow() >= 0 ? std::optional<int>(line_ids.at(document.ActiveRow())) : std::nullopt;
 	frame_number = std::max(0, video.Snapshot().displayed_frame);
 	controller->Reset(std::move(lines), std::move(selected), active, CurrentFrame(frame_number), viewport);
+	if (mode == VideoVisualTool::Cross && cross_hover)
+		controller->Pointer(*cross_hover);
 	presentation.Reset();
 	pending_final = 0;
 	displayed.reset();
@@ -201,6 +211,7 @@ void VideoVisualTools::SetMode(VideoVisualTool value) {
 	pending_normalize.reset();
 	Finish();
 	mode = value;
+	cross_hover.reset();
 	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
 	line_ids.clear();
 	presentation.Reset();
@@ -210,6 +221,7 @@ void VideoVisualTools::SetMode(VideoVisualTool value) {
 		Synchronize();
 	else
 		Publish({});
+	video.RefreshVisualCursor();
 	RefreshToolbar();
 }
 
@@ -224,7 +236,8 @@ std::shared_ptr<const VisualToolRenderSnapshot> VideoVisualTools::CaptureSnapsho
 																.highlight_secondary = color("Colour/Visual Tools/Highlight Secondary"),
 																.line_primary = color("Colour/Visual Tools/Lines Primary"),
 																.line_secondary = color("Colour/Visual Tools/Lines Secondary"),
-																.shaded_alpha = static_cast<float>(OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble())});
+																.shaded_alpha = static_cast<float>(OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble()),
+																.coordinate_font_size = static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt(), 6, 72))});
 }
 
 void VideoVisualTools::Schedule() {
@@ -318,7 +331,9 @@ VideoVisualInteractionSnapshot VideoVisualTools::DebugInteractionSnapshot() cons
 }
 
 void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args) {
-	if (presentation_failed || !controller || !video.Snapshot().loaded || video.Snapshot().opening || !video.Snapshot().subtitles_ready || video.playback_active || video.IsDialogOpen())
+	bool const cross_motion = mode == VideoVisualTool::Cross &&
+							  (phase == visual_edit::PointerPhase::Move || phase == visual_edit::PointerPhase::Release);
+	if (presentation_failed || !controller || !video.Snapshot().loaded || video.Snapshot().opening || !video.Snapshot().subtitles_ready || (video.playback_active && !cross_motion) || video.IsDialogOpen())
 		return;
 	Tick(false, phase != visual_edit::PointerPhase::Release);
 	if (phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) {
@@ -328,14 +343,26 @@ void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation
 	}
 	if ((phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) && (!CanEdit() || (!controller->IsInteracting() && presentation.IsActive()) || !presentation.Matches(displayed)))
 		return;
-	ApplyResult(controller->Pointer({.phase = phase, .position = {static_cast<float>(args.x), static_cast<float>(args.y)}, .left_down = args.left, .shift = args.shift, .control = args.ctrl, .alt = args.alt}, displayed.get()));
+	visual_edit::PointerInput input{.phase = phase, .position = {static_cast<float>(args.x), static_cast<float>(args.y)}, .left_down = args.left, .shift = args.shift, .control = args.ctrl, .alt = args.alt};
+	if (mode == VideoVisualTool::Cross) {
+		cross_hover = input;
+		cross_hover->phase = visual_edit::PointerPhase::Move;
+		cross_hover->left_down = false;
+	}
+	ApplyResult(controller->Pointer(input, displayed.get()));
+	if (mode == VideoVisualTool::Cross && !presentation.IsActive())
+		Publish(CaptureSnapshot());
+	video.RefreshVisualCursor();
 	args.handled = true;
 }
 
 void VideoVisualTools::Leave() {
+	cross_hover.reset();
 	if (!controller || captured)
 		return;
 	ApplyResult(controller->Pointer({.phase = visual_edit::PointerPhase::Leave, .position = {}}, displayed.get()));
+	if (mode == VideoVisualTool::Cross && !presentation.IsActive())
+		Publish(CaptureSnapshot());
 }
 
 void VideoVisualTools::SubmitPreview() {
@@ -367,11 +394,11 @@ void VideoVisualTools::Finish() {
 	auto reset = agi::make_scope_exit([this] { own_change = false; });
 	bool const changed = !controller->DraftChanges().empty();
 	if (changed && (!CanEdit() || !document.ApplyVisualEdit(revision, controller->DraftChanges(),
-															(!command_description.empty() ? command_description : mode == VideoVisualTool::Drag   ? _("positioning")
-																											  : mode == VideoVisualTool::RectClip ? _("Clip")
-																											  : mode == VideoVisualTool::RotateZ  ? _("Rotate Z")
-																											  : mode == VideoVisualTool::RotateXY ? _("Rotate XY")
-																																				  : _("Scale"))))) {
+															(!command_description.empty() ? command_description : mode == VideoVisualTool::Drag || mode == VideoVisualTool::Cross ? _("positioning")
+																											  : mode == VideoVisualTool::RectClip                                 ? _("Clip")
+																											  : mode == VideoVisualTool::RotateZ                                  ? _("Rotate Z")
+																											  : mode == VideoVisualTool::RotateXY                                 ? _("Rotate XY")
+																																												  : _("Scale"))))) {
 		video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
 																  .visual_interaction_id = presentation.InteractionId(),
 																  .force_current_frame_render = true,
@@ -540,7 +567,7 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 			Finish();
 	}
 	auto const current = CurrentViewport();
-	if (controller && (current.video_position != viewport.video_position || current.video_size != viewport.video_size || current.script_size != viewport.script_size || current.layout_size != viewport.layout_size)) {
+	if (controller && (current.video_position != viewport.video_position || current.video_size != viewport.video_size || current.script_size != viewport.script_size || current.layout_size != viewport.layout_size || current.canvas_size != viewport.canvas_size)) {
 		pending_normalize.reset();
 		Finish();
 		viewport = current;
@@ -585,7 +612,7 @@ void VideoVisualTools::RefreshToolbar() {
 	for (std::size_t i = 0; i < video.panel.visual_tools.size(); ++i)
 		if (auto button = video.panel.visual_tools[i]) {
 			button->SetEnabled(true);
-			button->SetSelected(static_cast<std::size_t>(mode) == i);
+			button->SetSelected(mode == VideoVisualToolbarModes[i]);
 		}
 	if (auto button = video.panel.visual_move) {
 		button->SetVisible(mode == VideoVisualTool::Drag);
