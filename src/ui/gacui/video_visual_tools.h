@@ -2,6 +2,7 @@
 
 #include "visual_edit_controller.h"
 #include "visual_tool_presentation.h"
+#include "visual_tool_shear_shared.h"
 
 #include <libaegisub/signal.h>
 
@@ -9,6 +10,7 @@
 #include <array>
 #include <chrono>
 #include <memory>
+#include <variant>
 #include <vector>
 
 class UiTimer;
@@ -29,10 +31,12 @@ enum class VideoVisualTool { None,
 							 RotateZ,
 							 RotateXY,
 							 Scale,
-							 Cross };
+							 Cross,
+							 Shear };
 inline constexpr std::array VideoVisualToolbarModes{
 	VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RectClip,
-	VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale};
+	VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale,
+	VideoVisualTool::Shear};
 
 struct VideoVisualInteractionSnapshot {
 	bool controller_interacting = false;
@@ -41,6 +45,8 @@ struct VideoVisualInteractionSnapshot {
 };
 
 class VideoVisualTools final {
+	using DiscreteCommand = std::variant<visual_tool_scale_policy::Axis, visual_shear::Axis>;
+
 	VideoWindow& video;
 	SubtitleDocument& document;
 	VideoVisualTool mode = VideoVisualTool::None;
@@ -70,7 +76,7 @@ class VideoVisualTools final {
 	bool nudge_final_pending = false;
 	std::chrono::steady_clock::time_point nudge_deadline;
 	std::string command_description;
-	std::optional<visual_tool_scale_policy::Axis> pending_normalize;
+	std::optional<DiscreteCommand> pending_discrete;
 
 	void Synchronize();
 	void SelectionChanged();
@@ -84,6 +90,8 @@ class VideoVisualTools final {
 	void ReleaseCapture();
 	[[nodiscard]] bool CanEdit() const;
 	[[nodiscard]] bool CanCommand() const;
+	[[nodiscard]] bool CanDiscreteCommand(DiscreteCommand const& command) const;
+	void ExecuteDiscreteCommand(DiscreteCommand const& command);
 	[[nodiscard]] visual_edit::Viewport CurrentViewport() const;
 	[[nodiscard]] visual_edit::Frame CurrentFrame(int frame) const;
 	[[nodiscard]] std::shared_ptr<const VisualToolRenderSnapshot> CaptureSnapshot() const;
@@ -95,7 +103,7 @@ class VideoVisualTools final {
 	void RefreshToolbar();
 	[[nodiscard]] VideoVisualTool GetMode() const { return mode; }
 	[[nodiscard]] bool IsSelectionUpdate() const { return own_selection; }
-	[[nodiscard]] bool IsPresentationPending() const { return presentation.IsActive() || pending_normalize.has_value(); }
+	[[nodiscard]] bool IsPresentationPending() const { return presentation.IsActive() || pending_discrete.has_value(); }
 	[[nodiscard]] VideoVisualInteractionSnapshot DebugInteractionSnapshot() const noexcept;
 	void Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args);
 	void Leave();
@@ -104,6 +112,8 @@ class VideoVisualTools final {
 	void Nudge(Vector2D direction, bool large);
 	[[nodiscard]] bool CanNormalizeScale(visual_tool_scale_policy::Axis axis) const;
 	void NormalizeScale(visual_tool_scale_policy::Axis axis);
+	[[nodiscard]] bool CanResetShear(visual_shear::Axis axis) const;
+	void ResetShear(visual_shear::Axis axis);
 	void Finish();
 	void InvalidateViewport();
 	void SourceChanged();

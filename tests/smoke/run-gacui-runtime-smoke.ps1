@@ -777,6 +777,7 @@ try {
         'PASS SmallCommandsAspectAliasesShareRadioCustomCancelPlaybackAndBusyOwner',
         'PASS SmallCommandsCrossStandardAndDefaultKeyUseOwnedVideoFocus',
         'PASS SmallCommandsVisualDefaultKeysRespectFocusModalAndPendingHistory',
+        'PASS SmallCommandsShearToolbarKeysAndResetsRespectHistoryFocusAndHosts',
         'PASS SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-commands') { @(
@@ -1031,6 +1032,10 @@ try {
         'PASS VisualToolsNativeNormalizeUsesEachHiddenSourceRatioAndExactHistory',
         'PASS VisualToolsNativeDiscreteCommandsRejectOwnerGateAndUnsupportedModes',
         'PASS VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries',
+        'PASS VisualToolsNativeShearDrawsOwnedGeometryLabelsAndPixels',
+        'PASS VisualToolsNativeShearDragsDistinctHiddenSourcesAndRestoresExactNoop',
+        'PASS VisualToolsNativeShearNudgeResetUseSeparateFinalHistory',
+        'PASS VisualToolsNativeShearRejectsAnimatedSelectionAndRetiresPendingCommands',
         'PASS VisualToolsNativeCrossHoverUsesFullCanvasLabelsAndNativePixels',
         'PASS VisualToolsNativeCrossDoubleClickTranslatesHiddenRowsAndExactHistory',
         'PASS VisualToolsNativeCrossRejectsLateDoubleClickBeforeFinalDraw',

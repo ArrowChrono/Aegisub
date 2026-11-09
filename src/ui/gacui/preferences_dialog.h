@@ -132,6 +132,8 @@ class PreferencesDialog {
 							VisualScaleLargeStep,
 							VisualOriginStep,
 							VisualOriginLargeStep,
+							VisualShearStep,
+							VisualShearLargeStep,
 							ScriptResolutionWidth,
 							ScriptResolutionHeight,
 							AutosaveInterval,

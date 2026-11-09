@@ -183,6 +183,8 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue073)
 	EXPOSE(previewValue074)
 	EXPOSE(previewValue075)
+	EXPOSE(visualShearStepSpinner)
+	EXPOSE(visualShearLargeStepSpinner)
 	EXPOSE(previewValue076)
 	EXPOSE(previewValue077)
 	EXPOSE(previewValue078)
@@ -458,7 +460,8 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->fastJumpStepSpinner);
 	ConfigureNumericSpinner(*layout->previewValue065);
 	for (auto *spinner : {layout->previewValue070, layout->previewValue071, layout->previewValue072,
-						  layout->previewValue073, layout->previewValue074, layout->previewValue075})
+						  layout->previewValue073, layout->previewValue074, layout->previewValue075,
+						  layout->visualShearStepSpinner, layout->visualShearLargeStepSpinner})
 		ConfigureNumericSpinner(*spinner);
 	ConfigureNumericSpinner(*layout->scriptResolutionWidthSpinner);
 	ConfigureNumericSpinner(*layout->scriptResolutionHeightSpinner);
@@ -771,6 +774,8 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue073", layout->previewValue073},
 			{"previewValue074", layout->previewValue074},
 			{"previewValue075", layout->previewValue075},
+			{"visualShearStepSpinner", layout->visualShearStepSpinner},
+			{"visualShearLargeStepSpinner", layout->visualShearLargeStepSpinner},
 			{"previewValue076", layout->previewValue076},
 			{"previewValue077", layout->previewValue077},
 			{"previewValue078", layout->previewValue078},
@@ -799,6 +804,8 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"visualScaleLargeStep", layout->previewValue073->GetTextEditor()},
 			{"visualOriginStep", layout->previewValue074->GetTextEditor()},
 			{"visualOriginLargeStep", layout->previewValue075->GetTextEditor()},
+			{"visualShearStep", layout->visualShearStepSpinner->GetTextEditor()},
+			{"visualShearLargeStep", layout->visualShearLargeStepSpinner->GetTextEditor()},
 			{"scriptResolutionWidth", layout->scriptResolutionWidthSpinner->GetTextEditor()},
 			{"scriptResolutionWidthUp", layout->scriptResolutionWidthSpinner->GetIncreaseButton()},
 			{"scriptResolutionWidthDown", layout->scriptResolutionWidthSpinner->GetDecreaseButton()},
@@ -1012,11 +1019,14 @@ void PreferencesDialog::CaptureVisualToolsDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	CaptureInteger(state, DraftPage::VisualTools, DraftField::VisualCoordinateFontSize, *layout->previewValue065, layout->GetVisualCoordinateFontSize(), Tr("Coordinate font size"), state.options.visual_coordinate_font_size);
 	std::array spinners{layout->previewValue070, layout->previewValue071, layout->previewValue072,
-						layout->previewValue073, layout->previewValue074, layout->previewValue075};
+						layout->previewValue073, layout->previewValue074, layout->previewValue075,
+						layout->visualShearStepSpinner, layout->visualShearLargeStepSpinner};
 	std::array fields{DraftField::VisualRotateStep, DraftField::VisualRotateLargeStep, DraftField::VisualScaleStep,
-					  DraftField::VisualScaleLargeStep, DraftField::VisualOriginStep, DraftField::VisualOriginLargeStep};
+					  DraftField::VisualScaleLargeStep, DraftField::VisualOriginStep, DraftField::VisualOriginLargeStep,
+					  DraftField::VisualShearStep, DraftField::VisualShearLargeStep};
 	std::array captions{Tr("Rotate step (degrees)"), Tr("Rotate large step (degrees)"), Tr("Scale step (percent)"),
-						Tr("Scale large step (percent)"), Tr("Origin step (pixels)"), Tr("Origin large step (pixels)")};
+						Tr("Scale large step (percent)"), Tr("Origin step (pixels)"), Tr("Origin large step (pixels)"),
+						Tr("Shear step"), Tr("Shear large step")};
 	for (std::size_t index = 0; index < spinners.size(); ++index) {
 		auto *spinner = spinners[index];
 		if (spinner->GetValid())
@@ -1657,7 +1667,8 @@ void PreferencesDialog::Load() {
 	layout->SetFastJumpStep(itow(baseline.fast_jump_step));
 	layout->SetVisualCoordinateFontSize(itow(baseline.visual_coordinate_font_size));
 	std::array visual_nudge_spinners{layout->previewValue070, layout->previewValue071, layout->previewValue072,
-									 layout->previewValue073, layout->previewValue074, layout->previewValue075};
+									 layout->previewValue073, layout->previewValue074, layout->previewValue075,
+									 layout->visualShearStepSpinner, layout->visualShearLargeStepSpinner};
 	for (std::size_t index = 0; index < visual_nudge_spinners.size(); ++index) {
 		std::array<char, 64> buffer;
 		auto const formatted = std::to_chars(buffer.data(), buffer.data() + buffer.size(), baseline.visual_nudge_steps[index]);

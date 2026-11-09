@@ -71,11 +71,11 @@ struct VideoPanelView {
 	vl::presentation::controls::GuiSinglelineTextBox *zoom_editor = nullptr;
 	vl::presentation::controls::GuiCustomControl *display = nullptr;
 	VideoScrollContainer *image_scroll = nullptr;
-	std::array<vl::presentation::controls::GuiSelectableButton *, 6> visual_tools{};
+	std::array<vl::presentation::controls::GuiSelectableButton *, 7> visual_tools{};
 	vl::presentation::controls::GuiSelectableButton *visual_move = nullptr;
 	std::array<vl::presentation::controls::GuiSelectableButton *, 2> visual_normalize{};
-	std::array<vl::presentation::elements::GuiImageFrameElement *, 9> visual_images{};
-	std::array<vl::presentation::controls::GuiLabel *, 9> visual_labels{};
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 10> visual_images{};
+	std::array<vl::presentation::controls::GuiLabel *, 10> visual_labels{};
 	std::array<vl::presentation::controls::GuiButton *, 9> buttons{};
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 5> images{};
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
@@ -298,6 +298,8 @@ class VideoWindow {
 	void NudgeVisualTool(Vector2D direction, bool large);
 	[[nodiscard]] bool CanNormalizeVisualScale(visual_tool_scale_policy::Axis axis) const;
 	void NormalizeVisualScale(visual_tool_scale_policy::Axis axis);
+	[[nodiscard]] bool CanResetVisualShear(visual_shear::Axis axis) const;
+	void ResetVisualShear(visual_shear::Axis axis);
 	void FinishVisualInteraction();
 	[[nodiscard]] bool IsVisualSelectionUpdate() const;
 	[[nodiscard]] bool DebugVisualInteractionPending() const;

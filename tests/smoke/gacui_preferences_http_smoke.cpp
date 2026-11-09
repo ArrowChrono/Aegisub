@@ -2406,7 +2406,7 @@ class Fixture final : public INativeControllerListener {
 			}
 			output << R"("visual_nudge":[)";
 			bool nudge_comma = false;
-			for (auto const *name : {"previewValue070", "previewValue071", "previewValue072", "previewValue073", "previewValue074", "previewValue075"}) {
+			for (auto const *name : {"previewValue070", "previewValue071", "previewValue072", "previewValue073", "previewValue074", "previewValue075", "visualShearStepSpinner", "visualShearLargeStepSpinner"}) {
 				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl(name));
 				Require(numeric && numeric->GetRelatedControlHost() == preferences->GetWindow(), "Visual Nudge must expose the actual hosted NumericSpinner");
 				if (nudge_comma)
@@ -2977,6 +2977,13 @@ class Fixture final : public INativeControllerListener {
 					output << ',';
 					auto *spinner = dynamic_cast<generated::NumericSpinner *>(control);
 					Target(output, PreviewName(index).c_str(), *preferences->GetWindow(), spinner ? spinner->GetTextEditor() : control);
+				}
+			}
+			for (auto name : {"visualShearStepSpinner", "visualShearLargeStepSpinner"}) {
+				auto *spinner = static_cast<generated::NumericSpinner *>(preferences->GetControl(name));
+				if (spinner->GetBoundsComposition()->GetEventuallyVisible()) {
+					output << ',';
+					Target(output, name, *preferences->GetWindow(), spinner->GetTextEditor());
 				}
 			}
 			for (auto name : {"toolbarIconSizeUp", "toolbarIconSizeDown", "characterLimitUp", "characterLimitDown", "cpsWarningThresholdUp", "cpsWarningThresholdDown", "cpsErrorThresholdUp", "cpsErrorThresholdDown", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStepUp", "marginSpinStepDown", "editorPreferredHeightUp", "editorPreferredHeightDown", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "chooseBackupPath", "autosaveInterval", "autosaveUp", "autosaveDown", "chooseAutosavePath", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadInUp", "audioLeadInDown", "audioLeadOutUp", "audioLeadOutDown"}) {

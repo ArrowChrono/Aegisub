@@ -307,16 +307,16 @@ if (!$Worker) {
         $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
         $supervisor=[IO.File]::ReadAllText((Join-Path $RunDirectory 'supervisor.json')) | ConvertFrom-Json
         $expected=@('VisualNudgeNativeControlsAndComplexOwner')
-        foreach($name in @('Rotate','RotateLarge','Scale','ScaleLarge','Origin','OriginLarge')) {
+        foreach($name in @('Rotate','RotateLarge','Scale','ScaleLarge','Origin','OriginLarge','Shear','ShearLarge')) {
             $expected+=('VisualNudgeReject'+$name+'InvalidPartitions'),('VisualNudge'+$name+'InclusiveBoundsAndStep')
         }
-        $expected+='VisualNudgeCancelPreservesBytesAndOwner','VisualNudgeApplyExactlySixKeys','VisualNudgeReopenLoadsAppliedDecimals','VisualNudgeOKPersistsAndCloses','VisualNudgeRestoreNoPreservesDraftAndBytes','VisualNudgeRestoreYesPersistsDefaults','VisualNudgeReopenRestoredDefaultsAndOwner'
-        if($parsed.status -cne 'passed' -or $parsed.normal_exit -isnot [bool] -or !$parsed.normal_exit -or $parsed.case_count -ne 20 -or $parsed.expected_case_count -ne 20 -or ($parsed.case_ids -join ',') -cne ($expected -join ',') -or ($parsed.assertions -join ',') -cne ($expected -join ',') -or $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -or $supervisor.timeout_seconds -ne 120 -or $supervisor.request_timeout_seconds -ne 5) {throw 'Visual Nudge requires every exact planned case, normal fixture exit, and unchanged 120-second supervisor/5-second request limits.'}
+        $expected+='VisualNudgeCancelPreservesBytesAndOwner','VisualNudgeShearApplyExactlyTwoKeys','VisualNudgeApplyExactlyEightKeys','VisualNudgeReopenLoadsAppliedDecimals','VisualNudgeOKPersistsAndCloses','VisualNudgeRestoreNoPreservesDraftAndBytes','VisualNudgeRestoreYesPersistsDefaults','VisualNudgeReopenRestoredDefaultsAndOwner'
+        if($parsed.status -cne 'passed' -or $parsed.normal_exit -isnot [bool] -or !$parsed.normal_exit -or $parsed.case_count -ne 25 -or $parsed.expected_case_count -ne 25 -or ($parsed.case_ids -join ',') -cne ($expected -join ',') -or ($parsed.assertions -join ',') -cne ($expected -join ',') -or $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -or $supervisor.timeout_seconds -ne 120 -or $supervisor.request_timeout_seconds -ne 5) {throw 'Visual Nudge requires every exact planned case, normal fixture exit, and unchanged 120-second supervisor/5-second request limits.'}
         foreach($id in $expected) {
             $evidence=[IO.File]::ReadAllText((Join-Path $RunDirectory (Preferences-EvidenceFile $id))) | ConvertFrom-Json
-            if($null -eq $evidence.options.visual_nudge_steps -or $evidence.options.visual_nudge_steps.Count -ne 6) {throw 'Visual Nudge case evidence omitted the six actual options.'}
+            if($null -eq $evidence.options.visual_nudge_steps -or $evidence.options.visual_nudge_steps.Count -ne 8) {throw 'Visual Nudge case evidence omitted the eight actual options.'}
         }
-        foreach($name in @('Rotate','RotateLarge','Scale','ScaleLarge','Origin','OriginLarge')) {
+        foreach($name in @('Rotate','RotateLarge','Scale','ScaleLarge','Origin','OriginLarge','Shear','ShearLarge')) {
             foreach($partition in @('Zero','AboveMaximum','ExcessPrecision','NonNumeric')) {
                 $null=[IO.File]::ReadAllText((Join-Path $RunDirectory ('visual-nudge-'+$name+'-'+$partition+'.json'))) | ConvertFrom-Json
             }
@@ -871,6 +871,7 @@ function Text([string] $Name, [string] $Value) {
     if ($Value.Length) { $null = Request 'IO' $resolved.id "!Type:$Value" } else { $null = Request 'IO' $resolved.id '!KeyPress:Backspace' }
 }
 function Scroll-Target([string] $Name) {
+    if ($Name -in @('visualShearStepSpinner','visualShearLargeStepSpinner')) { return $true }
     if ($Name -like 'previewValue*' -or $Name -in @('discordEnabled','discordApplicationId','discordApplicationName','discordLargeImageKey','chooseAudioCachePath','spectrumCacheMemory','spectrumCacheUp','spectrumCacheDown','localized','contains','expand','compact','findHistory','historyUp','historyDown','fontFace','fontSize','fontUp','fontDown','chooseFont','gridFontFace','gridFontSize','gridFontUp','gridFontDown','chooseGridFont','ignoreWhitespace','ignorePunctuation','backupEnabled','backupPath','chooseBackupPath','autosaveOnEveryChange','reloadExternalChanges') ) { return $true }
     $state=$script:lastObservedState
     if(!$state) { $state=Wait-State {param($s) $true} }
@@ -1020,7 +1021,7 @@ function Without-LiveOptions([string] $Raw,[switch] $EditorPalette) {
     $config=$Raw | ConvertFrom-Json -AsHashtable
     if($config.ContainsKey('Tool') -and $config.Tool.ContainsKey('Visual')) {$null=$config.Tool.Visual.Remove('Coordinate Font Size')}
     if($config.ContainsKey('Tool') -and $config.Tool.ContainsKey('Visual') -and $config.Tool.Visual.ContainsKey('Nudge')) {
-        foreach($key in @('Rotate Step','Rotate Step Large','Scale Step','Scale Step Large','Origin Step','Origin Step Large')) {$null=$config.Tool.Visual.Nudge.Remove($key)}
+        foreach($key in @('Rotate Step','Rotate Step Large','Scale Step','Scale Step Large','Origin Step','Origin Step Large','Shear Step','Shear Step Large')) {$null=$config.Tool.Visual.Nudge.Remove($key)}
     }
     if($EditorPalette) {
         foreach($key in $script:editorPaletteDefaults.Keys) {
@@ -1229,6 +1230,10 @@ function Check-Readonly($State) {
     $editable += 'showToolbar','saveUiState','toolbarIconSize','undoLevels','mruLimit','marginSpinStep','translationSkipWhitespace','fastJumpStepSpinner','videoSliderKeyframes','scriptResolutionAuto','scriptResolutionMismatch'
     $editable += 'characterLimit','cpsWarningThreshold','cpsErrorThreshold','showDecimalCps'
     $editable += 'previewValue065','previewValue070','previewValue071','previewValue072','previewValue073','previewValue074','previewValue075'
+    $shearFields=@($State.fields.visual_nudge | Where-Object {$_.name -in @('visualShearStepSpinner','visualShearLargeStepSpinner')})
+    if ($shearFields.Count -ne 2 -or ($shearFields.name -join ',') -cne 'visualShearStepSpinner,visualShearLargeStepSpinner' -or @($shearFields | Where-Object {!$_.enabled}).Count) {
+        throw 'The two dedicated Shear controls must remain present and editable outside the placeholder catalog.'
+    }
     $editable += 144..156 | ForEach-Object {"previewValue$_"}
     if (@($State.previews | Where-Object name -ceq 'scriptResolutionAuto')[0].value -ceq 'false') { $editable += 'scriptResolutionWidthSpinner','scriptResolutionHeightSpinner' }
     if ($State.spectrum_cache_available) { $editable += 'previewValue118','previewValue119','previewValue120','previewValue121','audioSpectrumScheme','audioWaveformScheme' }

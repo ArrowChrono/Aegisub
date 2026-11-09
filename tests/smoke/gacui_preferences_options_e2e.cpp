@@ -422,17 +422,16 @@ void CoordinateFontPhase(fs::path const& artifacts, fs::path const& config, std:
 constexpr std::array visual_nudge_phases{
 	"VisualNudgeApply", "VisualNudgeReopenAndReset", "VisualNudgeRestoredReopen"};
 constexpr std::array visual_nudge_keys{
-	"Rotate Step", "Rotate Step Large", "Scale Step", "Scale Step Large", "Origin Step", "Origin Step Large"};
-constexpr std::array visual_nudge_defaults{1.0, 15.0, 1.0, 10.0, 1.0, 10.0};
-constexpr std::array visual_nudge_custom{0.25, 22.5, 0.75, 12.25, 1.5, 20.75};
+	"Rotate Step", "Rotate Step Large", "Scale Step", "Scale Step Large", "Origin Step", "Origin Step Large", "Shear Step", "Shear Step Large"};
+constexpr std::array visual_nudge_defaults{1.0, 15.0, 1.0, 10.0, 1.0, 10.0, 0.01, 0.1};
+constexpr std::array visual_nudge_custom{0.25, 22.5, 0.75, 12.25, 1.5, 20.75, 0.125, 0.625};
 
-void VisualNudgeState(std::array<double, 6> const& expected) {
+void VisualNudgeState(std::array<double, 8> const& expected) {
 	Require(ReadPreferencesOptions().visual_nudge_steps == expected, "Visual Nudge draft projection differs from independent literals");
 	for (std::size_t index = 0; index < expected.size(); ++index)
 		Require(OPT_GET(std::string("Tool/Visual/Nudge/") + visual_nudge_keys[index])->GetDouble() == expected[index],
 				"Visual Nudge actual option differs from independent literals");
-	Require(OPT_GET("Tool/Visual/Nudge/Perspective Step")->GetDouble() == 7.25 &&
-				OPT_GET("Tool/Visual/Nudge/Shear Step")->GetDouble() == 0.125,
+	Require(OPT_GET("Tool/Visual/Nudge/Perspective Step")->GetDouble() == 7.25,
 			"Read-only visual Nudge preferences changed");
 }
 
@@ -440,10 +439,25 @@ void VisualNudgePhase(fs::path const& artifacts, fs::path const& config, std::st
 	if (phase == "VisualNudgeApply") {
 		Require(ReadPreferencesOptions().visual_nudge_steps == visual_nudge_defaults, "Visual Nudge defaults differ from wx defaults");
 		OPT_SET("Tool/Visual/Nudge/Perspective Step")->SetDouble(7.25);
-		OPT_SET("Tool/Visual/Nudge/Shear Step")->SetDouble(0.125);
 		config::opt->Flush();
 		auto baseline = Read(config);
 		Write(artifacts / "visual-nudge-baseline-config.json", baseline);
+		auto shear_pending = ReadPreferencesOptions();
+		shear_pending.visual_nudge_steps[6] = 0.375;
+		shear_pending.visual_nudge_steps[7] = 0.875;
+		VisualNudgeState(visual_nudge_defaults);
+		WritePreferencesOptions(shear_pending);
+		auto shear_expected = Read(artifacts / "visual-nudge-baseline-config.json");
+		auto& shear_tool = static_cast<json::Object&>(static_cast<json::Object&>(shear_expected)["Tool"]);
+		auto& shear_visual = static_cast<json::Object&>(shear_tool["Visual"]);
+		auto& shear_nudge = static_cast<json::Object&>(shear_visual["Nudge"]);
+		shear_nudge["Shear Step"] = 0.375;
+		shear_nudge["Shear Step Large"] = 0.875;
+		Require(Canonical(Read(config)) == Canonical(shear_expected), "Shear Nudge Apply changed settings outside its two keys");
+		Write(artifacts / "shear-nudge-two-key-config.json", Read(config));
+		shear_pending.visual_nudge_steps = visual_nudge_defaults;
+		WritePreferencesOptions(shear_pending);
+		Require(Canonical(Read(config)) == Canonical(baseline), "Shear Nudge restoration changed unrelated settings");
 		auto pending = ReadPreferencesOptions();
 		pending.visual_nudge_steps = visual_nudge_custom;
 		VisualNudgeState(visual_nudge_defaults);
@@ -455,7 +469,7 @@ void VisualNudgePhase(fs::path const& artifacts, fs::path const& config, std::st
 		auto& nudge = static_cast<json::Object&>(visual["Nudge"]);
 		for (std::size_t index = 0; index < visual_nudge_keys.size(); ++index)
 			nudge[visual_nudge_keys[index]] = visual_nudge_custom[index];
-		Require(Canonical(Read(config)) == Canonical(baseline), "Visual Nudge Apply changed settings outside the six editable keys");
+		Require(Canonical(Read(config)) == Canonical(baseline), "Visual Nudge Apply changed settings outside the eight editable keys");
 		Write(artifacts / "visual-nudge-applied-config.json", Read(config));
 	}
 	else if (phase == "VisualNudgeReopenAndReset") {

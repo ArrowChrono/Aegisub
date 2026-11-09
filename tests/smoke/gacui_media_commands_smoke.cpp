@@ -1277,6 +1277,7 @@ void MediaSmoke::VideoSeekFocus() {
 	auto const deadline = Clock::now() + std::chrono::seconds(30);
 	Reset();
 	auto map = hotkeys->GetHotkeyMap();
+	map.emplace("video/tool/shear", agi::hotkey::Combo("GacUI", "video/tool/shear", "F11"));
 	map.emplace("video/focus_seek", agi::hotkey::Combo("GacUI", "video/focus_seek", "F12"));
 	hotkeys->SetHotkeyMap(map);
 	Require(hotkeys->ScanExact("GacUI", "F12") == "video/focus_seek", "Seek-focus native fixture did not register its explicit binding");
@@ -5366,7 +5367,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	map.emplace("video/tool/rotate/xy", agi::hotkey::Combo("GacUI", "video/tool/rotate/xy", "F10"));
 	map.emplace("video/tool/scale", agi::hotkey::Combo("GacUI", "video/tool/scale", "F9"));
 	hotkeys->SetHotkeyMap(map);
-	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear"})
 		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled, "Visual command is missing or enabled without video");
 	OpenVideo(deadline);
 	WorkspaceLayout *layout = nullptr;
@@ -5386,12 +5387,13 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 					Commands().QueryCommand("video/tool/clip").checked == (mode == VideoVisualTool::RectClip) &&
 					Commands().QueryCommand("video/tool/rotate/z").checked == (mode == VideoVisualTool::RotateZ) &&
 					Commands().QueryCommand("video/tool/rotate/xy").checked == (mode == VideoVisualTool::RotateXY) &&
-					Commands().QueryCommand("video/tool/scale").checked == (mode == VideoVisualTool::Scale) && Clock::now() < deadline,
+					Commands().QueryCommand("video/tool/scale").checked == (mode == VideoVisualTool::Scale) &&
+					Commands().QueryCommand("video/tool/shear").checked == (mode == VideoVisualTool::Shear) && Clock::now() < deadline,
 				"Visual command radio query and actual rail disagree with their existing tool owner");
 	};
 	window->ForceCalculateSizeImmediately();
 	vl::vint previous_bottom = 0;
-	for (auto mode : {VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::RectClip}) {
+	for (auto mode : {VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::RectClip, VideoVisualTool::Shear}) {
 		auto const bounds = tool_button(mode)->GetBoundsComposition()->GetGlobalBounds();
 		Require(bounds.Height() > 0 && bounds.y1 >= previous_bottom, "The actual XML rail does not preserve the supported wx tool order");
 		previous_bottom = bounds.y2;
@@ -5400,6 +5402,9 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	auto const draft_state = State();
 	HelpClick(*window, tool_button(VideoVisualTool::Cross), deadline);
 	verify(VideoVisualTool::Cross);
+	CheckDraft(draft_state);
+	HelpClick(*window, tool_button(VideoVisualTool::Shear), deadline);
+	verify(VideoVisualTool::Shear);
 	CheckDraft(draft_state);
 	Key(L"!KeyPress:F6");
 	verify(VideoVisualTool::Drag);
@@ -5420,7 +5425,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	verify(VideoVisualTool::RectClip);
 	CheckDraft(draft_state);
 	HttpCommand("app/display/subs");
-	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Hidden video permitted visual tool selection");
 	verify(VideoVisualTool::RectClip);
 	HttpCommand("app/display/video_subs");
@@ -5428,7 +5433,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	auto *modal = Editor().GetPasteOverDialog();
 	Require(modal && modal->IsOpen() && !Commands().QueryCommand("video/tool/drag").enabled && Commands().Execute("video/tool/drag"),
 			"Visual command bypassed its editor modal authority");
-	for (auto const *name : {"video/tool/cross", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
+	for (auto const *name : {"video/tool/cross", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Transform command bypassed its editor modal authority");
 	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
 	DrainClose(*modal->GetWindow());
@@ -5609,7 +5614,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HttpCommand("video/open");
 	open_gate->WaitEntered(deadline);
 	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
-	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name) && Video().GetVisualTool() == VideoVisualTool::Drag,
 				"Visual command bypassed the actual pending-source owner");
 	HttpCommand("gacui/video/cancel-open");
@@ -5809,6 +5814,100 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Require(!Editor().CommandsBlocked(), "Visual keyboard modal did not retire its authority");
 	record_command("modal-retired");
 	Pass("SmallCommandsVisualDefaultKeysRespectFocusModalAndPendingHistory");
+	auto const shear_small = OPT_GET("Tool/Visual/Nudge/Shear Step")->GetDouble();
+	auto const shear_large = OPT_GET("Tool/Visual/Nudge/Shear Step Large")->GetDouble();
+	auto restore_shear = agi::make_scope_exit([&] {
+		OPT_SET("Tool/Visual/Nudge/Shear Step")->SetDouble(shear_small);
+		OPT_SET("Tool/Visual/Nudge/Shear Step Large")->SetDouble(shear_large);
+	});
+	OPT_SET("Tool/Visual/Nudge/Shear Step")->SetDouble(0.025);
+	OPT_SET("Tool/Visual/Nudge/Shear Step Large")->SetDouble(0.2);
+	Require(hotkeys->ScanExact("Visual Shear", "Right") == "video/tool/nudge/right" &&
+				hotkeys->ScanExact("Visual Shear", "Alt-Up") == "video/tool/nudge/up/large" &&
+				hotkeys->ScanExact("Visual Shear", "Ctrl-Home") == "video/tool/shear/reset/x" &&
+				hotkeys->ScanExact("Visual Shear", "Ctrl-End") == "video/tool/shear/reset/y",
+			"Shipped Shear keys do not retain their axis-specific command identities");
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	Key(L"!KeyPress:Ctrl+A");
+	Key(L"!KeyPress:Backspace");
+	auto const shear_baseline = R"({\alpha&HFF&\pos(16,16)\org(12,14)\fax0.2\fay-0.1}shear command)";
+	HttpText(Editor().GetTextEditor(), LR"({\alpha&HFF&\pos(16,16)\org(12,14)\fax0.2\fay-0.1}shear command)");
+	Require(document.ActiveText() == shear_baseline && !Editor().HasDraft(), "Shear keyboard fixture did not commit its exact independent source");
+	HelpClick(*window, tool_button(VideoVisualTool::Shear), deadline);
+	verify(VideoVisualTool::Shear);
+	command_ready();
+	focus_video();
+	Require(Commands().KeyboardContext() == "Visual Shear" && !display->GetAssociatedCursor() &&
+				window->GetNativeWindow()->GetWindowCursor() != cross_cursor,
+			"Shear toolbar did not own its normal cursor and actual keyboard context");
+	auto const shear_committed = document.CommittedRevision();
+	Key(L"!KeyPress:Right");
+	Key(L"!KeyPress:Alt+Up");
+	Require(document.ActiveText() == shear_baseline && document.CommittedRevision() == shear_committed &&
+				Video().DebugVisualInteractionPending(),
+			"Shear keys did not preserve one pending per-axis Nudge burst");
+	Key(L"!KeyPress:Ctrl+Home");
+	command_done();
+	auto const shear_nudged = R"({\alpha&HFF&\pos(16,16)\org(12,14)\fax0.225\fay-0.3}shear command)";
+	auto const shear_reset_x = R"({\alpha&HFF&\pos(16,16)\org(12,14)\fay-0.3\fax0}shear command)";
+	Require(document.ActiveText() == shear_reset_x && document.CommittedRevision() == shear_committed + 2 &&
+				Video().Snapshot().displayed_frame == keyboard_frame && Video().Snapshot().source_generation == keyboard_source,
+			"Real Shear keys failed to use custom own-axis steps and a separate queued X Reset");
+	Key(L"!KeyPress:Ctrl+End");
+	command_done();
+	Require(document.ActiveText() == R"({\alpha&HFF&\pos(16,16)\org(12,14)\fax0\fay0}shear command)" &&
+				document.CommittedRevision() == shear_committed + 3,
+			"Real Shear Y Reset changed the other axis or transaction count");
+	Key(L"!KeyPress:Ctrl+Z");
+	command_done();
+	Require(document.ActiveText() == shear_reset_x, "First Shear keyboard Undo did not restore X Reset");
+	Key(L"!KeyPress:Ctrl+Z");
+	command_done();
+	Require(document.ActiveText() == shear_nudged, "Second Shear keyboard Undo did not restore only the Nudge burst");
+	Key(L"!KeyPress:Ctrl+Z");
+	command_done();
+	Require(document.ActiveText() == shear_baseline, "Third Shear keyboard Undo did not restore the exact starting axes");
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	auto const shear_body_revision = document.CommittedRevision();
+	Key(L"!KeyPress:Right");
+	Key(L"!KeyPress:Ctrl+Home");
+	Key(L"!KeyPress:Ctrl+End");
+	tick();
+	Require(document.ActiveText() == shear_baseline && document.CommittedRevision() == shear_body_revision &&
+				!Video().DebugVisualInteractionPending(),
+			"Body caret keys escaped into Shear Nudge or Reset");
+	EditorLeaf("edit/line/paste/over");
+	modal = Editor().GetPasteOverDialog();
+	Require(modal && modal->IsOpen(), "Shear modal fixture did not open its actual owner");
+	for (auto const *name : {"video/tool/shear", "video/tool/shear/reset/x", "video/tool/shear/reset/y", "video/tool/nudge/right"})
+		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled && Commands().Execute(name),
+				"Shear command escaped editor modal ownership");
+	HttpInput(*modal->GetWindow(), L"!KeyPress:Ctrl+Home");
+	HttpInput(*modal->GetWindow(), L"!KeyPress:Ctrl+End");
+	Require(document.ActiveText() == shear_baseline && document.CommittedRevision() == shear_body_revision,
+			"Modal Reset keys changed Shear geometry");
+	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
+	DrainClose(*modal->GetWindow());
+	queue.Flush();
+	HttpCommand("video/detach");
+	auto *shear_detached = workspace->GetDetachedVideoWindow();
+	Require(shear_detached && shear_detached->GetOpening(), "Shear did not acquire its detached native owner");
+	HttpInput(*shear_detached, L"!LeftClick:", display, Point(24, 24));
+	command_ready();
+	Require(shear_detached->GetGraphicsHost()->GetFocusedComposition() == display &&
+				std::string_view(Video().VisualToolKeyboardContext()) == "Visual Shear" && !display->GetAssociatedCursor() &&
+				shear_detached->GetNativeWindow()->GetWindowCursor() != cross_cursor,
+			"Detached Shear retained Cross hidden cursor or another tool keyboard context");
+	HttpInput(*shear_detached, L"!KeyPress:Right");
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+End");
+	command_done();
+	Require(document.ActiveText() == R"({\alpha&HFF&\pos(16,16)\org(12,14)\fax0.225\fay0}shear command)" &&
+				!shear_detached->GetNativeWindow()->IsCapturing() && Video().Snapshot().displayed_frame == keyboard_frame,
+			"Detached Shear did not deliver its own Nudge/Reset keys without capture or video seeking");
+	record_command("shear-detached-keys");
+	smoke::CaptureWindow(*shear_detached, "small-commands-shear-detached.bmp");
+	HttpCommand("video/detach");
+	Pass("SmallCommandsShearToolbarKeysAndResetsRespectHistoryFocusAndHosts");
 	smoke::CaptureWindow(*window, "small-commands-visual.bmp");
 	Require(Clock::now() < deadline, "Visual artifact exceeded the original total deadline");
 	Pass("SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce");

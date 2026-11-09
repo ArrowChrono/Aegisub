@@ -8,8 +8,8 @@ It extracts wx's existing static-shear classifier into
 The parsed-block overload permits a future Gac consumer to reuse an existing
 parse; the caller owns those blocks throughout the synchronous call.
 
-This is a behavior-preserving prerequisite. Gac does not yet expose a Shear
-mode, handle, Nudge or Reset command. Draw, handle placement, input, history,
+This first batch was a behavior-preserving prerequisite and did not expose a
+Gac Shear mode, handle, Nudge or Reset command. Draw, handle placement, input, history,
 font settings and writeback remain unchanged in wx. This batch does not alter
 the live rendering path or add a second parse to wx's selection validation.
 
@@ -66,25 +66,149 @@ overlay pixels from its PrintWindow captures. Linux/macOS, other renderers and
 real monitor-DPI changes were not run. Rendering code was not changed, so this
 batch makes no new rendering performance claim.
 
-## Remaining complete tool batch
+## Complete consumer
 
-The next consumer batch must include X/Y handles and labels, dragging,
-ordinary/large Nudge, X/Y Reset and two Shear step settings. Geometry Linking,
-Measure and global Autohide are separate work.
+The consumer batch follows the admission commits Gac `c54f591c3` and exp
+`443ddf8d7`. It adds X/Y handles and labels, axis dragging, ordinary/large
+Nudge, X/Y Reset and two Shear step settings. Geometry Linking, Measure and
+global Autohide remain separate work.
 
-Preserve wx's per-row additive Shear edits: dragging and Nudge add to each
-selected source's own coefficient. An unselected active line still anchors the
-overlay but is not an edit target. Static validation applies to selected sources.
-Reset must finish a pending nudge, wait for its actual-drawn Final boundary,
-then execute once against the current baseline.
+`visual_tool_shear_shared` owns the center/handle geometry, hit shapes,
+axis arithmetic, decimal formatting and complete overlay drawing. wx consumes
+it from its existing live Draw and retains capture, selection and history.
+Gac uses immutable CPU snapshots and its existing draft/Final ownership.
+The shared `ReadLine` classifies static shear using its existing parsed blocks;
+it does not add a second complete parse. This extra scan is outside stationary
+Draw measurements, so the performance results below do not establish parsing
+or editing latency.
 
-The Gac toolbar should place Shear after Clip while Vector Clip is absent.
-Use the existing `Visual Shear` context, arrow/Alt-arrow bindings and
-Ctrl+Home/Ctrl+End commands. The two step controls are new controls, not renamed
-Perspective placeholders: normal default 0.01, large default 0.1, bounds
-0.001–10 and three decimal places. Labels consume the existing coordinate-font
-preference; no new hardcoded display language is needed.
+Dragging and Nudge add to each selected source's own coefficient. An unselected
+active line anchors the overlay and retains its actual coefficients; it is not
+added to the edit targets or static-selection check. Comment, hidden and
+off-frame selected sources participate. A rejected source disables the whole
+batch and displays the localized diagnostic. Nonfinite/overflow updates are
+rejected before any selected source is mutated.
 
-Before modifying Shear rendering, freeze the then-current wx binary and
-measurement scope. Cross's measured bounds and driver limitations do not
-constitute Shear performance acceptance.
+The X square and Y circle use an 80-logical-pixel lever; Shift/Ctrl/Alt do not
+change dragging. Nudge uses the configured ordinary/large steps. The toolbar
+places Shear after Clip, uses `Visual Shear` arrow/Alt-arrow bindings and
+Ctrl+Home/Ctrl+End resets, and returns the native cursor to normal. Reset
+finishes a pending Nudge, waits for its Final and matching baseline to be
+actually drawn, then runs exactly once as a separate history entry. Selection,
+frame, document, viewport, tool and host changes revoke queued operations.
+
+The two dedicated NumericSpinner controls have defaults 0.01/0.1, bounds
+0.001–10, step 0.01 and three decimal places. Perspective placeholders keep
+their original identities. Labels consume the existing coordinate-font
+preference using the regular default face, outlined primary colour, rather
+than Cross's bold Verdana.
+
+Two host differences are deliberate: Gac preserves selection on nonhandle
+background clicks, consistent with its other transform tools, and retains the
+exact source text for numeric zero/reset no-ops and returns to the original
+gesture value. wx retains its existing generic selection/canonicalization
+behavior. Double-click has no Shear editing action.
+
+## Consumer validation
+
+Windows x64 RelWithDebInfo results and exact source/binary identities are
+retained under `artifacts/visual-shear-port/consumer/`. Failed attempts remain
+alongside successful runs.
+
+| Requirement | Evidence |
+|---|---|
+| Source admission and rebind | `visual_edit_controller.shear_read_line_carries_whole_source_admission_and_refreshes_on_rebinding` |
+| Own values, hidden/comment sources, unselected active | `visual_edit_controller.shear_nudge_uses_each_selected_coefficient_including_hidden_and_comment_rows`, `visual_edit_controller.shear_unselected_active_is_anchor_only_and_does_not_join_admission_or_edits` |
+| Screen-axis dragging, no-op restoration, batch overflow rejection | `visual_edit_controller.shear_axis_drags_use_screen_displacement_and_ignore_modifiers`, `visual_edit_controller.shear_return_to_drag_and_nudge_origin_restores_exact_bytes`, `visual_edit_controller.shear_drag_rejects_late_finite_overflow_before_any_selected_write` |
+| Independent geometry, labels and diagnostic | `visual_tool_shear_shared.overlay_preserves_literal_rails_features_labels_and_host_supplied_style`, `visual_tool_shear_shared.diagnostic_replaces_handles_rails_and_hint_at_video_origin`, `VisualToolsNativeShearDrawsOwnedGeometryLabelsAndPixels` |
+| Native dragging and exact history | `VisualToolsNativeShearDragsDistinctHiddenSourcesAndRestoresExactNoop`, `VisualToolsNativeShearNudgeResetUseSeparateFinalHistory` |
+| Invalid selection and revoked pending intent | `VisualToolsNativeShearRejectsAnimatedSelectionAndRetiresPendingCommands` |
+| Toolbar order, real arrows/reset keys, body/modal guards and detached owner | `SmallCommandsShearToolbarKeysAndResetsRespectHistoryFocusAndHosts` |
+| Persistent ordinary/large settings | `VisualNudgeApply`, `VisualNudgeReopenAndReset`, `VisualNudgeRestoredReopen` |
+| Native settings bounds, invalid drafts and exact two-key Apply | `VisualNudgeRejectShearInvalidPartitions`, `VisualNudgeRejectShearLargeInvalidPartitions`, `VisualNudgeShearInclusiveBoundsAndStep`, `VisualNudgeShearLargeInclusiveBoundsAndStep`, `VisualNudgeShearApplyExactlyTwoKeys` |
+| Native settings cancellation, persistence and Restore | `VisualNudgeCancelPreservesBytesAndOwner`, `VisualNudgeApplyExactlyEightKeys`, `VisualNudgeOKPersistsAndCloses`, `VisualNudgeRestoreYesPersistsDefaults`, `VisualNudgeReopenRestoredDefaultsAndOwner` |
+
+The 20 new shared/controller tests pass on both branches. Gac full C++:
+2,969 executed, 2,957 passed, 12 skipped, zero failed. exp full C++:
+2,971 executed, 2,969 passed, two skipped, zero failed. Native Gac visual tools
+passed 29/29 separately on OpenGL, forced compatibility and actual libplacebo,
+including the existing Cross and transform workflows. Three fresh options
+processes passed persistence and exact configuration checks. The native
+Preferences workflow passed all 25 planned cases with normal exit, exact
+configuration diffs and unchanged complex editor drafts. The real workspace
+workflow passed 6/6, including docked and detached Shear keys.
+
+The unchanged wx static-Shear scenario passed 39/39 behavior and 4/4
+configuration checks against the new consumer binary, with six bounded host
+lifecycles and driver exit zero. This is a fresh consumer run, separate from
+the earlier admission-extraction evidence.
+
+## wx rendering comparison
+
+The reference EXE/PDB was frozen at clean exp `443ddf8d7` before extraction.
+One baseline and one candidate run used the same driver, four fixed scenes,
+16 warmups and 192 measurements per scene. Both full drivers and hosts exited
+zero with successful DPI restoration. All eight matching captures were
+RGB-identical. P95 durations in milliseconds:
+
+| Scene | Baseline Draw | Candidate Draw | Draw cap | Baseline Frame | Candidate Frame | Frame cap |
+|---|---:|---:|---:|---:|---:|---:|
+| Text, 100% | 0.2521 | 0.2297 | 0.27731 | 16.4428 | 16.4747 | 18.08708 |
+| Sheared text, 50% | 0.2685 | 0.2936 | 0.29535 | 16.5034 | 16.4075 | 18.15374 |
+| Sheared drawing, 100% | 0.2801 | 0.2877 | 0.30811 | 16.4813 | 16.4486 | 18.12943 |
+| Drawing, letterbox | 0.2759 | 0.2857 | 0.30349 | 16.4724 | 16.4905 | 18.11964 |
+
+Draw and Frame pass 4/4 against the unchanged
+`max(baseline × 1.10, baseline + 0.01/0.05 ms)` limits. The sheared-text
+Draw result is only 0.00175 ms below its cap; gate acceptance does not mean
+performance neutrality. All tails are retained and no timing-driven retry
+was made. Each of 768 requests per variant contains exactly one live Draw
+and one Frame, with no source uploads, new frames or subtitle commits.
+
+The measurement includes the existing live preparation/Draw/Finish boundary
+and native WM_PAINT frame. Input is synthetic wx hover delivered to the actual
+consumer. Physical input, native-hover injection, GPU completion, scanout,
+parsing and edit latency are not measured. First-observed label timings are
+descriptive, not a cold-font benchmark. The detailed report is
+`consumer/perf/final-report.md`.
+
+## Retained failures and scope
+
+The first focused run detected duplicate incremental edits because the new
+Shear pointer branch finalized both inside ApplyCommand and at its outer
+boundary. Removing the outer duplicate restored the existing one-batch
+contract; the original 19/20 failure remains. An immediate accidental rerun
+used the old binary and is explicitly recorded as stale, followed by a rebuilt
+20/20 pass.
+
+The first wx build caught an enum forward declaration conflicting with the
+new shared axis alias. Both headers now use the same type. Smoke build issues
+were confined to a missing recorder argument, a Windows macro collision and
+copying a move-only JSON baseline; assertions were retained. The detached
+fixture initially queried the main window's focus context; it now verifies
+the actual detached focus owner and string context before sending real keys.
+
+The initial Preferences resource generation reached its fixed 300-second
+timeout during the broader build. A dedicated serial generation completed
+without changing the limit; the timeout's root cause remains unestablished.
+The first native Preferences run lacked the two new controls in the fixture's
+target export. After adding their actual text-editor targets and scrolling
+membership, the second run completed 18 assertions but exposed a separate
+fixture inventory mismatch on reopening: dedicated controls had been counted
+as placeholder descriptors. The exact 212-descriptor check now remains
+separate from an exact two-control check. The third bounded run passed all
+25 cases; neither earlier failure was deleted or relabeled.
+
+All 16 changed Gac/shared/test C++ translation units and six changed exp units
+completed clang-tidy with no new modernize/performance warning or parse error.
+Existing readability suggestions and one explicit default-initialization
+warning remain visible in the receipts. Source and test-quality reviews found
+no remaining blocking issue.
+
+Native screenshots were inspected for labels, handles and detached toolbar.
+The existing long hint may clip in small viewports, matching wx. Linux/macOS,
+other GPUs, physical keyboard/mouse and real monitor migration are untested.
+The new Shear gesture was not run with pan and fractional DPI simultaneously;
+separate shared text/DPI and existing pan/zoom cases are not that combination.
+The finite-but-unrepresentable integer text-anchor guard has static review
+but no dedicated unit input. No postimplementation unit cases were added.

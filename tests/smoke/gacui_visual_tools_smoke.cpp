@@ -14,10 +14,12 @@
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/video_window.h"
 #include "visual_tool_drag_snapshot.h"
+#include "visual_tool_shear_shared.h"
 #include "video_overlay_draw_context.h"
 #include "video_overlay_text_win.h"
 
 #include <libaegisub/exception.h>
+#include <libaegisub/charset_conv_win.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/log.h>
 #include <libaegisub/scope_exit.h>
@@ -357,6 +359,63 @@ class CrossDrawWitness final : public VideoOverlayDrawContext {
 	VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) override { return text_renderer.MeasureText(text, style); }
 	void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) override {
 		labels.push_back({.text = text, .x = x, .y = y, .style = style, .extent = text_renderer.MeasureText(text, style), .inverted = inverted});
+	}
+};
+
+class ShearDrawWitness final : public VideoOverlayDrawContext {
+	VideoOverlayTextRenderer& renderer;
+	agi::Color colour;
+	float alpha = 1;
+	int width = 1;
+
+	public:
+	struct Segment {
+		Vector2D first, second;
+		agi::Color colour;
+		float alpha;
+		int width;
+	};
+	struct Label {
+		std::string text;
+		int x, y;
+		VideoOverlayTextStyle style;
+		VideoOverlayTextExtent extent;
+	};
+	std::vector<Segment> segments;
+	std::vector<Label> labels;
+	std::vector<Vector2D> squares, circles;
+	explicit ShearDrawWitness(VideoOverlayTextRenderer& renderer) : renderer(renderer) {}
+	void SetLineColour(agi::Color const& value, float opacity, int thickness) override {
+		colour = value;
+		alpha = opacity;
+		width = thickness;
+	}
+	void SetFillColour(agi::Color const&, float) override {}
+	void SetInvert() override { throw std::runtime_error("Shear unexpectedly enabled inversion"); }
+	void ClearInvert() override {}
+	void DrawLine(Vector2D first, Vector2D second) override { segments.push_back({.first = first, .second = second, .colour = colour, .alpha = alpha, .width = width}); }
+	void DrawLines(size_t dimensions, float const *points, size_t count) override {
+		Require(dimensions == 2 && points && count % 2 == 0, "Shear emitted an invalid line batch");
+		for (size_t i = 0; i < count; i += 2)
+			DrawLine({points[i * 2], points[i * 2 + 1]}, {points[i * 2 + 2], points[i * 2 + 3]});
+	}
+	void DrawLineStrip(Vector2D const *points, size_t count) override {
+		for (size_t i = 1; i < count; ++i) DrawLine(points[i - 1], points[i]);
+	}
+	void DrawRectangle(Vector2D first, Vector2D second) override {
+		Require(second - first == Vector2D(12, 12), "Shear X handle changed its independent square dimensions");
+		squares.push_back((first + second) / 2);
+	}
+	void DrawCircle(Vector2D center, float radius) override {
+		Require(radius == 6, "Shear Y handle changed its independent circle radius");
+		circles.push_back(center);
+	}
+	void DrawPolygon(Vector2D const *, size_t) override { throw std::runtime_error("Shear emitted an unexpected polygon"); }
+	void DrawMultiPolygon(std::vector<float> const&, std::vector<int> const&, std::vector<int> const&, Vector2D, Vector2D, bool) override { throw std::runtime_error("Shear emitted an unexpected multipolygon"); }
+	void DrawTriangle(Vector2D, Vector2D, Vector2D) override { throw std::runtime_error("Shear emitted an unexpected triangle"); }
+	VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) override { return renderer.MeasureText(text, style); }
+	void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) override {
+		labels.push_back({.text = text, .x = x, .y = y, .style = style, .extent = renderer.MeasureText(text, style)});
 	}
 };
 
@@ -1839,6 +1898,345 @@ class Smoke final {
 		Pass("VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries");
 		Reset();
 	}
+	void ShearWorkflow() {
+		using Axis = visual_shear::Axis;
+		auto *provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
+		auto const family = GetCurrentController()->ResourceService()->GetDefaultFont().fontFamily;
+		OpenGLVideoOverlayText renderer(*provider->GetDirectWriteFactory(), *provider->GetDirect2DFactory(),
+										*provider->GetWICImagingFactory(), agi::charset::ConvertW(std::wstring(family.Buffer(), family.Length())));
+		auto const font = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
+		auto const normal_step = OPT_GET("Tool/Visual/Nudge/Shear Step")->GetDouble();
+		auto const large = OPT_GET("Tool/Visual/Nudge/Shear Step Large")->GetDouble();
+		auto restore = agi::make_scope_exit([&] {
+			video->SetStateChangedCallback({});
+			video->SetVisualTool(VideoVisualTool::None);
+			OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(font);
+			OPT_SET("Tool/Visual/Nudge/Shear Step")->SetDouble(normal_step);
+			OPT_SET("Tool/Visual/Nudge/Shear Step Large")->SetDouble(large);
+		});
+		OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(12);
+		OPT_SET("Tool/Visual/Nudge/Shear Step")->SetDouble(0.025);
+		OPT_SET("Tool/Visual/Nudge/Shear Step Large")->SetDouble(0.2);
+		WriteScenarioFixture("visual-tools-shear.ass",
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,Active,1,2,3,active,{\\pos(150,90)\\org(140,80)\\frx15\\fry25\\frz30\\fscx135\\fscy75\\clip(20,15,290,165)\\fax0.2\\fay-0.1}active Ω\n"
+							 "Dialogue: 1,0:00:00.00,0:00:02.00,Default,Hidden text,4,5,6,text,{\\move(80,70,180,100,100,900)\\org(70,60)\\bord2\\fax-0.3\\fay0.15}hidden café{\\i1}tail\n"
+							 "Comment: 2,0:00:03.00,0:00:04.00,Default,Hidden drawing,7,8,9,drawing,{\\pos(180,100)\\iclip(10,15,290,165)\\p1\\fax0.45\\fay-0.25}m 0 0 l 20 0 20 10{\\p0}draw\n"
+							 "Dialogue: 3,0:00:00.00,0:00:02.00,Default,Sentinel,10,11,12,sentinel,{\\pos(200,140)\\fax0.7\\fay0.9}unselected\n");
+		std::ofstream evidence("visual-tools-shear.tsv");
+		evidence << "case\trow\trevision\tcommitted\ttext\n";
+		auto done = [&] {
+			Until([&] { return video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending(); },
+				  "Shear did not complete its actual Final presentation");
+		};
+		auto ready = [&] {
+			Until([&] {
+				auto const state = video->DebugSurfaceSnapshot();
+				return video->CanNudgeVisualTool() && video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending() &&
+					   state.drawn_revision == state.upload_revision && state.drawn_visual_tool_snapshot;
+			},
+				  "Shear did not expose a matching actually drawn editable baseline");
+		};
+		auto load = [&](bool active_selected) {
+			video->SetVisualTool(VideoVisualTool::None);
+			auto const accepted = video->DebugAcceptedFrameCount();
+			document.Load("visual-tools-shear.ass");
+			document.ApplyAutomationSelection({0, 1, 2}, 0);
+			Require(document.ApplyFold(SubtitleFoldAction::Create), "Shear fixture could not fold its selected source rows");
+			if (!active_selected)
+				document.ApplyAutomationSelection({1, 2}, 0);
+			video->Seek(0);
+			Settled(accepted);
+			video->ExecuteContextCommand("video/pan_reset");
+			Require(video->SetZoom(2.0), "Shear fixture could not select its actual viewport");
+			video->SetVisualTool(VideoVisualTool::Shear);
+			ready();
+			Require(document.ActiveRow() == 0 && document.SourceToDisplayRow(1) < 0 && document.SourceToDisplayRow(2) < 0,
+					"Shear fixture lost its active anchor or hidden selected source rows");
+		};
+		auto read = [&] {
+			auto const surface = video->DebugSurfaceSnapshot();
+			Require(video->IsCurrentFrameDrawn() && surface.drawn_revision == surface.upload_revision &&
+						surface.drawn_frame_number == video->Snapshot().displayed_frame && surface.drawn_visual_tool_snapshot,
+					"Shear witness does not refer to the current completed native draw");
+			ShearDrawWitness witness(renderer);
+			surface.drawn_visual_tool_snapshot->Draw(witness);
+			return witness;
+		};
+		auto local_point = [&](Vector2D local) {
+			auto const bounds = video->GetDisplayComposition()->GetGlobalBounds();
+			return Point(bounds.x1 + static_cast<vl::vint>(std::lround(local.X())),
+						 bounds.y1 + static_cast<vl::vint>(std::lround(local.Y())));
+		};
+		auto format = [](double value) {
+			std::ostringstream stream;
+			stream.imbue(std::locale::classic());
+			stream << std::fixed << std::setprecision(3) << value;
+			auto result = stream.str();
+			while (result.back() == '0') result.pop_back();
+			if (result.back() == '.') result.pop_back();
+			return result;
+		};
+		auto set_axis = [&](std::string text, Axis axis, double value) {
+			std::string const tag = axis == Axis::X ? "fax" : "fay";
+			std::regex const expression("\\\\" + tag + R"([-+]?[0-9]+(?:\.[0-9]+)?)");
+			Require(std::distance(std::sregex_iterator(text.begin(), text.end(), expression), std::sregex_iterator()) == 1,
+					"Shear independent oracle requires exactly one original axis tag");
+			text = std::regex_replace(text, expression, "");
+			text.insert(text.find('}'), "\\" + tag + format(value));
+			return text;
+		};
+		std::array<double, 3> const xs{0.2, -0.3, 0.45}, ys{-0.1, 0.15, -0.25};
+		auto expected_change = [&](std::vector<std::string> source, Axis axis, double delta, std::vector<int> const& selected) {
+			for (int row : selected)
+				source.at(row) = set_axis(source.at(row), axis, (axis == Axis::X ? xs : ys).at(row) + delta);
+			return source;
+		};
+		auto record = [&](char const *name) {
+			int row = 0;
+			for (auto const& text : Texts(document))
+				evidence << name << '\t' << row++ << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\t' << text << '\n';
+			evidence.flush();
+			Require(static_cast<bool>(evidence), "Could not retain Shear source/history evidence");
+		};
+		load(false);
+		auto const before = Texts(document);
+		auto const revision = document.Revision();
+		auto const selection = document.SelectedRows();
+		auto const plain_source_uploads = video->DebugSurfaceSnapshot().source_upload_count;
+		auto drawn = read();
+		Require(drawn.labels.size() == 3 && drawn.segments.size() == 8 && drawn.squares.size() == 1 && drawn.circles.size() == 1,
+				"Shear omitted its four rails/ticks, two crossed handles or three labels");
+		auto const surface = video->DebugSurfaceSnapshot();
+		float const sx = static_cast<float>(surface.logical_width) / surface.width;
+		float const sy = static_cast<float>(surface.logical_height) / surface.height;
+		Vector2D const origin(surface.viewport.x * sx, (surface.height - surface.viewport.y - surface.viewport.height) * sy);
+		Vector2D const size(surface.viewport.width * sx, surface.viewport.height * sy);
+		Vector2D const margin(std::min(160.f, size.X() / 2), std::min(160.f, size.Y() / 2));
+		Vector2D const center = (origin + Vector2D(150, 90) * size / Vector2D(320, 180)).Max(origin + margin).Min(origin + size - margin);
+		std::array<Vector2D, 2> const handles{
+			(center + Vector2D(16, -100)).Max(origin + 10).Min(origin + size - 10),
+			(center + Vector2D(100, -8)).Max(origin + 10).Min(origin + size - 10)};
+		Require(drawn.squares.front() == handles[0] && drawn.circles.front() == handles[1] &&
+					drawn.segments[0].first == center + Vector2D(-120, -100) && drawn.segments[0].second == center + Vector2D(120, -100) &&
+					drawn.segments[1].first == center + Vector2D(100, -120) && drawn.segments[1].second == center + Vector2D(100, 120) &&
+					drawn.labels[0].text == "fax 0.2" && drawn.labels[1].text == "fay -0.1" &&
+					drawn.labels[2].text == "Arrows: shear   Alt: large step   Ctrl+Home: fax=0   Ctrl+End: fay=0" &&
+					drawn.labels[0].x == static_cast<int>(center.X()) - 120 && drawn.labels[0].y == static_cast<int>(center.Y()) - 126 &&
+					drawn.labels[1].x == static_cast<int>(center.X()) + 110 && drawn.labels[1].y == static_cast<int>(center.Y()) + 24,
+				"Shear actual snapshot differs from independent active-position lever/rail/label geometry");
+		auto const primary = OPT_GET("Colour/Visual Tools/Lines Primary")->GetColor();
+		for (auto const& label : drawn.labels)
+			Require(label.style.face.empty() && label.style.size == 12 && !label.style.bold && !label.style.italic &&
+						label.style.outline && label.style.colour == primary && label.extent.width > 0 && label.extent.height > 0,
+					"Shear label inherited Cross font/style or lost measured glyph content");
+		auto const overlay_pixels = video->CaptureRgba();
+		video->SetVisualTool(VideoVisualTool::None);
+		Tick();
+		auto const plain_pixels = video->CaptureRgba();
+		Require(overlay_pixels.size() == plain_pixels.size() && overlay_pixels != plain_pixels, "Shear produced no actual native overlay pixels");
+		for (auto const& label : drawn.labels) {
+			std::size_t changed = 0;
+			for (int y = std::max(0, static_cast<int>(label.y / sy)); y < std::min(surface.height, static_cast<int>((label.y + label.extent.height) / sy)); ++y)
+				for (int x = std::max(0, static_cast<int>(label.x / sx)); x < std::min(surface.width, static_cast<int>((label.x + label.extent.width) / sx)); ++x) {
+					auto const offset = (static_cast<std::size_t>(y) * surface.width + x) * 4;
+					if (overlay_pixels[offset] != plain_pixels[offset] || overlay_pixels[offset + 1] != plain_pixels[offset + 1] || overlay_pixels[offset + 2] != plain_pixels[offset + 2])
+						++changed;
+				}
+			Require(changed > 12, "A Shear coordinate/hint label has no independently observed native glyph pixels");
+		}
+		video->SetVisualTool(VideoVisualTool::Shear);
+		ready();
+		OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(24);
+		Until([&] { auto const current = read(); return current.labels.size() == 3 && current.labels[0].style.size == 24; },
+			  "Shear font option did not replace its actually drawn label snapshot");
+		Require(read().labels[0].extent.height > drawn.labels[0].extent.height && video->DebugSurfaceSnapshot().source_upload_count == plain_source_uploads,
+				"Shear font change failed to remeasure labels or uploaded the video again");
+		OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(12);
+		ready();
+		auto const background = local_point(center + Vector2D(-60, 50));
+		Mouse(L"!LeftDown:", background);
+		Mouse(L"!LeftUp:", background);
+		Mouse(L"!LeftDbClick:", background);
+		done();
+		Require(Texts(document) == before && document.Revision() == revision && document.SelectedRows() == selection &&
+					!window->GetNativeWindow()->IsCapturing() && !video->GetDisplayComposition()->GetAssociatedCursor(),
+				"Shear background/double-click changed Gac selection, edited position or hid/captured the cursor");
+		CaptureWindow(*window, "visual-tools-shear-labels.bmp");
+		Pass("VisualToolsNativeShearDrawsOwnedGeometryLabelsAndPixels");
+
+		for (auto axis : {Axis::X, Axis::Y}) {
+			bool const active_selected = axis == Axis::X;
+			load(active_selected);
+			auto const source = Texts(document);
+			auto const selected = document.SelectedRows();
+			auto const committed = document.CommittedRevision();
+			auto const revision_before = document.Revision();
+			std::vector<std::string> entries;
+			for (auto const& line : document.ReadOnlyFile()->Events) entries.push_back(line.GetEntryData());
+			auto current = read();
+			auto const handle = axis == Axis::X ? current.squares.front() : current.circles.front();
+			auto const start = local_point(handle);
+			auto const end = Point(start.x + 32, start.y + 24);
+			Mouse(L"!MouseMove:", start);
+			Tick();
+			Mouse(L"!LeftDown:", start, L",shift,ctrl,alt");
+			auto const delivered_start = delivered_pointer;
+			Require(window->GetNativeWindow()->IsCapturing() && video->DebugVisualInteractionPending(), "Shear handle did not capture its actual native owner");
+			auto accepted = video->DebugAcceptedFrameCount();
+			Mouse(L"!MouseMove:", end, L",shift,ctrl,alt");
+			auto const delivered_end = delivered_pointer;
+			Settled(accepted);
+			Require(Texts(document) == source && document.Revision() == revision_before, "Shear live preview mutated committed text/history");
+			if (!active_selected) {
+				auto const preview = read();
+				Require(preview.labels[0].text == "fax 0.2" && preview.labels[1].text == "fay -0.1" &&
+							preview.squares == current.squares && preview.circles == current.circles,
+						"Shear changed the unselected active line's coefficients or overlay anchor");
+			}
+			Mouse(L"!LeftUp:", end, L",shift,ctrl,alt");
+			done();
+			double const delta = static_cast<double>(axis == Axis::X ? delivered_end.x - delivered_start.x : delivered_end.y - delivered_start.y) / 80;
+			auto const expected = expected_change(source, axis, delta, selected);
+			Require(Texts(document) == expected && document.Revision() == revision_before + 1 && document.CommittedRevision() == committed + 1 &&
+						document.SelectedRows() == selected && document.ActiveRow() == 0 && !window->GetNativeWindow()->IsCapturing(),
+					"Diagonal modified Shear drag missed per-source axis delta or one discrete history boundary");
+			std::size_t row = 0;
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				auto const expected_entry = entries[row].substr(0, entries[row].size() - source[row].size()) + expected[row];
+				Require(line.GetEntryData() == expected_entry, "Shear changed unrelated metadata, comment, timing or complete ASS text");
+				++row;
+			}
+			record(axis == Axis::X ? "drag_x" : "drag_y_unselected_active");
+			accepted = video->DebugAcceptedFrameCount();
+			Require(document.Undo() && Texts(document) == source, "Shear drag Undo did not restore every selected source exactly");
+			Settled(accepted);
+			accepted = video->DebugAcceptedFrameCount();
+			Require(document.Redo() && Texts(document) == expected, "Shear drag Redo did not restore the complete independent result");
+			Settled(accepted);
+		}
+		load(true);
+		auto const noop_source = Texts(document);
+		auto const noop_revision = document.Revision();
+		auto const noop_handle = local_point(read().squares.front());
+		Mouse(L"!MouseMove:", noop_handle);
+		Tick();
+		Mouse(L"!LeftDown:", noop_handle);
+		auto accepted = video->DebugAcceptedFrameCount();
+		Mouse(L"!MouseMove:", Point(noop_handle.x + 32, noop_handle.y + 20));
+		Settled(accepted);
+		Mouse(L"!MouseMove:", noop_handle);
+		Mouse(L"!LeftUp:", noop_handle);
+		done();
+		Require(Texts(document) == noop_source && document.Revision() == noop_revision, "Shear return-to-origin normalized source text or created history");
+		Pass("VisualToolsNativeShearDragsDistinctHiddenSourcesAndRestoresExactNoop");
+
+		load(true);
+		auto const command_source = Texts(document);
+		auto const command_revision = document.CommittedRevision();
+		video->NudgeVisualTool({1, 0}, false);
+		video->NudgeVisualTool({1, 0}, false);
+		Require(document.CommittedRevision() == command_revision && Texts(document) == command_source && video->DebugVisualInteractionPending(),
+				"Repeated Shear Nudge did not remain a single uncommitted preview");
+		Require(video->CanResetVisualShear(Axis::X), "Shear Reset was unavailable during its own Nudge burst");
+		video->ResetVisualShear(Axis::X);
+		auto const nudged = expected_change(command_source, Axis::X, 0.05, {0, 1, 2});
+		Require(Texts(document) == nudged && document.CommittedRevision() == command_revision + 1 && video->DebugVisualInteractionPending(),
+				"Shear Reset did not first commit Nudge and wait for its Final draw");
+		done();
+		auto reset_expected = nudged;
+		for (int row = 0; row < 3; ++row) reset_expected[row] = set_axis(reset_expected[row], Axis::X, 0);
+		Require(Texts(document) == reset_expected && document.CommittedRevision() == command_revision + 2,
+				"Queued Shear Reset did not produce one separate exact history transaction");
+		video->ResetVisualShear(Axis::X);
+		done();
+		Require(Texts(document) == reset_expected && document.CommittedRevision() == command_revision + 2,
+				"An exact repeated Shear Reset created another history transaction");
+		record("nudge_then_reset_x");
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == nudged, "First Shear Undo did not undo only Reset");
+		Settled(accepted);
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == command_source, "Second Shear Undo did not restore the complete Nudge baseline");
+		Settled(accepted);
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Redo() && Texts(document) == nudged && document.Redo() && Texts(document) == reset_expected,
+				"Shear Redo changed Nudge/Reset ordering or values");
+		Settled(accepted);
+		document.SaveAs("visual-tools-shear-commands.ass");
+		SubtitleDocument reopened;
+		reopened.Load("visual-tools-shear-commands.ass");
+		Require(Texts(reopened) == reset_expected, "Shear saved commands did not reopen with exact complete ASS");
+		Pass("VisualToolsNativeShearNudgeResetUseSeparateFinalHistory");
+
+		for (int boundary = 0; boundary < 4; ++boundary) {
+			load(true);
+			auto const source = Texts(document);
+			auto const committed = document.CommittedRevision();
+			video->NudgeVisualTool({0, -1}, true);
+			video->ResetVisualShear(Axis::Y);
+			auto const nudged_y = expected_change(source, Axis::Y, -0.2, {0, 1, 2});
+			Require(Texts(document) == nudged_y && video->DebugVisualInteractionPending(), "Shear cancellation fixture did not own an undrawn queued Reset");
+			if (boundary == 0)
+				video->SetVisualTool(VideoVisualTool::Cross);
+			else if (boundary == 1)
+				video->Seek(10);
+			else if (boundary == 2)
+				document.ApplyAutomationSelection({0}, 0);
+			else
+				document.Load("visual-tools-fixture.ass");
+			done();
+			if (boundary == 3)
+				Require(Texts(document) == original && !document.CanUndo(),
+						"Retired Shear Reset wrote stale coefficients into a replacement document");
+			else
+				Require(Texts(document) == nudged_y && document.CommittedRevision() == committed + 1,
+						"Retired Shear Reset crossed a mode, frame or selection owner boundary");
+		}
+		load(true);
+		auto const capture_source = Texts(document);
+		auto const capture_handle = local_point(read().squares.front());
+		Mouse(L"!MouseMove:", capture_handle);
+		Tick();
+		Mouse(L"!LeftDown:", capture_handle);
+		auto const capture_start = delivered_pointer;
+		Mouse(L"!MouseMove:", Point(capture_handle.x + 24, capture_handle.y + 13));
+		auto const capture_end = delivered_pointer;
+		window->GetNativeWindow()->ReleaseCapture();
+		Tick();
+		Mouse(L"!LeftUp:", Point(capture_handle.x + 24, capture_handle.y + 13));
+		done();
+		Require(Texts(document) == expected_change(capture_source, Axis::X, static_cast<double>(capture_end.x - capture_start.x) / 80, {0, 1, 2}) &&
+					!window->GetNativeWindow()->IsCapturing(),
+				"Shear capture loss lost its final delta or retained native capture");
+		load(true);
+		auto const stale_handle = local_point(read().circles.front());
+		Mouse(L"!MouseMove:", stale_handle);
+		Tick();
+		Mouse(L"!LeftDown:", stale_handle);
+		Mouse(L"!MouseMove:", Point(stale_handle.x + 13, stale_handle.y + 24));
+		Require(document.ApplyText(R"({\pos(150,90)\fax0.2\fay-0.1\t(0,500,\fax0.7)}external animated)"),
+				"Shear stale-document fixture could not publish its external source");
+		auto const external = Texts(document);
+		Mouse(L"!LeftUp:", Point(stale_handle.x + 13, stale_handle.y + 24));
+		done();
+		auto diagnostic = read();
+		Require(Texts(document) == external && diagnostic.labels.size() == 1 && diagnostic.squares.empty() && diagnostic.circles.empty() &&
+					diagnostic.labels[0].text == "Shear editing requires static shear in the initial override block." &&
+					diagnostic.segments.empty() && !video->CanNudgeVisualTool() && !video->CanResetVisualShear(Axis::X) &&
+					!window->GetNativeWindow()->IsCapturing(),
+				"Animated selected source failed to retire stale Shear draft or replace handles with a diagnostic");
+		auto const rejected_revision = document.Revision();
+		video->NudgeVisualTool({1, 0}, false);
+		video->ResetVisualShear(Axis::Y);
+		Mouse(L"!LeftDbClick:", background);
+		done();
+		Require(Texts(document) == external && document.Revision() == rejected_revision && !video->DebugVisualInteractionPending(),
+				"Unsupported animated Shear accepted a partial edit or Cross double-click positioning");
+		record("animated_diagnostic");
+		CaptureWindow(*window, "visual-tools-shear-diagnostic.bmp");
+		Pass("VisualToolsNativeShearRejectsAnimatedSelectionAndRetiresPendingCommands");
+		Reset();
+	}
 	void CrossCoordinatesAndHover() {
 		Reset({0, 1, 2, 48});
 		auto *provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
@@ -2987,6 +3385,7 @@ class Smoke final {
 					RotateAndScale(VideoVisualTool::Scale);
 					TransformOriginsModifiersAndFoldedSources();
 					DiscreteCommands();
+					ShearWorkflow();
 					CrossCoordinatesAndHover();
 					CrossDoubleClickHistory();
 					TextMeasurementAndDrawing();

@@ -216,19 +216,23 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			SetBitmapImage(*panel.images[i], images[i], 16);
 		for (auto *control : std::array<GuiControl *, 10>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles, panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom})
 			InstallTooltip(control, control->GetTooltipControl());
-		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100)};
-		auto const visual_text = std::array{_("Standard"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos"), _("Normalize X scale to 100%"), _("Normalize Y scale to 100%")};
+		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100), AEGISUB_NATIVE_BITMAP(visual_shear)};
+		auto const visual_text = std::array{_("Standard"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos"), _("Normalize X scale to 100%"), _("Normalize Y scale to 100%"), _("Shear subtitles on X and Y axes")};
+		auto const visual_buttons = std::array{panel.visual_tools[0], panel.visual_tools[1], panel.visual_tools[2],
+											   panel.visual_tools[3], panel.visual_tools[4], panel.visual_tools[5],
+											   panel.visual_move, panel.visual_normalize[0], panel.visual_normalize[1], panel.visual_tools[6]};
 		for (std::size_t i = 0; i < visual_images.size(); ++i) {
 			SetBitmapImage(*panel.visual_images[i], visual_images[i], 16);
 			panel.visual_labels[i]->SetText(ToGac(visual_text[i]));
-			auto button = i < panel.visual_tools.size() ? panel.visual_tools[i] : i == 6 ? panel.visual_move
-																						 : panel.visual_normalize[i - 7];
+			auto button = visual_buttons[i];
 			InstallTooltip(button, button->GetTooltipControl());
 			windows::SetWindowsUIAutomationLabel(button, panel.visual_labels[i]);
 			Listen(button->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {
 				RunAction([this, i] {
-					if (i < this->panel.visual_tools.size())
+					if (i < 6)
 						SetVisualTool(VideoVisualToolbarModes[i]);
+					else if (i == 9)
+						SetVisualTool(VideoVisualTool::Shear);
 					else if (i == 6)
 						ToggleVisualMove();
 					else
@@ -1286,6 +1290,7 @@ char const *VideoWindow::VisualToolKeyboardContext() const {
 		case VideoVisualTool::RotateZ: return "Visual Rotate Z";
 		case VideoVisualTool::RotateXY: return "Visual Rotate XY";
 		case VideoVisualTool::Scale: return "Visual Scale";
+		case VideoVisualTool::Shear: return "Visual Shear";
 		default: return "Video";
 	}
 }
@@ -1306,6 +1311,15 @@ bool VideoWindow::CanNormalizeVisualScale(visual_tool_scale_policy::Axis axis) c
 void VideoWindow::NormalizeVisualScale(visual_tool_scale_policy::Axis axis) {
 	if (visual_tools && !color_pick && !pan_drag_position)
 		visual_tools->NormalizeScale(axis);
+}
+
+bool VideoWindow::CanResetVisualShear(visual_shear::Axis axis) const {
+	return visual_tools && !color_pick && !pan_drag_position && visual_tools->CanResetShear(axis);
+}
+
+void VideoWindow::ResetVisualShear(visual_shear::Axis axis) {
+	if (visual_tools && !color_pick && !pan_drag_position)
+		visual_tools->ResetShear(axis);
 }
 
 void VideoWindow::FinishVisualInteraction() {

@@ -11,7 +11,7 @@ struct PreferencesOptions {
 	std::array<bool, 6> media_flags{};
 	std::array<std::int64_t, 7> media_values{};
 	std::int64_t visual_coordinate_font_size = 12;
-	std::array<double, 6> visual_nudge_steps{1.0, 15.0, 1.0, 10.0, 1.0, 10.0};
+	std::array<double, 8> visual_nudge_steps{1.0, 15.0, 1.0, 10.0, 1.0, 10.0, 0.01, 0.1};
 	std::array<std::int64_t, 4> audio_playback_lengths{};
 	bool audio_when_video_stepping = false;
 	bool audio_skia_enabled = false;

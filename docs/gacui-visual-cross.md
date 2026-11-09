@@ -47,8 +47,9 @@ Artifacts are under `artifacts/visual-cross-port/`; exp CPU evidence is under
 `build-dir/visual-cross-port/` in the exp checkout. Failed attempts remain
 available alongside corrected runs. `final-source.patch` and
 `final-receipt.json` bind the tested source delta, key executable identities,
-configuration and successful functional runs. The receipt records the measured
-wx Draw/Frame comparison separately from the failed driver teardown.
+configuration and successful functional runs. The receipt records the original
+wx Draw/Frame comparison and failed driver teardown separately from the later
+successful fixed-driver closure.
 
 Completed CPU validation on 2026-11-09:
 
@@ -72,9 +73,9 @@ that configuration. Eight native visual-tools starts were used in total,
 including all retained failures.
 
 Functional acceptance is complete. The four-case wx rendering comparison meets
-the unchanged thresholds. Both complete driver runs still exit unsuccessfully
-after measurement because of a separate DPI-restoration check; they are not
-reported as passing end-to-end runs. The independent final review found no further concrete correctness
+the unchanged thresholds. A subsequent bounded two-start continuation also
+completed both drivers with successful DPI restoration and exit zero, as
+recorded below. The earlier failures remain failures. The independent final review found no further concrete correctness
 issue after the two host-state fixes; its scope and execution limits are in
 `artifacts/visual-cross-port/review.md`.
 
@@ -167,7 +168,29 @@ reproduces late-initialization mismatch and confirms that initializing WPF
 before acquiring the lease restores equality. Measured intervals precede
 disposal and retain the active per-monitor-v2 thread context. The failure is
 retained as a driver-lifecycle defect; the recorded runs are not relabeled green.
-Its corrected driver has not been rerun against Aegisub within this budget.
+Its corrected driver was not rerun within that original seven-start budget.
+
+The subsequent Cross/Shear completion request authorized a separately bounded
+two-start closure on 2026-11-09. Starts eight and nine used the retained
+instrumented reference and Cross candidate with the corrected early
+PresentationCore initialization. Both hosts and drivers exited zero, restored
+the prior DPI context, and passed all six case groups. All eight paired images
+were RGB-identical. The same 16 warmups, 192 samples and original thresholds
+produced these independent results:
+
+| Case | Baseline Draw | Candidate Draw | Draw cap | Baseline Frame | Candidate Frame | Frame cap |
+|---|---:|---:|---:|---:|---:|---:|
+| Top left, window zoom 100% | 0.0899 | 0.0826 | 0.0999 | 16.3753 | 16.4445 | 18.01283 |
+| Top right, window zoom 50% | 0.0932 | 0.0932 | 0.1032 | 16.4076 | 16.3676 | 18.04836 |
+| Bottom left, content zoom | 0.0934 | 0.1000 | 0.1034 | 16.3967 | 16.3694 | 18.03637 |
+| Bottom right, letterbox | 0.0899 | 0.0938 | 0.0999 | 16.4479 | 16.4310 | 18.09269 |
+
+Draw and Frame each pass 4/4. The full closure report is
+`artifacts/visual-cross-port/perf-closure-report.md`, with raw evidence and
+`perf/comparison-closure.json`. This closes the driver initialization defect;
+it does not resolve the separate native-hover injection limitation.
+The combined Shear consumer suite subsequently retained all Cross cases and
+passed 29/29 on OpenGL, forced compatibility and actual libplacebo.
 
 Physical keyboard/mouse input, real movement between monitors, other GPUs,
 Linux and macOS remain outside this Windows native automation run. Synthetic

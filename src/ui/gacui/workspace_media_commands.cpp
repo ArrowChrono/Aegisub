@@ -472,11 +472,12 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/play/line", [this] {
 			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, Tr("Play Applied Line"));
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserStop); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
-		for (auto const& [name, tool] : {std::pair{"video/tool/cross", VideoVisualTool::Cross}, {"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}})
+		for (auto const& [name, tool] : {std::pair{"video/tool/cross", VideoVisualTool::Cross}, {"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}, {"video/tool/shear", VideoVisualTool::Shear}})
 			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Cross ? Tr("Standard") : tool == VideoVisualTool::Drag   ? Tr("Drag")
 																																																							: tool == VideoVisualTool::RectClip ? Tr("Clip")
 																																																							: tool == VideoVisualTool::RotateZ  ? Tr("Rotate Z")
 																																																							: tool == VideoVisualTool::RotateXY ? Tr("Rotate XY")
+																																																							: tool == VideoVisualTool::Shear    ? Tr("Shear")
 																																																																: Tr("Scale"));
 		for (bool large : {false, true}) {
 			auto const bind_nudge = [this, large](char const *direction, Vector2D delta, vl::WString const& caption) {
@@ -490,6 +491,8 @@ class WorkspaceMediaCommands::Impl final {
 		}
 		for (auto axis : {visual_tool_scale_policy::Axis::X, visual_tool_scale_policy::Axis::Y})
 			BindItem(nullptr, axis == visual_tool_scale_policy::Axis::X ? "video/tool/scale/normalize/x" : "video/tool/scale/normalize/y", [this, axis] { this->video.NormalizeVisualScale(axis); }, [this, axis] { return VideoReady() && this->video.CanNormalizeVisualScale(axis); }, false, {}, axis == visual_tool_scale_policy::Axis::X ? Tr("Normalize X scale to 100%") : Tr("Normalize Y scale to 100%"));
+		for (auto axis : {visual_shear::Axis::X, visual_shear::Axis::Y})
+			BindItem(nullptr, axis == visual_shear::Axis::X ? "video/tool/shear/reset/x" : "video/tool/shear/reset/y", [this, axis] { this->video.ResetVisualShear(axis); }, [this, axis] { return VideoReady() && this->video.CanResetVisualShear(axis); }, false, {}, axis == visual_shear::Axis::X ? Tr("Shear: Reset X") : Tr("Shear: Reset Y"));
 		BindItem(nullptr, "video/focus_seek", [this] { this->video.ToggleSeekFocus(this->window); }, [this] { return this->video.CanToggleSeekFocus(); }, false, {}, Tr("Toggle video slider focus"));
 		BindItem(nullptr, "video/frame/prev", [this] { StepVideo(-1); }, [this] { return VideoReady() && !PlayingVideo() && this->video.Snapshot().requested_frame > 0; }, true, {}, Tr("Previous Frame"));
 		BindItem(nullptr, "video/frame/next", [this] { StepVideo(1); }, [this] { auto const& state = this->video.Snapshot(); return VideoReady() && !PlayingVideo() && state.requested_frame + 1 < state.frame_count; }, true, {}, Tr("Next Frame"));
@@ -603,7 +606,7 @@ class WorkspaceMediaCommands::Impl final {
 		}
 		auto on_error = report_error;
 		try {
-			if (!name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/"))
+			if (!name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/") && !name.starts_with("video/tool/shear/reset/"))
 				video.FinishVisualInteraction();
 			action();
 		}

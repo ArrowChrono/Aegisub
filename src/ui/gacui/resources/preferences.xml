@@ -64,6 +64,8 @@ prop VisualScaleStep : string = "" {}
 prop VisualScaleLargeStep : string = "" {}
 prop VisualOriginStep : string = "" {}
 prop VisualOriginLargeStep : string = "" {}
+prop VisualShearStep : string = "" {}
+prop VisualShearLargeStep : string = "" {}
 prop ScriptResolutionAuto : bool = true {}
 prop ScriptResolutionWidth : string = "" {}
 prop ScriptResolutionHeight : string = "" {}
@@ -1419,6 +1421,28 @@ prop PreviewValues : string[] = {} {}
                                         <common:NumericSpinner ref.Name="previewValue075" Text-bind="self.VisualOriginLargeStep" Minimum="0.01" Maximum="1000" DefaultValue="10" StepValue="0.1" DecimalPlaces="2">
                                           <ev.TextChanged-eval><![CDATA[{ if (self.VisualOriginLargeStep != previewValue075.Text) { self.VisualOriginLargeStep = previewValue075.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                        </common:NumericSpinner>
+                                      </ez:Column>
+                                    </ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize">
+                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                        <Label ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Shear step")' />
+                                      </ez:Column>
+                                      <ez:Column CellOption="composeType:Absolute absolute:150">
+                                        <common:NumericSpinner ref.Name="visualShearStepSpinner" Text-bind="self.VisualShearStep" Minimum="0.001" Maximum="10" DefaultValue="0.01" StepValue="0.01" DecimalPlaces="3">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualShearStep != visualShearStepSpinner.Text) { self.VisualShearStep = visualShearStepSpinner.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" />
+                                        </common:NumericSpinner>
+                                      </ez:Column>
+                                    </ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize">
+                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                        <Label ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Shear large step")' />
+                                      </ez:Column>
+                                      <ez:Column CellOption="composeType:Absolute absolute:150">
+                                        <common:NumericSpinner ref.Name="visualShearLargeStepSpinner" Text-bind="self.VisualShearLargeStep" Minimum="0.001" Maximum="10" DefaultValue="0.1" StepValue="0.01" DecimalPlaces="3">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualShearLargeStep != visualShearLargeStepSpinner.Text) { self.VisualShearLargeStep = visualShearLargeStepSpinner.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" />
                                         </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>

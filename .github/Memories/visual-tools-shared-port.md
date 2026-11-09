@@ -4,7 +4,8 @@
 transform 版本、运行、失败和性能例外在[收敛证据](../../docs/shared-visual-transform-port.md)维护，
 离散命令的验证在[命令移植验收](../../docs/gacui-visual-commands.md)维护，
 文字契约和验证在[文字基础验收](../../docs/gacui-visual-text.md)维护，
-Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/gacui-visual-cross.md)维护。
+Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/gacui-visual-cross.md)维护，
+Static Shear 的共享规则、消费者和验证在[Shear 验收记录](../../docs/gacui-visual-shear.md)维护。
 本页保存后续工具仍适用的设计与诊断经验，不以历史通过代替新消费者验收。
 
 ## 共享什么，宿主保留什么
@@ -25,10 +26,17 @@ Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/
 - Static Shear 准入由 `aegisub::visual_shear::IsStatic` 共享，字幕行入口解析一次，
   parsed-block span 入口同步借用调用者拥有的块。保留原 scanner 的大小写、raw-prefix、
   首个闭括号和数值回退语义；不能用通用解析器“修正”行为保持提取。分类器测试分别
-  断言两入口的明确预期，同时检查文本、元数据和块不变；该基础不代表 Shear UI 已接通。
+  断言两入口的明确预期，同时检查文本、元数据和块不变。现有 `ReadLine` 同次解析
+  读取该状态；增加的 scanner 成本不在静止 Draw 性能采样内。
+- Shear 的几何、80 屏幕逻辑像素杠杆、逐行增量和 overlay 由共享 helper 拥有；
+  active 可不在 selection，不能把 active 系数覆盖选中行。Gac 命中实际绘制快照，
+  保留精确数值 no-op 原文；wx 保留 live canonicalization 和 generic 背景选择。
+  Reset 与 Scale Normalize 使用同一类型明确的待执行命令边界，等待 Nudge Final
+  及 matching baseline 实际绘制。Pointer 复用已拥有 Begin/EndOperation 的命令
+  写入时不能在外层再次 EndOperation，否则会重复发布 incremental edits。
 - Gac 文字 renderer 由 surface 拥有，专用文字 adapter 只借用；CPU 测量不接触 GL，
   GPU mask 在所属 context 释放前销毁。逻辑字号／advance 与实际 DPI 栅格尺寸分离，
-  overhang 和 outline 不改变测量契约。Cross 已接入实际消费者；Shear、Measure 仍需接入，
+  overhang 和 outline 不改变测量契约。Cross、Shear 已接入实际消费者；Measure 仍需接入，
   已有求解器、枚举、图标和文字基础均不证明工具 UI 已移植。
 - 模拟 `WM_DPICHANGED` 只证明 native 转换收到通知；新建 D2D canvas 从实际 OS
   查询 DPI。模拟绘制测试需在布局完成后单次设置所属 target 的 DPI，并持续检查
@@ -94,6 +102,7 @@ Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/
 - WPF 位图辅助代码可能延迟初始化 PresentationCore 并改变驱动进程 DPI 默认值。
   线程 DPI lease 若先保存了继承上下文，退出恢复时可能不再等于进入前上下文。
   应先初始化辅助框架再获取 lease；应用正常退出、计时有效和驱动完整退出是不同结论。
+  Cross 后续两次有界补验已完成完整驱动退出和 DPI 恢复，原失败记录保留。
 
 ## 输入、验收与收敛
 
@@ -121,6 +130,12 @@ Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/
 - 在同一文档／进程验证选中源行、折叠隐藏行、origin／修饰键、精确 no-op／历史、
   工具切换与 docked／detached 生命周期。组件、不同 renderer、重启、物理输入和
   最终重建二进制分别绑定证据；未运行不当作通过。
+- detached 快捷键由 detached GraphicsHost 的真实焦点和工具 context 路由；
+  主窗口的 `KeyboardContext()` 查询不能代表 detached owner。返回 `char const *`
+  的 context 需按字符串内容断言，不能依赖字符串池化后的指针相等。
+- 新建真实 Preferences 控件不属于旧 placeholder descriptor 清单。自动化要分别
+  导出其实际输入 targets 和字段状态，并独立检查两者的准确清单；不能只增加
+  expected editable 名字或等待不存在的 target。
 - 每个优化先限定诊断问题、改动范围、启动次数与停止条件。无收益或不通过就撤回源码，
   保留失败证据，重建后才复用二进制。最终 wx 差额经用户明确接受才合入；
   这是一次例外，不是提高阈值或后续工具的默认豁免。

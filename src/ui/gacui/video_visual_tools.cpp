@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <type_traits>
 
 namespace aegisub::gacui {
 
@@ -31,6 +32,7 @@ visual_edit::Mode ControllerMode(VideoVisualTool mode) {
 		case VideoVisualTool::RotateZ: return visual_edit::Mode::RotateZ;
 		case VideoVisualTool::RotateXY: return visual_edit::Mode::RotateXY;
 		case VideoVisualTool::Scale: return visual_edit::Mode::Scale;
+		case VideoVisualTool::Shear: return visual_edit::Mode::Shear;
 		case VideoVisualTool::None: break;
 	}
 	throw std::logic_error("No controller for the inactive visual tool");
@@ -58,7 +60,7 @@ VideoVisualTools::VideoVisualTools(VideoWindow& video, SubtitleDocument& documen
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { this->video.RunAction([this] { SelectionChanged(); }); }));
 	connections.emplace_back(OPT_SUB("Tool/Visual/Coordinate Font Size", [this](agi::OptionValue const&) {
 		this->video.RunAction([this] {
-			if (mode == VideoVisualTool::Cross && controller && !presentation.IsActive())
+			if ((mode == VideoVisualTool::Cross || mode == VideoVisualTool::Shear) && controller && !presentation.IsActive())
 				Publish(CaptureSnapshot());
 		});
 	}));
@@ -102,7 +104,7 @@ visual_edit::Viewport VideoVisualTools::CurrentViewport() const {
 }
 
 void VideoVisualTools::Synchronize() {
-	pending_normalize.reset();
+	pending_discrete.reset();
 	nudge_final_pending = false;
 	if (synchronizing)
 		return;
@@ -139,7 +141,7 @@ void VideoVisualTools::Synchronize() {
 void VideoVisualTools::SelectionChanged() {
 	if (own_selection || own_change || !controller || !video.Snapshot().summary.timecodes.IsLoaded())
 		return;
-	pending_normalize.reset();
+	pending_discrete.reset();
 	if (line_ids.size() != static_cast<std::size_t>(document.RowCount())) {
 		Synchronize();
 		return;
@@ -174,7 +176,7 @@ void VideoVisualTools::DocumentChanged(AssFileCommitDetails const& details) {
 	}
 	if (own_change)
 		return;
-	pending_normalize.reset();
+	pending_discrete.reset();
 	if (video.before_source_change)
 		video.before_source_change();
 	AssDialogue const *single = details.single_line;
@@ -208,7 +210,7 @@ void VideoVisualTools::DocumentChanged(AssFileCommitDetails const& details) {
 void VideoVisualTools::SetMode(VideoVisualTool value) {
 	if (mode == value)
 		return;
-	pending_normalize.reset();
+	pending_discrete.reset();
 	Finish();
 	mode = value;
 	cross_hover.reset();
@@ -232,12 +234,17 @@ std::shared_ptr<const VisualToolRenderSnapshot> VideoVisualTools::CaptureSnapsho
 		auto const value = OPT_GET(name)->GetColor();
 		return static_cast<unsigned long>(value.r) | static_cast<unsigned long>(value.g) << 8 | static_cast<unsigned long>(value.b) << 16;
 	};
-	return controller->CaptureSnapshot(presentation.Context(), {.highlight_primary = color("Colour/Visual Tools/Highlight Primary"),
-																.highlight_secondary = color("Colour/Visual Tools/Highlight Secondary"),
-																.line_primary = color("Colour/Visual Tools/Lines Primary"),
-																.line_secondary = color("Colour/Visual Tools/Lines Secondary"),
-																.shaded_alpha = static_cast<float>(OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble()),
-																.coordinate_font_size = static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt(), 6, 72))});
+	visual_edit::Style style{.highlight_primary = color("Colour/Visual Tools/Highlight Primary"),
+							 .highlight_secondary = color("Colour/Visual Tools/Highlight Secondary"),
+							 .line_primary = color("Colour/Visual Tools/Lines Primary"),
+							 .line_secondary = color("Colour/Visual Tools/Lines Secondary"),
+							 .shaded_alpha = static_cast<float>(OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble()),
+							 .coordinate_font_size = static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt(), 6, 72))};
+	if (mode == VideoVisualTool::Shear) {
+		style.shear_hint = _("Arrows: shear   Alt: large step   Ctrl+Home: fax=0   Ctrl+End: fay=0");
+		style.shear_diagnostic = _("Shear editing requires static shear in the initial override block.");
+	}
+	return controller->CaptureSnapshot(presentation.Context(), style);
 }
 
 void VideoVisualTools::Schedule() {
@@ -337,7 +344,7 @@ void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation
 		return;
 	Tick(false, phase != visual_edit::PointerPhase::Release);
 	if (phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) {
-		pending_normalize.reset();
+		pending_discrete.reset();
 		if (nudging)
 			Finish();
 	}
@@ -381,7 +388,7 @@ void VideoVisualTools::Finish() {
 	if (nudging && preview)
 		nudge_final_pending = true;
 	nudging = false;
-	pending_normalize.reset();
+	pending_discrete.reset();
 	auto clear_description = agi::make_scope_exit([this] { command_description.clear(); });
 	if (!controller)
 		return;
@@ -398,6 +405,7 @@ void VideoVisualTools::Finish() {
 																											  : mode == VideoVisualTool::RectClip                                 ? _("Clip")
 																											  : mode == VideoVisualTool::RotateZ                                  ? _("Rotate Z")
 																											  : mode == VideoVisualTool::RotateXY                                 ? _("Rotate XY")
+																											  : mode == VideoVisualTool::Shear                                    ? _("shearing")
 																																												  : _("Scale"))))) {
 		video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
 																  .visual_interaction_id = presentation.InteractionId(),
@@ -439,7 +447,7 @@ bool VideoVisualTools::CanCommand() const {
 }
 
 bool VideoVisualTools::CanNudge() const {
-	return !pending_normalize && CanCommand() && (!presentation.IsActive() || nudging) && controller->CanNudge();
+	return !pending_discrete && CanCommand() && (!presentation.IsActive() || nudging) && controller->CanNudge();
 }
 
 void VideoVisualTools::Nudge(Vector2D direction, bool large) {
@@ -448,6 +456,8 @@ void VideoVisualTools::Nudge(Vector2D direction, bool large) {
 		return;
 	auto const step = mode == VideoVisualTool::Scale
 						  ? (large ? "Tool/Visual/Nudge/Scale Step Large" : "Tool/Visual/Nudge/Scale Step")
+					  : mode == VideoVisualTool::Shear
+						  ? (large ? "Tool/Visual/Nudge/Shear Step Large" : "Tool/Visual/Nudge/Shear Step")
 						  : (large ? "Tool/Visual/Nudge/Rotate Step Large" : "Tool/Visual/Nudge/Rotate Step");
 	auto result = controller->Nudge(direction, static_cast<float>(OPT_GET(step)->GetDouble()),
 									static_cast<float>(OPT_GET(large ? "Tool/Visual/Nudge/Origin Step Large" : "Tool/Visual/Nudge/Origin Step")->GetDouble()));
@@ -455,38 +465,71 @@ void VideoVisualTools::Nudge(Vector2D direction, bool large) {
 		return;
 	nudging = true;
 	nudge_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-	command_description = _("visual typesetting");
+	command_description = mode == VideoVisualTool::Shear ? _("shearing") : _("visual typesetting");
 	ApplyResult(result);
 }
 
 bool VideoVisualTools::CanNormalizeScale(visual_tool_scale_policy::Axis axis) const {
-	return !pending_normalize && CanCommand() && (!presentation.IsActive() || nudging || nudge_final_pending) && controller->CanNormalizeScale(axis);
+	return CanDiscreteCommand(axis);
 }
 
 void VideoVisualTools::NormalizeScale(visual_tool_scale_policy::Axis axis) {
 	Tick(false);
-	if (!CanNormalizeScale(axis))
+	ExecuteDiscreteCommand(axis);
+}
+
+bool VideoVisualTools::CanResetShear(visual_shear::Axis axis) const {
+	return CanDiscreteCommand(axis);
+}
+
+void VideoVisualTools::ResetShear(visual_shear::Axis axis) {
+	Tick(false);
+	ExecuteDiscreteCommand(axis);
+}
+
+bool VideoVisualTools::CanDiscreteCommand(DiscreteCommand const& command) const {
+	return !pending_discrete && CanCommand() && (!presentation.IsActive() || nudging || nudge_final_pending) &&
+		   std::visit([this](auto axis) {
+			   if constexpr (std::is_same_v<decltype(axis), visual_tool_scale_policy::Axis>)
+				   return controller->CanNormalizeScale(axis);
+			   else
+				   return controller->CanResetShear(axis);
+		   },
+					  command);
+}
+
+void VideoVisualTools::ExecuteDiscreteCommand(DiscreteCommand const& command) {
+	if (!CanDiscreteCommand(command))
 		return;
 	if (presentation.IsActive()) {
 		Finish();
-		pending_normalize = axis;
+		pending_discrete = command;
 		RefreshToolbar();
 		Schedule();
 		return;
 	}
-	command_description = _("scale normalization");
-	ApplyResult(controller->NormalizeScale(axis));
-	command_description.clear();
+	auto clear_description = agi::make_scope_exit([this] { command_description.clear(); });
+	std::visit([this](auto axis) {
+		if constexpr (std::is_same_v<decltype(axis), visual_tool_scale_policy::Axis>) {
+			command_description = _("scale normalization");
+			ApplyResult(controller->NormalizeScale(axis));
+		}
+		else {
+			command_description = _("shear reset");
+			ApplyResult(controller->ResetShear(axis));
+		}
+	},
+			   command);
 }
 
 void VideoVisualTools::InvalidateViewport() {
-	pending_normalize.reset();
+	pending_discrete.reset();
 	Finish();
 	Schedule();
 }
 
 void VideoVisualTools::SourceChanged() {
-	pending_normalize.reset();
+	pending_discrete.reset();
 	Finish();
 	generation = 0;
 	presentation.Reset();
@@ -496,7 +539,7 @@ void VideoVisualTools::SourceChanged() {
 }
 
 void VideoVisualTools::HostDestroying() {
-	pending_normalize.reset();
+	pending_discrete.reset();
 	Finish();
 	timer->Stop();
 }
@@ -505,7 +548,7 @@ void VideoVisualTools::PresentationFailed() {
 	if (presentation_failed)
 		return;
 	presentation_failed = true;
-	pending_normalize.reset();
+	pending_discrete.reset();
 	nudging = false;
 	command_description.clear();
 	timer->Stop();
@@ -535,7 +578,7 @@ void VideoVisualTools::Present(VideoRenderPacket const& packet) {
 		return;
 	}
 	if (frame_number != packet.frame_number) {
-		pending_normalize.reset();
+		pending_discrete.reset();
 		Finish();
 		frame_number = packet.frame_number;
 		controller->SetFrame(CurrentFrame(frame_number));
@@ -568,7 +611,7 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 	}
 	auto const current = CurrentViewport();
 	if (controller && (current.video_position != viewport.video_position || current.video_size != viewport.video_size || current.script_size != viewport.script_size || current.layout_size != viewport.layout_size || current.canvas_size != viewport.canvas_size)) {
-		pending_normalize.reset();
+		pending_discrete.reset();
 		Finish();
 		viewport = current;
 		controller->SetViewport(viewport);
@@ -588,14 +631,10 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 		}
 		RefreshToolbar();
 	}
-	if (pending_normalize && !presentation.IsActive() && !awaiting_draw) {
-		auto const axis = *pending_normalize;
-		pending_normalize.reset();
-		if (CanNormalizeScale(axis)) {
-			command_description = _("scale normalization");
-			ApplyResult(controller->NormalizeScale(axis));
-			command_description.clear();
-		}
+	if (pending_discrete && !presentation.IsActive() && !awaiting_draw) {
+		auto const command = *pending_discrete;
+		pending_discrete.reset();
+		ExecuteDiscreteCommand(command);
 		RefreshToolbar();
 	}
 	if (submit)

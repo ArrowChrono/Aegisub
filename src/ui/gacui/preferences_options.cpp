@@ -48,10 +48,11 @@ constexpr std::array<char const *, 15> editor_color_options{
 constexpr std::array<char const *, 4> audio_playback_options{
 	audio_playback_section::BeforeOption, audio_playback_section::AfterOption,
 	audio_playback_section::BeginOption, audio_playback_section::EndOption};
-constexpr std::array<char const *, 6> visual_nudge_options{
+constexpr std::array<char const *, 8> visual_nudge_options{
 	"Tool/Visual/Nudge/Rotate Step", "Tool/Visual/Nudge/Rotate Step Large",
 	"Tool/Visual/Nudge/Scale Step", "Tool/Visual/Nudge/Scale Step Large",
-	"Tool/Visual/Nudge/Origin Step", "Tool/Visual/Nudge/Origin Step Large"};
+	"Tool/Visual/Nudge/Origin Step", "Tool/Visual/Nudge/Origin Step Large",
+	"Tool/Visual/Nudge/Shear Step", "Tool/Visual/Nudge/Shear Step Large"};
 constexpr std::array<char const *, 5> default_style_catalog_options{
 	"Subtitle Format/ASS/Default Style Catalog", "Subtitle Format/MicroDVD/Default Style Catalog",
 	"Subtitle Format/SRT/Default Style Catalog", "Subtitle Format/TTXT/Default Style Catalog",
