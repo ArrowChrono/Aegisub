@@ -22,6 +22,10 @@ Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/
   这是一条设计约束，不表示所有现有调用点已经合并为一次读取。Commit 并非总会进入
   自身 DoRefresh：本地 SkipSelf 路径必须先查调用链，不能用静态重复解析直接解释所有
   Commit 尾部。
+- Static Shear 准入由 `aegisub::visual_shear::IsStatic` 共享，字幕行入口解析一次，
+  parsed-block span 入口同步借用调用者拥有的块。保留原 scanner 的大小写、raw-prefix、
+  首个闭括号和数值回退语义；不能用通用解析器“修正”行为保持提取。分类器测试分别
+  断言两入口的明确预期，同时检查文本、元数据和块不变；该基础不代表 Shear UI 已接通。
 - Gac 文字 renderer 由 surface 拥有，专用文字 adapter 只借用；CPU 测量不接触 GL，
   GPU mask 在所属 context 释放前销毁。逻辑字号／advance 与实际 DPI 栅格尺寸分离，
   overhang 和 outline 不改变测量契约。Cross 已接入实际消费者；Shear、Measure 仍需接入，

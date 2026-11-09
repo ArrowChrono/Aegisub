@@ -53,6 +53,10 @@ None 保留为程序化关闭态；Standard 按钮明确映射 Cross。按
 | 已有工具的命令对等 | Geometry Linking、各工具明确需要的 Reset、detached 编辑命令路由 | Z／XY／Scale Nudge 和 Normalize 已接入；detached Ctrl+Z/Y 原有路由缺口未修复，不能宣布完整键盘对等 |
 | Visual Tools 设置 | 自动隐藏、透视参数，以及未移植工具的步长消费者 | 坐标字号及 Rotate／Scale／Origin 的普通与大步长六项已可编辑并被实际消费；其余保留 placeholder，不复活 Skia visual 设置 |
 
+Static Shear 已先抽出两端共用的静态 tag 准入策略，保持原 wx 判定规则；
+详见 [Shear 移植记录](gacui-visual-shear.md)。该前置提取没有接入 Gac 手柄、
+Nudge 或 Reset，因此模式数量仍为 6/9。
+
 Gac 的 [`OpenGLTextVideoOverlayDrawContext`](../src/video_overlay_draw_context_opengl.cpp)
 现已借用表面拥有的文字 renderer，支持逻辑测量、Unicode 整段布局、独立 DPI
 栅格化和 GL 绘制；原有基础 context 保持其布局和显式拒绝文字调用的行为。
