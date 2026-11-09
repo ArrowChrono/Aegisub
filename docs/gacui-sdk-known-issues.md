@@ -1,5 +1,12 @@
 # GacUI SDK known issues
 
+Current dependency: **1.5.1.2**. See the
+[upgrade assessment and measured issue matrix](gacui-1.5.1.2-upgrade.md).
+The sections below retain their original 1.5.0.0 investigation context.
+In 1.5.1.2, issue 119 item 8 is covered upstream, item 11 has a partial upstream
+fix, and the new native-popup retirement regression is adapted locally.
+Tooltip shrink and the UIA terminal-quit boundary remain unresolved.
+
 ## UI Automation shutdown misinterprets WM_QUIT
 
 ### Decision and scope
@@ -335,8 +342,10 @@ nested owner; this is not treated as a fictitious hidden-window phase.
 Pending delivery owns one set of event subscriptions per actual notification,
 not a timer/retry loop. Wake and destruction callbacks only coalesce a queued
 cleanup/delivery task. They do not synchronously detach a currently executing
-`GuiGraphicsEvent` node: the pinned event dispatcher reads that node's `next`
-after callback return. Destruction flags prevent touching native event hosts
+`GuiGraphicsEvent` node: the original 1.5.0.0 dispatcher read that node's `next`
+after callback return. Version 1.5.1.2 retains the executing handler and skips
+detached handlers; deferred delivery still serves modal readiness and lifetime
+ordering and is retained. Destruction flags prevent touching native event hosts
 which are already tearing down, independently of the later SDK disposed flag.
 The notification sink captures its bound window's disposed flag at construction,
 so even a caller-supplied lifetime which outlives that window cannot dispatch

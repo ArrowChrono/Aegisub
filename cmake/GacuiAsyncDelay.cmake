@@ -1,6 +1,6 @@
 include_guard(GLOBAL)
 
-# Release 1.5.0.0 snapshots and removes due delays before invoking ordinary
+# Release 1.5.1.2 snapshots and removes due delays before invoking ordinary
 # callbacks. A callback entering the framework's own ShowModal/RunOneCycle loop
 # then strands those delays on its outer stack. Claim each delay immediately
 # before dispatch instead, just as the pinned runtime already does for tasks.
@@ -30,7 +30,7 @@ function(aegisub_prepare_gacui_windows_extents source output)
     file(READ "${source}" _gacui_patched)
     string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
     string(SHA256 source_sha256 "${_gacui_patched}")
-    if(NOT source_sha256 STREQUAL "09b7eba744eb21aec177f1e53a15cfdc6423460850b90d392fa680ec13abf074")
+    if(NOT source_sha256 STREQUAL "9783e713c0fb4505c7972b824b79a6d4cf0b4601d6f162bcc2f85f0785ec759e")
         message(FATAL_ERROR
             "The pinned GacUI Windows source fingerprint changed; review the extent adaptation before updating the runtime")
     endif()
@@ -65,7 +65,7 @@ function(aegisub_prepare_gacui_windows_paths source output)
     file(READ "${source}" _gacui_patched)
     string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
     string(SHA256 source_sha256 "${_gacui_patched}")
-    if(NOT source_sha256 STREQUAL "7b607bbe25b207a5a0f91affe8ae5616484005acb67d5862516c7122b59475e8")
+    if(NOT source_sha256 STREQUAL "22c3826fa4a09bee10827ac5195f0a347f60a53f106f8b9c80c7ece95383a56d")
         message(FATAL_ERROR
             "The pinned VlppOS Windows source fingerprint changed; review the path adaptation before updating the runtime")
     endif()
@@ -182,14 +182,13 @@ function(aegisub_prepare_gacui_async_delay source output)
     # Git checkout line-ending policy must not change the pinned fingerprint.
     string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
     string(SHA256 source_sha256 "${_gacui_patched}")
-    if(NOT source_sha256 STREQUAL "0361dd8ca7967b7755d24ceabcf3ae1bc8f0a042ce87626b3403a287a1adc666")
+    if(NOT source_sha256 STREQUAL "5cd2c08ec39b8a75067249435fe43b63ff3591a4c4ee0d13975248d6d844d8b2")
         message(FATAL_ERROR
             "The pinned GacUI source fingerprint changed; review GacuiAsyncDelay.cmake before updating the runtime")
     endif()
 
-    # FileDialog selections are user input, not operator/'s relativePath.
-    # Use the Windows filesystem root-name/root-directory rules at this boundary
-    # (including drive-relative and rooted paths), never a colon heuristic.
+    # Rooted and drive-relative input still needs Windows path composition:
+    # https://github.com/vczh-libraries/GacUI/issues/119
     set(before [=[
 #include "GacUI.h"
 ]=])
@@ -200,14 +199,16 @@ function(aegisub_prepare_gacui_async_delay source output)
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
     set(before [=[
-					selectedPaths.Select([this, wd](auto path) { return wd / path; })
+					selectedPaths.Select([wd](auto path)
+					{
+						return filesystem::FilePath::IsAbsolutePath(path) ? filesystem::FilePath(path) : wd / path;
+					})
 ]=])
     set(after [=[
 					selectedPaths.Select([wd](auto path)
 					{
 						auto directory = std::filesystem::path(wd.GetFullPath().Buffer());
-						// FilePath trims the separator from drive roots. This is an
-						// already-resolved directory, not drive-relative user input.
+						// FilePath trims drive-root separators: https://github.com/vczh-libraries/GacUI/issues/119
 						if (directory.has_root_name() && !directory.has_root_directory() && directory.relative_path().empty())
 						{
 							directory /= L"\\";
@@ -338,31 +339,38 @@ function(aegisub_prepare_gacui_async_delay source output)
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
+    # Native destruction can bypass Closed and leave owner traversal stale:
+    # https://github.com/vczh-libraries/GacUI/issues/119
     set(before [=[
-					// the only legal parent is the GuiApplication::sharedTooltipWindow
-					if (tooltipControl->GetBoundsComposition()->GetParent())
+					if (auto nativeWindow = window->GetNativeWindow())
+					{
+						windowMap.Add(nativeWindow, window);
+					}
 ]=])
     set(after [=[
-					// Clear the shared popup's borrowed content/owner before deleting
-					// this control's tooltip, not after a queued native close.
-					if (auto tooltipWindow = dynamic_cast<GuiTooltip*>(tooltipControl->GetRelatedControlHost()))
+					if (auto nativeWindow = window->GetNativeWindow())
 					{
-						tooltipWindow->SetTemporaryContentControl(nullptr);
-						tooltipWindow->Close();
+						windowMap.Add(nativeWindow, window);
 					}
-					if (tooltipControl->GetBoundsComposition()->GetParent())
+					else if (auto popup = dynamic_cast<GuiPopup*>(window))
+					{
+						RegisterPopupClosed(popup);
+						popup->popupType = -1;
+						popup->hasPopupOwner = false;
+						popup->closingForOwner = false;
+					}
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
     set(before [=[
 			GuiWindow::~GuiWindow()
 			{
-				FinalizeAggregation();
+				GetApplication()->CloseOwnedPopups(GetNativeWindow());
 ]=])
     set(after [=[
 			GuiWindow::~GuiWindow()
 			{
-				// Native teardown precedes the GuiControlHost base destructor.
+				// Native teardown precedes the base destructor: https://github.com/vczh-libraries/GacUI/issues/119
 				if (tooltipOpenDelay)
 				{
 					tooltipOpenDelay->Cancel();
@@ -373,26 +381,7 @@ function(aegisub_prepare_gacui_async_delay source output)
 					tooltipCloseDelay->Cancel();
 					tooltipCloseDelay = 0;
 				}
-				FinalizeAggregation();
-]=])
-    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
-
-    set(before [=[
-			void GuiTooltip::SetTemporaryContentControl(GuiControl* control)
-			{
-]=])
-    set(after [=[
-			void GuiTooltip::SetTemporaryContentControl(GuiControl* control)
-			{
-				if (!control)
-				{
-					if (popupType == 3)
-					{
-						popupInfo._3.control = nullptr;
-						popupInfo._3.controlWindow = nullptr;
-					}
-					popupType = -1;
-				}
+				GetApplication()->CloseOwnedPopups(GetNativeWindow());
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
