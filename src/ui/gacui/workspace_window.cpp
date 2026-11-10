@@ -328,7 +328,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 										 if (!row.id.empty())
 											 descriptions[row.id] = row.help;
 									 return descriptions;
-								 });
+								 },
+								 [this](NativeWindowKeyInfo const& info) { return &video->GetWindow() == &this->window && video->HandleMeasureKey(info); });
 	editor->SetTranslationPlayback({.ready = [this](bool wants_video) {
             if (wants_video) return video->Snapshot().loaded && !video->Snapshot().opening && !audio->Snapshot().opening;
             return audio->Snapshot().loaded && !audio->Snapshot().opening; },
@@ -398,6 +399,26 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	automation_settings.help = [] { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/automation_manager/", nullptr, nullptr, SW_SHOWNORMAL); };
 	automation_settings.show_dialog = [this](Automation4::AutomationDialog& model) { ShowAutomationParameters(model); };
 	automation_settings.text_extents = Automation4::CalculateAutomationTextExtents;
+	automation_settings.visual_guides = [this]() -> std::optional<Automation4::AutomationVisualGuideSnapshot> {
+		auto const& state = video->Snapshot();
+		auto const *file = this->document.ReadOnlyFile();
+		if (!state.loaded || state.opening || !file)
+			return std::nullopt;
+		auto source = video->GuideSnapshot();
+		Automation4::AutomationVisualGuideSnapshot result;
+		result.available = true;
+		result.generation = source.generation;
+		result.frame = state.displayed_frame;
+		file->GetResolution(ScriptResolutionType::PlayRes, result.script_width, result.script_height);
+		result.frame_width = state.width;
+		result.frame_height = state.height;
+		result.selected_id = std::move(source.selected_id);
+		result.last_measurement_id = std::move(source.last_measurement_id);
+		result.guides.reserve(source.guides.size());
+		for (auto const& guide : source.guides)
+			result.guides.push_back(Automation4::ToAutomationVisualGuide(guide));
+		return result;
+	};
 	automation_settings.capture_media = [this] {
 		auto const& state = video->Snapshot();
 		AutomationSessionMediaSnapshot result;
@@ -1344,6 +1365,8 @@ bool WorkspaceWindow::DetachedKey(NativeWindowKeyInfo const& info) {
 	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
 	auto command = always ? keys->ScanExact("Always", chord) : std::string{};
 	if (command.empty()) {
+		if (&video->GetWindow() == detached_video.get() && video->HandleMeasureKey(info))
+			return true;
 		if (!display && PreserveControlInput(*detached_video, info))
 			return false;
 		if (display)

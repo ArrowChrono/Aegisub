@@ -6,7 +6,9 @@ transform 版本、运行、失败和性能例外在[收敛证据](../../docs/sh
 文字契约和验证在[文字基础验收](../../docs/gacui-visual-text.md)维护，
 Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/gacui-visual-cross.md)维护，
 Static Shear 的共享规则、消费者和验证在[Shear 验收记录](../../docs/gacui-visual-shear.md)维护，
-Vector Clip 的九模式、纵排工具栏和验证在[Vector Clip 记录](../../docs/gacui-visual-vector-clip.md)维护。
+Vector Clip 的九模式、纵排工具栏和验证在[Vector Clip 记录](../../docs/gacui-visual-vector-clip.md)维护，
+Measure 的 session guides、显式 Apply 和当前验收状态在
+[Measure 记录](../../docs/gacui-measure-port.md)维护。
 本页保存后续工具仍适用的设计与诊断经验，不以历史通过代替新消费者验收。
 
 ## 共享什么，宿主保留什么
@@ -37,8 +39,24 @@ Vector Clip 的九模式、纵排工具栏和验证在[Vector Clip 记录](../..
   写入时不能在外层再次 EndOperation，否则会重复发布 incremental edits。
 - Gac 文字 renderer 由 surface 拥有，专用文字 adapter 只借用；CPU 测量不接触 GL，
   GPU mask 在所属 context 释放前销毁。逻辑字号／advance 与实际 DPI 栅格尺寸分离，
-  overhang 和 outline 不改变测量契约。Cross、Shear 已接入实际消费者；Measure 仍需接入，
-  已有求解器、枚举、图标和文字基础均不证明工具 UI 已移植。
+  overhang 和 outline 不改变测量契约。Cross、Shear 已接入实际消费者；Measure 已消费
+  真实文字服务且功能组合通过；用户于 2026-11-10 授权记录 wx Best Fit 性能问题后提交。已有求解器、枚举、图标和文字基础
+  均不证明工具 UI 已验收。
+- Measure 的 guide／quad 手势只修改临时状态，capture loss、Escape、viewport／frame
+  退休时取消；不能机械套用 generic visual draft 的 Finish／提交。Guide owner 位于
+  可替换主工具 controller 外，切换工具及同视频字幕重绑保留，实际视频替换／关闭清空。
+  Perspective 只有显式 Apply 改 active 行，其余选中行保持；history 替换行对象后不能
+  仅凭相同 ID／原文复活旧 target。
+- Guide 信息框命中需要真实文字测量。Gac 发布前冻结 CPU label rectangles，Draw
+  保持不可变；共享 hit-test 保留端点／线段／标签优先级。不要在异步释放的快照中
+  留 renderer 借用指针，也不要以估算字宽替代实际绘制几何。wx 保留懒惰量测路径，
+  新 preparation 成本要计入宿主验收。
+- 普通 Perspective 的 Decimal Places 是上限，缩短 tag 的简化策略可使写出坐标与
+  临时目标不同；target-only 精确断言和写出／重绑断言需分开。Best Fit 忽略 Fax/Frz、
+  shape tolerance／held edge 时保留原值，不能通过清空设置“实现”禁用。
+- wx 在 native capture 期间不发 CHAR_HOOK。Measure Escape 需要只在所属 canvas
+  capture 下补普通 keydown 路由；非捕获和未处理键保留原路。该前置修复为
+  exp `53f60053b`／Gac `99466ce5d`，不能用更换输入投递方式或增大等待绕过缺失事件。
 - 模拟 `WM_DPICHANGED` 只证明 native 转换收到通知；新建 D2D canvas 从实际 OS
   查询 DPI。模拟绘制测试需在布局完成后单次设置所属 target 的 DPI，并持续检查
   target 身份、实际 DPI 和 logical allocation；不能把 message 参数当实际栅格比例。
@@ -78,6 +96,13 @@ Vector Clip 的九模式、纵排工具栏和验证在[Vector Clip 记录](../..
 
 ## 测量不得改变结论
 
+- Measure 本轮 wx 行为 10/10、RGB 对 10/10 相同仍不能替代性能门槛：Draw／Combined
+  各 4/5，Best Fit active solve 的 P95 分别为 4.6310／4.7286 ms，超过
+  4.39285／4.56434 ms 上限；Frame 5/5 通过不能将总体改判为通过。根因尚未知，
+  不以代码行数、提取形式或低负载猜测成因。用户于 2026-11-10 明确要求先记录
+  本问题并提交，再推进 Geometry Linking、Motion Track 和剩余设置／命令。
+  此次授权仅覆盖这批已测差额，不扩展到后续功能；9/10 次累计启动后保留所有失败，
+  没有 timing retry 或改门槛。共享实现为 exp `eaf86bf138`。
 - 为两端分别冻结旧基线、计时边界、样本数和比较公式；同时看 Prepare、Draw（含
   Finish）、Combined、更新、整帧和外部同步输入总成本。不能相减不同样本的 P95，
   不能把一个宿主或 renderer 的门槛移给另一个。

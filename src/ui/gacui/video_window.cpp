@@ -216,11 +216,11 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			SetBitmapImage(*panel.images[i], images[i], 16);
 		for (auto *control : std::array<GuiControl *, 10>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles, panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom})
 			InstallTooltip(control, control->GetTooltipControl());
-		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100), AEGISUB_NATIVE_BITMAP(visual_shear), AEGISUB_NATIVE_BITMAP(visual_vector_clip)};
-		auto const visual_text = std::array{_("Standard"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos"), _("Normalize X scale to 100%"), _("Normalize Y scale to 100%"), _("Shear subtitles on X and Y axes"), _("Clip subtitles to a vectorial area")};
+		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100), AEGISUB_NATIVE_BITMAP(visual_shear), AEGISUB_NATIVE_BITMAP(visual_vector_clip), AEGISUB_NATIVE_BITMAP(visual_measure)};
+		auto const visual_text = std::array{_("Standard"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos"), _("Normalize X scale to 100%"), _("Normalize Y scale to 100%"), _("Shear subtitles on X and Y axes"), _("Clip subtitles to a vectorial area"), _("Measure distances with temporary guides")};
 		auto const visual_buttons = std::array{panel.visual_tools[0], panel.visual_tools[1], panel.visual_tools[2],
 											   panel.visual_tools[3], panel.visual_tools[4], panel.visual_tools[5],
-											   panel.visual_move, panel.visual_normalize[0], panel.visual_normalize[1], panel.visual_tools[6], panel.visual_tools[7]};
+											   panel.visual_move, panel.visual_normalize[0], panel.visual_normalize[1], panel.visual_tools[6], panel.visual_tools[7], panel.visual_tools[8]};
 		for (std::size_t i = 0; i < visual_images.size(); ++i) {
 			SetBitmapImage(*panel.visual_images[i], visual_images[i], 16);
 			panel.visual_labels[i]->SetText(ToGac(visual_text[i]));
@@ -235,6 +235,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 						SetVisualTool(VideoVisualTool::Shear);
 					else if (i == 10)
 						SetVisualTool(VideoVisualTool::VectorClip);
+					else if (i == 11)
+						SetVisualTool(VideoVisualTool::Measure);
 					else if (i == 6)
 						ToggleVisualMove();
 					else
@@ -261,6 +263,35 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			windows::SetWindowsUIAutomationLabel(button, panel.visual_vector_labels[i]);
 			Listen(button->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {
 				RunAction([this, i] { SetVisualVectorClipMode(static_cast<visual_vector_clip::Mode>(i)); });
+			});
+		}
+		auto const measure_images = std::array{
+			AEGISUB_NATIVE_BITMAP(visual_vector_clip_line), AEGISUB_NATIVE_BITMAP(visual_vector_clip_drag),
+			AEGISUB_NATIVE_BITMAP(delete_button), AEGISUB_NATIVE_BITMAP(undo_button),
+			AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_rotatexy),
+			AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(button_audio_commit),
+			AEGISUB_NATIVE_BITMAP(delete_button)};
+		auto const measure_text = std::array{
+			_("Measure a line segment"), _("Draw a target quadrilateral for the active subtitle"),
+			_("Remove all visual guides"), _("Initialize the target from the current subtitle geometry"),
+			_("Scale text to fit the target; off matches the shape at the current font size"),
+			_("Choose the best geometric fit without reducing tags. Only Fit Text and Decimal Places apply; "
+			  "Fax + Frz Only, Shape Tolerance, and held edges are ignored without changing their saved values."),
+			_("Allow position and scale changes, but restrict Perspective to fax and frz"),
+			_("Apply Perspective tags"), _("Discard the target quadrilateral")};
+		for (std::size_t i = 0; i < measure_images.size(); ++i) {
+			SetBitmapImage(*panel.visual_measure_images[i], measure_images[i], 16);
+			panel.visual_measure_labels[i]->SetText(ToGac(measure_text[i]));
+			auto *button = i < panel.visual_measure_modes.size() ? panel.visual_measure_modes[i] : panel.visual_measure_actions[i - panel.visual_measure_modes.size()];
+			InstallTooltip(button, button->GetTooltipControl());
+			windows::SetWindowsUIAutomationLabel(button, panel.visual_measure_labels[i]);
+			Listen(button->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {
+				RunAction([this, i] {
+					if (i < this->panel.visual_measure_modes.size())
+						SetMeasureMode(static_cast<MeasureMode>(i));
+					else
+						ExecuteMeasureAction(static_cast<MeasureAction>(i - this->panel.visual_measure_modes.size()));
+				});
 			});
 		}
 		panel.zoom->SetSelectedIndex(std::clamp<std::int64_t>(OPT_GET("Video/Default Zoom")->GetInt(), 0, 23));
@@ -1152,7 +1183,7 @@ void VideoWindow::Open(agi::fs::path path, std::string preferred_provider) {
 void VideoWindow::Close() {
 	ClearSeekFocus();
 	if (visual_tools)
-		visual_tools->SourceChanged();
+		visual_tools->SourceChanged(true);
 	++scenechange_generation;
 	if (scenechange_dialog)
 		scenechange_dialog->Close();
@@ -1315,6 +1346,7 @@ char const *VideoWindow::VisualToolKeyboardContext() const {
 		case VideoVisualTool::Scale: return "Visual Scale";
 		case VideoVisualTool::Shear: return "Visual Shear";
 		case VideoVisualTool::VectorClip: return "Visual Vector Clip";
+		case VideoVisualTool::Measure: return GetMeasureMode() == MeasureMode::PerspectiveQuad ? "Visual Measure" : "Video";
 		default: return "Video";
 	}
 }
@@ -1357,6 +1389,59 @@ void VideoWindow::SetVisualVectorClipMode(visual_vector_clip::Mode mode) {
 
 visual_vector_clip::Mode VideoWindow::GetVisualVectorClipMode() const {
 	return visual_tools ? visual_tools->GetVectorClipMode() : visual_vector_clip::Mode::Drag;
+}
+
+bool VideoWindow::CanSetMeasureMode(MeasureMode mode) const {
+	return visual_tools && !color_pick && !pan_drag_position && visual_tools->CanSetMeasureMode(mode);
+}
+
+void VideoWindow::SetMeasureMode(MeasureMode mode) {
+	if (visual_tools && !color_pick && !pan_drag_position)
+		visual_tools->SetMeasureMode(mode);
+}
+
+MeasureMode VideoWindow::GetMeasureMode() const {
+	return visual_tools ? visual_tools->GetMeasureMode() : MeasureMode::Segment;
+}
+
+bool VideoWindow::CanMeasureAction(MeasureAction action) const {
+	return visual_tools && !color_pick && !pan_drag_position && visual_tools->CanMeasureAction(action);
+}
+
+void VideoWindow::ExecuteMeasureAction(MeasureAction action) {
+	if (visual_tools && !color_pick && !pan_drag_position)
+		visual_tools->ExecuteMeasureAction(action);
+}
+
+bool VideoWindow::MeasureActionChecked(MeasureAction action) const {
+	return visual_tools && visual_tools->MeasureActionChecked(action);
+}
+
+VideoMeasureSnapshot VideoWindow::MeasureSnapshot() const {
+	return visual_tools ? visual_tools->MeasureSnapshot() : VideoMeasureSnapshot{};
+}
+
+VisualGuideSnapshot VideoWindow::GuideSnapshot() const {
+	return visual_tools ? visual_tools->GuideSnapshot() : VisualGuideSnapshot{};
+}
+
+bool VideoWindow::CancelMeasureInteraction() {
+	return visual_tools && !color_pick && !pan_drag_position && visual_tools->CancelMeasureInteraction();
+}
+
+bool VideoWindow::HandleMeasureKey(NativeWindowKeyInfo const& info) {
+	if (!window || window->GetGraphicsHost()->GetFocusedComposition() != display ||
+		info.ctrl || info.alt || info.shift || info.osSuper || IsDialogOpen() ||
+		GetVisualTool() != VideoVisualTool::Measure || color_pick || pan_drag_position)
+		return false;
+	if (info.code == VKEY::KEY_ESCAPE)
+		return CancelMeasureInteraction();
+	if (info.code == VKEY::KEY_DELETE && CanMeasureAction(MeasureAction::DeleteGuide)) {
+		if (!info.autoRepeatKeyDown)
+			ExecuteMeasureAction(MeasureAction::DeleteGuide);
+		return true;
+	}
+	return false;
 }
 
 void VideoWindow::FinishVisualInteraction() {

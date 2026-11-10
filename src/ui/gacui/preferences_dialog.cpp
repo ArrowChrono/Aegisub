@@ -174,6 +174,7 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue064)
 	EXPOSE(previewValue065)
 	EXPOSE(previewValue066)
+	EXPOSE(visualPerspectiveBestFit)
 	EXPOSE(previewValue067)
 	EXPOSE(previewValue068)
 	EXPOSE(previewValue069)
@@ -459,7 +460,8 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->marginSpinStep);
 	ConfigureNumericSpinner(*layout->fastJumpStepSpinner);
 	ConfigureNumericSpinner(*layout->previewValue065);
-	for (auto *spinner : {layout->previewValue070, layout->previewValue071, layout->previewValue072,
+	for (auto *spinner : {layout->previewValue068, layout->previewValue069, layout->previewValue076, layout->previewValue077,
+						  layout->previewValue070, layout->previewValue071, layout->previewValue072,
 						  layout->previewValue073, layout->previewValue074, layout->previewValue075,
 						  layout->visualShearStepSpinner, layout->visualShearLargeStepSpinner})
 		ConfigureNumericSpinner(*spinner);
@@ -765,6 +767,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue064", layout->previewValue064},
 			{"previewValue065", layout->previewValue065},
 			{"previewValue066", layout->previewValue066},
+			{"visualPerspectiveBestFit", layout->visualPerspectiveBestFit},
 			{"previewValue067", layout->previewValue067},
 			{"previewValue068", layout->previewValue068},
 			{"previewValue069", layout->previewValue069},
@@ -806,6 +809,10 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"visualOriginLargeStep", layout->previewValue075->GetTextEditor()},
 			{"visualShearStep", layout->visualShearStepSpinner->GetTextEditor()},
 			{"visualShearLargeStep", layout->visualShearLargeStepSpinner->GetTextEditor()},
+			{"visualPerspectiveDecimalPlaces", layout->previewValue068->GetTextEditor()},
+			{"visualPerspectiveShapeTolerance", layout->previewValue069->GetTextEditor()},
+			{"visualPerspectiveStep", layout->previewValue076->GetTextEditor()},
+			{"visualPerspectiveLargeStep", layout->previewValue077->GetTextEditor()},
 			{"scriptResolutionWidth", layout->scriptResolutionWidthSpinner->GetTextEditor()},
 			{"scriptResolutionWidthUp", layout->scriptResolutionWidthSpinner->GetIncreaseButton()},
 			{"scriptResolutionWidthDown", layout->scriptResolutionWidthSpinner->GetDecreaseButton()},
@@ -1018,6 +1025,21 @@ PreferencesDialog::PreferencesDraft PreferencesDialog::CaptureDraft() const {
 void PreferencesDialog::CaptureVisualToolsDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	CaptureInteger(state, DraftPage::VisualTools, DraftField::VisualCoordinateFontSize, *layout->previewValue065, layout->GetVisualCoordinateFontSize(), Tr("Coordinate font size"), state.options.visual_coordinate_font_size);
+	state.options.visual_perspective_fit_text = layout->GetVisualPerspectiveFitText();
+	state.options.visual_perspective_best_fit = layout->GetVisualPerspectiveBestFit();
+	state.options.visual_perspective_fax_frz_only = layout->GetVisualPerspectiveFaxFrzOnly();
+	CaptureInteger(state, DraftPage::VisualTools, DraftField::VisualPerspectiveDecimalPlaces, *layout->previewValue068, layout->GetVisualPerspectiveDecimalPlaces(), Tr("Decimal places"), state.options.visual_perspective_decimal_places);
+	std::array perspective_spinners{layout->previewValue069, layout->previewValue076, layout->previewValue077};
+	std::array perspective_fields{DraftField::VisualPerspectiveShapeTolerance, DraftField::VisualPerspectiveStep, DraftField::VisualPerspectiveLargeStep};
+	std::array perspective_captions{Tr("Shape tolerance (pixels)"), Tr("Perspective quad step (pixels)"), Tr("Perspective quad large step (pixels)")};
+	std::array perspective_values{&state.options.visual_perspective_shape_tolerance, &state.options.visual_perspective_nudge_steps[0], &state.options.visual_perspective_nudge_steps[1]};
+	for (std::size_t index = 0; index < perspective_spinners.size(); ++index) {
+		auto *spinner = perspective_spinners[index];
+		if (spinner->GetValid())
+			*perspective_values[index] = spinner->GetParsedValue().Value();
+		else if (index != 0 || !state.options.visual_perspective_best_fit)
+			state.issues.push_back({.field = perspective_fields[index], .page = DraftPage::VisualTools, .reason = DraftReason::Decimal, .raw = spinner->GetText(), .caption = perspective_captions[index]});
+	}
 	std::array spinners{layout->previewValue070, layout->previewValue071, layout->previewValue072,
 						layout->previewValue073, layout->previewValue074, layout->previewValue075,
 						layout->visualShearStepSpinner, layout->visualShearLargeStepSpinner};
@@ -1666,6 +1688,19 @@ void PreferencesDialog::Load() {
 	layout->SetMarginSpinStep(itow(baseline.margin_spin_step));
 	layout->SetFastJumpStep(itow(baseline.fast_jump_step));
 	layout->SetVisualCoordinateFontSize(itow(baseline.visual_coordinate_font_size));
+	layout->SetVisualPerspectiveFitText(baseline.visual_perspective_fit_text);
+	layout->SetVisualPerspectiveBestFit(baseline.visual_perspective_best_fit);
+	layout->SetVisualPerspectiveFaxFrzOnly(baseline.visual_perspective_fax_frz_only);
+	layout->SetVisualPerspectiveDecimalPlaces(itow(baseline.visual_perspective_decimal_places));
+	std::array perspective_spinners{layout->previewValue069, layout->previewValue076, layout->previewValue077};
+	std::array perspective_values{baseline.visual_perspective_shape_tolerance, baseline.visual_perspective_nudge_steps[0], baseline.visual_perspective_nudge_steps[1]};
+	for (std::size_t index = 0; index < perspective_spinners.size(); ++index) {
+		std::array<char, 64> buffer;
+		auto const formatted = std::to_chars(buffer.data(), buffer.data() + buffer.size(), perspective_values[index]);
+		if (formatted.ec != std::errc{})
+			throw std::logic_error("Perspective preference cannot be formatted");
+		perspective_spinners[index]->SetText(Wide(std::string(buffer.data(), formatted.ptr)));
+	}
 	std::array visual_nudge_spinners{layout->previewValue070, layout->previewValue071, layout->previewValue072,
 									 layout->previewValue073, layout->previewValue074, layout->previewValue075,
 									 layout->visualShearStepSpinner, layout->visualShearLargeStepSpinner};
@@ -1799,7 +1834,13 @@ void PreferencesDialog::Refresh() {
 			case DraftPage::AdvancedVideo: page = Tr("Video"); break;
 		}
 		validation_text = page + L": " + issue.caption + L"\n";
-		validation_text += issue.reason == DraftReason::DiscordApplicationId
+		validation_text += issue.field == DraftField::VisualPerspectiveDecimalPlaces
+							   ? Tr("Enter an integer from 0 to 6.")
+						   : issue.field == DraftField::VisualPerspectiveShapeTolerance
+							   ? Tr("Enter a number from 0.001 to 100 with at most three decimal places.")
+						   : issue.field == DraftField::VisualPerspectiveStep || issue.field == DraftField::VisualPerspectiveLargeStep
+							   ? Tr("Enter a number from 0.01 to 1000 with at most two decimal places.")
+						   : issue.reason == DraftReason::DiscordApplicationId
 							   ? Tr("Enter a non-zero decimal Discord Application ID.")
 						   : issue.reason == DraftReason::Decimal
 							   ? Tr("Enter a number with at most two decimal places: rotate steps 0.01–180, scale steps 0.01–100, and origin steps 0.01–1000.")

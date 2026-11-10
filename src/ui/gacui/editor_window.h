@@ -298,6 +298,7 @@ class EditorWindow {
 	std::unique_ptr<KeyboardShortcuts> keyboard;
 	std::vector<std::unique_ptr<TimingTextInput>> timing_inputs;
 	std::function<std::string()> workspace_key_context;
+	std::function<bool(vl::presentation::NativeWindowKeyInfo const&)> workspace_raw_key;
 	std::function<bool(std::string const&, bool)> workspace_command;
 	std::function<std::map<std::string, std::string>()> workspace_command_labels;
 	std::function<std::map<std::string, std::string>()> workspace_command_descriptions;
@@ -811,7 +812,8 @@ class EditorWindow {
 							  std::function<bool(std::string const&, bool)> execute,
 							  std::function<std::map<std::string, std::string>()> labels = {},
 							  std::function<EditorCommandState(std::string_view)> query = {},
-							  std::function<std::map<std::string, std::string>()> descriptions = {});
+							  std::function<std::map<std::string, std::string>()> descriptions = {},
+							  std::function<bool(vl::presentation::NativeWindowKeyInfo const&)> raw_key = {});
 	[[nodiscard]] bool CommandsBlocked() const;
 	[[nodiscard]] bool HasBlockingInteraction() const;
 	[[nodiscard]] bool ReadyForExternalFilePrompt() const;

@@ -329,6 +329,7 @@ set_target_properties(aegisub_gacui_jump_layout PROPERTIES
 add_library(aegisub_gacui_video_surface STATIC
     video_jump_dialog.cpp
     composited_video_surface.cpp
+    video_measure.cpp
     video_visual_tools.cpp
     ../../gl_wrap.cpp
     ../../video_overlay_draw_context_opengl.cpp

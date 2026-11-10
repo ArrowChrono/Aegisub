@@ -13,6 +13,7 @@
 #include "ui_timer.h"
 #include "video_window.h"
 #include "visual_ass_edit.h"
+#include "visual_tool_measure_shared.h"
 
 #include <libaegisub/color.h>
 #include <libaegisub/scope_exit.h>
@@ -34,6 +35,7 @@ visual_edit::Mode ControllerMode(VideoVisualTool mode) {
 		case VideoVisualTool::Scale: return visual_edit::Mode::Scale;
 		case VideoVisualTool::Shear: return visual_edit::Mode::Shear;
 		case VideoVisualTool::VectorClip: return visual_edit::Mode::VectorClip;
+		case VideoVisualTool::Measure:
 		case VideoVisualTool::None: break;
 	}
 	throw std::logic_error("No controller for the inactive visual tool");
@@ -67,10 +69,33 @@ VideoVisualTools::VideoVisualTools(VideoWindow& video, SubtitleDocument& documen
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { this->video.RunAction([this] { SelectionChanged(); }); }));
 	connections.emplace_back(OPT_SUB("Tool/Visual/Coordinate Font Size", [this](agi::OptionValue const&) {
 		this->video.RunAction([this] {
-			if ((mode == VideoVisualTool::Cross || mode == VideoVisualTool::Shear) && controller && !presentation.IsActive())
+			if (!presentation.IsActive())
 				Publish(CaptureSnapshot());
 		});
 	}));
+	for (auto const *key : {"Colour/Visual Tools/Lines Primary", "Colour/Visual Tools/Lines Secondary",
+							"Colour/Visual Tools/Highlight Primary", "Colour/Visual Tools/Highlight Secondary",
+							"Colour/Visual Tools/Perspective Invalid Line", "Colour/Visual Tools/Perspective Invalid Handle"}) {
+		connections.emplace_back(OPT_SUB(key, [this](agi::OptionValue const&) {
+			this->video.RunAction([this] {
+				if (!presentation.IsActive())
+					Publish(CaptureSnapshot());
+			});
+		}));
+	}
+	for (auto const *key : {"Tool/Visual/Perspective/Fit Text", "Tool/Visual/Perspective/Best Fit",
+							"Tool/Visual/Perspective/Fax Frz Only", "Tool/Visual/Perspective/Decimal Places",
+							"Tool/Visual/Perspective/Shape Tolerance"}) {
+		connections.emplace_back(OPT_SUB(key, [this](agi::OptionValue const&) {
+			this->video.RunAction([this] {
+				measure.RefreshOptions();
+				if (mode == VideoVisualTool::Measure && !presentation.IsActive())
+					Publish(CaptureSnapshot());
+				RefreshToolbar();
+			});
+		}));
+	}
+	measure.RefreshOptions();
 	video.session->SetSubtitles(document.ReadOnlyFile());
 	if (auto file = document.ReadOnlyFile())
 		file->GetResolution(ScriptResolutionType::PlayRes, video.script_width, video.script_height);
@@ -120,11 +145,17 @@ void VideoVisualTools::Synchronize() {
 	revision = document.Revision();
 	if (auto file = document.ReadOnlyFile())
 		file->GetResolution(ScriptResolutionType::PlayRes, video.script_width, video.script_height);
+	viewport = CurrentViewport();
+	frame_number = std::max(0, video.Snapshot().displayed_frame);
 	if (!controller || !document.HasDocument() || !video.Snapshot().summary.timecodes.IsLoaded()) {
 		line_ids.clear();
+		RebindMeasure(true);
+		presentation.Reset();
+		pending_final = 0;
+		displayed.reset();
+		Publish(CaptureSnapshot());
 		return;
 	}
-	viewport = CurrentViewport();
 	auto lines = visual_edit::BuildLines(*document.ReadOnlyFile(), video.Snapshot().summary.timecodes, viewport.script_size);
 	line_ids.clear();
 	line_ids.reserve(lines.size());
@@ -134,7 +165,6 @@ void VideoVisualTools::Synchronize() {
 	for (int row : document.SelectedRows())
 		selected.insert(line_ids.at(row));
 	auto active = document.ActiveRow() >= 0 ? std::optional<int>(line_ids.at(document.ActiveRow())) : std::nullopt;
-	frame_number = std::max(0, video.Snapshot().displayed_frame);
 	controller->Reset(std::move(lines), std::move(selected), active, CurrentFrame(frame_number), viewport);
 	if (mode == VideoVisualTool::VectorClip && vector_mode)
 		controller->SetVectorClipMode(*vector_mode);
@@ -148,7 +178,19 @@ void VideoVisualTools::Synchronize() {
 }
 
 void VideoVisualTools::SelectionChanged() {
-	if (own_selection || own_change || !controller || !video.Snapshot().summary.timecodes.IsLoaded())
+	if (own_selection || own_change || !video.Snapshot().summary.timecodes.IsLoaded())
+		return;
+	if (mode == VideoVisualTool::Measure) {
+		CancelMeasureInteraction();
+		revision = document.Revision();
+		RebindMeasure(true);
+		presentation.Reset();
+		displayed.reset();
+		Publish(CaptureSnapshot());
+		RefreshToolbar();
+		return;
+	}
+	if (!controller)
 		return;
 	pending_discrete.reset();
 	if (line_ids.size() != static_cast<std::size_t>(document.RowCount())) {
@@ -185,6 +227,22 @@ void VideoVisualTools::DocumentChanged(AssFileCommitDetails const& details) {
 	}
 	if (own_change)
 		return;
+	if (mode == VideoVisualTool::Measure) {
+		CancelMeasureInteraction();
+		revision = document.Revision();
+		if (auto file = document.ReadOnlyFile())
+			file->GetResolution(ScriptResolutionType::PlayRes, video.script_width, video.script_height);
+		auto const current = CurrentViewport();
+		bool const same_coordinates = current.script_size == viewport.script_size && current.layout_size == viewport.layout_size;
+		viewport = current;
+		RebindMeasure(same_coordinates);
+		presentation.Reset();
+		pending_final = 0;
+		displayed.reset();
+		Publish(CaptureSnapshot());
+		RefreshToolbar();
+		return;
+	}
 	pending_discrete.reset();
 	if (video.before_source_change)
 		video.before_source_change();
@@ -222,24 +280,20 @@ void VideoVisualTools::SetMode(VideoVisualTool value) {
 	pending_discrete.reset();
 	Finish();
 	mode = value;
+	measure.SetActive(mode == VideoVisualTool::Measure);
 	cross_hover.reset();
 	vector_mode.reset();
-	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
+	controller = mode == VideoVisualTool::None || mode == VideoVisualTool::Measure ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
 	line_ids.clear();
 	presentation.Reset();
 	displayed.reset();
 	pending_final = 0;
-	if (controller)
-		Synchronize();
-	else
-		Publish({});
+	Synchronize();
 	video.RefreshVisualCursor();
 	RefreshToolbar();
 }
 
 std::shared_ptr<const VisualToolRenderSnapshot> VideoVisualTools::CaptureSnapshot() const {
-	if (!controller)
-		return {};
 	auto color = [](char const *name) {
 		auto const value = OPT_GET(name)->GetColor();
 		return static_cast<unsigned long>(value.r) | static_cast<unsigned long>(value.g) << 8 | static_cast<unsigned long>(value.b) << 16;
@@ -254,7 +308,12 @@ std::shared_ptr<const VisualToolRenderSnapshot> VideoVisualTools::CaptureSnapsho
 		style.shear_hint = _("Arrows: shear   Alt: large step   Ctrl+Home: fax=0   Ctrl+End: fay=0");
 		style.shear_diagnostic = _("Shear editing requires static shear in the initial override block.");
 	}
-	return controller->CaptureSnapshot(presentation.Context(), style);
+	return measure.Compose(controller ? controller->CaptureSnapshot(presentation.Context(), style) : nullptr,
+						   presentation.Context(),
+						   {.canvas_x = viewport.video_position.X(), .canvas_y = viewport.video_position.Y(), .canvas_width = viewport.video_size.X(), .canvas_height = viewport.video_size.Y(), .script_width = viewport.script_size.X(), .script_height = viewport.script_size.Y()},
+						   viewport.canvas_size, [this](std::string const& text, VideoOverlayTextStyle const& text_style) {
+							   return video.surface->MeasureOverlayText(text, text_style);
+						   });
 }
 
 void VideoVisualTools::Schedule() {
@@ -344,10 +403,38 @@ void VideoVisualTools::ApplyResult(visual_edit::Result const& result) {
 }
 
 VideoVisualInteractionSnapshot VideoVisualTools::DebugInteractionSnapshot() const noexcept {
-	return {.controller_interacting = controller && controller->IsInteracting(), .captured = captured, .interaction_id = presentation.InteractionId()};
+	return {.controller_interacting = mode == VideoVisualTool::Measure ? measure.IsInteracting() : controller && controller->IsInteracting(), .captured = captured, .interaction_id = presentation.InteractionId()};
 }
 
 void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args) {
+	if (mode == VideoVisualTool::Measure) {
+		if (presentation_failed || !video.Snapshot().loaded || video.Snapshot().opening ||
+			video.playback_active || video.IsDialogOpen())
+			return;
+		Tick(false, phase != visual_edit::PointerPhase::Release);
+		if (!CanMeasureCommand(true))
+			return;
+		if (phase == visual_edit::PointerPhase::Press && (awaiting_draw || measure.IsInteracting()))
+			return;
+		visual_edit::PointerInput input{.phase = phase, .position = {static_cast<float>(args.x), static_cast<float>(args.y)}, .left_down = args.left, .shift = args.shift, .control = args.ctrl, .alt = args.alt};
+		auto const action = measure.Pointer(input,
+											{.canvas_x = viewport.video_position.X(), .canvas_y = viewport.video_position.Y(), .canvas_width = viewport.video_size.X(), .canvas_height = viewport.video_size.Y(), .script_width = viewport.script_size.X(), .script_height = viewport.script_size.Y()}, displayed.get());
+		if (action == visual_edit::CaptureAction::Capture) {
+			auto rollback = agi::make_scope_exit([this] { CancelMeasureInteraction(); });
+			auto native = video.window->GetNativeWindow();
+			if (!native || !native->RequireCapture())
+				throw std::runtime_error(_("Could not capture visual tool pointer input"));
+			captured = true;
+			rollback.release();
+		}
+		else if (action == visual_edit::CaptureAction::Release)
+			ReleaseCapture();
+		if (phase == visual_edit::PointerPhase::Press || measure.IsInteracting() || action == visual_edit::CaptureAction::Release)
+			Publish(CaptureSnapshot());
+		RefreshToolbar();
+		args.handled = true;
+		return;
+	}
 	bool const cross_motion = mode == VideoVisualTool::Cross &&
 							  (phase == visual_edit::PointerPhase::Move || phase == visual_edit::PointerPhase::Release);
 	if (presentation_failed || !controller || !video.Snapshot().loaded || video.Snapshot().opening || !video.Snapshot().subtitles_ready || (video.playback_active && !cross_motion) || video.IsDialogOpen())
@@ -370,7 +457,7 @@ void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation
 		cross_hover->phase = visual_edit::PointerPhase::Move;
 		cross_hover->left_down = false;
 	}
-	ApplyResult(controller->Pointer(input, displayed.get()));
+	ApplyResult(controller->Pointer(input, VideoMeasure::Unwrap(displayed.get())));
 	if (mode == VideoVisualTool::Cross && !presentation.IsActive())
 		Publish(CaptureSnapshot());
 	video.RefreshVisualCursor();
@@ -381,7 +468,7 @@ void VideoVisualTools::Leave() {
 	cross_hover.reset();
 	if (!controller || captured)
 		return;
-	ApplyResult(controller->Pointer({.phase = visual_edit::PointerPhase::Leave, .position = {}}, displayed.get()));
+	ApplyResult(controller->Pointer({.phase = visual_edit::PointerPhase::Leave, .position = {}}, VideoMeasure::Unwrap(displayed.get())));
 	if (mode == VideoVisualTool::Cross && !presentation.IsActive())
 		Publish(CaptureSnapshot());
 }
@@ -399,6 +486,10 @@ void VideoVisualTools::SubmitPreview() {
 }
 
 void VideoVisualTools::Finish() {
+	if (mode == VideoVisualTool::Measure) {
+		CancelMeasureInteraction();
+		return;
+	}
 	if (nudging && preview)
 		nudge_final_pending = true;
 	nudging = false;
@@ -463,6 +554,8 @@ bool VideoVisualTools::CanCommand() const {
 }
 
 bool VideoVisualTools::CanNudge() const {
+	if (mode == VideoVisualTool::Measure)
+		return CanMeasureCommand() && !awaiting_draw && measure.CanNudge();
 	return !pending_discrete && CanCommand() && (!presentation.IsActive() || nudging) && controller->CanNudge();
 }
 
@@ -470,6 +563,12 @@ void VideoVisualTools::Nudge(Vector2D direction, bool large) {
 	Tick(false);
 	if (!CanNudge())
 		return;
+	if (mode == VideoVisualTool::Measure) {
+		measure.Nudge(direction, OPT_GET(large ? "Tool/Visual/Nudge/Perspective Step Large" : "Tool/Visual/Nudge/Perspective Step")->GetDouble());
+		Publish(CaptureSnapshot());
+		RefreshToolbar();
+		return;
+	}
 	auto const step = mode == VideoVisualTool::Scale
 						  ? (large ? "Tool/Visual/Nudge/Scale Step Large" : "Tool/Visual/Nudge/Scale Step")
 					  : mode == VideoVisualTool::Shear
@@ -520,6 +619,120 @@ void VideoVisualTools::SetVectorClipMode(visual_vector_clip::Mode value) {
 
 visual_vector_clip::Mode VideoVisualTools::GetVectorClipMode() const {
 	return controller && mode == VideoVisualTool::VectorClip ? controller->VectorClipMode() : visual_vector_clip::Mode::Drag;
+}
+
+void VideoVisualTools::RebindMeasure(bool preserve_target, bool accept_current) {
+	if (mode != VideoVisualTool::Measure)
+		return;
+	std::optional<perspective::PerspectiveApplyContext> context;
+	auto const *file = document.ReadOnlyFile();
+	auto const& state = video.Snapshot();
+	if (file && state.loaded && state.width > 0 && state.height > 0 &&
+		viewport.script_size.X() > 0 && viewport.script_size.Y() > 0 && state.summary.timecodes.IsLoaded()) {
+		int layout_width = 0, layout_height = 0;
+		file->GetLayoutResolution(layout_width, layout_height);
+		context = perspective::PerspectiveApplyContext{
+			.frame_number = frame_number,
+			.capture_time_ms = CurrentFrame(frame_number).time_ms,
+			.play_resolution = {.width = viewport.script_size.X(), .height = viewport.script_size.Y()},
+			.layout_resolution = layout_width > 0 && layout_height > 0
+									 ? std::optional<perspective::Resolution>{{.width = static_cast<double>(layout_width), .height = static_cast<double>(layout_height)}}
+									 : std::nullopt,
+			.video_storage_resolution = perspective::Resolution{.width = static_cast<double>(state.width), .height = static_cast<double>(state.height)},
+			.output_mapping = {.scale_x = state.width / static_cast<double>(viewport.script_size.X()), .scale_y = state.height / static_cast<double>(viewport.script_size.Y())}};
+	}
+	measure.Rebind(file, document.ActiveLine(), context, preserve_target, accept_current);
+}
+
+bool VideoVisualTools::CanMeasureCommand(bool allow_interaction) const {
+	auto const& state = video.Snapshot();
+	return mode == VideoVisualTool::Measure && video.CanSetVisualTool() && state.subtitles_ready &&
+		   !video.playback_active && !video.IsDialogOpen() && CanEdit() &&
+		   !presentation.IsActive() && (allow_interaction || !measure.IsInteracting()) &&
+		   revision == document.Revision() && generation == state.source_generation &&
+		   frame_number == state.displayed_frame && state.requested_frame == state.displayed_frame &&
+		   presentation.Matches(displayed) && SameViewport(CurrentViewport(), viewport);
+}
+
+bool VideoVisualTools::CanSetMeasureMode(MeasureMode value) const {
+	return (value == MeasureMode::Segment || value == MeasureMode::PerspectiveQuad) &&
+		   CanMeasureCommand(true) && !awaiting_draw;
+}
+
+void VideoVisualTools::SetMeasureMode(MeasureMode value) {
+	Tick(false);
+	if (!CanSetMeasureMode(value) || measure.Mode() == value)
+		return;
+	CancelMeasureInteraction();
+	measure.SetMode(value);
+	RebindMeasure(false);
+	presentation.Reset();
+	displayed.reset();
+	Publish(CaptureSnapshot());
+	RefreshToolbar();
+}
+
+bool VideoVisualTools::CanMeasureAction(MeasureAction action) const {
+	return CanMeasureCommand(action == MeasureAction::ClearGuides || action == MeasureAction::DeleteGuide ||
+							 action == MeasureAction::FitText || action == MeasureAction::BestFit || action == MeasureAction::FaxFrzOnly) &&
+		   !awaiting_draw && measure.CanAction(action);
+}
+
+void VideoVisualTools::ExecuteMeasureAction(MeasureAction action) {
+	Tick(false);
+	if (!CanMeasureAction(action))
+		return;
+	if (action != MeasureAction::Apply) {
+		measure.Action(action);
+		if (!measure.IsInteracting())
+			ReleaseCapture();
+		Publish(CaptureSnapshot());
+		RefreshToolbar();
+		return;
+	}
+	auto const *file = document.ReadOnlyFile();
+	auto const planned = measure.Plan(*file);
+	if (!planned) {
+		measure.ReportPlan(planned);
+		Publish(CaptureSnapshot());
+		RefreshToolbar();
+		return;
+	}
+	auto const& plan = *planned.plan;
+	if (!CanMeasureCommand() || !perspective::MatchesPerspectiveSource(*file, *measure.ApplyContext(), plan.Source()) ||
+		!document.ActiveLine() || document.ActiveLine()->Id != plan.LineId())
+		return;
+	VisualTextEdit const edit{.id = plan.LineId(), .row = plan.Source().line.row, .original_text = plan.Source().line.text, .text = plan.ReplacementText()};
+	auto const feedback = visual_measure::DescribePerspectiveApplySuccess(
+		plan, *measure.Snapshot().target_quad, *measure.ApplyContext());
+	Begin();
+	own_change = true;
+	auto reset = agi::make_scope_exit([this] { own_change = false; });
+	bool const changed = document.ApplyVisualEdit(revision, {&edit, 1}, _("apply Perspective quad"));
+	revision = document.Revision();
+	RebindMeasure(false, changed);
+	if (changed)
+		measure.SetFeedback(feedback);
+	video.session->EndVisualPreview(document.ReadOnlyFile(),
+									{.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
+									 .visual_interaction_id = presentation.InteractionId(),
+									 .force_current_frame_render = true,
+									 .visual_tool_snapshot = CaptureSnapshot()});
+	preview = false;
+	if (changed && video.visual_edit_applied)
+		video.visual_edit_applied(false);
+	Schedule();
+	RefreshToolbar();
+}
+
+bool VideoVisualTools::CancelMeasureInteraction() {
+	if (!measure.Cancel())
+		return false;
+	ReleaseCapture();
+	if (!presentation_failed && !presentation.IsActive())
+		Publish(CaptureSnapshot());
+	RefreshToolbar();
+	return true;
 }
 
 bool VideoVisualTools::CanDiscreteCommand(DiscreteCommand const& command) const {
@@ -578,9 +791,15 @@ void VideoVisualTools::InvalidateViewport() {
 	Schedule();
 }
 
-void VideoVisualTools::SourceChanged() {
+void VideoVisualTools::SourceChanged(bool reset_guides) {
 	pending_discrete.reset();
 	Finish();
+	if (reset_guides) {
+		measure.ResetVideo();
+		guide_generation = 0;
+	}
+	else
+		measure.Rebind(nullptr, nullptr, std::nullopt, false);
 	generation = 0;
 	presentation.Reset();
 	displayed.reset();
@@ -612,26 +831,29 @@ void VideoVisualTools::PresentationFailed() {
 	displayed.reset();
 	presentation.Reset();
 	video.surface->SetVisualToolSnapshot({});
-	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
+	measure.Cancel();
+	controller = mode == VideoVisualTool::None || mode == VideoVisualTool::Measure ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
 	Synchronize();
 	RefreshToolbar();
 }
 
 void VideoVisualTools::Present(VideoRenderPacket const& packet) {
+	if (guide_generation != video.Snapshot().source_generation) {
+		measure.ResetVideo();
+		guide_generation = video.Snapshot().source_generation;
+	}
 	if (presentation_failed || generation != video.Snapshot().source_generation) {
 		presentation_failed = false;
 		generation = video.Snapshot().source_generation;
 		Synchronize();
 	}
-	if (!controller) {
-		video.surface->Present(packet, {});
-		return;
-	}
 	if (frame_number != packet.frame_number) {
 		pending_discrete.reset();
 		Finish();
 		frame_number = packet.frame_number;
-		controller->SetFrame(CurrentFrame(frame_number));
+		if (controller)
+			controller->SetFrame(CurrentFrame(frame_number));
+		RebindMeasure(true);
 		presentation.Reset();
 		displayed.reset();
 		pending_final = 0;
@@ -660,11 +882,14 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 			Finish();
 	}
 	auto const current = CurrentViewport();
-	if (controller && !SameViewport(current, viewport)) {
+	if (!SameViewport(current, viewport)) {
 		pending_discrete.reset();
 		Finish();
+		bool const same_coordinates = viewport.script_size == current.script_size && viewport.layout_size == current.layout_size;
 		viewport = current;
-		controller->SetViewport(viewport);
+		if (controller)
+			controller->SetViewport(viewport);
+		RebindMeasure(same_coordinates);
 		presentation.Reset();
 		pending_final = 0;
 		displayed.reset();
@@ -725,6 +950,22 @@ void VideoVisualTools::RefreshToolbar() {
 			auto const value = static_cast<visual_vector_clip::Mode>(i);
 			button->SetEnabled(CanSetVectorClipMode(value));
 			button->SetSelected(mode == VideoVisualTool::VectorClip && GetVectorClipMode() == value);
+		}
+	if (auto *toolbar = video.panel.visual_measure_toolbar)
+		toolbar->SetVisible(mode == VideoVisualTool::Measure);
+	for (std::size_t i = 0; i < video.panel.visual_measure_modes.size(); ++i)
+		if (auto *button = video.panel.visual_measure_modes[i]) {
+			auto const value = static_cast<MeasureMode>(i);
+			button->SetEnabled(CanSetMeasureMode(value));
+			button->SetSelected(mode == VideoVisualTool::Measure && measure.Mode() == value);
+		}
+	for (std::size_t i = 0; i < video.panel.visual_measure_actions.size(); ++i)
+		if (auto *button = video.panel.visual_measure_actions[i]) {
+			auto const action = static_cast<MeasureAction>(i);
+			button->SetVisible(mode == VideoVisualTool::Measure &&
+							   ((i == 0) == (measure.Mode() == MeasureMode::Segment)));
+			button->SetEnabled(CanMeasureAction(action));
+			button->SetSelected(measure.ActionChecked(action));
 		}
 }
 

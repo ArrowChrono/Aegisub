@@ -431,14 +431,14 @@ void VisualNudgeState(std::array<double, 8> const& expected) {
 	for (std::size_t index = 0; index < expected.size(); ++index)
 		Require(OPT_GET(std::string("Tool/Visual/Nudge/") + visual_nudge_keys[index])->GetDouble() == expected[index],
 				"Visual Nudge actual option differs from independent literals");
-	Require(OPT_GET("Tool/Visual/Nudge/Perspective Step")->GetDouble() == 7.25,
-			"Read-only visual Nudge preferences changed");
+	Require(OPT_GET("Tool/Visual/Autohide")->GetBool(),
+			"Unrelated read-only visual preference changed");
 }
 
 void VisualNudgePhase(fs::path const& artifacts, fs::path const& config, std::string const& phase) {
 	if (phase == "VisualNudgeApply") {
 		Require(ReadPreferencesOptions().visual_nudge_steps == visual_nudge_defaults, "Visual Nudge defaults differ from wx defaults");
-		OPT_SET("Tool/Visual/Nudge/Perspective Step")->SetDouble(7.25);
+		OPT_SET("Tool/Visual/Autohide")->SetBool(true);
 		config::opt->Flush();
 		auto baseline = Read(config);
 		Write(artifacts / "visual-nudge-baseline-config.json", baseline);
@@ -487,6 +487,79 @@ void VisualNudgePhase(fs::path const& artifacts, fs::path const& config, std::st
 	}
 }
 
+constexpr std::array perspective_phases{
+	"PerspectivePreferencesApply", "PerspectivePreferencesReopenAndReset", "PerspectivePreferencesRestoredReopen"};
+
+void PerspectivePreferencesState(bool custom) {
+	auto const state = ReadPreferencesOptions();
+	Require(state.visual_perspective_fit_text == !custom &&
+				state.visual_perspective_best_fit == custom &&
+				state.visual_perspective_fax_frz_only == custom,
+			"Perspective policy projection differs from independent expectations");
+	Require(state.visual_perspective_decimal_places == (custom ? 6 : 4) &&
+				state.visual_perspective_shape_tolerance == (custom ? 0.375 : 0.1) &&
+				state.visual_perspective_nudge_steps == (custom ? std::array{2.25, 37.5} : std::array{1.0, 10.0}),
+			"Perspective numeric projection differs from independent literals");
+	Require(OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool() == !custom &&
+				OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool() == custom &&
+				OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool() == custom &&
+				OPT_GET("Tool/Visual/Perspective/Decimal Places")->GetInt() == (custom ? 6 : 4) &&
+				OPT_GET("Tool/Visual/Perspective/Shape Tolerance")->GetDouble() == (custom ? 0.375 : 0.1) &&
+				OPT_GET("Tool/Visual/Nudge/Perspective Step")->GetDouble() == (custom ? 2.25 : 1.0) &&
+				OPT_GET("Tool/Visual/Nudge/Perspective Step Large")->GetDouble() == (custom ? 37.5 : 10.0),
+			"Perspective actual options differ from independent literals");
+}
+
+void PerspectivePreferencesPhase(fs::path const& artifacts, fs::path const& config, std::string const& phase) {
+	if (phase == "PerspectivePreferencesApply") {
+		PerspectivePreferencesState(false);
+		OPT_SET("Tool/Visual/Autohide")->SetBool(true);
+		config::opt->Flush();
+		auto const baseline = Read(config);
+		Write(artifacts / "perspective-preferences-baseline-config.json", baseline);
+		auto pending = ReadPreferencesOptions();
+		pending.visual_perspective_fit_text = false;
+		pending.visual_perspective_best_fit = true;
+		pending.visual_perspective_fax_frz_only = true;
+		pending.visual_perspective_decimal_places = 6;
+		pending.visual_perspective_shape_tolerance = 0.375;
+		pending.visual_perspective_nudge_steps = {2.25, 37.5};
+		PerspectivePreferencesState(false);
+		Require(Canonical(Read(config)) == Canonical(baseline), "Perspective draft persisted before Apply");
+		WritePreferencesOptions(pending);
+		PerspectivePreferencesState(true);
+		auto expected = Read(artifacts / "perspective-preferences-baseline-config.json");
+		auto& tool = static_cast<json::Object&>(static_cast<json::Object&>(expected)["Tool"]);
+		auto& visual = static_cast<json::Object&>(tool["Visual"]);
+		auto& perspective = static_cast<json::Object&>(visual["Perspective"]);
+		perspective["Fit Text"] = false;
+		perspective["Best Fit"] = true;
+		perspective["Fax Frz Only"] = true;
+		perspective["Decimal Places"] = int64_t{6};
+		perspective["Shape Tolerance"] = 0.375;
+		auto& nudge = static_cast<json::Object&>(visual["Nudge"]);
+		nudge["Perspective Step"] = 2.25;
+		nudge["Perspective Step Large"] = 37.5;
+		Require(Canonical(Read(config)) == Canonical(expected), "Perspective Apply changed settings outside its seven keys");
+		Write(artifacts / "perspective-preferences-applied-config.json", Read(config));
+	}
+	else if (phase == "PerspectivePreferencesReopenAndReset") {
+		PerspectivePreferencesState(true);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "perspective-preferences-applied-config.json")),
+				"Perspective fresh process lost applied or ignored policy values");
+		ResetPreferencesOptions();
+		PerspectivePreferencesState(false);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "perspective-preferences-baseline-config.json")),
+				"Perspective Restore changed unrelated settings");
+	}
+	else {
+		Require(phase == "PerspectivePreferencesRestoredReopen", "Unknown Perspective preferences phase");
+		PerspectivePreferencesState(false);
+		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "perspective-preferences-baseline-config.json")),
+				"Perspective fresh process did not retain restored defaults");
+	}
+}
+
 void Phase(fs::path const& artifacts, std::string const& phase) {
 	auto const editor_profile = phase == "EditorColorFreshDefaults" ? "editor-fresh-profile" : phase == "EditorColorLegacySeed" || phase == "EditorColorLegacyPreserved" ? "editor-legacy-profile"
 																																										 : "editor-custom-profile";
@@ -525,8 +598,10 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	if (!phase.starts_with("GridColor") || !phase.ends_with("Seed"))
 		InitializeGridColorDefaults();
 
-	if (phase.starts_with("GridColor") || phase.starts_with("EditorColor") || phase.starts_with("VisualNudge") || phase.starts_with("CoordinateFont")) {
-		if (phase.starts_with("CoordinateFont"))
+	if (phase.starts_with("GridColor") || phase.starts_with("EditorColor") || phase.starts_with("VisualNudge") || phase.starts_with("CoordinateFont") || phase.starts_with("PerspectivePreferences")) {
+		if (phase.starts_with("PerspectivePreferences"))
+			PerspectivePreferencesPhase(artifacts, config, phase);
+		else if (phase.starts_with("CoordinateFont"))
 			CoordinateFontPhase(artifacts, config, phase);
 		else if (phase.starts_with("VisualNudge"))
 			VisualNudgePhase(artifacts, config, phase);
@@ -941,7 +1016,7 @@ void Child(fs::path const& artifacts, std::string const& phase, DWORD timeout_ms
 
 int main(int argc, char **argv) {
 	if (argc != 2 && argc != 3 && argc != 4) {
-		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--coordinate-font | --visual-nudge | --editor-colors | --grid-colors | --dictionary | --editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
+		std::cerr << "Usage: gacui-preferences-options-e2e <artifact-root> [--coordinate-font | --visual-nudge | --perspective | --editor-colors | --grid-colors | --dictionary | --editor-height | --linked-media | --backup | --autosave | --autosave-every-change | --external-changes | --phase phase-name]\n";
 		return 2;
 	}
 	fs::path artifacts;
@@ -965,13 +1040,14 @@ int main(int argc, char **argv) {
 		if (argc == 4) {
 			Require(std::string(argv[2]) == "--phase", "Invalid process arguments");
 			std::string const requested = argv[3];
-			Require(std::ranges::find(coordinate_font_phases, requested) != coordinate_font_phases.end() || std::ranges::find(visual_nudge_phases, requested) != visual_nudge_phases.end() || std::ranges::find(editor_color_phases, requested) != editor_color_phases.end() || std::ranges::find(grid_color_phases, requested) != grid_color_phases.end() || requested == "dictionary-apply" || requested == "dictionary-reset" || requested == "dictionary-verify" || requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
+			Require(std::ranges::find(perspective_phases, requested) != perspective_phases.end() || std::ranges::find(coordinate_font_phases, requested) != coordinate_font_phases.end() || std::ranges::find(visual_nudge_phases, requested) != visual_nudge_phases.end() || std::ranges::find(editor_color_phases, requested) != editor_color_phases.end() || std::ranges::find(grid_color_phases, requested) != grid_color_phases.end() || requested == "dictionary-apply" || requested == "dictionary-reset" || requested == "dictionary-verify" || requested == "editor-height-apply" || requested == "editor-height-reset" || requested == "editor-height-verify" || requested == "automation-apply" || requested == "automation-reset" || requested == "automation-verify" || requested == "apply" || requested == "reset" || requested == "verify" || requested == "linked-apply" || requested == "linked-reset" || requested == "linked-verify" || requested == "backup-apply" || requested == "backup-reset" || requested == "backup-verify" || requested == "autosave-apply" || requested == "autosave-reset" || requested == "autosave-verify" || requested == "every-change-apply" || requested == "every-change-reset" || requested == "every-change-verify" || requested == "external-changes-apply" || requested == "external-changes-reset" || requested == "external-changes-verify", "Invalid process phase");
 			phase = requested;
 			Phase(artifacts, phase);
 		}
 		else {
 			bool const coordinate_font = argc == 3 && std::string(argv[2]) == "--coordinate-font";
 			bool const visual_nudge = argc == 3 && std::string(argv[2]) == "--visual-nudge";
+			bool const perspective = argc == 3 && std::string(argv[2]) == "--perspective";
 			bool const editor_colors = argc == 3 && std::string(argv[2]) == "--editor-colors";
 			bool const grid_colors = argc == 3 && std::string(argv[2]) == "--grid-colors";
 			bool const automation = argc == 3 && std::string(argv[2]) == "--automation";
@@ -982,7 +1058,7 @@ int main(int argc, char **argv) {
 			bool const dictionary = argc == 3 && std::string(argv[2]) == "--dictionary";
 			bool const editor_height = argc == 3 && std::string(argv[2]) == "--editor-height";
 			bool const linked = argc == 3 && std::string(argv[2]) == "--linked-media";
-			Require(argc == 2 || coordinate_font || visual_nudge || editor_colors || grid_colors || dictionary || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
+			Require(argc == 2 || coordinate_font || visual_nudge || perspective || editor_colors || grid_colors || dictionary || editor_height || linked || backup || autosave || every_change || external_changes || automation, "Invalid parent scenario argument");
 			auto const root = artifacts;
 			fs::create_directories(root);
 			auto const ticks = std::chrono::system_clock::now().time_since_epoch().count();
@@ -994,9 +1070,11 @@ int main(int argc, char **argv) {
 			latest["run_directory"] = name;
 			Write(root / "latest-run.json", latest);
 			std::cout << "Preferences options artifacts: " << agi::fs::PathToString(artifacts) << '\n';
-			if (visual_nudge || coordinate_font) {
-				auto const& phases = coordinate_font ? coordinate_font_phases : visual_nudge_phases;
-				std::string const name = coordinate_font ? "Coordinate font" : "Visual Nudge";
+			if (visual_nudge || coordinate_font || perspective) {
+				auto const& phases = perspective ? perspective_phases : coordinate_font ? coordinate_font_phases
+																						: visual_nudge_phases;
+				std::string const name = perspective ? "Perspective preferences" : coordinate_font ? "Coordinate font"
+																								   : "Visual Nudge";
 				auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 				json::Array cases;
 				for (auto const *child_phase : phases) {
@@ -1015,7 +1093,8 @@ int main(int argc, char **argv) {
 				Require(std::chrono::steady_clock::now() < deadline, (name + " restart workflow exceeded its total deadline during result validation").c_str());
 				json::Object result;
 				result["status"] = "passed";
-				result["scenario"] = coordinate_font ? "headless-preferences-coordinate-font-persistence" : "headless-preferences-visual-nudge-persistence";
+				result["scenario"] = perspective ? "headless-preferences-perspective-persistence" : coordinate_font ? "headless-preferences-coordinate-font-persistence"
+																													: "headless-preferences-visual-nudge-persistence";
 				result["case_ids"] = std::move(cases);
 				result["fresh_processes"] = static_cast<int64_t>(phases.size());
 				result["total_timeout_seconds"] = int64_t{60};

@@ -53,6 +53,8 @@ constexpr std::array<char const *, 8> visual_nudge_options{
 	"Tool/Visual/Nudge/Scale Step", "Tool/Visual/Nudge/Scale Step Large",
 	"Tool/Visual/Nudge/Origin Step", "Tool/Visual/Nudge/Origin Step Large",
 	"Tool/Visual/Nudge/Shear Step", "Tool/Visual/Nudge/Shear Step Large"};
+constexpr std::array<char const *, 2> visual_perspective_nudge_options{
+	"Tool/Visual/Nudge/Perspective Step", "Tool/Visual/Nudge/Perspective Step Large"};
 constexpr std::array<char const *, 5> default_style_catalog_options{
 	"Subtitle Format/ASS/Default Style Catalog", "Subtitle Format/MicroDVD/Default Style Catalog",
 	"Subtitle Format/SRT/Default Style Catalog", "Subtitle Format/TTXT/Default Style Catalog",
@@ -107,6 +109,13 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.visual_coordinate_font_size = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
 	for (std::size_t index = 0; index < visual_nudge_options.size(); ++index)
 		result.visual_nudge_steps[index] = OPT_GET(visual_nudge_options[index])->GetDouble();
+	result.visual_perspective_fit_text = OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool();
+	result.visual_perspective_best_fit = OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool();
+	result.visual_perspective_fax_frz_only = OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool();
+	result.visual_perspective_decimal_places = OPT_GET("Tool/Visual/Perspective/Decimal Places")->GetInt();
+	result.visual_perspective_shape_tolerance = OPT_GET("Tool/Visual/Perspective/Shape Tolerance")->GetDouble();
+	for (std::size_t index = 0; index < visual_perspective_nudge_options.size(); ++index)
+		result.visual_perspective_nudge_steps[index] = OPT_GET(visual_perspective_nudge_options[index])->GetDouble();
 	result.show_toolbar = OPT_GET("App/Show Toolbar")->GetBool();
 	result.toolbar_icon_size = OPT_GET("App/Toolbar Icon Size")->GetInt();
 	result.audio_skia_enabled = OPT_GET("Audio/Display/Skia/Enabled")->GetBool();
@@ -241,6 +250,12 @@ void ResetPreferencesOptions() {
 	OPT_SET("Tool/Visual/Coordinate Font Size")->Reset();
 	for (auto const *option : visual_nudge_options)
 		OPT_SET(option)->Reset();
+	for (auto const *option : {"Tool/Visual/Perspective/Fit Text", "Tool/Visual/Perspective/Best Fit",
+							   "Tool/Visual/Perspective/Fax Frz Only", "Tool/Visual/Perspective/Decimal Places",
+							   "Tool/Visual/Perspective/Shape Tolerance"})
+		OPT_SET(option)->Reset();
+	for (auto const *option : visual_perspective_nudge_options)
+		OPT_SET(option)->Reset();
 	OPT_SET("App/Show Toolbar")->Reset();
 	OPT_SET("App/Toolbar Icon Size")->Reset();
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
@@ -373,6 +388,19 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 	for (std::size_t index = 0; index < visual_nudge_options.size(); ++index)
 		if (OPT_GET(visual_nudge_options[index])->GetDouble() != options.visual_nudge_steps[index])
 			OPT_SET(visual_nudge_options[index])->SetDouble(options.visual_nudge_steps[index]);
+	if (OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool() != options.visual_perspective_fit_text)
+		OPT_SET("Tool/Visual/Perspective/Fit Text")->SetBool(options.visual_perspective_fit_text);
+	if (OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool() != options.visual_perspective_best_fit)
+		OPT_SET("Tool/Visual/Perspective/Best Fit")->SetBool(options.visual_perspective_best_fit);
+	if (OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool() != options.visual_perspective_fax_frz_only)
+		OPT_SET("Tool/Visual/Perspective/Fax Frz Only")->SetBool(options.visual_perspective_fax_frz_only);
+	if (OPT_GET("Tool/Visual/Perspective/Decimal Places")->GetInt() != options.visual_perspective_decimal_places)
+		OPT_SET("Tool/Visual/Perspective/Decimal Places")->SetInt(options.visual_perspective_decimal_places);
+	if (OPT_GET("Tool/Visual/Perspective/Shape Tolerance")->GetDouble() != options.visual_perspective_shape_tolerance)
+		OPT_SET("Tool/Visual/Perspective/Shape Tolerance")->SetDouble(options.visual_perspective_shape_tolerance);
+	for (std::size_t index = 0; index < visual_perspective_nudge_options.size(); ++index)
+		if (OPT_GET(visual_perspective_nudge_options[index])->GetDouble() != options.visual_perspective_nudge_steps[index])
+			OPT_SET(visual_perspective_nudge_options[index])->SetDouble(options.visual_perspective_nudge_steps[index]);
 	if (OPT_GET("App/Show Toolbar")->GetBool() != options.show_toolbar)
 		OPT_SET("App/Show Toolbar")->SetBool(options.show_toolbar);
 	if (OPT_GET("App/Toolbar Icon Size")->GetInt() != options.toolbar_icon_size)

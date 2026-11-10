@@ -15,6 +15,7 @@
 #include "options.h"
 #include "ui/gacui/about_dialog.h"
 #include "ui/gacui/video_aspect_dialog.h"
+#include "ui/gacui/video_measure.h"
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
@@ -5406,7 +5407,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	map.emplace("video/tool/rotate/xy", agi::hotkey::Combo("GacUI", "video/tool/rotate/xy", "F10"));
 	map.emplace("video/tool/scale", agi::hotkey::Combo("GacUI", "video/tool/scale", "F9"));
 	hotkeys->SetHotkeyMap(map);
-	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear", "video/tool/vector_clip"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear", "video/tool/vector_clip", "video/tool/measure"})
 		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled, "Visual command is missing or enabled without video");
 	OpenVideo(deadline);
 	WorkspaceLayout *layout = nullptr;
@@ -5428,12 +5429,13 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 					Commands().QueryCommand("video/tool/rotate/xy").checked == (mode == VideoVisualTool::RotateXY) &&
 					Commands().QueryCommand("video/tool/scale").checked == (mode == VideoVisualTool::Scale) &&
 					Commands().QueryCommand("video/tool/shear").checked == (mode == VideoVisualTool::Shear) &&
-					Commands().QueryCommand("video/tool/vector_clip").checked == (mode == VideoVisualTool::VectorClip) && Clock::now() < deadline,
+					Commands().QueryCommand("video/tool/vector_clip").checked == (mode == VideoVisualTool::VectorClip) &&
+					Commands().QueryCommand("video/tool/measure").checked == (mode == VideoVisualTool::Measure) && Clock::now() < deadline,
 				"Visual command radio query and actual rail disagree with their existing tool owner");
 	};
 	CalculateOwnedHostLayout(*window);
 	vl::vint previous_bottom = 0;
-	for (auto mode : {VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::RectClip, VideoVisualTool::VectorClip, VideoVisualTool::Shear}) {
+	for (auto mode : {VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::RectClip, VideoVisualTool::VectorClip, VideoVisualTool::Shear, VideoVisualTool::Measure}) {
 		auto const bounds = tool_button(mode)->GetBoundsComposition()->GetGlobalBounds();
 		Require(bounds.Height() > 0 && bounds.y1 >= previous_bottom, "The actual XML rail does not preserve the supported wx tool order");
 		previous_bottom = bounds.y2;
@@ -5465,7 +5467,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	verify(VideoVisualTool::RectClip);
 	CheckDraft(draft_state);
 	HttpCommand("app/display/subs");
-	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear", "video/tool/measure"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Hidden video permitted visual tool selection");
 	verify(VideoVisualTool::RectClip);
 	HttpCommand("app/display/video_subs");
@@ -5473,7 +5475,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	auto *modal = Editor().GetPasteOverDialog();
 	Require(modal && modal->IsOpen() && !Commands().QueryCommand("video/tool/drag").enabled && Commands().Execute("video/tool/drag"),
 			"Visual command bypassed its editor modal authority");
-	for (auto const *name : {"video/tool/cross", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear"})
+	for (auto const *name : {"video/tool/cross", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear", "video/tool/measure"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name), "Transform command bypassed its editor modal authority");
 	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
 	DrainClose(*modal->GetWindow());
@@ -5654,7 +5656,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HttpCommand("video/open");
 	open_gate->WaitEntered(deadline);
 	auto release = agi::make_scope_exit([gate = open_gate] { gate->Release(); });
-	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear", "video/tool/measure"})
 		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name) && Video().GetVisualTool() == VideoVisualTool::Drag,
 				"Visual command bypassed the actual pending-source owner");
 	HttpCommand("gacui/video/cancel-open");
@@ -6105,6 +6107,388 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	smoke::CaptureWindow(*window, "small-commands-vector-toolbar.bmp");
 	record_command("vector-toolbar-submodes-and-detached");
 	Pass("SmallCommandsVectorToolbarSubmodesKeysAndHostsPreserveSource");
+	auto const measure_fit = OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool();
+	auto const measure_best = OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool();
+	auto const measure_fax = OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool();
+	auto const measure_decimals = OPT_GET("Tool/Visual/Perspective/Decimal Places")->GetInt();
+	auto const measure_tolerance = OPT_GET("Tool/Visual/Perspective/Shape Tolerance")->GetDouble();
+	auto const measure_small = OPT_GET("Tool/Visual/Nudge/Perspective Step")->GetDouble();
+	auto const measure_large = OPT_GET("Tool/Visual/Nudge/Perspective Step Large")->GetDouble();
+	auto restore_measure = agi::make_scope_exit([&] {
+		OPT_SET("Tool/Visual/Perspective/Fit Text")->SetBool(measure_fit);
+		OPT_SET("Tool/Visual/Perspective/Best Fit")->SetBool(measure_best);
+		OPT_SET("Tool/Visual/Perspective/Fax Frz Only")->SetBool(measure_fax);
+		OPT_SET("Tool/Visual/Perspective/Decimal Places")->SetInt(measure_decimals);
+		OPT_SET("Tool/Visual/Perspective/Shape Tolerance")->SetDouble(measure_tolerance);
+		OPT_SET("Tool/Visual/Nudge/Perspective Step")->SetDouble(measure_small);
+		OPT_SET("Tool/Visual/Nudge/Perspective Step Large")->SetDouble(measure_large);
+	});
+	OPT_SET("Tool/Visual/Perspective/Fit Text")->SetBool(true);
+	OPT_SET("Tool/Visual/Perspective/Best Fit")->SetBool(false);
+	OPT_SET("Tool/Visual/Perspective/Fax Frz Only")->SetBool(false);
+	OPT_SET("Tool/Visual/Perspective/Decimal Places")->SetInt(4);
+	OPT_SET("Tool/Visual/Perspective/Shape Tolerance")->SetDouble(0.1);
+	OPT_SET("Tool/Visual/Nudge/Perspective Step")->SetDouble(1.25);
+	OPT_SET("Tool/Visual/Nudge/Perspective Step Large")->SetDouble(3.5);
+	auto const measure_baseline = LR"({\alpha&HFF&\an7\pos(8,12)\bord0\shad0\fscx100\fscy100\frx0\fry0\frz0\fax0\fay0\p1}m 0 0 l 20 0 20 8 0 8)";
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	Key(L"!KeyPress:Ctrl+A");
+	Key(L"!KeyPress:Backspace");
+	HttpText(Editor().GetTextEditor(), measure_baseline);
+	Require(document.ActiveText() == FromGac(measure_baseline) && !Editor().HasDraft(),
+			"Measure workspace fixture did not commit its independent drawing source");
+	HttpCommand("video/tool/cross");
+	command_done();
+	focus_video();
+	Require(hotkeys->ScanExact("Video", "K") == "video/tool/measure" &&
+				hotkeys->ScanExact("Visual Measure", "Right") == "video/tool/nudge/right" &&
+				hotkeys->ScanExact("Visual Measure", "Alt-Up") == "video/tool/nudge/up/large" &&
+				hotkeys->ScanExact("Visual Measure", "Enter") == "video/tool/measure/perspective/apply",
+			"Shipped Measure keys lost their main-tool, nudge or explicit Apply command identities");
+	Key(L"!KeyPress:K");
+	verify(VideoVisualTool::Measure);
+	auto measure_ready = [&] {
+		until([&] {
+			auto& owner = Video().GetWindow();
+			CalculateOwnedHostLayout(owner);
+			smoke::FlushOwnedWindowTasks(owner, smoke::RequireIsolatedKeyDesktop, deadline);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			auto const area = display->GetGlobalBounds();
+			auto const surface = Video().DebugSurfaceSnapshot();
+			return display->GetRelatedControlHost() == &owner && area.Width() > 0 && area.Height() > 0 &&
+				   surface.logical_width == area.Width() && surface.logical_height == area.Height() &&
+				   Video().IsCurrentFrameDrawn() && !Video().DebugVisualInteractionPending() &&
+				   surface.drawn_frame_number == Video().Snapshot().displayed_frame &&
+				   surface.drawn_revision == surface.upload_revision && surface.drawn_visual_tool_snapshot &&
+				   Video().CanSetMeasureMode(Video().GetMeasureMode());
+		});
+	};
+	measure_ready();
+	auto const measure_state = State();
+	auto const measure_revision = document.CommittedRevision();
+	auto const measure_frame = Video().Snapshot().displayed_frame;
+	auto const measure_source = Video().Snapshot().source_generation;
+	auto const measure_modified = document.IsModified();
+	auto const measure_undo = document.CanUndo(), measure_redo = document.CanRedo();
+	std::ofstream measure_commands("small-commands-measure-commands.tsv");
+	measure_commands << "stage\tmode\tguide_generation\tguides\ttarget\tapply\tfit\tbest\tfax\trevision\tcommitted_revision\tframe\tsource\tcaptured\ttext\tcontext\tvideo_focus\tpending\tdiagnostic\n";
+	auto record_measure = [&](char const *stage) {
+		auto const snapshot = Video().MeasureSnapshot();
+		measure_commands << stage << '\t' << static_cast<int>(snapshot.mode) << '\t' << snapshot.guides.generation << '\t'
+						 << snapshot.guides.guides.size() << '\t' << snapshot.target_quad.has_value() << '\t' << snapshot.apply_enabled << '\t'
+						 << snapshot.fit_text << '\t' << snapshot.best_fit << '\t' << snapshot.fax_frz_only << '\t'
+						 << document.Revision() << '\t' << document.CommittedRevision() << '\t' << Video().Snapshot().displayed_frame << '\t'
+						 << Video().Snapshot().source_generation << '\t' << Video().GetWindow().GetNativeWindow()->IsCapturing() << '\t'
+						 << document.ActiveText() << '\t' << Commands().KeyboardContext() << '\t'
+						 << (Video().GetWindow().GetGraphicsHost()->GetFocusedComposition() == display) << '\t'
+						 << Video().DebugVisualInteractionPending() << '\t' << snapshot.diagnostic << '\n'
+						 << std::flush;
+		Require(static_cast<bool>(measure_commands), "Cannot retain Measure command state and subtitle evidence");
+	};
+	auto require_measure_source = [&] {
+		Require(State() == measure_state && document.CommittedRevision() == measure_revision && !Editor().HasDraft() &&
+					document.IsModified() == measure_modified && document.CanUndo() == measure_undo && document.CanRedo() == measure_redo &&
+					Video().Snapshot().displayed_frame == measure_frame && Video().Snapshot().source_generation == measure_source,
+				"Guide or target-only Measure action changed subtitle history, selection, draft or media identity");
+	};
+	auto verify_measure_layout = [&](GuiWindow& owner, MeasureMode expected) {
+		CalculateOwnedHostLayout(owner);
+		Require(Video().GetMeasureMode() == expected && panel.visual_measure_toolbar && panel.visual_measure_toolbar->GetVisible(),
+				"Measure subtoolbar is absent or has the wrong mode");
+		vl::vint last_bottom = -1, column_left = -1;
+		auto inspect = [&](GuiControl *control) {
+			Require(control && control->GetVisible(), "A required Measure subtool is hidden");
+			auto *composition = control->GetBoundsComposition();
+			auto const area = composition->GetGlobalBounds();
+			Require(composition->GetRelatedControlHost() == &owner && area.Width() > 0 && area.Height() > 0 &&
+						area.y1 >= last_bottom && (column_left < 0 || area.x1 == column_left),
+					"Measure subtools lost their actual owner, vertical order or column");
+			last_bottom = area.y2;
+			column_left = area.x1;
+			for (auto point : {Point(area.x1, area.y1), Point(area.x2 - 1, area.y2 - 1)}) {
+				auto const native_point = owner.GetNativeWindow()->Convert(point);
+				auto const client = owner.GetNativeWindow()->GetClientSize();
+				Require(native_point.x.value >= 0 && native_point.y.value >= 0 &&
+							native_point.x.value < client.x.value && native_point.y.value < client.y.value,
+						"Measure subtool is outside its complete native client");
+				for (auto *ancestor = composition->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
+					auto const bounds = ancestor->GetGlobalBounds();
+					Require(point.x >= bounds.x1 && point.x < bounds.x2 && point.y >= bounds.y1 && point.y < bounds.y2,
+							"Measure subtool is clipped by its actual ancestor");
+				}
+			}
+		};
+		for (std::size_t i = 0; i < panel.visual_measure_modes.size(); ++i) {
+			auto *button = panel.visual_measure_modes[i];
+			inspect(button);
+			auto const query = Commands().QueryCommand(i == 0 ? "video/tool/measure/segment" : "video/tool/measure/perspective");
+			Require(button->GetEnabled() && query.exists && query.enabled &&
+						query.checked == (i == static_cast<std::size_t>(expected)) && button->GetSelected() == query.checked,
+					"Measure command radio and actual mode button disagree");
+		}
+		for (std::size_t i = 0; i < panel.visual_measure_actions.size(); ++i) {
+			auto *button = panel.visual_measure_actions[i];
+			bool const visible = (i == 0) == (expected == MeasureMode::Segment);
+			Require(button && button->GetVisible() == visible, "Measure mode did not hide the other action group");
+			if (visible) {
+				inspect(button);
+				auto const action = static_cast<MeasureAction>(i);
+				Require(button->GetEnabled() == Video().CanMeasureAction(action) &&
+							button->GetSelected() == Video().MeasureActionChecked(action),
+						"Measure action button readiness or checked value disagrees with its owner");
+			}
+		}
+	};
+	verify_measure_layout(*window, MeasureMode::Segment);
+	Require(std::string_view(Video().VisualToolKeyboardContext()) == "Video" && Video().GuideSnapshot().guides.empty(),
+			"Initial Measure Segment mode retained a Perspective context or stale guides");
+	auto const guide_surface = Video().DebugSurfaceSnapshot();
+	auto guide_point = [&](double x, double y) {
+		return Point(static_cast<vl::vint>((guide_surface.viewport.x + guide_surface.viewport.width * x) * guide_surface.logical_width / guide_surface.width),
+					 static_cast<vl::vint>((guide_surface.height - guide_surface.viewport.y - guide_surface.viewport.height * (1 - y)) * guide_surface.logical_height / guide_surface.height));
+	};
+	auto const guide_first = guide_point(0.25, 0.25), guide_second = guide_point(0.75, 0.75);
+	HttpInput(*window, L"!MouseMove:", display, guide_first);
+	measure_ready();
+	HttpInput(*window, L"!LeftDown:", display, guide_first);
+	Require(window->GetNativeWindow()->IsCapturing() && Video().MeasureSnapshot().interacting,
+			"Actual Segment press did not acquire its native gesture owner");
+	HttpInput(*window, L"!MouseMove:", display, guide_second);
+	HttpInput(*window, L"!LeftUp:", display, guide_second);
+	measure_ready();
+	auto const held_guides = Video().GuideSnapshot();
+	Require(held_guides.guides.size() == 1 && held_guides.selected_id == held_guides.guides.front().id &&
+				!window->GetNativeWindow()->IsCapturing(),
+			"Segment release did not create exactly one selected session guide");
+	require_measure_source();
+	HelpClick(*window, tool_button(VideoVisualTool::Cross), deadline);
+	command_done();
+	Require(Video().GuideSnapshot().guides == held_guides.guides && Video().GuideSnapshot().generation == held_guides.generation,
+			"Main-tool switch discarded or mutated the persistent guide");
+	HelpClick(*window, tool_button(VideoVisualTool::Measure), deadline);
+	measure_ready();
+	HelpClick(*window, panel.visual_measure_actions[0], deadline);
+	measure_ready();
+	Require(Video().GuideSnapshot().guides.empty() && !Video().GuideSnapshot().selected_id &&
+				Video().GuideSnapshot().generation == held_guides.generation + 1,
+			"Actual Clear Guides button did not clear precisely the session collection");
+	require_measure_source();
+	HttpInput(*window, L"!MouseMove:", display, guide_first);
+	measure_ready();
+	HttpInput(*window, L"!LeftDown:", display, guide_first);
+	HttpInput(*window, L"!LeftUp:", display, guide_second);
+	measure_ready();
+	auto const delete_guides = Video().GuideSnapshot();
+	Require(delete_guides.guides.size() == 1 && window->GetGraphicsHost()->GetFocusedComposition() == display &&
+				Video().CanMeasureAction(MeasureAction::DeleteGuide),
+			"Native Delete fixture did not create an owned selected guide from final release position");
+	Key(L"!KeyPress:Delete");
+	measure_ready();
+	Require(Video().GuideSnapshot().guides.empty() && !Video().GuideSnapshot().selected_id &&
+				Video().GuideSnapshot().generation == delete_guides.generation + 1 &&
+				!Video().CanMeasureAction(MeasureAction::DeleteGuide),
+			"Actual Delete key did not retire the selected guide before subtitle command fallback");
+	require_measure_source();
+	record_measure("segment-cleared");
+	Pass("SmallCommandsMeasureSegmentToolbarPreservesSessionAndSubtitleOwners");
+	HelpClick(*window, panel.visual_measure_modes[1], deadline);
+	measure_ready();
+	verify_measure_layout(*window, MeasureMode::PerspectiveQuad);
+	Require(!Video().MeasureSnapshot().target_quad && Video().CanMeasureAction(MeasureAction::UseCurrent) &&
+				!Video().CanMeasureAction(MeasureAction::Apply),
+			"Perspective mode initialized an implicit target or enabled Apply before target editing");
+	auto require_quad = [&](perspective::Quad const& expected) {
+		auto const snapshot = Video().MeasureSnapshot();
+		Require(snapshot.target_quad.has_value(), "Perspective command lost its target quad");
+		for (std::size_t i = 0; i < expected.size(); ++i) {
+			measure_commands << "target-corner\t" << i << '\t' << (*snapshot.target_quad)[i].x << '\t' << (*snapshot.target_quad)[i].y
+							 << "\texpected\t" << expected[i].x << '\t' << expected[i].y << '\n'
+							 << std::flush;
+			Require((*snapshot.target_quad)[i].x == expected[i].x && (*snapshot.target_quad)[i].y == expected[i].y,
+					"Perspective target differs from its independent exact drawing-coordinate expectation");
+		}
+	};
+	perspective::Quad const current_quad{{{.x = 8, .y = 12}, {.x = 28, .y = 12}, {.x = 28, .y = 20}, {.x = 8, .y = 20}}};
+	HelpClick(*window, panel.visual_measure_actions[1], deadline);
+	measure_ready();
+	require_quad(current_quad);
+	Require(!Video().CanMeasureAction(MeasureAction::UseCurrent) && !Video().CanMeasureAction(MeasureAction::Apply),
+			"Unmodified current quad permits repeated initialization or Apply");
+	HelpClick(*window, panel.visual_measure_actions[2], deadline);
+	measure_ready();
+	Require(!OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool() && !panel.visual_measure_actions[2]->GetSelected(),
+			"Actual Fit Text button failed to update its persistent option and check state");
+	HelpClick(*window, panel.visual_measure_actions[4], deadline);
+	measure_ready();
+	HelpClick(*window, panel.visual_measure_actions[3], deadline);
+	measure_ready();
+	Require(OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool() && OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool() &&
+				panel.visual_measure_actions[3]->GetSelected() && panel.visual_measure_actions[4]->GetSelected() &&
+				!panel.visual_measure_actions[4]->GetEnabled() && !Video().CanMeasureAction(MeasureAction::FaxFrzOnly),
+			"Best Fit did not disable Fax plus Frz while retaining its independently saved checked value");
+	HelpClick(*window, panel.visual_measure_actions[3], deadline);
+	measure_ready();
+	Require(!OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool() && panel.visual_measure_actions[4]->GetEnabled() &&
+				panel.visual_measure_actions[4]->GetSelected(),
+			"Leaving Best Fit lost the retained Fax plus Frz preference");
+	HelpClick(*window, panel.visual_measure_actions[4], deadline);
+	measure_ready();
+	HelpClick(*window, panel.visual_measure_actions[2], deadline);
+	measure_ready();
+	require_quad(current_quad);
+	HelpClick(*window, panel.visual_measure_actions[6], deadline);
+	measure_ready();
+	Require(!Video().MeasureSnapshot().target_quad && Video().CanMeasureAction(MeasureAction::UseCurrent) &&
+				!Video().CanMeasureAction(MeasureAction::ClearTarget) && !Video().CanMeasureAction(MeasureAction::Apply),
+			"Clear Target did not retire just the target and restore explicit Use Current readiness");
+	HelpClick(*window, panel.visual_measure_actions[1], deadline);
+	measure_ready();
+	require_quad(current_quad);
+	require_measure_source();
+	record_measure("perspective-actions");
+	Pass("SmallCommandsMeasurePerspectiveActionsPreserveTargetAndOptions");
+	auto measure_keys = hotkeys->GetHotkeyMap();
+	for (auto const *context : {"Video", "Visual Measure"}) {
+		measure_keys.emplace("video/tool/measure/segment", agi::hotkey::Combo(context, "video/tool/measure/segment", "Ctrl-1"));
+		measure_keys.emplace("video/tool/measure/perspective", agi::hotkey::Combo(context, "video/tool/measure/perspective", "Ctrl-2"));
+	}
+	hotkeys->SetHotkeyMap(measure_keys);
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	Key(L"!KeyPress:Ctrl+1");
+	Key(L"!KeyPress:Right");
+	Key(L"!KeyPress:Alt+Up");
+	measure_ready();
+	verify_measure_layout(*window, MeasureMode::PerspectiveQuad);
+	require_quad(current_quad);
+	require_measure_source();
+	EditorLeaf("edit/line/paste/over");
+	modal = Editor().GetPasteOverDialog();
+	Require(modal && modal->IsOpen(), "Measure command modal fixture did not open its real owner");
+	for (auto const *name : {"video/tool/measure", "video/tool/measure/segment", "video/tool/measure/perspective",
+							 "video/tool/measure/perspective/apply", "video/tool/measure/guide/delete", "video/tool/nudge/right"})
+		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled && Commands().Execute(name),
+				"Measure command escaped modal editor authority");
+	HttpInput(*modal->GetWindow(), L"!KeyPress:Ctrl+1");
+	HttpInput(*modal->GetWindow(), L"!KeyPress:Right");
+	require_quad(current_quad);
+	require_measure_source();
+	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
+	DrainClose(*modal->GetWindow());
+	queue.Flush();
+	focus_video();
+	Key(L"!KeyPress:Ctrl+1");
+	measure_ready();
+	verify_measure_layout(*window, MeasureMode::Segment);
+	Require(Commands().KeyboardContext() == "Video", "Actual Segment key failed to restore Video keyboard context");
+	Key(L"!KeyPress:Ctrl+2");
+	measure_ready();
+	verify_measure_layout(*window, MeasureMode::PerspectiveQuad);
+	Require(Commands().KeyboardContext() == "Visual Measure" && !Video().MeasureSnapshot().target_quad,
+			"Actual Perspective key failed to select its context or retained a retired submode target");
+	HelpClick(*window, panel.visual_measure_actions[1], deadline);
+	measure_ready();
+	focus_video();
+	measure_ready();
+	Key(L"!KeyPress:Right");
+	measure_ready();
+	Key(L"!KeyPress:Alt+Up");
+	measure_ready();
+	perspective::Quad const nudged_quad{{{.x = 9.25, .y = 8.5}, {.x = 29.25, .y = 8.5}, {.x = 29.25, .y = 16.5}, {.x = 9.25, .y = 16.5}}};
+	require_quad(nudged_quad);
+	require_measure_source();
+	Require(!Video().MeasureSnapshot().best_fit && Video().Snapshot().width == 64 && Video().Snapshot().height == 32 &&
+				OPT_GET("Tool/Visual/Perspective/Decimal Places")->GetInt() == 4 &&
+				OPT_GET("Tool/Visual/Perspective/Shape Tolerance")->GetDouble() == 0.1,
+			"Reduced-policy Apply fixture lost its one-to-one output mapping or explicit serialization budgets");
+	Require(Video().CanMeasureAction(MeasureAction::Apply), "Valid keyboard-translated target did not enable explicit Apply");
+	record_measure("target-only-keys");
+	Key(L"!KeyPress:Enter");
+	measure_ready();
+	auto const measure_applied = document.ActiveText();
+	record_measure("after-enter");
+	measure_commands << "apply-operands"
+					 << "\tchanged=" << (measure_applied != FromGac(measure_baseline))
+					 << "\tposition=" << (measure_applied.find(R"(\pos(9.3,8.5))") != std::string::npos)
+					 << "\tbody=" << measure_applied.ends_with("}m 0 0 l 20 0 20 8 0 8")
+					 << "\trevision=" << document.CommittedRevision() << "\texpected_revision=" << measure_revision + 1
+					 << "\tselection=" << (document.SelectedRows() == measure_state.selected)
+					 << "\tactive=" << document.ActiveRow() << "\texpected_active=" << measure_state.active
+					 << "\tid=" << document.ActiveLine()->Id << "\texpected_id=" << measure_state.id
+					 << "\tstart=" << document.ActiveLine()->Start.GetMillisecond() << "\texpected_start=" << measure_state.start
+					 << "\tend=" << document.ActiveLine()->End.GetMillisecond() << "\texpected_end=" << measure_state.end
+					 << "\tapply_enabled=" << Video().CanMeasureAction(MeasureAction::Apply)
+					 << "\tframe=" << Video().Snapshot().displayed_frame << "\texpected_frame=" << measure_frame
+					 << "\tsource=" << Video().Snapshot().source_generation << "\texpected_source=" << measure_source << '\n';
+	for (auto const& error : errors)
+		measure_commands << "reported-error\t" << error << '\n';
+	measure_commands << std::flush;
+	Require(static_cast<bool>(measure_commands), "Cannot retain all Apply assertion operands and reported command errors");
+	Require(measure_applied != FromGac(measure_baseline) && measure_applied.find(R"(\pos(9.3,8.5))") != std::string::npos &&
+				measure_applied.ends_with("}m 0 0 l 20 0 20 8 0 8") && document.CommittedRevision() == measure_revision + 1 &&
+				document.SelectedRows() == measure_state.selected && document.ActiveRow() == measure_state.active &&
+				document.ActiveLine()->Id == measure_state.id && document.ActiveLine()->Start.GetMillisecond() == measure_state.start &&
+				document.ActiveLine()->End.GetMillisecond() == measure_state.end && !Video().CanMeasureAction(MeasureAction::Apply) &&
+				Video().Snapshot().displayed_frame == measure_frame && Video().Snapshot().source_generation == measure_source,
+			"Actual Enter did not Apply the target once while preserving body, row identity and media");
+	perspective::Quad const written_quad{{{.x = 9.3, .y = 8.5}, {.x = 29.3, .y = 8.5}, {.x = 29.3, .y = 16.5}, {.x = 9.3, .y = 16.5}}};
+	require_quad(written_quad);
+	auto const written_snapshot = Video().MeasureSnapshot();
+	Require(written_snapshot.current_quad.has_value(), "Applied reduced-policy source lost its actual current quad");
+	for (std::size_t i = 0; i < written_quad.size(); ++i)
+		Require((*written_snapshot.current_quad)[i].x == written_quad[i].x && (*written_snapshot.current_quad)[i].y == written_quad[i].y,
+				"Apply rebound to the requested target rather than the actual quantized written quad");
+	Key(L"!KeyPress:Enter");
+	measure_ready();
+	Require(document.ActiveText() == measure_applied && document.CommittedRevision() == measure_revision + 1,
+			"Repeated Apply added a second subtitle transaction");
+	Key(L"!KeyPress:Ctrl+Z");
+	measure_ready();
+	Require(document.ActiveText() == FromGac(measure_baseline) && document.CommittedRevision() == measure_revision + 2 && document.CanRedo(),
+			"One native Undo did not restore the exact pre-Apply source");
+	Key(L"!KeyPress:Ctrl+Y");
+	measure_ready();
+	Require(document.ActiveText() == measure_applied && document.CommittedRevision() == measure_revision + 3,
+			"Native Redo did not replay exactly the one explicit Apply");
+	record_measure("apply-undo-redo");
+	Pass("SmallCommandsMeasureKeysRespectFocusModalAndExplicitApplyHistory");
+	HttpCommand("video/detach");
+	auto *measure_detached = workspace->GetDetachedVideoWindow();
+	Require(measure_detached && measure_detached->GetOpening(), "Measure toolbar did not acquire a detached native owner");
+	measure_ready();
+	verify_measure_layout(*measure_detached, MeasureMode::PerspectiveQuad);
+	HelpClick(*measure_detached, panel.visual_measure_modes[0], deadline);
+	measure_ready();
+	verify_measure_layout(*measure_detached, MeasureMode::Segment);
+	HttpInput(*measure_detached, L"!LeftClick:", display, Point(24, 24));
+	measure_ready();
+	Require(measure_detached->GetGraphicsHost()->GetFocusedComposition() == display &&
+				std::string_view(Video().VisualToolKeyboardContext()) == "Video",
+			"Detached Segment did not own actual display focus");
+	HttpInput(*measure_detached, L"!KeyPress:Ctrl+2");
+	measure_ready();
+	verify_measure_layout(*measure_detached, MeasureMode::PerspectiveQuad);
+	HelpClick(*measure_detached, panel.visual_measure_actions[1], deadline);
+	measure_ready();
+	HttpInput(*measure_detached, L"!LeftClick:", display, Point(24, 24));
+	measure_ready();
+	Require(measure_detached->GetGraphicsHost()->GetFocusedComposition() == display &&
+				std::string_view(Video().VisualToolKeyboardContext()) == "Visual Measure",
+			"Detached Perspective lost its actual native focused display or keyboard context");
+	HttpInput(*measure_detached, L"!KeyPress:Left");
+	measure_ready();
+	perspective::Quad const detached_quad{{{.x = 8.05, .y = 8.5}, {.x = 28.05, .y = 8.5}, {.x = 28.05, .y = 16.5}, {.x = 8.05, .y = 16.5}}};
+	require_quad(detached_quad);
+	Require(document.ActiveText() == measure_applied && document.CommittedRevision() == measure_revision + 3 &&
+				Video().Snapshot().displayed_frame == measure_frame && !measure_detached->GetNativeWindow()->IsCapturing(),
+			"Detached target nudge changed subtitle history, sought video or leaked native capture");
+	smoke::CaptureWindow(*measure_detached, "small-commands-measure-detached.bmp");
+	HttpCommand("video/detach");
+	measure_ready();
+	verify_measure_layout(*window, MeasureMode::PerspectiveQuad);
+	require_quad(detached_quad);
+	smoke::CaptureWindow(*window, "small-commands-measure-toolbar.bmp");
+	record_measure("detached-target-returned");
+	Pass("SmallCommandsMeasureVerticalToolbarAndCustomKeysFollowNativeHosts");
 	smoke::CaptureWindow(*window, "small-commands-visual.bmp");
 	Require(Clock::now() < deadline, "Visual artifact exceeded the original total deadline");
 	Pass("SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce");

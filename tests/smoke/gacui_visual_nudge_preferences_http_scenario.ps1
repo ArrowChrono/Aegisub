@@ -2,7 +2,8 @@ if ($VisualNudge) {
     $config=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json -AsHashtable
     if(!$config.ContainsKey('Tool')) {$config.Tool=@{}}
     if(!$config.Tool.ContainsKey('Visual')) {$config.Tool.Visual=@{}}
-    $config.Tool.Visual.Nudge=@{'Rotate Step'=1.0;'Rotate Step Large'=15.0;'Scale Step'=1.0;'Scale Step Large'=10.0;'Origin Step'=1.0;'Origin Step Large'=10.0;'Perspective Step'=7.25;'Shear Step'=0.01;'Shear Step Large'=0.1}
+    $config.Tool.Visual.Autohide=$true
+    $config.Tool.Visual.Nudge=@{'Rotate Step'=1.0;'Rotate Step Large'=15.0;'Scale Step'=1.0;'Scale Step Large'=10.0;'Origin Step'=1.0;'Origin Step Large'=10.0;'Perspective Step'=1.0;'Shear Step'=0.01;'Shear Step Large'=0.1}
     $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
 }
 
@@ -32,7 +33,8 @@ function VisualNudge-Options($State,[double[]] $Expected) {
     for($i=0;$i -lt 8;$i++) {
         if($State.options.visual_nudge_steps[$i] -ne $Expected[$i] -or $config.Tool.Visual.Nudge[$script:visualNudgeKeys[$i]] -ne $Expected[$i]) {throw 'Live or persisted Visual Nudge step differs from its independent literal.'}
     }
-    if($config.Tool.Visual.Nudge['Perspective Step'] -ne 7.25) {throw 'Unported Visual Nudge options changed.'}
+    if($config.Tool.Visual.Nudge['Perspective Step'] -ne 1.0) {throw 'Unrelated Perspective Nudge value changed.'}
+    if(!$config.Tool.Visual.Autohide) {throw 'Unrelated read-only visual preference changed.'}
 }
 
 function VisualNudge-Edit([string[]] $Values) {

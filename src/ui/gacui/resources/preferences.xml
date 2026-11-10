@@ -66,6 +66,13 @@ prop VisualOriginStep : string = "" {}
 prop VisualOriginLargeStep : string = "" {}
 prop VisualShearStep : string = "" {}
 prop VisualShearLargeStep : string = "" {}
+prop VisualPerspectiveFitText : bool = true {}
+prop VisualPerspectiveBestFit : bool = false {}
+prop VisualPerspectiveFaxFrzOnly : bool = false {}
+prop VisualPerspectiveDecimalPlaces : string = "" {}
+prop VisualPerspectiveShapeTolerance : string = "" {}
+prop VisualPerspectiveStep : string = "" {}
+prop VisualPerspectiveLargeStep : string = "" {}
 prop ScriptResolutionAuto : bool = true {}
 prop ScriptResolutionWidth : string = "" {}
 prop ScriptResolutionHeight : string = "" {}
@@ -1297,56 +1304,75 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel066" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Fit Text")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
+                                            <Label Text-bind='self.Localize("Scale text to fit the target quadrilateral")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue066" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 65 ? self.PreviewValues[65] : self.Localize(&quot;Unavailable&quot;)">
+                                        <CheckBox ref.Name="previewValue066" Selected-bind="self.VisualPerspectiveFitText">
+                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.VisualPerspectiveFitText != previewValue066.Selected) { self.VisualPerspectiveFitText = previewValue066.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
+                                      </ez:Column>
+                                    </ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize">
+                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                        <Label ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Best Fit (No Reduction)")'>
+                                          <att.TooltipControl>
+                                            <Label Text-bind='self.Localize("Choose the best geometric fit without reducing tags. Only Fit Text and Decimal Places apply; Fax + Frz Only, Shape Tolerance, and held edges are ignored without changing their saved values.")' />
+                                          </att.TooltipControl>
+                                        </Label>
+                                      </ez:Column>
+                                      <ez:Column CellOption="composeType:Absolute absolute:150">
+                                        <CheckBox ref.Name="visualPerspectiveBestFit" Selected-bind="self.VisualPerspectiveBestFit">
+                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.VisualPerspectiveBestFit != visualPerspectiveBestFit.Selected) { self.VisualPerspectiveBestFit = visualPerspectiveBestFit.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel067" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Fax + Frz Only")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
+                                            <Label Text-bind='self.Localize("Allow position and scale changes, but restrict Perspective to fax and frz")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue067" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 66 ? self.PreviewValues[66] : self.Localize(&quot;Unavailable&quot;)">
+                                        <CheckBox ref.Name="previewValue067" Selected-bind="self.VisualPerspectiveFaxFrzOnly" Enabled-bind="not self.VisualPerspectiveBestFit">
+                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.VisualPerspectiveFaxFrzOnly != previewValue067.Selected) { self.VisualPerspectiveFaxFrzOnly = previewValue067.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel068" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Decimal places")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
+                                            <Label Text-bind='self.Localize("Maximum digits after the decimal point in generated Perspective tags. The default is 4. Use 0 for integers. Best Fit keeps the allowed precision; otherwise tags use the shortest digits that fit.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue068" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 67 ? self.PreviewValues[67] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue068" Text-bind="self.VisualPerspectiveDecimalPlaces" Minimum="0" Maximum="6" DefaultValue="4" StepValue="1">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualPerspectiveDecimalPlaces != previewValue068.Text) { self.VisualPerspectiveDecimalPlaces = previewValue068.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel069" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Shape tolerance (pixels)")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
+                                            <Label Text-bind='self.Localize("Allow simpler tags when the shape differs by at most this many output pixels. Fit Text still controls scaling; anchored edges and decimal precision keep their own limits.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue069" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 68 ? self.PreviewValues[68] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue069" Text-bind="self.VisualPerspectiveShapeTolerance" Enabled-bind="not self.VisualPerspectiveBestFit" Minimum="0.001" Maximum="100" DefaultValue="0.1" StepValue="0.1" DecimalPlaces="3">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualPerspectiveShapeTolerance != previewValue069.Text) { self.VisualPerspectiveShapeTolerance = previewValue069.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>
@@ -1448,30 +1474,24 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel076" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Perspective quad step (pixels)")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel076" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Perspective quad step (pixels)")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue076" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 75 ? self.PreviewValues[75] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue076" Text-bind="self.VisualPerspectiveStep" Minimum="0.01" Maximum="1000" DefaultValue="1" StepValue="0.1" DecimalPlaces="2">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualPerspectiveStep != previewValue076.Text) { self.VisualPerspectiveStep = previewValue076.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel077" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Perspective quad large step (pixels)")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel077" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Perspective quad large step (pixels)")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue077" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 76 ? self.PreviewValues[76] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:NumericSpinner ref.Name="previewValue077" Text-bind="self.VisualPerspectiveLargeStep" Minimum="0.01" Maximum="1000" DefaultValue="10" StepValue="0.1" DecimalPlaces="2">
+                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualPerspectiveLargeStep != previewValue077.Text) { self.VisualPerspectiveLargeStep = previewValue077.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:NumericSpinner>
                                       </ez:Column>
                                     </ez:Row>
                                   </ez:Layout>

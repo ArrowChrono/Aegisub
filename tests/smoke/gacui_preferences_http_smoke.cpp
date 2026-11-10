@@ -1530,6 +1530,12 @@ class Fixture final : public INativeControllerListener {
 			output << options.visual_nudge_steps[index];
 		}
 		output << ']';
+		output << R"(,"visual_perspective":{"fit_text":)" << options.visual_perspective_fit_text
+			   << R"(,"best_fit":)" << options.visual_perspective_best_fit
+			   << R"(,"fax_frz_only":)" << options.visual_perspective_fax_frz_only
+			   << R"(,"decimal_places":)" << options.visual_perspective_decimal_places
+			   << R"(,"shape_tolerance":)" << options.visual_perspective_shape_tolerance
+			   << R"(,"nudge_steps":[)" << options.visual_perspective_nudge_steps[0] << ',' << options.visual_perspective_nudge_steps[1] << "]}";
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"editor_preferred_height":)" << options.editor_preferred_height << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"fast_jump_step":)" << options.fast_jump_step
 			   << R"(,"script_resolution_auto":)" << options.script_resolution_auto << R"(,"script_resolution_width":)" << options.script_resolution_width
 			   << R"(,"script_resolution_height":)" << options.script_resolution_height << R"(,"script_resolution_mismatch":)" << options.script_resolution_mismatch << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_colors[5].r) << ',' << static_cast<int>(options.grid_colors[5].g) << ',' << static_cast<int>(options.grid_colors[5].b) << ']' << R"(,"translation_skip_whitespace":)" << options.translation_skip_whitespace << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
@@ -2418,6 +2424,26 @@ class Fixture final : public INativeControllerListener {
 					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << '}';
 			}
 			output << "],";
+			output << R"("visual_perspective":{)";
+			for (auto const& [name, id] : std::array<std::pair<char const *, char const *>, 3>{{{"fit_text", "previewValue066"}, {"best_fit", "visualPerspectiveBestFit"}, {"fax_frz_only", "previewValue067"}}}) {
+				auto *checkbox = dynamic_cast<GuiSelectableButton *>(preferences->GetControl(id));
+				Require(checkbox && checkbox->GetRelatedControlHost() == preferences->GetWindow(), "Perspective must expose the actual hosted checkbox");
+				output << Json(name) << R"(:{"selected":)" << checkbox->GetSelected() << R"(,"enabled":)" << checkbox->GetEnabled() << "},";
+			}
+			output << R"("numeric":[)";
+			bool perspective_comma = false;
+			for (auto const *name : {"previewValue068", "previewValue069", "previewValue076", "previewValue077"}) {
+				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl(name));
+				Require(numeric && numeric->GetRelatedControlHost() == preferences->GetWindow(), "Perspective must expose the actual hosted NumericSpinner");
+				if (perspective_comma)
+					output << ',';
+				perspective_comma = true;
+				output << R"({"name":)" << Json(name) << R"(,"text":)" << Json(Narrow(numeric->GetText())) << R"(,"valid":)" << numeric->GetValid()
+					   << R"(,"enabled":)" << numeric->GetEnabled() << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
+					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"places":)" << numeric->GetDecimalPlaces() << R"(,"default":)" << numeric->GetDefaultValue()
+					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << '}';
+			}
+			output << "]},";
 			for (auto const& [name, id] : std::array<std::pair<char const *, char const *>, 2>{{{"script_resolution_width", "scriptResolutionWidthSpinner"}, {"script_resolution_height", "scriptResolutionHeightSpinner"}}}) {
 				auto *numeric = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl(id));
 				Require(numeric, "Script resolution must use native NumericSpinner controls");
@@ -2985,6 +3011,11 @@ class Fixture final : public INativeControllerListener {
 					output << ',';
 					Target(output, name, *preferences->GetWindow(), spinner->GetTextEditor());
 				}
+			}
+			auto *best_fit = preferences->GetControl("visualPerspectiveBestFit");
+			if (best_fit->GetBoundsComposition()->GetEventuallyVisible()) {
+				output << ',';
+				Target(output, "visualPerspectiveBestFit", *preferences->GetWindow(), best_fit);
 			}
 			for (auto name : {"toolbarIconSizeUp", "toolbarIconSizeDown", "characterLimitUp", "characterLimitDown", "cpsWarningThresholdUp", "cpsWarningThresholdDown", "cpsErrorThresholdUp", "cpsErrorThresholdDown", "scriptResolutionWidth", "scriptResolutionWidthUp", "scriptResolutionWidthDown", "scriptResolutionHeight", "scriptResolutionHeightUp", "scriptResolutionHeightDown", "fastJumpStep", "fastJumpUp", "fastJumpDown", "marginSpinStepUp", "marginSpinStepDown", "editorPreferredHeightUp", "editorPreferredHeightDown", "discordStatus", "chooseAudioCachePath", "videoCacheMemoryUp", "videoCacheMemoryDown", "ffmsVideoThreadsUp", "ffmsVideoThreadsDown", "lsmasThreadsUp", "lsmasThreadsDown", "spectrumCacheMemory", "spectrumCacheUp", "spectrumCacheDown", "chooseBackupPath", "autosaveInterval", "autosaveUp", "autosaveDown", "chooseAutosavePath", "audioDefaultDurationUp", "audioDefaultDurationDown", "audioLeadInUp", "audioLeadInDown", "audioLeadOutUp", "audioLeadOutDown"}) {
 				auto *control = preferences->GetControl(name);

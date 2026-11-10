@@ -18,6 +18,8 @@
 struct SourceFrame;
 struct SubtitleOverlay;
 struct VideoRenderPacket;
+struct VideoOverlayTextExtent;
+struct VideoOverlayTextStyle;
 class VisualToolRenderSnapshot;
 
 namespace vl::presentation::controls {
@@ -106,6 +108,7 @@ class CompositedVideoSurface final {
 	void Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay = nullptr);
 	void Present(VideoRenderPacket const& packet, std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot);
 	void SetVisualToolSnapshot(std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot);
+	[[nodiscard]] VideoOverlayTextExtent MeasureOverlayText(std::string const& text, VideoOverlayTextStyle const& style);
 	void Clear();
 	void SetZoom(double zoom, bool scale_with_dpi);
 	void SetAspectRatio(double ratio);

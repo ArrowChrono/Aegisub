@@ -5297,11 +5297,13 @@ void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context
 										std::function<bool(std::string const&, bool)> execute,
 										std::function<std::map<std::string, std::string>()> labels,
 										std::function<EditorCommandState(std::string_view)> query,
-										std::function<std::map<std::string, std::string>()> descriptions) {
+										std::function<std::map<std::string, std::string>()> descriptions,
+										std::function<bool(NativeWindowKeyInfo const&)> raw_key) {
 	workspace_command_query = std::move(query);
 	workspace_command_labels = std::move(labels);
 	workspace_command_descriptions = std::move(descriptions);
 	workspace_key_context = std::move(key_context);
+	workspace_raw_key = std::move(raw_key);
 	workspace_command = std::move(execute);
 	RefreshCommandButtons();
 }
@@ -5338,6 +5340,8 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
 	auto command = always ? hotkeys->ScanExact("Always", chord) : std::string{};
 	bool const explicit_always = !command.empty();
+	if (!explicit_always && workspace_raw_key && workspace_raw_key(info))
+		return true;
 	auto *focused_document = GetActiveTextEditor();
 	bool const foreign_document = focused_document && focused_document != editor;
 	if (!explicit_always && foreign_document &&

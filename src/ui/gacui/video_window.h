@@ -2,6 +2,7 @@
 
 #include "color_pick_result.h"
 #include "video_color_zoom.h"
+#include "video_measure.h"
 #include "video_session.h"
 #include "video_visual_tools.h"
 
@@ -71,15 +72,20 @@ struct VideoPanelView {
 	vl::presentation::controls::GuiSinglelineTextBox *zoom_editor = nullptr;
 	vl::presentation::controls::GuiCustomControl *display = nullptr;
 	VideoScrollContainer *image_scroll = nullptr;
-	std::array<vl::presentation::controls::GuiSelectableButton *, 8> visual_tools{};
+	std::array<vl::presentation::controls::GuiSelectableButton *, 9> visual_tools{};
 	vl::presentation::controls::GuiSelectableButton *visual_move = nullptr;
 	std::array<vl::presentation::controls::GuiSelectableButton *, 2> visual_normalize{};
-	std::array<vl::presentation::elements::GuiImageFrameElement *, 11> visual_images{};
-	std::array<vl::presentation::controls::GuiLabel *, 11> visual_labels{};
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 12> visual_images{};
+	std::array<vl::presentation::controls::GuiLabel *, 12> visual_labels{};
 	vl::presentation::controls::GuiCustomControl *visual_vector_toolbar = nullptr;
 	std::array<vl::presentation::controls::GuiSelectableButton *, 9> visual_vector_modes{};
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 9> visual_vector_images{};
 	std::array<vl::presentation::controls::GuiLabel *, 9> visual_vector_labels{};
+	vl::presentation::controls::GuiCustomControl *visual_measure_toolbar = nullptr;
+	std::array<vl::presentation::controls::GuiSelectableButton *, 2> visual_measure_modes{};
+	std::array<vl::presentation::controls::GuiSelectableButton *, 7> visual_measure_actions{};
+	std::array<vl::presentation::elements::GuiImageFrameElement *, 9> visual_measure_images{};
+	std::array<vl::presentation::controls::GuiLabel *, 9> visual_measure_labels{};
 	std::array<vl::presentation::controls::GuiButton *, 9> buttons{};
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 5> images{};
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
@@ -307,6 +313,16 @@ class VideoWindow {
 	[[nodiscard]] bool CanSetVisualVectorClipMode(visual_vector_clip::Mode mode) const;
 	void SetVisualVectorClipMode(visual_vector_clip::Mode mode);
 	[[nodiscard]] visual_vector_clip::Mode GetVisualVectorClipMode() const;
+	[[nodiscard]] bool CanSetMeasureMode(MeasureMode mode) const;
+	void SetMeasureMode(MeasureMode mode);
+	[[nodiscard]] MeasureMode GetMeasureMode() const;
+	[[nodiscard]] bool CanMeasureAction(MeasureAction action) const;
+	void ExecuteMeasureAction(MeasureAction action);
+	[[nodiscard]] bool MeasureActionChecked(MeasureAction action) const;
+	[[nodiscard]] VideoMeasureSnapshot MeasureSnapshot() const;
+	[[nodiscard]] VisualGuideSnapshot GuideSnapshot() const;
+	bool CancelMeasureInteraction();
+	bool HandleMeasureKey(vl::presentation::NativeWindowKeyInfo const& info);
 	void FinishVisualInteraction();
 	[[nodiscard]] bool IsVisualSelectionUpdate() const;
 	[[nodiscard]] bool DebugVisualInteractionPending() const;

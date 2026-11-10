@@ -472,13 +472,14 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/play/line", [this] {
 			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, Tr("Play Applied Line"));
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserStop); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
-		for (auto const& [name, tool] : {std::pair{"video/tool/cross", VideoVisualTool::Cross}, {"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}, {"video/tool/shear", VideoVisualTool::Shear}, {"video/tool/vector_clip", VideoVisualTool::VectorClip}})
+		for (auto const& [name, tool] : {std::pair{"video/tool/cross", VideoVisualTool::Cross}, {"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}, {"video/tool/shear", VideoVisualTool::Shear}, {"video/tool/vector_clip", VideoVisualTool::VectorClip}, {"video/tool/measure", VideoVisualTool::Measure}})
 			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Cross ? Tr("Standard") : tool == VideoVisualTool::Drag     ? Tr("Drag")
 																																																							: tool == VideoVisualTool::RectClip   ? Tr("Clip")
 																																																							: tool == VideoVisualTool::RotateZ    ? Tr("Rotate Z")
 																																																							: tool == VideoVisualTool::RotateXY   ? Tr("Rotate XY")
 																																																							: tool == VideoVisualTool::Shear      ? Tr("Shear")
 																																																							: tool == VideoVisualTool::VectorClip ? Tr("Vector Clip")
+																																																							: tool == VideoVisualTool::Measure    ? Tr("Measure")
 																																																																  : Tr("Scale"));
 		std::array<char const *, 9> const vector_commands{"drag", "line", "bicubic", "convert", "insert", "remove", "freehand", "freehand_smooth", "move"};
 		auto const vector_captions = std::array{
@@ -488,6 +489,18 @@ class WorkspaceMediaCommands::Impl final {
 		for (std::size_t i = 0; i < vector_commands.size(); ++i) {
 			auto const mode = static_cast<visual_vector_clip::Mode>(i);
 			BindItem(nullptr, std::string("video/tool/vector_clip/") + vector_commands[i], [this, mode] { this->video.SetVisualVectorClipMode(mode); RefreshMenus(); }, [this, mode] { return VideoReady() && this->video.CanSetVisualVectorClipMode(mode); }, false, [this, mode] { return this->video.GetVisualTool() == VideoVisualTool::VectorClip && this->video.GetVisualVectorClipMode() == mode; }, vector_captions[i]);
+		}
+		for (auto const& [name, mode] : {std::pair{"video/tool/measure/segment", MeasureMode::Segment}, {"video/tool/measure/perspective", MeasureMode::PerspectiveQuad}})
+			BindItem(nullptr, name, [this, mode] { this->video.SetMeasureMode(mode); RefreshMenus(); }, [this, mode] { return VideoReady() && this->video.CanSetMeasureMode(mode); }, false, [this, mode] { return this->video.GetVisualTool() == VideoVisualTool::Measure && this->video.GetMeasureMode() == mode; }, mode == MeasureMode::Segment ? Tr("Measure: Segment") : Tr("Measure: Perspective Quad"));
+		std::array<char const *, 8> const measure_commands{
+			"guide/clear", "perspective/use_current", "perspective/fit_text", "perspective/best_fit",
+			"perspective/fax_frz_only", "perspective/apply", "perspective/clear_target", "guide/delete"};
+		auto const measure_captions = std::array{
+			Tr("Clear all guides"), Tr("Use Current Subtitle Quad"), Tr("Fit Text"), Tr("Best Fit (No Reduction)"),
+			Tr("Fax + Frz Only"), Tr("Measure: Apply Perspective Quad"), Tr("Clear Target"), Tr("Measure: Delete Guide")};
+		for (std::size_t i = 0; i < measure_commands.size(); ++i) {
+			auto const action = static_cast<MeasureAction>(i);
+			BindItem(nullptr, std::string("video/tool/measure/") + measure_commands[i], [this, action] { this->video.ExecuteMeasureAction(action); RefreshMenus(); }, [this, action] { return VideoReady() && this->video.CanMeasureAction(action); }, false, [this, action] { return this->video.MeasureActionChecked(action); }, measure_captions[i]);
 		}
 		for (bool large : {false, true}) {
 			auto const bind_nudge = [this, large](char const *direction, Vector2D delta, vl::WString const& caption) {
@@ -616,7 +629,7 @@ class WorkspaceMediaCommands::Impl final {
 		}
 		auto on_error = report_error;
 		try {
-			if (!name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/") && !name.starts_with("video/tool/shear/reset/") && !name.starts_with("video/tool/vector_clip/"))
+			if (!name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/") && !name.starts_with("video/tool/shear/reset/") && !name.starts_with("video/tool/vector_clip/") && !name.starts_with("video/tool/measure/"))
 				video.FinishVisualInteraction();
 			action();
 		}

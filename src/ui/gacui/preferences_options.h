@@ -12,6 +12,12 @@ struct PreferencesOptions {
 	std::array<std::int64_t, 7> media_values{};
 	std::int64_t visual_coordinate_font_size = 12;
 	std::array<double, 8> visual_nudge_steps{1.0, 15.0, 1.0, 10.0, 1.0, 10.0, 0.01, 0.1};
+	bool visual_perspective_fit_text = true;
+	bool visual_perspective_best_fit = false;
+	bool visual_perspective_fax_frz_only = false;
+	std::int64_t visual_perspective_decimal_places = 4;
+	double visual_perspective_shape_tolerance = 0.1;
+	std::array<double, 2> visual_perspective_nudge_steps{1.0, 10.0};
 	std::array<std::int64_t, 4> audio_playback_lengths{};
 	bool audio_when_video_stepping = false;
 	bool audio_skia_enabled = false;

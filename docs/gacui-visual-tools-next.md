@@ -30,6 +30,15 @@ Static Shear 已完成共享准入、几何／绘制和 Gac 消费者接入，�
 `3c50f747c`。完整范围、分数坐标限制、失败记录与验收见
 [Vector Clip 移植记录](gacui-visual-vector-clip.md)。
 
+Measure 的 Segment／Perspective Quad 共享实现和 Gac 消费者已接通，子工具栏
+保持纵排。完整 C++、七项设置持久化、设置窗口、三种 renderer 原生视频和
+workspace 连续操作已通过。wx 候选行为 10/10、RGB 配对 10/10 相同，但 Best Fit
+active solve 的 Draw／Combined 超过冻结上限（两项各 4/5、Frame 5/5）。
+用户于 2026-11-10 明确要求记录该性能问题并提交，作为 Measure 本批的特定
+交付例外，原门槛失败仍保留。共享功能已提交 exp `eaf86bf138`，
+九个主工具功能移植为 9/9；当前结果、已知问题和后续边界见
+[Measure 移植记录](gacui-measure-port.md)。
+
 当前能力以[宿主模式](../src/ui/gacui/video_visual_tools.h)、
 [命令绑定](../src/ui/gacui/workspace_media_commands.cpp)和
 [共享 controller](../src/visual_edit_controller.cpp)为准。旧迁移台账和 roadmap
@@ -46,22 +55,23 @@ Static Shear 已完成共享准入、几何／绘制和 Gac 消费者接入，�
 | Cross／Standard | 全画布十字准线、坐标文字、Shift 镜像标签、双击批量定位；坐标字号 6–72；实际消费和有界 wx 渲染成本配对已验证 |
 | Static Shear | `fax`／`fay` 手柄、逐行增量拖动、普通／大步长 Nudge、X/Y Reset；整组选中源行静态准入，Nudge→Reset 实际 Final 交接，普通／大步长设置 |
 | Vector Clip | 九个子模式、纵排子工具栏、控制点／框选、逐行 inverse、scale、多轮廓、无 clip 创建、精确 no-op／历史；Final 后切换及源身份失效，docked／detached 命令与自定义快捷键 |
+| Measure | Segment session guides、真实标签测量／命中、跨工具保留；Perspective 四角／边／中心编辑、Fit／Best Fit、显式 active-only Apply 和精确历史；七项设置及纵排子工具栏 |
 
 这些模式通过真实 Gac 输入、共享 controller、不可变绘制快照、预览和文档提交接通。
 None 保留为程序化关闭态；Standard 按钮明确映射 Cross。按
-[wx 的九个主模式](../src/command/vis_tool.cpp)计数，实际接通 **8/9**；
-若加入独立 Motion Track 对话框／ROI 工具，为 **8/10**。该数量不是工作量完成百分比，
+[wx 的九个主模式](../src/command/vis_tool.cpp)计数，功能移植 **9/9**，其中 Measure
+保留用户明确接受的本批性能问题；若加入独立 Motion Track 对话框／ROI 工具，
+功能移植为 **9/10**。该数量不是工作量完成百分比，
 也不表示已接通工具的所有子命令都已对等。
 
 ## 尚未移植与已有工具的缺项
 
 | 能力 | 缺口 | 可复用基础／前置边界 |
 |---|---|---|
-| Measure：Segment | 测量辅助线、选择、删除、标签和交互生命周期 | 复用 guide 数据与规则；Measure 独立事件实现不能机械套用 generic tool 的边界处理 |
-| Measure：PerspectiveQuad | 四角编辑、Fit／Best Fit、fax/frz-only、Apply、重置及目标选择 | 复用 `perspective_*` 求解器；Rotate XY 不等于四角透视拟合／应用 |
+| Measure 已知性能问题 | 功能已交付；wx Best Fit Draw／Combined 冻结门槛失败，根因未知 | 本批按用户明确授权提交，保留原样本及失败；该例外不扩展到后续改动 |
 | Motion Track | 对话框、ROI、任务状态、取消和结果应用的 Gac 接入 | 跟踪算法／session 已存在；宿主 UI、异步发布与单次历史仍需移植 |
 | 已有工具的命令对等 | Geometry Linking、各工具明确需要的 Reset、detached 编辑命令路由 | Z／XY／Scale Nudge 和 Normalize 已接入；detached Ctrl+Z/Y 原有路由缺口未修复，不能宣布完整键盘对等 |
-| Visual Tools 设置 | 自动隐藏、透视参数，以及未移植工具的步长消费者 | 坐标字号及 Rotate／Scale／Origin／Shear 的普通与大步长八项已可编辑并被实际消费；其余保留 placeholder，不复活 Skia visual 设置 |
+| Visual Tools 设置 | 自动隐藏及其余仍标注的 placeholder | 坐标字号、Rotate／Scale／Origin／Shear 八项步长已可编辑；Perspective 七项设置通过窗口、持久化及功能组合；不复活 Skia visual 设置 |
 
 Static Shear 的 wx 四场景 Draw／Frame 门槛各通过 4/4，驱动正常退出。
 Gac 保留背景点击选区及数值 no-op 的原文字节，wx 保持既有选择与
@@ -70,8 +80,9 @@ canonicalization 行为；这些差异和未覆盖范围已明确记录。
 Gac 的 [`OpenGLTextVideoOverlayDrawContext`](../src/video_overlay_draw_context_opengl.cpp)
 现已借用表面拥有的文字 renderer，支持逻辑测量、Unicode 整段布局、独立 DPI
 栅格化和 GL 绘制；原有基础 context 保持其布局和显式拒绝文字调用的行为。
-wx 保留原有文字实现。Cross 和 Shear 已有实际消费者；Measure 仍需接入真实交互和标签消费者；
-前置文字能力通过不等于工具 UI 完成。本批没有新增 Vulkan、D3D、D2D visual
+wx 保留原有文字实现。Cross 和 Shear 已有实际消费者；Measure 已接入实际标签测量、
+绘制和命中，功能组合已通过，已知性能问题独立记录。前置文字能力通过不等于工具 UI 完成。
+本批没有新增 Vulkan、D3D、D2D visual
 后端，也没有恢复 Skia visual tools。
 
 ## 建议推进顺序
@@ -84,7 +95,7 @@ wx 保留原有文字实现。Cross 和 Shear 已有实际消费者；Measure �
 | 1. 已有工具对等 | 已交付 Z／XY／Scale Nudge、Normalize、六项步长设置；剩余 detached 键盘组合 | 已验证 docked 默认键、正文焦点、modal、连续输入、no-op、Undo/Redo；Gac 以 500 ms 草稿批次提交，数值 no-op 保留原文，和 wx live canonicalization 的差异见验收记录 |
 | 2. 文字与轻量工具 | 文字基础、Cross、Static Shear／Reset 和两项 Shear 步长设置已完成 | 逐行增量、静态准入、Final／Reset 交接、设置消费者及新的 wx 配对验证已通过；不延伸到 Measure |
 | 3. 向量裁剪 | 九种模式、共享路径表示和两宿主消费者已交付 | 已覆盖曲线／控制点、inverse／scale、隐藏源行、历史、Final 与宿主切换；分数 viewport 下既有 float→整数截断限制保留，详见验收记录 |
-| 4. Measure 与 Perspective | 先 Segment／guide 生命周期，再四角求解、Fit／Best Fit 和 Apply | 区分临时 guide 与字幕改写；退化几何、失败求解、取消／失捕获、批量目标和精确历史有独立断言 |
+| 4. Measure 与 Perspective | 功能交付，记录 wx Best Fit Draw／Combined 门槛失败 | 用户明确授权本批带已知问题提交；保留原始配对、全部样本及失败，不宣称性能门槛通过 |
 | 5. Geometry Linking | 在被链接工具的编辑语义稳定后接入跨工具规则 | 每个受支持编辑组合只应用一次变换；未选中行、无关 tags、clip／move 时间及 no-op 不被误改 |
 | 6. Motion Track | 复用共享 session／后端，接入 ROI、进度、取消及应用 | 重绑／退出取消作业，结果按 source/generation/revision/目标准入；预览和最终应用不重复提交 |
 | 7. 组合收尾 | 跨工具切换、docked／detached、设置和 renderer 组合 | 同 profile/document/进程的代表性工作流通过；重启持久化另列，不用各组件通过替代组合验收 |

@@ -6,12 +6,14 @@
 #include "ass_info.h"
 #include "ass_attachment.h"
 #include "ass_style.h"
+#include "automation/automation_text_extents.h"
 #include "options.h"
 #include "source_frame.h"
 #include "video_frame.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/subtitle_document.h"
+#include "ui/gacui/video_measure.h"
 #include "ui/gacui/video_window.h"
 #include "visual_tool_drag_snapshot.h"
 #include "visual_tool_shear_shared.h"
@@ -490,6 +492,57 @@ class VectorClipDrawWitness final : public VideoOverlayDrawContext {
 	void DrawText(std::string const&, int, int, VideoOverlayTextStyle const&) override {}
 };
 
+class MeasureDrawWitness final : public VideoOverlayDrawContext {
+	VideoOverlayTextRenderer& renderer;
+
+	public:
+	struct Label {
+		std::string text;
+		int x, y;
+		VideoOverlayTextExtent extent;
+	};
+	std::vector<Label> labels;
+	std::size_t primitives = 0;
+	explicit MeasureDrawWitness(VideoOverlayTextRenderer& renderer) : renderer(renderer) {}
+	void SetLineColour(agi::Color const&, float, int) override {}
+	void SetFillColour(agi::Color const&, float) override {}
+	void SetInvert() override {}
+	void ClearInvert() override {}
+	void DrawLine(Vector2D first, Vector2D second) override {
+		Require(std::isfinite(first.X()) && std::isfinite(first.Y()) && std::isfinite(second.X()) && std::isfinite(second.Y()),
+				"Measure emitted nonfinite overlay geometry");
+		++primitives;
+	}
+	void DrawLines(size_t dimensions, float const *points, size_t count) override {
+		Require(dimensions == 2 && points && count % 2 == 0, "Measure emitted an invalid line batch");
+		for (size_t i = 0; i < count; i += 2)
+			DrawLine({points[i * 2], points[i * 2 + 1]}, {points[i * 2 + 2], points[i * 2 + 3]});
+	}
+	void DrawLineStrip(Vector2D const *points, size_t count) override {
+		for (size_t i = 1; i < count; ++i) DrawLine(points[i - 1], points[i]);
+	}
+	void DrawRectangle(Vector2D first, Vector2D second) override { DrawLine(first, second); }
+	void DrawCircle(Vector2D center, float radius) override {
+		Require(std::isfinite(radius) && radius > 0, "Measure emitted an invalid handle radius");
+		DrawLine(center, center);
+	}
+	void DrawPolygon(Vector2D const *points, size_t count) override {
+		Require(points && count >= 3, "Measure emitted an invalid polygon");
+		DrawLineStrip(points, count);
+	}
+	void DrawMultiPolygon(std::vector<float> const&, std::vector<int> const&, std::vector<int> const&, Vector2D, Vector2D, bool) override {
+		throw std::runtime_error("Measure unexpectedly emitted a clip mask");
+	}
+	void DrawTriangle(Vector2D first, Vector2D second, Vector2D third) override {
+		DrawLine(first, second);
+		DrawLine(second, third);
+	}
+	VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) override { return renderer.MeasureText(text, style); }
+	void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) override {
+		labels.push_back({.text = text, .x = x, .y = y, .extent = renderer.MeasureText(text, style)});
+	}
+};
+
 struct SubtitleActivation {
 	std::uint64_t sequence = 0;
 	std::int64_t time = 0;
@@ -610,6 +663,77 @@ class Smoke final {
 		Check();
 		report << "PASS " << name << '\n'
 			   << std::flush;
+	}
+	void AlignNativeGestureViewport() {
+		auto *native = window->GetNativeWindow();
+		auto *display = video->GetDisplayComposition();
+		std::ofstream geometry("visual-tools-native-layout.tsv", std::ios::app);
+		if (geometry.tellp() == 0)
+			geometry << "phase\tnative_width\tnative_height\tclient_width\tclient_height\tbounds_x\tbounds_y\tarea_width\tarea_height"
+						"\tsurface_logical_width\tsurface_logical_height\tframebuffer_width\tframebuffer_height\tupload_revision\tdrawn_revision"
+						"\ttarget_width\ttarget_height\trequested_native_width\trequested_native_height\n";
+		vl::vint width = 0, height = 0;
+		NativeSize requested(0, 0);
+		auto record = [&](char const *phase) {
+			auto const actual = video->DebugSurfaceSnapshot();
+			auto const native_client = native->GetClientSize();
+			auto const client = window->GetClientSize();
+			auto const bounds = display->GetGlobalBounds();
+			auto const area = display->GetCachedClientArea();
+			geometry << phase << '\t' << native_client.x.value << '\t' << native_client.y.value << '\t' << client.x << '\t' << client.y
+					 << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << area.Width() << '\t' << area.Height()
+					 << '\t' << actual.logical_width << '\t' << actual.logical_height << '\t' << actual.width << '\t' << actual.height
+					 << '\t' << actual.upload_revision << '\t' << actual.drawn_revision << '\t' << width << '\t' << height
+					 << '\t' << requested.x.value << '\t' << requested.y.value << '\n'
+					 << std::flush;
+		};
+		auto retain_final = agi::make_scope_exit([&] { record("final"); });
+		record("entry");
+		Require(static_cast<bool>(geometry), "Cannot retain the native visual fixture layout operands");
+		Until([&] {
+			auto const actual = video->DebugSurfaceSnapshot();
+			auto const area = display->GetCachedClientArea();
+			return area.Width() > 0 && area.Height() > 0 && video->IsCurrentFrameDrawn() && actual.drawn_revision == actual.upload_revision &&
+				   actual.logical_width == area.Width() && actual.logical_height == area.Height();
+		},
+			  "The visual fixture did not draw its current host allocation before preparing exact gesture geometry");
+		record("layout_ready");
+		auto const surface = video->DebugSurfaceSnapshot();
+		auto const scale_reference = native->Convert(Size(9600, 9600));
+		double const scale_x = scale_reference.x.value / 9600.0, scale_y = scale_reference.y.value / 9600.0;
+		Require(scale_x == 1.25 && scale_y == 1.25, "Exact visual gestures require the declared 125-percent native host");
+		auto const client = window->GetClientSize();
+		width = (static_cast<vl::vint>(surface.logical_width) + 7) / 8 * 8;
+		height = (static_cast<vl::vint>(surface.logical_height) + 7) / 8 * 8;
+		requested = NativeSize(
+			static_cast<vl::vint>(std::ceil((client.x + width - surface.logical_width) * scale_x)),
+			static_cast<vl::vint>(std::ceil((client.y + height - surface.logical_height) * scale_y)));
+		record("request");
+		native->SetClientSize(requested);
+		Until([&] {
+			auto const actual = video->DebugSurfaceSnapshot();
+			return video->IsCurrentFrameDrawn() && actual.logical_width == width && actual.logical_height == height &&
+				   actual.width * 4 == width * 5 && actual.height * 4 == height * 5;
+		},
+			  "The visual fixture did not reach its exact native-representable display allocation");
+		record("extent_ready");
+		auto const unaligned = display->GetGlobalBounds();
+		auto const shift_x = (4 - unaligned.x1 % 4) % 4, shift_y = (4 - unaligned.y1 % 4) % 4;
+		auto alignment = display->GetAlignmentToParent();
+		Require(alignment.right >= shift_x && alignment.bottom >= shift_y, "The display cannot own its declared native-aligned allocation");
+		alignment.left += shift_x;
+		alignment.right -= shift_x;
+		alignment.top += shift_y;
+		alignment.bottom -= shift_y;
+		display->SetAlignmentToParent(alignment);
+		Until([&] {
+			auto const bounds = display->GetGlobalBounds();
+			auto const actual = video->DebugSurfaceSnapshot();
+			return video->IsCurrentFrameDrawn() && bounds.x1 == unaligned.x1 + shift_x && bounds.y1 == unaligned.y1 + shift_y &&
+				   actual.logical_width == width && actual.logical_height == height && actual.width * 4 == width * 5 && actual.height * 4 == height * 5;
+		},
+			  "The visual fixture did not reach its native-representable absolute origin");
+		Require(static_cast<bool>(geometry), "Cannot finish the native visual fixture layout operands");
 	}
 	[[nodiscard]] Point PointAt(double x, double y) const {
 		auto const state = video->DebugSurfaceSnapshot();
@@ -2197,41 +2321,8 @@ class Smoke final {
 			}
 		}
 		Pass("VisualToolsNativeVectorClipDrawsScaledInverseContoursAndHandlePixels");
-		auto const fractional_surface = video->DebugSurfaceSnapshot();
-		auto const scale_reference = native->Convert(Size(9600, 9600));
-		double const native_scale_x = scale_reference.x.value / 9600.0, native_scale_y = scale_reference.y.value / 9600.0;
-		Require(native_scale_x == 1.25 && native_scale_y == 1.25, "The exact Vector gesture fixture requires its declared 125-percent native host");
-		auto const client = window->GetClientSize();
-		auto const target_width = (static_cast<vl::vint>(fractional_surface.logical_width) + 7) / 8 * 8;
-		auto const target_height = (static_cast<vl::vint>(fractional_surface.logical_height) + 7) / 8 * 8;
-		auto const requested_width = client.x + target_width - static_cast<vl::vint>(fractional_surface.logical_width);
-		auto const requested_height = client.y + target_height - static_cast<vl::vint>(fractional_surface.logical_height);
-		native->SetClientSize(NativeSize(static_cast<vl::vint>(std::ceil(requested_width * native_scale_x)),
-										 static_cast<vl::vint>(std::ceil(requested_height * native_scale_y))));
-		Until([&] {
-			auto const surface = video->DebugSurfaceSnapshot();
-			return video->IsCurrentFrameDrawn() && surface.logical_width == target_width && surface.logical_height == target_height &&
-				   surface.width * 4 == target_width * 5 && surface.height * 4 == target_height * 5;
-		},
-			  "The explicitly sized Vector fixture did not reach a representable native display allocation");
-		auto const unaligned = display->GetGlobalBounds();
-		auto const shift_x = (4 - unaligned.x1 % 4) % 4, shift_y = (4 - unaligned.y1 % 4) % 4;
-		auto alignment = display->GetAlignmentToParent();
-		Require(alignment.right >= shift_x && alignment.bottom >= shift_y, "The Vector fixture display cannot own its declared native-aligned allocation");
-		alignment.left += shift_x;
-		alignment.right -= shift_x;
-		alignment.top += shift_y;
-		alignment.bottom -= shift_y;
-		display->SetAlignmentToParent(alignment);
-		Until([&] {
-			auto const bounds = display->GetGlobalBounds();
-			auto const surface = video->DebugSurfaceSnapshot();
-			return video->IsCurrentFrameDrawn() && bounds.x1 == unaligned.x1 + shift_x && bounds.y1 == unaligned.y1 + shift_y &&
-				   surface.logical_width == target_width && surface.logical_height == target_height &&
-				   surface.width * 4 == target_width * 5 && surface.height * 4 == target_height * 5;
-		},
-			  "The Vector test display did not reach its explicitly aligned absolute native allocation");
-		gesture_zoom = OPT_GET("Video/Scale with DPI")->GetBool() ? 2 : 2 * native_scale_x;
+		AlignNativeGestureViewport();
+		gesture_zoom = OPT_GET("Video/Scale with DPI")->GetBool() ? 2 : 2.5;
 		exact_gesture_viewport = true;
 
 		struct EditCase {
@@ -2527,6 +2618,611 @@ class Smoke final {
 		Pass("VisualToolsNativeVectorClipRejectsUnsupportedAndNonfiniteSourcesAtomically");
 		evidence.close();
 		Require(static_cast<bool>(evidence), "Cannot finish the Vector Clip source/history evidence");
+		Reset();
+	}
+	void MeasureWorkflow() {
+		auto *native = window->GetNativeWindow();
+		auto *display = video->GetDisplayComposition();
+		auto const original_client = native->GetClientSize();
+		auto const original_alignment = display->GetAlignmentToParent();
+		auto const saved_fit = OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool();
+		auto const saved_best = OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool();
+		auto const saved_fax = OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool();
+		auto const saved_decimals = OPT_GET("Tool/Visual/Perspective/Decimal Places")->GetInt();
+		auto const saved_tolerance = OPT_GET("Tool/Visual/Perspective/Shape Tolerance")->GetDouble();
+		auto const saved_step = OPT_GET("Tool/Visual/Nudge/Perspective Step")->GetDouble();
+		auto const saved_large_step = OPT_GET("Tool/Visual/Nudge/Perspective Step Large")->GetDouble();
+		auto const saved_font = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
+		auto restore = agi::make_scope_exit([&] {
+			video->SetStateChangedCallback({});
+			video->SetVisualTool(VideoVisualTool::None);
+			display->SetAlignmentToParent(original_alignment);
+			native->SetClientSize(original_client);
+			OPT_SET("Tool/Visual/Perspective/Fit Text")->SetBool(saved_fit);
+			OPT_SET("Tool/Visual/Perspective/Best Fit")->SetBool(saved_best);
+			OPT_SET("Tool/Visual/Perspective/Fax Frz Only")->SetBool(saved_fax);
+			OPT_SET("Tool/Visual/Perspective/Decimal Places")->SetInt(saved_decimals);
+			OPT_SET("Tool/Visual/Perspective/Shape Tolerance")->SetDouble(saved_tolerance);
+			OPT_SET("Tool/Visual/Nudge/Perspective Step")->SetDouble(saved_step);
+			OPT_SET("Tool/Visual/Nudge/Perspective Step Large")->SetDouble(saved_large_step);
+			OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(saved_font);
+		});
+		OPT_SET("Tool/Visual/Perspective/Fit Text")->SetBool(true);
+		OPT_SET("Tool/Visual/Perspective/Best Fit")->SetBool(false);
+		OPT_SET("Tool/Visual/Perspective/Fax Frz Only")->SetBool(false);
+		OPT_SET("Tool/Visual/Perspective/Decimal Places")->SetInt(4);
+		OPT_SET("Tool/Visual/Perspective/Shape Tolerance")->SetDouble(0.1);
+		OPT_SET("Tool/Visual/Nudge/Perspective Step")->SetDouble(2);
+		OPT_SET("Tool/Visual/Nudge/Perspective Step Large")->SetDouble(10);
+		OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(12);
+		auto *provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
+		auto const family = GetCurrentController()->ResourceService()->GetDefaultFont().fontFamily;
+		OpenGLVideoOverlayText renderer(*provider->GetDirectWriteFactory(), *provider->GetDirect2DFactory(),
+										*provider->GetWICImagingFactory(), agi::charset::ConvertW(std::wstring(family.Buffer(), family.Length())));
+		std::ofstream evidence("visual-tools-measure.tsv");
+		evidence << std::setprecision(17) << "case\tkind\tidentity\tx1\ty1\tx2\ty2\ttext\n";
+		std::ofstream command_evidence("visual-tools-measure-commands.tsv");
+		command_evidence << "phase\trequested\tallowed\tmain_tool\tmeasure_mode\tpending\tinteracting\tcaptured"
+							"\tdocument_revision\tsource_generation\trequested_frame\tdisplayed_frame\tdrawn_frame"
+							"\tupload_revision\tdrawn_revision\thas_drawn_snapshot\tcurrent_frame_drawn\n";
+		auto record_command = [&](char const *phase, int requested, bool allowed) {
+			auto const surface = video->DebugSurfaceSnapshot();
+			auto const& session = video->Snapshot();
+			auto const state = video->MeasureSnapshot();
+			command_evidence << phase << '\t' << requested << '\t' << allowed << '\t' << static_cast<int>(video->GetVisualTool())
+							 << '\t' << static_cast<int>(state.mode) << '\t' << video->DebugVisualInteractionPending()
+							 << '\t' << state.interacting << '\t' << native->IsCapturing() << '\t' << document.Revision()
+							 << '\t' << session.source_generation << '\t' << session.requested_frame << '\t' << session.displayed_frame
+							 << '\t' << surface.drawn_frame_number << '\t' << surface.upload_revision << '\t' << surface.drawn_revision
+							 << '\t' << static_cast<bool>(surface.drawn_visual_tool_snapshot) << '\t' << video->IsCurrentFrameDrawn() << '\n'
+							 << std::flush;
+			Require(static_cast<bool>(command_evidence), "Cannot retain Measure command admission operands");
+		};
+		auto record = [&](char const *name) {
+			auto const state = video->MeasureSnapshot();
+			evidence << name << "\tstate\t" << static_cast<int>(state.mode) << '\t' << document.Revision() << '\t' << document.CommittedRevision()
+					 << '\t' << state.interacting << '\t' << state.apply_enabled << '\t' << state.diagnostic << '\n';
+			for (auto const& guide : state.guides.guides)
+				evidence << name << "\tguide\t" << guide.id << '\t' << guide.first.x << '\t' << guide.first.y << '\t' << guide.second.x << '\t' << guide.second.y << '\n';
+			auto quad = [&](char const *kind, std::optional<perspective::Quad> const& value) {
+				if (!value) {
+					evidence << name << '\t' << kind << "\tnone\n";
+					return;
+				}
+				for (size_t i = 0; i < value->size(); ++i)
+					evidence << name << '\t' << kind << '\t' << i << '\t' << (*value)[i].x << '\t' << (*value)[i].y << '\n';
+			};
+			quad("current", state.current_quad);
+			quad("target", state.target_quad);
+			quad("reachable", state.reachable_quad);
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				evidence << name << "\traw_text\t" << line.Id << '\t' << line.Row << "\t\t\t\t" << line.Text.get() << '\n';
+				evidence << name << "\tevent\t" << line.Id << '\t' << line.Row << "\t\t\t\t" << line.GetEntryData() << '\n';
+			}
+			evidence << std::flush;
+			Require(static_cast<bool>(evidence), "Cannot retain Measure state and exact event evidence");
+		};
+		auto record_expected = [&](char const *name, SubtitleDocument const& actual, std::vector<std::string> const& expected) {
+			record(name);
+			evidence << name << "\tactual_selection\t" << actual.ActiveRow();
+			for (int row : actual.SelectedRows()) evidence << '\t' << row;
+			evidence << '\n';
+			size_t row = 0;
+			for (auto const& text : Texts(actual))
+				evidence << name << "\tactual_text\t" << row++ << "\t\t\t\t\t" << text << '\n';
+			for (row = 0; row < expected.size(); ++row)
+				evidence << name << "\texpected_text\t" << row << "\t\t\t\t\t" << expected[row] << '\n';
+			evidence << std::flush;
+			Require(static_cast<bool>(evidence), "Cannot retain complete Measure actual and expected ASS operands");
+		};
+		auto ready = [&] {
+			Until([&] {
+				auto const surface = video->DebugSurfaceSnapshot();
+				return video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending() &&
+					   surface.drawn_revision == surface.upload_revision && surface.drawn_frame_number == video->Snapshot().displayed_frame &&
+					   surface.drawn_visual_tool_snapshot;
+			},
+				  "Measure did not publish its matching actually drawn snapshot");
+		};
+		auto read = [&] {
+			ready();
+			auto const surface = video->DebugSurfaceSnapshot();
+			MeasureDrawWitness witness(renderer);
+			surface.drawn_visual_tool_snapshot->Draw(witness);
+			for (auto const& label : witness.labels)
+				evidence << "drawn\tlabel\t" << surface.drawn_revision << '\t' << label.x << '\t' << label.y << '\t'
+						 << label.extent.width << '\t' << label.extent.height << '\t' << label.text << '\n';
+			evidence << std::flush;
+			return witness;
+		};
+		auto action = [&](MeasureAction value) {
+			bool const allowed = video->CanMeasureAction(value);
+			record_command("action", static_cast<int>(value), allowed);
+			Require(allowed, "The expected idle Measure action was disabled");
+			video->ExecuteMeasureAction(value);
+			ready();
+		};
+		auto set_mode = [&](MeasureMode value) {
+			record_command("mode_before_ready", static_cast<int>(value), video->CanSetMeasureMode(value));
+			ready();
+			bool const allowed = video->CanSetMeasureMode(value);
+			record_command("mode", static_cast<int>(value), allowed);
+			Require(allowed, "The expected Measure submode was disabled");
+			video->SetMeasureMode(value);
+			ready();
+			Require(video->GetMeasureMode() == value, "Measure published the wrong submode");
+		};
+		auto begin = [&](Point point, wchar_t const *modifiers = L"") {
+			Mouse(L"!MouseMove:", point, modifiers);
+			ready();
+			Mouse(L"!LeftDown:", point, modifiers);
+			Require(video->MeasureSnapshot().interacting && native->IsCapturing(), "Measure native press did not acquire its session gesture and capture");
+		};
+		auto finish = [&](Point point, wchar_t const *modifiers = L"") {
+			Mouse(L"!LeftUp:", point, modifiers);
+			ready();
+			Require(!video->MeasureSnapshot().interacting && !native->IsCapturing(), "Measure release retained its session gesture or native capture");
+		};
+		auto drag = [&](double x1, double y1, double x2, double y2, wchar_t const *modifiers = L"") {
+			begin(PointAt(x1, y1), modifiers);
+			Mouse(L"!MouseMove:", PointAt(x2, y2), modifiers);
+			finish(PointAt(x2, y2), modifiers);
+		};
+		auto equal_quad = [&](std::optional<perspective::Quad> const& actual, perspective::Quad const& expected, char const *context) {
+			record(context);
+			Require(actual.has_value(), std::string(context) + ": missing target");
+			for (size_t i = 0; i < expected.size(); ++i)
+				Require((*actual)[i].x == expected[i].x && (*actual)[i].y == expected[i].y,
+						std::string(context) + ": target corner " + std::to_string(i) + " differs from its independent literal geometry");
+		};
+		auto translated = [](perspective::Quad value, double x, double y) {
+			for (auto& point : value) {
+				point.x += x;
+				point.y += y;
+			}
+			return value;
+		};
+		std::string const drawing = R"({\an7\pos(80,80)\bord2\p1}m 0 0 l 100 0 100 50 0 50)";
+		auto load = [&](std::string const& text) {
+			video->SetVisualTool(VideoVisualTool::None);
+			WriteScenarioFixture("visual-tools-measure.ass",
+								 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,Active,1,2,3,active," + text + "\n"
+																										   "Dialogue: 1,0:00:00.00,0:00:02.00,Default,Hidden,4,5,6,hidden,{\\pos(20,160)\\i1}hidden café\n"
+																										   "Comment: 2,0:00:03.00,0:00:04.00,Default,Off frame,7,8,9,comment,{\\move(70,100,90,110)}comment Ω\n"
+																										   "Dialogue: 3,0:00:00.00,0:00:02.00,Default,Sentinel,10,11,12,sentinel,{\\pos(220,150)\\fax0.2}unchanged\n");
+			auto const accepted = video->DebugAcceptedFrameCount();
+			document.Load("visual-tools-measure.ass");
+			document.ApplyAutomationSelection({0, 1, 2}, 0);
+			Require(document.ApplyFold(SubtitleFoldAction::Create), "Measure fixture could not fold its hidden selected sources");
+			document.SaveAs("visual-tools-measure.ass");
+			document.Load("visual-tools-measure.ass");
+			document.ApplyAutomationSelection({1, 2}, 0);
+			video->Seek(0);
+			Settled(accepted);
+			video->ExecuteContextCommand("video/pan_reset");
+			Require(video->SetZoom(OPT_GET("Video/Scale with DPI")->GetBool() ? 2 : 2.5), "Measure rejected the declared exact native viewport");
+			video->SetVisualTool(VideoVisualTool::Measure);
+			set_mode(MeasureMode::Segment);
+			auto const surface = video->DebugSurfaceSnapshot();
+			auto const bounds = display->GetGlobalBounds();
+			double const x = surface.viewport.x * surface.logical_width / surface.width;
+			double const y = (surface.height - surface.viewport.y - surface.viewport.height) * surface.logical_height / surface.height;
+			Require(surface.viewport.width * surface.logical_width / surface.width == 640 &&
+						surface.viewport.height * surface.logical_height / surface.height == 360 &&
+						x == std::floor(x) && y == std::floor(y) &&
+						(bounds.x1 + static_cast<vl::vint>(x)) % 4 == 0 && (bounds.y1 + static_cast<vl::vint>(y)) % 4 == 0,
+					"Measure literal gestures require a two-unit logical scale and a native-representable absolute viewport origin");
+			Require(document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>({1, 2}) &&
+						document.SourceToDisplayRow(1) < 0 && document.SourceToDisplayRow(2) < 0,
+					"Measure lost its independent active source or hidden selected bystanders");
+		};
+		AlignNativeGestureViewport();
+		load(drawing);
+		auto const baseline = Texts(document);
+		record("raw_drawing_baseline");
+		Require(baseline.at(0) == drawing && !document.ActiveLine()->ExtradataIds.get().empty(),
+				"The folded fixture did not keep its raw drawing text separate from serialized extradata markers");
+		auto const revision = document.Revision(), committed = document.CommittedRevision();
+		auto const modified = document.IsModified();
+		auto const baseline_frame = video->CaptureFrameRgba().rgba;
+		auto unchanged = [&] {
+			record_expected("unchanged", document, baseline);
+			Require(Texts(document) == baseline && document.Revision() == revision && document.CommittedRevision() == committed &&
+						document.IsModified() == modified && !document.CanUndo() && !document.CanRedo() &&
+						document.SelectedRows() == std::vector<int>({1, 2}) && document.ActiveRow() == 0,
+					"A temporary Measure edit changed ASS, history, selection, or its committed revision");
+		};
+		Require(video->GuideSnapshot().guides.empty(), "A previous tool session leaked guides into the first Measure scenario");
+		auto const plain = video->CaptureRgba();
+		begin(PointAt(20, 24));
+		Mouse(L"!MouseMove:", PointAt(80, 60));
+		Require(video->MeasureSnapshot().guide_preview.has_value(), "A captured Segment create omitted its transient preview");
+		unchanged();
+		finish(PointAt(100, 64));
+		auto guides = video->GuideSnapshot();
+		Require(guides.guides.size() == 1 && guides.guides[0].first == VisualGuidePoint{.x = 20, .y = 24} &&
+					guides.guides[0].second == VisualGuidePoint{.x = 100, .y = 64} && guides.selected_id == guides.guides[0].id,
+				"Segment did not use the final release coordinates or select its committed session guide");
+		auto drawn = read();
+		std::array<std::string, 7> const expected_labels{"dX +80", "dY +40", "L 89.44", "sx 2", "sy 0.5", "angH 26.57 deg", "angV 63.43 deg"};
+		Require(drawn.labels.size() == expected_labels.size() && drawn.primitives > 0, "Measure omitted its seven numeric label rows or guide primitives");
+		for (size_t i = 0; i < expected_labels.size(); ++i)
+			Require(drawn.labels[i].text == expected_labels[i] && drawn.labels[i].extent.width > 0 && drawn.labels[i].extent.height > 0,
+					"Measure drew a different independent label value or omitted real font measurement");
+		auto const guide_surface = video->DebugSurfaceSnapshot();
+		auto const guide_pixels = video->CaptureRgba();
+		Require(guide_pixels != plain && video->CaptureFrameRgba().rgba == baseline_frame, "Session guides did not change actual overlay pixels independently of subtitle pixels");
+		for (auto const& label : drawn.labels) {
+			int white_pixels = 0;
+			auto const left = static_cast<int>(std::floor(label.x * guide_surface.width / guide_surface.logical_width));
+			auto const top = static_cast<int>(std::floor(label.y * guide_surface.height / guide_surface.logical_height));
+			auto const right = static_cast<int>(std::ceil((label.x + label.extent.width) * guide_surface.width / guide_surface.logical_width));
+			auto const bottom = static_cast<int>(std::ceil((label.y + label.extent.height) * guide_surface.height / guide_surface.logical_height));
+			Require(left >= 0 && top >= 0 && right <= guide_surface.width && bottom <= guide_surface.height,
+					"A measured guide label was clipped outside its actual native framebuffer");
+			for (int y = top; y < bottom; ++y)
+				for (int x = left; x < right; ++x) {
+					auto const offset = (static_cast<size_t>(y) * guide_surface.width + x) * 4;
+					if (guide_pixels[offset] >= 240 && guide_pixels[offset + 1] >= 240 && guide_pixels[offset + 2] >= 240 &&
+						(plain[offset] < 200 || plain[offset + 1] < 200 || plain[offset + 2] < 200))
+						++white_pixels;
+				}
+			evidence << "label_pixels\t" << label.text << '\t' << white_pixels << '\n';
+			Require(white_pixels > 4, "A measurement label had no independently visible white text pixels in its measured bounds");
+		}
+		auto const retained_guide_snapshot = guide_surface.drawn_visual_tool_snapshot;
+		CaptureWindow(*window, "visual-tools-measure-labels.bmp");
+		unchanged();
+		Pass("VisualToolsNativeMeasureCreatesSessionGuidesAndDrawsLabels");
+
+		auto const first_id = guides.guides[0].id;
+		drag(20, 24, 24, 28);
+		drag(62, 46, 70, 50);
+		guides = video->GuideSnapshot();
+		Require(guides.guides[0].first == VisualGuidePoint{.x = 32, .y = 32} && guides.guides[0].second == VisualGuidePoint{.x = 108, .y = 68},
+				"Segment endpoint and body drags did not preserve their separate literal displacement rules");
+		auto const moved_guide_draw = read();
+		auto const label = moved_guide_draw.labels.front();
+		auto const display_bounds = display->GetGlobalBounds();
+		auto align_four = [](vl::vint value) { return (value + 3) / 4 * 4; };
+		Point const label_point(align_four(display_bounds.x1 + label.x + 4), align_four(display_bounds.y1 + label.y + 4));
+		Require(label_point.x < display_bounds.x1 + label.x + label.extent.width && label_point.y < display_bounds.y1 + label.y + label.extent.height,
+				"Measure label input does not lie inside its actual measured text row");
+		begin(label_point);
+		Mouse(L"!MouseMove:", Point(label_point.x + 16, label_point.y + 8));
+		finish(Point(label_point.x + 16, label_point.y + 8));
+		guides = video->GuideSnapshot();
+		Require(guides.guides[0].id == first_id && guides.guides[0].first == VisualGuidePoint{.x = 40, .y = 36} && guides.guides[0].second == VisualGuidePoint{.x = 116, .y = 72},
+				"Dragging the measured floating label failed to translate the same guide exactly");
+		MeasureDrawWitness retained_draw(renderer);
+		retained_guide_snapshot->Draw(retained_draw);
+		Require(retained_draw.labels.size() == expected_labels.size(), "A retained drawn guide snapshot borrowed a mutated live guide collection");
+		for (size_t i = 0; i < expected_labels.size(); ++i)
+			Require(retained_draw.labels[i].text == expected_labels[i], "A retained immutable guide snapshot changed when its session guide was edited");
+		for (bool capture_loss : {false, true}) {
+			auto const before = video->GuideSnapshot().guides;
+			begin(PointAt(40, 36));
+			Mouse(L"!MouseMove:", PointAt(50, 46));
+			Require(video->GuideSnapshot().guides != before, "Measure cancellation fixture did not hold a changed guide");
+			if (capture_loss) {
+				native->ReleaseCapture();
+				Tick();
+			}
+			else
+				Require(video->CancelMeasureInteraction(), "Escape cancellation did not accept the active Measure gesture");
+			Require(!native->IsCapturing(), "Measure cancellation retained native capture");
+			Mouse(L"!MouseMove:", PointAt(54, 50));
+			Mouse(L"!LeftUp:", PointAt(54, 50));
+			ready();
+			Require(video->GuideSnapshot().guides == before && !video->MeasureSnapshot().interacting,
+					"Measure cancellation or late pointer input changed the exact original guide");
+			unchanged();
+		}
+		drag(180, 24, 240, 42, L",shift");
+		guides = video->GuideSnapshot();
+		Require(guides.guides.size() == 2 && guides.guides[1].first == VisualGuidePoint{.x = 180, .y = 24} &&
+					guides.guides[1].second == VisualGuidePoint{.x = 240, .y = 24},
+				"Shift Segment creation did not snap to the independent horizontal sector");
+		unchanged();
+		Pass("VisualToolsNativeMeasureEditsLabelsAndCancelsCapturedGuides");
+
+		auto const persistent = guides.guides;
+		for (auto mode : {VideoVisualTool::None, VideoVisualTool::Drag, VideoVisualTool::Measure}) {
+			video->SetVisualTool(mode);
+			ready();
+			Require(video->GuideSnapshot().guides == persistent && read().labels.size() == 14,
+					"Persistent measurement guides or labels disappeared when changing the main visual tool");
+		}
+		set_mode(MeasureMode::PerspectiveQuad);
+		Require(video->GuideSnapshot().guides == persistent, "Changing Measure submode discarded session guides");
+		set_mode(MeasureMode::Segment);
+		action(MeasureAction::DeleteGuide);
+		Require(video->GuideSnapshot().guides.size() == 1 && video->GuideSnapshot().guides[0].id == first_id,
+				"Delete Guide removed an unselected guide or modified subtitle selection");
+		action(MeasureAction::ClearGuides);
+		Require(video->GuideSnapshot().guides.empty(), "Clear Guides retained session geometry");
+		unchanged();
+		drag(20, 24, 100, 64);
+		auto const source_generation = video->Snapshot().source_generation;
+		video->Open("visual-tools.y4m", "YUV4MPEG");
+		Until([&] { return video->Snapshot().source_generation != source_generation && video->IsCurrentFrameDrawn(); },
+			  "Measure source replacement did not reach its actual new video generation");
+		ready();
+		Require(video->GuideSnapshot().guides.empty(), "An actual video replacement retained the prior video's session guides");
+		unchanged();
+		Pass("VisualToolsNativeMeasurePreservesGuidesUntilVideoReplacement");
+
+		drag(20, 140, 60, 160);
+		set_mode(MeasureMode::PerspectiveQuad);
+		perspective::Quad const current{{{.x = 80, .y = 80}, {.x = 180, .y = 80}, {.x = 180, .y = 130}, {.x = 80, .y = 130}}};
+		equal_quad(video->MeasureSnapshot().current_quad, current, "drawing_current");
+		Require(!video->MeasureSnapshot().target_quad && !video->CanMeasureAction(MeasureAction::Apply), "Entering Perspective silently created an applied target");
+		action(MeasureAction::UseCurrent);
+		equal_quad(video->MeasureSnapshot().target_quad, current, "use_current");
+		Require(!video->CanMeasureAction(MeasureAction::Apply), "Unchanged Use Current offered a subtitle commit");
+		drag(80, 80, 76, 76, L",ctrl");
+		auto corner = current;
+		corner[0] = {.x = 76, .y = 76};
+		corner[2] = {.x = 184, .y = 134};
+		equal_quad(video->MeasureSnapshot().target_quad, corner, "symmetric_corner");
+		action(MeasureAction::UseCurrent);
+		drag(130, 80, 138, 84, L",shift,ctrl");
+		auto edge = current;
+		edge[0].x += 8;
+		edge[1].x += 8;
+		edge[2].x -= 8;
+		edge[3].x -= 8;
+		equal_quad(video->MeasureSnapshot().target_quad, edge, "symmetric_axis_edge");
+		action(MeasureAction::ClearTarget);
+		drag(40, 40, 140, 100);
+		perspective::Quad const created{{{.x = 40, .y = 40}, {.x = 140, .y = 40}, {.x = 140, .y = 100}, {.x = 40, .y = 100}}};
+		equal_quad(video->MeasureSnapshot().target_quad, created, "created_rectangle");
+		drag(90, 70, 98, 74);
+		auto target = translated(created, 8, 4);
+		equal_quad(video->MeasureSnapshot().target_quad, target, "center_translation");
+		Require(video->CanNudgeVisualTool(), "Perspective target did not enable its native nudge contract");
+		video->NudgeVisualTool({1, 0}, false);
+		ready();
+		video->NudgeVisualTool({0, -1}, true);
+		ready();
+		target = translated(target, 2, -10);
+		equal_quad(video->MeasureSnapshot().target_quad, target, "ordinary_and_large_nudge");
+		unchanged();
+		CaptureWindow(*window, "visual-tools-perspective-target.bmp");
+		Pass("VisualToolsNativePerspectiveEditsTargetsWithoutSubtitleHistory");
+
+		action(MeasureAction::UseCurrent);
+		begin(PointAt(80, 80));
+		Mouse(L"!MouseMove:", PointAt(190, 140));
+		Require(!video->CanMeasureAction(MeasureAction::Apply) && !video->MeasureSnapshot().diagnostic.empty(),
+				"An invalid Perspective preview offered Apply or omitted its diagnostic");
+		finish(PointAt(190, 140));
+		auto invalid = read();
+		Require(std::ranges::any_of(invalid.labels, [&](auto const& label) { return label.text == video->MeasureSnapshot().diagnostic; }) &&
+					!video->CanMeasureAction(MeasureAction::Apply),
+				"Invalid target was not visibly diagnosed after release");
+		video->ExecuteMeasureAction(MeasureAction::Apply);
+		unchanged();
+		action(MeasureAction::UseCurrent);
+		Mouse(L"!MouseMove:", PointAt(130, 80));
+		ready();
+		Mouse(L"!LeftDown:", PointAt(130, 80), L",alt");
+		Mouse(L"!LeftUp:", PointAt(130, 80), L",alt");
+		ready();
+		Require(video->MeasureSnapshot().edge_anchor == perspective::PerspectiveEdgeAnchor::Top && !native->IsCapturing(),
+				"Alt edge click failed to hold the semantic top edge without starting a gesture");
+		action(MeasureAction::FaxFrzOnly);
+		action(MeasureAction::BestFit);
+		Require(video->MeasureSnapshot().best_fit && video->MeasureSnapshot().fax_frz_only &&
+					video->MeasureSnapshot().edge_anchor == perspective::PerspectiveEdgeAnchor::Top &&
+					!video->CanMeasureAction(MeasureAction::FaxFrzOnly) && OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool(),
+				"Best Fit discarded saved Fax Frz or held-edge state instead of only ignoring them");
+		action(MeasureAction::BestFit);
+		Require(video->CanMeasureAction(MeasureAction::FaxFrzOnly) && video->MeasureActionChecked(MeasureAction::FaxFrzOnly) &&
+					video->MeasureSnapshot().edge_anchor == perspective::PerspectiveEdgeAnchor::Top,
+				"Leaving Best Fit failed to restore the ignored saved solver settings");
+		action(MeasureAction::FaxFrzOnly);
+		action(MeasureAction::FitText);
+		Require(!video->MeasureSnapshot().fit_text && !OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool(),
+				"Perspective Fit Text did not synchronize its live and saved state");
+		action(MeasureAction::FitText);
+		Mouse(L"!LeftDown:", PointAt(130, 80), L",alt");
+		Mouse(L"!LeftUp:", PointAt(130, 80), L",alt");
+		ready();
+		Require(video->MeasureSnapshot().edge_anchor == perspective::PerspectiveEdgeAnchor::None, "Repeated Alt edge click did not clear the held edge");
+		unchanged();
+		Pass("VisualToolsNativePerspectiveRejectsInvalidTargetsAndPreservesOptions");
+
+		equal_quad(video->MeasureSnapshot().target_quad, current, "unchanged_current_before_apply");
+		record_command("noop_use_current", static_cast<int>(MeasureAction::UseCurrent), video->CanMeasureAction(MeasureAction::UseCurrent));
+		Require(!video->CanMeasureAction(MeasureAction::UseCurrent), "An unchanged Perspective target offered redundant Use Current");
+		drag(130, 104, 142, 96);
+		auto const applied_quad = translated(current, 12, -8);
+		equal_quad(video->MeasureSnapshot().target_quad, applied_quad, "active_only_apply_target");
+		Require(video->CanMeasureAction(MeasureAction::Apply) && video->MeasureSnapshot().reachable_quad,
+				"A feasible translated Perspective target lacked an Apply-ready reachable preview");
+		std::vector<AssDialogueBase> original_events;
+		for (auto const& line : document.ReadOnlyFile()->Events) original_events.push_back(line);
+		auto const prior_guides = video->GuideSnapshot().guides;
+		Require(prior_guides.size() == 1, "Perspective history fixture requires its independent persistent guide");
+		action(MeasureAction::Apply);
+		auto expected = baseline;
+		expected[0] = R"({\pos(92,72)\bord2\p1}m 0 0 l 100 0 100 50 0 50)";
+		record_expected("applied", document, expected);
+		Require(Texts(document) == expected && document.Revision() == revision + 1 && document.CommittedRevision() == committed + 1 &&
+					document.SelectedRows() == std::vector<int>({1, 2}) && document.ActiveRow() == 0 && video->GuideSnapshot().guides == prior_guides,
+				"Perspective Apply did not change exactly the independent active-line rewrite in one revision");
+		size_t row = 0;
+		for (auto const& line : document.ReadOnlyFile()->Events) {
+			AssDialogue wanted(original_events.at(row));
+			wanted.Text = expected.at(row++);
+			evidence << "applied\tactual_entry\t" << line.Row << "\t\t\t\t\t" << line.GetEntryData()
+					 << "\napplied\texpected_entry\t" << line.Row << "\t\t\t\t\t" << wanted.GetEntryData() << '\n'
+					 << std::flush;
+			Require(line.GetEntryData() == wanted.GetEntryData(), "Perspective Apply changed event metadata or a selected hidden bystander");
+		}
+		Require(!video->CanMeasureAction(MeasureAction::Apply), "Accepted Perspective Apply remained enabled for an immediate duplicate commit");
+		video->ExecuteMeasureAction(MeasureAction::Apply);
+		record_expected("repeat_apply", document, expected);
+		Require(Texts(document) == expected && document.Revision() == revision + 1, "Repeated Perspective Apply created a duplicate history entry");
+		auto accepted = video->DebugAcceptedFrameCount();
+		bool const undone = document.Undo();
+		record_expected("undo", document, baseline);
+		Require(undone && Texts(document) == baseline && !document.CanUndo(), "Perspective Undo did not restore all exact original event text in one step");
+		Settled(accepted);
+		Require(video->GuideSnapshot().guides == prior_guides, "Subtitle Undo changed session measurement guides");
+		accepted = video->DebugAcceptedFrameCount();
+		bool const redone = document.Redo();
+		record_expected("redo", document, expected);
+		Require(redone && Texts(document) == expected && !document.CanRedo(), "Perspective Redo did not restore its exact active-only result");
+		Settled(accepted);
+		Require(video->GuideSnapshot().guides == prior_guides, "Subtitle Redo changed session measurement guides");
+		document.SaveAs("visual-tools-perspective-applied.ass");
+		SubtitleDocument reopened;
+		reopened.Load("visual-tools-perspective-applied.ass");
+		record_expected("reopened", reopened, expected);
+		Require(Texts(reopened) == expected, "Perspective saved output did not reopen with its exact active-only edit");
+		CaptureWindow(*window, "visual-tools-perspective-applied.bmp");
+		Pass("VisualToolsNativePerspectiveAppliesActiveLineWithExactHistory");
+
+		load(drawing);
+		set_mode(MeasureMode::PerspectiveQuad);
+		action(MeasureAction::UseCurrent);
+		drag(130, 104, 142, 96);
+		auto const retained = *video->MeasureSnapshot().target_quad;
+		video->Seek(55);
+		Until([&] { return video->Snapshot().displayed_frame == 55 && video->IsCurrentFrameDrawn(); }, "Perspective did not draw the declared off-frame source");
+		ready();
+		equal_quad(video->MeasureSnapshot().target_quad, retained, "off_frame_target");
+		Require(!video->MeasureSnapshot().editable && !video->CanMeasureAction(MeasureAction::Apply), "Off-frame Perspective target remained editable");
+		video->Seek(0);
+		Until([&] { return video->Snapshot().displayed_frame == 0 && video->IsCurrentFrameDrawn(); }, "Perspective did not draw its returning source frame");
+		ready();
+		equal_quad(video->MeasureSnapshot().target_quad, retained, "returned_target");
+		Require(video->MeasureSnapshot().editable, "Returning to the same active source did not restore target editing");
+		for (int boundary = 0; boundary < 6; ++boundary) {
+			if (boundary == 0 || boundary == 5)
+				action(MeasureAction::UseCurrent);
+			else {
+				equal_quad(video->MeasureSnapshot().target_quad, current, "cancelled_current_before_next_boundary");
+				record_command("cancelled_noop_use_current", static_cast<int>(MeasureAction::UseCurrent), video->CanMeasureAction(MeasureAction::UseCurrent));
+				Require(!video->CanMeasureAction(MeasureAction::UseCurrent), "A cancelled current target offered redundant Use Current");
+			}
+			auto const before = Texts(document);
+			auto const before_revision = document.Revision();
+			begin(PointAt(80, 80));
+			Mouse(L"!MouseMove:", PointAt(76, 76));
+			if (boundary == 0) {
+				native->ReleaseCapture();
+				Tick();
+			}
+			else if (boundary == 1)
+				Require(video->CancelMeasureInteraction(), "Perspective Escape did not cancel its actual gesture");
+			else if (boundary == 2)
+				Require(video->SetZoom(1.5), "Perspective viewport retirement fixture could not change zoom");
+			else if (boundary == 3)
+				video->Seek(10);
+			else if (boundary == 4) {
+				ready();
+				record_command("captured_submode", static_cast<int>(MeasureMode::Segment), video->CanSetMeasureMode(MeasureMode::Segment));
+				Require(video->MeasureSnapshot().interacting && native->IsCapturing() && video->CanSetMeasureMode(MeasureMode::Segment),
+						"The submode retirement fixture did not have an actually drawn captured gesture and admitted command");
+				video->SetMeasureMode(MeasureMode::Segment);
+				Require(video->GetMeasureMode() == MeasureMode::Segment && !video->MeasureSnapshot().interacting && !native->IsCapturing(),
+						"Changing Measure submode did not cancel its captured Perspective gesture");
+			}
+			else
+				video->SetVisualTool(VideoVisualTool::Drag);
+			Mouse(L"!LeftUp:", PointAt(76, 76));
+			Until([&] { return video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending(); }, "Perspective retirement did not release its pending presentation");
+			record_expected("retired", document, before);
+			Require(Texts(document) == before && document.Revision() == before_revision && !native->IsCapturing(),
+					"Perspective cancellation or late release changed committed subtitle data");
+			if (boundary < 4)
+				equal_quad(video->MeasureSnapshot().target_quad, current, "cancelled_target");
+			if (boundary == 2) {
+				Require(video->SetZoom(OPT_GET("Video/Scale with DPI")->GetBool() ? 2 : 2.5), "Perspective could not restore its precise native viewport");
+				ready();
+			}
+			else if (boundary == 3) {
+				Require(video->Snapshot().displayed_frame == 10, "Perspective frame retirement did not actually present the requested new frame");
+				video->Seek(0);
+				Until([&] { return video->Snapshot().displayed_frame == 0 && video->IsCurrentFrameDrawn(); }, "Perspective frame cancellation did not return to its baseline");
+				ready();
+			}
+			else if (boundary == 4)
+				set_mode(MeasureMode::PerspectiveQuad);
+		}
+		video->SetVisualTool(VideoVisualTool::Measure);
+		set_mode(MeasureMode::PerspectiveQuad);
+		action(MeasureAction::UseCurrent);
+		video->NudgeVisualTool({1, 0}, false);
+		ready();
+		auto const edit_target = *video->MeasureSnapshot().target_quad;
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.ApplyText(R"({\an7\pos(82,80)\bord3\p1}m 0 0 l 100 0 100 50 0 50)"), "Perspective content-refresh fixture could not edit the active source");
+		Settled(accepted);
+		ready();
+		equal_quad(video->MeasureSnapshot().target_quad, edit_target, "same_line_content_target");
+		equal_quad(video->MeasureSnapshot().current_quad, translated(current, 2, 0), "same_line_current_refresh");
+		auto const replacement = video->DebugAcceptedFrameCount();
+		document.Load("visual-tools-measure.ass");
+		Settled(replacement);
+		ready();
+		Require(!video->MeasureSnapshot().target_quad && !video->CanMeasureAction(MeasureAction::Apply),
+				"A replacement file or line identity inherited the old Perspective target");
+		Pass("VisualToolsNativePerspectiveRetiresCapturedAndStaleTargets");
+
+		load(R"({\an7\pos(80,80)\fs20\b1\i1}é漢 Ω)");
+		set_mode(MeasureMode::PerspectiveQuad);
+		auto const text_quad = video->MeasureSnapshot().current_quad;
+		Require(text_quad && (*text_quad)[1].x > (*text_quad)[0].x && (*text_quad)[2].y > (*text_quad)[1].y,
+				"Styled Unicode Perspective source did not produce real nonempty ASS bounds");
+		AssStyle measured_style(*document.ReadOnlyFile()->Styles.begin());
+		measured_style.fontsize = 20;
+		measured_style.bold = true;
+		measured_style.italic = true;
+		double width = 0, height = 0, descent = 0, leading = 0;
+		Require(Automation4::CalculateAutomationTextExtents(measured_style, "é漢 Ω", width, height, descent, leading),
+				"The real ASS font service could not measure the independent styled Unicode source");
+		Near({(*text_quad)[1].x - (*text_quad)[0].x, (*text_quad)[2].y - (*text_quad)[1].y}, {width, height}, 1e-8,
+			 "Styled Unicode Perspective uses the real ASS text measurement service");
+		auto const source_text = document.ActiveText();
+		auto const text_revision = document.Revision();
+		action(MeasureAction::UseCurrent);
+		video->NudgeVisualTool({1, 0}, false);
+		ready();
+		equal_quad(video->MeasureSnapshot().target_quad, translated(*text_quad, 2, 0), "styled_unicode_translation");
+		Require(document.ActiveText() == source_text && document.Revision() == text_revision, "Unicode target-only editing mutated its ASS source");
+		auto expected_text = Texts(document);
+		expected_text.at(0) = R"({\pos(82,80)\fs20\b1\i1}é漢 Ω)";
+		action(MeasureAction::Apply);
+		record_expected("styled_unicode_apply", document, expected_text);
+		Near(Tag(document.ActiveText(), "pos"), {82, 80}, 0.0001, "Styled Unicode Perspective translation");
+		WholeText(document.ActiveText(), "pos", R"({<edited>\fs20\b1\i1}é漢 Ω)");
+		load(R"({\an7\move(80,80,180,100)\p1}m 0 0 l 100 0 100 50 0 50)");
+		set_mode(MeasureMode::PerspectiveQuad);
+		auto const blocked = Texts(document);
+		auto const blocked_revision = document.Revision();
+		Require(!video->MeasureSnapshot().editable && !video->CanMeasureAction(MeasureAction::Apply) &&
+					!video->MeasureSnapshot().diagnostic.empty(),
+				"Animated Perspective source did not expose its read-only diagnostic");
+		Mouse(L"!LeftDown:", PointAt(40, 40));
+		Mouse(L"!MouseMove:", PointAt(140, 100));
+		Mouse(L"!LeftUp:", PointAt(140, 100));
+		video->ExecuteMeasureAction(MeasureAction::Apply);
+		ready();
+		record_expected("animated_rejection", document, blocked);
+		Require(Texts(document) == blocked && document.Revision() == blocked_revision && !document.CanUndo() && !native->IsCapturing(),
+				"Animated Perspective source accepted a partial target edit or subtitle commit");
+		record("animated_rejection");
+		Pass("VisualToolsNativePerspectiveMeasuresStyledTextAndRejectsAnimatedSource");
+		set_mode(MeasureMode::Segment);
+		action(MeasureAction::ClearGuides);
+		command_evidence.close();
+		Require(static_cast<bool>(command_evidence), "Cannot finish the Measure command admission evidence");
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Cannot finish the Measure native evidence");
 		Reset();
 	}
 	void ShearWorkflow() {
@@ -4017,6 +4713,7 @@ class Smoke final {
 					TransformOriginsModifiersAndFoldedSources();
 					DiscreteCommands();
 					VectorClipWorkflow();
+					MeasureWorkflow();
 					ShearWorkflow();
 					CrossCoordinatesAndHover();
 					CrossDoubleClickHistory();

@@ -372,6 +372,12 @@ class CompositedVideoSurface::Impl final {
 		surface->Invalidate();
 	}
 
+	VideoOverlayTextExtent MeasureOverlayText(std::string const& text, VideoOverlayTextStyle const& style) {
+		if (!overlay_text)
+			throw std::logic_error("Overlay text measurement requires a live surface");
+		return overlay_text->MeasureText(text, style);
+	}
+
 	bool TrySetZoom(double value, bool use_dpi) {
 		if (!std::isfinite(value) || value < 0.0)
 			return false;
@@ -638,6 +644,7 @@ CompositedVideoSurface::~CompositedVideoSurface() = default;
 void CompositedVideoSurface::Present(SourceFrame const& frame, int frame_number, SubtitleOverlay const *overlay) { impl->Present(frame, frame_number, overlay); }
 void CompositedVideoSurface::Present(VideoRenderPacket const& packet, std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot) { impl->Present(packet, std::move(displayed_snapshot)); }
 void CompositedVideoSurface::SetVisualToolSnapshot(std::shared_ptr<const VisualToolRenderSnapshot> displayed_snapshot) { impl->SetVisualToolSnapshot(std::move(displayed_snapshot)); }
+VideoOverlayTextExtent CompositedVideoSurface::MeasureOverlayText(std::string const& text, VideoOverlayTextStyle const& style) { return impl->MeasureOverlayText(text, style); }
 void CompositedVideoSurface::RebindWindow(GuiWindow& window) { impl->RebindWindow(window); }
 void CompositedVideoSurface::ZoomContent(double zoom, double x, double y) { impl->ZoomContent(zoom, x, y); }
 void CompositedVideoSurface::PanContent(double dx, double dy) { impl->PanContent(dx, dy); }

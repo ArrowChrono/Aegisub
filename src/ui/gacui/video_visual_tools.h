@@ -3,6 +3,7 @@
 #include "visual_edit_controller.h"
 #include "visual_tool_presentation.h"
 #include "visual_tool_shear_shared.h"
+#include "video_measure.h"
 
 #include <libaegisub/signal.h>
 
@@ -33,11 +34,12 @@ enum class VideoVisualTool { None,
 							 Scale,
 							 Cross,
 							 Shear,
-							 VectorClip };
+							 VectorClip,
+							 Measure };
 inline constexpr std::array VideoVisualToolbarModes{
 	VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RectClip,
 	VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale,
-	VideoVisualTool::Shear, VideoVisualTool::VectorClip};
+	VideoVisualTool::Shear, VideoVisualTool::VectorClip, VideoVisualTool::Measure};
 
 struct VideoVisualInteractionSnapshot {
 	bool controller_interacting = false;
@@ -52,6 +54,7 @@ class VideoVisualTools final {
 	SubtitleDocument& document;
 	VideoVisualTool mode = VideoVisualTool::None;
 	std::unique_ptr<visual_edit::Controller> controller;
+	VideoMeasure measure;
 	std::unique_ptr<UiTimer> timer;
 	std::vector<agi::signal::Connection> connections;
 	std::vector<int> line_ids;
@@ -67,6 +70,7 @@ class VideoVisualTools final {
 	std::uint64_t next_interaction = 0;
 	std::uint64_t revision = 0;
 	std::uint64_t generation = 0;
+	std::uint64_t guide_generation = 0;
 	bool own_change = false;
 	bool own_selection = false;
 	bool preview = false;
@@ -97,6 +101,8 @@ class VideoVisualTools final {
 	[[nodiscard]] visual_edit::Viewport CurrentViewport() const;
 	[[nodiscard]] visual_edit::Frame CurrentFrame(int frame) const;
 	[[nodiscard]] std::shared_ptr<const VisualToolRenderSnapshot> CaptureSnapshot() const;
+	void RebindMeasure(bool preserve_target, bool accept_current = false);
+	[[nodiscard]] bool CanMeasureCommand(bool allow_interaction = false) const;
 
 	public:
 	VideoVisualTools(VideoWindow& video, SubtitleDocument& document);
@@ -105,7 +111,7 @@ class VideoVisualTools final {
 	void RefreshToolbar();
 	[[nodiscard]] VideoVisualTool GetMode() const { return mode; }
 	[[nodiscard]] bool IsSelectionUpdate() const { return own_selection; }
-	[[nodiscard]] bool IsPresentationPending() const { return presentation.IsActive() || pending_discrete.has_value() || (mode == VideoVisualTool::VectorClip && awaiting_draw); }
+	[[nodiscard]] bool IsPresentationPending() const { return presentation.IsActive() || pending_discrete.has_value() || ((mode == VideoVisualTool::VectorClip || mode == VideoVisualTool::Measure) && awaiting_draw); }
 	[[nodiscard]] VideoVisualInteractionSnapshot DebugInteractionSnapshot() const noexcept;
 	void Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args);
 	void Leave();
@@ -119,9 +125,18 @@ class VideoVisualTools final {
 	[[nodiscard]] bool CanSetVectorClipMode(visual_vector_clip::Mode value) const;
 	void SetVectorClipMode(visual_vector_clip::Mode value);
 	[[nodiscard]] visual_vector_clip::Mode GetVectorClipMode() const;
+	[[nodiscard]] bool CanSetMeasureMode(MeasureMode value) const;
+	void SetMeasureMode(MeasureMode value);
+	[[nodiscard]] MeasureMode GetMeasureMode() const { return measure.Mode(); }
+	[[nodiscard]] bool CanMeasureAction(MeasureAction action) const;
+	void ExecuteMeasureAction(MeasureAction action);
+	[[nodiscard]] bool MeasureActionChecked(MeasureAction action) const { return measure.ActionChecked(action); }
+	[[nodiscard]] VideoMeasureSnapshot MeasureSnapshot() const { return measure.Snapshot(); }
+	[[nodiscard]] VisualGuideSnapshot GuideSnapshot() const { return measure.GuideSnapshot(); }
+	bool CancelMeasureInteraction();
 	void Finish();
 	void InvalidateViewport();
-	void SourceChanged();
+	void SourceChanged(bool reset_guides = false);
 	void HostDestroying();
 	void PresentationFailed();
 	void Present(VideoRenderPacket const& packet);
