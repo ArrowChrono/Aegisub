@@ -216,11 +216,11 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			SetBitmapImage(*panel.images[i], images[i], 16);
 		for (auto *control : std::array<GuiControl *, 10>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles, panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom})
 			InstallTooltip(control, control->GetTooltipControl());
-		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100), AEGISUB_NATIVE_BITMAP(visual_shear)};
-		auto const visual_text = std::array{_("Standard"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos"), _("Normalize X scale to 100%"), _("Normalize Y scale to 100%"), _("Shear subtitles on X and Y axes")};
+		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100), AEGISUB_NATIVE_BITMAP(visual_shear), AEGISUB_NATIVE_BITMAP(visual_vector_clip)};
+		auto const visual_text = std::array{_("Standard"), _("Drag subtitles"), _("Clip subtitles to a rectangle"), _("Rotate Z"), _("Rotate XY"), _("Scale"), _("Toggle between \\move and \\pos"), _("Normalize X scale to 100%"), _("Normalize Y scale to 100%"), _("Shear subtitles on X and Y axes"), _("Clip subtitles to a vectorial area")};
 		auto const visual_buttons = std::array{panel.visual_tools[0], panel.visual_tools[1], panel.visual_tools[2],
 											   panel.visual_tools[3], panel.visual_tools[4], panel.visual_tools[5],
-											   panel.visual_move, panel.visual_normalize[0], panel.visual_normalize[1], panel.visual_tools[6]};
+											   panel.visual_move, panel.visual_normalize[0], panel.visual_normalize[1], panel.visual_tools[6], panel.visual_tools[7]};
 		for (std::size_t i = 0; i < visual_images.size(); ++i) {
 			SetBitmapImage(*panel.visual_images[i], visual_images[i], 16);
 			panel.visual_labels[i]->SetText(ToGac(visual_text[i]));
@@ -233,11 +233,34 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 						SetVisualTool(VideoVisualToolbarModes[i]);
 					else if (i == 9)
 						SetVisualTool(VideoVisualTool::Shear);
+					else if (i == 10)
+						SetVisualTool(VideoVisualTool::VectorClip);
 					else if (i == 6)
 						ToggleVisualMove();
 					else
 						NormalizeVisualScale(i == 7 ? visual_tool_scale_policy::Axis::X : visual_tool_scale_policy::Axis::Y);
 				});
+			});
+		}
+		auto const vector_images = std::array{
+			AEGISUB_NATIVE_BITMAP(visual_vector_clip_drag), AEGISUB_NATIVE_BITMAP(visual_vector_clip_line),
+			AEGISUB_NATIVE_BITMAP(visual_vector_clip_bicubic), AEGISUB_NATIVE_BITMAP(visual_vector_clip_convert),
+			AEGISUB_NATIVE_BITMAP(visual_vector_clip_insert), AEGISUB_NATIVE_BITMAP(visual_vector_clip_remove),
+			AEGISUB_NATIVE_BITMAP(visual_vector_clip_freehand), AEGISUB_NATIVE_BITMAP(visual_vector_clip_freehand_smooth),
+			AEGISUB_NATIVE_BITMAP(visual_vector_clip_move)};
+		auto const vector_text = std::array{
+			_("Drag control points"), _("Appends a line"), _("Appends a bezier bicubic curve"),
+			_("Converts a segment between line and bicubic"), _("Inserts a control point"),
+			_("Removes a control point"), _("Draws a freehand shape"), _("Draws a smoothed freehand shape"),
+			_("Appends a move point")};
+		for (std::size_t i = 0; i < vector_images.size(); ++i) {
+			SetBitmapImage(*panel.visual_vector_images[i], vector_images[i], 16);
+			panel.visual_vector_labels[i]->SetText(ToGac(vector_text[i]));
+			auto *button = panel.visual_vector_modes[i];
+			InstallTooltip(button, button->GetTooltipControl());
+			windows::SetWindowsUIAutomationLabel(button, panel.visual_vector_labels[i]);
+			Listen(button->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {
+				RunAction([this, i] { SetVisualVectorClipMode(static_cast<visual_vector_clip::Mode>(i)); });
 			});
 		}
 		panel.zoom->SetSelectedIndex(std::clamp<std::int64_t>(OPT_GET("Video/Default Zoom")->GetInt(), 0, 23));
@@ -1291,6 +1314,7 @@ char const *VideoWindow::VisualToolKeyboardContext() const {
 		case VideoVisualTool::RotateXY: return "Visual Rotate XY";
 		case VideoVisualTool::Scale: return "Visual Scale";
 		case VideoVisualTool::Shear: return "Visual Shear";
+		case VideoVisualTool::VectorClip: return "Visual Vector Clip";
 		default: return "Video";
 	}
 }
@@ -1320,6 +1344,19 @@ bool VideoWindow::CanResetVisualShear(visual_shear::Axis axis) const {
 void VideoWindow::ResetVisualShear(visual_shear::Axis axis) {
 	if (visual_tools && !color_pick && !pan_drag_position)
 		visual_tools->ResetShear(axis);
+}
+
+bool VideoWindow::CanSetVisualVectorClipMode(visual_vector_clip::Mode mode) const {
+	return visual_tools && !color_pick && !pan_drag_position && visual_tools->CanSetVectorClipMode(mode);
+}
+
+void VideoWindow::SetVisualVectorClipMode(visual_vector_clip::Mode mode) {
+	if (visual_tools && !color_pick && !pan_drag_position)
+		visual_tools->SetVectorClipMode(mode);
+}
+
+visual_vector_clip::Mode VideoWindow::GetVisualVectorClipMode() const {
+	return visual_tools ? visual_tools->GetVectorClipMode() : visual_vector_clip::Mode::Drag;
 }
 
 void VideoWindow::FinishVisualInteraction() {

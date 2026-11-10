@@ -5,7 +5,8 @@ transform 版本、运行、失败和性能例外在[收敛证据](../../docs/sh
 离散命令的验证在[命令移植验收](../../docs/gacui-visual-commands.md)维护，
 文字契约和验证在[文字基础验收](../../docs/gacui-visual-text.md)维护，
 Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/gacui-visual-cross.md)维护，
-Static Shear 的共享规则、消费者和验证在[Shear 验收记录](../../docs/gacui-visual-shear.md)维护。
+Static Shear 的共享规则、消费者和验证在[Shear 验收记录](../../docs/gacui-visual-shear.md)维护，
+Vector Clip 的九模式、纵排工具栏和验证在[Vector Clip 记录](../../docs/gacui-visual-vector-clip.md)维护。
 本页保存后续工具仍适用的设计与诊断经验，不以历史通过代替新消费者验收。
 
 ## 共享什么，宿主保留什么
@@ -106,6 +107,28 @@ Static Shear 的共享规则、消费者和验证在[Shear 验收记录](../../d
 
 ## 输入、验收与收敛
 
+- Vector Clip 的路径和坐标参数由值对象拥有，控制点选择独立于字幕源行选区。
+  两端共享曲线编辑及 overlay，保留 wx 的 live canonicalization／原文 inverse
+  判断与 Gac 的精确 no-op／逐行解析 inverse。Gac 的 `m/l/b`、scale 1–31
+  准入不能被描述成 renderer 的全部语法。分数 viewport 下浮点投影再整数截断
+  可能移动原本未编辑的坐标；本批继承该边界，没有证明它已修复。
+- 多个 move 必须各自闭合；closing hit／insert 应传递该轮廓的首尾身份。
+  前一轮廓删除不能重接下一独立 POINT。短 Bezier 采样至少包含两个有限端点；
+  scale 的旧 32 位 wrap 需显式定义，不能依赖有符号移位未定义行为。
+- stencil winding 依赖实际 FBO 的 stencil 附件。仅有颜色附件时，轮廓数据
+  正确也可能整片遮罩；normal／inverse 的独立内外像素断言能定位此类表面问题。
+- 模式按钮可用性同时核对实际 viewport 和 controller 缓存。布局已更新但
+  controller Tick 未运行时，旧 context 匹配不代表就绪；同一 context 的
+  hover 反馈重绘也不应被误当作模式切换的几何依赖。实际 Press 继续等待
+  matching drawn snapshot，Final 和新 baseline 的交接边界保持独立。
+- 测试宿主布局须保留准确的 native client extent，不能经 logical size 截断
+  后无条件写回。125% DPI 的原生 IO 点转换另有整数往返边界；精确 ASS
+  字面量场景应明确可表示的布局与绝对 viewport 原点，保留分数布局像素场景，
+  不用偏移输入、容差或预期归一化遮掩问题。
+- 程序化 Finish 释放 visual capture，不会释放自动化驱动自己的按键状态。
+  在 Final callback 测试新 Press 前，应先发送原手势的 Up；否则 GacUI
+  抛出的 `vl::Error` 是驱动重复 Down。异常报告须保留原始描述，不能把
+  non-standard catch 的笼统文字当根因。
 - Nudge 的规则不能统一为逐行加法：Z 水平、XY 和 Scale 使用 active 基准给 selected
   源行赋值；Z 竖直使用各行自己的 origin／position；Normalize 才逐行保持各自比例。
   工具 context 必须在 Video 的方向键逐帧 fallback 前查 exact binding，正文、modal

@@ -472,13 +472,23 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/play/line", [this] {
 			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, Tr("Play Applied Line"));
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserStop); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
-		for (auto const& [name, tool] : {std::pair{"video/tool/cross", VideoVisualTool::Cross}, {"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}, {"video/tool/shear", VideoVisualTool::Shear}})
-			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Cross ? Tr("Standard") : tool == VideoVisualTool::Drag   ? Tr("Drag")
-																																																							: tool == VideoVisualTool::RectClip ? Tr("Clip")
-																																																							: tool == VideoVisualTool::RotateZ  ? Tr("Rotate Z")
-																																																							: tool == VideoVisualTool::RotateXY ? Tr("Rotate XY")
-																																																							: tool == VideoVisualTool::Shear    ? Tr("Shear")
-																																																																: Tr("Scale"));
+		for (auto const& [name, tool] : {std::pair{"video/tool/cross", VideoVisualTool::Cross}, {"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}, {"video/tool/shear", VideoVisualTool::Shear}, {"video/tool/vector_clip", VideoVisualTool::VectorClip}})
+			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Cross ? Tr("Standard") : tool == VideoVisualTool::Drag     ? Tr("Drag")
+																																																							: tool == VideoVisualTool::RectClip   ? Tr("Clip")
+																																																							: tool == VideoVisualTool::RotateZ    ? Tr("Rotate Z")
+																																																							: tool == VideoVisualTool::RotateXY   ? Tr("Rotate XY")
+																																																							: tool == VideoVisualTool::Shear      ? Tr("Shear")
+																																																							: tool == VideoVisualTool::VectorClip ? Tr("Vector Clip")
+																																																																  : Tr("Scale"));
+		std::array<char const *, 9> const vector_commands{"drag", "line", "bicubic", "convert", "insert", "remove", "freehand", "freehand_smooth", "move"};
+		auto const vector_captions = std::array{
+			Tr("Vector clip: Drag"), Tr("Vector clip: Line"), Tr("Vector clip: Bicubic"),
+			Tr("Vector clip: Convert"), Tr("Vector clip: Insert"), Tr("Vector clip: Remove"),
+			Tr("Vector clip: Freehand"), Tr("Vector clip: Freehand smooth"), Tr("Vector clip: Move")};
+		for (std::size_t i = 0; i < vector_commands.size(); ++i) {
+			auto const mode = static_cast<visual_vector_clip::Mode>(i);
+			BindItem(nullptr, std::string("video/tool/vector_clip/") + vector_commands[i], [this, mode] { this->video.SetVisualVectorClipMode(mode); RefreshMenus(); }, [this, mode] { return VideoReady() && this->video.CanSetVisualVectorClipMode(mode); }, false, [this, mode] { return this->video.GetVisualTool() == VideoVisualTool::VectorClip && this->video.GetVisualVectorClipMode() == mode; }, vector_captions[i]);
+		}
 		for (bool large : {false, true}) {
 			auto const bind_nudge = [this, large](char const *direction, Vector2D delta, vl::WString const& caption) {
 				auto name = std::string("video/tool/nudge/") + direction + (large ? "/large" : "");
@@ -606,7 +616,7 @@ class WorkspaceMediaCommands::Impl final {
 		}
 		auto on_error = report_error;
 		try {
-			if (!name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/") && !name.starts_with("video/tool/shear/reset/"))
+			if (!name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/") && !name.starts_with("video/tool/shear/reset/") && !name.starts_with("video/tool/vector_clip/"))
 				video.FinishVisualInteraction();
 			action();
 		}

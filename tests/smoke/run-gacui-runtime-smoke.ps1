@@ -778,6 +778,7 @@ try {
         'PASS SmallCommandsCrossStandardAndDefaultKeyUseOwnedVideoFocus',
         'PASS SmallCommandsVisualDefaultKeysRespectFocusModalAndPendingHistory',
         'PASS SmallCommandsShearToolbarKeysAndResetsRespectHistoryFocusAndHosts',
+        'PASS SmallCommandsVectorToolbarSubmodesKeysAndHostsPreserveSource',
         'PASS SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-commands') { @(
@@ -1032,6 +1033,13 @@ try {
         'PASS VisualToolsNativeNormalizeUsesEachHiddenSourceRatioAndExactHistory',
         'PASS VisualToolsNativeDiscreteCommandsRejectOwnerGateAndUnsupportedModes',
         'PASS VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries',
+        'PASS VisualToolsNativeVectorClipDrawsScaledInverseContoursAndHandlePixels',
+        'PASS VisualToolsNativeVectorClipEditsSevenModesHiddenRowsAndExactHistory',
+        'PASS VisualToolsNativeVectorClipFreehandReleaseSmoothsAndReturnsToDrag',
+        'PASS VisualToolsNativeVectorClipPointSelectionAndReturnPreserveOriginalBytes',
+        'PASS VisualToolsNativeVectorClipQueuesModeAfterFinalAndRejectsStalePress',
+        'PASS VisualToolsNativeVectorClipRetiresCaptureSourceFrameViewportAndToolOwners',
+        'PASS VisualToolsNativeVectorClipRejectsUnsupportedAndNonfiniteSourcesAtomically',
         'PASS VisualToolsNativeShearDrawsOwnedGeometryLabelsAndPixels',
         'PASS VisualToolsNativeShearDragsDistinctHiddenSourcesAndRestoresExactNoop',
         'PASS VisualToolsNativeShearNudgeResetUseSeparateFinalHistory',

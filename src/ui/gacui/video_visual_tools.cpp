@@ -33,9 +33,16 @@ visual_edit::Mode ControllerMode(VideoVisualTool mode) {
 		case VideoVisualTool::RotateXY: return visual_edit::Mode::RotateXY;
 		case VideoVisualTool::Scale: return visual_edit::Mode::Scale;
 		case VideoVisualTool::Shear: return visual_edit::Mode::Shear;
+		case VideoVisualTool::VectorClip: return visual_edit::Mode::VectorClip;
 		case VideoVisualTool::None: break;
 	}
 	throw std::logic_error("No controller for the inactive visual tool");
+}
+
+bool SameViewport(visual_edit::Viewport const& first, visual_edit::Viewport const& second) {
+	return first.video_position == second.video_position && first.video_size == second.video_size &&
+		   first.script_size == second.script_size && first.layout_size == second.layout_size &&
+		   first.canvas_size == second.canvas_size;
 }
 }
 
@@ -129,6 +136,8 @@ void VideoVisualTools::Synchronize() {
 	auto active = document.ActiveRow() >= 0 ? std::optional<int>(line_ids.at(document.ActiveRow())) : std::nullopt;
 	frame_number = std::max(0, video.Snapshot().displayed_frame);
 	controller->Reset(std::move(lines), std::move(selected), active, CurrentFrame(frame_number), viewport);
+	if (mode == VideoVisualTool::VectorClip && vector_mode)
+		controller->SetVectorClipMode(*vector_mode);
 	if (mode == VideoVisualTool::Cross && cross_hover)
 		controller->Pointer(*cross_hover);
 	presentation.Reset();
@@ -214,6 +223,7 @@ void VideoVisualTools::SetMode(VideoVisualTool value) {
 	Finish();
 	mode = value;
 	cross_hover.reset();
+	vector_mode.reset();
 	controller = mode == VideoVisualTool::None ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
 	line_ids.clear();
 	presentation.Reset();
@@ -344,11 +354,15 @@ void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation
 		return;
 	Tick(false, phase != visual_edit::PointerPhase::Release);
 	if (phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) {
+		if (mode == VideoVisualTool::VectorClip && pending_discrete)
+			return;
 		pending_discrete.reset();
 		if (nudging)
 			Finish();
 	}
-	if ((phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) && (!CanEdit() || (!controller->IsInteracting() && presentation.IsActive()) || !presentation.Matches(displayed)))
+	if ((phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) &&
+		(!CanEdit() || (!controller->IsInteracting() && presentation.IsActive()) || !presentation.Matches(displayed) ||
+		 (mode == VideoVisualTool::VectorClip && (awaiting_draw || pending_discrete))))
 		return;
 	visual_edit::PointerInput input{.phase = phase, .position = {static_cast<float>(args.x), static_cast<float>(args.y)}, .left_down = args.left, .shift = args.shift, .control = args.ctrl, .alt = args.alt};
 	if (mode == VideoVisualTool::Cross) {
@@ -392,7 +406,9 @@ void VideoVisualTools::Finish() {
 	auto clear_description = agi::make_scope_exit([this] { command_description.clear(); });
 	if (!controller)
 		return;
-	controller->FinishInteraction();
+	auto const finished = controller->FinishInteraction();
+	if (finished.toolbar_changed)
+		RefreshToolbar();
 	ReleaseCapture();
 	if (!preview)
 		return;
@@ -401,12 +417,12 @@ void VideoVisualTools::Finish() {
 	auto reset = agi::make_scope_exit([this] { own_change = false; });
 	bool const changed = !controller->DraftChanges().empty();
 	if (changed && (!CanEdit() || !document.ApplyVisualEdit(revision, controller->DraftChanges(),
-															(!command_description.empty() ? command_description : mode == VideoVisualTool::Drag || mode == VideoVisualTool::Cross ? _("positioning")
-																											  : mode == VideoVisualTool::RectClip                                 ? _("Clip")
-																											  : mode == VideoVisualTool::RotateZ                                  ? _("Rotate Z")
-																											  : mode == VideoVisualTool::RotateXY                                 ? _("Rotate XY")
-																											  : mode == VideoVisualTool::Shear                                    ? _("shearing")
-																																												  : _("Scale"))))) {
+															(!command_description.empty() ? command_description : mode == VideoVisualTool::Drag || mode == VideoVisualTool::Cross        ? _("positioning")
+																											  : mode == VideoVisualTool::RectClip || mode == VideoVisualTool::VectorClip ? _("Clip")
+																											  : mode == VideoVisualTool::RotateZ                                         ? _("Rotate Z")
+																											  : mode == VideoVisualTool::RotateXY                                        ? _("Rotate XY")
+																											  : mode == VideoVisualTool::Shear                                           ? _("shearing")
+																																														 : _("Scale"))))) {
 		video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
 																  .visual_interaction_id = presentation.InteractionId(),
 																  .force_current_frame_render = true,
@@ -487,19 +503,44 @@ void VideoVisualTools::ResetShear(visual_shear::Axis axis) {
 	ExecuteDiscreteCommand(axis);
 }
 
+bool VideoVisualTools::CanSetVectorClipMode(visual_vector_clip::Mode value) const {
+	auto const& state = video.Snapshot();
+	return mode == VideoVisualTool::VectorClip && static_cast<int>(value) < visual_vector_clip::kModeCount &&
+		   !pending_discrete && controller && video.CanSetVisualTool() && state.subtitles_ready && !video.playback_active &&
+		   !video.IsDialogOpen() && CanEdit() && revision == document.Revision() &&
+		   generation == state.source_generation && frame_number == state.displayed_frame &&
+		   state.requested_frame == state.displayed_frame && presentation.Matches(displayed) &&
+		   SameViewport(CurrentViewport(), viewport);
+}
+
+void VideoVisualTools::SetVectorClipMode(visual_vector_clip::Mode value) {
+	Tick(false);
+	ExecuteDiscreteCommand(value);
+}
+
+visual_vector_clip::Mode VideoVisualTools::GetVectorClipMode() const {
+	return controller && mode == VideoVisualTool::VectorClip ? controller->VectorClipMode() : visual_vector_clip::Mode::Drag;
+}
+
 bool VideoVisualTools::CanDiscreteCommand(DiscreteCommand const& command) const {
+	if (auto const value = std::get_if<visual_vector_clip::Mode>(&command))
+		return CanSetVectorClipMode(*value);
 	return !pending_discrete && CanCommand() && (!presentation.IsActive() || nudging || nudge_final_pending) &&
 		   std::visit([this](auto axis) {
 			   if constexpr (std::is_same_v<decltype(axis), visual_tool_scale_policy::Axis>)
 				   return controller->CanNormalizeScale(axis);
-			   else
+			   else if constexpr (std::is_same_v<decltype(axis), visual_shear::Axis>)
 				   return controller->CanResetShear(axis);
+			   else
+				   return false;
 		   },
 					  command);
 }
 
 void VideoVisualTools::ExecuteDiscreteCommand(DiscreteCommand const& command) {
 	if (!CanDiscreteCommand(command))
+		return;
+	if (auto const value = std::get_if<visual_vector_clip::Mode>(&command); value && *value == controller->VectorClipMode())
 		return;
 	if (presentation.IsActive()) {
 		Finish();
@@ -514,9 +555,18 @@ void VideoVisualTools::ExecuteDiscreteCommand(DiscreteCommand const& command) {
 			command_description = _("scale normalization");
 			ApplyResult(controller->NormalizeScale(axis));
 		}
-		else {
+		else if constexpr (std::is_same_v<decltype(axis), visual_shear::Axis>) {
 			command_description = _("shear reset");
 			ApplyResult(controller->ResetShear(axis));
+		}
+		else {
+			auto const result = controller->SetVectorClipMode(axis);
+			if (result.geometry_changed) {
+				presentation.Reset();
+				displayed.reset();
+				Publish(CaptureSnapshot());
+			}
+			RefreshToolbar();
 		}
 	},
 			   command);
@@ -610,7 +660,7 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 			Finish();
 	}
 	auto const current = CurrentViewport();
-	if (controller && (current.video_position != viewport.video_position || current.video_size != viewport.video_size || current.script_size != viewport.script_size || current.layout_size != viewport.layout_size || current.canvas_size != viewport.canvas_size)) {
+	if (controller && !SameViewport(current, viewport)) {
 		pending_discrete.reset();
 		Finish();
 		viewport = current;
@@ -648,6 +698,8 @@ bool VideoVisualTools::CanEdit() const {
 }
 
 void VideoVisualTools::RefreshToolbar() {
+	if (mode == VideoVisualTool::VectorClip && controller)
+		vector_mode = controller->VectorClipMode();
 	for (std::size_t i = 0; i < video.panel.visual_tools.size(); ++i)
 		if (auto button = video.panel.visual_tools[i]) {
 			button->SetEnabled(true);
@@ -665,6 +717,14 @@ void VideoVisualTools::RefreshToolbar() {
 		if (auto button = video.panel.visual_normalize[i]) {
 			button->SetVisible(mode == VideoVisualTool::Scale);
 			button->SetEnabled(CanNormalizeScale(i == 0 ? visual_tool_scale_policy::Axis::X : visual_tool_scale_policy::Axis::Y));
+		}
+	if (auto *toolbar = video.panel.visual_vector_toolbar)
+		toolbar->SetVisible(mode == VideoVisualTool::VectorClip);
+	for (std::size_t i = 0; i < video.panel.visual_vector_modes.size(); ++i)
+		if (auto *button = video.panel.visual_vector_modes[i]) {
+			auto const value = static_cast<visual_vector_clip::Mode>(i);
+			button->SetEnabled(CanSetVectorClipMode(value));
+			button->SetSelected(mode == VideoVisualTool::VectorClip && GetVectorClipMode() == value);
 		}
 }
 

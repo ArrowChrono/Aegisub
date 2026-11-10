@@ -32,11 +32,12 @@ enum class VideoVisualTool { None,
 							 RotateXY,
 							 Scale,
 							 Cross,
-							 Shear };
+							 Shear,
+							 VectorClip };
 inline constexpr std::array VideoVisualToolbarModes{
 	VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RectClip,
 	VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale,
-	VideoVisualTool::Shear};
+	VideoVisualTool::Shear, VideoVisualTool::VectorClip};
 
 struct VideoVisualInteractionSnapshot {
 	bool controller_interacting = false;
@@ -45,7 +46,7 @@ struct VideoVisualInteractionSnapshot {
 };
 
 class VideoVisualTools final {
-	using DiscreteCommand = std::variant<visual_tool_scale_policy::Axis, visual_shear::Axis>;
+	using DiscreteCommand = std::variant<visual_tool_scale_policy::Axis, visual_shear::Axis, visual_vector_clip::Mode>;
 
 	VideoWindow& video;
 	SubtitleDocument& document;
@@ -57,6 +58,7 @@ class VideoVisualTools final {
 	VisualToolPresentation presentation;
 	visual_edit::Viewport viewport;
 	std::optional<visual_edit::PointerInput> cross_hover;
+	std::optional<visual_vector_clip::Mode> vector_mode;
 	int frame_number = -1;
 	std::shared_ptr<const VisualToolRenderSnapshot> displayed;
 	std::shared_ptr<const VisualToolRenderSnapshot> pending;
@@ -103,7 +105,7 @@ class VideoVisualTools final {
 	void RefreshToolbar();
 	[[nodiscard]] VideoVisualTool GetMode() const { return mode; }
 	[[nodiscard]] bool IsSelectionUpdate() const { return own_selection; }
-	[[nodiscard]] bool IsPresentationPending() const { return presentation.IsActive() || pending_discrete.has_value(); }
+	[[nodiscard]] bool IsPresentationPending() const { return presentation.IsActive() || pending_discrete.has_value() || (mode == VideoVisualTool::VectorClip && awaiting_draw); }
 	[[nodiscard]] VideoVisualInteractionSnapshot DebugInteractionSnapshot() const noexcept;
 	void Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args);
 	void Leave();
@@ -114,6 +116,9 @@ class VideoVisualTools final {
 	void NormalizeScale(visual_tool_scale_policy::Axis axis);
 	[[nodiscard]] bool CanResetShear(visual_shear::Axis axis) const;
 	void ResetShear(visual_shear::Axis axis);
+	[[nodiscard]] bool CanSetVectorClipMode(visual_vector_clip::Mode value) const;
+	void SetVectorClipMode(visual_vector_clip::Mode value);
+	[[nodiscard]] visual_vector_clip::Mode GetVectorClipMode() const;
 	void Finish();
 	void InvalidateViewport();
 	void SourceChanged();

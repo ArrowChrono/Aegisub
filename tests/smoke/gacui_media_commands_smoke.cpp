@@ -434,6 +434,13 @@ void DrainClose(GuiWindow& window) {
 		DispatchMessageW(&message);
 	Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Owned popup close exceeded its finite message bound");
 }
+void CalculateOwnedHostLayout(GuiWindow& host) {
+	auto *native = host.GetNativeWindow();
+	Require(native != nullptr, "Owned host layout requires its native window");
+	auto const client = native->GetClientSize();
+	host.GetBoundsComposition()->ForceCalculateSizeImmediately();
+	native->SetClientSize(client);
+}
 struct DocumentState {
 	int id, start, end;
 	std::string text;
@@ -2474,8 +2481,40 @@ void MediaSmoke::VideoOptionCommandGuards() {
 }
 void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled) {
 	Require(Clock::now() < deadline && control, "UI09 native target is missing or its total scenario deadline expired");
-	host.ForceCalculateSizeImmediately();
+	auto record_target = [&](char const *stage) {
+		if (!http)
+			return;
+		auto *composition = control->GetBoundsComposition();
+		auto const bounds = composition->GetGlobalBounds();
+		auto const client = host.GetClientSize();
+		auto *native = host.GetNativeWindow();
+		std::ofstream evidence("small-commands-click-targets.tsv", std::ios::app);
+		evidence << "phase=" << phase << "\tstage=" << stage
+				 << "\thost=" << reinterpret_cast<std::uintptr_t>(&host)
+				 << "\tcontrol=" << reinterpret_cast<std::uintptr_t>(control)
+				 << "\tcontrol_host=" << reinterpret_cast<std::uintptr_t>(control->GetRelatedControlHost())
+				 << "\tcomposition_host=" << reinterpret_cast<std::uintptr_t>(composition->GetRelatedControlHost())
+				 << "\tvisible=" << control->GetVisible() << "\tenabled=" << control->GetEnabled()
+				 << "\texpected_enabled=" << enabled << "\tx1=" << bounds.x1 << "\ty1=" << bounds.y1
+				 << "\tx2=" << bounds.x2 << "\ty2=" << bounds.y2 << "\tclient_width=" << client.x << "\tclient_height=" << client.y;
+		if (native) {
+			auto const first = native->Convert(Point(bounds.x1, bounds.y1)), last = native->Convert(Point(bounds.x2, bounds.y2));
+			auto const native_client = native->GetClientSize();
+			evidence << "\tnative_visible=" << native->IsVisible() << "\tnative_x1=" << first.x.value << "\tnative_y1=" << first.y.value
+					 << "\tnative_x2=" << last.x.value << "\tnative_y2=" << last.y.value
+					 << "\tnative_width=" << native_client.x.value << "\tnative_height=" << native_client.y.value;
+		}
+		evidence << '\n'
+				 << std::flush;
+		Require(static_cast<bool>(evidence), "Cannot retain the actual native click target state");
+	};
+	record_target("before-layout");
+	if (http)
+		CalculateOwnedHostLayout(host);
+	else
+		host.ForceCalculateSizeImmediately();
 	smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, deadline);
+	record_target("after-layout-tasks");
 	auto *composition = control->GetBoundsComposition();
 	auto const bounds = composition->GetGlobalBounds();
 	auto const client = host.GetClientSize();
@@ -5011,7 +5050,7 @@ vl::WString MediaSmoke::HttpRequest(vl::WString const& method, vl::WString const
 
 void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target, std::optional<Point> offset) {
 	smoke::RequireIsolatedKeyDesktop();
-	host.ForceCalculateSizeImmediately();
+	CalculateOwnedHostLayout(host);
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 	auto *native = host.GetNativeWindow();
 	Require(native && host.GetOpening() && native->IsVisible(), "HTTP input has no open actual host");
@@ -5367,7 +5406,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	map.emplace("video/tool/rotate/xy", agi::hotkey::Combo("GacUI", "video/tool/rotate/xy", "F10"));
 	map.emplace("video/tool/scale", agi::hotkey::Combo("GacUI", "video/tool/scale", "F9"));
 	hotkeys->SetHotkeyMap(map);
-	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear"})
+	for (auto const *name : {"video/tool/cross", "video/tool/drag", "video/tool/clip", "video/tool/rotate/z", "video/tool/rotate/xy", "video/tool/scale", "video/tool/shear", "video/tool/vector_clip"})
 		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled, "Visual command is missing or enabled without video");
 	OpenVideo(deadline);
 	WorkspaceLayout *layout = nullptr;
@@ -5388,12 +5427,13 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 					Commands().QueryCommand("video/tool/rotate/z").checked == (mode == VideoVisualTool::RotateZ) &&
 					Commands().QueryCommand("video/tool/rotate/xy").checked == (mode == VideoVisualTool::RotateXY) &&
 					Commands().QueryCommand("video/tool/scale").checked == (mode == VideoVisualTool::Scale) &&
-					Commands().QueryCommand("video/tool/shear").checked == (mode == VideoVisualTool::Shear) && Clock::now() < deadline,
+					Commands().QueryCommand("video/tool/shear").checked == (mode == VideoVisualTool::Shear) &&
+					Commands().QueryCommand("video/tool/vector_clip").checked == (mode == VideoVisualTool::VectorClip) && Clock::now() < deadline,
 				"Visual command radio query and actual rail disagree with their existing tool owner");
 	};
-	window->ForceCalculateSizeImmediately();
+	CalculateOwnedHostLayout(*window);
 	vl::vint previous_bottom = 0;
-	for (auto mode : {VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::RectClip, VideoVisualTool::Shear}) {
+	for (auto mode : {VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::RectClip, VideoVisualTool::VectorClip, VideoVisualTool::Shear}) {
 		auto const bounds = tool_button(mode)->GetBoundsComposition()->GetGlobalBounds();
 		Require(bounds.Height() > 0 && bounds.y1 >= previous_bottom, "The actual XML rail does not preserve the supported wx tool order");
 		previous_bottom = bounds.y2;
@@ -5451,7 +5491,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 		Require(Clock::now() < deadline, "Visual interaction exceeded the original total deadline");
 		queue.Flush();
 		smoke::FlushOwnedWindowTasks(*window, smoke::RequireIsolatedKeyDesktop, deadline);
-		window->ForceCalculateSizeImmediately();
+		CalculateOwnedHostLayout(*window);
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 	};
 	auto until = [&](auto predicate) {
@@ -5908,6 +5948,163 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	smoke::CaptureWindow(*shear_detached, "small-commands-shear-detached.bmp");
 	HttpCommand("video/detach");
 	Pass("SmallCommandsShearToolbarKeysAndResetsRespectHistoryFocusAndHosts");
+	auto const vector_baseline = LR"({\alpha&HFF&\pos(16,16)\iclip(3,m 16 16 l 160 16 b 200 16 220 64 160 96 m 200 20 l 240 20 240 80)}vector command)";
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	Key(L"!KeyPress:Ctrl+A");
+	Key(L"!KeyPress:Backspace");
+	Require(document.ActiveText().empty(), "Vector command setup did not clear the prior body before brace input");
+	HttpText(Editor().GetTextEditor(), vector_baseline);
+	Require(!Editor().HasDraft() && document.ActiveText() == FromGac(vector_baseline),
+			"Vector command fixture did not commit its exact scaled inverse multipart source");
+	HttpCommand("video/tool/cross");
+	command_done();
+	focus_video();
+	Require(hotkeys->ScanExact("Video", "J") == "video/tool/vector_clip", "The shipped J key does not select Vector Clip");
+	Key(L"!KeyPress:J");
+	verify(VideoVisualTool::VectorClip);
+	auto vector_ready = [&] {
+		until([&] {
+			auto& owner = Video().GetWindow();
+			CalculateOwnedHostLayout(owner);
+			smoke::FlushOwnedWindowTasks(owner, smoke::RequireIsolatedKeyDesktop, deadline);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			auto const area = display->GetGlobalBounds();
+			auto const surface = Video().DebugSurfaceSnapshot();
+			return display->GetRelatedControlHost() == &owner && area.Width() > 0 && area.Height() > 0 &&
+				   surface.logical_width == area.Width() && surface.logical_height == area.Height() &&
+				   Video().IsCurrentFrameDrawn() && !Video().DebugVisualInteractionPending() &&
+				   surface.drawn_revision == surface.upload_revision && surface.drawn_visual_tool_snapshot &&
+				   Video().CanSetVisualVectorClipMode(aegisub::visual_vector_clip::Mode::Drag);
+		});
+	};
+	vector_ready();
+	Require(Video().GetVisualVectorClipMode() == aegisub::visual_vector_clip::Mode::Drag &&
+				std::string_view(Video().VisualToolKeyboardContext()) == "Visual Vector Clip" && !display->GetAssociatedCursor(),
+			"Vector tool did not select Drag, its own key context and ordinary cursor");
+	auto const vector_state = State();
+	auto const vector_revision = document.CommittedRevision();
+	std::array<char const *, 9> const vector_suffixes{
+		"drag", "line", "bicubic", "convert", "insert", "remove", "freehand", "freehand_smooth", "move"};
+	std::array<int, 9> const vector_order{0, 1, 8, 2, 3, 4, 5, 6, 7};
+	auto vector_keys = hotkeys->GetHotkeyMap();
+	for (std::size_t i = 0; i < vector_suffixes.size(); ++i) {
+		auto const name = std::string("video/tool/vector_clip/") + vector_suffixes[i];
+		vector_keys.emplace(name, agi::hotkey::Combo("Visual Vector Clip", name, "Ctrl-" + std::to_string(i + 1)));
+	}
+	hotkeys->SetHotkeyMap(vector_keys);
+	std::ofstream vector_commands("small-commands-vector-commands.tsv");
+	vector_commands << "expected\tindex\texists\tenabled\tchecked\tselected\tpending\tcan_set\tblocked\tdrawn\tupload\n";
+	auto verify_vector_mode = [&](int expected) {
+		Require(Video().GetVisualVectorClipMode() == static_cast<aegisub::visual_vector_clip::Mode>(expected),
+				"Vector submode did not reach its requested controller identity");
+		for (std::size_t i = 0; i < vector_suffixes.size(); ++i) {
+			auto const name = std::string("video/tool/vector_clip/") + vector_suffixes[i];
+			auto const query = Commands().QueryCommand(name);
+			auto const surface = Video().DebugSurfaceSnapshot();
+			vector_commands << expected << '\t' << i << '\t' << query.exists << '\t' << query.enabled << '\t' << query.checked << '\t'
+							<< (panel.visual_vector_modes[i] && panel.visual_vector_modes[i]->GetSelected()) << '\t'
+							<< Video().DebugVisualInteractionPending() << '\t'
+							<< Video().CanSetVisualVectorClipMode(static_cast<aegisub::visual_vector_clip::Mode>(i)) << '\t'
+							<< Editor().CommandsBlocked() << '\t' << surface.drawn_revision << '\t' << surface.upload_revision << '\n' << std::flush;
+			Require(static_cast<bool>(vector_commands), "Cannot retain actual Vector command and button states");
+			Require(query.exists && query.enabled && query.checked == std::cmp_equal(i, expected) &&
+						panel.visual_vector_modes[i] && panel.visual_vector_modes[i]->GetSelected() == query.checked,
+					"Vector submode command and actual button radio states disagree");
+		}
+		Require(State() == vector_state && document.CommittedRevision() == vector_revision &&
+					document.ActiveText() == FromGac(vector_baseline) && !Editor().HasDraft(),
+				"Selection-only Vector submode changes rewrote source bytes, selection, history or editor draft");
+	};
+	auto verify_vector_layout = [&](GuiWindow& owner) {
+		CalculateOwnedHostLayout(owner);
+		Require(panel.visual_vector_toolbar && panel.visual_vector_toolbar->GetVisible(),
+				"Vector subtoolbar is absent from its actual host");
+		vl::vint last_bottom = -1;
+		vl::vint column_left = -1;
+		for (auto index : vector_order) {
+			auto *button = panel.visual_vector_modes[index];
+			Require(button && button->GetVisible() && button->GetEnabled(), "A Vector subtool is hidden or disabled");
+			auto *composition = button->GetBoundsComposition();
+			Require(composition->GetRelatedControlHost() == &owner, "Vector subtool belongs to a stale native host");
+			auto const area = composition->GetGlobalBounds();
+			Require(area.Width() > 0 && area.Height() > 0 && area.y1 >= last_bottom &&
+						(column_left < 0 || area.x1 == column_left),
+					"Vector subtools do not retain the migrated vertical ordering and grouping");
+			last_bottom = area.y2;
+			column_left = area.x1;
+			for (auto point : {Point(area.x1, area.y1), Point(area.x2 - 1, area.y2 - 1)}) {
+				auto const native_point = owner.GetNativeWindow()->Convert(point);
+				auto const client = owner.GetNativeWindow()->GetClientSize();
+				Require(native_point.x.value >= 0 && native_point.y.value >= 0 &&
+							native_point.x.value < client.x.value && native_point.y.value < client.y.value,
+						"Vector subtool is outside its native client");
+				for (auto *ancestor = composition->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
+					auto const bounds = ancestor->GetGlobalBounds();
+					Require(point.x >= bounds.x1 && point.x < bounds.x2 && point.y >= bounds.y1 && point.y < bounds.y2,
+							"Vector subtool is clipped by its actual ancestor");
+				}
+			}
+		}
+	};
+	verify_vector_layout(*window);
+	for (auto index : vector_order) {
+		HelpClick(*window, panel.visual_vector_modes[index], deadline);
+		vector_ready();
+		verify_vector_mode(index);
+	}
+	HelpClick(*window, panel.visual_vector_modes[0], deadline);
+	vector_ready();
+	focus_video();
+	for (int index = 0; index < 9; ++index) {
+		auto const key = L"!KeyPress:Ctrl+" + std::to_wstring(index + 1);
+		HttpInput(*window, vl::WString(key.c_str()));
+		vector_ready();
+		verify_vector_mode(index);
+	}
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	Key(L"!KeyPress:Ctrl+1");
+	vector_ready();
+	verify_vector_mode(8);
+	EditorLeaf("edit/line/paste/over");
+	modal = Editor().GetPasteOverDialog();
+	Require(modal && modal->IsOpen(), "Vector command modal fixture did not open");
+	for (auto suffix : vector_suffixes) {
+		auto const name = std::string("video/tool/vector_clip/") + suffix;
+		Require(!Commands().QueryCommand(name).enabled && Commands().Execute(name),
+				"Vector submode command escaped modal ownership");
+	}
+	Require(Video().GetVisualVectorClipMode() == aegisub::visual_vector_clip::Mode::Move &&
+				document.ActiveText() == FromGac(vector_baseline) && document.CommittedRevision() == vector_revision,
+			"Blocked modal Vector commands changed submode or source");
+	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
+	DrainClose(*modal->GetWindow());
+	queue.Flush();
+	HttpCommand("video/detach");
+	auto *vector_detached = workspace->GetDetachedVideoWindow();
+	Require(vector_detached && vector_detached->GetOpening(), "Vector toolbar did not acquire a detached owner");
+	vector_ready();
+	verify_vector_layout(*vector_detached);
+	HelpClick(*vector_detached, panel.visual_vector_modes[0], deadline);
+	vector_ready();
+	HttpInput(*vector_detached, L"!LeftClick:", display, Point(24, 24));
+	vector_ready();
+	Require(vector_detached->GetGraphicsHost()->GetFocusedComposition() == display &&
+				std::string_view(Video().VisualToolKeyboardContext()) == "Visual Vector Clip",
+			"Detached Vector keys do not use their actual focused display");
+	HttpInput(*vector_detached, L"!KeyPress:Ctrl+5");
+	vector_ready();
+	verify_vector_mode(4);
+	HelpClick(*vector_detached, panel.visual_vector_modes[3], deadline);
+	vector_ready();
+	verify_vector_mode(3);
+	smoke::CaptureWindow(*vector_detached, "small-commands-vector-detached.bmp");
+	HttpCommand("video/detach");
+	vector_ready();
+	verify_vector_layout(*window);
+	verify_vector_mode(3);
+	smoke::CaptureWindow(*window, "small-commands-vector-toolbar.bmp");
+	record_command("vector-toolbar-submodes-and-detached");
+	Pass("SmallCommandsVectorToolbarSubmodesKeysAndHostsPreserveSource");
 	smoke::CaptureWindow(*window, "small-commands-visual.bmp");
 	Require(Clock::now() < deadline, "Visual artifact exceeded the original total deadline");
 	Pass("SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce");

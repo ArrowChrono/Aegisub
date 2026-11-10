@@ -25,6 +25,11 @@ Static Shear 已完成共享准入、几何／绘制和 Gac 消费者接入，�
 逐行拖动／Nudge、两轴 Reset 及两项步长设置。完整范围、wx 行为保持与
 新的性能配对见 [Shear 移植记录](gacui-visual-shear.md)。
 
+2026-11-10 Vector Clip 的九个子模式已接通，子工具栏保持纵排及既有分组。
+共享实现同步 exp `27e9814ba`，前置共享修复为 exp `c51ecbd3c`／Gac
+`3c50f747c`。完整范围、分数坐标限制、失败记录与验收见
+[Vector Clip 移植记录](gacui-visual-vector-clip.md)。
+
 当前能力以[宿主模式](../src/ui/gacui/video_visual_tools.h)、
 [命令绑定](../src/ui/gacui/workspace_media_commands.cpp)和
 [共享 controller](../src/visual_edit_controller.cpp)为准。旧迁移台账和 roadmap
@@ -40,18 +45,18 @@ Static Shear 已完成共享准入、几何／绘制和 Gac 消费者接入，�
 | Scale | X/Y 缩放、Shift 约束、Ctrl 吸附、Alt 比例锁定；Nudge／Alt 大步长和逐行保持比例的 X/Y Normalize 子工具 |
 | Cross／Standard | 全画布十字准线、坐标文字、Shift 镜像标签、双击批量定位；坐标字号 6–72；实际消费和有界 wx 渲染成本配对已验证 |
 | Static Shear | `fax`／`fay` 手柄、逐行增量拖动、普通／大步长 Nudge、X/Y Reset；整组选中源行静态准入，Nudge→Reset 实际 Final 交接，普通／大步长设置 |
+| Vector Clip | 九个子模式、纵排子工具栏、控制点／框选、逐行 inverse、scale、多轮廓、无 clip 创建、精确 no-op／历史；Final 后切换及源身份失效，docked／detached 命令与自定义快捷键 |
 
 这些模式通过真实 Gac 输入、共享 controller、不可变绘制快照、预览和文档提交接通。
 None 保留为程序化关闭态；Standard 按钮明确映射 Cross。按
-[wx 的九个主模式](../src/command/vis_tool.cpp)计数，实际接通 **7/9**；
-若加入独立 Motion Track 对话框／ROI 工具，为 **7/10**。该数量不是工作量完成百分比，
+[wx 的九个主模式](../src/command/vis_tool.cpp)计数，实际接通 **8/9**；
+若加入独立 Motion Track 对话框／ROI 工具，为 **8/10**。该数量不是工作量完成百分比，
 也不表示已接通工具的所有子命令都已对等。
 
 ## 尚未移植与已有工具的缺项
 
 | 能力 | 缺口 | 可复用基础／前置边界 |
 |---|---|---|
-| Vector Clip | 控制点拖动、直线、移动点、贝塞尔、转换、插入、删除、自由绘制、平滑自由绘制九个子模式 | 复用既有 spline／路径算法；明确控制点、命中和提交所有权，覆盖 inverse／缩放路径 |
 | Measure：Segment | 测量辅助线、选择、删除、标签和交互生命周期 | 复用 guide 数据与规则；Measure 独立事件实现不能机械套用 generic tool 的边界处理 |
 | Measure：PerspectiveQuad | 四角编辑、Fit／Best Fit、fax/frz-only、Apply、重置及目标选择 | 复用 `perspective_*` 求解器；Rotate XY 不等于四角透视拟合／应用 |
 | Motion Track | 对话框、ROI、任务状态、取消和结果应用的 Gac 接入 | 跟踪算法／session 已存在；宿主 UI、异步发布与单次历史仍需移植 |
@@ -78,7 +83,7 @@ wx 保留原有文字实现。Cross 和 Shear 已有实际消费者；Measure �
 |---|---|---|
 | 1. 已有工具对等 | 已交付 Z／XY／Scale Nudge、Normalize、六项步长设置；剩余 detached 键盘组合 | 已验证 docked 默认键、正文焦点、modal、连续输入、no-op、Undo/Redo；Gac 以 500 ms 草稿批次提交，数值 no-op 保留原文，和 wx live canonicalization 的差异见验收记录 |
 | 2. 文字与轻量工具 | 文字基础、Cross、Static Shear／Reset 和两项 Shear 步长设置已完成 | 逐行增量、静态准入、Final／Reset 交接、设置消费者及新的 wx 配对验证已通过；不延伸到 Measure |
-| 3. 向量裁剪 | 先冻结九种模式的共同路径表示，再按完整可用子集逐批接入 | 曲线／控制点编辑、逆裁剪、路径 scale、复杂选择与历史验证；每批标明未交付子模式 |
+| 3. 向量裁剪 | 九种模式、共享路径表示和两宿主消费者已交付 | 已覆盖曲线／控制点、inverse／scale、隐藏源行、历史、Final 与宿主切换；分数 viewport 下既有 float→整数截断限制保留，详见验收记录 |
 | 4. Measure 与 Perspective | 先 Segment／guide 生命周期，再四角求解、Fit／Best Fit 和 Apply | 区分临时 guide 与字幕改写；退化几何、失败求解、取消／失捕获、批量目标和精确历史有独立断言 |
 | 5. Geometry Linking | 在被链接工具的编辑语义稳定后接入跨工具规则 | 每个受支持编辑组合只应用一次变换；未选中行、无关 tags、clip／move 时间及 no-op 不被误改 |
 | 6. Motion Track | 复用共享 session／后端，接入 ROI、进度、取消及应用 | 重绑／退出取消作业，结果按 source/generation/revision/目标准入；预览和最终应用不重复提交 |

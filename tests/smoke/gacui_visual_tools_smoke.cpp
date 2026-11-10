@@ -15,6 +15,7 @@
 #include "ui/gacui/video_window.h"
 #include "visual_tool_drag_snapshot.h"
 #include "visual_tool_shear_shared.h"
+#include "visual_tool_vector_clip_shared.h"
 #include "video_overlay_draw_context.h"
 #include "video_overlay_text_win.h"
 
@@ -71,6 +72,10 @@ std::string Describe(std::exception_ptr const& error) {
 	}
 	catch (std::exception const& failure) {
 		return failure.what();
+	}
+	catch (vl::Error const& failure) {
+		auto const bytes = vl::wtou8(vl::WString(failure.Description()));
+		return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
 	}
 	catch (...) {
 		return "Unexpected non-standard visual-tools smoke exception";
@@ -417,6 +422,72 @@ class ShearDrawWitness final : public VideoOverlayDrawContext {
 	void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) override {
 		labels.push_back({.text = text, .x = x, .y = y, .style = style, .extent = renderer.MeasureText(text, style)});
 	}
+};
+
+class VectorClipDrawWitness final : public VideoOverlayDrawContext {
+	agi::Color fill;
+	float fill_alpha = 0;
+
+	public:
+	struct Handle {
+		Vector2D position;
+		agi::Color colour;
+		bool square;
+	};
+	struct Polygon {
+		std::vector<float> points;
+		std::vector<int> starts, counts;
+		Vector2D origin, size;
+		bool inverted;
+		agi::Color fill;
+		float alpha;
+	};
+	std::vector<Handle> handles;
+	std::vector<Polygon> polygons;
+	std::vector<Vector2D> insert_markers;
+	std::size_t segments = 0;
+	void SetLineColour(agi::Color const&, float, int) override {}
+	void SetFillColour(agi::Color const& value, float alpha) override {
+		fill = value;
+		fill_alpha = alpha;
+	}
+	void SetInvert() override { throw std::runtime_error("Vector Clip unexpectedly enabled line inversion"); }
+	void ClearInvert() override {}
+	void DrawLine(Vector2D first, Vector2D second) override {
+		Require(std::isfinite(first.X()) && std::isfinite(first.Y()) && std::isfinite(second.X()) && std::isfinite(second.Y()),
+				"Vector Clip emitted a nonfinite line");
+		++segments;
+	}
+	void DrawLines(size_t dimensions, float const *points, size_t count) override {
+		Require(dimensions == 2 && points && count % 2 == 0, "Vector Clip emitted an invalid line batch");
+		for (size_t i = 0; i < count; i += 2)
+			DrawLine({points[i * 2], points[i * 2 + 1]}, {points[i * 2 + 2], points[i * 2 + 3]});
+	}
+	void DrawLineStrip(Vector2D const *points, size_t count) override {
+		for (size_t i = 1; i < count; ++i) DrawLine(points[i - 1], points[i]);
+	}
+	void DrawRectangle(Vector2D first, Vector2D second) override {
+		Require(second - first == Vector2D(6, 6), "Vector Clip control handle lost its independent six-unit square");
+		handles.push_back({.position = (first + second) / 2, .colour = fill, .square = true});
+	}
+	void DrawCircle(Vector2D center, float radius) override {
+		Require(radius == 3 || radius == 4, "Vector Clip emitted an unexpected circle size");
+		if (radius == 3)
+			handles.push_back({.position = center, .colour = fill, .square = false});
+		else
+			insert_markers.push_back(center);
+	}
+	void DrawPolygon(Vector2D const *, size_t) override { throw std::runtime_error("Vector Clip lost its multipolygon batch"); }
+	void DrawMultiPolygon(std::vector<float> const& points, std::vector<int> const& starts, std::vector<int> const& counts,
+						  Vector2D origin, Vector2D size, bool inverted) override {
+		Require(points.size() % 2 == 0 && starts.size() == counts.size() &&
+					std::ranges::all_of(points, [](float value) { return std::isfinite(value); }),
+				"Vector Clip emitted invalid tessellation or subpath ranges");
+		polygons.push_back({.points = points, .starts = starts, .counts = counts, .origin = origin, .size = size, .inverted = inverted, .fill = fill, .alpha = fill_alpha});
+	}
+	void DrawTriangle(Vector2D, Vector2D, Vector2D) override { throw std::runtime_error("Vector Clip emitted an unexpected triangle"); }
+	VideoOverlayTextExtent MeasureText(std::string const&, VideoOverlayTextStyle const&) override { return {}; }
+	void DrawText(std::string const&, int, int, VideoOverlayTextStyle const&) override {}
 };
 
 struct SubtitleActivation {
@@ -1896,6 +1967,566 @@ class Smoke final {
 		Require(static_cast<bool>(evidence), "Could not retain discrete-command source and history evidence");
 		Pass("VisualToolsNativeDiscreteCommandsRejectOwnerGateAndUnsupportedModes");
 		Pass("VisualToolsNativeNudgeNormalizeAndPressRespectFinalHistoryBoundaries");
+		Reset();
+	}
+	void VectorClipWorkflow() {
+		using Mode = visual_vector_clip::Mode;
+		auto *native = window->GetNativeWindow();
+		auto *display = video->GetDisplayComposition();
+		auto const original_client = native->GetClientSize();
+		auto const original_alignment = display->GetAlignmentToParent();
+		auto restore = agi::make_scope_exit([&] {
+			video->SetStateChangedCallback({});
+			video->SetVisualTool(VideoVisualTool::None);
+			display->SetAlignmentToParent(original_alignment);
+			native->SetClientSize(original_client);
+		});
+		bool exact_gesture_viewport = false;
+		double gesture_zoom = 2;
+		std::string const polygon = "m 40 40 l 240 40 240 120 40 120 m 360 80 l 520 80 520 240 360 240 ";
+		std::string const curved = "m 40 40 l 240 40 b 260 40 280 80 240 120 l 40 120 m 360 80 l 520 80 520 240 360 240 ";
+		std::ofstream evidence("visual-tools-vector.tsv");
+		evidence << "case\trow\trevision\tcommitted\tmode\ttext\n";
+		auto done = [&] {
+			Until([&] { return video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending(); },
+				  "Vector Clip did not finish its actual Final presentation");
+		};
+		auto ready = [&](bool has_snapshot = true) {
+			Until([&] {
+				auto const surface = video->DebugSurfaceSnapshot();
+				return video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending() &&
+					   surface.drawn_revision == surface.upload_revision && static_cast<bool>(surface.drawn_visual_tool_snapshot) == has_snapshot;
+			},
+				  "Vector Clip did not publish its matching actually drawn snapshot");
+		};
+		auto read = [&] {
+			auto const surface = video->DebugSurfaceSnapshot();
+			Require(video->IsCurrentFrameDrawn() && surface.drawn_revision == surface.upload_revision && surface.drawn_visual_tool_snapshot &&
+						surface.drawn_frame_number == video->Snapshot().displayed_frame,
+					"Vector Clip witness was not taken from the actual completed frame");
+			VectorClipDrawWitness result;
+			surface.drawn_visual_tool_snapshot->Draw(result);
+			return result;
+		};
+		auto load = [&](std::string const& path, bool inverse = true, bool active_selected = false, bool editable_path = true) {
+			video->SetVisualTool(VideoVisualTool::None);
+			WriteScenarioFixture("visual-tools-vector.ass",
+								 R"(Dialogue: 0,0:00:00.00,0:00:02.00,Default,Anchor,1,2,3,active,{\pos(25,150)\bord2\)" +
+									 std::string(inverse ? "iclip" : "clip") + "(2," + path + ")}anchor Ω\n"
+																							  "Dialogue: 1,0:00:00.00,0:00:02.00,Default,Hidden,4,5,6,hidden,{\\pos(60,150)\\clip(m 2 3 l 14 3 14 15)\\i1}hidden café\n"
+																							  "Comment: 2,0:00:03.00,0:00:04.00,Default,Off frame,7,8,9,comment,{\\move(70,100,90,110,100,900)\\iclip(10,15,290,165)\\bord3}comment\n"
+																							  "Dialogue: 3,0:00:00.00,0:00:02.00,Default,Sentinel,10,11,12,sentinel,{\\pos(220,150)\\clip(1,2,30,40)}unchanged\n");
+			auto const accepted = video->DebugAcceptedFrameCount();
+			document.Load("visual-tools-vector.ass");
+			document.ApplyAutomationSelection({0, 1, 2}, 0);
+			Require(document.ApplyFold(SubtitleFoldAction::Create), "Vector Clip fixture could not fold the selected source rows");
+			document.ApplyAutomationSelection(active_selected ? std::vector<int>{0, 1, 2} : std::vector<int>{1, 2}, 0);
+			video->Seek(0);
+			Settled(accepted);
+			video->ExecuteContextCommand("video/pan_reset");
+			Require(video->SetZoom(gesture_zoom), "Vector Clip rejected the explicit native viewport");
+			video->SetVisualTool(VideoVisualTool::VectorClip);
+			ready(editable_path);
+			if (exact_gesture_viewport) {
+				auto const surface = video->DebugSurfaceSnapshot();
+				float const sx = static_cast<float>(surface.logical_width) / surface.width;
+				float const sy = static_cast<float>(surface.logical_height) / surface.height;
+				Vector2D const origin(surface.viewport.x * sx, (surface.height - surface.viewport.y - surface.viewport.height) * sy);
+				Vector2D const extent(surface.viewport.width * sx, surface.viewport.height * sy);
+				auto const bounds = display->GetGlobalBounds();
+				Point const absolute_origin(bounds.x1 + static_cast<vl::vint>(origin.X()), bounds.y1 + static_cast<vl::vint>(origin.Y()));
+				evidence << "gesture_viewport\t" << surface.logical_width << '\t' << surface.logical_height << '\t' << surface.width << '\t' << surface.height
+						 << '\t' << origin.X() << ',' << origin.Y() << '\t' << extent.X() << ',' << extent.Y()
+						 << '\t' << absolute_origin.x << ',' << absolute_origin.y << '\n'
+						 << std::flush;
+				Require(extent == Vector2D(640, 360) && origin.X() == std::floor(origin.X()) && origin.Y() == std::floor(origin.Y()) &&
+							absolute_origin.x % 4 == 0 && absolute_origin.y % 4 == 0,
+						"Vector literal ASS fixture requires a two-unit logical scale and a native-representable absolute viewport origin");
+			}
+			Require(document.ActiveRow() == 0 && document.SourceToDisplayRow(1) < 0 && document.SourceToDisplayRow(2) < 0 &&
+						!video->GetDisplayComposition()->GetAssociatedCursor(),
+					"Vector Clip lost hidden sources, its independent active anchor, or the ordinary cursor");
+		};
+		auto set_mode = [&](Mode mode) {
+			Require(video->CanSetVisualVectorClipMode(mode), "An idle Vector Clip submode was unavailable");
+			video->SetVisualVectorClipMode(mode);
+			ready();
+			Require(video->GetVisualVectorClipMode() == mode, "Vector Clip published the wrong requested submode");
+		};
+		auto local = [&](double x, double y) {
+			auto const surface = video->DebugSurfaceSnapshot();
+			return Vector2D(static_cast<float>((surface.viewport.x + x * surface.viewport.width / 320.0) * surface.logical_width / surface.width),
+							static_cast<float>((surface.height - surface.viewport.y - surface.viewport.height + y * surface.viewport.height / 180.0) * surface.logical_height / surface.height));
+		};
+		auto hover = [&](double x, double y, bool handle) {
+			Mouse(L"!MouseMove:", PointAt(x, y));
+			Until([&] {
+				auto const surface = video->DebugSurfaceSnapshot();
+				return video->IsCurrentFrameDrawn() && surface.drawn_revision == surface.upload_revision &&
+					   (!handle || (surface.drawn_visual_tool_snapshot &&
+									surface.drawn_visual_tool_snapshot->HitTest(Vector2D(static_cast<float>(delivered_pointer.x), static_cast<float>(delivered_pointer.y)))));
+			},
+				  "Vector Clip hover did not reach the actual admitted handle or background snapshot");
+		};
+		auto click = [&](double x, double y, bool handle = false, wchar_t const *modifiers = L"") {
+			hover(x, y, handle);
+			Mouse(L"!LeftDown:", PointAt(x, y), modifiers);
+			Mouse(L"!LeftUp:", PointAt(x, y), modifiers);
+			done();
+		};
+		auto drag = [&](double x1, double y1, double x2, double y2, bool handle, wchar_t const *modifiers = L"") {
+			hover(x1, y1, handle);
+			Mouse(L"!LeftDown:", PointAt(x1, y1), modifiers);
+			Require(video->DebugVisualInteractionSnapshot().controller_interacting && window->GetNativeWindow()->IsCapturing(),
+					"Vector Clip native press did not acquire its controller and actual host capture");
+			Mouse(L"!MouseMove:", PointAt(x2, y2), modifiers);
+			Mouse(L"!LeftUp:", PointAt(x2, y2), modifiers);
+			done();
+			Require(!window->GetNativeWindow()->IsCapturing(), "Vector Clip release retained native capture");
+		};
+		auto changed = [&](std::vector<std::string> source, std::string const& path, std::vector<int> const& selection) {
+			Require(!path.empty() && path.back() == ' ', "The independent Vector path oracle must retain its codec separator");
+			auto const parameter = path.substr(0, path.size() - 1);
+			for (int row : selection) {
+				std::regex const expression(R"(\\i?clip\([^)]*\))");
+				auto& text = source.at(row);
+				Require(std::distance(std::sregex_iterator(text.begin(), text.end(), expression), std::sregex_iterator()) == 1,
+						"Vector Clip independent ASS oracle requires exactly one original clip");
+				bool const inverse = text.find("\\iclip(") != std::string::npos;
+				text = std::regex_replace(text, expression, "");
+				text.insert(text.find('}'), std::string(inverse ? "\\iclip(2," : "\\clip(2,") + parameter + ")");
+			}
+			return source;
+		};
+		auto record = [&](char const *name) {
+			int row = 0;
+			for (auto const& text : Texts(document))
+				evidence << name << '\t' << row++ << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\t'
+						 << static_cast<int>(video->GetVisualVectorClipMode()) << '\t' << text << '\n';
+			evidence.flush();
+			Require(static_cast<bool>(evidence), "Cannot retain exact Vector Clip document and history evidence");
+		};
+		auto history = [&](std::vector<std::string> const& source, std::vector<std::string> const& expected, std::uint64_t revision, char const *name,
+						   std::vector<int> const& selection = std::vector<int>{1, 2}) {
+			record(name);
+			std::ofstream operands(std::string(name) + "-history.tsv");
+			operands << "revision\t" << document.Revision() << "\texpected\t" << revision + 1
+					 << "\nactive\t" << document.ActiveRow() << "\ncontrol_capture\t" << window->GetNativeWindow()->IsCapturing() << "\nselected";
+			for (int row : document.SelectedRows()) operands << '\t' << row;
+			operands << "\nexpected_selected";
+			for (int row : selection) operands << '\t' << row;
+			auto const actual = Texts(document);
+			for (std::size_t row = 0; row < expected.size(); ++row)
+				operands << "\nexpected\t" << row << '\t' << expected[row];
+			for (std::size_t row = 0; row < actual.size(); ++row)
+				operands << "\nactual\t" << row << '\t' << actual[row];
+			operands << '\n'
+					 << std::flush;
+			Require(static_cast<bool>(operands), "Cannot retain exact Vector Clip history operands");
+			Require(Texts(document) == expected && document.Revision() == revision + 1 && document.SelectedRows() == selection &&
+						document.ActiveRow() == 0 && !window->GetNativeWindow()->IsCapturing(),
+					"Vector Clip changed unrelated bytes, source selection, inverse choice, or its one-transaction boundary");
+			auto accepted = video->DebugAcceptedFrameCount();
+			Require(document.Undo() && Texts(document) == source, "Vector Clip Undo did not restore all original row bytes");
+			Settled(accepted);
+			accepted = video->DebugAcceptedFrameCount();
+			Require(document.Redo() && Texts(document) == expected, "Vector Clip Redo did not restore its complete exact edit");
+			Settled(accepted);
+			document.SaveAs(std::string(name) + ".ass");
+			SubtitleDocument reopened;
+			reopened.Load(std::string(name) + ".ass");
+			Require(Texts(reopened) == expected, "Vector Clip saved result did not reopen with exact ASS bytes");
+		};
+		for (bool inverse : {false, true}) {
+			load(curved, inverse);
+			set_mode(Mode::Drag);
+			auto const drawn = read();
+			auto const surface = video->DebugSurfaceSnapshot();
+			Require(drawn.polygons.size() == 1 && drawn.polygons[0].starts.size() == 2 && drawn.handles.size() == 10 &&
+						drawn.polygons[0].inverted == !inverse && drawn.polygons[0].fill == agi::Color(0, 0, 0) &&
+						drawn.polygons[0].alpha == static_cast<float>(OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble()),
+					"Scaled multi-subpath Vector Clip lost its single shade batch, independent contours, or inverse direction");
+			std::array<std::array<double, 2>, 10> const positions{{{20, 20}, {120, 20}, {130, 20}, {140, 40}, {120, 60}, {20, 60}, {180, 40}, {260, 40}, {260, 120}, {180, 120}}};
+			for (std::size_t i = 0; i < positions.size(); ++i) {
+				Require((drawn.handles[i].position - local(positions[i][0], positions[i][1])).Len() < .001f &&
+							drawn.handles[i].square == (i == 2 || i == 3),
+						"Scaled Vector Clip controls differ from independent literal coordinates or shapes");
+			}
+			auto const overlay = video->CaptureRgba();
+			CaptureWindow(*window, inverse ? "visual-tools-vector-inverse.bmp" : "visual-tools-vector-normal.bmp");
+			video->SetVisualTool(VideoVisualTool::None);
+			Tick();
+			auto const plain = video->CaptureRgba();
+			Require(overlay.size() == plain.size() && overlay.size() == static_cast<std::size_t>(surface.width) * surface.height * 4,
+					"Vector Clip pixel evidence lost its actual framebuffer dimensions");
+			std::ofstream samples(inverse ? "visual-tools-vector-inverse-pixels.tsv" : "visual-tools-vector-normal-pixels.tsv");
+			samples << "script_x\tscript_y\tpixel_x\tpixel_y\tshaded\tplain_r\tplain_g\tplain_b\tplain_a\toverlay_r\toverlay_g\toverlay_b\toverlay_a"
+					   "\tlogical_width\tlogical_height\tframe_width\tframe_height\tviewport_x\tviewport_y\tviewport_width\tviewport_height\n";
+			auto pixel = [&](double x, double y) {
+				auto const p = local(x, y);
+				int const px = static_cast<int>(std::lround(p.X() * surface.width / surface.logical_width));
+				int const py = static_cast<int>(std::lround(p.Y() * surface.height / surface.logical_height));
+				return (static_cast<std::size_t>(py) * surface.width + px) * 4;
+			};
+			for (auto const position : {std::array<double, 2>{60, 35}, std::array<double, 2>{220, 80}, std::array<double, 2>{160, 145}}) {
+				auto const offset = pixel(position[0], position[1]);
+				bool const inside = position[0] != 160;
+				bool const shaded = inverse ? inside : !inside;
+				samples << position[0] << '\t' << position[1] << '\t' << (offset / 4) % surface.width << '\t'
+						<< (offset / 4) / surface.width << '\t' << shaded;
+				for (int channel = 0; channel < 4; ++channel) samples << '\t' << static_cast<int>(plain[offset + channel]);
+				for (int channel = 0; channel < 4; ++channel) samples << '\t' << static_cast<int>(overlay[offset + channel]);
+				samples << '\t' << surface.logical_width << '\t' << surface.logical_height << '\t' << surface.width << '\t' << surface.height
+						<< '\t' << surface.viewport.x << '\t' << surface.viewport.y << '\t' << surface.viewport.width << '\t' << surface.viewport.height << '\n'
+						<< std::flush;
+				Require(static_cast<bool>(samples), "Cannot retain independent Vector Clip pixel operands");
+				for (int channel = 0; channel < 3; ++channel)
+					Require(shaded ? overlay[offset + channel] < plain[offset + channel] : overlay[offset + channel] == plain[offset + channel],
+							"Actual Vector Clip native pixels shade the wrong independent contour region");
+			}
+			for (auto const& handle : drawn.handles) {
+				int const px = static_cast<int>(std::lround(handle.position.X() * surface.width / surface.logical_width));
+				int const py = static_cast<int>(std::lround(handle.position.Y() * surface.height / surface.logical_height));
+				std::size_t coloured = 0;
+				for (int y = py - 4; y <= py + 4; ++y)
+					for (int x = px - 4; x <= px + 4; ++x) {
+						auto const offset = (static_cast<std::size_t>(y) * surface.width + x) * 4;
+						if (overlay[offset] != overlay[offset + 1] || overlay[offset + 1] != overlay[offset + 2]) ++coloured;
+					}
+				Require(coloured > 2, "A Vector Clip control has no independently observed native colour pixels");
+			}
+		}
+		Pass("VisualToolsNativeVectorClipDrawsScaledInverseContoursAndHandlePixels");
+		auto const fractional_surface = video->DebugSurfaceSnapshot();
+		auto const scale_reference = native->Convert(Size(9600, 9600));
+		double const native_scale_x = scale_reference.x.value / 9600.0, native_scale_y = scale_reference.y.value / 9600.0;
+		Require(native_scale_x == 1.25 && native_scale_y == 1.25, "The exact Vector gesture fixture requires its declared 125-percent native host");
+		auto const client = window->GetClientSize();
+		auto const target_width = (static_cast<vl::vint>(fractional_surface.logical_width) + 7) / 8 * 8;
+		auto const target_height = (static_cast<vl::vint>(fractional_surface.logical_height) + 7) / 8 * 8;
+		auto const requested_width = client.x + target_width - static_cast<vl::vint>(fractional_surface.logical_width);
+		auto const requested_height = client.y + target_height - static_cast<vl::vint>(fractional_surface.logical_height);
+		native->SetClientSize(NativeSize(static_cast<vl::vint>(std::ceil(requested_width * native_scale_x)),
+										 static_cast<vl::vint>(std::ceil(requested_height * native_scale_y))));
+		Until([&] {
+			auto const surface = video->DebugSurfaceSnapshot();
+			return video->IsCurrentFrameDrawn() && surface.logical_width == target_width && surface.logical_height == target_height &&
+				   surface.width * 4 == target_width * 5 && surface.height * 4 == target_height * 5;
+		},
+			  "The explicitly sized Vector fixture did not reach a representable native display allocation");
+		auto const unaligned = display->GetGlobalBounds();
+		auto const shift_x = (4 - unaligned.x1 % 4) % 4, shift_y = (4 - unaligned.y1 % 4) % 4;
+		auto alignment = display->GetAlignmentToParent();
+		Require(alignment.right >= shift_x && alignment.bottom >= shift_y, "The Vector fixture display cannot own its declared native-aligned allocation");
+		alignment.left += shift_x;
+		alignment.right -= shift_x;
+		alignment.top += shift_y;
+		alignment.bottom -= shift_y;
+		display->SetAlignmentToParent(alignment);
+		Until([&] {
+			auto const bounds = display->GetGlobalBounds();
+			auto const surface = video->DebugSurfaceSnapshot();
+			return video->IsCurrentFrameDrawn() && bounds.x1 == unaligned.x1 + shift_x && bounds.y1 == unaligned.y1 + shift_y &&
+				   surface.logical_width == target_width && surface.logical_height == target_height &&
+				   surface.width * 4 == target_width * 5 && surface.height * 4 == target_height * 5;
+		},
+			  "The Vector test display did not reach its explicitly aligned absolute native allocation");
+		gesture_zoom = OPT_GET("Video/Scale with DPI")->GetBool() ? 2 : 2 * native_scale_x;
+		exact_gesture_viewport = true;
+
+		struct EditCase {
+			Mode mode;
+			double x1, y1, x2, y2;
+			bool handle, held;
+			char const *path;
+			char const *artifact;
+		};
+		std::array const edits{
+			EditCase{.mode = Mode::Drag, .x1 = 20, .y1 = 20, .x2 = 30, .y2 = 30, .handle = true, .held = true, .path = "m 60 60 l 240 40 240 120 40 120 m 360 80 l 520 80 520 240 360 240 ", .artifact = "visual-tools-vector-drag"},
+			EditCase{.mode = Mode::Line, .x1 = 275, .y1 = 135, .x2 = 280, .y2 = 140, .handle = false, .held = true, .path = "m 40 40 l 240 40 240 120 40 120 m 360 80 l 520 80 520 240 360 240 560 280 ", .artifact = "visual-tools-vector-line"},
+			EditCase{.mode = Mode::Move, .x1 = 280, .y1 = 140, .x2 = 280, .y2 = 140, .handle = false, .held = false, .path = "m 40 40 l 240 40 240 120 40 120 m 360 80 l 520 80 520 240 360 240 m 560 280 ", .artifact = "visual-tools-vector-move"},
+			EditCase{.mode = Mode::Bicubic, .x1 = 275, .y1 = 120, .x2 = 280, .y2 = 120, .handle = false, .held = true, .path = "m 40 40 l 240 40 240 120 40 120 m 360 80 l 520 80 520 240 360 240 b 310 240 510 240 560 240 ", .artifact = "visual-tools-vector-bicubic"},
+			EditCase{.mode = Mode::Convert, .x1 = 70, .y1 = 20, .x2 = 70, .y2 = 20, .handle = false, .held = false, .path = "m 40 40 b 90 40 190 40 240 40 l 240 120 40 120 m 360 80 l 520 80 520 240 360 240 ", .artifact = "visual-tools-vector-convert"},
+			EditCase{.mode = Mode::Insert, .x1 = 70, .y1 = 20, .x2 = 70, .y2 = 20, .handle = false, .held = false, .path = "m 40 40 l 140 40 240 40 240 120 40 120 m 360 80 l 520 80 520 240 360 240 ", .artifact = "visual-tools-vector-insert"},
+			EditCase{.mode = Mode::Remove, .x1 = 120, .y1 = 20, .x2 = 120, .y2 = 20, .handle = true, .held = false, .path = "m 40 40 l 240 120 40 120 m 360 80 l 520 80 520 240 360 240 ", .artifact = "visual-tools-vector-remove"}};
+		for (auto const& edit : edits) {
+			load(polygon);
+			set_mode(edit.mode);
+			auto const source = Texts(document);
+			auto const revision = document.Revision();
+			std::vector<std::string> entries;
+			for (auto const& line : document.ReadOnlyFile()->Events) entries.push_back(line.GetEntryData());
+			if (edit.held)
+				drag(edit.x1, edit.y1, edit.x2, edit.y2, edit.handle);
+			else
+				click(edit.x1, edit.y1, edit.handle);
+			auto const expected = changed(source, edit.path, {1, 2});
+			std::ofstream entry_evidence(std::string(edit.artifact) + "-entries.tsv");
+			entry_evidence << "row\texpected\tactual\n";
+			int row = 0;
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				auto expected_entry = entries[row];
+				expected_entry.replace(expected_entry.size() - source[row].size(), source[row].size(), expected[row]);
+				entry_evidence << row << '\t' << expected_entry << '\t' << line.GetEntryData() << '\n'
+							   << std::flush;
+				Require(static_cast<bool>(entry_evidence), "Cannot retain Vector Clip exact event comparison");
+				Require(line.GetEntryData() == expected_entry, "Vector Clip altered timing, comment, style, margins, or other event metadata");
+				++row;
+			}
+			history(source, expected, revision, edit.artifact);
+		}
+		load(polygon);
+		set_mode(Mode::Insert);
+		auto source = Texts(document);
+		auto revision = document.Revision();
+		click(180, 80);
+		history(source, changed(source, "m 40 40 l 240 40 240 120 40 120 m 360 80 l 520 80 520 240 360 240 360 160 ", {1, 2}),
+				revision, "visual-tools-vector-closing-insert");
+		video->SetVisualTool(VideoVisualTool::None);
+		WriteScenarioFixture("visual-tools-vector-create.ass",
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,Active,1,2,3,,{\\pos(25,150)\\bord2}new path\n"
+							 "Comment: 1,0:00:03.00,0:00:04.00,Default,Selected,4,5,6,,{\\iclip(10,15,290,165)\\i1}inverse source\n"
+							 "Dialogue: 2,0:00:00.00,0:00:02.00,Default,Sentinel,7,8,9,,{\\clip(5,5,30,30)}untouched\n");
+		auto create_accepted = video->DebugAcceptedFrameCount();
+		document.Load("visual-tools-vector-create.ass");
+		document.ApplyAutomationSelection({0, 1}, 0);
+		Settled(create_accepted);
+		video->SetVisualTool(VideoVisualTool::VectorClip);
+		ready();
+		Require(video->GetVisualVectorClipMode() == Mode::Line && read().handles.empty() && read().polygons.empty(),
+				"A subtitle without a clip did not start with an empty native Line editor");
+		auto const create_source = Texts(document);
+		auto const create_revision = document.Revision();
+		drag(40, 80, 40, 80, false);
+		std::vector<std::string> first_point{
+			R"({\pos(25,150)\bord2\clip(m 40 80)}new path)",
+			R"({\i1\iclip(m 40 80)}inverse source)", create_source[2]};
+		Require(Texts(document) == first_point && document.Revision() == create_revision + 1 && read().handles.size() == 1,
+				"The first native Line press did not create its exact point with each source's inverse choice");
+		drag(100, 95, 120, 100, false);
+		std::vector<std::string> first_segment{
+			R"({\pos(25,150)\bord2\clip(m 40 80 l 120 100)}new path)",
+			R"({\i1\iclip(m 40 80 l 120 100)}inverse source)", create_source[2]};
+		Require(Texts(document) == first_segment && document.Revision() == create_revision + 2 &&
+					document.SelectedRows() == std::vector<int>({0, 1}) && read().handles.size() == 2,
+				"The next native Line gesture did not extend the newly created path as a separate transaction");
+		create_accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == first_point && document.Undo() && Texts(document) == create_source && !document.CanUndo(),
+				"Undo did not restore both native path-creation boundaries and the original absent clip");
+		Settled(create_accepted);
+		create_accepted = video->DebugAcceptedFrameCount();
+		Require(document.Redo() && Texts(document) == first_point && document.Redo() && Texts(document) == first_segment,
+				"Redo did not recreate both exact native path boundaries");
+		Settled(create_accepted);
+		document.SaveAs("visual-tools-vector-created.ass");
+		SubtitleDocument created;
+		created.Load("visual-tools-vector-created.ass");
+		Require(Texts(created) == first_segment, "A newly created native Vector path did not reopen exactly");
+		record("created_from_absent_clip");
+		Pass("VisualToolsNativeVectorClipEditsSevenModesHiddenRowsAndExactHistory");
+
+		for (auto mode : {Mode::Freehand, Mode::FreehandSmooth}) {
+			load(polygon, true, true);
+			set_mode(mode);
+			source = Texts(document);
+			revision = document.Revision();
+			hover(40, 80, false);
+			Mouse(L"!LeftDown:", PointAt(40, 80));
+			Require(window->GetNativeWindow()->IsCapturing() && video->DebugVisualInteractionSnapshot().controller_interacting,
+					"Vector freehand did not own its actual native capture");
+			Mouse(L"!MouseMove:", PointAt(80, 80));
+			Mouse(L"!MouseMove:", PointAt(120, 80));
+			Require(Texts(document) == source && document.Revision() == revision, "Vector freehand preview mutated committed source bytes");
+			Mouse(L"!LeftUp:", PointAt(124, 80));
+			done();
+			auto const expected = changed(source, mode == Mode::Freehand ? "m 80 160 l 160 160 240 160 248 160 " : "m 80 160 b 120 160 120 160 160 160 200 160 200 160 240 160 244 160 251 160 248 160 ", {0, 1, 2});
+			Require(video->GetVisualVectorClipMode() == Mode::Drag, "Vector freehand release did not publish automatic Drag mode");
+			auto const drawing = read();
+			Require(drawing.handles.size() == (mode == Mode::Freehand ? 4 : 10) &&
+						std::count_if(drawing.handles.begin(), drawing.handles.end(), [](auto const& handle) { return handle.square; }) ==
+							(mode == Mode::Freehand ? 0 : 6),
+					"Vector freehand release did not rebuild the final residual endpoint and smoothed controls");
+			history(source, expected, revision, mode == Mode::Freehand ? "visual-tools-vector-freehand" : "visual-tools-vector-freehand-smooth", {0, 1, 2});
+		}
+		Pass("VisualToolsNativeVectorClipFreehandReleaseSmoothsAndReturnsToDrag");
+
+		load("m 40 40  l 240 40 240 120 40 120 m 360 80 l 520 80 520 240 360 240", true, true);
+		set_mode(Mode::Drag);
+		source = Texts(document);
+		revision = document.Revision();
+		bool const selection_can_undo = document.CanUndo(), selection_can_redo = document.CanRedo();
+		drag(10, 10, 130, 30, false);
+		auto selected_handles = read();
+		auto const selected_colour = OPT_GET("Colour/Visual Tools/Highlight Secondary")->GetColor();
+		Require(std::count_if(selected_handles.handles.begin(), selected_handles.handles.end(), [&](auto const& handle) {
+					return handle.colour == selected_colour;
+				}) == 2 &&
+					Texts(document) == source && document.Revision() == revision,
+				"Vector box selection rewrote ASS bytes or failed to select exactly its two enclosed controls");
+		click(120, 20, true, L",ctrl");
+		hover(150, 100, false);
+		selected_handles = read();
+		Require(std::count_if(selected_handles.handles.begin(), selected_handles.handles.end(), [&](auto const& handle) {
+					return handle.colour == selected_colour;
+				}) == 1 &&
+					Texts(document) == source && document.Revision() == revision,
+				"Ctrl handle selection did not toggle independently of the document");
+		hover(20, 20, true);
+		Mouse(L"!LeftDown:", PointAt(20, 20));
+		auto accepted = video->DebugAcceptedFrameCount();
+		Mouse(L"!MouseMove:", PointAt(38, 32), L",shift");
+		Settled(accepted);
+		Require(Texts(document) == source && document.Revision() == revision,
+				"Vector handle preview mutated committed ASS bytes");
+		auto const constrained = read();
+		Require(!constrained.handles.empty() && (constrained.handles.front().position - local(38, 20)).Len() < .001f,
+				"Shift Vector handle drag did not constrain the native diagonal displacement to the dominant logical axis");
+		Mouse(L"!MouseMove:", PointAt(20, 20));
+		Mouse(L"!LeftUp:", PointAt(20, 20));
+		done();
+		Require(Texts(document) == source && document.Revision() == revision && document.CanUndo() == selection_can_undo &&
+					document.CanRedo() == selection_can_redo &&
+					document.SelectedRows() == std::vector<int>({0, 1, 2}),
+				"Vector return-to-origin normalized original ASS spelling, changed document selection, or created history");
+		record("selection_and_return");
+		Pass("VisualToolsNativeVectorClipPointSelectionAndReturnPreserveOriginalBytes");
+
+		load(polygon);
+		set_mode(Mode::Drag);
+		source = Texts(document);
+		revision = document.Revision();
+		hover(20, 20, true);
+		Mouse(L"!LeftDown:", PointAt(20, 20));
+		accepted = video->DebugAcceptedFrameCount();
+		Mouse(L"!MouseMove:", PointAt(30, 30));
+		Settled(accepted);
+		auto const preview_frame = video->Snapshot().frame_revision;
+		bool checked_final = false;
+		video->SetStateChangedCallback([&] {
+			if (checked_final || document.Revision() != revision + 1 || video->Snapshot().frame_revision <= preview_frame)
+				return;
+			checked_final = true;
+			Mouse(L"!LeftUp:", PointAt(30, 30));
+			auto const before = video->DebugSurfaceSnapshot();
+			auto const interaction = video->DebugVisualInteractionSnapshot();
+			Require(video->DebugVisualInteractionPending() && before.drawn_revision != before.upload_revision &&
+						!interaction.controller_interacting && !interaction.captured && interaction.interaction_id != 0 &&
+						!window->GetNativeWindow()->IsCapturing(),
+					"Vector Clip did not expose the undrawn Final owned by the just-finished gesture");
+			auto const texts = Texts(document);
+			Mouse(L"!LeftDown:", PointAt(30, 30));
+			auto const rejected = video->DebugVisualInteractionSnapshot();
+			Require(!rejected.controller_interacting && !rejected.captured && rejected.interaction_id == interaction.interaction_id &&
+						Texts(document) == texts && document.Revision() == revision + 1,
+					"Vector Clip admitted stale drawn handle geometry while its Final was still pending");
+			Mouse(L"!LeftUp:", PointAt(30, 30));
+		});
+		Require(video->CanSetVisualVectorClipMode(Mode::Line), "Vector Clip could not queue a submode during its own gesture");
+		video->SetVisualVectorClipMode(Mode::Line);
+		Require(document.Revision() == revision + 1 && video->DebugVisualInteractionPending() &&
+					video->GetVisualVectorClipMode() == Mode::Drag,
+				"Vector Clip submode selection did not finish once and wait for the actual Final draw");
+		done();
+		video->SetStateChangedCallback({});
+		Require(checked_final && video->GetVisualVectorClipMode() == Mode::Line,
+				"Vector Clip never checked its undrawn Final or failed to publish the queued submode");
+		history(source, changed(source, edits.front().path, {1, 2}), revision, "visual-tools-vector-queued-mode");
+		Pass("VisualToolsNativeVectorClipQueuesModeAfterFinalAndRejectsStalePress");
+
+		for (int boundary = 0; boundary < 6; ++boundary) {
+			load(polygon);
+			set_mode(Mode::Drag);
+			source = Texts(document);
+			revision = document.Revision();
+			hover(20, 20, true);
+			Mouse(L"!LeftDown:", PointAt(20, 20));
+			accepted = video->DebugAcceptedFrameCount();
+			Mouse(L"!MouseMove:", PointAt(30, 30));
+			Settled(accepted);
+			auto const release = PointAt(30, 30);
+			auto const source_generation = video->Snapshot().source_generation;
+			Require(Texts(document) == source && document.Revision() == revision &&
+						video->DebugVisualInteractionSnapshot().controller_interacting,
+					"Vector retirement fixture did not hold a real uncommitted preview");
+			if (boundary == 0)
+				window->GetNativeWindow()->ReleaseCapture();
+			else {
+				video->SetVisualVectorClipMode(Mode::Line);
+				Require(document.Revision() == revision + 1 && video->DebugVisualInteractionPending(),
+						"Vector retirement fixture did not own a queued submode and undrawn Final");
+				if (boundary == 1)
+					video->SetVisualTool(VideoVisualTool::Cross);
+				else if (boundary == 2)
+					video->Seek(10);
+				else if (boundary == 3)
+					Require(video->SetZoom(1.5), "Vector retirement fixture could not change the actual viewport");
+				else if (boundary == 4)
+					video->Open("visual-tools.y4m", "YUV4MPEG");
+				else
+					document.Load("visual-tools-fixture.ass");
+			}
+			Tick();
+			Mouse(L"!LeftUp:", release);
+			done();
+			if (boundary == 5)
+				Require(Texts(document) == original && !document.CanUndo(), "Vector stale Final overwrote the replacement document");
+			else
+				Require(Texts(document) == changed(source, edits.front().path, {1, 2}) && document.Revision() == revision + 1 &&
+							!window->GetNativeWindow()->IsCapturing(),
+						"Vector capture/source/frame/viewport/tool retirement lost its edit or committed a late release twice");
+			if (boundary != 0 && boundary != 1 && boundary != 5)
+				Require(video->GetVisualVectorClipMode() == Mode::Drag, "A queued Vector submode crossed its source/frame/viewport identity boundary");
+			if (boundary == 4)
+				Require(video->Snapshot().source_generation != source_generation && video->Snapshot().loaded,
+						"Vector source retirement did not actually replace and present the media generation");
+			record(("boundary_" + std::to_string(boundary)).c_str());
+		}
+		Pass("VisualToolsNativeVectorClipRetiresCaptureSourceFrameViewportAndToolOwners");
+
+		for (auto const& invalid : {std::string("m 40 40 s 80 40 100 80 60 80"), std::string("m 40 40 l nan 60"),
+									std::string("m 40 40 b 60 40 80 60"), std::string("m 40 40 l 1e40 60")}) {
+			load(invalid, true, false, false);
+			source = Texts(document);
+			revision = document.Revision();
+			bool const can_undo = document.CanUndo(), can_redo = document.CanRedo();
+			Require(!video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot, "Unsupported Vector input published editable geometry");
+			click(20, 20);
+			click(280, 140);
+			Require(Texts(document) == source && document.Revision() == revision && document.CanUndo() == can_undo && document.CanRedo() == can_redo &&
+						!video->DebugVisualInteractionSnapshot().controller_interacting && !window->GetNativeWindow()->IsCapturing(),
+					"Unsupported/nonfinite Vector input was partially rewritten by native input");
+		}
+		load(polygon);
+		video->SetVisualTool(VideoVisualTool::None);
+		WriteScenarioFixture("visual-tools-vector-invalid-selected.ass",
+							 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,Active,1,2,3,,{\\clip(m 20 20 l 120 20 120 60 20 60)}valid active\n"
+							 "Comment: 1,0:00:03.00,0:00:04.00,Default,Hidden,4,5,6,,{\\iclip(m 1 2 s 3 4 5 6 7 8)}unsupported selected\n"
+							 "Dialogue: 2,0:00:00.00,0:00:02.00,Default,Other,7,8,9,,{\\clip(10,10,30,30)}valid selected\n");
+		accepted = video->DebugAcceptedFrameCount();
+		document.Load("visual-tools-vector-invalid-selected.ass");
+		document.ApplyAutomationSelection({1, 2}, 0);
+		Settled(accepted);
+		video->SetVisualTool(VideoVisualTool::VectorClip);
+		ready();
+		source = Texts(document);
+		revision = document.Revision();
+		auto const invalid_selection = read();
+		Require(invalid_selection.handles.size() == 4 && invalid_selection.polygons.size() == 1,
+				"An invalid selected source hid the valid active Vector path");
+		for (auto const& handle : invalid_selection.handles)
+			Require(!video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot->HitTest(handle.position),
+					"An unsupported off-frame comment left the active Vector handles editable");
+		bool const rejected_can_undo = document.CanUndo(), rejected_can_redo = document.CanRedo();
+		click(20, 20);
+		click(280, 140);
+		Require(Texts(document) == source && document.Revision() == revision && document.SelectedRows() == std::vector<int>({1, 2}) &&
+					document.CanUndo() == rejected_can_undo && document.CanRedo() == rejected_can_redo &&
+					!video->DebugVisualInteractionSnapshot().controller_interacting && !window->GetNativeWindow()->IsCapturing(),
+				"Vector admission edited the valid subset or replaced the hidden invalid selection");
+		record("unsupported_selected");
+		Pass("VisualToolsNativeVectorClipRejectsUnsupportedAndNonfiniteSourcesAtomically");
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Cannot finish the Vector Clip source/history evidence");
 		Reset();
 	}
 	void ShearWorkflow() {
@@ -3385,6 +4016,7 @@ class Smoke final {
 					RotateAndScale(VideoVisualTool::Scale);
 					TransformOriginsModifiersAndFoldedSources();
 					DiscreteCommands();
+					VectorClipWorkflow();
 					ShearWorkflow();
 					CrossCoordinatesAndHover();
 					CrossDoubleClickHistory();

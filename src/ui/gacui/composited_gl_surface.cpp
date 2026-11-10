@@ -89,6 +89,8 @@ struct Functions {
 	PFNGLCHECKFRAMEBUFFERSTATUSPROC check = Load<PFNGLCHECKFRAMEBUFFERSTATUSPROC>("glCheckFramebufferStatus");
 	PFNGLGENRENDERBUFFERSPROC gen_renderbuffers = Load<PFNGLGENRENDERBUFFERSPROC>("glGenRenderbuffers");
 	PFNGLDELETERENDERBUFFERSPROC delete_renderbuffers = Load<PFNGLDELETERENDERBUFFERSPROC>("glDeleteRenderbuffers");
+	PFNGLBINDRENDERBUFFERPROC bind_renderbuffer = Load<PFNGLBINDRENDERBUFFERPROC>("glBindRenderbuffer");
+	PFNGLRENDERBUFFERSTORAGEPROC renderbuffer_storage = Load<PFNGLRENDERBUFFERSTORAGEPROC>("glRenderbufferStorage");
 };
 
 }
@@ -111,6 +113,7 @@ class CompositedGlSurface::Impl final {
 	ID2D1RenderTarget *bitmap_target = nullptr;
 	HANDLE interop_object = nullptr;
 	GLuint renderbuffer = 0;
+	GLuint stencil_buffer = 0;
 	GLuint framebuffer = 0;
 	bool locked = false;
 	bool dirty = true;
@@ -202,6 +205,10 @@ class CompositedGlSurface::Impl final {
 		if (renderbuffer) {
 			gl->delete_renderbuffers(1, &renderbuffer);
 			renderbuffer = 0;
+		}
+		if (stencil_buffer) {
+			gl->delete_renderbuffers(1, &stencil_buffer);
+			stencil_buffer = 0;
 		}
 		texture.Reset();
 	}
@@ -316,6 +323,10 @@ class CompositedGlSurface::Impl final {
 		gl->gen_renderbuffers(1, &renderbuffer);
 		interop_object = gl->register_object(interop_device, texture.Get(), renderbuffer, GL_RENDERBUFFER, 0x0001 /* WGL_ACCESS_READ_WRITE_NV */);
 		CheckWindows(interop_object != nullptr, "wglDXRegisterObjectNV");
+		gl->gen_renderbuffers(1, &stencil_buffer);
+		gl->bind_renderbuffer(GL_RENDERBUFFER, stencil_buffer);
+		gl->renderbuffer_storage(GL_RENDERBUFFER, GL_STENCIL_INDEX8, width, height);
+		gl->bind_renderbuffer(GL_RENDERBUFFER, 0);
 		gl->gen_framebuffers(1, &framebuffer);
 		CheckGl("Allocate interop framebuffer");
 		snapshot.width = width;
@@ -328,6 +339,7 @@ class CompositedGlSurface::Impl final {
 		locked = true;
 		gl->bind_framebuffer(GL_FRAMEBUFFER, framebuffer);
 		gl->attach(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, renderbuffer);
+		gl->attach(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, stencil_buffer);
 		if (gl->check(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
 			throw std::runtime_error("Shared GL framebuffer is incomplete");
 		glDrawBuffer(GL_COLOR_ATTACHMENT0);
