@@ -8,7 +8,9 @@ Cross 的行为、设置与有界性能配对在[Cross 验收记录](../../docs/
 Static Shear 的共享规则、消费者和验证在[Shear 验收记录](../../docs/gacui-visual-shear.md)维护，
 Vector Clip 的九模式、纵排工具栏和验证在[Vector Clip 记录](../../docs/gacui-visual-vector-clip.md)维护，
 Measure 的 session guides、显式 Apply 和当前验收状态在
-[Measure 记录](../../docs/gacui-measure-port.md)维护。
+[Measure 记录](../../docs/gacui-measure-port.md)维护，
+Geometry Linking、Motion Track、外观设置和 detached 路由的已验收范围与剩余边界在
+[后续移植记录](../../docs/gacui-visual-tools-followup.md)维护。
 本页保存后续工具仍适用的设计与诊断经验，不以历史通过代替新消费者验收。
 
 ## 共享什么，宿主保留什么
@@ -65,6 +67,37 @@ Measure 的 session guides、显式 Apply 和当前验收状态在
   不继承前一 DPI／zoom 场景的比例；量测使用实际逻辑 allocation 与设备 extent。
 - 字幕历史恢复会重建 controller；悬停状态属于宿主输入，重放时必须降为无按键
   Move，不能重放 DoubleClick。播放可继续发布 Cross 的非编辑反馈，编辑仍受门控。
+- Geometry Linking 共享的是拥有原始 dialogue／有效姿态／prepared clip 的 Snapshot
+  和整批 Plan；宿主继续拥有 capture、错误呈现和历史。`AssDialogue` 复制构造会
+  生成新 Id，快照必须显式保留源 Id／Row。Snapshot 内不能借用稍后可能重绑的 style
+  或 dialogue。实际联动才检查对应限制，Translation 可豁免 StaticPose，不能豁免
+  UnsupportedSource；有 org 无 clip 的普通 XY 与带 clip 的 perspective 拒绝是不同分支。
+- Controller 先规划全部 selected 文本和图形，再发布 active-only overlay；
+  失败保留上次有效预览。连续 Nudge 从当前 draft 计算目标，却从同一 burst 原始
+  snapshot 变换 clip。逐行 restore-source sentinel 不应序列化为空 tag。
+  DoubleClick 会恢复第一击前的选区，捕获源应在恢复之后、变更之前，不能提前读取
+  已收窄的宿主 selection。
+- Gac native 双击会发送 Down/Up/Down/DoubleClick/Up；wx 型 controller 测试若只
+  发送 Press/Release/DoubleClick，会遗漏第二次 Press 覆盖原选区的问题。
+  使用真实 click 生命周期保存/消费目标，不猜时间或坐标阈值；独立普通 click、
+  external selection/frame/source/viewport 变化必须退休旧目标。
+  通用 document Revision 包含 selection 通知，单次内容历史应检查
+  CommittedRevision 及完整 Undo/Redo，不能把 Revision+1 当作唯一事务。
+- Geometry toggle 属于会话而非可替换 controller；捕获期间调用要在通用 pre-Finish
+  路由之前忽略。错误状态行若在手势或 Final 中变为可见，会改变真实 viewport；
+  由 activity owner 在退休边界发布布局变化，不能靠保留失效坐标或增加容差掩盖。
+- Motion worker 独占 provider／mutable session，UI 只持 immutable snapshot 和 typed
+  job/source/timing/target。progress 与 terminal 的 Notify 都可能同步重入源关闭或
+  reset；terminal 要在 Notify 后再校验 epoch/source，不把旧成功发布给新 owner。
+  Cancel 请求不等于作业已完成，busy 和 callback owner 保留到真实 terminal。
+- modeless Motion 的 Close、overlay 脱离、native surface 销毁属于不同边界。
+  销毁宿主先退休可发布 overlay 的 callback，再做 Close／Shutdown／join，不能在
+  noexcept 析构里触发已销毁 surface 的 Publish；不吞掉 RequireUsable 的异常。
+  普通 owner 重绑只重新 parent，显式 Show 才重新选择/附着 Motion overlay。
+- Motion Apply 的原始 Analyze source 与当前输出 fingerprint 分开，Compact→Exact
+  从原始基线重算；折叠边界按输出组重映射。共享 `MotionTrackApplySource` 的
+  普通成功路径并不证明分配/commit callback 异常时的完整事务强保证；该旧边界
+  在 `2913f462262` 已存在，本批没有 fault injection，不能宣称异常安全验收完成。
 
 ## GL 状态契约先于删调用
 
@@ -125,6 +158,11 @@ Measure 的 session guides、显式 Apply 和当前验收状态在
 - 不同位置的 native motion 仍曾无法恢复 Cross hover，不能把重复消息过滤当作完整
   根因。可用已观测的合成 wx motion 独立测量真实 Draw／Frame，但须明确输入边界，
   不能借此宣布 native hover 投递通过。
+- 2026-11-11 Motion ROI 的独立 wx 配对覆盖 idle 与 captured move：行为 10/10、
+  viewport RGB 14/14、Draw／Combined／Frame 六个冻结门槛均通过。每 workload
+  16 warmups 后 192 samples，额外静止 Draw 保留但不替代首个 motion Draw。
+  这不测量 tracked projective ROI、ghost/轨迹/NCC 标签，也不延伸 Measure 的例外。
+  同日 wx Geometry 46 个 libass 场景通过属于行为验收，不能当性能证明。
 - WPF 位图辅助代码可能延迟初始化 PresentationCore 并改变驱动进程 DPI 默认值。
   线程 DPI lease 若先保存了继承上下文，退出恢复时可能不再等于进入前上下文。
   应先初始化辅助框架再获取 lease；应用正常退出、计时有效和驱动完整退出是不同结论。
@@ -181,6 +219,30 @@ Measure 的 session guides、显式 Apply 和当前验收状态在
 - detached 快捷键由 detached GraphicsHost 的真实焦点和工具 context 路由；
   主窗口的 `KeyboardContext()` 查询不能代表 detached owner。返回 `char const *`
   的 context 需按字符串内容断言，不能依赖字符串池化后的指针相等。
+- 不要仅看 detached 的 media dispatcher 就断言 Undo/Redo 缺失：
+  `070e221cadb` 已镜像 XML editor 菜单，普通历史命令有路径。没有菜单条目的
+  editor action（如 `grid/tag/cycle_hiding`）才会暴露 executor 缺口。共享
+  `ExecuteShortcutCommand` 必须接收实际 originating owner 并复用 grid/body/text、
+  repeat/modal 准入，不能以无条件 ExecuteCommand 使用 main 留下的焦点。
+- RebindWindow 清理 track choice 不能无条件隐藏 unrelated activity。
+  曾有 retained Cancelled 状态被隐藏，Nudge Final Notify 恢复 18px 状态行后改变
+  viewport，按正确失效规则清掉 queued Reset。根因在状态可见性 owner，不是
+  Normalize/Reset 等待不足；不能放宽实际 viewport 变化时的取消规则。
+- 原生 smoke 的异步回调轮询不一定分发 popup/modeless 的 WM_CLOSE。
+  先核对实际 native owner 和事务，再用有界、指定 HWND 的 close-message drain；
+  不增加全局 timeout 或把 hidden 控件当 native 已关闭。失败报告先写出并检查
+  flush，随后 teardown，避免第二个异常遮住第一个。
+- `AssDialogue` 复制不适合用作精确身份 oracle；需要保留 Id 的测试基线使用项目
+  的 `AssDialogueBase` 值快照。折叠 endpoint 被替换后内部 marker ID 可重建，
+  断言应保留 raw 行字段、无关 extradata、正确分组及 marker 个数，不要求内部 ID
+  保持。这些不是放宽实际行身份或 Undo/Redo 原文要求。
+- Motion Exact 验算使用具体 frame 的 EXACT 时间，而非 END 边界；END 可能选择
+  下一 frame 或保留的原文 tail。覆盖帧样本数不等于输出 event 数；同时记录每行
+  interval、actor/frame、采样 timestamp、解析出的 tags 和独立预期，不把时间边界
+  错误通过扩大空间容差“修好”。
+- overlay ready 必须按实际 mode 判断：Motion 显式关闭可回到 idle Cross，正确结果
+  是清空 snapshot，而非等待非空 overlay。原生宿主重绑组合同时检查 owner、drawn
+  frame 和模式对应的快照条件，不把窗口可见或旧图像当作输入就绪。
 - 新建真实 Preferences 控件不属于旧 placeholder descriptor 清单。自动化要分别
   导出其实际输入 targets 和字段状态，并独立检查两者的准确清单；不能只增加
   expected editable 名字或等待不存在的 target。

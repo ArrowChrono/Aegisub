@@ -48,6 +48,10 @@ constexpr std::array<char const *, 15> editor_color_options{
 constexpr std::array<char const *, 4> audio_playback_options{
 	audio_playback_section::BeforeOption, audio_playback_section::AfterOption,
 	audio_playback_section::BeginOption, audio_playback_section::EndOption};
+constexpr std::array<char const *, 6> visual_color_options{
+	"Colour/Visual Tools/Lines Primary", "Colour/Visual Tools/Lines Secondary",
+	"Colour/Visual Tools/Highlight Primary", "Colour/Visual Tools/Highlight Secondary",
+	"Colour/Visual Tools/Perspective Invalid Line", "Colour/Visual Tools/Perspective Invalid Handle"};
 constexpr std::array<char const *, 8> visual_nudge_options{
 	"Tool/Visual/Nudge/Rotate Step", "Tool/Visual/Nudge/Rotate Step Large",
 	"Tool/Visual/Nudge/Scale Step", "Tool/Visual/Nudge/Scale Step Large",
@@ -106,6 +110,10 @@ void InitializeGridColorDefaults() {
 }
 PreferencesOptions ReadPreferencesOptions() {
 	PreferencesOptions result;
+	result.visual_autohide = OPT_GET("Tool/Visual/Autohide")->GetBool();
+	result.visual_shaded_alpha = OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble();
+	for (std::size_t index = 0; index < visual_color_options.size(); ++index)
+		result.visual_colors[index] = OPT_GET(visual_color_options[index])->GetColor();
 	result.visual_coordinate_font_size = OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt();
 	for (std::size_t index = 0; index < visual_nudge_options.size(); ++index)
 		result.visual_nudge_steps[index] = OPT_GET(visual_nudge_options[index])->GetDouble();
@@ -247,6 +255,10 @@ PreferencesOptions ReadPreferencesOptions() {
 	return result;
 }
 void ResetPreferencesOptions() {
+	OPT_SET("Tool/Visual/Autohide")->Reset();
+	OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->Reset();
+	for (auto const *option : visual_color_options)
+		OPT_SET(option)->Reset();
 	OPT_SET("Tool/Visual/Coordinate Font Size")->Reset();
 	for (auto const *option : visual_nudge_options)
 		OPT_SET(option)->Reset();
@@ -383,6 +395,13 @@ void ResetPreferencesOptions() {
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
+	if (OPT_GET("Tool/Visual/Autohide")->GetBool() != options.visual_autohide)
+		OPT_SET("Tool/Visual/Autohide")->SetBool(options.visual_autohide);
+	if (OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() != options.visual_shaded_alpha)
+		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(options.visual_shaded_alpha);
+	for (std::size_t index = 0; index < visual_color_options.size(); ++index)
+		if (OPT_GET(visual_color_options[index])->GetColor() != options.visual_colors[index])
+			OPT_SET(visual_color_options[index])->SetColor(options.visual_colors[index]);
 	if (OPT_GET("Tool/Visual/Coordinate Font Size")->GetInt() != options.visual_coordinate_font_size)
 		OPT_SET("Tool/Visual/Coordinate Font Size")->SetInt(options.visual_coordinate_font_size);
 	for (std::size_t index = 0; index < visual_nudge_options.size(); ++index)

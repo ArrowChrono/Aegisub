@@ -9,6 +9,7 @@ add_library(aegisub_gacui_host STATIC
     subtitle_document_direct_timing.cpp
     editor_window_direct_timing.cpp
     subtitle_document_visual_edit.cpp
+    subtitle_document_motion_track.cpp
     discord_presence_session.cpp
     periodic_autosave.cpp
     save_every_change.cpp
@@ -330,7 +331,11 @@ add_library(aegisub_gacui_video_surface STATIC
     video_jump_dialog.cpp
     composited_video_surface.cpp
     video_measure.cpp
+    video_motion_track.cpp
+    video_window_motion_track.cpp
+    motion_track_dialog.cpp
     video_visual_tools.cpp
+    video_visual_tools_motion_track.cpp
     ../../gl_wrap.cpp
     ../../video_overlay_draw_context_opengl.cpp
     ../../video_overlay_text_win.cpp
@@ -402,6 +407,17 @@ target_sources(aegisub_gacui_video_surface INTERFACE
     $<TARGET_OBJECTS:aegisub_gacui_workspace_layout>
     $<TARGET_OBJECTS:aegisub_gacui_jump_layout>)
 target_link_libraries(AegisubGac PRIVATE aegisub_gacui_video_surface)
+
+add_library(aegisub_gacui_motion_track_layout OBJECT)
+target_link_libraries(aegisub_gacui_motion_track_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_motion_track_layout
+    resources/motion_track.xml AegisubMotionTrack DEPENDENCIES AegisubIntegerSpinner)
+target_compile_options(aegisub_gacui_motion_track_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_motion_track_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_motion_track_layout)
+target_sources(aegisub_gacui_video_surface INTERFACE
+    $<TARGET_OBJECTS:aegisub_gacui_motion_track_layout>)
 
 # Only the opt-in host uses the Skia view; OFF retains the mono waveform view.
 # The low-level surfaces never link back to the host that owns AudioWindow.

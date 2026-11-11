@@ -1197,6 +1197,29 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                       <att.TooltipControl><Label ref.Name="videoVisualLabel11"/></att.TooltipControl>
                                     </ToolstripButton>
                                   </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoMotionTrack" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoMotionTrackImage" Stretch="true" Enabled-bind="videoMotionTrack.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl><Label ref.Name="videoMotionTrackLabel"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <Bounds PreferredMinSize="x:26 y:4">
+                                      <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                    </Bounds>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoGeometryLinking" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                      <att.ContainerComposition-set>
+                                        <ImageFrame ref.Name="videoGeometryLinkingImage" Stretch="true" Enabled-bind="videoGeometryLinking.VisuallyEnabled"/>
+                                      </att.ContainerComposition-set>
+                                      <att.TooltipControl><Label ref.Name="videoGeometryLinkingLabel"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
                                   <ez:Bottom>
                                     <ToolstripButton ref.Name="videoVisualMove" AutoSelection="false" Enabled="false" Visible="false">
                                       <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>

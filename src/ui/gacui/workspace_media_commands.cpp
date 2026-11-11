@@ -115,7 +115,7 @@ class WorkspaceMediaCommands::Impl final {
 
 	[[nodiscard]] bool VideoReady() const {
 		auto const& state = video.Snapshot();
-		return state.loaded && !state.opening && !state.scenechange_pending && !state.keypoint_pending && !video.HasPresentationFailed();
+		return state.loaded && !state.opening && !state.scenechange_pending && !state.keypoint_pending && !state.motion_track_pending && !video.HasPresentationFailed();
 	}
 
 	[[nodiscard]] bool AudioReady() const {
@@ -472,6 +472,8 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/play/line", [this] {
 			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, Tr("Play Applied Line"));
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserStop); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
+		BindItem(nullptr, "video/tool/geometry_linking", [this] { this->video.ToggleGeometryLinking(); RefreshMenus(); }, [this] { return this->video.CanToggleGeometryLinking(); }, false, [this] { return this->video.GeometryLinkingEnabled(); }, Tr("Geometry Linking"));
+		BindItem(nullptr, "video/tool/motion_track", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.ShowMotionTrack(); RefreshMenus(); }, [this] { return this->video.CanShowMotionTrack(); }, false, [this] { return this->video.GetVisualTool() == VideoVisualTool::MotionTrack; }, Tr("Motion Track"));
 		for (auto const& [name, tool] : {std::pair{"video/tool/cross", VideoVisualTool::Cross}, {"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}, {"video/tool/shear", VideoVisualTool::Shear}, {"video/tool/vector_clip", VideoVisualTool::VectorClip}, {"video/tool/measure", VideoVisualTool::Measure}})
 			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Cross ? Tr("Standard") : tool == VideoVisualTool::Drag     ? Tr("Drag")
 																																																							: tool == VideoVisualTool::RectClip   ? Tr("Clip")
@@ -629,7 +631,7 @@ class WorkspaceMediaCommands::Impl final {
 		}
 		auto on_error = report_error;
 		try {
-			if (!name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/") && !name.starts_with("video/tool/shear/reset/") && !name.starts_with("video/tool/vector_clip/") && !name.starts_with("video/tool/measure/"))
+			if (name != "video/tool/geometry_linking" && !name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/") && !name.starts_with("video/tool/shear/reset/") && !name.starts_with("video/tool/vector_clip/") && !name.starts_with("video/tool/measure/"))
 				video.FinishVisualInteraction();
 			action();
 		}

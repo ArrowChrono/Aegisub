@@ -3,7 +3,10 @@ if ($CoordinateFont) {
     if(!$config.ContainsKey('Tool')) {$config.Tool=@{}}
     if(!$config.Tool.ContainsKey('Visual')) {$config.Tool.Visual=@{}}
     $config.Tool.Visual['Coordinate Font Size']=12
-    $config.Tool.Visual.Autohide=$true
+    if(!$config.ContainsKey('Subtitle')) {$config.Subtitle=@{}}
+    if(!$config.Subtitle.ContainsKey('Grid')) {$config.Subtitle.Grid=@{}}
+    if(!$config.Subtitle.Grid.ContainsKey('Skia')) {$config.Subtitle.Grid.Skia=@{}}
+    $config.Subtitle.Grid.Skia.Enabled=$true
     $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
 }
 
@@ -30,7 +33,7 @@ function CoordinateFont-Unchanged($State) {
 function CoordinateFont-Options($State,[int] $Expected) {
     $config=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json -AsHashtable
     if($null -eq $State.options.visual_coordinate_font_size -or $State.options.visual_coordinate_font_size -ne $Expected -or $config.Tool.Visual['Coordinate Font Size'] -isnot [long] -or $config.Tool.Visual['Coordinate Font Size'] -ne $Expected) {throw 'Live or persisted coordinate font differs from independent integer literal.'}
-    if($config.Tool.Visual.Autohide -isnot [bool] -or !$config.Tool.Visual.Autohide) {throw 'Unported Autohide preference changed.'}
+    if($config.Subtitle.Grid.Skia.Enabled -isnot [bool] -or !$config.Subtitle.Grid.Skia.Enabled) {throw 'Unrelated unavailable grid renderer preference changed.'}
 }
 
 function CoordinateFont-ExactChanges([string] $Before,[string] $After,[int] $Expected) {

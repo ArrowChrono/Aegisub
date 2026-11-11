@@ -39,6 +39,17 @@ active solve 的 Draw／Combined 超过冻结上限（两项各 4/5、Frame 5/5�
 九个主工具功能移植为 9/9；当前结果、已知问题和后续边界见
 [Measure 移植记录](gacui-measure-port.md)。
 
+2026-11-11，Measure 宿主已提交 Gac `f094a1aa1`。后续 Geometry Linking、
+Motion Track、Visual 外观设置及 detached 命令已完成本批接入和限定范围的验收，见
+[本批实现与证据](gacui-visual-tools-followup.md)。共享功能先提交 exp `3688e575e`
+和 `c31845f3d`，对应 Gac `e79eff170` 和 `cc98b4201`；最终 Gac 分支完整 C++ 为
+3160 passed／22 skipped，exp 为 3044 passed／2 skipped，包含 native 双击选区修复。
+wx Geometry libass 46/46、
+Motion ROI 行为 10/10、RGB 14/14、性能门槛 6/6 通过。Preferences 完成 12 个
+跨进程阶段及 11 个原生场景；最终 Gac Visual 三种配置各 58 项、Motion 六项和
+同工作区连续组合 16 项均通过，源码／二进制与正常退出收据齐全。未覆盖的模型、
+平台、真实播放和 UIA 边界仍单独保留，不按通过数量计算整个迁移的完成百分比。
+
 当前能力以[宿主模式](../src/ui/gacui/video_visual_tools.h)、
 [命令绑定](../src/ui/gacui/workspace_media_commands.cpp)和
 [共享 controller](../src/visual_edit_controller.cpp)为准。旧迁移台账和 roadmap
@@ -56,22 +67,23 @@ active solve 的 Draw／Combined 超过冻结上限（两项各 4/5、Frame 5/5�
 | Static Shear | `fax`／`fay` 手柄、逐行增量拖动、普通／大步长 Nudge、X/Y Reset；整组选中源行静态准入，Nudge→Reset 实际 Final 交接，普通／大步长设置 |
 | Vector Clip | 九个子模式、纵排子工具栏、控制点／框选、逐行 inverse、scale、多轮廓、无 clip 创建、精确 no-op／历史；Final 后切换及源身份失效，docked／detached 命令与自定义快捷键 |
 | Measure | Segment session guides、真实标签测量／命中、跨工具保留；Perspective 四角／边／中心编辑、Fit／Best Fit、显式 active-only Apply 和精确历史；七项设置及纵排子工具栏 |
+| Motion Track | 独立 modeless 对话框、实际 drawn ROI、四模型后台作业、Cancel／Continue、preview、Compact／Exact Apply、Export、精确历史和 docked／detached 入口 |
 
 这些模式通过真实 Gac 输入、共享 controller、不可变绘制快照、预览和文档提交接通。
 None 保留为程序化关闭态；Standard 按钮明确映射 Cross。按
-[wx 的九个主模式](../src/command/vis_tool.cpp)计数，功能移植 **9/9**，其中 Measure
-保留用户明确接受的本批性能问题；若加入独立 Motion Track 对话框／ROI 工具，
-功能移植为 **9/10**。该数量不是工作量完成百分比，
-也不表示已接通工具的所有子命令都已对等。
+[wx 的九个主模式](../src/command/vis_tool.cpp)计数，功能移植仍为 **9/9**，其中
+Measure 保留用户明确接受的性能问题。独立 Motion Track 对话框／ROI 工作流也已
+接通并完成上述场景；模式计数不表示所有子命令、模型或使用组合均已对等。
 
-## 尚未移植与已有工具的缺项
+## 已完成收尾与剩余边界
 
-| 能力 | 缺口 | 可复用基础／前置边界 |
+| 能力 | 当前验收 | 剩余边界 |
 |---|---|---|
 | Measure 已知性能问题 | 功能已交付；wx Best Fit Draw／Combined 冻结门槛失败，根因未知 | 本批按用户明确授权提交，保留原样本及失败；该例外不扩展到后续改动 |
-| Motion Track | 对话框、ROI、任务状态、取消和结果应用的 Gac 接入 | 跟踪算法／session 已存在；宿主 UI、异步发布与单次历史仍需移植 |
-| 已有工具的命令对等 | Geometry Linking、各工具明确需要的 Reset、detached 编辑命令路由 | Z／XY／Scale Nudge 和 Normalize 已接入；detached Ctrl+Z/Y 原有路由缺口未修复，不能宣布完整键盘对等 |
-| Visual Tools 设置 | 自动隐藏及其余仍标注的 placeholder | 坐标字号、Rotate／Scale／Origin／Shear 八项步长已可编辑；Perspective 七项设置通过窗口、持久化及功能组合；不复活 Skia visual 设置 |
+| Motion Track | 最终 source-bound native 6/6；workspace 菜单／toolbar／shortcut、关闭／分离／重绑组合已通过 | 真实 playback/audio clock、设置跨进程、其他 backend 和非平移模型的完整精度未覆盖 |
+| Geometry Linking | Drag／Z／XY／Scale、Nudge／Normalize、会话开关和纵排工具栏已接通；三个 Visual backend 角色及同工作区组合通过 | wx libass 46/46；perspective clip 等明确拒绝边界保持，CSRI 和其他平台未覆盖 |
+| detached 编辑命令对等 | 非菜单 executor、实际 owner 的 grid/body/text 准入、自定义 context 优先级及单次 Nudge Final 已通过 | 普通 Undo/Redo 原已有 XML 菜单镜像路径；不把本批修复扩展成所有外围命令均已对等的声明 |
+| Visual Tools 设置 | Autohide、六项颜色、shaded alpha 的设置窗口、持久化和实际 overlay 组合已通过 | 坐标字号、八项步长、Perspective 七项设置保持；不复活 Skia visual 设置，不把 Preferences 跨进程结果用于 Motion 设置 |
 
 Static Shear 的 wx 四场景 Draw／Frame 门槛各通过 4/4，驱动正常退出。
 Gac 保留背景点击选区及数值 no-op 的原文字节，wx 保持既有选择与
@@ -85,20 +97,22 @@ wx 保留原有文字实现。Cross 和 Shear 已有实际消费者；Measure �
 本批没有新增 Vulkan、D3D、D2D visual
 后端，也没有恢复 Skia visual tools。
 
-## 建议推进顺序
+## 阶段记录与后续优先级
 
-每阶段先冻结范围、对照基线和成功标准，再独立交付。下表是建议依赖顺序；
-用户的实际工作流优先级可以调整独立项，不机械按旧 VIS 编号扩展。
+每阶段先冻结范围、对照基线和成功标准，再独立交付。下表保留实际依赖及结束条件；
+本批完成后按已证实的工作流缺口选择后续工作，不机械沿用旧 VIS 编号。
+Measure 性能问题仍按用户要求暂缓，真实播放、跨进程 Motion 设置及其他平台属于
+独立验收范围，不因本批通过自动关闭。
 
 | 阶段 | 范围 | 结束条件 |
 |---|---|---|
-| 1. 已有工具对等 | 已交付 Z／XY／Scale Nudge、Normalize、六项步长设置；剩余 detached 键盘组合 | 已验证 docked 默认键、正文焦点、modal、连续输入、no-op、Undo/Redo；Gac 以 500 ms 草稿批次提交，数值 no-op 保留原文，和 wx live canonicalization 的差异见验收记录 |
+| 1. 已有工具对等 | 已交付 Z／XY／Scale Nudge、Normalize、六项步长设置；detached 非菜单命令／真实焦点门控已通过原生组合 | 原有 detached Undo/Redo 可执行；本批验证实际 owner、非菜单 action、pending Final、grid/body/text/modal 门控。Gac 500 ms 草稿与 wx live canonicalization 的差异仍保持 |
 | 2. 文字与轻量工具 | 文字基础、Cross、Static Shear／Reset 和两项 Shear 步长设置已完成 | 逐行增量、静态准入、Final／Reset 交接、设置消费者及新的 wx 配对验证已通过；不延伸到 Measure |
 | 3. 向量裁剪 | 九种模式、共享路径表示和两宿主消费者已交付 | 已覆盖曲线／控制点、inverse／scale、隐藏源行、历史、Final 与宿主切换；分数 viewport 下既有 float→整数截断限制保留，详见验收记录 |
 | 4. Measure 与 Perspective | 功能交付，记录 wx Best Fit Draw／Combined 门槛失败 | 用户明确授权本批带已知问题提交；保留原始配对、全部样本及失败，不宣称性能门槛通过 |
-| 5. Geometry Linking | 在被链接工具的编辑语义稳定后接入跨工具规则 | 每个受支持编辑组合只应用一次变换；未选中行、无关 tags、clip／move 时间及 no-op 不被误改 |
-| 6. Motion Track | 复用共享 session／后端，接入 ROI、进度、取消及应用 | 重绑／退出取消作业，结果按 source/generation/revision/目标准入；预览和最终应用不重复提交 |
-| 7. 组合收尾 | 跨工具切换、docked／detached、设置和 renderer 组合 | 同 profile/document/进程的代表性工作流通过；重启持久化另列，不用各组件通过替代组合验收 |
+| 5. Geometry Linking | 共享、wx、Gac 三种 Visual 配置及工作区纵排组合均通过 | 每个受支持编辑组合只应用一次变换；未选中行、无关 tags、clip／move 时间及 no-op 不被误改 |
+| 6. Motion Track | 共享 ROI／preview、Gac session／对话框接通；wx 配对、最终 source-bound native 6/6 和 workspace 入口组合通过 | 重绑／退出取消作业，结果按 source/generation/revision/目标准入；实际 drawn ROI、终态和应用历史分别验收 |
+| 7. 组合收尾 | 同工作区连续 16 场景及三种 Visual renderer 配置已通过 | 同 profile/document/进程的代表性工作流通过；重启持久化另列，不用各组件通过替代组合验收 |
 
 Visual Tools 设置跟随实际消费者分批关闭，不能一次把 placeholder 页全部宣布完成。
 Geometry Linking 可在所需工具对稳定后提前做有界子集，但必须列出工具组合，不承诺未移植工具。

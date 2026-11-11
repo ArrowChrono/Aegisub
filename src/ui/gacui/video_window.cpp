@@ -21,6 +21,7 @@
 #include "video_aspect_dialog.h"
 #include "video_jump_dialog.h"
 #include "scenechange_progress_dialog.h"
+#include "motion_track_dialog.h"
 
 #include "composited_video_surface.h"
 #include "options.h"
@@ -192,6 +193,7 @@ class VideoWindow::DpiListener final : public INativeWindowListener {
 	void Destroying() override {
 		video.ClearSeekFocus();
 		video.EndPanDrag();
+		video.motion_track_activation.Deactivate();
 		video.RunAction([this] { if (video.visual_tools) video.visual_tools->HostDestroying(); });
 	}
 	void Destroyed() override { native = nullptr; }
@@ -242,6 +244,24 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 					else
 						NormalizeVisualScale(i == 7 ? visual_tool_scale_policy::Axis::X : visual_tool_scale_policy::Axis::Y);
 				});
+			});
+		}
+		if (panel.geometry_linking) {
+			SetBitmapImage(*panel.geometry_linking_image, AEGISUB_NATIVE_BITMAP(toggle_audio_link), 16);
+			panel.geometry_linking_label->SetText(Tr("Geometry Linking"));
+			InstallTooltip(panel.geometry_linking, panel.geometry_linking->GetTooltipControl());
+			windows::SetWindowsUIAutomationLabel(panel.geometry_linking, panel.geometry_linking_label);
+			Listen(panel.geometry_linking->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+				RunAction([this] { ToggleGeometryLinking(); });
+			});
+		}
+		if (panel.motion_track) {
+			SetBitmapImage(*panel.motion_track_image, AEGISUB_NATIVE_BITMAP(motion_track_button), 16);
+			panel.motion_track_label->SetText(Tr("Motion Track"));
+			InstallTooltip(panel.motion_track, panel.motion_track->GetTooltipControl());
+			windows::SetWindowsUIAutomationLabel(panel.motion_track, panel.motion_track_label);
+			Listen(panel.motion_track->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+				RunAction([this] { ShowMotionTrack(); });
 			});
 		}
 		auto const vector_images = std::array{
@@ -419,7 +439,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			if (visual_tools) visual_tools->PresentationFailed();
 			Refresh(session->Snapshot()); },
 												 .on_choice = [this](auto const& request, auto reply) { RequestChoice(request, std::move(reply)); },
-												 .on_timecodes_changing = [this] { if (visual_tools) visual_tools->SourceChanged(); if (before_timecodes_change) before_timecodes_change(); },
+												 .on_timecodes_changing = [this] { InvalidateMotionTrack(); if (visual_tools) visual_tools->SourceChanged(); if (before_timecodes_change) before_timecodes_change(); },
 												 .on_scenechange_confirmation = [this](bool cache_exists, auto const& reply) { RequestSceneChangeConfirmation(cache_exists, reply); },
 											 },
 											 std::move(source_factory));
@@ -482,11 +502,12 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	});
 	Listen(display->GetEventReceiver()->mouseEnter, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		visual_pointer_inside = true;
+		if (visual_tools)
+			RunAction([this] { visual_tools->Enter(); });
 		RefreshVisualCursor();
 	});
 	Listen(display->GetEventReceiver()->mouseDown, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
-		mouse_position = Point(args.x, args.y);
-		visual_pointer_inside = true;
+		UpdateVisualPointer(Point(args.x, args.y));
 		if (args.button == NativeMouseButton::Middle && !args.handled && !color_pick &&
 			Snapshot().loaded && !Snapshot().opening && !IsDialogOpen() && !choice_reply) {
 			FinishVisualInteraction();
@@ -521,8 +542,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		args.handled = true;
 	});
 	Listen(display->GetEventReceiver()->mouseMove, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
-		mouse_position = Point(args.x, args.y);
-		visual_pointer_inside = true;
+		UpdateVisualPointer(Point(args.x, args.y));
 		RefreshVisualCursor();
 		if (pan_drag_position) {
 			auto native = this->window->GetNativeWindow();
@@ -546,13 +566,14 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		RunAction([this, x = args.x, y = args.y] { ShowColorZoom(x, y); });
 	});
 	Listen(display->GetEventReceiver()->mouseUp, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
-		mouse_position = Point(args.x, args.y);
+		UpdateVisualPointer(Point(args.x, args.y));
 		if (args.button == NativeMouseButton::Middle)
 			EndPanDrag();
 		else if (args.button == NativeMouseButton::Left && !color_pick && visual_tools)
 			RunAction([this, &args] { visual_tools->Pointer(visual_edit::PointerPhase::Release, args); });
 	});
 	Listen(display->GetEventReceiver()->mouseDoubleClick, [this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+		UpdateVisualPointer(Point(args.x, args.y));
 		if (args.button == NativeMouseButton::Left && !color_pick && visual_tools)
 			RunAction([this, &args] { visual_tools->Pointer(visual_edit::PointerPhase::DoubleClick, args); });
 	});
@@ -585,8 +606,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	listen_button(VideoAction::Next, [this] { if (execute_context_command) execute_context_command("video/frame/next"); else Seek(Snapshot().requested_frame + 1); });
 	listen_button(VideoAction::Close, [this] { Close(); });
 	listen_button(VideoAction::CancelOpen, [this] { CancelOpen(); });
-	listen_button(VideoAction::Play, [this] { FinishVisualInteraction(); if (on_play && !Snapshot().scenechange_pending) on_play(); });
-	listen_button(VideoAction::PlayLine, [this] { FinishVisualInteraction(); if (on_play_line && !Snapshot().scenechange_pending) on_play_line(); });
+	listen_button(VideoAction::Play, [this] { FinishVisualInteraction(); if (on_play && !Snapshot().scenechange_pending && !Snapshot().motion_track_pending) on_play(); });
+	listen_button(VideoAction::PlayLine, [this] { FinishVisualInteraction(); if (on_play_line && !Snapshot().scenechange_pending && !Snapshot().motion_track_pending) on_play_line(); });
 	listen_button(VideoAction::Stop, [this] { if (on_stop) on_stop(); });
 	listen_button(VideoAction::ChooseTrack, [this] {
 		if (!choice_reply || tracks->GetSelectedIndex() < 0)
@@ -624,7 +645,12 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 
 VideoWindow::~VideoWindow() {
 	ClearSeekFocus();
+	motion_track_activation.Deactivate();
 	RunAction([this] { FinishVisualInteraction(); });
+	if (motion_track_dialog)
+		motion_track_dialog->Close();
+	session->Shutdown();
+	motion_track_dialog.reset();
 	visual_tools.reset();
 	visual_pointer_inside = false;
 	RefreshVisualCursor();
@@ -641,7 +667,6 @@ VideoWindow::~VideoWindow() {
 	DismissChoice();
 	for (auto const& detach : disconnect)
 		detach();
-	session->Shutdown();
 }
 
 void VideoWindow::RebindWindow(GuiWindow& owner) {
@@ -655,6 +680,8 @@ void VideoWindow::RebindWindow(GuiWindow& owner) {
 		return;
 	visual_pointer_inside = false;
 	RefreshVisualCursor();
+	if (visual_tools)
+		visual_tools->Leave();
 	CancelJump();
 	DismissChoice();
 	auto next_repaint = std::make_unique<ResizeRepaint>(owner, report_error);
@@ -663,6 +690,8 @@ void VideoWindow::RebindWindow(GuiWindow& owner) {
 	repaint = std::move(next_repaint);
 	dpi_listener = std::move(next_dpi_listener);
 	window = &owner;
+	if (motion_track_dialog && motion_track_dialog->IsOpen())
+		motion_track_dialog->RebindOwner(owner);
 	RefreshZoom();
 }
 
@@ -723,6 +752,23 @@ void VideoWindow::EndPanDrag() {
 	pan_drag_position.reset();
 	if (auto native = window->GetNativeWindow(); native && native->IsCapturing())
 		native->ReleaseCapture();
+	RefreshVisualCursor();
+}
+
+void VideoWindow::UpdateVisualPointer(Point point) {
+	mouse_position = point;
+	auto const area = display->GetCachedClientArea();
+	bool const inside = point.x >= 0 && point.y >= 0 && point.x < area.Width() && point.y < area.Height();
+	if (visual_pointer_inside == inside)
+		return;
+	visual_pointer_inside = inside;
+	if (visual_tools)
+		RunAction([this, inside] {
+			if (inside)
+				visual_tools->Enter();
+			else
+				visual_tools->Leave();
+		});
 	RefreshVisualCursor();
 }
 
@@ -924,7 +970,6 @@ void VideoWindow::DismissChoice() {
 		reply(std::nullopt);
 	tracks->SetVisible(false);
 	GetButton(VideoAction::ChooseTrack)->SetVisible(false);
-	activity->SetVisible(!panel.display);
 }
 
 void VideoWindow::GenerateSceneChangeKeyframes(bool reuse_cache) {
@@ -1010,6 +1055,7 @@ void VideoWindow::RequestSceneChangeConfirmation(bool cache_exists, std::functio
 
 bool VideoWindow::IsDialogOpen() const {
 	return scenechange_confirmation || Snapshot().scenechange_pending || Snapshot().keypoint_pending ||
+		   Snapshot().motion_track_pending || (motion_track_dialog && motion_track_dialog->IsModal()) ||
 		   (aspect_dialog && aspect_dialog->IsOpen()) || IsJumpDialogOpen() ||
 		   (dummy_dialog && dummy_dialog->IsOpen()) || (details_dialog && details_dialog->IsOpen());
 }
@@ -1117,6 +1163,8 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 		message = _("Open cancelled; previous video retained");
 	else if (!state.last_open.warning.empty())
 		message = state.last_open.warning;
+	else if (!GeometryLinkingError().empty() && !DebugVisualInteractionPending())
+		message = GeometryLinkingError();
 	else if (state.loaded)
 		message = compact_layout ? "" : FormatTr("Loaded {} | {}", agi::fs::PathToString(state.path.filename()), state.selected_provider);
 	else
@@ -1131,6 +1179,8 @@ void VideoWindow::Refresh(VideoSessionSnapshot const& state) {
 											 8, 114));
 	}
 	RefreshTimeFields();
+	RefreshMotionTrack();
+	RefreshVisualToolState();
 	updating_seek = false;
 	reset.release();
 	auto error = !state.scenechange_pending && !scenechange_error_reported ? state.scenechange_error : std::string{};
@@ -1166,6 +1216,7 @@ void VideoWindow::Open() {
 
 void VideoWindow::Open(agi::fs::path path, std::string preferred_provider) {
 	FinishVisualInteraction();
+	InvalidateMotionTrack();
 	++scenechange_generation;
 	if (scenechange_dialog)
 		scenechange_dialog->Close();
@@ -1182,6 +1233,7 @@ void VideoWindow::Open(agi::fs::path path, std::string preferred_provider) {
 
 void VideoWindow::Close() {
 	ClearSeekFocus();
+	InvalidateMotionTrack();
 	if (visual_tools)
 		visual_tools->SourceChanged(true);
 	++scenechange_generation;
@@ -1253,7 +1305,7 @@ void VideoWindow::ShowJumpTo(GuiWindow& owner) {
 
 void VideoWindow::Seek(int frame) {
 	FinishVisualInteraction();
-	if (Snapshot().scenechange_pending)
+	if (Snapshot().scenechange_pending || Snapshot().motion_track_pending)
 		return;
 	video_error.clear();
 	if (on_seek)
@@ -1264,14 +1316,14 @@ void VideoWindow::Seek(int frame) {
 
 void VideoWindow::SeekForPlayback(int frame) {
 	FinishVisualInteraction();
-	if (Snapshot().scenechange_pending)
+	if (Snapshot().scenechange_pending || Snapshot().motion_track_pending)
 		return;
 	video_error.clear();
 	session->Seek(frame);
 }
 
 void VideoWindow::RequestPlaybackFrame(int frame) {
-	if (!Snapshot().scenechange_pending)
+	if (!Snapshot().scenechange_pending && !Snapshot().motion_track_pending)
 		session->RequestPlaybackFrame(frame);
 }
 void VideoWindow::CancelPlaybackFrames() { session->CancelPlaybackFrames(); }
@@ -1306,7 +1358,14 @@ void VideoWindow::SetSubtitles(AssFile const *file) {
 
 void VideoWindow::BindVisualTools(SubtitleDocument& document) {
 	FinishVisualInteraction();
+	if (motion_track_dialog) {
+		motion_track_dialog->Close();
+		motion_track_dialog.reset();
+		motion_track_activation.Deactivate();
+	}
 	visual_tools = std::make_unique<VideoVisualTools>(*this, document);
+	InitializeMotionTrack(document);
+	RefreshVisualToolState();
 }
 
 void VideoWindow::SetVisualEditCallbacks(std::function<bool()> allowed, std::function<void(bool)> applied) {
@@ -1322,7 +1381,7 @@ void VideoWindow::RefreshVisualToolState() {
 }
 bool VideoWindow::CanSetVisualTool() const {
 	auto const& state = Snapshot();
-	return visual_tools && state.loaded && !state.opening && !state.scenechange_pending && !state.keypoint_pending &&
+	return visual_tools && state.loaded && !state.opening && !state.scenechange_pending && !state.keypoint_pending && !state.motion_track_pending &&
 		   !HasPresentationFailed() && window->GetOpening() && window->GetEnabled() && display->GetEventuallyVisible();
 }
 void VideoWindow::SetVisualTool(VideoVisualTool tool) {
@@ -1337,6 +1396,23 @@ VideoVisualTool VideoWindow::GetVisualTool() const {
 void VideoWindow::ToggleVisualMove() {
 	if (visual_tools)
 		visual_tools->ToggleMove();
+}
+
+bool VideoWindow::CanToggleGeometryLinking() const {
+	return visual_tools && !color_pick && !pan_drag_position && visual_tools->CanToggleGeometryLinking();
+}
+
+void VideoWindow::ToggleGeometryLinking() {
+	if (CanToggleGeometryLinking())
+		visual_tools->ToggleGeometryLinking();
+}
+
+bool VideoWindow::GeometryLinkingEnabled() const {
+	return visual_tools && visual_tools->GeometryLinkingEnabled();
+}
+
+std::string_view VideoWindow::GeometryLinkingError() const {
+	return visual_tools ? visual_tools->GeometryLinkingError() : std::string_view{};
 }
 
 char const *VideoWindow::VisualToolKeyboardContext() const {
@@ -1944,8 +2020,8 @@ void VideoWindow::RefreshTransport() {
 	GetButton(VideoAction::Play)->SetVisible(static_cast<bool>(on_play));
 	GetButton(VideoAction::PlayLine)->SetVisible(static_cast<bool>(on_play_line));
 	GetButton(VideoAction::Stop)->SetVisible(static_cast<bool>(on_stop));
-	GetButton(VideoAction::Play)->SetEnabled(on_play && state.loaded && !state.opening && !state.scenechange_pending);
-	GetButton(VideoAction::PlayLine)->SetEnabled(on_play_line && state.loaded && !state.opening && !state.scenechange_pending && playback_has_range);
+	GetButton(VideoAction::Play)->SetEnabled(on_play && state.loaded && !state.opening && !state.scenechange_pending && !state.motion_track_pending);
+	GetButton(VideoAction::PlayLine)->SetEnabled(on_play_line && state.loaded && !state.opening && !state.scenechange_pending && !state.motion_track_pending && playback_has_range);
 	GetButton(VideoAction::Stop)->SetEnabled(on_stop && playback_active);
 	transport_status->SetVisible(!panel.display && (on_play || on_play_line || on_stop));
 }

@@ -19,6 +19,8 @@
 #include "subtitle_timing_ops.h"
 #include "search_replace_types.h"
 #include "visual_text_edit.h"
+#include "motion_track_workflow.h"
+#include "motion_track/apply_source.h"
 
 #include <libaegisub/color.h>
 #include <libaegisub/fs_fwd.h>
@@ -29,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iosfwd>
 #include <memory>
 #include <map>
 #include <optional>
@@ -168,6 +171,12 @@ class SubtitleDocument {
 
 	std::unique_ptr<AssFile> file;
 	std::unique_ptr<SubtitleHistory> history;
+	motion_track::MotionTrackApplySource motion_track_source;
+	std::uint64_t motion_track_identity = 0;
+	std::uint64_t next_motion_track_identity = 0;
+	std::vector<std::vector<int>> motion_track_current_groups;
+	bool motion_track_applying = false;
+	bool motion_track_clear_pending = false;
 	std::vector<AssDialogue const *> rows;
 	std::vector<int> selected_rows;
 	agi::fs::path filename;
@@ -306,6 +315,18 @@ class SubtitleDocument {
 	[[nodiscard]] AssFile const *ReadOnlyFile() const { return file.get(); }
 	bool ApplyVisualEdit(presentation::Revision expected_revision, std::span<VisualTextEdit const> edits, std::string const& description);
 	bool ApplyVisualSelection(std::vector<int> selected, int active);
+	[[nodiscard]] std::optional<MotionTrackDocumentCapture> PrepareMotionTrackSource(agi::vfr::Framerate const& timecodes, int frame_count) const;
+	[[nodiscard]] std::optional<MotionTrackDocumentCapture> CaptureMotionTrackSource(agi::vfr::Framerate const& timecodes, int frame_count, bool keep_existing);
+	[[nodiscard]] bool IsApplyingMotionTrack() const { return motion_track_applying; }
+	void ClearMotionTrackSource();
+	[[nodiscard]] bool MotionTrackSourceCurrent(std::uint64_t identity, agi::vfr::Framerate const& timecodes) const;
+	[[nodiscard]] motion_track::MotionTrackApplyPlan BuildMotionTrackPlan(std::uint64_t identity, motion_track::ApplyPlanInput const& input) const;
+	bool ApplyMotionTrackPlan(std::uint64_t identity, presentation::Revision expected_revision,
+							  motion_track::MotionTrackApplyPlan const& plan, agi::vfr::Framerate const& timecodes,
+							  std::string& message);
+	void ExportMotionTrackDebug(std::ostream& output, std::uint64_t identity,
+								motion_track::ApplyPlanInput const& input, motion_track::MotionTrackApplyPlan const& plan,
+								motion_track::MotionTrackSnapshot const *snapshot, std::string const& version) const;
 	bool RunAutomation(presentation::Revision expected_revision, std::function<void(AssFile&)> const& run);
 	bool ApplyAutomationSelection(std::vector<int> selected, int active);
 	[[nodiscard]] std::string AutomationScriptReferences() const;

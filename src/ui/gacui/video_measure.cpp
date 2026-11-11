@@ -46,6 +46,7 @@ class MeasureRenderSnapshot final : public VisualToolRenderSnapshot {
 	visual_measure::PerspectiveOverlayStyle perspective_style;
 	std::vector<VisualGuideLabelGeometry> labels;
 	bool active = false;
+	bool active_overlay_visible = true;
 	bool modified = false;
 	bool creating = false;
 	bool bound_editable = false;
@@ -56,14 +57,14 @@ class MeasureRenderSnapshot final : public VisualToolRenderSnapshot {
 		: VisualToolRenderSnapshot(std::move(context)) {}
 	void Draw(VideoOverlayDrawContext& target) const override;
 	[[nodiscard]] std::optional<VisualToolFeatureKey> HitTest(Vector2D const& point) const override {
-		return tool ? tool->HitTest(point) : std::nullopt;
+		return active_overlay_visible && tool ? tool->HitTest(point) : std::nullopt;
 	}
 	void DrawLiveFeedback(Vector2D const& point) const override {
-		if (tool)
+		if (active_overlay_visible && tool)
 			tool->DrawLiveFeedback(point);
 	}
 	[[nodiscard]] bool HasMouseDrivenFeedback() const override {
-		return tool && tool->HasMouseDrivenFeedback();
+		return active_overlay_visible && tool && tool->HasMouseDrivenFeedback();
 	}
 };
 
@@ -71,6 +72,8 @@ void MeasureRenderSnapshot::Draw(VideoOverlayDrawContext& target) const {
 	VisualGuideOverlay overlay;
 	auto const& guides = state.guides;
 	overlay.Draw(target, viewport, {.generation = guides.generation, .guides = guides.guides, .selected_id = guides.selected_id}, style);
+	if (!active_overlay_visible)
+		return;
 	if (tool)
 		tool->Draw(target);
 	if (!active)
@@ -104,9 +107,10 @@ std::shared_ptr<const VisualToolRenderSnapshot> VideoMeasure::Compose(
 	std::shared_ptr<const VisualToolRenderSnapshot> tool,
 	std::shared_ptr<const VisualToolRenderContext> context,
 	VisualGuideViewport const& viewport, Vector2D canvas_size,
-	std::function<VideoOverlayTextExtent(std::string const&, VideoOverlayTextStyle const&)> const& measure_text) const {
+	std::function<VideoOverlayTextExtent(std::string const&, VideoOverlayTextStyle const&)> const& measure_text,
+	bool active_overlay_visible) const {
 	auto state = Snapshot();
-	if (!active && state.guides.guides.empty())
+	if (!active && state.guides.guides.empty() && (active_overlay_visible || !tool))
 		return tool;
 	auto snapshot = std::make_shared<MeasureRenderSnapshot>(std::move(context));
 	snapshot->tool = std::move(tool);
@@ -124,6 +128,7 @@ std::shared_ptr<const VisualToolRenderSnapshot> VideoMeasure::Compose(
 		.label_font_size = snapshot->style.label_font_size,
 		.ui_scale = 1.0f};
 	snapshot->active = active;
+	snapshot->active_overlay_visible = active_overlay_visible;
 	snapshot->modified = quad.IsModified();
 	snapshot->creating = creation.has_value();
 	snapshot->bound_editable = quad.IsEditable();
@@ -136,9 +141,14 @@ std::shared_ptr<const VisualToolRenderSnapshot> VideoMeasure::Compose(
 	return snapshot;
 }
 
+bool VideoMeasure::ActiveOverlayVisible(VisualToolRenderSnapshot const *snapshot) {
+	auto const *measure = dynamic_cast<MeasureRenderSnapshot const *>(snapshot);
+	return !measure || measure->active_overlay_visible;
+}
+
 VisualToolRenderSnapshot const *VideoMeasure::Unwrap(VisualToolRenderSnapshot const *snapshot) {
 	if (auto const *measure = dynamic_cast<MeasureRenderSnapshot const *>(snapshot))
-		return measure->tool.get();
+		return measure->active_overlay_visible ? measure->tool.get() : nullptr;
 	return snapshot;
 }
 
@@ -149,7 +159,7 @@ visual_edit::CaptureAction VideoMeasure::Pointer(
 		return visual_edit::CaptureAction::None;
 	if (input.phase == visual_edit::PointerPhase::Press) {
 		auto const *snapshot = dynamic_cast<MeasureRenderSnapshot const *>(drawn);
-		if (IsInteracting() || !snapshot || snapshot->state.mode != mode || !InsideVideo(input.position, viewport))
+		if (IsInteracting() || !snapshot || !snapshot->active_overlay_visible || snapshot->state.mode != mode || !InsideVideo(input.position, viewport))
 			return visual_edit::CaptureAction::None;
 		auto const point = CanvasToVisualGuide(input.position, viewport);
 		if (!point)

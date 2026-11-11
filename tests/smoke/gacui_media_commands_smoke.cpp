@@ -16,6 +16,7 @@
 #include "ui/gacui/about_dialog.h"
 #include "ui/gacui/video_aspect_dialog.h"
 #include "ui/gacui/video_measure.h"
+#include "ui/gacui/motion_track_dialog.h"
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
@@ -5934,19 +5935,238 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HttpCommand("video/detach");
 	auto *shear_detached = workspace->GetDetachedVideoWindow();
 	Require(shear_detached && shear_detached->GetOpening(), "Shear did not acquire its detached native owner");
+	std::ofstream detached_shear("small-commands-detached-shear.tsv");
+	auto record_detached_shear = [&](char const *stage) {
+		auto const surface = Video().DebugSurfaceSnapshot();
+		auto const interaction = Video().DebugVisualInteractionSnapshot();
+		auto const area = display->GetGlobalBounds();
+		auto const nudge = Commands().QueryCommand("video/tool/nudge/right");
+		auto const reset_y = Commands().QueryCommand("video/tool/shear/reset/y");
+		detached_shear << stage << "\trevision=" << document.Revision() << "\tcommitted=" << document.CommittedRevision()
+					   << "\ttext=" << document.ActiveText() << "\tframe=" << Video().Snapshot().displayed_frame
+					   << "\texpected_frame=" << keyboard_frame << "\trequested=" << Video().Snapshot().requested_frame
+					   << "\tsource=" << Video().Snapshot().source_generation << "\ttool=" << static_cast<int>(Video().GetVisualTool())
+					   << "\tcontext=" << Video().VisualToolKeyboardContext() << "\tfocus=" << (shear_detached->GetGraphicsHost()->GetFocusedComposition() == display)
+					   << "\towner=" << (display->GetRelatedControlHost() == shear_detached)
+					   << "\tnative_capture=" << shear_detached->GetNativeWindow()->IsCapturing() << "\tpending=" << Video().DebugVisualInteractionPending()
+					   << "\tinteracting=" << interaction.controller_interacting << "\tcaptured=" << interaction.captured
+					   << "\tinteraction_id=" << interaction.interaction_id << "\tcan_nudge=" << Video().CanNudgeVisualTool()
+					   << "\tnudge_enabled=" << nudge.enabled << "\treset_enabled=" << reset_y.enabled
+					   << "\tcan_edit=" << Editor().CanVisualEditInput() << "\tdraft=" << Editor().HasDraft()
+					   << "\tblocked=" << Editor().CommandsBlocked() << "\tvideo_modal=" << Video().IsDialogOpen()
+					   << "\tmotion_pending=" << Video().Snapshot().motion_track_pending
+					   << "\tscale_step=" << OPT_GET("Tool/Visual/Nudge/Shear Step")->GetDouble()
+					   << "\tlogical=" << surface.logical_width << ',' << surface.logical_height
+					   << "\tdisplay=" << area.x1 << ',' << area.y1 << ',' << area.x2 << ',' << area.y2
+					   << "\tframebuffer=" << surface.width << ',' << surface.height
+					   << "\tviewport=" << surface.viewport.x << ',' << surface.viewport.y << ',' << surface.viewport.width << ',' << surface.viewport.height
+					   << "\tdrawn=" << surface.drawn_revision << "\tupload=" << surface.upload_revision
+					   << "\tdrawn_frame=" << surface.drawn_frame_number << '\n'
+					   << std::flush;
+		for (auto const& error : errors)
+			detached_shear << "reported-error\t" << error << '\n'
+						   << std::flush;
+		Require(static_cast<bool>(detached_shear), "Cannot retain actual detached Shear admission and Final operands");
+	};
+	record_detached_shear("after-detach");
 	HttpInput(*shear_detached, L"!LeftClick:", display, Point(24, 24));
 	command_ready();
+	record_detached_shear("before-right");
 	Require(shear_detached->GetGraphicsHost()->GetFocusedComposition() == display &&
 				std::string_view(Video().VisualToolKeyboardContext()) == "Visual Shear" && !display->GetAssociatedCursor() &&
 				shear_detached->GetNativeWindow()->GetWindowCursor() != cross_cursor,
 			"Detached Shear retained Cross hidden cursor or another tool keyboard context");
 	HttpInput(*shear_detached, L"!KeyPress:Right");
+	record_detached_shear("after-right");
 	HttpInput(*shear_detached, L"!KeyPress:Ctrl+End");
+	record_detached_shear("after-reset-key");
 	command_done();
+	record_detached_shear("after-final");
 	Require(document.ActiveText() == R"({\alpha&HFF&\pos(16,16)\org(12,14)\fax0.225\fay0}shear command)" &&
 				!shear_detached->GetNativeWindow()->IsCapturing() && Video().Snapshot().displayed_frame == keyboard_frame,
 			"Detached Shear did not deliver its own Nudge/Reset keys without capture or video seeking");
 	record_command("shear-detached-keys");
+	auto const detached_reset = document.ActiveText();
+	auto const detached_nudged = R"({\alpha&HFF&\pos(16,16)\org(12,14)\fay-0.1\fax0.225}shear command)";
+	auto const detached_revision = document.CommittedRevision();
+	std::ofstream detached_commands("small-commands-detached-editor.tsv");
+	detached_commands << "stage\trevision\tcommitted_revision\tframe\tsource\tpending\tfocus\ttext\texpected_text\texpected_revision\tcan_undo\tcan_redo\tcontext\trow_count\thide_tags\n";
+	auto record_detached = [&](char const *stage, std::string_view expected_text = {}, std::optional<std::uint64_t> expected_revision = {}) {
+		detached_commands << stage << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\t'
+						  << Video().Snapshot().displayed_frame << '\t' << Video().Snapshot().source_generation << '\t'
+						  << Video().DebugVisualInteractionPending() << '\t'
+						  << (shear_detached->GetGraphicsHost()->GetFocusedComposition() == display) << '\t'
+						  << document.ActiveText() << '\t' << expected_text << '\t';
+		if (expected_revision)
+			detached_commands << *expected_revision;
+		detached_commands << '\t' << document.CanUndo() << '\t' << document.CanRedo() << '\t'
+						  << Video().VisualToolKeyboardContext() << '\t' << document.RowCount() << '\t'
+						  << OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() << '\n'
+						  << std::flush;
+		Require(static_cast<bool>(detached_commands), "Cannot retain detached editor command operands");
+	};
+	for (auto const *name : {"edit/undo", "edit/redo", "grid/tag/cycle_hiding", "edit/line/duplicate", "gacui/edit/block/left", "edit/text/select/all"}) {
+		auto const editor_query = Editor().QueryCommand(name), media_query = Commands().QueryCommand(name);
+		detached_commands << "route\t" << name << "\teditor_exists=" << editor_query.exists << "\teditor_enabled=" << editor_query.enabled
+						  << "\tmedia_exists=" << media_query.exists << "\tmedia_enabled=" << media_query.enabled << '\n'
+						  << std::flush;
+	}
+	record_detached("before-default-undo", detached_reset, detached_revision);
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+Z");
+	command_done();
+	record_detached("default-undo", detached_nudged, detached_revision + 1);
+	Require(document.ActiveText() == detached_nudged && document.CommittedRevision() == detached_revision + 1 &&
+				document.CanRedo() && shear_detached->GetGraphicsHost()->GetFocusedComposition() == display,
+			"Actual detached Ctrl-Z did not undo exactly the preceding Shear Reset");
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+Y");
+	command_done();
+	record_detached("default-redo", detached_reset, detached_revision + 2);
+	Require(document.ActiveText() == detached_reset && document.CommittedRevision() == detached_revision + 2 &&
+				Video().Snapshot().displayed_frame == keyboard_frame && Video().Snapshot().source_generation == keyboard_source,
+			"Actual detached Ctrl-Y did not replay the same editor history transaction");
+	auto const detached_map = hotkeys->GetHotkeyMap();
+	auto custom_detached_map = detached_map;
+	custom_detached_map.emplace("edit/undo", agi::hotkey::Combo("Visual Shear", "edit/undo", "Ctrl-F2"));
+	custom_detached_map.emplace("edit/redo", agi::hotkey::Combo("Video", "edit/redo", "Ctrl-F2"));
+	custom_detached_map.emplace("grid/tag/cycle_hiding", agi::hotkey::Combo("GacUI", "grid/tag/cycle_hiding", "Ctrl-F2"));
+	custom_detached_map.emplace("grid/tag/cycle_hiding", agi::hotkey::Combo("Default", "grid/tag/cycle_hiding", "Ctrl-F3"));
+	custom_detached_map.emplace("edit/undo", agi::hotkey::Combo("GacUI", "edit/undo", "Ctrl-F3"));
+	custom_detached_map.emplace("edit/line/duplicate", agi::hotkey::Combo("Video", "edit/line/duplicate", "Ctrl-F4"));
+	custom_detached_map.emplace("gacui/edit/block/left", agi::hotkey::Combo("Video", "gacui/edit/block/left", "Ctrl-F5"));
+	custom_detached_map.emplace("edit/text/select/all", agi::hotkey::Combo("Video", "edit/text/select/all", "Ctrl-F6"));
+	hotkeys->SetHotkeyMap(custom_detached_map);
+	auto restore_detached_map = agi::make_scope_exit([&] { hotkeys->SetHotkeyMap(detached_map); });
+	auto const detached_hide = OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt();
+	auto restore_detached_hide = agi::make_scope_exit([&] { OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(detached_hide); });
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+F2");
+	command_done();
+	record_detached("visual-precedence", detached_nudged, detached_revision + 3);
+	Require(document.ActiveText() == detached_nudged && document.CommittedRevision() == detached_revision + 3 &&
+				OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == detached_hide,
+			"Detached Visual command did not outrank Video and GacUI mappings");
+	HttpCommand("video/tool/drag");
+	command_done();
+	HttpInput(*shear_detached, L"!LeftClick:", display, Point(24, 24));
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+F2");
+	command_done();
+	record_detached("video-precedence", detached_reset, detached_revision + 4);
+	Require(document.ActiveText() == detached_reset && document.CommittedRevision() == detached_revision + 4 &&
+				OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == detached_hide,
+			"Detached Video fallback failed to execute editor Redo ahead of GacUI");
+	HttpCommand("video/tool/shear");
+	command_done();
+	HttpInput(*shear_detached, L"!LeftClick:", display, Point(24, 24));
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+F3");
+	command_done();
+	record_detached("default-editor-option", detached_reset, detached_revision + 4);
+	Require(OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == (detached_hide + 1) % 3 &&
+				document.ActiveText() == detached_reset && document.CommittedRevision() == detached_revision + 4,
+			"Detached Default editor option command failed or GacUI Undo overrode its mapping");
+	record_detached("custom-context-precedence");
+	Pass("SmallCommandsDetachedHistoryUsesActualOwnerAndCustomContextPrecedence");
+	auto const pending_detached_revision = document.CommittedRevision();
+	HttpInput(*shear_detached, L"!KeyPress:Right");
+	Require(Video().DebugVisualInteractionPending() && document.CommittedRevision() == pending_detached_revision &&
+				document.ActiveText() == detached_reset,
+			"Detached history fixture did not retain its pending Nudge burst");
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+Z");
+	command_done();
+	record_detached("pending-nudge-undo", detached_reset, pending_detached_revision + 2);
+	Require(document.ActiveText() == detached_reset && document.CommittedRevision() == pending_detached_revision + 2 && document.CanRedo() &&
+				!shear_detached->GetNativeWindow()->IsCapturing(),
+			"Detached Undo did not finish then undo exactly one pending visual Nudge");
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+Y");
+	command_done();
+	auto const detached_burst = R"({\alpha&HFF&\pos(16,16)\org(12,14)\fay0\fax0.25}shear command)";
+	record_detached("pending-nudge-redo", detached_burst, pending_detached_revision + 3);
+	Require(document.ActiveText() == detached_burst &&
+				document.CommittedRevision() == pending_detached_revision + 3,
+			"Detached Redo did not restore the finalized current Nudge");
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+Z");
+	command_done();
+	Require(document.ActiveText() == detached_reset && document.CommittedRevision() == pending_detached_revision + 4 &&
+				Video().Snapshot().displayed_frame == keyboard_frame && Video().Snapshot().source_generation == keyboard_source,
+			"Detached history replay changed media identity or left stale visual state");
+	record_detached("pending-nudge-history-complete");
+	Pass("SmallCommandsDetachedUndoFinishesPendingNudgeOnce");
+	HttpInput(*window, L"!LeftClick:", Editor().GetTextEditor()->GetBoundsComposition());
+	Key(L"!KeyPress:Ctrl+A");
+	Key(L"!KeyPress:Delete");
+	Require(Editor().GetTextEditor()->GetText().Length() == 0 && document.ActiveText().empty(),
+			"Detached editor guard setup did not clear the previous body before brace input");
+	Draft();
+	auto const detached_draft_state = State();
+	std::ofstream detached_draft_operands("small-commands-detached-draft.tsv");
+	detached_draft_operands << "stage\tstate_matches\tid\tstart\tend\trevision\tactive\tselected\ttext\tbody\tcaret_begin\tcaret_end\ttiming\tcan_undo\thas_draft\n";
+	auto check_detached_draft = [&](std::string_view stage) {
+		auto const current = State();
+		auto const begin = Editor().GetTextEditor()->GetCaretBegin(), end = Editor().GetTextEditor()->GetCaretEnd();
+		auto const timing = Editor().GetTimingRange();
+		detached_draft_operands << stage << '\t' << (current == detached_draft_state) << '\t'
+								<< current.id << '\t' << current.start << '\t' << current.end << '\t'
+								<< current.revision << '\t' << current.active << '\t';
+		for (auto row : current.selected) detached_draft_operands << row << ',';
+		detached_draft_operands << '\t' << current.text << '\t' << FromGac(Editor().GetTextEditor()->GetText()) << '\t'
+								<< begin.row << ',' << begin.column << '\t' << end.row << ',' << end.column << '\t';
+		if (timing)
+			detached_draft_operands << timing->first << ',' << timing->second;
+		else
+			detached_draft_operands << "none";
+		detached_draft_operands << '\t' << document.CanUndo() << '\t' << Editor().HasDraft() << '\n'
+								<< std::flush;
+		Require(static_cast<bool>(detached_draft_operands), "Cannot retain detached draft guard operands");
+		CheckDraft(detached_draft_state);
+	};
+	check_detached_draft("prepared");
+	HttpInput(*shear_detached, L"!LeftClick:", display, Point(24, 24));
+	command_done();
+	Require(shear_detached->GetGraphicsHost()->GetFocusedComposition() == display,
+			"Detached eligibility fixture did not retain actual display focus");
+	check_detached_draft("focused-detached");
+	auto const draft_rows = document.RowCount();
+	auto const draft_hide = OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt();
+	for (auto const *key : {L"!KeyPress:Ctrl+F4", L"!KeyPress:Ctrl+F5", L"!KeyPress:Ctrl+F6"}) {
+		HttpInput(*shear_detached, key);
+		check_detached_draft(FromGac(key));
+	}
+	command_done();
+	check_detached_draft("guard-commands-complete");
+	Require(document.RowCount() == draft_rows && OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == draft_hide,
+			"Detached grid/body/text-only command executed against the main window's stale focus");
+	Require(shear_detached->GetShortcutKeyManager()->Execute({.code = VKEY::KEY_F3, .ctrl = true, .autoRepeatKeyDown = true}),
+			"Detached repeated editor command was not consumed");
+	check_detached_draft("repeated-editor-command");
+	Require(OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == draft_hide, "Repeated detached editor command executed its action");
+	HttpInput(*shear_detached, L"!KeyPress:Ctrl+F3");
+	command_done();
+	check_detached_draft("eligible-editor-option");
+	Require(OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() == (draft_hide + 1) % 3,
+			"Eligible detached editor option command did not preserve the independent main timing draft");
+	HttpInput(*shear_detached, L"!RightClick:", display, Point(24, 24));
+	auto *detached_popup = Video().GetContextMenu();
+	Require(detached_popup && detached_popup->GetOpening() &&
+				detached_popup->GetNativeWindow()->GetParent() == shear_detached->GetNativeWindow(),
+			"Detached popup guard fixture did not open under its actual native owner");
+	HttpInput(*detached_popup, L"!KeyPress:Ctrl+F2");
+	check_detached_draft("popup-blocked");
+	HttpInput(*detached_popup, vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+	DrainClose(*detached_popup);
+	EditorLeaf("edit/line/paste/over");
+	modal = Editor().GetPasteOverDialog();
+	Require(modal && modal->IsOpen() && Editor().CommandsBlocked(), "Detached editor guard modal did not acquire authority");
+	Require(shear_detached->GetShortcutKeyManager()->Execute({.code = VKEY::KEY_Z, .ctrl = true}),
+			"Detached key was not consumed while the main editor modal owned commands");
+	HttpInput(*modal->GetWindow(), L"!KeyPress:Ctrl+F2");
+	check_detached_draft("modal-blocked");
+	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
+	DrainClose(*modal->GetWindow());
+	queue.Flush();
+	check_detached_draft("modal-closed");
+	record_detached("focus-and-modal-guards");
+	Pass("SmallCommandsDetachedEditorRoutesPreserveDraftFocusAndModalGuards");
+	HttpCommand("gacui/edit/discard");
+	hotkeys->SetHotkeyMap(detached_map);
+	OPT_SET("Subtitle/Grid/Hide Overrides")->SetInt(detached_hide);
 	smoke::CaptureWindow(*shear_detached, "small-commands-shear-detached.bmp");
 	HttpCommand("video/detach");
 	Pass("SmallCommandsShearToolbarKeysAndResetsRespectHistoryFocusAndHosts");
@@ -6489,6 +6709,182 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	smoke::CaptureWindow(*window, "small-commands-measure-toolbar.bmp");
 	record_measure("detached-target-returned");
 	Pass("SmallCommandsMeasureVerticalToolbarAndCustomKeysFollowNativeHosts");
+	auto const composition_deadline = std::min(deadline, Clock::now() + std::chrono::seconds(10));
+	auto const composition_state = State();
+	auto const composition_revision = document.CommittedRevision();
+	auto const composition_frame = Video().Snapshot().displayed_frame;
+	auto const composition_source = Video().Snapshot().source_generation;
+	auto const composition_text = Editor().GetTextEditor()->GetText();
+	auto const composition_caret_begin = Editor().GetTextEditor()->GetCaretBegin();
+	auto const composition_caret_end = Editor().GetTextEditor()->GetCaretEnd();
+	auto const composition_draft = Editor().HasDraft();
+	std::ofstream composition_evidence("small-commands-workspace-composition.tsv");
+	auto composition_ready = [&](std::string_view stage, bool overlay_expected = true) {
+		std::string previous_operands;
+		until([&] {
+			Require(Clock::now() < composition_deadline, "Workspace visual composition exceeded its fixed ten-second budget");
+			auto& owner = Video().GetWindow();
+			CalculateOwnedHostLayout(owner);
+			smoke::FlushOwnedWindowTasks(owner, smoke::RequireIsolatedKeyDesktop, composition_deadline);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			auto const area = display->GetGlobalBounds();
+			auto const surface = Video().DebugSurfaceSnapshot();
+			bool const owns_display = display->GetRelatedControlHost() == &owner;
+			bool const current_frame = Video().IsCurrentFrameDrawn();
+			bool const pending_interaction = Video().DebugVisualInteractionPending();
+			auto const mode = Video().GetVisualTool();
+			auto const guides = Video().GuideSnapshot().guides.size();
+			auto const *dialog = Video().GetMotionTrackDialog();
+			std::ostringstream operands;
+			operands << stage << "\tdetached=" << workspace->IsVideoDetached() << "\towner=" << owns_display
+					 << "\tallocation=" << area.Width() << ',' << area.Height()
+					 << "\tsurface=" << surface.logical_width << ',' << surface.logical_height
+					 << "\tcurrent_frame=" << current_frame << "\tdrawn_frame=" << surface.drawn_frame_number
+					 << "\texpected_frame=" << composition_frame << "\tdrawn=" << surface.drawn_revision << "\tupload=" << surface.upload_revision
+					 << "\toverlay=" << static_cast<bool>(surface.drawn_visual_tool_snapshot) << "\texpected_overlay=" << overlay_expected
+					 << "\tmode=" << static_cast<int>(mode) << "\tguides=" << guides << "\tpending=" << pending_interaction
+					 << "\tdialog_open=" << (dialog && dialog->IsOpen());
+			auto const current_operands = operands.str();
+			if (current_operands != previous_operands) {
+				composition_evidence << "ready\t" << current_operands << '\n'
+									 << std::flush;
+				Require(static_cast<bool>(composition_evidence), "Cannot retain workspace readiness operands");
+				previous_operands = current_operands;
+			}
+			bool const overlay_matches = static_cast<bool>(surface.drawn_visual_tool_snapshot) == overlay_expected &&
+										 (overlay_expected || (mode == VideoVisualTool::Cross && guides == 0));
+			return owns_display && surface.logical_width == area.Width() &&
+				   surface.logical_height == area.Height() && current_frame &&
+				   surface.drawn_revision == surface.upload_revision && surface.drawn_frame_number == composition_frame &&
+				   overlay_matches && !pending_interaction;
+		});
+	};
+	auto composition_unchanged = [&] {
+		Require(State() == composition_state && document.CommittedRevision() == composition_revision &&
+					Video().Snapshot().source_generation == composition_source && Video().Snapshot().displayed_frame == composition_frame &&
+					Editor().HasDraft() == composition_draft && Editor().GetTextEditor()->GetText() == composition_text &&
+					Editor().GetTextEditor()->GetCaretBegin() == composition_caret_begin && Editor().GetTextEditor()->GetCaretEnd() == composition_caret_end,
+				"Workspace tool composition changed subtitle, history, media or independent editor input state");
+	};
+	auto verify_composition_rail = [&](GuiWindow& owner, bool overlay_expected = true) {
+		composition_ready("rail", overlay_expected);
+		std::array controls{tool_button(VideoVisualTool::Measure), panel.motion_track, panel.geometry_linking};
+		vl::vint bottom = -1, column = -1;
+		for (std::size_t i = 0; i < controls.size(); ++i) {
+			auto *control = controls[i];
+			Require(control && control->GetVisible() && control->GetEnabled(), "Workspace Motion or Geometry toolbar item is unavailable");
+			auto *bounds = control->GetBoundsComposition();
+			auto const area = bounds->GetGlobalBounds();
+			Require(bounds->GetRelatedControlHost() == &owner && area.Width() > 0 && area.Height() > 0 &&
+						area.y1 >= bottom && (column < 0 || area.x1 == column),
+					"Workspace Measure, Motion and Geometry tools lost their actual vertical order or owner");
+			if (i == 2)
+				Require(area.y1 > bottom, "Geometry Linking lost its separate toolbar group");
+			bottom = area.y2;
+			column = area.x1;
+			for (auto point : {Point(area.x1, area.y1), Point(area.x2 - 1, area.y2 - 1)}) {
+				auto const native = owner.GetNativeWindow()->Convert(point);
+				auto const client = owner.GetNativeWindow()->GetClientSize();
+				Require(native.x.value >= 0 && native.y.value >= 0 && native.x.value < client.x.value && native.y.value < client.y.value,
+						"Workspace composition toolbar is outside its actual native client");
+				for (auto *ancestor = bounds->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
+					auto const clip = ancestor->GetGlobalBounds();
+					Require(point.x >= clip.x1 && point.x < clip.x2 && point.y >= clip.y1 && point.y < clip.y2,
+							"Workspace composition toolbar is clipped by its actual ancestor");
+				}
+			}
+			composition_evidence << "rail\t" << workspace->IsVideoDetached() << '\t' << i << '\t'
+								 << area.x1 << '\t' << area.y1 << '\t' << area.x2 << '\t' << area.y2 << '\n'
+								 << std::flush;
+		}
+		Require(static_cast<bool>(composition_evidence), "Cannot retain actual workspace composition toolbar geometry");
+	};
+	verify_composition_rail(*window);
+	Require(!Video().GeometryLinkingEnabled() && !panel.geometry_linking->GetSelected() &&
+				Commands().QueryCommand("video/tool/geometry_linking").exists && !Commands().QueryCommand("video/tool/geometry_linking").checked,
+			"Geometry Linking did not begin with its independent unchecked workspace state");
+	HelpClick(*window, panel.geometry_linking, composition_deadline);
+	composition_ready("geometry-on");
+	Require(Video().GeometryLinkingEnabled() && panel.geometry_linking->GetSelected() &&
+				Commands().QueryCommand("video/tool/geometry_linking").checked && Video().GetVisualTool() == VideoVisualTool::Measure,
+			"Actual Geometry Linking toolbar click did not update command and checked state without replacing the visual tool");
+	HelpClick(*window, tool_button(VideoVisualTool::Scale), composition_deadline);
+	composition_ready("scale-selected");
+	Require(Video().GetVisualTool() == VideoVisualTool::Scale && Video().GeometryLinkingEnabled() &&
+				panel.geometry_linking->GetSelected() && panel.visual_normalize[0]->GetVisible() && panel.visual_normalize[1]->GetVisible(),
+			"Switching to Scale discarded Geometry Linking or its actual Scale subtoolbar");
+	auto const normalize_x = panel.visual_normalize[0]->GetBoundsComposition()->GetGlobalBounds();
+	auto const normalize_y = panel.visual_normalize[1]->GetBoundsComposition()->GetGlobalBounds();
+	Require(normalize_x.Width() > 0 && normalize_x.Height() > 0 && normalize_y.Width() > 0 && normalize_y.Height() > 0 &&
+				normalize_x.x1 == normalize_y.x1 && (normalize_x.y2 <= normalize_y.y1 || normalize_y.y2 <= normalize_x.y1),
+			"Scale subtools lost their migrated nonoverlapping vertical arrangement");
+	composition_unchanged();
+	smoke::CaptureWindow(*window, "small-commands-geometry-workspace.bmp");
+	Pass("SmallCommandsGeometryToolbarKeepsVerticalOrderAndIndependentState");
+	HelpClick(*window, panel.motion_track, composition_deadline);
+	composition_ready("motion-docked-open");
+	auto *motion = Video().GetMotionTrackDialog();
+	Require(motion && motion->IsOpen() && !motion->IsModal() && motion->GetWindow()->GetNativeWindow()->GetParent() == window->GetNativeWindow() &&
+				window->GetEnabled() && Video().GetVisualTool() == VideoVisualTool::MotionTrack && panel.motion_track->GetSelected(),
+			"Actual docked Motion toolbar did not open its modeless dialog under the current owner");
+	for (auto const& [name, value] : {std::pair{"roiX", L"8"}, {"roiY", L"8"}, {"roiW", L"24"}, {"roiH", L"16"}})
+		HttpText(motion->GetControl(name), value);
+	composition_ready("motion-roi-ready");
+	auto const roi = motion->OverlayRoi();
+	auto const motion_surface = Video().DebugSurfaceSnapshot();
+	Require(roi.x == 8 && roi.y == 8 && roi.w == 24 && roi.h == 16 && motion->GetControl("analyze")->GetEnabled() &&
+				!motion->GetControl("apply")->GetEnabled() && !motion->IsBusy() && !Video().Snapshot().motion_track_pending &&
+				motion_surface.drawn_frame_version == Video().Snapshot().accepted_frame_version,
+			"Workspace Motion ROI was not ready on the same actually drawn frame or created an unintended job/result");
+	composition_evidence << "motion-docked\t" << roi.x << '\t' << roi.y << '\t' << roi.w << '\t' << roi.h << '\t'
+						 << Video().Snapshot().displayed_frame << '\t' << Video().Snapshot().source_generation << '\n'
+						 << std::flush;
+	HelpClick(*motion->GetWindow(), dynamic_cast<GuiButton *>(motion->GetControl("close")), composition_deadline);
+	DrainClose(*motion->GetWindow());
+	composition_ready("motion-docked-closed", false);
+	Require(!motion->IsOpen() && !motion->GetWindow()->GetOpening() && Video().GetVisualTool() == VideoVisualTool::Cross,
+			"Actual Motion Close did not retire its window and overlay mode");
+	auto const composition_hotkeys = hotkeys->GetHotkeyMap();
+	auto motion_hotkeys = composition_hotkeys;
+	motion_hotkeys.emplace("video/tool/motion_track", agi::hotkey::Combo("Video", "video/tool/motion_track", "Ctrl-F8"));
+	hotkeys->SetHotkeyMap(motion_hotkeys);
+	auto restore_composition_hotkeys = agi::make_scope_exit([&] { hotkeys->SetHotkeyMap(composition_hotkeys); });
+	HttpCommand("video/detach");
+	auto *composition_detached = workspace->GetDetachedVideoWindow();
+	Require(composition_detached && composition_detached->GetOpening(), "Workspace Motion composition did not obtain its detached owner");
+	verify_composition_rail(*composition_detached, false);
+	HttpInput(*composition_detached, L"!LeftClick:", display, Point(24, 24));
+	composition_ready("detached-cross-focused");
+	Require(composition_detached->GetGraphicsHost()->GetFocusedComposition() == display, "Detached Motion shortcut lacks actual display focus");
+	HttpInput(*composition_detached, L"!KeyPress:Ctrl+F8");
+	composition_ready("motion-detached-open");
+	Require(motion->IsOpen() && !motion->IsModal() && motion->GetWindow()->GetNativeWindow()->GetParent() == composition_detached->GetNativeWindow() &&
+				Video().GetVisualTool() == VideoVisualTool::MotionTrack && panel.motion_track->GetSelected() && Video().GeometryLinkingEnabled(),
+			"Detached custom Motion command did not open under its actual owner with independent linking state");
+	HttpCommand("video/detach");
+	composition_ready("motion-reattached");
+	Require(motion->IsOpen() && motion->GetWindow()->GetNativeWindow()->GetParent() == window->GetNativeWindow() &&
+				Video().GetVisualTool() == VideoVisualTool::MotionTrack && !workspace->IsVideoDetached(),
+			"Rebinding an open Motion workspace lost its selected mode or retained the retired native owner");
+	verify_composition_rail(*window);
+	HelpClick(*motion->GetWindow(), dynamic_cast<GuiButton *>(motion->GetControl("close")), composition_deadline);
+	DrainClose(*motion->GetWindow());
+	composition_ready("motion-reattached-closed", false);
+	Require(!motion->IsOpen() && !motion->IsBusy() && !motion->GetWindow()->GetOpening() &&
+				!Video().Snapshot().motion_track_pending && !window->GetNativeWindow()->IsCapturing(),
+			"Workspace Motion composition retained a native window, job or capture after close");
+	HelpClick(*window, panel.geometry_linking, composition_deadline);
+	composition_ready("geometry-off", false);
+	Require(!Video().GeometryLinkingEnabled() && !panel.geometry_linking->GetSelected() &&
+				!Commands().QueryCommand("video/tool/geometry_linking").checked,
+			"Workspace Geometry Linking toolbar did not return to its independent unchecked state");
+	composition_unchanged();
+	composition_evidence << "motion-closed\t" << document.CommittedRevision() << '\t' << Video().Snapshot().displayed_frame
+						 << '\t' << Video().Snapshot().source_generation << '\n'
+						 << std::flush;
+	Require(static_cast<bool>(composition_evidence) && Clock::now() < composition_deadline,
+			"Workspace composition evidence or operations exceeded the original bounded budget");
+	Pass("SmallCommandsMotionToolbarAndShortcutFollowModelessWorkspaceHosts");
 	smoke::CaptureWindow(*window, "small-commands-visual.bmp");
 	Require(Clock::now() < deadline, "Visual artifact exceeded the original total deadline");
 	Pass("SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce");

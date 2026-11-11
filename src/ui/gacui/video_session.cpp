@@ -13,6 +13,9 @@
 #include "video_session_ops.h"
 #include "video_subtitle_update_policy.h"
 #include "scenechange_keyframe_cache.h"
+#include "motion_track/raw_batch_motion_frame_reader.h"
+#include "motion_track/similarity_backend.h"
+#include "motion_track/planar_backend.h"
 
 #include <libaegisub/access.h>
 #include <libaegisub/background_runner.h>
@@ -121,6 +124,25 @@ class OpenChoiceSink final : public agi::SingleChoiceInteractionSink {
 }
 
 struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
+	struct MotionOperation {
+		AsyncVideoProvider *provider = nullptr;
+		RawVideoIdentity raw_identity;
+		VideoMotionTrackRequest request;
+		std::uint64_t id = 0;
+		std::uint64_t epoch = 0;
+		std::stop_source cancellation;
+		std::shared_ptr<motion_track::VideoProviderLeaseState> lease = motion_track::VideoProviderLeaseState::Create();
+		motion_track::VideoProviderLeaseState::Handle handle;
+		VideoMotionTrackCallback callback;
+		std::mutex publication_mutex;
+		VideoMotionTrackEvent progress;
+		VideoMotionTrackEvent completion;
+		bool progress_queued = false;
+		bool completed = false;
+		std::atomic<bool> invalidated = false;
+		bool continued = false;
+		motion_track::RoiRideAnchor roi_anchor;
+	};
 	struct OpenOperation {
 		media_open::MediaOpenRequest request;
 		std::stop_source cancellation;
@@ -194,6 +216,13 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::uint64_t keyframe_revision = 0;
 	std::shared_ptr<SceneChangeOperation> current_scenechange;
 	std::shared_ptr<KeyPointOperation> current_keypoint;
+	std::shared_ptr<MotionOperation> current_motion;
+	std::uint64_t next_motion_job = 0;
+	std::uint64_t motion_epoch = 0;
+	std::unique_ptr<motion_track::MotionTrackSession> retained_motion;
+	std::optional<VideoMotionTrackRequest> retained_motion_request;
+	std::uint64_t retained_motion_job = 0;
+	std::uint64_t retained_motion_epoch = 0;
 	std::function<void(VideoSessionDeliveryEvent const&)> delivery_observer;
 	bool shut_down = false;
 	struct SubtitleRow {
@@ -224,6 +253,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::shared_ptr<RendererOperation> pending_renderer;
 	std::shared_ptr<SceneChangeOperation> pending_scenechange;
 	std::shared_ptr<KeyPointOperation> pending_keypoint;
+	std::shared_ptr<MotionOperation> pending_motion;
 	std::vector<std::unique_ptr<AsyncVideoProvider>> retired_providers;
 	std::jthread worker;
 
@@ -249,16 +279,20 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				std::shared_ptr<RendererOperation> renderer;
 				std::shared_ptr<SceneChangeOperation> scenechange;
 				std::shared_ptr<KeyPointOperation> keypoint;
+				std::shared_ptr<MotionOperation> motion;
 				std::vector<std::unique_ptr<AsyncVideoProvider>> retiring;
 				{
 					std::unique_lock lock(work_mutex);
-					work_changed.wait(lock, stop, [&] { return pending_open || pending_renderer || pending_scenechange || pending_keypoint || !retired_providers.empty(); });
+					work_changed.wait(lock, stop, [&] { return pending_open || pending_renderer || pending_scenechange || pending_keypoint || pending_motion || !retired_providers.empty(); });
 					retiring.swap(retired_providers);
 					operation = std::move(pending_open);
 					renderer = std::move(pending_renderer);
 					scenechange = std::move(pending_scenechange);
 					keypoint = std::move(pending_keypoint);
+					motion = std::move(pending_motion);
 				}
+				if (motion)
+					RunMotion(motion);
 				if (!stop.stop_requested() && keypoint)
 					RunKeyPoint(keypoint);
 				if (!stop.stop_requested() && scenechange)
@@ -280,6 +314,224 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	void AdvanceKeyframeRevision() { snapshot.keyframe_revision = ++keyframe_revision; }
+
+	void PublishMotionProgress(std::shared_ptr<MotionOperation> const& operation, int done, int total) {
+		{
+			std::scoped_lock lock(operation->publication_mutex);
+			operation->progress = {.job_id = operation->id,
+								   .source_generation = operation->request.source_generation,
+								   .timing_revision = operation->request.timing_revision,
+								   .target_identity = operation->request.target_identity,
+								   .continued = operation->continued,
+								   .roi_anchor = operation->roi_anchor,
+								   .done = done,
+								   .total = total,
+								   .snapshot = retained_motion->Capture()};
+			if (operation->progress_queued)
+				return;
+			operation->progress_queued = true;
+		}
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation] {
+			auto owner = weak.lock();
+			if (!owner)
+				return;
+			VideoMotionTrackEvent event;
+			{
+				std::scoped_lock lock(operation->publication_mutex);
+				operation->progress_queued = false;
+				event = operation->progress;
+			}
+			if (owner->shut_down || owner->current_motion != operation || operation->invalidated ||
+				owner->accepted_generation != event.source_generation || owner->snapshot.timing_revision != event.timing_revision)
+				return;
+			owner->snapshot.motion_track_progress = {.title = _("Motion Track"),
+													 .message = operation->cancellation.stop_requested() ? _("Cancelling...") : _("Tracking..."),
+													 .fraction = event.total > 0 ? std::optional<double>(static_cast<double>(event.done) / event.total) : std::nullopt};
+			owner->Notify();
+			if (owner->shut_down || owner->current_motion != operation || operation->invalidated ||
+				owner->accepted_generation != event.source_generation || owner->snapshot.timing_revision != event.timing_revision)
+				return;
+			if (operation->callback)
+				operation->callback(std::move(event));
+		});
+	}
+
+	void CompleteMotion(std::shared_ptr<MotionOperation> const& operation) {
+		if (current_motion != operation)
+			return;
+		VideoMotionTrackEvent event;
+		{
+			std::scoped_lock lock(operation->publication_mutex);
+			event = operation->completion;
+			if (!operation->completed)
+				event = {.job_id = operation->id, .source_generation = operation->request.source_generation, .timing_revision = operation->request.timing_revision, .target_identity = operation->request.target_identity, .terminal = true, .stop_reason = motion_track::AnalyzeStopReason::UserCanceled};
+		}
+		operation->handle.Release();
+		current_motion.reset();
+		snapshot.motion_track_pending = false;
+		snapshot.motion_track_job_id = 0;
+		snapshot.motion_track_progress = {};
+		auto callback = std::move(operation->callback);
+		Notify();
+		if (operation->invalidated || shut_down || operation->epoch != motion_epoch || provider.get() != operation->provider ||
+			accepted_generation != event.source_generation || snapshot.timing_revision != event.timing_revision) {
+			event.snapshot.reset();
+			event.stop_reason = motion_track::AnalyzeStopReason::ProviderChanged;
+		}
+		if (callback)
+			callback(std::move(event));
+	}
+
+	void RunMotion(std::shared_ptr<MotionOperation> const& operation) {
+		namespace mt = motion_track;
+		VideoMotionTrackEvent event{.job_id = operation->id, .source_generation = operation->request.source_generation, .timing_revision = operation->request.timing_revision, .target_identity = operation->request.target_identity, .terminal = true};
+		auto const& request = operation->request;
+		auto same_interval = [](mt::FrameInterval const& a, mt::FrameInterval const& b) { return a.first == b.first && a.last == b.last; };
+		bool const continuation = retained_motion && retained_motion_request &&
+								  request.continue_job == retained_motion_job && retained_motion_epoch == operation->epoch &&
+								  request.source_generation == retained_motion_request->source_generation &&
+								  request.timing_revision == retained_motion_request->timing_revision &&
+								  request.target_identity == retained_motion_request->target_identity &&
+								  request.direction == retained_motion_request->direction && request.model == retained_motion_request->model &&
+								  request.domains.search_radius_override == retained_motion_request->domains.search_radius_override &&
+								  same_interval(request.domains.decode_interval, retained_motion_request->domains.decode_interval) &&
+								  same_interval(request.domains.direction_domain, retained_motion_request->domains.direction_domain);
+		operation->continued = continuation;
+		event.continued = continuation;
+		try {
+			if (!continuation)
+				retained_motion = std::make_unique<mt::MotionTrackSession>(request.domains, request.roi, request.direction, request.model);
+			auto const roi = request.roi;
+			operation->roi_anchor = retained_motion->SetBackendSeed(request.seed_frame, roi,
+																	roi.x + (roi.w - 1) / 2.0, roi.y + (roi.h - 1) / 2.0);
+			event.roi_anchor = operation->roi_anchor;
+			mt::TranslationTrackerConfig config;
+			config.template_refresh = request.template_refresh;
+			std::unique_ptr<mt::TrackerBackend> backend;
+			switch (request.model) {
+				case mt::TrackModel::Translation: backend = std::make_unique<mt::TranslationTrackerBackend>(config); break;
+				case mt::TrackModel::Similarity: backend = std::make_unique<mt::SimilarityTrackerBackend>(); break;
+				case mt::TrackModel::Affine:
+				case mt::TrackModel::Homography: backend = std::make_unique<mt::PlanarTrackerBackend>(request.model); break;
+			}
+			class BatchOnlyReader final : public mt::MotionFrameReader {
+				mt::FrameReadResult FetchGray(int, mt::RoiRect, mt::GrayPatch&) override {
+					throw std::logic_error("Motion tracking requires a provider-owned raw batch");
+				}
+			} reader;
+			mt::AnalyzeRunHooks hooks;
+			hooks.user_cancelled = [operation] { return operation->cancellation.stop_requested(); };
+			hooks.progress = [this, operation](int done, int total) { PublishMotionProgress(operation, done, total); };
+			hooks.run_batch = [operation](std::function<mt::FrameReadResult(mt::MotionFrameReader&)> const& action) {
+				if (operation->invalidated)
+					return RawVideoBatchStatus::ProviderChanged;
+				return operation->provider->RunRawVideoBatch(operation->raw_identity, [&](RawFrameAccess& access) {
+											  mt::RawBatchMotionFrameReader reader(access);
+											  switch (action(reader).status) {
+												  case mt::FrameReadStatus::Ok: return RawVideoBatchStatus::Completed;
+												  case mt::FrameReadStatus::ProviderChanged: return RawVideoBatchStatus::ProviderChanged;
+												  case mt::FrameReadStatus::FrameUnavailable: return RawVideoBatchStatus::FrameUnavailable;
+												  case mt::FrameReadStatus::DecodeError: return RawVideoBatchStatus::DecodeError;
+												  case mt::FrameReadStatus::Error: return RawVideoBatchStatus::Error;
+											  }
+											  throw std::logic_error("Unknown motion frame-read status");
+										  })
+					.status;
+			};
+			event.stop_reason = retained_motion->RunAnalyze(reader, *backend, operation->handle, std::move(hooks));
+			if (operation->invalidated) {
+				retained_motion->Invalidate(mt::AnalyzeStopReason::ProviderChanged, _("The video or timecodes changed during tracking."));
+				event.stop_reason = mt::AnalyzeStopReason::ProviderChanged;
+			}
+			event.snapshot = retained_motion->Capture();
+			retained_motion_request = request;
+			retained_motion_job = operation->id;
+			retained_motion_epoch = operation->epoch;
+		}
+		catch (...) {
+			operation->handle.Release();
+			event.error = std::current_exception();
+			event.stop_reason = mt::AnalyzeStopReason::Error;
+			if (retained_motion) {
+				retained_motion->Invalidate(mt::AnalyzeStopReason::Error, _("Motion tracking failed."));
+				event.snapshot = retained_motion->Capture();
+			}
+			retained_motion_request.reset();
+		}
+		{
+			std::scoped_lock lock(operation->publication_mutex);
+			event.done = operation->progress.done;
+			event.total = operation->progress.total;
+			operation->completion = std::move(event);
+			operation->completed = true;
+		}
+		agi::ui::MainAsyncIfAlive(lifetime, [weak = weak_from_this(), operation] {
+			if (auto owner = weak.lock())
+				owner->CompleteMotion(operation);
+		});
+	}
+
+	std::optional<std::uint64_t> AnalyzeMotion(VideoMotionTrackRequest request, VideoMotionTrackCallback callback) {
+		namespace mt = motion_track;
+		auto const& domain = request.domains;
+		auto const& roi = request.roi;
+		bool const known_model = request.model == mt::TrackModel::Translation || request.model == mt::TrackModel::Similarity ||
+								 request.model == mt::TrackModel::Affine || request.model == mt::TrackModel::Homography;
+		bool const known_direction = request.direction == mt::TrackDirection::Forward ||
+									 request.direction == mt::TrackDirection::Backward || request.direction == mt::TrackDirection::Bidirectional;
+		if (!known_model || !known_direction || !request.target_identity || domain.decode_interval.first < 0 ||
+			domain.decode_interval.last < domain.decode_interval.first || domain.decode_interval.last >= domain.video_frame_count ||
+			domain.direction_domain.first < domain.decode_interval.first || domain.direction_domain.last > domain.decode_interval.last ||
+			domain.direction_domain.last < domain.direction_domain.first || request.seed_frame < domain.decode_interval.first ||
+			request.seed_frame > domain.decode_interval.last || domain.search_radius_override < 0 ||
+			mt::CheckDecodeInterval(domain.decode_interval) == mt::RangeCheck::TooLong ||
+			roi.w < 8 || roi.h < 8 || roi.w > 512 || roi.h > 512 || roi.x < 0 || roi.y < 0 ||
+			static_cast<std::int64_t>(roi.x) + roi.w > domain.storage_width ||
+			static_cast<std::int64_t>(roi.y) + roi.h > domain.storage_height)
+			throw std::invalid_argument(_("Invalid motion tracking request."));
+		if (shut_down || !provider || snapshot.opening || current_motion || current_keypoint || current_scenechange || !callback ||
+			request.source_generation != accepted_generation || request.timing_revision != snapshot.timing_revision ||
+			domain.storage_width != snapshot.width || domain.storage_height != snapshot.height ||
+			domain.video_frame_count != snapshot.frame_count)
+			return {};
+		CancelPlaybackFrames();
+		auto operation = std::make_shared<MotionOperation>();
+		operation->provider = provider.get();
+		operation->raw_identity = provider->GetRawVideoIdentity();
+		operation->request = request;
+		operation->id = ++next_motion_job;
+		operation->epoch = motion_epoch;
+		operation->handle = operation->lease->Acquire();
+		operation->callback = std::move(callback);
+		current_motion = operation;
+		snapshot.motion_track_pending = true;
+		snapshot.motion_track_job_id = operation->id;
+		snapshot.motion_track_progress = {.title = _("Motion Track"), .message = _("Tracking...")};
+		{
+			std::scoped_lock lock(work_mutex);
+			pending_motion = operation;
+		}
+		work_changed.notify_one();
+		Notify();
+		return operation->id;
+	}
+
+	void CancelMotion(std::uint64_t job_id) {
+		if (current_motion && current_motion->id == job_id) {
+			current_motion->cancellation.request_stop();
+			snapshot.motion_track_progress.message = _("Cancelling...");
+		}
+	}
+
+	void ResetMotion() {
+		++motion_epoch;
+		if (current_motion) {
+			current_motion->invalidated = true;
+			current_motion->lease->Begin();
+			current_motion->cancellation.request_stop();
+			snapshot.motion_track_progress.message = _("Cancelling...");
+		}
+	}
 
 	void Notify() {
 		if (!shut_down && callbacks.on_state_changed)
@@ -320,7 +572,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	bool FindKeyPointRange(KeyPointRangeScanRequest request, VideoKeyPointScanCallback callback) {
-		if (shut_down || !provider || snapshot.opening || snapshot.scenechange_pending || current_keypoint || !callback)
+		if (shut_down || !provider || snapshot.opening || snapshot.scenechange_pending || current_keypoint || current_motion || !callback)
 			return false;
 		CancelPlaybackFrames();
 		auto operation = std::make_shared<KeyPointOperation>();
@@ -516,7 +768,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	void GenerateSceneChangeKeyframes(bool reuse_cache) {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
-		if (!provider || snapshot.opening || !snapshot.scenechange_available || current_keypoint)
+		if (!provider || snapshot.opening || !snapshot.scenechange_available || current_keypoint || current_motion)
 			return;
 		if (current_scenechange)
 			current_scenechange->Cancel();
@@ -1051,6 +1303,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	void RetireProvider() {
+		ResetMotion();
 		CancelKeyPointRange();
 		if (current_scenechange)
 			current_scenechange->Cancel();
@@ -1166,6 +1419,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			callbacks.on_timecodes_changing();
 		if (shut_down)
 			return;
+		ResetMotion();
 		if (provider) {
 			provider->CancelPendingFrameRequests();
 			provider->SetSubtitlesTimecodes(timecodes);
@@ -1208,6 +1462,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (current_keypoint)
 			throw std::logic_error("Cannot change keyframes while a KeyPoint scan is pending");
 		auto keyframes = agi::keyframe::Load(path);
+		ResetMotion();
 		if (current_scenechange)
 			current_scenechange->Cancel();
 		AdvanceKeyframeRevision();
@@ -1222,6 +1477,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			throw std::logic_error("The video session has shut down");
 		if (current_keypoint)
 			throw std::logic_error("Cannot change keyframes while a KeyPoint scan is pending");
+		ResetMotion();
 		if (current_scenechange)
 			current_scenechange->Cancel();
 		AdvanceKeyframeRevision();
@@ -1264,7 +1520,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	// The time comes from the session's own timecodes so the frame and time
 	// handed to the provider cannot disagree with what is on screen.
 	std::shared_ptr<VideoFrame> RawFrame(int frame) {
-		if (!provider || shut_down || snapshot.scenechange_pending || current_keypoint || frame < 0)
+		if (!provider || shut_down || snapshot.scenechange_pending || current_keypoint || current_motion || frame < 0)
 			return nullptr;
 		return provider->GetFrameBgra(frame, snapshot.summary.timecodes.TimeAtFrame(frame), true);
 	}
@@ -1285,7 +1541,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	void RequestPlaybackFrame(int frame) {
-		if (!provider || shut_down)
+		if (!provider || shut_down || current_motion)
 			return;
 		auto target = std::clamp(frame, 0, snapshot.frame_count - 1);
 		bool changed = snapshot.desired_playback_frame != target;
@@ -1337,6 +1593,11 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		snapshot = {};
 		snapshot.open_revision = open_revision;
 		snapshot.keypoint_pending = current_keypoint != nullptr;
+		snapshot.motion_track_pending = current_motion != nullptr;
+		if (current_motion) {
+			snapshot.motion_track_job_id = current_motion->id;
+			snapshot.motion_track_progress = {.title = _("Motion Track"), .message = _("Waiting for tracking to finish")};
+		}
 		if (current_keypoint)
 			snapshot.keypoint_progress = {.title = _("Scanning KeyPoint range"), .message = _("Waiting for video scan to finish")};
 		snapshot.summary.timecodes = timecodes;
@@ -1356,7 +1617,6 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		shut_down = true;
 		subtitle_provider_connection.Disconnect();
 		Close();
-		snapshot = {};
 		// Keep the lifetime object itself stable until the worker is joined.
 		// UI callbacks also check shut_down/current_open/accepted_generation.
 		worker.request_stop();
@@ -1365,6 +1625,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			worker.join();
 		if (auto operation = current_keypoint)
 			CompleteKeyPoint(operation, {}, {});
+		if (auto operation = current_motion)
+			CompleteMotion(operation);
+		snapshot = {};
 		lifetime.reset();
 	}
 };
@@ -1441,6 +1704,33 @@ void VideoSession::CancelKeyPointRange() {
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	owner->CancelKeyPointRange();
+}
+
+std::optional<std::uint64_t> VideoSession::AnalyzeMotionTrack(VideoMotionTrackRequest request, VideoMotionTrackCallback callback) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	return owner->AnalyzeMotion(request, std::move(callback));
+}
+
+bool VideoSession::CanAnalyzeMotionTrack() const {
+	agi::ui::VerifyAccess();
+	auto const& owner = *impl;
+	return !owner.shut_down && owner.provider && !owner.snapshot.opening && !owner.current_motion &&
+		   !owner.current_keypoint && !owner.current_scenechange;
+}
+
+void VideoSession::CancelMotionTrack(std::uint64_t job_id) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->CancelMotion(job_id);
+	owner->Notify();
+}
+
+void VideoSession::ResetMotionTrack() {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->ResetMotion();
+	owner->Notify();
 }
 
 void VideoSession::Seek(int frame) {

@@ -1376,7 +1376,8 @@ bool WorkspaceWindow::DetachedKey(NativeWindowKeyInfo const& info) {
 	}
 	if (command.empty())
 		command = keys->ScanExact("GacUI", chord);
-	return media_commands->Execute(command, info.autoRepeatKeyDown);
+	return editor->ExecuteShortcutCommand(command, info, *detached_video) ||
+		   media_commands->Execute(command, info.autoRepeatKeyDown);
 }
 
 void WorkspaceWindow::SetVideoDetached(bool detached) {

@@ -8,6 +8,7 @@
 #include "video_render_packet.h"
 #include "video_session_core_ops.h"
 #include "visual_text_edit.h"
+#include "motion_track_workflow.h"
 
 #include <chrono>
 #include <cstdint>
@@ -81,6 +82,9 @@ struct VideoSessionSnapshot {
 	bool scenechange_available = false;
 	bool scenechange_pending = false;
 	bool keypoint_pending = false;
+	bool motion_track_pending = false;
+	std::uint64_t motion_track_job_id = 0;
+	VideoOpenProgress motion_track_progress;
 	VideoOpenProgress keypoint_progress;
 	VideoOpenProgress scenechange_progress;
 	std::string scenechange_error;
@@ -179,6 +183,10 @@ class VideoSession {
 	void CancelSceneChangeKeyframes();
 	bool FindKeyPointRange(KeyPointRangeScanRequest request, VideoKeyPointScanCallback callback);
 	void CancelKeyPointRange();
+	[[nodiscard]] std::optional<std::uint64_t> AnalyzeMotionTrack(VideoMotionTrackRequest request, VideoMotionTrackCallback callback);
+	[[nodiscard]] bool CanAnalyzeMotionTrack() const;
+	void CancelMotionTrack(std::uint64_t job_id);
+	void ResetMotionTrack();
 	void Seek(int frame);
 	// Playback does not supersede its in-flight decode: intermediate clock
 	// targets coalesce and the latest target is requested after acceptance.

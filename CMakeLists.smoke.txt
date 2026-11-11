@@ -1068,6 +1068,12 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_link_libraries(gacui-visual-tools-smoke PRIVATE aegisub_gacui_video_surface aegisub_core_features)
     aegisub_stage_libass_runtime(gacui-visual-tools-smoke)
     aegisub_stage_xaudio2_runtime(gacui-visual-tools-smoke)
+    add_executable(gacui-motion-track-smoke WIN32 EXCLUDE_FROM_ALL tests/smoke/gacui_motion_track_smoke.cpp)
+    target_compile_features(gacui-motion-track-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-motion-track-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-motion-track-smoke PRIVATE aegisub_gacui_video_surface aegisub_core_features)
+    aegisub_stage_libass_runtime(gacui-motion-track-smoke)
+    aegisub_stage_xaudio2_runtime(gacui-motion-track-smoke)
     add_executable(gacui-visual-edit-document-smoke WIN32 EXCLUDE_FROM_ALL tests/smoke/gacui_visual_edit_document_smoke.cpp)
     target_compile_features(gacui-visual-edit-document-smoke PRIVATE cxx_std_20)
     target_compile_options(gacui-visual-edit-document-smoke PRIVATE /W4 /utf-8)
@@ -1512,6 +1518,20 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             LABELS "smoke;gacui;timing;workspace;process;windows"
             RUN_SERIAL TRUE
             TIMEOUT 135
+        )
+        add_test(NAME gacui_motion_track_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-motion-track-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite motion-track
+                -TimeoutSeconds 210
+        )
+        set_tests_properties(gacui_motion_track_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;motion-track;video;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 225
         )
         add_test(NAME gacui_media_commands_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive

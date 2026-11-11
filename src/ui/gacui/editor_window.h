@@ -806,6 +806,8 @@ class EditorWindow {
 	// Menu and keyboard actions share this guarded dispatcher. Unknown commands
 	// return false; recognized but disabled commands are consumed without mutation.
 	bool ExecuteCommand(std::string const& name);
+	bool ExecuteShortcutCommand(std::string const& name, vl::presentation::NativeWindowKeyInfo const& info,
+								vl::presentation::controls::GuiWindow& key_owner);
 	// Resolve the shared hotkey map once, then delegate commands not owned by
 	// this editor. The workspace unregisters these callbacks before teardown.
 	void SetWorkspaceCommands(std::function<std::string()> key_context,

@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'visual-tools', 'visual-edit-document', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'visual-tools', 'motion-track', 'visual-edit-document', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateSet('opengl', 'libplacebo')] [string] $VideoRenderer = 'opengl',
@@ -16,12 +16,13 @@ param(
     [switch] $AssSemantics,
     [switch] $DrawingEndpoint,
     [switch] $AssNativeMouseDiagnostic,
-    [ValidateRange(20, 180)] [int] $TimeoutSeconds = 60,
+    [ValidateRange(20, 210)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
     [string] $RunDirectory
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Suite -ne 'motion-track' -and $TimeoutSeconds -gt 180) { throw 'Only the motion-track suite supports a supervisor budget over 180 seconds.' }
 if ($NearCamera -and $Suite -ne 'visual-tools') { throw 'NearCamera requires the visual-tools suite.' }
 if ($SmallCommands -and $Suite -ne 'media-commands') { throw 'SmallCommands requires the media-commands suite.' }
 if (($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
@@ -130,7 +131,7 @@ if (!$Worker) {
     $start.Environment['USERPROFILE'] = Join-Path $RunDirectory 'profile'
     $start.Environment['TEMP'] = Join-Path $RunDirectory 'temp'
     $start.Environment['TMP'] = Join-Path $RunDirectory 'temp'
-    if ($Suite -in @('video', 'media-commands', 'visual-tools')) {
+    if ($Suite -in @('video', 'media-commands', 'visual-tools', 'motion-track')) {
         $start.Environment['AEGISUB_OPENGL_FORCE_COMPATIBILITY_PIPELINE'] = $(if ($CompatibilityPipeline) { '1' } else { '0' })
     }
     $process = [Diagnostics.Process]::new()
@@ -777,12 +778,17 @@ try {
         'PASS SmallCommandsAspectAliasesShareRadioCustomCancelPlaybackAndBusyOwner',
         'PASS SmallCommandsCrossStandardAndDefaultKeyUseOwnedVideoFocus',
         'PASS SmallCommandsVisualDefaultKeysRespectFocusModalAndPendingHistory',
+        'PASS SmallCommandsDetachedHistoryUsesActualOwnerAndCustomContextPrecedence',
+        'PASS SmallCommandsDetachedUndoFinishesPendingNudgeOnce',
+        'PASS SmallCommandsDetachedEditorRoutesPreserveDraftFocusAndModalGuards',
         'PASS SmallCommandsShearToolbarKeysAndResetsRespectHistoryFocusAndHosts',
         'PASS SmallCommandsVectorToolbarSubmodesKeysAndHostsPreserveSource',
         'PASS SmallCommandsMeasureSegmentToolbarPreservesSessionAndSubtitleOwners',
         'PASS SmallCommandsMeasurePerspectiveActionsPreserveTargetAndOptions',
         'PASS SmallCommandsMeasureKeysRespectFocusModalAndExplicitApplyHistory',
         'PASS SmallCommandsMeasureVerticalToolbarAndCustomKeysFollowNativeHosts',
+        'PASS SmallCommandsGeometryToolbarKeepsVerticalOrderAndIndependentState',
+        'PASS SmallCommandsMotionToolbarAndShortcutFollowModelessWorkspaceHosts',
         'PASS SmallCommandsVisualHotkeysPreserveDraftsAndFinalizePreviewOnce',
         'STATUS passed'
     ) } elseif ($Suite -eq 'media-commands') { @(
@@ -1016,6 +1022,14 @@ try {
         'PASS TimingControlsRenderFrameBoundariesAndPersistSnappedTiming',
         'PASS TimingControlsTimeByFrameAndFallBackWithoutMedia',
         'STATUS passed'
+    ) } elseif ($Suite -eq 'motion-track') { @(
+        'PASS MotionTrackNativeRoiUsesDrawnFrameAndPreservesCaptureLossEdits',
+        'PASS MotionTrackNativeAnalyzeRunsFourModelsWithoutSubtitleMutation',
+        'PASS MotionTrackNativeCancelContinueKeepsJobAndCommittedPrefix',
+        'PASS MotionTrackNativeCompactExactReapplyPreservesOriginalsAndHistory',
+        'PASS MotionTrackNativeStaleSourceTimingAndRowsRejectApply',
+        'PASS MotionTrackNativeDialogOptionsAndReattachFollowCurrentHost',
+        'STATUS passed'
     ) } elseif ($Suite -eq 'visual-edit-document') { @(
         'PASS VisualFeatureSelectionPublishesOneNormalizedBookmark',
         'PASS VisualEditCommitsMultipleRowsAsOneUndoEntry',
@@ -1052,6 +1066,20 @@ try {
         'PASS VisualToolsNativePerspectiveAppliesActiveLineWithExactHistory',
         'PASS VisualToolsNativePerspectiveRetiresCapturedAndStaleTargets',
         'PASS VisualToolsNativePerspectiveMeasuresStyledTextAndRejectsAnimatedSource',
+        'PASS VisualToolsNativeAutohideTracksPointerAndCapturedPresentation',
+        'PASS VisualToolsNativeAutohideKeepsSessionGuidesAndCancelsMeasureCapture',
+        'PASS VisualToolsNativeVisualShadeRefreshesWithoutPointerMotion',
+        'PASS VisualToolsNativeVisualPaletteRefreshesDistinctConsumerRoles',
+        'PASS VisualToolsNativeGeometryLinkingTranslatesHiddenClipOriginAndMoveTimes',
+        'PASS VisualToolsNativeGeometryLinkingIgnoresCapturedToggleAndRestoresExactOrigin',
+        'PASS VisualToolsNativeGeometryLinkingScalesPerSourceInAnisotropicLayout',
+        'PASS VisualToolsNativeGeometryLinkingNormalizesEachSourceAndKeepsNoOpHistory',
+        'PASS VisualToolsNativeGeometryLinkingQueuesNormalizeAfterActualNudgeFinal',
+        'PASS VisualToolsNativeGeometryLinkingRotatesClipWithIndependentCornerOracle',
+        'PASS VisualToolsNativeGeometryLinkingUsesPoseForOriginInsteadOfTranslation',
+        'PASS VisualToolsNativeGeometryLinkingRejectsBadSecondRowAndOffAllowsPerspective',
+        'PASS VisualToolsNativeGeometryLinkingRetainsLastValidDraftAfterRejectedScale',
+        'PASS VisualToolsNativeGeometryLinkingRetiresFrameAndRebindsSourceAfterRejection',
         'PASS VisualToolsNativeShearDrawsOwnedGeometryLabelsAndPixels',
         'PASS VisualToolsNativeShearDragsDistinctHiddenSourcesAndRestoresExactNoop',
         'PASS VisualToolsNativeShearNudgeResetUseSeparateFinalHistory',

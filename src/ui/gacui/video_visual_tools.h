@@ -1,9 +1,11 @@
 #pragma once
 
 #include "visual_edit_controller.h"
+#include "visual_geometry_link.h"
 #include "visual_tool_presentation.h"
 #include "visual_tool_shear_shared.h"
 #include "video_measure.h"
+#include "video_motion_track.h"
 
 #include <libaegisub/signal.h>
 
@@ -11,6 +13,8 @@
 #include <array>
 #include <chrono>
 #include <memory>
+#include <map>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -35,7 +39,8 @@ enum class VideoVisualTool { None,
 							 Cross,
 							 Shear,
 							 VectorClip,
-							 Measure };
+							 Measure,
+							 MotionTrack };
 inline constexpr std::array VideoVisualToolbarModes{
 	VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RectClip,
 	VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale,
@@ -55,6 +60,7 @@ class VideoVisualTools final {
 	VideoVisualTool mode = VideoVisualTool::None;
 	std::unique_ptr<visual_edit::Controller> controller;
 	VideoMeasure measure;
+	VideoMotionTrack motion_track;
 	std::unique_ptr<UiTimer> timer;
 	std::vector<agi::signal::Connection> connections;
 	std::vector<int> line_ids;
@@ -83,7 +89,18 @@ class VideoVisualTools final {
 	std::chrono::steady_clock::time_point nudge_deadline;
 	std::string command_description;
 	std::optional<DiscreteCommand> pending_discrete;
+	bool geometry_linking = false;
+	std::map<int, visual_geometry::Snapshot> geometry_sources;
+	std::optional<Vector2D> geometry_pointer_start;
+	bool geometry_restore_source = false;
+	std::string geometry_error;
 
+	[[nodiscard]] bool UsesGeometryLinking() const;
+	void CaptureGeometrySources();
+	void ClearGeometrySources(bool clear_error = true);
+	[[nodiscard]] visual_edit::OverridePlanner GeometryPlanner();
+	std::optional<std::vector<VisualTextEdit>> PlanGeometry(std::span<visual_edit::OverrideEdit const> edits);
+	void ReportGeometryError();
 	void Synchronize();
 	void SelectionChanged();
 	void DocumentChanged(AssFileCommitDetails const& details);
@@ -101,6 +118,8 @@ class VideoVisualTools final {
 	[[nodiscard]] visual_edit::Viewport CurrentViewport() const;
 	[[nodiscard]] visual_edit::Frame CurrentFrame(int frame) const;
 	[[nodiscard]] std::shared_ptr<const VisualToolRenderSnapshot> CaptureSnapshot() const;
+	[[nodiscard]] std::shared_ptr<const VisualToolRenderSnapshot> CaptureMotionTrackSnapshot() const;
+	void PointerMotionTrack(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args);
 	void RebindMeasure(bool preserve_target, bool accept_current = false);
 	[[nodiscard]] bool CanMeasureCommand(bool allow_interaction = false) const;
 
@@ -109,13 +128,19 @@ class VideoVisualTools final {
 	~VideoVisualTools();
 	void SetMode(VideoVisualTool value);
 	void RefreshToolbar();
+	void RefreshMotionTrackOverlay();
 	[[nodiscard]] VideoVisualTool GetMode() const { return mode; }
 	[[nodiscard]] bool IsSelectionUpdate() const { return own_selection; }
-	[[nodiscard]] bool IsPresentationPending() const { return presentation.IsActive() || pending_discrete.has_value() || ((mode == VideoVisualTool::VectorClip || mode == VideoVisualTool::Measure) && awaiting_draw); }
+	[[nodiscard]] bool IsPresentationPending() const { return presentation.IsActive() || pending_discrete.has_value() || ((mode == VideoVisualTool::VectorClip || mode == VideoVisualTool::Measure || mode == VideoVisualTool::MotionTrack) && awaiting_draw); }
 	[[nodiscard]] VideoVisualInteractionSnapshot DebugInteractionSnapshot() const noexcept;
 	void Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args);
+	void Enter();
 	void Leave();
 	void ToggleMove();
+	[[nodiscard]] bool CanToggleGeometryLinking() const;
+	void ToggleGeometryLinking();
+	[[nodiscard]] bool GeometryLinkingEnabled() const { return geometry_linking; }
+	[[nodiscard]] std::string_view GeometryLinkingError() const { return geometry_error; }
 	[[nodiscard]] bool CanNudge() const;
 	void Nudge(Vector2D direction, bool large);
 	[[nodiscard]] bool CanNormalizeScale(visual_tool_scale_policy::Axis axis) const;

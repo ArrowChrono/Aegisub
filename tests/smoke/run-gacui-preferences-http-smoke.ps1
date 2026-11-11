@@ -18,6 +18,7 @@ param(
     [switch] $FastJump,
     [switch] $VisualNudge,
     [switch] $PerspectivePreferences,
+    [switch] $VisualAppearance,
     [switch] $CoordinateFont,
     [switch] $VideoSliderKeyframes,
     [switch] $ScriptResolution,
@@ -72,8 +73,8 @@ if ($UiaWorkflow -and $UiLanguage -cne 'en_US') { throw 'The existing real-menu 
 if ($UiFontScale -ne 1 -and !$LayoutMatrix) { throw 'A UI font override is allowed only in the owned layout matrix fixture.' }
 $Transport = 'http'
 
-$Scenario = $(if ($UiaWorkflow) {'preferences-uia-workflow'} elseif ($LayoutMatrix) {'preferences-layout'} elseif ($NotificationOwner) {'notification-owner-lifecycle'} elseif ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($GridColor) {'preferences-grid-color'} elseif ($CharacterCounter) {'preferences-character-counter'} elseif ($EditorHeight) {'preferences-editor-height'} elseif ($MarginSpin) {'preferences-margin-spin'} elseif ($TranslationPreferences) {'preferences-translation-whitespace'} elseif ($VideoSliderKeyframes) {'preferences-video-slider-keyframes'} elseif ($CoordinateFont) {'preferences-coordinate-font'} elseif ($VisualNudge) {'preferences-visual-nudge'} elseif ($PerspectivePreferences) {'preferences-perspective'} elseif ($FastJump) {'preferences-fast-jump'} elseif ($ScriptResolution) {'preferences-script-resolution'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioColorsUnlisted) {'audio-colors-unlisted-workflow'} elseif ($AudioColors) {'audio-colors-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioSeconds) {$(if($AudioSecondsNative){'audio-seconds-native'}else{'audio-seconds-skia'})} elseif ($AudioOverlayFont) {$(if($AudioOverlayNative){'audio-overlay-font-native'}else{'audio-overlay-font-skia'})} elseif ($BackendLocale) {'backend-locale-preferences-workflow'} elseif ($SubtitleProviderFallback) {'subtitle-provider-fallback-workflow'} elseif ($SubtitleProvider) {'subtitle-provider-preferences-workflow'} elseif ($VideoRenderer) {'video-renderer-preferences-workflow'} elseif ($AudioBackend) {'audio-backend-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($Toolbar) {'toolbar-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
-if ([int]$UiaWorkflow.IsPresent + [int]$LayoutMatrix.IsPresent + [int]$BackendLocale.IsPresent + [int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$GridColor.IsPresent + [int]$CharacterCounter.IsPresent + [int]$EditorHeight.IsPresent + [int]$MarginSpin.IsPresent + [int]$TranslationPreferences.IsPresent + [int]$VideoSliderKeyframes.IsPresent + [int]$FastJump.IsPresent + [int]$CoordinateFont.IsPresent + [int]$VisualNudge.IsPresent + [int]$PerspectivePreferences.IsPresent + [int]$ScriptResolution.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$Toolbar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioOverlayFont.IsPresent + [int]$AudioSeconds.IsPresent + [int]$AudioDisplay.IsPresent + [int]$SubtitleProvider.IsPresent + [int]$VideoRenderer.IsPresent + [int]$AudioBackend.IsPresent + [int]$AudioParameters.IsPresent + [int]$AudioColors.IsPresent + [int]$AudioColorsUnlisted.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
+$Scenario = $(if ($UiaWorkflow) {'preferences-uia-workflow'} elseif ($LayoutMatrix) {'preferences-layout'} elseif ($NotificationOwner) {'notification-owner-lifecycle'} elseif ($GridFont) {'preferences-grid-font'} elseif ($GridDisplay) {'preferences-grid-display'} elseif ($GridFocus) {'preferences-grid-focus'} elseif ($GridFrame) {'preferences-grid-frame'} elseif ($GridColor) {'preferences-grid-color'} elseif ($CharacterCounter) {'preferences-character-counter'} elseif ($EditorHeight) {'preferences-editor-height'} elseif ($MarginSpin) {'preferences-margin-spin'} elseif ($TranslationPreferences) {'preferences-translation-whitespace'} elseif ($VideoSliderKeyframes) {'preferences-video-slider-keyframes'} elseif ($CoordinateFont) {'preferences-coordinate-font'} elseif ($VisualNudge) {'preferences-visual-nudge'} elseif ($PerspectivePreferences) {'preferences-perspective'} elseif ($VisualAppearance) {'preferences-visual-appearance'} elseif ($FastJump) {'preferences-fast-jump'} elseif ($ScriptResolution) {'preferences-script-resolution'} elseif ($SpectrumCache) {'preferences-spectrum-cache'} elseif ($TimeInput) {'preferences-time-input'} elseif ($LinkedMedia) {'preferences-linked-media'} elseif ($FontCatalog) {'preferences-font-catalog'} elseif ($DiscordLifecycle) {'discord-document-lifecycle'} elseif ($Discord) {'discord-preferences-workflow'} elseif ($AdvancedProvider) {'advanced-provider-preferences-workflow'} elseif ($AdvancedMedia) {'advanced-media-preferences-workflow'} elseif ($AudioColorsUnlisted) {'audio-colors-unlisted-workflow'} elseif ($AudioColors) {'audio-colors-preferences-workflow'} elseif ($AudioParameters) {'audio-parameters-preferences-workflow'} elseif ($AudioSeconds) {$(if($AudioSecondsNative){'audio-seconds-native'}else{'audio-seconds-skia'})} elseif ($AudioOverlayFont) {$(if($AudioOverlayNative){'audio-overlay-font-native'}else{'audio-overlay-font-skia'})} elseif ($BackendLocale) {'backend-locale-preferences-workflow'} elseif ($SubtitleProviderFallback) {'subtitle-provider-fallback-workflow'} elseif ($SubtitleProvider) {'subtitle-provider-preferences-workflow'} elseif ($VideoRenderer) {'video-renderer-preferences-workflow'} elseif ($AudioBackend) {'audio-backend-preferences-workflow'} elseif ($AudioDisplay) {'audio-display-preferences-workflow'} elseif ($AudioPlayback) {'audio-playback-preferences-workflow'} elseif ($Toolbar) {'toolbar-preferences-workflow'} elseif ($CommandsBar) {'commands-bar-preferences-workflow'} elseif ($Hotkeys) {'hotkeys-preferences-workflow'} elseif ($DefaultStyles) {'default-styles-workflow'} elseif ($Srt) {'srt-workflow'} elseif ($ExternalChanges) {'preferences-external-changes'} elseif ($AutosaveEveryChange) {'preferences-autosave-every-change'} elseif ($Autosave) {'preferences-autosave'} elseif ($Backup) {'preferences-backup'} else {'preferences'})
+if ([int]$UiaWorkflow.IsPresent + [int]$LayoutMatrix.IsPresent + [int]$BackendLocale.IsPresent + [int]$GridFont.IsPresent + [int]$GridDisplay.IsPresent + [int]$GridFocus.IsPresent + [int]$GridFrame.IsPresent + [int]$GridColor.IsPresent + [int]$CharacterCounter.IsPresent + [int]$EditorHeight.IsPresent + [int]$MarginSpin.IsPresent + [int]$TranslationPreferences.IsPresent + [int]$VideoSliderKeyframes.IsPresent + [int]$FastJump.IsPresent + [int]$CoordinateFont.IsPresent + [int]$VisualNudge.IsPresent + [int]$PerspectivePreferences.IsPresent + [int]$VisualAppearance.IsPresent + [int]$ScriptResolution.IsPresent + [int]$SpectrumCache.IsPresent + [int]$TimeInput.IsPresent + [int]$LinkedMedia.IsPresent + [int]$FontCatalog.IsPresent + [int]$Backup.IsPresent + [int]$Autosave.IsPresent + [int]$AutosaveEveryChange.IsPresent + [int]$ExternalChanges.IsPresent + [int]$Srt.IsPresent + [int]$DefaultStyles.IsPresent + [int]$Hotkeys.IsPresent + [int]$CommandsBar.IsPresent + [int]$Toolbar.IsPresent + [int]$AudioPlayback.IsPresent + [int]$AudioOverlayFont.IsPresent + [int]$AudioSeconds.IsPresent + [int]$AudioDisplay.IsPresent + [int]$SubtitleProvider.IsPresent + [int]$VideoRenderer.IsPresent + [int]$AudioBackend.IsPresent + [int]$AudioParameters.IsPresent + [int]$AudioColors.IsPresent + [int]$AudioColorsUnlisted.IsPresent + [int]$AdvancedMedia.IsPresent + [int]$AdvancedProvider.IsPresent + [int]$Discord.IsPresent -gt 1) { throw 'Select one independent scenario per bounded run.' }
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt')) { throw 'Run from the repository root.' }
 . (Join-Path $repo 'tests/smoke/gacui_preferences_http_support.ps1')
@@ -112,6 +113,7 @@ if (!$Worker) {
     if ($FastJump) { $start.ArgumentList.Add('-FastJump') }
     if ($VisualNudge) { $start.ArgumentList.Add('-VisualNudge') }
     if ($PerspectivePreferences) { $start.ArgumentList.Add('-PerspectivePreferences') }
+    if ($VisualAppearance) { $start.ArgumentList.Add('-VisualAppearance') }
     if ($CoordinateFont) { $start.ArgumentList.Add('-CoordinateFont') }
     if ($VideoSliderKeyframes) { $start.ArgumentList.Add('-VideoSliderKeyframes') }
     if ($ScriptResolution) { $start.ArgumentList.Add('-ScriptResolution') }
@@ -324,6 +326,18 @@ if (!$Worker) {
             }
         }
         if($parsed.screenshots.Count -ne 1 -or !(Test-Path -LiteralPath (Join-Path $RunDirectory $parsed.screenshots[0].image) -PathType Leaf)) {throw 'Visual Nudge requires its native Preferences screenshot.'}
+    }
+    if ($VisualAppearance -and !$timedOut -and $exitCode -eq 0) {
+        $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
+        $supervisor=[IO.File]::ReadAllText((Join-Path $RunDirectory 'supervisor.json')) | ConvertFrom-Json
+        $expected=@('VisualAppearanceNativeControlsAndComplexOwner','VisualAppearancePickerCancelPreservesPendingAndBytes','VisualAppearanceRejectAlphaInvalidPartitions','VisualAppearanceAlphaInclusiveBoundsAndStep','VisualAppearancePreferencesCancelPreservesAllEightValues','VisualAppearanceApplyExactlyEightKeys','VisualAppearanceReopenLoadsAppliedPalette','VisualAppearanceOkPersistsOnlyAlphaAndCloses','VisualAppearanceRestoreNoPreservesDraftAndBytes','VisualAppearanceRestoreDefaultsAndOwner','VisualAppearanceReopenRestoredPaletteAndOwner')
+        if($parsed.status -cne 'passed' -or $parsed.normal_exit -isnot [bool] -or !$parsed.normal_exit -or $parsed.case_count -ne 11 -or $parsed.expected_case_count -ne 11 -or ($parsed.case_ids -join ',') -cne ($expected -join ',') -or ($parsed.assertions -join ',') -cne ($expected -join ',') -or $supervisor.worker_exit_code -ne 0 -or $supervisor.timed_out -or $supervisor.timeout_seconds -ne 120 -or $supervisor.request_timeout_seconds -ne 5) {throw 'Visual appearance requires every exact planned case, normal fixture exit, and unchanged 120-second supervisor and 5-second request limits.'}
+        foreach($id in $expected) {
+            $evidence=[IO.File]::ReadAllText((Join-Path $RunDirectory (Preferences-EvidenceFile $id))) | ConvertFrom-Json
+            if($null -eq $evidence.options.visual_appearance -or $evidence.options.visual_appearance.colors.Count -ne 6 -or $evidence.options.visual_appearance.autohide -isnot [bool]) {throw 'Visual appearance case evidence omitted actual settings.'}
+        }
+        for($partition=0;$partition -lt 4;$partition++) {$null=[IO.File]::ReadAllText((Join-Path $RunDirectory ('visual-appearance-invalid-'+$partition+'.json'))) | ConvertFrom-Json}
+        if($parsed.screenshots.Count -ne 1 -or !(Test-Path -LiteralPath (Join-Path $RunDirectory $parsed.screenshots[0].image) -PathType Leaf)) {throw 'Visual appearance requires its native screenshot.'}
     }
     if ($PerspectivePreferences -and !$timedOut -and $exitCode -eq 0) {
         $parsed=[IO.File]::ReadAllText((Join-Path $RunDirectory 'result.json')) | ConvertFrom-Json
@@ -991,7 +1005,7 @@ function Disk-Defaults {
         $config.Subtitle.'Edit Box'.'Font Face' -cne '' -or $config.Subtitle.'Edit Box'.'Font Size' -ne 10 -or
         $config.Subtitle.'Character Counter'.'Ignore Whitespace' -ne $true -or $config.Subtitle.'Character Counter'.'Ignore Punctuation' -ne $true -or
         $config.Subtitle.Grid.'Font Face' -cne 'Tahoma' -or $config.Subtitle.Grid.'Font Size' -ne 8 -or $config.Subtitle.Grid.'Hide Overrides Char' -cne '☀' -or $config.Subtitle.Grid.'Focus Allow' -ne $true -or $config.Subtitle.Grid.'Highlight Subtitles in Frame' -ne $true -or $config.Limits.'Find Replace' -ne 16 -or $config.Limits.MRU -ne 16 -or $config.Limits.'Undo Levels' -ne 50 -or $config.App.'Save UI State' -ne $true -or $config.Audio.Lead.IN -ne 100 -or $config.Audio.'Lock Scroll on Cursor' -ne $false -or
-        $config.Player.Audio.OSS.Device -cne 'preview-cache' -or $config.Colour.'Visual Tools'.'Shaded Area Alpha' -ne 0.375 -or
+        $config.Player.Audio.OSS.Device -cne 'preview-cache' -or $config.Tool.'Timing Post Processor'.'Adjacent Bias' -ne 0.375 -or
         $config.Colour.Subtitle.Syntax.Normal -cne 'rgb(220, 220, 220)') { throw 'Immediate persisted config differs from independent defaults, untouched unported sentinels or the restored editor color.' }
     Assert-EditorPaletteDefaults -Config $config
     if ($config.Audio.'Wheel Default to Zoom' -ne $false -or $config.Audio.Snap.Enable -ne $true -or $config.Audio.Auto.Focus -ne $false -or
@@ -1041,13 +1055,14 @@ function Disk-Defaults {
 }
 function Without-LiveOptions([string] $Raw,[switch] $EditorPalette) {
     $config=$Raw | ConvertFrom-Json -AsHashtable
-    if($config.ContainsKey('Tool') -and $config.Tool.ContainsKey('Visual')) {$null=$config.Tool.Visual.Remove('Coordinate Font Size')}
+    if($config.ContainsKey('Tool') -and $config.Tool.ContainsKey('Visual')) {$null=$config.Tool.Visual.Remove('Coordinate Font Size');$null=$config.Tool.Visual.Remove('Autohide')}
     if($config.ContainsKey('Tool') -and $config.Tool.ContainsKey('Visual') -and $config.Tool.Visual.ContainsKey('Nudge')) {
         foreach($key in @('Rotate Step','Rotate Step Large','Scale Step','Scale Step Large','Origin Step','Origin Step Large','Shear Step','Shear Step Large','Perspective Step','Perspective Step Large')) {$null=$config.Tool.Visual.Nudge.Remove($key)}
     }
     if($config.ContainsKey('Tool') -and $config.Tool.ContainsKey('Visual') -and $config.Tool.Visual.ContainsKey('Perspective')) {
         foreach($key in @('Fit Text','Best Fit','Fax Frz Only','Decimal Places','Shape Tolerance')) {$null=$config.Tool.Visual.Perspective.Remove($key)}
     }
+    foreach($key in @('Lines Primary','Lines Secondary','Highlight Primary','Highlight Secondary','Perspective Invalid Line','Perspective Invalid Handle','Shaded Area Alpha')) {$null=$config.Colour['Visual Tools'].Remove($key)}
     if($EditorPalette) {
         foreach($key in $script:editorPaletteDefaults.Keys) {
             $parts=$key.Split('/');$parent=$config
@@ -1255,7 +1270,7 @@ function Check-Readonly($State) {
     $editable += 'showToolbar','saveUiState','toolbarIconSize','undoLevels','mruLimit','marginSpinStep','translationSkipWhitespace','fastJumpStepSpinner','videoSliderKeyframes','scriptResolutionAuto','scriptResolutionMismatch'
     $editable += 'characterLimit','cpsWarningThreshold','cpsErrorThreshold','showDecimalCps'
     $editable += 'previewValue065','previewValue070','previewValue071','previewValue072','previewValue073','previewValue074','previewValue075'
-    $editable += 'previewValue066','previewValue068','previewValue076','previewValue077'
+    $editable += 'previewValue064','previewValue066','previewValue068','previewValue076','previewValue077','previewValue157','previewValue158','previewValue159','previewValue160','previewValue161','previewValue162','previewValue163'
     if (!$State.fields.visual_perspective.best_fit.selected) { $editable += 'previewValue067','previewValue069' }
     if (!$State.fields.visual_perspective.best_fit.enabled) { throw 'Best Fit must expose its actual editable checkbox outside the placeholder catalog.' }
     $shearFields=@($State.fields.visual_nudge | Where-Object {$_.name -in @('visualShearStepSpinner','visualShearLargeStepSpinner')})
@@ -1297,15 +1312,16 @@ function Check-Readonly($State) {
         $node=@($State.layout.tree_inventory | Where-Object tag -eq $index)
         if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
     }
-    $expected=@{'Audio/Display/Draw/Keyframes in Karaoke Mode'='true'; 'Colour/Subtitle/Syntax/Normal'='#112233 / A:0'; 'Colour/Visual Tools/Shaded Area Alpha'='0.375'; 'Player/Audio/OSS/Device'='preview-cache'}
+    $expected=@{'Audio/Display/Draw/Keyframes in Karaoke Mode'='true'; 'Colour/Subtitle/Syntax/Normal'='#112233 / A:0'; 'Player/Audio/OSS/Device'='preview-cache'}
     if($script:restoredEditorPalette) {
         Assert-EditorPaletteDefaults -State $State
         $expected['Colour/Subtitle/Syntax/Normal']=$script:editorPaletteDefaults['Colour/Subtitle/Syntax/Normal'][0]
     }
     foreach ($key in $expected.Keys) {
         $field=@($State.previews | Where-Object key -ceq $key)
-        if ($field.Count -ne 1 -or $field[0].value -cne $expected[$key]) { throw 'Readonly preview does not project the independent unported bool/int/color/double/string literal.' }
+        if ($field.Count -ne 1 -or $field[0].value -cne $expected[$key]) { throw 'Readonly preview does not project the independent unported bool/color/string literal.' }
     }
+    if ($State.unported.double -ne 0.375) { throw 'Unrelated timing-postprocessor decimal sentinel changed.' }
     if (@($State.previews | Where-Object value -ceq 'Unavailable — model not connected').Count -ne 0) { throw 'Discord status must come from the connected runtime model.' }
 }
 function Select-Preview([string] $Id, [int] $Tag, [string] $Label) {
@@ -4036,6 +4052,7 @@ function Run-Srt {
 . (Join-Path $repo 'tests/smoke/gacui_fast_jump_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_visual_nudge_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_perspective_preferences_http_scenario.ps1')
+. (Join-Path $repo 'tests/smoke/gacui_visual_appearance_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_coordinate_font_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_video_slider_keyframes_preferences_http_scenario.ps1')
 . (Join-Path $repo 'tests/smoke/gacui_script_resolution_preferences_http_scenario.ps1')
@@ -4090,6 +4107,7 @@ try {
     if ($FastJump) { Run-FastJump; return }
     if ($VisualNudge) { Run-VisualNudge; return }
     if ($PerspectivePreferences) { Run-PerspectivePreferences; return }
+    if ($VisualAppearance) { Run-VisualAppearance; return }
     if ($CoordinateFont) { Run-CoordinateFont; return }
     if ($ScriptResolution) { Run-ScriptResolution; return }
     if ($Hotkeys) { Run-Hotkeys; return }

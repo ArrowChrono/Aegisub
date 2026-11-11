@@ -113,7 +113,9 @@ class VideoMeasure final {
 		std::shared_ptr<const VisualToolRenderSnapshot> tool,
 		std::shared_ptr<const VisualToolRenderContext> context,
 		VisualGuideViewport const& viewport, Vector2D canvas_size,
-		std::function<VideoOverlayTextExtent(std::string const&, VideoOverlayTextStyle const&)> const& measure_text) const;
+		std::function<VideoOverlayTextExtent(std::string const&, VideoOverlayTextStyle const&)> const& measure_text,
+		bool active_overlay_visible) const;
+	[[nodiscard]] static bool ActiveOverlayVisible(VisualToolRenderSnapshot const *snapshot);
 	[[nodiscard]] static VisualToolRenderSnapshot const *Unwrap(VisualToolRenderSnapshot const *snapshot);
 	[[nodiscard]] VideoMeasureSnapshot Snapshot() const;
 	[[nodiscard]] VisualGuideSnapshot GuideSnapshot() const { return guides.CaptureSnapshot(); }

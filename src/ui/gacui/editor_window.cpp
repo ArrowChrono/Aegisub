@@ -5276,6 +5276,21 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 	return true;
 }
 
+bool EditorWindow::ExecuteShortcutCommand(std::string const& name, NativeWindowKeyInfo const& info, GuiWindow& key_owner) {
+	if (CommandsBlocked())
+		return true;
+	auto const found = commands.find(name);
+	if (found == commands.end())
+		return false;
+	auto const focus = GetKeyboardFocus(key_owner, grid);
+	auto *focused_text = GetFocusedDocumentViewer(key_owner);
+	if (info.autoRepeatKeyDown || (found->second.grid_only && focus != KeyboardFocus::Grid) ||
+		((name == "gacui/edit/block/left" || name == "gacui/edit/block/right") && focused_text != editor) ||
+		(name.starts_with("edit/text/") && (!focused_text || focused_text != GetActiveTextEditor())))
+		return true;
+	return ExecuteCommand(name);
+}
+
 bool EditorWindow::CommandsBlocked() const {
 	return HasBlockingInteraction() || (external_commands_blocked && external_commands_blocked());
 }
@@ -5388,15 +5403,8 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	// Host-only defaults never replace an explicit shared/unsupported match.
 	if (command.empty())
 		command = hotkeys->ScanExact("GacUI", chord);
-	auto found = commands.find(command);
-	bool handled;
-	if (found == commands.end())
-		handled = workspace_command && workspace_command(command, info.autoRepeatKeyDown);
-	else if (info.autoRepeatKeyDown || (found->second.grid_only && focus != KeyboardFocus::Grid) ||
-			 ((command == "gacui/edit/block/left" || command == "gacui/edit/block/right") && !body_focused))
-		handled = true;
-	else
-		handled = ExecuteCommand(command);
+	bool const handled = ExecuteShortcutCommand(command, info, window) ||
+						 (workspace_command && workspace_command(command, info.autoRepeatKeyDown));
 	// GacUI dispatches native Char independently of the consumed KeyDown, so a
 	// command that answers a key the text control would have taken as text has to
 	// swallow the character phase too. Only Always chords and the body's Enter are

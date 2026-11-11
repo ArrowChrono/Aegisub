@@ -34,6 +34,7 @@ class PreferencesDialog {
 	std::array<agi::Color, 4> audio_colors;
 	agi::Color audio_seconds_color;
 	std::array<agi::Color, 13> grid_colors;
+	std::array<agi::Color, 6> visual_colors;
 	std::array<agi::Color, 15> editor_colors;
 	std::vector<std::pair<std::string, std::string>> audio_scheme_choices;
 	std::vector<vl::WString> default_style_catalog_choices;
@@ -126,6 +127,7 @@ class PreferencesDialog {
 							AudioOverlayFontSize,
 							FastJumpStep,
 							VisualCoordinateFontSize,
+							VisualShadedAlpha,
 							VisualRotateStep,
 							VisualRotateLargeStep,
 							VisualScaleStep,
@@ -203,8 +205,10 @@ class PreferencesDialog {
 	void PickAudioColor(std::size_t slot);
 	void PickAudioSecondsColor();
 	void PickGridColor(std::size_t slot);
+	void PickVisualColor(std::size_t slot);
 	void RefreshAudioColorSwatches();
 	void RefreshGridColorSwatches();
+	void RefreshVisualColorSwatches();
 	void PickDirectory(vl::presentation::controls::GuiSinglelineTextBox& text, std::string const& title);
 	void RestoreEditorThemeColors();
 	void RefreshEditorColorPreview();

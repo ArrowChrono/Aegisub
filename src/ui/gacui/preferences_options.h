@@ -10,6 +10,9 @@ struct PreferencesOptions {
 	std::array<bool, 6> flags{};
 	std::array<bool, 6> media_flags{};
 	std::array<std::int64_t, 7> media_values{};
+	bool visual_autohide = false;
+	std::array<agi::Color, 6> visual_colors{agi::Color(187, 0, 0), agi::Color(106, 32, 19), agi::Color(255, 169, 40), agi::Color(255, 253, 185), agi::Color(210, 55, 65), agi::Color(235, 80, 85)};
+	double visual_shaded_alpha = 0.5;
 	std::int64_t visual_coordinate_font_size = 12;
 	std::array<double, 8> visual_nudge_steps{1.0, 15.0, 1.0, 10.0, 1.0, 10.0, 0.01, 0.1};
 	bool visual_perspective_fit_text = true;

@@ -5,6 +5,7 @@
 #include "ass_style.h"
 #include "composited_video_surface.h"
 #include "localization.h"
+#include "motion_track_dialog.h"
 #include "native_bitmaps.h"
 #include "libresrc/bitmap.h"
 #include "options.h"
@@ -36,6 +37,7 @@ visual_edit::Mode ControllerMode(VideoVisualTool mode) {
 		case VideoVisualTool::Shear: return visual_edit::Mode::Shear;
 		case VideoVisualTool::VectorClip: return visual_edit::Mode::VectorClip;
 		case VideoVisualTool::Measure:
+		case VideoVisualTool::MotionTrack:
 		case VideoVisualTool::None: break;
 	}
 	throw std::logic_error("No controller for the inactive visual tool");
@@ -75,11 +77,16 @@ VideoVisualTools::VideoVisualTools(VideoWindow& video, SubtitleDocument& documen
 	}));
 	for (auto const *key : {"Colour/Visual Tools/Lines Primary", "Colour/Visual Tools/Lines Secondary",
 							"Colour/Visual Tools/Highlight Primary", "Colour/Visual Tools/Highlight Secondary",
-							"Colour/Visual Tools/Perspective Invalid Line", "Colour/Visual Tools/Perspective Invalid Handle"}) {
+							"Colour/Visual Tools/Perspective Invalid Line", "Colour/Visual Tools/Perspective Invalid Handle",
+							"Colour/Visual Tools/Shaded Area Alpha", "Tool/Visual/Autohide"}) {
 		connections.emplace_back(OPT_SUB(key, [this](agi::OptionValue const&) {
 			this->video.RunAction([this] {
 				if (!presentation.IsActive())
 					Publish(CaptureSnapshot());
+				else if (preview && controller) {
+					dirty = true;
+					Schedule();
+				}
 			});
 		}));
 	}
@@ -140,6 +147,7 @@ void VideoVisualTools::Synchronize() {
 	nudge_final_pending = false;
 	if (synchronizing)
 		return;
+	ClearGeometrySources();
 	synchronizing = true;
 	auto reset = agi::make_scope_exit([this] { synchronizing = false; });
 	revision = document.Revision();
@@ -227,6 +235,7 @@ void VideoVisualTools::DocumentChanged(AssFileCommitDetails const& details) {
 	}
 	if (own_change)
 		return;
+	ClearGeometrySources();
 	if (mode == VideoVisualTool::Measure) {
 		CancelMeasureInteraction();
 		revision = document.Revision();
@@ -283,7 +292,7 @@ void VideoVisualTools::SetMode(VideoVisualTool value) {
 	measure.SetActive(mode == VideoVisualTool::Measure);
 	cross_hover.reset();
 	vector_mode.reset();
-	controller = mode == VideoVisualTool::None || mode == VideoVisualTool::Measure ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
+	controller = mode == VideoVisualTool::None || mode == VideoVisualTool::Measure || mode == VideoVisualTool::MotionTrack ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
 	line_ids.clear();
 	presentation.Reset();
 	displayed.reset();
@@ -308,12 +317,17 @@ std::shared_ptr<const VisualToolRenderSnapshot> VideoVisualTools::CaptureSnapsho
 		style.shear_hint = _("Arrows: shear   Alt: large step   Ctrl+Home: fax=0   Ctrl+End: fay=0");
 		style.shear_diagnostic = _("Shear editing requires static shear in the initial override block.");
 	}
-	return measure.Compose(controller ? controller->CaptureSnapshot(presentation.Context(), style) : nullptr,
+	auto measure_text = [this](std::string const& text, VideoOverlayTextStyle const& text_style) {
+		return video.surface->MeasureOverlayText(text, text_style);
+	};
+	bool const active_overlay_visible = !OPT_GET("Tool/Visual/Autohide")->GetBool() || video.visual_pointer_inside || captured;
+	auto tool = mode == VideoVisualTool::MotionTrack ? CaptureMotionTrackSnapshot()
+				: controller                         ? controller->CaptureSnapshot(presentation.Context(), style)
+													 : nullptr;
+	return measure.Compose(std::move(tool),
 						   presentation.Context(),
 						   {.canvas_x = viewport.video_position.X(), .canvas_y = viewport.video_position.Y(), .canvas_width = viewport.video_size.X(), .canvas_height = viewport.video_size.Y(), .script_width = viewport.script_size.X(), .script_height = viewport.script_size.Y()},
-						   viewport.canvas_size, [this](std::string const& text, VideoOverlayTextStyle const& text_style) {
-							   return video.surface->MeasureOverlayText(text, text_style);
-						   });
+						   viewport.canvas_size, measure_text, active_overlay_visible);
 }
 
 void VideoVisualTools::Schedule() {
@@ -400,13 +414,112 @@ void VideoVisualTools::ApplyResult(visual_edit::Result const& result) {
 		Finish();
 	if (result.toolbar_changed || result.selection_changed)
 		RefreshToolbar();
+	ReportGeometryError();
+}
+
+bool VideoVisualTools::UsesGeometryLinking() const {
+	return geometry_linking && (mode == VideoVisualTool::Drag || mode == VideoVisualTool::RotateZ ||
+								mode == VideoVisualTool::RotateXY || mode == VideoVisualTool::Scale);
+}
+
+void VideoVisualTools::ClearGeometrySources(bool clear_error) {
+	geometry_sources.clear();
+	geometry_pointer_start.reset();
+	geometry_restore_source = false;
+	if (clear_error)
+		geometry_error.clear();
+}
+
+void VideoVisualTools::CaptureGeometrySources() {
+	ClearGeometrySources();
+	auto const *file = document.ReadOnlyFile();
+	if (!file || !controller)
+		throw std::logic_error("Geometry Linking requires the current document and visual controller");
+	for (auto const& line : file->Events) {
+		if (!controller->SelectedLines().contains(line.Id))
+			continue;
+		auto const style = std::ranges::find(file->Styles, line.Style.get(), &AssStyle::name);
+		geometry_sources.try_emplace(line.Id, line, style == file->Styles.end() ? nullptr : &*style, viewport.script_size);
+	}
+	if (geometry_sources.size() != controller->SelectedLines().size())
+		throw std::logic_error("Geometry Linking selection contains an unknown source line");
+}
+
+visual_edit::OverridePlanner VideoVisualTools::GeometryPlanner() {
+	if (!UsesGeometryLinking())
+		return {};
+	return [this](std::span<visual_edit::OverrideEdit const> edits) { return PlanGeometry(edits); };
+}
+
+std::optional<std::vector<VisualTextEdit>> VideoVisualTools::PlanGeometry(std::span<visual_edit::OverrideEdit const> edits) {
+	struct Group {
+		std::vector<visual_geometry::Edit> edits;
+		bool restore_source = false;
+	};
+	std::map<int, Group> groups;
+	for (auto const& edit : edits) {
+		auto& group = groups[edit.id];
+		if (edit.restore_source) {
+			group.restore_source = true;
+			continue;
+		}
+		auto kind = visual_geometry::EditKind::Affine;
+		switch (edit.intent) {
+			case visual_edit::OverrideIntent::Translation: kind = visual_geometry::EditKind::Translation; break;
+			case visual_edit::OverrideIntent::Endpoint: kind = visual_geometry::EditKind::Endpoint; break;
+			case visual_edit::OverrideIntent::Perspective: kind = visual_geometry::EditKind::Perspective; break;
+			case visual_edit::OverrideIntent::Origin:
+			case visual_edit::OverrideIntent::Affine: break;
+		}
+		group.edits.push_back({.tag = edit.tag, .value = edit.value, .kind = kind, .translation = edit.translation});
+	}
+	std::vector<visual_geometry::Request> requests;
+	requests.reserve(groups.size());
+	for (auto const& [id, group] : groups)
+		requests.push_back({.source = &geometry_sources.at(id), .edits = group.edits, .restore_source = group.restore_source});
+	auto result = visual_geometry::Plan(requests, viewport.layout_size, geometry_restore_source);
+	if (!result) {
+		if (geometry_error.empty())
+			geometry_error = std::move(result.error);
+		return std::nullopt;
+	}
+	return std::move(result.edits);
+}
+
+void VideoVisualTools::ReportGeometryError() {
+	if (geometry_error.empty())
+		return;
+	video.activity->SetText(vl::u8tow(vl::U8String::CopyFrom(
+		reinterpret_cast<char8_t const *>(geometry_error.data()), static_cast<vl::vint>(geometry_error.size()))));
+	if (!captured && !preview && !presentation.IsActive())
+		video.activity->SetVisible(true);
+}
+
+bool VideoVisualTools::CanToggleGeometryLinking() const {
+	return video.CanSetVisualTool() && !video.playback_active && !video.IsDialogOpen() && CanEdit();
+}
+
+void VideoVisualTools::ToggleGeometryLinking() {
+	if (!CanToggleGeometryLinking() || captured || (controller && controller->IsInteracting()) ||
+		measure.IsInteracting() || presentation.IsActive())
+		return;
+	ClearGeometrySources();
+	geometry_linking = !geometry_linking;
+	RefreshToolbar();
 }
 
 VideoVisualInteractionSnapshot VideoVisualTools::DebugInteractionSnapshot() const noexcept {
-	return {.controller_interacting = mode == VideoVisualTool::Measure ? measure.IsInteracting() : controller && controller->IsInteracting(), .captured = captured, .interaction_id = presentation.InteractionId()};
+	return {.controller_interacting = mode == VideoVisualTool::Measure ? measure.IsInteracting() : mode == VideoVisualTool::MotionTrack ? motion_track.IsInteracting()
+																																		: controller && controller->IsInteracting(),
+			.captured = captured,
+			.interaction_id = presentation.InteractionId()};
 }
 
 void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation::compositions::GuiMouseEventArgs& args) {
+	if (mode == VideoVisualTool::MotionTrack) {
+		PointerMotionTrack(phase, args);
+		return;
+	}
 	if (mode == VideoVisualTool::Measure) {
 		if (presentation_failed || !video.Snapshot().loaded || video.Snapshot().opening ||
 			video.playback_active || video.IsDialogOpen())
@@ -449,6 +562,7 @@ void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation
 	}
 	if ((phase == visual_edit::PointerPhase::Press || phase == visual_edit::PointerPhase::DoubleClick) &&
 		(!CanEdit() || (!controller->IsInteracting() && presentation.IsActive()) || !presentation.Matches(displayed) ||
+		 !VideoMeasure::ActiveOverlayVisible(displayed.get()) ||
 		 (mode == VideoVisualTool::VectorClip && (awaiting_draw || pending_discrete))))
 		return;
 	visual_edit::PointerInput input{.phase = phase, .position = {static_cast<float>(args.x), static_cast<float>(args.y)}, .left_down = args.left, .shift = args.shift, .control = args.ctrl, .alt = args.alt};
@@ -457,19 +571,46 @@ void VideoVisualTools::Pointer(visual_edit::PointerPhase phase, vl::presentation
 		cross_hover->phase = visual_edit::PointerPhase::Move;
 		cross_hover->left_down = false;
 	}
-	ApplyResult(controller->Pointer(input, VideoMeasure::Unwrap(displayed.get())));
+	auto planner = GeometryPlanner();
+	if (planner && phase == visual_edit::PointerPhase::DoubleClick)
+		planner = [this](std::span<visual_edit::OverrideEdit const> edits) {
+			CaptureGeometrySources();
+			return PlanGeometry(edits);
+		};
+	geometry_restore_source = planner && geometry_pointer_start && input.position == *geometry_pointer_start &&
+							  (phase == visual_edit::PointerPhase::Move || phase == visual_edit::PointerPhase::Release);
+	ApplyResult(controller->Pointer(input, VideoMeasure::Unwrap(displayed.get()),
+									planner && phase == visual_edit::PointerPhase::Press, planner));
+	if (planner && phase == visual_edit::PointerPhase::Press) {
+		CaptureGeometrySources();
+		geometry_pointer_start = input.position;
+		bool preserve_move_times = false;
+		for (int id : controller->SelectedMoveLines()) {
+			auto const& source = geometry_sources.at(id);
+			preserve_move_times |= source.HasClip() || source.HasOrigin();
+		}
+		ApplyResult(controller->BeginPreparedPress(preserve_move_times, planner));
+		if (!controller->IsInteracting())
+			ClearGeometrySources(false);
+	}
 	if (mode == VideoVisualTool::Cross && !presentation.IsActive())
 		Publish(CaptureSnapshot());
 	video.RefreshVisualCursor();
 	args.handled = true;
 }
 
+void VideoVisualTools::Enter() {
+	if (OPT_GET("Tool/Visual/Autohide")->GetBool() && !captured && !presentation.IsActive())
+		Publish(CaptureSnapshot());
+}
+
 void VideoVisualTools::Leave() {
 	cross_hover.reset();
-	if (!controller || captured)
+	if (captured)
 		return;
-	ApplyResult(controller->Pointer({.phase = visual_edit::PointerPhase::Leave, .position = {}}, VideoMeasure::Unwrap(displayed.get())));
-	if (mode == VideoVisualTool::Cross && !presentation.IsActive())
+	if (controller)
+		ApplyResult(controller->Pointer({.phase = visual_edit::PointerPhase::Leave, .position = {}}, VideoMeasure::Unwrap(displayed.get())));
+	if ((mode == VideoVisualTool::Cross || OPT_GET("Tool/Visual/Autohide")->GetBool()) && !presentation.IsActive())
 		Publish(CaptureSnapshot());
 }
 
@@ -486,6 +627,14 @@ void VideoVisualTools::SubmitPreview() {
 }
 
 void VideoVisualTools::Finish() {
+	if (mode == VideoVisualTool::MotionTrack) {
+		bool const changed = motion_track.IsInteracting() || captured;
+		motion_track.Finish();
+		ReleaseCapture();
+		if (changed)
+			Publish(CaptureSnapshot());
+		return;
+	}
 	if (mode == VideoVisualTool::Measure) {
 		CancelMeasureInteraction();
 		return;
@@ -501,8 +650,11 @@ void VideoVisualTools::Finish() {
 	if (finished.toolbar_changed)
 		RefreshToolbar();
 	ReleaseCapture();
-	if (!preview)
+	if (!preview) {
+		ClearGeometrySources(false);
+		ReportGeometryError();
 		return;
+	}
 	dirty = false;
 	own_change = true;
 	auto reset = agi::make_scope_exit([this] { own_change = false; });
@@ -526,6 +678,7 @@ void VideoVisualTools::Finish() {
 		video.visual_edit_applied(false);
 	revision = document.Revision();
 	controller->AcceptChanges();
+	ClearGeometrySources(false);
 	video.session->EndVisualPreview(document.ReadOnlyFile(), {.delivery_class = VideoRenderDeliveryClass::VisualSubtitleFinal,
 															  .visual_interaction_id = presentation.InteractionId(),
 															  .force_current_frame_render = true,
@@ -533,6 +686,7 @@ void VideoVisualTools::Finish() {
 	preview = false;
 	Schedule();
 	RefreshToolbar();
+	ReportGeometryError();
 }
 
 void VideoVisualTools::ToggleMove() {
@@ -574,10 +728,17 @@ void VideoVisualTools::Nudge(Vector2D direction, bool large) {
 					  : mode == VideoVisualTool::Shear
 						  ? (large ? "Tool/Visual/Nudge/Shear Step Large" : "Tool/Visual/Nudge/Shear Step")
 						  : (large ? "Tool/Visual/Nudge/Rotate Step Large" : "Tool/Visual/Nudge/Rotate Step");
+	auto const planner = GeometryPlanner();
+	if (planner && !nudging)
+		CaptureGeometrySources();
 	auto result = controller->Nudge(direction, static_cast<float>(OPT_GET(step)->GetDouble()),
-									static_cast<float>(OPT_GET(large ? "Tool/Visual/Nudge/Origin Step Large" : "Tool/Visual/Nudge/Origin Step")->GetDouble()));
-	if (!result.geometry_changed)
+									static_cast<float>(OPT_GET(large ? "Tool/Visual/Nudge/Origin Step Large" : "Tool/Visual/Nudge/Origin Step")->GetDouble()), planner);
+	if (!result.geometry_changed) {
+		ReportGeometryError();
+		if (!nudging)
+			ClearGeometrySources(false);
 		return;
+	}
 	nudging = true;
 	nudge_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
 	command_description = mode == VideoVisualTool::Shear ? _("shearing") : _("visual typesetting");
@@ -766,7 +927,12 @@ void VideoVisualTools::ExecuteDiscreteCommand(DiscreteCommand const& command) {
 	std::visit([this](auto axis) {
 		if constexpr (std::is_same_v<decltype(axis), visual_tool_scale_policy::Axis>) {
 			command_description = _("scale normalization");
-			ApplyResult(controller->NormalizeScale(axis));
+			auto const planner = GeometryPlanner();
+			if (planner)
+				CaptureGeometrySources();
+			ApplyResult(controller->NormalizeScale(axis, planner));
+			if (!preview)
+				ClearGeometrySources(false);
 		}
 		else if constexpr (std::is_same_v<decltype(axis), visual_shear::Axis>) {
 			command_description = _("shear reset");
@@ -794,6 +960,7 @@ void VideoVisualTools::InvalidateViewport() {
 void VideoVisualTools::SourceChanged(bool reset_guides) {
 	pending_discrete.reset();
 	Finish();
+	ClearGeometrySources();
 	if (reset_guides) {
 		measure.ResetVideo();
 		guide_generation = 0;
@@ -822,6 +989,7 @@ void VideoVisualTools::PresentationFailed() {
 	command_description.clear();
 	timer->Stop();
 	ReleaseCapture();
+	ClearGeometrySources();
 	video.session->CancelVisualPreview();
 	preview = false;
 	dirty = false;
@@ -832,7 +1000,8 @@ void VideoVisualTools::PresentationFailed() {
 	presentation.Reset();
 	video.surface->SetVisualToolSnapshot({});
 	measure.Cancel();
-	controller = mode == VideoVisualTool::None || mode == VideoVisualTool::Measure ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
+	motion_track.Finish();
+	controller = mode == VideoVisualTool::None || mode == VideoVisualTool::Measure || mode == VideoVisualTool::MotionTrack ? nullptr : std::make_unique<visual_edit::Controller>(ControllerMode(mode));
 	Synchronize();
 	RefreshToolbar();
 }
@@ -902,9 +1071,11 @@ void VideoVisualTools::Tick(bool submit, bool check_capture) {
 		if (pending_final && presentation.OnFinalPresented(pending_final)) {
 			pending_final = 0;
 			nudge_final_pending = false;
+			ReportGeometryError();
 			Publish(CaptureSnapshot());
 		}
 		RefreshToolbar();
+		video.RefreshMotionTrack();
 	}
 	if (pending_discrete && !presentation.IsActive() && !awaiting_draw) {
 		auto const command = *pending_discrete;
@@ -923,6 +1094,14 @@ bool VideoVisualTools::CanEdit() const {
 }
 
 void VideoVisualTools::RefreshToolbar() {
+	if (auto *button = video.panel.motion_track) {
+		button->SetEnabled(video.CanShowMotionTrack());
+		button->SetSelected(mode == VideoVisualTool::MotionTrack);
+	}
+	if (auto *button = video.panel.geometry_linking) {
+		button->SetEnabled(video.CanToggleGeometryLinking());
+		button->SetSelected(geometry_linking);
+	}
 	if (mode == VideoVisualTool::VectorClip && controller)
 		vector_mode = controller->VectorClipMode();
 	for (std::size_t i = 0; i < video.panel.visual_tools.size(); ++i)

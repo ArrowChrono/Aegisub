@@ -14,6 +14,7 @@ void VideoWindow::ShowDummyVideo(vl::presentation::controls::GuiWindow& owner) {
 		dummy_dialog.reset();
 		RunAction([this, &filename] {
 			if (filename) {
+				InvalidateMotionTrack();
 				details_dialog.reset();
 				CancelJump();
 				CancelColorPick();

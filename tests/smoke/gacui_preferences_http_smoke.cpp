@@ -1536,11 +1536,19 @@ class Fixture final : public INativeControllerListener {
 			   << R"(,"decimal_places":)" << options.visual_perspective_decimal_places
 			   << R"(,"shape_tolerance":)" << options.visual_perspective_shape_tolerance
 			   << R"(,"nudge_steps":[)" << options.visual_perspective_nudge_steps[0] << ',' << options.visual_perspective_nudge_steps[1] << "]}";
+		output << R"(,"visual_appearance":{"autohide":)" << options.visual_autohide << R"(,"shaded_alpha":)" << options.visual_shaded_alpha << R"(,"colors":[)";
+		for (std::size_t index = 0; index < options.visual_colors.size(); ++index) {
+			if (index)
+				output << ',';
+			auto const& color = options.visual_colors[index];
+			output << '[' << static_cast<int>(color.r) << ',' << static_cast<int>(color.g) << ',' << static_cast<int>(color.b) << ']';
+		}
+		output << "]}";
 		output << R"(,"font_face":)" << Json(options.font_face) << R"(,"font_size":)" << options.font_size << R"(,"editor_preferred_height":)" << options.editor_preferred_height << R"(,"margin_spin_step":)" << options.margin_spin_step << R"(,"fast_jump_step":)" << options.fast_jump_step
 			   << R"(,"script_resolution_auto":)" << options.script_resolution_auto << R"(,"script_resolution_width":)" << options.script_resolution_width
 			   << R"(,"script_resolution_height":)" << options.script_resolution_height << R"(,"script_resolution_mismatch":)" << options.script_resolution_mismatch << R"(,"grid_font_face":)" << Json(options.grid_font_face) << R"(,"grid_font_size":)" << options.grid_font_size << R"(,"grid_override_replacement":)" << Json(options.grid_override_replacement) << R"(,"grid_focus_on_click":)" << options.grid_focus_on_click << R"(,"grid_frame_highlight":)" << options.grid_frame_highlight << R"(,"grid_inframe_background":[)" << static_cast<int>(options.grid_colors[5].r) << ',' << static_cast<int>(options.grid_colors[5].g) << ',' << static_cast<int>(options.grid_colors[5].b) << ']' << R"(,"translation_skip_whitespace":)" << options.translation_skip_whitespace << R"(,"time_edit_overwrite":)" << options.time_edit_overwrite << R"(,"linked_file_policy":)" << options.linked_file_policy << R"(,"video_open_audio":)" << options.video_open_audio << R"(,"find_history":)" << options.find_history
 			   << R"(},"message_generation":)" << observed.message_generation << R"(,"notification_text":)" << Json(observed.message_text) << R"(,"unported":{"bool":)" << OPT_GET("Audio/Display/Draw/Keyframes in Karaoke Mode")->GetBool() << R"(,"int":)" << OPT_GET("Audio/Lead/IN")->GetInt()
-			   << R"(,"double":)" << OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Player/Audio/OSS/Device")->GetString())
+			   << R"(,"double":)" << OPT_GET("Tool/Timing Post Processor/Adjacent Bias")->GetDouble() << R"(,"string":)" << Json(OPT_GET("Player/Audio/OSS/Device")->GetString())
 			   << R"(,"color":[)" << static_cast<int>(sentinel_color.r) << ',' << static_cast<int>(sentinel_color.g) << ',' << static_cast<int>(sentinel_color.b) << ',' << static_cast<int>(sentinel_color.a) << R"(]},"events":[)";
 		bool comma = false;
 		if (document.HasDocument())
@@ -2442,6 +2450,29 @@ class Fixture final : public INativeControllerListener {
 					   << R"(,"enabled":)" << numeric->GetEnabled() << R"(,"minimum":)" << numeric->GetMinimum() << R"(,"maximum":)" << numeric->GetMaximum()
 					   << R"(,"step":)" << numeric->GetStepValue() << R"(,"places":)" << numeric->GetDecimalPlaces() << R"(,"default":)" << numeric->GetDefaultValue()
 					   << R"(,"up":)" << numeric->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << numeric->GetDecreaseButton()->GetEnabled() << '}';
+			}
+			output << "]},";
+			auto *visual_autohide = dynamic_cast<GuiSelectableButton *>(preferences->GetControl("previewValue064"));
+			auto *visual_alpha = dynamic_cast<generated::NumericSpinner *>(preferences->GetControl("previewValue163"));
+			Require(visual_autohide && visual_alpha && visual_autohide->GetRelatedControlHost() == preferences->GetWindow() &&
+						visual_alpha->GetRelatedControlHost() == preferences->GetWindow(),
+					"Visual appearance must expose its actual hosted checkbox and NumericSpinner");
+			output << R"("visual_appearance":{"autohide":{"selected":)" << visual_autohide->GetSelected() << R"(,"enabled":)" << visual_autohide->GetEnabled()
+				   << R"(},"alpha":{"text":)" << Json(Narrow(visual_alpha->GetText())) << R"(,"valid":)" << visual_alpha->GetValid()
+				   << R"(,"enabled":)" << visual_alpha->GetEnabled() << R"(,"minimum":)" << visual_alpha->GetMinimum() << R"(,"maximum":)" << visual_alpha->GetMaximum()
+				   << R"(,"step":)" << visual_alpha->GetStepValue() << R"(,"places":)" << visual_alpha->GetDecimalPlaces() << R"(,"default":)" << visual_alpha->GetDefaultValue()
+				   << R"(,"up":)" << visual_alpha->GetIncreaseButton()->GetEnabled() << R"(,"down":)" << visual_alpha->GetDecreaseButton()->GetEnabled() << R"(},"colors":[)";
+			bool visual_color_comma = false;
+			for (auto const *name : {"previewValue157", "previewValue158", "previewValue159", "previewValue160", "previewValue161", "previewValue162"}) {
+				auto *button = dynamic_cast<GuiButton *>(preferences->GetControl(name));
+				Require(button && button->GetRelatedControlHost() == preferences->GetWindow(), "Visual color must expose an actual hosted swatch button");
+				auto swatch = button->GetContainerComposition()->GetOwnedElement().Cast<elements::GuiSolidBackgroundElement>();
+				Require(swatch, "Visual color picker button is missing its actual swatch");
+				if (visual_color_comma)
+					output << ',';
+				visual_color_comma = true;
+				auto color = swatch->GetColor();
+				output << R"({"name":)" << Json(name) << R"(,"enabled":)" << button->GetEnabled() << R"(,"rgb":[)" << static_cast<int>(color.r) << ',' << static_cast<int>(color.g) << ',' << static_cast<int>(color.b) << "]}";
 			}
 			output << "]},";
 			for (auto const& [name, id] : std::array<std::pair<char const *, char const *>, 2>{{{"script_resolution_width", "scriptResolutionWidthSpinner"}, {"script_resolution_height", "scriptResolutionHeightSpinner"}}}) {
@@ -3967,7 +3998,7 @@ class Fixture final : public INativeControllerListener {
 		}
 		if (!editor_colors_mode) {
 			OPT_SET("Colour/Subtitle/Syntax/Normal")->SetColor(agi::Color{17, 34, 51});
-			OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0.375);
+			OPT_SET("Tool/Timing Post Processor/Adjacent Bias")->SetDouble(0.375);
 			OPT_SET("Player/Audio/OSS/Device")->SetString("preview-cache");
 			config::opt->Flush();
 		}
@@ -4279,7 +4310,7 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([this, command](auto *, auto&) { editor->ExecuteCommand(command); });
 			}
 		}
-		if (std::filesystem::exists("video-slider-keyframes-mode.txt") || std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("audio-seconds-mode.txt") || std::filesystem::exists("grid-color-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("character-counter-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
+		if (std::filesystem::exists("visual-appearance-mode.txt") || std::filesystem::exists("video-slider-keyframes-mode.txt") || std::filesystem::exists("default-styles-mode.txt") || std::filesystem::exists("audio-colors-mode.txt") || std::filesystem::exists("audio-seconds-mode.txt") || std::filesystem::exists("grid-color-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("character-counter-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")) {
 			auto *flush = new GuiButton(theme::ThemeName::Button);
 			flush->SetText(L"Config fence");
 			flush->GetBoundsComposition()->SetExpectedBounds(Rect(Point(330, 810 + fixture_offset), Size(150, 32)));
@@ -4346,7 +4377,7 @@ class Fixture final : public INativeControllerListener {
 				button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
 			}
 		}
-		if (!std::filesystem::exists("srt-mode.txt") && !std::filesystem::exists("default-styles-mode.txt") && !std::filesystem::exists("commands-bar-mode.txt") && !std::filesystem::exists("grid-color-mode.txt") && !std::filesystem::exists("fast-jump-mode.txt") && !std::filesystem::exists("character-counter-mode.txt") && !std::filesystem::exists("script-resolution-mode.txt")) {
+		if (!std::filesystem::exists("visual-appearance-mode.txt") && !std::filesystem::exists("srt-mode.txt") && !std::filesystem::exists("default-styles-mode.txt") && !std::filesystem::exists("commands-bar-mode.txt") && !std::filesystem::exists("grid-color-mode.txt") && !std::filesystem::exists("fast-jump-mode.txt") && !std::filesystem::exists("character-counter-mode.txt") && !std::filesystem::exists("script-resolution-mode.txt")) {
 			struct NumericSample {
 				char const *name;
 				double minimum, maximum, default_value, step;

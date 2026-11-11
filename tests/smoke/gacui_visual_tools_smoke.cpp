@@ -159,14 +159,15 @@ std::vector<std::string> Fixture() {
 	return lines;
 }
 
-void WriteScenarioFixture(char const *filename, std::string_view events) {
+void WriteScenarioFixture(char const *filename, std::string_view events, std::string_view script_info = {}) {
 	std::ofstream output(filename, std::ios::binary);
-	output << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n[V4+ Styles]\n"
-			  "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-			  "Style: Default,Arial,10,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,7,10,10,10,1\n"
-			  "Style: Anchored,Arial,14,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,3,17,31,23,1\n"
-			  "Style: Transform,Arial,18,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,120,80,0,17,1,1,0,5,12,13,14,1\n[Events]\n"
-			  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+	output << "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n"
+		   << script_info << "[V4+ Styles]\n"
+							 "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+							 "Style: Default,Arial,10,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,7,10,10,10,1\n"
+							 "Style: Anchored,Arial,14,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,3,17,31,23,1\n"
+							 "Style: Transform,Arial,18,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,120,80,0,17,1,1,0,5,12,13,14,1\n[Events]\n"
+							 "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
 		   << events;
 	output.close();
 	Require(static_cast<bool>(output), "Could not finish the styled visual scenario fixture");
@@ -541,6 +542,86 @@ class MeasureDrawWitness final : public VideoOverlayDrawContext {
 	void DrawText(std::string const& text, int x, int y, VideoOverlayTextStyle const& style) override {
 		labels.push_back({.text = text, .x = x, .y = y, .extent = renderer.MeasureText(text, style)});
 	}
+};
+
+class VisualAppearanceWitness final : public VideoOverlayDrawContext {
+	VideoOverlayTextRenderer& renderer;
+	agi::Color line, fill;
+	float fill_alpha = 0;
+
+	public:
+	struct Shape {
+		Vector2D first, second;
+		agi::Color line, fill;
+		float alpha;
+		bool operator==(Shape const&) const = default;
+	};
+	struct PerspectiveBatch {
+		std::vector<VideoOverlayPerspectiveVertex> grid, axes, arrows;
+		VideoOverlayPerspectiveTransform transform;
+		agi::Color primary, secondary;
+		int width;
+	};
+	std::vector<Shape> shapes;
+	std::vector<PerspectiveBatch> batches;
+	explicit VisualAppearanceWitness(VideoOverlayTextRenderer& renderer) : renderer(renderer) {}
+	void DrawPerspectiveBatches(std::span<VideoOverlayPerspectiveVertex const> grid,
+								std::span<VideoOverlayPerspectiveVertex const> axes, std::span<VideoOverlayPerspectiveVertex const> arrows,
+								VideoOverlayPerspectiveTransform const& transform, agi::Color const& primary, agi::Color const& secondary, int width) override {
+		Require(width > 0 && transform.perspective_z_scale > 0 &&
+					std::isfinite(transform.origin.X()) && std::isfinite(transform.origin.Y()) &&
+					std::isfinite(transform.angle_x) && std::isfinite(transform.angle_y) && std::isfinite(transform.angle_z) &&
+					std::isfinite(transform.fax) && std::isfinite(transform.fay) && std::isfinite(transform.perspective_z_scale),
+				"Appearance perspective batch has an invalid projective transform or line width");
+		for (auto const vertices : {grid, axes, arrows})
+			Require(!vertices.empty() && vertices.size() % 2 == 0 && std::ranges::all_of(vertices, [](auto const& vertex) {
+				return std::isfinite(vertex.x) && std::isfinite(vertex.y) && std::isfinite(vertex.z) &&
+					   std::isfinite(vertex.opacity) && vertex.opacity >= 0 && vertex.opacity <= 1;
+			}),
+					"Appearance perspective batch has invalid line vertices or opacity");
+		batches.push_back({.grid = {grid.begin(), grid.end()}, .axes = {axes.begin(), axes.end()}, .arrows = {arrows.begin(), arrows.end()}, .transform = transform, .primary = primary, .secondary = secondary, .width = width});
+	}
+	[[nodiscard]] bool Empty() const { return shapes.empty() && batches.empty(); }
+	[[nodiscard]] bool SameGeometry(VisualAppearanceWitness const& other) const {
+		auto vertices_equal = [](auto const& first, auto const& second) {
+			return std::ranges::equal(first, second, [](auto const& a, auto const& b) {
+				return a.x == b.x && a.y == b.y && a.z == b.z && a.opacity == b.opacity;
+			});
+		};
+		return shapes == other.shapes && std::ranges::equal(batches, other.batches, [&](auto const& a, auto const& b) {
+				   return vertices_equal(a.grid, b.grid) && vertices_equal(a.axes, b.axes) && vertices_equal(a.arrows, b.arrows) &&
+						  a.transform.origin == b.transform.origin && a.transform.angle_x == b.transform.angle_x &&
+						  a.transform.angle_y == b.transform.angle_y && a.transform.angle_z == b.transform.angle_z &&
+						  a.transform.fax == b.transform.fax && a.transform.fay == b.transform.fay &&
+						  a.transform.perspective_z_scale == b.transform.perspective_z_scale &&
+						  a.primary == b.primary && a.secondary == b.secondary && a.width == b.width;
+			   });
+	}
+	void SetLineColour(agi::Color const& value, float, int) override { line = value; }
+	void SetFillColour(agi::Color const& value, float alpha) override {
+		fill = value;
+		fill_alpha = alpha;
+	}
+	void SetInvert() override {}
+	void ClearInvert() override {}
+	void DrawLine(Vector2D first, Vector2D second) override { shapes.push_back({.first = first, .second = second, .line = line, .fill = fill, .alpha = fill_alpha}); }
+	void DrawLines(size_t dimensions, float const *points, size_t count) override {
+		Require(dimensions == 2 && points && count % 2 == 0, "Appearance witness received an invalid line batch");
+		for (size_t i = 0; i < count; i += 2) DrawLine({points[i * 2], points[i * 2 + 1]}, {points[i * 2 + 2], points[i * 2 + 3]});
+	}
+	void DrawLineStrip(Vector2D const *points, size_t count) override {
+		for (size_t i = 1; i < count; ++i) DrawLine(points[i - 1], points[i]);
+	}
+	void DrawRectangle(Vector2D first, Vector2D second) override { DrawLine(first, second); }
+	void DrawCircle(Vector2D center, float radius) override { DrawLine(center - radius, center + radius); }
+	void DrawPolygon(Vector2D const *points, size_t count) override { DrawLineStrip(points, count); }
+	void DrawMultiPolygon(std::vector<float> const&, std::vector<int> const&, std::vector<int> const&, Vector2D origin, Vector2D size, bool) override { DrawLine(origin, origin + size); }
+	void DrawTriangle(Vector2D first, Vector2D second, Vector2D third) override {
+		DrawLine(first, second);
+		DrawLine(second, third);
+	}
+	VideoOverlayTextExtent MeasureText(std::string const& text, VideoOverlayTextStyle const& style) override { return renderer.MeasureText(text, style); }
+	void DrawText(std::string const&, int, int, VideoOverlayTextStyle const&) override {}
 };
 
 struct SubtitleActivation {
@@ -3225,6 +3306,691 @@ class Smoke final {
 		Require(static_cast<bool>(evidence), "Cannot finish the Measure native evidence");
 		Reset();
 	}
+	void VisualAppearanceWorkflow() {
+		auto *native = window->GetNativeWindow();
+		auto *display = video->GetDisplayComposition();
+		auto const original_client = native->GetClientSize();
+		auto const original_alignment = display->GetAlignmentToParent();
+		bool const old_autohide = OPT_GET("Tool/Visual/Autohide")->GetBool();
+		double const old_alpha = OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble();
+		std::array<char const *, 6> const color_keys{
+			"Colour/Visual Tools/Lines Primary", "Colour/Visual Tools/Lines Secondary",
+			"Colour/Visual Tools/Highlight Primary", "Colour/Visual Tools/Highlight Secondary",
+			"Colour/Visual Tools/Perspective Invalid Line", "Colour/Visual Tools/Perspective Invalid Handle"};
+		std::array<agi::Color, 6> old_colors;
+		for (size_t i = 0; i < color_keys.size(); ++i) old_colors[i] = OPT_GET(color_keys[i])->GetColor();
+		auto restore = agi::make_scope_exit([&] {
+			video->SetVisualTool(VideoVisualTool::None);
+			OPT_SET("Tool/Visual/Autohide")->SetBool(old_autohide);
+			OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(old_alpha);
+			for (size_t i = 0; i < color_keys.size(); ++i) OPT_SET(color_keys[i])->SetColor(old_colors[i]);
+			display->SetAlignmentToParent(original_alignment);
+			native->SetClientSize(original_client);
+		});
+		OPT_SET("Tool/Visual/Autohide")->SetBool(false);
+		AlignNativeGestureViewport();
+		auto *provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
+		auto const family = GetCurrentController()->ResourceService()->GetDefaultFont().fontFamily;
+		OpenGLVideoOverlayText renderer(*provider->GetDirectWriteFactory(), *provider->GetDirect2DFactory(),
+										*provider->GetWICImagingFactory(), agi::charset::ConvertW(std::wstring(family.Buffer(), family.Length())));
+		std::ofstream evidence("visual-tools-appearance.tsv");
+		evidence << "stage\tmode\tpending\tcapture\tupload\tdrawn\tprimitives\trevision\tperspective_batches\tperspective_vertices\n";
+		std::ofstream perspective_evidence("visual-tools-appearance-perspective.tsv");
+		perspective_evidence << "stage\tgroup\tindex\tx\ty\tz\topacity\torigin_x\torigin_y\trx\try\trz\tfax\tfay\tz_scale\tprimary_rgb\tsecondary_rgb\twidth\n";
+		auto ready = [&] {
+			Until([&] {
+				auto const surface = video->DebugSurfaceSnapshot();
+				return video->IsCurrentFrameDrawn() && surface.upload_revision == surface.drawn_revision && !video->DebugVisualInteractionPending();
+			},
+				  "Appearance change did not complete its actual draw and presentation boundary");
+		};
+		auto observe = [&](char const *stage) {
+			ready();
+			auto const surface = video->DebugSurfaceSnapshot();
+			VisualAppearanceWitness witness(renderer);
+			if (surface.drawn_visual_tool_snapshot) surface.drawn_visual_tool_snapshot->Draw(witness);
+			std::size_t perspective_vertices = 0;
+			for (auto const& batch : witness.batches) {
+				std::array const groups{std::span(batch.grid), std::span(batch.axes), std::span(batch.arrows)};
+				for (std::size_t group = 0; group < groups.size(); ++group)
+					for (std::size_t i = 0; i < groups[group].size(); ++i) {
+						auto const& vertex = groups[group][i];
+						++perspective_vertices;
+						perspective_evidence << stage << '\t' << group << '\t' << i << '\t' << vertex.x << '\t' << vertex.y << '\t'
+											 << vertex.z << '\t' << vertex.opacity << '\t' << batch.transform.origin.X() << '\t'
+											 << batch.transform.origin.Y() << '\t' << batch.transform.angle_x << '\t' << batch.transform.angle_y << '\t'
+											 << batch.transform.angle_z << '\t' << batch.transform.fax << '\t' << batch.transform.fay << '\t'
+											 << batch.transform.perspective_z_scale << '\t' << batch.primary.GetRgbFormatted() << '\t'
+											 << batch.secondary.GetRgbFormatted() << '\t' << batch.width << '\n';
+					}
+			}
+			perspective_evidence.flush();
+			evidence << stage << '\t' << static_cast<int>(video->GetVisualTool()) << '\t' << video->DebugVisualInteractionPending()
+					 << '\t' << native->IsCapturing() << '\t' << surface.upload_revision << '\t' << surface.drawn_revision
+					 << '\t' << witness.shapes.size() << '\t' << document.Revision() << '\t' << witness.batches.size() << '\t' << perspective_vertices << '\n'
+					 << std::flush;
+			return witness;
+		};
+		auto leave = [&] {
+			auto const bounds = video->GetSeekBar()->GetBoundsComposition()->GetGlobalBounds();
+			Mouse(L"!MouseMove:", Point((bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2));
+			ready();
+		};
+		auto enter = [&] { Mouse(L"!MouseMove:", PointAt(270, 150)); ready(); };
+		auto load = [&](std::string const& text, VideoVisualTool tool) {
+			video->SetVisualTool(VideoVisualTool::None);
+			WriteScenarioFixture("visual-tools-appearance.ass",
+								 "Dialogue: 0,0:00:00.00,0:00:02.00,Default,Active,1,2,3,active," + text + "\n"
+																										   "Dialogue: 1,0:00:00.00,0:00:02.00,Default,Other,4,5,6,other,{\\pos(200,150)}sentinel Ω\n");
+			auto const accepted = video->DebugAcceptedFrameCount();
+			document.Load("visual-tools-appearance.ass");
+			document.ApplyAutomationSelection({0}, 0);
+			video->Seek(0);
+			Settled(accepted);
+			video->ExecuteContextCommand("video/pan_reset");
+			Require(video->SetZoom(OPT_GET("Video/Scale with DPI")->GetBool() ? 2 : 2.5), "Appearance fixture could not select its precise native viewport");
+			video->SetVisualTool(tool);
+			ready();
+		};
+		std::string const clip = R"({\pos(80,60)\org(70,50)\clip(40,40,240,120)}appearance Ω)";
+		for (auto mode : {VideoVisualTool::Drag, VideoVisualTool::RectClip, VideoVisualTool::RotateZ, VideoVisualTool::RotateXY,
+						  VideoVisualTool::Scale, VideoVisualTool::Shear, VideoVisualTool::VectorClip, VideoVisualTool::Cross}) {
+			OPT_SET("Tool/Visual/Autohide")->SetBool(false);
+			load(clip, mode);
+			auto const before = Texts(document);
+			auto const revision = document.Revision();
+			enter();
+			auto const entered = observe("entered");
+			Require(!entered.Empty(), "The active appearance tool had no drawn geometry after native enter");
+			if (mode == VideoVisualTool::RotateXY) {
+				Require(entered.batches.size() == 1, "RotateXY appearance did not submit its actual prepared perspective batch");
+				auto const& batch = entered.batches.front();
+				Require(batch.grid.size() == 248 && batch.axes.size() == 6 && batch.arrows.size() == 18 &&
+							batch.primary == OPT_GET(color_keys[0])->GetColor() && batch.secondary == OPT_GET(color_keys[1])->GetColor() &&
+							batch.width == 2 && batch.transform.angle_x == 0 && batch.transform.angle_y == 0 && batch.transform.angle_z == 0 &&
+							batch.transform.fax == 0 && batch.transform.fay == 0,
+						"RotateXY appearance lost its independent grid/axes/arrows, palette, width or source transform contract");
+			}
+			leave();
+			auto const outside = observe("autohide_off_leave");
+			Require(mode == VideoVisualTool::Cross || !outside.Empty(), "Autohide disabled still hid an ordinary active tool");
+			auto const retained = video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+			OPT_SET("Tool/Visual/Autohide")->SetBool(true);
+			Require(observe("autohide_on_outside").Empty(), "Autohide enabled did not hide the active tool while outside");
+			auto const hidden = video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+			Require(!hidden || !hidden->HitTest(Vector2D(static_cast<float>(delivered_pointer.x), static_cast<float>(delivered_pointer.y))),
+					"A hidden active overlay retained pointer hit geometry");
+			auto const hidden_pixels = video->CaptureRgba();
+			if (retained) {
+				VisualAppearanceWitness original_draw(renderer);
+				retained->Draw(original_draw);
+				Require(original_draw.SameGeometry(outside), "Autohide mutated a previously published immutable snapshot");
+			}
+			enter();
+			Require(!observe("autohide_reenter").Empty() && video->CaptureRgba() != hidden_pixels,
+					"Native reentry did not restore the hidden tool's real overlay pixels");
+			leave();
+			Require(observe("autohide_second_leave").Empty(), "A second native leave failed to hide the active overlay");
+			Require(Texts(document) == before && document.Revision() == revision && !document.CanUndo(),
+					"Autohide pointer and option changes mutated subtitle data or history");
+		}
+		load(clip, VideoVisualTool::Drag);
+		enter();
+		Mouse(L"!MouseMove:", PointAt(80, 60));
+		ready();
+		Mouse(L"!LeftDown:", PointAt(80, 60));
+		Require(native->IsCapturing() && video->DebugVisualInteractionSnapshot().captured &&
+					video->DebugVisualInteractionSnapshot().controller_interacting,
+				"Autohide capture fixture did not acquire native and visual-tool capture");
+		auto const bounds = display->GetGlobalBounds();
+		Point const outside(bounds.x1 + 164, bounds.y2 + 12);
+		auto const accepted_before_outside = video->DebugAcceptedFrameCount();
+		auto const source_before_outside = Texts(document);
+		Mouse(L"!MouseMove:", outside);
+		Until([&] { return video->DebugAcceptedFrameCount() > accepted_before_outside && video->IsCurrentFrameDrawn(); },
+			  "Captured outside preview did not reach its actual drawn frame");
+		Require(native->IsCapturing() && video->DebugVisualInteractionSnapshot().controller_interacting,
+				"Leaving the display cancelled a captured visual gesture");
+		Require(Texts(document) == source_before_outside && !document.CanUndo(), "Captured outside preview committed before release");
+		auto const captured = video->DebugSurfaceSnapshot();
+		VisualAppearanceWitness captured_draw(renderer);
+		Require(captured.drawn_visual_tool_snapshot != nullptr, "Captured outside gesture lost its presented overlay snapshot");
+		captured.drawn_visual_tool_snapshot->Draw(captured_draw);
+		Require(!captured_draw.Empty(), "Autohide suppressed a captured outside gesture");
+		Mouse(L"!LeftUp:", outside);
+		ready();
+		Require(!native->IsCapturing() && document.CanUndo(), "Captured outside release stranded Final or lost its committed gesture");
+		Pass("VisualToolsNativeAutohideTracksPointerAndCapturedPresentation");
+
+		load(R"({\an7\pos(80,80)\p1}m 0 0 l 100 0 100 50 0 50)", VideoVisualTool::Measure);
+		enter();
+		Mouse(L"!LeftDown:", PointAt(20, 140));
+		Mouse(L"!MouseMove:", PointAt(60, 160));
+		Mouse(L"!LeftUp:", PointAt(60, 160));
+		ready();
+		auto const guides = video->GuideSnapshot().guides;
+		Require(guides.size() == 1, "Autohide Measure fixture did not create its session guide");
+		auto const no_history = Texts(document);
+		auto const no_history_revision = document.Revision();
+		leave();
+		auto const guide_pixels = video->CaptureRgba();
+		Require(!observe("hidden_measure_guides").Empty(), "Autohide suppressed persistent session guides");
+		video->SetVisualTool(VideoVisualTool::None);
+		ready();
+		Require(video->CaptureRgba() == guide_pixels, "Hidden Measure active handles leaked beyond the persistent-guide overlay");
+		video->SetVisualTool(VideoVisualTool::Measure);
+		ready();
+		for (bool tool_change : {false, true}) {
+			enter();
+			Mouse(L"!LeftDown:", PointAt(20, 140));
+			Mouse(L"!MouseMove:", PointAt(30, 130));
+			Require(native->IsCapturing() && video->MeasureSnapshot().interacting, "Autohide Measure fixture did not hold its real guide edit");
+			Mouse(L"!MouseMove:", outside);
+			Require(native->IsCapturing(), "Measure lost capture when moving outside its canvas");
+			if (tool_change)
+				video->SetVisualTool(VideoVisualTool::None);
+			else
+				Require(video->CancelMeasureInteraction(), "Autohide Measure cancel did not own its active gesture");
+			Mouse(L"!LeftUp:", outside);
+			ready();
+			Require(video->GuideSnapshot().guides == guides && Texts(document) == no_history &&
+						document.Revision() == no_history_revision && !document.CanUndo() && !native->IsCapturing(),
+					"Autohide Measure cancellation or main-tool change altered a guide or subtitle history");
+		}
+		video->SetVisualTool(VideoVisualTool::Measure);
+		ready();
+		enter();
+		video->SetMeasureMode(MeasureMode::PerspectiveQuad);
+		ready();
+		video->ExecuteMeasureAction(MeasureAction::UseCurrent);
+		ready();
+		leave();
+		Require(video->CaptureRgba() == guide_pixels, "Hidden Perspective geometry remained over the persistent guide pixels");
+		enter();
+		Require(video->CaptureRgba() != guide_pixels, "Perspective reentry failed to restore its target geometry");
+		video->SetMeasureMode(MeasureMode::Segment);
+		ready();
+		video->ExecuteMeasureAction(MeasureAction::ClearGuides);
+		ready();
+		Pass("VisualToolsNativeAutohideKeepsSessionGuidesAndCancelsMeasureCapture");
+
+		OPT_SET("Tool/Visual/Autohide")->SetBool(false);
+		load(clip, VideoVisualTool::RectClip);
+		leave();
+		auto pixel = [&](std::vector<unsigned char> const& pixels, double x, double y) {
+			auto const surface = video->DebugSurfaceSnapshot();
+			int const px = static_cast<int>(surface.viewport.x + x * surface.viewport.width / 320.0);
+			int const py = static_cast<int>(surface.height - surface.viewport.y - surface.viewport.height + y * surface.viewport.height / 180.0);
+			auto const offset = (static_cast<size_t>(py) * surface.width + px) * 4;
+			return agi::Color(pixels.at(offset), pixels.at(offset + 1), pixels.at(offset + 2));
+		};
+		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0);
+		observe("alpha_zero");
+		auto const transparent = video->CaptureRgba();
+		auto const zero_snapshot = video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(1);
+		observe("alpha_one");
+		auto const opaque = video->CaptureRgba();
+		Require(pixel(opaque, 10, 20) == agi::Color(0, 0, 0) && pixel(transparent, 10, 20) != agi::Color(0, 0, 0) &&
+					pixel(opaque, 150, 90) == pixel(transparent, 150, 90),
+				"Idle shaded alpha changes failed their independent outside-black/inside-unchanged pixel contract");
+		VisualAppearanceWitness zero_witness(renderer);
+		zero_snapshot->Draw(zero_witness);
+		Require(std::ranges::none_of(zero_witness.shapes, [](auto const& shape) { return shape.fill == agi::Color(0, 0, 0) && shape.alpha == 1; }),
+				"Changing shade alpha mutated the previously drawn zero-alpha snapshot");
+		OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(0);
+		observe("alpha_zero_again");
+		Require(video->CaptureRgba() == transparent, "Restoring idle shade alpha did not restore exact native pixels");
+		CaptureWindow(*window, "visual-tools-appearance-alpha.bmp");
+		Pass("VisualToolsNativeVisualShadeRefreshesWithoutPointerMotion");
+
+		auto changed_region = [&](std::vector<unsigned char> const& before, std::vector<unsigned char> const& after, double x, double y, int radius) {
+			auto const surface = video->DebugSurfaceSnapshot();
+			int const px = static_cast<int>(surface.viewport.x + x * surface.viewport.width / 320.0);
+			int const py = static_cast<int>(surface.height - surface.viewport.y - surface.viewport.height + y * surface.viewport.height / 180.0);
+			int changed = 0;
+			for (int iy = py - radius; iy <= py + radius; ++iy)
+				for (int ix = px - radius; ix <= px + radius; ++ix) {
+					auto const offset = (static_cast<size_t>(iy) * surface.width + ix) * 4;
+					if (before.at(offset) != after.at(offset) || before.at(offset + 1) != after.at(offset + 1) || before.at(offset + 2) != after.at(offset + 2)) ++changed;
+				}
+			return changed;
+		};
+		std::array<agi::Color, 6> const colors{agi::Color(241, 31, 73), agi::Color(29, 233, 67), agi::Color(41, 79, 239),
+											   agi::Color(239, 211, 37), agi::Color(217, 31, 203), agi::Color(23, 223, 211)};
+		for (size_t i = 0; i < 4; ++i) {
+			if (i == 3) {
+				Mouse(L"!MouseMove:", PointAt(40, 40));
+				ready();
+			}
+			auto const before_pixels = video->CaptureRgba();
+			auto const before_snapshot = video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+			OPT_SET(color_keys[i])->SetColor(colors[i]);
+			auto const witness = observe("generic_color");
+			bool const fill_role = i >= 2;
+			Require(std::ranges::any_of(witness.shapes, [&](auto const& shape) { return (fill_role ? shape.fill : shape.line) == colors[i]; }),
+					"A generic visual color option did not reach its independently named drawing role");
+			double const sample_x = i == 0 ? 140 : i == 2 ? 240
+														  : 40;
+			Require(changed_region(before_pixels, video->CaptureRgba(), sample_x, 40, i == 0 ? 3 : 12) > 2,
+					"A generic visual color role changed snapshot metadata but not its actual native pixel region");
+			VisualAppearanceWitness retained(renderer);
+			before_snapshot->Draw(retained);
+			Require(std::ranges::none_of(retained.shapes, [&](auto const& shape) { return (fill_role ? shape.fill : shape.line) == colors[i]; }),
+					"A color option mutated the prior published snapshot");
+		}
+		load(R"({\an7\pos(80,80)\p1}m 0 0 l 100 0 100 50 0 50)", VideoVisualTool::Measure);
+		enter();
+		video->SetMeasureMode(MeasureMode::PerspectiveQuad);
+		ready();
+		video->ExecuteMeasureAction(MeasureAction::UseCurrent);
+		ready();
+		Mouse(L"!MouseMove:", PointAt(80, 80));
+		Mouse(L"!LeftDown:", PointAt(80, 80));
+		Mouse(L"!MouseMove:", PointAt(190, 140));
+		Mouse(L"!LeftUp:", PointAt(190, 140));
+		ready();
+		Require(!video->CanMeasureAction(MeasureAction::Apply) && !video->MeasureSnapshot().diagnostic.empty(), "Invalid-color fixture did not produce an invalid Perspective target");
+		for (size_t i = 4; i < colors.size(); ++i) {
+			auto const before_pixels = video->CaptureRgba();
+			auto const before_snapshot = video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+			OPT_SET(color_keys[i])->SetColor(colors[i]);
+			auto const witness = observe("invalid_color");
+			Require(std::ranges::any_of(witness.shapes, [&](auto const& shape) { return (i == 4 ? shape.line : shape.fill) == colors[i]; }),
+					"A Perspective invalid color option did not reach its distinct line/handle role");
+			Require(changed_region(before_pixels, video->CaptureRgba(), i == 4 ? 180 : 190, i == 4 ? 92 : 140, i == 4 ? 3 : 10) > 2,
+					"Perspective invalid color changed metadata without changing its actual line/handle pixels");
+			VisualAppearanceWitness retained(renderer);
+			before_snapshot->Draw(retained);
+			Require(std::ranges::none_of(retained.shapes, [&](auto const& shape) { return (i == 4 ? shape.line : shape.fill) == colors[i]; }),
+					"An invalid-color refresh mutated its prior immutable snapshot");
+		}
+		Require(!document.CanUndo(), "Appearance-only invalid target or color changes created subtitle history");
+		CaptureWindow(*window, "visual-tools-appearance-palette.bmp");
+		Pass("VisualToolsNativeVisualPaletteRefreshesDistinctConsumerRoles");
+		Require(static_cast<bool>(evidence), "Cannot retain appearance consumer evidence");
+		perspective_evidence.close();
+		Require(static_cast<bool>(perspective_evidence), "Cannot retain appearance perspective batch evidence");
+		Reset();
+	}
+	void GeometryLinkingWorkflow() {
+		using Axis = visual_tool_scale_policy::Axis;
+		auto *native = window->GetNativeWindow();
+		auto *display = video->GetDisplayComposition();
+		auto const original_client = native->GetClientSize();
+		auto const original_alignment = display->GetAlignmentToParent();
+		bool const old_autohide = OPT_GET("Tool/Visual/Autohide")->GetBool();
+		std::array<char const *, 3> const step_keys{
+			"Tool/Visual/Nudge/Scale Step", "Tool/Visual/Nudge/Rotate Step", "Tool/Visual/Nudge/Origin Step"};
+		std::array<double, 3> old_steps;
+		for (std::size_t i = 0; i < step_keys.size(); ++i) old_steps[i] = OPT_GET(step_keys[i])->GetDouble();
+		auto restore = agi::make_scope_exit([&] {
+			video->FinishVisualInteraction();
+			video->SetVisualTool(VideoVisualTool::None);
+			if (video->GeometryLinkingEnabled()) video->ToggleGeometryLinking();
+			OPT_SET("Tool/Visual/Autohide")->SetBool(old_autohide);
+			for (std::size_t i = 0; i < step_keys.size(); ++i) OPT_SET(step_keys[i])->SetDouble(old_steps[i]);
+			display->SetAlignmentToParent(original_alignment);
+			native->SetClientSize(original_client);
+		});
+		OPT_SET("Tool/Visual/Autohide")->SetBool(false);
+		AlignNativeGestureViewport();
+		std::ofstream evidence("visual-tools-geometry-linking.tsv");
+		evidence << "stage\trow\tid\tselected\tlinking\terror\trevision\tcommitted_revision\tinteraction\tcapture\tactual\texpected\n";
+		auto ready = [&] {
+			Until([&] {
+				auto const state = video->DebugSurfaceSnapshot();
+				return video->IsCurrentFrameDrawn() && state.upload_revision == state.drawn_revision &&
+					   !video->DebugVisualInteractionPending();
+			},
+				  "Geometry Linking did not reach its actual-drawn idle boundary");
+		};
+		auto load = [&](std::vector<std::string> const& lines, VideoVisualTool tool, bool anisotropic = false) {
+			video->SetVisualTool(VideoVisualTool::None);
+			std::string events;
+			for (std::size_t row = 0; row < lines.size(); ++row)
+				events += "Dialogue: " + std::to_string(row) + "," +
+						  (row == 2 ? "0:00:03.00,0:00:04.00" : "0:00:00.00,0:00:02.00") +
+						  ",Default,Row" + std::to_string(row) + ",1,2,3,," + lines[row] + "\n";
+			events += "Dialogue: 4,0:00:03.00,0:00:04.00,Default,Sentinel,4,5,6,,{\\pos(260,150)\\clip(250,140,300,170)}sentinel Ω\n";
+			WriteScenarioFixture("visual-tools-geometry-linking.ass", events,
+								 anisotropic ? "LayoutResX: 640\nLayoutResY: 180\n" : "LayoutResX: 320\nLayoutResY: 180\n");
+			auto const accepted = video->DebugAcceptedFrameCount();
+			document.Load("visual-tools-geometry-linking.ass");
+			std::vector<int> selected;
+			selected.reserve(lines.size());
+			for (std::size_t row = 0; row < lines.size(); ++row) selected.push_back(static_cast<int>(row));
+			document.ApplyAutomationSelection(selected, 0);
+			if (lines.size() > 1) {
+				Require(document.ApplyFold(SubtitleFoldAction::Create), "Geometry Linking could not create the selected collapsed source fold");
+				Require(document.SourceToDisplayRow(1) < 0, "Geometry Linking did not retain a hidden selected source row");
+			}
+			video->Seek(0);
+			Settled(accepted);
+			AlignNativeGestureViewport();
+			video->ExecuteContextCommand("video/pan_reset");
+			Require(video->SetZoom(OPT_GET("Video/Scale with DPI")->GetBool() ? 2 : 2.5), "Geometry Linking rejected the exact native viewport");
+			video->SetVisualTool(tool);
+			ready();
+			Require(video->CanToggleGeometryLinking(), "The owned Geometry Linking toggle was unavailable at a ready video baseline");
+			if (!video->GeometryLinkingEnabled()) video->ToggleGeometryLinking();
+			Require(video->GeometryLinkingEnabled(), "Geometry Linking did not enable");
+			return Texts(document);
+		};
+		auto write = [&](char const *stage, std::vector<std::string> const& expected) {
+			int row = 0;
+			auto const interaction = video->DebugVisualInteractionSnapshot();
+			for (auto const& line : document.ReadOnlyFile()->Events) {
+				evidence << stage << '\t' << row << '\t' << line.Id << '\t'
+						 << (std::ranges::find(document.SelectedRows(), row) != document.SelectedRows().end()) << '\t'
+						 << video->GeometryLinkingEnabled() << '\t' << video->GeometryLinkingError() << '\t'
+						 << document.Revision() << '\t' << document.CommittedRevision() << '\t' << interaction.interaction_id << '\t'
+						 << native->IsCapturing() << '\t' << line.Text.get() << '\t' << expected.at(row) << '\n'
+						 << std::flush;
+				++row;
+			}
+		};
+		auto replace = [](std::string& text, std::string const& source, std::string const& target) {
+			auto const offset = text.find(source);
+			Require(offset != std::string::npos && text.find(source, offset + source.size()) == std::string::npos,
+					"The literal linked geometry oracle did not identify exactly one source");
+			text.replace(offset, source.size(), target);
+		};
+		auto set = [](std::string& text, std::string const& tag, std::string const& value) {
+			std::regex const expression("\\\\" + tag + R"((?:\([^)]*\)|[-+]?[0-9]+(?:\.[0-9]+)?))");
+			Require(std::distance(std::sregex_iterator(text.begin(), text.end(), expression), std::sregex_iterator()) == 1,
+					"The independent geometry oracle must replace exactly one main tag");
+			text = std::regex_replace(text, expression, "");
+			text.insert(text.find('}'), "\\" + tag + value);
+		};
+		auto verify_history = [&](char const *stage, std::vector<std::string> const& before,
+								  std::vector<std::string> const& expected, std::uint64_t revision) {
+			ready();
+			write(stage, expected);
+			Require(Texts(document) == expected && document.CommittedRevision() == revision + 1 && !native->IsCapturing(),
+					"Geometry Linking did not commit exactly the independently expected whole selection once");
+			auto const selected = document.SelectedRows();
+			auto const active = document.ActiveRow();
+			auto accepted = video->DebugAcceptedFrameCount();
+			Require(document.Undo() && Texts(document) == before, "Linked Undo did not restore exact source bytes");
+			Settled(accepted);
+			accepted = video->DebugAcceptedFrameCount();
+			Require(document.Redo() && Texts(document) == expected && !document.CanRedo(), "Linked Redo did not restore the complete atomic result");
+			Settled(accepted);
+			Require(document.SelectedRows() == selected && document.ActiveRow() == active, "Linked history changed subtitle selection or active row");
+			document.SaveAs(std::string("visual-tools-geometry-") + stage + ".ass");
+		};
+		auto before = load({R"({\pos(80,60)\org(70,50)\clip(30,20,280,160)\bord2}active café)",
+							R"({\move(120,70,220,100,300,1600)\org(110,60)\iclip(20,15,300,170)}moving hidden)",
+							R"({\pos(180,100)\clip(40,25,270,155)}future selected)"},
+						   VideoVisualTool::Drag);
+		auto expected = before;
+		replace(expected[0], "\\clip(30,20,280,160)", "\\clip(50,32,300,172)");
+		set(expected[0], "pos", "(100,72)");
+		set(expected[0], "org", "(90,62)");
+		replace(expected[1], "\\iclip(20,15,300,170)", "\\iclip(40,27,320,182)");
+		set(expected[1], "move", "(140,82,240,112,300,1600)");
+		set(expected[1], "org", "(130,72)");
+		replace(expected[2], "\\clip(40,25,270,155)", "\\clip(60,37,290,167)");
+		set(expected[2], "pos", "(200,112)");
+		auto revision = document.CommittedRevision();
+		Mouse(L"!MouseMove:", PointAt(100, 72));
+		Mouse(L"!LeftDbClick:", PointAt(100, 72));
+		verify_history("translation", before, expected, revision);
+		Require(document.SelectedRows() == std::vector<int>({0, 1, 2}) && document.ActiveRow() == 0,
+				"Linked native double-click did not preserve the complete original selection");
+		Pass("VisualToolsNativeGeometryLinkingTranslatesHiddenClipOriginAndMoveTimes");
+
+		before = load({R"({\pos(80,60)\org(70,50)\clip(30,20,280,160)}return exact)",
+					   R"({\pos(180,100)\iclip(40,25,270,155)}hidden)"},
+					  VideoVisualTool::Drag);
+		revision = document.CommittedRevision();
+		auto const history_before = document.CanUndo();
+		auto accepted = video->DebugAcceptedFrameCount();
+		Drag(80, 60, 100, 72, false);
+		Settled(accepted);
+		auto const held = video->DebugVisualInteractionSnapshot();
+		Require(video->CanToggleGeometryLinking(), "Capture incorrectly disabled the checked Geometry Linking command");
+		video->ToggleGeometryLinking();
+		auto const ignored = video->DebugVisualInteractionSnapshot();
+		Require(video->GeometryLinkingEnabled() && ignored.captured && ignored.controller_interacting &&
+					ignored.interaction_id == held.interaction_id && document.CommittedRevision() == revision && Texts(document) == before,
+				"Captured Geometry Linking toggle changed the mode, ended the gesture, or committed its draft");
+		accepted = video->DebugAcceptedFrameCount();
+		Mouse(L"!MouseMove:", PointAt(80, 60));
+		Settled(accepted);
+		Mouse(L"!LeftUp:", PointAt(80, 60));
+		ready();
+		write("return-original", before);
+		Require(Texts(document) == before && document.CommittedRevision() == revision && document.CanUndo() == history_before && !native->IsCapturing(),
+				"Returning linked geometry to its origin did not preserve exact bytes and history");
+		for (auto mode : {VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale, VideoVisualTool::Drag}) {
+			video->SetVisualTool(mode);
+			ready();
+			Require(video->GeometryLinkingEnabled(), "Changing the visual tool reset the session Geometry Linking toggle");
+		}
+		Pass("VisualToolsNativeGeometryLinkingIgnoresCapturedToggleAndRestoresExactOrigin");
+
+		before = load({R"({\pos(150,110)\org(130,90)\frz90\fscx100\fscy100\clip(130,50,170,90)}anisotropic)",
+					   R"({\pos(220,100)\org(200,100)\frz0\fscx50\fscy100\iclip(180,80,240,120)}independent)"},
+					  VideoVisualTool::Scale, true);
+		OPT_SET(step_keys[0])->SetDouble(50);
+		expected = before;
+		replace(expected[0], "\\clip(130,50,170,90)", "\\clip(135,50,155,130)");
+		replace(expected[1], "\\iclip(180,80,240,120)", "\\iclip(60,90,300,110)");
+		for (std::size_t row = 0; row < 2; ++row) {
+			set(expected[row], "fscx", "200");
+			set(expected[row], "fscy", "50");
+		}
+		revision = document.CommittedRevision();
+		video->NudgeVisualTool({1, 0}, false);
+		video->NudgeVisualTool({1, 0}, false);
+		video->NudgeVisualTool({0, 1}, false);
+		Require(Texts(document) == before && document.CommittedRevision() == revision && video->DebugVisualInteractionPending(),
+				"Linked repeated Nudge committed before its explicit burst boundary");
+		auto const preview_frame = video->Snapshot().frame_revision;
+		bool stale_checked = false;
+		auto clear_callback = agi::make_scope_exit([&] { video->SetStateChangedCallback({}); });
+		video->SetStateChangedCallback([&] {
+			if (stale_checked || document.CommittedRevision() != revision + 1 || video->Snapshot().frame_revision <= preview_frame)
+				return;
+			stale_checked = true;
+			auto const final_state = video->DebugSurfaceSnapshot();
+			auto const final_id = video->DebugVisualInteractionSnapshot().interaction_id;
+			Require(final_state.upload_revision != final_state.drawn_revision && video->DebugVisualInteractionPending(),
+					"Linked Final admission fixture did not expose a real undrawn Final");
+			video->ToggleGeometryLinking();
+			Mouse(L"!LeftDown:", PointAt(250, 150));
+			auto const ignored_press = video->DebugVisualInteractionSnapshot();
+			Require(video->GeometryLinkingEnabled() && !ignored_press.controller_interacting && !ignored_press.captured &&
+						ignored_press.interaction_id == final_id && Texts(document) == expected && document.CommittedRevision() == revision + 1,
+					"Undrawn linked Final admitted a toggle or stale new pointer transaction");
+			Mouse(L"!LeftUp:", PointAt(250, 150));
+		});
+		video->FinishVisualInteraction();
+		verify_history("anisotropic-scale", before, expected, revision);
+		video->SetStateChangedCallback({});
+		clear_callback.release();
+		Require(stale_checked, "Linked Final input admission was never observed");
+		Pass("VisualToolsNativeGeometryLinkingScalesPerSourceInAnisotropicLayout");
+
+		before = load({R"({\pos(80,60)\org(80,60)\frz0\fscx200\fscy100\clip(40,40,120,80)}normalize active)",
+					   R"({\pos(200,100)\org(200,100)\frz0\fscx50\fscy150\iclip(180,80,220,120)}normalize hidden)"},
+					  VideoVisualTool::Scale);
+		expected = before;
+		replace(expected[0], "\\clip(40,40,120,80)", "\\clip(60,50,100,70)");
+		replace(expected[1], "\\iclip(180,80,220,120)", "\\iclip(160,60,240,140)");
+		set(expected[0], "fscx", "100");
+		set(expected[0], "fscy", "50");
+		set(expected[1], "fscx", "100");
+		set(expected[1], "fscy", "300");
+		revision = document.CommittedRevision();
+		video->NormalizeVisualScale(Axis::X);
+		verify_history("normalize", before, expected, revision);
+		revision = document.CommittedRevision();
+		video->NormalizeVisualScale(Axis::X);
+		ready();
+		Require(document.CommittedRevision() == revision && Texts(document) == expected, "Linked normalization exact no-op created history or rewrote clip");
+		Pass("VisualToolsNativeGeometryLinkingNormalizesEachSourceAndKeepsNoOpHistory");
+
+		before = load({R"({\pos(80,60)\fscx100\fscy100\clip(40,40,120,80)}queued normalization)"}, VideoVisualTool::Scale);
+		OPT_SET(step_keys[0])->SetDouble(100);
+		revision = document.CommittedRevision();
+		auto nudged = before;
+		replace(nudged[0], "\\clip(40,40,120,80)", "\\clip(0,40,160,80)");
+		set(nudged[0], "fscx", "200");
+		set(nudged[0], "fscy", "100");
+		expected = before;
+		replace(expected[0], "\\clip(40,40,120,80)", "\\clip(40,50,120,70)");
+		set(expected[0], "fscx", "100");
+		set(expected[0], "fscy", "50");
+		video->NudgeVisualTool({1, 0}, false);
+		auto const burst_id = video->DebugVisualInteractionSnapshot().interaction_id;
+		video->NormalizeVisualScale(Axis::X);
+		Require(document.CommittedRevision() == revision + 1 && Texts(document) == nudged &&
+					video->DebugVisualInteractionPending() && video->DebugVisualInteractionSnapshot().interaction_id == burst_id,
+				"Linked Normalize did not queue behind the Nudge transaction's actual Final boundary");
+		ready();
+		write("queued-normalize", expected);
+		Require(document.CommittedRevision() == revision + 2 && Texts(document) == expected, "Linked queued Normalize reused a stale nudge source");
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == nudged && document.Undo() && Texts(document) == before,
+				"Linked queued commands did not preserve two independent exact history transactions");
+		Settled(accepted);
+		Pass("VisualToolsNativeGeometryLinkingQueuesNormalizeAfterActualNudgeFinal");
+
+		before = load({R"({\pos(40,40)\org(40,40)\frz0\clip(20,20,60,40)}rotation)"}, VideoVisualTool::RotateZ);
+		OPT_SET(step_keys[1])->SetDouble(90);
+		expected = before;
+		replace(expected[0], "\\clip(20,20,60,40)", "\\clip(6,m 640 1920 l 640 640 1280 640 1280 1920)");
+		set(expected[0], "frz", "90");
+		revision = document.CommittedRevision();
+		video->NudgeVisualTool({1, 0}, false);
+		video->FinishVisualInteraction();
+		verify_history("z-rotation", before, expected, revision);
+		Pass("VisualToolsNativeGeometryLinkingRotatesClipWithIndependentCornerOracle");
+
+		before = load({R"({\pos(40,40)\org(40,40)\frz90\clip(20,20,60,40)}origin active)",
+					   R"({\pos(120,80)\org(120,80)\frz0\iclip(100,60,140,100)}origin hidden)"},
+					  VideoVisualTool::RotateZ);
+		OPT_SET(step_keys[2])->SetDouble(20);
+		expected = before;
+		replace(expected[0], "\\clip(20,20,60,40)", "\\clip(0,40,40,60)");
+		set(expected[0], "org", "(40,60)");
+		set(expected[1], "org", "(120,100)");
+		revision = document.CommittedRevision();
+		video->NudgeVisualTool({0, 1}, false);
+		video->FinishVisualInteraction();
+		verify_history("rotated-origin", before, expected, revision);
+		Pass("VisualToolsNativeGeometryLinkingUsesPoseForOriginInsteadOfTranslation");
+
+		before = load({R"({\pos(80,60)\org(70,50)\frx0\fry0}unclipped first)",
+					   R"({\pos(180,100)\frx0\fry0\clip(140,60,220,140)}clipped second)"},
+					  VideoVisualTool::RotateXY);
+		OPT_SET(step_keys[1])->SetDouble(10);
+		revision = document.CommittedRevision();
+		video->NudgeVisualTool({1, 0}, false);
+		write("perspective-rejected", before);
+		Require(Texts(document) == before && document.CommittedRevision() == revision && !video->DebugVisualInteractionPending() &&
+					!video->GeometryLinkingError().empty() && !native->IsCapturing(),
+				"The second selected clipped perspective line did not reject the complete edit atomically");
+		video->ToggleGeometryLinking();
+		Require(!video->GeometryLinkingEnabled(), "The idle linking toggle failed to disable after a rejected edit");
+		expected = before;
+		for (std::size_t row = 0; row < 2; ++row) {
+			set(expected[row], "fry", "10");
+		}
+		video->NudgeVisualTool({1, 0}, false);
+		video->FinishVisualInteraction();
+		verify_history("perspective-off", before, expected, revision);
+		Pass("VisualToolsNativeGeometryLinkingRejectsBadSecondRowAndOffAllowsPerspective");
+
+		before = load({R"({\pos(80,60)\fscx100\fscy100\clip(40,40,120,80)}last valid)",
+					   R"({\pos(200,100)\fscx100\fscy100\iclip(180,80,220,120)}hidden last valid)"},
+					  VideoVisualTool::Scale);
+		OPT_SET(step_keys[0])->SetDouble(100);
+		revision = document.CommittedRevision();
+		accepted = video->DebugAcceptedFrameCount();
+		video->NudgeVisualTool({1, 0}, false);
+		Settled(accepted);
+		auto const valid_pixels = video->CaptureFrameRgba().rgba;
+		auto const valid_snapshot = video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+		auto const identity = video->DebugVisualInteractionSnapshot().interaction_id;
+		OPT_SET(step_keys[0])->SetDouble(200);
+		video->NudgeVisualTool({-1, 0}, false);
+		Tick();
+		Require(!video->GeometryLinkingError().empty() &&
+					video->DebugVisualInteractionSnapshot().interaction_id == identity &&
+					video->CaptureFrameRgba().rgba == valid_pixels &&
+					video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot == valid_snapshot,
+				"The non-positive linked scale did not preserve the last valid actually drawn draft and diagnostic");
+		video->FinishVisualInteraction();
+		expected = before;
+		replace(expected[0], "\\clip(40,40,120,80)", "\\clip(0,40,160,80)");
+		replace(expected[1], "\\iclip(180,80,220,120)", "\\iclip(160,80,240,120)");
+		for (std::size_t row = 0; row < 2; ++row) {
+			set(expected[row], "fscx", "200");
+			set(expected[row], "fscy", "100");
+		}
+		verify_history("last-valid", before, expected, revision);
+		Pass("VisualToolsNativeGeometryLinkingRetainsLastValidDraftAfterRejectedScale");
+
+		before = load({R"({\move(80,60,140,80,300,1600)\org(70,50)\clip(30,20,160,100)}endpoint)",
+					   R"({\pos(200,100)\clip(180,80,240,120)}selected other)"},
+					  VideoVisualTool::Drag);
+		revision = document.CommittedRevision();
+		Drag(80, 60, 100, 72);
+		ready();
+		write("endpoint-rejected", before);
+		Require(Texts(document) == before && document.CommittedRevision() == revision && !video->GeometryLinkingError().empty() && !native->IsCapturing(),
+				"Linked move endpoint editing changed attached geometry, normalized times, or retained capture");
+		before = load({R"({\pos(80,60)\org(70,50)\clip(30,20,160,100)}fresh source)",
+					   R"({\pos(200,100)\clip(180,80,240,120)}fresh selected)"},
+					  VideoVisualTool::Drag);
+		Require(video->GeometryLinkingError().empty(), "Document replacement retained a stale Geometry Linking rejection");
+		revision = document.CommittedRevision();
+		accepted = video->DebugAcceptedFrameCount();
+		Drag(80, 60, 100, 72, false);
+		Settled(accepted);
+		expected = before;
+		replace(expected[0], "\\org(70,50)", "\\org(90,62)");
+		replace(expected[0], "\\clip(30,20,160,100)", "\\clip(50,32,180,112)");
+		set(expected[0], "pos", "(100,72)");
+		replace(expected[1], "\\clip(180,80,240,120)", "\\clip(200,92,260,132)");
+		set(expected[1], "pos", "(220,112)");
+		video->Seek(1);
+		Mouse(L"!LeftUp:", PointAt(100, 72));
+		ready();
+		write("frame-retirement", expected);
+		Require(Texts(document) == expected && document.CommittedRevision() == revision + 1 && !native->IsCapturing() &&
+					video->Snapshot().displayed_frame == 1 && video->GeometryLinkingEnabled(),
+				"Frame retirement lost the linked draft, reused an old source, or committed the late release again");
+		auto const previous_source = video->Snapshot().source_generation;
+		video->Close();
+		video->Open("visual-tools.y4m", "YUV4MPEG");
+		Until([&] { return video->Snapshot().loaded && video->IsCurrentFrameDrawn() && video->Snapshot().source_generation != previous_source; },
+			  "Geometry Linking source replacement did not present its new source identity");
+		before = load({R"({\pos(80,60)\org(20,30)\clip(10,10,100,80)}new generation)",
+					   R"({\pos(200,100)\clip(160,70,240,140)}new generation selected)"},
+					  VideoVisualTool::Drag);
+		revision = document.CommittedRevision();
+		expected = before;
+		replace(expected[0], "\\org(20,30)", "\\org(40,42)");
+		replace(expected[0], "\\clip(10,10,100,80)", "\\clip(30,22,120,92)");
+		set(expected[0], "pos", "(100,72)");
+		replace(expected[1], "\\clip(160,70,240,140)", "\\clip(180,82,260,152)");
+		set(expected[1], "pos", "(220,112)");
+		Drag(80, 60, 100, 72);
+		verify_history("new-generation", before, expected, revision);
+		Pass("VisualToolsNativeGeometryLinkingRetiresFrameAndRebindsSourceAfterRejection");
+		CaptureWindow(*window, "visual-tools-geometry-linking.bmp");
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Could not retain Geometry Linking independent expected text and lifecycle evidence");
+		video->SetVisualTool(VideoVisualTool::None);
+		ready();
+		if (video->GeometryLinkingEnabled()) video->ToggleGeometryLinking();
+		Reset();
+	}
 	void ShearWorkflow() {
 		using Axis = visual_shear::Axis;
 		auto *provider = elements_windows_d2d::GetWindowsDirect2DObjectProvider();
@@ -4714,6 +5480,8 @@ class Smoke final {
 					DiscreteCommands();
 					VectorClipWorkflow();
 					MeasureWorkflow();
+					VisualAppearanceWorkflow();
+					GeometryLinkingWorkflow();
 					ShearWorkflow();
 					CrossCoordinatesAndHover();
 					CrossDoubleClickHistory();

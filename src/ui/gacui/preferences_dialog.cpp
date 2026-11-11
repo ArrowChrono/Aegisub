@@ -460,6 +460,7 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	ConfigureNumericSpinner(*layout->marginSpinStep);
 	ConfigureNumericSpinner(*layout->fastJumpStepSpinner);
 	ConfigureNumericSpinner(*layout->previewValue065);
+	ConfigureNumericSpinner(*layout->previewValue163);
 	for (auto *spinner : {layout->previewValue068, layout->previewValue069, layout->previewValue076, layout->previewValue077,
 						  layout->previewValue070, layout->previewValue071, layout->previewValue072,
 						  layout->previewValue073, layout->previewValue074, layout->previewValue075,
@@ -488,6 +489,9 @@ PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_
 	std::array grid_swatches{layout->previewValue144, layout->previewValue145, layout->previewValue146, layout->previewValue147, layout->previewValue148, layout->previewValue149, layout->previewValue150, layout->previewValue151, layout->previewValue152, layout->previewValue153, layout->previewValue154, layout->previewValue155, layout->previewValue156};
 	for (std::size_t slot = 0; slot < grid_swatches.size(); ++slot)
 		connections.Listen(grid_swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickGridColor(slot); });
+	std::array visual_swatches{layout->previewValue157, layout->previewValue158, layout->previewValue159, layout->previewValue160, layout->previewValue161, layout->previewValue162};
+	for (std::size_t slot = 0; slot < visual_swatches.size(); ++slot)
+		connections.Listen(visual_swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickVisualColor(slot); });
 	std::array swatches{layout->previewValue118, layout->previewValue119, layout->previewValue120, layout->previewValue121};
 	for (std::size_t slot = 0; slot < swatches.size(); ++slot)
 		connections.Listen(swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickAudioColor(slot); });
@@ -900,12 +904,12 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue154", layout->previewValue154->GetButton()},
 			{"previewValue155", layout->previewValue155->GetButton()},
 			{"previewValue156", layout->previewValue156->GetButton()},
-			{"previewValue157", layout->previewValue157},
-			{"previewValue158", layout->previewValue158},
-			{"previewValue159", layout->previewValue159},
-			{"previewValue160", layout->previewValue160},
-			{"previewValue161", layout->previewValue161},
-			{"previewValue162", layout->previewValue162},
+			{"previewValue157", layout->previewValue157->GetButton()},
+			{"previewValue158", layout->previewValue158->GetButton()},
+			{"previewValue159", layout->previewValue159->GetButton()},
+			{"previewValue160", layout->previewValue160->GetButton()},
+			{"previewValue161", layout->previewValue161->GetButton()},
+			{"previewValue162", layout->previewValue162->GetButton()},
 			{"previewValue163", layout->previewValue163},
 			{"previewValue166", layout->previewValue166},
 			{"previewValue167", layout->previewValue167},
@@ -1024,6 +1028,7 @@ PreferencesDialog::PreferencesDraft PreferencesDialog::CaptureDraft() const {
 }
 void PreferencesDialog::CaptureVisualToolsDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	state.options.visual_autohide = layout->GetVisualAutohide();
 	CaptureInteger(state, DraftPage::VisualTools, DraftField::VisualCoordinateFontSize, *layout->previewValue065, layout->GetVisualCoordinateFontSize(), Tr("Coordinate font size"), state.options.visual_coordinate_font_size);
 	state.options.visual_perspective_fit_text = layout->GetVisualPerspectiveFitText();
 	state.options.visual_perspective_best_fit = layout->GetVisualPerspectiveBestFit();
@@ -1209,6 +1214,11 @@ void PreferencesDialog::CaptureColorsDraft(PreferencesDraft& state) const {
 	options.audio_spectrum_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->GetAudioSpectrumSchemeIndex(), audio_scheme_choices, baseline.audio_spectrum_scheme) : baseline.audio_spectrum_scheme;
 	options.audio_waveform_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->GetAudioWaveformSchemeIndex(), audio_scheme_choices, baseline.audio_waveform_scheme) : baseline.audio_waveform_scheme;
 	options.grid_colors = grid_colors;
+	options.visual_colors = visual_colors;
+	if (layout->previewValue163->GetValid())
+		options.visual_shaded_alpha = layout->previewValue163->GetParsedValue().Value();
+	else
+		state.issues.push_back({.field = DraftField::VisualShadedAlpha, .page = DraftPage::Colors, .reason = DraftReason::Decimal, .raw = layout->GetVisualShadedAlpha(), .caption = Tr("Shaded Area")});
 	options.editor_colors = editor_colors;
 	options.drawing_endpoint_underline = layout->GetDrawingEndpointUnderline();
 }
@@ -1676,6 +1686,14 @@ void PreferencesDialog::Load() {
 	layout->SetGridFrameHighlight(baseline.grid_frame_highlight);
 	grid_colors = baseline.grid_colors;
 	RefreshGridColorSwatches();
+	visual_colors = baseline.visual_colors;
+	RefreshVisualColorSwatches();
+	layout->SetVisualAutohide(baseline.visual_autohide);
+	std::array<char, 64> visual_alpha_buffer;
+	auto const visual_alpha_formatted = std::to_chars(visual_alpha_buffer.data(), visual_alpha_buffer.data() + visual_alpha_buffer.size(), baseline.visual_shaded_alpha);
+	if (visual_alpha_formatted.ec != std::errc{})
+		throw std::logic_error("Visual shaded alpha preference cannot be formatted");
+	layout->SetVisualShadedAlpha(Wide(std::string(visual_alpha_buffer.data(), visual_alpha_formatted.ptr)));
 	layout->SetTranslationSkipWhitespace(baseline.translation_skip_whitespace);
 	layout->SetTimeEditOverwrite(baseline.time_edit_overwrite);
 	layout->SetLinkedFilePolicy(baseline.linked_file_policy);
@@ -1834,7 +1852,9 @@ void PreferencesDialog::Refresh() {
 			case DraftPage::AdvancedVideo: page = Tr("Video"); break;
 		}
 		validation_text = page + L": " + issue.caption + L"\n";
-		validation_text += issue.field == DraftField::VisualPerspectiveDecimalPlaces
+		validation_text += issue.field == DraftField::VisualShadedAlpha
+							   ? Tr("Enter a number from 0 to 1 with at most two decimal places.")
+						   : issue.field == DraftField::VisualPerspectiveDecimalPlaces
 							   ? Tr("Enter an integer from 0 to 6.")
 						   : issue.field == DraftField::VisualPerspectiveShapeTolerance
 							   ? Tr("Enter a number from 0.001 to 100 with at most three decimal places.")
@@ -1931,6 +1951,30 @@ void PreferencesDialog::PickGridColor(std::size_t slot) {
 		if (open && show_generation == generation && color) {
 			grid_colors[slot] = *color;
 			RefreshGridColorSwatches();
+			Refresh();
+		}
+	});
+	color_picker->SetAlphaEnabled(false);
+	color_picker->Show(*window);
+}
+void PreferencesDialog::RefreshVisualColorSwatches() {
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
+	std::array swatches{layout->previewValue157, layout->previewValue158, layout->previewValue159, layout->previewValue160, layout->previewValue161, layout->previewValue162};
+	for (std::size_t slot = 0; slot < swatches.size(); ++slot) {
+		auto const& color = visual_colors[slot];
+		swatches[slot]->SetSwatchColor(Color(color.r, color.g, color.b));
+	}
+}
+void PreferencesDialog::PickVisualColor(std::size_t slot) {
+	if (!open || (color_picker && color_picker->IsOpen()))
+		return;
+	auto const generation = show_generation;
+	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), visual_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
+		if (weak.expired())
+			return;
+		if (open && show_generation == generation && color) {
+			visual_colors[slot] = *color;
+			RefreshVisualColorSwatches();
 			Refresh();
 		}
 	});

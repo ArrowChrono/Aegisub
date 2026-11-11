@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig"><Folder name="Cpp">
+    <Text name="SourceFolder">Source</Text><Text name="NormalInclude">GacUI.h</Text>
+    <Text name="Name">AegisubMotionTrack</Text><Text name="CppResource">AegisubMotionTrackResource.cpp</Text>
+  </Folder></Folder>
+  <Folder name="Dialogs"><Instance name="MotionTrackResource">
+    <Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::MotionTrackWindow">
+      <ref.Members><![CDATA[
+        static func DefaultLocalize(text:string):string { return text; }
+        var localize : func(string):string = DefaultLocalize;
+        func GetLocalize() : func(string):string { return localize; }
+        func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+        event LocalizeChanged();
+        prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        prop Idle : bool = true {}
+        prop Translation : bool = true {}
+        prop StabilizationAvailable : bool = true {}
+        prop GrowthAvailable : bool = false {}
+        prop AnalyzeEnabled : bool = false {}
+        prop ApplyEnabled : bool = false {}
+        prop ExportEnabled : bool = false {}
+        prop StatsText : string = "" {}
+      ]]></ref.Members>
+      <Window ref.Name="self" Text-bind='self.Localize("Motion Track")' Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="false" ShowInTaskBar="false">
+        <att.BoundsComposition-set PreferredMinSize="x:480 y:0" MinSizeLimitation="LimitToElementAndChildren"/>
+        <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren"/>
+        <ez:Layout Padding="8" Border="true">
+          <ez:Top>
+            <GroupBox Text-bind='self.Localize("Tracking region")'>
+              <ez:Layout Padding="6" Border="true">
+                <ez:Row>
+                  <ez:Column><Label Text-bind='self.Localize("ROI X")'/></ez:Column>
+                  <ez:Column CellOption="composeType:Percentage percentage:1"><common:NumericSpinner ref.Name="roiX" Enabled-bind="self.Idle"><att.BoundsComposition-set PreferredMinSize="x:100 y:28"/></common:NumericSpinner></ez:Column>
+                  <ez:Column><Label Text-bind='self.Localize("ROI Y")'/></ez:Column>
+                  <ez:Column CellOption="composeType:Percentage percentage:1"><common:NumericSpinner ref.Name="roiY" Enabled-bind="self.Idle"><att.BoundsComposition-set PreferredMinSize="x:100 y:28"/></common:NumericSpinner></ez:Column>
+                </ez:Row>
+                <ez:Row>
+                  <ez:Column><Label Text-bind='self.Localize("ROI W")'/></ez:Column>
+                  <ez:Column><common:NumericSpinner ref.Name="roiW" Enabled-bind="self.Idle"><att.BoundsComposition-set PreferredMinSize="x:100 y:28"/></common:NumericSpinner></ez:Column>
+                  <ez:Column><Label Text-bind='self.Localize("ROI H")'/></ez:Column>
+                  <ez:Column><common:NumericSpinner ref.Name="roiH" Enabled-bind="self.Idle"><att.BoundsComposition-set PreferredMinSize="x:100 y:28"/></common:NumericSpinner></ez:Column>
+                </ez:Row>
+              </ez:Layout>
+            </GroupBox>
+          </ez:Top>
+          <ez:Top>
+            <GroupBox Text-bind='self.Localize("Tracking")'>
+              <ez:Layout Padding="6" Border="true">
+                <ez:Row>
+                  <ez:Column><Label Text-bind='self.Localize("Direction")'/></ez:Column>
+                  <ez:Column CellOption="composeType:Percentage percentage:1">
+                    <ComboBox ref.Name="direction" Enabled-bind="self.Idle"><att.BoundsComposition-set PreferredMinSize="x:220 y:28"/><att.ListControl><TextList ref.Name="directionItems"/></att.ListControl></ComboBox>
+                  </ez:Column>
+                </ez:Row>
+                <ez:Row>
+                  <ez:Column><Label Text-bind='self.Localize("Model")'/></ez:Column>
+                  <ez:Column><ComboBox ref.Name="model" Enabled-bind="self.Idle"><att.BoundsComposition-set PreferredMinSize="x:220 y:28"/><att.ListControl><TextList ref.Name="modelItems"/></att.ListControl></ComboBox></ez:Column>
+                </ez:Row>
+                <ez:Row><ez:Column CellSpan="2"><CheckBox ref.Name="templateRefresh" Text-bind='self.Localize("Template refresh")' Enabled-bind="self.Idle and self.Translation"/></ez:Column></ez:Row>
+              </ez:Layout>
+            </GroupBox>
+          </ez:Top>
+          <ez:Top>
+            <GroupBox Text-bind='self.Localize("Apply")'>
+              <ez:Layout Padding="6" Border="true">
+                <ez:Row>
+                  <ez:Column><Label Text-bind='self.Localize("Mode")'/></ez:Column>
+                  <ez:Column CellOption="composeType:Percentage percentage:1"><ComboBox ref.Name="applyMode" Enabled-bind="self.Idle"><att.BoundsComposition-set PreferredMinSize="x:220 y:28"/><att.ListControl><TextList ref.Name="applyModeItems"/></att.ListControl></ComboBox></ez:Column>
+                </ez:Row>
+                <ez:Row><ez:Column><Label Text-bind='self.Localize("Error (video px)")'/></ez:Column><ez:Column><common:NumericSpinner ref.Name="epsilon" Enabled-bind="self.Idle"><att.BoundsComposition-set PreferredMinSize="x:100 y:28"/></common:NumericSpinner></ez:Column></ez:Row>
+                <ez:Row><ez:Column><Label Text-bind='self.Localize("Position decimals")'/></ez:Column><ez:Column><common:NumericSpinner ref.Name="decimals" Enabled-bind="self.Idle"><att.BoundsComposition-set PreferredMinSize="x:100 y:28"/></common:NumericSpinner></ez:Column></ez:Row>
+                <ez:Row><ez:Column><Label Text-bind='self.Localize("Smooth (frames)")'/></ez:Column><ez:Column><common:NumericSpinner ref.Name="smooth" Enabled-bind="self.Idle and self.Translation"><att.BoundsComposition-set PreferredMinSize="x:100 y:28"/></common:NumericSpinner></ez:Column></ez:Row>
+                <ez:Row><ez:Column CellSpan="2"><CheckBox ref.Name="stabilize" Text-bind='self.Localize("Stabilize trajectory")' Enabled-bind="self.Idle and self.StabilizationAvailable"/></ez:Column></ez:Row>
+                <ez:Row><ez:Column CellSpan="2"><CheckBox ref.Name="growth" Text-bind='self.Localize("Scale border/shadow/blur")' Enabled-bind="self.Idle and self.GrowthAvailable"/></ez:Column></ez:Row>
+                <ez:Row><ez:Column CellSpan="2"><CheckBox ref.Name="applyFad" Text-bind='self.Localize("Write \\fad from fade")' Enabled-bind="self.Idle and self.Translation"/></ez:Column></ez:Row>
+                <ez:Row><ez:Column CellSpan="2"><CheckBox ref.Name="preview" Text-bind='self.Localize("Plan preview")' Enabled-bind="self.ApplyEnabled"/></ez:Column></ez:Row>
+              </ez:Layout>
+            </GroupBox>
+          </ez:Top>
+          <ez:Top><MultilineTextBox ref.Name="stats" EditMode="Selectable" Text-bind="self.StatsText"><att.BoundsComposition-set PreferredMinSize="x:0 y:90"/></MultilineTextBox></ez:Top>
+          <ez:Bottom>
+            <ez:Fill Direction="Horizontal"><Button ref.Name="analyze" Text-bind='self.Localize("Analyze")' Enabled-bind="self.AnalyzeEnabled"><att.BoundsComposition-set PreferredMinSize="x:90 y:28"/></Button></ez:Fill>
+            <ez:Fill><Button ref.Name="apply" Text-bind='self.Localize("Apply")' Enabled-bind="self.ApplyEnabled"><att.BoundsComposition-set PreferredMinSize="x:90 y:28"/></Button></ez:Fill>
+            <ez:Fill><Button ref.Name="exportDebug" Text-bind='self.Localize("Export debug data...")' Enabled-bind="self.ExportEnabled"><att.BoundsComposition-set PreferredMinSize="x:120 y:28"/></Button></ez:Fill>
+            <ez:Fill><Button ref.Name="close" Text-bind='self.Localize("Close")'><att.BoundsComposition-set PreferredMinSize="x:90 y:28"/></Button></ez:Fill>
+          </ez:Bottom>
+        </ez:Layout>
+      </Window>
+    </Instance>
+  </Instance></Folder>
+</Resource>
