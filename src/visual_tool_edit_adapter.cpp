@@ -125,10 +125,16 @@ std::optional<std::vector<VisualTextEdit>> VisualToolEditAdapter::PlanOverrides(
 	for (auto const& edit : edits) {
 		auto *line = lines.at(edit.id);
 		CaptureGeometrySnapshot(line);
+		if (edit.restore_source) {
+			geometry_overrides.try_emplace(line);
+			continue;
+		}
 		switch (edit.intent) {
 			case OverrideIntent::Translation: SetGeometryEditKind(GeometryEditKind::Translation, edit.translation); break;
 			case OverrideIntent::Endpoint: SetGeometryEditKind(GeometryEditKind::Endpoint); break;
-			case OverrideIntent::Origin: SetGeometryEditKind(GeometryEditKind::Affine); break;
+			case OverrideIntent::Origin:
+			case OverrideIntent::Affine: SetGeometryEditKind(GeometryEditKind::Affine); break;
+			case OverrideIntent::Perspective: SetGeometryEditKind(GeometryEditKind::Perspective); break;
 		}
 		QueueGeometryOverride(line, edit.tag, edit.value);
 	}
@@ -138,7 +144,7 @@ std::optional<std::vector<VisualTextEdit>> VisualToolEditAdapter::PlanOverrides(
 	std::vector<VisualTextEdit> result;
 	result.reserve(planned->size());
 	for (auto const& [line, text] : *planned)
-		result.push_back({.id = line->Id, .row = line->Row, .original_text = geometry_snapshots.at(line).source->Text.get(), .text = text});
+		result.push_back({.id = line->Id, .row = line->Row, .original_text = geometry_snapshots.at(line).Source().Text.get(), .text = text});
 	return result;
 }
 
@@ -234,7 +240,7 @@ void VisualToolEditAdapter::OnMouseEvent(wxMouseEvent& event) {
 			BeginGeometryGesture(true);
 			for (int id : controller.SelectedMoveLines()) {
 				auto const& snapshot = geometry_snapshots.at(lines.at(id));
-				preserve_move_times |= snapshot.geometry.HasClip() || snapshot.geometry.HasOrigin();
+				preserve_move_times |= snapshot.HasClip() || snapshot.HasOrigin();
 			}
 		}
 		ApplyResult(controller.BeginPreparedPress(preserve_move_times, planner));

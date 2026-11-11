@@ -26,7 +26,7 @@
 #include "options.h"
 #include "subtitle_command_session.h"
 #include "ui_deadline_timer.h"
-#include "motion_track/geometry_tags.h"
+#include "visual_geometry_link.h"
 
 #include <libaegisub/owning_intrusive_list.h>
 #include <libaegisub/signal.h>
@@ -112,36 +112,9 @@ class VisualToolBase {
 
 protected:
 bool CancelInteraction(bool release_capture);
-enum class GeometryEditKind {
-	Affine,
-	Translation,
-	Endpoint,
-	Perspective
-};
-enum class GeometryValidationKind {
-	None,
-	StaticPose,
-	UnsupportedSource
-};
-struct GeometryState {
-	Vector2D position, origin, scale;
-	float rx = 0, ry = 0, rz = 0, fax = 0, fay = 0;
-};
-struct GeometrySnapshot {
-	std::unique_ptr<AssDialogue> source;
-	GeometryState state;
-	aegisub::motion_track::PreparedAffineGeometry geometry;
-	std::string validation_error;
-	GeometryValidationKind validation_kind = GeometryValidationKind::None;
-	GeometrySnapshot(AssDialogue const& line, GeometryState state, AssStyle const *style, int script_width, int script_height);
-};
-struct GeometryOverride {
-	std::string tag, value;
-	GeometryEditKind kind;
-	Vector2D translation;
-};
-std::map<AssDialogue *, GeometrySnapshot> geometry_snapshots;
-std::map<AssDialogue *, std::vector<GeometryOverride>> geometry_overrides;
+using GeometryEditKind = aegisub::visual_geometry::EditKind;
+std::map<AssDialogue *, aegisub::visual_geometry::Snapshot> geometry_snapshots;
+std::map<AssDialogue *, std::vector<aegisub::visual_geometry::Edit>> geometry_overrides;
 GeometryEditKind geometry_edit_kind = GeometryEditKind::Affine;
 Vector2D geometry_translation;
 bool geometry_error_reported = false;
@@ -156,7 +129,7 @@ bool FinishGeometryEdit();
 std::optional<std::map<AssDialogue *, std::string>> PlanGeometryEdit();
 void ReportGeometryError();
 void RefreshGeometryFeedback() { DoRefresh(); }
-AssDialogue *GeometrySource(AssDialogue *line);
+AssDialogue const *GeometrySource(AssDialogue *line);
 void SetGeometryEditKind(GeometryEditKind kind, Vector2D translation = Vector2D(0, 0));
 virtual bool SupportsGeometryLinking() const { return false; }
 std::vector<agi::signal::Connection> connections;
@@ -233,9 +206,9 @@ void CommitNudge(wxString message = wxString());
 	VisualNudgeMagnitude magnitude);
 
 	/// Get the line's position if it's set, or it's default based on style if not
-Vector2D GetLinePosition(AssDialogue *diag);
+Vector2D GetLinePosition(AssDialogue const *diag);
 	/// Get the line's origin if it's set, or Vector2D::Bad() if not
-Vector2D GetLineOrigin(AssDialogue *diag);
+Vector2D GetLineOrigin(AssDialogue const *diag);
 bool GetLineMove(AssDialogue *diag, Vector2D& p1, Vector2D& p2, int& t1, int& t2);
 void GetLineRotation(AssDialogue *diag, float& rx, float& ry, float& rz);
 void GetLineShear(AssDialogue *diag, float& fax, float& fay);

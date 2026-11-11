@@ -415,6 +415,7 @@ if(GTEST_FOUND)
         tests/tests/visual_guide_interaction.cpp
         tests/tests/visual_guide_model.cpp
         tests/tests/visual_guide_overlay.cpp
+        tests/tests/visual_geometry_link.cpp
         tests/tests/visual_tool_commit_policy.cpp
         tests/tests/visual_tool_drag_snapshot.cpp
         tests/tests/visual_edit_controller.cpp
