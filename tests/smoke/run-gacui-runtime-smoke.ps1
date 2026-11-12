@@ -1007,6 +1007,7 @@ try {
         'PASS AudioPlaybackIdentityRejectsPendingStoppedReentrantAndReplacedClocks',
         'PASS PlaybackWaitsForRealFirstDrawAndAcknowledgedAudioStart',
         'PASS PlaybackUsesOnlyCurrentAudioIdentityAndDrawsNaturalEndFrame',
+        'PASS MotionAnalyzeRetiresAcknowledgedPlaybackClockBeforeJobCompletion',
         'PASS PlaybackDetachedVideoRetainsSessionRoutesNativeInputAndDocksOnClose',
         'PASS PlaybackSteadyClockHonorsCfrVfrBoundariesAndDistinctFinalPixels',
         'PASS PlaybackControlsBoundSeekBurstsAndInvalidateStopReplacementErrorAndShutdown',

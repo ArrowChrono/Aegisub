@@ -1,5 +1,7 @@
 #include "gacui_owned_io.h"
 #include "app_runtime.h"
+#include "ass_dialogue.h"
+#include "ass_file.h"
 #include "include/aegisub/audio_player.h"
 #include "include/aegisub/video_provider.h"
 #include "options.h"
@@ -9,6 +11,7 @@
 #endif
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/playback_controller.h"
+#include "ui/gacui/motion_track_dialog.h"
 #include "ui_timer.h"
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_loader.h"
@@ -16,6 +19,7 @@
 #include "ui/gacui/workspace_layout.h"
 #include "ui/gacui/workspace_media_commands.h"
 #include "ui/gacui/runtime_host.h"
+#include "ui/gacui/scenechange_progress_dialog.h"
 #include "ui/gacui/workspace_window.h"
 
 #include <libaegisub/audio/provider.h>
@@ -39,6 +43,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -140,9 +145,9 @@ class Gate {
 		bool ready = changed.wait_until(lock, stop, Clock::now() + std::chrono::seconds(10), [&] { return released; });
 		Require(ready || stop.stop_requested(), "Controlled playback gate exceeded its deadline");
 	}
-	void WaitEntered() {
+	void WaitEntered(Clock::time_point deadline = Clock::now() + std::chrono::seconds(10)) {
 		std::unique_lock lock(mutex);
-		Require(changed.wait_for(lock, std::chrono::seconds(10), [&] { return entered; }), "Playback worker did not enter its controlled gate");
+		Require(changed.wait_until(lock, deadline, [&] { return entered; }), "Playback worker did not enter its controlled gate");
 	}
 	void Release() {
 		{
@@ -162,6 +167,7 @@ struct DecodeControl {
 	int gated_frame = -1;
 	int failure = -1;
 	bool vfr = false;
+	bool motion_pattern = false;
 	unsigned char identity = 95;
 	std::thread::id ui_thread = std::this_thread::get_id();
 	std::shared_ptr<Gate> Block(int frame) {
@@ -229,6 +235,15 @@ class ColoredVideo final : public VideoProvider {
 			frame.data[i + 1] = color[1];
 			frame.data[i + 2] = color[0];
 			frame.data[i + 3] = color[3];
+		}
+		if (control->motion_pattern) {
+			for (std::size_t y = 0; y < frame.height; ++y) {
+				for (std::size_t x = 0; x < frame.width; ++x) {
+					auto const texture = static_cast<unsigned char>((x * 37 + y * 53 + x * y * 11) & 255);
+					auto const offset = static_cast<std::size_t>(y * frame.pitch + x * 4);
+					frame.data[offset] = frame.data[offset + 1] = frame.data[offset + 2] = texture;
+				}
+			}
 		}
 	}
 	void SetColorSpace(std::string const&) override {}
@@ -444,11 +459,12 @@ class PlaybackSmoke {
 	void SessionCoalescing();
 	void SessionInvalidation();
 	void AudioIdentity();
-	void ResetHost(bool with_audio, bool vfr = false, int audio_samples = 2000);
+	void ResetHost(bool with_audio, bool vfr = false, int audio_samples = 2000, bool motion_pattern = false);
 	void WaitFrame(int frame);
 	std::vector<unsigned char> Draw(int frame);
 	void FirstFrameAndAudioStartGate();
 	void AudioClockAndStop();
+	void MotionAnalyzeRetiresAudioClock();
 	void DetachedVideoLifecycle();
 	void SteadyClockAndBoundaries();
 	void CombinedInvalidationAndErrors();
@@ -631,7 +647,7 @@ void PlaybackSmoke::AudioIdentity() {
 	}
 	Pass("AudioPlaybackIdentityRejectsPendingStoppedReentrantAndReplacedClocks");
 }
-void PlaybackSmoke::ResetHost(bool with_audio, bool vfr, int audio_samples) {
+void PlaybackSmoke::ResetHost(bool with_audio, bool vfr, int audio_samples, bool motion_pattern) {
 	OPT_SET("Video/Detached/Enabled")->SetBool(false);
 	++host_epoch;
 	workspace.reset();
@@ -643,6 +659,7 @@ void PlaybackSmoke::ResetHost(bool with_audio, bool vfr, int audio_samples) {
 	}
 	decode = std::make_shared<DecodeControl>();
 	decode->vfr = vfr;
+	decode->motion_pattern = motion_pattern;
 	player = std::make_shared<PlayerControl>();
 	timers = std::make_shared<ManualTimers>();
 	now = Clock::now();
@@ -864,6 +881,175 @@ void PlaybackSmoke::AudioClockAndStop() {
 	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && workspace->Video().Snapshot().displayed_frame == 4,
 			"Short audio completion showed the first frame after its 200 ms exclusive boundary");
 	Pass("PlaybackUsesOnlyCurrentAudioIdentityAndDrawsNaturalEndFrame");
+}
+
+void PlaybackSmoke::MotionAnalyzeRetiresAudioClock() {
+	OPT_SET("Tool/Motion Track/Model")->SetInt(0);
+	OPT_SET("Tool/Motion Track/Direction")->SetInt(0);
+	ResetHost(true, false, 2000, true);
+	auto& video = workspace->Video();
+	auto const deadline = Clock::now() + std::chrono::seconds(30);
+	auto until = [&](auto&& ready, char const *message) {
+		while (!ready()) {
+			Require(Clock::now() < deadline, message);
+			queue.Flush();
+			smoke::FlushOwnedWindowTasks(*window, smoke::RequireIsolatedKeyDesktop, deadline);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			if (auto *dialog = video.GetMotionTrackDialog(); dialog && dialog->IsOpen()) {
+				smoke::FlushOwnedWindowTasks(*dialog->GetWindow(), smoke::RequireIsolatedKeyDesktop, deadline);
+				dialog->GetWindow()->ForceCalculateSizeImmediately();
+				if (auto *progress = dialog->GetProgressDialog(); progress && progress->IsOpen()) {
+					auto& progress_host = *progress->GetWindow();
+					smoke::FlushOwnedWindowTasks(progress_host, smoke::RequireIsolatedKeyDesktop, deadline);
+					auto *native = progress_host.GetNativeWindow();
+					Require(native, "Motion progress close transaction has no native owner");
+					auto *handle = windows::GetWindowsForm(native)->GetWindowHandle();
+					MSG native_message{};
+					for (int count = 0; count < 32 && PeekMessageW(&native_message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+						DispatchMessageW(&native_message);
+					Require(!PeekMessageW(&native_message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE),
+							"Motion progress close exceeded its finite native dispatch bound");
+				}
+			}
+			Sleep(1);
+		}
+	};
+	until([&] { return video.IsCurrentFrameDrawn(); }, "Motion playback fixture did not draw its current frame");
+	Require(video.CanShowMotionTrack(), "Real playback workspace cannot open Motion Track");
+	video.ShowMotionTrack();
+	auto *dialog = video.GetMotionTrackDialog();
+	Require(dialog && dialog->IsOpen(), "Motion Track did not open on the real playback workspace");
+	until([&] { return video.IsCurrentFrameDrawn() && dialog->GetControl("analyze")->GetVisuallyEnabled(); },
+		  "Motion Analyze was not ready after its current frame was drawn");
+	auto entries = [&] {
+		std::vector<std::string> result;
+		for (auto const& line : document.ReadOnlyFile()->Events)
+			result.push_back(line.GetEntryData());
+		return result;
+	};
+	auto const baseline = entries();
+	auto const revision = document.Revision();
+	auto const undo = document.CanUndo();
+	auto const redo = document.CanRedo();
+	auto const modified = document.IsModified();
+	auto unchanged = [&] {
+		Require(entries() == baseline && document.Revision() == revision && document.CanUndo() == undo &&
+					document.CanRedo() == redo && document.IsModified() == modified,
+				"Motion Analyze changed subtitle entries or history without explicit Apply");
+	};
+	Click(video.GetButton(VideoAction::Play));
+	timers->Fire();
+	until([&] { return workspace->Audio().Snapshot().playing; }, "Motion composition did not acknowledge audio playback");
+	now = workspace->Audio().Snapshot().position_sampled_at;
+	timers->Fire();
+	auto const playback_id = workspace->Audio().Snapshot().playback_id;
+	auto const source = video.Snapshot().source_generation;
+	auto const timing = video.Snapshot().timing_revision;
+	auto const audio_source = workspace->Audio().Snapshot().source_generation;
+	auto const previous = dialog->DebugSnapshot();
+	std::ofstream evidence("playback-motion-composition.tsv");
+	evidence << "stage\tcontroller_phase\taudio_clock\ttarget_frame\tcontroller_error\taudio_source\tplayback_id\tsampled_at_ticks\tstarting\tplaying\tstopping\tcompleted\tcurrent_sample\trange_start\trange_end\tsample_rate\taudio_error\tvideo_source\ttiming\tsession_job\tpending\tdialog_job\tdialog_source\tdialog_timing\ttarget\tcompletion_count\tterminal\tbusy\tcancelling\tdone\ttotal\tdocument_revision\n";
+	auto record = [&](char const *stage) {
+		auto const& playback = workspace->Playback().Snapshot();
+		auto const& audio = workspace->Audio().Snapshot();
+		auto const& session = video.Snapshot();
+		auto const state = dialog->DebugSnapshot();
+		evidence << stage << '\t' << static_cast<int>(playback.phase) << '\t' << playback.audio_clock << '\t' << playback.target_frame << '\t' << std::quoted(playback.error)
+				 << '\t' << audio.source_generation << '\t' << audio.playback_id << '\t' << audio.position_sampled_at.time_since_epoch().count()
+				 << '\t' << audio.starting << '\t' << audio.playing << '\t' << audio.stopping << '\t' << audio.completed << '\t' << audio.current_sample
+				 << '\t' << audio.range_start_sample << '\t' << audio.range_end_sample << '\t' << audio.sample_rate << '\t' << std::quoted(audio.error)
+				 << '\t' << session.source_generation << '\t' << session.timing_revision << '\t' << session.motion_track_job_id << '\t' << session.motion_track_pending
+				 << '\t' << state.job_id << '\t' << state.source_generation << '\t' << state.timing_revision << '\t' << state.target_identity
+				 << '\t' << state.completion_count << '\t' << state.terminal << '\t' << state.busy << '\t' << state.cancelling << '\t' << state.done << '\t' << state.total
+				 << '\t' << document.Revision() << '\n'
+				 << std::flush;
+	};
+	bool evidence_complete = false;
+	auto failure_evidence = agi::make_scope_exit([&] {
+		if (!evidence_complete)
+			record("incomplete-exit");
+	});
+	record("acknowledged");
+	Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Playing && workspace->Playback().Snapshot().audio_clock &&
+				playback_id != 0 && workspace->Audio().Snapshot().position_sampled_at != Clock::time_point{},
+			"Motion Analyze was not preceded by a real acknowledged audio clock");
+	auto gate = decode->Block(2);
+	auto release = agi::make_scope_exit([&] { gate->Release(); });
+	auto *host = dialog->GetWindow();
+	smoke::FlushOwnedWindowTasks(*host, smoke::RequireIsolatedKeyDesktop, deadline);
+	host->ForceCalculateSizeImmediately();
+	auto *analyze = dialog->GetControl("analyze");
+	Require(analyze && analyze->GetEnabled() && analyze->GetVisuallyEnabled() && analyze->GetVisible() &&
+				analyze->GetBoundsComposition()->GetRelatedControlHost() == host,
+			"Motion Analyze did not belong to its operable native host");
+	auto const bounds = analyze->GetBoundsComposition()->GetGlobalBounds();
+	auto const client = host->GetClientSize();
+	Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y,
+			"Motion Analyze input target was outside its native client");
+	for (auto *parent = analyze->GetBoundsComposition()->GetParent(); parent; parent = parent->GetParent()) {
+		auto const ancestor = parent->GetGlobalBounds();
+		Require(parent->GetVisible() && bounds.x1 >= ancestor.x1 && bounds.y1 >= ancestor.y1 && bounds.x2 <= ancestor.x2 && bounds.y2 <= ancestor.y2,
+				"Motion Analyze input target was clipped by an ancestor");
+	}
+	smoke::OwnedKeyIo io(*host);
+	io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+	until([&] { return video.Snapshot().motion_track_pending && dialog->IsBusy(); }, "Native Analyze did not publish its pending job");
+	gate->WaitEntered(deadline);
+	Require(Clock::now() < deadline, "Motion gate admission exceeded the scenario deadline");
+	auto const job = dialog->DebugSnapshot();
+	record("pending");
+	Require(job.job_id != 0 && job.job_id != previous.job_id && video.Snapshot().motion_track_job_id == job.job_id &&
+				job.source_generation == source && job.timing_revision == timing && job.target_identity != 0 && !job.terminal,
+			"Motion pending job did not retain this source, timing and target identity");
+	auto retired = [&] {
+		record("authority-check");
+		auto const& audio = workspace->Audio().Snapshot();
+		Require(workspace->Playback().Snapshot().phase == PlaybackPhase::Stopped && !workspace->Playback().Snapshot().audio_clock &&
+					!audio.starting && audio.playback_id == 0 && audio.position_sampled_at == Clock::time_point{} &&
+					audio.source_generation == audio_source && video.Snapshot().source_generation == source && video.Snapshot().timing_revision == timing,
+				"Motion pending or terminal job retained acknowledged playback clock authority");
+	};
+	retired();
+	unchanged();
+	until([&] {
+		record("stop-ack-wait");
+		auto const current = dialog->DebugSnapshot();
+		Require(current.job_id == job.job_id && current.source_generation == source && current.timing_revision == timing &&
+					current.target_identity == job.target_identity && !current.terminal && current.busy &&
+					video.Snapshot().motion_track_pending && video.Snapshot().motion_track_job_id == job.job_id,
+				"Motion pending job changed before acknowledged audio stop");
+		retired();
+		unchanged();
+		auto const& audio = workspace->Audio().Snapshot();
+		return !audio.playing && !audio.starting && !audio.stopping;
+	},
+		  "Motion audio worker did not acknowledge stop before the scenario deadline");
+	record("stop-acknowledged");
+	gate->Release();
+	until([&] {
+		record("terminal-wait");
+		auto const current = dialog->DebugSnapshot();
+		Require(current.job_id == job.job_id && current.source_generation == source && current.timing_revision == timing && current.target_identity == job.target_identity,
+				"Motion job identity changed before terminal completion");
+		retired();
+		auto const& audio = workspace->Audio().Snapshot();
+		Require(!audio.playing && !audio.starting && !audio.stopping, "Motion job resumed audio after acknowledged stop");
+		unchanged();
+		return current.terminal && !current.busy && !video.Snapshot().motion_track_pending;
+	},
+		  "Motion composition job did not reach its bounded terminal state");
+	record("terminal");
+	auto const terminal = dialog->DebugSnapshot();
+	auto const snapshot = dialog->CaptureForOverlay();
+	Require(terminal.completion_count == previous.completion_count + 1 && !terminal.cancelling && terminal.done == terminal.total &&
+				video.Snapshot().motion_track_job_id == 0 && snapshot && !snapshot->analyze_running &&
+				snapshot->stop_reason == aegisub::motion_track::AnalyzeStopReason::Completed && snapshot->samples.size() >= 4,
+			"Motion composition did not complete this textured source exactly once");
+	evidence_complete = true;
+	evidence.close();
+	Require(static_cast<bool>(evidence), "Motion playback evidence was not completely written");
+	Require(Clock::now() < deadline, "Motion composition exceeded its total scenario deadline");
+	Pass("MotionAnalyzeRetiresAcknowledgedPlaybackClockBeforeJobCompletion");
 }
 
 void PlaybackSmoke::DetachedVideoLifecycle() {
@@ -1328,6 +1514,8 @@ void PlaybackSmoke::Run() {
 			FirstFrameAndAudioStartGate();
 			phase = "AudioClockAndStop";
 			AudioClockAndStop();
+			phase = "MotionAnalyzeRetiresAudioClock";
+			MotionAnalyzeRetiresAudioClock();
 			phase = "DetachedVideoLifecycle";
 			DetachedVideoLifecycle();
 			phase = "SteadyClockAndBoundaries";
