@@ -1,6 +1,7 @@
 #pragma once
 
 #include "color_pick_result.h"
+#include "native_bitmaps.h"
 #include "video_color_zoom.h"
 #include "video_measure.h"
 #include "video_session.h"
@@ -112,6 +113,13 @@ class VideoWindow {
 	bool manages_title;
 	bool compact_layout;
 	VideoPanelView panel;
+	struct ToolbarBitmap {
+		vl::presentation::controls::GuiControl *button;
+		vl::presentation::elements::GuiImageFrameElement *image;
+		NativeBitmapFrames frames;
+	};
+	std::vector<ToolbarBitmap> toolbar_bitmaps;
+	agi::signal::Connection toolbar_icon_size_connection;
 	agi::signal::Connection scale_connection;
 	agi::signal::Connection autoscroll_connection;
 	std::function<std::optional<std::pair<int, int>>()> active_line_range;
@@ -236,6 +244,9 @@ class VideoWindow {
 	void RefreshPresetZoom();
 	void CommitZoomInput();
 	void JumpToInputFrame(int step);
+	void RegisterToolbarBitmap(vl::presentation::controls::GuiControl& button, vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames);
+	void UpdateToolbarBitmap(vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames);
+	void RefreshToolbarOptions();
 	void RefreshAutoscroll();
 	void RefreshOverscanMask();
 	void DismissChoice();
@@ -382,6 +393,7 @@ class VideoWindow {
 	void SetSessionDeliveryObserver(std::function<void(VideoSessionDeliveryEvent const&)> observer);
 	void SetSurfaceDeliveryObserver(std::function<void(CompositedVideoDeliveryEvent const&)> observer);
 	[[nodiscard]] CompositedVideoSurfaceSnapshot DebugSurfaceSnapshot() const;
+	[[nodiscard]] VideoPanelView const& DebugPanelView() const { return panel; }
 	[[nodiscard]] VideoSliderKeyframesSnapshot const& DebugSliderKeyframesSnapshot() const;
 	std::vector<unsigned char> CaptureRgba();
 	CompositedVideoFrameImage CaptureFrameRgba(bool raw = false);

@@ -1038,6 +1038,166 @@ class Fixture final : public INativeControllerListener {
 		Require(controls.contains("secondsAudition"), "Seconds selection playback must expose its actual Audition popup owner");
 		return controls;
 	}
+	void VideoToolbarSnapshot(std::ostream& output) {
+		auto digest = [](INativeImageFrame *frame) {
+			auto *bitmap = windows::GetWICBitmap(frame);
+			Require(bitmap, "Toolbar image has no independently readable WIC pixels");
+			Microsoft::WRL::ComPtr<IWICFormatConverter> converter;
+			Require(SUCCEEDED(windows::GetWICImagingFactory()->CreateFormatConverter(&converter)) &&
+						SUCCEEDED(converter->Initialize(bitmap, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)),
+					"Could not convert toolbar native pixels");
+			UINT width = 0, height = 0;
+			Require(SUCCEEDED(converter->GetSize(&width, &height)) && width && height, "Toolbar native bitmap dimensions are empty");
+			std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 4);
+			Require(SUCCEEDED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()), pixels.data())), "Could not read toolbar native pixels");
+			std::uint64_t hash = 14695981039346656037ULL;
+			for (auto value : pixels) {
+				hash ^= value;
+				hash *= 1099511628211ULL;
+			}
+			return hash;
+		};
+		auto const& panel = workspace->Video().DebugPanelView();
+		GuiScrollContainer *rail = nullptr;
+		for (auto *control = static_cast<GuiControl *>(panel.visual_tools[0]); control; control = control->GetParent()) {
+			if ((rail = dynamic_cast<GuiScrollContainer *>(control))) break;
+		}
+		auto const logical_size = std::max<std::int64_t>(0, OPT_GET("App/Toolbar Icon Size")->GetInt());
+		auto const device_size = std::max<std::int64_t>(1, static_cast<std::int64_t>(logical_size * static_cast<double>(::GetDpiForSystem()) / 96.0));
+		constexpr int widths[]{16, 24, 32, 48, 64};
+		std::size_t slot = 4;
+		for (std::size_t i = 0; i < 5; ++i)
+			if (widths[i] >= device_size) {
+				slot = i;
+				break;
+			}
+		static std::map<unsigned char const *, std::uint64_t> expected_digests;
+		auto expected_digest = [&](NativeBitmapFrames const& bitmap) {
+			if (auto entry = expected_digests.find(bitmap.data[slot]); entry != expected_digests.end()) return entry->second;
+			auto expected = GetCurrentController()->ImageService()->CreateImageFromMemory(const_cast<unsigned char *>(bitmap.data[slot]), static_cast<vint>(bitmap.length[slot]));
+			Require(expected && expected->GetFrameCount() == 1, "Video toolbar independent resource decode failed");
+			auto const hash = digest(expected->GetFrame(0));
+			expected_digests.emplace(bitmap.data[slot], hash);
+			return hash;
+		};
+		output << R"(,"video_toolbar":{"detached":)" << workspace->IsVideoDetached() << R"(,"loaded":)" << workspace->Video().Snapshot().loaded
+			   << R"(,"drawn":)" << workspace->Video().IsCurrentFrameDrawn() << R"(,"tool":)" << static_cast<int>(workspace->Video().GetVisualTool())
+			   << R"(,"measure_mode":)" << static_cast<int>(workspace->Video().GetMeasureMode()) << R"(,"scroll":)";
+		if (rail) {
+			auto position = rail->GetViewPosition();
+			auto size = rail->GetViewSize();
+			auto full = rail->GetContainerComposition()->GetCachedBounds().GetSize();
+			output << R"({"position":[)" << position.x << ',' << position.y << R"(],"view_size":[)" << size.x << ',' << size.y
+				   << R"(],"full_size":[)" << full.x << ',' << full.y << R"(],"viewport":)";
+			Geometry(output, rail->GetControlTemplateObject()->GetContainerComposition());
+			output << R"(,"content":)";
+			Geometry(output, rail->GetContainerComposition());
+			auto *host = rail->GetRelatedControlHost();
+			auto *native = host->GetNativeWindow();
+			auto const origin = host->GetBoundsComposition()->GetGlobalBounds();
+			auto const bounds = rail->GetControlTemplateObject()->GetContainerComposition()->GetGlobalBounds();
+			auto const first = native->Convert(Point(bounds.x1 - origin.x1, bounds.y1 - origin.y1));
+			auto const last = native->Convert(Point(bounds.x2 - origin.x1, bounds.y2 - origin.y1));
+			auto const client = native->GetClientSize();
+			output << R"(,"native_host":)" << Json(std::to_string(reinterpret_cast<std::uintptr_t>(native)))
+				   << R"(,"native_bounds":{"x1":)" << first.x.value << R"(,"y1":)" << first.y.value << R"(,"x2":)" << last.x.value << R"(,"y2":)" << last.y.value
+				   << R"(},"native_client":{"x1":0,"y1":0,"x2":)" << client.x.value << R"(,"y2":)" << client.y.value << "}}";
+		}
+		else {
+			output << "null";
+		}
+		output << R"(,"display":)";
+		Geometry(output, panel.display->GetBoundsComposition());
+		Require(panel.image_scroll, "Video toolbar fixture has no actual video image viewport");
+		auto const image_position = panel.image_scroll->GetViewPosition();
+		auto const image_size = panel.image_scroll->GetViewSize();
+		output << R"(,"image_scroll":{"position":[)" << image_position.x << ',' << image_position.y << R"(],"view_size":[)" << image_size.x << ',' << image_size.y
+			   << R"(]},"zoom":)" << workspace->Video().GetZoom();
+		output << R"(,"groups":[)";
+		bool first_group = true;
+		auto group = [&](char const *name, auto const& images, auto const& buttons, auto const& resources) {
+			if (!first_group) output << ',';
+			first_group = false;
+			output << R"({"name":)" << Json(name) << R"(,"icons":[)";
+			for (std::size_t i = 0; i < images.size(); ++i) {
+				if (i) output << ',';
+				auto *image = images[i];
+				auto *button = buttons[i];
+				Require(image && image->GetImage() && button, "Actual mounted video toolbar icon is missing");
+				GuiGraphicsComposition *image_node = nullptr;
+				std::vector<GuiGraphicsComposition *> pending{button->GetBoundsComposition()};
+				while (!pending.empty()) {
+					auto *node = pending.back();
+					pending.pop_back();
+					if (node->GetOwnedElement().Obj() == image) image_node = node;
+					for (auto *child : node->Children()) pending.push_back(child);
+				}
+				Require(image_node, "Video toolbar image is not owned by its actual button");
+				auto frame = image->GetImage()->GetFrame(image->GetFrameIndex());
+				auto pixels = frame->GetSize();
+				bool in_rail = false;
+				for (auto *control = static_cast<GuiControl *>(button); control; control = control->GetParent())
+					if (control == rail) in_rail = true;
+				auto const button_bounds = button->GetBoundsComposition()->GetGlobalBounds();
+				auto const viewport = rail ? rail->GetControlTemplateObject()->GetContainerComposition()->GetGlobalBounds() : Rect();
+				bool const viewport_contained = rail && button_bounds.x1 >= viewport.x1 && button_bounds.y1 >= viewport.y1 && button_bounds.x2 <= viewport.x2 && button_bounds.y2 <= viewport.y2;
+				output << R"({"index":)" << i << R"(,"in_shared_rail":)" << in_rail << R"(,"viewport_contained":)" << viewport_contained
+					   << R"(,"native_digest":)" << Json(std::to_string(digest(frame))) << R"(,"expected_resource_digest":)" << Json(std::to_string(expected_digest(resources[i])))
+					   << R"(,"pixels":[)" << pixels.x << ',' << pixels.y << R"(],"geometry":)";
+				Geometry(output, button->GetBoundsComposition());
+				output << R"(,"image":)";
+				Geometry(output, image_node);
+				auto *host = button->GetRelatedControlHost();
+				Require(host && host->GetNativeWindow(), "Mounted video toolbar has no actual native host");
+				auto *native = host->GetNativeWindow();
+				auto const origin = host->GetBoundsComposition()->GetGlobalBounds();
+				auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
+				auto const native_first = native->Convert(Point(bounds.x1 - origin.x1, bounds.y1 - origin.y1));
+				auto const native_last = native->Convert(Point(bounds.x2 - origin.x1, bounds.y2 - origin.y1));
+				auto const client = native->GetClientSize();
+				output << R"(,"host_is_video_window":)" << (host == &workspace->Video().GetWindow())
+					   << R"(,"native_host":)" << Json(std::to_string(reinterpret_cast<std::uintptr_t>(native)))
+					   << R"(,"native_bounds":{"x1":)" << native_first.x.value << R"(,"y1":)" << native_first.y.value << R"(,"x2":)" << native_last.x.value << R"(,"y2":)" << native_last.y.value
+					   << R"(},"native_client":{"x1":0,"y1":0,"x2":)" << client.x.value << R"(,"y2":)" << client.y.value << '}';
+				output << R"(,"button_ancestors":[)";
+				bool first_button_ancestor = true;
+				for (auto *node = button->GetBoundsComposition()->GetParent(); node; node = node->GetParent()) {
+					if (!first_button_ancestor) output << ',';
+					first_button_ancestor = false;
+					Geometry(output, node);
+				}
+				output << R"(],"ancestors":[)";
+				bool first = true;
+				for (auto *node = image_node->GetParent(); node; node = node->GetParent()) {
+					if (!first) output << ',';
+					first = false;
+					Geometry(output, node);
+				}
+				output << "]}";
+			}
+			output << "]}";
+		};
+		group("video", panel.images, std::array<GuiControl *, 5>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles},
+			  std::array{AEGISUB_NATIVE_BITMAP(button_play), AEGISUB_NATIVE_BITMAP(button_playline), AEGISUB_NATIVE_BITMAP(button_pause), AEGISUB_NATIVE_BITMAP(toggle_video_autoscroll), AEGISUB_NATIVE_BITMAP(toggle_video_secondary_subtitles)});
+		auto const *line = document.ActiveLine();
+		auto const tool = workspace->Video().GetVisualTool();
+		auto const& video_state = workspace->Video().Snapshot();
+		auto const& timecodes = video_state.summary.timecodes;
+		bool const controller_mode = tool != VideoVisualTool::None && tool != VideoVisualTool::Measure && tool != VideoVisualTool::MotionTrack;
+		auto const frame = std::max(0, video_state.displayed_frame);
+		bool const active_visible = line && !line->Comment && timecodes.IsLoaded() &&
+									frame >= timecodes.FrameAtTime(line->Start, agi::vfr::START) && frame <= timecodes.FrameAtTime(line->End, agi::vfr::END);
+		bool const has_move = controller_mode && active_visible && line->Text.get().find("\\move(") != std::string::npos;
+		group("visual", panel.visual_images, std::array<GuiControl *, 12>{panel.visual_tools[0], panel.visual_tools[1], panel.visual_tools[2], panel.visual_tools[3], panel.visual_tools[4], panel.visual_tools[5], panel.visual_move, panel.visual_normalize[0], panel.visual_normalize[1], panel.visual_tools[6], panel.visual_tools[7], panel.visual_tools[8]},
+			  std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100), AEGISUB_NATIVE_BITMAP(visual_shear), AEGISUB_NATIVE_BITMAP(visual_vector_clip), AEGISUB_NATIVE_BITMAP(visual_measure)});
+		group("geometry", std::array{panel.geometry_linking_image}, std::array{panel.geometry_linking}, std::array{AEGISUB_NATIVE_BITMAP(toggle_audio_link)});
+		group("motion", std::array{panel.motion_track_image}, std::array{panel.motion_track}, std::array{AEGISUB_NATIVE_BITMAP(motion_track_button)});
+		group("vector", panel.visual_vector_images, panel.visual_vector_modes,
+			  std::array{AEGISUB_NATIVE_BITMAP(visual_vector_clip_drag), AEGISUB_NATIVE_BITMAP(visual_vector_clip_line), AEGISUB_NATIVE_BITMAP(visual_vector_clip_bicubic), AEGISUB_NATIVE_BITMAP(visual_vector_clip_convert), AEGISUB_NATIVE_BITMAP(visual_vector_clip_insert), AEGISUB_NATIVE_BITMAP(visual_vector_clip_remove), AEGISUB_NATIVE_BITMAP(visual_vector_clip_freehand), AEGISUB_NATIVE_BITMAP(visual_vector_clip_freehand_smooth), AEGISUB_NATIVE_BITMAP(visual_vector_clip_move)});
+		group("measure", panel.visual_measure_images, std::array<GuiControl *, 9>{panel.visual_measure_modes[0], panel.visual_measure_modes[1], panel.visual_measure_actions[0], panel.visual_measure_actions[1], panel.visual_measure_actions[2], panel.visual_measure_actions[3], panel.visual_measure_actions[4], panel.visual_measure_actions[5], panel.visual_measure_actions[6]},
+			  std::array{AEGISUB_NATIVE_BITMAP(visual_vector_clip_line), AEGISUB_NATIVE_BITMAP(visual_vector_clip_drag), AEGISUB_NATIVE_BITMAP(delete_button), AEGISUB_NATIVE_BITMAP(undo_button), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(button_audio_commit), AEGISUB_NATIVE_BITMAP(delete_button)});
+		output << "]}";
+	}
 	void ToolbarSnapshot(std::ostream& output) {
 		static const std::array expected_bitmaps{
 			AEGISUB_NATIVE_BITMAP(new_toolbutton), AEGISUB_NATIVE_BITMAP(open_toolbutton), AEGISUB_NATIVE_BITMAP(save_toolbutton),
@@ -2689,6 +2849,8 @@ class Fixture final : public INativeControllerListener {
 				   << R"(,"text":)" << Json(visible ? Narrow(tooltip->GetText()) : "") << R"(,"title":)" << Json(visible ? Narrow(popup->GetText()) : "")
 				   << R"(,"width":)" << size.x.value << R"(,"height":)" << size.y.value << "}}";
 		}
+		if (std::filesystem::exists("video-toolbar-mode.txt"))
+			VideoToolbarSnapshot(output);
 		if (std::filesystem::exists("toolbar-mode.txt")) {
 			ToolbarSnapshot(output);
 			output << R"(,"toolbar_blank":{)";
@@ -2781,6 +2943,39 @@ class Fixture final : public INativeControllerListener {
 				output << ',';
 			comma = true;
 			Target(output, name.c_str(), owner, control);
+		}
+		if (std::filesystem::exists("video-toolbar-mode.txt")) {
+			auto const& panel = workspace->Video().DebugPanelView();
+			auto targets = [&](char const *group, auto const& buttons) {
+				for (std::size_t i = 0; i < buttons.size(); ++i) {
+					if (comma) output << ',';
+					comma = true;
+					Target(output, (std::string("videoToolbarIcon") + group + std::to_string(i)).c_str(), workspace->Video().GetWindow(), buttons[i]);
+				}
+			};
+			targets("visual", std::array<GuiControl *, 12>{panel.visual_tools[0], panel.visual_tools[1], panel.visual_tools[2], panel.visual_tools[3], panel.visual_tools[4], panel.visual_tools[5], panel.visual_move, panel.visual_normalize[0], panel.visual_normalize[1], panel.visual_tools[6], panel.visual_tools[7], panel.visual_tools[8]});
+			targets("video", std::array<GuiControl *, 5>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles});
+			targets("geometry", std::array{panel.geometry_linking});
+			targets("motion", std::array{panel.motion_track});
+			targets("vector", panel.visual_vector_modes);
+			targets("measure", std::array<GuiControl *, 9>{panel.visual_measure_modes[0], panel.visual_measure_modes[1], panel.visual_measure_actions[0], panel.visual_measure_actions[1], panel.visual_measure_actions[2], panel.visual_measure_actions[3], panel.visual_measure_actions[4], panel.visual_measure_actions[5], panel.visual_measure_actions[6]});
+			for (auto *control = static_cast<GuiControl *>(panel.visual_tools[0]); control; control = control->GetParent()) {
+				if (auto *rail = dynamic_cast<GuiScrollContainer *>(control)) {
+					if (comma) output << ',';
+					comma = true;
+					Target(output, "videoToolbarRailViewport", workspace->Video().GetWindow(), rail->GetControlTemplateObject()->GetContainerComposition());
+					break;
+				}
+			}
+			for (std::size_t i = 0; i < panel.visual_measure_modes.size(); ++i) {
+				auto *button = panel.visual_measure_modes[i];
+				if (button->GetBoundsComposition()->GetEventuallyVisible()) {
+					if (comma)
+						output << ',';
+					comma = true;
+					Target(output, ("videoToolbarMeasureMode" + std::to_string(i)).c_str(), workspace->Video().GetWindow(), button);
+				}
+			}
 		}
 		if (std::filesystem::exists("audio-seconds-mode.txt")) {
 			for (auto const& [name, control] : AudioSecondsMenuControls()) {
@@ -4005,7 +4200,9 @@ class Fixture final : public INativeControllerListener {
 		owner.SetText(L"Automation preferences owner");
 		const bool grid_color_mode = std::filesystem::exists("grid-color-mode.txt");
 		const int fixture_offset = grid_color_mode ? 140 : 0;
-		owner.SetClientSize(Size(1360, grid_color_mode ? 1040 : std::filesystem::exists("external-changes-mode.txt") ? 950 : 900));
+		owner.SetClientSize(Size(1360, grid_color_mode ? 1040 : std::filesystem::exists("video-toolbar-mode.txt")  ? 980
+															: std::filesystem::exists("external-changes-mode.txt") ? 950
+																												   : 900));
 		if ((std::filesystem::exists("hotkeys-mode.txt") || std::filesystem::exists("commands-bar-mode.txt") || std::filesystem::exists("translation-preferences-mode.txt") || std::filesystem::exists("fast-jump-mode.txt") || std::filesystem::exists("character-counter-mode.txt") || std::filesystem::exists("script-resolution-mode.txt")))
 			hotkeys = LoadEditorHotkeys("profile/user/hotkey.json", *config::opt);
 		else
@@ -4160,7 +4357,7 @@ class Fixture final : public INativeControllerListener {
 		document_connections.emplace_back(document.AddTextSelectionChangedListener([this] { ++text_selection_events; }));
 		auto *workspace_bounds = dynamic_cast<GuiBoundsComposition *>(owner.GetContainerComposition()->Children()[0]);
 		Require(workspace_bounds, "Workspace did not publish its root bounds");
-		workspace_bounds->SetAlignmentToParent(Margin(0, 0, 0, 90));
+		workspace_bounds->SetAlignmentToParent(Margin(0, 0, 0, std::filesystem::exists("video-toolbar-mode.txt") ? 180 : 90));
 		int x = 10;
 		for (auto name : {"open", "load", "finish"}) {
 			auto *button = new GuiButton(theme::ThemeName::Button);
@@ -4360,6 +4557,24 @@ class Fixture final : public INativeControllerListener {
 			}
 		}
 
+		if (std::filesystem::exists("video-toolbar-mode.txt")) {
+			int index = 0;
+			for (auto const& [name, action] : std::vector<std::pair<char const *, std::function<void()>>>{
+					 {"videoToolbarOpen", [this] { workspace->Video().Open("?dummy:24:240:640:480:0:0:0:", "Dummy"); workspace->SetDisplayMode(true, false); }},
+					 {"videoToolbarDrag", [this] { workspace->Video().SetVisualTool(VideoVisualTool::Drag); }},
+					 {"videoToolbarVector", [this] { workspace->Video().SetVisualTool(VideoVisualTool::VectorClip); }},
+					 {"videoToolbarMeasure", [this] { workspace->Video().SetVisualTool(VideoVisualTool::Measure); }},
+					 {"videoToolbarScale", [this] { workspace->Video().SetVisualTool(VideoVisualTool::Scale); }},
+					 {"videoToolbarMove", [this] { workspace->Video().ToggleVisualMove(); }},
+					 {"videoToolbarDetach", [this] { workspace->SetVideoDetached(!workspace->IsVideoDetached()); }}}) {
+				auto *button = new GuiButton(theme::ThemeName::Button);
+				button->SetText(Wide(name));
+				button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(10 + index++ * 165, 920), Size(160, 32)));
+				owner.GetContainerComposition()->AddChild(button->GetBoundsComposition());
+				commands[name] = button;
+				button->Clicked.AttachLambda([action](auto *, auto&) { action(); });
+			}
+		}
 		if (std::filesystem::exists("external-changes-mode.txt")) {
 			int action_x = 10;
 			for (auto const& [name, action] : std::vector<std::pair<char const *, std::function<void()>>>{

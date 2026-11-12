@@ -99,6 +99,28 @@ WorkspaceLayout::WorkspaceLayout() {
 	auto *editor_bounds = editorMount->GetBoundsComposition();
 	auto editor_minimum = editor_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
 	disconnect.emplace_back([editor_bounds, editor_minimum] { editor_bounds->CachedMinSizeChanged.Detach(editor_minimum); });
+	auto *rail_scroll_bounds = videoVisualScroll->GetBoundsComposition();
+	auto *rail_viewport = videoVisualScroll->TypedControlTemplateObject(true)->GetContainerComposition();
+	for (auto *composition : {static_cast<GuiGraphicsComposition *>(videoVisualRails), static_cast<GuiGraphicsComposition *>(rail_scroll_bounds), rail_viewport}) {
+		auto bounds = composition->CachedBoundsChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
+		disconnect.emplace_back([composition, bounds] { composition->CachedBoundsChanged.Detach(bounds); });
+		auto minimum = composition->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
+		disconnect.emplace_back([composition, minimum] { composition->CachedMinSizeChanged.Detach(minimum); });
+	}
+	auto *rail_scrollbar = videoVisualScroll->GetVerticalScroll();
+	if (!rail_scrollbar)
+		throw vl::Error(L"Visual tool rails require a vertical scrollbar.");
+	auto scrollbar_visibility = rail_scrollbar->VisibleChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
+	disconnect.emplace_back([rail_scrollbar, scrollbar_visibility] { rail_scrollbar->VisibleChanged.Detach(scrollbar_visibility); });
+	auto scrollbar_small_move = rail_scrollbar->SmallMoveChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
+	disconnect.emplace_back([rail_scrollbar, scrollbar_small_move] { rail_scrollbar->SmallMoveChanged.Detach(scrollbar_small_move); });
+	auto *scrollbar_bounds = rail_scrollbar->GetBoundsComposition();
+	auto scrollbar_minimum = scrollbar_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
+	disconnect.emplace_back([scrollbar_bounds, scrollbar_minimum] { scrollbar_bounds->CachedMinSizeChanged.Detach(scrollbar_minimum); });
+	UpdateVideoToolsMinimum();
+	auto *video_bounds = videoContent->GetBoundsComposition();
+	auto video_minimum = video_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
+	disconnect.emplace_back([video_bounds, video_minimum] { video_bounds->CachedMinSizeChanged.Detach(video_minimum); });
 }
 
 VideoPanelView WorkspaceLayout::GetVideoPanelView() const {
@@ -406,15 +428,46 @@ vl::vint WorkspaceLayout::GetEditorMinimumHeight() const {
 	return std::max(EditorMinHeight + editor_extra_height, editorMount->GetBoundsComposition()->GetCachedMinSize().y);
 }
 
+void WorkspaceLayout::UpdateVideoToolsMinimum() {
+	if (updating_video_tools_minimum)
+		return;
+	updating_video_tools_minimum = true;
+	auto *bounds = videoVisualScroll->GetBoundsComposition();
+	auto const content = videoVisualRails->GetCachedMinSize();
+	auto const allocation = bounds->GetCachedBounds().GetSize();
+	auto const viewport = videoVisualScroll->GetViewSize();
+	if (viewport.y > 0)
+		videoVisualScroll->SetExtendToFullHeight(content.y <= viewport.y);
+	auto *scrollbar = videoVisualScroll->GetVerticalScroll();
+	auto chrome_width = viewport.x > 0 ? std::max(vl::vint{0}, allocation.x - viewport.x) : vl::vint{0};
+	auto const chrome_height = viewport.y > 0 ? std::max(vl::vint{0}, allocation.y - viewport.y) : vl::vint{0};
+	if (!scrollbar->GetVisible() || allocation.x <= 0 || viewport.x <= 0)
+		chrome_width += scrollbar->GetBoundsComposition()->GetCachedMinSize().x;
+	auto const button_height = std::max({videoVisualNone->GetBoundsComposition()->GetCachedMinSize().y,
+										 videoVisualMove->GetBoundsComposition()->GetCachedMinSize().y,
+										 videoVisualVectorLine->GetBoundsComposition()->GetCachedMinSize().y,
+										 videoVisualMeasureSegment->GetBoundsComposition()->GetCachedMinSize().y});
+	auto const minimum = Size(content.x + chrome_width, button_height + 2 * scrollbar->GetSmallMove() + chrome_height);
+	if (bounds->GetPreferredMinSize() != minimum)
+		bounds->SetPreferredMinSize(minimum);
+	updating_video_tools_minimum = false;
+}
+
+Size WorkspaceLayout::GetVideoMinimumSize() const {
+	auto const controls = videoContent->GetBoundsComposition()->GetCachedMinSize();
+	auto const secondary_height = secondaryDisplay->GetVisible() ? secondaryStrip->GetBoundsComposition()->GetCachedMinSize().y : vl::vint{0};
+	return Size(std::max(VideoMinWidth, controls.x), std::max(VideoMinHeight + secondary_height, controls.y));
+}
+
 void WorkspaceLayout::ClampSizes() {
 	if (adjusting)
 		return;
 	adjusting = true;
 	auto const editor_min = GetEditorMinimumHeight();
+	auto const video_min = GetVideoMinimumSize();
 	auto height = workTable->GetCachedBounds().Height();
 	if (height > 0) {
-		auto const secondary_height = secondaryDisplay->GetVisible() ? secondaryStrip->GetBoundsComposition()->GetCachedMinSize().y : vl::vint{0};
-		auto minimum = std::max(video_visible ? VideoMinHeight + secondary_height : vl::vint{0},
+		auto minimum = std::max(video_visible ? video_min.y : vl::vint{0},
 								editor_min + (audio_visible ? AudioMinHeight + SplitterSize : 0));
 		auto const preferred = video_visible || audio_visible ? media_height : subtitles_height;
 		auto const requested = preferred + (automatic_editor_height ? editor_extra_height : 0);
@@ -429,8 +482,8 @@ void WorkspaceLayout::ClampSizes() {
 	}
 	auto width = mediaTable->GetCachedBounds().Width();
 	if (video_visible && width > 0) {
-		auto video = std::clamp(video_width, VideoMinWidth,
-								std::max(VideoMinWidth, width - SplitterSize - EditorMinWidth));
+		auto video = std::clamp(video_width, video_min.x,
+								std::max(video_min.x, width - SplitterSize - EditorMinWidth));
 		mediaTable->SetColumnOption(0, GuiCellOption::AbsoluteOption(video));
 	}
 	applied_upper_height = workTable->GetRowOption(0).absolute;
@@ -475,13 +528,12 @@ void WorkspaceLayout::SetEditorPreferredHeight(vl::vint height) {
 }
 
 Size WorkspaceLayout::GetRequestedVideoPaneSize(Size viewport) const {
-	auto const controls = videoContent->GetBoundsComposition()->GetCachedMinSize();
+	auto const minimum = GetVideoMinimumSize();
 	auto const pane = videoContent->GetBoundsComposition()->GetCachedBounds().GetSize();
 	auto const view = video_viewport->GetViewSize();
 	auto const padding = Size(pane.x - view.x, pane.y - view.y);
-	auto const secondary_height = secondaryDisplay->GetVisible() ? secondaryStrip->GetBoundsComposition()->GetCachedMinSize().y : vl::vint{0};
-	return Size(std::max({VideoMinWidth, controls.x, viewport.x + padding.x + 1}),
-				std::max({VideoMinHeight + secondary_height, controls.y, viewport.y + padding.y + 1}));
+	return Size(std::max(minimum.x, viewport.x + padding.x + 1),
+				std::max(minimum.y, viewport.y + padding.y + 1));
 }
 
 Size WorkspaceLayout::GetRequestedWorkspaceSize(Size viewport) const {

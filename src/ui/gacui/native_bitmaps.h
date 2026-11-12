@@ -12,6 +12,9 @@ struct NativeBitmapFrames {
 	std::size_t length[5];
 };
 
+[[nodiscard]] vl::vint ToolbarIconSize();
+void ApplyToolbarBitmap(vl::presentation::controls::GuiControl& button, vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames);
+
 void SetBitmapImage(vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames, vl::vint logical_width);
 
 // Replace a themed control's text with a resource pack bitmap that fills it,

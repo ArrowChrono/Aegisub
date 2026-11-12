@@ -215,7 +215,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 		panel.display->SetFocusableComposition(display);
 		auto const images = std::array{AEGISUB_NATIVE_BITMAP(button_play), AEGISUB_NATIVE_BITMAP(button_playline), AEGISUB_NATIVE_BITMAP(button_pause), AEGISUB_NATIVE_BITMAP(toggle_video_autoscroll), AEGISUB_NATIVE_BITMAP(toggle_video_secondary_subtitles)};
 		for (std::size_t i = 0; i < images.size(); ++i)
-			SetBitmapImage(*panel.images[i], images[i], 16);
+			RegisterToolbarBitmap(*std::array<GuiControl *, 5>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles}[i], *panel.images[i], images[i]);
 		for (auto *control : std::array<GuiControl *, 10>{panel.play, panel.play_line, panel.stop, panel.autoscroll, panel.secondary_subtitles, panel.seek, panel.frame_number, panel.frame_time, panel.relative_time, panel.zoom})
 			InstallTooltip(control, control->GetTooltipControl());
 		auto const visual_images = std::array{AEGISUB_NATIVE_BITMAP(visual_standard), AEGISUB_NATIVE_BITMAP(visual_move), AEGISUB_NATIVE_BITMAP(visual_clip), AEGISUB_NATIVE_BITMAP(visual_rotatez), AEGISUB_NATIVE_BITMAP(visual_rotatexy), AEGISUB_NATIVE_BITMAP(visual_scale), AEGISUB_NATIVE_BITMAP(visual_move_conv_move), AEGISUB_NATIVE_BITMAP(visual_scale_x_100), AEGISUB_NATIVE_BITMAP(visual_scale_y_100), AEGISUB_NATIVE_BITMAP(visual_shear), AEGISUB_NATIVE_BITMAP(visual_vector_clip), AEGISUB_NATIVE_BITMAP(visual_measure)};
@@ -224,7 +224,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 											   panel.visual_tools[3], panel.visual_tools[4], panel.visual_tools[5],
 											   panel.visual_move, panel.visual_normalize[0], panel.visual_normalize[1], panel.visual_tools[6], panel.visual_tools[7], panel.visual_tools[8]};
 		for (std::size_t i = 0; i < visual_images.size(); ++i) {
-			SetBitmapImage(*panel.visual_images[i], visual_images[i], 16);
+			RegisterToolbarBitmap(*visual_buttons[i], *panel.visual_images[i], visual_images[i]);
 			panel.visual_labels[i]->SetText(ToGac(visual_text[i]));
 			auto button = visual_buttons[i];
 			InstallTooltip(button, button->GetTooltipControl());
@@ -247,7 +247,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			});
 		}
 		if (panel.geometry_linking) {
-			SetBitmapImage(*panel.geometry_linking_image, AEGISUB_NATIVE_BITMAP(toggle_audio_link), 16);
+			RegisterToolbarBitmap(*panel.geometry_linking, *panel.geometry_linking_image, AEGISUB_NATIVE_BITMAP(toggle_audio_link));
 			panel.geometry_linking_label->SetText(Tr("Geometry Linking"));
 			InstallTooltip(panel.geometry_linking, panel.geometry_linking->GetTooltipControl());
 			windows::SetWindowsUIAutomationLabel(panel.geometry_linking, panel.geometry_linking_label);
@@ -256,7 +256,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			});
 		}
 		if (panel.motion_track) {
-			SetBitmapImage(*panel.motion_track_image, AEGISUB_NATIVE_BITMAP(motion_track_button), 16);
+			RegisterToolbarBitmap(*panel.motion_track, *panel.motion_track_image, AEGISUB_NATIVE_BITMAP(motion_track_button));
 			panel.motion_track_label->SetText(Tr("Motion Track"));
 			InstallTooltip(panel.motion_track, panel.motion_track->GetTooltipControl());
 			windows::SetWindowsUIAutomationLabel(panel.motion_track, panel.motion_track_label);
@@ -276,7 +276,7 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			_("Removes a control point"), _("Draws a freehand shape"), _("Draws a smoothed freehand shape"),
 			_("Appends a move point")};
 		for (std::size_t i = 0; i < vector_images.size(); ++i) {
-			SetBitmapImage(*panel.visual_vector_images[i], vector_images[i], 16);
+			RegisterToolbarBitmap(*panel.visual_vector_modes[i], *panel.visual_vector_images[i], vector_images[i]);
 			panel.visual_vector_labels[i]->SetText(ToGac(vector_text[i]));
 			auto *button = panel.visual_vector_modes[i];
 			InstallTooltip(button, button->GetTooltipControl());
@@ -300,9 +300,9 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 			_("Allow position and scale changes, but restrict Perspective to fax and frz"),
 			_("Apply Perspective tags"), _("Discard the target quadrilateral")};
 		for (std::size_t i = 0; i < measure_images.size(); ++i) {
-			SetBitmapImage(*panel.visual_measure_images[i], measure_images[i], 16);
 			panel.visual_measure_labels[i]->SetText(ToGac(measure_text[i]));
 			auto *button = i < panel.visual_measure_modes.size() ? panel.visual_measure_modes[i] : panel.visual_measure_actions[i - panel.visual_measure_modes.size()];
+			RegisterToolbarBitmap(*button, *panel.visual_measure_images[i], measure_images[i]);
 			InstallTooltip(button, button->GetTooltipControl());
 			windows::SetWindowsUIAutomationLabel(button, panel.visual_measure_labels[i]);
 			Listen(button->Clicked, [this, i](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -463,6 +463,8 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	}
 	if (panel.display) {
 		Listen(display->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshDetachedZoom(); if (visual_tools) visual_tools->InvalidateViewport(); });
+		RefreshToolbarOptions();
+		toolbar_icon_size_connection = OPT_SUB("App/Toolbar Icon Size", &VideoWindow::RefreshToolbarOptions, this);
 		RefreshAutoscroll();
 		autoscroll_connection = OPT_SUB("Video/Subtitle Sync", &VideoWindow::RefreshAutoscroll, this);
 		Listen(panel.autoscroll->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -643,7 +645,45 @@ VideoWindow::VideoWindow(GuiWindow& window, std::shared_ptr<agi::FileDialogServi
 	Refresh(session->Snapshot());
 }
 
+void VideoWindow::RegisterToolbarBitmap(GuiControl& button, elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames) {
+	auto *button_bounds = button.GetBoundsComposition();
+	auto *image_bounds = dynamic_cast<GuiBoundsComposition *>(image.GetOwnerComposition());
+	if (!image_bounds)
+		throw std::logic_error("Video toolbar bitmap must be owned by a bounds composition");
+	if (image_bounds == button.GetContainerComposition()) {
+		vl::Ptr<elements::GuiImageFrameElement> retained(&image);
+		image_bounds->SetOwnedElement(nullptr);
+		image_bounds = new GuiBoundsComposition;
+		image_bounds->SetOwnedElement(retained);
+		button_bounds->AddChild(image_bounds);
+	}
+	else if (image_bounds->GetParent() != button_bounds) {
+		image_bounds->GetParent()->RemoveChild(image_bounds);
+		button_bounds->AddChild(image_bounds);
+	}
+	image_bounds->SetAlignmentToParent(Margin(4, 4, 4, 4));
+	image_bounds->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+	button_bounds->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+	toolbar_bitmaps.push_back({.button = &button, .image = &image, .frames = frames});
+	ApplyToolbarBitmap(button, image, frames);
+}
+
+void VideoWindow::UpdateToolbarBitmap(elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames) {
+	auto const entry = std::ranges::find_if(toolbar_bitmaps, [&image](auto const& bitmap) { return bitmap.image == &image; });
+	if (entry == toolbar_bitmaps.end())
+		throw std::logic_error("Unregistered video toolbar bitmap");
+	entry->frames = frames;
+	ApplyToolbarBitmap(*entry->button, image, frames);
+}
+
+void VideoWindow::RefreshToolbarOptions() {
+	for (auto const& bitmap : toolbar_bitmaps)
+		ApplyToolbarBitmap(*bitmap.button, *bitmap.image, bitmap.frames);
+	container.GetBoundsComposition()->ForceCalculateSizeImmediately();
+}
+
 VideoWindow::~VideoWindow() {
+	toolbar_icon_size_connection.Disconnect();
 	ClearSeekFocus();
 	motion_track_activation.Deactivate();
 	RunAction([this] { FinishVisualInteraction(); });

@@ -27,6 +27,7 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	bool video_visible = true;
 	bool audio_visible = true;
 	bool adjusting = false;
+	bool updating_video_tools_minimum = false;
 	vl::vint video_width = 400;
 	vl::vint audio_height = 210;
 	vl::vint media_height = 480;
@@ -39,7 +40,9 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	std::vector<std::function<void()>> disconnect;
 
 	void ClampSizes();
+	void UpdateVideoToolsMinimum();
 	[[nodiscard]] vl::vint GetEditorMinimumHeight() const;
+	[[nodiscard]] vl::presentation::Size GetVideoMinimumSize() const;
 
 	public:
 	WorkspaceLayout();

@@ -1113,7 +1113,7 @@ void VideoVisualTools::RefreshToolbar() {
 		button->SetVisible(mode == VideoVisualTool::Drag);
 		bool const has_move = controller && controller->ActiveLineHasMove();
 		if (button->GetSelected() != has_move)
-			SetBitmapImage(*video.panel.visual_images[6], has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move), 16);
+			video.UpdateToolbarBitmap(*video.panel.visual_images[6], has_move ? AEGISUB_NATIVE_BITMAP(visual_move_conv_pos) : AEGISUB_NATIVE_BITMAP(visual_move_conv_move));
 		button->SetEnabled(mode == VideoVisualTool::Drag && controller && controller->ActiveLine().has_value() && video.Snapshot().subtitles_ready && CanEdit() && !presentation.IsActive() && presentation.Matches(displayed));
 		button->SetSelected(has_move);
 	}

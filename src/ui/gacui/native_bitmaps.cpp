@@ -1,4 +1,5 @@
 #include "native_bitmaps.h"
+#include "options.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -7,6 +8,8 @@
 
 #include <algorithm>
 #include <map>
+#include <cstdint>
+#include <limits>
 
 namespace aegisub::gacui {
 namespace {
@@ -48,6 +51,18 @@ vl::Ptr<INativeImage> DecodeFrame(NativeBitmapFrames const& frames, vl::vint dev
 void SetBitmapImage(vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames, vl::vint logical_width) {
 	auto const device_width = std::max<vl::vint>(1, static_cast<vl::vint>(logical_width * static_cast<double>(::GetDpiForSystem()) / 96.0));
 	image.SetImage(DecodeFrame(frames, device_width));
+}
+
+vl::vint ToolbarIconSize() {
+	return static_cast<vl::vint>(std::clamp<std::int64_t>((config::opt ? OPT_GET("App/Toolbar Icon Size")->GetInt() : 16), 0, std::numeric_limits<int>::max()));
+}
+
+void ApplyToolbarBitmap(GuiControl& button, GuiImageFrameElement& image, NativeBitmapFrames const& frames) {
+	auto const icon_size = ToolbarIconSize();
+	auto const button_size = icon_size + 8;
+	button.GetBoundsComposition()->SetPreferredMinSize(vl::presentation::Size(button_size, button_size));
+	image.GetOwnerComposition()->SetVisible(icon_size > 0);
+	SetBitmapImage(image, frames, icon_size);
 }
 
 void SetControlBitmap(GuiControl& control, NativeBitmapFrames const& frames, vl::vint inset) {

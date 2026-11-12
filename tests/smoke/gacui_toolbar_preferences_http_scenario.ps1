@@ -51,6 +51,18 @@ function Toolbar-Unchanged($s,[string]$Owner,$Playing=$null) {
     if((Toolbar-Owner $s) -cne $Owner) {throw 'Toolbar operation changed committed ASS/styles/attachments/history/revision/timing/draft/caret/grid selection/media.'}
     if($null -ne $Playing -and (!$s.audio_playback.playing -or $s.audio_playback.id -ne $Playing.id -or $s.audio_playback.first -ne $Playing.first -or $s.audio_playback.end -ne $Playing.end -or $s.audio_playback.current -lt $Playing.current)) {throw 'Toolbar preference stopped/restarted/retimed active audio playback.'}
 }
+function Toolbar-ResizeUnchanged($s,[string]$Owner,$Baseline,$Playing) {
+    if($s.grid.columns.Count -ne 8 -or $Baseline.grid.columns.Count -ne 8 -or ($s.grid.columns[0..6] -join ',') -cne ($Baseline.grid.columns[0..6] -join ',')) {throw 'Resizing changed a non-text grid column instead of preserving the seven content-sized columns.'}
+    $viewportWidth=$s.grid.viewport_bounds[2]-$s.grid.viewport_bounds[0]
+    $baselineWidth=$Baseline.grid.viewport_bounds[2]-$Baseline.grid.viewport_bounds[0]
+    $expectedTextWidth=$Baseline.grid.columns[7]+$viewportWidth-$baselineWidth
+    if($viewportWidth -le 0 -or $baselineWidth -le 0 -or $expectedTextWidth -le 0 -or $s.grid.columns[7] -ne $expectedTextWidth) {throw 'The text column did not absorb the exact observed grid viewport width change.'}
+    $expected=$Owner | ConvertFrom-Json
+    $expectedOwner=$expected.owner | ConvertFrom-Json
+    $expectedOwner.columns[7]=$expectedTextWidth
+    $expected.owner=$expectedOwner | ConvertTo-Json -Depth 30 -Compress
+    Toolbar-Unchanged $s ($expected | ConvertTo-Json -Depth 35 -Compress) $Playing
+}
 function Toolbar-Geometry($s,[int]$Size,[bool]$Show=$true) {
     $t=$s.toolbar
     $commands=@('subtitle/new','subtitle/open','subtitle/save','video/jump','video/zoom/in','video/zoom/out','video/jump/start','video/jump/end','time/snap/start_video','time/snap/end_video','subtitle/select/visible','time/snap/scene','time/frame/current','time/align','tool/style/manager','subtitle/properties','subtitle/attachment','tool/font_collector','am/meta','tool/assdraw','time/shift','tool/style/assistant','tool/translation_assistant','tool/resampleres','tool/time/postprocess','tool/time/kanji','subtitle/spellcheck','app/options','grid/tag/cycle_hiding')
@@ -348,6 +360,7 @@ function Run-Toolbar {
         $null=Toolbar-Page
     }
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}
+    $resizeBaseline=$s
     $wideRows=@($s.toolbar.items.geometry.bounds.y1 | Select-Object -Unique).Count
     $session.ResizeCommandsBarOwner(1100,960,[string]$s.targets.body.window_title)
     $s=Wait-State {
@@ -355,9 +368,10 @@ function Run-Toolbar {
         $height=$s.grid.viewport_bounds[3]-$s.grid.viewport_bounds[1]
         return $s.logical_client_size[0] -eq 1100 -and @($s.toolbar.items.geometry.bounds.y1 | Select-Object -Unique).Count -gt $wideRows -and $height -gt 0 -and ($height -ge $s.grid.total -or $s.grid.page -eq $height)
     }
-    Toolbar-Geometry $s 64; Toolbar-Unchanged $s $owner $playing
-    $s=CommandsBar-Capture 'ToolbarNarrowResizeWrapsButtonsAndSeparators' 'body'; Toolbar-Case 'ToolbarNarrowResizeWrapsButtonsAndSeparators' $s
+    Toolbar-Geometry $s 64; Toolbar-ResizeUnchanged $s $owner $resizeBaseline $playing
+    $s=CommandsBar-Capture 'ToolbarNarrowResizeWrapsButtonsAndSeparators' 'body'; Toolbar-ResizeUnchanged $s $owner $resizeBaseline $playing; Toolbar-Case 'ToolbarNarrowResizeWrapsButtonsAndSeparators' $s
     $narrowHeight=$s.toolbar.cell.bounds.y2-$s.toolbar.cell.bounds.y1
+    $narrowColumnPublication=$s.grid.column_layout_publications
     $session.ResizeCommandsBarOwner(1360,960,[string]$s.targets.body.window_title)
     $s=Wait-State {
         param($s)
@@ -368,10 +382,14 @@ function Run-Toolbar {
             $viewportReady=$count -gt 0 -and ($s.grid.ids -join ',') -ceq ($s.grid.document_ids -join ',') -and
                 @($s.grid.rows).Count -eq $count -and ($s.grid.rows.row -join ',') -ceq ((0..($count-1)) -join ',')
         }
-        return $s.logical_client_size[0] -eq 1360 -and $s.logical_client_size[1] -eq 960 -and ($s.toolbar.cell.bounds.y2-$s.toolbar.cell.bounds.y1) -lt $narrowHeight -and $height -gt 0 -and $viewportReady
+        $columnsReady=$s.grid.column_layout_publications -gt $narrowColumnPublication -and
+            ($s.grid.columns -join ',') -ceq ($resizeBaseline.grid.columns -join ',') -and
+            ($s.grid.viewport_bounds[2]-$s.grid.viewport_bounds[0]) -eq ($resizeBaseline.grid.viewport_bounds[2]-$resizeBaseline.grid.viewport_bounds[0])
+        return $s.logical_client_size[0] -eq 1360 -and $s.logical_client_size[1] -eq 960 -and ($s.toolbar.cell.bounds.y2-$s.toolbar.cell.bounds.y1) -lt $narrowHeight -and $height -gt 0 -and $viewportReady -and $columnsReady
     }
-    Toolbar-Geometry $s 64; Toolbar-Unchanged $s $owner $playing
-    $s=CommandsBar-Capture 'ToolbarWideResizeRestoresMeasuredRowHeight' 'body'; Toolbar-Case 'ToolbarWideResizeRestoresMeasuredRowHeight' $s
+    if(($s.grid.viewport_bounds[2]-$s.grid.viewport_bounds[0]) -ne ($resizeBaseline.grid.viewport_bounds[2]-$resizeBaseline.grid.viewport_bounds[0])) {throw 'Restoring the owner width did not restore the original grid viewport width.'}
+    Toolbar-Geometry $s 64; Toolbar-ResizeUnchanged $s $owner $resizeBaseline $playing; Toolbar-Unchanged $s $owner $playing
+    $s=CommandsBar-Capture 'ToolbarWideResizeRestoresMeasuredRowHeight' 'body'; Toolbar-ResizeUnchanged $s $owner $resizeBaseline $playing; Toolbar-Unchanged $s $owner $playing; Toolbar-Case 'ToolbarWideResizeRestoresMeasuredRowHeight' $s
     if($s.focus.host_id -ne 0 -or $s.toolbar.focus.role -cne 'none' -or $s.toolbar.focus.visible) {throw 'Preferences hide focus path must start with independently observed cleared owner focus.'}
     $old=$s.targets.toolbar27
     $null=Toolbar-Page; $s=Toolbar-Apply $false 64
@@ -464,7 +482,7 @@ function Run-Toolbar {
     $draft=Toolbar-PrepareDraft; $s=$draft.state; $owner=$draft.owner; $playing=$draft.playing
     $null=Toolbar-Page; $null=Toolbar-Edit $false '48'
     $generation=(Wait-State {param($s) $s.open}).generation
-    $beforeReset=Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
+    $beforeReset=Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))) -EditorPalette
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and (Toolbar-Value $s 'toolbarIconSize') -ceq '48'}
     Toolbar-Options $s $true 24 -Disk
@@ -473,13 +491,13 @@ function Run-Toolbar {
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     Toolbar-Options $s $true 16 -Disk; Toolbar-Geometry $s 16
-    if((Toolbar-Value $s 'toolbarIconSize') -cne '16' -or (Toolbar-Value $s 'showToolbar') -cne 'true' -or (Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))) -cne $beforeReset) {throw 'Immediate reset failed to persist only approved defaults or refresh the toolbar form.'}
+    if((Toolbar-Value $s 'toolbarIconSize') -cne '16' -or (Toolbar-Value $s 'showToolbar') -cne 'true' -or (Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))) -EditorPalette) -cne $beforeReset) {throw 'Immediate reset failed to persist only approved defaults or refresh the toolbar form.'}
     Toolbar-Unchanged $s $owner $playing; Toolbar-Case 'ToolbarResetYesImmediatelyRestores16AndShown' $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Toolbar-Unchanged $s $owner $playing
     Click 'audioStop'; $null=Wait-State {param($s) !$s.audio_playback.playing}; Click 'discardDraft'; $s=Wait-State {param($s) !$s.draft}
     if(($s.events -join "`n") -cne ($script:toolbarEvents -join "`n") -or $s.modified -or $s.can_undo -or $s.can_redo) {throw 'Reset changed complete committed source or pristine history.'}
     $s=CommandsBar-Restart 'toolbar-restored16'; Toolbar-Options $s $true 16 -Disk; Toolbar-Geometry $s 16
-    if((Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))) -cne $beforeReset) {throw 'Reset/restart changed unrelated read-only persisted options.'}
+    if((Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))) -EditorPalette) -cne $beforeReset) {throw 'Reset/restart changed unrelated read-only persisted options.'}
     $s=CommandsBar-Capture 'ToolbarResetSurvivesCancelAndFreshRestart' 'body'; Toolbar-Case 'ToolbarResetSurvivesCancelAndFreshRestart' $s
     Toolbar-ConsumerFocusSupplement
     CommandsBar-Finish

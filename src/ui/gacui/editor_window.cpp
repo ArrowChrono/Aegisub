@@ -2507,17 +2507,13 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 	// Match wx's integer spinner contract; invalid external config is displayed
 	// safely without rewriting the user's stored value. Images retain the exact
 	// requested logical size, not just one of the resource pack's five widths.
-	auto const icon_size = static_cast<vl::vint>(std::clamp<std::int64_t>((config::opt ? OPT_GET("App/Toolbar Icon Size")->GetInt() : 16), 0, std::numeric_limits<int>::max()));
+	auto const icon_size = ToolbarIconSize();
 	auto const button_size = icon_size + 8;
 	auto const& commands = MainToolbarCommands();
 	for (std::size_t index = 0; index < main_toolbar_buttons.size(); ++index) {
 		auto *bounds = main_toolbar_buttons[index].second->GetBoundsComposition();
-		bounds->SetPreferredMinSize(Size(button_size, button_size));
 		bounds->GetParent()->SetPreferredMinSize(Size(button_size, button_size));
-		// Zero is a valid icon size, but there is no image area to draw. Keep
-		// the button target while avoiding a zero-destination Direct2D draw.
-		main_toolbar_images[index]->GetOwnerComposition()->SetVisible(icon_size > 0);
-		SetBitmapImage(*main_toolbar_images[index], commands[index].second, icon_size);
+		ApplyToolbarBitmap(*main_toolbar_buttons[index].second, *main_toolbar_images[index], commands[index].second);
 	}
 	// Separators participate in the same flow measurement as buttons, including
 	// wrapped rows after resize. Their original horizontal width is unchanged.

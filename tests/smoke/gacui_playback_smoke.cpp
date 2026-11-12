@@ -1165,16 +1165,81 @@ void PlaybackSmoke::DetachedVideoLifecycle() {
 	auto& owner = workspace->Video().GetWindow();
 	Require(&owner == secondary && owner.GetOpening() && owner.GetNativeWindow(), "Tiny detached rail has the wrong native owner");
 	std::ofstream geometry("playback-detached-rail.tsv");
-	geometry << "mode\tcontrol\tclient\tbounds\teffective_clip\tvisible\tenabled\n";
-	auto require_rail = [&](std::size_t mode) {
+	geometry << "mode\tcontrol\tclient\tbounds\teffective_clip\tvisible\tenabled\tselected\tactual_mode\n";
+	auto toolbar_scroll = [](GuiControl *control) {
+		for (auto *parent = control->GetParent(); parent; parent = parent->GetParent())
+			if (auto *scroll = dynamic_cast<GuiScrollContainer *>(parent))
+				return scroll;
+		return static_cast<GuiScrollContainer *>(nullptr);
+	};
+	auto local_bounds = [&](GuiControl *control) {
+		auto bounds = control->GetBoundsComposition()->GetGlobalBounds();
+		if (auto *scroll = toolbar_scroll(control)) {
+			auto const origin = scroll->GetContainerComposition()->GetGlobalBounds();
+			bounds = Rect(bounds.x1 - origin.x1, bounds.y1 - origin.y1, bounds.x2 - origin.x1, bounds.y2 - origin.y1);
+		}
+		return bounds;
+	};
+	auto const rail_deadline = Clock::now() + std::chrono::seconds(60);
+	auto reveal = [&](GuiControl *control) {
+		auto *scroll = toolbar_scroll(control);
+		Require(scroll, "Detached toolbar lacks its standard scroll owner");
+		for (int attempt = 0; attempt <= 64; ++attempt) {
+			Require(Clock::now() < rail_deadline, "Detached toolbar reveal exceeded its total deadline");
+			owner.ForceCalculateSizeImmediately();
+			smoke::FlushOwnedWindowTasks(owner, smoke::RequireIsolatedKeyDesktop, rail_deadline);
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			auto const viewport = scroll->GetContainerComposition()->GetParent()->GetGlobalBounds();
+			if (bounds.x1 >= viewport.x1 && bounds.x2 <= viewport.x2 && bounds.y1 >= viewport.y1 && bounds.y2 <= viewport.y2) {
+				auto const client = owner.GetClientSize();
+				Require(control->GetRelatedControlHost() == &owner && control->GetVisible() && control->GetBoundsComposition()->GetEventuallyVisible() &&
+							bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y,
+						"Revealed detached tool is outside its actual native owner");
+				for (auto *ancestor = control->GetBoundsComposition()->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
+					auto const area = ancestor->GetGlobalBounds();
+					auto const margin = ancestor->GetInternalMargin();
+					Require(ancestor->GetVisible() && bounds.x1 >= area.x1 + margin.left && bounds.y1 >= area.y1 + margin.top &&
+								bounds.x2 <= area.x2 - margin.right && bounds.y2 <= area.y2 - margin.bottom,
+							"Revealed detached tool is clipped by an actual ancestor");
+				}
+				return;
+			}
+			Require(attempt != 64 && bounds.Width() <= viewport.Width() && bounds.Height() <= viewport.Height(),
+					"Detached toolbar target cannot be completely revealed");
+			auto const before = scroll->GetViewPosition();
+			auto const transport = std::array<GuiControl *, 5>{panel.play, panel.play_line, panel.stop, panel.seek, panel.zoom};
+			std::array<Rect, 5> transport_bounds;
+			for (std::size_t index = 0; index < transport.size(); ++index)
+				transport_bounds[index] = transport[index]->GetBoundsComposition()->GetGlobalBounds();
+			auto const image_position = panel.image_scroll->GetViewPosition();
+			secondary_io.Run(vl::WString(L"!MouseMove:") + vl::itow((viewport.x1 + viewport.x2) / 2) + L"," + vl::itow((viewport.y1 + viewport.y2) / 2));
+			secondary_io.Run(bounds.y2 > viewport.y2 ? L"!MouseWheelDown:1" : L"!MouseWheelUp:1");
+			owner.ForceCalculateSizeImmediately();
+			Require(scroll->GetViewPosition() != before, "Native wheel did not move the owning toolbar scroll viewport");
+			for (std::size_t index = 0; index < transport.size(); ++index)
+				Require(transport[index]->GetBoundsComposition()->GetGlobalBounds() == transport_bounds[index], "Toolbar wheel moved the video transport allocation");
+			Require(panel.image_scroll->GetViewPosition() == image_position, "Toolbar wheel moved the video image viewport");
+			geometry << "wheel\t" << attempt << "\tview=" << viewport.x1 << ',' << viewport.y1 << ',' << viewport.x2 << ',' << viewport.y2
+					 << "\tbefore=" << before.x << ',' << before.y << "\tafter=" << scroll->GetViewPosition().x << ',' << scroll->GetViewPosition().y << '\n'
+					 << std::flush;
+		}
+	};
+	auto native_rail_click = [&](GuiControl *control) {
+		reveal(control);
+		native_click(secondary_io, control);
+	};
+	auto require_rail = [&](VideoVisualTool mode) {
+		owner.ForceCalculateSizeImmediately();
 		auto const client = owner.GetNativeWindow()->Convert(owner.GetNativeWindow()->GetClientSize());
 		auto const host_min = owner.GetGraphicsHost()->GetMainComposition()->GetCachedMinSize();
 		auto const content_min = panel.content->GetBoundsComposition()->GetCachedMinSize();
-		geometry << "minimum\t" << mode << "\thost=" << host_min.x << ',' << host_min.y << "\tcontent=" << content_min.x << ',' << content_min.y << '\n'
+		geometry << "minimum\t" << static_cast<int>(mode) << "\thost=" << host_min.x << ',' << host_min.y << "\tcontent=" << content_min.x << ',' << content_min.y << '\n'
 				 << std::flush;
 		std::string clipped;
 		auto contained = [&](char const *name, GuiControl *control) {
 			Require(control, "Tiny detached XML control is missing");
+			if (toolbar_scroll(control))
+				reveal(control);
 			auto *composition = control->GetBoundsComposition();
 			auto const bounds = composition->GetGlobalBounds();
 			auto clip = bounds;
@@ -1190,49 +1255,165 @@ void PlaybackSmoke::DetachedVideoLifecycle() {
 			clip.y1 = std::max(clip.y1, vl::vint{0});
 			clip.x2 = std::min(clip.x2, client.x);
 			clip.y2 = std::min(clip.y2, client.y);
-			geometry << mode << '\t' << name << '\t' << client.x << ',' << client.y << '\t'
+			auto *selectable = dynamic_cast<GuiSelectableButton *>(control);
+			geometry << static_cast<int>(mode) << '\t' << name << '\t' << client.x << ',' << client.y << '\t'
 					 << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\t'
 					 << clip.x1 << ',' << clip.y1 << ',' << clip.x2 << ',' << clip.y2 << '\t'
-					 << control->GetVisible() << '\t' << control->GetEnabled() << '\n'
+					 << control->GetVisible() << '\t' << control->GetEnabled() << '\t'
+					 << (selectable != nullptr && selectable->GetSelected())
+					 << '\t' << static_cast<int>(workspace->Video().GetVisualTool()) << '\n'
 					 << std::flush;
 			if (clipped.empty() && (control->GetRelatedControlHost() != &owner || !control->GetVisible() || !composition->GetEventuallyVisible() ||
 									bounds.Width() <= 0 || bounds.Height() <= 0 || clip != bounds))
 				clipped = name;
-			return bounds;
+			return local_bounds(control);
 		};
-		std::array<Rect, 3> main;
+		using RailButton = std::pair<char const *, GuiSelectableButton *>;
+		auto const rail = std::array<RailButton, 11>{
+			RailButton{"cross", panel.visual_tools[0]}, {"drag", panel.visual_tools[1]}, {"rotate-z", panel.visual_tools[3]}, {"rotate-xy", panel.visual_tools[4]}, {"scale", panel.visual_tools[5]}, {"rect-clip", panel.visual_tools[2]}, {"vector-clip", panel.visual_tools[7]}, {"shear", panel.visual_tools[6]}, {"measure", panel.visual_tools[8]}, {"motion-track", panel.motion_track}, {"geometry-linking", panel.geometry_linking}};
+		std::array<Rect, 11> main;
+		for (std::size_t index = 0; index < rail.size(); ++index)
+			main[index] = contained(rail[index].first, rail[index].second);
+		for (std::size_t index = 0; index < panel.visual_tools.size(); ++index)
+			Require(panel.visual_tools[index]->GetEnabled() && panel.visual_tools[index]->GetSelected() == (VideoVisualToolbarModes[index] == mode),
+					"Tiny detached main rail lost its enabled or selected state");
+		Require(panel.motion_track->GetEnabled() == workspace->Video().CanShowMotionTrack() &&
+					panel.motion_track->GetSelected() == (mode == VideoVisualTool::MotionTrack) &&
+					panel.geometry_linking->GetEnabled() == workspace->Video().CanToggleGeometryLinking() &&
+					panel.geometry_linking->GetSelected() == workspace->Video().GeometryLinkingEnabled(),
+				"Tiny detached Motion or Geometry control state differs from its command contract");
 		for (std::size_t index = 0; index < main.size(); ++index) {
-			main[index] = contained(index == 0 ? "none" : index == 1 ? "drag"
-																	 : "clip",
-									panel.visual_tools[index]);
-			Require(panel.visual_tools[index]->GetEnabled() && panel.visual_tools[index]->GetSelected() == (index == mode), "Tiny detached main rail lost its enabled or selected state");
+			auto const minimum = rail[index].second->GetBoundsComposition()->GetPreferredMinSize();
+			Require(main[index].x1 == main[0].x1 && main[index].x2 == main[0].x2 && main[index].Height() == main[0].Height() &&
+						main[index].Width() >= minimum.x && main[index].Height() >= minimum.y,
+					"Tiny detached main controls do not share their complete button allocation");
+			if (index != 0)
+				Require(main[index].y1 == main[index - 1].y2 + (index == 10 ? 8 : 2),
+						"Tiny detached main rail lost XML ordering, padding or its Geometry separator slot");
 		}
 		for (auto const& [name, control] : std::array<std::pair<char const *, GuiControl *>, 6>{
 				 std::pair{"play", panel.play}, {"play-line", panel.play_line}, {"stop", panel.stop}, {"seek", panel.seek}, {"zoom", panel.zoom}, {"viewport", panel.image_scroll}})
 			contained(name, control);
-		bool const drag = mode == 1;
-		Require(panel.visual_move && panel.visual_move->GetVisible() == drag, "Tiny detached Drag subtool visibility differs from mode");
-		auto const subtool = drag ? contained("move-position", panel.visual_move) : Rect();
+		auto const content = contained("video-content", panel.content);
+		Require(client.x >= host_min.x && client.y >= host_min.y && content.Width() >= content_min.x && content.Height() >= content_min.y,
+				"Tiny detached native host or complete content is smaller than its shared minimum");
+		auto const viewport = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
+		Require(panel.visual_vector_toolbar != nullptr && panel.visual_measure_toolbar != nullptr &&
+					panel.visual_vector_toolbar->GetVisible() == (mode == VideoVisualTool::VectorClip) &&
+					panel.visual_measure_toolbar->GetVisible() == (mode == VideoVisualTool::Measure),
+				"Tiny detached secondary tool columns do not follow the active mode");
+		auto *main_scroll = toolbar_scroll(panel.visual_tools[0]);
+		auto *vector_scroll = toolbar_scroll(panel.visual_vector_modes[0]);
+		auto *measure_scroll = toolbar_scroll(panel.visual_measure_modes[0]);
+		Require(main_scroll && main_scroll == vector_scroll && main_scroll == measure_scroll,
+				"Detached tool columns do not share one standard rail scroll owner");
+		auto const rail_outer = contained("rail-scroll", main_scroll);
+		auto const main_content = main_scroll->GetContainerComposition()->GetGlobalBounds();
+		auto const vector_column = local_bounds(panel.visual_vector_toolbar);
+		auto const measure_column = local_bounds(panel.visual_measure_toolbar);
+		Require(viewport.x1 == rail_outer.x2 + 2 && viewport.y1 == rail_outer.y1 && viewport.y2 == rail_outer.y2,
+				"Detached image viewport is not adjacent to the actual shared rail allocation");
+		Require(vector_column.x1 == main[0].x2 + 2 && measure_column.x1 == vector_column.x2 + 2 && measure_column.x2 == main_content.Width() &&
+					main[0].x1 == 0 && vector_column.y1 == main[0].y1 && measure_column.y1 == main[0].y1 && main[0].y1 == 0 &&
+					vector_column.y2 == main_content.Height() && measure_column.y2 == main_content.Height(),
+				"Detached shared rail lost its exact three-column content layout");
+		auto *body = main_scroll->GetContainerComposition();
+		auto const view = main_scroll->GetViewSize();
+		Require(main_content.Width() == view.x && main_content.Height() >= view.y && main.back().y2 <= main_content.Height() &&
+					!main_scroll->GetHorizontalScroll()->GetVisible(),
+				"Detached shared rail introduced horizontal clipping or lost its complete content allocation");
+		if (body->GetCachedMinSize().y <= view.y)
+			Require(main_content.Height() == view.y && main_scroll->GetViewPosition().y == 0 && !main_scroll->GetVerticalScroll()->GetVisible(),
+					"Naturally fitting detached toolbar did not preserve its unscrolled baseline");
+		bool const drag = mode == VideoVisualTool::Drag;
+		Require(panel.visual_move != nullptr && panel.visual_move->GetVisible() == drag, "Tiny detached Drag subtool visibility differs from mode");
+		auto const move_slot = local_bounds(panel.visual_move);
+		std::array<Rect, 2> normalize_slots;
+		for (std::size_t index = 0; index < panel.visual_normalize.size(); ++index) {
+			auto *button = panel.visual_normalize[index];
+			Require(button != nullptr && button->GetVisible() == (mode == VideoVisualTool::Scale), "Tiny detached normalize action visibility differs from Scale mode");
+			normalize_slots[index] = local_bounds(button);
+			if (mode == VideoVisualTool::Scale) {
+				contained(index == 0 ? "normalize-x" : "normalize-y", button);
+				Require(button->GetEnabled() == workspace->Video().CanNormalizeVisualScale(index == 0 ? visual_tool_scale_policy::Axis::X : visual_tool_scale_policy::Axis::Y),
+						"Tiny detached Scale action lost its command state");
+			}
+		}
+		if (drag)
+			contained("move-position", panel.visual_move);
+		auto const bottom_slots = std::array{move_slot, normalize_slots[0], normalize_slots[1]};
+		for (std::size_t index = 0; index < bottom_slots.size(); ++index) {
+			auto const bounds = bottom_slots[index];
+			geometry << "bottom-slot\t" << index << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\n'
+					 << std::flush;
+			Require(bounds.x1 == main[0].x1 && bounds.x2 == main[0].x2 && bounds.Height() == main[0].Height() &&
+						(index == 0 ? bounds.y1 >= main.back().y2 + 2 : bounds.y1 == bottom_slots[index - 1].y2 + 2),
+					"Tiny detached bottom action slots lost shared sizing, XML ordering or main rail separation");
+		}
+		Require(bottom_slots.back().y2 == main_content.Height(), "Tiny detached bottom action group is not anchored to the viewport bottom");
+		if (mode == VideoVisualTool::VectorClip) {
+			auto const order = std::array<std::size_t, 9>{0, 1, 8, 2, 3, 4, 5, 6, 7};
+			Rect previous;
+			for (std::size_t position = 0; position < order.size(); ++position) {
+				auto const index = order[position];
+				auto *button = panel.visual_vector_modes[index];
+				auto const bounds = contained(("vector-" + std::to_string(index)).c_str(), button);
+				auto const value = static_cast<aegisub::visual_vector_clip::Mode>(index);
+				Require(button->GetEnabled() == workspace->Video().CanSetVisualVectorClipMode(value) &&
+							button->GetSelected() == (workspace->Video().GetVisualVectorClipMode() == value) &&
+							bounds.x1 == vector_column.x1 && bounds.x2 == vector_column.x2 &&
+							(position == 0 ? bounds.y1 == vector_column.y1 : bounds.y1 == previous.y2 + (position == 4 || position == 7 ? 8 : 2)),
+						"Tiny detached Vector subtools lost command state or XML order and separators");
+				previous = bounds;
+			}
+		}
+		if (mode == VideoVisualTool::Measure) {
+			Rect previous;
+			for (std::size_t index = 0; index < panel.visual_measure_modes.size(); ++index) {
+				auto *button = panel.visual_measure_modes[index];
+				auto const bounds = contained(index == 0 ? "measure-segment" : "measure-perspective", button);
+				auto const value = static_cast<MeasureMode>(index);
+				Require(button->GetEnabled() == workspace->Video().CanSetMeasureMode(value) && button->GetSelected() == (workspace->Video().GetMeasureMode() == value) &&
+							bounds.x1 == measure_column.x1 && bounds.x2 == measure_column.x2 && bounds.y1 == (index == 0 ? measure_column.y1 + 6 : previous.y2 + 2),
+						"Tiny detached Measure modes lost command state or XML header separator");
+				previous = bounds;
+			}
+			for (std::size_t index = 0; index < panel.visual_measure_actions.size(); ++index) {
+				auto *button = panel.visual_measure_actions[index];
+				bool const visible = (index == 0) == (workspace->Video().GetMeasureMode() == MeasureMode::Segment);
+				Require(button != nullptr && button->GetVisible() == visible, "Tiny detached Measure action visibility differs from its submode");
+				if (visible) {
+					auto const bounds = contained(("measure-action-" + std::to_string(index)).c_str(), button);
+					auto const action = static_cast<MeasureAction>(index);
+					Require(button->GetEnabled() == workspace->Video().CanMeasureAction(action) && button->GetSelected() == workspace->Video().MeasureActionChecked(action) &&
+								bounds.x1 == measure_column.x1 && bounds.x2 == measure_column.x2 && bounds.y1 >= previous.y2 + (index == 0 ? 8 : 2),
+							"Tiny detached Measure actions lost command state or their separate action group");
+					previous = bounds;
+				}
+			}
+		}
 		Require(static_cast<bool>(geometry), "Could not retain tiny detached rail geometry");
 		Require(clipped.empty(), "Tiny detached control is not fully visible through its actual ancestor/native-client clip: " + clipped);
-		Require(main[0].x1 == main[1].x1 && main[1].x1 == main[2].x1 && main[0].x2 == main[1].x2 && main[1].x2 == main[2].x2 &&
-					main[1].y1 == main[0].y2 + 2 && main[2].y1 == main[1].y2 + 2,
-				"Tiny detached main rail lost its exact vertical order or spacing");
-		auto const viewport = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
-		Require(viewport.x1 == main[2].x2 + 2 && viewport.y1 == main[0].y1 && (!drag || (subtool.x1 == main[2].x1 && subtool.x2 == main[2].x2 && subtool.y1 >= main[2].y2 + 2 && subtool.y2 == viewport.y2)),
-				"Tiny detached rail does not preserve the adjacent viewport and separate bottom Drag action");
 	};
-	require_rail(0);
-	native_click(secondary_io, panel.visual_tools[1]);
+	Require(workspace->Video().GetVisualTool() == VideoVisualTool::None, "Fresh detached fixture did not begin in inactive visual mode");
+	require_rail(VideoVisualTool::None);
+	native_rail_click(panel.visual_tools[1]);
 	Draw(1);
 	Require(workspace->Video().GetVisualTool() == VideoVisualTool::Drag, "Tiny detached native Drag input did not select its mode");
-	require_rail(1);
-	native_click(secondary_io, panel.visual_tools[0]);
+	require_rail(VideoVisualTool::Drag);
+	for (auto const& [index, mode] : std::array<std::pair<std::size_t, VideoVisualTool>, 3>{
+			 std::pair{std::size_t{5}, VideoVisualTool::Scale}, {7, VideoVisualTool::VectorClip}, {8, VideoVisualTool::Measure}}) {
+		native_rail_click(panel.visual_tools[index]);
+		Draw(1);
+		Require(workspace->Video().GetVisualTool() == mode, "Detached native mode input did not select its intended tool");
+		require_rail(mode);
+	}
+	native_rail_click(panel.visual_tools[0]);
 	Draw(1);
-	Require(workspace->Video().GetVisualTool() == VideoVisualTool::None && document.Revision() == revision && document.SelectedRows() == selected &&
+	Require(workspace->Video().GetVisualTool() == VideoVisualTool::Cross && document.Revision() == revision && document.SelectedRows() == selected &&
 				workspace->Video().Snapshot().source_generation == source.source_generation,
-			"Tiny detached mode input did not restore None without changing document or source ownership");
-	require_rail(0);
+			"Tiny detached mode input did not select Cross without changing document or source ownership");
+	require_rail(VideoVisualTool::Cross);
 	timers->Fire();
 	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
 	auto native_handle = native->GetWindowHandle();

@@ -1102,347 +1102,354 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                             <Cell Site="row:1 column:0">
                               <ez:Layout Padding="2" Border="false">
                                 <ez:Left>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoVisualNone" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage0" Stretch="true" Enabled-bind="videoVisualNone.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl>
-                                        <Label ref.Name="videoVisualLabel0"/>
-                                      </att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoVisualDrag" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage1" Stretch="true" Enabled-bind="videoVisualDrag.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl>
-                                        <Label ref.Name="videoVisualLabel1"/>
-                                      </att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoVisualRotateZ" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage3" Stretch="true" Enabled-bind="videoVisualRotateZ.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl>
-                                        <Label ref.Name="videoVisualLabel3"/>
-                                      </att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoVisualRotateXY" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage4" Stretch="true" Enabled-bind="videoVisualRotateXY.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl>
-                                        <Label ref.Name="videoVisualLabel4"/>
-                                      </att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoVisualScale" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage5" Stretch="true" Enabled-bind="videoVisualScale.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl>
-                                        <Label ref.Name="videoVisualLabel5"/>
-                                      </att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoVisualClip" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage2" Stretch="true" Enabled-bind="videoVisualClip.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl>
-                                        <Label ref.Name="videoVisualLabel2"/>
-                                      </att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoVisualVectorClip" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage10" Stretch="true" Enabled-bind="videoVisualVectorClip.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl><Label ref.Name="videoVisualLabel10"/></att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoVisualShear" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage9" Stretch="true" Enabled-bind="videoVisualShear.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl>
-                                        <Label ref.Name="videoVisualLabel9"/>
-                                      </att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoVisualMeasure" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage11" Stretch="true" Enabled-bind="videoVisualMeasure.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl><Label ref.Name="videoVisualLabel11"/></att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoMotionTrack" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoMotionTrackImage" Stretch="true" Enabled-bind="videoMotionTrack.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl><Label ref.Name="videoMotionTrackLabel"/></att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <Bounds PreferredMinSize="x:26 y:4">
-                                      <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
-                                    </Bounds>
-                                  </ez:Top>
-                                  <ez:Top>
-                                    <ToolstripButton ref.Name="videoGeometryLinking" AutoSelection="false" Enabled="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoGeometryLinkingImage" Stretch="true" Enabled-bind="videoGeometryLinking.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl><Label ref.Name="videoGeometryLinkingLabel"/></att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Top>
-                                  <ez:Bottom>
-                                    <ToolstripButton ref.Name="videoVisualMove" AutoSelection="false" Enabled="false" Visible="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage6" Stretch="true" Enabled-bind="videoVisualMove.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl>
-                                        <Label ref.Name="videoVisualLabel6"/>
-                                      </att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Bottom>
-                                  <ez:Bottom>
-                                    <ToolstripButton ref.Name="videoVisualNormalizeX" AutoSelection="false" Enabled="false" Visible="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage7" Stretch="true" Enabled-bind="videoVisualNormalizeX.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl><Label ref.Name="videoVisualLabel7"/></att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Bottom>
-                                  <ez:Bottom>
-                                    <ToolstripButton ref.Name="videoVisualNormalizeY" AutoSelection="false" Enabled="false" Visible="false">
-                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                      <att.ContainerComposition-set>
-                                        <ImageFrame ref.Name="videoVisualImage8" Stretch="true" Enabled-bind="videoVisualNormalizeY.VisuallyEnabled"/>
-                                      </att.ContainerComposition-set>
-                                      <att.TooltipControl><Label ref.Name="videoVisualLabel8"/></att.TooltipControl>
-                                    </ToolstripButton>
-                                  </ez:Bottom>
-                                </ez:Left>
-                                <ez:Left>
-                                  <CustomControl ref.Name="videoVisualVectorToolbar" Visible="false">
-                                    <ez:Layout Padding="2" Border="false">
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualVectorDrag" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualVectorImage0" Stretch="true" Enabled-bind="videoVisualVectorDrag.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualVectorLabel0"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualVectorLine" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualVectorImage1" Stretch="true" Enabled-bind="videoVisualVectorLine.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualVectorLabel1"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualVectorMove" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualVectorImage8" Stretch="true" Enabled-bind="videoVisualVectorMove.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualVectorLabel8"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualVectorBicubic" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualVectorImage2" Stretch="true" Enabled-bind="videoVisualVectorBicubic.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualVectorLabel2"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <Bounds PreferredMinSize="x:26 y:4">
-                                          <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
-                                        </Bounds>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualVectorConvert" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualVectorImage3" Stretch="true" Enabled-bind="videoVisualVectorConvert.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualVectorLabel3"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualVectorInsert" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualVectorImage4" Stretch="true" Enabled-bind="videoVisualVectorInsert.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualVectorLabel4"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualVectorRemove" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualVectorImage5" Stretch="true" Enabled-bind="videoVisualVectorRemove.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualVectorLabel5"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <Bounds PreferredMinSize="x:26 y:4">
-                                          <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
-                                        </Bounds>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualVectorFreehand" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualVectorImage6" Stretch="true" Enabled-bind="videoVisualVectorFreehand.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualVectorLabel6"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualVectorFreehandSmooth" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualVectorImage7" Stretch="true" Enabled-bind="videoVisualVectorFreehandSmooth.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualVectorLabel7"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
+                                  <ScrollContainer ref.Name="videoVisualScroll" ExtendToFullWidth="true" ExtendToFullHeight="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
+                                    <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                                    <ez:Layout ref.Name="videoVisualRails" Padding="2" Border="false">
+                                      <ez:Left>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoVisualNone" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage0" Stretch="true" Enabled-bind="videoVisualNone.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl>
+                                              <Label ref.Name="videoVisualLabel0"/>
+                                            </att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoVisualDrag" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage1" Stretch="true" Enabled-bind="videoVisualDrag.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl>
+                                              <Label ref.Name="videoVisualLabel1"/>
+                                            </att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoVisualRotateZ" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage3" Stretch="true" Enabled-bind="videoVisualRotateZ.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl>
+                                              <Label ref.Name="videoVisualLabel3"/>
+                                            </att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoVisualRotateXY" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage4" Stretch="true" Enabled-bind="videoVisualRotateXY.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl>
+                                              <Label ref.Name="videoVisualLabel4"/>
+                                            </att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoVisualScale" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage5" Stretch="true" Enabled-bind="videoVisualScale.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl>
+                                              <Label ref.Name="videoVisualLabel5"/>
+                                            </att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoVisualClip" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage2" Stretch="true" Enabled-bind="videoVisualClip.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl>
+                                              <Label ref.Name="videoVisualLabel2"/>
+                                            </att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoVisualVectorClip" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage10" Stretch="true" Enabled-bind="videoVisualVectorClip.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl><Label ref.Name="videoVisualLabel10"/></att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoVisualShear" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage9" Stretch="true" Enabled-bind="videoVisualShear.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl>
+                                              <Label ref.Name="videoVisualLabel9"/>
+                                            </att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoVisualMeasure" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage11" Stretch="true" Enabled-bind="videoVisualMeasure.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl><Label ref.Name="videoVisualLabel11"/></att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoMotionTrack" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoMotionTrackImage" Stretch="true" Enabled-bind="videoMotionTrack.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl><Label ref.Name="videoMotionTrackLabel"/></att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <Bounds PreferredMinSize="x:0 y:4">
+                                            <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                          </Bounds>
+                                        </ez:Top>
+                                        <ez:Top>
+                                          <ToolstripButton ref.Name="videoGeometryLinking" AutoSelection="false" Enabled="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoGeometryLinkingImage" Stretch="true" Enabled-bind="videoGeometryLinking.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl><Label ref.Name="videoGeometryLinkingLabel"/></att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Top>
+                                        <ez:Bottom>
+                                          <ToolstripButton ref.Name="videoVisualMove" AutoSelection="false" Enabled="false" Visible="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage6" Stretch="true" Enabled-bind="videoVisualMove.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl>
+                                              <Label ref.Name="videoVisualLabel6"/>
+                                            </att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Bottom>
+                                        <ez:Bottom>
+                                          <ToolstripButton ref.Name="videoVisualNormalizeX" AutoSelection="false" Enabled="false" Visible="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage7" Stretch="true" Enabled-bind="videoVisualNormalizeX.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl><Label ref.Name="videoVisualLabel7"/></att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Bottom>
+                                        <ez:Bottom>
+                                          <ToolstripButton ref.Name="videoVisualNormalizeY" AutoSelection="false" Enabled="false" Visible="false">
+                                            <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                            <att.ContainerComposition-set>
+                                              <ImageFrame ref.Name="videoVisualImage8" Stretch="true" Enabled-bind="videoVisualNormalizeY.VisuallyEnabled"/>
+                                            </att.ContainerComposition-set>
+                                            <att.TooltipControl><Label ref.Name="videoVisualLabel8"/></att.TooltipControl>
+                                          </ToolstripButton>
+                                        </ez:Bottom>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <CustomControl ref.Name="videoVisualVectorToolbar" Visible="false">
+                                          <ez:Layout Padding="2" Border="false">
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualVectorDrag" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualVectorImage0" Stretch="true" Enabled-bind="videoVisualVectorDrag.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualVectorLabel0"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualVectorLine" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualVectorImage1" Stretch="true" Enabled-bind="videoVisualVectorLine.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualVectorLabel1"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualVectorMove" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualVectorImage8" Stretch="true" Enabled-bind="videoVisualVectorMove.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualVectorLabel8"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualVectorBicubic" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualVectorImage2" Stretch="true" Enabled-bind="videoVisualVectorBicubic.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualVectorLabel2"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <Bounds PreferredMinSize="x:0 y:4">
+                                                <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                              </Bounds>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualVectorConvert" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualVectorImage3" Stretch="true" Enabled-bind="videoVisualVectorConvert.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualVectorLabel3"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualVectorInsert" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualVectorImage4" Stretch="true" Enabled-bind="videoVisualVectorInsert.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualVectorLabel4"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualVectorRemove" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualVectorImage5" Stretch="true" Enabled-bind="videoVisualVectorRemove.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualVectorLabel5"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <Bounds PreferredMinSize="x:0 y:4">
+                                                <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                              </Bounds>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualVectorFreehand" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualVectorImage6" Stretch="true" Enabled-bind="videoVisualVectorFreehand.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualVectorLabel6"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualVectorFreehandSmooth" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualVectorImage7" Stretch="true" Enabled-bind="videoVisualVectorFreehandSmooth.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualVectorLabel7"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                          </ez:Layout>
+                                        </CustomControl>
+                                      </ez:Left>
+                                      <ez:Left>
+                                        <CustomControl ref.Name="videoVisualMeasureToolbar" Visible="false">
+                                          <ez:Layout Padding="2" Border="false">
+                                            <ez:Top>
+                                              <Bounds PreferredMinSize="x:0 y:4">
+                                                <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                              </Bounds>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualMeasureSegment" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualMeasureImage0" Stretch="true" Enabled-bind="videoVisualMeasureSegment.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel0"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualMeasurePerspective" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualMeasureImage1" Stretch="true" Enabled-bind="videoVisualMeasurePerspective.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel1"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <Bounds PreferredMinSize="x:0 y:4">
+                                                <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                              </Bounds>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualMeasureClearGuides" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualMeasureImage2" Stretch="true" Enabled-bind="videoVisualMeasureClearGuides.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel2"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualMeasureUseCurrent" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualMeasureImage3" Stretch="true" Enabled-bind="videoVisualMeasureUseCurrent.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel3"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualMeasureFitText" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualMeasureImage4" Stretch="true" Enabled-bind="videoVisualMeasureFitText.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel4"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualMeasureBestFit" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualMeasureImage5" Stretch="true" Enabled-bind="videoVisualMeasureBestFit.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel5"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualMeasureFaxFrzOnly" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualMeasureImage6" Stretch="true" Enabled-bind="videoVisualMeasureFaxFrzOnly.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel6"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualMeasureApply" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualMeasureImage7" Stretch="true" Enabled-bind="videoVisualMeasureApply.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel7"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                            <ez:Top>
+                                              <ToolstripButton ref.Name="videoVisualMeasureClearTarget" AutoSelection="false" Enabled="false">
+                                                <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
+                                                <att.ContainerComposition-set>
+                                                  <ImageFrame ref.Name="videoVisualMeasureImage8" Stretch="true" Enabled-bind="videoVisualMeasureClearTarget.VisuallyEnabled"/>
+                                                </att.ContainerComposition-set>
+                                                <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel8"/></att.TooltipControl>
+                                              </ToolstripButton>
+                                            </ez:Top>
+                                          </ez:Layout>
+                                        </CustomControl>
+                                      </ez:Left>
                                     </ez:Layout>
-                                  </CustomControl>
-                                </ez:Left>
-                                <ez:Left>
-                                  <CustomControl ref.Name="videoVisualMeasureToolbar" Visible="false">
-                                    <ez:Layout Padding="2" Border="false">
-                                      <ez:Top>
-                                        <Bounds PreferredMinSize="x:26 y:4">
-                                          <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
-                                        </Bounds>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualMeasureSegment" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualMeasureImage0" Stretch="true" Enabled-bind="videoVisualMeasureSegment.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel0"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualMeasurePerspective" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualMeasureImage1" Stretch="true" Enabled-bind="videoVisualMeasurePerspective.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel1"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <Bounds PreferredMinSize="x:26 y:4">
-                                          <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
-                                        </Bounds>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualMeasureClearGuides" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualMeasureImage2" Stretch="true" Enabled-bind="videoVisualMeasureClearGuides.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel2"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualMeasureUseCurrent" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualMeasureImage3" Stretch="true" Enabled-bind="videoVisualMeasureUseCurrent.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel3"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualMeasureFitText" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualMeasureImage4" Stretch="true" Enabled-bind="videoVisualMeasureFitText.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel4"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualMeasureBestFit" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualMeasureImage5" Stretch="true" Enabled-bind="videoVisualMeasureBestFit.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel5"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualMeasureFaxFrzOnly" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualMeasureImage6" Stretch="true" Enabled-bind="videoVisualMeasureFaxFrzOnly.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel6"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualMeasureApply" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualMeasureImage7" Stretch="true" Enabled-bind="videoVisualMeasureApply.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel7"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                      <ez:Top>
-                                        <ToolstripButton ref.Name="videoVisualMeasureClearTarget" AutoSelection="false" Enabled="false">
-                                          <att.BoundsComposition-set PreferredMinSize="x:26 y:26"/>
-                                          <att.ContainerComposition-set>
-                                            <ImageFrame ref.Name="videoVisualMeasureImage8" Stretch="true" Enabled-bind="videoVisualMeasureClearTarget.VisuallyEnabled"/>
-                                          </att.ContainerComposition-set>
-                                          <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel8"/></att.TooltipControl>
-                                        </ToolstripButton>
-                                      </ez:Top>
-                                    </ez:Layout>
-                                  </CustomControl>
+                                  </ScrollContainer>
                                 </ez:Left>
                                 <ez:Fill>
                                   <Table BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
