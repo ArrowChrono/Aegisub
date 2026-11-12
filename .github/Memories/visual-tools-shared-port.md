@@ -259,3 +259,18 @@ Geometry Linking、Motion Track、外观设置和 detached 路由的已验收范
 [静态／prepared 批次](../../src/video_overlay_perspective_batches.h)、
 [GL pass／context](../../src/video_overlay_draw_context_opengl.cpp)、
 [Gac owner](../../src/ui/gacui/video_visual_tools.cpp)。
+
+- 2026-11-12 后续验证取代上文 Motion 无故障注入的历史限制：Apply 先 prepare
+  模型／历史／选区及持久化所需状态，再无分配 install，最后 publish；提交后的
+  observer 异常须报告 committed，不能回滚或自动重试。wx 各行借用 owner 必须在
+  替换前退休，不能依赖所有后续通知都执行。Gac 分支的 wx VisualToolEditAdapter
+  还有独立 raw 行 map，退休须清它；Undo 的 COMMIT_NEW 早于 bookmark 恢复，
+  故选区必须用当前文档行地址成员关系投射，不能读旧借用 Id 填入新 controller。
+  真实故障／恢复、902 分配故障点及非平移独立渲染验收见
+  [Motion 专项记录](../../docs/gacui-motion-acceptance.md)；有限组合不等于所有
+  observer、字体／ASS 动画、平台／backend 已验收。
+
+- 同次 retirement 审查发现 `BaseGrid::UpdateStyle` 不能整体放在 row-ready gate 后：
+  独立字体／度量／brush 缓存仍须消费设置通知，只有依赖行的列宽／滚动工作等待
+  重绑。真实 `motion-apply-style-rebind` RED→GREEN 验证通知发生在 retired 期间
+  且 Undo 后仍保留真实缓存；不把此场景称为实际 DPI 切换验收。

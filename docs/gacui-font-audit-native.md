@@ -129,3 +129,5 @@ an open dialog, deferred owner teardown, other DPI/platform configurations and
 accessibility matrices remain unverified. SDK notification creation uses the
 existing owned substitution, but the window is actually displayed, captured and
 dismissed with native IO; no result is preprogrammed or auto-accepted.
+
+> Evidence availability: `targeted-red.patch` has been removed from the artifact directory. See the [validation artifact index](gacui-validation-artifact-index.md) for the cleanup scope and retained evidence.

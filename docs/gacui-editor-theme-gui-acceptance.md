@@ -1,5 +1,7 @@
 # Editor Theme Restore GUI 验收
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
 ## 状态与版本
 
 2026-10-23：**本批 Windows Theme Restore GUI 组合验收完成。**

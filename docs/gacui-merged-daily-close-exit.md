@@ -1,5 +1,7 @@
 # Merged daily and Close/Exit acceptance
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
 ## Outcome
 
 **A2 executed the complete merged workflow successfully on 2026-10-24, but a

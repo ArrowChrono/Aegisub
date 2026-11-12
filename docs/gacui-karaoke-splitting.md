@@ -1,5 +1,7 @@
 # EDIT-08: karaoke line splitting
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
 ## Shared policy, owning transactions
 
 `edit/line/split/by_karaoke` is mounted in the localized Subtitle menu after
@@ -90,16 +92,16 @@ EDIT-08 composition.
 ## Execution record
 
 The executed matrix is Windows x64 / RelWithDebInfo at 120 DPI (125%). The
-following are executed receipts, not counts inferred from truncated wrapper
+following are recorded executions, not counts inferred from truncated wrapper
 stdout:
 
-| Gate | Recorded result | Receipt |
+| Gate | Recorded result | Record |
 | --- | --- | --- |
 | First and final complete C++ suite | Each run: 2,947 tests, 2,925 passed, 22 skipped, zero failures | `build-gacui/artifacts/edit08-completion/karaoke-full-cpp-first.log`; `karaoke-full-cpp-final.log` in the same directory |
-| Document smoke | 40 exact named cases, `STATUS passed` | `build-gacui-preferences-validation/artifacts/gacui-document-ops-ecac17ca7679497480cc8c41fa107d1a/document-ops-result.txt` |
-| Editor smoke | 44 exact named cases, `STATUS passed` | `build-gacui-preferences-validation/artifacts/gacui-editor-1f147e7b28204a18b2095a31560f3b45/editor-result.txt`; `build-gacui/artifacts/edit08-completion/karaoke-editor-final.log` |
-| Media-command smoke | 15 exact named cases, `STATUS passed` | `build-gacui-preferences-validation/artifacts/gacui-media-commands-97e4b586b56f451580b0fa2ca8ac7f9d/media-commands-result.txt` |
-| Workspace smoke | 52 exact named cases, `STATUS passed` | `build-gacui-preferences-validation/artifacts/gacui-workspace-dee9aeaf7d574fa09b6fdab859fbd700/workspace-result.txt` |
+| Document smoke | 40 exact named cases, `STATUS passed` | Historical run output removed after recording the result |
+| Editor smoke | 44 exact named cases, `STATUS passed` | `build-gacui/artifacts/edit08-completion/karaoke-editor-final.log` |
+| Media-command smoke | 15 exact named cases, `STATUS passed` | Historical run output removed after recording the result |
+| Workspace smoke | 52 exact named cases, `STATUS passed` | Historical run output removed after recording the result |
 | Instrumentation-disabled Gac target | `AegisubGac` built successfully in the ordinary `build-gacui` tree | `build-gacui/artifacts/edit08-completion/karaoke-ordinary-build.log` |
 | Affected wx target | `Aegisub` built successfully in `build-dir` | `build-gacui/artifacts/edit08-completion/karaoke-wx-build.log` |
 | Changed-scene native stage | Exact ordered 18-case inventory passed, empty failures, two distinct typed zero-exit launches; CTest 78.48 seconds | `build-gacui/artifacts/edit08-completion/karaoke-native-after-serialization-fix.log`; native receipt below |

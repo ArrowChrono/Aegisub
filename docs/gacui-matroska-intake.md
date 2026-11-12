@@ -1,5 +1,8 @@
 # Ordinary Matroska text intake (FILE-02)
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
+
 ## Selected input boundary
 
 This batch connects the shared Matroska text-subtitle reader to ordinary Open,

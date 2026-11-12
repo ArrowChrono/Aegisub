@@ -1,5 +1,8 @@
 # Explicit charset Open (FILE-03)
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
+
 ## Accepted batch and source audit
 
 The first delivered batch targeted ordinary **ASS, SSA and SRT** files through

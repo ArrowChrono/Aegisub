@@ -1,5 +1,7 @@
 # Final daily, command and language composition
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
 ## Status and entry
 
 **The separately authorized single Final follow-up passed on 2026-10-25.**

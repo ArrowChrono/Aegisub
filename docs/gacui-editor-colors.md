@@ -82,3 +82,7 @@ ASS输入和配色已整理为两个独立原子提交，位于agent/ass-editor-
 - 普通上下文完整target exit 0：实际非空XML2966项／295 suites，2944 passed、22 skipped、0 failure/error/disabled，subtitle_edit_ops 58/58。XML和完整skip清单位于artifacts/am-ec4-normal/full-suite.xml与offline/normal-token-check/full-suite-summary.json。受限上下文的文件访问失败没有在普通上下文出现；具体Windows API失败点仍未动态定位，不把环境相关失败说成已修复的产品bug。
 - 新主树headless editor为8/0/0、grid为10/0/0，两个入口各运行一次，完整有序case及18组非空result/exit markers独立核对。实际短根为artifacts/am-ec4-normal/{e,g}，审计在offline/normal-token-check/final-headless-audit.json；它们不提供GUI consumer acceptance。
 - 新普通上下文检查在固定截止前结束，没有GUI、截图、IME、UIA或CDB；没有新增native-GUI预算。ASS输入和Preferences实际按钮／像素、恢复组合、Linux/macOS仍NotRun，不能把本次merge/build/console成功扩展为这些验收。
+
+### 合并后的 worktree 清理
+
+用户随后授权清理，原agent/ass-editor-semantics已完成managed archive，checkout与Git登记均已移除。上述原分支证据现在由build-dir/artifacts/shared-editor/worktree-closeout/ass-editor-semantics/（其下保持原仓库相对路径）承载，其中build-dir保留原有独立backing junction，backing数据没有删除。原分支与恢复ref保留，旧结果、失败与预算不变；当前主树merge-ec4-37136证据仍在原位置。详见[证据保全映射](gacui-shared-editor-evidence-archive.md#ass-输入配色-worktree-归档2026-10-22)。

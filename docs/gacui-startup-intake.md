@@ -1,5 +1,7 @@
 # Startup subtitle filename intake (FILE-06)
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
 > Historical batch record. The single-positional startup restriction and
 > subtitle-only drop scope below are superseded by the current
 > [single-project aggregation contract](gacui-project-input.md). Retained original

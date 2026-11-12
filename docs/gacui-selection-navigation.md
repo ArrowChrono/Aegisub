@@ -1,5 +1,8 @@
 # EDIT-10 selection navigation
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
+
 ## State boundary selected before implementation
 
 Selection history belongs to the live `SubtitleDocument`, not content Undo/Redo,

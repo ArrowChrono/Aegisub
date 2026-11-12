@@ -1,5 +1,7 @@
 # EDIT-08: complete family composition
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
 ## Scope and current status
 
 This is the final composition gate for the eight EDIT-08 command routes. It

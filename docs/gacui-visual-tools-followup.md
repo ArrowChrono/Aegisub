@@ -109,6 +109,12 @@ Analyze 先调用实际 playback owner 的 stop，再做准入和源捕获。
 allocation-failure injection，未观察到该类运行失败；普通成功 Apply 的证据不能
 被描述为异常安全已验证。此既有边界独立记录，不混入本次移植的成功声明。
 
+2026-11-12 后续已复现上述分配失败及历史准备异常，并按 exp-first 引入
+prepare/install/publish 边界；这段是移植阶段的历史结论，不再代表当前全部证据。
+当前修复、逐点故障注入及仍未闭环的 wx UI 行借用边界，见
+[Motion 专项验收](gacui-motion-acceptance.md#apply-transaction-and-render-follow-up-2026-11-12)。
+提交后 observer 失败不等于可回滚，也不能普通重试 Apply。
+
 ## 设置、外观和 detached 路由
 
 八项 Visual Preferences 为 Autohide、六项 RGB（primary/secondary lines、
@@ -242,3 +248,20 @@ ROI、ghost、轨迹、NCC/lost 标签的成本。独立 Prepare/Finish 成本�
 `detached-route-fix-report.md`、`tidy/summary.json`、`resume/final-native-verification.json`、
 `resume/shipping-build.json`、`resume/wx-shipping-build.json`、`resume/motion-format-only.json`、`resume/integration-review.md`。
 原始执行收据与失败没有因更新本页而重写。
+
+后续范围更新（2026-11-11）：Motion 的完整设置 fresh-process 重载，以及实际
+PlaybackController／AudioSession 配合确定性 SilentPlayer 的 Analyze 时钟退役组合
+已另行通过；不是物理音频设备验收。另补 Similarity Exact 的独立 Apply→ASS 保存／
+重读通道精度 0/2/6。原批次证据和限制不变，完整精度及平台边界见
+[后续专项记录](gacui-motion-acceptance.md)。
+
+同日后续精度矩阵：另补 Compact VFR／完整失败保持、Affine／Homography 的独立保存重读角点精度及双目标原子拒绝恢复；相关选集28/28、完整 C++ 3055通过／12跳过／0失败。仅新增测试，无生产精度行为修复；数值合同、实际覆盖和剩余边界见上述专项记录。
+
+2026-11-12 专项补充：Motion Apply 的 prepare／install／publish 已通过空／已有历史
+全量受控分配故障，以及提交后 observer／重入 ClearSource 故障。wx 各宿主在替换前
+退休行借用，正常 Undo／文档加载恢复；Gac 分支独立 visual adapter 额外清理其 raw
+map，并按当前文档行成员关系投射选区，修复 CDB 确认的 Undo 旧 ID 越界终止。
+根分支 7 个真实 FrameMain 场景通过；独立真实 affine／homography 跟踪、保存重载和
+drawn 2 项，以及 drawing／正反 clip／普通文字 libass 12 项（44 帧）通过。原始失败
+和验证边界保留在 [专项记录](gacui-motion-acceptance.md)，不宣称完整 ASS／字体、
+所有输入模式、Skia 实际交互或其他平台均已覆盖。

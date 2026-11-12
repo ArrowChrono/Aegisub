@@ -1,5 +1,7 @@
 # EDIT-08: current-frame splitting
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
 ## Bounded ownership and behavior
 
 This increment starts at `d02f46859`, following the cursor-splitting increment.

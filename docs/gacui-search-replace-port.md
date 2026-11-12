@@ -360,18 +360,18 @@ success condition.
 
 | Gate | Actual result | Raw evidence |
 | --- | --- | --- |
-| `b56552069` full native baseline | Passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/baseline-search.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-full-http-912295a88544442b91bbe8846948076c/` |
-| Corrected full search regression | Passed, including complete saved ASS | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-corrected.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-full-http-c36360c689a44015a179e8cd582cca7c/` |
+| `b56552069` full native baseline | Passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/baseline-search.log` |
+| Corrected full search regression | Passed, including complete saved ASS | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-corrected.log` |
 | Grouped native report acceptance | All three named grouped cases passed, including normalized preflight rejection; complete saved ASS passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-corrected.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-grouped-http-e7199bfff6144a8a8479a9a339a89dfe/` |
-| Empty/nonempty Find continuation | Passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-regressions-first.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-continuation-http-d64f24acea0c4cc7add06a06dc5ff284/` |
-| Chinese result status regression | Passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-regressions-first.log`; `build-gacui-preferences-validation/artifacts/gacui-search-replace-localized-http-a1caddad0f2a4dadac194c62ef1905a4/` |
+| Empty/nonempty Find continuation | Passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-regressions-first.log` |
+| Chinese result status regression | Passed | `build-gacui-preferences-validation/artifacts/tool02-tool09/search-regressions-first.log` |
 | Focused shared C++ tests | 7 passed, no failures or skips | `build-dir/artifacts/tool02-tool09/focused-cpp.xml` and `focused-cpp.log` |
 | Full C++ regression | 2933 cases: 2911 passed, 22 skipped, no failures | `build-dir/artifacts/tool02-tool09/full-cpp.xml`, `full-cpp.log` and `full-cpp-result.json` |
 
-The native directories retain the request/response log, immutable sequence states,
-`result.json`, supervisor result, full saved ASS and the requested rendered
-captures. The successful grouped directory additionally retains the four named
-report snapshots and `grouped-normalized-preflight-error.json`. A result marked
+The baseline, full-search, continuation and localized successful run directories
+were removed after recording their results; the summary logs listed above remain.
+The successful grouped directory retains the four named report snapshots and
+`grouped-normalized-preflight-error.json`. A result marked
 passed does not by itself establish visual correctness for every font, DPI,
 bidirectional layout or clipping boundary.
 

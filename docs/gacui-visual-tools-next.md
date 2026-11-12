@@ -80,10 +80,11 @@ Measure 保留用户明确接受的性能问题。独立 Motion Track 对话框�
 | 能力 | 当前验收 | 剩余边界 |
 |---|---|---|
 | Measure 已知性能问题 | 功能已交付；wx Best Fit Draw／Combined 冻结门槛失败，根因未知 | 本批按用户明确授权提交，保留原样本及失败；该例外不扩展到后续改动 |
-| Motion Track | 最终 source-bound native 6/6；workspace 菜单／toolbar／shortcut、关闭／分离／重绑组合已通过 | 真实 playback/audio clock、设置跨进程、其他 backend 和非平移模型的完整精度未覆盖 |
+| Motion Track | 原 native 6/6、完整设置 fresh-process 1/1、PlaybackController／AudioSession Analyze 时钟退役及 playback 9/9；独立 Apply→ASS 保存／重读精度相关测试 28/28，覆盖 Similarity Exact／Compact VFR保持、Affine／Homography Exact／Compact 0/2/6、双目标原子拒绝恢复，见 [专项记录](gacui-motion-acceptance.md) | 已补真实 Affine／Homography native Apply→重载→drawn 2/2，以及独立 drawing／clip／普通文字 libass 栅格 12/12（44 帧）；完整字体／动画／复杂 ASS 语义及其他 backend／平台未覆盖；Apply 的 wx UI 异常后行借用退休及正常重绑已通过 7 个真实 FrameMain 故障场景；物理音频不是 Motion 完成前提；Similarity 通道精度不等于统一角点像素误差 |
 | Geometry Linking | Drag／Z／XY／Scale、Nudge／Normalize、会话开关和纵排工具栏已接通；三个 Visual backend 角色及同工作区组合通过 | wx libass 46/46；perspective clip 等明确拒绝边界保持，CSRI 和其他平台未覆盖 |
 | detached 编辑命令对等 | 非菜单 executor、实际 owner 的 grid/body/text 准入、自定义 context 优先级及单次 Nudge Final 已通过 | 普通 Undo/Redo 原已有 XML 菜单镜像路径；不把本批修复扩展成所有外围命令均已对等的声明 |
 | Visual Tools 设置 | Autohide、六项颜色、shaded alpha 的设置窗口、持久化和实际 overlay 组合已通过 | 坐标字号、八项步长、Perspective 七项设置保持；不复活 Skia visual 设置，不把 Preferences 跨进程结果用于 Motion 设置 |
+| Toolbar Icon Size | 视频／Visual／Geometry／Motion／Vector／Measure 六组共 37 个 mounted 图标已接入；Windows 125% DPI 的扩展 native 场景 44/44、主工具栏回归 26/26、播放回归 9/9 通过；缺失订阅反证命中。48/64 的 docked／detached Vector、Measure Segment／Perspective 及 docked 窄窗口 resize／restore 已通过，共享滚动栏修复大图标裁剪、假滚动范围和 wheel 跳过按钮问题 | 其他实际 DPI／平台／backend、极端尺寸和矩阵外模式组合未覆盖；Show Toolbar 仍只控制主编辑器工具栏。失败历史、源码链路及最终验收见 [专项记录](gacui-toolbar-icon-size.md) |
 
 Static Shear 的 wx 四场景 Draw／Frame 门槛各通过 4/4，驱动正常退出。
 Gac 保留背景点击选区及数值 no-op 的原文字节，wx 保持既有选择与
@@ -101,8 +102,11 @@ wx 保留原有文字实现。Cross 和 Shear 已有实际消费者；Measure �
 
 每阶段先冻结范围、对照基线和成功标准，再独立交付。下表保留实际依赖及结束条件；
 本批完成后按已证实的工作流缺口选择后续工作，不机械沿用旧 VIS 编号。
-Measure 性能问题仍按用户要求暂缓，真实播放、跨进程 Motion 设置及其他平台属于
-独立验收范围，不因本批通过自动关闭。
+Measure 性能问题仍按用户要求暂缓。后续已单独通过确定性音频 worker 的实际播放组合和
+Motion 设置跨进程重载及代表性独立序列化精度矩阵；代表性 Affine／Homography drawing、normal／inverse clip 及普通文字的 libass 实际栅格精度已补充验收，
+详见 [Motion 专项记录](gacui-motion-acceptance.md#apply-transaction-and-render-follow-up-2026-11-12)。
+完整字体／动画／复杂 ASS 语义及其他平台仍是独立验收范围，不因代表性通过自动关闭。
+Apply 已引入 prepare/install/publish 的模型／历史边界，并补齐 wx observer 异常后的 UI 行借用退休、Undo／正常文档重绑和 Gac adapter 的当前行选区投射；902 个分配故障点、4 个 Gac 事务场景及 7 个真实 wx 故障／恢复场景已通过；审查发现的退休期间字体／颜色缓存通知丢失也已 RED→GREEN 修复，并单独通过 `motion-apply-style-rebind`。实际覆盖和未覆盖组合见 [专项记录](gacui-motion-acceptance.md)，不把这些有限场景推广为任意插件／任意异常的保证。Motion 跟踪与 Apply 不消费音频；既有音频时钟证据仅验证宿主播放退役组合，物理音频设备不列入 Motion 待办。
 
 | 阶段 | 范围 | 结束条件 |
 |---|---|---|

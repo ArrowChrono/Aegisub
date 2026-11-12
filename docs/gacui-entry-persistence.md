@@ -1,5 +1,7 @@
 # AegisubGac entry configuration and persistence
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
 ## Entry behavior
 
 The GacUI process has two configuration modes. With no arguments it uses the

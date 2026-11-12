@@ -1,5 +1,7 @@
 # EDIT-05: text and length sorting
 
+> Evidence availability: some historical artifact paths in this document are no longer present at their original locations. See the [validation artifact index](gacui-validation-artifact-index.md) for the checked paths and archive locations.
+
 ## Delivered boundary
 
 The Gac document, command registry and ordinary XML Subtitle menus expose all
