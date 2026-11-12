@@ -20,12 +20,16 @@
 #include "visual_tool.h"
 
 #include <unordered_map>
+#include <utility>
 
 class VisualToolEditAdapter : public VisualToolBase {
+	friend class GuiTestWxBoundary;
 	std::unordered_map<int, AssDialogue *> lines;
 	bool synchronizing_selection = false;
 	bool initialized = false;
 
+	void RetireDerivedSubtitleRowBorrows() noexcept override;
+	std::pair<std::set<int>, std::optional<int>> ReadLiveSelection() const;
 	void SynchronizeSelection();
 	void ApplyResult(aegisub::visual_edit::Result const& result, wxString message = {}, bool focus = true);
 	void FinishCurrentInteraction();

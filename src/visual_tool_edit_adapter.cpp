@@ -32,6 +32,7 @@
 #include <libaegisub/scope_exit.h>
 
 #include <algorithm>
+#include <stdexcept>
 
 #include <wx/event.h>
 
@@ -40,32 +41,41 @@ using namespace aegisub::visual_edit;
 VisualToolEditAdapter::VisualToolEditAdapter(VideoDisplay *parent, agi::Context *context, Mode mode)
 	: VisualToolBase(parent, context), controller(mode) {
 	auto core = c->GetCore();
-	connections.emplace_back(core.selectionController->AddSelectionListener(&VisualToolEditAdapter::SynchronizeSelection, this));
+	connections.emplace_back(core.selectionController->AddSelectionListener([this] {
+		if (SubtitleRowsReady() && initialized)
+			SynchronizeSelection();
+	}));
 	connections.emplace_back(core.project->AddTimecodesListener([this](agi::vfr::Framerate const&) {
+		if (!SubtitleRowsReady() || !initialized)
+			return;
 		FinishCurrentInteraction();
 		OnFileChanged();
 		this->parent->Render();
 	}));
 }
 
+void VisualToolEditAdapter::RetireDerivedSubtitleRowBorrows() noexcept {
+	initialized = false;
+	lines.clear();
+}
+
 void VisualToolEditAdapter::OnFileChanged() {
-	controller.FinishInteraction();
+	auto const was_initialized = initialized;
+	initialized = false;
+	lines.clear();
+	if (was_initialized)
+		controller.FinishInteraction();
 	if (!(video_res.X() > 0 && video_res.Y() > 0))
 		return;
 	auto core = c->GetCore();
-	lines.clear();
 	for (auto& line : core.ass->Events)
 		lines.emplace(line.Id, &line);
-	std::set<int> selected;
-	for (auto line : core.selectionController->GetSelectedSet())
-		selected.insert(line->Id);
-	auto active = core.selectionController->GetActiveLine();
-	controller.Reset(BuildLines(*core.ass, core.project->Timecodes(), script_res), std::move(selected),
-					 active ? std::optional<int>(active->Id) : std::nullopt,
+	auto [selected, active] = ReadLiveSelection();
+	controller.Reset(BuildLines(*core.ass, core.project->Timecodes(), script_res), std::move(selected), active,
 					 {.number = frame_number, .time_ms = core.videoController->TimeAtFrame(frame_number)}, {.video_position = video_pos, .video_size = video_res, .script_size = script_res});
-	initialized = true;
 	parent->ResetToolPresentation();
 	UpdateToolbar();
+	initialized = true;
 }
 
 void VisualToolEditAdapter::OnFileChanged(int type, AssDialogue const *changed) {
@@ -73,31 +83,46 @@ void VisualToolEditAdapter::OnFileChanged(int type, AssDialogue const *changed) 
 		OnFileChanged();
 		return;
 	}
+	initialized = false;
 	auto core = c->GetCore();
 	auto line = ReadLine(*changed, core.ass->GetStyle(changed->Style), script_res, core.project->Timecodes());
 	controller.UpdateLines(std::span(&line, 1));
 	parent->ResetToolPresentation();
 	UpdateToolbar();
+	initialized = true;
 }
 void VisualToolEditAdapter::FinishCurrentInteraction() {
+	if (!initialized)
+		return;
 	if (controller.IsInteracting())
 		ApplyResult(controller.FinishInteraction());
+}
+
+std::pair<std::set<int>, std::optional<int>> VisualToolEditAdapter::ReadLiveSelection() const {
+	auto core = c->GetCore();
+	auto const& selected_rows = core.selectionController->GetSelectedSet();
+	auto const *active_row = core.selectionController->GetActiveLine();
+	std::set<int> selected;
+	std::optional<int> active;
+	for (auto& line : core.ass->Events) {
+		if (selected_rows.contains(&line))
+			selected.insert(line.Id);
+		if (active_row == &line)
+			active = line.Id;
+	}
+	return {std::move(selected), active};
 }
 
 void VisualToolEditAdapter::SynchronizeSelection() {
 	if (!initialized || synchronizing_selection)
 		return;
 	FinishCurrentInteraction();
-	auto core = c->GetCore();
-	std::set<int> selected;
-	for (auto line : core.selectionController->GetSelectedSet())
-		selected.insert(line->Id);
-	auto active = core.selectionController->GetActiveLine();
-	if ((active && !lines.contains(active->Id)) || std::ranges::any_of(selected, [&](int id) { return !lines.contains(id); })) {
+	auto [selected, active] = ReadLiveSelection();
+	if ((active && !lines.contains(*active)) || std::ranges::any_of(selected, [&](int id) { return !lines.contains(id); })) {
 		OnFileChanged();
 		return;
 	}
-	controller.SetSelection(std::move(selected), active ? std::optional<int>(active->Id) : std::nullopt);
+	controller.SetSelection(std::move(selected), active);
 	parent->ResetToolPresentation();
 	parent->Render();
 	UpdateToolbar();
@@ -122,6 +147,8 @@ void VisualToolEditAdapter::OnFrameChanged() {
 }
 
 std::optional<std::vector<VisualTextEdit>> VisualToolEditAdapter::PlanOverrides(std::span<OverrideEdit const> edits) {
+	if (!initialized)
+		throw std::logic_error("Visual override planning requires initialized subtitle rows");
 	for (auto const& edit : edits) {
 		auto *line = lines.at(edit.id);
 		CaptureGeometrySnapshot(line);
@@ -149,6 +176,8 @@ std::optional<std::vector<VisualTextEdit>> VisualToolEditAdapter::PlanOverrides(
 }
 
 void VisualToolEditAdapter::ApplyResult(Result const& result, wxString message, bool focus) {
+	if (!initialized)
+		throw std::logic_error("Visual result publication requires initialized subtitle rows");
 	auto core = c->GetCore();
 	if (result.interaction_ended) {
 		dragging = false;
@@ -203,7 +232,7 @@ void VisualToolEditAdapter::ApplyResult(Result const& result, wxString message, 
 }
 
 void VisualToolEditAdapter::OnMouseEvent(wxMouseEvent& event) {
-	if (!initialized)
+	if (!SubtitleRowsReady() || !initialized)
 		return;
 	PointerPhase phase = PointerPhase::Move;
 	if (event.Leaving())
@@ -248,11 +277,15 @@ void VisualToolEditAdapter::OnMouseEvent(wxMouseEvent& event) {
 }
 
 void VisualToolEditAdapter::OnMouseCaptureLost(wxMouseCaptureLostEvent&) {
+	if (!SubtitleRowsReady() || !initialized)
+		return;
 	ApplyResult(controller.FinishInteraction(), {}, false);
 	parent->RenderNow();
 }
 
 void VisualToolEditAdapter::ToggleMovePosition() {
+	if (!SubtitleRowsReady() || !initialized)
+		return;
 	FinishCurrentInteraction();
 	ApplyResult(controller.ToggleMovePosition());
 	parent->ResetToolPresentation();
@@ -261,7 +294,7 @@ void VisualToolEditAdapter::ToggleMovePosition() {
 
 std::shared_ptr<const VisualToolRenderSnapshot> VisualToolEditAdapter::CaptureRenderSnapshot(
 	std::shared_ptr<const VisualToolRenderContext> const& context) const {
-	if (!initialized)
+	if (!SubtitleRowsReady() || !initialized)
 		return {};
 	Style style;
 	style.highlight_primary = to_wx(highlight_color_primary_opt->GetColor()).GetRGB();
@@ -277,6 +310,8 @@ void VisualToolEditAdapter::DrawOverlay(VideoOverlayDrawContext& context) {
 		snapshot->Draw(context);
 }
 void VisualToolEditAdapter::Draw() {
+	if (!SubtitleRowsReady() || !initialized)
+		return;
 	OpenGLVideoOverlayDrawContext context(gl);
 	DrawOverlay(context);
 }
