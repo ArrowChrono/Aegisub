@@ -4,6 +4,8 @@
 #include "ass_file.h"
 #include "motion_track/debug_bundle.h"
 #include "translation_service.h"
+#include "save_every_change.h"
+#include "options.h"
 #include "ui_dispatch.h"
 #include <libaegisub/scope_exit.h>
 
@@ -11,6 +13,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <type_traits>
 
 namespace aegisub::gacui {
 
@@ -160,12 +163,105 @@ bool SubtitleDocument::ApplyMotionTrackPlan(std::uint64_t identity, presentation
 		if (affected)
 			folds.push_back({.first = first, .last = last, .collapsed = group.collapsed});
 	}
-	rows.reserve(rows.size() + output_count);
-	selected_rows.reserve(output_count);
+	auto prepared = motion_track_source.Prepare(*file, plan, timecodes, message);
+	if (!prepared)
+		return false;
+	auto& candidate = prepared->Candidate();
+	auto const& outputs = prepared->Outputs();
+	auto next_groups = motion_track_current_groups;
+	std::map<int, std::pair<AssDialogue *, AssDialogue *>> changed_boundaries;
+	std::size_t offset = 0;
+	for (auto const& replacement : replacements) {
+		auto& previous = next_groups.at(replacement.index);
+		for (int id : previous)
+			changed_boundaries.emplace(id, std::pair{outputs.at(offset), outputs.at(offset + replacement.count - 1)});
+		previous.clear();
+		for (std::size_t i = 0; i < replacement.count; ++i) {
+			auto *output = outputs.at(offset + i);
+			SubtitleGridFolding::StripMarkers(candidate, *output);
+			previous.push_back(output->Id);
+		}
+		offset += replacement.count;
+	}
+	auto boundary = [&](int id, bool last) -> AssDialogue * {
+		if (auto const found = changed_boundaries.find(id); found != changed_boundaries.end())
+			return last ? found->second.second : found->second.first;
+		for (auto& line : candidate.Events)
+			if (line.Id == id)
+				return &line;
+		throw std::logic_error("A tracked subtitle fold lost an unrelated boundary");
+	};
+	for (auto const& fold : folds) {
+		auto *first = boundary(fold.first, false);
+		auto *last = boundary(fold.last, true);
+		SubtitleGridFolding::StripMarkers(candidate, *first);
+		SubtitleGridFolding::StripMarkers(candidate, *last);
+		if (first != last)
+			SubtitleGridFolding::AddCopiedGroup(candidate, *first, *last, fold.collapsed);
+	}
+	std::vector<std::pair<AssDialogue *, boost::flyweight<std::string>>> preview_restores;
+	for (auto const& preview : font_preview_lines) {
+		if (std::ranges::find(rows, preview.line) == rows.end() || preview.line->Id != preview.line_id || preview.line->Text.get() != preview.rendered)
+			continue;
+		for (auto& line : candidate.Events)
+			if (line.Id == preview.line_id) {
+				line.Text = preview.pristine;
+				preview_restores.emplace_back(preview.line, line.Text);
+				break;
+			}
+	}
+	int const type = candidate.PrepareCommit(AssFile::COMMIT_DIAG_TEXT | AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_TIME);
+	int const next_active = outputs.front()->Row;
+	candidate.Folding().EnsureVisible(next_active);
+	std::vector<AssDialogue const *> next_rows;
+	next_rows.reserve(candidate.Events.size());
+	for (auto const& line : candidate.Events)
+		next_rows.push_back(prepared->LiveLine(&line));
+	std::vector<int> next_selected;
+	next_selected.reserve(outputs.size());
+	SubtitleHistoryBookmark next_bookmark;
+	next_bookmark.active_line_id = outputs.front()->Id;
+	for (auto const *output : outputs) {
+		next_selected.push_back(output->Row);
+		next_bookmark.selected_line_ids.push_back(output->Id);
+	}
+	std::ranges::sort(next_selected);
+	auto previous_bookmark = CaptureBookmark();
+	if (!font_preview_lines.empty() && text_selection.insertion_point == font_preview_rendered_selection.insertion_point && text_selection.selection_start == font_preview_rendered_selection.selection_start && text_selection.selection_end == font_preview_rendered_selection.selection_end) {
+		previous_bookmark.insertion_point = font_preview_selection.insertion_point;
+		previous_bookmark.selection_start = font_preview_selection.selection_start;
+		previous_bookmark.selection_end = font_preview_selection.selection_end;
+	}
+	auto next_navigation = selection_navigation;
+	if (!restoring_selection_navigation) {
+		next_navigation.RecordTransition(navigation_active_id, previous_bookmark.active_line_id);
+		next_navigation.RecordTransition(previous_bookmark.active_line_id, next_bookmark.active_line_id);
+	}
+	auto next_anchor = pinned_selection_anchor;
+	next_anchor.Refresh([&](int id) -> std::optional<int> {
+		for (auto const& line : candidate.Events)
+			if (line.Id == id)
+				return line.Row;
+		return {};
+	});
+	std::unique_ptr<SubtitleHistory> next_history;
+	auto *history_owner = history.get();
+	int commit = -1;
+	if (!history_owner) {
+		next_history = std::make_unique<SubtitleHistory>();
+		next_history->Record(*file, {.message = "", .commit_id = &commit, .single_line = nullptr, .type = AssFile::COMMIT_NEW, .changed_lines = {}}, [&] { return previous_bookmark; }, HistoryLimit(), SubtitleHistory::EmptyDialoguePolicy::Preserve, SubtitleHistory::EmptyStylePolicy::Preserve);
+		next_history->MarkSaved(next_history->CurrentRevision());
+		history_owner = next_history.get();
+		commit = -1;
+	}
+	auto const description = _("Apply motion track");
+	AssFileCommit const details{.message = description, .commit_id = &commit, .single_line = nullptr, .type = type, .changed_lines = {}};
+	auto prepared_history = history_owner->PrepareRecord(candidate, details, [&] { return next_bookmark; }, HistoryLimit(), SubtitleHistory::EmptyDialoguePolicy::Preserve, SubtitleHistory::EmptyStylePolicy::Preserve, &previous_bookmark);
+	prepared->Finalize(timecodes);
+	std::optional<SaveEveryChange::PreparedRevision> save_revision;
+	if (save_every_change)
+		save_revision.emplace(save_every_change->PrepareRevision());
 	int const previous_active = ActiveLine() ? ActiveLine()->Id : -1;
-	RetireFontPreview();
-	EnsureHistory();
-	UpdateHistoryBookmark();
 	motion_track_applying = true;
 	auto retire = agi::make_scope_exit([this] {
 		motion_track_applying = false;
@@ -174,50 +270,49 @@ bool SubtitleDocument::ApplyMotionTrackPlan(std::uint64_t identity, presentation
 			ClearMotionTrackSource();
 		}
 	});
-	return motion_track_source.Apply(*file, plan, timecodes, [&](std::vector<AssDialogue *> const& outputs) {
-		std::map<int, std::pair<AssDialogue*, AssDialogue*>> changed_boundaries;
-		std::size_t offset = 0;
-		for (auto const& replacement : replacements) {
-			auto& previous = motion_track_current_groups.at(replacement.index);
-			for (int id : previous)
-				changed_boundaries.emplace(id, std::pair{outputs.at(offset), outputs.at(offset + replacement.count - 1)});
-			previous.clear();
-			for (std::size_t i = 0; i < replacement.count; ++i) {
-				auto* output = outputs.at(offset + i);
-				SubtitleGridFolding::StripMarkers(*file, *output);
-				previous.push_back(output->Id);
-			}
-			offset += replacement.count;
+	prepared->Install();
+	for (auto& [line, text] : preview_restores)
+		line->Text.swap(text);
+	history_owner->InstallRecord(std::move(prepared_history));
+	if (next_history)
+		history = std::move(next_history);
+	rows.swap(next_rows);
+	selected_rows.swap(next_selected);
+	motion_track_current_groups.swap(next_groups);
+	static_assert(std::is_nothrow_move_assignable_v<selection_navigation_history::History>);
+	selection_navigation = std::move(next_navigation);
+	pinned_selection_anchor = next_anchor;
+	navigation_active_id = next_bookmark.active_line_id;
+	active_row = next_active;
+	anchor_row = next_active;
+	text_selection = {};
+	font_preview_lines.clear();
+	text_commit_id = timing_commit_id = metadata_commit_id = -1;
+	automatic_save_deferred = false;
+	++revision;
+	++committed_revision;
+	if (save_revision)
+		save_revision->Install();
+	save_revision.reset();
+	try {
+		if (save_every_change)
+			save_every_change->ApplyCompletedWrites();
+		file->PublishCommit(details, false);
+		content_changed();
+		commit_details({.type = type, .single_line = nullptr, .changed_lines = {}});
+		if (CanSave() && config::opt && OPT_GET("App/Auto/Save on Every Change")->GetBool()) {
+			if (!save_every_change)
+				save_every_change = std::make_unique<SaveEveryChange>(*this);
+			save_every_change->Queue();
 		}
-		auto boundary = [&](int id, bool last) -> AssDialogue* {
-			if (auto const found = changed_boundaries.find(id); found != changed_boundaries.end())
-				return last ? found->second.second : found->second.first;
-			for (auto& line : file->Events)
-				if (line.Id == id)
-					return &line;
-			throw std::logic_error("A tracked subtitle fold lost an unrelated boundary");
-		};
-		for (auto const& fold : folds) {
-			auto* first = boundary(fold.first, false);
-			auto* last = boundary(fold.last, true);
-			SubtitleGridFolding::StripMarkers(*file, *first);
-			SubtitleGridFolding::StripMarkers(*file, *last);
-			if (first != last)
-				SubtitleGridFolding::AddCopiedGroup(*file, *first, *last, fold.collapsed);
-		}
-		RebuildRows();
-		selected_rows.clear();
-		for (auto const* line : outputs)
-			selected_rows.push_back(line->Row);
-		std::ranges::sort(selected_rows);
-		active_row = outputs.front()->Row;
-		anchor_row = active_row;
-		text_selection = {};
-		RecordChange({}, AssFile::COMMIT_DIAG_TEXT | AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_TIME,
-					 _("Apply motion track"));
-		if (previous_active != outputs.front()->Id)
+		if (previous_active != next_bookmark.active_line_id)
 			active_line_changed();
-		selected_set_changed(); }, message);
+		selected_set_changed();
+	}
+	catch (...) {
+		throw motion_track::MotionTrackApplyPublicationError(std::current_exception());
+	}
+	return true;
 }
 
 void SubtitleDocument::ExportMotionTrackDebug(

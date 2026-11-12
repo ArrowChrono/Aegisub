@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -143,10 +144,57 @@ void WriteFixture() {
 	Require(static_cast<bool>(timing), "Could not save replacement timecodes");
 }
 
+bool PrecisionPhase() {
+	auto const *phase = std::getenv("AEGISUB_GACUI_MOTION_PRECISION");
+	return phase && std::string_view(phase) == "1";
+}
+
+std::array<double, 9> PrecisionPose(mt::TrackModel model, int frame) {
+	double const step = frame - 10;
+	return {1 + 0.004 * step, 0.003 * step, 0,
+			-0.002 * step, 1 - 0.003 * step, 0,
+			model == mt::TrackModel::Homography ? 0.00008 * step : 0,
+			model == mt::TrackModel::Homography ? -0.00005 * step : 0, 1};
+}
+
+void WritePrecisionVideo(char const *name, mt::TrackModel model) {
+	std::ofstream output(std::string("motion-track-") + name + ".y4m", std::ios::binary);
+	output << "YUV4MPEG2 W192 H128 F25:1 Ip A1:1 C420jpeg\n";
+	for (int frame = 0; frame < 40; ++frame) {
+		output << "FRAME\n";
+		auto const matrix = PrecisionPose(model, frame);
+		double const step = frame - 10;
+		for (int y = 0; y < 128; ++y)
+			for (int x = 0; x < 192; ++x) {
+				double const dx = x - 95.5 - 0.8 * step;
+				double const dy = y - 63.5 + 0.4 * step;
+				double const a = matrix[0] - dx * matrix[6], b = matrix[1] - dx * matrix[7];
+				double const c = matrix[3] - dy * matrix[6], d = matrix[4] - dy * matrix[7];
+				double const determinant = a * d - b * c;
+				Require(std::isfinite(determinant) && std::abs(determinant) > 0.1, "Precision fixture inverse projection is singular");
+				double const u = (d * dx - b * dy) / determinant;
+				double const v = (a * dy - c * dx) / determinant;
+				double const value = 128 + 30 * std::sin(u * 0.19 + v * 0.07) + 24 * std::cos(v * 0.27 - u * 0.09) +
+									 20 * std::sin(u * 0.41 + 1.7) * std::cos(v * 0.33 + 0.4);
+				output.put(static_cast<char>(std::clamp(std::lround(value), 0L, 255L)));
+			}
+		for (int index = 0; index < 192 * 128 / 2; ++index)
+			output.put(static_cast<char>(128));
+	}
+	output.close();
+	Require(static_cast<bool>(output), "Cannot save analytic nontranslation video");
+}
+
+bool ReloadPhase() {
+	auto const *phase = std::getenv("AEGISUB_GACUI_MOTION_RELOAD");
+	return phase && std::string_view(phase) == "1";
+}
+
 class Smoke final {
-	std::ofstream report{"motion-track-result.txt"};
-	std::ofstream states{"motion-track-state.tsv"};
-	std::ofstream jobs{"motion-track-jobs.tsv"};
+	bool const reload = ReloadPhase();
+	std::ofstream report{reload ? "motion-track-reload-result.txt" : "motion-track-result.txt"};
+	std::ofstream states{reload ? "motion-track-reload-state.tsv" : "motion-track-state.tsv"};
+	std::ofstream jobs{reload ? "motion-track-reload-jobs.tsv" : "motion-track-jobs.tsv"};
 	std::exception_ptr failure;
 	MainQueue queue{[this](std::exception_ptr const& error) {
 		if (!failure)
@@ -255,9 +303,9 @@ class Smoke final {
 			  "The intended Motion Track snapshot was not actually drawn");
 	}
 
-	static Point Center(GuiWindow& host, GuiControl *control) {
+	static Point Center(GuiWindow& host, GuiControl *control, std::string_view name = "<unnamed>") {
 		Require(control && control->GetEnabled() && control->GetVisuallyEnabled() && control->GetVisible(),
-				"The intended Motion Track control is absent, hidden or disabled");
+				"The intended Motion Track control is absent, hidden or disabled: " + std::string(name));
 		auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
 		auto const client = host.GetClientSize();
 		Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 &&
@@ -272,10 +320,10 @@ class Smoke final {
 		return {(bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2};
 	}
 
-	void Click(GuiWindow& host, GuiControl *control) {
+	void Click(GuiWindow& host, GuiControl *control, std::string_view name = "<unnamed>") {
 		FlushOwnedWindowTasks(host, RequireIsolatedKeyDesktop, deadline);
 		host.ForceCalculateSizeImmediately();
-		auto const point = Center(host, control);
+		auto const point = Center(host, control, name);
 		OwnedKeyIo io(host);
 		io.Run(vl::WString(L"!LeftClick:") + vl::itow(point.x) + L"," + vl::itow(point.y));
 		Check();
@@ -283,7 +331,7 @@ class Smoke final {
 
 	void Click(std::string_view name) {
 		auto& dialog = Dialog();
-		Click(*dialog.GetWindow(), dialog.GetControl(name));
+		Click(*dialog.GetWindow(), dialog.GetControl(name), name);
 	}
 
 	void ExportWithNativeConsent() {
@@ -327,7 +375,7 @@ class Smoke final {
 		auto& dialog = Dialog();
 		auto *control = dynamic_cast<GuiSinglelineTextBox *>(dialog.GetControl(name));
 		Require(control, "A Motion Track numeric editor is not the published real text control");
-		Click(*dialog.GetWindow(), control);
+		Click(*dialog.GetWindow(), control, name);
 		OwnedKeyIo io(*dialog.GetWindow());
 		io.Run(L"!KeyPress:Ctrl+A");
 		io.Run(vl::WString(L"!Type:") + value);
@@ -339,7 +387,7 @@ class Smoke final {
 		auto& dialog = Dialog();
 		auto *control = dynamic_cast<GuiComboBoxListControl *>(dialog.GetControl(name));
 		Require(control, "A Motion Track combo is not the published real list control");
-		Click(*dialog.GetWindow(), control);
+		Click(*dialog.GetWindow(), control, name);
 		OwnedKeyIo io(*dialog.GetWindow());
 		io.Run(L"!KeyPress:Home");
 		for (int i = 0; i < index; ++i)
@@ -516,10 +564,13 @@ class Smoke final {
 
 	void RoiWorkflow();
 	void FourModels();
+	void NonTranslationPrecision();
 	void CancelContinue();
 	void ApplyHistory();
 	void StaleSources();
 	void HostAndOptions();
+	void ReloadOptions();
+	void RequirePersistedControls();
 
 	public:
 	void Run();
@@ -584,6 +635,87 @@ void Smoke::RoiWorkflow() {
 			"ROI input altered subtitle history or changed its rectangle after a letterbox press");
 	CaptureWindow(video->GetWindow(), "motion-track-roi.bmp");
 	Pass("MotionTrackNativeRoiUsesDrawnFrameAndPreservesCaptureLossEdits");
+}
+
+void Smoke::NonTranslationPrecision() {
+	for (auto const& [name, model] : std::array{std::pair{"affine-precision", mt::TrackModel::Affine}, std::pair{"homography-precision", mt::TrackModel::Homography}}) {
+		CloseDialog();
+		WritePrecisionVideo(name, model);
+		auto const previous_generation = video->Snapshot().source_generation;
+		video->Open(std::string("motion-track-") + name + ".y4m", "YUV4MPEG");
+		Until([&] { return video->Snapshot().loaded && !video->Snapshot().opening && video->Snapshot().source_generation > previous_generation && video->IsCurrentFrameDrawn(); },
+			  "Nontranslation fixture did not load and draw through the real provider");
+		Load(false);
+		Roi(56, 32, 80, 64);
+		Combo("model", model == mt::TrackModel::Affine ? 2 : 3);
+		Combo("applyMode", 1);
+		Text("decimals", L"6");
+		auto const snapshot = Analyze(name);
+		Require(snapshot->model == model && snapshot->origin_seed_frame == 10 && snapshot->storage_width == 192 && snapshot->storage_height == 128 &&
+					snapshot->decode_interval.first == 2 && snapshot->decode_interval.last == 35 && snapshot->samples.size() == 34 && snapshot->success_count == 34 && snapshot->failure_count == 0,
+				"Nontranslation Analyze did not preserve every original target frame");
+		std::ofstream evidence(std::string("motion-track-") + name + "-precision.tsv");
+		evidence << "frame\tprobe_x\tprobe_y\texpected_x\texpected_y\tactual_x\tactual_y\terror\tcenter_x\tcenter_y\tm00\tm01\tm02\tm10\tm11\tm12\tm20\tm21\tm22\n"
+				 << std::setprecision(17);
+		std::set<int> frames;
+		for (auto const& sample : snapshot->samples) {
+			Require(sample.status == mt::TrackStatus::Ok && sample.model == model && sample.frame >= 2 && sample.frame <= 35 && frames.insert(sample.frame).second,
+					"Nontranslation Analyze returned a failed, duplicated or foreign sample");
+			auto const truth = PrecisionPose(model, sample.frame);
+			auto const& actual = sample.transform.matrix;
+			for (auto const& [x, y] : std::array{std::pair{0.0, 0.0}, std::pair{-39.5, -31.5}, std::pair{39.5, -31.5}, std::pair{39.5, 31.5}, std::pair{-39.5, 31.5}}) {
+				double const tw = truth[6] * x + truth[7] * y + truth[8];
+				double const aw = actual[6] * x + actual[7] * y + actual[8];
+				Require(std::isfinite(aw) && std::abs(aw) > 0.1, "Tracked nontranslation probe has an invalid projective denominator");
+				double const expected_x = 95.5 + 0.8 * (sample.frame - 10) + (truth[0] * x + truth[1] * y) / tw;
+				double const expected_y = 63.5 - 0.4 * (sample.frame - 10) + (truth[3] * x + truth[4] * y) / tw;
+				double const actual_x = 95.5 + (actual[0] * x + actual[1] * y + actual[2]) / aw;
+				double const actual_y = 63.5 + (actual[3] * x + actual[4] * y + actual[5]) / aw;
+				double const error = std::hypot(actual_x - expected_x, actual_y - expected_y);
+				evidence << sample.frame << '\t' << x << '\t' << y << '\t' << expected_x << '\t' << expected_y << '\t' << actual_x << '\t' << actual_y << '\t' << error << '\t' << sample.center_x << '\t' << sample.center_y;
+				for (double value : actual) evidence << '\t' << value;
+				evidence << '\n'
+						 << std::flush;
+				Require(static_cast<bool>(evidence) && std::isfinite(error) && error <= 1.0, "Native nontranslation center/corner error exceeds one storage pixel");
+			}
+			double const center_error = std::hypot(sample.center_x - (95.5 + 0.8 * (sample.frame - 10)), sample.center_y - (63.5 - 0.4 * (sample.frame - 10)));
+			Require(std::isfinite(center_error) && center_error <= 1.0, "Native nontranslation center error exceeds one storage pixel");
+		}
+		evidence.close();
+		Require(static_cast<bool>(evidence), "Nontranslation precision evidence was not saved");
+		auto const revision = document.Revision();
+		Click("apply");
+		Until([&] { return document.Revision() == revision + 1; }, "Native nontranslation Exact Apply did not commit one transaction");
+		auto const applied = Entries(document);
+		Require(applied != baseline && document.CanUndo(), "Nontranslation Apply did not change the captured source");
+		auto const saved = std::string("motion-track-") + name + "-applied.ass";
+		document.SaveAs(saved);
+		SubtitleDocument reopened;
+		reopened.Load(saved);
+		Require(Entries(reopened) == applied && !reopened.CanUndo(), "Nontranslation saved ASS did not roundtrip exactly");
+		CloseDialog();
+		document.Load(saved);
+		video->BindVisualTools(document);
+		video->ShowMotionTrack();
+		std::ofstream drawn(std::string("motion-track-") + name + "-drawn.tsv");
+		drawn << "frame\ttime\tsource\ttiming\tdrawn_frame\tupload_revision\tdrawn_revision\tdocument_revision\n";
+		auto const generation = video->Snapshot().source_generation;
+		auto const timing = video->Snapshot().timing_revision;
+		for (int frame : {2, 10, 20, 35}) {
+			video->Seek(frame);
+			Drawn();
+			auto const surface = video->DebugSurfaceSnapshot();
+			Require(video->Snapshot().displayed_frame == frame && surface.drawn_frame_number == frame && surface.drawn_revision == surface.upload_revision &&
+						video->Snapshot().source_generation == generation && video->Snapshot().timing_revision == timing && Entries(document) == applied,
+					"Reloaded nontranslation ASS did not reach the intended current drawn frame");
+			drawn << frame << '\t' << video->Snapshot().summary.timecodes.TimeAtFrame(frame) << '\t' << generation << '\t' << timing << '\t' << surface.drawn_frame_number << '\t' << surface.upload_revision << '\t' << surface.drawn_revision << '\t' << document.Revision() << '\n'
+				  << std::flush;
+			CaptureWindow(video->GetWindow(), std::string("motion-track-") + name + "-frame-" + std::to_string(frame) + ".bmp");
+		}
+		drawn.close();
+		Require(static_cast<bool>(drawn), "Nontranslation drawn-frame evidence was not saved");
+		Pass(model == mt::TrackModel::Affine ? "MotionTrackNativeAffinePrecisionApplyReloadDrawn" : "MotionTrackNativeHomographyPrecisionApplyReloadDrawn");
+	}
 }
 
 void Smoke::FourModels() {
@@ -989,8 +1121,14 @@ void Smoke::HostAndOptions() {
 	Drawn();
 	Require(&Dialog() == closing_dialog && !Dialog().IsBusy() && !Dialog().CaptureForOverlay(),
 			"Reopening after busy close retained a stale job result or replaced the live dialog owner");
+	Combo("model", 0);
+	Text("smooth", L"3");
+	Toggle("templateRefresh", false);
+	Toggle("applyFad", true);
 	Combo("model", 1);
 	Combo("direction", 0);
+	Combo("applyMode", 0);
+	Text("epsilon", L"0.37");
 	Combo("applyMode", 1);
 	Text("decimals", L"4");
 	Toggle("stabilize", true);
@@ -1030,16 +1168,7 @@ void Smoke::HostAndOptions() {
 	CloseDialog();
 	video->ShowMotionTrack();
 	Drawn();
-	auto *model = dynamic_cast<GuiComboBoxListControl *>(Dialog().GetControl("model"));
-	auto *direction = dynamic_cast<GuiComboBoxListControl *>(Dialog().GetControl("direction"));
-	auto *apply_mode = dynamic_cast<GuiComboBoxListControl *>(Dialog().GetControl("applyMode"));
-	auto *decimals = dynamic_cast<GuiSinglelineTextBox *>(Dialog().GetControl("decimals"));
-	auto *stabilize = dynamic_cast<GuiSelectableButton *>(Dialog().GetControl("stabilize"));
-	auto *growth = dynamic_cast<GuiSelectableButton *>(Dialog().GetControl("growth"));
-	Require(model && direction && apply_mode && decimals && stabilize && growth &&
-				model->GetSelectedIndex() == 1 && direction->GetSelectedIndex() == 0 && apply_mode->GetSelectedIndex() == 1 &&
-				decimals->GetText() == L"4" && stabilize->GetSelected() && growth->GetSelected(),
-			"Modeless close/reopen did not retain all edited tracking output options");
+	RequirePersistedControls();
 	CloseDialog();
 	Require(video->GetVisualTool() == VideoVisualTool::Cross, "Closing the owned tracking overlay did not restore Cross");
 	Require(detached->GetContainerComposition()->RemoveChild(composition), "Could not reattach the tested video pane");
@@ -1052,6 +1181,47 @@ void Smoke::HostAndOptions() {
 	Tick();
 	Require(Entries(document) == baseline && !document.CanUndo(), "Host/lifetime operations changed subtitle data or history");
 	Pass("MotionTrackNativeDialogOptionsAndReattachFollowCurrentHost");
+}
+
+void Smoke::RequirePersistedControls() {
+	auto *model = dynamic_cast<GuiComboBoxListControl *>(Dialog().GetControl("model"));
+	auto *direction = dynamic_cast<GuiComboBoxListControl *>(Dialog().GetControl("direction"));
+	auto *apply_mode = dynamic_cast<GuiComboBoxListControl *>(Dialog().GetControl("applyMode"));
+	auto *decimals = dynamic_cast<GuiSinglelineTextBox *>(Dialog().GetControl("decimals"));
+	auto *epsilon = dynamic_cast<GuiSinglelineTextBox *>(Dialog().GetControl("epsilon"));
+	auto *smooth = dynamic_cast<GuiSinglelineTextBox *>(Dialog().GetControl("smooth"));
+	auto *stabilize = dynamic_cast<GuiSelectableButton *>(Dialog().GetControl("stabilize"));
+	auto *growth = dynamic_cast<GuiSelectableButton *>(Dialog().GetControl("growth"));
+	auto *template_refresh = dynamic_cast<GuiSelectableButton *>(Dialog().GetControl("templateRefresh"));
+	auto *apply_fad = dynamic_cast<GuiSelectableButton *>(Dialog().GetControl("applyFad"));
+	Require(model && direction && apply_mode && decimals && epsilon && smooth && stabilize && growth && template_refresh && apply_fad &&
+				model->GetSelectedIndex() == 1 && direction->GetSelectedIndex() == 0 && apply_mode->GetSelectedIndex() == 1 &&
+				decimals->GetText() == L"4" && epsilon->GetText() == L"0.37" && smooth->GetText() == L"3" &&
+				stabilize->GetSelected() && growth->GetSelected() && !template_refresh->GetSelected() && apply_fad->GetSelected(),
+			"Reopened Motion dialog controls disagreed with every persisted nondefault setting");
+}
+
+void Smoke::ReloadOptions() {
+	Require(OPT_GET("Tool/Motion Track/Model")->GetInt() == 1 &&
+				OPT_GET("Tool/Motion Track/Direction")->GetInt() == 0 &&
+				OPT_GET("Tool/Motion Track/Apply Mode")->GetInt() == 1 &&
+				OPT_GET("Tool/Motion Track/Position Decimals")->GetInt() == 4 &&
+				OPT_GET("Tool/Motion Track/Stabilize")->GetBool() &&
+				OPT_GET("Tool/Motion Track/Scale Border Shadow Blur")->GetBool() &&
+				OPT_GET("Tool/Motion Track/Search Radius")->GetInt() == 12 &&
+				OPT_GET("Tool/Motion Track/Smooth Frames")->GetInt() == 3 &&
+				OPT_GET("Tool/Motion Track/Compact Error")->GetDouble() == 0.37 &&
+				!OPT_GET("Tool/Motion Track/Template Refresh")->GetBool() &&
+				OPT_GET("Tool/Motion Track/Apply Fad")->GetBool(),
+			"Fresh-process Motion options did not reload the persisted nondefault values");
+	video->ShowMotionTrack();
+	Drawn();
+	RequirePersistedControls();
+	CaptureWindow(*Dialog().GetWindow(), "motion-track-reload-dialog.bmp");
+	Record("fresh-process-options");
+	CloseDialog();
+	Require(Entries(document) == baseline && !document.CanUndo(), "Reloading Motion settings changed subtitle history");
+	Pass("MotionTrackFreshProcessReloadsPersistedOptionsIntoActualDialog");
 }
 
 void Smoke::Run() {
@@ -1085,7 +1255,8 @@ void Smoke::Run() {
 	OPT_SET("Subtitle/Provider")->SetString("libass");
 	OPT_SET("Video/Scale with DPI")->SetBool(true);
 	OPT_SET("Tool/Visual/Autohide")->SetBool(false);
-	OPT_SET("Tool/Motion Track/Search Radius")->SetInt(12);
+	if (!reload)
+		OPT_SET("Tool/Motion Track/Search Radius")->SetInt(12);
 	window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 	window->SetText(L"Motion Track native smoke");
 	window->SetClientSize(Size(1000, 800));
@@ -1115,12 +1286,21 @@ void Smoke::Run() {
 			},
 				  "The actual Y4M provider did not draw the tracking fixture");
 			Require(video->SetZoom(3), "Could not choose the tracking fixture viewport");
-			RoiWorkflow();
-			FourModels();
-			CancelContinue();
-			ApplyHistory();
-			StaleSources();
-			HostAndOptions();
+			if (PrecisionPhase()) {
+				NonTranslationPrecision();
+			}
+			else if (reload) {
+				baseline = Entries(document);
+				ReloadOptions();
+			}
+			else {
+				RoiWorkflow();
+				FourModels();
+				CancelContinue();
+				ApplyHistory();
+				StaleSources();
+				HostAndOptions();
+			}
 			completed = true;
 		}
 		catch (...) {
@@ -1149,8 +1329,9 @@ void Smoke::Run() {
 	detached.reset();
 	window.reset();
 	queue.Flush();
+	config::opt->Flush();
 	runtime.Shutdown();
-	std::ofstream cleanup("motion-track-cleanup.txt");
+	std::ofstream cleanup(reload ? "motion-track-reload-cleanup.txt" : "motion-track-cleanup.txt");
 	cleanup << "video_destroyed=1\nwindow_destroyed=1\nruntime_shutdown=1\n";
 	cleanup.close();
 	if (failure)
@@ -1168,7 +1349,7 @@ void GuiMain() {
 		smoke.Run();
 	}
 	catch (...) {
-		std::ofstream("motion-track-result.txt", std::ios::app) << "STATUS failed\n"
+		std::ofstream(ReloadPhase() ? "motion-track-reload-result.txt" : "motion-track-result.txt", std::ios::app) << "STATUS failed\n"
 																<< Describe(std::current_exception()) << '\n';
 	}
 }

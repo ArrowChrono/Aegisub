@@ -11,6 +11,8 @@ param(
     [switch] $RetireLostContext,
     [switch] $SceneChange,
     [switch] $NearCamera,
+    [ValidateSet('drag', 'rect-clip', 'both')] [string] $VisualMotionApply,
+    [switch] $MotionPrecision,
     [switch] $SmallCommands,
     [ValidateRange(1024, 65535)] [int] $Port = 8947,
     [switch] $AssSemantics,
@@ -23,7 +25,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($Suite -ne 'motion-track' -and $TimeoutSeconds -gt 180) { throw 'Only the motion-track suite supports a supervisor budget over 180 seconds.' }
+if ($MotionPrecision -and $Suite -ne 'motion-track') { throw 'MotionPrecision requires the motion-track suite.' }
 if ($NearCamera -and $Suite -ne 'visual-tools') { throw 'NearCamera requires the visual-tools suite.' }
+if ($VisualMotionApply -and ($Suite -ne 'visual-tools' -or $NearCamera)) { throw 'VisualMotionApply requires the visual-tools suite without NearCamera.' }
 if ($SmallCommands -and $Suite -ne 'media-commands') { throw 'SmallCommands requires the media-commands suite.' }
 if (($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
 if ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent + [int]$DrawingEndpoint.IsPresent -gt 1) { throw 'ASS component modes are distinct.' }
@@ -95,6 +99,12 @@ if (!$Worker) {
         $start.ArgumentList.Add($FixtureDirectory)
     }
     if ($SceneChange) { $start.ArgumentList.Add('-SceneChange') }
+    $null = $start.Environment.Remove('AEGISUB_GACUI_VISUAL_MOTION_APPLY')
+    if ($VisualMotionApply) {
+        $start.ArgumentList.Add('-VisualMotionApply')
+        $start.ArgumentList.Add($VisualMotionApply)
+        $start.Environment['AEGISUB_GACUI_VISUAL_MOTION_APPLY'] = $VisualMotionApply
+    }
     $null = $start.Environment.Remove('AEGISUB_GACUI_VISUAL_NEAR_CAMERA')
     if ($NearCamera) {
         $start.ArgumentList.Add('-NearCamera')
@@ -114,6 +124,7 @@ if (!$Worker) {
     if ($DrawingEndpoint) { $start.ArgumentList.Add('-DrawingEndpoint') }
     if ($AssSemantics) { $start.ArgumentList.Add('-AssSemantics') }
     if ($AssNativeMouseDiagnostic) { $start.ArgumentList.Add('-AssNativeMouseDiagnostic') }
+    if ($MotionPrecision) { $start.ArgumentList.Add('-MotionPrecision') }
     if ($Suite -in @('video', 'visual-tools')) {
         $start.ArgumentList.Add('-VideoRenderer'); $start.ArgumentList.Add($VideoRenderer)
         $start.Environment['AEGISUB_GACUI_VIDEO_RENDERER'] = $VideoRenderer
@@ -435,6 +446,9 @@ try {
         $env:AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY = $null
         $env:AEGISUB_GACUI_ENDPOINT_STYLE_ONLY = $(if ($DrawingEndpoint) { '1' } else { $null })
     }
+    $env:AEGISUB_GACUI_MOTION_RELOAD = $null
+    $env:AEGISUB_GACUI_MOTION_PRECISION = $(if ($MotionPrecision) { '1' } else { $null })
+    $env:AEGISUB_GACUI_VISUAL_MOTION_APPLY = $(if ($VisualMotionApply) { $VisualMotionApply } else { $null })
     $env:AEGISUB_GACUI_VISUAL_NEAR_CAMERA = $(if ($NearCamera) { '1' } else { $null })
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
@@ -1022,6 +1036,10 @@ try {
         'PASS TimingControlsRenderFrameBoundariesAndPersistSnappedTiming',
         'PASS TimingControlsTimeByFrameAndFallBackWithoutMedia',
         'STATUS passed'
+    ) } elseif ($Suite -eq 'motion-track' -and $MotionPrecision) { @(
+        'PASS MotionTrackNativeAffinePrecisionApplyReloadDrawn',
+        'PASS MotionTrackNativeHomographyPrecisionApplyReloadDrawn',
+        'STATUS passed'
     ) } elseif ($Suite -eq 'motion-track') { @(
         'PASS MotionTrackNativeRoiUsesDrawnFrameAndPreservesCaptureLossEdits',
         'PASS MotionTrackNativeAnalyzeRunsFourModelsWithoutSubtitleMutation',
@@ -1034,6 +1052,10 @@ try {
         'PASS VisualFeatureSelectionPublishesOneNormalizedBookmark',
         'PASS VisualEditCommitsMultipleRowsAsOneUndoEntry',
         'PASS VisualEditRejectsStaleAndDuplicateBatchesAtomically',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'visual-tools' -and $VisualMotionApply) { @(
+        if ($VisualMotionApply -ne 'rect-clip') { 'PASS VisualToolsNativeMotionApplyPublicationFailureRetiresDragAndRecovers' }
+        if ($VisualMotionApply -ne 'drag') { 'PASS VisualToolsNativeMotionApplyPublicationFailureRetiresRectClipAndRecovers' }
         'STATUS passed'
     ) } elseif ($Suite -eq 'visual-tools' -and $NearCamera) { @(
         'PASS VisualToolsNativeRotateXYNearCameraPreservesVisibleFrontRay',
@@ -1280,6 +1302,61 @@ try {
     }
     if (($lines -join "`n") -cne ($expected -join "`n")) {
         throw 'The process did not report every expected smoke assertion exactly once in order.'
+    }
+    if ($Suite -eq 'motion-track' -and $MotionPrecision) {
+        $cleanup = @(Get-Content -LiteralPath (Join-Path $outputPath 'motion-track-cleanup.txt'))
+        if (($cleanup -join "`n") -cne "video_destroyed=1`nwindow_destroyed=1`nruntime_shutdown=1") { throw 'Motion precision did not complete normal shutdown.' }
+    }
+    if ($Suite -eq 'motion-track' -and !$MotionPrecision) {
+        $lifecycle = [ordered]@{status='failed'; same_profile=$true; first_pid=$session.Process.Id; first_exit_code=$exitCode; reload_pid=$null; reload_exit_code=$null; first_normal_exit=$false; reload_normal_exit=$false}
+        $lifecyclePath = Join-Path $outputPath 'motion-track-lifecycle.json'
+        try {
+            $cleanup = @(Get-Content -LiteralPath (Join-Path $outputPath 'motion-track-cleanup.txt'))
+            if (($cleanup -join "`n") -cne "video_destroyed=1`nwindow_destroyed=1`nruntime_shutdown=1") { throw 'The first Motion process did not complete normal shutdown.' }
+            $lifecycle.first_normal_exit = $true
+            $configPath = Join-Path $outputPath 'profile/user/config.json'
+            function Assert-MotionDiskOptions {
+                $config = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json -AsHashtable
+                $motion = $config['Tool']['Motion Track']
+                foreach ($entry in @(@('Model',1), @('Direction',0), @('Apply Mode',1), @('Position Decimals',4), @('Search Radius',12), @('Smooth Frames',3))) {
+                    if (!$motion.Contains($entry[0]) -or ($motion[$entry[0]] -isnot [long] -and $motion[$entry[0]] -isnot [int]) -or $motion[$entry[0]] -ne $entry[1]) { throw "Motion disk option differs: $($entry[0])." }
+                }
+                foreach ($name in @('Stabilize', 'Scale Border Shadow Blur', 'Apply Fad')) {
+                    if ($motion[$name] -isnot [bool] -or !$motion[$name]) { throw "Motion disk option differs: $name." }
+                }
+                if ($motion['Template Refresh'] -isnot [bool] -or $motion['Template Refresh']) { throw 'Motion disk option differs: Template Refresh.' }
+                if ($motion['Compact Error'] -isnot [double] -or $motion['Compact Error'] -ne 0.37) { throw 'Motion disk option differs: Compact Error.' }
+            }
+            Assert-MotionDiskOptions
+            Copy-Item -LiteralPath $configPath -Destination (Join-Path $outputPath 'motion-track-first-config.json')
+            $session.Dispose()
+            $session = $null
+            $remaining = [long]$env:AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE - [Environment]::TickCount64 - 10000
+            if ($remaining -le 0) { throw 'The Motion reload exhausted the original supervisor deadline.' }
+            $env:AEGISUB_GACUI_MOTION_RELOAD = '1'
+            $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
+            $lifecycle.reload_pid = $session.Process.Id
+            if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
+                $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
+                if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Motion reload receipt does not match the requested executable.' }
+                $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-reload-process.json') -Encoding utf8NoBOM
+            }
+            if ($lifecycle.reload_pid -eq $lifecycle.first_pid) { throw 'Motion reload did not receive a fresh process identity.' }
+            $remaining = [long]$env:AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE - [Environment]::TickCount64 - 10000
+            if ($remaining -le 0) { throw 'The Motion reload exhausted the original supervisor deadline.' }
+            $lifecycle.reload_exit_code = $session.WaitForExit([int]$remaining)
+            if ($lifecycle.reload_exit_code -ne 0) { throw 'The Motion reload process did not exit normally.' }
+            $reloadLines = @(Get-Content -LiteralPath (Join-Path $outputPath 'motion-track-reload-result.txt'))
+            if (($reloadLines -join "`n") -cne "PASS MotionTrackFreshProcessReloadsPersistedOptionsIntoActualDialog`nSTATUS passed") { throw 'The Motion reload did not report its exact actual-dialog assertion.' }
+            $cleanup = @(Get-Content -LiteralPath (Join-Path $outputPath 'motion-track-reload-cleanup.txt'))
+            if (($cleanup -join "`n") -cne "video_destroyed=1`nwindow_destroyed=1`nruntime_shutdown=1") { throw 'The Motion reload did not complete normal shutdown.' }
+            Assert-MotionDiskOptions
+            $lifecycle.reload_normal_exit = $true
+            $lifecycle.status = 'passed'
+        } finally {
+            $env:AEGISUB_GACUI_MOTION_RELOAD = $null
+            $lifecycle | ConvertTo-Json | Set-Content -LiteralPath $lifecyclePath -Encoding utf8NoBOM
+        }
     }
     if ($AssSemantics -or $AssNativeMouseDiagnostic) {
         $locale = @(Import-Csv -LiteralPath (Join-Path $outputPath 'ass-semantics-locale.tsv') -Delimiter "`t")

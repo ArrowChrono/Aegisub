@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <thread>
 
 namespace aegisub::gacui {
@@ -17,6 +18,17 @@ class SaveEveryChange final {
 	~SaveEveryChange();
 	SaveEveryChange(SaveEveryChange const&) = delete;
 	SaveEveryChange& operator=(SaveEveryChange const&) = delete;
+	class PreparedRevision {
+		friend class SaveEveryChange;
+		State *state;
+		std::unique_lock<std::mutex> lock;
+		explicit PreparedRevision(State& state);
+
+		public:
+		PreparedRevision(PreparedRevision&&) noexcept = default;
+		void Install() noexcept;
+	};
+	[[nodiscard]] PreparedRevision PrepareRevision();
 	void BeginRevision();
 	void ApplyCompletedWrites();
 	void Queue();

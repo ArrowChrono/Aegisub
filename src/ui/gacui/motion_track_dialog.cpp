@@ -582,8 +582,13 @@ class MotionTrackDialog::Impl {
 		applying = true;
 		auto restore = agi::make_scope_exit([this] { applying = false; });
 		std::string failure;
-		bool const applied = document.ApplyMotionTrackPlan(identity, revision, plan, input->timecodes, failure);
-		message = applied ? _("Motion track applied.") : failure;
+		try {
+			bool const applied = document.ApplyMotionTrackPlan(identity, revision, plan, input->timecodes, failure);
+			message = applied ? _("Motion track applied.") : failure;
+		}
+		catch (mt::MotionTrackApplyPublicationError const&) {
+			message = _("Motion track was applied, but updating the editor failed. Do not apply again to retry the update.");
+		}
 		ClearPreview();
 		Refresh();
 		OverlayChanged();

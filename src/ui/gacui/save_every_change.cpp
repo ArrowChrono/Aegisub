@@ -144,6 +144,18 @@ void SaveEveryChange::ApplyCompleted(std::shared_ptr<State> const& owner, bool n
 
 void SaveEveryChange::ApplyCompletedWrites() { ApplyCompleted(state, false); }
 
+SaveEveryChange::PreparedRevision::PreparedRevision(State& owner)
+	: state(&owner), lock(owner.mutex) {}
+
+void SaveEveryChange::PreparedRevision::Install() noexcept {
+	++state->generation;
+	state->pending.reset();
+}
+
+SaveEveryChange::PreparedRevision SaveEveryChange::PrepareRevision() {
+	return PreparedRevision(*state);
+}
+
 void SaveEveryChange::BeginRevision() {
 	{
 		std::scoped_lock lock(state->mutex);

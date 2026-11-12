@@ -51,6 +51,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace aegisub::gacui::visual_tools_smoke {
@@ -677,7 +678,8 @@ class Smoke final {
 	std::shared_ptr<SubtitleActivationState> subtitle_activation = std::make_shared<SubtitleActivationState>();
 	bool completed = false;
 	bool near_camera_only = false;
-	Clock::time_point const suite_deadline = Clock::now() + std::chrono::seconds(150);
+	std::string motion_apply_case;
+	Clock::time_point const suite_deadline = Clock::now() + std::chrono::seconds(std::getenv("AEGISUB_GACUI_VISUAL_MOTION_APPLY") ? 90 : 150);
 
 	void TraceState(char const *stage, Point point) {
 		auto const surface = video->DebugSurfaceSnapshot();
@@ -1410,6 +1412,133 @@ class Smoke final {
 		CheckOtherRows(3);
 		History(result, "visual-tools-rect-clip");
 		Pass("VisualToolsNativeRectClipPreservesInverseAndOneUndo");
+	}
+	void MotionApplyPublicationRecovery(bool clip) {
+		namespace mt = aegisub::motion_track;
+		auto const *name = clip ? "VisualToolsNativeMotionApplyPublicationFailureRetiresRectClipAndRecovers"
+								: "VisualToolsNativeMotionApplyPublicationFailureRetiresDragAndRecovers";
+		auto const artifact = std::string("visual-tools-motion-apply-") + (clip ? "rect-clip" : "drag");
+		Reset();
+		mt::ApplyPlanInput plan_input;
+		plan_input.timecodes = video->Snapshot().summary.timecodes;
+		plan_input.video_frame_count = video->Snapshot().frame_count;
+		plan_input.decode_interval = plan_input.direction_domain = {.first = 0, .last = 49};
+		plan_input.storage_width = plan_input.script_width = 320;
+		plan_input.storage_height = plan_input.script_height = 180;
+		plan_input.options.mode = mt::ApplyMode::Exact;
+		for (int frame = 0; frame < 50; ++frame) {
+			mt::TrackSample sample;
+			sample.frame = frame;
+			sample.status = mt::TrackStatus::Ok;
+			sample.center_x = frame * 1.25;
+			sample.center_y = frame * .5;
+			plan_input.samples.push_back(sample);
+		}
+		auto captured = document.CaptureMotionTrackSource(plan_input.timecodes, plan_input.video_frame_count, false);
+		Require(captured.has_value(), "Cannot capture the native visual gesture Motion source");
+		auto const plan = document.BuildMotionTrackPlan(captured->identity, plan_input);
+		Require(plan.has_mutations() && plan.lines.size() == 3, "Motion recovery must replace all three selected gesture sources");
+		std::size_t expected_rows = original.size() - plan.lines.size();
+		for (auto const& line : plan.lines) {
+			Require(line.parts.size() > 1, "Motion recovery must exercise split-row identity replacement");
+			expected_rows += line.parts.size();
+		}
+		auto accepted = video->DebugAcceptedFrameCount();
+		auto const overlay_before = video->DebugSurfaceSnapshot().upload_revision;
+		video->SetVisualTool(clip ? VideoVisualTool::RectClip : VideoVisualTool::Drag);
+		Until([&] {
+			auto const surface = video->DebugSurfaceSnapshot();
+			return video->IsCurrentFrameDrawn() && surface.drawn_visual_tool_snapshot &&
+				   surface.upload_revision > overlay_before && surface.drawn_revision == surface.upload_revision;
+		},
+			  "The selected visual tool overlay did not reach its actual drawn revision");
+		double const x = clip ? 30 : 80;
+		double const y = clip ? 20 : 60;
+		auto const before_hold = video->DebugSurfaceSnapshot().drawn_visual_tool_snapshot;
+		Mouse(L"!MouseMove:", PointAt(x, y));
+		auto const feature = before_hold->HitTest(Vector2D(static_cast<float>(delivered_pointer.x), static_cast<float>(delivered_pointer.y)));
+		Require(feature.has_value(), "The held preview source feature was not actually drawn");
+		Drag(x, y, x + 18, y + 12, false);
+		auto const held_endpoint = Vector2D(static_cast<float>(delivered_pointer.x), static_cast<float>(delivered_pointer.y));
+		Require(!before_hold->HitTest(held_endpoint), "The held preview endpoint still overlaps an original drawn feature");
+		Until([&] {
+			auto const surface = video->DebugSurfaceSnapshot();
+			if (video->DebugAcceptedFrameCount() <= accepted || !video->IsCurrentFrameDrawn() ||
+				!surface.drawn_visual_tool_snapshot || surface.drawn_revision != surface.upload_revision)
+				return false;
+			auto const moved = surface.drawn_visual_tool_snapshot->HitTest(held_endpoint);
+			return moved && moved->line_id == feature->line_id && moved->type == feature->type && moved->index == feature->index;
+		},
+			  "The held native gesture did not draw the same feature at its changed draft endpoint");
+		auto const held = video->DebugVisualInteractionSnapshot();
+		Require(held.controller_interacting && held.captured && held.interaction_id != 0 && window->GetNativeWindow()->IsCapturing(),
+				"The fault case did not establish a real held native visual draft");
+		Require(Texts(document) == original && !document.CanUndo(), "The held visual preview committed before Motion Apply");
+		TraceState("motion-apply-held-before-fault", delivered_pointer);
+		struct PublicationFailure {};
+		int notifications = 0;
+		agi::signal::Connection observer = document.AddContentChangedListener([&] {
+			++notifications;
+			throw PublicationFailure{};
+		});
+		std::string message;
+		bool committed_failure = false;
+		try {
+			document.ApplyMotionTrackPlan(captured->identity, captured->revision, plan, plan_input.timecodes, message);
+		}
+		catch (mt::MotionTrackApplyPublicationError const& error) {
+			try {
+				std::rethrow_exception(error.Cause());
+			}
+			catch (PublicationFailure const&) {
+				committed_failure = true;
+			}
+		}
+		observer.Disconnect();
+		Require(committed_failure && notifications == 1, "The early Motion observer did not report one committed publication failure");
+		Require(std::cmp_equal(document.RowCount(), expected_rows) && document.CanUndo() && !document.CanRedo(),
+				"The failed publication did not install split rows and history together");
+		auto const committed = Texts(document);
+		auto const revision = document.Revision();
+		auto const committed_revision = document.CommittedRevision();
+		std::ofstream state(artifact + "-recovery.tsv");
+		auto record = [&](char const *phase) {
+			auto const interaction = video->DebugVisualInteractionSnapshot();
+			state << phase << '\t' << document.RowCount() << '\t' << document.Revision() << '\t' << document.CommittedRevision()
+				  << '\t' << interaction.controller_interacting << '\t' << interaction.captured << '\t' << interaction.interaction_id
+				  << '\t' << window->GetNativeWindow()->IsCapturing() << '\t' << video->DebugVisualInteractionPending() << '\n'
+				  << std::flush;
+		};
+		record("after-committed-publication-failure");
+		Mouse(L"!LeftUp:", PointAt(x + 18, y + 12));
+		record("after-stale-native-release");
+		Require(Texts(document) == committed && document.Revision() == revision && document.CommittedRevision() == committed_revision,
+				"A stale visual release changed the installed Motion transaction");
+		auto const retired = video->DebugVisualInteractionSnapshot();
+		Require(!retired.controller_interacting && !retired.captured && !window->GetNativeWindow()->IsCapturing(),
+				"The stale native release retained the interrupted gesture or capture");
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == original && !document.CanUndo() && document.CanRedo(),
+				"One Undo did not restore the pre-Motion source and history");
+		Settled(accepted);
+		record("after-undo-rebind-drawn");
+		accepted = video->DebugAcceptedFrameCount();
+		auto const delta = Drag(x, y, x + 24, y + 16);
+		Settled(accepted);
+		auto const edited = Texts(document);
+		Require(document.Revision() == revision + 2 && document.CommittedRevision() == committed_revision + 2 && document.CanUndo() && !document.CanRedo(),
+				"The recovered native gesture did not create exactly one new history transaction");
+		Near(Tag(edited[0], clip ? "clip" : "pos"), clip ? std::vector<double>{30 + delta[0], 20 + delta[1], 280, 160} : std::vector<double>{80 + delta[0], 60 + delta[1]}, .002, "Recovered native visual edit");
+		Require(edited != original, "The recovered native gesture did not change its target");
+		CheckOtherRows(3);
+		record("after-new-native-edit-drawn");
+		document.SaveAs(artifact + "-recovered.ass");
+		record("after-new-edit-save");
+		accepted = video->DebugAcceptedFrameCount();
+		Require(document.Undo() && Texts(document) == original && !document.CanUndo(), "Recovered native edit did not undo as exactly one transaction");
+		Settled(accepted);
+		record("after-new-edit-undo-drawn");
+		Pass(name);
 	}
 	void RotateAndScale(VideoVisualTool mode) {
 		bool const xy = mode == VideoVisualTool::RotateXY;
@@ -5399,6 +5528,11 @@ class Smoke final {
 		state_trace << "stage\taccepted\tframe_revision\tcontent_revision\tupload_revision\tdrawn_revision\tframe_pending\trequested_frame\tdisplayed_frame\tdocument_revision\tvisual_pending\tactive_row\tactive_id\tlocal_x\tlocal_y\tdrawn_snapshot\thit\thit_line\tselected_rows\tactive_features\ttext\n";
 		auto const *near_camera = std::getenv("AEGISUB_GACUI_VISUAL_NEAR_CAMERA");
 		near_camera_only = near_camera && std::string_view(near_camera) == "1";
+		if (auto const *value = std::getenv("AEGISUB_GACUI_VISUAL_MOTION_APPLY")) {
+			motion_apply_case = value;
+			Require(motion_apply_case == "drag" || motion_apply_case == "rect-clip" || motion_apply_case == "both", "Unknown Motion visual recovery case selector");
+			Require(!near_camera_only, "Native Motion recovery and near-camera selectors cannot be combined");
+		}
 		original = near_camera_only ? NearCameraFixture() : Fixture();
 		auto const profile = std::filesystem::current_path() / "profile";
 		std::filesystem::create_directories(profile / "user");
@@ -5466,7 +5600,11 @@ class Smoke final {
 				backend_report << "requested=" << requested_backend << "\nactual=" << video->DebugSurfaceSnapshot().renderer_backend << '\n';
 				backend_report.close();
 				Require(static_cast<bool>(backend_report), "Cannot retain the actual visual-tools video backend evidence");
-				if (near_camera_only)
+				if (!motion_apply_case.empty()) {
+					if (motion_apply_case != "rect-clip") MotionApplyPublicationRecovery(false);
+					if (motion_apply_case != "drag") MotionApplyPublicationRecovery(true);
+				}
+				else if (near_camera_only)
 					RotateXYNearCamera();
 				else {
 					MixedDrag();
