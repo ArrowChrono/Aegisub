@@ -6,6 +6,7 @@
 #include "video_window.h"
 #include "automation_session.h"
 #include "project_input_plan.h"
+#include "secondary_subtitle_loader.h"
 
 #include <libaegisub/signal.h>
 
@@ -23,6 +24,7 @@ class DiscordPresenceSession;
 class ExternalFileChanges;
 class NativeFileDropTarget;
 class SecondarySubtitleView;
+class SecondarySubtitleWatch;
 class WorkspaceLayout;
 class KeyboardShortcuts;
 class ResizeRepaint;
@@ -59,6 +61,7 @@ class WorkspaceWindow {
 		agi::fs::path previous_path;
 		bool main_adopted = false;
 		std::shared_ptr<SubtitleDocument> secondary;
+		std::optional<SecondarySubtitleLoadResult> advanced_secondary;
 		bool resources_started = false;
 		bool video_failed = false;
 	};
@@ -67,6 +70,22 @@ class WorkspaceWindow {
 	std::vector<agi::fs::path> input_paths;
 	std::unique_ptr<SingleChoiceDialog> input_destination;
 	std::unique_ptr<SecondarySubtitleView> secondary_subtitles;
+	std::unique_ptr<SecondarySubtitleLoader> secondary_loader;
+	std::unique_ptr<SecondarySubtitleWatch> secondary_watch;
+	std::unique_ptr<SingleChoiceDialog> secondary_choice;
+	std::shared_ptr<agi::FileDialogService> secondary_files;
+	std::shared_ptr<agi::BackgroundRunnerFactory> secondary_runners;
+	SecondarySubtitleSelection secondary_selection;
+	agi::fs::path secondary_embedded_video;
+	std::uint64_t secondary_embedded_generation = 0;
+	std::uint64_t secondary_intent = 0;
+	bool SecondaryInputReady() const;
+	void OpenSecondarySubtitles();
+	void OpenSecondaryPath(agi::fs::path path, bool embedded, bool reload = false);
+	void LoadAdvancedSecondary(agi::fs::path path, SecondarySubtitleSelection selection, SecondarySubtitleLoader::Completion completed);
+	void PublishSecondary(SecondarySubtitleLoadResult result, bool embedded, bool enable);
+	void UseCurrentSecondaryScript();
+	void ReloadSecondarySubtitles();
 	bool input_handoff = false;
 	bool AutomationBlocksInput() const;
 	bool PostOpenCommandsBlocked() const;

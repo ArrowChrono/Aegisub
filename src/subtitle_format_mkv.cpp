@@ -70,5 +70,8 @@ void MKVSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename,
 }
 
 void MKVSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& filename, std::string const&, MKVImportSettings const& settings, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) const {
-	MatroskaWrapper::GetSubtitles(filename, target, std::move(choice_sink), std::move(background_runner_factory), false, nullptr, &settings.utf8_initial_file);
+	if (settings.selected_track_number)
+		MatroskaWrapper::GetTextSubtitlesForTrack(filename, *settings.selected_track_number, target, std::move(background_runner_factory), &settings.utf8_initial_file);
+	else
+		MatroskaWrapper::GetSubtitles(filename, target, std::move(choice_sink), std::move(background_runner_factory), false, nullptr, &settings.utf8_initial_file);
 }

@@ -25,6 +25,19 @@ class VideoWindow;
 class PlaybackController;
 class AboutDialog;
 
+struct SecondarySubtitleCommands {
+	std::function<void()> open_external;
+	std::function<void()> open_from_video;
+	std::function<void()> use_current_script;
+	std::function<void()> reload;
+	std::function<void()> cancel_load;
+	std::function<bool()> ready;
+	std::function<bool()> can_open_from_video;
+	std::function<bool()> has_external_source;
+	std::function<bool()> following_current_script;
+	std::function<bool()> loading;
+};
+
 struct WorkspaceRecentItem {
 	std::wstring label;
 	std::wstring alt;
@@ -65,6 +78,7 @@ class WorkspaceMediaCommands final {
 	void RefreshState();
 	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const;
 	void SetAutomationRefresh(std::function<void()> refresh);
+	void SetSecondarySubtitleCommands(SecondarySubtitleCommands callbacks);
 	void SetExternalUrlLauncher(std::function<void(std::string const&)> launcher);
 	bool Execute(std::string const& name, bool repeat = false);
 	[[nodiscard]] std::string KeyboardContext() const;

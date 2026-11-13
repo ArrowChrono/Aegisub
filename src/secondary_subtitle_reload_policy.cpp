@@ -13,6 +13,25 @@ SecondarySubtitleExternalReloadAction PlanSecondarySubtitleExternalReload(
 	return SecondarySubtitleExternalReloadAction::RebuildProvider;
 }
 
+std::uint64_t SecondarySubtitleWatchState::SelectSource() noexcept {
+	++generation;
+	pending = false;
+	return generation;
+}
+
+bool SecondarySubtitleWatchState::MarkChanged(std::uint64_t event_generation) noexcept {
+	if (event_generation != generation)
+		return false;
+	pending = true;
+	return true;
+}
+
+bool SecondarySubtitleWatchState::TryConsume(std::uint64_t event_generation, bool ready) noexcept {
+	if (event_generation != generation || !pending || !ready)
+		return false;
+	pending = false;
+	return true;
+}
 agi::fs::path ResolveSecondarySubtitleStyleCatalogWatchPath(
 	bool is_external_source,
 	bool is_srt,

@@ -326,7 +326,7 @@ MkvSubtitleAvailability MatroskaWrapper::GetSubtitleAvailability(agi::fs::path c
 	return {};
 }
 
-void MatroskaWrapper::GetTextSubtitlesForTrack(agi::fs::path const&, uint64_t, AssFile *, std::shared_ptr<agi::BackgroundRunnerFactory>) {
+void MatroskaWrapper::GetTextSubtitlesForTrack(agi::fs::path const&, uint64_t, AssFile *, std::shared_ptr<agi::BackgroundRunnerFactory>, AssFile const *) {
 	LogMkvParserBackendOnce();
 	throw MatroskaException("Track-specific subtitle loading is unavailable with the legacy Matroska parser backend.");
 }

@@ -6,6 +6,8 @@
 #include "visual_tool_render_snapshot.h"
 #include "include/aegisub/video_provider.h"
 #include "scenechange_keyframe_cache.h"
+#include "secondary_subtitle_packet_stream.h"
+#include "secondary_subtitle_decoder.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/video_session.h"
 #include "ui/gacui/video_window.h"
@@ -32,6 +34,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -670,6 +673,100 @@ class SessionSmoke {
 		queue.Flush();
 		Pass("VideoSessionVisualPreviewTerminalDiscardRestoresOwnedBaselineWithoutPublication");
 	}
+	void BitmapSubtitleRendererTransitions() {
+		AssFile document;
+		document.LoadDefault();
+		document.SetScriptInfo("PlayResX", "8");
+		document.SetScriptInfo("PlayResY", "4");
+		document.Events.front().Text = R"({\an7\pos(0,0)\bord0\shad0\1c&HFF0000&\p1}m 0 0 l 8 0 8 4 0 4)";
+		Observer observer;
+		auto decode = std::make_shared<DecodeControl>();
+		VideoSession session(observer.Callbacks(), [decode](auto const&, auto, auto const&) {
+			return std::make_unique<ScriptedProvider>(decode);
+		});
+		session.SetSubtitles(&document);
+		session.Open("bitmap-transitions.scripted");
+		WaitOpened(session, "bitmap-transitions.scripted");
+		auto const text_revision = session.Snapshot().subtitle_renderer_revision;
+		auto const text_pixels = BakePacketForCpuReadback(observer.frames.back())->data;
+		auto frame_count = observer.frames.size();
+		auto unsupported = std::make_shared<SecondarySubtitlePacketStream>();
+		unsupported->codec_id = "unsupported-smoke-codec";
+		session.SetBitmapSubtitles(unsupported);
+		queue.Until([&] { return !session.Snapshot().subtitles_pending && observer.frames.size() > frame_count; });
+		Require(!session.Snapshot().subtitles_ready && !session.Snapshot().subtitles_error.empty() && session.Snapshot().subtitle_renderer_revision > text_revision && observer.errors.size() == 1,
+				"An unsupported bitmap renderer did not retire the text renderer and report its failure");
+		Require(BakePacketForCpuReadback(observer.frames.back())->data != text_pixels,
+				"A failed bitmap decoder left the previous text overlay visible");
+		frame_count = observer.frames.size();
+		session.SetSubtitles(&document);
+		queue.Until([&] { return !session.Snapshot().subtitles_pending && observer.frames.size() > frame_count; });
+		Require(session.Snapshot().subtitles_ready && session.Snapshot().subtitles_error.empty(),
+				"Text rendering did not recover after a bitmap decoder failure");
+		Require(BakePacketForCpuReadback(observer.frames.back())->data == text_pixels,
+				"Recovering text rendering did not restore the text overlay pixels");
+		session.SetBitmapSubtitles(unsupported);
+		frame_count = observer.frames.size();
+		session.SetSubtitles(&document);
+		queue.Until([&] { return !session.Snapshot().subtitles_pending && observer.frames.size() > frame_count; });
+		Require(session.Snapshot().subtitles_ready && session.Snapshot().subtitles_error.empty(),
+				"A superseded bitmap initialization replaced the latest text renderer");
+		frame_count = observer.frames.size();
+		session.SetBitmapSubtitles(nullptr);
+		queue.Until([&] { return !session.Snapshot().subtitles_pending && observer.frames.size() > frame_count; });
+		Require(!session.Snapshot().subtitles_ready && session.Snapshot().subtitles_error.empty(),
+				"Clearing bitmap subtitles left an active subtitle source");
+		Pass("VideoSessionBitmapSubtitleRendererTransitions");
+		if (!secondary_subtitle_decoder::IsAvailable(kSecondarySubtitleCodecHdmvPgs)) {
+			report << "CONFIG PGS decoder unavailable; repeated bitmap clear not exercised\n";
+			return;
+		}
+		auto bitmap = std::make_shared<SecondarySubtitlePacketStream>();
+		bitmap->codec_id = kSecondarySubtitleCodecHdmvPgs;
+		bitmap->fallback_canvas_width = 8;
+		bitmap->fallback_canvas_height = 4;
+		auto append = [&](unsigned char type, std::initializer_list<unsigned char> bytes) {
+			SecondarySubtitlePacket packet;
+			packet.pts_ns = 0;
+			packet.payload.push_back(static_cast<char>(type));
+			packet.payload.push_back(static_cast<char>(bytes.size() >> 8));
+			packet.payload.push_back(static_cast<char>(bytes.size()));
+			for (auto byte : bytes)
+				packet.payload.push_back(static_cast<char>(byte));
+			bitmap->packets.push_back(std::move(packet));
+		};
+		append(0x16, {0, 8, 0, 4, 0x10, 0, 0, 0x80, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0});
+		append(0x17, {1, 0, 0, 0, 0, 0, 0, 8, 0, 4});
+		append(0x14, {0, 0, 1, 81, 240, 90, 255});
+		append(0x15, {0, 0, 0, 0xc0, 0, 0, 24, 0, 8, 0, 4,
+					  0, 0x88, 1, 0, 0, 0, 0x88, 1, 0, 0,
+					  0, 0x88, 1, 0, 0, 0, 0x88, 1, 0, 0});
+		append(0x80, {});
+		frame_count = observer.frames.size();
+		session.SetBitmapSubtitles(bitmap);
+		queue.Until([&] { return !session.Snapshot().subtitles_pending && observer.frames.size() > frame_count; });
+		Require(session.Snapshot().subtitles_ready && session.Snapshot().subtitles_error.empty(),
+				"The valid PGS bitmap renderer did not initialize");
+		auto const bitmap_pixels = BakePacketForCpuReadback(observer.frames.back())->data;
+		Require(bitmap_pixels != session.RawFrame(0)->data, "The valid PGS fixture did not draw its bitmap");
+		auto gate = std::make_shared<Gate>();
+		auto release = agi::make_scope_exit([&] { gate->Release(); });
+		decode->gate = gate;
+		decode->gated_frame = 1;
+		session.Seek(1);
+		gate->WaitEntered();
+		session.SetBitmapSubtitles(nullptr);
+		session.SetBitmapSubtitles(nullptr);
+		Require(session.Snapshot().subtitles_pending, "Repeated clear cancelled the only bitmap renderer retirement");
+		gate->Release();
+		queue.Until([&] { return !session.Snapshot().subtitles_pending && session.Snapshot().displayed_frame == 1 && !session.Snapshot().frame_pending; });
+		Require(!session.Snapshot().subtitles_ready && session.Snapshot().subtitles_error.empty(),
+				"Repeated clear left an active bitmap source");
+		Require(BakePacketForCpuReadback(observer.frames.back())->data == session.RawFrame(1)->data,
+				"Repeated clear retained pixels from the retired bitmap provider");
+		Pass("VideoSessionBitmapRepeatedClearRetiresInstalledProvider");
+	}
+
 	// Sampling a colour out of the video reads the frame the provider decoded, not
 	// the one the surface holds, so the session has to hand out storage geometry
 	// and an on-demand raw BGRA frame for any frame number.
@@ -1425,6 +1522,7 @@ class SessionSmoke {
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the isolated video-session runtime: " + error);
 		VisualPreviewTransactions();
+		BitmapSubtitleRendererTransitions();
 		RawFramesFeedColorPicking();
 		RealFactoryFormats();
 		ProgressCancellationAndFailure();

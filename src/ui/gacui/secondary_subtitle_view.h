@@ -35,6 +35,9 @@ class SecondarySubtitleView final {
 	SecondarySubtitleView(SecondarySubtitleView const&) = delete;
 	SecondarySubtitleView& operator=(SecondarySubtitleView const&) = delete;
 	void Publish(std::shared_ptr<SubtitleDocument> source);
+	void PublishBitmap(std::shared_ptr<const SecondarySubtitlePacketStream> source, agi::fs::path path);
+	void FollowCurrentScript(SubtitleDocument& source);
+	[[nodiscard]] bool IsFollowingCurrentScript() const;
 	void Sync(VideoSessionSnapshot const& main);
 	void SetVisible(bool visible);
 	void RebindWindow(vl::presentation::controls::GuiWindow& window);

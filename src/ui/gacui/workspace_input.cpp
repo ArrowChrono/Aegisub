@@ -4,6 +4,7 @@
 #include "automation_parameter_dialog.h"
 #include "options.h"
 #include "secondary_subtitle_view.h"
+#include "secondary_subtitle_watch.h"
 #include "single_choice_dialog.h"
 #include "workspace_media_commands.h"
 
@@ -26,7 +27,7 @@ bool WorkspaceWindow::PostOpenCommandsBlocked() const {
 }
 
 void WorkspaceWindow::OpenInputs(std::vector<agi::fs::path> paths) {
-	if (paths.empty() || !automation_initialized || project_input || subtitle_loader.IsLoading() || !IsAssociatedMediaComplete() ||
+	if (paths.empty() || !automation_initialized || project_input || secondary_loader->IsLoading() || subtitle_loader.IsLoading() || !IsAssociatedMediaComplete() ||
 		editor->CommandsBlocked() || video->Snapshot().opening || audio->Snapshot().opening)
 		return;
 	for (auto& path : paths) {
@@ -106,6 +107,31 @@ void WorkspaceWindow::SelectInputDestination(std::uint64_t generation, std::opti
 
 void WorkspaceWindow::ReadInputSubtitle(std::uint64_t generation, agi::fs::path path, SubtitleInputDestination destination) {
 	project_input->phase = InputPhase::Reading;
+	if (destination == SubtitleInputDestination::Secondary && IsAdvancedSecondarySubtitlePath(path)) {
+		try {
+			LoadAdvancedSecondary(std::move(path), {}, [this, generation](SecondarySubtitleLoadResult result) {
+				if (!project_input || generation != input_generation)
+					return;
+				if (document.Revision() != project_input->revision || document.Path() != project_input->previous_path) {
+					project_input.reset();
+					QueueAutomationRefresh();
+					return;
+				}
+				if (result.error)
+					report_error(result.error);
+				else if (!result.cancelled)
+					project_input->advanced_secondary = std::move(result);
+				BeginInputResources();
+			});
+		}
+		catch (...) {
+			project_input.reset();
+			QueueAutomationRefresh();
+			throw;
+		}
+		return;
+	}
+
 	auto const weak = timeline_activation.GetLifetime();
 	auto const previous = std::exchange(input_handoff, true);
 	auto restore = agi::make_scope_exit([this, weak, previous] { if (!weak.expired()) input_handoff = previous; });
@@ -144,10 +170,17 @@ void WorkspaceWindow::FinishInputResources() {
 	if (!project_input || project_input->phase != InputPhase::Resources || !project_input->resources_started || !IsAssociatedMediaComplete())
 		return;
 	auto secondary = std::move(project_input->secondary);
+	auto advanced = std::move(project_input->advanced_secondary);
 	bool const video_failed = project_input->video_failed;
 	project_input.reset();
-	if (secondary && !video_failed)
-		secondary_subtitles->Publish(std::move(secondary));
+	if (!video_failed) {
+		if (advanced)
+			PublishSecondary(std::move(*advanced), false, true);
+		else if (secondary) {
+			auto path = secondary->Path();
+			PublishSecondary({.document = std::move(secondary), .path = std::move(path)}, false, true);
+		}
+	}
 	RefreshSecondarySubtitles();
 	editor->RefreshVideoState();
 	media_commands->RefreshState();
@@ -155,8 +188,16 @@ void WorkspaceWindow::FinishInputResources() {
 }
 
 void WorkspaceWindow::RefreshSecondarySubtitles() {
+	auto const& state = video->Snapshot();
+	if (!secondary_embedded_video.empty() && !state.opening && (!state.loaded || state.path != secondary_embedded_video || state.source_generation != secondary_embedded_generation)) {
+		secondary_embedded_video.clear();
+		secondary_selection = {};
+		secondary_subtitles->Publish({});
+	}
 	secondary_subtitles->SetVisible(OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool());
 	secondary_subtitles->Sync(video->Snapshot());
+	if (secondary_watch)
+		secondary_watch->NotifyReady();
 }
 
 }

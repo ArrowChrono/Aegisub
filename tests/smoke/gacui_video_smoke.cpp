@@ -3,6 +3,7 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "options.h"
+#include "secondary_subtitle_decoder.h"
 #include "source_frame.h"
 #include "subtitle_overlay.h"
 #include "ui/gacui/composited_video_surface.h"
@@ -1240,6 +1241,145 @@ class CompositedSmoke {
 					primary_document->Revision() == primary_revision && primary_document->ActiveLine()->Text.get() == primary_text,
 				"A rejected secondary track identity retried, reported twice, requested new UI or changed the accepted primary source");
 		Pass("SecondarySubtitlePreviewReportsTerminalOpenFailureOnce");
+		preview.reset();
+		preview = std::make_unique<SecondarySubtitleView>(*window, *mount, factory, [&](std::exception_ptr const& error) { preview_errors.push_back(Describe(error)); });
+		primary.Seek(0);
+		preview->FollowCurrentScript(*primary_document);
+		preview->SetVisible(true);
+		until([&] { return primary.Snapshot().displayed_frame == 0 && preview->IsCurrentFrameDrawn(); });
+		Require(preview->IsFollowingCurrentScript() && preview->Document() == primary_document.get(),
+				"Current-script preview did not bind the borrowed main document");
+		auto const followed_source_revision = preview->Snapshot().source_revision;
+		auto const followed_pixels = preview->CaptureFrameRgba();
+		Pixel(followed_pixels.rgba, followed_pixels.width, followed_pixels.height, 80, 45, {255, 0, 0}, "Followed main subtitles");
+		Require(primary_document->ApplyText(R"({\an7\pos(0,0)\bord0\shad0\1c&HFF0000&\p1}m 0 0 l 160 0 160 90 0 90)"),
+				"Could not edit the followed main subtitle document");
+		until([&] { return preview->IsCurrentFrameDrawn() && preview->Snapshot().source_revision > followed_source_revision; });
+		auto const edited_source_revision = preview->Snapshot().source_revision;
+		auto const edited_pixels = preview->CaptureFrameRgba();
+		Pixel(edited_pixels.rgba, edited_pixels.width, edited_pixels.height, 80, 45, {0, 0, 255}, "Followed subtitle edit");
+		Require(preview->Snapshot().drawn_source_revision == edited_source_revision,
+				"Followed subtitle edit acknowledged a historical source revision");
+		Pass("SecondarySubtitlePreviewFollowsCurrentScriptEditsWithDrawnRevision");
+		Require(primary_document->Undo(), "Could not undo the followed subtitle edit");
+		until([&] { return preview->IsCurrentFrameDrawn() && preview->Snapshot().source_revision > edited_source_revision; });
+		auto const undone_source_revision = preview->Snapshot().source_revision;
+		auto const undone_pixels = preview->CaptureFrameRgba();
+		Pixel(undone_pixels.rgba, undone_pixels.width, undone_pixels.height, 80, 45, {255, 0, 0}, "Followed subtitle undo");
+		Require(preview->Snapshot().drawn_source_revision == undone_source_revision && primary_document->ActiveLine()->Text.get() == primary_text,
+				"Followed subtitle undo lost source identity or main history");
+		Pass("SecondarySubtitlePreviewFollowsCurrentScriptUndo");
+		primary_document->New();
+		until([&] { return preview->IsCurrentFrameDrawn() && preview->Snapshot().source_revision > undone_source_revision; });
+		auto const new_source_revision = preview->Snapshot().source_revision;
+		auto const new_pixels = preview->CaptureFrameRgba();
+		Pixel(new_pixels.rgba, new_pixels.width, new_pixels.height, 80, 45, {0, 0, 0}, "Followed new subtitle document");
+		Require(preview->IsFollowingCurrentScript() && preview->Document() == primary_document.get() &&
+					preview->Snapshot().drawn_source_revision == new_source_revision,
+				"Creating a main document lost the follow binding or retained a historical draw");
+		Pass("SecondarySubtitlePreviewFollowsNewCurrentScript");
+		auto external_document = make_document("00FF00");
+		secondary_lifetime = external_document;
+		preview->Publish(external_document);
+		external_document.reset();
+		until([&] { return preview->IsCurrentFrameDrawn(); });
+		auto const external_source_revision = preview->Snapshot().source_revision;
+		Require(!preview->IsFollowingCurrentScript() && preview->Document() != primary_document.get(),
+				"Publishing external subtitles did not cancel current-script follow");
+		Require(primary_document->ApplyText("Main document edit after external source publication"),
+				"Could not edit the main document after ending follow");
+		queue.Flush();
+		preview->Sync(primary.Snapshot());
+		until([&] { return preview->IsCurrentFrameDrawn(); });
+		auto const external_pixels = preview->CaptureFrameRgba();
+		Pixel(external_pixels.rgba, external_pixels.width, external_pixels.height, 80, 45, {0, 255, 0}, "External subtitles after main edit");
+		Require(preview->Snapshot().source_revision == external_source_revision &&
+					preview->Snapshot().drawn_source_revision == external_source_revision && !preview->IsFollowingCurrentScript(),
+				"A retired current-script listener replaced or invalidated the external subtitle source");
+		Pass("SecondarySubtitlePreviewExternalSourceDisconnectsCurrentScriptFollow");
+		if (secondary_subtitle_decoder::IsAvailable(kSecondarySubtitleCodecHdmvPgs)) {
+			auto write_capture = [](char const *path, auto const& image) {
+				std::ofstream artifact(path, std::ios::binary);
+				artifact << "P6\n"
+						 << image.width << ' ' << image.height << "\n255\n";
+				for (std::size_t offset = 0; offset < image.rgba.size(); offset += 4)
+					artifact.write(reinterpret_cast<char const *>(image.rgba.data() + offset), 3);
+				artifact.close();
+				Require(static_cast<bool>(artifact), "Could not persist the actual secondary preview capture");
+			};
+			auto make_bitmap = [](unsigned char luma, char const *path) {
+				auto stream = std::make_shared<SecondarySubtitlePacketStream>();
+				stream->codec_id = kSecondarySubtitleCodecHdmvPgs;
+				stream->fallback_canvas_width = 160;
+				stream->fallback_canvas_height = 90;
+				std::ofstream sup(path, std::ios::binary);
+				auto segment = [&](unsigned char type, std::string const& payload) {
+					std::string packet;
+					packet.push_back(static_cast<char>(type));
+					packet.push_back(static_cast<char>(payload.size() >> 8));
+					packet.push_back(static_cast<char>(payload.size()));
+					packet += payload;
+					sup.write("PG\0\0\0\0\0\0\0\0", 10);
+					sup.write(packet.data(), static_cast<std::streamsize>(packet.size()));
+					stream->packets.push_back({.pts_ns = 0, .duration_ns = 10000000000LL, .payload = std::move(packet)});
+				};
+				segment(0x16, std::string("\0\xa0\0\x5a\x10\0\0\x80\0\0\x01\0\0\0\0\0\0\0\0", 19));
+				segment(0x17, std::string("\x01\0\0\0\0\0\0\xa0\0\x5a", 10));
+				std::string palette("\0\0\x01", 3);
+				palette.push_back(static_cast<char>(luma));
+				palette += std::string("\x80\x80\xff", 3);
+				segment(0x14, palette);
+				std::string object("\0\0\0\xc0\0\x02\x20\0\xa0\0\x5a", 11);
+				for (int row = 0; row < 90; ++row)
+					object += std::string("\0\xc0\xa0\x01\0\0", 6);
+				segment(0x15, object);
+				segment(0x80, {});
+				sup.close();
+				Require(static_cast<bool>(sup), "Could not write the reproducible secondary PGS fixture");
+				return stream;
+			};
+			auto white_bitmap = make_bitmap(235, "secondary-preview-white.sup");
+			auto const before_bitmap_revision = preview->Snapshot().source_revision;
+			preview->PublishBitmap(white_bitmap, "secondary-preview-white.sup");
+			Require(!preview->IsCurrentFrameDrawn() && !preview->Document() && secondary_lifetime.expired(),
+					"Publishing bitmap subtitles retained the text source or its draw acknowledgement");
+			until([&] { return preview->IsCurrentFrameDrawn(); });
+			auto const white_pixels = preview->CaptureFrameRgba();
+			write_capture("secondary-preview-white.ppm", white_pixels);
+			Pixel(white_pixels.rgba, white_pixels.width, white_pixels.height, 80, 45, {255, 255, 255}, "Decoded white PGS subtitles");
+			auto const white_revision = preview->Snapshot().source_revision;
+			Require(white_revision > before_bitmap_revision && preview->Snapshot().drawn_source_revision == white_revision &&
+						preview->SourcePath() == "secondary-preview-white.sup" && preview->Snapshot().video.displayed_frame == 0,
+					"Bitmap decode, upload and draw did not acknowledge the published source and current frame");
+			Pass("SecondarySubtitlePreviewDrawsDecodedPgsBitmap");
+			preview->SetVisible(false);
+			Require(!preview->IsCurrentFrameDrawn(), "Hiding the bitmap preview retained a draw acknowledgement");
+			preview->SetVisible(true);
+			until([&] { return preview->IsCurrentFrameDrawn(); });
+			auto black_bitmap = make_bitmap(16, "secondary-preview-black.sup");
+			preview->PublishBitmap(black_bitmap, "secondary-preview-black.sup");
+			Require(!preview->IsCurrentFrameDrawn(), "Replacing bitmap subtitles at the same frame accepted a historical draw");
+			until([&] { return preview->IsCurrentFrameDrawn() && preview->Snapshot().source_revision > white_revision; });
+			auto const black_pixels = preview->CaptureFrameRgba();
+			write_capture("secondary-preview-black.ppm", black_pixels);
+			Pixel(black_pixels.rgba, black_pixels.width, black_pixels.height, 80, 45, {0, 0, 0}, "Replacement black PGS subtitles");
+			auto const black_revision = preview->Snapshot().source_revision;
+			Require(preview->Snapshot().drawn_source_revision == black_revision && preview->SourcePath() == "secondary-preview-black.sup",
+					"Bitmap replacement acknowledged a historical source identity");
+			Pass("SecondarySubtitlePreviewRejectsHistoricalPgsDrawAtSameFrame");
+			preview->Publish(make_document("00FF00"));
+			Require(!preview->IsCurrentFrameDrawn(), "Bitmap-to-text switching retained the bitmap draw acknowledgement");
+			until([&] { return preview->IsCurrentFrameDrawn(); });
+			auto const text_pixels = preview->CaptureFrameRgba();
+			write_capture("secondary-preview-text.ppm", text_pixels);
+			Pixel(text_pixels.rgba, text_pixels.width, text_pixels.height, 80, 45, {0, 255, 0}, "Text source after PGS subtitles");
+			Require(preview->Document() && preview->Snapshot().source_revision > black_revision &&
+						preview->Snapshot().drawn_source_revision == preview->Snapshot().source_revision,
+					"Bitmap-to-text switching did not publish the text draw identity");
+			Pass("SecondarySubtitlePreviewSwitchesFromPgsBitmapToText");
+		}
+		else
+			report << "CONFIG PGS decoder unavailable; positive bitmap presentation scenarios not run\n";
 		primary.Close();
 		preview->Sync(primary.Snapshot());
 		Require(!preview->IsCurrentFrameDrawn() && preview->DebugSurfaceSnapshot().frame_number == -1,

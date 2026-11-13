@@ -349,6 +349,21 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           </CustomControl>
                         </att.SubMenu-set>
                       </MenuItemButton>
+                      <MenuItemButton ref.Name="mediaVideoSecondaryMenu" Text-bind="self.Localize(&quot;Secondary Subtitles&quot;)" Alt="S">
+                        <att.SubMenu-set>
+                          <MenuItemButton ref.Name="mediaVideoSecondaryOpen" Text-bind="self.Localize(&quot;Open Secondary Subtitles...&quot;)" Alt="O" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoSecondaryFromVideo" Text-bind="self.Localize(&quot;Open Secondary Subtitles from Video...&quot;)" Alt="V" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoSecondaryCurrent" Text-bind="self.Localize(&quot;Use Current Script for Secondary Subtitles&quot;)" Alt="C" AutoSelection="false" Enabled="false">
+                            <Bounds ref.Name="mediaVideoSecondaryCurrentMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoSecondaryCurrent.Selected">
+                              <SolidLabel Text="✓" Font-bind="mediaVideoSecondaryCurrent.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[mediaVideoSecondaryCurrent.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaVideoSecondaryReload" Text-bind="self.Localize(&quot;Reload Secondary Subtitles&quot;)" Alt="R" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoSecondaryCancel" Text-bind="self.Localize(&quot;Cancel Secondary Subtitle Loading&quot;)" Alt="L" AutoSelection="false" Enabled="false"/>
+                        </att.SubMenu-set>
+                      </MenuItemButton>
                       <MenuItemButton ref.Name="mediaVideoDummy" Text-bind="self.Localize(&quot;Use Dummy Video...&quot;)" Alt="U" AutoSelection="false"/>
                       <MenuItemButton ref.Name="mediaVideoDetails" Text-bind="self.Localize(&quot;Show Video Details&quot;)" Alt="V" AutoSelection="false" Enabled="false"/>
                       <MenuSplitter/>

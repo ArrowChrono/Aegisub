@@ -155,12 +155,14 @@ failures are not replaced by subsequent results.
 
 ## Deliberate limits outside FILE-06 ordinary text intake
 
-This is supported text-subtitle project intake, not full VIDEO-05 secondary
-parity: bitmap/VobSub pairing, embedded-secondary selection, external-source
-watchers and current-script-follow modes remain separate capabilities. Native
-message-level drop does not certify a physical Explorer drag gesture. Arbitrary
-long-label full-detail UI, multi-DPI, Linux/macOS and sanitizers need separate
-verification. These limits must not be described as implemented behavior.
+This is supported project intake, not full VIDEO-05 parity. The secondary-source
+increment adds current-script following, external text and selected bitmap /
+Matroska sources; its implementation and remaining limits are recorded in the
+[secondary-source scope](gacui-secondary-sources.md). GUI acceptance remains partial; that document records the verified cases and the existing workspace/media failures.
+Native message-level drop does not certify a physical Explorer drag gesture.
+Arbitrary long-label full-detail UI, multi-DPI, Linux/macOS and sanitizers need
+separate verification. These limits must not be described as implemented
+behavior.
 
 Static test-quality review distinguishes additional verification limits: UTF-8
 BOM/UTF-16LE are executed classifier fixtures; UTF-16BE/UTF-32 branches are source

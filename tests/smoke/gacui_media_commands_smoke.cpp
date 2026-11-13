@@ -588,13 +588,14 @@ class MediaSmoke {
 	void VideoOptionCommandGuards();
 	void DefaultDialogueKeys();
 	void NativeMenus();
-	void HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true);
+	void HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true, bool hover = false);
 	void HelpLeaf(GuiWindow& host, WorkspaceMediaCommands& commands, std::string const& command, Clock::time_point deadline);
 	void HelpLeaf(std::string const& command, Clock::time_point deadline);
 	void HelpCommands();
 	void HelpWithoutDocument();
 	void CustomZoomInput();
 	void XmlMediaMenus();
+	void SecondarySubtitleCommandRouting();
 	void VideoSizingModes();
 	void DetachedLifecyclePersistence();
 	void VideoContextMenu();
@@ -846,19 +847,30 @@ void MediaSmoke::EditorLeaf(std::string const& command, std::string const& artif
 	if (!artifact.empty())
 		smoke::CaptureWindow(*root_popup, artifact + ".bmp");
 	if (group) {
-		Require(group->GetEnabled(), "XML editor sort menu is disabled");
+		Require(group->GetEnabled(), "XML editor submenu is disabled");
 		smoke::OwnedKeyIo root_io(*root_popup);
 		if (http)
-			HttpInput(*root_popup, L"!LeftClick:", group->GetBoundsComposition());
-		else
-			Click(root_io, group->GetBoundsComposition());
-		Require(group->GetSubMenuOpening(), "Native XML editor sort input did not open its child");
+			HttpInput(*root_popup, L"!MouseMove:", group->GetBoundsComposition());
+		else {
+			auto const bounds = group->GetBoundsComposition()->GetGlobalBounds();
+			Require(bounds.Width() > 0 && bounds.Height() > 0, "Cannot hover an empty native submenu");
+			root_io.Run(vl::WString(L"!MouseMove:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		}
+		Require(group->GetSubMenuOpening(), "Native XML editor submenu hover did not open its child");
 		popup->ForceCalculateSizeImmediately();
 		if (!artifact.empty())
 			smoke::CaptureWindow(*popup, (child_artifact.empty() ? artifact + "-sort" : child_artifact) + ".bmp");
 	}
 	CheckMenuSelectionMark(command, true);
 	Require(leaf->GetBoundsComposition()->GetEventuallyVisible(), "Native XML editor menu input addressed a hidden leaf");
+	if (group) {
+		auto *native = root_popup->GetNativeWindow();
+		Require(native && popup->GetNativeWindow() && popup->GetNativeWindow()->GetParent() == native,
+				"Native XML editor submenu lost its actual parent before entering its leaf");
+		auto *form = windows::GetWindowsForm(native);
+		Require(form, "Native XML editor submenu parent has no Windows input host");
+		SendMessageW(form->GetWindowHandle(), native->IsCustomFrameModeEnabled() ? WM_NCMOUSELEAVE : WM_MOUSELEAVE, 0, 0);
+	}
 	smoke::OwnedKeyIo popup_io(*popup);
 	if (http)
 		HttpInput(*popup, L"!LeftClick:", leaf->GetBoundsComposition());
@@ -2481,7 +2493,7 @@ void MediaSmoke::VideoOptionCommandGuards() {
 	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 option guards did not finish within their original deadline");
 	Pass("MediaVideoOptionCommandsRespectRepeatModalPendingAndSourceGuards");
 }
-void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled) {
+void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled, bool hover) {
 	Require(Clock::now() < deadline && control, "UI09 native target is missing or its total scenario deadline expired");
 	auto record_target = [&](char const *stage) {
 		if (!http)
@@ -2535,11 +2547,12 @@ void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_poi
 		Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2,
 				"UI09 native target is clipped by an ancestor");
 	}
+	auto const action = hover ? L"!MouseMove:" : L"!LeftClick:";
 	if (http)
-		HttpInput(host, L"!LeftClick:", composition);
+		HttpInput(host, action, composition);
 	else {
 		smoke::OwnedKeyIo input(host);
-		Click(input, composition);
+		input.Run(vl::WString(action) + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 	}
 	Require(Clock::now() < deadline, "UI09 native input exceeded its original total deadline");
 }
@@ -3048,6 +3061,122 @@ void MediaSmoke::CustomZoomInput() {
 	Pass("MediaCustomVideoZoomClearsNativePresetSelection");
 }
 
+void MediaSmoke::SecondarySubtitleCommandRouting() {
+	Reset(false, false, true);
+	auto const deadline = Clock::now() + std::chrono::seconds(15);
+	auto const before = State();
+	bool ready = true, can_open_from_video = false, has_external_source = false, following_current_script = true, loading = false;
+	std::array<int, 5> executions{};
+	std::array<std::string, 5> const names{"video/secondary_subtitles/open", "video/secondary_subtitles/open/from_video", "video/secondary_subtitles/current", "video/secondary_subtitles/reload", "video/secondary_subtitles/cancel"};
+	Commands().SetSecondarySubtitleCommands({});
+	for (auto const& name : names)
+		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled, "Unconfigured secondary subtitle command was missing or enabled");
+	Commands().SetSecondarySubtitleCommands({.open_external = [&] { ++executions[0]; },
+											 .open_from_video = [&] { ++executions[1]; },
+											 .use_current_script = [&] { ++executions[2]; following_current_script = true; },
+											 .reload = [&] { ++executions[3]; },
+											 .cancel_load = [&] { ++executions[4]; loading = false; },
+											 .ready = [&] { return ready; },
+											 .can_open_from_video = [&] { return can_open_from_video; },
+											 .has_external_source = [&] { return has_external_source; },
+											 .following_current_script = [&] { return following_current_script; },
+											 .loading = [&] { return loading; }});
+	auto clear_callbacks = agi::make_scope_exit([&] { Commands().SetSecondarySubtitleCommands({}); });
+	Require(Commands().QueryCommand(names[0]).enabled && Commands().QueryCommand(names[2]).enabled && Commands().QueryCommand(names[2]).checked &&
+				!Commands().QueryCommand(names[1]).enabled && !Commands().QueryCommand(names[3]).enabled && !Commands().QueryCommand(names[4]).enabled,
+			"Secondary subtitle command guards ignored source capabilities or follow-current selection");
+	Require(Commands().Execute(names[1]) && Commands().Execute(names[3]) && Commands().Execute(names[4]),
+			"Disabled secondary subtitle source command was not consumed");
+	Require(executions == std::array<int, 5>{}, "Disabled secondary subtitle source command invoked its callback");
+	can_open_from_video = true;
+	has_external_source = true;
+	following_current_script = false;
+	Require(!Commands().QueryCommand(names[2]).checked, "External secondary subtitle source retained follow-current check state");
+	for (std::size_t index = 0; index < 4; ++index) {
+		Require(Commands().QueryCommand(names[index]).enabled, "Available secondary subtitle source command remained disabled");
+		Require(Commands().Execute(names[index]), "Secondary subtitle source command was not consumed");
+	}
+	Require(executions == std::array<int, 5>{1, 1, 1, 1, 0} && Commands().QueryCommand(names[2]).checked,
+			"Secondary subtitle callback routing or follow-current refresh was incorrect");
+	ready = false;
+	loading = true;
+	Commands().RefreshState();
+	for (std::size_t index = 0; index < 4; ++index) {
+		auto *item = Commands().GetMenuItem(names[index]);
+		Require(!Commands().QueryCommand(names[index]).enabled && !item->GetEnabled(), "Busy secondary subtitle source change was enabled");
+		item->SetEnabled(true);
+		Commands().Execute(names[index]);
+	}
+	Require(executions == std::array<int, 5>{1, 1, 1, 1, 0} && Commands().QueryCommand(names[4]).enabled,
+			"Stale source menu bypassed busy authority or loading cancellation incorrectly required ready");
+	Commands().Execute(names[4], true);
+	Require(executions[4] == 0, "Repeated secondary subtitle cancellation invoked its non-repeatable callback");
+	Commands().RefreshState();
+	auto *video_root = Commands().GetMenuButton(false);
+	HelpClick(*window, video_root, deadline);
+	auto *video_popup = video_root->GetToolstripSubMenu();
+	Require(video_root->GetSubMenuOpening() && video_popup && video_popup->GetOpening(), "Secondary subtitle source menu has no open Video owner");
+	GuiToolstripButton *secondary_menu = nullptr;
+	for (auto *control : video_popup->GetToolstripItems()) {
+		auto *item = dynamic_cast<GuiToolstripButton *>(control);
+		if (item && item->GetText() == L"Secondary Subtitles")
+			secondary_menu = item;
+	}
+	Require(secondary_menu, "Video menu has no secondary subtitle source group");
+	auto *popup = secondary_menu->GetToolstripSubMenu();
+	HelpClick(*video_popup, secondary_menu, deadline, true, true);
+	Require(secondary_menu->GetSubMenuOpening() && popup && popup->GetOpening() && popup->GetNativeWindow() &&
+				popup->GetNativeWindow()->IsVisible() && popup->GetNativeWindow()->GetParent() == video_popup->GetNativeWindow(),
+			"Secondary subtitle source submenu did not open in its actual native owner");
+	if (http)
+		CalculateOwnedHostLayout(*popup);
+	else
+		popup->ForceCalculateSizeImmediately();
+	smoke::FlushOwnedWindowTasks(*popup, smoke::RequireIsolatedKeyDesktop, deadline);
+	std::vector<vl::WString> order;
+	for (auto *control : popup->GetToolstripItems()) {
+		auto *item = dynamic_cast<GuiToolstripButton *>(control);
+		Require(item, "Secondary subtitle source group contained an unexpected non-command item");
+		order.push_back(item->GetText());
+	}
+	Require(order == std::vector<vl::WString>{L"Open Secondary Subtitles...", L"Open Secondary Subtitles from Video...", L"Use Current Script for Secondary Subtitles", L"Reload Secondary Subtitles", L"Cancel Secondary Subtitle Loading"},
+			"Secondary subtitle source menu changed its exact leaf order or captions");
+	auto const labels = Commands().GetHotkeyCommandLabels();
+	std::ofstream geometry("secondary-subtitle-source-menu-geometry.tsv");
+	geometry << "command\tlogical_x1\tlogical_y1\tlogical_x2\tlogical_y2\tlogical_width\tlogical_height\tnative_x1\tnative_y1\tnative_x2\tnative_y2\tnative_width\tnative_height\n";
+	auto *native = popup->GetNativeWindow();
+	auto const client = popup->GetClientSize();
+	auto const native_client = native->GetClientSize();
+	for (std::size_t index = 0; index < names.size(); ++index) {
+		auto *item = Commands().GetMenuItem(names[index]);
+		auto const bounds = item->GetBoundsComposition()->GetGlobalBounds();
+		auto const first = native->Convert(Point(bounds.x1, bounds.y1));
+		auto const last = native->Convert(Point(bounds.x2, bounds.y2));
+		geometry << names[index] << '\t' << bounds.x1 << '\t' << bounds.y1 << '\t' << bounds.x2 << '\t' << bounds.y2 << '\t'
+				 << client.x << '\t' << client.y << '\t' << first.x.value << '\t' << first.y.value << '\t' << last.x.value << '\t' << last.y.value << '\t'
+				 << native_client.x.value << '\t' << native_client.y.value << '\n'
+				 << std::flush;
+		Require(item->GetRelatedControlHost() == popup && labels.at(names[index]) == FromGac(order[index]),
+				"Secondary subtitle source command lost its real popup leaf or hotkey caption");
+		Require(item->GetVisible() && item->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0 &&
+					bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y &&
+					first.x.value >= 0 && first.y.value >= 0 && last.x.value <= native_client.x.value && last.y.value <= native_client.y.value,
+				"Secondary subtitle source submenu did not complete its actual logical and native layout");
+	}
+	Require(static_cast<bool>(geometry), "Cannot retain secondary subtitle source menu geometry");
+	smoke::CaptureWindow(*popup, "secondary-subtitle-source-menu.bmp");
+	HelpClick(*popup, Commands().GetMenuItem(names[4]), deadline);
+	DrainClose(*popup);
+	DrainClose(*video_popup);
+	Require(executions == std::array<int, 5>{1, 1, 1, 1, 1} && !loading && !Commands().QueryCommand(names[4]).enabled &&
+				State() == before && !Video().Snapshot().loaded && !Audio().Snapshot().loaded && Clock::now() < deadline,
+			"Native secondary subtitle cancellation changed the primary script/media or failed to complete once");
+	Commands().GetMenuItem(names[4])->SetEnabled(true);
+	Commands().Execute(names[4]);
+	Require(executions[4] == 1, "Stale cancel menu invoked cancellation after loading completed");
+	Pass("SecondarySubtitleSourceCommandsRouteAndCancelWhileBusy");
+}
+
 void MediaSmoke::XmlMediaMenus() {
 	Reset(true, true, true);
 	auto *bar = dynamic_cast<GuiToolstripMenuBar *>(Commands().GetMenuButton(false)->GetParent());
@@ -3219,7 +3348,7 @@ void MediaSmoke::XmlMediaMenus() {
 		auto *item = dynamic_cast<GuiToolstripButton *>(control);
 		video_order.push_back(item ? item->GetText() : L"|");
 	}
-	Require(video_order == std::vector<vl::WString>{L"Open Video...", L"Close Video", L"Recent", L"Use Dummy Video...", L"Show Video Details", L"|",
+	Require(video_order == std::vector<vl::WString>{L"Open Video...", L"Close Video", L"Recent", L"Secondary Subtitles", L"Use Dummy Video...", L"Show Video Details", L"|",
 													L"Open Timecodes File...", L"Save Timecodes File...", L"Close Timecodes File", L"Recent", L"|", L"Generate Scene Change Keyframes...",
 													L"Open Keyframes...", L"Save Keyframes...", L"Close Keyframes", L"Recent", L"|", L"Detach Video", L"Set Zoom", L"Scale video with monitor DPI",
 													L"Override AR", L"Show Overscan Mask", L"Reset Video Pan", L"|", L"Jump to...", L"Fast jump backwards", L"Fast jump forward", L"Jump Video to Start", L"Jump Video to End"},
@@ -3258,7 +3387,11 @@ void MediaSmoke::XmlMediaMenus() {
 				layout << "\t-\t-\t-\t-\t-";
 			layout << '\n';
 			if (item->GetToolstripSubMenu()) {
-				Click(popup_io, item->GetBoundsComposition());
+				Require(bounds.Width() > 0 && bounds.Height() > 0, "Cannot hover an empty native submenu");
+				if (http)
+					HttpInput(*popup, L"!MouseMove:", item->GetBoundsComposition());
+				else
+					popup_io.Run(vl::WString(L"!MouseMove:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 				inspect(item, path + '/' + FromGac(item->GetText()));
 				item->SetSubMenuOpening(false);
 				DrainClose(*item->GetToolstripSubMenu());
@@ -7010,6 +7143,8 @@ void MediaSmoke::Run() {
 				HelpWithoutDocument();
 				phase = "custom Video zoom input";
 				CustomZoomInput();
+				phase = "secondary subtitle source commands and cancellation";
+				SecondarySubtitleCommandRouting();
 				phase = "XML media menu leaves";
 				XmlMediaMenus();
 				phase = "Video docked scroll and detached fit";

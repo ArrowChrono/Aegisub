@@ -75,6 +75,7 @@ class WorkspaceMediaCommands::Impl final {
 	std::function<void(bool, bool)> set_display;
 	std::function<std::pair<bool, bool>()> display_state;
 	std::function<void()> automation_refresh;
+	SecondarySubtitleCommands secondary_subtitles;
 	std::unique_ptr<AboutDialog> about;
 	GuiToolstripMenuBar *bar;
 	GuiToolstripButton *file_menu;
@@ -442,6 +443,12 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("audio/opt/spectrum"), "audio/opt/spectrum", [this] { this->audio.SetSpectrum(!this->audio.IsSpectrum()); }, [this] { return AudioReady() && this->audio.UsesSkiaAudio(); }, false, [this] { return this->audio.IsSpectrum(); });
 
 		BindItem(menu_view.media_items.at("video/open"), "video/open", [this] { this->video.Open(); }, [] { return true; });
+		auto const secondary_ready = [this] { return secondary_subtitles.ready && secondary_subtitles.ready(); };
+		BindItem(menu_view.media_items.at("video/secondary_subtitles/open"), "video/secondary_subtitles/open", [this] { secondary_subtitles.open_external(); }, [this, secondary_ready] { return secondary_ready() && secondary_subtitles.open_external; });
+		BindItem(menu_view.media_items.at("video/secondary_subtitles/open/from_video"), "video/secondary_subtitles/open/from_video", [this] { secondary_subtitles.open_from_video(); }, [this, secondary_ready] { return secondary_ready() && secondary_subtitles.open_from_video && secondary_subtitles.can_open_from_video && secondary_subtitles.can_open_from_video(); });
+		BindItem(menu_view.media_items.at("video/secondary_subtitles/current"), "video/secondary_subtitles/current", [this] { secondary_subtitles.use_current_script(); }, [this, secondary_ready] { return secondary_ready() && secondary_subtitles.use_current_script; }, false, [this] { return secondary_subtitles.following_current_script && secondary_subtitles.following_current_script(); });
+		BindItem(menu_view.media_items.at("video/secondary_subtitles/reload"), "video/secondary_subtitles/reload", [this] { secondary_subtitles.reload(); }, [this, secondary_ready] { return secondary_ready() && secondary_subtitles.reload && secondary_subtitles.has_external_source && secondary_subtitles.has_external_source(); });
+		BindItem(menu_view.media_items.at("video/secondary_subtitles/cancel"), "video/secondary_subtitles/cancel", [this] { secondary_subtitles.cancel_load(); }, [this] { return secondary_subtitles.cancel_load && secondary_subtitles.loading && secondary_subtitles.loading(); });
 		BindItem(menu_view.media_items.at("video/open/dummy"), "video/open/dummy", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.ShowDummyVideo(this->window); }, [this] { return !this->video.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("video/details"), "video/details", [this] { this->video.ShowDetails(this->window); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && !state.opening; });
 		BindItem(menu_view.media_items.at("video/close"), "video/close", [this] { this->video.Close(); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded || state.opening; });
@@ -606,6 +613,10 @@ class WorkspaceMediaCommands::Impl final {
 		return {.exists = true, .enabled = !CommandsBlocked() && command.enabled(), .checked = command.checked && command.checked()};
 	}
 	void SetAutomationRefresh(std::function<void()> refresh) { automation_refresh = std::move(refresh); }
+	void SetSecondarySubtitleCommands(SecondarySubtitleCommands callbacks) {
+		secondary_subtitles = std::move(callbacks);
+		RefreshMenus();
+	}
 	void SetExternalUrlLauncher(std::function<void(std::string const&)> launcher) {
 		external_url_launcher = launcher ? std::move(launcher) : LaunchExternalUrl;
 	}
@@ -693,6 +704,7 @@ void WorkspaceMediaCommands::RefreshState() { impl->RefreshState(); }
 EditorCommandState WorkspaceMediaCommands::QueryCommand(std::string_view name) const { return impl->QueryCommand(name); }
 
 void WorkspaceMediaCommands::SetAutomationRefresh(std::function<void()> refresh) { impl->SetAutomationRefresh(std::move(refresh)); }
+void WorkspaceMediaCommands::SetSecondarySubtitleCommands(SecondarySubtitleCommands callbacks) { impl->SetSecondarySubtitleCommands(std::move(callbacks)); }
 void WorkspaceMediaCommands::SetExternalUrlLauncher(std::function<void(std::string const&)> launcher) { impl->SetExternalUrlLauncher(std::move(launcher)); }
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }
 std::string WorkspaceMediaCommands::KeyboardContext() const { return impl->KeyboardContext(); }

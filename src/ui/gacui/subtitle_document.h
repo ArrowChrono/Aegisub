@@ -65,6 +65,7 @@ struct SubtitleImportSettings {
 
 class SaveEveryChange;
 class ExternalFileChanges;
+class SecondarySubtitleWatch;
 
 struct TimingProcessorSettings;
 struct TimingProcessorReference;
@@ -157,6 +158,7 @@ struct ShiftTimesResult;
 class SubtitleDocument {
 	friend class SaveEveryChange;
 	friend class ExternalFileChanges;
+	friend class SecondarySubtitleWatch;
 	std::unique_ptr<SaveEveryChange> save_every_change;
 	std::function<void()> before_automatic_save;
 	std::function<void(std::string const&)> automatic_save_status;

@@ -1242,7 +1242,7 @@ MkvSubtitleAvailability MatroskaWrapper::GetSubtitleAvailability(agi::fs::path c
 	}
 }
 
-void MatroskaWrapper::GetTextSubtitlesForTrack(agi::fs::path const& filename, uint64_t track_number, AssFile *target, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) {
+void MatroskaWrapper::GetTextSubtitlesForTrack(agi::fs::path const& filename, uint64_t track_number, AssFile *target, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory, AssFile const *utf8_initial_file) {
 	LogMkvParserBackendOnce();
 	auto scan = scan_tracks(filename);
 	auto track = std::find_if(scan.tracks.begin(), scan.tracks.end(), [&](MkvTrackInfo const& value) {
@@ -1250,7 +1250,7 @@ void MatroskaWrapper::GetTextSubtitlesForTrack(agi::fs::path const& filename, ui
 	});
 	if (track == scan.tracks.end())
 		throw MatroskaException("Selected Matroska text subtitle track is unavailable.");
-	load_text_track(filename, *track, scan.segment_timecode_scale, target, std::move(background_runner_factory));
+	load_text_track(filename, *track, scan.segment_timecode_scale, target, std::move(background_runner_factory), utf8_initial_file);
 }
 
 SecondarySubtitlePacketStream MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(agi::fs::path const& filename, uint64_t track_number, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) {

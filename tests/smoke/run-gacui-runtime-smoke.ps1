@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'visual-tools', 'motion-track', 'visual-edit-document', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'secondary-loader', 'visual-tools', 'motion-track', 'visual-edit-document', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateSet('opengl', 'libplacebo')] [string] $VideoRenderer = 'opengl',
@@ -94,7 +94,7 @@ if (!$Worker) {
             '-TimeoutSeconds', [string]$TimeoutSeconds, '-RunDirectory', $RunDirectory, '-Worker')) {
         $start.ArgumentList.Add($argument)
     }
-    if ($Suite -in @('media-workflow', 'media-seek') -and $FixtureDirectory) {
+    if ($Suite -in @('media-workflow', 'media-seek', 'secondary-loader') -and $FixtureDirectory) {
         $start.ArgumentList.Add('-FixtureDirectory')
         $start.ArgumentList.Add($FixtureDirectory)
     }
@@ -207,7 +207,7 @@ if (!$outputPath.StartsWith($artifactsPath.TrimEnd([IO.Path]::DirectorySeparator
         [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Worker outputs must remain under the requested artifacts directory.'
 }
-if ($Suite -in @('media-workflow', 'media-seek')) {
+if ($Suite -in @('media-workflow', 'media-seek', 'secondary-loader')) {
     if (!$FixtureDirectory -or [IO.Path]::IsPathRooted($FixtureDirectory)) {
         throw "The $Suite smoke requires a repository-relative fixture directory."
     }
@@ -218,11 +218,18 @@ if ($Suite -in @('media-workflow', 'media-seek')) {
     }
     $fixtureNames = if ($Suite -eq 'media-seek') {
         @('cfr-aac.mp4', 'vfr-opus.mkv', 'reference.txt')
+    } elseif ($Suite -eq 'secondary-loader') {
+        @('multi-ass-utf8.mkv')
     } else {
         @('primary.mkv', 'replacement.mkv', 'multitrack.mkv')
     }
+    $fixtureDestination = $outputPath
+    if ($Suite -eq 'secondary-loader') {
+        $fixtureDestination = Join-Path $outputPath 'fixtures'
+        New-Item -ItemType Directory -Path $fixtureDestination | Out-Null
+    }
     foreach ($name in $fixtureNames) {
-        Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $outputPath $name)
+        Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $fixtureDestination $name)
     }
 }
 # Reuse the repository's isolated-desktop owner rather than creating a second
@@ -732,6 +739,12 @@ try {
         'PASS WorkspaceAggregateSubtitleAndDestinationCancelPreserveOwnerAndLoadIndependentMedia',
         'PASS WorkspaceAggregateFailedVideoSkipsDependentTimelineAndLoadsIndependentAudio',
         'PASS WorkspacePendingSecondaryResourcesTeardownCancelsWorkerAndRejectsLateWork',
+        'PASS WorkspaceSecondaryCurrentScriptCommandFollowsActualPrimaryEdits',
+        'PASS WorkspaceSecondaryUnrelatedDirectoryWriteKeepsPublishedSource',
+        'PASS WorkspaceSecondaryExternalFileChangeReloadsWithoutPrimaryHistoryOrMruMutation',
+        'PASS WorkspaceSecondaryExternalChangeWaitsForActualModalOwnerAndPreservesPrimary',
+        'PASS WorkspaceSecondaryHiddenSourceChangeResumesOnActualToolbarReveal',
+        'PASS WorkspaceSecondaryBusyReloadPreservesNewerHiddenPreference',
         'PASS WorkspaceCombinedPreferencesPreservesLiveDictionaryEngine',
         'PASS WorkspaceCombinedPreferencesApplyPreservesDraftAndPersistsEditableKeys',
         'PASS WorkspaceAppliedPreferencesVisualDragCommitsOneUndoRedo',
@@ -824,6 +837,7 @@ try {
         'PASS MediaUi09HelpRepeatModalPendingAndLauncherErrorsPreserveState',
         'PASS MediaUi09NativeHelpRemainsAvailableWithoutDocument',
         'PASS MediaCustomVideoZoomClearsNativePresetSelection',
+        'PASS SecondarySubtitleSourceCommandsRouteAndCancelWhileBusy',
         'PASS MediaMenusUseXmlLeavesAndNativeViewState',
         'PASS MediaVideoCanvasKeepsNaturalDemandAcrossViewportResize',
         'PASS MediaVideoSizingKeepsDockedZoomScrollsEdgesAndFitsDetached',
@@ -1131,6 +1145,12 @@ try {
         'PASS VideoSessionVisualPreviewCumulativeOmissionsRestoreCommittedPixels',
         'PASS VideoSessionVisualPreviewRetiresDraftOnCloseAndReplacement',
         'PASS VideoSessionVisualPreviewTerminalDiscardRestoresOwnedBaselineWithoutPublication',
+        'PASS VideoSessionBitmapSubtitleRendererTransitions',
+        $(if ($lines -ccontains 'CONFIG PGS decoder unavailable; repeated bitmap clear not exercised') {
+            'CONFIG PGS decoder unavailable; repeated bitmap clear not exercised'
+        } else {
+            'PASS VideoSessionBitmapRepeatedClearRetiresInstalledProvider'
+        }),
         'PASS VideoSessionRawFramesFeedColorPicking',
         'PASS VideoSessionSelectsRealY4MFactoryAndSeeksDecodedPixels',
         'PASS VideoSessionSelectsFFmpegSourceAndSeeksRealAviContainer',
@@ -1145,34 +1165,59 @@ try {
         'PASS VideoSessionHonorsConsumerAcceptanceSeekBoundsAndReentrantClose',
         'PASS VideoWindowControlsOpenSelectProviderSeekAndCloseRealMedia',
         'STATUS passed'
+    ) } elseif ($Suite -eq 'secondary-loader') { @(
+        'PASS MatroskaSelectionAndReplay'
+        'PASS CancellationWinsBeforePublication'
+        $(if ($lines -ccontains 'CONFIG PGS decoder unavailable; availability rejection verified') {
+            'CONFIG PGS decoder unavailable; availability rejection verified'
+        })
+        'PASS PgsRemainsBitmap'
+        $(if ($lines -ccontains 'CONFIG VobSub decoder unavailable; availability rejection verified') {
+            'CONFIG VobSub decoder unavailable; availability rejection verified'
+        })
+        'PASS VobSubSelectsAndReplaysNonDefaultTrack'
+        'STATUS passed'
     ) } else { @(
-        'PASS CompositedSurfaceRejectsUnknownBackend',
-        'PASS CompositedSurfaceCapturesRawAndSubtitleFramesWithoutChangingPreview',
-        'PASS CompositedSurfaceRendersDecodedFramesAndOverlay',
-        'PASS CompositedSurfaceProducesOpaqueD2DPixels',
-        'PASS CompositedSurfaceClearsRetainedPixels',
-        'PASS CompositedSurfaceReplicatesNpotSourceAndDirtyOverlayEdges',
-        'PASS CompositedSurfaceResizesInsideParentWithoutVisibleChild',
-        'PASS CompositedSurfacePresentsDuringSystemSizingLoop',
-        'PASS CompositedSurfaceUsesCompositionClipAndVisibility',
-        'PASS CompositedSurfaceSizesFractionalDpiFromAbsoluteEdges',
-        'PASS CompositedSurfaceRejectsInvalidFramesWithoutLosingImage',
-        'PASS CompositedSurfaceRestoresForeignContext',
-        'PASS CompositedSurfaceReleasesBothDestructionOrders',
-        'PASS SecondarySubtitlePreviewDrawsIndependentSubtitlesAtMainFrame',
-        'PASS SecondarySubtitlePreviewReplaysAcceptedTrackWithoutNewChoice',
-        'PASS SecondarySubtitlePreviewReportsTerminalOpenFailureOnce',
-        'PASS SecondarySubtitlePreviewRejectsStaleFramesAndRetiresOwnedSources',
+        'PASS CompositedSurfaceRejectsUnknownBackend'
+        'PASS CompositedSurfaceCapturesRawAndSubtitleFramesWithoutChangingPreview'
+        'PASS CompositedSurfaceRendersDecodedFramesAndOverlay'
+        'PASS CompositedSurfaceProducesOpaqueD2DPixels'
+        'PASS CompositedSurfaceClearsRetainedPixels'
+        'PASS CompositedSurfaceReplicatesNpotSourceAndDirtyOverlayEdges'
+        'PASS CompositedSurfaceResizesInsideParentWithoutVisibleChild'
+        'PASS CompositedSurfacePresentsDuringSystemSizingLoop'
+        'PASS CompositedSurfaceUsesCompositionClipAndVisibility'
+        'PASS CompositedSurfaceSizesFractionalDpiFromAbsoluteEdges'
+        'PASS CompositedSurfaceRejectsInvalidFramesWithoutLosingImage'
+        'PASS CompositedSurfaceRestoresForeignContext'
+        'PASS CompositedSurfaceReleasesBothDestructionOrders'
+        'PASS SecondarySubtitlePreviewDrawsIndependentSubtitlesAtMainFrame'
+        'PASS SecondarySubtitlePreviewReplaysAcceptedTrackWithoutNewChoice'
+        'PASS SecondarySubtitlePreviewReportsTerminalOpenFailureOnce'
+        'PASS SecondarySubtitlePreviewFollowsCurrentScriptEditsWithDrawnRevision'
+        'PASS SecondarySubtitlePreviewFollowsCurrentScriptUndo'
+        'PASS SecondarySubtitlePreviewFollowsNewCurrentScript'
+        'PASS SecondarySubtitlePreviewExternalSourceDisconnectsCurrentScriptFollow'
+        $(if ($lines -ccontains 'CONFIG PGS decoder unavailable; positive bitmap presentation scenarios not run') {
+            'CONFIG PGS decoder unavailable; positive bitmap presentation scenarios not run'
+        } else {
+            'PASS SecondarySubtitlePreviewDrawsDecodedPgsBitmap'
+            'PASS SecondarySubtitlePreviewRejectsHistoricalPgsDrawAtSameFrame'
+            'PASS SecondarySubtitlePreviewSwitchesFromPgsBitmapToText'
+        })
+        'PASS SecondarySubtitlePreviewRejectsStaleFramesAndRetiresOwnedSources'
         'STATUS passed'
     ) }
     if ($Suite -eq 'video' -and $ExpectBackendFailure) { $expected = @('PASS CompositedSurfaceRejectsUnavailableBackend', 'STATUS passed') }
     if ($Suite -eq 'video-session' -and $SceneChange) {
-        $expected = @($expected[0..20]) + @(
+        $windowIndex = [Array]::IndexOf([object[]]$expected, 'PASS VideoWindowControlsOpenSelectProviderSeekAndCloseRealMedia')
+        if ($windowIndex -lt 1) { throw 'The video-session scenario inventory lost its window-control boundary.' }
+        $expected = @($expected[0..($windowIndex - 1)]) + @(
             'PASS VideoSessionSceneChangeFrozenRequestStagingProgressAndCacheReuse',
             'PASS VideoSessionSceneChangeCancellationManualOwnershipAndPublicationFailurePreserveCache',
             'PASS VideoSessionSceneChangeConfirmationCancelReplacementShutdownAndLateReplies',
             'PASS VideoSessionSceneChangeSourceReplacementAndShutdownWhileScanning'
-        ) + @($expected[21..22])
+        ) + @($expected[$windowIndex..($expected.Count - 1)])
     }
     if ($Suite -eq 'workspace') {
         $capabilities = Get-Content -LiteralPath (Join-Path $outputPath 'combined-preferences-capabilities.txt')

@@ -46,6 +46,8 @@ add_library(aegisub_gacui_host STATIC
     subtitle_document_search_replace.cpp
     ../../subtitle_match_report.cpp
     subtitle_loader.cpp
+    secondary_subtitle_loader.cpp
+    directory_changes.cpp
     subtitle_grid.cpp
     subtitle_grid_metrics.cpp
     ../../grid_core/subtitle_grid_columns.cpp
@@ -351,7 +353,9 @@ add_library(aegisub_gacui_video_surface STATIC
     workspace_window.cpp
     native_file_drop.cpp
     workspace_input.cpp
+    workspace_secondary_subtitles.cpp
     secondary_subtitle_view.cpp
+    secondary_subtitle_watch.cpp
     workspace_video_properties.cpp
     workspace_layout.cpp
     workspace_media_commands.cpp

@@ -23,6 +23,7 @@
 class AssFile;
 struct AssFileCommitDetails;
 class VideoProvider;
+struct SecondarySubtitlePacketStream;
 namespace agi {
 class BackgroundRunner;
 }
@@ -198,6 +199,7 @@ class VideoSession {
 	// snapshot survives video replacement; renderer initialization gets an
 	// independent worker snapshot while edits use the provider's content gate.
 	void SetSubtitles(AssFile const *subtitles);
+	void SetBitmapSubtitles(std::shared_ptr<const SecondarySubtitlePacketStream> stream);
 	void UpdateSubtitles(AssFile const *document, AssFileCommitDetails const& details, VideoSubtitleUpdateOptions options = {});
 	bool BeginVisualPreview(AssFile const *document, std::uint64_t interaction_id);
 	bool UpdateVisualPreview(std::span<VisualTextEdit const> cumulative_edits, VideoSubtitleUpdateOptions options);

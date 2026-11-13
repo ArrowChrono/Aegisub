@@ -8,6 +8,7 @@
 #include "external_file_changes.h"
 #include "native_file_drop.h"
 #include "secondary_subtitle_view.h"
+#include "secondary_subtitle_watch.h"
 #include "styling_assistant_dialog.h"
 #include "align_to_video_dialog.h"
 #include "align_video_fade.h"
@@ -130,6 +131,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	video_content = layout->GetVideoPanelView().content;
 	auto secondary_source = video_source;
 	video = std::make_unique<VideoWindow>(window, files, this->report_error, video_content, std::move(video_source), true, layout->GetVideoPanelView());
+	secondary_files = files;
+	secondary_loader = std::make_unique<SecondarySubtitleLoader>();
 	secondary_subtitles = std::make_unique<SecondarySubtitleView>(window, *layout->GetSecondaryMount(), std::move(secondary_source), this->report_error);
 	video->SetScriptPathCallback([this] { auto const& path = this->document.Path(); return path.empty() ? path : std::filesystem::absolute(path).parent_path(); });
 	audio = std::make_unique<AudioWindow>(window, files, this->report_error, layout->GetAudioMount(), std::move(audio_source), std::move(audio_player), audio_backend, true, layout->GetAudioPanelView());
@@ -138,6 +141,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	bool const injected_background_runners = static_cast<bool>(background_runners);
 	if (!background_runners)
 		background_runners = CreateBackgroundRunnerFactory(window, timeline_activation.GetLifetime());
+	secondary_runners = background_runners;
 	editor = std::make_unique<EditorWindow>(window, document, loader, files, std::move(interactions), this->report_error, layout->GetEditorMount(), clipboard, std::move(hotkeys), background_runners, layout->GetEditorMounts());
 	video->SetVisualEditCallbacks([this] { return editor->CanVisualEditInput() && !editor->CommandsBlocked(); },
 								  [this](bool selection_changed) { editor->RefreshAfterVideoAlignment(selection_changed); });
@@ -157,6 +161,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 							  [this](auto start, auto end) { return editor->SetTimingDraft(start, end); });
 	editor->SetTimingStateChangedCallback([this] { audio->RefreshTimingRange(); RefreshAudioMarkers(); video->RefreshVisualToolState(); });
 	audio->SetTimingEditCallback([this](AudioTimingEdit const& edit) { return editor->SetAudioTimingDraft(edit, audio_marker_rows); });
+	auto secondary_timers = timers;
 	playback = std::make_unique<PlaybackController>(*video, *audio, std::move(now), std::move(timers));
 	editor->SetStylingAssistantMedia([this] { return StylingAssistantMedia{
 												  .audio_available = [this] { return audio->Snapshot().loaded; }, .video_available = [this] { return video->Snapshot().loaded; }, .play_audio = [this] { audio->PlaySelection(); }, .play_video = [this] { playback->PlayLine(); }, .seek = [this] { if(auto* line = this->document.ActiveLine(); line && video->Snapshot().loaded) { playback->Stop(PlaybackDiagnosticCause::UserCommand); video->SeekTime(line->Start); } }}; });
@@ -303,6 +308,23 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	connections.emplace_back(document.AddContentChangedListener([this] { ScheduleAssociatedTimelineFiles(); }));
 	ScheduleAssociatedTimelineFiles();
 	media_commands = std::make_unique<WorkspaceMediaCommands>(window, layout->GetMenuView(), document, *editor, *audio, *video, *playback, this->report_error, [this](bool video, bool audio) { SetDisplayMode(video, audio); }, [this] { return std::pair{IsVideoVisible(), IsAudioVisible()}; }, [this] { SetVideoDetached(!IsVideoDetached()); }, [this] { return IsVideoDetached(); });
+	media_commands->SetSecondarySubtitleCommands({.open_external = [this] { OpenSecondarySubtitles(); },
+												  .open_from_video = [this] { OpenSecondaryPath(video->Snapshot().path, true); },
+												  .use_current_script = [this] { UseCurrentSecondaryScript(); },
+												  .reload = [this] { ReloadSecondarySubtitles(); },
+												  .cancel_load = [this] {
+			secondary_loader->Cancel();
+			secondary_choice.reset();
+			media_commands->RefreshState();
+			QueueAutomationRefresh(); },
+												  .ready = [this] { return SecondaryInputReady(); },
+												  .can_open_from_video = [this] { auto const& state = video->Snapshot(); return state.loaded && !state.opening && IsMatroskaSubtitlePath(state.path); },
+												  .has_external_source = [this] { return !secondary_subtitles->IsFollowingCurrentScript() && !secondary_subtitles->SourcePath().empty(); },
+												  .following_current_script = [this] { return secondary_subtitles->IsFollowingCurrentScript(); },
+												  .loading = [this] { return secondary_loader->IsLoading(); }});
+	secondary_watch = std::make_unique<SecondarySubtitleWatch>(std::move(secondary_timers), [this] { return SecondaryInputReady() && OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool(); }, [this](agi::fs::path const& path, std::uint64_t) {
+			if (!secondary_subtitles->IsFollowingCurrentScript() && secondary_embedded_video.empty() && secondary_subtitles->SourcePath() == path)
+				ReloadSecondarySubtitles(); }, [this](std::string const& message) { editor->ShowAutosaveStatus(message); });
 	editor->SetBeforeCommandCallback([this] { video->FinishVisualInteraction(); });
 	editor->SetWorkspaceCommands([this] { return media_commands->KeyboardContext(); },
 								 [this](std::string const& name, bool repeat) { return ExecuteAutomationCommand(name, repeat) || media_commands->Execute(name, repeat); },
@@ -830,6 +852,11 @@ std::string WorkspaceWindow::GetDiscordStatus() const {
 WorkspaceWindow::~WorkspaceWindow() {
 	native_file_drop.reset();
 	timeline_activation.Deactivate();
+	++secondary_intent;
+	secondary_watch.reset();
+	secondary_loader->CancelAndWait();
+	secondary_choice.reset();
+	secondary_loader.reset();
 	++input_generation;
 	input_destination.reset();
 	project_input.reset();

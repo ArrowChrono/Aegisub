@@ -7,6 +7,7 @@
 #include "include/aegisub/subtitles_provider.h"
 #include "include/aegisub/video_provider.h"
 #include "options.h"
+#include "secondary_subtitle_decoder.h"
 #include "mkv_wrap.h"
 #include "ui_dispatch.h"
 #include "video_provider_manager.h"
@@ -167,6 +168,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		std::uint64_t revision = 0;
 		std::string preferred_provider;
 		std::shared_ptr<AssFile> subtitles;
+		std::shared_ptr<const SecondarySubtitlePacketStream> bitmap_stream;
+		bool enabled = true;
 		std::stop_source cancellation;
 	};
 	struct KeyPointOperation {
@@ -245,6 +248,9 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::uint64_t next_renderer_revision = 0;
 	agi::signal::Connection subtitle_provider_connection;
 	std::shared_ptr<const TransientFontSet> renderer_fonts;
+	std::shared_ptr<const SecondarySubtitlePacketStream> bitmap_stream;
+	std::shared_ptr<const SecondarySubtitlePacketStream> renderer_stream;
+	bool bitmap_renderer_may_be_installed = false;
 	std::shared_ptr<RendererOperation> current_renderer;
 
 	std::mutex work_mutex;
@@ -828,16 +834,21 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		std::string selected_provider;
 		bool installed = false;
 		try {
-			SubtitleRenderEnvironment environment;
-			environment.preferred_provider = operation->preferred_provider;
-			environment.transient_fonts = operation->subtitles->GetTransientFonts();
-			auto renderer = SubtitlesProviderFactory::GetProvider(environment);
-			if (!renderer)
-				throw std::runtime_error(_("No subtitles provider is available"));
-			selected_provider = renderer->GetDebugName();
-			// Resolve fonts and validate the snapshot here, not during a UI
-			// callback or inside the first video presentation.
-			renderer->LoadSubtitles(operation->subtitles.get());
+			std::unique_ptr<SubtitlesProvider> renderer;
+			if (operation->enabled) {
+				if (operation->bitmap_stream)
+					renderer = secondary_subtitle_decoder::Create(operation->bitmap_stream);
+				else {
+					SubtitleRenderEnvironment environment;
+					environment.preferred_provider = operation->preferred_provider;
+					environment.transient_fonts = operation->subtitles->GetTransientFonts();
+					renderer = SubtitlesProviderFactory::GetProvider(environment);
+				}
+				if (!renderer)
+					throw std::runtime_error(_("No subtitles provider is available"));
+				selected_provider = renderer->GetDebugName();
+				renderer->LoadSubtitles(operation->subtitles.get());
+			}
 			if (operation->cancellation.stop_requested())
 				return;
 			operation->provider->ReplaceSubtitlesProvider(std::move(renderer));
@@ -866,9 +877,10 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			if (!owner || owner->shut_down || owner->current_renderer != operation || owner->accepted_generation != operation->generation)
 				return;
 			owner->current_renderer.reset();
-			owner->renderer_installed = error.empty();
+			owner->renderer_installed = operation->enabled && error.empty();
+			owner->bitmap_renderer_may_be_installed = operation->bitmap_stream && error.empty();
 			owner->snapshot.subtitles_pending = false;
-			owner->snapshot.subtitles_ready = error.empty();
+			owner->snapshot.subtitles_ready = owner->renderer_installed;
 			owner->snapshot.subtitles_provider = error.empty() ? selected_provider : "";
 			owner->snapshot.subtitle_renderer_revision = operation->revision;
 			owner->snapshot.subtitles_error = error.empty() ? "" : FormatTr("Subtitle preview unavailable: {}", error);
@@ -891,13 +903,13 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 
 	void PrepareRenderer() {
-		if (!provider || !subtitles_enabled)
+		if (!provider || (!subtitles_enabled && !bitmap_renderer_may_be_installed))
 			return;
 		auto fonts = subtitles->GetTransientFonts();
 		auto preference = config::GetStringOptionOrDefault("Subtitle/Provider", "libass");
 		if (preference.empty())
 			preference = "libass";
-		if (renderer_fonts == fonts && renderer_preference == preference && (renderer_installed || current_renderer || !snapshot.subtitles_error.empty())) {
+		if (subtitles_enabled && renderer_stream == bitmap_stream && renderer_fonts == fonts && renderer_preference == preference && (renderer_installed || (current_renderer && current_renderer->enabled) || !snapshot.subtitles_error.empty())) {
 			snapshot.subtitles_ready = renderer_installed;
 			return;
 		}
@@ -909,6 +921,10 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		operation->revision = ++next_renderer_revision;
 		operation->preferred_provider = preference;
 		operation->subtitles = std::make_shared<AssFile>(*subtitles);
+		operation->bitmap_stream = bitmap_stream;
+		operation->enabled = subtitles_enabled;
+		renderer_stream = bitmap_stream;
+		bitmap_renderer_may_be_installed = bitmap_renderer_may_be_installed || bitmap_stream != nullptr;
 		current_renderer = operation;
 		renderer_fonts = std::move(fonts);
 		renderer_preference = std::move(preference);
@@ -932,7 +948,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		Notify();
 	}
 
-	void ReplaceSubtitleMirror(AssFile const *document) {
+	void ReplaceSubtitleMirror(AssFile const *document, std::shared_ptr<const SecondarySubtitlePacketStream> stream = {}) {
+		bitmap_stream = std::move(stream);
 		auto replacement = document ? std::make_unique<AssFile>(*document) : std::make_unique<AssFile>();
 		std::vector<SubtitleRow> rows;
 		if (document) {
@@ -945,7 +962,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		subtitles = std::move(replacement);
 		subtitle_rows = std::move(rows);
 		subtitle_source = document;
-		subtitles_enabled = document != nullptr;
+		subtitles_enabled = document != nullptr || bitmap_stream != nullptr;
 		if (!subtitles_enabled) {
 			if (current_renderer)
 				current_renderer->cancellation.request_stop();
@@ -965,16 +982,20 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		Notify();
 	}
 
-	void SetSubtitles(AssFile const *document) {
+	void SetSubtitles(AssFile const *document, std::shared_ptr<const SecondarySubtitlePacketStream> stream = {}) {
 		if (shut_down)
 			throw std::logic_error("The video session has shut down");
 		visual_interaction_id = 0;
 		visual_preview_rows.clear();
 		deferred_subtitle_rows.clear();
 		deferred_full_subtitle_sync = false;
-		ReplaceSubtitleMirror(document);
+		ReplaceSubtitleMirror(document, std::move(stream));
 		ApplySubtitles();
 		FinishSubtitleUpdate();
+	}
+
+	void SetBitmapSubtitles(std::shared_ptr<const SecondarySubtitlePacketStream> stream) {
+		SetSubtitles(nullptr, std::move(stream));
 	}
 
 	bool MatchesSubtitleRow(AssDialogue const *line) const {
@@ -1324,6 +1345,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		current_renderer.reset();
 		renderer_installed = false;
 		renderer_fonts.reset();
+		renderer_stream.reset();
+		bitmap_renderer_may_be_installed = false;
 		renderer_preference.clear();
 		snapshot.subtitles_pending = false;
 		snapshot.subtitles_ready = false;
@@ -1780,6 +1803,12 @@ void VideoSession::EndVisualPreview(AssFile const *document, VideoSubtitleUpdate
 	agi::ui::VerifyAccess();
 	auto owner = impl;
 	owner->EndVisualPreview(document, std::move(options));
+}
+
+void VideoSession::SetBitmapSubtitles(std::shared_ptr<const SecondarySubtitlePacketStream> stream) {
+	agi::ui::VerifyAccess();
+	auto owner = impl;
+	owner->SetBitmapSubtitles(std::move(stream));
 }
 
 void VideoSession::CancelVisualPreview() {

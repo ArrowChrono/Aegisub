@@ -4164,6 +4164,216 @@ class WorkspaceSmoke {
 		Pass("WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels");
 	}
 
+	void SecondarySourceWorkflowPreservesPrimary() {
+		auto const deadline = Clock::now() + std::chrono::seconds(40);
+		auto const old_visible = OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool();
+		auto& secondary = workspace->SecondarySubtitles();
+		auto& commands = workspace->MediaCommands();
+		auto restore = agi::make_scope_exit([&] {
+			secondary.Publish(nullptr);
+			OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(old_visible);
+		});
+		agi::MRUManager recent("secondary-workflow-mru.json", "{}");
+		recent.Add("Subtitle", "workspace.ass");
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore_mru = agi::make_scope_exit([&] { config::mru = previous_mru; });
+		auto const original_text = document.ActiveText();
+		auto const video_generation = workspace->Video().Snapshot().source_generation;
+		auto const video_open = workspace->Video().Snapshot().open_revision;
+		auto const video_path = workspace->Video().Snapshot().path;
+		auto const video_frame = workspace->Video().Snapshot().displayed_frame;
+		std::ofstream trace("secondary-workflow.tsv");
+		trace << "phase	source_revision	drawn_source_revision	video_generation	drawn_generation	video_open	drawn_open	frame	upload	drawn	primary_revision	primary_committed	primary_undo	primary_redo	primary_modified\n";
+		auto pump = [&] {
+			Require(Clock::now() < deadline, "Secondary source workflow exceeded its non-resettable total deadline");
+			queue.Flush();
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window, aegisub::gacui::smoke::RequireIsolatedKeyDesktop, deadline);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		};
+		auto execute = [&](char const *command) {
+			commands.RefreshState();
+			auto *item = commands.GetMenuItem(command);
+			Require(item && item->GetEnabled() && commands.QueryCommand(command).enabled, "Secondary source command is missing from the actual enabled XML menu");
+			Require(commands.Execute(command), "The actual Workspace media-command route did not consume its secondary source command");
+		};
+		auto drawn = [&](char const *phase) {
+			for (;;) {
+				pump();
+				auto const state = secondary.Snapshot();
+				auto const surface = secondary.DebugSurfaceSnapshot();
+				auto const primary = workspace->Video().DebugSurfaceSnapshot();
+				if (secondary.IsCurrentFrameDrawn() && workspace->Video().IsCurrentFrameDrawn() && !state.video.opening &&
+					!state.video.subtitles_pending && !state.video.frame_pending && surface.visible &&
+					state.drawn_source_revision == state.source_revision && state.drawn_video_source_generation == video_generation &&
+					state.drawn_video_open_revision == video_open && surface.drawn_frame_number == video_frame &&
+					surface.drawn_revision == surface.upload_revision && primary.drawn_frame_number == video_frame &&
+					primary.drawn_revision == primary.upload_revision) {
+					Require(!surface.failed && !primary.failed && errors.empty(), "Secondary workflow lost a real renderer or reported an error");
+					auto const area = secondary.GetDisplayComposition()->GetCachedClientArea();
+					Require(area.Width() > 0 && area.Height() > 0 && surface.logical_width == area.Width() && surface.logical_height == area.Height(), "Secondary workflow source did not reach its actual allocated surface");
+					auto image = secondary.CaptureFrameRgba();
+					Require(image.width == 320 && image.height == 180 && image.rgba.size() == 320 * 180 * 4 && LitPixels(image.rgba) > 100, "Secondary workflow source did not render actual subtitle glyphs over its real video frame");
+					std::ofstream raw(std::string("secondary-workflow-") + phase + ".rgba", std::ios::binary);
+					raw.write(reinterpret_cast<char const *>(image.rgba.data()), static_cast<std::streamsize>(image.rgba.size()));
+					aegisub::gacui::smoke::CaptureWindow(*window, std::string("secondary-workflow-") + phase + ".bmp");
+					trace << phase << '	' << state.source_revision << '	' << state.drawn_source_revision << '	' << state.video_source_generation << '	' << state.drawn_video_source_generation << '	' << state.video_open_revision << '	' << state.drawn_video_open_revision << '	' << surface.drawn_frame_number << '	' << surface.upload_revision << '	' << surface.drawn_revision << '\t' << document.Revision() << '\t' << document.CommittedRevision() << '\t' << document.CanUndo() << '\t' << document.CanRedo() << '\t' << document.IsModified() << '\n'
+						  << std::flush;
+					Require(raw && trace, "Could not retain reproducible secondary source workflow artifacts");
+					return image.rgba;
+				}
+			}
+		};
+		execute("video/secondary_subtitles/current");
+		Require(secondary.IsFollowingCurrentScript() && secondary.Document() == &document && commands.GetMenuItem("video/secondary_subtitles/current")->GetSelected(), "Current-script command did not bind the live primary document and XML selection state");
+		auto const before_edit = secondary.Snapshot().source_revision;
+		auto follow_pixels = drawn("current-script");
+		Require(document.ApplyText(R"({\an7\pos(30,35)\fs40}FOLLOW)"), "Current-script workflow could not create its primary history witness");
+		Require(secondary.Snapshot().source_revision > before_edit, "Current-script source did not observe a real primary content change");
+		auto edited_pixels = drawn("current-script-edited");
+		Require(edited_pixels != follow_pixels, "Current-script follow acknowledged a revision without drawing the edited subtitle glyphs");
+		Pass("WorkspaceSecondaryCurrentScriptCommandFollowsActualPrimaryEdits");
+		auto const primary_path = document.Path();
+		auto const primary_revision = document.Revision();
+		auto const primary_committed = document.CommittedRevision();
+		auto const primary_text = document.ActiveText();
+		auto const primary_selected = document.SelectedRows();
+		auto const primary_undo = document.CanUndo(), primary_redo = document.CanRedo(), primary_modified = document.IsModified();
+		auto const primary_recent = *recent.Get("Subtitle");
+		auto require_primary = [&] {
+			Require(document.Path() == primary_path && document.Revision() == primary_revision && document.CommittedRevision() == primary_committed &&
+						document.ActiveText() == primary_text && document.SelectedRows() == primary_selected && document.CanUndo() == primary_undo &&
+						document.CanRedo() == primary_redo && document.IsModified() == primary_modified && *recent.Get("Subtitle") == primary_recent &&
+						workspace->Video().Snapshot().path == video_path && workspace->Video().Snapshot().source_generation == video_generation &&
+						workspace->Video().Snapshot().open_revision == video_open && workspace->Video().Snapshot().displayed_frame == video_frame,
+					"Secondary source switch or reload changed primary ownership, history, selection, MRU or video identity");
+		};
+		std::ifstream original("workspace.ass", std::ios::binary);
+		std::ostringstream source_bytes;
+		source_bytes << original.rdbuf();
+		Require(original && !original.bad(), "Could not read the independent secondary workflow fixture source");
+		auto const source = source_bytes.str();
+		std::filesystem::create_directories("secondary-workflow-source");
+		agi::fs::path const external = "secondary-workflow-source/subtitles.ass";
+		auto write_source = [&](std::string const& text) {
+			auto bytes = source;
+			auto const offset = bytes.find(InitialText);
+			Require(offset != std::string::npos, "Secondary workflow fixture lost its literal event sentinel");
+			bytes.replace(offset, std::string_view(InitialText).size(), text);
+			std::ofstream output(external, std::ios::binary | std::ios::trunc);
+			output << bytes;
+			Require(static_cast<bool>(output), "Could not rewrite the owned secondary workflow source");
+		};
+		std::string const first_external = R"({\an7\pos(10,20)\fs28}EXTERNAL ONE)";
+		write_source(first_external);
+		dialogs->open_path = external;
+		auto const open_requests = dialogs->open_requests;
+		auto const before_external_open = secondary.Snapshot().source_revision;
+		execute("video/secondary_subtitles/open");
+		while (loader.IsLoading())
+			pump();
+		Require(dialogs->open_requests == open_requests + 1 && secondary.Document() && secondary.Document() != &document &&
+					!secondary.IsFollowingCurrentScript() && secondary.SourcePath() == std::filesystem::absolute(external).lexically_normal() &&
+					secondary.Document()->ActiveText() == first_external && !commands.GetMenuItem("video/secondary_subtitles/current")->GetSelected(),
+				"External secondary command did not replace the borrowed current script with its actual independently loaded document");
+		drawn("external-open");
+		while (secondary.Snapshot().source_revision < before_external_open + 2 || loader.IsLoading())
+			pump();
+		auto const external_pixels = drawn("external-reconciled");
+		Require(external_pixels != edited_pixels, "External source publication retained the preceding current-script image");
+		require_primary();
+		auto const unrelated_revision = secondary.Snapshot().source_revision;
+		auto const *unrelated_owner = secondary.Document();
+		std::ofstream("secondary-workflow-source/unrelated.txt") << "Unrelated directory activity must not reload the subtitle source\n";
+		auto const unrelated_until = Clock::now() + std::chrono::milliseconds(400);
+		while (Clock::now() < unrelated_until)
+			pump();
+		Require(secondary.Snapshot().source_revision == unrelated_revision && secondary.Document() == unrelated_owner && !loader.IsLoading(), "An unrelated same-directory write replaced the actual secondary source");
+		require_primary();
+		Pass("WorkspaceSecondaryUnrelatedDirectoryWriteKeepsPublishedSource");
+		auto const external_revision = secondary.Snapshot().source_revision;
+		std::string const updated = R"({\an7\pos(10,20)\fs28}AUTO RELOADED TWO)";
+		write_source(updated);
+		while (!secondary.Document() || secondary.Document()->ActiveText() != updated || secondary.Snapshot().source_revision <= external_revision || loader.IsLoading())
+			pump();
+		auto const reloaded_pixels = drawn("external-auto-reloaded");
+		Require(reloaded_pixels != external_pixels && secondary.SourcePath() == std::filesystem::absolute(external).lexically_normal(), "Real directory-change reload retained old glyphs or switched its source");
+		require_primary();
+		Pass("WorkspaceSecondaryExternalFileChangeReloadsWithoutPrimaryHistoryOrMruMutation");
+		NativeToolbarClick(workspace->Editor().GetMainToolbarButtons().at(15).second);
+		queue.Flush();
+		auto *properties = workspace->Editor().GetSubtitlePropertiesDialog();
+		Require(properties && properties->IsOpen() && !window->GetEnabled() && workspace->Editor().CommandsBlocked(), "Secondary reload deferral did not acquire its actual primary-owner modal");
+		auto const modal_revision = secondary.Snapshot().source_revision;
+		std::string const modal_update = R"({\an7\pos(10,20)\fs28}AFTER MODAL FOUR)";
+		write_source(modal_update);
+		auto const modal_until = Clock::now() + std::chrono::milliseconds(400);
+		while (Clock::now() < modal_until)
+			pump();
+		Require(secondary.Snapshot().source_revision == modal_revision && secondary.Document()->ActiveText() == updated && !loader.IsLoading() &&
+					workspace->Editor().CommandsBlocked() && !window->GetEnabled(),
+				"Real secondary reload bypassed the live modal-owner readiness boundary");
+		require_primary();
+		properties->GetWindow()->ForceCalculateSizeImmediately();
+		auto const cancel_bounds = properties->GetCancelButton()->GetBoundsComposition()->GetGlobalBounds();
+		Require(cancel_bounds.Width() > 0 && cancel_bounds.Height() > 0 && properties->GetCancelButton()->GetEnabled(), "Secondary workflow could not address its actual modal cancel target");
+		auto modal_handle = windows::GetWindowsForm(properties->GetWindow()->GetNativeWindow())->GetWindowHandle();
+		aegisub::gacui::smoke::OwnedKeyIo modal_io(*properties->GetWindow());
+		modal_io.Run(vl::WString(L"!LeftClick:") + vl::itow((cancel_bounds.x1 + cancel_bounds.x2) / 2) + L"," + vl::itow((cancel_bounds.y1 + cancel_bounds.y2) / 2));
+		MSG modal_message{};
+		for (int count = 0; count < 32 && Clock::now() < deadline && PeekMessageW(&modal_message, modal_handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
+			DispatchMessageW(&modal_message);
+		Require(!PeekMessageW(&modal_message, modal_handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Secondary workflow modal close exceeded its finite dispatch bound");
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window, aegisub::gacui::smoke::RequireIsolatedKeyDesktop, deadline);
+		queue.Flush();
+		Require(!properties->IsOpen() && window->GetEnabled() && !workspace->Editor().CommandsBlocked(), "Secondary workflow native Cancel did not release its actual modal owner");
+		while (workspace->Editor().CommandsBlocked() || !secondary.Document() || secondary.Document()->ActiveText() != modal_update || loader.IsLoading())
+			pump();
+		auto const modal_pixels = drawn("external-modal-released");
+		Require(modal_pixels != reloaded_pixels, "Modal-owner release did not present the pending real secondary source change");
+		require_primary();
+		Pass("WorkspaceSecondaryExternalChangeWaitsForActualModalOwnerAndPreservesPrimary");
+		NativeToolbarClick(layout->GetVideoPanelView().secondary_subtitles);
+		Require(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool() && !layout->GetSecondaryMount()->GetVisible(), "Secondary workflow native toggle did not suspend the hidden source");
+		auto const hidden_revision = secondary.Snapshot().source_revision;
+		std::string const hidden_update = R"({\an7\pos(10,20)\fs28}VISIBLE AGAIN THREE)";
+		write_source(hidden_update);
+		auto const hidden_until = Clock::now() + std::chrono::milliseconds(400);
+		while (Clock::now() < hidden_until)
+			pump();
+		Require(secondary.Snapshot().source_revision == hidden_revision && secondary.Document()->ActiveText() == modal_update && !loader.IsLoading(), "Hidden-source readiness gate unexpectedly reloaded its document");
+		require_primary();
+		NativeToolbarClick(layout->GetVideoPanelView().secondary_subtitles);
+		while (!secondary.Document() || secondary.Document()->ActiveText() != hidden_update || loader.IsLoading())
+			pump();
+		auto const resumed_pixels = drawn("external-visible-again");
+		Require(resumed_pixels != modal_pixels, "Revealing the secondary strip did not draw the source change made while hidden");
+		require_primary();
+		Pass("WorkspaceSecondaryHiddenSourceChangeResumesOnActualToolbarReveal");
+		auto const busy_reload_revision = secondary.Snapshot().source_revision;
+		std::string const busy_reload_update = R"({\an7\pos(10,20)\fs28}HIDDEN WHILE RELOADING FIVE)";
+		write_source(busy_reload_update);
+		execute("video/secondary_subtitles/reload");
+		Require(loader.IsLoading(), "Secondary reload command did not retain its real asynchronous input owner before publication");
+		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(false);
+		Require(!layout->GetSecondaryMount()->GetVisible(), "Hiding during a real secondary reload did not hide its actual host");
+		while (loader.IsLoading() || !secondary.Document() || secondary.Document()->ActiveText() != busy_reload_update || secondary.Snapshot().source_revision <= busy_reload_revision)
+			pump();
+		Require(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool() && !layout->GetSecondaryMount()->GetVisible(), "Secondary reload completion overrode the user's newer hidden preference");
+		require_primary();
+		Pass("WorkspaceSecondaryBusyReloadPreservesNewerHiddenPreference");
+		NativeToolbarClick(layout->GetVideoPanelView().secondary_subtitles);
+		auto const busy_reload_pixels = drawn("external-busy-reload-revealed");
+		Require(busy_reload_pixels != resumed_pixels, "Revealing the secondary strip did not draw the source published while hidden during reload");
+		require_primary();
+		execute("video/secondary_subtitles/current");
+		require_primary();
+		Require(secondary.IsFollowingCurrentScript() && secondary.Document() == &document, "Secondary current-script command did not release its external source");
+		Require(document.Undo() && document.ActiveText() == original_text && !document.IsModified(), "Secondary workflow did not preserve its original real primary undo checkpoint");
+		drawn("restored-current-script");
+	}
+
 	void AppliedPreferencesVisualLifecycle() {
 		auto& editor = workspace->Editor();
 		auto& video = workspace->Video();
@@ -6592,6 +6802,7 @@ class WorkspaceSmoke {
 			OpenCombinedDocuments();
 			AggregateProjectInputs();
 			PendingSecondaryResourcesTeardown();
+			SecondarySourceWorkflowPreservesPrimary();
 			AppliedPreferencesVisualLifecycle();
 			PreferredEditorAreaHeight();
 			MainToolbarRegisteredRoutes();

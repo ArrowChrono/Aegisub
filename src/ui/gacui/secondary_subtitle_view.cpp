@@ -18,6 +18,10 @@ class SecondarySubtitleView::Impl {
 	VideoSessionSourceFactory source_factory;
 	std::function<void(std::exception_ptr)> report_error;
 	std::shared_ptr<const SubtitleDocument> source;
+	SubtitleDocument *current_script = nullptr;
+	agi::signal::Connection current_script_changed;
+	std::shared_ptr<const SecondarySubtitlePacketStream> bitmap;
+	agi::fs::path bitmap_path;
 	VideoSessionSnapshot main;
 	std::unique_ptr<CompositedVideoSurface> surface;
 	std::unique_ptr<VideoSession> session;
@@ -51,8 +55,29 @@ class SecondarySubtitleView::Impl {
 		surface.reset();
 	}
 
+	[[nodiscard]] SubtitleDocument const *Document() const {
+		return current_script ? current_script : source.get();
+	}
+
+	void ApplySource() {
+		if (!session)
+			return;
+		if (bitmap)
+			session->SetBitmapSubtitles(bitmap);
+		else
+			session->SetSubtitles(Document() ? Document()->ReadOnlyFile() : nullptr);
+	}
+
+	void SourceChanged() {
+		++source_revision;
+		Invalidate();
+		force_frame = true;
+		ApplySource();
+		Sync(main);
+	}
+
 	[[nodiscard]] bool MainReady() const {
-		return source && visible && main.loaded && !main.opening && main.frame_revision != 0 && main.displayed_frame >= 0;
+		return (Document() || bitmap) && visible && main.loaded && !main.opening && main.frame_revision != 0 && main.displayed_frame >= 0;
 	}
 
 	void Invalidate() {
@@ -111,7 +136,7 @@ class SecondarySubtitleView::Impl {
 	void Sync(VideoSessionSnapshot const& state) {
 		auto const changed_frame = main.displayed_frame != state.displayed_frame || main.timing_revision != state.timing_revision;
 		main = state;
-		mount.SetVisible(source && visible);
+		mount.SetVisible((Document() || bitmap) && visible);
 		if (!MainReady()) {
 			if (session || uploaded_frame >= 0)
 				Retire();
@@ -150,7 +175,7 @@ class SecondarySubtitleView::Impl {
 					reply(std::nullopt);
 					report_error(std::make_exception_ptr(std::runtime_error(open_error))); }},
 													 source_factory);
-			session->SetSubtitles(source->ReadOnlyFile());
+			ApplySource();
 			session->Open(main.path, main.selected_provider);
 		}
 		else if (changed_frame) {
@@ -192,13 +217,36 @@ SecondarySubtitleView::SecondarySubtitleView(vl::presentation::controls::GuiWind
 SecondarySubtitleView::~SecondarySubtitleView() = default;
 
 void SecondarySubtitleView::Publish(std::shared_ptr<SubtitleDocument> source) {
+	impl->current_script_changed = {};
+	impl->current_script = nullptr;
+	impl->bitmap.reset();
+	impl->bitmap_path.clear();
 	impl->source = std::move(source);
-	++impl->source_revision;
-	impl->Invalidate();
-	if (impl->session)
-		impl->session->SetSubtitles(impl->source ? impl->source->ReadOnlyFile() : nullptr);
-	impl->Sync(impl->main);
+	impl->SourceChanged();
 }
+
+void SecondarySubtitleView::PublishBitmap(std::shared_ptr<const SecondarySubtitlePacketStream> source, agi::fs::path path) {
+	if (!source)
+		throw std::invalid_argument("A bitmap subtitle source is required");
+	impl->current_script_changed = {};
+	impl->current_script = nullptr;
+	impl->source.reset();
+	impl->bitmap = std::move(source);
+	impl->bitmap_path = std::move(path);
+	impl->SourceChanged();
+}
+
+void SecondarySubtitleView::FollowCurrentScript(SubtitleDocument& source) {
+	impl->current_script_changed = {};
+	impl->source.reset();
+	impl->bitmap.reset();
+	impl->bitmap_path.clear();
+	impl->current_script = &source;
+	impl->current_script_changed = source.AddContentChangedListener([this] { impl->SourceChanged(); });
+	impl->SourceChanged();
+}
+
+bool SecondarySubtitleView::IsFollowingCurrentScript() const { return impl->current_script != nullptr; }
 
 void SecondarySubtitleView::Sync(VideoSessionSnapshot const& main) { impl->Sync(main); }
 
@@ -217,10 +265,11 @@ void SecondarySubtitleView::RebindWindow(vl::presentation::controls::GuiWindow& 
 
 agi::fs::path const& SecondarySubtitleView::SourcePath() const {
 	static agi::fs::path const empty;
-	return impl->source ? impl->source->Path() : empty;
+	return impl->bitmap ? impl->bitmap_path : impl->Document() ? impl->Document()->Path()
+															   : empty;
 }
 
-SubtitleDocument const *SecondarySubtitleView::Document() const { return impl->source.get(); }
+SubtitleDocument const *SecondarySubtitleView::Document() const { return impl->Document(); }
 SecondarySubtitleViewSnapshot SecondarySubtitleView::Snapshot() const { return impl->Snapshot(); }
 CompositedVideoSurfaceSnapshot SecondarySubtitleView::DebugSurfaceSnapshot() const { return impl->surface->DebugSnapshot(); }
 bool SecondarySubtitleView::IsCurrentFrameDrawn() const { return impl->Snapshot().current_frame_drawn; }

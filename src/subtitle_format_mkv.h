@@ -37,8 +37,12 @@
 #include "subtitle_format.h"
 #include "ass_file.h"
 
+#include <cstdint>
+#include <optional>
+
 struct MKVImportSettings {
 	AssFile utf8_initial_file;
+	std::optional<std::uint64_t> selected_track_number;
 };
 
 MKVImportSettings CaptureMKVImportSettings();
