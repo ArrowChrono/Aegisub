@@ -14,6 +14,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -306,6 +307,109 @@ TEST(ass_project_garbage, export_snapshot_omits_project_garbage) {
 	EXPECT_NE(std::string::npos, text.find("exported subtitle"));
 }
 
+TEST(ass_project_garbage, parses_embedded_secondary_subtitle_identity) {
+	AssFile file;
+	AssParser parser(&file, 1);
+	parser.AddLine("[Aegisub Project Garbage]");
+	parser.AddLine("Secondary Subtitles Source: embedded");
+	parser.AddLine("Secondary Subtitles Track: 2");
+	parser.AddLine("Secondary Subtitles Codec: S_TEXT/ASS");
+	parser.AddLine("Secondary Subtitles File Identity: v1:1024:123456:0123456789abcdef");
+	EXPECT_EQ("embedded", file.Properties.secondary_subtitles_source);
+	EXPECT_EQ("2", file.Properties.secondary_subtitles_track);
+	EXPECT_EQ("S_TEXT/ASS", file.Properties.secondary_subtitles_codec);
+	EXPECT_EQ("v1:1024:123456:0123456789abcdef", file.Properties.secondary_subtitles_file_identity);
+}
+
+class ass_secondary_selection_save : public testing::TestWithParam<std::tuple<bool, bool>> {};
+
+TEST_P(ass_secondary_selection_save, round_trips_selection_only_with_ui_state) {
+	auto const [write_project, write_ui] = GetParam();
+	bool const keep_selection = write_project && write_ui;
+	AssFile file;
+	file.LoadDefault();
+	file.Events.front().Text = "saved primary Ω";
+	file.Properties.video_file = "../media/example.mkv";
+	file.Properties.secondary_subtitles_source = "embedded";
+	file.Properties.secondary_subtitles_track = "2";
+	file.Properties.secondary_subtitles_codec = "S_TEXT/ASS";
+	file.Properties.secondary_subtitles_file_identity = "v1:1024:123456:0123456789abcdef";
+	AssFile snapshot(file);
+	auto const path = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-secondary-selection-%%%%%%%%.ass");
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code error;
+		std::filesystem::remove(path, error);
+	});
+	AssWriteOptions options;
+	options.write_project_garbage = write_project;
+	options.write_ui_state = write_ui;
+	WriteAssFileForCore(&snapshot, path, agi::vfr::Framerate(), "UTF-8", options);
+	std::ifstream input(path, std::ios::binary);
+	ASSERT_TRUE(input.is_open());
+	std::string const text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+	for (auto const *line : {"Secondary Subtitles Source: embedded", "Secondary Subtitles Track: 2", "Secondary Subtitles Codec: S_TEXT/ASS", "Secondary Subtitles File Identity: v1:1024:123456:0123456789abcdef"}) {
+		if (keep_selection)
+			EXPECT_NE(std::string::npos, text.find(line));
+		else
+			EXPECT_EQ(std::string::npos, text.find(line));
+	}
+	AssFile reopened;
+	ReadAssFileForCore(&reopened, path, "UTF-8");
+	EXPECT_EQ(write_project ? "../media/example.mkv" : "", reopened.Properties.video_file);
+	EXPECT_EQ(keep_selection ? "embedded" : "", reopened.Properties.secondary_subtitles_source);
+	EXPECT_EQ(keep_selection ? "2" : "", reopened.Properties.secondary_subtitles_track);
+	EXPECT_EQ(keep_selection ? "S_TEXT/ASS" : "", reopened.Properties.secondary_subtitles_codec);
+	EXPECT_EQ(keep_selection ? "v1:1024:123456:0123456789abcdef" : "", reopened.Properties.secondary_subtitles_file_identity);
+	ASSERT_EQ(1u, reopened.Events.size());
+	EXPECT_EQ("saved primary Ω", reopened.Events.front().Text.get());
+	EXPECT_EQ("embedded", file.Properties.secondary_subtitles_source);
+	EXPECT_EQ("v1:1024:123456:0123456789abcdef", file.Properties.secondary_subtitles_file_identity);
+}
+
+INSTANTIATE_TEST_SUITE_P(project_and_ui_state, ass_secondary_selection_save, testing::Combine(testing::Bool(), testing::Bool()));
+
+TEST(ass_project_garbage, omits_absent_optional_secondary_selection) {
+	AssFile file;
+	file.LoadDefault();
+	auto const path = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-secondary-empty-%%%%%%%%.ass");
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code error;
+		std::filesystem::remove(path, error);
+	});
+	AssWriteOptions options;
+	options.write_project_garbage = true;
+	options.write_ui_state = true;
+	WriteAssFileForCore(&file, path, agi::vfr::Framerate(), "UTF-8", options);
+	std::ifstream input(path, std::ios::binary);
+	ASSERT_TRUE(input.is_open());
+	std::string const text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+	EXPECT_EQ(std::string::npos, text.find("Secondary Subtitles Source:"));
+	EXPECT_EQ(std::string::npos, text.find("Secondary Subtitles Track:"));
+	EXPECT_EQ(std::string::npos, text.find("Secondary Subtitles Codec:"));
+	EXPECT_EQ(std::string::npos, text.find("Secondary Subtitles File Identity:"));
+}
+
+TEST(ass_project_garbage, can_omit_secondary_file_reference_without_mutating_properties) {
+	AssFile file;
+	file.LoadDefault();
+	file.Properties.secondary_subtitles_file = "../secondary.ass";
+	auto const path = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-secondary-reference-%%%%%%%%.ass");
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code error;
+		std::filesystem::remove(path, error);
+	});
+	AssWriteOptions options;
+	options.write_project_garbage = true;
+	options.write_ui_state = true;
+	options.write_secondary_subtitles_reference = false;
+	WriteAssFileForCore(&file, path, agi::vfr::Framerate(), "UTF-8", options);
+	std::ifstream input(path, std::ios::binary);
+	ASSERT_TRUE(input.is_open());
+	std::string const text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+	EXPECT_EQ(std::string::npos, text.find("Secondary Subtitles File:"));
+	EXPECT_EQ("../secondary.ass", file.Properties.secondary_subtitles_file);
+}
+
 TEST(ass_project_garbage, parses_secondary_subtitles_file) {
 	AssFile file;
 	AssParser parser(&file, 1);
@@ -314,6 +418,10 @@ TEST(ass_project_garbage, parses_secondary_subtitles_file) {
 	parser.AddLine("Secondary Subtitles File: ../secondary.ass");
 
 	EXPECT_EQ("../secondary.ass", file.Properties.secondary_subtitles_file);
+	EXPECT_TRUE(file.Properties.secondary_subtitles_source.empty());
+	EXPECT_TRUE(file.Properties.secondary_subtitles_track.empty());
+	EXPECT_TRUE(file.Properties.secondary_subtitles_codec.empty());
+	EXPECT_TRUE(file.Properties.secondary_subtitles_file_identity.empty());
 }
 
 TEST(ass_project_garbage, replaces_embedded_nul_with_unicode_replacement_character) {

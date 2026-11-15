@@ -84,6 +84,11 @@ struct ProjectProperties {
 	std::string timecodes_file;
 	std::string keyframes_file;
 	std::string secondary_subtitles_file;
+	// Missing selection metadata preserves the legacy file-only association.
+	std::string secondary_subtitles_source;
+	std::string secondary_subtitles_track;
+	std::string secondary_subtitles_codec;
+	std::string secondary_subtitles_file_identity;
 	std::map<std::string, std::string> automation_settings;
 
 	// UI State

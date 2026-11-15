@@ -31,6 +31,8 @@ struct AssWriteOptions {
 	bool write_project_garbage = false;
 	bool write_ui_state = false;
 	bool write_extradata = false;
+	// Legacy callers keep file references independently of UI positions.
+	bool write_secondary_subtitles_reference = true;
 };
 
 // Cancellation is checked before opening the file and between input lines.

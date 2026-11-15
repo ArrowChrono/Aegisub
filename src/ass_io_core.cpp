@@ -123,12 +123,17 @@ struct Writer {
 		WriteIfNotEmpty("Video File: ", properties.video_file);
 		WriteIfNotEmpty("Timecodes File: ", properties.timecodes_file);
 		WriteIfNotEmpty("Keyframes File: ", properties.keyframes_file);
-		WriteIfNotEmpty("Secondary Subtitles File: ", properties.secondary_subtitles_file);
+		if (options.write_secondary_subtitles_reference)
+			WriteIfNotEmpty("Secondary Subtitles File: ", properties.secondary_subtitles_file);
 
 		WriteIfNotZero("Video AR Mode: ", properties.ar_mode);
 		WriteIfNotZero("Video AR Value: ", properties.ar_value);
 
 		if (options.write_ui_state) {
+			WriteIfNotEmpty("Secondary Subtitles Source: ", properties.secondary_subtitles_source);
+			WriteIfNotEmpty("Secondary Subtitles Track: ", properties.secondary_subtitles_track);
+			WriteIfNotEmpty("Secondary Subtitles Codec: ", properties.secondary_subtitles_codec);
+			WriteIfNotEmpty("Secondary Subtitles File Identity: ", properties.secondary_subtitles_file_identity);
 			WriteIfNotZero("Video Zoom Percent: ", properties.video_zoom);
 			WriteIfNotZero("Scroll Position: ", properties.scroll_position);
 			WriteIfNotZero("Active Line: ", properties.active_row);
