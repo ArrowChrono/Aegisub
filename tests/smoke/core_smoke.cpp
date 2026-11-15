@@ -407,6 +407,41 @@ int RunSmoke(std::filesystem::path const& artifact_directory) {
 			throw std::runtime_error("core subtitles provider factory did not default to libass without global options");
 	}
 
+	{
+		// The legacy main-preview contract keeps falling back to whatever
+		// renderer this build registers when the preferred one is unknown.
+		SubtitleRenderEnvironment fallback_environment;
+		fallback_environment.preferred_provider = "definitely-not-registered";
+		auto fallback_provider = SubtitlesProviderFactory::GetProvider(fallback_environment);
+		if (!fallback_provider)
+			throw std::runtime_error("subtitles provider factory lost its legacy fallback contract for unknown preferred providers");
+
+		// An explicit strict selection (secondary subtitles) never falls back:
+		// an unregistered name reports itself instead of silently rendering
+		// with a different provider.
+		SubtitleRenderEnvironment strict_unknown_environment;
+		strict_unknown_environment.preferred_provider = "definitely-not-registered";
+		strict_unknown_environment.require_preferred_provider = true;
+		std::string strict_unknown_error;
+		try {
+			auto unexpected_provider = SubtitlesProviderFactory::GetProvider(strict_unknown_environment);
+			(void)unexpected_provider;
+		}
+		catch (std::string const& error) {
+			strict_unknown_error = error;
+		}
+		if (strict_unknown_error.find("definitely-not-registered") == std::string::npos)
+			throw std::runtime_error("a strict unregistered subtitles provider selection did not report its requested name: " + strict_unknown_error);
+
+		// A strict selection of a registered provider still creates exactly it.
+		SubtitleRenderEnvironment strict_known_environment;
+		strict_known_environment.preferred_provider = "libass";
+		strict_known_environment.require_preferred_provider = true;
+		auto strict_known_provider = SubtitlesProviderFactory::GetProvider(strict_known_environment);
+		if (!strict_known_provider || strict_known_provider->GetDebugName() != "libass")
+			throw std::runtime_error("a strict registered subtitles provider selection did not create the requested renderer");
+	}
+
 	auto audio_provider_catalog = GetAudioProviderCatalog("Dummy");
 	auto audio_dummy = std::find_if(audio_provider_catalog.providers.begin(), audio_provider_catalog.providers.end(), [](auto const& provider) {
 		return provider.name == "Dummy" && provider.hidden && provider.available;

@@ -23,6 +23,7 @@
 #include "ass_info.h"
 #include "ass_style.h"
 #include "options.h"
+#include "translation_service.h"
 #include "provider_catalog_builder.h"
 #include "provider_open_policy.h"
 #include "subtitles_provider_csri.h"
@@ -88,18 +89,29 @@ std::unique_ptr<SubtitlesProvider> SubtitlesProviderFactory::GetProvider(Subtitl
 	auto preferred = env.preferred_provider.empty()
 		? GetConfiguredSubtitleProvider()
 		: env.preferred_provider;
+	// A required selection (secondary subtitle previews) accepts only the
+	// explicitly chosen registered provider and surfaces its failure instead of
+	// silently falling back to another renderer.
+	bool const required = env.require_preferred_provider && !preferred.empty();
 	auto available_factories = ass_renderer_factories();
 	auto sorted = aegisub::provider_catalog::SortFactories(available_factories, preferred, DescribeProvider);
 	LOG_I(kSubtitleProviderSelectLogTag) << "Selecting subtitles provider"
-		<< (preferred.empty() ? "" : ": preferred=" + preferred);
+										 << (preferred.empty() ? "" : ": preferred=" + preferred)
+										 << (required ? " (required, no fallback)" : "");
 
 	std::string error;
+	bool required_found = false;
 	for (auto factory : sorted) {
+		if (required && !aegisub::provider_selection_diagnostics::SameProviderName(factory->name, preferred))
+			continue;
+		required_found = true;
 		auto descriptor = DescribeProvider(*factory);
 		if (auto unavailable_reason = aegisub::provider_catalog::ProviderUnavailableReason(descriptor)) {
 			LOG_W(kSubtitleProviderSelectLogTag) << "Subtitle provider unavailable: "
 				<< factory->name << ": " << *unavailable_reason;
 			aegisub::provider_catalog::AppendAttemptErrorLine(error, factory->name.c_str(), *unavailable_reason);
+			if (required)
+				break;
 			continue;
 		}
 
@@ -109,18 +121,32 @@ std::unique_ptr<SubtitlesProvider> SubtitlesProviderFactory::GetProvider(Subtitl
 				LOG_I(kSubtitleProviderSelectLogTag) << "Selected subtitles provider: " << factory->name;
 				return provider;
 			}
+			if (required) {
+				aegisub::provider_catalog::AppendAttemptErrorLine(error, factory->name.c_str(), _("The provider did not initialize"));
+				break;
+			}
 		}
 		catch (agi::UserCancelException const&) { throw; }
 		catch (agi::Exception const& err) {
 			LOG_W(kSubtitleProviderSelectLogTag) << "Subtitle provider unavailable: "
 				<< factory->name << ": " << err.GetMessage();
 			aegisub::provider_catalog::AppendAttemptErrorLine(error, factory->name.c_str(), err.GetMessage());
+			if (required)
+				break;
 		}
 		catch (...) {
 			LOG_W(kSubtitleProviderSelectLogTag) << "Subtitle provider unavailable: "
 				<< factory->name << ": Unknown error";
 			aegisub::provider_catalog::AppendAttemptErrorLine(error, factory->name.c_str(), "Unknown error");
+			if (required)
+				break;
 		}
+	}
+
+	if (required && !required_found) {
+		LOG_W(kSubtitleProviderSelectLogTag) << "Required subtitle provider is not registered: " << preferred;
+		aegisub::provider_catalog::AppendAttemptErrorLine(error, preferred.c_str(),
+														  _("The explicitly selected subtitles provider is not registered in this build"));
 	}
 
 	throw error;

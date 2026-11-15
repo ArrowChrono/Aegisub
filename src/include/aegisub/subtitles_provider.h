@@ -77,6 +77,12 @@ struct SubtitleRenderEnvironment {
 	agi::BackgroundRunner *background_runner = nullptr;
 	std::shared_ptr<const TransientFontSet> transient_fonts;
 	std::string preferred_provider;
+	// Set when an explicit user selection must be honored exactly (secondary
+	// subtitle previews): the factory then only accepts the preferred provider
+	// and reports it on failure instead of silently falling back to another
+	// renderer. The default keeps the legacy preferred-then-fallback contract
+	// used by the main subtitle preview.
+	bool require_preferred_provider = false;
 };
 
 struct SubtitlesProviderFactory {
