@@ -72,6 +72,26 @@ struct BodyCalltipState {
 	AssFile const *source = nullptr;
 };
 
+// One visible piece of a colour value; wrapping can produce several pieces.
+struct BodyColorSwatch {
+	int start_byte = 0;
+	int length_byte = 0;
+	int slot = 0;
+	int target_utf16 = 0;
+	agi::Color color;
+	vl::presentation::Rect bounds;
+};
+
+struct BodyColorState {
+	bool enabled = false;
+	bool layout_ready = false;
+	std::string source_text;
+	presentation::Revision revision = 0;
+	AssFile const *source = nullptr;
+	int line_id = 0;
+	std::vector<BodyColorSwatch> swatches;
+};
+
 struct BodySpellingRange {
 	std::size_t start_byte = 0;
 	std::size_t length_byte = 0;
@@ -329,6 +349,13 @@ class EditorWindow {
 	bool body_calltip_update_queued = false;
 	bool body_calltip_update_requested = false;
 	bool body_calltip_closing = false;
+	// The body owns this non-text layer; NoLimit prevents overlays affecting its minimum.
+	vl::presentation::compositions::GuiBoundsComposition *body_color_layer = nullptr;
+	std::vector<vl::presentation::compositions::GuiBoundsComposition *> body_color_compositions;
+	BodyColorState body_color_state;
+	std::uint64_t body_color_generation = 0;
+	std::optional<std::size_t> body_color_armed;
+	bool body_color_update_queued = false;
 	std::unique_ptr<agi::SpellChecker> body_spellchecker;
 	std::unique_ptr<Thesaurus> body_thesaurus;
 	agi::signal::Connection body_thesaurus_connection;
@@ -544,6 +571,10 @@ class EditorWindow {
 	void QueueBodyCalltipUpdate();
 	void RefreshBodyCalltip();
 	void HideBodyCalltip();
+	void QueueBodyColorSwatches();
+	void RefreshBodyColorSwatches();
+	void ClearBodyColorSwatches();
+	bool IsBodyColorTargetCurrent(std::uint64_t generation) const;
 	vl::presentation::compositions::GuiGraphicsComposition *BodyDocumentComposition() const;
 	bool CanUseBodySemantics() const;
 	bool OnBodyKey(vl::presentation::NativeWindowKeyInfo const& info);
@@ -635,7 +666,7 @@ class EditorWindow {
 
 	// Opens the colour entry with the value in effect at the caret, then writes it
 	// through the shared colour path when a colour is accepted.
-	void PickColor(ColorSlot slot);
+	void PickColor(ColorSlot slot, std::optional<int> position = {});
 	// A colour button resolves wx's single-versus-double press gesture: the click
 	// a lone press reports stays deferred for one double-click window, and a
 	// paired second press reroutes to sampling the video instead.
@@ -843,6 +874,7 @@ class EditorWindow {
 	[[nodiscard]] std::shared_ptr<agi::hotkey::Hotkey> GetHotkeys() const { return hotkeys; }
 	[[nodiscard]] bool HasDraft() const { return timing_draft; }
 	[[nodiscard]] PasteOverDialog *GetPasteOverDialog() const { return paste_over_dialog.get(); }
+	[[nodiscard]] BodyColorState GetBodyColorState() const;
 	[[nodiscard]] ColorPickerDialog *GetColorPickerDialog() const { return color_picker_dialog.get(); }
 	[[nodiscard]] FontPickerDialog *GetFontPickerDialog() const { return font_picker_dialog.get(); }
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }

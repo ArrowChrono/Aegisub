@@ -3188,3 +3188,42 @@ if(TARGET AegisubGac AND NOT AEGISUB_GACUI_AUTOMATION_TRIAL AND BUILD_TESTING)
             LABELS "smoke;gacui;preferences;localization;uia;shipping;process;windows")
     endforeach()
 endif()
+
+if(BUILD_TESTING AND TARGET gacui-editor-smoke)
+    add_test(NAME gacui_color_swatches_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-editor-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/color-swatches"
+            -Suite editor -ColorSwatches
+            -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+            -TimeoutSeconds 60)
+    set_tests_properties(gacui_color_swatches_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;editor;color-swatches;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    add_test(NAME gacui_color_target_model_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-editor-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/color-target-model"
+            -Suite editor -ColorTargetModel
+            -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+            -TimeoutSeconds 60)
+    set_tests_properties(gacui_color_target_model_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;editor;color-model;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        add_test(NAME gacui_ass_appearance_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-editor-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/ass-appearance"
+                -Suite editor -AssAppearance
+                -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+                -TimeoutSeconds 60)
+        set_tests_properties(gacui_ass_appearance_smoke PROPERTIES
+            TIMEOUT 85 RUN_SERIAL TRUE
+            LABELS "smoke;gacui;editor;ass-appearance;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()

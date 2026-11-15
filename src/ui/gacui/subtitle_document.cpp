@@ -1269,6 +1269,10 @@ bool SubtitleDocument::ToggleStyleOverride(StyleOverride style_override) {
 }
 
 std::optional<agi::Color> SubtitleDocument::EffectiveColorAtCaret(ColorSlot slot) const {
+	return EffectiveColorAtPosition(slot, text_selection.selection_start);
+}
+
+std::optional<agi::Color> SubtitleDocument::EffectiveColorAtPosition(ColorSlot slot, int position) const {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active || selected_rows.empty())
 		return std::nullopt;
@@ -1279,11 +1283,15 @@ std::optional<agi::Color> SubtitleDocument::EffectiveColorAtCaret(ColorSlot slot
 	};
 	auto const *style = file->GetStyle(active->Style);
 	subtitle_edit_ops::ParsedLine parsed(active);
-	int const raw_start = ByteOffsetOf(active->Text.get(), text_selection.selection_start);
+	int const raw_start = ByteOffsetOf(active->Text.get(), position);
 	return subtitle_edit_ops::ReadEffectiveColor(parsed, parsed.block_for_read(raw_start), details.target, style ? *style : fallback_style, resolve_reset);
 }
 
 bool SubtitleDocument::ApplyColorOverride(ColorSlot slot, agi::Color color) {
+	return ApplyColorOverrideAtPosition(slot, color, text_selection.selection_start);
+}
+
+bool SubtitleDocument::ApplyColorOverrideAtPosition(ColorSlot slot, agi::Color color, int position) {
 	auto *active = const_cast<AssDialogue *>(ActiveLine());
 	if (!active || selected_rows.empty())
 		return false;
@@ -1295,7 +1303,7 @@ bool SubtitleDocument::ApplyColorOverride(ColorSlot slot, agi::Color color) {
 	};
 
 	std::string const source = active->Text.get();
-	int const raw_start = ByteOffsetOf(source, text_selection.selection_start);
+	int const raw_start = ByteOffsetOf(source, position);
 	auto const start = subtitle_edit_ops::CaptureOverridePosition(source, raw_start);
 
 	EnsureHistory();

@@ -873,13 +873,16 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   body_double_click_selection.reset();
 			   RunAction([this] { RefreshState(false); });
 		   });
-	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { HideBodyCalltip(); QueueBodySpellingFocusCheck(); body_double_click_selection.reset(); });
+	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { HideBodyCalltip(); QueueBodySpellingFocusCheck(); body_double_click_selection.reset(); body_color_armed.reset(); });
 	Listen(window.WindowGotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
-	Listen(window.BoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
+	Listen(window.BoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); QueueBodyColorSwatches(); });
+	Listen(editor->VisibleChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyColorSwatches(); });
+	Listen(editor->GetBoundsComposition()->GetEventReceiver()->renderTargetChanged,
+		   [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyColorSwatches(); });
 	for (auto *composition = BodyDocumentComposition(); composition; composition = composition->GetParent())
-		Listen(composition->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
-	Listen(editor->GetHorizontalScroll()->PositionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
-	Listen(editor->GetVerticalScroll()->PositionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
+		Listen(composition->CachedBoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); QueueBodyColorSwatches(); });
+	Listen(editor->GetHorizontalScroll()->PositionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); QueueBodyColorSwatches(); });
+	Listen(editor->GetVerticalScroll()->PositionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); QueueBodyColorSwatches(); });
 	Listen(window.GetBoundsComposition()->GetEventReceiver()->mouseDown,
 		   [this](GuiGraphicsComposition *sender, GuiMouseEventArgs& args) { OnBodyMouseDown(sender, args); });
 	Listen(editor->GetBoundsComposition()->GetEventReceiver()->mouseDoubleClick,
@@ -928,6 +931,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 				this->document.EndTextEdit();
 			before_selection = selection;
 			this->document.SetTextSelection(before_selection);
+			RefreshBodySyntax();
 		}
 	});
 	// GacUI records a local step after TextChanged. Clear it after PushStep's
@@ -946,6 +950,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RunAction([&] { args.cancel = !RequestClose(); });
 	});
 	Listen(window.WindowClosed, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		ClearBodyColorSwatches();
 		HideBodyCalltip();
 		HideBodySpellingMenu();
 		body_double_click_selection.reset();
@@ -980,6 +985,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// since wandered. wx invalidates its session through the same signals.
 	document_connections.emplace_back(document.AddContentChangedListener([this] {
 		QueueBodyCalltipUpdate();
+		QueueBodyColorSwatches();
 		HideBodySpellingMenu();
 		body_double_click_selection.reset();
 		if (shift_times_dialog && shift_times_dialog->IsOpen())
@@ -990,13 +996,15 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		RefreshHistoryState();
 		NotifyCommandChanged();
 	}));
-	document_connections.emplace_back(document.AddFileSavedListener([this] { QueueBodySpellingUpdate(); }));
+	document_connections.emplace_back(document.AddFileSavedListener([this] { QueueBodySpellingUpdate(); QueueBodyColorSwatches(); }));
 	document_connections.emplace_back(document.AddSelectedSetChangedListener([this] {
+		QueueBodyColorSwatches();
 		HideBodySpellingMenu();
 		if (shift_times_dialog && shift_times_dialog->IsOpen())
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 	}));
 	document_connections.emplace_back(document.AddActiveLineChangedListener([this] {
+		QueueBodyColorSwatches();
 		HideBodyCalltip();
 		HideBodySpellingMenu();
 		body_double_click_selection.reset();
@@ -1009,6 +1017,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		option_connections.emplace_back(OPT_SUB("Tool/Thesaurus/Language", &EditorWindow::HideBodySpellingMenu, this));
 		option_connections.emplace_back(OPT_SUB("Path/Dictionary", &EditorWindow::QueueBodySpellingUpdate, this));
 		option_connections.emplace_back(OPT_SUB("App/Call Tips", &EditorWindow::QueueBodyCalltipUpdate, this));
+		for (auto const *option : {"Subtitle/Highlight/Color Swatches", "Subtitle/Highlight/Color Swatches Click to Edit"})
+			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::QueueBodyColorSwatches, this));
 		option_connections.emplace_back(OPT_SUB("Subtitle/Highlight/Syntax", &EditorWindow::RefreshBodySyntax, this));
 		option_connections.emplace_back(OPT_SUB("Colour/Subtitle/Syntax/Underline/Drawing Endpoint", &EditorWindow::RefreshBodySyntax, this));
 		option_connections.emplace_back(OPT_SUB("Colour/Subtitle/Background", &EditorWindow::RefreshBodySyntax, this));
@@ -1016,6 +1026,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			if (i == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_X || i == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_Y)
 				continue;
 			option_connections.emplace_back(OPT_SUB(std::string("Colour/Subtitle/Syntax/") + BodySyntaxColorNames[i], &EditorWindow::RefreshBodySyntax, this));
+			option_connections.emplace_back(OPT_SUB(std::string("Colour/Subtitle/Syntax/Bold/") + BodySyntaxColorNames[i], &EditorWindow::RefreshBodySyntax, this));
 		}
 		for (auto const *option : {"App/Show Toolbar", "App/Toolbar Icon Size"})
 			option_connections.emplace_back(OPT_SUB(option, [this] { ApplyMainToolbarOptions(); }));
@@ -1071,6 +1082,7 @@ void EditorWindow::ApplyEditorFont() {
 	font.size = std::max<vl::vint>(1, static_cast<vl::vint>((points * 96.0 / 72.0) + 0.5));
 	editor->SetFont(font);
 	original_editor->SetFont(font);
+	QueueBodyColorSwatches();
 }
 
 void EditorWindow::RefreshBodySyntax() {
@@ -1080,10 +1092,14 @@ void EditorWindow::RefreshBodySyntax() {
 	auto const normal = OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor();
 	AssSyntaxPalette palette;
 	palette.fill(Color(normal.r, normal.g, normal.b));
+	AssSyntaxEmphasis emphasis;
+	emphasis.bold.fill(OPT_GET("Colour/Subtitle/Syntax/Bold/Normal")->GetBool());
+	emphasis.highlight_brackets = syntax_enabled;
 	if (syntax_enabled) {
 		for (std::size_t i = 1; i < palette.size(); ++i) {
 			auto const color = OPT_GET(std::string("Colour/Subtitle/Syntax/") + BodySyntaxColorNames[i])->GetColor();
 			palette[i] = Color(color.r, color.g, color.b);
+			emphasis.bold[i] = OPT_GET(std::string("Colour/Subtitle/Syntax/Bold/") + BodySyntaxColorNames[i])->GetBool();
 		}
 	}
 	auto *control_template = dynamic_cast<templates::GuiDocumentViewerTemplate *>(editor->GetControlTemplateObject());
@@ -1111,12 +1127,13 @@ void EditorWindow::RefreshBodySyntax() {
 	auto *checker = body_spelling_state.enabled && body_spelling_state.available && body_spelling_state.syntax_enabled && !body_spelling_update_queued
 						? body_spellchecker.get()
 						: nullptr;
-	for (auto const& range : ApplyAssSyntaxStyle(*editor, palette, syntax_enabled && OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool(), checker)) {
+	for (auto const& range : ApplyAssSyntaxStyle(*editor, palette, syntax_enabled && OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool(), checker, emphasis)) {
 		auto const start = TextOffsetOf(body_spelling_state.source_text, static_cast<int>(range.start));
 		auto const end = TextOffsetOf(body_spelling_state.source_text, static_cast<int>(range.start + range.length));
 		body_spelling_state.misspellings.push_back({.start_byte = range.start, .length_byte = range.length, .start_utf16 = start, .end_utf16 = end, .start_caret = BodyCaretPosition(start), .end_caret = BodyCaretPosition(end)});
 	}
 	QueueBodyCalltipUpdate();
+	QueueBodyColorSwatches();
 }
 
 void EditorWindow::QueueBodySpellingUpdate() {
@@ -1493,6 +1510,185 @@ void EditorWindow::RefreshBodyCalltip() {
 		.anchor_bounds = anchor,
 		.revision = document.Revision(),
 		.source = document.ReadOnlyFile()};
+}
+
+void EditorWindow::ClearBodyColorSwatches() {
+	++body_color_generation;
+	body_color_armed.reset();
+	body_color_state = {};
+	body_color_compositions.clear();
+	if (auto *layer = std::exchange(body_color_layer, nullptr))
+		SafeDeleteComposition(layer);
+}
+
+void EditorWindow::QueueBodyColorSwatches() {
+	if (!activation.IsActive()) return;
+	body_color_armed.reset();
+	body_color_state.layout_ready = false;
+	if (std::exchange(body_color_update_queued, true)) return;
+	agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
+		auto *host = window.GetGraphicsHost();
+		// Caret geometry needs the current document layout. Composition mutation
+		// must then leave the rendering callback before changing the child tree.
+		host->InvokeAfterRendering([this, weak = activation.GetLifetime()] {
+			agi::ui::MainAsyncIfAlive(weak, [this] {
+				body_color_update_queued = false;
+				RunAction([this] { RefreshBodyColorSwatches(); });
+			});
+		});
+		host->RequestRender();
+	});
+}
+
+bool EditorWindow::IsBodyColorTargetCurrent(std::uint64_t generation) const {
+	return generation == body_color_generation && body_color_state.layout_ready && CanUseBodySemantics() &&
+		   config::GetBoolOptionOrDefault("Subtitle/Highlight/Color Swatches", true) &&
+		   config::GetBoolOptionOrDefault("Subtitle/Highlight/Color Swatches Click to Edit", false) &&
+		   document.ReadOnlyFile() == body_color_state.source && document.Revision() == body_color_state.revision &&
+		   document.ActiveLine()->Id == body_color_state.line_id && document.ActiveText() == body_color_state.source_text &&
+		   SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText())) == body_color_state.source_text;
+}
+
+void EditorWindow::RefreshBodyColorSwatches() {
+	ClearBodyColorSwatches();
+	if (!config::GetBoolOptionOrDefault("Subtitle/Highlight/Color Swatches", true) || loader.IsLoading() || !document.ActiveLine() ||
+		InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready || !editor->GetBoundsComposition()->GetEventuallyVisible())
+		return;
+	auto const text = SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText()));
+	// A model edit can precede the native draft rebind. That is an unavailable
+	// projection, not permission to publish old geometry against the new source.
+	if (text != document.ActiveText())
+		return;
+
+	// This layer is a sibling of the stock template, not a document run. Its
+	// minimum stays zero even when a swatch is at the viewport's right edge.
+	std::unique_ptr<GuiBoundsComposition, decltype(&SafeDeleteComposition)> layer(new GuiBoundsComposition, SafeDeleteComposition);
+	layer->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+	layer->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	layer->SetTransparentToMouse(true);
+	auto *parent = editor->GetBoundsComposition();
+	if (!parent->AddChild(layer.get()))
+		throw std::logic_error("Could not attach the body colour layer");
+	auto detach = agi::make_scope_exit([&] {
+		if (layer) parent->RemoveChild(layer.get());
+	});
+	window.GetBoundsComposition()->ForceCalculateSizeImmediately();
+	auto *document_composition = BodyDocumentComposition();
+	auto const document_bounds = document_composition->GetGlobalBounds();
+	auto const layer_bounds = layer->GetGlobalBounds();
+	auto clip = layer_bounds;
+	for (auto *ancestor = document_composition; ancestor; ancestor = ancestor->GetParent()) {
+		if (!ancestor->GetVisible()) return;
+		auto const bounds = ancestor->GetGlobalBounds();
+		clip = Rect(std::max(clip.x1, bounds.x1), std::max(clip.y1, bounds.y1), std::min(clip.x2, bounds.x2), std::min(clip.y2, bounds.y2));
+	}
+	if (clip.Width() <= 0 || clip.Height() <= 0) return;
+
+	BodyColorState state{
+		.enabled = true,
+		.source_text = text,
+		.revision = document.Revision(),
+		.source = document.ReadOnlyFile(),
+		.line_id = document.ActiveLine()->Id};
+	std::vector<GuiBoundsComposition *> compositions;
+	auto const generation = body_color_generation;
+	auto const editable = config::GetBoolOptionOrDefault("Subtitle/Highlight/Color Swatches Click to Edit", false);
+	auto const tokens = agi::ass::TokenizeDialogueBody(text);
+	for (auto const& span : subtitle_edit_ops::FindColorSpans(text, tokens)) {
+		if (span.is_alpha || span.nested) continue;
+		if (span.slot < 1 || span.slot > 4)
+			throw std::logic_error("Invalid RGB colour slot");
+		auto const [start_byte, length_byte] = subtitle_edit_ops::GetColorValueBounds(text, span);
+		if (!length_byte) continue;
+		auto const start = TextOffsetOf(text, start_byte), end = TextOffsetOf(text, start_byte + length_byte);
+		auto const first = editor->GetCaretBounds(BodyCaretPosition(start), false);
+		auto const last = editor->GetCaretBounds(BodyCaretPosition(end), true);
+		std::vector<Rect> pieces;
+		auto append_piece = [&](Rect const& begin, Rect const& finish) {
+			if (begin.Height() <= 0 || finish.Height() <= 0)
+				throw std::logic_error("RGB colour range has no laid-out caret geometry");
+			if (begin.y1 != finish.y1 || begin.y2 != finish.y2)
+				throw std::logic_error("A colour glyph crossed a visual line");
+			Rect piece(std::min(begin.x1, finish.x1), begin.y1, std::max(begin.x1, finish.x1), begin.y2);
+			if (!pieces.empty() && pieces.back().y1 == piece.y1 && pieces.back().y2 == piece.y2 && pieces.back().x2 == piece.x1)
+				pieces.back().x2 = piece.x2;
+			else
+				pieces.push_back(piece);
+		};
+		if (first.y1 == last.y1 && first.y2 == last.y2)
+			append_piece(first, last);
+		else {
+			// Hex digits are ASCII, but a single tag can cross soft-wrapped lines.
+			for (int position = start; position < end; ++position)
+				append_piece(editor->GetCaretBounds(BodyCaretPosition(position), false), editor->GetCaretBounds(BodyCaretPosition(position + 1), true));
+		}
+		for (auto const& piece : pieces) {
+			Rect area(std::max(clip.x1, piece.x1 + document_bounds.x1),
+					  std::max(clip.y1, piece.y2 + document_bounds.y1 - std::min<vl::vint>(4, piece.Height())),
+					  std::min(clip.x2, piece.x2 + document_bounds.x1), std::min(clip.y2, piece.y2 + document_bounds.y1));
+			if (area.Width() <= 2 || area.Height() < 3) continue;
+			auto composition = std::make_unique<GuiBoundsComposition>();
+			composition->SetExpectedBounds(Rect(area.x1 - layer_bounds.x1, area.y1 - layer_bounds.y1, area.x2 - layer_bounds.x1, area.y2 - layer_bounds.y1));
+			auto fill = vl::Ptr<elements::GuiSolidBackgroundElement>(elements::GuiSolidBackgroundElement::Create());
+			auto const rgb = span.rgb();
+			fill->SetColor(Color(rgb.r, rgb.g, rgb.b));
+			composition->SetOwnedElement(fill);
+			composition->SetTransparentToMouse(!editable);
+			auto const index = state.swatches.size();
+			auto *receiver = composition->GetEventReceiver();
+			receiver->mouseDown.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+				if (weak.expired() || args.handled || args.button != NativeMouseButton::Left || args.ctrl || args.alt || args.shift || args.osSuper || !IsBodyColorTargetCurrent(generation)) return;
+				body_color_armed = index;
+				args.handled = true;
+			});
+			receiver->mouseMove.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+				if (!weak.expired() && generation == body_color_generation && body_color_armed == index) args.handled = true;
+			});
+			receiver->mouseLeave.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *, GuiEventArgs&) {
+				if (!weak.expired() && generation == body_color_generation && body_color_armed == index) body_color_armed.reset();
+			});
+			receiver->mouseDoubleClick.AttachLambda([this, weak = activation.GetLifetime(), generation](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+				if (!weak.expired() && args.button == NativeMouseButton::Left && IsBodyColorTargetCurrent(generation)) args.handled = true;
+			});
+			receiver->mouseUp.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *sender, GuiMouseEventArgs& args) {
+				if (weak.expired() || generation != body_color_generation || args.button != NativeMouseButton::Left || body_color_armed != index) return;
+				body_color_armed.reset();
+				args.handled = true;
+				auto const bounds = sender->GetCachedBounds();
+				if (args.ctrl || args.alt || args.shift || args.osSuper || args.x < 0 || args.y < 0 || args.x >= bounds.Width() || args.y >= bounds.Height() || !IsBodyColorTargetCurrent(generation)) return;
+				// Showing a modal window must not change capture while the host is
+				// still retiring this MouseUp. Recheck the immutable target afterward.
+				agi::ui::MainAsyncIfAlive(weak, [this, generation, index] {
+					if (!IsBodyColorTargetCurrent(generation)) return;
+					auto const& target = body_color_state.swatches.at(index);
+					RunAction([&] { PickColor(static_cast<ColorSlot>(target.slot - 1), target.target_utf16); });
+				});
+			});
+			if (!layer->AddChild(composition.get()))
+				throw std::logic_error("Could not attach an RGB colour swatch");
+			compositions.push_back(composition.release());
+			state.swatches.push_back({.start_byte = start_byte, .length_byte = length_byte, .slot = span.slot, .target_utf16 = start, .color = rgb, .bounds = area});
+		}
+	}
+	window.GetBoundsComposition()->ForceCalculateSizeImmediately();
+	if (document_composition->GetGlobalBounds() != document_bounds || layer->GetGlobalBounds() != layer_bounds)
+		throw std::logic_error("Colour overlays changed the document allocation");
+	for (std::size_t index = 0; index < compositions.size(); ++index)
+		if (compositions[index]->GetGlobalBounds() != state.swatches[index].bounds)
+			throw std::logic_error("Colour swatch allocation differs from its live caret range");
+	body_color_layer = layer.release();
+	body_color_compositions = std::move(compositions);
+	state.layout_ready = true;
+	body_color_state = std::move(state);
+}
+
+BodyColorState EditorWindow::GetBodyColorState() const {
+	auto state = body_color_state;
+	if (state.swatches.size() != body_color_compositions.size())
+		throw std::logic_error("Colour swatch state lost its owned compositions");
+	for (std::size_t index = 0; index < state.swatches.size(); ++index)
+		state.swatches[index].bounds = body_color_compositions[index]->GetGlobalBounds();
+	return state;
 }
 
 BodyCalltipState EditorWindow::GetBodyCalltipState() const {
@@ -2387,28 +2583,44 @@ void EditorWindow::ToggleStyleOverride(StyleOverride style_override) {
 	});
 }
 
-void EditorWindow::PickColor(ColorSlot slot) {
+void EditorWindow::PickColor(ColorSlot slot, std::optional<int> position) {
 	if (loader.IsLoading() || !document.ActiveLine() || (color_picker_dialog && color_picker_dialog->IsOpen()))
 		return;
 	// The entry starts from the colour in effect at the caret, so a preceding
 	// reset decides the seed instead of a shadowed earlier tag.
-	auto const seed = document.EffectiveColorAtCaret(slot);
+	auto const seed = position ? document.EffectiveColorAtPosition(slot, *position) : document.EffectiveColorAtCaret(slot);
 	if (!seed)
 		return;
 	const std::array titles{std::pair{ColorSlot::Primary, Tr("Primary Color")}, std::pair{ColorSlot::Secondary, Tr("Secondary Color")},
 							std::pair{ColorSlot::Outline, Tr("Outline Color")}, std::pair{ColorSlot::Shadow, Tr("Shadow Color")}};
+	auto const source = document.ReadOnlyFile();
+	auto const revision = document.Revision();
+	auto const line_id = document.ActiveLine()->Id;
+	auto const text = document.ActiveText();
+	auto const selected = document.SelectedRows();
+	auto const selection = document.TextSelection();
 	color_picker_dialog = std::make_unique<ColorPickerDialog>(titles[static_cast<std::size_t>(slot)].second, *seed,
-															  [this, weak = activation.GetLifetime(), slot](std::optional<agi::Color> const& color) {
+															  [this, weak = activation.GetLifetime(), slot, position, source, revision, line_id, text, selected, selection](std::optional<agi::Color> const& color) {
 																  if (weak.expired() || !color)
 																	  return;
-																  RunAction([this, slot, color] {
-																	  if (!document.ApplyColorOverride(slot, *color))
+																  if (position && (loader.IsLoading() || document.ReadOnlyFile() != source || document.Revision() != revision ||
+																				   !document.ActiveLine() || document.ActiveLine()->Id != line_id || document.ActiveText() != text || document.SelectedRows() != selected ||
+																				   document.TextSelection().insertion_point != selection.insertion_point || document.TextSelection().selection_start != selection.selection_start ||
+																				   document.TextSelection().selection_end != selection.selection_end)) return;
+																  RunAction([this, slot, color, position] {
+																	  if (!(position ? document.ApplyColorOverrideAtPosition(slot, *color, *position) : document.ApplyColorOverride(slot, *color)))
 																		  return;
 																	  ReloadBodyText();
 																	  FocusBody();
 																	  SetActivity(Tr("Dialogue colour updated."));
-																	  RefreshRows(false);
-																	  RefreshState();
+																	  if (position) {
+																		  refreshing_rows = true;
+																		  auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
+																		  grid->RefreshRows(false);
+																	  }
+																	  else
+																		  RefreshRows(false);
+																	  RefreshState(false);
 																  });
 															  });
 	color_picker_dialog->Show(window);
@@ -2545,6 +2757,7 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 }
 
 EditorWindow::~EditorWindow() {
+	ClearBodyColorSwatches();
 	HideBodyCalltip();
 	HideBodySpellingMenu();
 	body_calltip.reset();

@@ -1,5 +1,19 @@
 # GacUI 编辑器配色边界
 
+## 单文档语法强调与色块增量（2026-11-15）
+
+下文保留 2026-10-22 的配色实施与验证历史；其中“未接入”描述当时的范围，不代表此后所有 consumer 的当前状态。
+
+- 语法投影接入既有 bold 配置和 caret 括号配对，匹配指示使用公开 underline。独立候选 appearance 9→10→11 验证去掉配对装饰会被状态断言检出，11→12→13 再验证保留 underline 状态但隐藏实际墨色会被原生像素断言检出；两次原字节恢复均完整通过。浅/深内容配色下，两类括号各有独立新增墨色像素，移走 caret 后精确清除。Bold 的 token/配置、正文/草稿/history 断言及原生截图保留并人工查看；不将它记成独立的 bold 像素反事实配对。
+- RGB 色块使用 stock viewer 之外的公开 composition，不加入文档字符或 document run。零 minimum 覆盖层不改变文本排版请求；可见片段取自当前 caret 几何并裁剪到 viewport。alpha 和 transform 中的嵌套颜色不作为普通 RGB 色块。
+- 沿用 `Subtitle/Highlight/Color Swatches`（默认开启）与 `Subtitle/Highlight/Color Swatches Click to Edit`（默认关闭）。点击在现有颜色对话框中编辑显式 UTF-16 目标，不预先移动原选区；确认经过来源、行、revision、正文、selected set 和原 bookmark 校验，沿用多行颜色事务与一次全局 Undo。取消不写正文、alpha、草稿或历史。
+- 模型直接场景累计 3/3，三个 oracle 已通过且未重跑。独立色块候选 5→6→7 检出去掉投影，7→8→9 检出保留 RGB target/geometry 状态但将真实 fill 设透明的变体；两次原字节恢复均通过全部四场景。范围包括初始 RGB 像素、非文本不变量、取消、alpha、多行提交与精确 Undo/Redo，以及 resize/软换行后的真实滚动、fresh 几何/像素/命中和再次打开并取消。Fixture 先完成 owning layout，再用 `EnsureTextPositionVisible` materialize/滚动；滚动后打开的 token seed/alpha、原 bookmark、草稿和历史均保留。所有历史失败仍累计，不改名或清零。
+- 模型内容可先于 native draft 重绑；此时色块先清旧投影并保持 `layout_ready=false`，不将合法未就绪状态当作用户操作错误，也不发布错源几何。异步发布遵守窗口 lifetime，布局、滚动、字体及 render-target 变化退休旧命中世代。
+
+九文件可执行候选排除 provider、既有 toolbar 和用户文件；普通 app/editor 独立 offline 构建、源码/头文件 PDB 与运行时绑定通过。四个改动 C++ TU 静态复核零新增范围内 modernize/performance 告警；完整公共 C++ unit 3229 pass、22 skip、0 fail。精确源码/二进制、反事实 patch、原始 CTest 失败及恢复收据见 `build-gacui/artifacts/gac-single-document-20261115-remaining/editor-candidate/test-value-evidence.md`。期望失败的 wrapper 成功只表示检出变体，原始场景仍为失败。
+
+累计 appearance 13/13、色块 9/13；每次真实 GUI 启动和历史失败均保留。第 4–7 次 appearance 像素 oracle 失败的抗锯齿、设备覆盖和公开 caret 截断精度诊断见同 evidence 根下 `ass-appearance/oracle-diagnosis.md`，没有改 SDK 或加入任意坐标容差。本批动态范围为 Windows x64 RelWithDebInfo／原生 1.25 倍缩放和浅/深内容配色；这不是系统主题切换或动态 DPI 验收。Windows 之外、物理键鼠、IME、系统剪贴板、物理音频和最终广义组合仍未覆盖；同控件文本拖放仍受公开 SDK 取消门槛阻塞，单文档计划和编辑器整族不计完成。
+
 ## 范围与根因（2026-10-22）
 
 当前 GacUI 入口固定注册 DarkSkin。7052bef9c 的 ASS style projection 开始把共享 Colour/Subtitle 配置中的背景、前景和 caret 显式应用到 stock viewer；共享默认是白底黑字，而 GacUI 前端当时只覆盖 grid 默认，导致暗色外壳与浅色 ASS 内容区混用。这是应用配色整合缺口，不是 GacUI 不支持暗色。
@@ -22,7 +36,7 @@ Preferences 复用 baseline/pending/Apply/Cancel 与现有只读 PreviewValues�
 
 平台无关的颜色表、配置与输入策略不包含 HWND/COM/UIA。Windows renderer/入口仍是既有平台边界；Linux/macOS 未因本批配置测试而获得实际宿主验收。
 
-## 当前编辑器与扩展顺序
+## 当时的编辑器与扩展顺序（2026-10-22）
 
 - 主线已有：stock ASS viewer、单逻辑段落/软折行、换行归一化、pending Unicode 门禁、SubtitleDocument 全局历史与书签、timing draft/选择/重绑定/恢复 owner、活动文本命令、自动 ASS foreground 和配置刷新。
 - 本批输入增量：Home/End/Shift、配对/skip/空对Backspace、tag/parameter/escape/WORD双击；与 cb5 intake/secondary gate 按符号整合，GUI 行为仍必须另列 NotRun。

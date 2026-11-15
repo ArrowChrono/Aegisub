@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_test_services.h"
 #include "gacui_window_capture.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
@@ -49,6 +50,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <coroutine>
 #include <exception>
@@ -5757,6 +5759,76 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 	// The colour buttons write through the shared colour path, so the seed, the
 	// alpha that appears only when it changes, and the caret that parks past the
 	// written tag all follow the same rules the wx commands use.
+	void ModelColorTargetPreservesSelectionAlphaAndHistory() {
+		WriteStyleOverrideFixture();
+		std::string const first = "你😀{\\c&H0000FF&\\alpha&H80&}red{\\c&HFF0000&}blue";
+		std::string const third = "你😀{\\c&H0000FF&\\alpha&H80&}other{\\c&HFF0000&}tail";
+		std::string const first_changed = "你😀{\\c&H00FF00&\\alpha&H80&}red{\\c&HFF0000&}blue";
+		std::string const third_changed = "你😀{\\c&H00FF00&\\alpha&H80&}other{\\c&HFF0000&}tail";
+		auto fixture = ReadBytes("style-toggle.ass");
+		auto const old_first = fixture.find(R"({\u1}你好 🌏\N日本語, café)");
+		Require(old_first != std::string::npos, "Colour-target fixture lost its literal source row");
+		fixture.replace(old_first, std::string_view(R"({\u1}你好 🌏\N日本語, café)").size(), first);
+		fixture.replace(fixture.find("Third row"), std::string_view("Third row").size(), third);
+		{
+			std::ofstream file("color-target.ass", std::ios::binary);
+			file << fixture;
+			Require(static_cast<bool>(file), "Could not write the isolated colour-target fixture");
+		}
+		SubtitleDocument target;
+		target.Load("color-target.ass");
+		target.SelectMouse(0);
+		target.SelectMouse(2, {.ctrl = true});
+		target.SelectMouse(0, {.alt = true});
+		SubtitleTextSelection const before{.insertion_point = 43, .selection_start = 47, .selection_end = 43};
+		target.SetTextSelection(before);
+		auto const source = target.ReadOnlyFile();
+		auto const revision = target.Revision();
+		auto const committed = target.CommittedRevision();
+		std::vector<AssDialogueBase> const rows(source->Events.begin(), source->Events.end());
+		auto check_rows = [&](std::string const& one, std::string const& three) {
+			Require(target.ReadOnlyFile() == source && target.ActiveRow() == 0 && target.SelectedRows() == std::vector<int>({0, 2}) && target.RowCount() == 3,
+					"Explicit colour position changed the document or selected/active owners");
+			std::size_t index = 0;
+			for (auto const& row : target.ReadOnlyFile()->Events) {
+				AssDialogue expected(rows[index]);
+				if (index == 0) expected.Text = one;
+				if (index == 2) expected.Text = three;
+				Require(row.Id == expected.Id && row.GetEntryData() == expected.GetEntryData(), "Explicit colour position changed another token, row or event metadata");
+				++index;
+			}
+			Require(ReadBytes("color-target.ass") == fixture, "Explicit colour position implicitly saved the source");
+		};
+		Require(first.find("0000FF") == 12 && ToGac(first).Length() == 47, "Independent colour byte/UTF-16 oracle no longer describes the literal");
+		auto const current = target.EffectiveColorAtCaret(ColorSlot::Primary);
+		Require(current && *current == agi::Color(0, 0, 255, 0x80), "Colour-target control caret does not read the later blue tag");
+		auto const picked = target.EffectiveColorAtPosition(ColorSlot::Primary, 8);
+		Require(picked && *picked == agi::Color(255, 0, 0, 0x80), "Explicit colour target still seeded from the unrelated caret");
+		check_rows(first, third);
+		RequireBookmark(target, before);
+		Require(target.Revision() == revision && target.CommittedRevision() == committed && !target.IsModified() && !target.CanUndo() && !target.CanRedo(),
+				"Reading or cancelling a colour target changed revision, dirty or history");
+		Pass("ModelColorTargetReadAndCancelPreserveOwner");
+		Require(!target.ApplyColorOverrideAtPosition(ColorSlot::Primary, *picked, 8), "An unchanged explicit colour target created a transaction");
+		check_rows(first, third);
+		RequireBookmark(target, before);
+		Require(!target.IsModified() && !target.CanUndo() && !target.CanRedo() && target.Revision() == revision,
+				"An unchanged explicit colour target changed the document checkpoint");
+		Pass("ModelColorTargetNoopPreservesBookmarkAndHistory");
+		Require(target.ApplyColorOverrideAtPosition(ColorSlot::Primary, agi::Color(0, 255, 0, 0x80), 8), "Explicit colour target did not commit");
+		check_rows(first_changed, third_changed);
+		SubtitleTextSelection const after{.insertion_point = 15, .selection_start = 15, .selection_end = 15};
+		RequireBookmark(target, after);
+		Require(target.IsModified() && target.CanUndo() && !target.CanRedo(), "Explicit colour target did not own one global transaction");
+		Require(target.Undo() && !target.CanUndo() && !target.IsModified(), "Explicit colour target did not undo in one transaction");
+		check_rows(first, third);
+		RequireBookmark(target, before);
+		Require(target.Redo() && !target.CanRedo() && target.IsModified(), "Explicit colour target did not redo in one transaction");
+		check_rows(first_changed, third_changed);
+		RequireBookmark(target, after);
+		Pass("ModelColorTargetCommitsSelectedRowsAndExactHistory");
+	}
+
 	void ModelColorOverrideWritesColorAlphaAndCaret() {
 		WriteStyleOverrideFixture();
 		// The colour entry is the only place these forms are read, so the accepted
@@ -6021,7 +6093,9 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		BITMAPINFOHEADER info{};
 		image.read(reinterpret_cast<char *>(&file), sizeof(file));
 		image.read(reinterpret_cast<char *>(&info), sizeof(info));
+		auto const native_size = window->GetNativeWindow()->GetClientSize();
 		Require(image && file.bfType == 0x4D42 && info.biBitCount == 32 && info.biCompression == BI_RGB &&
+					info.biWidth == native_size.x.value && -info.biHeight == native_size.y.value &&
 					first.x.value >= 0 && first.y.value >= 0 && last.x.value <= info.biWidth && last.y.value <= -info.biHeight &&
 					last.x.value > first.x.value && last.y.value > first.y.value,
 				"Syntax pixel oracle requires the complete body in a top-down BGRA capture");
@@ -6056,13 +6130,18 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		body->SetCaret(TextPos(0, 4), TextPos(0, 1));
 		auto const bookmark = ui_document.TextSelection();
 		auto palette = SyntaxPalette();
+		aegisub::gacui::AssSyntaxEmphasis emphasis;
+		constexpr std::array roles{"Normal", "Comment", "Drawing Command", "Drawing X", "Drawing Y", "Drawing X", "Drawing Y",
+								   "Brackets", "Slashes", "Tags", "Error", "Parameters", "Line Break", "Karaoke Template", "Karaoke Variable"};
+		for (std::size_t i = 0; i < roles.size(); ++i)
+			emphasis.bold[i] = OPT_GET(std::string("Colour/Subtitle/Syntax/Bold/") + roles[i])->GetBool();
 		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-plain.bmp");
 		auto const body_bounds = body->GetBoundsComposition()->GetGlobalBounds();
 		auto const tag_bounds = body->GetCaretBounds(TextPos(0, 6), true);
-		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette, false);
+		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette, false, nullptr, emphasis);
 		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-colors.bmp");
 		palette[agi::ass::SyntaxStyle::TAG] = Color(210, 0, 130);
-		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette, false);
+		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette, false, nullptr, emphasis);
 		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-recolored.bmp");
 		auto const plain_blue = CapturedBodyColorMask("ass-syntax-plain.bmp", body_bounds, Color(0, 64, 220));
 		auto const plain_magenta = CapturedBodyColorMask("ass-syntax-plain.bmp", body_bounds, Color(210, 0, 130));
@@ -6096,6 +6175,451 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"Syntax-only recoloring changed the document redo transaction");
 		Click(EditorAction::Undo);
 		Pass("AssSyntaxProjectionPreservesDocumentAndRendersColors");
+	}
+
+	void BodyColorSwatchesRenderAndEditWithoutTextDecoration() {
+		auto const show = OPT_GET("Subtitle/Highlight/Color Swatches")->GetBool();
+		auto const click = OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool();
+		auto restore_options = agi::make_scope_exit([&] {
+			OPT_SET("Subtitle/Highlight/Color Swatches")->SetBool(show);
+			OPT_SET("Subtitle/Highlight/Color Swatches Click to Edit")->SetBool(click);
+		});
+		OPT_SET("Subtitle/Highlight/Color Swatches")->SetBool(true);
+		OPT_SET("Subtitle/Highlight/Color Swatches Click to Edit")->SetBool(true);
+		WriteStyleOverrideFixture();
+		std::string const first = "你😀{\\c&H0000FF&\\alpha&H80&}red{\\c&HFF0000&}blue";
+		std::string const third = "你😀{\\c&H0000FF&\\alpha&H80&}other{\\c&HFF0000&}tail";
+		std::string const suffix = R"({\t(0,100,\3c&H00FFFF&)\1a&H20&})";
+		auto fixture = ReadBytes("style-toggle.ass");
+		fixture.replace(fixture.find(R"({\u1}你好 🌏\N日本語, café)"), std::string_view(R"({\u1}你好 🌏\N日本語, café)").size(), first + suffix);
+		fixture.replace(fixture.find("Third row"), std::string_view("Third row").size(), third);
+		{
+			std::ofstream file("color-swatch.ass", std::ios::binary);
+			file << fixture;
+			Require(static_cast<bool>(file), "Could not write the colour swatch fixture");
+		}
+		Open("color-swatch.ass");
+		PumpCompletion();
+		for (auto const& selection : std::array{std::pair{0, 0}, std::pair{2, 1}, std::pair{0, 2}}) {
+			GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+			click.left = true;
+			click.itemIndex = selection.first;
+			click.ctrl = selection.second == 1;
+			click.alt = selection.second == 2;
+			editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		}
+		auto *body = editor->GetTextEditor();
+		body->SetCaret(TextPos(0, 47), TextPos(0, 43));
+		editor->GetActorEditor()->LoadTextAndClearUndoRedo(L"pending swatch actor");
+		editor->GetEndEditor()->LoadTextAndClearUndoRedo(L"invalid swatch time");
+		auto const source = ui_document.ReadOnlyFile();
+		auto const revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		std::vector<AssDialogueBase> const rows(source->Events.begin(), source->Events.end());
+		auto current_rows = [&] {
+			std::vector<std::string> result;
+			for (auto const& row : ui_document.ReadOnlyFile()->Events) result.push_back(row.GetEntryData());
+			return result;
+		};
+		auto const before_rows = current_rows();
+		auto render = [&](char const *name) {
+			DrainMainThreadQueue();
+			aegisub::gacui::smoke::CaptureWindow(*window, std::string("color-swatch-prime-") + name + ".bmp");
+			DrainMainThreadQueue();
+			aegisub::gacui::smoke::CaptureWindow(*window, std::string("color-swatch-") + name + ".bmp");
+			DrainMainThreadQueue();
+		};
+		render("initial");
+		auto state = editor->GetBodyColorState();
+		Require(state.enabled && state.layout_ready && state.source == source && state.revision == ui_document.Revision() &&
+					state.line_id == ui_document.ActiveLine()->Id && state.source_text == first + suffix && state.swatches.size() == 2,
+				"No live non-text colour swatches were published for the two plain RGB tokens");
+		auto require_geometry = [&](auto const& observed) {
+			auto *root = window->GetGraphicsHost()->GetMainComposition();
+			auto const root_bounds = root->GetGlobalBounds();
+			for (auto const& swatch : observed.swatches) {
+				auto const area = swatch.bounds;
+				Require(swatch.slot == 1 && area.Width() > 2 && area.Height() >= 3, "Colour swatch lost its visible RGB target allocation");
+				auto const center = Point((area.x1 + area.x2) / 2, (area.y1 + area.y2) / 2);
+				auto *hit = root->FindVisibleComposition(Point(center.x - root_bounds.x1, center.y - root_bounds.y1), true);
+				Require(hit && hit->GetRelatedControl() == body, "Colour swatch is not the actual body-owned hit target");
+				for (auto *ancestor = hit; ancestor; ancestor = ancestor->GetParent()) {
+					auto const clip = ancestor->GetGlobalBounds();
+					Require(area.x1 >= clip.x1 && area.x2 <= clip.x2 && area.y1 >= clip.y1 && area.y2 <= clip.y2,
+							"Colour swatch is clipped by a live ancestor");
+				}
+				auto *native = window->GetNativeWindow();
+				auto const start = native->Convert(area.LeftTop()), end = native->Convert(area.RightBottom());
+				auto const client = native->GetClientSize();
+				Require(start.x.value >= 0 && start.y.value >= 0 && end.x.value <= client.x.value && end.y.value <= client.y.value,
+						"Colour swatch is outside its verified native client");
+			}
+		};
+		require_geometry(state);
+		auto const body_bounds = body->GetBoundsComposition()->GetGlobalBounds();
+		Require(CapturedBodyColorMask("color-swatch-initial.bmp", body_bounds, Color(255, 0, 0)).size() >= 4 &&
+					CapturedBodyColorMask("color-swatch-initial.bmp", body_bounds, Color(0, 0, 255)).size() >= 4,
+				"Colour swatch RGB fills did not reach actual final pixels");
+		Require(FromGac(body->GetText()) == first + suffix && current_rows() == before_rows && ui_document.Revision() == revision &&
+					ui_document.CommittedRevision() == committed && !ui_document.IsModified() && !ui_document.CanUndo() && !body->CanUndo(),
+				"Non-text swatch projection inserted text, changed rows or created history");
+		RequireBookmark(ui_document, bookmark);
+		Pass("BodyColorSwatchesRenderWithoutChangingSource");
+		auto click_swatch = [&] {
+			auto const current = editor->GetBodyColorState();
+			require_geometry(current);
+			auto red = std::ranges::find_if(current.swatches, [](auto const& value) { return value.color == agi::Color(255, 0, 0); });
+			Require(red != current.swatches.end(), "The fresh red swatch target disappeared");
+			auto const area = red->bounds;
+			aegisub::gacui::smoke::OwnedKeyIo io(*window);
+			io.Run(vl::WString(L"!LeftClick:") + vl::itow((area.x1 + area.x2) / 2) + L"," + vl::itow((area.y1 + area.y2) / 2));
+			DrainMainThreadQueue();
+			auto *picker = editor->GetColorPickerDialog();
+			Require(picker && picker->IsOpen() && picker->GetColor() == agi::Color(255, 0, 0, 0x80), "Colour swatch click did not open its token colour with effective alpha");
+			return picker;
+		};
+		auto click_picker = [&](auto& picker, ColorPickerAction action, char const *capture_name = nullptr) {
+			aegisub::gacui::smoke::CaptureWindow(*picker.GetWindow(), capture_name ? capture_name : action == ColorPickerAction::Cancel ? "color-swatch-picker-cancel.bmp"
+																																		: "color-swatch-picker-accept.bmp");
+			auto const area = picker.GetButton(action)->GetBoundsComposition()->GetGlobalBounds();
+			aegisub::gacui::smoke::OwnedKeyIo io(*picker.GetWindow());
+			io.Run(vl::WString(L"!LeftClick:") + vl::itow((area.x1 + area.x2) / 2) + L"," + vl::itow((area.y1 + area.y2) / 2));
+			// Closing the shared modal posts WM_CLOSE; an IO queue barrier alone
+			// cannot complete the native close and its document callback.
+			auto const handle = windows::GetWindowsForm(picker.GetWindow()->GetNativeWindow())->GetWindowHandle();
+			aegisub::gacui::smoke::RequireIsolatedKeyDesktop();
+			DWORD close_pid = 0;
+			auto const close_thread = GetWindowThreadProcessId(handle, &close_pid);
+			Require(IsWindow(handle) && close_pid == GetCurrentProcessId() && close_thread == GetCurrentThreadId() &&
+						GetWindow(handle, GW_OWNER) == windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle(),
+					"Colour close target lost its verified process, thread or owner");
+			MSG message{};
+			int dispatched = 0;
+			for (; dispatched < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++dispatched)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Owned swatch close exceeded its finite dispatch bound");
+			DrainMainThreadQueue();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			DrainMainThreadQueue();
+			std::ofstream close_trace("color-swatch-close.tsv", std::ios::app);
+			close_trace << static_cast<int>(action) << '\t' << close_pid << '\t' << close_thread << '\t'
+						<< reinterpret_cast<std::uintptr_t>(handle) << '\t' << dispatched << '\t' << picker.IsOpen() << '\t' << window->GetEnabled() << '\n';
+			close_trace.flush();
+			Require(static_cast<bool>(close_trace), "Could not retain the owned colour close receipt");
+			Require(!picker.IsOpen() && window->GetEnabled(), "Colour swatch dialog did not complete its close callback");
+		};
+		auto *picker = click_swatch();
+		RequireBookmark(ui_document, bookmark);
+		Require(body->GetCaretBegin() == TextPos(0, 47) && body->GetCaretEnd() == TextPos(0, 43), "Colour swatch press moved the stock body selection");
+		click_picker(*picker, ColorPickerAction::Cancel);
+		Require(current_rows() == before_rows && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed &&
+					!ui_document.IsModified() && !ui_document.CanUndo() && !ui_document.CanRedo() &&
+					editor->GetActorEditor()->GetText() == L"pending swatch actor" && editor->GetEndEditor()->GetText() == L"invalid swatch time",
+				"Cancelling a colour swatch changed document, alpha, drafts or history");
+		RequireBookmark(ui_document, bookmark);
+		Pass("BodyColorSwatchCancelPreservesBookmarkDraftsAndHistory");
+		picker = click_swatch();
+		picker->GetValueEditor()->SetFocused();
+		aegisub::gacui::smoke::OwnedKeyIo picker_io(*picker->GetWindow());
+		picker_io.Run(L"!KeyPress:Ctrl+A");
+		picker_io.Run(L"!Type:&H00FF00&");
+		Require(picker->GetColor() == agi::Color(0, 255, 0, 0x80), "RGB editing changed the swatch alpha before commit");
+		click_picker(*picker, ColorPickerAction::Accept);
+		std::size_t index = 0;
+		for (auto const& row : ui_document.ReadOnlyFile()->Events) {
+			AssDialogue expected(rows[index]);
+			if (index == 0) expected.Text = "你😀{\\c&H00FF00&\\alpha&H80&}red{\\c&HFF0000&}blue" + suffix;
+			if (index == 2) expected.Text = "你😀{\\c&H00FF00&\\alpha&H80&}other{\\c&HFF0000&}tail";
+			Require(row.Id == expected.Id && row.GetEntryData() == expected.GetEntryData(), "Swatch commit changed another tag, alpha, selected row or event metadata");
+			++index;
+		}
+		RequireBookmark(ui_document, {.insertion_point = 15, .selection_start = 15, .selection_end = 15});
+		Require(ui_document.CanUndo() && !ui_document.CanRedo() && editor->GetActorEditor()->GetText() == L"pending swatch actor" &&
+					editor->GetEndEditor()->GetText() == L"invalid swatch time" && ReadBytes("color-swatch.ass") == fixture,
+				"Swatch commit lost unrelated drafts or implicitly saved the source");
+		Click(EditorAction::Discard);
+		Click(EditorAction::Undo);
+		Require(current_rows() == before_rows && !ui_document.CanUndo() && !ui_document.IsModified(), "Swatch commit did not undo as one exact transaction");
+		RequireBookmark(ui_document, bookmark);
+		Click(EditorAction::Redo);
+		Require(ui_document.ActiveText() == "你😀{\\c&H00FF00&\\alpha&H80&}red{\\c&HFF0000&}blue" + suffix && !ui_document.CanRedo(), "Swatch commit did not redo its exact text");
+		Pass("BodyColorSwatchCommitPreservesAlphaAndOneHistoryStep");
+		body->SetCaret(TextPos(0, 0), TextPos(0, body->GetText().Length()));
+		std::string prefix;
+		for (int word = 0; word < 720; ++word) prefix += "wrap ";
+		std::string const wrapped = prefix + first + suffix;
+		body->SetSelectionText(ToGac(wrapped));
+		window->SetClientSize(Size(900, 600));
+		window->ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+		auto const target = static_cast<vl::vint>(prefix.size()) + 20;
+		body->SetCaret(TextPos(0, target), TextPos(0, target));
+		body->EnsureTextPositionVisible(TextPos(0, target), false);
+		render("wrapped");
+		state = editor->GetBodyColorState();
+		Require(body->GetVerticalScroll()->GetPosition() > 0, "The wrapped colour fixture did not actually scroll");
+		Require(state.layout_ready && state.source_text == wrapped && !state.swatches.empty() && FromGac(body->GetText()) == wrapped, "Wrapping/scrolling did not republish live swatch geometry");
+		require_geometry(state);
+		for (auto const& swatch : state.swatches)
+			Require(CapturedBodyColorMask("color-swatch-wrapped.bmp", swatch.bounds, Color(swatch.color.r, swatch.color.g, swatch.color.b)).size() >= 4, "Scrolled swatch allocation did not match actual RGB pixels");
+		editor->GetActorEditor()->LoadTextAndClearUndoRedo(L"pending scrolled swatch actor");
+		editor->GetEndEditor()->LoadTextAndClearUndoRedo(L"invalid scrolled swatch time");
+		auto const scrolled_rows = current_rows();
+		auto const scrolled_revision = ui_document.Revision(), scrolled_committed = ui_document.CommittedRevision();
+		auto const scrolled_bookmark = ui_document.TextSelection();
+		auto const scrolled_anchor = body->GetCaretBegin(), scrolled_focus = body->GetCaretEnd();
+		auto const scrolled_undo = ui_document.CanUndo(), scrolled_redo = ui_document.CanRedo();
+		picker = click_swatch();
+		RequireBookmark(ui_document, scrolled_bookmark);
+		Require(body->GetCaretBegin() == scrolled_anchor && body->GetCaretEnd() == scrolled_focus, "Scrolled swatch press moved the text selection");
+		click_picker(*picker, ColorPickerAction::Cancel, "color-swatch-picker-wrapped-cancel.bmp");
+		Require(current_rows() == scrolled_rows && ui_document.Revision() == scrolled_revision && ui_document.CommittedRevision() == scrolled_committed &&
+					ui_document.CanUndo() == scrolled_undo && ui_document.CanRedo() == scrolled_redo &&
+					editor->GetActorEditor()->GetText() == L"pending scrolled swatch actor" && editor->GetEndEditor()->GetText() == L"invalid scrolled swatch time",
+				"Cancelling the scrolled swatch changed text, history or unrelated drafts");
+		RequireBookmark(ui_document, scrolled_bookmark);
+		Pass("BodyColorSwatchesRecomputeWrappedAndScrolledGeometry");
+	}
+
+	void AssSyntaxBoldOptionsPreserveDraftsAndHistory() {
+		OpenUnicodeOverrideFixture();
+		auto *body = editor->GetTextEditor();
+		std::string const literal = "你😀{\\clip(0,0,10,10)\\b1}Z";
+		body->SetCaret(TextPos(0, 0), TextPos(0, body->GetText().Length()));
+		body->SetSelectionText(ToGac(literal));
+		body->SetCaret(TextPos(0, 24), TextPos(0, 4));
+		editor->GetActorEditor()->LoadTextAndClearUndoRedo(L"pending appearance actor");
+		editor->GetEndEditor()->LoadTextAndClearUndoRedo(L"invalid appearance time");
+		auto const syntax = OPT_GET("Subtitle/Highlight/Syntax")->GetBool();
+		auto const normal_bold = OPT_GET("Colour/Subtitle/Syntax/Bold/Normal")->GetBool();
+		auto const tag_bold = OPT_GET("Colour/Subtitle/Syntax/Bold/Tags")->GetBool();
+		auto restore = agi::make_scope_exit([&] {
+			OPT_SET("Subtitle/Highlight/Syntax")->SetBool(syntax);
+			OPT_SET("Colour/Subtitle/Syntax/Bold/Normal")->SetBool(normal_bold);
+			OPT_SET("Colour/Subtitle/Syntax/Bold/Tags")->SetBool(tag_bold);
+		});
+		auto const source = ui_document.ReadOnlyFile();
+		auto const revision = ui_document.Revision(), committed = ui_document.CommittedRevision();
+		auto const bookmark = ui_document.TextSelection();
+		auto const selected = ui_document.SelectedRows();
+		auto const active = ui_document.ActiveRow();
+		auto const dirty = ui_document.IsModified(), undo = ui_document.CanUndo(), redo = ui_document.CanRedo();
+		std::vector<std::string> rows;
+		for (auto const& row : source->Events)
+			rows.push_back(row.GetEntryData());
+		int text_changes = 0, history_changes = 0;
+		auto text_event = body->TextChanged.AttachLambda([&](auto *, auto&) { ++text_changes; });
+		auto history_event = body->UndoRedoChanged.AttachLambda([&](auto *, auto&) { ++history_changes; });
+		auto detach = agi::make_scope_exit([&] { body->TextChanged.Detach(text_event); body->UndoRedoChanged.Detach(history_event); });
+		auto require_bold = [&](int begin, int end, bool expected) {
+			auto const style = body->GetDocument()->SummarizeStyle(TextPos(0, begin), TextPos(0, end));
+			Require(style && (style->bold && style->bold.Value()) == expected, "ASS bold option did not reach its independent literal token range");
+		};
+		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
+		OPT_SET("Colour/Subtitle/Syntax/Bold/Normal")->SetBool(false);
+		OPT_SET("Colour/Subtitle/Syntax/Bold/Tags")->SetBool(true);
+		require_bold(5, 9, true);
+		require_bold(21, 22, true);
+		require_bold(24, 25, false);
+		aegisub::gacui::smoke::CaptureWindow(*window, "ass-appearance-bold.bmp");
+		OPT_SET("Colour/Subtitle/Syntax/Bold/Tags")->SetBool(false);
+		require_bold(5, 9, false);
+		OPT_SET("Colour/Subtitle/Syntax/Bold/Normal")->SetBool(true);
+		require_bold(5, 9, false);
+		require_bold(24, 25, true);
+		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(false);
+		require_bold(0, 25, true);
+		OPT_SET("Colour/Subtitle/Syntax/Bold/Normal")->SetBool(false);
+		require_bold(0, 25, false);
+		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
+		OPT_SET("Colour/Subtitle/Syntax/Bold/Tags")->SetBool(true);
+		require_bold(5, 9, true);
+		std::vector<std::string> after;
+		for (auto const& row : ui_document.ReadOnlyFile()->Events)
+			after.push_back(row.GetEntryData());
+		Require(ui_document.ReadOnlyFile() == source && after == rows && ui_document.Revision() == revision && ui_document.CommittedRevision() == committed &&
+					ui_document.ActiveRow() == active && ui_document.SelectedRows() == selected && ui_document.IsModified() == dirty && ui_document.CanUndo() == undo && ui_document.CanRedo() == redo,
+				"ASS emphasis projection changed document identity, exact rows or global history");
+		RequireBookmark(ui_document, bookmark);
+		Require(FromGac(body->GetText()) == literal && body->GetCaretBegin() == TextPos(0, 24) && body->GetCaretEnd() == TextPos(0, 4) &&
+					text_changes == 0 && history_changes == 0 && !body->CanUndo() && !body->CanRedo() &&
+					editor->GetActorEditor()->GetText() == L"pending appearance actor" && editor->GetEndEditor()->GetText() == L"invalid appearance time" && editor->HasDraft(),
+				"ASS emphasis projection changed text, reverse bookmark, native history or unrelated drafts");
+		Pass("AssSyntaxBoldOptionsPreserveDraftsAndHistory");
+	}
+
+	void AssMatchedBracketsTrackCaretAndRebindWithoutHistory() {
+		OpenUnicodeOverrideFixture();
+		auto *body = editor->GetTextEditor();
+		auto const original = ui_document.ActiveText();
+		std::string const literal = "你😀{\\clip(0,0,10,10)\\b1}Z";
+		body->SetCaret(TextPos(0, 0), TextPos(0, body->GetText().Length()));
+		body->SetSelectionText(ToGac(literal));
+		auto const syntax = OPT_GET("Subtitle/Highlight/Syntax")->GetBool();
+		auto restore = agi::make_scope_exit([&] { OPT_SET("Subtitle/Highlight/Syntax")->SetBool(syntax); });
+		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
+		auto const committed = ui_document.CommittedRevision();
+		int text_changes = 0, history_changes = 0;
+		auto text_event = body->TextChanged.AttachLambda([&](auto *, auto&) { ++text_changes; });
+		auto history_event = body->UndoRedoChanged.AttachLambda([&](auto *, auto&) { ++history_changes; });
+		auto detach = agi::make_scope_exit([&] { body->TextChanged.Detach(text_event); body->UndoRedoChanged.Detach(history_event); });
+		std::ofstream receipt("ass-bracket-appearance.tsv");
+		receipt << "caret\tcurly\tparentheses\ttext_changes\thistory_changes\n";
+		for (auto const& state : std::array{std::pair{4, 1}, std::pair{10, 2}, std::pair{20, 2}, std::pair{24, 1}, std::pair{25, 0}}) {
+			body->SetCaret(TextPos(0, state.first), TextPos(0, state.first));
+			for (auto const& range : std::array{std::pair{3, 1}, std::pair{23, 1}, std::pair{9, 2}, std::pair{19, 2}, std::pair{24, 0}}) {
+				auto const style = body->GetDocument()->SummarizeStyle(TextPos(0, range.first), TextPos(0, range.first + 1));
+				bool const decorated = style && style->underline && style->underline.Value();
+				Require(style && decorated == (range.second != 0 && range.second == state.second), "ASS bracket decoration did not track the actual caret or leaked into another token");
+			}
+			Require(FromGac(body->GetText()) == literal && ui_document.ActiveText() == literal && ui_document.CommittedRevision() == committed &&
+						text_changes == 0 && history_changes == 0 && !body->CanUndo() && !body->CanRedo(),
+					"Caret-only bracket projection wrote text or history");
+			receipt << state.first << '\t' << (state.second == 1) << '\t' << (state.second == 2) << '\t' << text_changes << '\t' << history_changes << '\n';
+		}
+		auto const bracket_color = OPT_GET("Colour/Subtitle/Syntax/Brackets")->GetColor();
+		auto const punctuation_color = OPT_GET("Colour/Subtitle/Syntax/Slashes")->GetColor();
+		auto const background_color = OPT_GET("Colour/Subtitle/Background")->GetColor();
+		auto restore_colors = agi::make_scope_exit([&] {
+			OPT_SET("Colour/Subtitle/Syntax/Brackets")->SetColor(bracket_color);
+			OPT_SET("Colour/Subtitle/Syntax/Slashes")->SetColor(punctuation_color);
+			OPT_SET("Colour/Subtitle/Background")->SetColor(background_color);
+		});
+		std::vector<GuiGraphicsComposition *> documents;
+		auto find_document = [&](auto const& self, GuiGraphicsComposition *node) -> void {
+			if (node->GetOwnedElement().Cast<elements::GuiDocumentElement>()) documents.push_back(node);
+			for (auto *child : node->Children()) self(self, child);
+		};
+		find_document(find_document, body->GetBoundsComposition());
+		Require(documents.size() == 1, "Bracket pixels require exactly one native document composition");
+		auto *native = window->GetNativeWindow();
+		Require(native != nullptr, "Bracket pixels lost their native window");
+		auto *screen = GetCurrentController()->ScreenService()->GetScreen(native);
+		Require(screen && screen->GetScalingX() > 0 && screen->GetScalingY() > 0, "Bracket pixel evidence has no native screen scaling");
+		std::ofstream pixels("ass-bracket-native-pixels.tsv");
+		std::ofstream geometry("ass-bracket-native-geometry.tsv");
+		geometry << "palette\tpair\tcolumn\tlogical_x1\tlogical_y1\tlogical_x2\tlogical_y2\tnative_x1\tnative_y1\tnative_x2\tnative_y2\n";
+		Require(static_cast<bool>(geometry), "Cannot retain native bracket geometry");
+		pixels << "palette\tpair\tadded_pixels\tfirst_bracket_pixels\tsecond_bracket_pixels\tnative_width\tnative_height\tscale_x\tscale_y\n";
+		struct Palette {
+			char const *name;
+			agi::Color background, brackets;
+		};
+		for (auto const& palette : std::array{Palette{.name = "light", .background = agi::Color(250, 250, 250), .brackets = agi::Color(0, 80, 160)},
+											  Palette{.name = "dark", .background = agi::Color(30, 30, 30), .brackets = agi::Color(0, 190, 230)}}) {
+			OPT_SET("Colour/Subtitle/Background")->SetColor(palette.background);
+			OPT_SET("Colour/Subtitle/Syntax/Brackets")->SetColor(palette.brackets);
+			OPT_SET("Colour/Subtitle/Syntax/Slashes")->SetColor(palette.brackets);
+			auto capture = [&](int caret, char const *phase) {
+				body->SetCaret(TextPos(0, caret), TextPos(0, caret));
+				auto const path = std::string("ass-appearance-") + palette.name + "-" + phase + ".bmp";
+				aegisub::gacui::smoke::CaptureWindow(*window, path);
+				Require(window->GetNativeWindow() == native, "Bracket capture changed native window identity");
+				std::ifstream image(path, std::ios::binary);
+				BITMAPFILEHEADER file{};
+				BITMAPINFOHEADER info{};
+				image.read(reinterpret_cast<char *>(&file), sizeof(file));
+				image.read(reinterpret_cast<char *>(&info), sizeof(info));
+				auto const client = native->GetClientSize();
+				Require(image && file.bfType == 0x4D42 && info.biBitCount == 32 && info.biCompression == BI_RGB && info.biWidth == client.x.value && -info.biHeight == client.y.value, "Bracket pixels require the complete top-down native BGRA capture");
+				std::vector<std::uint32_t> result(static_cast<std::size_t>(info.biWidth) * static_cast<std::size_t>(-info.biHeight));
+				image.seekg(file.bfOffBits);
+				image.read(reinterpret_cast<char *>(result.data()), static_cast<std::streamsize>(result.size() * sizeof(std::uint32_t)));
+				Require(static_cast<bool>(image), "Bracket capture ended before its native pixels");
+				return result;
+			};
+			auto const baseline = capture(25, "unmatched");
+			auto const unmatched_path = std::string("ass-appearance-") + palette.name + "-unmatched.bmp";
+			Require(!CapturedBodyColorMask(unmatched_path.c_str(), body->GetBoundsComposition()->GetGlobalBounds(), Color(palette.brackets.r, palette.brackets.g, palette.brackets.b)).empty(), "Native unmatched bracket glyphs did not carry their configured color");
+			auto const body_bounds = body->GetBoundsComposition()->GetGlobalBounds();
+			auto const body_first = native->Convert(body_bounds.LeftTop()), body_last = native->Convert(body_bounds.RightBottom());
+			auto const client = native->GetClientSize();
+			auto distance_to_ink = [&](std::uint32_t pixel) {
+				return std::abs(static_cast<int>((pixel >> 16) & 255) - palette.brackets.r) + std::abs(static_cast<int>((pixel >> 8) & 255) - palette.brackets.g) + std::abs(static_cast<int>(pixel & 255) - palette.brackets.b);
+			};
+			auto const document_bounds = documents.front()->GetGlobalBounds();
+			auto character_bounds = [&](int column) {
+				auto const first = body->GetCaretBounds(TextPos(0, column), false);
+				auto const last = body->GetCaretBounds(TextPos(0, column + 1), true);
+				Require(first.y1 == last.y1 && first.y2 == last.y2 && last.x1 > first.x1, "Native bracket glyph has no single-line allocation");
+				return Rect(first.x1 + document_bounds.x1, first.y1 + document_bounds.y1, last.x1 + document_bounds.x1, first.y2 + document_bounds.y1);
+			};
+			for (auto const& pair : std::array{std::array{4, 3, 23}, std::array{10, 9, 19}}) {
+				auto const bounds = std::array{character_bounds(pair[1]), character_bounds(pair[2])};
+				for (std::size_t index = 0; index < bounds.size(); ++index) {
+					auto const first = native->Convert(bounds[index].LeftTop()), last = native->Convert(bounds[index].RightBottom());
+					geometry << palette.name << '\t' << pair[0] << '\t' << pair[index + 1] << '\t' << bounds[index].x1 << '\t' << bounds[index].y1 << '\t' << bounds[index].x2 << '\t' << bounds[index].y2 << '\t' << first.x.value << '\t' << first.y.value << '\t' << last.x.value << '\t' << last.y.value << '\n'
+							 << std::flush;
+				}
+				Require(static_cast<bool>(geometry), "Cannot retain exact bracket glyph allocations");
+				auto const marked = capture(pair[0], pair[0] == 4 ? "curly" : "parentheses");
+				Require(marked.size() == baseline.size() && body->GetBoundsComposition()->GetGlobalBounds() == body_bounds && documents.front()->GetGlobalBounds() == document_bounds && character_bounds(pair[1]) == bounds[0] && character_bounds(pair[2]) == bounds[1], "Bracket emphasis changed the actual text allocation");
+				std::vector<std::size_t> added;
+				// Fractional-DPI DirectWrite underlines can be entirely antialiased.
+				// Detect additional ink coverage, not only fully opaque palette pixels.
+				for (auto y = body_first.y.value; y < body_last.y.value; ++y) {
+					for (auto x = body_first.x.value; x < body_last.x.value; ++x) {
+						auto const offset = static_cast<std::size_t>(y) * static_cast<std::size_t>(client.x.value) + static_cast<std::size_t>(x);
+						if (distance_to_ink(marked[offset]) < distance_to_ink(baseline[offset])) added.push_back(offset);
+					}
+				}
+				std::array<std::size_t, 2> counts{};
+				for (auto const offset : added) {
+					auto const x = static_cast<vl::vint>(offset % static_cast<std::size_t>(client.x.value));
+					auto const y = static_cast<vl::vint>(offset / static_cast<std::size_t>(client.x.value));
+					bool contained = false;
+					for (std::size_t index = 0; index < bounds.size(); ++index) {
+						// DirectWrite truncates caret x/top/height separately to logical
+						// integers. Preserve the resulting intervals before scaling:
+						// x loses <1 unit; top+height loses <2 units.
+						Rect const coverage(static_cast<vl::vint>(std::floor(bounds[index].x1 * screen->GetScalingX())),
+											static_cast<vl::vint>(std::floor(((bounds[index].y1 + bounds[index].y2) / 2.0) * screen->GetScalingY())),
+											static_cast<vl::vint>(std::ceil((bounds[index].x2 + 1.0) * screen->GetScalingX())),
+											static_cast<vl::vint>(std::ceil((bounds[index].y2 + 2.0) * screen->GetScalingY())));
+						if (x >= coverage.x1 && x < coverage.x2 && y >= coverage.y1 && y < coverage.y2) {
+							++counts[index];
+							contained = true;
+						}
+					}
+					if (!contained) {
+						geometry << "outside\t" << pair[0] << '\t' << x << '\t' << y << '\n'
+								 << std::flush;
+					}
+					Require(contained, "Native bracket emphasis painted outside the two public-caret quantization envelopes");
+				}
+				pixels << palette.name << '\t' << pair[0] << '\t' << added.size() << '\t' << counts[0] << '\t' << counts[1] << '\t' << client.x.value << '\t' << client.y.value << '\t' << screen->GetScalingX() << '\t' << screen->GetScalingY() << '\n'
+					   << std::flush;
+				Require(pixels && counts[0] >= 2 && counts[1] >= 2, "Both matched brackets did not acquire distinct native underline pixels");
+			}
+			auto const cleared = capture(25, "cleared");
+			Require(cleared.size() == baseline.size() && body->GetBoundsComposition()->GetGlobalBounds() == body_bounds, "Clearing bracket emphasis changed the native allocation");
+			for (auto y = body_first.y.value; y < body_last.y.value; ++y) {
+				for (auto x = body_first.x.value; x < body_last.x.value; ++x) {
+					auto const offset = static_cast<std::size_t>(y) * static_cast<std::size_t>(client.x.value) + static_cast<std::size_t>(x);
+					Require((cleared[offset] & 0xFFFFFF) == (baseline[offset] & 0xFFFFFF), "Moving away from the pair left native underline pixels behind");
+				}
+			}
+		}
+		Require(FromGac(body->GetText()) == literal && ui_document.CommittedRevision() == committed && text_changes == 0 && history_changes == 0 && !body->CanUndo() && !body->CanRedo(), "Native bracket palette/caret checks changed text or history");
+		body->SetCaret(TextPos(0, 4), TextPos(0, 4));
+		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(false);
+		auto disabled = body->GetDocument()->SummarizeStyle(TextPos(0, 3), TextPos(0, 4));
+		Require(disabled && (!disabled->underline || !disabled->underline.Value()), "Disabled syntax retained the matching bracket projection");
+		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
+		receipt.flush();
+		Require(static_cast<bool>(receipt), "Cannot retain bracket projection observations");
+		Click(EditorAction::Undo);
+		Require(ui_document.ActiveText() == original, "Caret projection inserted an extra global Undo step");
+		Click(EditorAction::Redo);
+		Require(ui_document.ActiveText() == literal, "Caret projection lost the exact global Redo text");
+		GuiItemMouseEventArgs click(editor->GetGrid()->GetBoundsComposition());
+		click.left = true;
+		click.itemIndex = 1;
+		editor->GetGrid()->ItemLeftButtonDown.Execute(click);
+		auto plain = body->GetDocument()->SummarizeStyle(TextPos(0, 0), TextPos(0, body->GetText().Length()));
+		Require(ui_document.ActiveRow() == 1 && FromGac(body->GetText()) == ui_document.ActiveText() && plain && (!plain->underline || !plain->underline.Value()),
+				"Rebinding a plain row retained the old bracket projection");
+		Pass("AssMatchedBracketsTrackCaretAndRebindWithoutHistory");
 	}
 
 	void AssEndpointOptionRefreshPreservesDraftsAndHistory() {
@@ -8383,7 +8907,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Require(mounts.panel.body->GetParent() == workspace_ass_host && !workspace_ass_host->GetFocusableComposition() && workspace_lua->GetParent() == workspace_lua_host && !workspace_lua_host->GetFocusableComposition() && !workspace_lua->QueryTypedService<IGuiTabAction>()->IsTabEnabled(), "Hidden fixture owner did not close the stock control Tab-eligibility gate");
 		workspace_lua->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
 		mounts.additional_text_editors.push_back(workspace_lua);
-		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, layout->GetEditorMount(), std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Grid":{"subtitle/select/all":["Ctrl-A"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]}})"), std::shared_ptr<agi::BackgroundRunnerFactory>{}, mounts);
+		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, layout->GetEditorMount(), std::make_shared<aegisub::gacui::smoke::MemoryRowClipboard>(), std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Grid":{"subtitle/select/all":["Ctrl-A"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]}})"), std::shared_ptr<agi::BackgroundRunnerFactory>{}, mounts);
 		std::ofstream("syntax-workflow-state.tsv") << "phase\tutf16\tanchor_row\tanchor_col\tfocus_row\tfocus_col\tlocal_undo\tlocal_redo\tlocal_dirty\tdoc_revision\tcommitted_revision\tdoc_dirty\tdoc_undo\tdoc_redo\n";
 		std::ofstream("workspace-tab-state.tsv") << "phase\texpected_body_utf16_hex\tactual_body_utf16_hex\tmodel_body_utf16_hex\tbody_text_matches_reference\tdoc_dirty\tdoc_revision\tcommitted_revision\tfocused_composition\tfocused_control\tfocused_role\tactive_viewer\tactive_role\tactive_is_not_ass\tass_focusable\tlua_focusable\tass_owner_visible\tfixture_owner_visible\tlua_eventually_visible\tlua_utf16_hex\n";
 		std::ofstream("workspace-tab-controls.tsv") << "phase\torder_contract\ttree_preorder\tcontrol_path\tcontrol\trole\tparent_control\ttext_utf16_hex\ttab_service_present\ttab_priority\ttab_available\ttab_enabled\taccept_tab\tcontrol_visible\tcontrol_enabled\tfocusable\teventually_visible\n";
@@ -8391,7 +8915,24 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			try {
 				window->ForceCalculateSizeImmediately();
 				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
-				if (auto mode = std::getenv("AEGISUB_GACUI_ENDPOINT_STYLE_ONLY"); mode && std::string_view(mode) == "1") {
+				if (auto mode = std::getenv("AEGISUB_GACUI_COLOR_SWATCHES_ONLY"); mode && std::string_view(mode) == "1") {
+					BodyColorSwatchesRenderAndEditWithoutTextDecoration();
+					Require(errors.empty(), "Colour swatch workflow reported a runtime error");
+					editor.reset();
+					completed = true;
+					window->Close();
+				}
+				else if (auto mode = std::getenv("AEGISUB_GACUI_ASS_APPEARANCE_ONLY"); mode && std::string_view(mode) == "1") {
+					AssSyntaxBoldOptionsPreserveDraftsAndHistory();
+					dialogs->decisions.push_back(agi::InteractionResult::No);
+					AssMatchedBracketsTrackCaretAndRebindWithoutHistory();
+					Require(dialogs->decisions.empty(), "Appearance fixture did not consume its explicit discard decision");
+					Require(errors.empty(), "ASS appearance workflow reported a runtime error");
+					editor.reset();
+					completed = true;
+					window->Close();
+				}
+				else if (auto mode = std::getenv("AEGISUB_GACUI_ENDPOINT_STYLE_ONLY"); mode && std::string_view(mode) == "1") {
 					AssEndpointOptionRefreshPreservesDraftsAndHistory();
 					Require(errors.empty(), "Endpoint style workflow reported a runtime error");
 					editor.reset();
@@ -8454,7 +8995,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		window = std::make_unique<GuiWindow>(vl::presentation::theme::ThemeName::Window);
 		window->SetText(L"AegisubGac editor smoke");
 		window->SetClientSize(Size(960, 640));
-		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, nullptr, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Grid":{"subtitle/select/all":["Ctrl-A"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
+		editor = std::make_unique<aegisub::gacui::EditorWindow>(*window, ui_document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { ReportError(error); }, nullptr, std::make_shared<aegisub::gacui::smoke::MemoryRowClipboard>(), std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{}, R"({"Default":{"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Grid":{"subtitle/select/all":["Ctrl-A"]},"Subtitle Edit Box":{"grid/line/next/create":["Enter","KP_Enter"]},"GacUI":{"gacui/edit/apply":["Ctrl-Enter"]}})"));
 		GetApplication()->DelayExecuteInMainThread([this] {
 			try {
 				AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges();
@@ -8542,10 +9083,21 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 
 	void Run() {
 		Require(static_cast<bool>(report), "Could not create the editor smoke report");
+		if (auto mode = std::getenv("AEGISUB_GACUI_COLOR_TARGET_MODEL_ONLY"); mode && std::string_view(mode) == "1") {
+			aegisub::gacui::smoke::RequireIsolatedKeyDesktop();
+			auto const windows_before = GetApplication()->GetWindows().Count();
+			ModelColorTargetPreservesSelectionAlphaAndHistory();
+			Require(GetApplication()->GetWindows().Count() == windows_before, "Colour model checks created a GUI window");
+			report << "STATUS passed\n"
+				   << std::flush;
+			return;
+		}
 		auto const semantics_mode = std::getenv("AEGISUB_GACUI_ASS_SEMANTICS_ONLY");
 		auto const metadata_mode = std::getenv("AEGISUB_GACUI_ACTOR_EFFECT_ONLY");
 		auto const endpoint_mode = std::getenv("AEGISUB_GACUI_ENDPOINT_STYLE_ONLY");
-		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); (mode && std::string_view(mode) == "1") || (semantics_mode && std::string_view(semantics_mode) == "1") || (metadata_mode && std::string_view(metadata_mode) == "1") || (endpoint_mode && std::string_view(endpoint_mode) == "1")) {
+		auto const appearance_mode = std::getenv("AEGISUB_GACUI_ASS_APPEARANCE_ONLY");
+		auto const swatch_mode = std::getenv("AEGISUB_GACUI_COLOR_SWATCHES_ONLY");
+		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); (mode && std::string_view(mode) == "1") || (semantics_mode && std::string_view(semantics_mode) == "1") || (metadata_mode && std::string_view(metadata_mode) == "1") || (endpoint_mode && std::string_view(endpoint_mode) == "1") || (appearance_mode && std::string_view(appearance_mode) == "1") || (swatch_mode && std::string_view(swatch_mode) == "1")) {
 			RunSharedEditorIntegration();
 			report << "STATUS passed\n"
 				   << std::flush;
@@ -8579,6 +9131,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 void GuiMain() {
 	try {
 		auto shutdown = agi::make_scope_exit([] { font_family_catalog_cache::Shutdown(); });
+		vl::presentation::FakeClipboardService clipboard;
+		vl::presentation::GetNativeServiceSubstitution()->Substitute(&clipboard, false);
+		auto restore_clipboard = agi::make_scope_exit([&] { vl::presentation::GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
+		Require(vl::presentation::GetCurrentController()->ClipboardService() == &clipboard, "Editor smoke clipboard substitution was not installed");
 		EditorSmoke smoke;
 		smoke.Run();
 	}

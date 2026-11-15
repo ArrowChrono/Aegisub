@@ -17,6 +17,9 @@ param(
     [ValidateRange(1024, 65535)] [int] $Port = 8947,
     [switch] $AssSemantics,
     [switch] $DrawingEndpoint,
+    [switch] $AssAppearance,
+    [switch] $ColorTargetModel,
+    [switch] $ColorSwatches,
     [switch] $SecondarySources,
     [switch] $AssNativeMouseDiagnostic,
     [ValidateRange(20, 210)] [int] $TimeoutSeconds = 60,
@@ -31,8 +34,8 @@ if ($MotionPrecision -and $Suite -ne 'motion-track') { throw 'MotionPrecision re
 if ($NearCamera -and $Suite -ne 'visual-tools') { throw 'NearCamera requires the visual-tools suite.' }
 if ($VisualMotionApply -and ($Suite -ne 'visual-tools' -or $NearCamera)) { throw 'VisualMotionApply requires the visual-tools suite without NearCamera.' }
 if ($SmallCommands -and $Suite -ne 'media-commands') { throw 'SmallCommands requires the media-commands suite.' }
-if (($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
-if ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent + [int]$DrawingEndpoint.IsPresent -gt 1) { throw 'ASS component modes are distinct.' }
+if (($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint -or $AssAppearance -or $ColorTargetModel -or $ColorSwatches) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
+if ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent + [int]$DrawingEndpoint.IsPresent + [int]$AssAppearance.IsPresent + [int]$ColorTargetModel.IsPresent + [int]$ColorSwatches.IsPresent -gt 1) { throw 'ASS component modes are distinct.' }
 if (($ExpectBackendFailure -or $RetireLostContext) -and $Suite -ne 'video') { throw 'Renderer failure injection requires the video suite.' }
 if ($VideoRenderer -ne 'opengl' -and $Suite -notin @('video', 'visual-tools')) { throw 'Renderer variants require the video or visual-tools suite.' }
 if ($ExpectBackendFailure -and ($VideoRenderer -ne 'libplacebo' -or $RetireLostContext)) { throw 'Unavailable-backend validation requires libplacebo without context-retirement injection.' }
@@ -71,7 +74,7 @@ if (!$Worker) {
     if ($Suite -eq 'editor') {
         Copy-Item -LiteralPath 'tests/fixtures/charset-intake' -Destination (Join-Path $RunDirectory 'charset-intake') -Recurse
     }
-    if ($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint) {
+    if ($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint -or $AssAppearance -or $ColorTargetModel -or $ColorSwatches) {
         Copy-Item -LiteralPath 'src/libresrc/default_config.json' -Destination (Join-Path $RunDirectory 'syntax-default-config.json')
     }
     if ($ExpectBackendFailure) {
@@ -124,6 +127,9 @@ if (!$Worker) {
         $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS_PORT'] = [string]$Port
     }
     if ($DrawingEndpoint) { $start.ArgumentList.Add('-DrawingEndpoint') }
+    if ($AssAppearance) { $start.ArgumentList.Add('-AssAppearance') }
+    if ($ColorTargetModel) { $start.ArgumentList.Add('-ColorTargetModel') }
+    if ($ColorSwatches) { $start.ArgumentList.Add('-ColorSwatches') }
     if ($SecondarySources) { $start.ArgumentList.Add('-SecondarySources') }
     if ($AssSemantics) { $start.ArgumentList.Add('-AssSemantics') }
     if ($AssNativeMouseDiagnostic) { $start.ArgumentList.Add('-AssNativeMouseDiagnostic') }
@@ -194,6 +200,9 @@ if (!$Worker) {
             expected_backend_failure = $ExpectBackendFailure.IsPresent
             retire_lost_context = $RetireLostContext.IsPresent
             drawing_endpoint_style = $DrawingEndpoint.IsPresent
+            ass_appearance = $AssAppearance.IsPresent
+            color_target_model = $ColorTargetModel.IsPresent
+            color_swatches = $ColorSwatches.IsPresent
             secondary_session_sources = $SecondarySources.IsPresent
             ass_semantics = $AssSemantics.IsPresent
             ass_native_mouse_diagnostic = $AssNativeMouseDiagnostic.IsPresent
@@ -457,6 +466,9 @@ try {
         $env:AEGISUB_GACUI_ASS_NATIVE_MOUSE_DIAGNOSTIC = $(if ($AssNativeMouseDiagnostic) { '1' } else { $null })
         $env:AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY = $null
         $env:AEGISUB_GACUI_ENDPOINT_STYLE_ONLY = $(if ($DrawingEndpoint) { '1' } else { $null })
+        $env:AEGISUB_GACUI_ASS_APPEARANCE_ONLY = $(if ($AssAppearance) { '1' } else { $null })
+        $env:AEGISUB_GACUI_COLOR_TARGET_MODEL_ONLY = $(if ($ColorTargetModel) { '1' } else { $null })
+        $env:AEGISUB_GACUI_COLOR_SWATCHES_ONLY = $(if ($ColorSwatches) { '1' } else { $null })
     }
     $env:AEGISUB_GACUI_MOTION_RELOAD = $null
     $env:AEGISUB_GACUI_MOTION_PRECISION = $(if ($MotionPrecision) { '1' } else { $null })
@@ -505,6 +517,21 @@ try {
         'PASS SecondarySessionSourcesRetainSuccessOnCancelFailureAndNewHiddenIntent',
         'PASS SecondarySessionSourcesRetireEmbeddedWithAcceptedVideoIdentity',
         'PASS SecondarySessionSourcesBoundLongRosterAndKeepLastEntryReachable',
+        'STATUS passed'
+    ) } elseif ($ColorSwatches) { @(
+        'PASS BodyColorSwatchesRenderWithoutChangingSource',
+        'PASS BodyColorSwatchCancelPreservesBookmarkDraftsAndHistory',
+        'PASS BodyColorSwatchCommitPreservesAlphaAndOneHistoryStep',
+        'PASS BodyColorSwatchesRecomputeWrappedAndScrolledGeometry',
+        'STATUS passed'
+    ) } elseif ($ColorTargetModel) { @(
+        'PASS ModelColorTargetReadAndCancelPreserveOwner',
+        'PASS ModelColorTargetNoopPreservesBookmarkAndHistory',
+        'PASS ModelColorTargetCommitsSelectedRowsAndExactHistory',
+        'STATUS passed'
+    ) } elseif ($AssAppearance) { @(
+        'PASS AssSyntaxBoldOptionsPreserveDraftsAndHistory',
+        'PASS AssMatchedBracketsTrackCaretAndRebindWithoutHistory',
         'STATUS passed'
     ) } elseif ($DrawingEndpoint) { @(
         'PASS AssEndpointOptionRefreshPreservesDraftsAndHistory',

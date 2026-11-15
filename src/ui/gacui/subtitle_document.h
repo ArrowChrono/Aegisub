@@ -403,10 +403,16 @@ class SubtitleDocument {
 	// The colour a slot's button offers: the value in effect at the active row's
 	// caret including its alpha, so a preceding \r reset decides the seed.
 	[[nodiscard]] std::optional<agi::Color> EffectiveColorAtCaret(ColorSlot slot) const;
+	// Explicit UTF-16 target for a non-text colour swatch; reading it leaves the
+	// current bookmark intact, including when its dialog is cancelled.
+	[[nodiscard]] std::optional<agi::Color> EffectiveColorAtPosition(ColorSlot slot, int position) const;
 	// Write a colour at the caret of every selected row, with its alpha tag only
 	// when the alpha changes. The active row's selection parks just past the
 	// written tag, as it does under wx, and one Undo reverses the whole set.
 	bool ApplyColorOverride(ColorSlot slot, agi::Color color);
+	// Like the caret command, but addresses the tag from an explicit UTF-16
+	// position while retaining the current bookmark as the transaction before-state.
+	bool ApplyColorOverrideAtPosition(ColorSlot slot, agi::Color color, int position);
 	// The face and point size in effect at the active row's caret, resolved with
 	// reset tags and the face/size overrides, to seed the font dialog.
 	[[nodiscard]] std::optional<std::pair<std::string, int>> EffectiveFontAtCaret() const;

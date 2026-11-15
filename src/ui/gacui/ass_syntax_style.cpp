@@ -1,4 +1,5 @@
 #include "ass_syntax_style.h"
+#include "subtitle_edit_ops.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -10,7 +11,7 @@ namespace aegisub::gacui {
 
 using namespace vl::presentation;
 
-std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette, bool underline_drawing_endpoints, agi::SpellChecker *spellchecker) {
+std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette, bool underline_drawing_endpoints, agi::SpellChecker *spellchecker, AssSyntaxEmphasis const& emphasis) {
 	struct Paragraph {
 		vl::WString text;
 		std::size_t begin;
@@ -32,6 +33,18 @@ std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& e
 		paragraphs.push_back({.text = text, .begin = begin, .end = dialogue.size(), .projection = vl::Ptr(new DocumentParagraphRun)});
 	}
 
+	std::optional<std::pair<int, int>> bracket_pair;
+	if (emphasis.highlight_brackets && !paragraphs.empty()) {
+		auto const caret = editor.GetCaretEnd();
+		if (caret.row < 0 || std::cmp_greater_equal(caret.row, paragraphs.size()))
+			throw std::logic_error("ASS syntax caret is outside the native paragraphs");
+		auto const& paragraph = paragraphs[static_cast<std::size_t>(caret.row)];
+		if (caret.column < 0 || caret.column > paragraph.text.Length())
+			throw std::logic_error("ASS syntax caret is outside the native paragraph");
+		auto const prefix = vl::wtou8(paragraph.text.Left(caret.column));
+		bracket_pair = subtitle_edit_ops::FindMatchingBrackets(dialogue, static_cast<int>(paragraph.begin + static_cast<std::size_t>(prefix.Length())));
+	}
+
 	auto tokens = agi::ass::TokenizeDialogueBody(dialogue);
 	if (spellchecker)
 		agi::ass::SplitWords(dialogue, tokens);
@@ -51,19 +64,37 @@ std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& e
 			misspellings.push_back({.start = token_begin, .length = token.length});
 		while (paragraph_index < paragraphs.size() && paragraphs[paragraph_index].begin < token_end) {
 			auto& paragraph = paragraphs[paragraph_index];
-			auto const begin = std::max(token_begin, paragraph.begin);
+			auto begin = std::max(token_begin, paragraph.begin);
 			auto const end = std::min(token_end, paragraph.end);
-			if (begin < end) {
+			while (begin < end) {
+				auto next = end;
+				bool matched = false;
+				if (bracket_pair) {
+					for (auto const position : {bracket_pair->first, bracket_pair->second}) {
+						auto const offset = static_cast<std::size_t>(position);
+						if (begin < offset)
+							next = std::min(next, offset);
+						else if (begin == offset) {
+							next = std::min(next, offset + 1);
+							matched = true;
+						}
+					}
+				}
 				auto text = vl::Ptr(new DocumentTextRun);
 				text->text = vl::u8tow(vl::U8String::CopyFrom(
-					reinterpret_cast<char8_t const *>(dialogue.data() + begin), static_cast<vl::vint>(end - begin)));
+					reinterpret_cast<char8_t const *>(dialogue.data() + begin), static_cast<vl::vint>(next - begin)));
 				auto run = vl::Ptr(new DocumentStylePropertiesRun);
 				run->style = vl::Ptr(new DocumentStyleProperties);
-				run->style->color = palette.at(static_cast<std::size_t>(spelling ? agi::ass::SyntaxStyle::NORMAL : token.type));
-				if (spelling || endpoint)
-					run->style->underline = spelling || underline_drawing_endpoints;
+				auto const role = static_cast<std::size_t>(spelling ? agi::ass::SyntaxStyle::NORMAL : token.type);
+				run->style->color = palette.at(role);
+				run->style->bold = emphasis.bold.at(role);
+				// Direct2D coalesces equal-colour backgrounds across transparent gaps;
+				// underline keeps the pair distinct without replacing the stock renderer.
+				if (matched || spelling || endpoint)
+					run->style->underline = matched || spelling || underline_drawing_endpoints;
 				run->runs.Add(text);
 				paragraph.projection->runs.Add(run);
+				begin = next;
 			}
 			if (paragraph.end > token_end)
 				break;
