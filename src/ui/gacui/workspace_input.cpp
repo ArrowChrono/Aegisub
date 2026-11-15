@@ -189,9 +189,10 @@ void WorkspaceWindow::FinishInputResources() {
 
 void WorkspaceWindow::RefreshSecondarySubtitles() {
 	auto const& state = video->Snapshot();
-	if (!secondary_embedded_video.empty() && !state.opening && (!state.loaded || state.path != secondary_embedded_video || state.source_generation != secondary_embedded_generation)) {
+	if (!secondary_embedded_video.empty() && !state.opening && (!state.loaded || state.source_generation != secondary_embedded_generation || std::filesystem::absolute(state.path).lexically_normal() != secondary_embedded_video)) {
 		secondary_embedded_video.clear();
 		secondary_selection = {};
+		document.SetSecondarySubtitleAssociation({});
 		secondary_subtitles->Publish({});
 	}
 	secondary_subtitles->SetVisible(OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool());

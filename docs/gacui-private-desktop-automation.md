@@ -5,6 +5,12 @@ Native GacUI smokes run on a fresh supervisor-owned
 SDK IO addresses observed owned window IDs rather than injecting global mouse
 or keyboard input.
 
+A private desktop does not isolate physical audio devices or the system clipboard. The test-only `SilentPlayer` and `MemoryRowClipboard` provide the existing injection boundaries without changing the playback state machine. In trial `AegisubGac` launches with `--automation-port`, the entry selects these services and the stock fake clipboard; ordinary launches keep their production services. The entry checks the non-input desktop before window creation and again before starting HTTP. `Entry-Start` validates the actual PID/thread/UOI receipt and retains a separate copy for each normal process lifetime. The restart workflow does not exercise physical playback, row-copy commands, IME or the real clipboard.
+
+Successful CLI document startup uses the existing exact three-Automation-modal contract, unlike the blank-startup pair. An expected native error is acknowledged only through the verified owned dialog, then fresh Controls must bind the original main HWND before resize or later input. Reports retain failed fixture runs rather than resetting their budgets.
+
+The existing localhost HTTP route is used under the user-approved local-network conditions. That is a usage assumption, not proof that the SDK HTTP.sys prefix binds only to loopback; interface binding and external inaccessibility remain unverified. No machine-wide HTTP/firewall changes are part of this workflow.
+
 The guard queries the current thread's borrowed desktop handle with the public
 `GetUserObjectInformationW(..., UOI_IO, ...)` API. It requires the supervisor
 name prefix, successful query and `receives_input == FALSE`. The output starts

@@ -31,11 +31,13 @@ struct SecondarySubtitleCommands {
 	std::function<void()> use_current_script;
 	std::function<void()> reload;
 	std::function<void()> cancel_load;
+	std::function<void()> toggle_visibility;
 	std::function<bool()> ready;
 	std::function<bool()> can_open_from_video;
 	std::function<bool()> has_external_source;
 	std::function<bool()> following_current_script;
 	std::function<bool()> loading;
+	std::function<bool()> visibility_enabled;
 };
 
 struct WorkspaceRecentItem {

@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace aegisub::gacui {
@@ -76,12 +77,24 @@ class WorkspaceWindow {
 	std::shared_ptr<agi::FileDialogService> secondary_files;
 	std::shared_ptr<agi::BackgroundRunnerFactory> secondary_runners;
 	SecondarySubtitleSelection secondary_selection;
+	std::uint64_t secondary_visibility_revision = 0;
 	agi::fs::path secondary_embedded_video;
 	std::uint64_t secondary_embedded_generation = 0;
 	std::uint64_t secondary_intent = 0;
+	enum class SecondaryOpenMode { User,
+								   Reload,
+								   Restore };
+	struct SecondaryRestore {
+		SecondarySubtitleAssociation association;
+		agi::fs::path path;
+		std::uint64_t document_generation;
+		std::uint64_t intent;
+	};
+	std::optional<SecondaryRestore> secondary_restore;
 	bool SecondaryInputReady() const;
+	void RestoreSecondarySubtitles();
 	void OpenSecondarySubtitles();
-	void OpenSecondaryPath(agi::fs::path path, bool embedded, bool reload = false);
+	void OpenSecondaryPath(agi::fs::path path, bool embedded, SecondaryOpenMode mode = SecondaryOpenMode::User, SecondarySubtitleSelection selection = {});
 	void LoadAdvancedSecondary(agi::fs::path path, SecondarySubtitleSelection selection, SecondarySubtitleLoader::Completion completed);
 	void PublishSecondary(SecondarySubtitleLoadResult result, bool embedded, bool enable);
 	void UseCurrentSecondaryScript();

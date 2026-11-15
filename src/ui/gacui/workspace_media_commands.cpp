@@ -449,6 +449,7 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("video/secondary_subtitles/current"), "video/secondary_subtitles/current", [this] { secondary_subtitles.use_current_script(); }, [this, secondary_ready] { return secondary_ready() && secondary_subtitles.use_current_script; }, false, [this] { return secondary_subtitles.following_current_script && secondary_subtitles.following_current_script(); });
 		BindItem(menu_view.media_items.at("video/secondary_subtitles/reload"), "video/secondary_subtitles/reload", [this] { secondary_subtitles.reload(); }, [this, secondary_ready] { return secondary_ready() && secondary_subtitles.reload && secondary_subtitles.has_external_source && secondary_subtitles.has_external_source(); });
 		BindItem(menu_view.media_items.at("video/secondary_subtitles/cancel"), "video/secondary_subtitles/cancel", [this] { secondary_subtitles.cancel_load(); }, [this] { return secondary_subtitles.cancel_load && secondary_subtitles.loading && secondary_subtitles.loading(); });
+		BindItem(menu_view.media_items.at("video/secondary_subtitles/toggle"), "video/secondary_subtitles/toggle", [this] { secondary_subtitles.toggle_visibility(); }, [this] { return secondary_subtitles.toggle_visibility && secondary_subtitles.visibility_enabled; }, false, [this] { return secondary_subtitles.visibility_enabled && secondary_subtitles.visibility_enabled(); });
 		BindItem(menu_view.media_items.at("video/open/dummy"), "video/open/dummy", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.ShowDummyVideo(this->window); }, [this] { return !this->video.Snapshot().opening; });
 		BindItem(menu_view.media_items.at("video/details"), "video/details", [this] { this->video.ShowDetails(this->window); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded && !state.opening; });
 		BindItem(menu_view.media_items.at("video/close"), "video/close", [this] { this->video.Close(); }, [this] { auto const& state = this->video.Snapshot(); return state.loaded || state.opening; });
@@ -559,7 +560,7 @@ class WorkspaceMediaCommands::Impl final {
 
 		Listen(video.GetButton(VideoAction::Stop)->EnabledChanged,
 			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
-		for (auto const *option : {"App/Show Toolbar", "Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Subtitle Sync", "Video/Scale with DPI", "Video/Overscan Mask"})
+		for (auto const *option : {"App/Show Toolbar", "Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Subtitle Sync", "Video/Scale with DPI", "Video/Overscan Mask", "Video/Secondary Subtitles/Enabled"})
 			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshMenus, this));
 		for (auto const& [name, button] : editor.GetMainToolbarButtons())
 			if (commands.contains(name) && !editor.QueryCommand(name).exists)

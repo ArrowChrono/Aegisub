@@ -18,6 +18,8 @@
 #include "ui_timer.h"
 #include "gacui_window_capture.h"
 #include "gacui_entry_workflow_observation.h"
+#include "gacui_owned_io.h"
+#include "gacui_test_services.h"
 #include <charconv>
 #include <cstdint>
 #include <fstream>
@@ -312,6 +314,18 @@ void GuiMain() {
 		}
 	}
 
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+	if (startup.automation_port) {
+		try {
+			aegisub::gacui::smoke::RequireIsolatedKeyDesktop(profile->ArtifactsDirectory());
+		}
+		catch (...) {
+			ReportStartupFailure(DescribeException(std::current_exception()));
+			return;
+		}
+	}
+#endif
+
 	// The document outlives all native row compositions which reference it.
 	aegisub::gacui::SubtitleDocument document;
 	auto window = std::make_unique<GuiWindow>(ThemeName::Window);
@@ -427,10 +441,20 @@ void GuiMain() {
 		std::string discord_endpoint;
 		if (startup.automation_port)
 			discord_endpoint = R"(\\.\pipe\aegisub-gacui-trial-)" + std::to_string(GetCurrentProcessId());
+		aegisub::gacui::AudioSessionPlayerFactory player_factory;
+		std::shared_ptr<aegisub::gacui::RowClipboard> row_clipboard;
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		if (startup.automation_port) {
+			player_factory = [control = std::make_shared<aegisub::gacui::smoke::PlayerControl>()](agi::AudioProvider *provider) {
+				return std::make_unique<aegisub::gacui::smoke::SilentPlayer>(provider, control);
+			};
+			row_clipboard = std::make_shared<aegisub::gacui::smoke::MemoryRowClipboard>();
+		}
+#endif
 		workspace = std::make_unique<aegisub::gacui::WorkspaceWindow>(*window, document, loader, files, interactions, report_error,
-																	  aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{},
+																	  aegisub::gacui::AudioSessionSourceFactory{}, std::move(player_factory),
 																	  aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{},
-																	  std::shared_ptr<UiTimerHost>{}, std::shared_ptr<aegisub::gacui::RowClipboard>{},
+																	  std::shared_ptr<UiTimerHost>{}, std::move(row_clipboard),
 																	  std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{},
 																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint, std::move(startup.subtitle_files), startup.media);
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
@@ -442,6 +466,7 @@ void GuiMain() {
 				if (http_started || http_failed)
 					return;
 				try {
+					aegisub::gacui::smoke::RequireIsolatedKeyDesktop(profile->ArtifactsDirectory());
 					vl::presentation::windows::StartWindowsHttpAutomationService(L"Automation/AegisubGac-" + vl::itow(GetCurrentProcessId()), *startup.automation_port);
 					http_started = true;
 					workflow_activation.Activate();

@@ -362,6 +362,13 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaVideoSecondaryReload" Text-bind="self.Localize(&quot;Reload Secondary Subtitles&quot;)" Alt="R" AutoSelection="false" Enabled="false"/>
                           <MenuItemButton ref.Name="mediaVideoSecondaryCancel" Text-bind="self.Localize(&quot;Cancel Secondary Subtitle Loading&quot;)" Alt="L" AutoSelection="false" Enabled="false"/>
+                          <MenuItemButton ref.Name="mediaVideoSecondaryToggle" Text-bind="self.Localize(&quot;Show Secondary Subtitle Strip&quot;)" Alt="S" AutoSelection="false" Enabled="false">
+                            <Bounds ref.Name="mediaVideoSecondaryToggleMark" AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="mediaVideoSecondaryToggle.Selected">
+                              <SolidLabel Text="✓" Font-bind="mediaVideoSecondaryToggle.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <att.Color-bind><![CDATA[mediaVideoSecondaryToggle.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
+                              </SolidLabel>
+                            </Bounds>
+                          </MenuItemButton>
                         </att.SubMenu-set>
                       </MenuItemButton>
                       <MenuItemButton ref.Name="mediaVideoDummy" Text-bind="self.Localize(&quot;Use Dummy Video...&quot;)" Alt="U" AutoSelection="false"/>

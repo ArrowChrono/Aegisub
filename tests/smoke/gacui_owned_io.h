@@ -11,7 +11,10 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -20,7 +23,7 @@ namespace aegisub::gacui::smoke {
 
 // The framework IO command activates its target. Never run it on the user's
 // interactive desktop; the smoke supervisor supplies a fresh private desktop.
-inline void RequireIsolatedKeyDesktop() {
+inline void RequireIsolatedKeyDesktop(std::filesystem::path const& receipt_directory) {
 	auto name = [](HANDLE object) {
 		std::array<wchar_t, 256> value{};
 		DWORD needed = 0;
@@ -38,6 +41,20 @@ inline void RequireIsolatedKeyDesktop() {
 		throw std::runtime_error("Cannot verify the keyboard smoke is off the input desktop");
 	if (receives_input)
 		throw std::runtime_error("Refusing native key IO on the active input desktop");
+	static bool recorded = false;
+	if (!recorded) {
+		std::ofstream proof(receipt_directory / "desktop-isolation.tsv");
+		proof << "pid\tthread\tuoi_io_query_succeeded\treceives_input\tdesktop_prefix_verified\n"
+			  << GetCurrentProcessId() << '\t' << GetCurrentThreadId() << "\t1\t0\t1\n";
+		proof.flush();
+		if (!proof)
+			throw std::runtime_error("Cannot record the non-input desktop proof");
+		recorded = true;
+	}
+}
+
+inline void RequireIsolatedKeyDesktop() {
+	RequireIsolatedKeyDesktop(std::filesystem::path("."));
 }
 
 inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window, void (&require_desktop)() = RequireIsolatedKeyDesktop, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5)) {
@@ -75,6 +92,7 @@ inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window,
 class OwnedKeyIo {
 	vl::presentation::controls::GuiWindow& window;
 	vl::presentation::IoCommandState state;
+	HWND recorded_window = nullptr;
 
 	public:
 	explicit OwnedKeyIo(vl::presentation::controls::GuiWindow& owner) : window(owner) {}
@@ -99,6 +117,22 @@ class OwnedKeyIo {
 		auto *service = dynamic_cast<SharedAsyncService *>(windows::GetWindowsNativeController()->AsyncService());
 		if (!native || !service || !service->IsInMainThread(native))
 			throw std::runtime_error("Owned key IO requires the native UI async service");
+		auto hwnd = windows::GetWindowsForm(native)->GetWindowHandle();
+		DWORD pid = 0;
+		auto const thread = GetWindowThreadProcessId(hwnd, &pid);
+		auto owner = GetWindow(hwnd, GW_OWNER);
+		DWORD owner_pid = 0;
+		if (!IsWindow(hwnd) || pid != GetCurrentProcessId() || thread != GetCurrentThreadId() ||
+			(owner && (!IsWindow(owner) || !GetWindowThreadProcessId(owner, &owner_pid) || owner_pid != pid)))
+			throw std::runtime_error("Owned key IO target does not belong to the current process and UI thread");
+		if (recorded_window != hwnd) {
+			std::ofstream receipt("owned-window-io.tsv", std::ios::app);
+			receipt << pid << '\t' << thread << '\t' << reinterpret_cast<std::uintptr_t>(hwnd) << '\t' << reinterpret_cast<std::uintptr_t>(owner) << '\n';
+			receipt.flush();
+			if (!receipt)
+				throw std::runtime_error("Cannot record owned key IO window identity");
+			recorded_window = hwnd;
+		}
 		auto result = windows::RunIOCommandOnWindowsNativeWindow(&state, native, command);
 		if (result != L"Queued") {
 			auto detail = vl::wtou8(vl::WString(L"Native key IO rejected [") + command + L"]: " + result);

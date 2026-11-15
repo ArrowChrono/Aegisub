@@ -317,11 +317,13 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 			secondary_choice.reset();
 			media_commands->RefreshState();
 			QueueAutomationRefresh(); },
+												  .toggle_visibility = [] { OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool()); },
 												  .ready = [this] { return SecondaryInputReady(); },
 												  .can_open_from_video = [this] { auto const& state = video->Snapshot(); return state.loaded && !state.opening && IsMatroskaSubtitlePath(state.path); },
 												  .has_external_source = [this] { return !secondary_subtitles->IsFollowingCurrentScript() && !secondary_subtitles->SourcePath().empty(); },
 												  .following_current_script = [this] { return secondary_subtitles->IsFollowingCurrentScript(); },
-												  .loading = [this] { return secondary_loader->IsLoading(); }});
+												  .loading = [this] { return secondary_loader->IsLoading(); },
+												  .visibility_enabled = [] { return OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool(); }});
 	secondary_watch = std::make_unique<SecondarySubtitleWatch>(std::move(secondary_timers), [this] { return SecondaryInputReady() && OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool(); }, [this](agi::fs::path const& path, std::uint64_t) {
 			if (!secondary_subtitles->IsFollowingCurrentScript() && secondary_embedded_video.empty() && secondary_subtitles->SourcePath() == path)
 				ReloadSecondarySubtitles(); }, [this](std::string const& message) { editor->ShowAutosaveStatus(message); });
@@ -549,16 +551,16 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 		});
 		this->document.Adopt(std::move(loaded), policy == SubtitleAdoptionPolicy::ExternalReload);
 	});
-	external_file_changes = std::make_unique<ExternalFileChanges>(document, GetUiTimerHost(), timeline_interactions, [this] { return editor->ReadyForExternalFilePrompt() && !timeline_pending && !timeline_loading && !associated_files; }, [this] { return editor->HasExternalReloadEdits(); }, [this] { editor->ReloadExternalFile(); }, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
+	external_file_changes = std::make_unique<ExternalFileChanges>(document, GetUiTimerHost(), timeline_interactions, [this] { return editor->ReadyForExternalFilePrompt() && !timeline_pending && !timeline_loading && !associated_files && !secondary_restore && !secondary_loader->IsLoading(); }, [this] { return editor->HasExternalReloadEdits(); }, [this] { editor->ReloadExternalFile(); }, [this](auto const& message) { editor->ShowAutosaveStatus(message); });
 	auto *secondary_toggle = layout->GetVideoPanelView().secondary_subtitles;
 	secondary_toggle->SetEnabled(true);
 	secondary_toggle->SetSelected(OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool());
 	auto secondary_clicked = secondary_toggle->Clicked.AttachLambda([this](auto *, auto&) {
-		if (!editor->CommandsBlocked())
-			OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool());
+		media_commands->Execute("video/secondary_subtitles/toggle");
 	});
 	window_disconnect.emplace_back([secondary_toggle, secondary_clicked] { secondary_toggle->Clicked.Detach(secondary_clicked); });
 	connections.emplace_back(OPT_SUB("Video/Secondary Subtitles/Enabled", [this, secondary_toggle](agi::OptionValue const& option) {
+		++secondary_visibility_revision;
 		secondary_toggle->SetSelected(option.GetBool());
 		RefreshSecondarySubtitles();
 	}));
@@ -854,9 +856,10 @@ WorkspaceWindow::~WorkspaceWindow() {
 	timeline_activation.Deactivate();
 	++secondary_intent;
 	secondary_watch.reset();
+	// Closing modal choices can synchronously refresh commands, so the joined
+	// loader must outlive those callbacks until the workspace members retire.
 	secondary_loader->CancelAndWait();
 	secondary_choice.reset();
-	secondary_loader.reset();
 	++input_generation;
 	input_destination.reset();
 	project_input.reset();
@@ -950,8 +953,19 @@ void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
 	document_video_open_revision = video->Snapshot().open_revision;
 	document_audio_open_revision = audio->Snapshot().open_revision;
 	CancelAssociatedFiles();
+	++secondary_intent;
+	secondary_restore.reset();
+	secondary_loader->Cancel();
+	secondary_choice.reset();
 	if (preserving_media_replacement)
 		return;
+	if (secondary_watch)
+		secondary_watch->Clear();
+	secondary_embedded_video.clear();
+	secondary_embedded_generation = 0;
+	secondary_selection = {};
+	// Adopting a primary document must not erase its not-yet-restored UI metadata.
+	secondary_subtitles->FollowCurrentScript(document);
 	timeline_pending = true;
 	QueueAssociatedTimelineFiles();
 }
@@ -1053,17 +1067,19 @@ void WorkspaceWindow::QueueAssociatedTimelineFiles() {
 		if (video_changed || audio_changed)
 			CancelAssociatedFiles();
 	}
-	if (timeline_queued || !CanLoadAssociatedTimelineFiles())
+	if (timeline_queued || (!CanLoadAssociatedTimelineFiles() && !(secondary_restore && SecondaryInputReady())))
 		return;
 	timeline_queued = true;
 	agi::ui::MainAsyncIfAlive(timeline_activation.GetLifetime(), [this] {
 		timeline_queued = false;
-		if (!CanLoadAssociatedTimelineFiles())
-			return;
 		try {
-			LoadAssociatedTimelineFiles();
+			if (CanLoadAssociatedTimelineFiles())
+				LoadAssociatedTimelineFiles();
+			else
+				RestoreSecondarySubtitles();
 		}
 		catch (...) {
+			secondary_restore.reset();
 			CancelAssociatedFiles();
 			project_input.reset();
 			if (report_error)
@@ -1150,11 +1166,21 @@ void WorkspaceWindow::LoadAssociatedTimelineFiles() {
 		if (plan.timecodes) wanted.timecodes = *plan.timecodes;
 		if (plan.keyframes) wanted.keyframes = *plan.keyframes;
 	}
+	if (linked) {
+		auto association = document.GetSecondarySubtitleAssociation();
+		if (association.kind != SecondarySubtitleAssociation::Kind::CurrentScript) {
+			auto path = association.kind == SecondarySubtitleAssociation::Kind::Embedded ? document.GetMediaFileReferences().video : association.path;
+			if (association.kind == SecondarySubtitleAssociation::Kind::Embedded && explicit_video && path != media.video)
+				document.SetSecondarySubtitleAssociation({});
+			else
+				secondary_restore = SecondaryRestore{.association = std::move(association), .path = std::move(path), .document_generation = generation, .intent = secondary_intent};
+		}
+	}
 	bool change_video = media.video != current.path;
 	bool change_audio = media.audio != audio->Snapshot().path;
 	bool change_timecodes = wanted.timecodes != current.timecodes_file;
 	bool change_keyframes = wanted.keyframes != current.keyframes_file;
-	if (mode == 2 && linked && ((change_video && !explicit_video) || (change_audio && !explicit_audio) || (change_timecodes && !explicit_timecodes) || (change_keyframes && !explicit_keyframes))) {
+	if (mode == 2 && linked && ((change_video && !explicit_video) || (change_audio && !explicit_audio) || (change_timecodes && !explicit_timecodes) || (change_keyframes && !explicit_keyframes) || secondary_restore)) {
 		std::string message = _("Do you want to load/unload the associated files?\n");
 		if (change_audio && !explicit_audio)
 			message += media.audio.empty() ? _("\nUnload audio") : FormatTr("\nLoad audio file: {}", agi::fs::PathToString(media.audio));
@@ -1164,7 +1190,10 @@ void WorkspaceWindow::LoadAssociatedTimelineFiles() {
 			message += wanted.timecodes.empty() ? _("\nUnload timecodes") : FormatTr("\nLoad timecodes file: {}", agi::fs::PathToString(wanted.timecodes));
 		if (change_keyframes && !explicit_keyframes)
 			message += wanted.keyframes.empty() ? _("\nUnload keyframes") : FormatTr("\nLoad keyframes file: {}", agi::fs::PathToString(wanted.keyframes));
+		if (secondary_restore)
+			message += FormatTr("\nLoad secondary subtitle source: {}", agi::fs::PathToString(secondary_restore->path));
 		if (timeline_interactions->Request({.title = _("(Un)Load files?"), .message = message, .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes) {
+			secondary_restore.reset();
 			if (!explicit_video) media.video = current.path;
 			if (!explicit_audio) media.audio = audio->Snapshot().path;
 			if (!explicit_timecodes) wanted.timecodes = current.timecodes_file;

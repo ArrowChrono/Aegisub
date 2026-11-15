@@ -441,9 +441,20 @@ function Entry-Start([string]$Phase,[string]$AutomationTitle='Automation',[strin
     $startup=[AttachmentShellInput]::WaitForStartup($session.OwnedDesktopHandle,$session.Process,($workerTimeout*1000-$watch.ElapsedMilliseconds),$AutomationTitle,$ReadyTitle,$ExpectLoadError.IsPresent,$ExpectedAutomationModals,$ExpectTextImport.IsPresent,$ExpectFpsChoice.IsPresent,$ExpectMatroskaTrack.IsPresent)
     $startup | ConvertTo-Json -Depth 12 | Set-Content (Join-Path $outputPath ('startup-'+$phase+'-native.json')) -Encoding utf8NoBOM
     if($startup.error) {throw $startup.error}
+    $isolationPath=Join-Path $outputPath 'profile/artifacts/desktop-isolation.tsv'
+    $isolation=@(Import-Csv -LiteralPath $isolationPath -Delimiter "`t")
+    if($isolation.Count -ne 1 -or $isolation[0].pid -cne [string]$session.Process.Id -or
+       $isolation[0].thread -cnotmatch '^[1-9][0-9]*$' -or $isolation[0].uoi_io_query_succeeded -cne '1' -or
+       $isolation[0].receives_input -cne '0' -or $isolation[0].desktop_prefix_verified -cne '1') {
+        throw 'Real-entry non-input desktop receipt does not identify this process lifetime.'
+    }
+    $isolationReceipt="desktop-isolation-$phase.tsv"
+    $isolationReceiptPath=Join-Path $outputPath $isolationReceipt
+    if(Test-Path -LiteralPath $isolationReceiptPath) {throw 'Real-entry desktop receipt for this phase already exists.'}
+    Copy-Item -LiteralPath $isolationPath -Destination $isolationReceiptPath
     Check-Process
     $script:base="http://localhost:$Port/Automation/AegisubGac-$($session.Process.Id)"
-    $spawn=[ordered]@{phase=$phase;process_id=$session.Process.Id;executable=[IO.Path]::GetRelativePath($repo,$executablePath);executable_sha256=$executableHash;http_base=$base;profile_directory=[IO.Path]::GetRelativePath($repo,(Join-Path $outputPath 'profile'));arguments=@($actualArguments);expected_automation_modals=$ExpectedAutomationModals;expected_load_error=$ExpectLoadError.IsPresent;native_inventory_status='not_requested'}
+    $spawn=[ordered]@{phase=$phase;process_id=$session.Process.Id;executable=[IO.Path]::GetRelativePath($repo,$executablePath);executable_sha256=$executableHash;http_base=$base;profile_directory=[IO.Path]::GetRelativePath($repo,(Join-Path $outputPath 'profile'));arguments=@($actualArguments);expected_automation_modals=$ExpectedAutomationModals;expected_load_error=$ExpectLoadError.IsPresent;native_inventory_status='not_requested';desktop_isolation_receipt=$isolationReceipt}
     $spawnPath=Join-Path $outputPath ('spawn-'+$phase+'.json')
     $spawn | ConvertTo-Json -Depth 10 | Set-Content $spawnPath -Encoding utf8NoBOM
     Entry-DiagnosticInventory $spawn
