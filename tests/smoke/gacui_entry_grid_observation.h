@@ -437,6 +437,48 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 						EditorAction::ColorPrimary, EditorAction::ColorSecondary, EditorAction::ColorOutline, EditorAction::ColorShadow})
 		field(("format_" + std::to_string(format_index++)).c_str(), editor.GetButton(action));
 	result["fields"] = std::move(fields);
+	json::Object body_colors;
+	auto const color_state = editor.GetBodyColorState();
+	body_colors["configured_enabled"] = config::opt ? json::UnknownElement(OPT_GET("Subtitle/Highlight/Color Swatches")->GetBool()) : json::UnknownElement(json::Null());
+	body_colors["native_visible"] = editor.GetTextEditor()->GetBoundsComposition()->GetEventuallyVisible();
+	body_colors["native_text_matches_document"] = SubtitleDocument::NormalizeBodyText(text(editor.GetTextEditor()->GetText())) == document.ActiveText();
+	body_colors["enabled"] = color_state.enabled;
+	body_colors["layout_ready"] = color_state.layout_ready;
+	body_colors["source_matches_document"] = color_state.source == document.ReadOnlyFile();
+	body_colors["source_text"] = color_state.source_text;
+	body_colors["revision"] = static_cast<json::Integer>(color_state.revision);
+	body_colors["line_id"] = color_state.line_id;
+	json::Array swatches;
+	for (auto const& swatch : color_state.swatches) {
+		json::Object value;
+		value["bounds"] = bounds(swatch.bounds);
+		value["r"] = swatch.color.r;
+		value["g"] = swatch.color.g;
+		value["b"] = swatch.color.b;
+		value["target_utf16"] = swatch.target_utf16;
+		swatches.emplace_back(std::move(value));
+	}
+	body_colors["swatches"] = std::move(swatches);
+	result["body_colors"] = std::move(body_colors);
+	json::Array bracket_styles;
+	auto *body = editor.GetTextEditor();
+	auto const body_model = body->GetDocument();
+	for (vl::vint row = 0; row < body_model->paragraphs.Count(); ++row) {
+		auto const body_text = body_model->paragraphs[row]->ConvertToText(true);
+		for (vl::vint column = 0; column < body_text.Length(); ++column) {
+			auto const character = body_text[column];
+			if (character != L'{' && character != L'}' && character != L'(' && character != L')') continue;
+			auto const style = body_model->SummarizeStyle(TextPos(row, column), TextPos(row, column + 1));
+			json::Object value;
+			value["row"] = static_cast<json::Integer>(row);
+			value["column"] = static_cast<json::Integer>(column);
+			value["style_present"] = static_cast<bool>(style);
+			value["underline_set"] = style && style->underline;
+			value["underline"] = style && style->underline && style->underline.Value();
+			bracket_styles.emplace_back(std::move(value));
+		}
+	}
+	result["body_brackets"] = std::move(bracket_styles);
 	json::Object numeric;
 	auto observe_numeric = [&](char const *name, controls::GuiSinglelineTextBox *input) {
 		generated::NumericSpinner *spinner = nullptr;

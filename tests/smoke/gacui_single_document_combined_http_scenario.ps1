@@ -1,5 +1,6 @@
 $script:singleDocumentCases=@(
     'EntrySingleDocumentRestoresExternalWithCurrentPairedDraw',
+    'EntrySingleDocumentSwatchCancelCommitAndHistoryCompose',
     'EntrySingleDocumentCatalogReloadAndSaveAsRebasePreservePrimary',
     'EntrySingleDocumentNormalRestartAndEmbeddedSelectionPersist',
     'EntrySingleDocumentHiddenRestartAndChangedMediaRequireReselection'
@@ -107,12 +108,60 @@ function Assert-SingleDocumentReport($Report,[string]$Directory) {
         if($r.hidden -isnot [bool] -or $r.current_frame_drawn -isnot [bool] -or $r.drawn_source_revision -isnot [long] -or $r.drawn_source_revision -lt 0 -or (!$r.hidden -and (!$r.current_frame_drawn -or $r.source_revision -ne $r.drawn_source_revision))){throw 'Combined source receipt lacks current paired draw or explicit hidden state.'}
     }
 }
+function SingleDocument-EditorCompose($Before) {
+    $literal='你😀{\c&H0000FF&\alpha&H80&}Primary combined Ω'
+    $accepted='你😀{\c&H00FF00&\alpha&H80&}Primary combined Ω'
+    Entry-TypeTarget (Grid-Field $Before 'body') $literal
+    $edited=Grid-Wait 'single-editor-rgb-projection' {param($s) $s.grid.fields.body.text -ceq $literal -and $s.grid.body_colors.layout_ready -and $s.grid.body_colors.source_matches_document -and $s.grid.body_colors.swatches.Count -eq 1}
+    $revision=$edited.state.document.revision
+    Entry-Key 'Ctrl+Home';Entry-Key 'Right';Entry-Key 'Right';Entry-Key 'Right'
+    $matched=Grid-Wait 'single-editor-caret-brackets' {param($s) @($s.grid.body_brackets|Where-Object {$_.style_present -and $_.underline}).Count -eq 2}
+    SingleDocument-Require ($matched.state.document.revision -eq $revision -and $matched.state.grid.fields.body.text -ceq $literal) 'Caret emphasis wrote the composed document.'
+    Entry-Key 'Ctrl+End'
+    $baseline=Grid-Wait 'single-editor-clear-brackets' {param($s) @($s.grid.body_brackets|Where-Object underline).Count -eq 0 -and $s.grid.body_colors.layout_ready}
+    SingleDocument-Require ($baseline.state.document.bookmark.insertion_point -eq $literal.Length) 'Raw end navigation did not reach the complete UTF-16 body endpoint.'
+    foreach($action in @('Cancel','OK')) {
+        $current=Grid-Observe ('single-editor-before-'+$action)
+        $color=$current.state.grid.body_colors
+        SingleDocument-Require ($color.enabled -and $color.layout_ready -and $color.source_matches_document -and $color.source_text -ceq $literal -and $color.revision -eq $current.state.document.revision -and $color.swatches.Count -eq 1) 'The composed swatch target lost its current document/layout identity.'
+        $swatch=$color.swatches[0];$area=$swatch.bounds;$field=$current.state.grid.fields.body.bounds;$geometry=Grid-MainClient $current
+        SingleDocument-Require ($swatch.r -eq 255 -and $swatch.g -eq 0 -and $swatch.b -eq 0 -and (Grid-InMainClient $geometry $area) -and $area.x1 -ge $field.x1 -and $area.y1 -ge $field.y1 -and $area.x2 -le $field.x2 -and $area.y2 -le $field.y2) 'The composed red swatch has no contained fresh native target.'
+        Entry-ClickTarget (Grid-Target $current $area)
+        $tree=Entry-Wait {
+            param($t)
+            $windows=@($t.SubWindows|Where-Object title -ceq 'Primary Color')
+            if($windows.Count -ne 1){return $false}
+            $owner=$session.ValidateEntryWindow($t.MainWindow.windowId)
+            $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle)|Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Visible})
+            $modals=@($tops|Where-Object {$_.Owner -eq $owner -and $_.Enabled -and $_.Class -ceq 'VczhWindow' -and $_.Text -ceq 'Primary Color'})
+            return $modals.Count -eq 1 -and @($tops|Where-Object {$_.Handle -eq $owner -and !$_.Enabled}).Count -eq 1
+        }
+        Entry-CaptureImage ('single-editor-picker-'+$action) $tree -Title 'Primary Color'
+        if($action -ceq 'OK'){Entry-TypeTarget (Entry-Field 'ASS:' 'Primary Color') '&H00FF00&'}
+        Entry-Click $action 'Primary Color'
+        if($action -ceq 'Cancel') {
+            $cancelled=Grid-Wait 'single-editor-cancelled' {param($s) $s.grid.fields.body.enabled -and $s.grid.body_colors.layout_ready}
+            Project-PreserveMain $cancelled $baseline
+        }
+    }
+    $committed=Grid-Wait 'single-editor-color-committed' {param($s) $s.grid.fields.body.text -ceq $accepted -and $s.document.can_undo -and $s.grid.body_colors.layout_ready}
+    SingleDocument-Require ($committed.state.ass.events.Count -eq 1 -and $committed.state.ass.events[0] -ceq $baseline.state.ass.events[0].Replace($literal,$accepted) -and $committed.state.secondary.path -ceq $Before.state.secondary.path) 'The composed swatch commit changed alpha, primary metadata or the secondary source.'
+    Entry-Key 'Ctrl+Z'
+    $undone=Grid-Wait 'single-editor-color-undone' {param($s) $s.grid.fields.body.text -ceq $literal -and $s.document.can_redo}
+    SingleDocument-Require (($undone.state.document.bookmark|ConvertTo-Json -Compress) -ceq ($baseline.state.document.bookmark|ConvertTo-Json -Compress) -and $undone.state.ass.events[0] -ceq $baseline.state.ass.events[0]) 'The composed color transaction did not restore exact text/alpha/bookmark in one Undo.'
+    Entry-Key 'Ctrl+Y'
+    $redone=Grid-Wait 'single-editor-color-redone' {param($s) $s.grid.fields.body.text -ceq $accepted -and !$s.document.can_redo -and $s.grid.body_colors.layout_ready}
+    SingleDocument-Require ($redone.state.ass.events[0] -ceq $committed.state.ass.events[0]) 'The composed color transaction lost its exact Redo.'
+    Entry-Evidence $singleDocumentCases[1] $redone.tree -Image
+    return $redone
+}
 function SingleDocument-Fixtures {
     $configuration=Get-Content (Join-Path $repo 'src/libresrc/default_config.json') -Raw|ConvertFrom-Json -AsHashtable
     $configuration.App.Language='en_US';$configuration.App.'First Start'=$false;$configuration.App.'Save UI State'=$true
     $configuration.App.Auto.Save=$false;$configuration.App.Auto.Backup=$false;$configuration.App.Auto.'Save on Every Change'=$false;$configuration.App.Auto.'Load Linked Files'=1
     $configuration.Discord.Enabled=$false;$configuration.Video.'Open Audio'=$false;$configuration.Video.'Script Resolution Mismatch'=0;$configuration.Video.'Subtitle Sync'=$false
     $configuration.Video.'Secondary Subtitles'.Enabled=$true;$configuration.Video.'Secondary Subtitles'.'Auto Load From Video'=$false
+    $configuration.Subtitle.Highlight.'Color Swatches'=$true;$configuration.Subtitle.Highlight.'Color Swatches Click to Edit'=$true
     $configuration.Subtitle.'Edit Box'.'Display Height'=180;$configuration.'Subtitle Format'.SRT.'Default Style Catalog'='single-document'
     $configuration|ConvertTo-Json -Depth 25|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
     @{Default=@{'subtitle/open'=@('Ctrl-O');'subtitle/save'=@('Ctrl-S');'edit/undo'=@('Ctrl-Z');'edit/redo'=@('Ctrl-Y');'video/jump'=@('Ctrl-G');'video/secondary_subtitles/open/from_video'=@('F8');'video/secondary_subtitles/toggle'=@('F9')}}|ConvertTo-Json -Depth 8|Set-Content (Join-Path $outputPath 'profile/user/hotkey.json') -Encoding utf8NoBOM
@@ -133,10 +182,22 @@ function Entry-Scenario {
     Project-PreserveMain $external $first
     Entry-Evidence $singleDocumentCases[0] $external.tree -Image
 
-    $body='Edited combined primary Ω';Entry-TypeTarget (Grid-Field $external 'body') $body
+    $colored=SingleDocument-EditorCompose $external
+    $coloredBody=$colored.state.grid.fields.body.text
+    $oldTail='Primary combined Ω';$tailStart=$coloredBody.Length-$oldTail.Length
+    SingleDocument-Require ($coloredBody.EndsWith($oldTail,[StringComparison]::Ordinal)) 'The composed primary body lost the exact tail to replace.'
+    Entry-ClickTarget (Grid-Field $colored 'body');Entry-Key 'Ctrl+End'
+    for($i=0;$i -lt $oldTail.Length;$i++){Entry-Key 'Shift+Left'}
+    $beforeTyping=Grid-Wait 'single-primary-tail-selected' {param($s) $s.grid.fields.body.text -ceq $coloredBody -and $s.document.bookmark.selection_start -eq $tailStart -and $s.document.bookmark.selection_end -eq $coloredBody.Length -and $s.document.bookmark.insertion_point -eq $tailStart}
+    # Typing ASS delimiters invokes separate auto-close transactions; replace only the ordinary tail for a single text edit.
+    $body='你😀{\c&H00FF00&\alpha&H80&}Edited combined primary Ω'
+    $null=Entry-Request 'IO' $beforeTyping.state.window_id '!Type:Edited combined primary Ω'
     $dirty=Grid-Wait 'single-primary-edit' {param($s) $s.document.modified -and $s.document.can_undo -and $s.grid.fields.body.text -ceq $body}
-    Entry-Key 'Ctrl+Z';$null=Grid-Wait 'single-undo' {param($s) $s.grid.fields.body.text -ceq 'Primary combined Ω' -and $s.document.can_redo}
-    Entry-Key 'Ctrl+Y';$dirty=Grid-Wait 'single-redo' {param($s) $s.grid.fields.body.text -ceq $body -and $s.document.modified -and !$s.document.can_redo}
+    Entry-Key 'Ctrl+Z';$undone=Grid-Wait 'single-undo' {param($s) $s.grid.fields.body.text -ceq $coloredBody -and $s.document.can_redo}
+    SingleDocument-Require (($undone.state.document.bookmark|ConvertTo-Json -Compress) -ceq ($beforeTyping.state.document.bookmark|ConvertTo-Json -Compress) -and $undone.state.ass.events[0] -ceq $beforeTyping.state.ass.events[0]) 'One ordinary-text Undo did not restore the exact ASS event, alpha and selected-tail bookmark.'
+    Entry-Key 'Ctrl+Y';$redone=Grid-Wait 'single-redo' {param($s) $s.grid.fields.body.text -ceq $body -and $s.document.modified -and !$s.document.can_redo}
+    SingleDocument-Require (($redone.state.document.bookmark|ConvertTo-Json -Compress) -ceq ($dirty.state.document.bookmark|ConvertTo-Json -Compress) -and $redone.state.ass.events[0] -ceq $dirty.state.ass.events[0]) 'One ordinary-text Redo did not restore the exact ASS event, alpha and final bookmark.'
+    $dirty=$redone
     $sourceRevision=$dirty.state.secondary.source_revision;SingleDocument-Catalog 44
     $reloaded=Grid-Wait 'single-catalog-reloaded' {param($s) $s.secondary.source_revision -gt $sourceRevision -and $s.secondary.current_frame_drawn -and $s.secondary.drawn_source_revision -eq $s.secondary.source_revision -and @($s.secondary.ass.styles|Where-Object {$_ -cmatch '^Style: Default,Arial,44,'}).Count -eq 1}
     Project-PreserveMain $reloaded $dirty
@@ -144,11 +205,12 @@ function Entry-Scenario {
     $written=Grid-Wait 'single-save-as' {param($s) $s.document.path -ceq $saved -and !$s.document.modified -and $s.document.revision -gt $dirty.state.document.revision}
     $properties=SingleDocument-Project $saved
     SingleDocument-Require ($properties['Secondary Subtitles File'] -ceq '../../external/captions.srt' -and [IO.File]::ReadAllText($saved).Contains($body)) 'Actual Save As did not write the rebased reference and exact primary edit.'
-    $result.rebased_external=$true;Entry-Evidence $singleDocumentCases[1] $written.tree -Image;Entry-Stop
+    $result.rebased_external=$true;Entry-Evidence $singleDocumentCases[2] $written.tree -Image;Entry-Stop
 
     $restart=SingleDocument-Start 'single-external-restart' $saved
     $restored=SingleDocument-Source 'single-external-restarted' $secondary 'External combined Ω' 1
-    SingleDocument-Require ($restored.state.grid.fields.body.text -ceq $body) 'Normal restart did not adopt the saved primary body.'
+    $restored=Grid-Wait 'single-saved-primary-color-restored' {param($s) $s.grid.fields.body.text -ceq $body -and $s.grid.body_colors.enabled -and $s.grid.body_colors.layout_ready -and $s.grid.body_colors.source_matches_document -and $s.grid.body_colors.source_text -ceq $body -and $s.grid.body_colors.revision -eq $s.document.revision -and $s.grid.body_colors.swatches.Count -eq 1 -and $s.grid.body_colors.swatches[0].r -eq 0 -and $s.grid.body_colors.swatches[0].g -eq 255 -and $s.grid.body_colors.swatches[0].b -eq 0}
+    Entry-CaptureImage 'single-saved-primary-color-restored' $restored.tree
     Entry-Key 'F8';SingleDocument-TrackChoice 'single-embedded-choice' $restored
     $selected=Grid-Wait 'single-embedded-loaded' {param($s) $s.secondary.loaded -and $s.secondary.path -ceq $video -and !$s.secondary.frame_pending}
     Project-PreserveMain $selected $restored
@@ -162,16 +224,19 @@ function Entry-Scenario {
     SingleDocument-Require ($properties['Secondary Subtitles Source'] -ceq 'embedded' -and $properties['Secondary Subtitles Track'] -ceq '3' -and
         $properties['Secondary Subtitles Codec'] -ceq 'S_TEXT/UTF8' -and $properties['Secondary Subtitles File Identity'] -cmatch '^v1:[0-9]+:[0-9]+:[0-9]+$' -and !$properties.ContainsKey('Secondary Subtitles File')) 'Actual Save did not write the optional verified embedded selection.'
     $result.embedded_fields_saved=$true;$result.saved_identity=$properties['Secondary Subtitles File Identity']
-    Entry-Evidence $singleDocumentCases[2] $savedEmbedded.tree -Image;Entry-Stop
+    Entry-Evidence $singleDocumentCases[3] $savedEmbedded.tree -Image;Entry-Stop
 
     SingleDocument-Require (!(Entry-Config).Video.'Secondary Subtitles'.Enabled) 'Normal close did not persist the hidden secondary preference.'
     $null=SingleDocument-Start 'single-embedded-restart' $saved
     $hiddenRestored=SingleDocument-Source 'single-embedded-hidden-restart' $video 'UTF8 first Ω\N日本語 😀' 4 -Hidden
     $result.hidden_restart_preserved=$true;Entry-Key 'F9'
     $shown=SingleDocument-Source 'single-embedded-reshown' $video 'UTF8 first Ω\N日本語 😀' 4
-    SingleDocument-Require ($shown.state.grid.fields.body.text -ceq $body -and !$shown.state.document.modified) 'Embedded restore or showing changed the primary document.'
+    $palette=Grid-Wait 'single-embedded-restored-palette' {param($s) $s.grid.fields.body.text -ceq $body -and $s.grid.body_colors.enabled -and $s.grid.body_colors.layout_ready -and $s.grid.body_colors.source_matches_document -and $s.grid.body_colors.source_text -ceq $body -and $s.grid.body_colors.revision -eq $s.document.revision -and $s.grid.body_colors.swatches.Count -eq 1 -and $s.grid.body_colors.swatches[0].r -eq 0 -and $s.grid.body_colors.swatches[0].g -eq 255 -and $s.grid.body_colors.swatches[0].b -eq 0}
+    Project-PreserveMain $palette $shown
+    Entry-CaptureImage 'single-embedded-restored-palette' $palette.tree
+    SingleDocument-Require ($palette.state.grid.fields.body.text -ceq $body -and !$palette.state.document.modified) 'Embedded restore or showing changed the primary document.'
     Entry-Stop;SingleDocument-MutateVideo $video
     $last=SingleDocument-Start 'single-replaced-restart' $saved -ExpectSourceError
     $rejected=Grid-Wait 'single-stale-identity-rejected' {param($s) $s.secondary.path -ceq $saved -and !$s.document.modified -and $s.grid.fields.body.text -ceq $body}
-    $result.changed_source_rejected=$true;Entry-Evidence $singleDocumentCases[3] $rejected.tree -Image;Entry-Stop
+    $result.changed_source_rejected=$true;Entry-Evidence $singleDocumentCases[4] $rejected.tree -Image;Entry-Stop
 }

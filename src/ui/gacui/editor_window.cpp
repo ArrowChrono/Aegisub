@@ -5031,7 +5031,10 @@ void EditorWindow::BeginOpenPath(agi::fs::path path, std::optional<TXTImportSett
 			}
 			RefreshState(adopted);
 			CompleteInput(input, outcome, std::move(secondary));
-		}, input); }, std::move(settings), LoadChoices(), LoadRunners(), encoding_mode, std::move(selected_encoding));
+		}, input);
+		// Secondary and cancelled loads can leave the primary unchanged after its
+		// swatches were cleared while the shared reader was busy.
+		QueueBodyColorSwatches(); }, std::move(settings), LoadChoices(), LoadRunners(), encoding_mode, std::move(selected_encoding));
 	RefreshState(false);
 }
 

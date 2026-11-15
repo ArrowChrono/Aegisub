@@ -14,6 +14,16 @@
 
 累计 appearance 13/13、色块 9/13；每次真实 GUI 启动和历史失败均保留。第 4–7 次 appearance 像素 oracle 失败的抗锯齿、设备覆盖和公开 caret 截断精度诊断见同 evidence 根下 `ass-appearance/oracle-diagnosis.md`，没有改 SDK 或加入任意坐标容差。本批动态范围为 Windows x64 RelWithDebInfo／原生 1.25 倍缩放和浅/深内容配色；这不是系统主题切换或动态 DPI 验收。Windows 之外、物理键鼠、IME、系统剪贴板、物理音频和最终广义组合仍未覆盖；同控件文本拖放仍受公开 SDK 取消门槛阻塞，单文档计划和编辑器整族不计完成。
 
+### Reader 完成刷新与局部重启组合（2026-11-16）
+
+外部文本副字幕复用主编辑器 reader。Reader busy 时色块刷新会清掉旧投影；若完成后只发布副字幕，主文档没有内容变化，原实现不会重新投影。`EditorWindow::BeginOpenPath` 现在在完成处理后统一调用既有 `QueueBodyColorSwatches`，沿用窗口 lifetime、render 后布局和当前 source/revision/line 校验；取消及已处理失败同样经过此边界，不改正文或历史。
+
+原组合场景增加真实颜色 Cancel/Commit、alpha 与精确 bookmark/event Undo/Redo，再保存并复用同一 profile、实际保存文件正常重启。普通文字输入只替换尾段，避免把 ASS 自动补括号的多个事务误当成一次输入；断言仍要求一次 Undo/Redo 恢复全文、alpha 和书签。
+
+最后相同 fixture 的第 21 次使用真实旧 reader 实现，在 `single-saved-primary-color-restored` 失败（raw CTest 8，完成三项断言、一个正常生命周期）；原字节恢复修复并重建后，第 22 次五项断言、四个正常生命周期全部通过。外部及嵌入恢复的两张原生图均在明确 ready 后捕获，当前绿色目标各有 216 个精确 RGB 像素；旧实现同一正文及 viewport 的对应区域为零。不是用状态或第 20 次 pre-ready 图片替代呈现证据。
+
+三文件功能 patch 与隔离 consumer 精确一致，每个变体均绑定 22 份源码/头文件 PDB 和三项 runtime；当前 C++ 与 trial 观察头静态范围无新增 modernize/performance 告警。公共 C++ 原始结果为 3229 pass、22 skip、0 fail/error，误报零 skip 的旧摘要及全部失败保留。具体身份、命令、原始 red/green 与证据边界见同 evidence 根下 `combined-candidate/test-value-evidence.md`。组合累计 22/22 已用尽；本次只验收上述局部组合，不覆盖 quick-roster/模拟播放的更广串联、provider policy、SDK 拖放取消或系统 DPI/主题门槛，整体计划仍未完成。
+
 ## 范围与根因（2026-10-22）
 
 当前 GacUI 入口固定注册 DarkSkin。7052bef9c 的 ASS style projection 开始把共享 Colour/Subtitle 配置中的背景、前景和 caret 显式应用到 stock viewer；共享默认是白底黑字，而 GacUI 前端当时只覆盖 grid 默认，导致暗色外壳与浅色 ASS 内容区混用。这是应用配色整合缺口，不是 GacUI 不支持暗色。
