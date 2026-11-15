@@ -4,9 +4,45 @@
 
 #include <libaegisub/ass/dialogue_parser.h>
 
+#include <array>
 #include <memory>
 #include <utility>
 #include <vector>
+
+TEST(subtitle_edit_ops, matching_brackets_follow_caret_precedence_and_nesting) {
+	using aegisub::subtitle_edit_ops::FindMatchingBrackets;
+	using Pair = std::optional<std::pair<int, int>>;
+	struct Case {
+		char const *name;
+		std::string_view text;
+		int caret;
+		Pair expected;
+	};
+	for (auto const& test : std::array{
+			 Case{.name = "before-opening-curly", .text = "{(x)}", .caret = 0, .expected = Pair{{0, 4}}},
+			 Case{.name = "preceding-curly-wins", .text = "{(x)}", .caret = 1, .expected = Pair{{0, 4}}},
+			 Case{.name = "after-opening-paren", .text = "{(x)}", .caret = 2, .expected = Pair{{1, 3}}},
+			 Case{.name = "after-closing-paren", .text = "{(x)}", .caret = 4, .expected = Pair{{1, 3}}},
+			 Case{.name = "after-closing-curly", .text = "{(x)}", .caret = 5, .expected = Pair{{0, 4}}},
+			 Case{.name = "adjacent-pair-precedence", .text = "{}()", .caret = 2, .expected = Pair{{0, 1}}},
+			 Case{.name = "nested-paren", .text = "a((x))", .caret = 3, .expected = Pair{{2, 4}}},
+			 Case{.name = "outer-paren", .text = "a((x))", .caret = 2, .expected = Pair{{1, 5}}},
+			 Case{.name = "unicode-byte-offsets", .text = "你😀{x}", .caret = 8, .expected = Pair{{7, 9}}},
+			 Case{.name = "even-backslashes", .text = R"(\\{x})", .caret = 3, .expected = Pair{{2, 4}}},
+			 Case{.name = "escaped-inner-opening", .text = R"({a\{b})", .caret = 1, .expected = Pair{{0, 5}}},
+			 Case{.name = "negative-caret-clamped", .text = "{x}", .caret = -1, .expected = Pair{{0, 2}}},
+			 Case{.name = "past-end-caret-clamped", .text = "{x}", .caret = 100, .expected = Pair{{0, 2}}}}) {
+		SCOPED_TRACE(test.name);
+		EXPECT_EQ(test.expected, FindMatchingBrackets(test.text, test.caret));
+	}
+}
+
+TEST(subtitle_edit_ops, matching_brackets_ignore_unmatched_and_escaped_delimiters) {
+	using aegisub::subtitle_edit_ops::FindMatchingBrackets;
+	for (auto const& input : std::array<std::pair<std::string_view, int>, 9>{
+			 std::pair{"", 0}, {"word", 2}, {"abc{", 4}, {"abc)", 4}, {"[]", 1}, {R"(\{x})", 2}, {R"(\{x})", 4}, {"x{tail", 0}, {"no braces", 100}})
+		EXPECT_FALSE(FindMatchingBrackets(input.first, input.second));
+}
 
 TEST(subtitle_edit_ops, character_position_ignores_complete_blocks_at_interior_carets) {
 	using aegisub::subtitle_edit_ops::CharacterPos;

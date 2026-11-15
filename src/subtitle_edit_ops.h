@@ -79,6 +79,11 @@ std::string BuildTagOnlyText(AssDialogue const& line);
 std::string ReplaceRangeWithText(std::string text, int start, int end, std::string const& replacement);
 AutoCloseEdit BuildAutoCloseEdit(std::string_view text, int selection_start, int selection_end, AutoCloseKey key);
 
+/// Return ordered UTF-8 byte positions of a complete curly/parenthesis pair
+/// adjacent to the clamped caret. The preceding delimiter takes precedence;
+/// an opening curly brace escaped by an odd backslash run is plain text.
+std::optional<std::pair<int, int>> FindMatchingBrackets(std::string_view text, int caret);
+
 TextChangeRange FindMinimalTextChange(std::string_view old_text, std::string_view new_text);
 
 /// Build the document shown while selected text is dragged over a new position.

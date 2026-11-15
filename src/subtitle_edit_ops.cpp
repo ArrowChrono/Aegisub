@@ -292,6 +292,39 @@ int color_tag_slot(std::string_view name) {
 
 namespace aegisub::subtitle_edit_ops {
 
+std::optional<std::pair<int, int>> FindMatchingBrackets(std::string_view text, int caret) {
+	int const size = static_cast<int>(text.size());
+	caret = std::clamp(caret, 0, size);
+	auto eligible = [&](int position) {
+		if (position < 0 || position >= size)
+			return false;
+		char const character = text[static_cast<std::size_t>(position)];
+		return character == '}' || character == '(' || character == ')' ||
+			   (character == '{' && !is_escaped_open_brace(text, static_cast<std::size_t>(position)));
+	};
+	int const brace = eligible(caret - 1) ? caret - 1 : eligible(caret) ? caret
+																		: -1;
+	if (brace < 0)
+		return std::nullopt;
+	char const character = text[static_cast<std::size_t>(brace)];
+	bool const opening = character == '{' || character == '(';
+	char const opposite = character == '{' ? '}' : character == '}' ? '{'
+											   : character == '('   ? ')'
+																	: '(';
+	int const direction = opening ? 1 : -1;
+	int depth = 1;
+	for (int position = brace + direction; position >= 0 && position < size; position += direction) {
+		char const current = text[static_cast<std::size_t>(position)];
+		if (current == '{' && is_escaped_open_brace(text, static_cast<std::size_t>(position)))
+			continue;
+		if (current == character)
+			++depth;
+		else if (current == opposite && --depth == 0)
+			return std::pair{std::min(brace, position), std::max(brace, position)};
+	}
+	return std::nullopt;
+}
+
 TextChangeRange FindMinimalTextChange(std::string_view old_text, std::string_view new_text) {
 	std::size_t prefix = 0;
 	auto const shared_size = std::min(old_text.size(), new_text.size());
