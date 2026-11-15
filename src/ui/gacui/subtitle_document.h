@@ -172,6 +172,7 @@ class SubtitleDocument {
 	friend class SaveEveryChange;
 	friend class ExternalFileChanges;
 	friend class SecondarySubtitleWatch;
+	friend class SecondarySubtitleLoader;
 	std::unique_ptr<SaveEveryChange> save_every_change;
 	std::function<void()> before_automatic_save;
 	std::function<void(std::string const&)> automatic_save_status;

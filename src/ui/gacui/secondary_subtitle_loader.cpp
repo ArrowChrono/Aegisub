@@ -109,8 +109,11 @@ void LoadSource(SecondarySubtitleLoadResult& result, SubtitleImportSettings sett
 		else
 			selected = candidates[Choose(labels, choices, stop, false)];
 		CheckCancelled(stop);
+		if (!selection.expected_codec_id.empty() && selection.expected_codec_id != selected->codec_id)
+			throw agi::InvalidInputException(_("The saved secondary subtitle track type changed; select the track again"));
 		result.track_number = selected->track_number;
 		result.track_label = DescribeMkvTrack(*selected);
+		result.codec_id = selected->codec_id;
 		if (IsDecodableMkvBitmapSubtitleTrack(*selected))
 			result.bitmap = std::make_shared<SecondarySubtitlePacketStream>(MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(result.path, selected->track_number, runners, stop));
 		else {
@@ -149,18 +152,39 @@ void SecondarySubtitleLoader::Start(agi::fs::path filename, Completion completio
 		throw std::invalid_argument("Secondary advanced loading requires PGS, VobSub IDX or Matroska");
 	if ((selection.track_number && !matroska) || (selection.vobsub_track_index && !vobsub))
 		throw std::invalid_argument("Secondary subtitle track selection does not match the source");
+	if (selection.expected_file_identity.empty() != selection.expected_codec_id.empty() ||
+		(!selection.expected_file_identity.empty() && (!matroska || !selection.track_number)))
+		throw std::invalid_argument("Persisted secondary identity requires a Matroska track, codec and file identity");
 	settings.ValidateFor(filename);
 	if (matroska && !settings.matroska)
 		settings.matroska = CaptureMKVImportSettings();
 	state->loading = true;
 	try {
-		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), settings = std::move(settings), choices = std::move(choices), runners = std::move(runners), selection, weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
+		worker = std::jthread([filename = std::move(filename), completion = std::move(completion), settings = std::move(settings), choices = std::move(choices), runners = std::move(runners), selection = std::move(selection), matroska, weak = std::weak_ptr<State>(state)](std::stop_token const& stop) mutable {
 			SecondarySubtitleLoadResult result;
 			result.path = std::move(filename);
 			try {
+				std::optional<SubtitleDocument::FileFingerprint> initial;
+				std::string identity;
+				if (matroska) {
+					initial = SubtitleDocument::Fingerprint(result.path, stop);
+					if (!initial->exists)
+						throw agi::InvalidInputException(_("The secondary subtitle source is unavailable; select the source again"));
+					identity = "v1:" + std::to_string(initial->size) + ":" + std::to_string(initial->modified_time) + ":" + std::to_string(initial->hash);
+					if (!selection.expected_file_identity.empty() && selection.expected_file_identity != identity)
+						throw agi::InvalidInputException(_("The saved secondary subtitle source changed; select the track again"));
+				}
 				auto choice_sink = choices ? choices(stop) : nullptr;
 				auto runner = runners ? runners(stop) : nullptr;
 				LoadSource(result, std::move(settings), choice_sink, runner, selection, stop);
+				if (initial) {
+					// Text loading already verifies its checkpoint against a second read.
+					auto const final = result.document ? result.document->saved_file : SubtitleDocument::Fingerprint(result.path, stop);
+					if (*initial != final)
+						throw agi::InvalidInputException(_("The secondary subtitle source changed while it was being read; select the track again"));
+					CheckCancelled(stop);
+					result.file_identity = std::move(identity);
+				}
 			}
 			catch (agi::UserCancelException const&) {
 				result.cancelled = true;

@@ -6,6 +6,7 @@
 #include <libaegisub/fs.h>
 
 #include <optional>
+#include <string>
 
 namespace aegisub::gacui {
 
@@ -14,6 +15,9 @@ namespace aegisub::gacui {
 struct SecondarySubtitleSelection {
 	std::optional<std::uint64_t> track_number;
 	std::optional<int> vobsub_track_index;
+	// Persisted selections must match both fields before they can be replayed.
+	std::string expected_file_identity;
+	std::string expected_codec_id;
 };
 
 struct SecondarySubtitleLoadResult {
@@ -21,6 +25,8 @@ struct SecondarySubtitleLoadResult {
 	std::shared_ptr<const SecondarySubtitlePacketStream> bitmap;
 	agi::fs::path path;
 	std::string track_label;
+	std::string codec_id;
+	std::string file_identity;
 	std::optional<std::uint64_t> track_number;
 	std::optional<int> vobsub_track_index;
 	std::exception_ptr error;

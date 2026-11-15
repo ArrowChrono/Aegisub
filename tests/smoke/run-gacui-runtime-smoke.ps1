@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'secondary-loader', 'secondary-persistence', 'visual-tools', 'motion-track', 'visual-edit-document', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'secondary-loader', 'secondary-identity', 'secondary-persistence', 'visual-tools', 'motion-track', 'visual-edit-document', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateSet('opengl', 'libplacebo')] [string] $VideoRenderer = 'opengl',
@@ -94,7 +94,7 @@ if (!$Worker) {
             '-TimeoutSeconds', [string]$TimeoutSeconds, '-RunDirectory', $RunDirectory, '-Worker')) {
         $start.ArgumentList.Add($argument)
     }
-    if ($Suite -in @('media-workflow', 'media-seek', 'secondary-loader') -and $FixtureDirectory) {
+    if ($Suite -in @('media-workflow', 'media-seek', 'secondary-loader', 'secondary-identity') -and $FixtureDirectory) {
         $start.ArgumentList.Add('-FixtureDirectory')
         $start.ArgumentList.Add($FixtureDirectory)
     }
@@ -207,7 +207,7 @@ if (!$outputPath.StartsWith($artifactsPath.TrimEnd([IO.Path]::DirectorySeparator
         [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Worker outputs must remain under the requested artifacts directory.'
 }
-if ($Suite -in @('media-workflow', 'media-seek', 'secondary-loader')) {
+if ($Suite -in @('media-workflow', 'media-seek', 'secondary-loader', 'secondary-identity')) {
     if (!$FixtureDirectory -or [IO.Path]::IsPathRooted($FixtureDirectory)) {
         throw "The $Suite smoke requires a repository-relative fixture directory."
     }
@@ -218,13 +218,13 @@ if ($Suite -in @('media-workflow', 'media-seek', 'secondary-loader')) {
     }
     $fixtureNames = if ($Suite -eq 'media-seek') {
         @('cfr-aac.mp4', 'vfr-opus.mkv', 'reference.txt')
-    } elseif ($Suite -eq 'secondary-loader') {
+    } elseif ($Suite -in @('secondary-loader', 'secondary-identity')) {
         @('multi-ass-utf8.mkv')
     } else {
         @('primary.mkv', 'replacement.mkv', 'multitrack.mkv')
     }
     $fixtureDestination = $outputPath
-    if ($Suite -eq 'secondary-loader') {
+    if ($Suite -in @('secondary-loader', 'secondary-identity')) {
         $fixtureDestination = Join-Path $outputPath 'fixtures'
         New-Item -ItemType Directory -Path $fixtureDestination | Out-Null
     }
@@ -1164,6 +1164,12 @@ try {
         'PASS VideoSessionCloseReopenAndDestructionRejectOldProviderCallbacks',
         'PASS VideoSessionHonorsConsumerAcceptanceSeekBoundsAndReentrantClose',
         'PASS VideoWindowControlsOpenSelectProviderSeekAndCloseRealMedia',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'secondary-identity') { @(
+        'PASS SecondaryIdentityCapturesCodecAndReplaysExactSelection',
+        'PASS SecondaryIdentityRejectsReplacedMediaAndPreservesPreviousResult',
+        'PASS SecondaryIdentityRejectsCodecMismatchAndMissingSource',
+        'PASS SecondaryIdentityRejectsSourceChangedDuringRead',
         'STATUS passed'
     ) } elseif ($Suite -eq 'secondary-persistence') { @(
         'PASS SecondaryAssociationMetadataPreservesPrimary',

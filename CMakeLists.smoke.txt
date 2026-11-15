@@ -1102,6 +1102,12 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_features(gacui-secondary-persistence-smoke PRIVATE cxx_std_20)
     target_compile_options(gacui-secondary-persistence-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-secondary-persistence-smoke PRIVATE aegisub_gacui_host)
+    add_executable(gacui-secondary-identity-smoke WIN32 EXCLUDE_FROM_ALL
+        tests/smoke/gacui_secondary_identity_smoke.cpp
+    )
+    target_compile_features(gacui-secondary-identity-smoke PRIVATE cxx_std_20)
+    target_compile_options(gacui-secondary-identity-smoke PRIVATE /W4 /utf-8)
+    target_link_libraries(gacui-secondary-identity-smoke PRIVATE aegisub_gacui_host)
     add_executable(gacui-workspace-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_workspace_smoke.cpp
     )
@@ -1243,7 +1249,7 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_compile_options(gacui-native-clipboard-smoke PRIVATE /W4 /utf-8)
     target_link_libraries(gacui-native-clipboard-smoke PRIVATE aegisub_core user32)
     foreach(_gacui_smoke IN ITEMS gacui-runtime-smoke gacui-grid-smoke gacui-editor-smoke
-            gacui-video-smoke gacui-video-session-smoke gacui-secondary-loader-smoke gacui-secondary-persistence-smoke gacui-workspace-smoke
+            gacui-video-smoke gacui-video-session-smoke gacui-secondary-loader-smoke gacui-secondary-persistence-smoke gacui-secondary-identity-smoke gacui-workspace-smoke
             gacui-timing-smoke gacui-audio-smoke gacui-playback-smoke gacui-waveform-smoke
             gacui-document-ops-smoke gacui-clipboard-smoke gacui-paste-over-smoke gacui-hotkey-smoke gacui-progress-smoke)
         aegisub_stage_xaudio2_runtime(${_gacui_smoke})
@@ -1642,6 +1648,16 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
         set_tests_properties(gacui_secondary_persistence_smoke PROPERTIES
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
             LABELS "smoke;gacui;subtitle;persistence;model;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 85)
+        add_test(NAME gacui_secondary_identity_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-secondary-identity-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-identity"
+                -Suite secondary-identity -FixtureDirectory "tests/fixtures/subtitle-intake" -TimeoutSeconds 75)
+        set_tests_properties(gacui_secondary_identity_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;subtitle;identity;model;process;windows"
             RUN_SERIAL TRUE TIMEOUT 85)
         add_test(NAME gacui_secondary_loader_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
