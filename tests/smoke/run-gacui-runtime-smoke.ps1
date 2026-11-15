@@ -17,6 +17,7 @@ param(
     [ValidateRange(1024, 65535)] [int] $Port = 8947,
     [switch] $AssSemantics,
     [switch] $DrawingEndpoint,
+    [switch] $SecondarySources,
     [switch] $AssNativeMouseDiagnostic,
     [ValidateRange(20, 210)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
@@ -24,6 +25,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($SecondarySources -and $Suite -ne 'workspace') { throw 'Secondary sources require the workspace suite.' }
 if ($Suite -ne 'motion-track' -and $TimeoutSeconds -gt 180) { throw 'Only the motion-track suite supports a supervisor budget over 180 seconds.' }
 if ($MotionPrecision -and $Suite -ne 'motion-track') { throw 'MotionPrecision requires the motion-track suite.' }
 if ($NearCamera -and $Suite -ne 'visual-tools') { throw 'NearCamera requires the visual-tools suite.' }
@@ -60,7 +62,7 @@ if (!$Worker) {
             Copy-Item -LiteralPath (Join-Path $fixtures $name) -Destination (Join-Path $RunDirectory $name)
         }
     }
-    if ($Suite -in @('editor', 'media-commands')) {
+    if ($Suite -in @('editor', 'media-commands') -or $SecondarySources) {
         Copy-Item -LiteralPath 'tests/fixtures/subtitle-intake' -Destination (Join-Path $RunDirectory 'subtitle-intake') -Recurse
     }
     if ($Suite -eq 'media-commands') {
@@ -122,6 +124,7 @@ if (!$Worker) {
         $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS_PORT'] = [string]$Port
     }
     if ($DrawingEndpoint) { $start.ArgumentList.Add('-DrawingEndpoint') }
+    if ($SecondarySources) { $start.ArgumentList.Add('-SecondarySources') }
     if ($AssSemantics) { $start.ArgumentList.Add('-AssSemantics') }
     if ($AssNativeMouseDiagnostic) { $start.ArgumentList.Add('-AssNativeMouseDiagnostic') }
     if ($MotionPrecision) { $start.ArgumentList.Add('-MotionPrecision') }
@@ -191,6 +194,7 @@ if (!$Worker) {
             expected_backend_failure = $ExpectBackendFailure.IsPresent
             retire_lost_context = $RetireLostContext.IsPresent
             drawing_endpoint_style = $DrawingEndpoint.IsPresent
+            secondary_session_sources = $SecondarySources.IsPresent
             ass_semantics = $AssSemantics.IsPresent
             ass_native_mouse_diagnostic = $AssNativeMouseDiagnostic.IsPresent
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -447,6 +451,7 @@ public static class RuntimeFailureNative {
 $session = $null
 $ownedReceipt = $null
 try {
+    $env:AEGISUB_GACUI_SECONDARY_SOURCES_ONLY = $(if ($SecondarySources) { '1' } else { $null })
     if ($Suite -eq 'editor') {
         $env:AEGISUB_GACUI_ASS_SEMANTICS_ONLY = $(if ($AssSemantics -or $AssNativeMouseDiagnostic) { '1' } else { $null })
         $env:AEGISUB_GACUI_ASS_NATIVE_MOUSE_DIAGNOSTIC = $(if ($AssNativeMouseDiagnostic) { '1' } else { $null })
@@ -463,7 +468,7 @@ try {
         if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime launch receipt does not match the requested executable.' }
         $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-process.json') -Encoding utf8NoBOM
     }
-    if ($Suite -eq 'workspace') {
+    if ($Suite -eq 'workspace' -and !$SecondarySources) {
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $phases = @('initial', 'opposite', 'disabled')
         $phaseIndex = 0
@@ -495,7 +500,13 @@ try {
     }
     if ($exitCode -ne 0) { throw ('The runtime process exited with code ' + $exitCode) }
     $lines = @(Get-Content -LiteralPath (Join-Path $outputPath ($Suite + '-result.txt')))
-    $expected = if ($DrawingEndpoint) { @(
+    $expected = if ($SecondarySources) { @(
+        'PASS SecondarySessionSourcesRememberDescriptorsAndReloadWithoutPicker',
+        'PASS SecondarySessionSourcesRetainSuccessOnCancelFailureAndNewHiddenIntent',
+        'PASS SecondarySessionSourcesRetireEmbeddedWithAcceptedVideoIdentity',
+        'PASS SecondarySessionSourcesBoundLongRosterAndKeepLastEntryReachable',
+        'STATUS passed'
+    ) } elseif ($DrawingEndpoint) { @(
         'PASS AssEndpointOptionRefreshPreservesDraftsAndHistory',
         'STATUS passed'
     ) } elseif ($AssNativeMouseDiagnostic) { @(
@@ -837,6 +848,7 @@ try {
         'PASS MediaUi09HelpRepeatModalPendingAndLauncherErrorsPreserveState',
         'PASS MediaUi09NativeHelpRemainsAvailableWithoutDocument',
         'PASS MediaCustomVideoZoomClearsNativePresetSelection',
+        'PASS SecondarySubtitleVisibilitySharesBusyStateAndRejectsRepeatAndRetiredOwner',
         'PASS SecondarySubtitleSourceCommandsRouteAndCancelWhileBusy',
         'PASS MediaMenusUseXmlLeavesAndNativeViewState',
         'PASS MediaVideoCanvasKeepsNaturalDemandAcrossViewportResize',
@@ -1231,7 +1243,7 @@ try {
             'PASS VideoSessionSceneChangeSourceReplacementAndShutdownWhileScanning'
         ) + @($expected[$windowIndex..($expected.Count - 1)])
     }
-    if ($Suite -eq 'workspace') {
+    if ($Suite -eq 'workspace' -and !$SecondarySources) {
         $capabilities = Get-Content -LiteralPath (Join-Path $outputPath 'combined-preferences-capabilities.txt')
         if (($capabilities -join "`n") -ceq "dictionary_editable=0`nexpected_config_changes=2") {
             $expected = @($expected | ForEach-Object {
@@ -1477,5 +1489,6 @@ try {
     }
     throw $primary
 } finally {
+    $env:AEGISUB_GACUI_SECONDARY_SOURCES_ONLY = $null
     if ($null -ne $session) { $session.Dispose() }
 }

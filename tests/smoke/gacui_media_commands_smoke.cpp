@@ -1,4 +1,5 @@
 #include "gacui_owned_io.h"
+#include "gacui_test_services.h"
 #define AEGISUB_AUTOMATION_FIXTURE_MANUAL_REGISTRATION
 #include "gacui_automation_fixture.h"
 #undef AEGISUB_AUTOMATION_FIXTURE_MANUAL_REGISTRATION
@@ -57,6 +58,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <stop_token>
@@ -272,71 +274,8 @@ class SilentSource final : public agi::AudioProvider {
 		decoded_samples = num_samples;
 	}
 };
-struct PlayerControl {
-	std::mutex mutex;
-	std::vector<std::pair<int64_t, int64_t>> starts;
-	int created = 0, destroyed = 0;
-	bool wrong_thread = false;
-	std::thread::id ui = std::this_thread::get_id();
-	std::vector<std::pair<int64_t, int64_t>> Starts() {
-		std::scoped_lock lock(mutex);
-		return starts;
-	}
-};
-class SilentPlayer final : public AudioPlayer {
-	std::shared_ptr<PlayerControl> control;
-	std::thread::id owner = std::this_thread::get_id();
-	bool playing = false;
-	int64_t current = 0, end = 0;
-	void CheckThread() {
-		std::scoped_lock lock(control->mutex);
-		control->wrong_thread |= std::this_thread::get_id() != owner || owner == control->ui;
-	}
-
-	public:
-	SilentPlayer(agi::AudioProvider *provider, std::shared_ptr<PlayerControl> value) : AudioPlayer(provider), control(std::move(value)) {
-		CheckThread();
-		std::scoped_lock lock(control->mutex);
-		++control->created;
-	}
-	~SilentPlayer() override {
-		CheckThread();
-		std::scoped_lock lock(control->mutex);
-		++control->destroyed;
-	}
-	void Play(int64_t, int64_t) override { throw std::runtime_error("Media command bypassed cancellable playback"); }
-	void PlayWithCancellation(int64_t start, int64_t count, std::stop_token const& stop) override {
-		CheckThread();
-		if (stop.stop_requested())
-			return;
-		current = start;
-		end = start + count;
-		playing = true;
-		std::scoped_lock lock(control->mutex);
-		control->starts.emplace_back(start, count);
-	}
-	void Stop() override {
-		CheckThread();
-		playing = false;
-	}
-	bool IsPlaying() override {
-		CheckThread();
-		return playing;
-	}
-	int64_t GetCurrentPosition() override {
-		CheckThread();
-		return current;
-	}
-	int64_t GetEndPosition() override {
-		CheckThread();
-		return end;
-	}
-	void SetEndPosition(int64_t value) override {
-		CheckThread();
-		end = value;
-	}
-	void SetVolume(double) override { CheckThread(); }
-};
+using smoke::PlayerControl;
+using smoke::SilentPlayer;
 class ManualTimer final : public UiTimer {
 	bool running = false;
 
@@ -795,7 +734,15 @@ void MediaSmoke::CheckMenuSelectionMark(std::string const& command, bool layout)
 		owner = dynamic_cast<WorkspaceLayout *>(control);
 	Require(owner, "Menu selection marks have no generated workspace view");
 	auto const marks = owner->GetMenuSelectionMarks();
-	Require(marks.size() == 21 && marks.contains("grid/tags/show") && marks.contains("grid/tags/simplify") && marks.contains("grid/tags/hide") && marks.contains("video/show_overscan"), "XML checked menu leaves lost their visible selection mark inventory");
+	static constexpr std::array expected{
+		"grid/tags/show", "grid/tags/simplify", "grid/tags/hide",
+		"audio/opt/autocommit", "audio/opt/autonext", "audio/opt/autoscroll", "audio/opt/vertical_link",
+		"app/toggle/global_hotkeys", "audio/view/spectrum", "audio/view/waveform", "audio/opt/spectrum",
+		"app/display/subs", "app/display/audio_subs", "app/display/video_subs", "app/display/full",
+		"video/detach", "video/secondary_subtitles/toggle", "video/zoom/50", "video/zoom/100", "video/zoom/200",
+		"video/opt/scale_with_dpi", "video/show_overscan"};
+	Require(marks.size() == expected.size() && std::ranges::all_of(expected, [&](auto const *key) { return marks.contains(key); }),
+			"XML checked menu leaves lost their exact visible selection mark inventory");
 	auto const found = marks.find(command);
 	if (found == marks.end())
 		return;
@@ -863,14 +810,8 @@ void MediaSmoke::EditorLeaf(std::string const& command, std::string const& artif
 	}
 	CheckMenuSelectionMark(command, true);
 	Require(leaf->GetBoundsComposition()->GetEventuallyVisible(), "Native XML editor menu input addressed a hidden leaf");
-	if (group) {
-		auto *native = root_popup->GetNativeWindow();
-		Require(native && popup->GetNativeWindow() && popup->GetNativeWindow()->GetParent() == native,
-				"Native XML editor submenu lost its actual parent before entering its leaf");
-		auto *form = windows::GetWindowsForm(native);
-		Require(form, "Native XML editor submenu parent has no Windows input host");
-		SendMessageW(form->GetWindowHandle(), native->IsCustomFrameModeEnabled() ? WM_NCMOUSELEAVE : WM_MOUSELEAVE, 0, 0);
-	}
+	if (group)
+		smoke::LeaveOwnedPopupParent(*root_popup, *popup, Clock::now() + std::chrono::seconds(5));
 	smoke::OwnedKeyIo popup_io(*popup);
 	if (http)
 		HttpInput(*popup, L"!LeftClick:", leaf->GetBoundsComposition());
@@ -918,14 +859,57 @@ void MediaSmoke::EditorMenus() {
 		view_owner = dynamic_cast<WorkspaceLayout *>(control);
 	Require(view_owner, "XML editor menu inventory has no generated workspace view");
 	auto const view = view_owner->GetMenuView();
-	auto const text_buttons = view_owner->GetEditorMounts().text_command_buttons;
-	std::array text_names{"edit/text/undo", "edit/text/redo", "edit/text/select/all"};
-	std::array<bool, 3> text_seen{};
+	auto const mounts = view_owner->GetEditorMounts();
+	std::array text_buttons{mounts.text_command_buttons[0], mounts.text_command_buttons[1], mounts.text_command_buttons[2],
+							mounts.block_move_buttons[0], mounts.block_move_buttons[1]};
+	std::array text_names{"edit/text/undo", "edit/text/redo", "edit/text/select/all", "gacui/edit/block/left", "gacui/edit/block/right"};
+	std::array<bool, 5> text_seen{};
 	for (std::size_t index = 0; index < text_buttons.size(); ++index)
 		Require(text_buttons[index] && text_buttons[index]->GetRelatedControlHost() == view.top_level.at("Edit")->GetToolstripSubMenu() &&
 					Editor().QueryCommand(text_names[index]).exists,
 				"XML focused text command lost its owning Edit popup or registered command");
-	Require(view.editor_items.size() == 100 && view.editor_items.contains("subtitle/close") && view.editor_items.contains("app/exit") && view.editor_items.contains("subtitle/open/autosave") && view.editor_items.contains("subtitle/open/charset") && view.editor_items.contains("grid/tags/show") && view.editor_items.contains("grid/tags/simplify") && view.editor_items.contains("grid/tags/hide") && view.editor_items.contains("grid/selection/back") && view.editor_items.contains("grid/selection/forward") && view.editor_items.contains("grid/selection/anchor") && view.editor_items.contains("grid/line/next") && view.editor_items.contains("grid/line/prev") && view.editor_items.contains("edit/line/split/by_karaoke") && view.editor_items.contains("subtitle/insert/before/videotime") && view.editor_items.contains("subtitle/insert/after/videotime") && view.editor_items.contains("edit/line/split/before") && view.editor_items.contains("edit/line/split/after") && view.editor_items.contains("edit/line/split/estimate") && view.editor_items.contains("edit/line/split/preserve") && view.editor_items.contains("edit/line/split/video") && view.editor_items.contains("edit/line/recombine") && view.editor_items.contains("time/continuous/start") && view.editor_items.contains("time/continuous/end") && view.editor_items.contains("subtitle/properties") && view.editor_items.contains("tool/style/manager") && view.editor_items.contains("app/options") && view.editor_items.contains("tool/export") && view.editor_items.contains("tool/font_portability_audit") && view.editor_items.contains("app/log") && view.editor_items.contains("tool/translation_assistant") && view.editor_items.contains("tool/resampleres") && view.editor_items.contains("subtitle/spellcheck") && view.editor_items.contains("time/shift") && view.editor_items.contains("time/snap/scene") && view.editor_items.contains("time/frame/current"), "XML editor menu view lost its bound command inventory: " + std::to_string(view.editor_items.size()));
+	struct ExpectedEditorMenuGroup {
+		char const *top_level;
+		char const *submenu;
+		std::vector<char const *> commands;
+	};
+	std::array const expected_editor_menus{
+		ExpectedEditorMenuGroup{.top_level = "File", .submenu = "", .commands = {"subtitle/new", "subtitle/open", "subtitle/open/charset", "subtitle/open/autosave", "subtitle/save", "subtitle/save/as", "subtitle/properties", "tool/font_collector", "tool/font_usage_inventory", "tool/font_portability_audit", "tool/export", "subtitle/close", "app/exit"}},
+		ExpectedEditorMenuGroup{.top_level = "Edit", .submenu = "", .commands = {"edit/undo", "edit/redo", "edit/line/cut", "edit/line/copy", "edit/line/paste", "edit/line/paste/over", "subtitle/find", "subtitle/find/next", "subtitle/find/all", "edit/find_replace"}},
+		ExpectedEditorMenuGroup{.top_level = "Subtitle", .submenu = "", .commands = {"tool/style/manager", "tool/line/select", "tool/style/assistant", "tool/translation_assistant", "tool/resampleres", "subtitle/spellcheck", "subtitle/attachment", "subtitle/insert/before", "subtitle/insert/after", "subtitle/insert/before/videotime", "subtitle/insert/after/videotime", "edit/line/duplicate", "edit/line/delete", "edit/line/recombine", "grid/selection/back", "grid/selection/forward", "grid/selection/anchor", "grid/line/prev", "grid/line/next", "edit/line/split/by_karaoke", "grid/swap", "edit/line/split/by_whitespace", "edit/line/split/estimate", "edit/line/split/preserve", "edit/line/split/video", "edit/line/split/before", "edit/line/split/after", "subtitle/select/all", "grid/move/up", "grid/move/down", "gacui/tool/check-fonts"}},
+		ExpectedEditorMenuGroup{.top_level = "Subtitle", .submenu = "Join Lines", .commands = {"edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks"}},
+		ExpectedEditorMenuGroup{.top_level = "Subtitle", .submenu = "Fold Groups", .commands = {"grid/fold/create", "grid/fold/toggle", "grid/fold/expand", "grid/fold/collapse", "grid/fold/clear", "grid/fold/expand/all", "grid/fold/collapse/all", "grid/fold/clear/all"}},
+		ExpectedEditorMenuGroup{.top_level = "Subtitle", .submenu = "Sort all lines", .commands = {"grid/sort/start", "grid/sort/end", "grid/sort/style", "grid/sort/actor", "grid/sort/effect", "grid/sort/layer", "grid/sort/text", "grid/sort/text_stripped", "grid/sort/text_length", "grid/sort/text_stripped_length"}},
+		ExpectedEditorMenuGroup{.top_level = "Subtitle", .submenu = "Sort selected lines", .commands = {"grid/sort/start/selected", "grid/sort/end/selected", "grid/sort/style/selected", "grid/sort/actor/selected", "grid/sort/effect/selected", "grid/sort/layer/selected", "grid/sort/text/selected", "grid/sort/text_stripped/selected", "grid/sort/text_length/selected", "grid/sort/text_stripped_length/selected"}},
+		ExpectedEditorMenuGroup{.top_level = "Timing", .submenu = "", .commands = {"tool/time/postprocess", "tool/time/kanji", "time/shift", "time/snap/start_video", "time/snap/end_video", "time/frame/current", "time/snap/scene"}},
+		ExpectedEditorMenuGroup{.top_level = "Timing", .submenu = "Make Times Continuous", .commands = {"time/continuous/start", "time/continuous/end"}},
+		ExpectedEditorMenuGroup{.top_level = "View", .submenu = "", .commands = {"app/language", "app/options", "grid/tags/show", "grid/tags/simplify", "grid/tags/hide"}},
+		ExpectedEditorMenuGroup{.top_level = "Help", .submenu = "", .commands = {"app/log"}}};
+	std::set<std::string_view> expected_commands;
+	std::set<GuiToolstripButton *> unique_items;
+	for (auto const& group : expected_editor_menus) {
+		auto *popup = view.top_level.at(group.top_level)->GetToolstripSubMenu();
+		if (*group.submenu) {
+			GuiToolstripMenu *child_popup = nullptr;
+			for (auto *control : popup->GetToolstripItems()) {
+				auto *button = dynamic_cast<GuiToolstripButton *>(control);
+				if (button && FromGac(button->GetText()) == group.submenu) {
+					Require(!child_popup, "XML editor menu has duplicate submenu owners");
+					child_popup = button->GetToolstripSubMenu();
+				}
+			}
+			Require(child_popup, std::string("XML editor submenu is missing: ") + group.submenu);
+			popup = child_popup;
+		}
+		for (auto const *command : group.commands) {
+			Require(expected_commands.insert(command).second && view.editor_items.contains(command), std::string("XML editor command is duplicated or missing: ") + command);
+			auto *item = view.editor_items.at(command);
+			Require(item && unique_items.insert(item).second && item->GetRelatedControlHost() == popup &&
+						popup->GetToolstripItems().Contains(item) && Editor().QueryCommand(command).exists && Commands().GetMenuItem(command) == item,
+					std::string("XML editor command lost its unique leaf, exact popup or dispatcher route: ") + command);
+		}
+	}
+	Require(expected_commands.size() == 101 && view.editor_items.size() == expected_commands.size(), "XML editor menu command inventory differs from the exact 101-command contract");
 	for (auto const& [command, menu] : {std::pair{"tool/line/select", "Subtitle"}, {"tool/time/postprocess", "Timing"}}) {
 		auto *item = view.editor_items.at(command);
 		auto const state = Editor().QueryCommand(command);
@@ -1009,7 +993,7 @@ void MediaSmoke::EditorMenus() {
 				Require(state.exists && item->GetEnabled() == state.enabled, "An XML editor menu leaf disagrees with its live command guard");
 			}
 			else if (!group)
-				Require(!item->GetEnabled(), "An unimplemented XML editor menu leaf was enabled");
+				Require(!item->GetEnabled(), "An unimplemented XML editor menu leaf was enabled: " + FromGac(root->GetText()) + "/" + FromGac(item->GetText()));
 			auto const bounds = item->GetBoundsComposition()->GetGlobalBounds();
 			layout << FromGac(root->GetText()) << '\t' << FromGac(item->GetText()) << '\t' << FromGac(item->GetAlt()) << '\t'
 				   << FromGac(item->GetShortcutText()) << '\t' << (bound != view.editor_items.end() ? bound->first : media_bound != view.media_items.end() ? media_bound->first
@@ -2496,8 +2480,6 @@ void MediaSmoke::VideoOptionCommandGuards() {
 void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled, bool hover) {
 	Require(Clock::now() < deadline && control, "UI09 native target is missing or its total scenario deadline expired");
 	auto record_target = [&](char const *stage) {
-		if (!http)
-			return;
 		auto *composition = control->GetBoundsComposition();
 		auto const bounds = composition->GetGlobalBounds();
 		auto const client = host.GetClientSize();
@@ -2505,7 +2487,7 @@ void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_poi
 		std::ofstream evidence("small-commands-click-targets.tsv", std::ios::app);
 		evidence << "phase=" << phase << "\tstage=" << stage
 				 << "\thost=" << reinterpret_cast<std::uintptr_t>(&host)
-				 << "\tcontrol=" << reinterpret_cast<std::uintptr_t>(control)
+				 << "\tcontrol=" << reinterpret_cast<std::uintptr_t>(control) << "\tcaption=" << FromGac(control->GetText())
 				 << "\tcontrol_host=" << reinterpret_cast<std::uintptr_t>(control->GetRelatedControlHost())
 				 << "\tcomposition_host=" << reinterpret_cast<std::uintptr_t>(composition->GetRelatedControlHost())
 				 << "\tvisible=" << control->GetVisible() << "\tenabled=" << control->GetEnabled()
@@ -3065,9 +3047,9 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 	Reset(false, false, true);
 	auto const deadline = Clock::now() + std::chrono::seconds(15);
 	auto const before = State();
-	bool ready = true, can_open_from_video = false, has_external_source = false, following_current_script = true, loading = false;
-	std::array<int, 5> executions{};
-	std::array<std::string, 5> const names{"video/secondary_subtitles/open", "video/secondary_subtitles/open/from_video", "video/secondary_subtitles/current", "video/secondary_subtitles/reload", "video/secondary_subtitles/cancel"};
+	bool ready = true, can_open_from_video = false, has_external_source = false, following_current_script = true, loading = false, visible = false;
+	std::array<int, 6> executions{};
+	std::array<std::string, 6> const names{"video/secondary_subtitles/open", "video/secondary_subtitles/open/from_video", "video/secondary_subtitles/current", "video/secondary_subtitles/reload", "video/secondary_subtitles/cancel", "video/secondary_subtitles/toggle"};
 	Commands().SetSecondarySubtitleCommands({});
 	for (auto const& name : names)
 		Require(Commands().QueryCommand(name).exists && !Commands().QueryCommand(name).enabled, "Unconfigured secondary subtitle command was missing or enabled");
@@ -3076,18 +3058,20 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 											 .use_current_script = [&] { ++executions[2]; following_current_script = true; },
 											 .reload = [&] { ++executions[3]; },
 											 .cancel_load = [&] { ++executions[4]; loading = false; },
+											 .toggle_visibility = [&] { ++executions[5]; visible = !visible; },
 											 .ready = [&] { return ready; },
 											 .can_open_from_video = [&] { return can_open_from_video; },
 											 .has_external_source = [&] { return has_external_source; },
 											 .following_current_script = [&] { return following_current_script; },
-											 .loading = [&] { return loading; }});
+											 .loading = [&] { return loading; },
+											 .visibility_enabled = [&] { return visible; }});
 	auto clear_callbacks = agi::make_scope_exit([&] { Commands().SetSecondarySubtitleCommands({}); });
 	Require(Commands().QueryCommand(names[0]).enabled && Commands().QueryCommand(names[2]).enabled && Commands().QueryCommand(names[2]).checked &&
 				!Commands().QueryCommand(names[1]).enabled && !Commands().QueryCommand(names[3]).enabled && !Commands().QueryCommand(names[4]).enabled,
 			"Secondary subtitle command guards ignored source capabilities or follow-current selection");
 	Require(Commands().Execute(names[1]) && Commands().Execute(names[3]) && Commands().Execute(names[4]),
 			"Disabled secondary subtitle source command was not consumed");
-	Require(executions == std::array<int, 5>{}, "Disabled secondary subtitle source command invoked its callback");
+	Require(executions == std::array<int, 6>{}, "Disabled secondary subtitle source command invoked its callback");
 	can_open_from_video = true;
 	has_external_source = true;
 	following_current_script = false;
@@ -3096,7 +3080,7 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 		Require(Commands().QueryCommand(names[index]).enabled, "Available secondary subtitle source command remained disabled");
 		Require(Commands().Execute(names[index]), "Secondary subtitle source command was not consumed");
 	}
-	Require(executions == std::array<int, 5>{1, 1, 1, 1, 0} && Commands().QueryCommand(names[2]).checked,
+	Require(executions == std::array<int, 6>{1, 1, 1, 1, 0, 0} && Commands().QueryCommand(names[2]).checked,
 			"Secondary subtitle callback routing or follow-current refresh was incorrect");
 	ready = false;
 	loading = true;
@@ -3107,10 +3091,14 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 		item->SetEnabled(true);
 		Commands().Execute(names[index]);
 	}
-	Require(executions == std::array<int, 5>{1, 1, 1, 1, 0} && Commands().QueryCommand(names[4]).enabled,
+	Require(executions == std::array<int, 6>{1, 1, 1, 1, 0, 0} && Commands().QueryCommand(names[4]).enabled,
 			"Stale source menu bypassed busy authority or loading cancellation incorrectly required ready");
 	Commands().Execute(names[4], true);
 	Require(executions[4] == 0, "Repeated secondary subtitle cancellation invoked its non-repeatable callback");
+	Require(Commands().QueryCommand(names[5]).enabled && !Commands().QueryCommand(names[5]).checked, "Secondary visibility must remain independently available while a source is loading");
+	Require(Commands().GetHotkeyCommandLabels().contains(names[5]), "Secondary visibility is absent from the real hotkey command catalogue");
+	Commands().Execute(names[5], true);
+	Require(executions[5] == 0 && !visible, "Repeated secondary visibility key toggled its wanted state");
 	Commands().RefreshState();
 	auto *video_root = Commands().GetMenuButton(false);
 	HelpClick(*window, video_root, deadline);
@@ -3124,6 +3112,7 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 	}
 	Require(secondary_menu, "Video menu has no secondary subtitle source group");
 	auto *popup = secondary_menu->GetToolstripSubMenu();
+	smoke::LeaveOwnedPopupParent(*window, *video_popup, deadline);
 	HelpClick(*video_popup, secondary_menu, deadline, true, true);
 	Require(secondary_menu->GetSubMenuOpening() && popup && popup->GetOpening() && popup->GetNativeWindow() &&
 				popup->GetNativeWindow()->IsVisible() && popup->GetNativeWindow()->GetParent() == video_popup->GetNativeWindow(),
@@ -3139,8 +3128,11 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 		Require(item, "Secondary subtitle source group contained an unexpected non-command item");
 		order.push_back(item->GetText());
 	}
-	Require(order == std::vector<vl::WString>{L"Open Secondary Subtitles...", L"Open Secondary Subtitles from Video...", L"Use Current Script for Secondary Subtitles", L"Reload Secondary Subtitles", L"Cancel Secondary Subtitle Loading"},
-			"Secondary subtitle source menu changed its exact leaf order or captions");
+	Require(order == std::vector<vl::WString>{L"Open Secondary Subtitles...", L"Open Secondary Subtitles from Video...", L"Use Current Script for Secondary Subtitles", L"Loaded Secondary Sources", L"Reload Secondary Subtitles", L"Cancel Secondary Subtitle Loading", L"Show Secondary Subtitle Strip"},
+			"Secondary subtitle source menu changed its exact command/submenu order or captions");
+	auto *sources = dynamic_cast<GuiToolstripButton *>(popup->GetToolstripItems().Get(3));
+	Require(sources && sources->GetToolstripSubMenu() && sources->GetRelatedControlHost() == popup && !sources->GetEnabled(),
+			"Source list submenu must be present but disabled without a session-source owner");
 	auto const labels = Commands().GetHotkeyCommandLabels();
 	std::ofstream geometry("secondary-subtitle-source-menu-geometry.tsv");
 	geometry << "command\tlogical_x1\tlogical_y1\tlogical_x2\tlogical_y2\tlogical_width\tlogical_height\tnative_x1\tnative_y1\tnative_x2\tnative_y2\tnative_width\tnative_height\n";
@@ -3156,7 +3148,7 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 				 << client.x << '\t' << client.y << '\t' << first.x.value << '\t' << first.y.value << '\t' << last.x.value << '\t' << last.y.value << '\t'
 				 << native_client.x.value << '\t' << native_client.y.value << '\n'
 				 << std::flush;
-		Require(item->GetRelatedControlHost() == popup && labels.at(names[index]) == FromGac(order[index]),
+		Require(item->GetRelatedControlHost() == popup && labels.at(names[index]) == FromGac(order[index < 3 ? index : index + 1]),
 				"Secondary subtitle source command lost its real popup leaf or hotkey caption");
 		Require(item->GetVisible() && item->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0 &&
 					bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y &&
@@ -3165,15 +3157,44 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 	}
 	Require(static_cast<bool>(geometry), "Cannot retain secondary subtitle source menu geometry");
 	smoke::CaptureWindow(*popup, "secondary-subtitle-source-menu.bmp");
+	smoke::LeaveOwnedPopupParent(*video_popup, *popup, deadline);
+	HelpClick(*popup, Commands().GetMenuItem(names[5]), deadline);
+	DrainClose(*popup);
+	DrainClose(*video_popup);
+	auto const after_native = Commands().QueryCommand(names[5]);
+	std::ofstream toggle_state("secondary-toggle-native-state.tsv");
+	toggle_state << "visible\texecutions\tquery_checked\tleaf_selected_before_refresh\n"
+				 << visible << '\t' << executions[5] << '\t' << after_native.checked << '\t' << Commands().GetMenuItem(names[5])->GetSelected() << '\n';
+	toggle_state.flush();
+	Require(static_cast<bool>(toggle_state), "Could not retain native toggle state before fixture publication");
+	Require(visible && executions[5] == 1 && after_native.checked, "Native secondary visibility action did not reach the live state owner exactly once");
+	// Plain fixture getters emit no production OptionValue signal. Publish the
+	// new owner state explicitly, just as the other local guard changes above.
+	Commands().RefreshState();
+	Require(visible && executions[5] == 1 && Commands().QueryCommand(names[5]).checked && Commands().GetMenuItem(names[5])->GetSelected(), "Native secondary visibility menu did not share its checked state with the dispatcher");
+	HelpClick(*window, video_root, deadline);
+	Require(video_root->GetSubMenuOpening() && video_popup->GetOpening() && video_popup->GetNativeWindow()->IsVisible(),
+			"Native Video menu did not reopen before secondary subtitle cancellation");
+	smoke::LeaveOwnedPopupParent(*window, *video_popup, deadline);
+	HelpClick(*video_popup, secondary_menu, deadline, true, true);
+	Require(secondary_menu->GetSubMenuOpening() && popup->GetOpening() && popup->GetNativeWindow()->IsVisible(),
+			"Native secondary subtitle submenu did not reopen before cancellation");
+	CheckMenuSelectionMark(names[5], true);
+	smoke::CaptureWindow(*popup, "secondary-subtitle-source-menu-visible.bmp");
+	smoke::LeaveOwnedPopupParent(*video_popup, *popup, deadline);
 	HelpClick(*popup, Commands().GetMenuItem(names[4]), deadline);
 	DrainClose(*popup);
 	DrainClose(*video_popup);
-	Require(executions == std::array<int, 5>{1, 1, 1, 1, 1} && !loading && !Commands().QueryCommand(names[4]).enabled &&
+	Require(executions == std::array<int, 6>{1, 1, 1, 1, 1, 1} && !loading && !Commands().QueryCommand(names[4]).enabled &&
 				State() == before && !Video().Snapshot().loaded && !Audio().Snapshot().loaded && Clock::now() < deadline,
 			"Native secondary subtitle cancellation changed the primary script/media or failed to complete once");
 	Commands().GetMenuItem(names[4])->SetEnabled(true);
 	Commands().Execute(names[4]);
 	Require(executions[4] == 1, "Stale cancel menu invoked cancellation after loading completed");
+	Commands().SetSecondarySubtitleCommands({});
+	Commands().GetMenuItem(names[5])->SetEnabled(true);
+	Require(Commands().Execute(names[5]) && executions[5] == 1 && !Commands().QueryCommand(names[5]).enabled && !Commands().QueryCommand(names[5]).checked, "Stale secondary visibility leaf bypassed its retired owner");
+	Pass("SecondarySubtitleVisibilitySharesBusyStateAndRejectsRepeatAndRetiredOwner");
 	Pass("SecondarySubtitleSourceCommandsRouteAndCancelWhileBusy");
 }
 

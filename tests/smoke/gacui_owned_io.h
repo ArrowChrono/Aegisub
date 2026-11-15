@@ -89,6 +89,41 @@ inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window,
 		std::rethrow_exception(failure);
 }
 
+// Framework IO addresses the new listener directly, so Windows does not send
+// the parent mouse-leave when the pointer enters an owned cascade popup.
+inline void LeaveOwnedPopupParent(vl::presentation::controls::GuiWindow& parent, vl::presentation::controls::GuiWindow& popup,
+								  std::chrono::steady_clock::time_point deadline) {
+	using namespace vl::presentation;
+	RequireIsolatedKeyDesktop();
+	auto *parent_native = parent.GetNativeWindow();
+	auto *popup_native = popup.GetNativeWindow();
+	if (std::chrono::steady_clock::now() >= deadline || !parent_native || !popup_native || !parent_native->IsVisible() ||
+		!popup_native->IsVisible() || popup_native->GetParent() != parent_native)
+		throw std::runtime_error("Owned popup transition requires its visible native parent within the scenario deadline");
+	auto *parent_form = windows::GetWindowsForm(parent_native);
+	auto *popup_form = windows::GetWindowsForm(popup_native);
+	if (!parent_form || !popup_form)
+		throw std::runtime_error("Owned popup transition requires native Windows input hosts");
+	auto const parent_handle = parent_form->GetWindowHandle();
+	auto const popup_handle = popup_form->GetWindowHandle();
+	DWORD parent_pid = 0, popup_pid = 0;
+	auto const parent_thread = GetWindowThreadProcessId(parent_handle, &parent_pid);
+	auto const popup_thread = GetWindowThreadProcessId(popup_handle, &popup_pid);
+	if (!IsWindow(parent_handle) || !IsWindow(popup_handle) || parent_handle == popup_handle ||
+		parent_pid != GetCurrentProcessId() || popup_pid != parent_pid || parent_thread != GetCurrentThreadId() ||
+		popup_thread != parent_thread || GetWindow(popup_handle, GW_OWNER) != parent_handle)
+		throw std::runtime_error("Owned popup transition escaped the current process, UI thread or native owner");
+	std::ofstream receipt("owned-popup-transitions.tsv", std::ios::app);
+	receipt << parent_pid << '\t' << parent_thread << '\t' << reinterpret_cast<std::uintptr_t>(parent_handle) << '\t'
+			<< reinterpret_cast<std::uintptr_t>(popup_handle) << '\n'
+			<< std::flush;
+	if (!receipt)
+		throw std::runtime_error("Cannot retain the owned popup pointer transition");
+	SendMessageW(parent_handle, parent_native->IsCustomFrameModeEnabled() ? WM_NCMOUSELEAVE : WM_MOUSELEAVE, 0, 0);
+	if (std::chrono::steady_clock::now() >= deadline)
+		throw std::runtime_error("Owned popup pointer transition exceeded its original scenario deadline");
+}
+
 class OwnedKeyIo {
 	vl::presentation::controls::GuiWindow& window;
 	vl::presentation::IoCommandState state;

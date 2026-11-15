@@ -323,7 +323,8 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 												  .has_external_source = [this] { return !secondary_subtitles->IsFollowingCurrentScript() && !secondary_subtitles->SourcePath().empty(); },
 												  .following_current_script = [this] { return secondary_subtitles->IsFollowingCurrentScript(); },
 												  .loading = [this] { return secondary_loader->IsLoading(); },
-												  .visibility_enabled = [] { return OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool(); }});
+												  .visibility_enabled = [] { return OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool(); },
+												  .sources = [this] { return SecondarySourceMenuItems(); }});
 	secondary_watch = std::make_unique<SecondarySubtitleWatch>(std::move(secondary_timers), [this] { return SecondaryInputReady() && OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool(); }, [this](agi::fs::path const& path, std::uint64_t) {
 			if (!secondary_subtitles->IsFollowingCurrentScript() && secondary_embedded_video.empty() && secondary_subtitles->SourcePath() == path)
 				ReloadSecondarySubtitles(); }, [this](std::string const& message) { editor->ShowAutosaveStatus(message); });
@@ -966,6 +967,7 @@ void WorkspaceWindow::ScheduleAssociatedTimelineFiles() {
 	secondary_selection = {};
 	// Adopting a primary document must not erase its not-yet-restored UI metadata.
 	secondary_subtitles->FollowCurrentScript(document);
+	RememberSecondarySource({.kind = SecondarySourceKind::CurrentScript});
 	timeline_pending = true;
 	QueueAssociatedTimelineFiles();
 }

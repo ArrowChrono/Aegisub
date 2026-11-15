@@ -22,6 +22,57 @@ bool WorkspaceWindow::SecondaryInputReady() const {
 		   !video->Snapshot().opening && !audio->Snapshot().opening;
 }
 
+void WorkspaceWindow::RememberSecondarySource(SecondarySessionSource source) {
+	auto found = std::ranges::find_if(secondary_sources, [&](auto const& entry) {
+		return entry.kind == source.kind && entry.path == source.path && entry.video_generation == source.video_generation &&
+			   entry.selection.track_number == source.selection.track_number && entry.selection.vobsub_track_index == source.selection.vobsub_track_index;
+	});
+	if (found == secondary_sources.end()) {
+		source.id = next_secondary_source_id++;
+		selected_secondary_source = source.id;
+		secondary_sources.push_back(std::move(source));
+	}
+	else {
+		found->track_label = std::move(source.track_label);
+		selected_secondary_source = found->id;
+	}
+}
+
+std::vector<WorkspaceRecentItem> WorkspaceWindow::SecondarySourceMenuItems() {
+	std::vector<WorkspaceRecentItem> items;
+	items.reserve(secondary_sources.size());
+	for (auto const& source : secondary_sources) {
+		auto label = source.kind == SecondarySourceKind::CurrentScript ? std::wstring(Tr("Use Current Script for Secondary Subtitles").Buffer()) : source.path.wstring();
+		if (source.kind == SecondarySourceKind::Embedded) {
+			auto prefix = std::wstring(Tr("Video").Buffer());
+			prefix.append(L": ").append(label);
+			label = std::move(prefix);
+		}
+		if (!source.track_label.empty())
+			label += L" — " + std::wstring(vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(source.track_label.data()), static_cast<vl::vint>(source.track_label.size()))).Buffer());
+		items.push_back({.label = std::move(label), .alt = {}, .enabled = SecondaryInputReady(), .execute = [this, id = source.id] { SelectSecondarySource(id); }, .checked = source.id == selected_secondary_source});
+	}
+	return items;
+}
+
+void WorkspaceWindow::SelectSecondarySource(std::uint64_t id) {
+	if (!SecondaryInputReady())
+		return;
+	auto found = std::ranges::find(secondary_sources, id, &SecondarySessionSource::id);
+	if (found == secondary_sources.end())
+		return;
+	auto const& source = *found;
+	if (source.kind == SecondarySourceKind::CurrentScript) {
+		UseCurrentSecondaryScript();
+		return;
+	}
+	bool const embedded = source.kind == SecondarySourceKind::Embedded;
+	auto const& video_state = video->Snapshot();
+	if (embedded && (!video_state.loaded || video_state.source_generation != source.video_generation || std::filesystem::absolute(video_state.path).lexically_normal() != source.path))
+		return;
+	OpenSecondaryPath(source.path, embedded, SecondaryOpenMode::User, source.selection);
+}
+
 void WorkspaceWindow::OpenSecondarySubtitles() {
 	if (!SecondaryInputReady())
 		return;
@@ -142,6 +193,7 @@ void WorkspaceWindow::PublishSecondary(SecondarySubtitleLoadResult result, bool 
 	secondary_selection = {.track_number = result.track_number, .vobsub_track_index = result.vobsub_track_index};
 	secondary_embedded_video = embedded ? result.path : agi::fs::path{};
 	secondary_embedded_generation = embedded ? video->Snapshot().source_generation : 0;
+	RememberSecondarySource({.kind = embedded ? SecondarySourceKind::Embedded : SecondarySourceKind::External, .path = result.path, .selection = secondary_selection, .track_label = result.track_label, .video_generation = secondary_embedded_generation});
 	if (result.bitmap) {
 		if (result.bitmap->fallback_canvas_width <= 0 || result.bitmap->fallback_canvas_height <= 0) {
 			auto packet = std::make_shared<SecondarySubtitlePacketStream>(*result.bitmap);
@@ -185,6 +237,7 @@ void WorkspaceWindow::UseCurrentSecondaryScript() {
 	secondary_embedded_video.clear();
 	secondary_selection = {};
 	secondary_subtitles->FollowCurrentScript(document);
+	RememberSecondarySource({.kind = SecondarySourceKind::CurrentScript});
 	OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(true);
 	RefreshSecondarySubtitles();
 	media_commands->RefreshState();

@@ -189,12 +189,19 @@ void WorkspaceWindow::FinishInputResources() {
 
 void WorkspaceWindow::RefreshSecondarySubtitles() {
 	auto const& state = video->Snapshot();
+	auto const retired = std::erase_if(secondary_sources, [&](auto const& source) {
+		return source.kind == SecondarySourceKind::Embedded && !state.opening &&
+			   (!state.loaded || source.video_generation != state.source_generation || source.path != std::filesystem::absolute(state.path).lexically_normal());
+	});
 	if (!secondary_embedded_video.empty() && !state.opening && (!state.loaded || state.source_generation != secondary_embedded_generation || std::filesystem::absolute(state.path).lexically_normal() != secondary_embedded_video)) {
 		secondary_embedded_video.clear();
 		secondary_selection = {};
 		document.SetSecondarySubtitleAssociation({});
 		secondary_subtitles->Publish({});
+		selected_secondary_source = 0;
 	}
+	if (retired && media_commands)
+		media_commands->RefreshState();
 	secondary_subtitles->SetVisible(OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool());
 	secondary_subtitles->Sync(video->Snapshot());
 	if (secondary_watch)

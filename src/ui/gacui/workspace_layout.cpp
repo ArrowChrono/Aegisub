@@ -379,13 +379,36 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"time/frame/current", timingFrameCurrent},
 						 {"time/snap/scene", timingSnapScene}},
 		.media_items = {{"app/toggle/toolbar", appToggleToolbar}, {"subtitle/open/video", fileUnbound1}, {"time/lead/both", timingLeadBoth}, {"app/about", helpItem8}, {"help/contents", helpItem0}, {"help/changelog", helpItem1}, {"help/video", helpItem2}, {"help/website", helpItem3}, {"help/bugs", helpItem5}, {"audio/open", mediaAudioOpen}, {"audio/open/video", mediaAudioFromVideo}, {"audio/open/blank", mediaAudioBlank}, {"audio/open/noise", mediaAudioNoise}, {"audio/save/clip", mediaAudioSaveClip}, {"audio/close", mediaAudioClose}, {"gacui/audio/cancel-open", mediaGacuiAudioCancelOpen}, {"audio/play/line", mediaAudioPlayLine}, {"audio/play/current", mediaAudioPlayCurrent}, {"audio/play/selection", mediaAudioPlaySelection}, {"audio/play/toggle", mediaAudioPlayToggle}, {"audio/play/to_end", mediaAudioPlayToEnd}, {"audio/play/selection/before", mediaAudioPlaySelectionBefore}, {"audio/play/selection/after", mediaAudioPlaySelectionAfter}, {"audio/play/selection/begin", mediaAudioPlaySelectionBegin}, {"audio/play/selection/end", mediaAudioPlaySelectionEnd}, {"audio/commit", mediaAudioCommit}, {"audio/commit/stay", mediaAudioCommitStay}, {"audio/commit/next", mediaAudioCommitNext}, {"audio/commit/default", mediaAudioCommitDefault}, {"time/next", mediaTimeNext}, {"time/prev", mediaTimePrev}, {"time/lead/in", mediaTimeLeadIn}, {"time/lead/out", mediaTimeLeadOut}, {"time/start/decrease", mediaTimeStartDecrease}, {"time/length/decrease", mediaTimeLengthDecrease}, {"time/length/decrease/shift", mediaTimeLengthDecreaseShift}, {"time/start/increase", mediaTimeStartIncrease}, {"time/length/increase", mediaTimeLengthIncrease}, {"time/length/increase/shift", mediaTimeLengthIncreaseShift}, {"audio/scroll/left", mediaAudioScrollLeft}, {"audio/scroll/right", mediaAudioScrollRight}, {"audio/go_to", mediaAudioGoTo}, {"audio/opt/autocommit", mediaAudioOptAutocommit}, {"audio/opt/autonext", mediaAudioOptAutonext}, {"audio/opt/autoscroll", mediaAudioOptAutoscroll}, {"audio/opt/vertical_link", mediaAudioOptVerticalLink}, {"app/toggle/global_hotkeys", mediaAppToggleGlobalHotkeys}, {"gacui/audio/play-applied-line", mediaGacuiAudioPlayAppliedLine}, {"audio/stop", mediaAudioStop}, {"gacui/audio/pan-left", mediaGacuiAudioPanLeft}, {"gacui/audio/pan-right", mediaGacuiAudioPanRight}, {"gacui/audio/zoom-in", mediaGacuiAudioZoomIn}, {"gacui/audio/zoom-out", mediaGacuiAudioZoomOut}, {"gacui/audio/fit-selection", mediaGacuiAudioFitSelection}, {"audio/view/spectrum", mediaAudioViewSpectrum}, {"audio/view/waveform", mediaAudioViewWaveform}, {"audio/opt/spectrum", mediaAudioOptSpectrum}, {"video/open", mediaVideoOpen}, {"video/secondary_subtitles/open", mediaVideoSecondaryOpen}, {"video/secondary_subtitles/open/from_video", mediaVideoSecondaryFromVideo}, {"video/secondary_subtitles/current", mediaVideoSecondaryCurrent}, {"video/secondary_subtitles/reload", mediaVideoSecondaryReload}, {"video/secondary_subtitles/cancel", mediaVideoSecondaryCancel}, {"video/secondary_subtitles/toggle", mediaVideoSecondaryToggle}, {"video/open/dummy", mediaVideoDummy}, {"video/ar/default", mediaVideoAspectDefault}, {"video/ar/full", mediaVideoAspectFull}, {"video/ar/wide", mediaVideoAspectWide}, {"video/ar/cinematic", mediaVideoAspectCinematic}, {"video/ar/custom", mediaVideoAspectCustom}, {"video/details", mediaVideoDetails}, {"video/close", mediaVideoClose}, {"video/jump", mediaVideoJump}, {"video/frame/prev/large", mediaVideoFastJumpBackward}, {"video/frame/next/large", mediaVideoFastJumpForward}, {"video/jump/start", mediaVideoJumpStart}, {"video/jump/end", mediaVideoJumpEnd}, {"timecode/open", mediaTimecodeOpen}, {"timecode/save", mediaTimecodeSave}, {"timecode/close", mediaTimecodeClose}, {"video/keyframes/generate", mediaVideoKeyframesGenerate}, {"keyframe/open", mediaKeyframeOpen}, {"keyframe/save", mediaKeyframeSave}, {"keyframe/close", mediaKeyframeClose}, {"video/zoom/50", mediaVideoZoom50}, {"video/zoom/100", mediaVideoZoom100}, {"video/zoom/200", mediaVideoZoom200}, {"video/opt/scale_with_dpi", mediaVideoScaleWithDpi}, {"video/show_overscan", mediaVideoOverscan}, {"video/pan_reset", mediaVideoPanReset}, {"app/display/subs", mediaAppDisplaySubs}, {"app/display/audio_subs", mediaAppDisplayAudioSubs}, {"app/display/video_subs", mediaAppDisplayVideoSubs}, {"app/display/full", mediaAppDisplayFull}, {"video/detach", mediaVideoDetach}},
+		.secondary_sources_menu = mediaVideoSecondarySources,
 		.recent_menus = {{"Subtitle", subtitleRecent}, {"Timecodes", mediaTimecodeRecent}, {"Keyframes", mediaKeyframeRecent}, {"Audio", mediaAudioRecent}, {"Video", mediaVideoRecent}},
 		.set_recent_items = [this](std::string const& type, std::vector<WorkspaceRecentItem> const& items) {
 			ClearRecentItems(vl::atow(type.c_str()));
 			for (auto const& item : items)
 				AddRecentItem(vl::atow(type.c_str()), vl::WString(item.label.c_str()), vl::WString(item.alt.c_str()), item.enabled,
 							  vl::Func<void()>{item.execute}); },
-		.set_recent_enabled = [this](std::string const& type, bool enabled) { SetRecentEnabled(vl::atow(type.c_str()), enabled); }};
+		.set_recent_enabled = [this](std::string const& type, bool enabled) { SetRecentEnabled(vl::atow(type.c_str()), enabled); },
+		.set_secondary_source_items = [this](std::vector<WorkspaceRecentItem> const& items) {
+			ClearSecondarySourceItems();
+			for (auto const& item : items)
+				AddSecondarySourceItem(vl::WString(item.label.c_str()), item.enabled, item.checked, vl::Func<void()>{item.execute});
+			std::size_t captions = 0;
+			auto elide = [&](auto&& visit, GuiGraphicsComposition *composition) -> void {
+				auto *button = dynamic_cast<vl::presentation::controls::GuiToolstripButton *>(composition->GetRelatedControl());
+				auto *label = dynamic_cast<vl::presentation::elements::GuiSolidLabelElement *>(composition->GetOwnedElement().Obj());
+				if (button && label && label->GetText() == button->GetText()) {
+					// A full path must not become the bounded popup's minimum width.
+					label->SetEllipse(true);
+					++captions;
+				}
+				for (vl::vint index = 0; index < composition->Children().Count(); ++index)
+					visit(visit, composition->Children().Get(index));
+			};
+			elide(elide, secondarySourceScroll->GetBoundsComposition());
+			if (captions != items.size())
+				throw vl::Error(L"Every source menu item must expose its stock caption.");
+			auto *popup = mediaVideoSecondarySources->GetToolstripSubMenu();
+			popup->GetBoundsComposition()->ForceCalculateSizeImmediately();
+			mediaVideoSecondarySources->SetPreferredMenuClientSize(popup->GetBoundsComposition()->GetCachedMinSize()); }};
 }
 
 void WorkspaceLayout::SetAutomationItems(std::vector<AutomationMacroRow> const& rows, std::function<void(std::string const&)> const& execute) {

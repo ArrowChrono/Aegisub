@@ -1,5 +1,6 @@
 #include "AegisubIntegerSpinner.h"
 #include "gacui_owned_io.h"
+#include "gacui_test_services.h"
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
@@ -65,6 +66,7 @@
 #include <condition_variable>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <exception>
@@ -470,6 +472,8 @@ class WorkspaceSmoke {
 	aegisub::gacui::SubtitleLoader loader;
 	std::shared_ptr<Dialogs> dialogs = std::make_shared<Dialogs>();
 	std::shared_ptr<ChoiceScenario> choice_scenario = std::make_shared<ChoiceScenario>();
+	std::shared_ptr<aegisub::gacui::smoke::PlayerControl> player = std::make_shared<aegisub::gacui::smoke::PlayerControl>();
+	std::shared_ptr<aegisub::gacui::RowClipboard> clipboard = std::make_shared<aegisub::gacui::smoke::MemoryRowClipboard>();
 	std::unique_ptr<GuiWindow> window;
 	std::unique_ptr<WorkspaceWindow> workspace;
 	std::unique_ptr<aegisub::gacui::smoke::OwnedKeyIo> io;
@@ -481,12 +485,18 @@ class WorkspaceSmoke {
 	std::size_t capture_sequence = 0;
 	std::string failure;
 	bool completed = false;
+	bool secondary_sources_only = [] { auto mode = std::getenv("AEGISUB_GACUI_SECONDARY_SOURCES_ONLY"); return mode && std::string_view(mode) == "1"; }();
+	Clock::time_point scene_deadline = Clock::now() + std::chrono::seconds(60);
 	vl::Ptr<INativeDelay> startup_delay;
 	Clock::time_point startup_deadline;
 
 	void Pass(char const *name) {
 		report << "PASS " << name << '\n'
 			   << std::flush;
+	}
+
+	aegisub::gacui::AudioSessionPlayerFactory IsolatedPlayerFactory() {
+		return [control = player](agi::AudioProvider *provider) { return std::make_unique<aegisub::gacui::smoke::SilentPlayer>(provider, control); };
 	}
 
 	static HDROP MakeNativeFileDrop(std::vector<std::wstring> const& paths) {
@@ -525,7 +535,7 @@ class WorkspaceSmoke {
 		auto const error_count = errors.size();
 		{
 			std::vector<agi::fs::path> startup_paths{"workspace.ass", "replacement.ass", "workspace.y4m", "toolbar-audio.wav"};
-			WorkspaceWindow pending(*pending_window, pending_document, pending_loader, pending_dialogs, pending_dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{}, aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<aegisub::gacui::RowClipboard>{}, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, aegisub::gacui::AudioDisplayBackend::Configured, {}, startup_paths);
+			WorkspaceWindow pending(*pending_window, pending_document, pending_loader, pending_dialogs, pending_dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, IsolatedPlayerFactory(), aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, clipboard, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, aegisub::gacui::AudioDisplayBackend::Configured, {}, startup_paths);
 			startup_paths.clear();
 			auto const open = pending.Editor().QueryCommand("subtitle/open");
 			auto const indexed = pending.MediaCommands().QueryCommand("recent/subtitle/0");
@@ -616,8 +626,7 @@ class WorkspaceSmoke {
 		auto input_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		input_window->SetClientSize(Size(1000, 800));
 		std::vector<std::string> input_errors;
-		auto input = std::make_unique<WorkspaceWindow>(*input_window, input_document, input_loader, input_dialogs, input_dialogs,
-													   [&](std::exception_ptr const& error) { input_errors.push_back(Describe(error)); });
+		auto input = std::make_unique<WorkspaceWindow>(*input_window, input_document, input_loader, input_dialogs, input_dialogs, [&](std::exception_ptr const& error) { input_errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, IsolatedPlayerFactory(), aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, clipboard);
 		input->SetAutomaticSceneChangeEnabled(true);
 		input_window->ShowWithOwner(window.get());
 		queue.Until([&] { return input->IsAutomationInitialized() && !input->GetAutomationSession()->Busy(); });
@@ -986,7 +995,7 @@ class WorkspaceSmoke {
 		std::vector<std::string> input_errors;
 		auto input_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		input_window->SetClientSize(Size(1000, 800));
-		auto input = std::make_unique<WorkspaceWindow>(*input_window, input_document, input_loader, input_dialogs, input_dialogs, [&](std::exception_ptr const& error) { input_errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{}, std::move(source_factory));
+		auto input = std::make_unique<WorkspaceWindow>(*input_window, input_document, input_loader, input_dialogs, input_dialogs, [&](std::exception_ptr const& error) { input_errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, IsolatedPlayerFactory(), std::move(source_factory), aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, clipboard);
 		source_factory = {};
 		auto cleanup = agi::make_scope_exit([&] {
 			input_loader.CancelAndWait();
@@ -2622,12 +2631,25 @@ class WorkspaceSmoke {
 				"UI07 native close did not finish within its finite bound");
 	}
 
-	void Ui07Click(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true) {
+	void Ui07Click(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true, bool hover = false) {
 		Require(Clock::now() < deadline && control, "UI07 native target is missing or its scenario expired");
 		host.ForceCalculateSizeImmediately();
-		aegisub::gacui::smoke::FlushOwnedWindowTasks(host);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(host, aegisub::gacui::smoke::RequireIsolatedKeyDesktop, deadline);
 		auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
 		auto const client = host.GetClientSize();
+		auto *native = host.GetNativeWindow();
+		Require(native && native->IsVisible(), "UI07 input requires its visible actual native host");
+		auto const first = native->Convert(Point(bounds.x1, bounds.y1));
+		auto const last = native->Convert(Point(bounds.x2, bounds.y2));
+		auto const native_client = native->GetClientSize();
+		std::ofstream target("ui07-native-targets.tsv", std::ios::app);
+		target << reinterpret_cast<std::uintptr_t>(native) << '\t' << reinterpret_cast<std::uintptr_t>(control) << '\t'
+			   << first.x.value << '\t' << first.y.value << '\t' << last.x.value << '\t' << last.y.value << '\t'
+			   << native_client.x.value << '\t' << native_client.y.value << '\n'
+			   << std::flush;
+		Require(static_cast<bool>(target), "Cannot retain UI07 native input geometry");
+		Require(first.x.value >= 0 && first.y.value >= 0 && last.x.value <= native_client.x.value && last.y.value <= native_client.y.value,
+				"UI07 complete target bounds are clipped by the actual native client");
 		Require(control->GetVisible() && control->GetRelatedControlHost() == &host && control->GetEnabled() == enabled &&
 					bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y,
 				"UI07 native target has the wrong host, enabled state or client geometry");
@@ -2637,7 +2659,7 @@ class WorkspaceSmoke {
 					"UI07 native target is clipped by an ancestor");
 		}
 		aegisub::gacui::smoke::OwnedKeyIo input(host);
-		input.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		input.Run(vl::WString(hover ? L"!MouseMove:" : L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 		Require(Clock::now() < deadline, "UI07 native input exceeded its scenario deadline");
 	}
 
@@ -4162,6 +4184,353 @@ class WorkspaceSmoke {
 				"Opening video did not reveal only its previously hidden media pane");
 		Require(workspace->Video().Snapshot().selected_provider == "YUV4MPEG" && dialogs->open_requests == 2 && errors.empty(), "The combined controls lost video factory selection or reported an error");
 		Pass("WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels");
+	}
+
+	void SecondarySessionSources() {
+		auto const deadline = scene_deadline;
+		std::vector<GuiControl *> pending{window.get()};
+		while (!pending.empty()) {
+			auto *control = pending.back();
+			pending.pop_back();
+			if (auto *view = dynamic_cast<aegisub::gacui::WorkspaceLayout *>(control)) {
+				Require(!layout, "Source roster found duplicate compiled workspace layouts");
+				layout = view;
+			}
+			for (vl::vint index = 0; index < control->GetChildrenCount(); ++index)
+				pending.push_back(control->GetChild(index));
+		}
+		Require(layout, "Source roster has no compiled workspace layout");
+		using Kind = aegisub::gacui::SecondarySourceKind;
+		auto& commands = workspace->MediaCommands();
+		auto& secondary = workspace->SecondarySubtitles();
+		auto pump = [&] {
+			Require(Clock::now() < deadline, "Source roster exceeded its immutable 60-second deadline");
+			queue.Flush();
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window, aegisub::gacui::smoke::RequireIsolatedKeyDesktop, deadline);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		};
+		auto wait = [&](auto&& ready) { while (!ready()) pump(); };
+		auto execute = [&](char const *name) {
+			commands.RefreshState();
+			Require(commands.QueryCommand(name).enabled && commands.Execute(name), "Source roster command was not enabled and consumed");
+		};
+		dialogs->open_path = "workspace.ass";
+		Click(EditorAction::Open);
+		wait([&] { return !loader.IsLoading(); });
+		Require(document.RowCount() == 2 && FromGac(workspace->Editor().GetTextEditor()->GetText()) == InitialText,
+				"Source roster baseline did not load through the actual editor owner");
+		SetLiveText("Primary history witness Ω");
+		pump();
+		wait([&] { return workspace->IsAssociatedMediaComplete() && commands.QueryCommand("video/secondary_subtitles/current").enabled; });
+		agi::MRUManager recent("source-roster-mru.json", "{}");
+		recent.Add("Subtitle", "workspace.ass");
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore_mru = agi::make_scope_exit([&] { config::mru = previous_mru; });
+		auto const revision = document.Revision(), committed = document.CommittedRevision();
+		auto const selected = document.SelectedRows();
+		auto const primary_text = document.ActiveText();
+		auto const history_undo = document.CanUndo(), history_redo = document.CanRedo(), modified = document.IsModified();
+		auto const mru = *recent.Get("Subtitle");
+		std::ofstream primary_receipts("source-roster-primary-invariants.tsv");
+		primary_receipts << "sequence\tpath_ok\trevision_ok\tcommitted_ok\trows_ok\ttext_ok\tselection_ok\tundo_ok\tredo_ok\tmodified_ok\tdraft_clear\tbody_ok\tmru_ok\n";
+		std::size_t primary_sequence = 0;
+		auto retain_primary = [&] {
+			primary_receipts << primary_sequence++ << '\t' << (document.Path() == "workspace.ass") << '\t' << (document.Revision() == revision) << '\t'
+							 << (document.CommittedRevision() == committed) << '\t' << (document.RowCount() == 2) << '\t' << (document.ActiveText() == primary_text) << '\t'
+							 << (document.SelectedRows() == selected) << '\t' << (document.CanUndo() == history_undo) << '\t' << (document.CanRedo() == history_redo) << '\t'
+							 << (document.IsModified() == modified) << '\t' << !workspace->Editor().HasDraft() << '\t'
+							 << (FromGac(workspace->Editor().GetTextEditor()->GetText()) == primary_text) << '\t' << (*recent.Get("Subtitle") == mru) << '\n'
+							 << std::flush;
+			Require(static_cast<bool>(primary_receipts), "Could not retain the exact primary invariant receipts");
+			Require(document.Path() == "workspace.ass" && document.Revision() == revision && document.CommittedRevision() == committed &&
+						document.RowCount() == 2 && document.ActiveText() == primary_text && document.SelectedRows() == selected &&
+						document.CanUndo() == history_undo && document.CanRedo() == history_redo && document.IsModified() == modified &&
+						!workspace->Editor().HasDraft() && FromGac(workspace->Editor().GetTextEditor()->GetText()) == primary_text && *recent.Get("Subtitle") == mru,
+					"Source roster changed primary ownership, history, fields, selection or MRU");
+		};
+		retain_primary();
+		execute("video/secondary_subtitles/current");
+		Require(workspace->SecondarySources().size() == 1 && workspace->SecondarySources().front().kind == Kind::CurrentScript &&
+					workspace->SelectedSecondarySource() == workspace->SecondarySources().front().id && secondary.Document() == &document,
+				"Successful Current Script selection was not recorded in the session source roster");
+		auto const current_id = workspace->SelectedSecondarySource();
+		std::ifstream source_file("workspace.ass", std::ios::binary);
+		std::ostringstream source_stream;
+		source_stream << source_file.rdbuf();
+		Require(source_file && !source_file.bad(), "Could not read independent source roster fixture");
+		auto const source_bytes = source_stream.str();
+		auto write = [&](char const *path, char const *text) {
+			auto bytes = source_bytes;
+			auto const offset = bytes.find(InitialText);
+			Require(offset != std::string::npos, "Source roster fixture lost its literal sentinel");
+			bytes.replace(offset, std::string_view(InitialText).size(), text);
+			std::ofstream output(path, std::ios::binary | std::ios::trunc);
+			output << bytes;
+			Require(static_cast<bool>(output), "Could not write source roster fixture");
+		};
+		write("roster-a.ass", "Roster A first Ω");
+		write("roster-b.ass", "Roster B Ω");
+		auto open = [&](char const *path, char const *text) {
+			dialogs->open_path = path;
+			execute("video/secondary_subtitles/open");
+			wait([&] { return !loader.IsLoading() && secondary.Document() && secondary.Document()->ActiveText() == text; });
+			retain_primary();
+		};
+		open("roster-a.ass", "Roster A first Ω");
+		auto const a_id = workspace->SelectedSecondarySource();
+		open("roster-b.ass", "Roster B Ω");
+		auto const b_id = workspace->SelectedSecondarySource();
+		Require(a_id != current_id && b_id != a_id && b_id != current_id && workspace->SecondarySources().size() == 3,
+				"Distinct successful sources did not retain stable, distinct descriptor identities");
+		write("roster-a.ass", "Roster A reread Ω");
+		auto const requests = dialogs->open_requests;
+		auto *video_menu = commands.GetMenuButton(false);
+		Ui07Click(*window, video_menu, deadline);
+		Require(video_menu->GetSubMenuOpening(), "Source roster video menu did not open through owned native IO");
+		auto *video_popup = video_menu->GetToolstripSubMenu();
+		GuiToolstripButton *secondary_menu = nullptr;
+		for (auto *control : video_popup->GetToolstripItems()) {
+			auto *button = dynamic_cast<GuiToolstripButton *>(control);
+			if (button && button->GetToolstripSubMenu() && button->GetToolstripSubMenu()->GetToolstripItems().Contains(commands.GetMenuItem("video/secondary_subtitles/current")))
+				secondary_menu = button;
+		}
+		Require(secondary_menu, "Source roster lost its actual XML parent menu");
+		aegisub::gacui::smoke::LeaveOwnedPopupParent(*window, *video_popup, deadline);
+		Ui07Click(*video_popup, secondary_menu, deadline, true, true);
+		Require(secondary_menu->GetSubMenuOpening(), "Source roster secondary menu did not open through owned native IO");
+		auto *sources_menu = layout->GetMenuView().secondary_sources_menu;
+		Require(sources_menu && sources_menu->GetEnabled(), "Loaded session source submenu is absent or disabled");
+		auto *secondary_popup = secondary_menu->GetToolstripSubMenu();
+		aegisub::gacui::smoke::LeaveOwnedPopupParent(*video_popup, *secondary_popup, deadline);
+		Ui07Click(*secondary_popup, sources_menu, deadline, true, true);
+		Require(sources_menu->GetSubMenuOpening(), "Session source submenu did not open through owned native IO");
+		auto *popup = sources_menu->GetToolstripSubMenu();
+		popup->ForceCalculateSizeImmediately();
+		std::vector<GuiToolstripButton *> items;
+		std::function<void(GuiControl *)> collect = [&](GuiControl *control) {
+			if (!control->GetVisible()) return;
+			if (auto *button = dynamic_cast<GuiToolstripButton *>(control)) items.push_back(button);
+			for (vl::vint index = 0; index < control->GetChildrenCount(); ++index) collect(control->GetChild(index));
+		};
+		collect(popup);
+		Require(items.size() == 3 && std::ranges::count_if(items, [](auto *item) { return item->GetSelected(); }) == 1,
+				"Session source XML menu did not project exactly three descriptions and one active check");
+		auto found = std::ranges::find_if(items, [](auto *item) { return FromGac(item->GetText()).find("roster-a.ass") != std::string::npos; });
+		Require(found != items.end() && !(*found)->GetSelected(), "Session source menu did not expose inactive A");
+		auto const active = std::ranges::find_if(items, [](auto *item) { return FromGac(item->GetText()).find("roster-b.ass") != std::string::npos; });
+		Require(active != items.end() && (*active)->GetSelected(), "Session source menu did not check the independently selected B source");
+		GuiGraphicsComposition *active_mark = nullptr;
+		int visible_marks = 0;
+		std::function<void(GuiGraphicsComposition *)> find_mark = [&](GuiGraphicsComposition *composition) {
+			if (auto *label = dynamic_cast<elements::GuiSolidLabelElement *>(composition->GetOwnedElement().Obj());
+				label && label->GetText() == L"✓" && composition->GetVisible() && composition->GetEventuallyVisible()) {
+				active_mark = composition;
+				++visible_marks;
+			}
+			for (vl::vint index = 0; index < composition->Children().Count(); ++index)
+				find_mark(composition->Children().Get(index));
+		};
+		find_mark((*active)->GetBoundsComposition());
+		std::ofstream mark_receipt("source-roster-visible-mark.tsv");
+		mark_receipt << "selected\tvisible_glyphs\n"
+					 << (*active)->GetSelected() << '\t' << visible_marks << '\n'
+					 << std::flush;
+		Require(static_cast<bool>(mark_receipt), "Cannot retain the actual source-menu selection glyph inventory");
+		Require(active_mark && visible_marks == 1, "Active session source has no visible native selection glyph");
+		aegisub::gacui::smoke::CaptureWindow(*popup, "source-roster-menu.bmp");
+		auto const mark_bounds = active_mark->GetGlobalBounds();
+		auto const mark_first = popup->GetNativeWindow()->Convert(Point(mark_bounds.x1, mark_bounds.y1));
+		auto const mark_last = popup->GetNativeWindow()->Convert(Point(mark_bounds.x2, mark_bounds.y2));
+		std::ifstream image("source-roster-menu.bmp", std::ios::binary);
+		BITMAPFILEHEADER image_header{};
+		BITMAPINFOHEADER image_info{};
+		image.read(reinterpret_cast<char *>(&image_header), sizeof(image_header));
+		image.read(reinterpret_cast<char *>(&image_info), sizeof(image_info));
+		auto const native_size = popup->GetNativeWindow()->GetClientSize();
+		Require(image && image_header.bfType == 0x4d42 && image_info.biBitCount == 32 && image_info.biCompression == BI_RGB &&
+					image_info.biWidth == native_size.x.value && image_info.biHeight == -native_size.y.value,
+				"Source selection glyph capture is not the actual top-down native client image");
+		Require(mark_first.x.value >= 0 && mark_first.y.value >= 0 && mark_last.x.value <= image_info.biWidth &&
+					mark_last.y.value <= -image_info.biHeight && mark_last.x.value > mark_first.x.value && mark_last.y.value > mark_first.y.value,
+				"Source selection glyph is not completely inside its captured native client");
+		std::vector<unsigned char> mark_pixels(static_cast<std::size_t>(image_info.biWidth) * -image_info.biHeight * 4);
+		image.seekg(image_header.bfOffBits);
+		image.read(reinterpret_cast<char *>(mark_pixels.data()), static_cast<std::streamsize>(mark_pixels.size()));
+		std::size_t light_pixels = 0;
+		for (auto y = mark_first.y.value; y < mark_last.y.value; ++y) {
+			for (auto x = mark_first.x.value; x < mark_last.x.value; ++x) {
+				auto const offset = (static_cast<std::size_t>(y) * image_info.biWidth + x) * 4;
+				if (mark_pixels[offset] > 200 && mark_pixels[offset + 1] > 200 && mark_pixels[offset + 2] > 200)
+					++light_pixels;
+			}
+		}
+		mark_receipt << "drawn_light_pixels\n"
+					 << light_pixels << '\n'
+					 << std::flush;
+		Require(image && mark_receipt && light_pixels > 0, "The selected source glyph did not draw pixels in its actual icon slot");
+		auto const popup_handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
+		aegisub::gacui::smoke::LeaveOwnedPopupParent(*secondary_popup, *popup, deadline);
+		Ui07Click(*popup, *found, deadline);
+		Ui07DrainClose(popup_handle, deadline);
+		wait([&] { return !loader.IsLoading() && secondary.Document() && secondary.Document()->ActiveText() == "Roster A reread Ω"; });
+		Require(workspace->SelectedSecondarySource() == a_id && workspace->SecondarySources().size() == 3 && dialogs->open_requests == requests,
+				"Native quick switch cached old decoded content, duplicated a descriptor or opened a file picker");
+		retain_primary();
+		Pass("SecondarySessionSourcesRememberDescriptorsAndReloadWithoutPicker");
+
+		workspace->SelectSecondarySource(b_id);
+		Require(loader.IsLoading(), "Quick switch did not retain its real asynchronous text-input owner");
+		Click(EditorAction::CancelLoad);
+		loader.CancelAndWait();
+		wait([&] { return !loader.IsLoading(); });
+		Require(workspace->SelectedSecondarySource() == a_id && workspace->SecondarySources().size() == 3 && secondary.Document()->ActiveText() == "Roster A reread Ω" && errors.empty(),
+				"Cancelled quick switch published a partial source or changed the roster");
+		workspace->SelectSecondarySource(b_id);
+		Require(loader.IsLoading(), "Hidden-intent witness was not asynchronous");
+		execute("video/secondary_subtitles/toggle");
+		wait([&] { return !loader.IsLoading() && workspace->SelectedSecondarySource() == b_id; });
+		Require(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool() && !layout->GetSecondaryMount()->GetVisible() && secondary.Document()->ActiveText() == "Roster B Ω",
+				"Successful quick switch overwrote the user's newer hidden intent");
+		std::filesystem::rename("roster-a.ass", "roster-a.offline");
+		auto restore_source = agi::make_scope_exit([] { std::filesystem::rename("roster-a.offline", "roster-a.ass"); });
+		workspace->SelectSecondarySource(a_id);
+		wait([&] { return !loader.IsLoading(); });
+		Require(errors.size() == 1 && errors.front().find("roster-a.ass") != std::string::npos && workspace->SelectedSecondarySource() == b_id &&
+					workspace->SecondarySources().size() == 3 && secondary.Document()->ActiveText() == "Roster B Ω" && !OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool(),
+				"Failed quick switch did not report its source and preserve the last successful source/visibility");
+		retain_primary();
+		Pass("SecondarySessionSourcesRetainSuccessOnCancelFailureAndNewHiddenIntent");
+
+		workspace->Video().Open("subtitle-intake/currentmulti-ass-utf8.mkv");
+		wait([&] { auto const& state = workspace->Video().Snapshot(); return state.loaded && !state.opening && workspace->IsAssociatedMediaComplete(); });
+		auto const generation = workspace->Video().Snapshot().source_generation;
+		auto choose = [&](std::optional<int> index) {
+			execute("video/secondary_subtitles/open/from_video");
+			wait([&] { auto *choice = workspace->GetSecondaryChoiceDialog(); return choice && choice->IsOpen(); });
+			auto *choice = workspace->GetSecondaryChoiceDialog();
+			Require(!window->GetEnabled() && choice->GetChoices()->GetItems().Count() == 2, "Embedded source track choice lost its owned two-track contract");
+			auto *host = choice->GetWindow();
+			auto const handle = windows::GetWindowsForm(host->GetNativeWindow())->GetWindowHandle();
+			if (index) choice->GetChoices()->SetSelected(*index, true);
+			Ui07Click(*host, index ? choice->GetAcceptButton() : choice->GetCancelButton(), deadline);
+			Ui07DrainClose(handle, deadline);
+			wait([&] { return !workspace->GetSecondaryChoiceDialog() && !commands.QueryCommand("video/secondary_subtitles/cancel").enabled; });
+		};
+		choose({});
+		Require(workspace->SecondarySources().size() == 3 && workspace->SelectedSecondarySource() == b_id && secondary.Document()->ActiveText() == "Roster B Ω",
+				"Cancelled embedded choice changed the successful source or descriptors");
+		choose(0);
+		auto const embedded_id = workspace->SelectedSecondarySource();
+		auto const embedded = workspace->SecondarySources().back();
+		Require(workspace->SecondarySources().size() == 4 && embedded.kind == Kind::Embedded && embedded.id == embedded_id &&
+					embedded.selection.track_number == 2 && embedded.video_generation == generation && secondary.Document() && secondary.Document()->RowCount() == 4,
+				"Accepted embedded source did not retain video and track identity");
+		choose(1);
+		Require(workspace->SecondarySources().size() == 5 && workspace->SecondarySources().back().selection.track_number == 3,
+				"Two embedded tracks in the same video collapsed into one descriptor");
+		workspace->SelectSecondarySource(embedded_id);
+		wait([&] {
+			Require(!workspace->GetSecondaryChoiceDialog(), "Quick track switch incorrectly reopened its selection dialog");
+			return workspace->SelectedSecondarySource() == embedded_id && !commands.QueryCommand("video/secondary_subtitles/cancel").enabled;
+		});
+		Require(workspace->SecondarySources().size() == 5 && secondary.Document()->RowCount() == 4, "Quick embedded switch duplicated or partially published its source");
+		workspace->SelectSecondarySource(current_id);
+		workspace->Video().Open("workspace.y4m");
+		wait([&] { auto const& state = workspace->Video().Snapshot(); return state.loaded && !state.opening && state.path == "workspace.y4m"; });
+		pump();
+		Require(workspace->SecondarySources().size() == 3 && std::ranges::none_of(workspace->SecondarySources(), [](auto const& source) { return source.kind == Kind::Embedded; }) &&
+					workspace->SelectedSecondarySource() == current_id && secondary.Document() == &document,
+				"Video retirement retained obsolete embedded descriptors or changed a valid current-script source");
+		auto const source_revision = secondary.Snapshot().source_revision;
+		workspace->SelectSecondarySource(embedded_id);
+		pump();
+		Require(secondary.Snapshot().source_revision == source_revision && secondary.Document() == &document && workspace->SelectedSecondarySource() == current_id,
+				"A retired source-menu identity initiated another load or selected a different entry");
+		retain_primary();
+		Require(errors.size() == 1 && dialogs->open_requests == requests && Clock::now() < deadline, "Source roster lost its error/picker inventory or deadline");
+		std::ofstream receipt("source-roster-summary.tsv");
+		receipt << "sources_retained\tactive_current\tprimary_revision\tprimary_undo\tprimary_redo\terrors_expected\tfile_pickers\n"
+				<< workspace->SecondarySources().size() << '\t' << (workspace->SelectedSecondarySource() == current_id) << '\t' << revision << '\t' << history_undo << '\t' << history_redo << "\t1\t" << requests << '\n';
+		receipt.flush();
+		Require(static_cast<bool>(receipt), "Could not retain source roster identity receipt");
+		Pass("SecondarySessionSourcesRetireEmbeddedWithAcceptedVideoIdentity");
+
+		auto const retained_count = workspace->SecondarySources().size();
+		std::string last_path;
+		for (int index = 0; index < 64; ++index) {
+			last_path = "roster-" + std::string(64, 'W') + "-" + std::to_string(index) + ".ass";
+			write(last_path.c_str(), "Long roster source Ω");
+			open(last_path.c_str(), "Long roster source Ω");
+		}
+		auto const last_id = workspace->SelectedSecondarySource();
+		auto const picker_count = dialogs->open_requests;
+		workspace->SelectSecondarySource(current_id);
+		pump();
+		Require(workspace->SelectedSecondarySource() == current_id && secondary.Document() == &document,
+				"Long roster setup did not retire the external watcher before its reread witness");
+		write(last_path.c_str(), "Long roster reread Ω");
+		Ui07Click(*window, video_menu, deadline);
+		Require(video_menu->GetSubMenuOpening(), "Long roster Video menu did not open");
+		aegisub::gacui::smoke::LeaveOwnedPopupParent(*window, *video_popup, deadline);
+		Ui07Click(*video_popup, secondary_menu, deadline, true, true);
+		Require(secondary_menu->GetSubMenuOpening(), "Long roster secondary menu did not open");
+		aegisub::gacui::smoke::LeaveOwnedPopupParent(*video_popup, *secondary_popup, deadline);
+		Ui07Click(*secondary_popup, sources_menu, deadline, true, true);
+		Require(sources_menu->GetSubMenuOpening(), "Long roster source menu did not open");
+		popup->ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(*popup, aegisub::gacui::smoke::RequireIsolatedKeyDesktop, deadline);
+		items.clear();
+		collect(popup);
+		Require(items.size() == retained_count + 64 && std::ranges::count_if(items, [](auto *item) { return item->GetSelected(); }) == 1,
+				"Long roster lost successful descriptors or its unique active source");
+		auto last_item = std::ranges::find_if(items, [&](auto *item) { return FromGac(item->GetText()).find(last_path) != std::string::npos; });
+		Require(last_item != items.end() && !(*last_item)->GetSelected(), "Long roster lost the inactive final source");
+		auto const long_handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
+		RECT popup_bounds{};
+		MONITORINFO monitor{};
+		monitor.cbSize = sizeof(monitor);
+		Require(GetWindowRect(long_handle, &popup_bounds) && GetMonitorInfoW(MonitorFromWindow(long_handle, MONITOR_DEFAULTTONEAREST), &monitor),
+				"Cannot obtain the actual owned source popup and monitor bounds");
+		std::ofstream viewport_receipt("source-roster-viewport.tsv");
+		viewport_receipt << "items\tleft\ttop\tright\tbottom\twork_left\twork_top\twork_right\twork_bottom\tdpi\n"
+						 << items.size() << '\t' << popup_bounds.left << '\t' << popup_bounds.top << '\t' << popup_bounds.right << '\t' << popup_bounds.bottom << '\t'
+						 << monitor.rcWork.left << '\t' << monitor.rcWork.top << '\t' << monitor.rcWork.right << '\t' << monitor.rcWork.bottom << '\t' << GetDpiForWindow(long_handle) << '\n'
+						 << std::flush;
+		Require(viewport_receipt && popup_bounds.left >= monitor.rcWork.left && popup_bounds.top >= monitor.rcWork.top &&
+					popup_bounds.right <= monitor.rcWork.right && popup_bounds.bottom <= monitor.rcWork.bottom,
+				"Session source popup exceeds its native monitor work area");
+		GuiScrollContainer *source_scroll = nullptr;
+		std::vector<GuiControl *> scroll_controls{popup};
+		while (!scroll_controls.empty()) {
+			auto *control = scroll_controls.back();
+			scroll_controls.pop_back();
+			if (auto *scroll = dynamic_cast<GuiScrollContainer *>(control)) {
+				Require(!source_scroll, "Source popup has ambiguous scroll ownership");
+				source_scroll = scroll;
+			}
+			for (vl::vint index = 0; index < control->GetChildrenCount(); ++index)
+				scroll_controls.push_back(control->GetChild(index));
+		}
+		Require(source_scroll, "Long source roster has no native scroll viewport");
+		aegisub::gacui::smoke::LeaveOwnedPopupParent(*secondary_popup, *popup, deadline);
+		Ui07Click(*popup, source_scroll, deadline, true, true);
+		aegisub::gacui::smoke::OwnedKeyIo menu_io(*popup);
+		auto const wheel_bounds = source_scroll->GetBoundsComposition()->GetGlobalBounds();
+		menu_io.Run(vl::WString(L"!MouseMove:") + vl::itow((wheel_bounds.x1 + wheel_bounds.x2) / 2) + L"," + vl::itow((wheel_bounds.y1 + wheel_bounds.y2) / 2));
+		menu_io.Run(L"!MouseWheelDown:256");
+		popup->ForceCalculateSizeImmediately();
+		Require(source_scroll->GetViewPosition().y > 0, "Native wheel did not move the source roster's owning viewport");
+		aegisub::gacui::smoke::CaptureWindow(*popup, "source-roster-long-scrolled.bmp");
+		Ui07Click(*popup, *last_item, deadline);
+		Ui07DrainClose(long_handle, deadline);
+		wait([&] { return !loader.IsLoading() && secondary.Document() && secondary.Document()->ActiveText() == "Long roster reread Ω"; });
+		Require(workspace->SelectedSecondarySource() == last_id && workspace->SecondarySources().size() == retained_count + 64 &&
+					dialogs->open_requests == picker_count && errors.size() == 1 && Clock::now() < deadline,
+				"Native long-roster selection cached content, opened another picker or changed identity/error inventory");
+		retain_primary();
+		Pass("SecondarySessionSourcesBoundLongRosterAndKeepLastEntryReachable");
 	}
 
 	void SecondarySourceWorkflowPreservesPrimary() {
@@ -6794,6 +7163,14 @@ class WorkspaceSmoke {
 	void RunScenes() {
 		try {
 			window->ForceCalculateSizeImmediately();
+			if (secondary_sources_only) {
+				SecondarySessionSources();
+				workspace.reset();
+				queue.Flush();
+				completed = true;
+				window->Close();
+				return;
+			}
 			CompiledWorkspaceLayout();
 			IndependentNativeSplitters();
 			MinimumWindowStatus();
@@ -6885,8 +7262,11 @@ class WorkspaceSmoke {
 		OPT_SET("Audio/Display/Skia/Enabled")->SetBool(true);
 		OPT_SET("Path/Automation/Autoload")->SetString("");
 		OPT_SET("Video/Script Resolution Mismatch")->SetInt(0);
-		PendingStartupRejectsCompetingInputsAndPreShowDestruction();
-		NativeFileDropOwnershipAndDelivery();
+		if (secondary_sources_only) OPT_SET("Video/Open Audio")->SetBool(false);
+		if (!secondary_sources_only) {
+			PendingStartupRejectsCompetingInputsAndPreShowDestruction();
+			NativeFileDropOwnershipAndDelivery();
+		}
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		// Use a deterministic test viewport for raster and splitter assertions,
 		// independently of the main application's startup size.
@@ -6912,13 +7292,22 @@ class WorkspaceSmoke {
 			}
 			return VideoProviderFactory::GetProviderWithPreferred(request.path, request.color_matrix, request.preferred_provider.value_or(""), runner, std::move(choices));
 		};
-		workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); }, aegisub::gacui::AudioSessionSourceFactory{}, aegisub::gacui::AudioSessionPlayerFactory{}, std::move(video_source));
+		workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& exception) { errors.push_back(Describe(exception)); }, aegisub::gacui::AudioSessionSourceFactory{}, IsolatedPlayerFactory(), std::move(video_source), aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, clipboard);
 		io = std::make_unique<aegisub::gacui::smoke::OwnedKeyIo>(*window);
 		startup_deadline = Clock::now() + std::chrono::seconds(10);
 		ScheduleStartupChecks();
 		GetApplication()->Run(window.get());
 		Require(failure.empty(), failure);
 		Require(completed, "The workspace window closed before its checks completed");
+		{
+			std::scoped_lock lock(player->mutex);
+			Require((secondary_sources_only ? player->created == 0 : player->created > 0) && player->created == player->destroyed && !player->wrong_thread, "Workspace audio substitution retained a player or crossed its worker boundary");
+			std::ofstream isolation("isolated-services.tsv");
+			isolation << "audio_players_created\taudio_players_destroyed\tsimulated_starts\tphysical_audio\tsystem_clipboard\n"
+					  << player->created << '\t' << player->destroyed << '\t' << player->starts.size() << "\t0\t0\n";
+			isolation.flush();
+			Require(static_cast<bool>(isolation), "Could not record isolated workspace services");
+		}
 		report << "STATUS passed\n"
 			   << std::flush;
 	}
@@ -6928,6 +7317,10 @@ class WorkspaceSmoke {
 
 void GuiMain() {
 	try {
+		vl::presentation::FakeClipboardService clipboard;
+		vl::presentation::GetNativeServiceSubstitution()->Substitute(&clipboard, false);
+		auto unsubstitute = agi::make_scope_exit([&] { vl::presentation::GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
+		Require(vl::presentation::GetCurrentController()->ClipboardService() == &clipboard, "Mandatory in-process workspace clipboard substitution was not installed");
 		WorkspaceSmoke smoke;
 		smoke.Run();
 	}

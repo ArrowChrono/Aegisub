@@ -13,6 +13,7 @@
       <Workflow><![CDATA[
         module recentmenu;
         using system::*;
+        using presentation::*;
 
         namespace aegisub
         {
@@ -26,6 +27,8 @@
                 prop Alt : string = "" {}
                 prop Enabled : bool = false {}
                 prop Checked : bool = false {}
+                prop MarkerForeground : Color = cast Color "#00000000" {}
+                prop MarkerDisabled : Color = cast Color "#00000000" {}
                 var action : (func () : void) = func() : void {};
 
                 new(label : string, alt : string, enabled : bool, execute : (func () : void))
@@ -50,8 +53,13 @@
       <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::RecentMenuItemTemplate">
         <ref.Parameter Name="ViewModel" Class="aegisub::gacui::generated::RecentMenuItem"/>
         <ControlTemplate MinSizeLimitation="LimitToElementAndChildren">
-          <MenuItemButton Text-bind="ViewModel.Label" Alt-bind="ViewModel.Alt" Enabled-bind="ViewModel.Enabled" Selected-bind="ViewModel.Checked" AutoSelection="false" ev.Clicked-eval="ViewModel.Execute();">
+          <MenuItemButton ref.Name="recentButton" Text-bind="ViewModel.Label" Alt-bind="ViewModel.Alt" Enabled-bind="ViewModel.Enabled" Selected-bind="ViewModel.Checked" AutoSelection="false" ev.Clicked-eval="ViewModel.Execute();">
             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+            <Bounds AlignmentToParent="left:4 top:0 right:-1 bottom:0" PreferredMinSize="x:20 y:0" MinSizeLimitation="NoLimit" TransparentToMouse="true" Visible-bind="recentButton.Selected">
+              <SolidLabel Text="✓" Font-bind="recentButton.DisplayFont" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <att.Color-bind><![CDATA[recentButton.VisuallyEnabled ? ViewModel.MarkerForeground : ViewModel.MarkerDisabled]]></att.Color-bind>
+              </SolidLabel>
+            </Bounds>
           </MenuItemButton>
         </ControlTemplate>
       </Instance>
@@ -115,12 +123,25 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
           var videoRecentItems : observe RecentMenuItem^[] = {};
           var subtitleRecentItems : observe RecentMenuItem^[] = {};
           var automationItems : observe RecentMenuItem^[] = {};
+          var secondarySourceItems : observe RecentMenuItem^[] = {};
+
+          func ClearSecondarySourceItems() : void { secondarySourceItems.Clear(); }
+          func AddSecondarySourceItem(label : string, enabled : bool, checked : bool, action : (func () : void)) : void
+          {
+            var item = new RecentMenuItem^(label, "", enabled, action);
+            item.Checked = checked;
+            item.MarkerForeground = MenuMarkerForeground;
+            item.MarkerDisabled = MenuMarkerDisabled;
+            secondarySourceItems.Add(item);
+          }
 
           func ClearAutomationItems() : void { automationItems.Clear(); }
           func AddAutomationItem(label : string, enabled : bool, checked : bool, action : (func () : void)) : void
           {
             var item = new RecentMenuItem^(label, "", enabled, action);
             item.Checked = checked;
+            item.MarkerForeground = MenuMarkerForeground;
+            item.MarkerDisabled = MenuMarkerDisabled;
             automationItems.Add(item);
           }
 
@@ -359,6 +380,18 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                 <att.Color-bind><![CDATA[mediaVideoSecondaryCurrent.VisuallyEnabled ? self.MenuMarkerForeground : self.MenuMarkerDisabled]]></att.Color-bind>
                               </SolidLabel>
                             </Bounds>
+                          </MenuItemButton>
+                          <MenuItemButton ref.Name="mediaVideoSecondarySources" Text-bind="self.Localize(&quot;Loaded Secondary Sources&quot;)" Alt="D" Enabled="false">
+                            <att.SubMenu-set>
+                              <MenuItemButton Text-bind="self.Localize(&quot;Empty&quot;)" Alt="" AutoSelection="false" Enabled="false" Visible-bind="self.secondarySourceItems.observe as _(_.Count == 0 on _.ItemChanged)"/>
+                              <ScrollContainer ref.Name="secondarySourceScroll" ExtendToFullWidth="true" ExtendToFullHeight="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" Visible-bind="self.secondarySourceItems.observe as _(_.Count != 0 on _.ItemChanged)">
+                                <att.BoundsComposition-set PreferredMinSize="x:400 y:240" MinSizeLimitation="NoLimit"/>
+                                <RepeatStack AlignmentToParent="left:0 top:0 right:0 bottom:-1" MinSizeLimitation="LimitToElementAndChildren" Direction="Vertical">
+                                  <att.ItemSource-eval>self.secondarySourceItems</att.ItemSource-eval>
+                                  <att.ItemTemplate>aegisub::gacui::generated::RecentMenuItemTemplate</att.ItemTemplate>
+                                </RepeatStack>
+                              </ScrollContainer>
+                            </att.SubMenu-set>
                           </MenuItemButton>
                           <MenuItemButton ref.Name="mediaVideoSecondaryReload" Text-bind="self.Localize(&quot;Reload Secondary Subtitles&quot;)" Alt="R" AutoSelection="false" Enabled="false"/>
                           <MenuItemButton ref.Name="mediaVideoSecondaryCancel" Text-bind="self.Localize(&quot;Cancel Secondary Subtitle Loading&quot;)" Alt="L" AutoSelection="false" Enabled="false"/>

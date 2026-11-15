@@ -25,6 +25,14 @@ class VideoWindow;
 class PlaybackController;
 class AboutDialog;
 
+struct WorkspaceRecentItem {
+	std::wstring label;
+	std::wstring alt;
+	bool enabled;
+	std::function<void()> execute;
+	bool checked = false;
+};
+
 struct SecondarySubtitleCommands {
 	std::function<void()> open_external;
 	std::function<void()> open_from_video;
@@ -38,13 +46,7 @@ struct SecondarySubtitleCommands {
 	std::function<bool()> following_current_script;
 	std::function<bool()> loading;
 	std::function<bool()> visibility_enabled;
-};
-
-struct WorkspaceRecentItem {
-	std::wstring label;
-	std::wstring alt;
-	bool enabled;
-	std::function<void()> execute;
+	std::function<std::vector<WorkspaceRecentItem>()> sources;
 };
 
 struct WorkspaceMenuView {
@@ -53,9 +55,11 @@ struct WorkspaceMenuView {
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> top_level;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> editor_items;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> media_items;
+	vl::presentation::controls::GuiToolstripButton *secondary_sources_menu = nullptr;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> recent_menus;
 	std::function<void(std::string const&, std::vector<WorkspaceRecentItem> const&)> set_recent_items;
 	std::function<void(std::string const&, bool)> set_recent_enabled;
+	std::function<void(std::vector<WorkspaceRecentItem> const&)> set_secondary_source_items;
 };
 
 // UI-only routing over the existing media adapters. The window owns the menu

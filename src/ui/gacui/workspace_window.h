@@ -20,6 +20,7 @@
 namespace aegisub::gacui {
 
 class WorkspaceMediaCommands;
+struct WorkspaceRecentItem;
 class PeriodicAutosave;
 class DiscordPresenceSession;
 class ExternalFileChanges;
@@ -32,6 +33,19 @@ class ResizeRepaint;
 class AlignToVideoDialog;
 struct AlignToVideoParameters;
 class AutomationParameterDialog;
+
+enum class SecondarySourceKind { CurrentScript,
+								 External,
+								 Embedded };
+
+struct SecondarySessionSource {
+	std::uint64_t id = 0;
+	SecondarySourceKind kind = SecondarySourceKind::External;
+	agi::fs::path path;
+	SecondarySubtitleSelection selection;
+	std::string track_label;
+	std::uint64_t video_generation = 0;
+};
 
 struct WorkspaceSeekEvent {
 	std::chrono::steady_clock::time_point timestamp;
@@ -77,7 +91,12 @@ class WorkspaceWindow {
 	std::shared_ptr<agi::FileDialogService> secondary_files;
 	std::shared_ptr<agi::BackgroundRunnerFactory> secondary_runners;
 	SecondarySubtitleSelection secondary_selection;
+	std::vector<SecondarySessionSource> secondary_sources;
+	std::uint64_t selected_secondary_source = 0;
+	std::uint64_t next_secondary_source_id = 1;
 	std::uint64_t secondary_visibility_revision = 0;
+	void RememberSecondarySource(SecondarySessionSource source);
+	std::vector<WorkspaceRecentItem> SecondarySourceMenuItems();
 	agi::fs::path secondary_embedded_video;
 	std::uint64_t secondary_embedded_generation = 0;
 	std::uint64_t secondary_intent = 0;
@@ -265,6 +284,10 @@ class WorkspaceWindow {
 	[[nodiscard]] std::vector<agi::fs::path> const& InputPaths() const { return input_paths; }
 	[[nodiscard]] SingleChoiceDialog *GetInputDestinationDialog() const { return input_destination.get(); }
 	[[nodiscard]] SecondarySubtitleView& SecondarySubtitles() const { return *secondary_subtitles; }
+	[[nodiscard]] std::vector<SecondarySessionSource> const& SecondarySources() const { return secondary_sources; }
+	[[nodiscard]] std::uint64_t SelectedSecondarySource() const { return selected_secondary_source; }
+	[[nodiscard]] SingleChoiceDialog *GetSecondaryChoiceDialog() const { return secondary_choice.get(); }
+	void SelectSecondarySource(std::uint64_t id);
 	WorkspaceWindow& operator=(WorkspaceWindow const&) = delete;
 	[[nodiscard]] std::string GetDiscordStatus() const;
 	void SetAutomaticSceneChangeEnabled(bool enabled);

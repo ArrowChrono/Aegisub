@@ -88,6 +88,8 @@ class WorkspaceMediaCommands::Impl final {
 	GuiToolstripButton *video_menu;
 	GuiToolstripButton *view_menu;
 	GuiToolstripButton *aspect_menu;
+	GuiToolstripButton *secondary_sources_menu;
+	std::function<void(std::vector<WorkspaceRecentItem> const&)> set_secondary_source_items;
 	std::map<std::string, GuiToolstripButton *, std::less<>> recent_menus;
 	std::function<void(std::string const&, std::vector<WorkspaceRecentItem> const&)> set_recent_items;
 	std::function<void(std::string const&, bool)> set_recent_enabled;
@@ -296,6 +298,8 @@ class WorkspaceMediaCommands::Impl final {
 				set_recent_enabled(type, RecentEnabled(type));
 		}
 		aspect_menu->SetEnabled(!blocked && video.CanSetAspectRatio());
+		if (secondary_sources_menu)
+			secondary_sources_menu->SetEnabled(!blocked && secondary_subtitles.ready && secondary_subtitles.ready() && secondary_subtitles.sources);
 		video.RefreshContextCommands();
 		if (automation_refresh)
 			automation_refresh();
@@ -330,6 +334,34 @@ class WorkspaceMediaCommands::Impl final {
 		audio_menu = menu_view.top_level.at("Audio");
 		view_menu = menu_view.top_level.at("View");
 		aspect_menu = menu_view.aspect_menu;
+		secondary_sources_menu = menu_view.secondary_sources_menu;
+		set_secondary_source_items = menu_view.set_secondary_source_items;
+		if (secondary_sources_menu) {
+			if (!set_secondary_source_items)
+				throw std::invalid_argument("The secondary source menu requires its item projection");
+			Listen(secondary_sources_menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+				RefreshMenus();
+				auto items = secondary_subtitles.sources ? secondary_subtitles.sources() : std::vector<WorkspaceRecentItem>{};
+				for (auto& item : items) {
+					item.execute = [this, action = std::move(item.execute)] {
+						if (CommandsBlocked() || !secondary_subtitles.ready || !secondary_subtitles.ready())
+							return;
+						auto on_error = this->report_error;
+						try {
+							this->video.FinishVisualInteraction();
+							action();
+						}
+						catch (...) {
+							if (on_error)
+								on_error(std::current_exception());
+							else
+								throw;
+						}
+					};
+				}
+				set_secondary_source_items(items);
+			});
+		}
 		Listen(aspect_menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
 		for (auto const& [type, menu] : recent_menus)
 			Listen(menu->BeforeSubMenuOpening, [this, type](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -593,6 +625,8 @@ class WorkspaceMediaCommands::Impl final {
 		automation_menu->SetSubMenuOpening(false);
 		view_menu->SetSubMenuOpening(false);
 		help_menu->SetSubMenuOpening(false);
+		if (set_secondary_source_items)
+			set_secondary_source_items({});
 		if (set_recent_items) {
 			for (auto const& [type, menu] : recent_menus)
 				set_recent_items(type, {});
