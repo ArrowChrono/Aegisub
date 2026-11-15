@@ -28,6 +28,7 @@ void StagedSubtitleWrite::Write(AssFile const& file, agi::fs::path const& destin
 	AssWriteOptions options;
 	options.write_project_garbage = true;
 	options.write_ui_state = write_ui_state;
+	options.write_secondary_subtitles_reference = write_ui_state;
 	options.write_extradata = true;
 	if (agi::fs::HasExtension(destination, "ass"))
 		WriteAssFileForCore(&file, path, agi::vfr::Framerate(), "UTF-8", options);

@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <filesystem>
 #include <iterator>
 #include <limits>
@@ -198,21 +199,64 @@ std::string StoreTimelinePath(agi::Path const& paths, agi::fs::path const& value
 	return agi::fs::PathToGenericString(resolved.is_absolute() ? paths.MakeRelative(resolved, "?script") : resolved);
 }
 
+SecondarySubtitleAssociation ParseSecondaryAssociation(ProjectProperties const& properties, agi::Path const& paths) {
+	auto invalid = [] { throw agi::InvalidInputException(_("Invalid secondary subtitle association metadata")); };
+	SecondarySubtitleAssociation association;
+	if (properties.secondary_subtitles_source.empty()) {
+		if (!properties.secondary_subtitles_track.empty() || !properties.secondary_subtitles_codec.empty() || !properties.secondary_subtitles_file_identity.empty())
+			invalid();
+		if (!properties.secondary_subtitles_file.empty()) {
+			association.kind = SecondarySubtitleAssociation::Kind::External;
+			association.path = ResolveTimelinePath(paths, properties.secondary_subtitles_file);
+		}
+		return association;
+	}
+	if (properties.secondary_subtitles_source == "external") {
+		if (properties.secondary_subtitles_file.empty())
+			invalid();
+		association.kind = SecondarySubtitleAssociation::Kind::External;
+		association.path = ResolveTimelinePath(paths, properties.secondary_subtitles_file);
+	}
+	else if (properties.secondary_subtitles_source == "embedded") {
+		if (properties.video_file.empty())
+			invalid();
+		association.kind = SecondarySubtitleAssociation::Kind::Embedded;
+	}
+	else
+		invalid();
+	auto const& track = properties.secondary_subtitles_track;
+	if (!track.empty() || association.kind == SecondarySubtitleAssociation::Kind::Embedded) {
+		std::uint64_t number = 0;
+		auto const [end, error] = std::from_chars(track.data(), track.data() + track.size(), number);
+		if (error != std::errc{} || end != track.data() + track.size() || number == 0 ||
+			properties.secondary_subtitles_codec.empty() || properties.secondary_subtitles_file_identity.empty())
+			invalid();
+		association.track_number = number;
+		association.codec_id = properties.secondary_subtitles_codec;
+		association.file_identity = properties.secondary_subtitles_file_identity;
+	}
+	else if (!properties.secondary_subtitles_codec.empty() || !properties.secondary_subtitles_file_identity.empty())
+		invalid();
+	return association;
+}
+
 struct ProjectReferencesUpdate {
 	ProjectProperties& properties;
 	std::string timecodes;
 	std::string keyframes;
 	std::string audio;
 	std::string video;
+	std::string secondary;
 	bool committed = false;
 
 	ProjectReferencesUpdate(ProjectProperties& properties, agi::Path const& paths, TimelineFileReferences const& references, MediaFileReferences const& media)
 		: properties(properties), timecodes(StoreTimelinePath(paths, references.timecodes)), keyframes(StoreTimelinePath(paths, references.keyframes)),
-		  audio(StoreTimelinePath(paths, media.audio)), video(StoreTimelinePath(paths, media.video)) {
+		  audio(StoreTimelinePath(paths, media.audio)), video(StoreTimelinePath(paths, media.video)), secondary(StoreTimelinePath(paths, media.secondary_subtitles)) {
 		properties.timecodes_file.swap(timecodes);
 		properties.keyframes_file.swap(keyframes);
 		properties.audio_file.swap(audio);
 		properties.video_file.swap(video);
+		properties.secondary_subtitles_file.swap(secondary);
 	}
 
 	~ProjectReferencesUpdate() {
@@ -221,6 +265,7 @@ struct ProjectReferencesUpdate {
 			properties.keyframes_file.swap(keyframes);
 			properties.audio_file.swap(audio);
 			properties.video_file.swap(video);
+			properties.secondary_subtitles_file.swap(secondary);
 		}
 	}
 };
@@ -1959,7 +2004,7 @@ MediaFileReferences SubtitleDocument::GetMediaFileReferences() const {
 	if (!file)
 		return {};
 	auto const paths = ScriptPaths(filename);
-	return {.audio = ResolveTimelinePath(paths, file->Properties.audio_file), .video = ResolveTimelinePath(paths, file->Properties.video_file)};
+	return {.audio = ResolveTimelinePath(paths, file->Properties.audio_file), .video = ResolveTimelinePath(paths, file->Properties.video_file), .secondary_subtitles = ResolveTimelinePath(paths, file->Properties.secondary_subtitles_file)};
 }
 
 void SubtitleDocument::SetMediaFileReferences(MediaFileReferences const& references) {
@@ -1967,6 +2012,44 @@ void SubtitleDocument::SetMediaFileReferences(MediaFileReferences const& referen
 		return;
 	ProjectReferencesUpdate update(file->Properties, ScriptPaths(filename), GetTimelineFileReferences(), references);
 	update.committed = true;
+}
+
+SecondarySubtitleAssociation SubtitleDocument::GetSecondarySubtitleAssociation() const {
+	return file ? ParseSecondaryAssociation(file->Properties, ScriptPaths(filename)) : SecondarySubtitleAssociation{};
+}
+
+void SubtitleDocument::SetSecondarySubtitleAssociation(SecondarySubtitleAssociation const& association) {
+	if (!file)
+		return;
+	auto const paths = ScriptPaths(filename);
+	ProjectProperties selection;
+	selection.video_file = file->Properties.video_file;
+	if (association.kind != SecondarySubtitleAssociation::Kind::External && !association.path.empty())
+		throw agi::InvalidInputException(_("Only external secondary subtitles may specify a separate file"));
+	switch (association.kind) {
+		case SecondarySubtitleAssociation::Kind::CurrentScript:
+			break;
+		case SecondarySubtitleAssociation::Kind::External:
+			selection.secondary_subtitles_source = "external";
+			selection.secondary_subtitles_file = StoreTimelinePath(paths, association.path);
+			break;
+		case SecondarySubtitleAssociation::Kind::Embedded:
+			selection.secondary_subtitles_source = "embedded";
+			break;
+		default:
+			throw agi::InvalidInputException(_("Invalid secondary subtitle source kind"));
+	}
+	if (association.track_number)
+		selection.secondary_subtitles_track = std::to_string(*association.track_number);
+	selection.secondary_subtitles_codec = association.codec_id;
+	selection.secondary_subtitles_file_identity = association.file_identity;
+	(void)ParseSecondaryAssociation(selection, paths);
+	auto& properties = file->Properties;
+	properties.secondary_subtitles_file.swap(selection.secondary_subtitles_file);
+	properties.secondary_subtitles_source.swap(selection.secondary_subtitles_source);
+	properties.secondary_subtitles_track.swap(selection.secondary_subtitles_track);
+	properties.secondary_subtitles_codec.swap(selection.secondary_subtitles_codec);
+	properties.secondary_subtitles_file_identity.swap(selection.secondary_subtitles_file_identity);
 }
 
 void SubtitleDocument::SetGridViewState(int scroll_position) {

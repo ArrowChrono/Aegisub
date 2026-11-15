@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)] [string] $Executable,
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
-    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'secondary-loader', 'visual-tools', 'motion-track', 'visual-edit-document', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
+    [ValidateSet('runtime', 'grid', 'editor', 'video', 'video-session', 'secondary-loader', 'secondary-persistence', 'visual-tools', 'motion-track', 'visual-edit-document', 'video-details', 'video-jump', 'color-picker', 'workspace', 'media-commands', 'media-workflow', 'media-seek', 'timing', 'audio', 'playback', 'waveform', 'document-ops', 'clipboard', 'paste-over', 'hotkey', 'progress', 'skia-audio', 'audio-content', 'skia-audio-window', 'font-picker', 'style-editor', 'style-manager')] [string] $Suite = 'runtime',
     [string] $FixtureDirectory,
     [switch] $CompatibilityPipeline,
     [ValidateSet('opengl', 'libplacebo')] [string] $VideoRenderer = 'opengl',
@@ -1164,6 +1164,12 @@ try {
         'PASS VideoSessionCloseReopenAndDestructionRejectOldProviderCallbacks',
         'PASS VideoSessionHonorsConsumerAcceptanceSeekBoundsAndReentrantClose',
         'PASS VideoWindowControlsOpenSelectProviderSeekAndCloseRealMedia',
+        'STATUS passed'
+    ) } elseif ($Suite -eq 'secondary-persistence') { @(
+        'PASS SecondaryAssociationMetadataPreservesPrimary',
+        'PASS SecondaryAssociationSaveAsRebasesAndRollsBack',
+        'PASS SecondaryAssociationUiOffOmitsReferences',
+        'PASS SecondaryAssociationEmbeddedAndLegacySelection',
         'STATUS passed'
     ) } elseif ($Suite -eq 'secondary-loader') { @(
         'PASS MatroskaSelectionAndReplay'

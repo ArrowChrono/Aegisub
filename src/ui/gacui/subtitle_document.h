@@ -142,6 +142,19 @@ enum class ColorSlot { Primary,
 struct MediaFileReferences {
 	agi::fs::path audio;
 	agi::fs::path video;
+	agi::fs::path secondary_subtitles;
+};
+
+struct SecondarySubtitleAssociation {
+	enum class Kind { CurrentScript,
+					  External,
+					  Embedded };
+	Kind kind = Kind::CurrentScript;
+	// Embedded selections use the associated video rather than a separate path.
+	agi::fs::path path;
+	std::optional<std::uint64_t> track_number;
+	std::string codec_id;
+	std::string file_identity;
 };
 
 struct TimelineFileReferences {
@@ -304,6 +317,10 @@ class SubtitleDocument {
 	[[nodiscard]] agi::fs::path const& Path() const { return filename; }
 	[[nodiscard]] MediaFileReferences GetMediaFileReferences() const;
 	void SetMediaFileReferences(MediaFileReferences const& references);
+	// Legacy file-only associations are external; malformed selections throw.
+	[[nodiscard]] SecondarySubtitleAssociation GetSecondarySubtitleAssociation() const;
+	// Metadata only: preserves history, dirty state and the primary selection.
+	void SetSecondarySubtitleAssociation(SecondarySubtitleAssociation const& association);
 	void SetVideoViewState(int position, int aspect_mode, double aspect_ratio, double zoom);
 	void SetGridViewState(int scroll_position);
 	[[nodiscard]] TimelineFileReferences GetTimelineFileReferences() const;
