@@ -2,11 +2,17 @@
 
 #include "../../src/ass_dialogue.h"
 #include "../../src/mkv_wrap_common.h"
+#include "../../src/mkv_wrap.h"
+#include "../../src/ui_services.h"
+
+#include <libaegisub/fs.h>
 
 #include <zlib.h>
 
 #include <array>
 #include <limits>
+#include <memory>
+#include <stop_token>
 #include <stdexcept>
 
 namespace {
@@ -43,6 +49,55 @@ std::string CompressZlib(std::string_view input) {
 	deflateEnd(&stream);
 	return output;
 }
+
+#if AEGISUB_MATROSKA_PARSING
+struct BitmapCancelState {
+	std::stop_source source;
+	int cancel_on_progress = 0;
+	int progress_calls = 0;
+};
+
+class BitmapCancelSink final : public agi::ProgressSink {
+	BitmapCancelState& state;
+
+	public:
+	explicit BitmapCancelSink(BitmapCancelState& state) : state(state) {}
+	void SetIndeterminate() override {}
+	void SetTitle(std::string const&) override {}
+	void SetMessage(std::string const&) override {}
+	void Log(std::string const&) override {}
+	bool IsCancelled() override { return false; }
+	void SetProgress(int64_t, int64_t) override {
+		if (++state.progress_calls == state.cancel_on_progress)
+			state.source.request_stop();
+	}
+};
+
+class BitmapCancelRunner final : public agi::BackgroundRunner {
+	std::shared_ptr<BitmapCancelState> state;
+
+	public:
+	explicit BitmapCancelRunner(std::shared_ptr<BitmapCancelState> state) : state(std::move(state)) {}
+	void Run(std::function<void(agi::ProgressSink *)> task) override {
+		BitmapCancelSink sink(*state);
+		task(&sink);
+	}
+};
+
+class BitmapCancelFactory final : public agi::BackgroundRunnerFactory {
+	std::shared_ptr<BitmapCancelState> state;
+
+	public:
+	explicit BitmapCancelFactory(std::shared_ptr<BitmapCancelState> state) : state(std::move(state)) {}
+	std::unique_ptr<agi::BackgroundRunner> Create(std::string const&, std::string const&) override {
+		return std::make_unique<BitmapCancelRunner>(state);
+	}
+};
+
+agi::fs::path BitmapCancelFixture() {
+	return agi::fs::PathFromString(AEGISUB_PROJECT_SOURCE_DIR) / "tests/fixtures/subtitle-intake/bitmap-cancel.mkv";
+}
+#endif
 }
 
 TEST(mkv_wrap_common, classify_supported_codecs) {
@@ -228,3 +283,58 @@ TEST(mkv_wrap_common, decode_content_encoded_data_rejects_unsupported_algorithms
 	EXPECT_FALSE(decoded.has_value());
 	EXPECT_EQ("unsupported content encoding algorithm", error);
 }
+
+TEST(matroska_bitmap_cancellation, pre_stopped_scan_does_not_open_the_input) {
+	agi::fs::path const missing = "data/parser-cancel-missing.mkv";
+	ASSERT_FALSE(agi::fs::FileExists(missing));
+	std::stop_source source;
+	source.request_stop();
+	EXPECT_THROW(MatroskaWrapper::ScanTracks(missing, source.get_token()), agi::UserCancelException);
+}
+
+TEST(matroska_bitmap_cancellation, pre_stopped_request_does_not_open_the_input) {
+	agi::fs::path const missing = "data/parser-cancel-missing.mkv";
+	ASSERT_FALSE(agi::fs::FileExists(missing));
+	std::stop_source source;
+	source.request_stop();
+	EXPECT_THROW(MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(missing, 1, {}, source.get_token()), agi::UserCancelException);
+}
+
+#if AEGISUB_MATROSKA_PARSING
+TEST(matroska_bitmap_cancellation, unstopped_request_returns_every_authored_packet) {
+	auto state = std::make_shared<BitmapCancelState>();
+	auto factory = std::make_shared<BitmapCancelFactory>(state);
+	auto stream = MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(BitmapCancelFixture(), 1, factory, state->source.get_token());
+	ASSERT_EQ(3u, stream.packets.size());
+	EXPECT_EQ("hdmv-pgs", stream.codec_id);
+	for (size_t index = 0; index < 3; ++index) {
+		EXPECT_EQ(static_cast<int64_t>(index) * 1000000000, stream.packets[index].pts_ns);
+		EXPECT_EQ(82u, stream.packets[index].payload.size());
+	}
+	EXPECT_EQ(4, state->progress_calls);
+}
+
+TEST(matroska_bitmap_cancellation, token_requested_after_first_packet_aborts_inside_extraction) {
+	auto state = std::make_shared<BitmapCancelState>();
+	state->cancel_on_progress = 2;
+	auto factory = std::make_shared<BitmapCancelFactory>(state);
+	EXPECT_THROW(MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(BitmapCancelFixture(), 1, factory, state->source.get_token()), agi::UserCancelException);
+	EXPECT_EQ(2, state->progress_calls);
+	EXPECT_TRUE(state->source.stop_requested());
+}
+
+TEST(matroska_bitmap_cancellation, token_requested_after_final_packet_prevents_success_publication) {
+	auto state = std::make_shared<BitmapCancelState>();
+	state->cancel_on_progress = 4;
+	auto factory = std::make_shared<BitmapCancelFactory>(state);
+	EXPECT_THROW(MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(BitmapCancelFixture(), 1, factory, state->source.get_token()), agi::UserCancelException);
+	EXPECT_EQ(4, state->progress_calls);
+	EXPECT_TRUE(state->source.stop_requested());
+}
+
+TEST(matroska_bitmap_cancellation, invalid_track_keeps_its_original_error_without_cancellation) {
+	EXPECT_THROW(MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(BitmapCancelFixture(), 99), MatroskaException);
+	auto const malformed = agi::fs::PathFromString(AEGISUB_PROJECT_SOURCE_DIR) / "tests/fixtures/subtitle-intake/corrupt.mks";
+	EXPECT_THROW(MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(malformed, 1), MatroskaException);
+}
+#endif

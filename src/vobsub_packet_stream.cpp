@@ -255,7 +255,7 @@ void ParseTimestamp(std::string_view value, int64_t delay_ms, VobSubTrackInfo& t
 	track.packets.emplace_back(packet);
 }
 
-VobSubIndexInfo ParseIndexInternal(std::string_view data) {
+VobSubIndexInfo ParseIndexInternal(std::string_view data, std::stop_token const& stop) {
 	VobSubIndexInfo result;
 	std::vector<std::string> private_lines;
 	std::vector<int64_t> delays(static_cast<size_t>(kMaxTrackIndex) + 1, 0);
@@ -267,7 +267,18 @@ VobSubIndexInfo ParseIndexInternal(std::string_view data) {
 	bool first_line = true;
 
 	for (size_t offset = 0; offset <= data.size();) {
-		auto const line_end = data.find('\n', offset);
+		secondary_subtitle_packet_io::CheckCancelled(stop);
+		size_t line_end = std::string_view::npos;
+		for (size_t scan = offset; scan < data.size();) {
+			secondary_subtitle_packet_io::CheckCancelled(stop);
+			auto const chunk = data.substr(scan, 65536);
+			auto const found = chunk.find('\n');
+			if (found != std::string_view::npos) {
+				line_end = scan + found;
+				break;
+			}
+			scan += chunk.size();
+		}
 		auto line = data.substr(offset, line_end == std::string_view::npos ? data.size() - offset : line_end - offset);
 		if (first_line) {
 			first_line = false;
@@ -370,6 +381,7 @@ VobSubIndexInfo ParseIndexInternal(std::string_view data) {
 		offset = line_end + 1;
 	}
 
+	secondary_subtitle_packet_io::CheckCancelled(stop);
 	if (first_line)
 		Fail("Empty VobSub index file.");
 	if (result.tracks.empty())
@@ -377,6 +389,7 @@ VobSubIndexInfo ParseIndexInternal(std::string_view data) {
 
 	if (!private_lines.empty()) {
 		for (size_t i = 0; i < private_lines.size(); ++i) {
+			secondary_subtitle_packet_io::CheckCancelled(stop);
 			if (i)
 				result.codec_private.push_back('\n');
 			result.codec_private += private_lines[i];
@@ -391,6 +404,7 @@ VobSubIndexInfo ParseIndexInternal(std::string_view data) {
 	result.default_track_index = default_index;
 	for (auto& track : result.tracks)
 		track.is_default = track.index == default_index;
+	secondary_subtitle_packet_io::CheckCancelled(stop);
 	return result;
 }
 
@@ -401,10 +415,13 @@ bool IsStartCodeAt(std::string_view data, size_t offset) {
 		&& static_cast<Byte>(data[offset + 2]) == 1;
 }
 
-size_t FindStartCode(std::string_view data, size_t offset) {
-	for (size_t i = offset; i + 4 <= data.size(); ++i) {
-		if (IsStartCodeAt(data, i))
-			return i;
+size_t FindStartCode(std::string_view data, size_t offset, std::stop_token const& stop) {
+	for (size_t i = offset; i < data.size() && data.size() - i >= 4;) {
+		secondary_subtitle_packet_io::CheckCancelled(stop);
+		auto const end = i + std::min(data.size() - i - 3, size_t{65536});
+		for (; i < end; ++i)
+			if (IsStartCodeAt(data, i))
+				return i;
 	}
 	return std::string_view::npos;
 }
@@ -491,7 +508,7 @@ PrivatePesPayload ParsePrivatePes(std::string_view data, size_t offset, size_t e
 	return {static_cast<Byte>(data[cursor]), cursor + 1, end};
 }
 
-std::string ExtractSpu(std::string_view sub_data, uint64_t filepos, int track_index) {
+std::string ExtractSpu(std::string_view sub_data, uint64_t filepos, int track_index, std::stop_token const& stop) {
 	if (filepos > static_cast<uint64_t>(sub_data.size()))
 		Fail("VobSub file position is outside the SUB file.");
 	if (filepos == static_cast<uint64_t>(sub_data.size()))
@@ -507,10 +524,11 @@ std::string ExtractSpu(std::string_view sub_data, uint64_t filepos, int track_in
 	bool found_substream = false;
 
 	for (;;) {
+		secondary_subtitle_packet_io::CheckCancelled(stop);
 		if (position >= sub_data.size())
 			break;
 		if (!IsStartCodeAt(sub_data, position)) {
-			auto const next = FindStartCode(sub_data, position);
+			auto const next = FindStartCode(sub_data, position, stop);
 			if (next == std::string_view::npos)
 				break;
 			position = next;
@@ -583,19 +601,20 @@ agi::fs::path GetVobSubCompanionPath(agi::fs::path const& index_path, bool upper
 	return companion;
 }
 
-VobSubIndexInfo ParseVobSubIndex(std::string_view data) {
-	return ParseIndexInternal(data);
+VobSubIndexInfo ParseVobSubIndex(std::string_view data, std::stop_token const& stop) {
+	return ParseIndexInternal(data, stop);
 }
 
-VobSubIndexInfo ReadVobSubIndex(agi::fs::path const& filename) {
-	return ParseVobSubIndex(secondary_subtitle_packet_io::ReadFile(filename));
+VobSubIndexInfo ReadVobSubIndex(agi::fs::path const& filename, std::stop_token const& stop) {
+	return ParseVobSubIndex(secondary_subtitle_packet_io::ReadFile(filename, stop), stop);
 }
 
 SecondarySubtitlePacketStream ParseVobSubPacketStream(
 	std::string_view idx_data,
 	std::string_view sub_data,
-	int track_index) {
-	auto index = ParseVobSubIndex(idx_data);
+	int track_index,
+	std::stop_token const& stop) {
+	auto index = ParseVobSubIndex(idx_data, stop);
 	if (track_index < 0)
 		track_index = index.default_track_index;
 	auto const track_number = FindTrack(index.tracks, track_index);
@@ -610,11 +629,13 @@ SecondarySubtitlePacketStream ParseVobSubPacketStream(
 	stream.fallback_canvas_height = index.fallback_canvas_height;
 	stream.packets.reserve(track.packets.size());
 	for (auto const& entry : track.packets) {
+		secondary_subtitle_packet_io::CheckCancelled(stop);
 		SecondarySubtitlePacket packet;
 		packet.pts_ns = entry.pts_ns;
-		packet.payload = ExtractSpu(sub_data, entry.filepos, track.index);
+		packet.payload = ExtractSpu(sub_data, entry.filepos, track.index, stop);
 		stream.packets.emplace_back(std::move(packet));
 	}
+	secondary_subtitle_packet_io::CheckCancelled(stop);
 	if (stream.packets.empty())
 		Fail("Selected VobSub language track contains no timestamped packets.");
 	return stream;
@@ -622,14 +643,15 @@ SecondarySubtitlePacketStream ParseVobSubPacketStream(
 
 SecondarySubtitlePacketStream ReadVobSubPacketStream(
 	agi::fs::path const& filename,
-	int track_index) {
-	auto const idx_data = secondary_subtitle_packet_io::ReadFile(filename);
+	int track_index,
+	std::stop_token const& stop) {
+	auto const idx_data = secondary_subtitle_packet_io::ReadFile(filename, stop);
 	auto sub_path = GetVobSubCompanionPath(filename);
 	if (!agi::fs::FileExists(sub_path)) {
 		auto upper_case = GetVobSubCompanionPath(filename, true);
 		if (agi::fs::FileExists(upper_case))
 			sub_path = std::move(upper_case);
 	}
-	auto const sub_data = secondary_subtitle_packet_io::ReadFile(sub_path);
-	return ParseVobSubPacketStream(idx_data, sub_data, track_index);
+	auto const sub_data = secondary_subtitle_packet_io::ReadFile(sub_path, stop);
+	return ParseVobSubPacketStream(idx_data, sub_data, track_index, stop);
 }

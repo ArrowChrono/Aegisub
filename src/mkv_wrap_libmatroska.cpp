@@ -5,6 +5,7 @@
 #include "ass_parser.h"
 #include "mkv_wrap_common.h"
 #include "options.h"
+#include "secondary_subtitle_packet_io.h"
 #include "track_choice.h"
 #include "translation_service.h"
 #include "transient_font_set.h"
@@ -40,6 +41,7 @@
 #include <mutex>
 #include <optional>
 #include <sstream>
+#include <stop_token>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -87,6 +89,7 @@ Cursor continue_after_nested(EbmlStream &stream, libebml::EbmlSemanticContext co
 class PathIOCallback final : public libebml::IOCallback {
 	FILE *file = nullptr;
 	uint64_t current_position = 0;
+	std::stop_token stop;
 
 #ifdef _WIN32
 	static int seek_file(FILE *file, int64_t offset, libebml::seek_mode mode) {
@@ -107,7 +110,8 @@ class PathIOCallback final : public libebml::IOCallback {
 #endif
 
 public:
-	explicit PathIOCallback(agi::fs::path const& filename) {
+	explicit PathIOCallback(agi::fs::path const& filename, std::stop_token token = {}) : stop(std::move(token)) {
+		secondary_subtitle_packet_io::CheckCancelled(stop);
 		auto const *mode_text = "rb";
 #ifdef _WIN32
 		file = _wfopen(filename.c_str(), L"rb");
@@ -128,12 +132,23 @@ public:
 	}
 
 	uint32 read(void *buffer, size_t size) override {
-		auto const result = fread(buffer, 1, size, file);
-		current_position += result;
-		return static_cast<uint32>(result);
+		secondary_subtitle_packet_io::CheckCancelled(stop);
+		size_t total = 0;
+		while (total < size) {
+			secondary_subtitle_packet_io::CheckCancelled(stop);
+			auto const chunk = std::min(size - total, size_t{65536});
+			auto const count = fread(static_cast<unsigned char *>(buffer) + total, 1, chunk, file);
+			current_position += count;
+			total += count;
+			secondary_subtitle_packet_io::CheckCancelled(stop);
+			if (count != chunk)
+				break;
+		}
+		return static_cast<uint32>(total);
 	}
 
 	void setFilePointer(int64 offset, libebml::seek_mode mode = libebml::seek_beginning) override {
+		secondary_subtitle_packet_io::CheckCancelled(stop);
 		if (seek_file(file, offset, mode) != 0) {
 			std::ostringstream msg;
 			msg << "Failed to seek MKV file handle to offset " << offset << " in mode " << mode;
@@ -234,6 +249,11 @@ void throw_if_cancelled(agi::ProgressSink *ps) {
 		throw agi::UserCancelException("Cancelled by user");
 }
 
+void throw_if_cancelled(agi::ProgressSink *ps, std::stop_token const& stop) {
+	secondary_subtitle_packet_io::CheckCancelled(stop);
+	throw_if_cancelled(ps);
+}
+
 char const* describe_content_encoding_algorithm(MkvContentEncodingAlgorithm algorithm) {
 	switch (algorithm) {
 	case MkvContentEncodingAlgorithm::Zlib:
@@ -318,7 +338,7 @@ void append_block_lines(MkvTrackInfo const& track, RawBlockPayload const& raw_bl
 	}
 }
 
-void append_block_packets(MkvTrackInfo const& track, RawBlockPayload const& raw_block, bool have_duration, uint64_t duration_units, uint64_t segment_timecode_scale, std::vector<SecondarySubtitlePacket>& packets) {
+void append_block_packets(MkvTrackInfo const& track, RawBlockPayload const& raw_block, bool have_duration, uint64_t duration_units, uint64_t segment_timecode_scale, std::vector<SecondarySubtitlePacket>& packets, std::stop_token const& stop) {
 	if (raw_block.packets.empty())
 		return;
 
@@ -336,6 +356,7 @@ void append_block_packets(MkvTrackInfo const& track, RawBlockPayload const& raw_
 		per_frame_duration = block_duration / frame_count;
 
 	for (size_t index = 0; index < frame_count; ++index) {
+		secondary_subtitle_packet_io::CheckCancelled(stop);
 		SecondarySubtitlePacket packet;
 		packet.pts_ns = pts_ns > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())
 			? std::numeric_limits<int64_t>::max()
@@ -351,7 +372,7 @@ void append_block_packets(MkvTrackInfo const& track, RawBlockPayload const& raw_
 	}
 }
 
-std::optional<RawBlockPayload> read_selected_block(EbmlStream &stream, libmatroska::KaxInternalBlock &block, libmatroska::KaxCluster &cluster, MkvTrackInfo const& track) {
+std::optional<RawBlockPayload> read_selected_block(EbmlStream& stream, libmatroska::KaxInternalBlock& block, libmatroska::KaxCluster& cluster, MkvTrackInfo const& track, std::stop_token const& stop = {}) {
 	auto const data_start = block.GetElementPosition() + block.HeadSize();
 
 	block.SetParent(cluster);
@@ -372,6 +393,7 @@ std::optional<RawBlockPayload> read_selected_block(EbmlStream &stream, libmatros
 	payload.start_ns = scale_track_time_ns(block.GlobalTimecode(), track.timecode_scale);
 	payload.packets.reserve(block.NumberFrames());
 	for (unsigned int i = 0; i < block.NumberFrames(); ++i) {
+		secondary_subtitle_packet_io::CheckCancelled(stop);
 		auto &buffer = block.GetBuffer(i);
 		std::string decoded_error;
 		auto decoded = DecodeMkvContentEncodedData(
@@ -379,6 +401,7 @@ std::optional<RawBlockPayload> read_selected_block(EbmlStream &stream, libmatros
 			track.content_encodings,
 			MkvContentEncodingTarget::Block,
 			&decoded_error);
+		secondary_subtitle_packet_io::CheckCancelled(stop);
 		if (!decoded) {
 			throw MatroskaException(agi::format(
 				"Failed to decode MKV subtitle block for track %u: %s",
@@ -744,8 +767,8 @@ Cursor parse_info(EbmlStream &stream, EbmlElement &info_element, MkvTrackScanRes
 	return cursor;
 }
 
-MkvTrackScanResult scan_tracks(agi::fs::path const& filename) {
-	PathIOCallback input(filename);
+MkvTrackScanResult scan_tracks(agi::fs::path const& filename, std::stop_token const& stop = {}) {
+	PathIOCallback input(filename, stop);
 	EbmlStream stream(input);
 	auto segment = open_segment(stream);
 	if (!segment)
@@ -771,6 +794,7 @@ MkvTrackScanResult scan_tracks(agi::fs::path const& filename) {
 		}
 	}
 
+	secondary_subtitle_packet_io::CheckCancelled(stop);
 	return result;
 }
 
@@ -993,7 +1017,7 @@ Cursor parse_block_group(EbmlStream &stream, EbmlElement &group_element, libmatr
 	return cursor;
 }
 
-Cursor parse_packet_block_group(EbmlStream &stream, EbmlElement &group_element, libmatroska::KaxCluster &cluster, MkvTrackInfo const& track, uint64_t segment_timecode_scale, std::vector<SecondarySubtitlePacket>& packets) {
+Cursor parse_packet_block_group(EbmlStream& stream, EbmlElement& group_element, libmatroska::KaxCluster& cluster, MkvTrackInfo const& track, uint64_t segment_timecode_scale, std::vector<SecondarySubtitlePacket>& packets, std::stop_token const& stop) {
 	auto const& group_context = EBML_CONTEXT(&group_element);
 	auto cursor = next_child(stream, group_context);
 	std::optional<RawBlockPayload> raw_block;
@@ -1001,6 +1025,7 @@ Cursor parse_packet_block_group(EbmlStream &stream, EbmlElement &group_element, 
 	bool have_duration = false;
 
 	while (cursor.element && cursor.upper <= 0) {
+		secondary_subtitle_packet_io::CheckCancelled(stop);
 		if (EbmlId(*cursor.element) == EBML_ID(libmatroska::KaxBlockDuration)) {
 			auto &duration = *static_cast<libmatroska::KaxBlockDuration*>(cursor.element.get());
 			duration.ReadData(stream.I_O());
@@ -1009,7 +1034,7 @@ Cursor parse_packet_block_group(EbmlStream &stream, EbmlElement &group_element, 
 		}
 		else if (EbmlId(*cursor.element) == EBML_ID(libmatroska::KaxBlock)) {
 			auto &block = *static_cast<libmatroska::KaxBlock*>(cursor.element.get());
-			raw_block = read_selected_block(stream, block, cluster, track);
+			raw_block = read_selected_block(stream, block, cluster, track, stop);
 		}
 		else {
 			cursor.element->SkipData(stream, EBML_CONTEXT(cursor.element.get()));
@@ -1018,7 +1043,7 @@ Cursor parse_packet_block_group(EbmlStream &stream, EbmlElement &group_element, 
 	}
 
 	if (raw_block)
-		append_block_packets(track, *raw_block, have_duration, duration_units, segment_timecode_scale, packets);
+		append_block_packets(track, *raw_block, have_duration, duration_units, segment_timecode_scale, packets, stop);
 	return cursor;
 }
 
@@ -1095,8 +1120,8 @@ void import_track(agi::fs::path const& filename, MkvTrackInfo const& track, uint
 	}
 }
 
-void import_packet_track(agi::fs::path const& filename, MkvTrackInfo const& track, uint64_t segment_timecode_scale, agi::ProgressSink *ps, std::vector<SecondarySubtitlePacket>& packets) {
-	PathIOCallback input(filename);
+void import_packet_track(agi::fs::path const& filename, MkvTrackInfo const& track, uint64_t segment_timecode_scale, agi::ProgressSink *ps, std::stop_token const& stop, std::vector<SecondarySubtitlePacket>& packets) {
+	PathIOCallback input(filename, stop);
 	EbmlStream stream(input);
 	auto segment = open_segment(stream);
 	if (!segment)
@@ -1107,7 +1132,7 @@ void import_packet_track(agi::fs::path const& filename, MkvTrackInfo const& trac
 	auto cursor = next_child(stream, segment_context);
 
 	while (cursor.element && cursor.upper <= 0) {
-		throw_if_cancelled(ps);
+		throw_if_cancelled(ps, stop);
 		if (EbmlId(*cursor.element) == EBML_ID(libmatroska::KaxCluster)) {
 			auto &cluster = *static_cast<libmatroska::KaxCluster*>(cursor.element.get());
 			auto const& cluster_context = EBML_CONTEXT(cursor.element.get());
@@ -1115,7 +1140,7 @@ void import_packet_track(agi::fs::path const& filename, MkvTrackInfo const& trac
 			bool cluster_initialized = false;
 
 			while (child.element && child.upper <= 0) {
-				throw_if_cancelled(ps);
+				throw_if_cancelled(ps, stop);
 				if (EbmlId(*child.element) == EBML_ID(libmatroska::KaxClusterTimecode)) {
 					auto &timestamp = *static_cast<libmatroska::KaxClusterTimecode*>(child.element.get());
 					timestamp.ReadData(stream.I_O());
@@ -1125,7 +1150,7 @@ void import_packet_track(agi::fs::path const& filename, MkvTrackInfo const& trac
 				}
 				else if (EbmlId(*child.element) == EBML_ID(libmatroska::KaxBlockGroup)) {
 					if (cluster_initialized)
-						child = continue_after_nested(stream, cluster_context, parse_packet_block_group(stream, *child.element, cluster, track, segment_timecode_scale, packets));
+						child = continue_after_nested(stream, cluster_context, parse_packet_block_group(stream, *child.element, cluster, track, segment_timecode_scale, packets, stop));
 					else {
 						child.element->SkipData(stream, EBML_CONTEXT(child.element.get()));
 						child = next_child(stream, cluster_context);
@@ -1134,9 +1159,9 @@ void import_packet_track(agi::fs::path const& filename, MkvTrackInfo const& trac
 				else if (EbmlId(*child.element) == EBML_ID(libmatroska::KaxSimpleBlock)) {
 					if (cluster_initialized) {
 						auto &block = *static_cast<libmatroska::KaxSimpleBlock*>(child.element.get());
-						auto raw_block = read_selected_block(stream, block, cluster, track);
+						auto raw_block = read_selected_block(stream, block, cluster, track, stop);
 						if (raw_block)
-							append_block_packets(track, *raw_block, false, 0, segment_timecode_scale, packets);
+							append_block_packets(track, *raw_block, false, 0, segment_timecode_scale, packets, stop);
 						child = next_child(stream, cluster_context);
 					}
 					else {
@@ -1212,9 +1237,9 @@ void load_text_track(agi::fs::path const& filename, MkvTrackInfo const& track, u
 }
 }
 
-MkvTrackScanResult MatroskaWrapper::ScanTracks(agi::fs::path const& filename) {
+MkvTrackScanResult MatroskaWrapper::ScanTracks(agi::fs::path const& filename, std::stop_token const& stop) {
 	LogMkvParserBackendOnce();
-	return scan_tracks(filename);
+	return scan_tracks(filename, stop);
 }
 
 std::optional<MkvAudioTimeline> MatroskaWrapper::GetOpusAudioTimeline(agi::fs::path const& filename, int audio_ordinal, int audio_count) {
@@ -1253,9 +1278,10 @@ void MatroskaWrapper::GetTextSubtitlesForTrack(agi::fs::path const& filename, ui
 	load_text_track(filename, *track, scan.segment_timecode_scale, target, std::move(background_runner_factory), utf8_initial_file);
 }
 
-SecondarySubtitlePacketStream MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(agi::fs::path const& filename, uint64_t track_number, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) {
+SecondarySubtitlePacketStream MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(agi::fs::path const& filename, uint64_t track_number, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory, std::stop_token const& stop) {
+	secondary_subtitle_packet_io::CheckCancelled(stop);
 	LogMkvParserBackendOnce();
-	auto scan = scan_tracks(filename);
+	auto scan = scan_tracks(filename, stop);
 	auto track = std::find_if(scan.tracks.begin(), scan.tracks.end(), [&](MkvTrackInfo const& value) {
 		return value.track_number == track_number && IsDecodableMkvBitmapSubtitleTrack(value);
 	});
@@ -1269,6 +1295,7 @@ SecondarySubtitlePacketStream MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(
 	stream.codec_id = codec_id;
 	std::string decoded_error;
 	auto codec_private = DecodeMkvContentEncodedData(track->codec_private, track->content_encodings, MkvContentEncodingTarget::Private, &decoded_error);
+	secondary_subtitle_packet_io::CheckCancelled(stop);
 	if (!codec_private)
 		throw MatroskaException("Failed to decode Matroska subtitle CodecPrivate: " + decoded_error);
 	stream.codec_private = std::move(*codec_private);
@@ -1278,13 +1305,14 @@ SecondarySubtitlePacketStream MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(
 	auto runner = runner_factory->Create(_("Parsing Matroska"), _("Reading bitmap subtitles from Matroska file."));
 	runner->Run([&](agi::ProgressSink *ps) {
 		try {
-			import_packet_track(filename, *track, scan.segment_timecode_scale, ps, stream.packets);
+			import_packet_track(filename, *track, scan.segment_timecode_scale, ps, stop, stream.packets);
 		}
 		catch (agi::UserCancelException const&) { throw; }
 		catch (agi::Exception const& e) { error = e.GetMessage(); ps->Log(error); }
 		catch (std::exception const& e) { error = e.what(); ps->Log(error); }
 		catch (...) { error = "Unknown Matroska packet extraction error."; ps->Log(error); }
 	});
+	secondary_subtitle_packet_io::CheckCancelled(stop);
 	if (!error.empty())
 		throw MatroskaException(error);
 	if (stream.packets.empty())

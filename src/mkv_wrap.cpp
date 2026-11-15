@@ -300,7 +300,9 @@ void MatroskaWrapper::GetSubtitles(agi::fs::path const& filename, AssFile *targe
 	runner->Run([&](agi::ProgressSink *ps) { read_subtitles(ps, file, &input, srt, totalTime, &parser); });
 }
 
-MkvTrackScanResult MatroskaWrapper::ScanTracks(agi::fs::path const&) {
+MkvTrackScanResult MatroskaWrapper::ScanTracks(agi::fs::path const&, std::stop_token const& stop) {
+	if (stop.stop_requested())
+		throw agi::UserCancelException("Cancelled by user");
 	LogMkvParserBackendOnce();
 	throw MatroskaException("Track scanning is unavailable with the legacy Matroska parser backend.");
 }
@@ -331,7 +333,9 @@ void MatroskaWrapper::GetTextSubtitlesForTrack(agi::fs::path const&, uint64_t, A
 	throw MatroskaException("Track-specific subtitle loading is unavailable with the legacy Matroska parser backend.");
 }
 
-SecondarySubtitlePacketStream MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(agi::fs::path const&, uint64_t, std::shared_ptr<agi::BackgroundRunnerFactory>) {
+SecondarySubtitlePacketStream MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(agi::fs::path const&, uint64_t, std::shared_ptr<agi::BackgroundRunnerFactory>, std::stop_token const& stop) {
+	if (stop.stop_requested())
+		throw agi::UserCancelException("Cancelled by user");
 	LogMkvParserBackendOnce();
 	throw MatroskaException("Bitmap subtitle extraction is unavailable with the legacy Matroska parser backend.");
 }

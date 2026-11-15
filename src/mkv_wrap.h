@@ -26,6 +26,7 @@
 #include "secondary_subtitle_packet_stream.h"
 
 #include <memory>
+#include <stop_token>
 #include <string>
 
 DEFINE_EXCEPTION(MatroskaException, agi::Exception);
@@ -38,8 +39,9 @@ class MatroskaWrapper {
 public:
 	/// Check if the file is a matroska file with at least one subtitle track
 	static bool HasSubtitles(agi::fs::path const& filename);
-	/// Scan all tracks in a Matroska file and return their metadata
-	static MkvTrackScanResult ScanTracks(agi::fs::path const& filename);
+	/// Scan all tracks in a Matroska file and return their metadata.
+	/// A stop request is checked before opening and at bounded read boundaries.
+	static MkvTrackScanResult ScanTracks(agi::fs::path const& filename, std::stop_token const& stop = {});
 	/// Read exact container origins for a selected Opus audio track with video.
 #if AEGISUB_MATROSKA_PARSING
 	static std::optional<MkvAudioTimeline> GetOpusAudioTimeline(agi::fs::path const& filename, int audio_ordinal, int audio_count = -1);
@@ -59,5 +61,7 @@ public:
 	/// Load one already-selected text subtitle track.
 	static void GetTextSubtitlesForTrack(agi::fs::path const& filename, uint64_t track_number, AssFile *target, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {}, AssFile const *utf8_initial_file = nullptr);
 	/// Extract one already-selected bitmap track as normalized packets.
-	static SecondarySubtitlePacketStream GetBitmapSubtitlePacketsForTrack(agi::fs::path const& filename, uint64_t track_number, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {});
+	/// @param stop checked at cluster/block boundaries in addition to the
+	///        progress sink, so cancellation works without a wired runner.
+	static SecondarySubtitlePacketStream GetBitmapSubtitlePacketsForTrack(agi::fs::path const& filename, uint64_t track_number, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {}, std::stop_token const& stop = {});
 };

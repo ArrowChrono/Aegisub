@@ -6,6 +6,7 @@
 #include <libaegisub/fs_fwd.h>
 
 #include <cstdint>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,8 +40,8 @@ struct VobSubIndexInfo {
 bool IsVobSubIndexPath(agi::fs::path const& path);
 agi::fs::path GetVobSubCompanionPath(agi::fs::path const& index_path, bool uppercase_extension = false);
 
-VobSubIndexInfo ParseVobSubIndex(std::string_view data);
-VobSubIndexInfo ReadVobSubIndex(agi::fs::path const& filename);
+VobSubIndexInfo ParseVobSubIndex(std::string_view data, std::stop_token const& stop = {});
+VobSubIndexInfo ReadVobSubIndex(agi::fs::path const& filename, std::stop_token const& stop = {});
 
 /// Parse an IDX and its companion SUB data and return one complete-SPU packet
 /// stream for the requested language index. A negative index selects the IDX
@@ -48,8 +49,10 @@ VobSubIndexInfo ReadVobSubIndex(agi::fs::path const& filename);
 SecondarySubtitlePacketStream ParseVobSubPacketStream(
 	std::string_view idx_data,
 	std::string_view sub_data,
-	int track_index = -1);
+	int track_index = -1,
+	std::stop_token const& stop = {});
 
 SecondarySubtitlePacketStream ReadVobSubPacketStream(
 	agi::fs::path const& filename,
-	int track_index = -1);
+	int track_index = -1,
+	std::stop_token const& stop = {});

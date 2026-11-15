@@ -61,11 +61,11 @@ void LoadSource(SecondarySubtitleLoadResult& result, SubtitleImportSettings sett
 	CheckCancelled(stop);
 	if (IsPgsSupSubtitlePath(result.path)) {
 		RequireDecoder(kSecondarySubtitleCodecHdmvPgs);
-		result.bitmap = std::make_shared<SecondarySubtitlePacketStream>(ReadPgsSupPacketStream(result.path));
+		result.bitmap = std::make_shared<SecondarySubtitlePacketStream>(ReadPgsSupPacketStream(result.path, stop));
 	}
 	else if (IsVobSubIndexPath(result.path)) {
 		RequireDecoder(kSecondarySubtitleCodecDvdSubtitle);
-		auto const index = ReadVobSubIndex(result.path);
+		auto const index = ReadVobSubIndex(result.path, stop);
 		std::vector<std::string> labels;
 		int default_choice = 0;
 		for (auto const& track : index.tracks) {
@@ -86,10 +86,10 @@ void LoadSource(SecondarySubtitleLoadResult& result, SubtitleImportSettings sett
 		CheckCancelled(stop);
 		result.vobsub_track_index = selected->index;
 		result.track_label = VobSubLabel(*selected);
-		result.bitmap = std::make_shared<SecondarySubtitlePacketStream>(ReadVobSubPacketStream(result.path, selected->index));
+		result.bitmap = std::make_shared<SecondarySubtitlePacketStream>(ReadVobSubPacketStream(result.path, selected->index, stop));
 	}
 	else {
-		auto const scan = MatroskaWrapper::ScanTracks(result.path);
+		auto const scan = MatroskaWrapper::ScanTracks(result.path, stop);
 		std::vector<MkvTrackInfo const *> candidates;
 		std::vector<std::string> labels;
 		for (auto const& track : scan.tracks) {
@@ -112,7 +112,7 @@ void LoadSource(SecondarySubtitleLoadResult& result, SubtitleImportSettings sett
 		result.track_number = selected->track_number;
 		result.track_label = DescribeMkvTrack(*selected);
 		if (IsDecodableMkvBitmapSubtitleTrack(*selected))
-			result.bitmap = std::make_shared<SecondarySubtitlePacketStream>(MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(result.path, selected->track_number, runners));
+			result.bitmap = std::make_shared<SecondarySubtitlePacketStream>(MatroskaWrapper::GetBitmapSubtitlePacketsForTrack(result.path, selected->track_number, runners, stop));
 		else {
 			settings.matroska->selected_track_number = selected->track_number;
 			result.document = std::make_shared<SubtitleDocument>();

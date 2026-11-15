@@ -76,3 +76,27 @@ fields and extradata, and all eight subtitle packet bytes, timestamps and
 durations match `multi-ass-utf8.mkv`. This fixture provides an actual video
 stream for the current-video import workflow; the original containers remain
 subtitle-only fixtures.
+
+## Bitmap cancellation fixture
+
+`bitmap-cancel.sup` contains three authored PGS display sets at 0, 1 and 2 seconds.
+Each set has the same 82-byte payload: an 8×4 presentation, window, palette,
+object and end segment, using the literal bitmap from the video-session smoke.
+`bitmap-cancel.mkv` remuxes those sets as subtitle track 1 (`S_HDMV/PGS`).
+It has one cluster timecode and three packet groups; live mode omits a trailing
+seek index, and CRC elements are disabled, so a stop from the final progress
+callback must still prevent success.
+The extraction test uses the existing progress sink as a deterministic stop
+trigger after a complete packet, not a thread-start timing assumption.
+
+Regenerate with the same FFmpeg version listed above, from the repository root,
+and bound the process to 30 seconds:
+
+```powershell
+$d = 'tests/fixtures/subtitle-intake'
+ffmpeg -nostdin -hide_banner -loglevel error -y -f sup -i "$d/bitmap-cancel.sup" -map 0:s:0 -c:s copy -live 1 -write_crc32 0 -cluster_time_limit 5000 -cluster_size_limit 1048576 -fflags +bitexact -f matroska "$d/bitmap-cancel.mkv"
+```
+
+Independent FFmpeg framehash inspection reports exactly three 82-byte packets
+with millisecond timestamps 0, 1000 and 2000. The fixture has no captured media,
+user paths, audio, or video stream.

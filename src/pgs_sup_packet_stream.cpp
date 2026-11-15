@@ -57,13 +57,15 @@ bool IsPgsSupSubtitlePath(agi::fs::path const& path) {
 	return agi::fs::HasExtension(path, "sup") || agi::fs::HasExtension(path, "pgs");
 }
 
-SecondarySubtitlePacketStream ParsePgsSupPacketStream(std::string_view data) {
+SecondarySubtitlePacketStream ParsePgsSupPacketStream(std::string_view data, std::stop_token const& stop) {
+	secondary_subtitle_packet_io::CheckCancelled(stop);
 	SecondarySubtitlePacketStream stream;
 	stream.codec_id = kSecondarySubtitleCodecHdmvPgs;
 	TimestampUnwrapper pts_unwrapper;
 	TimestampUnwrapper dts_unwrapper;
 
 	for (size_t offset = 0; offset < data.size();) {
+		secondary_subtitle_packet_io::CheckCancelled(stop);
 		if (data.size() - offset < kSupHeaderSize + kPgsSegmentHeaderSize)
 			ThrowTruncated(offset);
 		if (secondary_subtitle_packet_io::ReadBigEndian16(data, offset) != kSupMagic)
@@ -85,11 +87,12 @@ SecondarySubtitlePacketStream ParsePgsSupPacketStream(std::string_view data) {
 		offset += packet_size;
 	}
 
+	secondary_subtitle_packet_io::CheckCancelled(stop);
 	if (stream.packets.empty())
 		throw PgsSupParseError("SUP file contains no PGS segments.");
 	return stream;
 }
 
-SecondarySubtitlePacketStream ReadPgsSupPacketStream(agi::fs::path const& filename) {
-	return ParsePgsSupPacketStream(secondary_subtitle_packet_io::ReadFile(filename));
+SecondarySubtitlePacketStream ReadPgsSupPacketStream(agi::fs::path const& filename, std::stop_token const& stop) {
+	return ParsePgsSupPacketStream(secondary_subtitle_packet_io::ReadFile(filename, stop), stop);
 }

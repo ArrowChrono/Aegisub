@@ -6,6 +6,7 @@
 #include <libaegisub/fs_fwd.h>
 
 #include <cstdint>
+#include <stop_token>
 #include <string_view>
 
 DEFINE_EXCEPTION(PgsSupParseError, agi::InvalidInputException);
@@ -15,5 +16,5 @@ namespace pgs_sup {
 }
 
 bool IsPgsSupSubtitlePath(agi::fs::path const& path);
-SecondarySubtitlePacketStream ParsePgsSupPacketStream(std::string_view data);
-SecondarySubtitlePacketStream ReadPgsSupPacketStream(agi::fs::path const& filename);
+SecondarySubtitlePacketStream ParsePgsSupPacketStream(std::string_view data, std::stop_token const& stop = {});
+SecondarySubtitlePacketStream ReadPgsSupPacketStream(agi::fs::path const& filename, std::stop_token const& stop = {});

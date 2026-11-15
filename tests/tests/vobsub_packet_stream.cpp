@@ -2,12 +2,18 @@
 
 #include "../../src/vobsub_packet_stream.h"
 
+#include <libaegisub/fs.h>
+
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <initializer_list>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 constexpr size_t kSectorSize = 2048;
@@ -59,6 +65,34 @@ std::string MakeSpu() {
 		"\x06\x00\x04\x00\x05\x01\xff"
 		"\x00\x5a\x00\x1e\x02\xff",
 		36);
+}
+
+std::string MakeTimestampIndex(size_t packet_count) {
+	std::string idx =
+		"# VobSub index file, v7 (do not modify this line!)\n"
+		"size: 720x480\n"
+		"palette: ";
+	idx += kPalette;
+	idx += "\nid: en, index: 0\n";
+	for (size_t i = 0; i < packet_count; ++i) {
+		auto const total_ms = static_cast<unsigned long long>(i) * 40;
+		char line[128];
+		std::snprintf(line, sizeof(line),
+					  "timestamp: %02llu:%02llu:%02llu:%03llu, filepos: %09llx\n",
+					  total_ms / 3600000, (total_ms / 60000) % 60, (total_ms / 1000) % 60, total_ms % 1000,
+					  static_cast<unsigned long long>(i) * kSectorSize);
+		idx += line;
+	}
+	return idx;
+}
+
+std::string MakeSubSectors(size_t count, unsigned char substream_id) {
+	auto const spu = MakeSpu();
+	std::string sub;
+	sub.reserve(count * kSectorSize);
+	for (size_t i = 0; i < count; ++i)
+		sub += MakeSector({MakePes(substream_id, spu)});
+	return sub;
 }
 
 std::string MakeSingleTrackIndex(std::string_view filepos = "000000000") {
@@ -216,4 +250,64 @@ TEST(vobsub_packet_stream, rejects_bad_index_fields_and_truncated_sub_data) {
 	auto const pes = MakePes(0x20, std::string_view(spu).substr(0, 8));
 	auto const truncated = MakeSector({pes});
 	EXPECT_THROW(ParseVobSubPacketStream(MakeSingleTrackIndex(), truncated, 0), VobSubParseError);
+}
+
+TEST(vobsub_packet_stream, unstopped_token_preserves_full_extraction) {
+	auto const sub = MakeSubSectors(1, 0x20);
+	std::stop_source source;
+	auto stream = ParseVobSubPacketStream(MakeTimestampIndex(1), sub, 0, source.get_token());
+	ASSERT_EQ(1u, stream.packets.size());
+	EXPECT_EQ(MakeSpu(), stream.packets[0].payload);
+	EXPECT_EQ(kSecondarySubtitleCodecDvdSubtitle, stream.codec_id);
+	std::ofstream index_file("data/packet-cancel-roundtrip.idx", std::ios::binary);
+	index_file << MakeTimestampIndex(1);
+	index_file.close();
+	ASSERT_TRUE(index_file.good());
+	std::ofstream sub_file("data/packet-cancel-roundtrip.sub", std::ios::binary);
+	sub_file.write(sub.data(), static_cast<std::streamsize>(sub.size()));
+	sub_file.close();
+	ASSERT_TRUE(sub_file.good());
+	auto index = ReadVobSubIndex("data/packet-cancel-roundtrip.idx", source.get_token());
+	ASSERT_EQ(1u, index.tracks.size());
+	auto file_stream = ReadVobSubPacketStream("data/packet-cancel-roundtrip.idx", 0, source.get_token());
+	ASSERT_EQ(1u, file_stream.packets.size());
+	EXPECT_EQ(MakeSpu(), file_stream.packets.front().payload);
+}
+
+// The index line loop must observe a stop request before it walks into the
+// malformed line: pre-stopped parses surface UserCancelException while the
+// unstopped oracle run proves the malformed line is otherwise reached.
+TEST(vobsub_packet_stream, cancelled_index_parse_never_reaches_malformed_timestamp) {
+	std::string idx = MakeTimestampIndex(256);
+	idx += "timestamp: 00:60:00:000, filepos: 0\n"; // Minute 60 is malformed.
+
+	EXPECT_THROW(ParseVobSubIndex(idx), VobSubParseError);
+
+	std::stop_source source;
+	source.request_stop();
+	EXPECT_THROW(ParseVobSubIndex(idx, source.get_token()), agi::UserCancelException);
+}
+
+// The packet loop must observe a stop request before it reaches the packet
+// whose PES is missing: pre-stopped parses surface UserCancelException while
+// the unstopped oracle run proves extraction otherwise fails at that packet.
+TEST(vobsub_packet_stream, cancelled_packet_extraction_never_reaches_missing_pes) {
+	auto sub = MakeSubSectors(2, 0x20);
+	sub += MakeSector({MakePes(0x21, MakeSpu())}); // Third packet: wrong language.
+	auto const idx = MakeTimestampIndex(3);
+
+	EXPECT_THROW(ParseVobSubPacketStream(idx, sub, 0), VobSubParseError);
+
+	std::stop_source source;
+	source.request_stop();
+	EXPECT_THROW(ParseVobSubPacketStream(idx, sub, 0, source.get_token()), agi::UserCancelException);
+}
+
+TEST(vobsub_packet_stream, cancelled_reads_do_not_open_index_or_companion_files) {
+	agi::fs::path const missing = "data/parser-cancel-missing.idx";
+	ASSERT_FALSE(agi::fs::FileExists(missing));
+	std::stop_source source;
+	source.request_stop();
+	EXPECT_THROW(ReadVobSubIndex(missing, source.get_token()), agi::UserCancelException);
+	EXPECT_THROW(ReadVobSubPacketStream(missing, 0, source.get_token()), agi::UserCancelException);
 }
