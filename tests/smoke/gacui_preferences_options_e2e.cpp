@@ -995,6 +995,30 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 		auto& time_edit = static_cast<json::Object&>(subtitle)["Time Edit"];
 		static_cast<json::Object&>(time_edit)["Insert Mode"] = false;
 		Require(Canonical(applied) == Canonical(baseline), "Apply changed configuration beyond the one existing key");
+		// The secondary subtitles provider option follows the same Apply contract:
+		// empty follows the main provider, an explicit registered name round-trips
+		// through exactly its own existing key, and clearing restores the follow.
+		Require(ReadPreferencesOptions().secondary_subtitle_provider.empty() &&
+					OPT_GET("Video/Secondary Subtitles/Provider")->GetString().empty(),
+				"Secondary subtitles provider default must be empty so it follows the main provider");
+		pending = ReadPreferencesOptions();
+		pending.secondary_subtitle_provider = "libass";
+		Require(Canonical(Read(config)) == Canonical(applied), "Secondary subtitles provider draft changed actual configuration");
+		WritePreferencesOptions(pending);
+		Require(ReadPreferencesOptions().secondary_subtitle_provider == "libass" &&
+					OPT_GET("Video/Secondary Subtitles/Provider")->GetString() == "libass",
+				"Secondary subtitles provider Apply differs from the projection and the actual option");
+		static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(baseline)["Video"])["Secondary Subtitles"])["Provider"] = "libass";
+		Require(Canonical(Read(config)) == Canonical(baseline), "Secondary subtitles provider Apply changed configuration beyond its one existing key");
+		pending = ReadPreferencesOptions();
+		pending.secondary_subtitle_provider = "";
+		WritePreferencesOptions(pending);
+		Require(ReadPreferencesOptions().secondary_subtitle_provider.empty() &&
+					OPT_GET("Video/Secondary Subtitles/Provider")->GetString().empty(),
+				"Clearing the secondary subtitles provider did not restore following the main provider");
+		static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(baseline)["Video"])["Secondary Subtitles"])["Provider"] = "";
+		Require(Canonical(Read(config)) == Canonical(baseline), "Clearing the secondary subtitles provider changed configuration beyond its one existing key");
+		applied = Read(config);
 		Write(artifacts / "applied-config.json", applied);
 	}
 	else if (phase == "reset") {

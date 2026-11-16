@@ -324,6 +324,7 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(videoProvider)
 	EXPOSE(previewValue205)
 	EXPOSE(subtitleProvider)
+	EXPOSE(secondarySubtitleProvider)
 	EXPOSE(videoCacheMemory)
 	EXPOSE(previewValue208)
 	EXPOSE(previewValue209)
@@ -656,6 +657,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"videoProvider", layout->videoProvider},
 			{"videoRenderer", layout->previewValue205},
 			{"subtitleProvider", layout->subtitleProvider},
+			{"secondarySubtitleProvider", layout->secondarySubtitleProvider},
 			{"audioBufferLatency", layout->audioBufferLatency->GetTextEditor()},
 			{"audioBufferLength", layout->audioBufferLength->GetTextEditor()},
 			{"audioBufferLatencyUp", layout->audioBufferLatency->GetIncreaseButton()},
@@ -1279,6 +1281,7 @@ void PreferencesDialog::CaptureAdvancedVideoDraft(PreferencesDraft& state) const
 	options.video_provider = ReadProviderChoice(layout->GetVideoProviderIndex(), video_provider_choices, baseline.video_provider);
 	options.video_renderer = ReadProviderChoice(layout->GetVideoRendererIndex(), video_renderer_choices, baseline.video_renderer);
 	options.subtitle_provider = ReadProviderChoice(layout->GetSubtitleProviderIndex(), subtitle_provider_choices, baseline.subtitle_provider);
+	options.secondary_subtitle_provider = ReadProviderChoice(layout->GetSecondarySubtitleProviderIndex(), secondary_subtitle_provider_choices, baseline.secondary_subtitle_provider);
 	options.ffms_log_level = layout->GetFFMSAvailable() ? ReadProviderChoice(layout->GetFFMSLogIndex(), ffms_log_choices, baseline.ffms_log_level) : baseline.ffms_log_level;
 	options.ffms_unsafe_seeking = layout->GetFFMSAvailable() ? layout->GetFFMSUnsafeSeeking() : baseline.ffms_unsafe_seeking;
 	options.scenechange_backend = layout->GetSceneChangeAvailable() ? ReadProviderChoice(layout->GetSceneChangeBackendIndex(), scenechange_backend_choices, baseline.scenechange_backend) : baseline.scenechange_backend;
@@ -1756,6 +1759,12 @@ void PreferencesDialog::Load() {
 		audio_player_choices.emplace_back(name, name);
 	video_provider_choices = VideoProviderFactory::GetChoices();
 	subtitle_provider_choices = provider_catalog::VisibleProviderChoices(SubtitlesProviderFactory::GetCatalog());
+	// The empty first entry follows the main provider; explicit entries are only
+	// the providers actually registered by this build. Bitmap subtitle decoders
+	// are not text providers and never appear here.
+	secondary_subtitle_provider_choices = {{N_("Follow the main subtitles provider"), ""}};
+	for (auto& choice : provider_catalog::VisibleProviderChoices(SubtitlesProviderFactory::GetCatalog()))
+		secondary_subtitle_provider_choices.push_back(std::move(choice));
 	video_renderer_choices = {{"OpenGL", "opengl"}};
 #ifdef WITH_LIBPLACEBO
 	video_renderer_choices.emplace_back("libplacebo", "libplacebo");
@@ -1765,11 +1774,13 @@ void PreferencesDialog::Load() {
 	LoadProviderChoices(layout->videoProvider, video_provider_choices, baseline.video_provider);
 	LoadProviderChoices(layout->previewValue205, video_renderer_choices, baseline.video_renderer);
 	LoadProviderChoices(layout->subtitleProvider, subtitle_provider_choices, baseline.subtitle_provider);
+	LoadProviderChoices(layout->secondarySubtitleProvider, secondary_subtitle_provider_choices, baseline.secondary_subtitle_provider);
 	layout->SetAudioProviderIndex(layout->audioProvider->GetSelectedIndex());
 	layout->SetAudioPlayerIndex(layout->audioPlayer->GetSelectedIndex());
 	layout->SetVideoProviderIndex(layout->videoProvider->GetSelectedIndex());
 	layout->SetVideoRendererIndex(layout->previewValue205->GetSelectedIndex());
 	layout->SetSubtitleProviderIndex(layout->subtitleProvider->GetSelectedIndex());
+	layout->SetSecondarySubtitleProviderIndex(layout->secondarySubtitleProvider->GetSelectedIndex());
 #if defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2)
 	layout->SetAudioBufferAvailable(true);
 #else

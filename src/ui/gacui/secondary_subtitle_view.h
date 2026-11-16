@@ -19,6 +19,11 @@ struct SecondarySubtitleViewSnapshot {
 	std::uint64_t drawn_video_source_generation = 0;
 	std::uint64_t video_open_revision = 0;
 	std::uint64_t drawn_video_open_revision = 0;
+	// Subtitle-renderer revision that produced the uploaded frame and the revision
+	// the surface acknowledged as actually drawn. A frame drawn by a retired
+	// renderer is never current for its replacement.
+	std::uint64_t uploaded_subtitle_renderer_revision = 0;
+	std::uint64_t drawn_subtitle_renderer_revision = 0;
 	bool current_frame_drawn = false;
 };
 

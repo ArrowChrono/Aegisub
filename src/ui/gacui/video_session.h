@@ -157,6 +157,14 @@ using VideoSessionSourceFactory = std::function<std::unique_ptr<VideoProvider>(
 	media_open::MediaOpenRequest const&, agi::BackgroundRunner *,
 	std::shared_ptr<agi::SingleChoiceInteractionSink>)>;
 
+// Which subtitles-provider preference the session's renderer follows. Main
+// previews keep the legacy Subtitle/Provider contract with fallback; secondary
+// subtitle previews honor an explicit Video/Secondary Subtitles/Provider
+// selection strictly (no silent fallback) and follow the main preference while
+// that option is empty.
+enum class VideoSessionSubtitleProviderPolicy { Main,
+												SecondarySubtitles };
+
 // All public operations and callbacks belong to the UI thread. Opening and
 // retiring providers run on an owned worker; frame requests use the existing
 // AsyncVideoProvider. Keep AppRuntime dispatch alive through Shutdown, then
@@ -166,7 +174,8 @@ class VideoSession {
 	std::shared_ptr<Impl> impl;
 
 	public:
-	explicit VideoSession(VideoSessionCallbacks callbacks = {}, VideoSessionSourceFactory source_factory = {});
+	explicit VideoSession(VideoSessionCallbacks callbacks = {}, VideoSessionSourceFactory source_factory = {},
+						  VideoSessionSubtitleProviderPolicy subtitle_provider_policy = VideoSessionSubtitleProviderPolicy::Main);
 	~VideoSession();
 	VideoSession(VideoSession const&) = delete;
 	VideoSession& operator=(VideoSession const&) = delete;

@@ -167,6 +167,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		std::uint64_t generation = 0;
 		std::uint64_t revision = 0;
 		std::string preferred_provider;
+		bool require_preferred_provider = false;
 		std::shared_ptr<AssFile> subtitles;
 		std::shared_ptr<const SecondarySubtitlePacketStream> bitmap_stream;
 		bool enabled = true;
@@ -207,6 +208,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 
 	VideoSessionCallbacks callbacks;
 	VideoSessionSourceFactory source_factory;
+	VideoSessionSubtitleProviderPolicy subtitle_provider_policy;
 	VideoSessionSnapshot snapshot;
 	agi::ui::Lifetime lifetime = agi::ui::MakeLifetime();
 	std::unique_ptr<AsyncVideoProvider> provider;
@@ -245,8 +247,10 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	bool subtitles_enabled = false;
 	bool renderer_installed = false;
 	std::string renderer_preference;
+	bool renderer_requires_preference = false;
 	std::uint64_t next_renderer_revision = 0;
 	agi::signal::Connection subtitle_provider_connection;
+	agi::signal::Connection secondary_subtitle_provider_connection;
 	std::shared_ptr<const TransientFontSet> renderer_fonts;
 	std::shared_ptr<const SecondarySubtitlePacketStream> bitmap_stream;
 	std::shared_ptr<const SecondarySubtitlePacketStream> renderer_stream;
@@ -263,8 +267,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	std::vector<std::unique_ptr<AsyncVideoProvider>> retired_providers;
 	std::jthread worker;
 
-	Impl(VideoSessionCallbacks callbacks, VideoSessionSourceFactory source_factory)
-		: callbacks(std::move(callbacks)), source_factory(std::move(source_factory)) {
+	Impl(VideoSessionCallbacks callbacks, VideoSessionSourceFactory source_factory, VideoSessionSubtitleProviderPolicy subtitle_provider_policy)
+		: callbacks(std::move(callbacks)), source_factory(std::move(source_factory)), subtitle_provider_policy(subtitle_provider_policy) {
 		if (!this->source_factory) {
 			this->source_factory = [](media_open::MediaOpenRequest const& request, agi::BackgroundRunner *runner,
 									  std::shared_ptr<agi::SingleChoiceInteractionSink> choices) {
@@ -274,8 +278,11 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 																	  request.preferred_provider.value_or(""), runner, std::move(choices));
 			};
 		}
-		if (config::opt)
+		if (config::opt) {
 			subtitle_provider_connection = OPT_SUB("Subtitle/Provider", &Impl::OnSubtitleProviderChanged, this);
+			if (subtitle_provider_policy == VideoSessionSubtitleProviderPolicy::SecondarySubtitles)
+				secondary_subtitle_provider_connection = OPT_SUB("Video/Secondary Subtitles/Provider", &Impl::OnSubtitleProviderChanged, this);
+		}
 	}
 
 	void StartWorker() {
@@ -841,6 +848,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 				else {
 					SubtitleRenderEnvironment environment;
 					environment.preferred_provider = operation->preferred_provider;
+					environment.require_preferred_provider = operation->require_preferred_provider;
 					environment.transient_fonts = operation->subtitles->GetTransientFonts();
 					renderer = SubtitlesProviderFactory::GetProvider(environment);
 				}
@@ -906,10 +914,22 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		if (!provider || (!subtitles_enabled && !bitmap_renderer_may_be_installed))
 			return;
 		auto fonts = subtitles->GetTransientFonts();
-		auto preference = config::GetStringOptionOrDefault("Subtitle/Provider", "libass");
-		if (preference.empty())
-			preference = "libass";
-		if (subtitles_enabled && renderer_stream == bitmap_stream && renderer_fonts == fonts && renderer_preference == preference && (renderer_installed || (current_renderer && current_renderer->enabled) || !snapshot.subtitles_error.empty())) {
+		std::string preference;
+		bool require_preference = false;
+		// Bitmap decoding has no text-provider preference; its identity must stay
+		// stable when either text preference changes.
+		if (!bitmap_stream) {
+			if (subtitle_provider_policy == VideoSessionSubtitleProviderPolicy::SecondarySubtitles) {
+				preference = config::GetStringOptionOrDefault("Video/Secondary Subtitles/Provider", "");
+				require_preference = !preference.empty();
+			}
+			if (preference.empty()) {
+				preference = config::GetStringOptionOrDefault("Subtitle/Provider", "libass");
+				if (preference.empty())
+					preference = "libass";
+			}
+		}
+		if (subtitles_enabled && renderer_stream == bitmap_stream && renderer_fonts == fonts && renderer_preference == preference && renderer_requires_preference == require_preference && (renderer_installed || (current_renderer && current_renderer->enabled) || !snapshot.subtitles_error.empty())) {
 			snapshot.subtitles_ready = renderer_installed;
 			return;
 		}
@@ -920,6 +940,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		operation->generation = accepted_generation;
 		operation->revision = ++next_renderer_revision;
 		operation->preferred_provider = preference;
+		operation->require_preferred_provider = require_preference;
 		operation->subtitles = std::make_shared<AssFile>(*subtitles);
 		operation->bitmap_stream = bitmap_stream;
 		operation->enabled = subtitles_enabled;
@@ -928,6 +949,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		current_renderer = operation;
 		renderer_fonts = std::move(fonts);
 		renderer_preference = std::move(preference);
+		renderer_requires_preference = require_preference;
 		renderer_installed = false;
 		snapshot.subtitles_pending = true;
 		snapshot.subtitles_ready = false;
@@ -1348,6 +1370,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 		renderer_stream.reset();
 		bitmap_renderer_may_be_installed = false;
 		renderer_preference.clear();
+		renderer_requires_preference = false;
 		snapshot.subtitles_pending = false;
 		snapshot.subtitles_ready = false;
 		snapshot.subtitles_error.clear();
@@ -1639,6 +1662,7 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 			return;
 		shut_down = true;
 		subtitle_provider_connection.Disconnect();
+		secondary_subtitle_provider_connection.Disconnect();
 		Close();
 		// Keep the lifetime object itself stable until the worker is joined.
 		// UI callbacks also check shut_down/current_open/accepted_generation.
@@ -1655,8 +1679,8 @@ struct VideoSession::Impl : std::enable_shared_from_this<Impl> {
 	}
 };
 
-VideoSession::VideoSession(VideoSessionCallbacks callbacks, VideoSessionSourceFactory source_factory)
-	: impl(std::make_shared<Impl>(std::move(callbacks), std::move(source_factory))) {
+VideoSession::VideoSession(VideoSessionCallbacks callbacks, VideoSessionSourceFactory source_factory, VideoSessionSubtitleProviderPolicy subtitle_provider_policy)
+	: impl(std::make_shared<Impl>(std::move(callbacks), std::move(source_factory), subtitle_provider_policy)) {
 	agi::ui::VerifyAccess();
 	impl->StartWorker();
 }

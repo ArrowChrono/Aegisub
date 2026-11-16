@@ -158,6 +158,7 @@ prop AudioPlayerIndex : int = -1 {}
 prop VideoProviderIndex : int = -1 {}
 prop VideoRendererIndex : int = -1 {}
 prop SubtitleProviderIndex : int = -1 {}
+prop SecondarySubtitleProviderIndex : int = -1 {}
 prop AudioBufferAvailable : bool = false {}
 prop AudioBufferLatency : string = "" {}
 prop AudioBufferLength : string = "" {}
@@ -3549,6 +3550,24 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
                                         <ComboBox ref.Name="subtitleProvider" SelectedIndex-bind="self.SubtitleProviderIndex">
                                           <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.SubtitleProviderIndex != subtitleProvider.SelectedIndex) { self.SubtitleProviderIndex = subtitleProvider.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
+                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                          <att.ListControl>
+                                            <TextList />
+                                          </att.ListControl>
+                                        </ComboBox>
+                                      </ez:Column>
+                                    </ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize">
+                                      <ez:Column CellOption="composeType:Percentage percentage:1">
+                                        <Label ref.Name="secondarySubtitlesProviderLabel" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Secondary subtitles provider")'>
+                                          <att.TooltipControl>
+                                            <Label Text-bind='self.Localize("Empty follows the main subtitles provider. An explicit provider is used exactly for secondary subtitle previews and reports an error instead of falling back.")' />
+                                          </att.TooltipControl>
+                                        </Label>
+                                      </ez:Column>
+                                      <ez:Column CellOption="composeType:Absolute absolute:150">
+                                        <ComboBox ref.Name="secondarySubtitleProvider" SelectedIndex-bind="self.SecondarySubtitleProviderIndex">
+                                          <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.SecondarySubtitleProviderIndex != secondarySubtitleProvider.SelectedIndex) { self.SecondarySubtitleProviderIndex = secondarySubtitleProvider.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           <att.ListControl>
                                             <TextList />

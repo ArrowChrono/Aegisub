@@ -8,6 +8,18 @@ The secondary strip can use the current script, an external text subtitle, a PGS
 
 Bitmap subtitles use an independent packet decoder/render path. Readiness requires the active secondary source, video source generation and open revision, and the main displayed frame to agree with the bitmap upload and actual draw acknowledgement. A loaded packet, cleared pending flag, or historical frame is not evidence that the current bitmap was drawn.
 
+## Secondary provider preference and native acceptance (2026-11-16)
+
+`Video/Secondary Subtitles/Provider` is connected to the secondary VideoSession and the typed Preferences draft. Empty follows the main `Subtitle/Provider` preference and its legacy fallback. An explicit name requires that exact registered text provider; failure reports the requested name instead of silently falling back. Preferences offers Follow Main plus this build's registered text providers. Bitmap decoding ignores both text-provider preferences. Shutdown disconnects both subscriptions.
+
+A pending, failed or superseded renderer retires the secondary strip's current-frame claim. An acknowledged upload/draw is current only for the installed renderer revision, source/video identity and displayed frame; an old image is not a current renderer result.
+
+The isolated candidate on accepted base `c451eeb7c` passed the full policy and real native Preferences workflows. Final policy 5/13 executed all three named assertions, including real PGS bitmap pixels, preference-independent bitmap identity and retirement. Native Preferences 5/13 passed Draft/Cancel, Apply/later Cancel, reopen/Accept with actual owned controls, complete client/ancestor containment and exact configuration/notification checks. Renderer 10 green -> 11 buildable historical-current-formula red -> 12 original-byte restoration green detected the stale R1 claim while a replacement was pending; final recovery acknowledges R4 and redraws the deterministic blue overlay. All three final modes used the same restored test executable.
+
+The earlier policy 3/3 run remains incomplete: the owned isolation staging omitted the bitmap decoder, so its final assertion did not execute. Staging and runtime preflight were corrected, and the user explicitly added budget before attempts 4/5. No missing case was waived or failed run reclassified.
+
+The app and two test targets built independently with 31 per-target source/header PDB bindings and three runtime identities. Six changed C++ TUs had no new changed-range modernize/performance diagnostics; original tidy configuration stayed unchanged. The direct options process test passed, and full common C++ was 3229 passed, 22 skipped, zero failures/errors. Exact code/counterfactual hashes, raw results and native receipts are in `build-gacui/artifacts/gac-single-document-20261115-remaining/provider-current-candidate/test-value-evidence.md`. These are shared shipping-component/native-dialog fixtures, not a real-entry composed provider/playback/restart pass. Broader composition, DPI/platform breadth and the remaining VIDEO-05 partitions stay separate.
+
 ## Session source list
 
 The XML **Loaded Secondary Sources** submenu remembers successful session-local source descriptors, not decoded subtitle or packet caches. Current Script, external paths and explicit embedded tracks have stable identities; quick selection reuses normal intake without another file picker. Cancelled or failed intake retains the prior selection, and a newer hidden intent wins over automatic reveal. Embedded descriptors retire with the accepted video generation, including while an external or current-script source is selected. This is separate from the persisted project association described below.

@@ -21,6 +21,9 @@ param(
     [switch] $ColorTargetModel,
     [switch] $ColorSwatches,
     [switch] $SecondarySources,
+    [switch] $SecondaryProviderPolicy,
+    [switch] $SecondaryProviderRendered,
+    [switch] $SecondaryProviderPreferences,
     [switch] $AssNativeMouseDiagnostic,
     [ValidateRange(20, 210)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
@@ -28,6 +31,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (($SecondaryProviderPolicy -or $SecondaryProviderRendered -or $SecondaryProviderPreferences) -and $Suite -ne 'video-session') { throw 'Secondary provider modes require the video-session suite.' }
+if ([int]$SecondaryProviderPolicy.IsPresent + [int]$SecondaryProviderRendered.IsPresent + [int]$SecondaryProviderPreferences.IsPresent -gt 1) { throw 'Secondary provider modes are distinct.' }
 if ($SecondarySources -and $Suite -ne 'workspace') { throw 'Secondary sources require the workspace suite.' }
 if ($Suite -ne 'motion-track' -and $TimeoutSeconds -gt 180) { throw 'Only the motion-track suite supports a supervisor budget over 180 seconds.' }
 if ($MotionPrecision -and $Suite -ne 'motion-track') { throw 'MotionPrecision requires the motion-track suite.' }
@@ -127,6 +132,9 @@ if (!$Worker) {
         $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS_PORT'] = [string]$Port
     }
     if ($DrawingEndpoint) { $start.ArgumentList.Add('-DrawingEndpoint') }
+    if ($SecondaryProviderPolicy) { $start.ArgumentList.Add('-SecondaryProviderPolicy') }
+    if ($SecondaryProviderRendered) { $start.ArgumentList.Add('-SecondaryProviderRendered') }
+    if ($SecondaryProviderPreferences) { $start.ArgumentList.Add('-SecondaryProviderPreferences') }
     if ($AssAppearance) { $start.ArgumentList.Add('-AssAppearance') }
     if ($ColorTargetModel) { $start.ArgumentList.Add('-ColorTargetModel') }
     if ($ColorSwatches) { $start.ArgumentList.Add('-ColorSwatches') }
@@ -200,6 +208,9 @@ if (!$Worker) {
             expected_backend_failure = $ExpectBackendFailure.IsPresent
             retire_lost_context = $RetireLostContext.IsPresent
             drawing_endpoint_style = $DrawingEndpoint.IsPresent
+            secondary_provider_policy = $SecondaryProviderPolicy.IsPresent
+            secondary_provider_rendered = $SecondaryProviderRendered.IsPresent
+            secondary_provider_preferences = $SecondaryProviderPreferences.IsPresent
             ass_appearance = $AssAppearance.IsPresent
             color_target_model = $ColorTargetModel.IsPresent
             color_swatches = $ColorSwatches.IsPresent
@@ -460,6 +471,9 @@ public static class RuntimeFailureNative {
 $session = $null
 $ownedReceipt = $null
 try {
+    $env:AEGISUB_GACUI_SECONDARY_PROVIDER_ONLY = $(if ($SecondaryProviderPolicy) { '1' } else { $null })
+    $env:AEGISUB_GACUI_SECONDARY_PROVIDER_RENDERED_ONLY = $(if ($SecondaryProviderRendered) { '1' } else { $null })
+    $env:AEGISUB_GACUI_SECONDARY_PROVIDER_PREFERENCES_ONLY = $(if ($SecondaryProviderPreferences) { '1' } else { $null })
     $env:AEGISUB_GACUI_SECONDARY_SOURCES_ONLY = $(if ($SecondarySources) { '1' } else { $null })
     if ($Suite -eq 'editor') {
         $env:AEGISUB_GACUI_ASS_SEMANTICS_ONLY = $(if ($AssSemantics -or $AssNativeMouseDiagnostic) { '1' } else { $null })
@@ -1174,6 +1188,20 @@ try {
         'PASS VisualToolsFailedAndCancelledOpenPreserveOldHandles',
         'PASS VisualToolsContinuousMultilinePreviewUsesIncrementalUpdatesAndCachedSource',
         'STATUS passed'
+    ) } elseif ($SecondaryProviderPreferences) { @(
+        'PASS SecondaryPreferencesNativeDraftAndCancelPreserveConfiguration',
+        'PASS SecondaryPreferencesNativeApplyAndLaterCancelKeepAppliedBaseline',
+        'PASS SecondaryPreferencesNativeReopenAndAcceptRestoreFollowMain',
+        'STATUS passed'
+    ) } elseif ($SecondaryProviderRendered) { @(
+        'PASS SecondaryProviderRenderedDrawnFrameIsNotCurrentForNewRenderer',
+        'PASS SecondaryProviderRenderedStrictFailureRetiresDrawnIdentityAndRecovers',
+        'STATUS passed'
+    ) } elseif ($SecondaryProviderPolicy) { @(
+        'PASS VideoSessionSecondaryPreferenceFollowsAndRequiresExplicitProvider',
+        'PASS VideoSessionBitmapSubtitleRendererTransitions',
+        'PASS VideoSessionSecondaryBitmapIgnoresTextPreferenceAndRetires',
+        'STATUS passed'
     ) } elseif ($Suite -eq 'video-session') { @(
         'PASS VideoSessionVisualPreviewCommitsFinalSnapshotWithoutSourceRedecode',
         'PASS VideoSessionVisualPreviewCancellationRestoresCommittedPixels',
@@ -1516,6 +1544,9 @@ try {
     }
     throw $primary
 } finally {
+    $env:AEGISUB_GACUI_SECONDARY_PROVIDER_ONLY = $null
+    $env:AEGISUB_GACUI_SECONDARY_PROVIDER_RENDERED_ONLY = $null
+    $env:AEGISUB_GACUI_SECONDARY_PROVIDER_PREFERENCES_ONLY = $null
     $env:AEGISUB_GACUI_SECONDARY_SOURCES_ONLY = $null
     if ($null -ne $session) { $session.Dispose() }
 }

@@ -1,5 +1,9 @@
 #include "gacui_owned_io.h"
+#include "gacui_window_capture.h"
+#include "ui/gacui/preferences_dialog.h"
+#include "ui/gacui/preferences_options.h"
 #include "app_runtime.h"
+#include "options.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "visual_text_edit.h"
@@ -9,6 +13,8 @@
 #include "secondary_subtitle_packet_stream.h"
 #include "secondary_subtitle_decoder.h"
 #include "ui/gacui/composited_video_surface.h"
+#include "ui/gacui/secondary_subtitle_view.h"
+#include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/video_session.h"
 #include "ui/gacui/video_window.h"
 #include "video_provider_manager.h"
@@ -18,6 +24,7 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/keyframe.h>
+#include <libaegisub/json.h>
 #include <libaegisub/scope_exit.h>
 
 #include <GacUI.h>
@@ -30,11 +37,13 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -673,7 +682,18 @@ class SessionSmoke {
 		queue.Flush();
 		Pass("VideoSessionVisualPreviewTerminalDiscardRestoresOwnedBaselineWithoutPublication");
 	}
-	void BitmapSubtitleRendererTransitions() {
+	void BitmapSubtitleRendererTransitions(bool secondary_policy = false) {
+		auto const previous_main = OPT_GET("Subtitle/Provider")->GetString();
+		auto const previous_secondary = OPT_GET("Video/Secondary Subtitles/Provider")->GetString();
+		auto restore_preferences = agi::make_scope_exit([&] {
+			if (!secondary_policy) return;
+			OPT_SET("Subtitle/Provider")->SetString(previous_main);
+			OPT_SET("Video/Secondary Subtitles/Provider")->SetString(previous_secondary);
+		});
+		if (secondary_policy) {
+			OPT_SET("Subtitle/Provider")->SetString("libass");
+			OPT_SET("Video/Secondary Subtitles/Provider")->SetString("");
+		}
 		AssFile document;
 		document.LoadDefault();
 		document.SetScriptInfo("PlayResX", "8");
@@ -681,12 +701,35 @@ class SessionSmoke {
 		document.Events.front().Text = R"({\an7\pos(0,0)\bord0\shad0\1c&HFF0000&\p1}m 0 0 l 8 0 8 4 0 4)";
 		Observer observer;
 		auto decode = std::make_shared<DecodeControl>();
-		VideoSession session(observer.Callbacks(), [decode](auto const&, auto, auto const&) {
-			return std::make_unique<ScriptedProvider>(decode);
-		});
+		VideoSession session(observer.Callbacks(), [decode](auto const&, auto, auto const&) { return std::make_unique<ScriptedProvider>(decode); }, secondary_policy ? aegisub::gacui::VideoSessionSubtitleProviderPolicy::SecondarySubtitles : aegisub::gacui::VideoSessionSubtitleProviderPolicy::Main);
 		session.SetSubtitles(&document);
 		session.Open("bitmap-transitions.scripted");
 		WaitOpened(session, "bitmap-transitions.scripted");
+		if (secondary_policy) {
+			Require(session.Snapshot().subtitles_ready && session.Snapshot().subtitles_provider == "libass", "Empty secondary preference did not follow the main preference");
+			OPT_SET("Video/Secondary Subtitles/Provider")->SetString("unregistered-secondary-provider");
+			queue.Until([&] { return !session.Snapshot().subtitles_pending; });
+			Require(!session.Snapshot().subtitles_ready && session.Snapshot().subtitles_error.find("unregistered-secondary-provider") != std::string::npos && observer.errors.size() == 1 && OPT_GET("Subtitle/Provider")->GetString() == "libass", "Secondary strict failure did not surface independently of the main preference");
+			std::ofstream expected_error("secondary-provider-expected-error.txt");
+			expected_error << observer.errors.front();
+			expected_error.flush();
+			Require(static_cast<bool>(expected_error), "Could not retain the expected strict provider error");
+			auto frames = observer.frames.size();
+			OPT_SET("Video/Secondary Subtitles/Provider")->SetString("libass");
+			queue.Until([&] { return !session.Snapshot().subtitles_pending && observer.frames.size() > frames; });
+			Require(session.Snapshot().subtitles_ready && session.Snapshot().subtitles_provider == "libass" && session.Snapshot().subtitles_error.empty(), "Explicit secondary provider did not recover from a strict failure");
+			OPT_SET("Video/Secondary Subtitles/Provider")->SetString("");
+			queue.Until([&] { return !session.Snapshot().subtitles_pending; });
+			frames = observer.frames.size();
+			OPT_SET("Subtitle/Provider")->SetString("unregistered-main-preference");
+			queue.Until([&] { return !session.Snapshot().subtitles_pending && observer.frames.size() > frames; });
+			Require(session.Snapshot().subtitles_ready && !session.Snapshot().subtitles_provider.empty() && session.Snapshot().subtitles_error.empty(), "Empty secondary preference lost the main legacy fallback policy");
+			frames = observer.frames.size();
+			OPT_SET("Subtitle/Provider")->SetString("libass");
+			queue.Until([&] { return !session.Snapshot().subtitles_pending && observer.frames.size() > frames; });
+			Pass("VideoSessionSecondaryPreferenceFollowsAndRequiresExplicitProvider");
+		}
+		auto const errors_before_bitmap = observer.errors.size();
 		auto const text_revision = session.Snapshot().subtitle_renderer_revision;
 		auto const text_pixels = BakePacketForCpuReadback(observer.frames.back())->data;
 		auto frame_count = observer.frames.size();
@@ -694,7 +737,7 @@ class SessionSmoke {
 		unsupported->codec_id = "unsupported-smoke-codec";
 		session.SetBitmapSubtitles(unsupported);
 		queue.Until([&] { return !session.Snapshot().subtitles_pending && observer.frames.size() > frame_count; });
-		Require(!session.Snapshot().subtitles_ready && !session.Snapshot().subtitles_error.empty() && session.Snapshot().subtitle_renderer_revision > text_revision && observer.errors.size() == 1,
+		Require(!session.Snapshot().subtitles_ready && !session.Snapshot().subtitles_error.empty() && session.Snapshot().subtitle_renderer_revision > text_revision && observer.errors.size() == errors_before_bitmap + 1,
 				"An unsupported bitmap renderer did not retire the text renderer and report its failure");
 		Require(BakePacketForCpuReadback(observer.frames.back())->data != text_pixels,
 				"A failed bitmap decoder left the previous text overlay visible");
@@ -749,6 +792,20 @@ class SessionSmoke {
 				"The valid PGS bitmap renderer did not initialize");
 		auto const bitmap_pixels = BakePacketForCpuReadback(observer.frames.back())->data;
 		Require(bitmap_pixels != session.RawFrame(0)->data, "The valid PGS fixture did not draw its bitmap");
+		if (secondary_policy) {
+			auto const bitmap_revision = session.Snapshot().subtitle_renderer_revision;
+			auto const bitmap_provider = session.Snapshot().subtitles_provider;
+			OPT_SET("Video/Secondary Subtitles/Provider")->SetString("ignored-for-bitmap");
+			Require(!session.Snapshot().subtitles_pending && session.Snapshot().subtitle_renderer_revision == bitmap_revision && session.Snapshot().subtitles_provider == bitmap_provider, "Bitmap secondary source consumed a text provider preference");
+			OPT_SET("Subtitle/Provider")->SetString("ignored-main-for-bitmap");
+			Require(!session.Snapshot().subtitles_pending && session.Snapshot().subtitle_renderer_revision == bitmap_revision, "Bitmap secondary source restarted for the main text provider preference");
+			session.Shutdown();
+			OPT_SET("Video/Secondary Subtitles/Provider")->SetString("retired-provider");
+			queue.Flush();
+			Require(!session.Snapshot().loaded && !session.Snapshot().subtitles_pending, "A retired secondary session processed a later preference");
+			Pass("VideoSessionSecondaryBitmapIgnoresTextPreferenceAndRetires");
+			return;
+		}
 		auto gate = std::make_shared<Gate>();
 		auto release = agi::make_scope_exit([&] { gate->Release(); });
 		decode->gate = gate;
@@ -765,6 +822,413 @@ class SessionSmoke {
 		Require(BakePacketForCpuReadback(observer.frames.back())->data == session.RawFrame(1)->data,
 				"Repeated clear retained pixels from the retired bitmap provider");
 		Pass("VideoSessionBitmapRepeatedClearRetiresInstalledProvider");
+	}
+
+	// Producer-consumer contract: a frame actually drawn by an old subtitle
+	// renderer must stop being reported as current the moment the secondary
+	// provider preference supersedes it, a strict failure must retire the drawn
+	// identity, and recovery must re-acknowledge the new renderer revision on
+	// the shipping surface. Every wait is bounded inside the 60 second scenario
+	// deadline; the receipts bind window, source, renderer and draw identities.
+	void SecondaryProviderPreferencesContract() {
+		using namespace vl::presentation;
+		using namespace vl::presentation::controls;
+		using aegisub::gacui::ReadPreferencesOptions;
+		using aegisub::gacui::WritePreferencesOptions;
+		auto const deadline = Clock::now() + std::chrono::seconds(90);
+		auto baseline = ReadPreferencesOptions();
+		baseline.subtitle_provider = "libass";
+		baseline.secondary_subtitle_provider.clear();
+		WritePreferencesOptions(baseline);
+		config::opt->Flush();
+		auto config_bytes = [] {
+			std::ifstream file("profile/user/config.json", std::ios::binary);
+			Require(static_cast<bool>(file), "Native Preferences config artifact is unavailable");
+			auto bytes = std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+			Require(!file.bad(), "Native Preferences config artifact read failed");
+			return bytes;
+		};
+		auto saved_provider = [] {
+			std::ifstream file("profile/user/config.json", std::ios::binary);
+			Require(static_cast<bool>(file), "Native Preferences applied config is unavailable");
+			auto value = agi::json_util::parse(file);
+			auto const& root = static_cast<json::Object const&>(value);
+			auto const& video = static_cast<json::Object const&>(root.at("Video"));
+			auto const& secondary = static_cast<json::Object const&>(video.at("Secondary Subtitles"));
+			return static_cast<json::String const&>(secondary.at("Provider"));
+		};
+		GuiWindow owner(theme::ThemeName::Window);
+		owner.SetText(L"AegisubGac native secondary Preferences smoke");
+		owner.SetClientSize(Size(480, 320));
+		owner.ShowDeactivated();
+		int applied = 0;
+		aegisub::gacui::PreferencesDialog preferences([&] { ++applied; });
+		auto *host = preferences.GetWindow();
+		aegisub::gacui::smoke::OwnedKeyIo input(*host);
+		std::ofstream actions("secondary-preferences-native.tsv");
+		actions << "action\twidget_index\toption\tapplied_callbacks\n";
+		auto pump = [&] {
+			Require(Clock::now() < deadline, "Native secondary Preferences exceeded its immutable 90-second deadline");
+			queue.Flush();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(owner, aegisub::gacui::smoke::RequireIsolatedKeyDesktop, deadline);
+			if (preferences.IsOpen()) host->ForceCalculateSizeImmediately();
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		};
+		auto wait = [&](auto&& ready) {
+			while (!ready()) {
+				pump();
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+		};
+		auto click = [&](GuiControl *control) {
+			pump();
+			Require(control && control->GetRelatedControlHost() == host && control->GetVisuallyEnabled() && control->GetVisible(),
+					"Native Preferences target lost its visible enabled owner");
+			auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+			auto *native = host->GetNativeWindow();
+			Require(native && native->IsVisible(), "Native Preferences target host is not visible");
+			auto const first = native->Convert(Point(bounds.x1, bounds.y1));
+			auto const last = native->Convert(Point(bounds.x2, bounds.y2));
+			auto const size = native->GetClientSize();
+			Require(bounds.Width() > 0 && bounds.Height() > 0 && first.x.value >= 0 && first.y.value >= 0 && last.x.value <= size.x.value && last.y.value <= size.y.value,
+					"Native Preferences target is clipped by its actual native client");
+			for (auto *parent = control->GetBoundsComposition()->GetParent(); parent; parent = parent->GetParent()) {
+				auto const area = parent->GetGlobalBounds();
+				Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2,
+						"Native Preferences target is clipped by an ancestor");
+			}
+			input.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		};
+		auto drain = [&](GuiWindow& target) {
+			auto *native = target.GetNativeWindow();
+			Require(native != nullptr, "Native Preferences close lost its owned window");
+			auto handle = windows::GetWindowsForm(native)->GetWindowHandle();
+			DWORD pid = 0;
+			Require(IsWindow(handle) && GetWindowThreadProcessId(handle, &pid) == GetCurrentThreadId() && pid == GetCurrentProcessId(),
+					"Native Preferences close escaped this process/UI thread");
+			MSG message{};
+			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count) {
+				Require(Clock::now() < deadline, "Native Preferences close exceeded its scenario deadline");
+				DispatchMessageW(&message);
+			}
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Native Preferences close exceeded its finite message bound");
+		};
+		auto *combo = dynamic_cast<GuiComboBoxListControl *>(preferences.GetControl("secondarySubtitleProvider"));
+		Require(combo != nullptr, "Native secondary provider is not the actual Preferences combobox");
+		auto open = [&] {
+			preferences.Show(owner);
+			wait([&] { return preferences.IsOpen() && !owner.GetEnabled(); });
+			click(preferences.GetPageTree());
+			input.Run(L"!KeyPress:End");
+			pump();
+			Require(preferences.SelectedPage() == 14, "Native tree navigation did not select Advanced Video");
+			auto *scroll = dynamic_cast<GuiScrollContainer *>(preferences.GetControl("page:advancedVideo"));
+			Require(scroll != nullptr, "Advanced Video has no owning scroll viewport");
+			for (int attempt = 0; attempt < 32; ++attempt) {
+				auto const target = combo->GetBoundsComposition()->GetGlobalBounds();
+				auto const viewport = scroll->GetBoundsComposition()->GetGlobalBounds();
+				if (target.y1 >= viewport.y1 && target.y2 <= viewport.y2) break;
+				Require(attempt != 31 && target.Height() <= viewport.Height(), "Native secondary provider could not be completely revealed");
+				auto const previous = scroll->GetViewPosition();
+				input.Run(vl::WString(L"!MouseMove:") + vl::itow((viewport.x1 + viewport.x2) / 2) + L"," + vl::itow((viewport.y1 + viewport.y2) / 2));
+				input.Run(target.y2 > viewport.y2 ? L"!MouseWheelDown:1" : L"!MouseWheelUp:1");
+				pump();
+				Require(scroll->GetViewPosition() != previous, "Native wheel did not move Advanced Video's owning viewport");
+			}
+		};
+		auto select = [&](vl::vint index) {
+			Require(index >= 0 && index < combo->GetContainedListControl()->GetItemProvider()->Count(), "Requested secondary provider is not a real registered choice");
+			click(combo);
+			auto *popup = combo->GetSubMenu();
+			Require(combo->GetSubMenuOpening() && popup && popup->GetNativeWindow() && popup->GetNativeWindow()->IsVisible(), "Native provider combobox popup did not open");
+			aegisub::gacui::smoke::LeaveOwnedPopupParent(*host, *popup, deadline);
+			// The non-activating dropdown receives keys through its focused owner combo.
+			input.Run(L"!KeyPress:Home");
+			Require(combo->GetContainedListControl()->GetSelectedItemIndex() == 0, "Native provider Home did not reach the owner combo list");
+			for (vl::vint step = 0; step < index; ++step) input.Run(L"!KeyPress:Down");
+			Require(combo->GetContainedListControl()->GetSelectedItemIndex() == index, "Native provider Down did not reach the requested list item");
+			input.Run(L"!KeyPress:Enter");
+			drain(*popup);
+			pump();
+			std::ofstream popup_state("secondary-preferences-popup.tsv", std::ios::app);
+			popup_state << index << '\t' << combo->GetSelectedIndex() << '\t' << combo->GetContainedListControl()->GetSelectedItemIndex() << '\t' << combo->GetSubMenuOpening() << '\n'
+						<< std::flush;
+			Require(static_cast<bool>(popup_state), "Cannot retain native provider popup selection receipts");
+			Require(!combo->GetSubMenuOpening() && combo->GetSelectedIndex() == index, "Native provider popup did not publish its selected choice");
+		};
+		auto record = [&](char const *action) {
+			actions << action << '\t' << combo->GetSelectedIndex() << '\t' << OPT_GET("Video/Secondary Subtitles/Provider")->GetString() << '\t' << applied << '\n'
+					<< std::flush;
+			Require(static_cast<bool>(actions), "Cannot retain native Preferences action receipts");
+		};
+		auto cancel = [&] { click(preferences.GetControl("cancel")); drain(*host); wait([&] { return !preferences.IsOpen() && owner.GetEnabled(); }); };
+
+		open();
+		baseline = ReadPreferencesOptions();
+		Require(baseline.secondary_subtitle_provider.empty() && baseline.subtitle_provider == "libass" && combo->GetSelectedIndex() == 0 && !preferences.GetControl("apply")->GetEnabled(),
+				"Native secondary provider baseline is not Follow Main");
+		vl::vint libass = -1;
+		auto const count = combo->GetContainedListControl()->GetItemProvider()->Count();
+		for (vl::vint index = 0; index < count; ++index) {
+			if (combo->GetContainedListControl()->GetItemProvider()->GetTextValue(index) == L"libass") {
+				Require(libass < 0, "Native provider list duplicated libass");
+				libass = index;
+			}
+		}
+		Require(count >= 2 && libass > 0, "Native provider list lacks Follow Main and registered libass");
+		config::opt->Flush();
+		auto const before = config_bytes();
+		select(libass);
+		record("draft-libass");
+		Require(ReadPreferencesOptions() == baseline && config_bytes() == before && applied == 0 && preferences.GetControl("apply")->GetEnabled(), "Native combobox DraftChanged did not enable Apply without mutating options, disk or notifications");
+		aegisub::gacui::smoke::CaptureWindow(*host, "secondary-preferences-draft.bmp");
+		cancel();
+		Require(ReadPreferencesOptions() == baseline && config_bytes() == before && applied == 0, "Native Cancel committed the secondary provider draft");
+		Pass("SecondaryPreferencesNativeDraftAndCancelPreserveConfiguration");
+
+		open();
+		Require(combo->GetSelectedIndex() == 0, "Reopening Preferences retained a cancelled provider draft");
+		select(libass);
+		click(preferences.GetControl("apply"));
+		pump();
+		auto expected = baseline;
+		expected.secondary_subtitle_provider = "libass";
+		Require(preferences.IsOpen() && !owner.GetEnabled() && !preferences.GetControl("apply")->GetEnabled() && ReadPreferencesOptions() == expected && saved_provider() == "libass" && applied == 1,
+				"Native DraftChanged/Apply did not commit exactly the secondary provider while keeping the dialog open");
+		auto const after_apply = config_bytes();
+		record("applied-libass");
+		aegisub::gacui::smoke::CaptureWindow(*host, "secondary-preferences-applied.bmp");
+		select(0);
+		Require(ReadPreferencesOptions() == expected && config_bytes() == after_apply && preferences.GetControl("apply")->GetEnabled(), "A post-Apply native draft did not enable Apply or changed the committed provider");
+		cancel();
+		Require(ReadPreferencesOptions() == expected && config_bytes() == after_apply && applied == 1, "Cancel after Apply reverted or recommitted the applied provider");
+		Pass("SecondaryPreferencesNativeApplyAndLaterCancelKeepAppliedBaseline");
+
+		open();
+		Require(combo->GetSelectedIndex() == libass, "Native reopen did not load the applied provider");
+		select(0);
+		click(preferences.GetControl("accept"));
+		drain(*host);
+		wait([&] { return !preferences.IsOpen() && owner.GetEnabled(); });
+		Require(ReadPreferencesOptions() == baseline && saved_provider().empty() && applied == 2,
+				"Native Accept did not persist Follow Main independently of the primary provider");
+		record("accepted-follow-main");
+		Require(Clock::now() < deadline, "Native secondary Preferences missed its final deadline");
+		owner.Hide();
+		Pass("SecondaryPreferencesNativeReopenAndAcceptRestoreFollowMain");
+	}
+
+	void SecondaryProviderRenderedContract() {
+		using namespace vl::presentation;
+		using namespace vl::presentation::controls;
+		auto const scenario_deadline = Clock::now() + std::chrono::seconds(60);
+		auto const previous_main = OPT_GET("Subtitle/Provider")->GetString();
+		auto const previous_secondary = OPT_GET("Video/Secondary Subtitles/Provider")->GetString();
+		auto restore_preferences = agi::make_scope_exit([&] {
+			OPT_SET("Subtitle/Provider")->SetString(previous_main);
+			OPT_SET("Video/Secondary Subtitles/Provider")->SetString(previous_secondary);
+		});
+		OPT_SET("Subtitle/Provider")->SetString("libass");
+		OPT_SET("Video/Secondary Subtitles/Provider")->SetString("");
+
+		{
+			std::ofstream fixture("provider-rendered.ass", std::ios::binary);
+			fixture << "[Script Info]\nPlayResX: 8\nPlayResY: 4\n\n"
+					   "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+					   "Style: Default,Arial,4,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n"
+					   "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+					   "Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HFF0000&\\p1}m 0 0 l 8 0 8 4 0 4\n";
+			fixture.flush();
+			Require(static_cast<bool>(fixture), "Could not write the provider-rendered ASS fixture");
+		}
+		auto document = std::make_shared<aegisub::gacui::SubtitleDocument>();
+		document->Load("provider-rendered.ass");
+
+		Observer main_observer;
+		auto decode = std::make_shared<DecodeControl>();
+		auto factory = [decode](auto const&, auto, auto const&) { return std::make_unique<ScriptedProvider>(decode); };
+		VideoSession main_session(main_observer.Callbacks(), factory);
+		main_session.Open("provider-rendered.scripted");
+		WaitOpened(main_session, "provider-rendered.scripted");
+
+		GuiWindow window(theme::ThemeName::Window);
+		window.SetText(L"AegisubGac secondary provider rendered smoke");
+		window.SetClientSize(Size(360, 240));
+		auto *panel = new GuiCustomControl(theme::ThemeName::CustomControl);
+		panel->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
+		Require(window.AddChild(panel), "Could not mount the provider-rendered surface owner");
+		window.ShowDeactivated();
+		window.ForceCalculateSizeImmediately();
+		{
+			auto *native = window.GetNativeWindow();
+			auto *form = native ? windows::GetWindowsForm(native) : nullptr;
+			Require(form, "The rendered contract window had no native form");
+			auto hwnd = form->GetWindowHandle();
+			DWORD pid = 0;
+			auto const thread = GetWindowThreadProcessId(hwnd, &pid);
+			auto const owner = GetWindow(hwnd, GW_OWNER);
+			DWORD owner_pid = 0;
+			auto const owner_thread = owner ? GetWindowThreadProcessId(owner, &owner_pid) : 0;
+			Require(IsWindow(hwnd) && (!owner || (IsWindow(owner) && owner_pid == pid && owner_thread == thread)), "The rendered contract window lost its native owner identity");
+			std::ofstream receipt("provider-rendered-window-identity.tsv");
+			receipt << "pid\tthread\thwnd\towner\n"
+					<< pid << '\t' << thread << '\t' << reinterpret_cast<std::uintptr_t>(hwnd) << '\t' << reinterpret_cast<std::uintptr_t>(owner) << '\n';
+			receipt.flush();
+			Require(static_cast<bool>(receipt) && pid == GetCurrentProcessId() && thread == GetCurrentThreadId(),
+					"The rendered contract window does not belong to this process and UI thread");
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(window);
+		}
+		std::vector<std::string> view_errors;
+		auto view = std::make_unique<aegisub::gacui::SecondarySubtitleView>(
+			window, *panel, factory, [&view_errors](std::exception_ptr const& error) {
+				try {
+					if (error)
+						std::rethrow_exception(error);
+				}
+				catch (std::exception const& exception) {
+					view_errors.emplace_back(exception.what());
+				}
+				catch (...) {
+					view_errors.emplace_back("Unknown secondary view error");
+				}
+			});
+		auto pump = [&] {
+			queue.Flush();
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+		};
+		auto pump_until = [&](auto const& done, std::chrono::seconds limit, char const *what) {
+			auto const deadline = std::min(Clock::now() + limit, scenario_deadline);
+			while (Clock::now() < deadline) {
+				pump();
+				if (done())
+					return;
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			}
+			pump();
+			Require(done(), what);
+		};
+		std::ofstream identities("provider-rendered-identities.tsv");
+		Require(static_cast<bool>(identities), "Could not record provider-rendered identities");
+		identities << "phase\tsource_path\tvideo_source_generation\tvideo_open_revision\tprovider\trenderer_revision\tsubtitles_pending\tsubtitles_ready\thas_error\tuploaded_renderer_revision\tdrawn_renderer_revision\tcurrent_frame_drawn\tsurface_frame\tsurface_drawn_frame\tsurface_upload_revision\tsurface_drawn_revision\tsurface_present_count\tcenter_r\tcenter_g\tcenter_b\n";
+		auto record_identity = [&](char const *phase) {
+			auto snapshot = view->Snapshot();
+			auto surface = view->DebugSurfaceSnapshot();
+			std::array<int, 3> center{-1, -1, -1};
+			// Clear() explicitly retires the upload; other capture failures must remain visible.
+			if (surface.frame_number >= 0) {
+				auto const image = view->CaptureFrameRgba();
+				Require(image.width > 0 && image.height > 0 && image.rgba.size() == static_cast<std::size_t>(image.width) * image.height * 4, "Uploaded provider frame has invalid capture geometry");
+				auto const offset = (static_cast<std::size_t>(image.height / 2) * image.width + image.width / 2) * 4;
+				center = {image.rgba[offset], image.rgba[offset + 1], image.rgba[offset + 2]};
+			}
+			identities << phase << '\t' << agi::fs::PathToString(view->SourcePath()) << '\t' << snapshot.video_source_generation << '\t'
+					   << snapshot.video_open_revision << '\t' << snapshot.video.subtitles_provider << '\t' << snapshot.video.subtitle_renderer_revision << '\t'
+					   << snapshot.video.subtitles_pending << '\t' << snapshot.video.subtitles_ready << '\t' << (!snapshot.video.subtitles_error.empty()) << '\t'
+					   << snapshot.uploaded_subtitle_renderer_revision << '\t' << snapshot.drawn_subtitle_renderer_revision << '\t' << snapshot.current_frame_drawn << '\t'
+					   << surface.frame_number << '\t' << surface.drawn_frame_number << '\t' << surface.upload_revision << '\t' << surface.drawn_revision << '\t'
+					   << surface.present_count << '\t' << center[0] << '\t' << center[1] << '\t' << center[2] << '\n';
+			identities.flush();
+			Require(static_cast<bool>(identities), "Could not retain the provider-rendered identity receipt");
+		};
+
+		view->Publish(document);
+		view->SetVisible(true);
+		view->Sync(main_session.Snapshot());
+		queue.Until([&] {
+			auto snapshot = view->Snapshot();
+			return snapshot.video.loaded && !snapshot.video.subtitles_pending && snapshot.video.subtitles_ready && snapshot.video.displayed_frame == 0;
+		});
+		pump_until([&] { return view->IsCurrentFrameDrawn(); }, std::chrono::seconds(15),
+				   "The shipping secondary view never acknowledged a drawn baseline frame");
+		auto baseline = view->Snapshot();
+		auto const revision_r1 = baseline.video.subtitle_renderer_revision;
+		Require(revision_r1 != 0 && baseline.video.subtitles_provider == "libass" && baseline.video.subtitles_error.empty(),
+				"The drawn baseline did not identify its installed libass renderer");
+		Require(baseline.drawn_source_revision == baseline.source_revision &&
+					baseline.drawn_video_source_generation == main_session.Snapshot().source_generation &&
+					baseline.drawn_video_open_revision == main_session.Snapshot().open_revision,
+				"The drawn baseline lost its source or video identity");
+		auto const baseline_pixels = view->CaptureFrameRgba();
+		Require(baseline_pixels.width > 0 && baseline_pixels.height > 0 &&
+					baseline_pixels.rgba.size() == static_cast<std::size_t>(baseline_pixels.width) * baseline_pixels.height * 4,
+				"The drawn baseline produced no surface image");
+		auto const baseline_center = (static_cast<std::size_t>(baseline_pixels.height / 2) * baseline_pixels.width + baseline_pixels.width / 2) * 4;
+		Require(baseline_pixels.rgba[baseline_center + 2] > 160 && baseline_pixels.rgba[baseline_center] < 96,
+				"The drawn baseline center pixel did not carry the blue ASS overlay");
+		record_identity("baseline-drawn");
+
+		// An explicit strict selection of the same registered renderer changes
+		// only the requirement identity, so the installed renderer is superseded
+		// and the old drawn frame must stop being current immediately.
+		OPT_SET("Video/Secondary Subtitles/Provider")->SetString("libass");
+		auto changed = view->Snapshot();
+		record_identity("preference-changed");
+		Require(changed.video.subtitles_pending && changed.video.subtitle_renderer_revision == revision_r1,
+				"The explicit secondary preference did not supersede the installed renderer");
+		Require(!changed.current_frame_drawn,
+				"SecondaryProviderRenderedDrawnFrameIsNotCurrentForNewRenderer: the stale drawn frame was still reported as current for the superseding renderer");
+		queue.Until([&] {
+			auto snapshot = view->Snapshot();
+			return !snapshot.video.subtitles_pending && snapshot.video.subtitles_ready && snapshot.video.subtitle_renderer_revision != revision_r1;
+		});
+		auto const revision_r2 = view->Snapshot().video.subtitle_renderer_revision;
+		Require(revision_r2 > revision_r1 && view->Snapshot().video.subtitles_provider == "libass" && view->Snapshot().video.subtitles_error.empty(),
+				"The superseding renderer did not install with a newer revision");
+		pump_until([&] { return view->IsCurrentFrameDrawn(); }, std::chrono::seconds(15),
+				   "The superseding renderer never reached an acknowledged drawn frame");
+		auto redrawn = view->Snapshot();
+		record_identity("explicit-redrawn");
+		Require(redrawn.uploaded_subtitle_renderer_revision == revision_r2 && redrawn.drawn_subtitle_renderer_revision == revision_r2 &&
+					redrawn.video.subtitle_renderer_revision == revision_r2,
+				"The redrawn frame did not acknowledge the superseding renderer revision");
+		Require(view->CaptureFrameRgba().rgba == baseline_pixels.rgba,
+				"The superseding renderer changed the identical deterministic overlay pixels");
+		Pass("SecondaryProviderRenderedDrawnFrameIsNotCurrentForNewRenderer");
+
+		// A strict failure retires the drawn identity and reports the requested
+		// provider through the view error channel without touching the main
+		// preference; clearing back to empty recovers with a fresh revision.
+		OPT_SET("Video/Secondary Subtitles/Provider")->SetString("unregistered-rendered-provider");
+		queue.Until([&] {
+			auto snapshot = view->Snapshot();
+			return !snapshot.video.subtitles_pending && !snapshot.video.subtitles_ready;
+		});
+		auto failed = view->Snapshot();
+		record_identity("strict-failed");
+		Require(!failed.current_frame_drawn && failed.video.subtitles_error.find("unregistered-rendered-provider") != std::string::npos &&
+					failed.uploaded_subtitle_renderer_revision == 0 && failed.drawn_subtitle_renderer_revision == 0,
+				"A strict provider failure kept the previous drawn frame acknowledged");
+		Require(!view_errors.empty() && view_errors.back().find("unregistered-rendered-provider") != std::string::npos,
+				"A strict provider failure did not report its requested provider through the view error channel");
+		Require(OPT_GET("Subtitle/Provider")->GetString() == "libass" && main_session.Snapshot().subtitles_error.empty(),
+				"A secondary strict failure disturbed the main provider preference");
+
+		OPT_SET("Video/Secondary Subtitles/Provider")->SetString("");
+		queue.Until([&] {
+			auto snapshot = view->Snapshot();
+			return !snapshot.video.subtitles_pending && snapshot.video.subtitles_ready && snapshot.video.subtitles_error.empty();
+		});
+		auto const revision_r4 = view->Snapshot().video.subtitle_renderer_revision;
+		Require(revision_r4 > revision_r2 && view->Snapshot().video.subtitles_provider == "libass",
+				"Recovery did not install a fresh renderer revision");
+		pump_until([&] { return view->IsCurrentFrameDrawn(); }, std::chrono::seconds(15),
+				   "Recovery never reached an acknowledged drawn frame");
+		auto recovered = view->Snapshot();
+		record_identity("recovered-drawn");
+		Require(recovered.uploaded_subtitle_renderer_revision == revision_r4 && recovered.drawn_subtitle_renderer_revision == revision_r4 &&
+					recovered.video.subtitle_renderer_revision == revision_r4 && recovered.current_frame_drawn,
+				"The recovered frame did not acknowledge the current renderer revision");
+		Require(view->CaptureFrameRgba().rgba == baseline_pixels.rgba,
+				"Recovery did not redraw the identical deterministic overlay");
+		Pass("SecondaryProviderRenderedStrictFailureRetiresDrawnIdentityAndRecovers");
+
+		main_session.Shutdown();
+		view.reset();
+		queue.Flush();
+		pump();
+		Require(Clock::now() < scenario_deadline, "The rendered contract exceeded its 60 second scenario deadline");
+		// The window-count leak check runs in the mode gate after this scope
+		// destroyed the owned window.
 	}
 
 	// Sampling a colour out of the video reads the frame the provider decoded, not
@@ -1521,6 +1985,32 @@ class SessionSmoke {
 		options.install_png_handler = false;
 		std::string error;
 		Require(runtime.Initialize(std::move(options), error), "Could not initialize the isolated video-session runtime: " + error);
+		if (auto mode = std::getenv("AEGISUB_GACUI_SECONDARY_PROVIDER_ONLY"); mode && std::string_view(mode) == "1") {
+			aegisub::gacui::smoke::RequireIsolatedKeyDesktop();
+			auto const windows = vl::presentation::controls::GetApplication()->GetWindows().Count();
+			BitmapSubtitleRendererTransitions(true);
+			Require(vl::presentation::controls::GetApplication()->GetWindows().Count() == windows, "Secondary provider policy checks created a GUI window");
+			report << "STATUS passed\n"
+				   << std::flush;
+			return;
+		}
+		if (auto mode = std::getenv("AEGISUB_GACUI_SECONDARY_PROVIDER_PREFERENCES_ONLY"); mode && std::string_view(mode) == "1") {
+			aegisub::gacui::smoke::RequireIsolatedKeyDesktop();
+			auto const windows = vl::presentation::controls::GetApplication()->GetWindows().Count();
+			SecondaryProviderPreferencesContract();
+			Require(vl::presentation::controls::GetApplication()->GetWindows().Count() == windows, "Secondary Preferences contract leaked a GUI window");
+			report << "STATUS passed\n" << std::flush;
+			return;
+		}
+		if (auto mode = std::getenv("AEGISUB_GACUI_SECONDARY_PROVIDER_RENDERED_ONLY"); mode && std::string_view(mode) == "1") {
+			aegisub::gacui::smoke::RequireIsolatedKeyDesktop();
+			auto const windows = vl::presentation::controls::GetApplication()->GetWindows().Count();
+			SecondaryProviderRenderedContract();
+			Require(vl::presentation::controls::GetApplication()->GetWindows().Count() == windows, "Secondary provider rendered contract leaked a GUI window");
+			report << "STATUS passed\n"
+				   << std::flush;
+			return;
+		}
 		VisualPreviewTransactions();
 		BitmapSubtitleRendererTransitions();
 		RawFramesFeedColorPicking();
@@ -1545,6 +2035,9 @@ class SessionSmoke {
 
 void GuiMain() {
 	try {
+		vl::presentation::FakeClipboardService clipboard;
+		vl::presentation::GetNativeServiceSubstitution()->Substitute(&clipboard, false);
+		auto unsubstitute = agi::make_scope_exit([&] { vl::presentation::GetNativeServiceSubstitution()->Unsubstitute(&clipboard); });
 		SessionSmoke smoke;
 		smoke.Run();
 	}

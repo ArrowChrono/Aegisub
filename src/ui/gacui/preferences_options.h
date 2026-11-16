@@ -100,6 +100,7 @@ struct PreferencesOptions {
 	std::string video_provider;
 	std::string video_renderer;
 	std::string subtitle_provider;
+	std::string secondary_subtitle_provider;
 	std::int64_t audio_buffer_latency = 100;
 	std::int64_t audio_buffer_length = 5;
 	std::int64_t audio_cache_type = 1;

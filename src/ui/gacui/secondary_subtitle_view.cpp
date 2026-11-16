@@ -33,6 +33,7 @@ class SecondarySubtitleView::Impl {
 	std::uint64_t uploaded_source_revision = 0;
 	std::uint64_t uploaded_generation = 0;
 	std::uint64_t uploaded_open_revision = 0;
+	std::uint64_t uploaded_subtitle_renderer_revision = 0;
 	std::uint64_t reported_open_revision = 0;
 	std::string open_error;
 	int uploaded_frame = -1;
@@ -85,6 +86,7 @@ class SecondarySubtitleView::Impl {
 		uploaded_source_revision = 0;
 		uploaded_generation = 0;
 		uploaded_open_revision = 0;
+		uploaded_subtitle_renderer_revision = 0;
 		uploaded_frame = -1;
 	}
 
@@ -153,10 +155,18 @@ class SecondarySubtitleView::Impl {
 					if (!MainReady() || bound_generation != main.source_generation || bound_open_revision != main.open_revision ||
 						applied_timing_revision != main.timing_revision || packet.frame_number != main.displayed_frame)
 						return;
+					// Producer-consumer binding: present only a frame whose subtitles come
+					// from the settled installed renderer; a packet that races a pending or
+					// failed replacement must not become the acknowledged current frame.
+					auto const& state = session->Snapshot();
+					if (state.subtitles_pending || !state.subtitles_ready || !state.subtitles_error.empty())
+						return;
+					auto const renderer_revision = state.subtitle_renderer_revision;
 					surface->Present(packet, {});
 					uploaded_source_revision = source_revision;
 					uploaded_generation = bound_generation;
 					uploaded_open_revision = bound_open_revision;
+					uploaded_subtitle_renderer_revision = renderer_revision;
 					uploaded_frame = packet.frame_number; },
 														 .on_error = [this](std::string const& error) {
 					Invalidate();
@@ -174,7 +184,7 @@ class SecondarySubtitleView::Impl {
 					Invalidate();
 					reply(std::nullopt);
 					report_error(std::make_exception_ptr(std::runtime_error(open_error))); }},
-													 source_factory);
+													 source_factory, VideoSessionSubtitleProviderPolicy::SecondarySubtitles);
 			ApplySource();
 			session->Open(main.path, main.selected_provider);
 		}
@@ -194,6 +204,7 @@ class SecondarySubtitleView::Impl {
 		result.source_revision = source_revision;
 		result.video_source_generation = bound_generation;
 		result.video_open_revision = bound_open_revision;
+		result.uploaded_subtitle_renderer_revision = uploaded_subtitle_renderer_revision;
 		auto const drawn = surface->DebugSnapshot();
 		bool const acknowledged = uploaded_frame >= 0 && drawn.frame_number == uploaded_frame && drawn.drawn_frame_number == uploaded_frame &&
 								  drawn.upload_revision == drawn.drawn_revision;
@@ -201,10 +212,16 @@ class SecondarySubtitleView::Impl {
 			result.drawn_source_revision = uploaded_source_revision;
 			result.drawn_video_source_generation = uploaded_generation;
 			result.drawn_video_open_revision = uploaded_open_revision;
+			result.drawn_subtitle_renderer_revision = uploaded_subtitle_renderer_revision;
 		}
+		// A frame is current only while the renderer that produced it is still the
+		// installed one: pending, failed or superseded revisions retire the claim.
 		result.current_frame_drawn = MainReady() && session && !result.video.frame_pending && result.video.displayed_frame == main.displayed_frame &&
 									 drawn.visible && acknowledged && uploaded_frame == main.displayed_frame && uploaded_source_revision == source_revision &&
-									 uploaded_generation == main.source_generation && uploaded_open_revision == main.open_revision;
+									 uploaded_generation == main.source_generation && uploaded_open_revision == main.open_revision &&
+									 !result.video.subtitles_pending && result.video.subtitles_ready && result.video.subtitles_error.empty() &&
+									 uploaded_subtitle_renderer_revision == result.video.subtitle_renderer_revision &&
+									 result.drawn_subtitle_renderer_revision == result.video.subtitle_renderer_revision;
 		return result;
 	}
 };

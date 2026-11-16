@@ -3227,3 +3227,43 @@ if(BUILD_TESTING AND TARGET gacui-editor-smoke)
             LABELS "smoke;gacui;editor;ass-appearance;process;windows"
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
+
+if(BUILD_TESTING AND TARGET gacui-video-session-smoke)
+    add_test(NAME gacui_secondary_provider_policy_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-video-session-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-provider-policy"
+            -Suite video-session -SecondaryProviderPolicy -TimeoutSeconds 60)
+    set_tests_properties(gacui_secondary_provider_policy_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;subtitle;provider;policy;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
+
+
+if(BUILD_TESTING AND TARGET gacui-video-session-smoke)
+    add_test(NAME gacui_secondary_provider_preferences_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-video-session-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-provider-preferences"
+            -Suite video-session -SecondaryProviderPreferences -TimeoutSeconds 120)
+    set_tests_properties(gacui_secondary_provider_preferences_smoke PROPERTIES
+        TIMEOUT 135 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;preferences;subtitle;provider;native;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
+
+if(BUILD_TESTING AND TARGET gacui-video-session-smoke)
+    add_test(NAME gacui_secondary_provider_rendered_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-video-session-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-provider-rendered"
+            -Suite video-session -SecondaryProviderRendered -TimeoutSeconds 60)
+    set_tests_properties(gacui_secondary_provider_rendered_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;subtitle;provider;rendered;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
