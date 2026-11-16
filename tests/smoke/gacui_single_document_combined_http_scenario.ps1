@@ -7,7 +7,10 @@ $script:singleDocumentCases=@(
     'EntrySingleDocumentCatalogReloadAndSaveAsRebasePreservePrimary',
     'EntrySingleDocumentQuickSourceRereadAndProviderDrawPreservePrimary',
     'EntrySingleDocumentNormalRestartAndEmbeddedSelectionPersist',
-    'EntrySingleDocumentHiddenRestartAndChangedMediaRequireReselection'
+    'EntrySingleDocumentSaveUiOffOmitsSecondarySelectionWithoutChangingPrimary',
+    'EntrySingleDocumentHiddenRestartAndChangedMediaRequireReselection',
+    'EntrySingleDocumentRefusedAutoloadRetiresPendingSecondaryAfterExplicitVideo',
+    'EntrySingleDocumentUiOffNormalRestartDoesNotRestoreSecondarySelection'
 )
 function SingleDocument-Require([bool]$Condition,[string]$Message) {if(!$Condition){throw $Message}}
 function SingleDocument-Project([string]$Path) {
@@ -20,6 +23,29 @@ function SingleDocument-Project([string]$Path) {
         }
     }
     return $properties
+}
+function SingleDocument-RequireUiOffFile([string]$Path,$State) {
+    $properties=SingleDocument-Project $Path
+    foreach($key in @('Secondary Subtitles File','Secondary Subtitles Source','Secondary Subtitles Track','Secondary Subtitles Codec','Secondary Subtitles File Identity')) {
+        SingleDocument-Require (!$properties.ContainsKey($key)) ('Disabled Save UI State retained '+$key)
+    }
+    $lines=[IO.File]::ReadAllLines($Path,[Text.Encoding]::UTF8)
+    SingleDocument-Require ((@($lines|Where-Object {$_ -match '^(Dialogue|Comment):'}) -join "`n") -ceq ($State.ass.events -join "`n") -and
+        (@($lines|Where-Object {$_ -match '^Style:'}) -join "`n") -ceq ($State.ass.styles -join "`n")) 'Disabled Save UI State changed the complete ASS events or styles.'
+    SingleDocument-Require ($properties.ContainsKey('Video File') -and
+        [IO.Path]::GetFullPath($properties['Video File'],[IO.Path]::GetDirectoryName($Path)) -ceq $State.video.path) 'Disabled Save UI State lost the independent associated video reference.'
+    return $properties
+}
+function SingleDocument-DisableSaveUiState($Before) {
+    SingleDocument-Require ((Entry-Config).App.'Save UI State' -eq $true) 'The composed UI-off test must start from the enabled policy.'
+    $null=Entry-Preferences;Entry-Page 'General'
+    Entry-ClickTarget (Entry-Field 'Save UI state in subtitles files' 'Preferences' 'CheckBox')
+    Entry-Click 'Apply' 'Preferences'
+    $null=Entry-Wait {param($t) (Entry-Config).App.'Save UI State' -eq $false}
+    $null=Entry-ClosePreferences
+    $after=Grid-Observe 'single-ui-off-applied'
+    Project-PreserveMain $after $Before
+    return $after
 }
 function SingleDocument-Catalog([int]$Size) {
     $directory=Join-Path $outputPath 'profile/user/catalog';New-Item $directory -ItemType Directory -Force|Out-Null
@@ -102,15 +128,16 @@ function SingleDocument-MutateVideo([string]$Path) {
 function Assert-SingleDocumentReport($Report,[string]$Directory) {
     if($Report.status -cne 'passed' -or $Report.scenario -cne 'real-entry-single-document' -or $Report.normal_exit -isnot [bool] -or !$Report.normal_exit -or
         $Report.assertions -isnot [array] -or ($Report.assertions -join ',') -cne ($singleDocumentCases -join ',') -or $Report.failures -isnot [array] -or $Report.failures.Count){throw 'Single-document combined report lacks its exact assertions, typed exit or failure inventory.'}
-    $phases=@('single-first','single-external-restart','single-embedded-restart','single-replaced-restart')
-    if($Report.launches.Count -ne 4 -or ($Report.launches.phase -join ',') -cne ($phases -join ',') -or @($Report.launches.process_id|Sort-Object -Unique).Count -ne 4 -or
-        @($Report.launches|Where-Object {$_.exit_code -ne 0 -or $_.process_id -isnot [long] -or $_.process_id -le 0}).Count){throw 'Combined workflow did not complete four distinct normal process lifetimes.'}
-    for($i=0;$i -lt 4;$i++) {
+    $phases=@('single-first','single-external-restart','single-embedded-restart','single-replaced-restart','single-declined-autoload','single-ui-off-restart')
+    if($Report.launches.Count -ne 6 -or ($Report.launches.phase -join ',') -cne ($phases -join ',') -or @($Report.launches.process_id|Sort-Object -Unique).Count -ne 6 -or
+        @($Report.launches|Where-Object {$_.exit_code -ne 0 -or $_.process_id -isnot [long] -or $_.process_id -le 0}).Count){throw 'Combined workflow did not complete six distinct normal process lifetimes.'}
+    for($i=0;$i -lt 6;$i++) {
         $proof=@(Import-Csv -LiteralPath (Join-Path $Directory ('desktop-isolation-'+$phases[$i]+'.tsv')) -Delimiter "`t")
         if($proof.Count -ne 1 -or $proof[0].pid -cne [string]$Report.launches[$i].process_id -or $proof[0].receives_input -cne '0' -or $proof[0].uoi_io_query_succeeded -cne '1' -or $proof[0].desktop_prefix_verified -cne '1'){throw 'Combined lifetime lost its actual non-input desktop receipt.'}
     }
-    if($Report.source_receipts.Count -ne 8 -or @(@('rebased_external','embedded_fields_saved','hidden_restart_preserved','changed_source_rejected')|Where-Object {$Report.$_ -isnot [bool] -or !$Report.$_}).Count){throw 'Combined source/rebase/hidden/identity evidence is incomplete.'}
+    if($Report.source_receipts.Count -ne 10 -or @(@('rebased_external','embedded_fields_saved','hidden_restart_preserved','changed_source_rejected','ui_state_omitted','ui_off_restart_preserved','association_autoload_declined','declined_source_retired')|Where-Object {$Report.$_ -isnot [bool] -or !$Report.$_}).Count){throw 'Combined source/rebase/hidden/identity evidence is incomplete.'}
     if($Report.quick_source_order.Count -ne 3 -or $Report.owned_services.physical_audio -isnot [bool] -or $Report.owned_services.physical_audio -or $Report.owned_services.system_clipboard -isnot [bool] -or $Report.owned_services.system_clipboard -or !$Report.owned_services.final.silent_player_owned -or !$Report.owned_services.final.row_clipboard_owned -or $Report.owned_services.final.player_wrong_thread -or $Report.owned_services.final.players_created -ne 1 -or $Report.owned_services.final.players_destroyed -ne 1 -or $Report.owned_services.started.first -ne 0 -or $Report.owned_services.started.count -ne 96000 -or $Report.owned_services.video_advanced -le $Report.owned_services.video_playing){throw 'Combined report lacks actual owned player/clipboard, progressive playback or quick-source evidence.'}
+    if($Report.autoload_decline.process_id -ne $Report.launches[4].process_id -or $Report.autoload_decline.choice -ne 7 -or !$Report.autoload_decline.dialog_closed -or $Report.ui_off_saved.process_id -ne $Report.launches[2].process_id -or $Report.ui_off_saved.enabled -isnot [bool] -or $Report.ui_off_saved.enabled){throw 'Combined persistence boundaries lack the actual native No choice or applied UI-off policy.'}
     foreach($r in $Report.source_receipts) {
         foreach($f in 'process_id','sequence','hwnd','source_revision','video_generation','video_open_revision'){if($r.$f -isnot [long] -or $r.$f -le 0){throw 'Combined source receipt has an untyped or missing identity.'}}
         if($r.hidden -isnot [bool] -or $r.current_frame_drawn -isnot [bool] -or $r.drawn_source_revision -isnot [long] -or $r.drawn_source_revision -lt 0 -or (!$r.hidden -and (!$r.current_frame_drawn -or $r.source_revision -ne $r.drawn_source_revision))){throw 'Combined source receipt lacks current paired draw or explicit hidden state.'}
@@ -284,7 +311,7 @@ function SingleDocument-Fixtures {
     $configuration.Subtitle.Highlight.'Color Swatches'=$true;$configuration.Subtitle.Highlight.'Color Swatches Click to Edit'=$true
     $configuration.Subtitle.'Edit Box'.'Display Height'=180;$configuration.'Subtitle Format'.SRT.'Default Style Catalog'='single-document'
     $configuration|ConvertTo-Json -Depth 25|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
-    @{Default=@{'subtitle/open'=@('Ctrl-O');'subtitle/save'=@('Ctrl-S');'edit/undo'=@('Ctrl-Z');'edit/redo'=@('Ctrl-Y');'video/jump'=@('Ctrl-G');'video/secondary_subtitles/open/from_video'=@('F8');'video/secondary_subtitles/toggle'=@('F9');'video/play'=@('F6');'video/stop'=@('F12');'audio/play/line'=@('F7');'audio/stop'=@('F10')}}|ConvertTo-Json -Depth 8|Set-Content (Join-Path $outputPath 'profile/user/hotkey.json') -Encoding utf8NoBOM
+    @{Default=@{'app/options'=@('Alt-O');'subtitle/open'=@('Ctrl-O');'subtitle/save'=@('Ctrl-S');'edit/undo'=@('Ctrl-Z');'edit/redo'=@('Ctrl-Y');'video/jump'=@('Ctrl-G');'video/secondary_subtitles/open/from_video'=@('F8');'video/secondary_subtitles/toggle'=@('F9');'video/play'=@('F6');'video/stop'=@('F12');'audio/play/line'=@('F7');'audio/stop'=@('F10')}}|ConvertTo-Json -Depth 8|Set-Content (Join-Path $outputPath 'profile/user/hotkey.json') -Encoding utf8NoBOM
     foreach($d in 'project-a','project-b/nested dir','media','external'){New-Item (Join-Path $outputPath $d) -ItemType Directory -Force|Out-Null}
     $primary=Join-Path $outputPath 'project-a/original.ass';$saved=Join-Path $outputPath 'project-b/nested dir/saved.ass';$video=Join-Path $outputPath 'media/video.mkv';$secondary=Join-Path $outputPath 'external/captions.srt'
     Copy-Item (Join-Path $repo 'tests/fixtures/subtitle-intake/currentmulti-ass-utf8.mkv') $video
@@ -295,6 +322,7 @@ function SingleDocument-Fixtures {
 }
 function Entry-Scenario {
     $result.source_receipts=@();$result.rebased_external=$false;$result.embedded_fields_saved=$false;$result.hidden_restart_preserved=$false;$result.changed_source_rejected=$false
+    $result.ui_state_omitted=$false;$result.ui_off_restart_preserved=$false;$result.association_autoload_declined=$false;$result.declined_source_retired=$false
     $fixtures=SingleDocument-Fixtures
     $primary=$fixtures.primary;$saved=$fixtures.saved;$video=$fixtures.video;$secondary=$fixtures.secondary
     $first=SingleDocument-Start 'single-first' $primary
@@ -357,8 +385,42 @@ function Entry-Scenario {
     Project-PreserveMain $palette $shown
     Entry-CaptureImage 'single-embedded-restored-palette' $palette.tree
     SingleDocument-Require ($palette.state.grid.fields.body.text -ceq $body -and !$palette.state.document.modified) 'Embedded restore or showing changed the primary document.'
+    $uiOff=Join-Path ([IO.Path]::GetDirectoryName($saved)) 'ui-off.ass'
+    $uiOffBefore=SingleDocument-DisableSaveUiState $palette
+    Entry-Picker $uiOff -SaveAs
+    $uiOffSaved=Grid-Wait 'single-ui-off-saved' {param($s) $s.document.path -ceq $uiOff -and !$s.document.modified -and $s.document.revision -gt $uiOffBefore.state.document.revision}
+    $null=SingleDocument-RequireUiOffFile $uiOff $uiOffBefore.state
+    SingleDocument-Require ($uiOffSaved.state.document.can_undo -eq $uiOffBefore.state.document.can_undo -and $uiOffSaved.state.document.can_redo -eq $uiOffBefore.state.document.can_redo -and
+        ($uiOffSaved.state.document.bookmark|ConvertTo-Json -Compress) -ceq ($uiOffBefore.state.document.bookmark|ConvertTo-Json -Compress) -and $uiOffSaved.state.secondary.path -ceq $video) 'UI-off Save As changed primary history/bookmark or the live embedded selection.'
+    $result.ui_state_omitted=$true;$result.ui_off_saved=@{process_id=$session.Process.Id;enabled=$false;path=[IO.Path]::GetRelativePath($outputPath,$uiOff)}
+    Entry-Evidence $singleDocumentCases[6] $uiOffSaved.tree -Image
     Entry-Stop;SingleDocument-MutateVideo $video
     $last=SingleDocument-Start 'single-replaced-restart' $saved -ExpectSourceError
     $rejected=Grid-Wait 'single-stale-identity-rejected' {param($s) $s.secondary.path -ceq $saved -and !$s.document.modified -and $s.grid.fields.body.text -ceq $body}
-    $result.changed_source_rejected=$true;Entry-Evidence $singleDocumentCases[6] $rejected.tree -Image;Entry-Stop
+    $result.changed_source_rejected=$true;Entry-Evidence $singleDocumentCases[7] $rejected.tree -Image;Entry-Stop
+
+    $configuration=Entry-Config;$configuration.App.Auto.'Load Linked Files'=2
+    $configuration|ConvertTo-Json -Depth 40|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
+    $script:gridIdentity=$null;$null=Entry-Start 'single-declined-autoload';$session.Resize(1920,1000)
+    $empty=Grid-Wait 'single-decline-empty' {param($s) !$s.document.path -and !$s.document.loading}
+    Entry-Picker $saved
+    $message="Do you want to load/unload the associated files?`n`nLoad video file: $video`nLoad secondary subtitle source: $video"
+    $proof=Entry-NativePrompt -BeforeState $empty.state -Title '(Un)Load files?' -ExpectedMessage $message -Artifact 'single-declined-autoload' -Choices @(6,7) -Choice 7
+    $null=Grid-WaitDocumentBinding 'single-declined-primary' $saved 1
+    $declined=Grid-Wait 'single-associations-declined' {param($s) !$s.document.loading -and !$s.project_input.busy -and !$s.video.loaded -and !$s.video.opening -and !$s.audio.loaded -and !$s.audio.opening -and $s.secondary.loaded -and $s.secondary.path -ceq $saved -and $s.grid.fields.body.text -ceq $body}
+    SingleDocument-Require (!$declined.state.document.modified -and !$declined.state.document.can_undo -and !$declined.state.document.can_redo) 'Refusing linked autoload modified the primary document or history.'
+    $result.association_autoload_declined=$true
+    $result.autoload_decline=@{process_id=$session.Process.Id;owner=$proof.owner_after.Handle;dialog=$proof.dialog.Handle;choice=7;dialog_closed=$proof.dialog_closed;message=$proof.message}
+    Entry-Picker $video -Video
+    $explicit=SingleDocument-Source 'single-declined-then-explicit-video' $saved $body 1
+    Project-PreserveMain $explicit $declined
+    $result.declined_source_retired=$true;Entry-Evidence $singleDocumentCases[8] $explicit.tree -Image;Entry-Stop
+
+    $configuration=Entry-Config;$configuration.App.Auto.'Load Linked Files'=1
+    $configuration|ConvertTo-Json -Depth 40|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
+    SingleDocument-Require ((Entry-Config).App.'Save UI State' -eq $false) 'Normal close lost the actually applied UI-off preference.'
+    $null=SingleDocument-Start 'single-ui-off-restart' $uiOff
+    $withoutSelection=SingleDocument-Source 'single-ui-off-restarted-current-script' $uiOff $body 1
+    $null=SingleDocument-RequireUiOffFile $uiOff $withoutSelection.state
+    $result.ui_off_restart_preserved=$true;Entry-Evidence $singleDocumentCases[9] $withoutSelection.tree -Image;Entry-Stop
 }
