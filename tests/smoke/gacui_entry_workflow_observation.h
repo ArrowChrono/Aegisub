@@ -12,6 +12,7 @@
 #include "gacui_entry_tools_observation.h"
 #include "gacui_entry_font_resource.h"
 #include "gacui_entry_video02_observation.h"
+#include "gacui_test_services.h"
 
 #include "../../src/ui/gacui/composited_video_surface.h"
 #include "../../src/ui/gacui/preferences_options.h"
@@ -107,7 +108,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 								   vl::presentation::controls::GuiWindow& main_window, WorkspaceWindow& workspace,
 								   SubtitleDocument const& document, SubtitleLoader const& loader,
 								   std::string (*describe_exception)(std::exception_ptr const&), EntryPrivateFontResource& font_resource,
-								   EntryVideo02Trace const *video02_trace = nullptr) {
+								   EntryVideo02Trace const *video02_trace = nullptr, PlayerControl *player_control = nullptr,
+								   MemoryRowClipboard const *row_clipboard = nullptr) {
 	using namespace vl::presentation;
 	auto workflow_path = [&directory](std::string const& filename) {
 		std::error_code error;
@@ -131,7 +133,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	json::Object ass_data;
 	json::Object video_data;
 	json::Object audio_data;
-	json::Object playback_data, waveform_data;
+	json::Object playback_data, waveform_data, services_data;
 	json::Object input_data, secondary_data;
 	json::Object grid_data;
 	json::Object inline_spelling_data;
@@ -283,6 +285,11 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		secondary_data["revision"] = static_cast<json::Integer>(secondary.Document() ? secondary.Document()->Revision() : 0);
 		secondary_data["ass"] = ObserveEntryAss(secondary.Document() ? secondary.Document()->ReadOnlyFile() : nullptr);
 		secondary_data["frame_pending"] = secondary_state.video.opening || secondary_state.video.frame_pending || secondary_state.video.subtitles_pending;
+		secondary_data["provider_preference"] = ReadPreferencesOptions().secondary_subtitle_provider;
+		secondary_data["provider"] = secondary_state.video.subtitles_provider;
+		secondary_data["renderer_revision"] = static_cast<json::Integer>(secondary_state.video.subtitle_renderer_revision);
+		secondary_data["uploaded_renderer_revision"] = static_cast<json::Integer>(secondary_state.uploaded_subtitle_renderer_revision);
+		secondary_data["drawn_renderer_revision"] = static_cast<json::Integer>(secondary_state.drawn_subtitle_renderer_revision);
 		secondary_data["current_frame_drawn"] = secondary_state.current_frame_drawn;
 		secondary_data["source_revision"] = static_cast<json::Integer>(secondary_state.source_revision);
 		secondary_data["drawn_source_revision"] = static_cast<json::Integer>(secondary_state.drawn_source_revision);
@@ -311,6 +318,28 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		secondary_host_data["visible"] = secondary_host.GetVisible() && IsWindowVisible(secondary_hwnd) && secondary_surface.visible;
 		secondary_host_data["display_host_matches"] = secondary.GetDisplayComposition()->GetRelatedControlHost() == &secondary_host;
 		secondary_data["host"] = std::move(secondary_host_data);
+
+		services_data["silent_player_owned"] = player_control != nullptr;
+		if (player_control) {
+			std::scoped_lock lock(player_control->mutex);
+			services_data["players_created"] = player_control->created;
+			services_data["players_destroyed"] = player_control->destroyed;
+			services_data["player_wrong_thread"] = player_control->wrong_thread;
+			json::Array starts;
+			for (auto const& [first, count] : player_control->starts) {
+				json::Object start;
+				start["first"] = static_cast<json::Integer>(first);
+				start["count"] = static_cast<json::Integer>(count);
+				starts.emplace_back(std::move(start));
+			}
+			services_data["audio_starts"] = std::move(starts);
+		}
+		services_data["row_clipboard_owned"] = row_clipboard != nullptr;
+		if (row_clipboard) {
+			services_data["row_clipboard_reads"] = row_clipboard->reads;
+			services_data["row_clipboard_writes"] = row_clipboard->writes;
+			services_data["row_clipboard_text"] = row_clipboard->Snapshot().text;
+		}
 
 		auto const& audio_state = workspace.Audio().Snapshot();
 		audio_data["loaded"] = audio_state.loaded;
@@ -569,6 +598,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	agi::JsonWriter::Write(font_resource.Observe(), output);
 	if (success) {
 		output << R"(,"observed_at_us":)" << Video02Time(std::chrono::steady_clock::now());
+		output << R"(,"services":)";
+		agi::JsonWriter::Write(services_data, output);
 		output << R"(,"playback":)";
 		agi::JsonWriter::Write(playback_data, output);
 		output << R"(,"waveform":)";

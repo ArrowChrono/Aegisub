@@ -444,11 +444,15 @@ void GuiMain() {
 		aegisub::gacui::AudioSessionPlayerFactory player_factory;
 		std::shared_ptr<aegisub::gacui::RowClipboard> row_clipboard;
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		std::shared_ptr<aegisub::gacui::smoke::PlayerControl> entry_player_control;
+		std::shared_ptr<aegisub::gacui::smoke::MemoryRowClipboard> entry_row_clipboard;
 		if (startup.automation_port) {
-			player_factory = [control = std::make_shared<aegisub::gacui::smoke::PlayerControl>()](agi::AudioProvider *provider) {
+			entry_player_control = std::make_shared<aegisub::gacui::smoke::PlayerControl>();
+			player_factory = [control = entry_player_control](agi::AudioProvider *provider) {
 				return std::make_unique<aegisub::gacui::smoke::SilentPlayer>(provider, control);
 			};
-			row_clipboard = std::make_shared<aegisub::gacui::smoke::MemoryRowClipboard>();
+			entry_row_clipboard = std::make_shared<aegisub::gacui::smoke::MemoryRowClipboard>();
+			row_clipboard = entry_row_clipboard;
 		}
 #endif
 		workspace = std::make_unique<aegisub::gacui::WorkspaceWindow>(*window, document, loader, files, interactions, report_error,
@@ -479,8 +483,8 @@ void GuiMain() {
 							if (workflow_error)
 								std::rethrow_exception(std::exchange(workflow_error, {}));
 							ProcessCaptureRequest(directory);
-							auto observe_workflow = [&, directory] {
-								aegisub::gacui::smoke::ProcessWorkflowRequest(directory, *window, *workspace, document, loader, DescribeException, *font_resource, video02_trace.get());
+							auto observe_workflow = [&, directory, entry_player_control, entry_row_clipboard] {
+								aegisub::gacui::smoke::ProcessWorkflowRequest(directory, *window, *workspace, document, loader, DescribeException, *font_resource, video02_trace.get(), entry_player_control.get(), entry_row_clipboard.get());
 							};
 							if (!video02_trace->Enabled()) {
 								observe_workflow();

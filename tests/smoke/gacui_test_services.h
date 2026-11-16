@@ -85,8 +85,16 @@ class MemoryRowClipboard final : public RowClipboard {
 	subtitle_clipboard::Data data;
 
 	public:
-	subtitle_clipboard::Data Read() override { return data; }
-	void Write(subtitle_clipboard::Data const& value) override { data = value; }
+	int reads = 0, writes = 0;
+	subtitle_clipboard::Data Read() override {
+		++reads;
+		return data;
+	}
+	void Write(subtitle_clipboard::Data const& value) override {
+		data = value;
+		++writes;
+	}
+	[[nodiscard]] subtitle_clipboard::Data const& Snapshot() const { return data; }
 };
 
 }

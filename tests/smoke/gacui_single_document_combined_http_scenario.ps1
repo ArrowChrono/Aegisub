@@ -1,7 +1,11 @@
+. (Join-Path $PSScriptRoot 'gacui_entry_native_window.ps1')
+
 $script:singleDocumentCases=@(
     'EntrySingleDocumentRestoresExternalWithCurrentPairedDraw',
     'EntrySingleDocumentSwatchCancelCommitAndHistoryCompose',
+    'EntrySingleDocumentPlaybackAndOwnedDeviceSubstitutesCompose',
     'EntrySingleDocumentCatalogReloadAndSaveAsRebasePreservePrimary',
+    'EntrySingleDocumentQuickSourceRereadAndProviderDrawPreservePrimary',
     'EntrySingleDocumentNormalRestartAndEmbeddedSelectionPersist',
     'EntrySingleDocumentHiddenRestartAndChangedMediaRequireReselection'
 )
@@ -32,7 +36,10 @@ function SingleDocument-Source([string]$Id,[string]$Path,[string]$Body,[int]$Row
         return $s.video.current_frame_drawn -and $s.secondary.current_frame_drawn -and
             $s.secondary.source_revision -gt 0 -and $s.secondary.drawn_source_revision -eq $s.secondary.source_revision -and
             $s.secondary.drawn_video_source_generation -eq $s.video.source_generation -and $s.secondary.drawn_video_open_revision -eq $s.video.open_revision -and
-            $s.secondary.drawn_frame_number -eq $s.video.drawn_frame_number
+            $s.secondary.drawn_frame_number -eq $s.video.drawn_frame_number -and
+            $s.secondary.provider_preference -ceq 'libass' -and $s.secondary.provider -ceq 'libass' -and
+            $s.secondary.renderer_revision -gt 0 -and $s.secondary.uploaded_renderer_revision -eq $s.secondary.renderer_revision -and
+            $s.secondary.drawn_renderer_revision -eq $s.secondary.renderer_revision
     }
     if(!$Hidden) {
         $geometry=Grid-MainClient $sample
@@ -102,11 +109,124 @@ function Assert-SingleDocumentReport($Report,[string]$Directory) {
         $proof=@(Import-Csv -LiteralPath (Join-Path $Directory ('desktop-isolation-'+$phases[$i]+'.tsv')) -Delimiter "`t")
         if($proof.Count -ne 1 -or $proof[0].pid -cne [string]$Report.launches[$i].process_id -or $proof[0].receives_input -cne '0' -or $proof[0].uoi_io_query_succeeded -cne '1' -or $proof[0].desktop_prefix_verified -cne '1'){throw 'Combined lifetime lost its actual non-input desktop receipt.'}
     }
-    if($Report.source_receipts.Count -ne 5 -or @(@('rebased_external','embedded_fields_saved','hidden_restart_preserved','changed_source_rejected')|Where-Object {$Report.$_ -isnot [bool] -or !$Report.$_}).Count){throw 'Combined source/rebase/hidden/identity evidence is incomplete.'}
+    if($Report.source_receipts.Count -ne 8 -or @(@('rebased_external','embedded_fields_saved','hidden_restart_preserved','changed_source_rejected')|Where-Object {$Report.$_ -isnot [bool] -or !$Report.$_}).Count){throw 'Combined source/rebase/hidden/identity evidence is incomplete.'}
+    if($Report.quick_source_order.Count -ne 3 -or $Report.owned_services.physical_audio -isnot [bool] -or $Report.owned_services.physical_audio -or $Report.owned_services.system_clipboard -isnot [bool] -or $Report.owned_services.system_clipboard -or !$Report.owned_services.final.silent_player_owned -or !$Report.owned_services.final.row_clipboard_owned -or $Report.owned_services.final.player_wrong_thread -or $Report.owned_services.final.players_created -ne 1 -or $Report.owned_services.final.players_destroyed -ne 1 -or $Report.owned_services.started.first -ne 0 -or $Report.owned_services.started.count -ne 96000 -or $Report.owned_services.video_advanced -le $Report.owned_services.video_playing){throw 'Combined report lacks actual owned player/clipboard, progressive playback or quick-source evidence.'}
     foreach($r in $Report.source_receipts) {
         foreach($f in 'process_id','sequence','hwnd','source_revision','video_generation','video_open_revision'){if($r.$f -isnot [long] -or $r.$f -le 0){throw 'Combined source receipt has an untyped or missing identity.'}}
         if($r.hidden -isnot [bool] -or $r.current_frame_drawn -isnot [bool] -or $r.drawn_source_revision -isnot [long] -or $r.drawn_source_revision -lt 0 -or (!$r.hidden -and (!$r.current_frame_drawn -or $r.source_revision -ne $r.drawn_source_revision))){throw 'Combined source receipt lacks current paired draw or explicit hidden state.'}
     }
+}
+function SingleDocument-PopupTarget([string]$Caption,[string]$Scope='') {
+    $null=Entry-Wait {
+        param($t)
+        @(foreach($popup in $t.Popups) {
+            $nodes=@(Entry-Nodes $popup)
+            if(!$Scope -or @($nodes|Where-Object {(Entry-NodeText $_.node) -ceq $Scope}).Count) {
+                $nodes|Where-Object {(Entry-NodeText $_.node) -ceq $Caption}
+            }
+        }).Count -eq 1
+    }
+    $sample=Grid-Observe ('single-popup-'+$sequence)
+    $matches=@(foreach($popup in $sample.tree.Popups) {
+        $nodes=@(Entry-Nodes $popup)
+        if(!$Scope -or @($nodes|Where-Object {(Entry-NodeText $_.node) -ceq $Scope}).Count) {
+            $nodes|Where-Object {(Entry-NodeText $_.node) -ceq $Caption}
+        }
+    })
+    SingleDocument-Require ($matches.Count -eq 1) 'The composed source menu lost its unique fresh Controls target.'
+    $target=$matches[0];$native=Entry-NativeWindow $sample $target.window
+    SingleDocument-Require ($native.window.Enabled) 'The composed source popup is not enabled.'
+    $owner=$native.window.Owner
+    for($depth=0;$owner -ne $sample.state.hwnd -and $depth -lt 4;$depth++) {
+        $parents=@($native.inventory|Where-Object {$_.Handle -eq $owner -and $_.ProcessId -eq $session.Process.Id -and $_.Visible})
+        SingleDocument-Require ($parents.Count -eq 1) 'The composed source popup lost its native owner chain.'
+        $owner=$parents[0].Owner
+    }
+    SingleDocument-Require ($owner -eq $sample.state.hwnd) 'The composed popup is not owned by the actual main window.'
+    foreach($clip in @($target.window.bounds)+@($target.ancestors|ForEach-Object bounds)) {
+        SingleDocument-Require (Entry-Visible $target.node ([pscustomobject]@{bounds=$clip})) 'The composed source target is clipped by its real ancestor.'
+    }
+    $b=$target.node.bounds
+    SingleDocument-Require ($b.x1 -ge 0 -and $b.y1 -ge 0 -and [long]$b.x2*$native.dpi -le [long]$native.client.Right*96 -and [long]$b.y2*$native.dpi -le [long]$native.client.Bottom*96) 'The composed source target escapes its actual native client.'
+    [ordered]@{caption=$Caption;scope=$Scope;sequence=$sample.state.sequence;process_id=$session.Process.Id;window_id=$target.window.windowId;hwnd=$native.hwnd;owner=$native.window.Owner;dpi=$native.dpi;bounds=$b;client=$native.client}|ConvertTo-Json -Depth 7 -Compress|Add-Content (Join-Path $outputPath 'single-source-menu-input.jsonl') -Encoding utf8NoBOM
+    return $target
+}
+function SingleDocument-HoverSubmenu([string]$Caption,[string]$Transit) {
+    # Direct listener IO does not supply the parent mouse-leave when a cascade popup closes.
+    $leave=SingleDocument-PopupTarget $Transit
+    Entry-ClickTarget $leave -Hover
+    $parent=SingleDocument-PopupTarget $Caption
+    SingleDocument-Require ($parent.window.windowId -ceq $leave.window.windowId) 'The source submenu transit changed its actual popup owner.'
+    Entry-ClickTarget $parent -Hover
+}
+function SingleDocument-QuickSources($Before,[string]$Primary,[string]$External,[string]$Video,[string]$Body) {
+    Entry-Click 'Video' '' 'MenuBar'
+    SingleDocument-HoverSubmenu 'Secondary Subtitles' 'Open Timecodes File...'
+    Entry-ClickTarget (SingleDocument-PopupTarget 'Use Current Script for Secondary Subtitles')
+    $null=Entry-Wait {param($t) @($t.Popups).Count -eq 0}
+    $current=SingleDocument-Source 'single-quick-current' $Primary $Body 1
+    Project-PreserveMain $current $Before
+    [IO.File]::WriteAllText($External,"1
+00:00:00,000 --> 00:00:03,000
+External quick reread Ω
+
+",[Text.UTF8Encoding]::new($false))
+    foreach($choice in @(@($External,$External,'External quick reread Ω',1),@(('Video: '+$Video+' — 3 (S_TEXT/UTF8 eng): UTF8 notes'),$Video,'UTF8 first Ω\N日本語 😀',4))) {
+        Entry-Click 'Video' '' 'MenuBar'
+        SingleDocument-HoverSubmenu 'Secondary Subtitles' 'Open Timecodes File...'
+        SingleDocument-HoverSubmenu 'Loaded Secondary Sources' 'Open Secondary Subtitles...'
+        Entry-ClickTarget (SingleDocument-PopupTarget $choice[0] $External)
+        $null=Entry-Wait {param($t) @($t.Popups).Count -eq 0}
+        $selected=SingleDocument-Source $(if($choice[3] -eq 1){'single-quick-external'}else{'single-quick-embedded'}) $choice[1] $choice[2] $choice[3]
+        Project-PreserveMain $selected $Before
+    }
+    $result.quick_source_order=@($Primary,$External,$Video)
+    Entry-Evidence $singleDocumentCases[4] $selected.tree -Image
+    return $selected
+}
+function SingleDocument-HasPlaybackDraw($State,$Before,[int]$MinimumFrame) {
+    $v=$State.video;$baseline=$Before.video
+    return $State.playback.phase -ceq 'Playing' -and !$State.playback.audio_clock -and
+        $v.source_generation -eq $baseline.source_generation -and $v.open_revision -eq $baseline.open_revision -and
+        $v.drawn_frame_number -ge $MinimumFrame -and $v.frame_number -eq $v.drawn_frame_number -and
+        $v.displayed_frame -eq $v.drawn_frame_number -and $v.drawn_revision -gt 0 -and $v.drawn_revision -eq $v.upload_revision -and
+        $null -ne $v.drawn_version -and $null -ne $v.uploaded_version -and
+        $v.drawn_version.provider -eq $baseline.drawn_version.provider -and $v.drawn_version.content -eq $baseline.drawn_version.content -and
+        $v.drawn_version.request -gt $baseline.drawn_version.request -and
+        $v.drawn_version.provider -eq $v.uploaded_version.provider -and $v.drawn_version.content -eq $v.uploaded_version.content -and
+        $v.drawn_version.request -eq $v.uploaded_version.request
+}
+function SingleDocument-OwnedServices($Before) {
+    $services=$Before.state.services
+    SingleDocument-Require ($services.silent_player_owned -and $services.row_clipboard_owned -and $Before.state.tools.clipboard.owned -and !$Before.state.audio.loaded -and !$services.player_wrong_thread -and $services.players_created -eq 0 -and $services.audio_starts.Count -eq 0) 'The real entry did not retain device-free substitutes before using their paths.'
+    $frame=$Before.state.video.drawn_frame_number
+    Entry-Key 'F6'
+    # The next request may legitimately be pending during playback; current-frame acceptance belongs to the stopped boundary.
+    $playing=Grid-Wait 'single-video-playing' {param($s) SingleDocument-HasPlaybackDraw $s $Before.state ($frame+2)}
+    $advanced=Grid-Wait 'single-video-advanced' {param($s) SingleDocument-HasPlaybackDraw $s $playing.state ($playing.state.video.drawn_frame_number+2)}
+    Entry-Key 'F12'
+    $stopped=Grid-Wait 'single-video-stopped' {param($s) $s.playback.phase -ceq 'Stopped' -and !$s.video.frame_pending -and !$s.video.playback_request_pending -and $s.video.current_frame_drawn -and $s.secondary.current_frame_drawn -and $s.secondary.drawn_frame_number -eq $s.video.drawn_frame_number}
+    Project-PreserveMain $stopped $Before
+    SingleDocument-Require ($stopped.state.video.source_generation -eq $Before.state.video.source_generation -and $stopped.state.video.open_revision -eq $Before.state.video.open_revision -and !$stopped.state.playback.error) 'Composed playback replaced its accepted video or ended in an error.'
+    Entry-Click 'Edit' '' 'MenuBar'
+    Entry-ClickTarget (SingleDocument-PopupTarget 'Copy Lines')
+    $copied=Grid-Wait 'single-owned-row-copy' {param($s) $s.services.row_clipboard_writes -eq ($services.row_clipboard_writes+1) -and $s.services.row_clipboard_text -ceq $Before.state.ass.events[0]}
+    Project-PreserveMain $copied $Before
+    Entry-Picker (Join-Path $repo 'tests/fixtures/media-workflow/primary.mkv') -Audio
+    $audio=Grid-Wait 'single-owned-audio-loaded' {param($s) $s.audio.loaded -and !$s.audio.opening -and $s.services.players_created -eq 1}
+    SingleDocument-Require ($audio.state.audio.sample_rate -eq 48000 -and $audio.state.audio.total_samples -eq 96000 -and !$audio.state.services.player_wrong_thread) 'The composed audio provider differs from the authored two-second 48kHz mono fixture.'
+    Entry-Key 'F7'
+    $started=Grid-Wait 'single-owned-audio-started' {param($s) $s.audio.playback.playing -and !$s.audio.playback.starting -and $s.services.audio_starts.Count -eq 1}
+    SingleDocument-Require ($started.state.services.audio_starts[0].first -eq 0 -and $started.state.services.audio_starts[0].count -eq 96000 -and !$started.state.services.player_wrong_thread) 'The actual audio command did not reach the worker-owned silent player with its clamped exact range.'
+    Entry-Key 'F10'
+    $null=Grid-Wait 'single-owned-audio-stopped' {param($s) !$s.audio.playback.playing -and !$s.audio.playback.starting -and !$s.audio.playback.stopping}
+    Entry-Menu 'Audio' 'Close audio'
+    $retired=Grid-Wait 'single-owned-audio-retired' {param($s) !$s.audio.loaded -and !$s.audio.opening -and $s.services.players_destroyed -eq 1}
+    Project-PreserveMain $retired $Before
+    SingleDocument-Require (!$retired.state.services.player_wrong_thread -and $retired.state.services.audio_starts.Count -eq 1 -and $retired.state.services.row_clipboard_writes -eq ($services.row_clipboard_writes+1) -and $retired.state.services.row_clipboard_text -ceq $Before.state.ass.events[0] -and $retired.state.tools.clipboard.owned) 'The composed substitute paths leaked a player, repeated playback or lost their owned row clipboard.'
+    $result.owned_services=@{process_id=$session.Process.Id;video_before=$Before.state.video.drawn_frame_number;video_playing=$playing.state.video.drawn_frame_number;video_advanced=$advanced.state.video.drawn_frame_number;video_stopped=$stopped.state.video.drawn_frame_number;source_generation=$stopped.state.video.source_generation;video_draws=@($playing.state.video,$advanced.state.video,$stopped.state.video)|ForEach-Object {$_|Select-Object source_generation,open_revision,frame_number,drawn_frame_number,upload_revision,drawn_revision,uploaded_version,drawn_version,current_frame_drawn};audio_rate=$audio.state.audio.sample_rate;audio_samples=$audio.state.audio.total_samples;started=$started.state.services.audio_starts[0];final=$retired.state.services;physical_audio=$false;system_clipboard=$false}
+    Entry-Evidence $singleDocumentCases[2] $retired.tree -Image
+    return $retired
 }
 function SingleDocument-EditorCompose($Before) {
     $literal='你😀{\c&H0000FF&\alpha&H80&}Primary combined Ω'
@@ -160,11 +280,11 @@ function SingleDocument-Fixtures {
     $configuration.App.Language='en_US';$configuration.App.'First Start'=$false;$configuration.App.'Save UI State'=$true
     $configuration.App.Auto.Save=$false;$configuration.App.Auto.Backup=$false;$configuration.App.Auto.'Save on Every Change'=$false;$configuration.App.Auto.'Load Linked Files'=1
     $configuration.Discord.Enabled=$false;$configuration.Video.'Open Audio'=$false;$configuration.Video.'Script Resolution Mismatch'=0;$configuration.Video.'Subtitle Sync'=$false
-    $configuration.Video.'Secondary Subtitles'.Enabled=$true;$configuration.Video.'Secondary Subtitles'.'Auto Load From Video'=$false
+    $configuration.Video.'Secondary Subtitles'.Enabled=$true;$configuration.Video.'Secondary Subtitles'.'Auto Load From Video'=$false;$configuration.Video.'Secondary Subtitles'.Provider='libass'
     $configuration.Subtitle.Highlight.'Color Swatches'=$true;$configuration.Subtitle.Highlight.'Color Swatches Click to Edit'=$true
     $configuration.Subtitle.'Edit Box'.'Display Height'=180;$configuration.'Subtitle Format'.SRT.'Default Style Catalog'='single-document'
     $configuration|ConvertTo-Json -Depth 25|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
-    @{Default=@{'subtitle/open'=@('Ctrl-O');'subtitle/save'=@('Ctrl-S');'edit/undo'=@('Ctrl-Z');'edit/redo'=@('Ctrl-Y');'video/jump'=@('Ctrl-G');'video/secondary_subtitles/open/from_video'=@('F8');'video/secondary_subtitles/toggle'=@('F9')}}|ConvertTo-Json -Depth 8|Set-Content (Join-Path $outputPath 'profile/user/hotkey.json') -Encoding utf8NoBOM
+    @{Default=@{'subtitle/open'=@('Ctrl-O');'subtitle/save'=@('Ctrl-S');'edit/undo'=@('Ctrl-Z');'edit/redo'=@('Ctrl-Y');'video/jump'=@('Ctrl-G');'video/secondary_subtitles/open/from_video'=@('F8');'video/secondary_subtitles/toggle'=@('F9');'video/play'=@('F6');'video/stop'=@('F12');'audio/play/line'=@('F7');'audio/stop'=@('F10')}}|ConvertTo-Json -Depth 8|Set-Content (Join-Path $outputPath 'profile/user/hotkey.json') -Encoding utf8NoBOM
     foreach($d in 'project-a','project-b/nested dir','media','external'){New-Item (Join-Path $outputPath $d) -ItemType Directory -Force|Out-Null}
     $primary=Join-Path $outputPath 'project-a/original.ass';$saved=Join-Path $outputPath 'project-b/nested dir/saved.ass';$video=Join-Path $outputPath 'media/video.mkv';$secondary=Join-Path $outputPath 'external/captions.srt'
     Copy-Item (Join-Path $repo 'tests/fixtures/subtitle-intake/currentmulti-ass-utf8.mkv') $video
@@ -201,11 +321,12 @@ function Entry-Scenario {
     $sourceRevision=$dirty.state.secondary.source_revision;SingleDocument-Catalog 44
     $reloaded=Grid-Wait 'single-catalog-reloaded' {param($s) $s.secondary.source_revision -gt $sourceRevision -and $s.secondary.current_frame_drawn -and $s.secondary.drawn_source_revision -eq $s.secondary.source_revision -and @($s.secondary.ass.styles|Where-Object {$_ -cmatch '^Style: Default,Arial,44,'}).Count -eq 1}
     Project-PreserveMain $reloaded $dirty
+    $reloaded=SingleDocument-OwnedServices $reloaded
     Entry-Picker $saved -SaveAs
     $written=Grid-Wait 'single-save-as' {param($s) $s.document.path -ceq $saved -and !$s.document.modified -and $s.document.revision -gt $dirty.state.document.revision}
     $properties=SingleDocument-Project $saved
     SingleDocument-Require ($properties['Secondary Subtitles File'] -ceq '../../external/captions.srt' -and [IO.File]::ReadAllText($saved).Contains($body)) 'Actual Save As did not write the rebased reference and exact primary edit.'
-    $result.rebased_external=$true;Entry-Evidence $singleDocumentCases[2] $written.tree -Image;Entry-Stop
+    $result.rebased_external=$true;Entry-Evidence $singleDocumentCases[3] $written.tree -Image;Entry-Stop
 
     $restart=SingleDocument-Start 'single-external-restart' $saved
     $restored=SingleDocument-Source 'single-external-restarted' $secondary 'External combined Ω' 1
@@ -217,6 +338,7 @@ function Entry-Scenario {
     Entry-Key 'Ctrl+G';$null=Entry-Wait {param($t) @($t.SubWindows|Where-Object title -ceq 'Jump to').Count -eq 1}
     Entry-TypeTarget (Entry-Field 'Frame:' 'Jump to') '10';Entry-Click 'OK' 'Jump to'
     $embedded=SingleDocument-Source 'single-embedded-selected' $video 'UTF8 first Ω\N日本語 😀' 4
+    $embedded=SingleDocument-QuickSources $embedded $saved $secondary $video $body
     Entry-Key 'F9';$hidden=Grid-Wait 'single-embedded-hidden' {param($s) !$s.secondary.current_frame_drawn -and $s.secondary.path -ceq $video}
     $beforeSave=$hidden.state.document.revision;Entry-Key 'Ctrl+S'
     $savedEmbedded=Grid-Wait 'single-embedded-saved' {param($s) $s.document.revision -gt $beforeSave -and !$s.document.modified}
@@ -224,7 +346,7 @@ function Entry-Scenario {
     SingleDocument-Require ($properties['Secondary Subtitles Source'] -ceq 'embedded' -and $properties['Secondary Subtitles Track'] -ceq '3' -and
         $properties['Secondary Subtitles Codec'] -ceq 'S_TEXT/UTF8' -and $properties['Secondary Subtitles File Identity'] -cmatch '^v1:[0-9]+:[0-9]+:[0-9]+$' -and !$properties.ContainsKey('Secondary Subtitles File')) 'Actual Save did not write the optional verified embedded selection.'
     $result.embedded_fields_saved=$true;$result.saved_identity=$properties['Secondary Subtitles File Identity']
-    Entry-Evidence $singleDocumentCases[3] $savedEmbedded.tree -Image;Entry-Stop
+    Entry-Evidence $singleDocumentCases[5] $savedEmbedded.tree -Image;Entry-Stop
 
     SingleDocument-Require (!(Entry-Config).Video.'Secondary Subtitles'.Enabled) 'Normal close did not persist the hidden secondary preference.'
     $null=SingleDocument-Start 'single-embedded-restart' $saved
@@ -238,5 +360,5 @@ function Entry-Scenario {
     Entry-Stop;SingleDocument-MutateVideo $video
     $last=SingleDocument-Start 'single-replaced-restart' $saved -ExpectSourceError
     $rejected=Grid-Wait 'single-stale-identity-rejected' {param($s) $s.secondary.path -ceq $saved -and !$s.document.modified -and $s.grid.fields.body.text -ceq $body}
-    $result.changed_source_rejected=$true;Entry-Evidence $singleDocumentCases[4] $rejected.tree -Image;Entry-Stop
+    $result.changed_source_rejected=$true;Entry-Evidence $singleDocumentCases[6] $rejected.tree -Image;Entry-Stop
 }
