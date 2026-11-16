@@ -12,7 +12,7 @@
 
 九文件可执行候选排除 provider、既有 toolbar 和用户文件；普通 app/editor 独立 offline 构建、源码/头文件 PDB 与运行时绑定通过。四个改动 C++ TU 静态复核零新增范围内 modernize/performance 告警；完整公共 C++ unit 3229 pass、22 skip、0 fail。精确源码/二进制、反事实 patch、原始 CTest 失败及恢复收据见 `build-gacui/artifacts/gac-single-document-20261115-remaining/editor-candidate/test-value-evidence.md`。期望失败的 wrapper 成功只表示检出变体，原始场景仍为失败。
 
-累计 appearance 13/13、色块 9/13；每次真实 GUI 启动和历史失败均保留。第 4–7 次 appearance 像素 oracle 失败的抗锯齿、设备覆盖和公开 caret 截断精度诊断见同 evidence 根下 `ass-appearance/oracle-diagnosis.md`，没有改 SDK 或加入任意坐标容差。本批动态范围为 Windows x64 RelWithDebInfo／原生 1.25 倍缩放和浅/深内容配色；这不是系统主题切换或动态 DPI 验收。Windows 之外、物理键鼠、IME、系统剪贴板、物理音频和最终广义组合仍未覆盖；同控件文本拖放仍受公开 SDK 取消门槛阻塞，单文档计划和编辑器整族不计完成。
+累计 appearance 13/13、色块 9/13；每次真实 GUI 启动和历史失败均保留。第 4–7 次 appearance 像素 oracle 失败的抗锯齿、设备覆盖和公开 caret 截断精度诊断见同 evidence 根下 `ass-appearance/oracle-diagnosis.md`，没有改 SDK 或加入任意坐标容差。本批动态范围为 Windows x64 RelWithDebInfo／原生 1.25 倍缩放和浅/深内容配色；这不是系统主题切换或动态 DPI 验收。Windows 之外、物理键鼠、IME、系统剪贴板、物理音频和最终广义组合仍未覆盖；本批不验收同控件文本拖放；后续应用拥有层的实现和独立证据见[同控件正文拖放](gacui-editor-text-drag.md)。单文档计划和编辑器整族不计完成。
 
 ### Reader 完成刷新与局部重启组合（2026-11-16）
 

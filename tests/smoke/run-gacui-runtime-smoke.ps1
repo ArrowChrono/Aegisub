@@ -18,6 +18,7 @@ param(
     [switch] $AssSemantics,
     [switch] $DrawingEndpoint,
     [switch] $AssAppearance,
+    [switch] $TextDrag,
     [switch] $ColorTargetModel,
     [switch] $ColorSwatches,
     [switch] $SecondarySources,
@@ -39,8 +40,8 @@ if ($MotionPrecision -and $Suite -ne 'motion-track') { throw 'MotionPrecision re
 if ($NearCamera -and $Suite -ne 'visual-tools') { throw 'NearCamera requires the visual-tools suite.' }
 if ($VisualMotionApply -and ($Suite -ne 'visual-tools' -or $NearCamera)) { throw 'VisualMotionApply requires the visual-tools suite without NearCamera.' }
 if ($SmallCommands -and $Suite -ne 'media-commands') { throw 'SmallCommands requires the media-commands suite.' }
-if (($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint -or $AssAppearance -or $ColorTargetModel -or $ColorSwatches) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
-if ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent + [int]$DrawingEndpoint.IsPresent + [int]$AssAppearance.IsPresent + [int]$ColorTargetModel.IsPresent + [int]$ColorSwatches.IsPresent -gt 1) { throw 'ASS component modes are distinct.' }
+if (($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint -or $AssAppearance -or $TextDrag -or $ColorTargetModel -or $ColorSwatches) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
+if ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent + [int]$DrawingEndpoint.IsPresent + [int]$AssAppearance.IsPresent + [int]$TextDrag.IsPresent + [int]$ColorTargetModel.IsPresent + [int]$ColorSwatches.IsPresent -gt 1) { throw 'ASS component modes are distinct.' }
 if (($ExpectBackendFailure -or $RetireLostContext) -and $Suite -ne 'video') { throw 'Renderer failure injection requires the video suite.' }
 if ($VideoRenderer -ne 'opengl' -and $Suite -notin @('video', 'visual-tools')) { throw 'Renderer variants require the video or visual-tools suite.' }
 if ($ExpectBackendFailure -and ($VideoRenderer -ne 'libplacebo' -or $RetireLostContext)) { throw 'Unavailable-backend validation requires libplacebo without context-retirement injection.' }
@@ -79,7 +80,7 @@ if (!$Worker) {
     if ($Suite -eq 'editor') {
         Copy-Item -LiteralPath 'tests/fixtures/charset-intake' -Destination (Join-Path $RunDirectory 'charset-intake') -Recurse
     }
-    if ($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint -or $AssAppearance -or $ColorTargetModel -or $ColorSwatches) {
+    if ($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint -or $AssAppearance -or $TextDrag -or $ColorTargetModel -or $ColorSwatches) {
         Copy-Item -LiteralPath 'src/libresrc/default_config.json' -Destination (Join-Path $RunDirectory 'syntax-default-config.json')
     }
     if ($ExpectBackendFailure) {
@@ -136,6 +137,7 @@ if (!$Worker) {
     if ($SecondaryProviderRendered) { $start.ArgumentList.Add('-SecondaryProviderRendered') }
     if ($SecondaryProviderPreferences) { $start.ArgumentList.Add('-SecondaryProviderPreferences') }
     if ($AssAppearance) { $start.ArgumentList.Add('-AssAppearance') }
+    if ($TextDrag) { $start.ArgumentList.Add('-TextDrag') }
     if ($ColorTargetModel) { $start.ArgumentList.Add('-ColorTargetModel') }
     if ($ColorSwatches) { $start.ArgumentList.Add('-ColorSwatches') }
     if ($SecondarySources) { $start.ArgumentList.Add('-SecondarySources') }
@@ -212,6 +214,7 @@ if (!$Worker) {
             secondary_provider_rendered = $SecondaryProviderRendered.IsPresent
             secondary_provider_preferences = $SecondaryProviderPreferences.IsPresent
             ass_appearance = $AssAppearance.IsPresent
+            text_drag = $TextDrag.IsPresent
             color_target_model = $ColorTargetModel.IsPresent
             color_swatches = $ColorSwatches.IsPresent
             secondary_session_sources = $SecondarySources.IsPresent
@@ -428,8 +431,8 @@ function Save-RuntimeFailureEvidence($Session, $Receipt, [long]$SupervisorDeadli
         $record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outputPath 'failure-debugger.json') -Encoding utf8NoBOM
     }
 }
-if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
-    if (!(Test-Path -LiteralPath $env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER -PathType Leaf)) { throw 'Requested runtime failure debugger does not exist.' }
+if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER -and !(Test-Path -LiteralPath $env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER -PathType Leaf)) { throw 'Requested runtime failure debugger does not exist.' }
+if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER -or $TextDrag) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -481,6 +484,7 @@ try {
         $env:AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY = $null
         $env:AEGISUB_GACUI_ENDPOINT_STYLE_ONLY = $(if ($DrawingEndpoint) { '1' } else { $null })
         $env:AEGISUB_GACUI_ASS_APPEARANCE_ONLY = $(if ($AssAppearance) { '1' } else { $null })
+        $env:AEGISUB_GACUI_TEXT_DRAG = $(if ($TextDrag) { '1' } else { $null })
         $env:AEGISUB_GACUI_COLOR_TARGET_MODEL_ONLY = $(if ($ColorTargetModel) { '1' } else { $null })
         $env:AEGISUB_GACUI_COLOR_SWATCHES_ONLY = $(if ($ColorSwatches) { '1' } else { $null })
     }
@@ -489,6 +493,14 @@ try {
     $env:AEGISUB_GACUI_VISUAL_MOTION_APPLY = $(if ($VisualMotionApply) { $VisualMotionApply } else { $null })
     $env:AEGISUB_GACUI_VISUAL_NEAR_CAMERA = $(if ($NearCamera) { '1' } else { $null })
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
+    if ($TextDrag) {
+        $spawn = [ordered]@{pid=$session.Process.Id; expected_path=$executablePath; start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O'); actual_path=$null}
+        $spawn | ConvertTo-Json | Set-Content (Join-Path $outputPath 'text-drag-process.json') -Encoding utf8NoBOM
+        $spawn.actual_path = [RuntimeFailureNative]::ImagePath($session.Process)
+        $spawn | ConvertTo-Json | Set-Content (Join-Path $outputPath 'text-drag-process.json') -Encoding utf8NoBOM
+        if ([string]::IsNullOrEmpty($spawn.actual_path)) { throw 'Text drag process identity is unavailable' }
+        if ($spawn.actual_path -ine $executablePath) { throw 'Text drag launched a different image' }
+    }
     if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
         $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
         if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime launch receipt does not match the requested executable.' }
@@ -526,7 +538,39 @@ try {
     }
     if ($exitCode -ne 0) { throw ('The runtime process exited with code ' + $exitCode) }
     $lines = @(Get-Content -LiteralPath (Join-Path $outputPath ($Suite + '-result.txt')))
-    $expected = if ($SecondarySources) { @(
+    $expected = if ($TextDrag) { @(
+        'PASS BodyDragPreviewIsNonMutatingAndNativeGpuMarkerDisappears',
+        'PASS BodyDragMoveRightPreservesSelectedActiveAndOneGlobalHistory',
+        'PASS BodyDragReverseMoveLeftPreservesUnicodeAndDirectedBookmark',
+        'PASS BodyDragCtrlCopyRightPreservesSourceAndOneGlobalHistory',
+        'PASS BodyDragReverseCtrlCopyLeftPreservesDirectedBookmark',
+        'PASS BodyDragCopyMarkerHasDistinctWidthAndRealCaptureLossClearsPixels',
+        'PASS BodyDragMoveAndCopyInsideOrOnEitherSelectionEdgeAreExactNoops',
+        'PASS BodyDragByteIdenticalOutputNeverBroadcastsToSelectedRows',
+        'PASS BodyDragBelowThresholdIsANormalCaretClickNotAnEdit',
+        'PASS BodyDragUnmarkedSdkClicksKeepTheStockSelectionContract',
+        'PASS BodyDragNullCaptureLossCancelsBeforeQueuedLateUp',
+        'PASS BodyDragOwnedCaptureTransferCancelsBeforeLateUp',
+        'PASS BodyDragCancelModeCancelsWithoutMutation',
+        'PASS BodyDragEscapeCancelsWithoutMutation',
+        'PASS BodyDragActualFocusLossCancelsWithoutMutation',
+        'PASS BodyDragActualDisableCancelsWithoutMutation',
+        'PASS BodyDragActualNativeDisableCancelsWithoutMutation',
+        'PASS BodyDragCaretChangeRetiresTheOldBookmark',
+        'PASS BodyDragSelectedSetChangeRetiresTheOldAuthority',
+        'PASS BodyDragActualRowRebindRejectsLateDrop',
+        'PASS BodyDragActualDocumentReplacementRejectsLateDrop',
+        'PASS BodyDragPostNativeEscapeIsRevalidatedBeforeAck',
+        'PASS BodyDragPostNativeRebindIsRevalidatedBeforeAck',
+        'PASS BodyDragStaleAndDuplicateTicketsCannotDrainANewerGesture',
+        'PASS BodyDragRealNativeMoveCommitsOnlyAfterItsDispatchFrame',
+        'PASS BodyDragRealNativeCtrlCopyPreservesReverseSelectionAfterDispatch',
+        'PASS BodyDragWrapScrollAndResizeRecomputeLiveCaretAndOutsideDropIsNoop',
+        'PASS BodyDragRealCloseLeasesControllerModelAndWindowThroughDrain',
+        'PASS BodyDragDestroyedQueuedOwnerAndForeignTicketsCannotTouchFreshStream',
+        'PASS BodyDragActualControllerRetirementRejectsLateInputWithoutDanglingBorrows',
+        'STATUS passed'
+    ) } elseif ($SecondarySources) { @(
         'PASS SecondarySessionSourcesRememberDescriptorsAndReloadWithoutPicker',
         'PASS SecondarySessionSourcesRetainSuccessOnCancelFailureAndNewHiddenIntent',
         'PASS SecondarySessionSourcesRetireEmbeddedWithAcceptedVideoIdentity',

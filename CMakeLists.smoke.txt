@@ -1048,6 +1048,7 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
     target_link_libraries(gacui-grid-smoke PRIVATE aegisub_gacui_host)
     add_executable(gacui-editor-smoke WIN32 EXCLUDE_FROM_ALL
         tests/smoke/gacui_editor_smoke.cpp
+        tests/smoke/gacui_text_drag_probe.cpp
     )
     target_compile_features(gacui-editor-smoke PRIVATE cxx_std_20)
     target_compile_options(gacui-editor-smoke PRIVATE /W4 /utf-8)
@@ -3190,6 +3191,18 @@ if(TARGET AegisubGac AND NOT AEGISUB_GACUI_AUTOMATION_TRIAL AND BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND TARGET gacui-editor-smoke)
+    add_test(NAME gacui_text_drag_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-editor-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/text-drag"
+            -Suite editor -TextDrag
+            -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+            -TimeoutSeconds 60)
+    set_tests_properties(gacui_text_drag_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;editor;drag-cancel-gate;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     add_test(NAME gacui_color_swatches_smoke
         COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
             -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"

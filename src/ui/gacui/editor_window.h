@@ -49,6 +49,23 @@ class NumericSpinner;
 }
 
 class AssCalltipContent;
+namespace smoke {
+class BodyTextDragProbe;
+}
+
+enum class BodyTextDragPhase { Idle,
+							   Armed,
+							   Preview,
+							   Pending };
+struct BodyTextDragState {
+	BodyTextDragPhase phase = BodyTextDragPhase::Idle;
+	bool dragged = false;
+	bool copy = false;
+	bool target_valid = false;
+	int target_utf16 = -1;
+	std::uint64_t interaction = 0;
+	vl::presentation::Rect marker_bounds;
+};
 
 struct BodyCalltipState {
 	bool enabled = false;
@@ -306,6 +323,16 @@ struct EditorMounts {
 // A single-window editor adapter. The native window owns its controls; the
 // controller must be destroyed before the window and after loader shutdown.
 class EditorWindow {
+	friend class smoke::BodyTextDragProbe;
+	class TextDrag;
+	std::unique_ptr<TextDrag> body_drag;
+	struct BodyTextDragTicket {
+		std::weak_ptr<int> lifetime;
+		std::uint64_t interaction;
+	};
+	void SetOwnedBodyTextInput(bool enabled);
+	BodyTextDragTicket PrepareBodyTextRelease();
+	bool AcknowledgeBodyTextRelease(BodyTextDragTicket const& ticket);
 	vl::presentation::controls::GuiWindow& window;
 	vl::presentation::controls::GuiControl& container;
 	SubtitleDocument& document;
@@ -875,6 +902,7 @@ class EditorWindow {
 	[[nodiscard]] bool HasDraft() const { return timing_draft; }
 	[[nodiscard]] PasteOverDialog *GetPasteOverDialog() const { return paste_over_dialog.get(); }
 	[[nodiscard]] BodyColorState GetBodyColorState() const;
+	[[nodiscard]] BodyTextDragState GetBodyTextDragState() const;
 	[[nodiscard]] ColorPickerDialog *GetColorPickerDialog() const { return color_picker_dialog.get(); }
 	[[nodiscard]] FontPickerDialog *GetFontPickerDialog() const { return font_picker_dialog.get(); }
 	[[nodiscard]] SubtitleGrid *GetGrid() const { return grid; }

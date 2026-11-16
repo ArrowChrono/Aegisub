@@ -52,6 +52,7 @@ add_library(aegisub_gacui_host STATIC
     subtitle_grid_metrics.cpp
     ../../grid_core/subtitle_grid_columns.cpp
     editor_window.cpp
+    editor_text_drag.cpp
     ass_syntax_style.cpp
     color_picker_dialog.cpp
     font_picker_dialog.cpp

@@ -1,6 +1,7 @@
 #include "gacui_owned_io.h"
 #include "gacui_test_services.h"
 #include "gacui_window_capture.h"
+#include "gacui_text_drag_probe.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_io_core.h"
@@ -8915,7 +8916,14 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			try {
 				window->ForceCalculateSizeImmediately();
 				aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
-				if (auto mode = std::getenv("AEGISUB_GACUI_COLOR_SWATCHES_ONLY"); mode && std::string_view(mode) == "1") {
+				if (auto mode = std::getenv("AEGISUB_GACUI_TEXT_DRAG"); mode && std::string_view(mode) == "1") {
+					aegisub::gacui::smoke::RunBodyTextDragGate(*window, report);
+					Require(errors.empty(), "Same-control text drag reported a root runtime error");
+					editor.reset();
+					completed = true;
+					window->Close();
+				}
+				else if (auto mode = std::getenv("AEGISUB_GACUI_COLOR_SWATCHES_ONLY"); mode && std::string_view(mode) == "1") {
 					BodyColorSwatchesRenderAndEditWithoutTextDecoration();
 					Require(errors.empty(), "Colour swatch workflow reported a runtime error");
 					editor.reset();
@@ -9097,7 +9105,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		auto const endpoint_mode = std::getenv("AEGISUB_GACUI_ENDPOINT_STYLE_ONLY");
 		auto const appearance_mode = std::getenv("AEGISUB_GACUI_ASS_APPEARANCE_ONLY");
 		auto const swatch_mode = std::getenv("AEGISUB_GACUI_COLOR_SWATCHES_ONLY");
-		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); (mode && std::string_view(mode) == "1") || (semantics_mode && std::string_view(semantics_mode) == "1") || (metadata_mode && std::string_view(metadata_mode) == "1") || (endpoint_mode && std::string_view(endpoint_mode) == "1") || (appearance_mode && std::string_view(appearance_mode) == "1") || (swatch_mode && std::string_view(swatch_mode) == "1")) {
+		auto const drag_mode = std::getenv("AEGISUB_GACUI_TEXT_DRAG");
+		if (auto mode = std::getenv("AEGISUB_GACUI_ACTIVE_EDITOR_COMMANDS_ONLY"); (mode && std::string_view(mode) == "1") || (semantics_mode && std::string_view(semantics_mode) == "1") || (metadata_mode && std::string_view(metadata_mode) == "1") || (endpoint_mode && std::string_view(endpoint_mode) == "1") || (appearance_mode && std::string_view(appearance_mode) == "1") || (swatch_mode && std::string_view(swatch_mode) == "1") || (drag_mode && std::string_view(drag_mode) == "1")) {
 			RunSharedEditorIntegration();
 			report << "STATUS passed\n"
 				   << std::flush;

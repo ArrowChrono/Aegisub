@@ -1,4 +1,5 @@
 #include "editor_window.h"
+#include "editor_text_drag.h"
 #include "ass_syntax_style.h"
 #include "AegisubAssCalltip.h"
 #include "AegisubIntegerSpinner.h"
@@ -1066,6 +1067,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   if (!args.handled && GetActiveTextEditor() == editor)
 				   args.handled = OnBodyChar(args);
 		   });
+	body_drag = std::make_unique<TextDrag>(*this);
 }
 
 // wx applies the edit-box font to the body and to the read-only original-text control.
@@ -2757,6 +2759,7 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 }
 
 EditorWindow::~EditorWindow() {
+	body_drag.reset();
 	ClearBodyColorSwatches();
 	HideBodyCalltip();
 	HideBodySpellingMenu();
