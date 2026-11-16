@@ -11,6 +11,7 @@
 #include <clocale>
 #include "gacui_entry_tools_observation.h"
 #include "gacui_entry_font_resource.h"
+#include "gacui_entry_reload_race_probe.h"
 #include "gacui_entry_video02_observation.h"
 #include "gacui_test_services.h"
 
@@ -109,7 +110,7 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 								   SubtitleDocument const& document, SubtitleLoader const& loader,
 								   std::string (*describe_exception)(std::exception_ptr const&), EntryPrivateFontResource& font_resource,
 								   EntryVideo02Trace const *video02_trace = nullptr, PlayerControl *player_control = nullptr,
-								   MemoryRowClipboard const *row_clipboard = nullptr) {
+								   MemoryRowClipboard const *row_clipboard = nullptr, EntryReloadRaceProbe *reload_race_probe = nullptr) {
 	using namespace vl::presentation;
 	auto workflow_path = [&directory](std::string const& filename) {
 		std::error_code error;
@@ -203,6 +204,8 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 			throw std::runtime_error("Could not read the workflow observation desktop name");
 		desktop_name = agi::charset::ConvertW(std::wstring(desktop_text.c_str()));
 		capture_hwnd = reinterpret_cast<std::uintptr_t>(GetCapture());
+		if (reload_race_probe)
+			reload_race_probe->ProcessCommand(directory);
 		if (!font_action.empty())
 			font_resource.Apply(font_action);
 		if (observe_grid) {
@@ -598,6 +601,10 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 	agi::JsonWriter::Write(font_resource.Observe(), output);
 	if (success) {
 		output << R"(,"observed_at_us":)" << Video02Time(std::chrono::steady_clock::now());
+		if (reload_race_probe) {
+			output << R"(,"reload_race":)";
+			agi::JsonWriter::Write(reload_race_probe->Observe(), output);
+		}
 		output << R"(,"services":)";
 		agi::JsonWriter::Write(services_data, output);
 		output << R"(,"playback":)";

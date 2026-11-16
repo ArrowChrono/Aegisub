@@ -16,9 +16,13 @@ class InteractionSink;
 }
 
 namespace aegisub::gacui {
+namespace smoke {
+class EntryReloadRaceProbe;
+}
 class SubtitleDocument;
 
 class ExternalFileChanges final {
+	friend class smoke::EntryReloadRaceProbe;
 	struct State;
 	std::shared_ptr<State> state;
 	SubtitleDocument& document;
@@ -36,6 +40,7 @@ class ExternalFileChanges final {
 	void Tick();
 	void Scan();
 	void Process();
+	[[nodiscard]] bool ScanMatchesChangedFile() const;
 	bool ConfirmOverwrite(bool exists);
 
 	public:

@@ -10,7 +10,10 @@ $script:singleDocumentCases=@(
     'EntrySingleDocumentSaveUiOffOmitsSecondarySelectionWithoutChangingPrimary',
     'EntrySingleDocumentHiddenRestartAndChangedMediaRequireReselection',
     'EntrySingleDocumentRefusedAutoloadRetiresPendingSecondaryAfterExplicitVideo',
-    'EntrySingleDocumentUiOffNormalRestartDoesNotRestoreSecondarySelection'
+    'EntrySingleDocumentUiOffNormalRestartDoesNotRestoreSecondarySelection',
+    'EntrySingleDocumentQueuedSecondaryRestoreDefersObservedExternalReload',
+    'EntrySingleDocumentAdvancedSecondaryPublicationDefersObservedExternalReload',
+    'EntrySingleDocumentDeferredExternalReloadRetainsPublishedSecondaryAndMedia'
 )
 function SingleDocument-Require([bool]$Condition,[string]$Message) {if(!$Condition){throw $Message}}
 function SingleDocument-Project([string]$Path) {
@@ -128,16 +131,19 @@ function SingleDocument-MutateVideo([string]$Path) {
 function Assert-SingleDocumentReport($Report,[string]$Directory) {
     if($Report.status -cne 'passed' -or $Report.scenario -cne 'real-entry-single-document' -or $Report.normal_exit -isnot [bool] -or !$Report.normal_exit -or
         $Report.assertions -isnot [array] -or ($Report.assertions -join ',') -cne ($singleDocumentCases -join ',') -or $Report.failures -isnot [array] -or $Report.failures.Count){throw 'Single-document combined report lacks its exact assertions, typed exit or failure inventory.'}
-    $phases=@('single-first','single-external-restart','single-embedded-restart','single-replaced-restart','single-declined-autoload','single-ui-off-restart')
-    if($Report.launches.Count -ne 6 -or ($Report.launches.phase -join ',') -cne ($phases -join ',') -or @($Report.launches.process_id|Sort-Object -Unique).Count -ne 6 -or
-        @($Report.launches|Where-Object {$_.exit_code -ne 0 -or $_.process_id -isnot [long] -or $_.process_id -le 0}).Count){throw 'Combined workflow did not complete six distinct normal process lifetimes.'}
-    for($i=0;$i -lt 6;$i++) {
+    $phases=@('single-first','single-external-restart','single-embedded-restart','single-replaced-restart','single-declined-autoload','single-ui-off-restart','single-reload-race')
+    if($Report.launches.Count -ne 7 -or ($Report.launches.phase -join ',') -cne ($phases -join ',') -or @($Report.launches.process_id|Sort-Object -Unique).Count -ne 7 -or
+        @($Report.launches|Where-Object {$_.exit_code -ne 0 -or $_.process_id -isnot [long] -or $_.process_id -le 0}).Count){throw 'Combined workflow did not complete seven distinct normal process lifetimes.'}
+    for($i=0;$i -lt 7;$i++) {
         $proof=@(Import-Csv -LiteralPath (Join-Path $Directory ('desktop-isolation-'+$phases[$i]+'.tsv')) -Delimiter "`t")
         if($proof.Count -ne 1 -or $proof[0].pid -cne [string]$Report.launches[$i].process_id -or $proof[0].receives_input -cne '0' -or $proof[0].uoi_io_query_succeeded -cne '1' -or $proof[0].desktop_prefix_verified -cne '1'){throw 'Combined lifetime lost its actual non-input desktop receipt.'}
     }
     if($Report.source_receipts.Count -ne 10 -or @(@('rebased_external','embedded_fields_saved','hidden_restart_preserved','changed_source_rejected','ui_state_omitted','ui_off_restart_preserved','association_autoload_declined','declined_source_retired')|Where-Object {$Report.$_ -isnot [bool] -or !$Report.$_}).Count){throw 'Combined source/rebase/hidden/identity evidence is incomplete.'}
     if($Report.quick_source_order.Count -ne 3 -or $Report.owned_services.physical_audio -isnot [bool] -or $Report.owned_services.physical_audio -or $Report.owned_services.system_clipboard -isnot [bool] -or $Report.owned_services.system_clipboard -or !$Report.owned_services.final.silent_player_owned -or !$Report.owned_services.final.row_clipboard_owned -or $Report.owned_services.final.player_wrong_thread -or $Report.owned_services.final.players_created -ne 1 -or $Report.owned_services.final.players_destroyed -ne 1 -or $Report.owned_services.started.first -ne 0 -or $Report.owned_services.started.count -ne 96000 -or $Report.owned_services.video_advanced -le $Report.owned_services.video_playing){throw 'Combined report lacks actual owned player/clipboard, progressive playback or quick-source evidence.'}
     if($Report.autoload_decline.process_id -ne $Report.launches[4].process_id -or $Report.autoload_decline.choice -ne 7 -or !$Report.autoload_decline.dialog_closed -or $Report.ui_off_saved.process_id -ne $Report.launches[2].process_id -or $Report.ui_off_saved.enabled -isnot [bool] -or $Report.ui_off_saved.enabled){throw 'Combined persistence boundaries lack the actual native No choice or applied UI-off policy.'}
+    if($Report.reload_race_receipts.Count -ne 3 -or ($Report.reload_race_receipts.id -join ',') -cne 'restore-blocked,advanced-blocked,released-and-reloaded' -or @($Report.reload_race_receipts|Where-Object {$_.process_id -ne $Report.launches[6].process_id -or $_.sequence -isnot [long] -or $_.hwnd -isnot [long]}).Count){throw 'Combined reload race lacks its exact three identity-bound stage receipts.'}
+    $race=$Report.reload_race_receipts
+    if($race[0].probe.held -cne 'restore' -or !$race[0].probe.scan_current_changed -or $race[0].probe.external_ready -or $race[1].probe.held -cne 'advanced' -or !$race[1].probe.scan_current_changed -or $race[1].probe.external_ready -or $race[2].probe.held -cne 'none' -or $race[2].probe.holds -ne 2 -or $race[2].probe.releases -ne 2 -or $race[2].native_prompt_choice -ne 6 -or !$race[2].native_dialog_closed){throw 'Reload race did not defer actual observed scans and then complete the native reload.'}
     foreach($r in $Report.source_receipts) {
         foreach($f in 'process_id','sequence','hwnd','source_revision','video_generation','video_open_revision'){if($r.$f -isnot [long] -or $r.$f -le 0){throw 'Combined source receipt has an untyped or missing identity.'}}
         if($r.hidden -isnot [bool] -or $r.current_frame_drawn -isnot [bool] -or $r.drawn_source_revision -isnot [long] -or $r.drawn_source_revision -lt 0 -or (!$r.hidden -and (!$r.current_frame_drawn -or $r.source_revision -ne $r.drawn_source_revision))){throw 'Combined source receipt lacks current paired draw or explicit hidden state.'}
@@ -302,10 +308,112 @@ function SingleDocument-EditorCompose($Before) {
     Entry-Evidence $singleDocumentCases[1] $redone.tree -Image
     return $redone
 }
+function SingleDocument-RaceCommand([string]$Id,[string]$Action,$Before,[switch]$PromptHandoff) {
+    $directory=Join-Path $outputPath 'profile/artifacts';$path=Join-Path $directory 'reload-race.command'
+    SingleDocument-Require (!(Test-Path $path)) 'A previous reload-race command was not consumed.'
+    $script:reloadRaceCommand++
+    [IO.File]::WriteAllText($path,([string]$reloadRaceCommand+' '+$Action),[Text.UTF8Encoding]::new($false))
+    if($PromptHandoff) {
+        $script:gridSequence++
+        Entry-SubmitWorkflowObservation $gridSequence $Before.state.window_id -Grid
+        $result.reload_race_handoff_sequence=$gridSequence
+        return
+    }
+    $sample=Grid-Observe $Id
+    SingleDocument-Require ($sample.state.reload_race.command_sequence -eq $reloadRaceCommand) 'Reload-race observation did not acknowledge its exact command.'
+    return $sample
+}
+function SingleDocument-RequireRaceSample($Sample) {
+    $probe=$Sample.state.reload_race
+    foreach($field in 'command_sequence','holds','releases','held_post_thread','held_generation','held_intent','scan_completions','last_scan_post_thread','document_generation','secondary_intent'){Folding-RequireField $probe $field ([long])}
+    foreach($field in 'scan_current_changed','secondary_restore','secondary_loading','primary_reader_loading','editor_ready','external_ready','associated_complete','owner_enabled','timeline_pending','timeline_loading','timeline_queued'){Folding-RequireField $probe $field ([bool])}
+    foreach($field in 'held','last_scan_held'){Folding-RequireField $probe $field ([string])}
+}
+function SingleDocument-RaceWait([string]$Id,[string]$Phase,[scriptblock]$Condition,$Before) {
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        Check-Process
+        $tops=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle)|Where-Object ProcessId -EQ $session.Process.Id)
+        if(@($tops|Where-Object {$_.Visible -and $_.Text -ceq 'Microsoft Visual C++ Runtime Library'}).Count){throw 'Reload-race target opened a blocking native runtime failure.'}
+        $premature=@($tops|Where-Object {$_.Visible -and $_.Class -ceq '#32770' -and $_.Text -ceq 'Subtitle file changed'})
+        if($premature.Count) {
+            $proof=Entry-NativePrompt -BeforeState $Before.state -Title 'Subtitle file changed' -ExpectedMessage '' -Artifact ('single-race-premature-'+$Phase) -Choices @(6,7) -Choice 7
+            $result.reload_race_premature=@{phase=$Phase;process_id=$session.Process.Id;dialog=$proof.dialog.Handle;message=$proof.message;choice=7}
+            throw ('Primary external reload overtook the pending secondary '+$Phase+' delivery.')
+        }
+        try {$sample=Grid-Observe $Id}
+        catch {
+            $failure=$_
+            $dialogs=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle)|Where-Object {$_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Class -ceq '#32770' -and $_.Text -ceq 'Subtitle file changed'})
+            if($dialogs.Count) {
+                $proof=Entry-NativePrompt -BeforeState $Before.state -Title 'Subtitle file changed' -ExpectedMessage '' -Artifact ('single-race-premature-'+$Phase) -Choices @(6,7) -Choice 7
+                $result.reload_race_premature=@{phase=$Phase;process_id=$session.Process.Id;dialog=$proof.dialog.Handle;message=$proof.message;choice=7}
+                throw ('Primary external reload overtook the pending secondary '+$Phase+' delivery.')
+            }
+            throw $failure
+        }
+        SingleDocument-RequireRaceSample $sample
+        if(&$Condition $sample.state){return $sample}
+    } while($deadline.Elapsed.TotalSeconds -lt 20)
+    throw ('Reload race did not reach its bounded '+$Phase+' delivery boundary: '+$Id)
+}
+function SingleDocument-ReloadRace([string]$UiOff,[string]$Video,[string]$Body) {
+    $directory=Join-Path $outputPath 'profile/artifacts'
+    [IO.File]::WriteAllText((Join-Path $directory 'reload-race.enable'),'1')
+    $pgs=Join-Path $outputPath 'external/reload-race.sup'
+    Copy-Item (Join-Path $repo 'tests/fixtures/subtitle-intake/bitmap-cancel.sup') $pgs
+    $primary=Join-Path ([IO.Path]::GetDirectoryName($UiOff)) 'reload-race.ass'
+    $raw=[IO.File]::ReadAllText($UiOff)
+    SingleDocument-Require ($raw.Split([string[]]@($Body),[StringSplitOptions]::None).Count -eq 2 -and $raw.Split([string[]]@('[Aegisub Project Garbage]'),[StringSplitOptions]::None).Count -eq 2) 'Reload-race fixture lacks its unique original body or project section.'
+    $reference=[IO.Path]::GetRelativePath([IO.Path]::GetDirectoryName($primary),$pgs).Replace('\','/')
+    $raw=$raw.Replace('[Aegisub Project Garbage]',('[Aegisub Project Garbage]'+"`r`nSecondary Subtitles File: "+$reference))
+    [IO.File]::WriteAllText($primary,$raw,[Text.UTF8Encoding]::new($false))
+    $script:gridIdentity=$null;$script:reloadRaceCommand=0
+    $null=Entry-Start 'single-reload-race';$session.Resize(1920,1000)
+    $empty=Grid-Wait 'single-race-empty' {param($s) !$s.document.path -and $s.reload_race.command_sequence -eq 0 -and $s.reload_race.holds -eq 0}
+    $null=SingleDocument-RaceCommand 'single-race-armed' 'arm-restore' $empty
+    Entry-Picker $primary
+    $before=SingleDocument-RaceWait 'single-race-restore-held' 'restore' {param($s) $s.document.path -ceq $primary -and !$s.document.loading -and $s.reload_race.held -ceq 'restore' -and $s.reload_race.secondary_restore -and !$s.reload_race.secondary_loading -and $s.reload_race.editor_ready -and $s.reload_race.owner_enabled -and $s.reload_race.associated_complete -and $s.video.current_frame_drawn} $empty
+    SingleDocument-Require (!$before.state.document.modified -and !$before.state.document.can_undo -and !$before.state.document.can_redo -and $before.state.grid.fields.body.text -ceq $Body) 'Restore gating modified or failed to bind the original primary.'
+    $firstBody=$Body+' external race one Ω';$finalBody=$Body+' external race two Ω'
+    $scanCount=$before.state.reload_race.scan_completions
+    [IO.File]::WriteAllText($primary,$raw.Replace($Body,$firstBody),[Text.UTF8Encoding]::new($false))
+    $restoreBlocked=SingleDocument-RaceWait 'single-race-restore-scan-blocked' 'restore' {param($s) $s.reload_race.held -ceq 'restore' -and $s.reload_race.scan_completions -gt $scanCount -and $s.reload_race.last_scan_held -ceq 'restore' -and $s.reload_race.scan_current_changed} $before
+    Project-PreserveMain $restoreBlocked $before
+    $probe=$restoreBlocked.state.reload_race
+    SingleDocument-Require (!$probe.external_ready -and $probe.editor_ready -and $probe.owner_enabled -and !$probe.primary_reader_loading -and !$probe.timeline_pending -and !$probe.timeline_loading -and $probe.timeline_queued -and $probe.held_generation -eq $probe.document_generation -and $probe.held_intent -eq $probe.secondary_intent -and $probe.holds -eq 1 -and $probe.releases -eq 0 -and $probe.held_post_thread -eq $restoreBlocked.state.video.host.thread_id -and $probe.last_scan_post_thread -ne $restoreBlocked.state.video.host.thread_id) 'Queued restore was not the reason the real changed-file scan deferred its prompt.'
+    $result.reload_race_receipts+=@{id='restore-blocked';process_id=$session.Process.Id;sequence=$restoreBlocked.state.sequence;hwnd=$restoreBlocked.state.hwnd;probe=$restoreBlocked.state.reload_race;primary_revision=$restoreBlocked.state.document.revision}
+    Entry-Evidence $singleDocumentCases[10] $restoreBlocked.tree -Image
+
+    $null=SingleDocument-RaceCommand 'single-race-restore-released' 'release' $restoreBlocked
+    $advanced=SingleDocument-RaceWait 'single-race-advanced-held' 'advanced' {param($s) $s.reload_race.held -ceq 'advanced' -and !$s.reload_race.secondary_restore -and $s.reload_race.secondary_loading -and $s.reload_race.editor_ready -and $s.reload_race.owner_enabled -and $s.reload_race.associated_complete} $restoreBlocked
+    Project-PreserveMain $advanced $before
+    $scanCount=$advanced.state.reload_race.scan_completions
+    [IO.File]::WriteAllText($primary,$raw.Replace($Body,$finalBody),[Text.UTF8Encoding]::new($false))
+    $advancedBlocked=SingleDocument-RaceWait 'single-race-advanced-scan-blocked' 'advanced' {param($s) $s.reload_race.held -ceq 'advanced' -and $s.reload_race.scan_completions -gt $scanCount -and $s.reload_race.last_scan_held -ceq 'advanced' -and $s.reload_race.scan_current_changed} $advanced
+    Project-PreserveMain $advancedBlocked $before
+    $probe=$advancedBlocked.state.reload_race
+    SingleDocument-Require (!$probe.external_ready -and $probe.editor_ready -and $probe.owner_enabled -and !$probe.primary_reader_loading -and !$probe.timeline_pending -and !$probe.timeline_loading -and !$probe.timeline_queued -and $probe.held_generation -eq $probe.document_generation -and $probe.held_generation -eq $restoreBlocked.state.reload_race.held_generation -and $probe.held_intent -eq $probe.secondary_intent -and $probe.held_intent -gt $restoreBlocked.state.reload_race.held_intent -and $probe.holds -eq 2 -and $probe.releases -eq 1 -and $probe.held_post_thread -ne $advancedBlocked.state.video.host.thread_id -and $probe.last_scan_post_thread -ne $advancedBlocked.state.video.host.thread_id) 'Advanced secondary publication was not the reason the changed-file prompt remained deferred.'
+    $result.reload_race_receipts+=@{id='advanced-blocked';process_id=$session.Process.Id;sequence=$advancedBlocked.state.sequence;hwnd=$advancedBlocked.state.hwnd;probe=$advancedBlocked.state.reload_race;primary_revision=$advancedBlocked.state.document.revision}
+    Entry-Evidence $singleDocumentCases[11] $advancedBlocked.tree -Image
+
+    SingleDocument-RaceCommand 'single-race-final-release' 'release' $advancedBlocked -PromptHandoff
+    $message="The subtitle file has been modified by another program.`n`nDo you want to reload it?`n`nReloading only updates the subtitle script. The currently loaded audio, video, timecodes, and keyframes will be kept."
+    $proof=Entry-NativePrompt -BeforeState $advancedBlocked.state -Title 'Subtitle file changed' -ExpectedMessage $message -Artifact 'single-race-reload-after-release' -Choices @(6,7) -Choice 6
+    $reloaded=Grid-Wait 'single-race-reloaded-and-secondary-drawn' {param($s) $s.document.path -ceq $primary -and !$s.document.loading -and !$s.document.modified -and $s.document.revision -gt $before.state.document.revision -and $s.grid.fields.body.text -ceq $finalBody -and $s.reload_race.held -ceq 'none' -and $s.reload_race.holds -eq 2 -and $s.reload_race.releases -eq 2 -and !$s.reload_race.secondary_loading -and !$s.reload_race.secondary_restore -and $s.video.current_frame_drawn -and $s.secondary.path -ceq $pgs -and !$s.secondary.loaded -and $s.secondary.current_frame_drawn -and $s.secondary.source_revision -gt $before.state.secondary.source_revision -and $s.secondary.drawn_source_revision -eq $s.secondary.source_revision -and $s.secondary.drawn_frame_number -eq $s.video.drawn_frame_number -and $s.secondary.uploaded_renderer_revision -eq $s.secondary.renderer_revision -and $s.secondary.drawn_renderer_revision -eq $s.secondary.renderer_revision}
+    SingleDocument-RequireRaceSample $reloaded
+    SingleDocument-Require ($reloaded.state.reload_race.command_sequence -eq 3 -and $reloaded.state.reload_race.external_ready) 'The released real reload did not settle its exact command/readiness boundary.'
+    SingleDocument-Require ($reloaded.state.ass.events.Count -eq 1 -and $reloaded.state.ass.events[0] -ceq $before.state.ass.events[0].Replace($Body,$finalBody) -and ($reloaded.state.ass.styles -join "`n") -ceq ($before.state.ass.styles -join "`n") -and !$reloaded.state.document.can_undo -and !$reloaded.state.document.can_redo -and $reloaded.state.video.path -ceq $Video -and $reloaded.state.video.source_generation -eq $before.state.video.source_generation -and $reloaded.state.video.open_revision -eq $before.state.video.open_revision -and ($reloaded.state.grid.subtitle_recent.path -join "`n") -ceq ($before.state.grid.subtitle_recent.path -join "`n")) 'Deferred external reload changed an independent media/source identity or failed its exact primary/MRU/history contract.'
+    $geometry=Grid-MainClient $reloaded
+    SingleDocument-Require ((Detached-Geometry $reloaded.state.video $geometry.client $geometry.dpi) -and (Detached-Geometry $reloaded.state.secondary $geometry.client $geometry.dpi)) 'Reload-race final paired draw is clipped by its actual native host.'
+    $result.reload_race_receipts+=@{id='released-and-reloaded';process_id=$session.Process.Id;sequence=$reloaded.state.sequence;hwnd=$reloaded.state.hwnd;probe=$reloaded.state.reload_race;primary_revision=$reloaded.state.document.revision;secondary_source_revision=$reloaded.state.secondary.source_revision;secondary_drawn_revision=$reloaded.state.secondary.drawn_source_revision;video_generation=$reloaded.state.video.source_generation;video_open_revision=$reloaded.state.video.open_revision;secondary_renderer_revision=$reloaded.state.secondary.renderer_revision;secondary_uploaded_revision=$reloaded.state.secondary.uploaded_renderer_revision;video_drawn_frame=$reloaded.state.video.drawn_frame_number;secondary_drawn_frame=$reloaded.state.secondary.drawn_frame_number;native_prompt_hwnd=$proof.dialog.Handle;native_prompt_owner=$proof.owner_after.Handle;native_prompt_choice=6;native_dialog_closed=$proof.dialog_closed}
+    Entry-Evidence $singleDocumentCases[12] $reloaded.tree -Image;Entry-Stop
+}
+
 function SingleDocument-Fixtures {
     $configuration=Get-Content (Join-Path $repo 'src/libresrc/default_config.json') -Raw|ConvertFrom-Json -AsHashtable
     $configuration.App.Language='en_US';$configuration.App.'First Start'=$false;$configuration.App.'Save UI State'=$true
-    $configuration.App.Auto.Save=$false;$configuration.App.Auto.Backup=$false;$configuration.App.Auto.'Save on Every Change'=$false;$configuration.App.Auto.'Load Linked Files'=1
+    $configuration.App.Auto.Save=$false;$configuration.App.Auto.Backup=$false;$configuration.App.Auto.'Save on Every Change'=$false;$configuration.App.Auto.'Load Linked Files'=1;$configuration.App.Auto.'Reload External Changes'=$true
     $configuration.Discord.Enabled=$false;$configuration.Video.'Open Audio'=$false;$configuration.Video.'Script Resolution Mismatch'=0;$configuration.Video.'Subtitle Sync'=$false
     $configuration.Video.'Secondary Subtitles'.Enabled=$true;$configuration.Video.'Secondary Subtitles'.'Auto Load From Video'=$false;$configuration.Video.'Secondary Subtitles'.Provider='libass'
     $configuration.Subtitle.Highlight.'Color Swatches'=$true;$configuration.Subtitle.Highlight.'Color Swatches Click to Edit'=$true
@@ -323,6 +431,7 @@ function SingleDocument-Fixtures {
 function Entry-Scenario {
     $result.source_receipts=@();$result.rebased_external=$false;$result.embedded_fields_saved=$false;$result.hidden_restart_preserved=$false;$result.changed_source_rejected=$false
     $result.ui_state_omitted=$false;$result.ui_off_restart_preserved=$false;$result.association_autoload_declined=$false;$result.declined_source_retired=$false
+    $result.reload_race_receipts=@()
     $fixtures=SingleDocument-Fixtures
     $primary=$fixtures.primary;$saved=$fixtures.saved;$video=$fixtures.video;$secondary=$fixtures.secondary
     $first=SingleDocument-Start 'single-first' $primary
@@ -416,11 +525,12 @@ function Entry-Scenario {
     Project-PreserveMain $explicit $declined
     $result.declined_source_retired=$true;Entry-Evidence $singleDocumentCases[8] $explicit.tree -Image;Entry-Stop
 
-    $configuration=Entry-Config;$configuration.App.Auto.'Load Linked Files'=1
+    $configuration=Entry-Config;$configuration.App.Auto.'Load Linked Files'=1;$configuration.App.Auto.'Reload External Changes'=$true
     $configuration|ConvertTo-Json -Depth 40|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
     SingleDocument-Require ((Entry-Config).App.'Save UI State' -eq $false) 'Normal close lost the actually applied UI-off preference.'
     $null=SingleDocument-Start 'single-ui-off-restart' $uiOff
     $withoutSelection=SingleDocument-Source 'single-ui-off-restarted-current-script' $uiOff $body 1
     $null=SingleDocument-RequireUiOffFile $uiOff $withoutSelection.state
     $result.ui_off_restart_preserved=$true;Entry-Evidence $singleDocumentCases[9] $withoutSelection.tree -Image;Entry-Stop
+    SingleDocument-ReloadRace $uiOff $video $body
 }

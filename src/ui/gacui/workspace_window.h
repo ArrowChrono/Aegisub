@@ -18,6 +18,9 @@
 #include <vector>
 
 namespace aegisub::gacui {
+namespace smoke {
+class EntryReloadRaceProbe;
+}
 
 class WorkspaceMediaCommands;
 struct WorkspaceRecentItem;
@@ -60,6 +63,7 @@ struct WorkspaceSeekEvent {
 // Video can move to an owned secondary host without replacing its session.
 // The document, loader, GuiWindow and AppRuntime outlive this controller.
 class WorkspaceWindow {
+	friend class smoke::EntryReloadRaceProbe;
 	vl::presentation::controls::GuiWindow& window;
 	WorkspaceLayout *layout;
 	SubtitleDocument& document;

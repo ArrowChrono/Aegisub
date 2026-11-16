@@ -9,6 +9,9 @@
 #include <string>
 
 namespace aegisub::gacui {
+namespace smoke {
+class EntryReloadRaceProbe;
+}
 
 [[nodiscard]] bool IsAdvancedSecondarySubtitlePath(agi::fs::path const& filename);
 
@@ -34,6 +37,7 @@ struct SecondarySubtitleLoadResult {
 };
 
 class SecondarySubtitleLoader {
+	friend class smoke::EntryReloadRaceProbe;
 	struct State;
 	std::shared_ptr<State> state;
 	std::jthread worker;

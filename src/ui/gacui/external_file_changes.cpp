@@ -168,6 +168,11 @@ void ExternalFileChanges::Scan() {
 	});
 }
 
+bool ExternalFileChanges::ScanMatchesChangedFile() const {
+	return state->scanned && document.external_file_baseline && *state->scanned != *document.external_file_baseline &&
+		   *state->scanned == SubtitleDocument::Fingerprint(state->path);
+}
+
 void ExternalFileChanges::Process() {
 	if (!state->scanned || state->prompting || !ready())
 		return;

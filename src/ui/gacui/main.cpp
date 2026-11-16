@@ -354,10 +354,15 @@ void GuiMain() {
 	std::unique_ptr<aegisub::gacui::WorkspaceWindow> workspace;
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 	std::unique_ptr<aegisub::gacui::smoke::EntryVideo02Trace> video02_trace;
+	std::shared_ptr<aegisub::gacui::smoke::EntryReloadRaceProbe> reload_race_probe;
 #endif
 	bool succeeded = false;
 	auto cleanup = agi::make_scope_exit([&] {
 		activation.Deactivate();
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+		if (reload_race_probe)
+			reload_race_probe->Unbind();
+#endif
 		loader.CancelAndWait();
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		video02_trace.reset();
@@ -377,6 +382,15 @@ void GuiMain() {
 	if (profile)
 		options.path_overrides = profile->PathOverrides();
 	options.main_queue_hooks = main_queue.Hooks();
+#ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
+	if (startup.automation_port && agi::fs::FileExists(profile->ArtifactsDirectory() / "reload-race.enable")) {
+		reload_race_probe = std::make_shared<aegisub::gacui::smoke::EntryReloadRaceProbe>();
+		auto post = options.main_queue_hooks.invoke_main;
+		options.main_queue_hooks.invoke_main = [probe = reload_race_probe, post = std::move(post)](agi::dispatch::Thunk task) {
+			aegisub::gacui::smoke::EntryReloadRaceProbe::Queue(probe, post, std::move(task));
+		};
+	}
+#endif
 	options.ui_timer_host = timer_host;
 	options.bootstrap_ui_host = {.notification_sink = notifications.get(), .interaction_sink = interactions.get(), .single_choice_sink = {}};
 	// These wx editor capabilities are not yet exposed by the GacUI probe.
@@ -463,6 +477,8 @@ void GuiMain() {
 																	  aegisub::gacui::AudioDisplayBackend::Configured, discord_endpoint, std::move(startup.subtitle_files), startup.media);
 #ifdef AEGISUB_GACUI_ENTRY_AUTOMATION
 		if (startup.automation_port) {
+			if (reload_race_probe)
+				reload_race_probe->Bind(*workspace);
 			font_resource.emplace(profile->ArtifactsDirectory());
 			video02_trace = std::make_unique<aegisub::gacui::smoke::EntryVideo02Trace>(*workspace,
 																					   agi::fs::FileExists(profile->ArtifactsDirectory() / "video02.trace-enable"));
@@ -483,8 +499,8 @@ void GuiMain() {
 							if (workflow_error)
 								std::rethrow_exception(std::exchange(workflow_error, {}));
 							ProcessCaptureRequest(directory);
-							auto observe_workflow = [&, directory, entry_player_control, entry_row_clipboard] {
-								aegisub::gacui::smoke::ProcessWorkflowRequest(directory, *window, *workspace, document, loader, DescribeException, *font_resource, video02_trace.get(), entry_player_control.get(), entry_row_clipboard.get());
+							auto observe_workflow = [&, directory, entry_player_control, entry_row_clipboard, reload_race_probe] {
+								aegisub::gacui::smoke::ProcessWorkflowRequest(directory, *window, *workspace, document, loader, DescribeException, *font_resource, video02_trace.get(), entry_player_control.get(), entry_row_clipboard.get(), reload_race_probe.get());
 							};
 							if (!video02_trace->Enabled()) {
 								observe_workflow();
