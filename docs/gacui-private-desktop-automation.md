@@ -82,22 +82,24 @@ seconds before the original deadline, leaving the supervisor its final output
 drain and fallback termination interval. Cleanup waits never add time beyond
 that deadline.
 
-Collection revalidates the owned PID, executable and creation time immediately
-before attaching. It records all-thread stacks and a minidump, explicitly detaches,
-and requires completed output, a successful dump and a detach receipt before
-reporting a completed capture. Malformed debugger images are rejected through
-`PEReader` before entering the OS loader. Collector and cleanup errors remain
-secondary to the original scenario failure. `runtime-budget.json`,
+Collection records an empty window list when the private desktop is empty and
+reports Win32 enumeration errors. It revalidates the owned PID, executable and
+creation time immediately before attaching. It records all-thread stacks and a
+minidump, explicitly detaches, and requires completed output, a successful dump
+and a detach receipt before reporting a completed capture. Malformed debugger
+images are rejected through `PEReader` before entering the OS loader. Collector
+and cleanup errors remain secondary to the original scenario failure. `runtime-budget.json`,
 `failure-debugger.json` and `runtime-cleanup.json` record phase deadlines,
 completion and the live debugger state observed before target termination.
 
-The focused Windows regression uses owned blocked processes with hidden native
-windows, not application GUI workflows. It requires PowerShell 7, an existing
-`cdb.exe` and the Windows .NET Framework compiler; it installs nothing. Run
-from the repository root with a new artifact directory:
+The focused Windows regression uses owned blocked processes on private desktops,
+with both hidden native windows and an empty desktop. It requires PowerShell 7,
+an existing `cdb.exe` and the Windows .NET Framework compiler. Run the following
+command from the repository root with a new artifact directory.
 
 ```powershell
 pwsh -NoProfile -File tests/smoke/test-gacui-runtime-deadlines.ps1 -ArtifactsRoot artifacts/runtime-deadline-check
 ```
 
-Use `-Cases ImageValidation` for the non-process image guard checks only.
+Use `-Cases WindowlessCapture` to test an empty desktop, or `-Cases ImageValidation`
+to check debugger image validation without starting a target process.

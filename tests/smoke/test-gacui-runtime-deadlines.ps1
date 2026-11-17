@@ -4,8 +4,8 @@ param(
     [Parameter(Mandatory)] [string] $ArtifactsRoot,
     [string] $Runner = 'tests/smoke/run-gacui-runtime-smoke.ps1',
     [string] $Debugger = (Get-Command cdb.exe -ErrorAction Stop).Source,
-    [ValidateSet('Capture', 'Workspace', 'NoDebugger', 'SlowDebugger', 'BadDebugger', 'Guards', 'ImageValidation')]
-    [string[]] $Cases = @('ImageValidation', 'Capture', 'Workspace', 'NoDebugger', 'SlowDebugger', 'BadDebugger', 'Guards')
+    [ValidateSet('Capture', 'WindowlessCapture', 'Workspace', 'NoDebugger', 'SlowDebugger', 'BadDebugger', 'Guards', 'ImageValidation')]
+    [string[]] $Cases = @('ImageValidation', 'Capture', 'WindowlessCapture', 'Workspace', 'NoDebugger', 'SlowDebugger', 'BadDebugger', 'Guards')
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Get-Location).Path
@@ -61,6 +61,7 @@ function Invoke-DeadlineTestProcess([string]$File, [string[]]$Arguments, [string
 # unsignalled event gives CDB a stable real blocked stack, not a mocked collector.
 $fixtureSource = Join-Path $root 'blocked-target.cs'
 $fixture = Join-Path $root 'blocked-target.exe'
+$windowlessFixture = Join-Path $root 'blocked-target-windowless.exe'
 @'
 using System;
 using System.IO;
@@ -72,20 +73,28 @@ static class BlockedTarget {
         int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter);
     static void Main(string[] args) {
         if (args.Length == 0) {
-            // A hidden native top-level window matches the smoke collector contract
-            // without rendering or interacting with application UI.
+#if !WINDOWLESS
+            // Keep a hidden native top-level window for the windowed cases.
             if (CreateWindowExW(0, "STATIC", "Owned blocked deadline fixture", 0, 0, 0, 1, 1,
                 IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero) == IntPtr.Zero)
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+#endif
             File.WriteAllText("blocked-target-ready.txt", "waiting");
         }
-        using (var gate = new ManualResetEvent(false)) gate.WaitOne();
+        // Bound the fixture lifetime even if its owner is interrupted.
+        using (var gate = new ManualResetEvent(false)) gate.WaitOne(30000);
     }
 }
 '@ | Set-Content -LiteralPath $fixtureSource -Encoding utf8NoBOM
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-if (@($Cases | Where-Object { $_ -ne 'ImageValidation' }).Count -gt 0) {
-    $compiled = Invoke-DeadlineTestProcess $compiler @('/nologo', '/optimize+', '/platform:x64', ('/out:' + $fixture), $fixtureSource) $repo 10000
+$targets = @(
+    if (@($Cases | Where-Object { $_ -notin @('ImageValidation', 'WindowlessCapture') }).Count -gt 0) { $fixture }
+    if ($Cases -contains 'WindowlessCapture') { $windowlessFixture }
+)
+foreach ($target in $targets) {
+    $compilerArguments = @('/nologo', '/optimize+', '/platform:x64', ('/out:' + $target))
+    if ($target -eq $windowlessFixture) { $compilerArguments += @('/target:winexe', '/define:WINDOWLESS') }
+    $compiled = Invoke-DeadlineTestProcess $compiler ($compilerArguments + $fixtureSource) $repo 10000
     if ($compiled.exit_code -ne 0) { throw ('Compiling the blocked fixture failed: ' + $compiled.stdout + $compiled.stderr) }
 }
 $badDebugger = Join-Path $root 'not-a-debugger.exe'
@@ -148,6 +157,13 @@ try {
                 $withoutDebugger = New-RuntimeDeadlineBudget 100000 $false
                 Assert-DeadlineTest ($withoutDebugger.scenario_deadline_tick -eq 93000 -and $withoutDebugger.worker_deadline_tick -eq 98000) 'Disabling the debugger reset or enlarged the supervisor deadline.'
                 Assert-DeadlineTest ((Get-RuntimeRemainingMilliseconds ([Environment]::TickCount64 - 1)) -eq 0) 'An exhausted wait must not become an infinite wait.'
+                $enumError = 0
+                try { $null = [RuntimeFailureNative]::Windows([IntPtr](-1), $PID) } catch {
+                    if ($_.Exception.InnerException -isnot [ComponentModel.Win32Exception]) { throw }
+                    $enumError = $_.Exception.InnerException.NativeErrorCode
+                }
+                Assert-DeadlineTest ($enumError -ne 0) 'An invalid desktop handle did not surface a nonzero Win32 error.'
+                $result.invalid_desktop_error = $enumError
                 $session = [ResizeProbeDesktop]::new($fixture, [string[]]@(), $caseRoot)
                 $receipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
                 $guardBudget = New-RuntimeDeadlineBudget ([Environment]::TickCount64 + 20000) $true
@@ -184,7 +200,8 @@ try {
                     default { $debuggerPath }
                 }
                 $suite = if ($case -eq 'Workspace') { 'workspace' } else { 'runtime' }
-                $run = Invoke-DeadlineTestProcess (Join-Path $PSHOME 'pwsh.exe') @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $runnerPath, '-Executable', $fixture, '-ArtifactsRoot', $caseRoot, '-Suite', $suite, '-TimeoutSeconds', '20') $repo 25000
+                $target = if ($case -eq 'WindowlessCapture') { $windowlessFixture } else { $fixture }
+                $run = Invoke-DeadlineTestProcess (Join-Path $PSHOME 'pwsh.exe') @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $runnerPath, '-Executable', $target, '-ArtifactsRoot', $caseRoot, '-Suite', $suite, '-TimeoutSeconds', '20') $repo 25000
                 $run.stdout | Set-Content (Join-Path $caseRoot 'harness-stdout.log') -Encoding utf8NoBOM
                 $run.stderr | Set-Content (Join-Path $caseRoot 'harness-stderr.log') -Encoding utf8NoBOM
                 $directories = @(Get-ChildItem -LiteralPath $caseRoot -Directory)
@@ -200,8 +217,13 @@ try {
                 if ($case -ne 'NoDebugger') {
                     $capture = Get-Content (Join-Path $directory 'failure-debugger.json') -Raw | ConvertFrom-Json -DateKind String
                     Assert-DeadlineTest ($capture.finished_tick -le $capture.deadline_tick) 'Failure collection overran its reserved deadline, consuming target cleanup time.'
-                    if ($case -in @('Capture', 'Workspace')) {
-                        Assert-DeadlineTest ($capture.status -ceq 'completed' -and $capture.collector_exit_code -eq 0 -and $capture.collector_exited -and $capture.output_complete -and $capture.dump_present -and $capture.dump_complete -and $capture.detached) ('A blocked owned process did not produce a complete detached capture: ' + $capture.status)
+                    if ($case -in @('Capture', 'WindowlessCapture', 'Workspace')) {
+                        Assert-DeadlineTest ($capture.status -ceq 'completed' -and $capture.collector_exit_code -eq 0 -and $capture.collector_exited -and $capture.output_complete -and $capture.dump_present -and $capture.dump_complete -and $capture.detached) ("A blocked owned process did not produce a complete detached capture ($($capture.status)). $($capture.error)")
+                        if ($case -eq 'WindowlessCapture') {
+                            $receipt = Get-Content (Join-Path $directory 'owned-process.json') -Raw | ConvertFrom-Json -DateKind String
+                            Assert-DeadlineTest ($capture.pid -eq $receipt.pid -and $capture.path -ceq $receipt.path -and $capture.start_utc -ceq $receipt.start_utc) 'The windowless capture did not match the owned process receipt.'
+                            Assert-DeadlineTest ($capture.windows -is [array] -and $capture.windows.Count -eq 0 -and $capture.thread_ids.Count -gt 0) 'The windowless capture did not record an empty window list and live thread IDs.'
+                        }
                         $stack = Get-Content (Join-Path $directory 'failure-cdb.log') -Raw
                         Assert-DeadlineTest ($stack -match 'WaitFor|NtWait|WaitOne') 'The complete stack log does not contain the deliberate event wait.'
                         $header = [IO.File]::OpenRead((Join-Path $directory 'failure.dmp'))
@@ -210,7 +232,7 @@ try {
                             $read = $header.Read($bytes, 0, $bytes.Length)
                             Assert-DeadlineTest ($read -eq 32 -and [Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ceq 'MDMP' -and [BitConverter]::ToUInt32($bytes, 8) -gt 0) 'The dump does not contain a valid minidump header/streams.'
                         } finally { $header.Dispose() }
-                        if ($case -eq 'Capture') {
+                        if ($case -in @('Capture', 'WindowlessCapture')) {
                             $analysis = Invoke-DeadlineTestProcess $debuggerPath @('-y', $root, '-z', (Join-Path $directory 'failure.dmp'), '-c', '.effmach; ~* kb 0n64; q') $directory 10000
                             ($analysis.stdout + $analysis.stderr) | Set-Content (Join-Path $directory 'dump-readback.log') -Encoding utf8NoBOM
                             Assert-DeadlineTest ($analysis.exit_code -eq 0 -and $analysis.stdout -match 'WaitFor|NtWait|WaitOne') 'CDB could not read the blocked stack back from the dump.'

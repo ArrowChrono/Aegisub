@@ -566,7 +566,11 @@ public static class RuntimeFailureNative {
         var result = new List<long[]>();
         Callback child = (window, data) => { uint process; uint thread=GetWindowThreadProcessId(window,out process); if(process==owner) result.Add(new long[]{window.ToInt64(),process,thread}); return true; };
         Callback root = (window, data) => { uint process; GetWindowThreadProcessId(window,out process); if(process==owner) { child(window,IntPtr.Zero); EnumChildWindows(window,child,IntPtr.Zero); } return true; };
-        if(!EnumDesktopWindows(desktop,root,IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (!EnumDesktopWindows(desktop, root, IntPtr.Zero)) {
+            // An empty desktop can return false without setting a Win32 error.
+            int error = Marshal.GetLastWin32Error();
+            if (error != 0) throw new Win32Exception(error);
+        }
         GC.KeepAlive(child); GC.KeepAlive(root); return result.ToArray();
     }
 }
