@@ -1311,6 +1311,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                       </ez:Left>
                                       <ez:Left>
                                         <CustomControl ref.Name="videoVisualVectorToolbar" Visible="false">
+                                          <att.BoundsComposition-set MinSizeLimitation-bind="(videoVisualVectorToolbar.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)"/>
                                           <ez:Layout Padding="2" Border="false">
                                             <ez:Top>
                                               <ToolstripButton ref.Name="videoVisualVectorDrag" AutoSelection="false" Enabled="false">
@@ -1408,6 +1409,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                                       </ez:Left>
                                       <ez:Left>
                                         <CustomControl ref.Name="videoVisualMeasureToolbar" Visible="false">
+                                          <att.BoundsComposition-set MinSizeLimitation-bind="(videoVisualMeasureToolbar.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)"/>
                                           <ez:Layout Padding="2" Border="false">
                                             <ez:Top>
                                               <Bounds PreferredMinSize="x:0 y:4">

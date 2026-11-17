@@ -21,10 +21,12 @@ param(
     [switch] $TextDrag,
     [switch] $ColorTargetModel,
     [switch] $ColorSwatches,
-    [switch] $SecondarySources,
     [switch] $SecondaryProviderPolicy,
     [switch] $SecondaryProviderRendered,
     [switch] $SecondaryProviderPreferences,
+    [switch] $VisualRail,
+    [switch] $SecondarySources,
+    [switch] $SecondaryStyleWatch,
     [switch] $AssNativeMouseDiagnostic,
     [ValidateRange(20, 210)] [int] $TimeoutSeconds = 60,
     [switch] $Worker,
@@ -32,10 +34,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (($SecondaryProviderPolicy -or $SecondaryProviderRendered -or $SecondaryProviderPreferences) -and $Suite -ne 'video-session') { throw 'Secondary provider modes require the video-session suite.' }
-if ([int]$SecondaryProviderPolicy.IsPresent + [int]$SecondaryProviderRendered.IsPresent + [int]$SecondaryProviderPreferences.IsPresent -gt 1) { throw 'Secondary provider modes are distinct.' }
-if ($SecondarySources -and $Suite -ne 'workspace') { throw 'Secondary sources require the workspace suite.' }
 if ($Suite -ne 'motion-track' -and $TimeoutSeconds -gt 180) { throw 'Only the motion-track suite supports a supervisor budget over 180 seconds.' }
+if (($VisualRail -or $SecondarySources -or $SecondaryStyleWatch) -and $Suite -ne 'workspace') { throw 'Secondary sources/watch modes require the workspace suite.' }
+if ([int]$VisualRail.IsPresent + [int]$SecondarySources.IsPresent + [int]$SecondaryStyleWatch.IsPresent -gt 1) { throw 'Visual rail, secondary sources and style-watch modes are distinct.' }
+if ($SecondaryProviderPolicy -and $Suite -ne 'video-session') { throw 'SecondaryProviderPolicy requires the video-session suite.' }
+if ($SecondaryProviderRendered -and $Suite -ne 'video-session') { throw 'SecondaryProviderRendered requires the video-session suite.' }
+if ($SecondaryProviderPreferences -and $Suite -ne 'video-session') { throw 'SecondaryProviderPreferences requires the video-session suite.' }
+if ([int]$SecondaryProviderPolicy.IsPresent + [int]$SecondaryProviderRendered.IsPresent + [int]$SecondaryProviderPreferences.IsPresent -gt 1) { throw 'Secondary provider modes are distinct.' }
 if ($MotionPrecision -and $Suite -ne 'motion-track') { throw 'MotionPrecision requires the motion-track suite.' }
 if ($NearCamera -and $Suite -ne 'visual-tools') { throw 'NearCamera requires the visual-tools suite.' }
 if ($VisualMotionApply -and ($Suite -ne 'visual-tools' -or $NearCamera)) { throw 'VisualMotionApply requires the visual-tools suite without NearCamera.' }
@@ -159,14 +164,16 @@ if (!$Worker) {
         $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS_PORT'] = [string]$Port
     }
     if ($DrawingEndpoint) { $start.ArgumentList.Add('-DrawingEndpoint') }
-    if ($SecondaryProviderPolicy) { $start.ArgumentList.Add('-SecondaryProviderPolicy') }
-    if ($SecondaryProviderRendered) { $start.ArgumentList.Add('-SecondaryProviderRendered') }
-    if ($SecondaryProviderPreferences) { $start.ArgumentList.Add('-SecondaryProviderPreferences') }
     if ($AssAppearance) { $start.ArgumentList.Add('-AssAppearance') }
     if ($TextDrag) { $start.ArgumentList.Add('-TextDrag') }
     if ($ColorTargetModel) { $start.ArgumentList.Add('-ColorTargetModel') }
     if ($ColorSwatches) { $start.ArgumentList.Add('-ColorSwatches') }
+    if ($SecondaryProviderPolicy) { $start.ArgumentList.Add('-SecondaryProviderPolicy') }
+    if ($SecondaryProviderRendered) { $start.ArgumentList.Add('-SecondaryProviderRendered') }
+    if ($SecondaryProviderPreferences) { $start.ArgumentList.Add('-SecondaryProviderPreferences') }
+    if ($VisualRail) { $start.ArgumentList.Add('-VisualRail') }
     if ($SecondarySources) { $start.ArgumentList.Add('-SecondarySources') }
+    if ($SecondaryStyleWatch) { $start.ArgumentList.Add('-SecondaryStyleWatch') }
     if ($AssSemantics) { $start.ArgumentList.Add('-AssSemantics') }
     if ($AssNativeMouseDiagnostic) { $start.ArgumentList.Add('-AssNativeMouseDiagnostic') }
     if ($MotionPrecision) { $start.ArgumentList.Add('-MotionPrecision') }
@@ -245,14 +252,16 @@ if (!$Worker) {
                 expected_backend_failure = $ExpectBackendFailure.IsPresent
                 retire_lost_context = $RetireLostContext.IsPresent
                 drawing_endpoint_style = $DrawingEndpoint.IsPresent
-                secondary_provider_policy = $SecondaryProviderPolicy.IsPresent
-                secondary_provider_rendered = $SecondaryProviderRendered.IsPresent
-                secondary_provider_preferences = $SecondaryProviderPreferences.IsPresent
                 ass_appearance = $AssAppearance.IsPresent
                 text_drag = $TextDrag.IsPresent
                 color_target_model = $ColorTargetModel.IsPresent
                 color_swatches = $ColorSwatches.IsPresent
+                secondary_provider_policy = $SecondaryProviderPolicy.IsPresent
+                secondary_provider_rendered = $SecondaryProviderRendered.IsPresent
+                secondary_provider_preferences = $SecondaryProviderPreferences.IsPresent
+                visual_rail = $VisualRail.IsPresent
                 secondary_session_sources = $SecondarySources.IsPresent
+                secondary_style_watch = $SecondaryStyleWatch.IsPresent
                 ass_semantics = $AssSemantics.IsPresent
                 ass_native_mouse_diagnostic = $AssNativeMouseDiagnostic.IsPresent
             } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
@@ -567,10 +576,12 @@ $session = $null
 $ownedReceipt = $null
 $primary = $null
 try {
+    $env:AEGISUB_GACUI_VISUAL_RAIL_ONLY = $(if ($VisualRail) { '1' } else { $null })
+    $env:AEGISUB_GACUI_SECONDARY_STYLE_WATCH_ONLY = $(if ($SecondaryStyleWatch) { '1' } else { $null })
+    $env:AEGISUB_GACUI_SECONDARY_SOURCES_ONLY = $(if ($SecondarySources) { '1' } else { $null })
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_ONLY = $(if ($SecondaryProviderPolicy) { '1' } else { $null })
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_RENDERED_ONLY = $(if ($SecondaryProviderRendered) { '1' } else { $null })
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_PREFERENCES_ONLY = $(if ($SecondaryProviderPreferences) { '1' } else { $null })
-    $env:AEGISUB_GACUI_SECONDARY_SOURCES_ONLY = $(if ($SecondarySources) { '1' } else { $null })
     if ($Suite -eq 'editor') {
         $env:AEGISUB_GACUI_ASS_SEMANTICS_ONLY = $(if ($AssSemantics -or $AssNativeMouseDiagnostic) { '1' } else { $null })
         $env:AEGISUB_GACUI_ASS_NATIVE_MOUSE_DIAGNOSTIC = $(if ($AssNativeMouseDiagnostic) { '1' } else { $null })
@@ -598,7 +609,7 @@ try {
     $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
     if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime launch receipt does not match the requested executable.' }
     $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-process.json') -Encoding utf8NoBOM
-    if ($Suite -eq 'workspace' -and !$SecondarySources) {
+    if ($Suite -eq 'workspace' -and !$VisualRail -and !$SecondarySources -and !$SecondaryStyleWatch) {
         $phases = @('initial', 'opposite', 'disabled')
         $phaseIndex = 0
         while (!$session.Process.HasExited) {
@@ -661,6 +672,16 @@ try {
         'PASS BodyDragDestroyedQueuedOwnerAndForeignTicketsCannotTouchFreshStream',
         'PASS BodyDragActualControllerRetirementRejectsLateInputWithoutDanglingBorrows',
         'STATUS passed'
+    ) } elseif ($VisualRail) { @(
+        'PASS WorkspaceConsumesStoredEditorHeightDuringConstruction',
+        'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',
+        'PASS WorkspaceVisualRailCollapsesHiddenSubtools',
+        'STATUS passed'
+    ) } elseif ($SecondaryStyleWatch) { @(
+        'PASS SecondaryStyleCatalogFileChangeReloadsPublishedText',
+        'PASS SecondaryStyleCatalogPreferenceChangeReplacesOldSubscription',
+        'PASS SecondaryStyleCatalogDefersHiddenBusyAndRetiresOnReplacement',
+        'STATUS passed'
     ) } elseif ($SecondarySources) { @(
         'PASS SecondarySessionSourcesRememberDescriptorsAndReloadWithoutPicker',
         'PASS SecondarySessionSourcesRetainSuccessOnCancelFailureAndNewHiddenIntent',
@@ -669,6 +690,8 @@ try {
         'STATUS passed'
     ) } elseif ($ColorSwatches) { @(
         'PASS BodyColorSwatchesRenderWithoutChangingSource',
+        'PASS BodyColorSwatchesDefaultRejectsClick',
+        'PASS BodyColorSwatchPreferencesStageCancelApplyOkAndPersist',
         'PASS BodyColorSwatchCancelPreservesBookmarkDraftsAndHistory',
         'PASS BodyColorSwatchCommitPreservesAlphaAndOneHistoryStep',
         'PASS BodyColorSwatchesRecomputeWrappedAndScrolledGeometry',
@@ -687,11 +710,13 @@ try {
         'STATUS passed'
     ) } elseif ($AssNativeMouseDiagnostic) { @(
         'PASS AssSmartBoundaryNavigationUsesSourceOffsets',
+        'PASS AssAltArrowsMoveBlocksWithGlobalHistoryAndBodyFocus',
         'PASS AssPairInputUsesOneGlobalHistoryOwner',
         'PASS AssNativeMouseContrastRecordsIoAndNativeOutcomes',
         'STATUS passed'
     ) } elseif ($AssSemantics) { @(
         'PASS AssSmartBoundaryNavigationUsesSourceOffsets',
+        'PASS AssAltArrowsMoveBlocksWithGlobalHistoryAndBodyFocus',
         'PASS AssPairInputUsesOneGlobalHistoryOwner',
         'PASS AssDoubleClickSelectsEditingUnits',
         'PASS AssPolicyRebindAndRetirementKeepOwnersIsolated',
@@ -916,6 +941,7 @@ try {
         'PASS NativeFileDropUnbindRebindAndNativeDestroyLifetime',
         'PASS WorkspaceConsumesStoredEditorHeightDuringConstruction',
         'PASS WorkspaceCompiledXmlPreservesNamedMountsAndGeometry',
+        'PASS WorkspaceVisualRailCollapsesHiddenSubtools',
         'PASS WorkspaceNativeResizePreservesAdjustedSplitterTracks',
         'PASS WorkspaceNativeSplittersResizeIndependentRegions',
         'PASS WorkspaceStatusRemainsVisibleAtStartupAndMinimumSizes',
@@ -1433,7 +1459,7 @@ try {
             'PASS VideoSessionSceneChangeSourceReplacementAndShutdownWhileScanning'
         ) + @($expected[$windowIndex..($expected.Count - 1)])
     }
-    if ($Suite -eq 'workspace' -and !$SecondarySources) {
+    if ($Suite -eq 'workspace' -and !$VisualRail -and !$SecondarySources -and !$SecondaryStyleWatch) {
         $capabilities = Get-Content -LiteralPath (Join-Path $outputPath 'combined-preferences-capabilities.txt')
         if (($capabilities -join "`n") -ceq "dictionary_editable=0`nexpected_config_changes=2") {
             $expected = @($expected | ForEach-Object {
@@ -1683,7 +1709,6 @@ try {
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_ONLY = $null
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_RENDERED_ONLY = $null
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_PREFERENCES_ONLY = $null
-    $env:AEGISUB_GACUI_SECONDARY_SOURCES_ONLY = $null
     try { Stop-RuntimeSession $session $ownedReceipt $runtimeBudget.worker_deadline_tick }
     catch {
         if (!$primary) { throw }

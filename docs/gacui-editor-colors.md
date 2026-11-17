@@ -14,6 +14,12 @@
 
 累计 appearance 13/13、色块 9/13；每次真实 GUI 启动和历史失败均保留。第 4–7 次 appearance 像素 oracle 失败的抗锯齿、设备覆盖和公开 caret 截断精度诊断见同 evidence 根下 `ass-appearance/oracle-diagnosis.md`，没有改 SDK 或加入任意坐标容差。本批动态范围为 Windows x64 RelWithDebInfo／原生 1.25 倍缩放和浅/深内容配色；这不是系统主题切换或动态 DPI 验收。Windows 之外、物理键鼠、IME、系统剪贴板、物理音频和最终广义组合仍未覆盖；本批不验收同控件文本拖放；后续应用拥有层的实现和独立证据见[同控件正文拖放](gacui-editor-text-drag.md)。单文档计划和编辑器整族不计完成。
 
+### Color-click preference (2026-11-17)
+
+Preferences → Interface → Edit Box now exposes **Click color swatches to open color picker** through the existing localized caption and `Subtitle/Highlight/Color Swatches Click to Edit` key. Its default remains false. Checkbox edits are pending until Apply or OK; Cancel discards only unapplied changes, and the existing global Restore resets the option to its disabled default. No profile migration or automatic opt-in is performed. The input target remains the thin color swatch below the RGB value, not the entire ASS tag.
+
+The private-desktop native scenario exercises the actual checkbox and buttons, disabled/enabled swatch clicks, reopening, exact configuration preservation on Cancel, and unchanged subtitle drafts/history. The headless Preferences process scenario verifies the one-key persisted change and reset across three fresh processes. Applied options invalidate old swatch hit targets; input checks wait for the owning editor render and require matching source, revision and line identity. Retained failures and final results are in [the follow-up verification report](../artifacts/editbox-videobox-20261117/followup/verification.md).
+
 ### Reader 完成刷新与局部重启组合（2026-11-16）
 
 外部文本副字幕复用主编辑器 reader。Reader busy 时色块刷新会清掉旧投影；若完成后只发布副字幕，主文档没有内容变化，原实现不会重新投影。`EditorWindow::BeginOpenPath` 现在在完成处理后统一调用既有 `QueueBodyColorSwatches`，沿用窗口 lifetime、render 后布局和当前 source/revision/line 校验；取消及已处理失败同样经过此边界，不改正文或历史。

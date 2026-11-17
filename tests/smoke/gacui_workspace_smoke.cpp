@@ -1,6 +1,7 @@
 #include "AegisubIntegerSpinner.h"
 #include "gacui_owned_io.h"
 #include "gacui_test_services.h"
+#include <VlppOS.Windows.h>
 #include "gacui_window_capture.h"
 #include "app_runtime.h"
 #include "ass_dialogue.h"
@@ -8,6 +9,7 @@
 #include "ass_info.h"
 #include "ass_io_core.h"
 #include "ass_style.h"
+#include "ass_style_storage.h"
 #include "ass_attachment.h"
 #include "vector2d.h"
 #include "visual_tool_render_snapshot.h"
@@ -91,11 +93,17 @@ namespace {
 using aegisub::gacui::EditorAction;
 using aegisub::gacui::SubtitleDocument;
 using aegisub::gacui::VideoAction;
+using aegisub::gacui::VideoVisualTool;
 using aegisub::gacui::WorkspaceWindow;
 using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 using Clock = std::chrono::steady_clock;
+
+constexpr std::array ExpectedVisualToolbarModes{
+	VideoVisualTool::Cross, VideoVisualTool::Drag, VideoVisualTool::RectClip,
+	VideoVisualTool::RotateZ, VideoVisualTool::RotateXY, VideoVisualTool::Scale,
+	VideoVisualTool::Shear, VideoVisualTool::VectorClip, VideoVisualTool::Measure};
 
 [[nodiscard]] Size ExpectedTooltipSize(GuiTooltip& popup, vl::vint content_height) {
 	Size minimum(aegisub::gacui::TooltipContentWidth, content_height);
@@ -485,7 +493,9 @@ class WorkspaceSmoke {
 	std::size_t capture_sequence = 0;
 	std::string failure;
 	bool completed = false;
+	bool visual_rail_only = [] { auto mode = std::getenv("AEGISUB_GACUI_VISUAL_RAIL_ONLY"); return mode && std::string_view(mode) == "1"; }();
 	bool secondary_sources_only = [] { auto mode = std::getenv("AEGISUB_GACUI_SECONDARY_SOURCES_ONLY"); return mode && std::string_view(mode) == "1"; }();
+	bool secondary_style_watch_only = [] { auto mode = std::getenv("AEGISUB_GACUI_SECONDARY_STYLE_WATCH_ONLY"); return mode && std::string_view(mode) == "1"; }();
 	Clock::time_point scene_deadline = Clock::now() + std::chrono::seconds(60);
 	vl::Ptr<INativeDelay> startup_delay;
 	Clock::time_point startup_deadline;
@@ -995,7 +1005,12 @@ class WorkspaceSmoke {
 		std::vector<std::string> input_errors;
 		auto input_window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		input_window->SetClientSize(Size(1000, 800));
-		auto input = std::make_unique<WorkspaceWindow>(*input_window, input_document, input_loader, input_dialogs, input_dialogs, [&](std::exception_ptr const& error) { input_errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, IsolatedPlayerFactory(), std::move(source_factory), aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, clipboard);
+		auto input = std::make_unique<WorkspaceWindow>(*input_window, input_document, input_loader, input_dialogs, input_dialogs, [&](std::exception_ptr const& error) {
+			auto message = Describe(error);
+			std::ofstream trace("pending-secondary-errors.txt", std::ios::app);
+			trace << message << '\n';
+			Require(static_cast<bool>(trace), "Could not retain a pending-secondary diagnostic");
+			input_errors.push_back(std::move(message)); }, aegisub::gacui::AudioSessionSourceFactory{}, IsolatedPlayerFactory(), std::move(source_factory), aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, clipboard);
 		source_factory = {};
 		auto cleanup = agi::make_scope_exit([&] {
 			input_loader.CancelAndWait();
@@ -1673,6 +1688,42 @@ class WorkspaceSmoke {
 					workspace->Editor().GetTextEditor() == controls[4] && workspace->Editor().GetGrid() == controls[5],
 				"Resizing the compiled layout recreated controls or failed to restore the original geometry");
 		Pass("WorkspaceCompiledXmlPreservesNamedMountsAndGeometry");
+		auto const video_panel = layout->GetVideoPanelView();
+		GuiScrollContainer *rail_scroll = nullptr;
+		for (auto *control = video_panel.visual_tools[0]->GetParent(); control && control != video_panel.content; control = control->GetParent())
+			if (auto *scroll = dynamic_cast<GuiScrollContainer *>(control))
+				rail_scroll = scroll;
+		Require(rail_scroll != nullptr && !video_panel.visual_vector_toolbar->GetVisible() && !video_panel.visual_measure_toolbar->GetVisible(), "Visual rail did not start with its secondary tools hidden");
+		std::ofstream rail_geometry("visual-rail-geometry.tsv");
+		rail_geometry << "mode\twidth\tvector_visible\tmeasure_visible\n";
+		int rail_capture = 0;
+		auto rail_width = [&] {
+			// Scrollbar ranges update asynchronously; observe completed native layout,
+			// not a mixture of the new outer allocation and the old viewport.
+			aegisub::gacui::smoke::CaptureWindow(*window, "visual-rail-width-" + std::to_string(rail_capture++) + ".bmp");
+			auto const width = rail_scroll->GetBoundsComposition()->GetCachedBounds().Width();
+			rail_geometry << static_cast<int>(workspace->Video().GetVisualTool()) << '\t' << width << '\t'
+						  << video_panel.visual_vector_toolbar->GetVisible() << '\t' << video_panel.visual_measure_toolbar->GetVisible() << '\n'
+						  << std::flush;
+			Require(static_cast<bool>(rail_geometry), "Could not retain rendered visual rail geometry");
+			return width;
+		};
+		auto const idle_width = rail_width();
+		Require(idle_width > 0 && idle_width < 2 * video_panel.visual_tools[0]->GetBoundsComposition()->GetCachedBounds().Width(),
+				"Idle visual rail is wider than a single primary toolbar");
+		for (auto mode : {VideoVisualTool::VectorClip, VideoVisualTool::Measure}) {
+			workspace->Video().SetVisualTool(mode);
+			auto const expanded_width = rail_width();
+			Require(workspace->Video().GetVisualTool() == mode &&
+						video_panel.visual_vector_toolbar->GetVisible() == (mode == VideoVisualTool::VectorClip) &&
+						video_panel.visual_measure_toolbar->GetVisible() == (mode == VideoVisualTool::Measure),
+					"Visual rail capture lost its owning tool mode");
+			workspace->Video().SetVisualTool(VideoVisualTool::None);
+			auto const restored_width = rail_width();
+			Require(expanded_width > idle_width && restored_width == idle_width,
+					"Hidden visual subtools reserve sidebar width: idle=" + std::to_string(idle_width) + " visible=" + std::to_string(expanded_width) + " hidden=" + std::to_string(restored_width));
+		}
+		Pass("WorkspaceVisualRailCollapsesHiddenSubtools");
 	}
 
 	// The edit-box font options hold a UTF-8 face and a point size, and an empty
@@ -1802,10 +1853,67 @@ class WorkspaceSmoke {
 
 	void NativeToolbarClick(GuiButton *button) {
 		window->ForceCalculateSizeImmediately();
-		auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
-		Require(button->GetVisible() && bounds.Width() > 0 && bounds.Height() > 0,
-				"Native toolbar input addressed a hidden or empty control");
-		io->Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
+		for (auto *control = button->GetParent(); control; control = control->GetParent()) {
+			if (auto *scroll = dynamic_cast<GuiScrollContainer *>(control)) {
+				auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
+				auto const viewport = scroll->TypedControlTemplateObject(true)->GetContainerComposition()->GetGlobalBounds();
+				if (bounds.y1 < viewport.y1 || bounds.y2 > viewport.y2) {
+					auto position = scroll->GetViewPosition();
+					position.y += bounds.y1 < viewport.y1 ? bounds.y1 - viewport.y1 : bounds.y2 - viewport.y2;
+					scroll->SetViewPosition(position);
+					window->ForceCalculateSizeImmediately();
+					aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+					window->ForceCalculateSizeImmediately();
+				}
+				break;
+			}
+		}
+		auto *composition = button->GetBoundsComposition();
+		auto const bounds = composition->GetGlobalBounds();
+		Require(button->GetRelatedControlHost() == window.get() && button->GetVisible() && bounds.Width() > 0 && bounds.Height() > 0,
+				"Native toolbar input addressed the wrong host or a hidden/empty control");
+		auto *root = window->GetGraphicsHost()->GetMainComposition();
+		auto const root_bounds = root->GetGlobalBounds();
+		auto const center = Point((bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2);
+		auto *hit = root->FindVisibleComposition(Point(center.x - root_bounds.x1, center.y - root_bounds.y1), true);
+		bool hit_button = false;
+		for (auto *control = hit ? hit->GetRelatedControl() : nullptr; control; control = control->GetParent())
+			hit_button = hit_button || control == button;
+		int down_count = 0, up_count = 0, click_count = 0;
+		bool down_enabled = false, up_enabled = false;
+		Rect down_bounds, up_bounds;
+		auto *receiver = composition->GetEventReceiver();
+		auto down = receiver->mouseDown.AttachLambda([&](auto *, auto&) {
+			++down_count;
+			down_enabled = button->GetVisuallyEnabled();
+			down_bounds = composition->GetGlobalBounds();
+		});
+		auto up = receiver->mouseUp.AttachLambda([&](auto *, auto&) {
+			++up_count;
+			up_enabled = button->GetVisuallyEnabled();
+			up_bounds = composition->GetGlobalBounds();
+		});
+		auto clicked = button->Clicked.AttachLambda([&](auto *, auto&) { ++click_count; });
+		auto disconnect = agi::make_scope_exit([&] {
+			receiver->mouseDown.Detach(down);
+			receiver->mouseUp.Detach(up);
+			button->Clicked.Detach(clicked);
+		});
+		std::ofstream trace("workspace-toolbar-input.tsv", std::ios::app);
+		auto const before_mode = workspace ? static_cast<int>(workspace->Video().GetVisualTool()) : -1;
+		trace << "before\t" << reinterpret_cast<std::uintptr_t>(button) << "\thit=" << hit_button
+			  << "\tenabled=" << button->GetEnabled() << "\tvisually_enabled=" << button->GetVisuallyEnabled()
+			  << "\tmode=" << before_mode << "\tbounds=" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\n'
+			  << std::flush;
+		Require(hit_button, "Native toolbar target is not the actual hit-tested control");
+		io->Run(vl::WString(L"!LeftClick:") + vl::itow(center.x) + L"," + vl::itow(center.y));
+		trace << "after\t" << reinterpret_cast<std::uintptr_t>(button) << "\tdown=" << down_count << "\tup=" << up_count << "\tclicked=" << click_count
+			  << "\tdown_enabled=" << down_enabled << "\tup_enabled=" << up_enabled
+			  << "\tdown_bounds=" << down_bounds.x1 << ',' << down_bounds.y1 << ',' << down_bounds.x2 << ',' << down_bounds.y2
+			  << "\tup_bounds=" << up_bounds.x1 << ',' << up_bounds.y1 << ',' << up_bounds.x2 << ',' << up_bounds.y2
+			  << "\tmode=" << (workspace ? static_cast<int>(workspace->Video().GetVisualTool()) : -1) << '\n'
+			  << std::flush;
+		Require(static_cast<bool>(trace), "Cannot retain actual toolbar input evidence");
 	}
 
 	void NativeGridSelectRow(int row, bool extend = false) {
@@ -2239,7 +2347,7 @@ class WorkspaceSmoke {
 			for (std::size_t mode : {1u, 2u, 0u}) {
 				auto const bounds = panel.visual_tools[mode]->GetBoundsComposition()->GetGlobalBounds();
 				detached_io.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
-				Require(video.GetVisualTool() == static_cast<aegisub::gacui::VideoVisualTool>(mode), "Detached native rail input did not select its visual mode");
+				Require(video.GetVisualTool() == ExpectedVisualToolbarModes[mode], "Detached native rail input did not select its visual mode");
 				RequireVisualRail(detached, mode, "detached-mode-" + std::to_string(mode));
 			}
 		}
@@ -2868,8 +2976,7 @@ class WorkspaceSmoke {
 		auto host = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		host->SetClientSize(Size(1100, 1040));
 		std::vector<std::string> fixture_errors;
-		auto target = std::make_unique<WorkspaceWindow>(*host, fixture, fixture_loader, fixture_dialogs, fixture_dialogs,
-														[&](std::exception_ptr const& error) { fixture_errors.push_back(Describe(error)); });
+		auto target = std::make_unique<WorkspaceWindow>(*host, fixture, fixture_loader, fixture_dialogs, fixture_dialogs, [&](std::exception_ptr const& error) { fixture_errors.push_back(Describe(error)); }, aegisub::gacui::AudioSessionSourceFactory{}, IsolatedPlayerFactory(), aegisub::gacui::VideoSessionSourceFactory{}, aegisub::gacui::PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, clipboard);
 		aegisub::gacui::WorkspaceLayout *view = nullptr;
 		std::vector<GuiControl *> pending{host.get()};
 		while (!pending.empty()) {
@@ -4186,6 +4293,137 @@ class WorkspaceSmoke {
 		Pass("WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels");
 	}
 
+	void SecondaryStyleCatalogWatch() {
+		auto const deadline = scene_deadline;
+		auto& secondary = workspace->SecondarySubtitles();
+		auto& commands = workspace->MediaCommands();
+		auto pump = [&] {
+			Require(Clock::now() < deadline, "Style catalog watch exceeded its immutable 60-second deadline");
+			queue.Flush();
+			window->ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window, aegisub::gacui::smoke::RequireIsolatedKeyDesktop, deadline);
+			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		};
+		auto wait = [&](auto&& ready, char const *message) {
+			auto const stage_deadline = std::min(deadline, Clock::now() + std::chrono::seconds(8));
+			while (!ready()) { Require(Clock::now() < stage_deadline, message); pump(); }
+		};
+		auto quiet = [&] { auto const until = Clock::now() + std::chrono::milliseconds(400); while (Clock::now() < until) pump(); };
+		auto execute = [&](char const *name) {
+			commands.RefreshState();
+			Require(commands.QueryCommand(name).enabled && commands.Execute(name), "Style catalog watch command was not enabled and consumed");
+		};
+		dialogs->open_path = "workspace.ass";
+		Click(EditorAction::Open);
+		wait([&] { return !loader.IsLoading(); }, "Style-watch primary load did not finish");
+		SetLiveText("Style watch primary history Ω");
+		wait([&] { return workspace->IsAssociatedMediaComplete() && commands.QueryCommand("video/secondary_subtitles/current").enabled; }, "Style-watch primary owner did not become ready");
+		auto const revision = document.Revision(), committed = document.CommittedRevision();
+		auto const text = document.ActiveText();
+		auto const selected = document.SelectedRows();
+		auto const undo = document.CanUndo(), redo = document.CanRedo(), modified = document.IsModified();
+		agi::MRUManager recent("style-watch-mru.json", "{}");
+		recent.Add("Subtitle", "workspace.ass");
+		auto *previous_mru = std::exchange(config::mru, &recent);
+		auto restore_mru = agi::make_scope_exit([&] { config::mru = previous_mru; });
+		auto const primary_recent = *recent.Get("Subtitle");
+		auto primary = [&] {
+			Require(document.Path() == "workspace.ass" && document.Revision() == revision && document.CommittedRevision() == committed &&
+					document.ActiveText() == text && document.SelectedRows() == selected && document.CanUndo() == undo && document.CanRedo() == redo &&
+					document.IsModified() == modified && !workspace->Editor().HasDraft() && FromGac(workspace->Editor().GetTextEditor()->GetText()) == text && *recent.Get("Subtitle") == primary_recent,
+				"Style catalog reload changed primary ownership, history, fields, selection or MRU");
+		};
+		auto catalog = [](char const *name, double font_size) {
+			AssStyleStorage storage;
+			storage.LoadCatalog(name);
+			storage.clear();
+			auto style = std::make_unique<AssStyle>();
+			style->name = "Default";
+			style->font = "Arial";
+			style->fontsize = font_size;
+			style->UpdateData();
+			storage.push_back(std::move(style));
+			storage.Save();
+			AssStyleStorage written;
+			written.LoadCatalog(name);
+			auto const *saved = written.GetStyle("Default");
+			Require(saved && saved->fontsize == font_size, "Style-watch catalog fixture did not serialize the expected font size");
+		};
+		catalog("watch-a", 24);
+		catalog("watch-b", 63);
+		OPT_SET("Subtitle Format/SRT/Default Style Catalog")->SetString("watch-a");
+		std::filesystem::create_directory("style-watch-input");
+		std::ofstream input("style-watch-input/subtitles.srt", std::ios::binary);
+		input << "1\n00:00:00,000 --> 00:00:02,000\nCatalog witness Ω\n\n";
+		input.close();
+		Require(static_cast<bool>(input), "Could not create the independent style-watch subtitle source");
+		auto has_size = [&](double font_size) {
+			auto const *source = secondary.Document();
+			if (!source || source == &document || !source->ReadOnlyFile() || source->ActiveText() != "Catalog witness Ω")
+				return false;
+			for (auto const& style : source->ReadOnlyFile()->Styles)
+				if (style.name == "Default")
+					return style.fontsize == font_size;
+			return false;
+		};
+		auto const before_open = secondary.Snapshot().source_revision;
+		dialogs->open_path = "style-watch-input/subtitles.srt";
+		execute("video/secondary_subtitles/open");
+		wait([&] { return !loader.IsLoading() && has_size(24) && secondary.Snapshot().source_revision >= before_open + 2; }, "Style-watch initial source and reconciliation did not finish");
+		quiet();
+		primary();
+		auto version = secondary.Snapshot().source_revision;
+		catalog("watch-a", 44);
+		wait([&] { return !loader.IsLoading() && has_size(44) && secondary.Snapshot().source_revision > version; }, "Selected style catalog file change did not reload the published SRT source");
+		primary();
+		Pass("SecondaryStyleCatalogFileChangeReloadsPublishedText");
+
+		OPT_SET("Subtitle Format/SRT/Default Style Catalog")->SetString("watch-b");
+		wait([&] { return !loader.IsLoading() && has_size(63); }, "Style catalog preference change did not rebind and reload the source");
+		quiet();
+		version = secondary.Snapshot().source_revision;
+		catalog("watch-a", 85);
+		quiet();
+		Require(secondary.Snapshot().source_revision == version && has_size(63), "An obsolete style catalog still triggered a source reload");
+		primary();
+		Pass("SecondaryStyleCatalogPreferenceChangeReplacesOldSubscription");
+
+		execute("video/secondary_subtitles/toggle");
+		Require(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool(), "Style-watch hidden witness did not update its real option");
+		catalog("watch-b", 79);
+		quiet();
+		Require(secondary.Snapshot().source_revision == version && has_size(63) && !loader.IsLoading(), "A hidden source bypassed the style-watch readiness boundary");
+		execute("video/secondary_subtitles/toggle");
+		wait([&] { return !loader.IsLoading() && has_size(79); }, "Showing the source did not consume its pending style change");
+		Click(workspace->Editor().GetMainToolbarButtons().at(15).second);
+		auto *properties = workspace->Editor().GetSubtitlePropertiesDialog();
+		Require(properties && properties->IsOpen() && !window->GetEnabled() && workspace->Editor().CommandsBlocked(), "Style-watch busy witness did not acquire its real modal owner");
+		version = secondary.Snapshot().source_revision;
+		catalog("watch-b", 91);
+		quiet();
+		Require(secondary.Snapshot().source_revision == version && has_size(79) && !loader.IsLoading(), "A busy owner did not defer its pending style change");
+		auto *host = properties->GetWindow();
+		auto const handle = windows::GetWindowsForm(host->GetNativeWindow())->GetWindowHandle();
+		Ui07Click(*host, properties->GetCancelButton(), deadline);
+		Ui07DrainClose(handle, deadline);
+		wait([&] { return !workspace->Editor().CommandsBlocked() && !loader.IsLoading() && has_size(91); }, "Modal release did not consume its pending style change");
+		execute("video/secondary_subtitles/current");
+		version = secondary.Snapshot().source_revision;
+		catalog("watch-b", 103);
+		OPT_SET("Subtitle Format/SRT/Default Style Catalog")->SetString("watch-a");
+		quiet();
+		Require(secondary.IsFollowingCurrentScript() && secondary.Document() == &document && secondary.Snapshot().source_revision == version && !loader.IsLoading(),
+				"Retired style callbacks or preference changes replaced the current script");
+		primary();
+		Require(errors.empty() && Clock::now() < deadline, "Style watch reported an error or exceeded its immutable deadline");
+		std::ofstream receipt("style-watch-summary.tsv");
+		receipt << "primary_revision\tcurrent_source_revision\told_catalog_retired\thidden_deferred\tmodal_deferred\n" << revision << '\t' << version << "\t1\t1\t1\n";
+		receipt.flush();
+		Require(static_cast<bool>(receipt), "Could not retain the style watch summary");
+		Pass("SecondaryStyleCatalogDefersHiddenBusyAndRetiresOnReplacement");
+	}
+
 	void SecondarySessionSources() {
 		auto const deadline = scene_deadline;
 		std::vector<GuiControl *> pending{window.get()};
@@ -4704,7 +4942,7 @@ class WorkspaceSmoke {
 		require_primary();
 		Pass("WorkspaceSecondaryExternalChangeWaitsForActualModalOwnerAndPreservesPrimary");
 		NativeToolbarClick(layout->GetVideoPanelView().secondary_subtitles);
-		Require(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool() && !layout->GetSecondaryMount()->GetVisible(), "Secondary workflow native toggle did not suspend the hidden source");
+		Require(!OPT_GET("Video/Secondary Subtitles/Enabled")->GetBool() && !layout->GetSecondaryMount()->GetVisible() && commands.QueryCommand("video/secondary_subtitles/toggle").exists && !commands.QueryCommand("video/secondary_subtitles/toggle").checked, "Secondary workflow native toggle did not share the dispatcher state or suspend the hidden source");
 		auto const hidden_revision = secondary.Snapshot().source_revision;
 		std::string const hidden_update = R"({\an7\pos(10,20)\fs28}VISIBLE AGAIN THREE)";
 		write_source(hidden_update);
@@ -4725,7 +4963,8 @@ class WorkspaceSmoke {
 		write_source(busy_reload_update);
 		execute("video/secondary_subtitles/reload");
 		Require(loader.IsLoading(), "Secondary reload command did not retain its real asynchronous input owner before publication");
-		OPT_SET("Video/Secondary Subtitles/Enabled")->SetBool(false);
+		execute("video/secondary_subtitles/toggle");
+		Require(!commands.QueryCommand("video/secondary_subtitles/toggle").checked && !layout->GetVideoPanelView().secondary_subtitles->GetSelected(), "Busy visibility command did not update the actual toolbar from the shared owner");
 		Require(!layout->GetSecondaryMount()->GetVisible(), "Hiding during a real secondary reload did not hide its actual host");
 		while (loader.IsLoading() || !secondary.Document() || secondary.Document()->ActiveText() != busy_reload_update || secondary.Snapshot().source_revision <= busy_reload_revision)
 			pump();
@@ -5454,37 +5693,108 @@ class WorkspaceSmoke {
 			  << std::flush;
 		Require(viewport.Width() > 0 && viewport.Height() > 0 && viewport.y1 == pane.y1 + 5 && viewport.x2 <= pane.x2 && viewport.y2 <= pane.y2,
 				stage + ": left visual rail added a top toolbar or clipped the image viewport");
+		GuiScrollContainer *rail_scroll = nullptr;
+		for (auto *control = view.visual_tools[0]->GetParent(); control && control != view.content; control = control->GetParent())
+			if (auto *scroll = dynamic_cast<GuiScrollContainer *>(control)) {
+				Require(!rail_scroll, stage + ": visual rail has multiple scroll owners");
+				rail_scroll = scroll;
+			}
+		Require(rail_scroll && rail_scroll != view.image_scroll && rail_scroll->GetRelatedControlHost() == &owner,
+				stage + ": visual tools do not have an independent owned scroll container");
+		auto const rail_bounds = rail_scroll->GetBoundsComposition()->GetGlobalBounds();
+		auto const rail_content = rail_scroll->GetContainerComposition()->GetGlobalBounds();
+		Require(rail_bounds.y1 == viewport.y1 && rail_bounds.y2 == viewport.y2 && viewport.x1 == rail_bounds.x2 + 2 &&
+					image.x1 == viewport.x1 + 1 && image.y1 == viewport.y1 + 1,
+				stage + ": independent rail/image viewport allocations or one-DIP image border differ from the declared layout");
+		for (std::size_t index = 0; index < view.visual_tools.size(); ++index)
+			Require(view.visual_tools[index] && view.visual_tools[index]->GetSelected() == (index == mode),
+					stage + ": visual tools lost their exclusive selected state");
+		std::array ordered{view.visual_tools[0], view.visual_tools[1], view.visual_tools[3], view.visual_tools[4], view.visual_tools[5],
+						   view.visual_tools[2], view.visual_tools[7], view.visual_tools[6], view.visual_tools[8], view.motion_track, view.geometry_linking};
 		Rect previous;
-		for (std::size_t index = 0; index < view.visual_tools.size(); ++index) {
-			auto *button = view.visual_tools[index];
-			Require(button && button->GetRelatedControlHost() == &owner && button->GetVisible() && button->GetBoundsComposition()->GetEventuallyVisible() &&
-						button->GetSelected() == (index == mode),
-					stage + ": None/Drag/RectClip rail buttons lost visibility, native ownership, or exclusive selected state");
+		for (std::size_t index = 0; index < ordered.size(); ++index) {
+			auto *button = ordered[index];
+			Require(button && button->GetRelatedControlHost() == &owner && button->GetVisible() && button->GetBoundsComposition()->GetEventuallyVisible(),
+					stage + ": visual rail button lost visibility or native ownership");
 			auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
 			trace << stage << "\tmain\t" << index << '\t' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << '\n'
 				  << std::flush;
-			Require(bounds.Width() >= 26 && bounds.Height() >= 26 && bounds.x1 == pane.x1 + 3 && bounds.y2 <= viewport.y2 &&
-						(index == 0 ? bounds.y1 == viewport.y1 : bounds.x1 == previous.x1 && bounds.x2 == previous.x2 && bounds.y1 == previous.y2 + 2),
-					stage + ": main visual tools are not vertically ordered in a nonoverlapping left rail: index=" + std::to_string(index) +
-						" bounds=" + std::to_string(bounds.x1) + "," + std::to_string(bounds.y1) + "," + std::to_string(bounds.x2) + "," + std::to_string(bounds.y2) +
-						" previous=" + std::to_string(previous.x1) + "," + std::to_string(previous.y1) + "," + std::to_string(previous.x2) + "," + std::to_string(previous.y2) +
-						" pane=" + std::to_string(pane.x1) + "," + std::to_string(pane.y1) + "," + std::to_string(pane.x2) + "," + std::to_string(pane.y2) +
-						" viewport=" + std::to_string(viewport.x1) + "," + std::to_string(viewport.y1) + "," + std::to_string(viewport.x2) + "," + std::to_string(viewport.y2));
+			Require(bounds.Width() == 24 && bounds.Height() == 24 && bounds.x1 == rail_content.x1 &&
+						(index == 0 ? bounds.y1 == rail_content.y1 : bounds.y1 == previous.y2 + (index == 10 ? 8 : 2)),
+					stage + ": visual rail differs from the default 24-DIP allocation, XML order or separator spacing: index=" + std::to_string(index));
 			previous = bounds;
 		}
-		Require(viewport.x1 == previous.x2 + 2 && image.x1 == viewport.x1 + 1 && image.y1 == viewport.y1 + 1,
-				stage + ": visual rail/image viewport gap or one-DIP image border differs from its declared layout");
 		bool const drag = mode == 1;
 		Require(view.visual_move->GetRelatedControlHost() == &owner && view.visual_move->GetVisible() == drag,
 				stage + ": position/move subtool is not restricted to Drag in its owning host");
 		if (drag) {
 			auto const bounds = view.visual_move->GetBoundsComposition()->GetGlobalBounds();
-			Require(view.visual_move->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() >= 26 && bounds.Height() >= 26 &&
-						bounds.x1 == previous.x1 && bounds.x2 == previous.x2 && bounds.y1 >= previous.y2 + 2 && bounds.y2 == viewport.y2,
-					stage + ": Drag subtool is not separate from the top modes and bottom-aligned with the image viewport");
+			trace << stage << "\tdrag\t" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2
+				  << "\tcontent\t" << rail_content.x1 << ',' << rail_content.y1 << ',' << rail_content.x2 << ',' << rail_content.y2 << '\n'
+				  << std::flush;
+			Require(view.visual_move->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() == 24 && bounds.Height() == 24 &&
+						bounds.x1 == previous.x1 && bounds.x2 == previous.x2 && bounds.y1 >= previous.y2 + 2,
+					stage + ": Drag subtool is not separate from the top modes in the scroll content");
+			// Hidden normalization controls retain their Bottom slots in the stock layout.
+			auto previous_slot = bounds;
+			for (auto *button : view.visual_normalize) {
+				auto const slot = button->GetBoundsComposition()->GetGlobalBounds();
+				Require(!button->GetVisible() && slot.Width() == 24 && slot.Height() == 24 && slot.x1 == bounds.x1 && slot.x2 == bounds.x2 &&
+							slot.y1 == previous_slot.y2 + 2,
+						stage + ": Drag rail lost its two hidden normalization slots");
+				previous_slot = slot;
+			}
+			Require(previous_slot.y2 == rail_content.y2,
+					stage + ": bottom subtool group is not aligned with the virtual rail content");
 		}
 		else
 			Require(!view.visual_move->GetEnabled(), stage + ": hidden non-Drag subtool remains enabled");
+		auto const original_scroll = rail_scroll->GetViewPosition();
+		auto const image_scroll = view.image_scroll->GetViewPosition();
+		auto reachable = [&](GuiSelectableButton *button) {
+			bool owned = false;
+			for (auto *control = button->GetParent(); control; control = control->GetParent()) {
+				Require(control != view.image_scroll, stage + ": visual tool scrolls with the image viewport");
+				owned = owned || control == rail_scroll;
+			}
+			Require(owned, stage + ": visual tool escaped its declared scroll owner");
+			auto *clip = rail_scroll->TypedControlTemplateObject(true)->GetContainerComposition();
+			auto const before = button->GetBoundsComposition()->GetGlobalBounds();
+			auto const viewport_bounds = clip->GetGlobalBounds();
+			auto position = rail_scroll->GetViewPosition();
+			position.y += before.y1 - viewport_bounds.y1;
+			rail_scroll->SetViewPosition(position);
+			owner.ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(owner);
+			owner.ForceCalculateSizeImmediately();
+			auto *composition = button->GetBoundsComposition();
+			auto const bounds = composition->GetGlobalBounds();
+			for (auto *ancestor = composition->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
+				auto const area = ancestor->GetGlobalBounds();
+				Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2,
+						stage + ": scrolled visual tool is clipped by an ancestor");
+			}
+			auto *native = owner.GetNativeWindow();
+			auto const first = native->Convert(Point(bounds.x1, bounds.y1)), last = native->Convert(Point(bounds.x2, bounds.y2));
+			auto const client = native->GetClientSize();
+			Require(first.x.value >= 0 && first.y.value >= 0 && last.x.value <= client.x.value && last.y.value <= client.y.value,
+					stage + ": scrolled visual tool is clipped by the native client");
+			auto *root = owner.GetGraphicsHost()->GetMainComposition();
+			auto const root_bounds = root->GetGlobalBounds();
+			auto *hit = root->FindVisibleComposition(Point((bounds.x1 + bounds.x2) / 2 - root_bounds.x1, (bounds.y1 + bounds.y2) / 2 - root_bounds.y1), true);
+			bool hit_button = false;
+			for (auto *control = hit ? hit->GetRelatedControl() : nullptr; control; control = control->GetParent())
+				hit_button = hit_button || control == button;
+			Require(hit_button && view.image_scroll->GetViewPosition() == image_scroll, stage + ": visual rail target is not mouse reachable or scrolling moved the image");
+			trace << stage << "\treachable\t" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << "\tscroll=" << rail_scroll->GetViewPosition().y << '\n';
+		};
+		for (auto *button : ordered)
+			reachable(button);
+		if (drag)
+			reachable(view.visual_move);
+		rail_scroll->SetViewPosition(original_scroll);
+		owner.ForceCalculateSizeImmediately();
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(owner);
 		if (&owner == window.get()) {
 			auto const content_minimum = view.content->GetBoundsComposition()->GetCachedMinSize();
 			auto const content_size = view.content->GetBoundsComposition()->GetCachedBounds().GetSize();
@@ -5691,7 +6001,7 @@ class WorkspaceSmoke {
 		Require(view.zoom->GetBoundsComposition()->GetGlobalBounds().y1 == toolbar_y,
 				"Wide video pane did not keep the wx controls in one row");
 		aegisub::gacui::smoke::CaptureWindow(*window, "video-panel-wide.bmp");
-		RequireVisualRail(*window, 0, "wide-none");
+		RequireVisualRail(*window, 0, "wide-standard");
 		layout->GetMediaTable()->SetColumnOption(0, GuiCellOption::AbsoluteOption(original_width));
 		window->SetClientSize(original_size);
 		Require(Capture() == initial_pixels, "Returning from wide video layout did not restore the retained frame");
@@ -5738,7 +6048,7 @@ class WorkspaceSmoke {
 		for (std::size_t mode : {1u, 2u, 0u, 1u}) {
 			Require(view.visual_tools[mode] && view.visual_tools[mode]->GetEnabled(), "Compiled XML visual-tool button is missing or disabled for loaded media");
 			NativeToolbarClick(view.visual_tools[mode]);
-			Require(workspace->Video().GetVisualTool() == static_cast<aegisub::gacui::VideoVisualTool>(mode), "Native XML toolbar click did not select the requested visual mode");
+			Require(workspace->Video().GetVisualTool() == ExpectedVisualToolbarModes[mode], "Native XML toolbar click did not select the requested visual mode");
 			for (std::size_t index = 0; index < view.visual_tools.size(); ++index)
 				Require(view.visual_tools[index]->GetSelected() == (index == mode), "XML visual-tool buttons did not keep mutually exclusive selected state");
 			if (mode != 1)
@@ -5783,9 +6093,9 @@ class WorkspaceSmoke {
 		WaitFrame(before_undo, 0);
 		Require(!view.visual_move->GetSelected(), "Undo did not restore the Drag position/move subtool's position mode");
 		NativeToolbarClick(view.visual_tools[0]);
-		Require(workspace->Video().GetVisualTool() == aegisub::gacui::VideoVisualTool::None && !view.visual_move->GetEnabled() &&
+		Require(workspace->Video().GetVisualTool() == VideoVisualTool::Cross && !view.visual_move->GetEnabled() &&
 					document.SelectedRows() == selected && Capture() == initial_pixels,
-				"Restoring None after XML visual-tool verification did not restore the original video, selection, and toggle guard");
+				"Restoring Standard/Cross after XML visual-tool verification did not restore the original video, selection, and toggle guard");
 		Pass("WorkspaceNativeXmlVisualToolsSelectModesToggleMoveAndUndo");
 		NativeToolbarClick(view.visual_tools[1]);
 		auto const before_second_frame = workspace->Video().DebugAcceptedFrameCount();
@@ -6475,7 +6785,7 @@ class WorkspaceSmoke {
 		std::ofstream inventory("selectable-toolbar-native-layout.tsv");
 		inventory << "name\tbutton-bounds\tpreferred-min\ticon-bounds\ttransparent\ticon-hit\tdecoration-hit\thost\tenabled\tvisually-enabled\timage-enabled\n";
 		std::string invalid_geometry;
-		auto inspect = [&](char const *name, GuiButton *button, elements::GuiImageFrameElement *image, vl::vint height, bool stretch) {
+		auto inspect = [&](char const *name, GuiButton *button, elements::GuiImageFrameElement *image, bool stretch) {
 			auto *toggle = dynamic_cast<GuiToolstripButton *>(button);
 			auto *icon = find_image(find_image, button->GetBoundsComposition(), image);
 			Require(toggle && !toggle->GetAutoSelection() && !toggle->GetAutoFocus() && image && image->GetImage() &&
@@ -6491,16 +6801,16 @@ class WorkspaceSmoke {
 					  << icon->GetTransparentToMouse() << '\t' << icon_hit << '\t' << decoration_hit << '\t' << (button->GetRelatedControlHost() == window.get()) << '\t'
 					  << button->GetEnabled() << '\t' << button->GetVisuallyEnabled() << '\t' << image->GetEnabled() << '\n'
 					  << std::flush;
-			if (!(bounds.Width() >= 24 && (stretch || bounds.Width() == 24) && bounds.Height() == height && inner.Width() == bounds.Width() - 8 && inner.Height() == 16 &&
-				  inner.x1 - bounds.x1 == 4 && inner.y1 - bounds.y1 == (height - 16) / 2 && icon->GetTransparentToMouse() && icon_hit && decoration_hit))
+			if (!(bounds.Width() >= 24 && (stretch || bounds.Width() == 24) && bounds.Height() == 24 && minimum == Size(24, 24) && inner.Width() == bounds.Width() - 8 && inner.Height() == 16 &&
+				  inner.x1 - bounds.x1 == 4 && inner.y1 - bounds.y1 == 4 && icon->GetTransparentToMouse() && icon_hit && decoration_hit))
 				invalid_geometry += std::string(name) + ' ';
 		};
-		inspect("video-autoscroll", video_view.autoscroll, video_view.images[3], 26, false);
+		inspect("video-autoscroll", video_view.autoscroll, video_view.images[3], false);
 		for (auto const& [action, image] : std::array{
 				 std::pair{AudioAction::ToggleAutoCommit, 14}, std::pair{AudioAction::ToggleAutoNext, 15},
 				 std::pair{AudioAction::ToggleAutoScroll, 16}, std::pair{AudioAction::ToggleSpectrum, 17},
 				 std::pair{AudioAction::ToggleMedusa, 18}, std::pair{AudioAction::ToggleLink, 20}})
-			inspect(("audio-" + std::to_string(image)).c_str(), workspace->Audio().GetButton(action), audio_view.images[image], 24, action == AudioAction::ToggleLink);
+			inspect(("audio-" + std::to_string(image)).c_str(), workspace->Audio().GetButton(action), audio_view.images[image], action == AudioAction::ToggleLink);
 		Require(static_cast<bool>(inventory), "Cannot write selectable toolbar native geometry");
 		Require(invalid_geometry.empty(), "Selectable toolbar changed its video/audio sizing, inset or hit-test ownership: " + invalid_geometry);
 		int rebuilds = 0;
@@ -7163,8 +7473,9 @@ class WorkspaceSmoke {
 	void RunScenes() {
 		try {
 			window->ForceCalculateSizeImmediately();
-			if (secondary_sources_only) {
-				SecondarySessionSources();
+			if (secondary_sources_only || secondary_style_watch_only) {
+				if (secondary_style_watch_only) SecondaryStyleCatalogWatch();
+				else SecondarySessionSources();
 				workspace.reset();
 				queue.Flush();
 				completed = true;
@@ -7172,6 +7483,14 @@ class WorkspaceSmoke {
 				return;
 			}
 			CompiledWorkspaceLayout();
+			if (visual_rail_only) {
+				Require(errors.empty(), "Visual rail layout reported a runtime error");
+				workspace.reset();
+				queue.Flush();
+				completed = true;
+				window->Close();
+				return;
+			}
 			IndependentNativeSplitters();
 			MinimumWindowStatus();
 			Ui07MenuInventoryAndNoDocumentGuards();
@@ -7262,8 +7581,8 @@ class WorkspaceSmoke {
 		OPT_SET("Audio/Display/Skia/Enabled")->SetBool(true);
 		OPT_SET("Path/Automation/Autoload")->SetString("");
 		OPT_SET("Video/Script Resolution Mismatch")->SetInt(0);
-		if (secondary_sources_only) OPT_SET("Video/Open Audio")->SetBool(false);
-		if (!secondary_sources_only) {
+		if (secondary_sources_only || secondary_style_watch_only) OPT_SET("Video/Open Audio")->SetBool(false);
+		if (!visual_rail_only && !secondary_sources_only && !secondary_style_watch_only) {
 			PendingStartupRejectsCompetingInputsAndPreShowDestruction();
 			NativeFileDropOwnershipAndDelivery();
 		}
@@ -7301,7 +7620,7 @@ class WorkspaceSmoke {
 		Require(completed, "The workspace window closed before its checks completed");
 		{
 			std::scoped_lock lock(player->mutex);
-			Require((secondary_sources_only ? player->created == 0 : player->created > 0) && player->created == player->destroyed && !player->wrong_thread, "Workspace audio substitution retained a player or crossed its worker boundary");
+			Require(((visual_rail_only || secondary_sources_only || secondary_style_watch_only) ? player->created == 0 : player->created > 0) && player->created == player->destroyed && !player->wrong_thread, "Workspace audio substitution retained a player or crossed its worker boundary");
 			std::ofstream isolation("isolated-services.tsv");
 			isolation << "audio_players_created\taudio_players_destroyed\tsimulated_starts\tphysical_audio\tsystem_clipboard\n"
 					  << player->created << '\t' << player->destroyed << '\t' << player->starts.size() << "\t0\t0\n";

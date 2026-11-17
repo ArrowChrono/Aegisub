@@ -37,6 +37,7 @@ prop CpsWarningThreshold : string = "" {}
 prop CpsErrorThreshold : string = "" {}
 prop ShowDecimalCps : bool = false {}
 prop CallTips : bool = true {}
+prop ColorSwatchesClickToEdit : bool = false {}
 prop DrawingEndpointUnderline : bool = true {}
 prop FontFace : string = "" {}
 prop DictionaryPath : string = "" {}
@@ -1574,6 +1575,13 @@ prop PreviewValues : string[] = {} {}
                                         <SinglelineTextBox ref.Name="previewValue082" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 81 ? self.PreviewValues[81] : self.Localize(&quot;Unavailable&quot;)">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
+                                      </ez:Column>
+                                    </ez:Row>
+                                    <ez:Row CellOption="composeType:MinSize">
+                                      <ez:Column CellSpan="2">
+                                        <CheckBox ref.Name="colorSwatchesClickToEdit" Text-bind='self.Localize("Click color swatches to open color picker")' Selected-bind="self.ColorSwatchesClickToEdit">
+                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.ColorSwatchesClickToEdit != colorSwatchesClickToEdit.Selected) { self.ColorSwatchesClickToEdit = colorSwatchesClickToEdit.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">

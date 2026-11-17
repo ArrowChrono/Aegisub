@@ -6,8 +6,10 @@ The Edit menu's text-editing group contains **Move ASS Block Left** and
 **Move ASS Block Right**. Their stable command identities are
 `gacui/edit/block/left` and `gacui/edit/block/right`. Both appear, with localized
 names and descriptions, in the existing Preferences Hotkeys catalog. There is
-no new default binding or parallel settings store. Users may assign an effective,
-conflict-free non-Alt chord through the existing Apply/OK/Cancel transaction.
+no parallel settings store. The ordinary ASS body also handles **Alt+Left/Right**
+as built-in block navigation, before the host opens its Alt menu. Users may
+assign additional conflict-free chords through the existing Apply/OK/Cancel
+transaction.
 
 A deliberate menu invocation uses the current ordinary ASS body viewer's
 retained caret/selection even while the menu owns focus. A configured shortcut
@@ -15,9 +17,12 @@ requires actual body focus; it cannot repurpose a metadata/timing input, grid,
 another document viewer or a modal/popup input as a body-edit request. Existing
 loading, activation, editing and blocking-interaction gates remain authoritative.
 
-This is not default Alt+Left/Right parity. The stock host's Alt menu routing is
-unchanged, as are the existing Grid/Video Alt-arrow commands. Text dragging,
-autocomplete, character markers, swatches and full STC parity are not included.
+The built-in gesture requires Alt alone and actual body focus; Ctrl+Alt
+(including AltGr), Shift+Alt, other viewers, metadata and timing fields do not
+borrow the body caret. Existing Grid/Video Alt-arrow commands are unchanged.
+The command uses the same source, selection and global-history transaction as
+the Edit menu. Text dragging, autocomplete, character markers, swatches and
+full STC parity are separate capabilities.
 EDIT-12 remains partial beyond this sub-capability; EDIT-13 and EDIT-14 are not
 closed. [GAC-EDITOR-MARKER-001](gacui-sdk-known-issues.md#gac-editor-marker-001-current-line-character-markers-shelved)
 remains explicitly shelved, without SDK/vendor or build-local interface changes.
@@ -65,6 +70,19 @@ Implementation: [editor consumer](../src/ui/gacui/editor_window.cpp),
 [document transactions](../src/ui/gacui/subtitle_document.cpp).
 
 ## Validation status
+
+### Built-in Alt navigation follow-up (2026-11-17)
+
+On GacUI 1.5.2.0, the native ASS semantics fixture first failed on the missing
+Alt+Left move, then passed the new Alt-arrow case and its four existing cases.
+The new case checks Unicode movement, reverse selection, timing-draft retention,
+two separate global Undo steps and isolation from another focused viewer. The
+supervisor initially rejected the added PASS record because its expected
+inventory was not updated; the corrected inventory was checked against the
+complete recorded result. Physical-keyboard input and the reported user-specific
+double-click failure remain unverified; the existing double-click matrix passed.
+
+### Original menu and configurable-shortcut acceptance
 
 This sub-capability is implemented and accepted in the bounded Windows workflow
 below. The baseline was `3632f8aa19`; the separately authorized marker

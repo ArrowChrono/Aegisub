@@ -16,6 +16,8 @@
 #include "ui/gacui/autosave_recovery_dialog.h"
 #include "ui/gacui/color_picker_dialog.h"
 #include "ui/gacui/font_picker_dialog.h"
+#include "ui/gacui/preferences_dialog.h"
+#include "AegisubPreferences.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/editor_window.h"
 #include "ui/gacui/subtitle_document.h"
@@ -6186,7 +6188,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			OPT_SET("Subtitle/Highlight/Color Swatches Click to Edit")->SetBool(click);
 		});
 		OPT_SET("Subtitle/Highlight/Color Swatches")->SetBool(true);
-		OPT_SET("Subtitle/Highlight/Color Swatches Click to Edit")->SetBool(true);
+		Require(!click, "The colour swatch click-to-edit default must remain disabled");
 		WriteStyleOverrideFixture();
 		std::string const first = "你😀{\\c&H0000FF&\\alpha&H80&}red{\\c&HFF0000&}blue";
 		std::string const third = "你😀{\\c&H0000FF&\\alpha&H80&}other{\\c&HFF0000&}tail";
@@ -6266,8 +6268,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"Non-text swatch projection inserted text, changed rows or created history");
 		RequireBookmark(ui_document, bookmark);
 		Pass("BodyColorSwatchesRenderWithoutChangingSource");
-		auto click_swatch = [&] {
+		auto press_swatch = [&] {
 			auto const current = editor->GetBodyColorState();
+			Require(current.layout_ready && current.source == ui_document.ReadOnlyFile() && current.revision == ui_document.Revision() && current.line_id == ui_document.ActiveLine()->Id,
+					"Colour input target was not rendered for the current owner and revision");
 			require_geometry(current);
 			auto red = std::ranges::find_if(current.swatches, [](auto const& value) { return value.color == agi::Color(255, 0, 0); });
 			Require(red != current.swatches.end(), "The fresh red swatch target disappeared");
@@ -6275,6 +6279,9 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			aegisub::gacui::smoke::OwnedKeyIo io(*window);
 			io.Run(vl::WString(L"!LeftClick:") + vl::itow((area.x1 + area.x2) / 2) + L"," + vl::itow((area.y1 + area.y2) / 2));
 			DrainMainThreadQueue();
+		};
+		auto click_swatch = [&] {
+			press_swatch();
 			auto *picker = editor->GetColorPickerDialog();
 			Require(picker && picker->IsOpen() && picker->GetColor() == agi::Color(255, 0, 0, 0x80), "Colour swatch click did not open its token colour with effective alpha");
 			return picker;
@@ -6309,6 +6316,107 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			Require(static_cast<bool>(close_trace), "Could not retain the owned colour close receipt");
 			Require(!picker.IsOpen() && window->GetEnabled(), "Colour swatch dialog did not complete its close callback");
 		};
+		press_swatch();
+		Require(!editor->GetColorPickerDialog() || !editor->GetColorPickerDialog()->IsOpen(), "A default-disabled colour swatch opened the picker");
+		body->SetCaret(TextPos(0, 47), TextPos(0, 43));
+		Pass("BodyColorSwatchesDefaultRejectsClick");
+		config::opt->Flush();
+		auto const config_before = ReadBytes("syntax-workflow-config.json");
+		int preferences_capture = 0;
+		aegisub::gacui::PreferencesDialog *preferences = nullptr;
+		GuiSelectableButton *toggle = nullptr;
+		auto open_preferences = [&] {
+			Require(editor->ExecuteCommand("app/options"), "Could not open Preferences through its editor command");
+			preferences = editor->GetPreferencesDialog();
+			Require(preferences && preferences->IsOpen() && !window->GetEnabled(), "Preferences did not acquire its modal editor owner");
+			static_cast<aegisub::gacui::generated::PreferencesWindow *>(preferences->GetWindow())->SetSelectedPage(6);
+			try {
+				toggle = dynamic_cast<GuiSelectableButton *>(preferences->GetControl("colorSwatchesClickToEdit"));
+			}
+			catch (std::out_of_range const&) {
+				throw std::runtime_error("Preferences is missing the colour swatch click-to-edit checkbox");
+			}
+			Require(toggle != nullptr, "Colour swatch preference is not a real selectable control");
+			aegisub::gacui::smoke::CaptureWindow(*preferences->GetWindow(), "color-preferences-prime.bmp");
+			auto *page = static_cast<GuiScrollContainer *>(preferences->GetControl("page:interface"));
+			page->GetVerticalScroll()->SetPosition(toggle->GetBoundsComposition()->GetGlobalBounds().y1 - page->GetContainerComposition()->GetGlobalBounds().y1);
+		};
+		auto preference_click = [&](char const *name) {
+			auto *modal = preferences->GetWindow();
+			aegisub::gacui::smoke::CaptureWindow(*modal, "color-preferences-" + std::to_string(preferences_capture++) + ".bmp");
+			auto *control = preferences->GetControl(name);
+			auto const area = control->GetBoundsComposition()->GetGlobalBounds();
+			Require(control->GetEnabled() && control->GetBoundsComposition()->GetEventuallyVisible() && area.Width() > 0 && area.Height() > 0,
+					"Colour preference input target is not enabled and visible");
+			for (GuiGraphicsComposition *ancestor = control->GetBoundsComposition(); ancestor; ancestor = ancestor->GetParent()) {
+				auto const clip = ancestor->GetGlobalBounds();
+				Require(area.x1 >= clip.x1 && area.x2 <= clip.x2 && area.y1 >= clip.y1 && area.y2 <= clip.y2, "Colour preference input target is clipped");
+			}
+			auto *native = modal->GetNativeWindow();
+			auto const start = native->Convert(area.LeftTop()), end = native->Convert(area.RightBottom());
+			auto const client = native->GetClientSize();
+			Require(start.x.value >= 0 && start.y.value >= 0 && end.x.value <= client.x.value && end.y.value <= client.y.value, "Colour preference input target is outside its native client");
+			auto const handle = windows::GetWindowsForm(native)->GetWindowHandle();
+			DWORD pid = 0;
+			Require(IsWindow(handle) && GetWindowThreadProcessId(handle, &pid) == GetCurrentThreadId() && pid == GetCurrentProcessId() &&
+						GetWindow(handle, GW_OWNER) == windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle(),
+					"Colour preference target lost its actual native owner");
+			aegisub::gacui::smoke::OwnedKeyIo io(*modal);
+			io.Run(vl::WString(L"!LeftClick:") + vl::itow((area.x1 + area.x2) / 2) + L"," + vl::itow((area.y1 + area.y2) / 2));
+			MSG message{};
+			for (int dispatched = 0; dispatched < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++dispatched)
+				DispatchMessageW(&message);
+			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Preferences close exceeded its finite dispatch bound");
+			DrainMainThreadQueue();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window);
+			DrainMainThreadQueue();
+		};
+		auto require_persisted = [&](bool expected) {
+			auto defaults = ReadBytes("syntax-default-config.json");
+			agi::Options reopened("syntax-workflow-config.json", {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP);
+			reopened.ConfigUser();
+			Require(OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool() == expected && reopened.Get("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool() == expected,
+					"Colour click preference differs between the live option and freshly loaded configuration");
+		};
+		open_preferences();
+		Require(!toggle->GetSelected() && !preferences->GetControl("apply")->GetEnabled(), "Preferences did not load the unchanged disabled default");
+		preference_click("colorSwatchesClickToEdit");
+		Require(toggle->GetSelected() && preferences->GetControl("apply")->GetEnabled() && !OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool() && ReadBytes("syntax-workflow-config.json") == config_before,
+				"A pending colour click toggle persisted before Apply");
+		preference_click("cancel");
+		Require(!preferences->IsOpen() && window->GetEnabled() && ReadBytes("syntax-workflow-config.json") == config_before, "Cancel saved the pending colour click preference");
+		require_persisted(false);
+		open_preferences();
+		Require(!toggle->GetSelected(), "Preferences retained a cancelled colour click draft");
+		preference_click("colorSwatchesClickToEdit");
+		preference_click("apply");
+		Require(preferences->IsOpen() && !preferences->GetControl("apply")->GetEnabled(), "Apply did not retain the modal with a clean baseline");
+		require_persisted(true);
+		auto const applied_config = ReadBytes("syntax-workflow-config.json");
+		preference_click("colorSwatchesClickToEdit");
+		preference_click("cancel");
+		Require(!preferences->IsOpen() && window->GetEnabled() && ReadBytes("syntax-workflow-config.json") == applied_config, "Cancel reverted an already applied colour click preference");
+		require_persisted(true);
+		open_preferences();
+		Require(toggle->GetSelected(), "Reopened Preferences lost its applied colour click value");
+		preference_click("colorSwatchesClickToEdit");
+		preference_click("accept");
+		Require(!preferences->IsOpen() && window->GetEnabled() && ReadBytes("syntax-workflow-config.json") == config_before, "OK did not restore the exact disabled configuration");
+		require_persisted(false);
+		open_preferences();
+		Require(!toggle->GetSelected(), "Reopened Preferences lost its accepted disabled value");
+		preference_click("colorSwatchesClickToEdit");
+		preference_click("accept");
+		Require(!preferences->IsOpen() && window->GetEnabled(), "OK did not release its Preferences owner");
+		require_persisted(true);
+		Require(current_rows() == before_rows && ui_document.Revision() == revision && !ui_document.CanUndo() &&
+					editor->GetActorEditor()->GetText() == L"pending swatch actor" && editor->GetEndEditor()->GetText() == L"invalid swatch time",
+				"Preferences changed subtitle text, drafts or history");
+		body->SetCaret(TextPos(0, 47), TextPos(0, 43));
+		// Applied options retire swatch hit targets until the owning editor renders.
+		render("preferences-applied");
+		RequireBookmark(ui_document, bookmark);
+		Pass("BodyColorSwatchPreferencesStageCancelApplyOkAndPersist");
 		auto *picker = click_swatch();
 		RequireBookmark(ui_document, bookmark);
 		Require(body->GetCaretBegin() == TextPos(0, 47) && body->GetCaretEnd() == TextPos(0, 43), "Colour swatch press moved the stock body selection");
@@ -8381,6 +8489,30 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		auto const plain_after_negative = plain_owner();
 		Pass("AssSmartBoundaryNavigationUsesSourceOffsets");
 
+		reset(R"(你😀{\i1}Z)");
+		body->SetCaret(TextPos(0, 7), TextPos(0, 4));
+		editor->GetStartEditor()->SetText(L"invalid block timing draft");
+		auto const block_before = ui_document.TextSelection();
+		input(L"!KeyPress:Alt+Left");
+		Require(ui_document.ActiveText() == R"(你{\i1}😀Z)" && ui_document.CanUndo() && !body->CanUndo(),
+				"Alt+Left did not move the ASS block across the Unicode character through global history");
+		caret(5, 2);
+		Require(editor->HasDraft() && editor->GetStartEditor()->GetText() == L"invalid block timing draft", "Alt block movement discarded the timing draft");
+		input(L"!KeyPress:Alt+Right");
+		Require(ui_document.ActiveText() == R"(你😀{\i1}Z)", "Alt+Right did not restore the block position");
+		caret(7, 4);
+		input(L"!KeyPress:Ctrl+Z");
+		Require(ui_document.ActiveText() == R"(你{\i1}😀Z)", "One Undo did not revert exactly one Alt block move");
+		caret(5, 2);
+		input(L"!KeyPress:Ctrl+Z");
+		Require(ui_document.ActiveText() == R"(你😀{\i1}Z)" && !ui_document.CanUndo() && !ui_document.IsModified(), "Two block moves did not return to the saved checkpoint in two Undo steps");
+		RequireBookmark(ui_document, block_before);
+		activate(true);
+		input(L"!KeyPress:Alt+Left");
+		input(L"!KeyPress:Esc");
+		Require(ui_document.ActiveText() == R"(你😀{\i1}Z)" && !ui_document.CanUndo() && FromGac(plain->GetText()) == navigation + "Q{(", "Alt block movement borrowed the ASS caret from another viewer");
+		Pass("AssAltArrowsMoveBlocksWithGlobalHistoryAndBodyFocus");
+
 		reset("A😀中Z");
 		grid_click("pair-select-row", 1);
 		Require(ui_document.ActiveRow() == 1 && ui_document.SelectedRows() == std::vector<int>{1}, "Pair fixture did not select its independent target row");
@@ -8846,7 +8978,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		agi::log::LogSink log;
 		agi::log::log = &log;
 		auto restore_log = agi::make_scope_exit([&] { agi::log::log = previous_log; });
-		agi::Options options({}, {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP);
+		agi::Options options("syntax-workflow-config.json", {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP);
 		agi::Path paths;
 		config::opt = &options;
 		config::path = &paths;
@@ -8912,6 +9044,24 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		std::ofstream("syntax-workflow-state.tsv") << "phase\tutf16\tanchor_row\tanchor_col\tfocus_row\tfocus_col\tlocal_undo\tlocal_redo\tlocal_dirty\tdoc_revision\tcommitted_revision\tdoc_dirty\tdoc_undo\tdoc_redo\n";
 		std::ofstream("workspace-tab-state.tsv") << "phase\texpected_body_utf16_hex\tactual_body_utf16_hex\tmodel_body_utf16_hex\tbody_text_matches_reference\tdoc_dirty\tdoc_revision\tcommitted_revision\tfocused_composition\tfocused_control\tfocused_role\tactive_viewer\tactive_role\tactive_is_not_ass\tass_focusable\tlua_focusable\tass_owner_visible\tfixture_owner_visible\tlua_eventually_visible\tlua_utf16_hex\n";
 		std::ofstream("workspace-tab-controls.tsv") << "phase\torder_contract\ttree_preorder\tcontrol_path\tcontrol\trole\tparent_control\ttext_utf16_hex\ttab_service_present\ttab_priority\ttab_available\ttab_enabled\taccept_tab\tcontrol_visible\tcontrol_enabled\tfocusable\teventually_visible\n";
+		auto fail_shared_workflow = [&](std::string detail) {
+			ui_failure = std::move(detail);
+			report << "FAIL " << ui_failure << '\n'
+				   << std::flush;
+			if (editor) {
+				dialogs->decisions.push_back(agi::InteractionResult::No);
+				if (auto *preferences = editor->GetPreferencesDialog(); preferences && preferences->IsOpen()) {
+					auto const handle = windows::GetWindowsForm(preferences->GetWindow()->GetNativeWindow())->GetWindowHandle();
+					DWORD pid = 0;
+					Require(IsWindow(handle) && GetWindowThreadProcessId(handle, &pid) == GetCurrentThreadId() && pid == GetCurrentProcessId() &&
+								GetWindow(handle, GW_OWNER) == windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle(),
+							"Failed Preferences cleanup lost its owned modal");
+					// A disabled owner cannot close until its modal completes the native close transaction.
+					SendMessageW(handle, WM_CLOSE, 0, 0);
+				}
+			}
+			window->Close();
+		};
 		GetApplication()->DelayExecuteInMainThread([&, layout, previous_manager] {
 			try {
 				window->ForceCalculateSizeImmediately();
@@ -8963,14 +9113,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				}
 			}
 			catch (std::exception const& error) {
-				ui_failure = error.what();
-				if (editor) dialogs->decisions.push_back(agi::InteractionResult::No);
-				window->Close();
+				fail_shared_workflow(error.what());
 			}
 			catch (agi::Exception const& error) {
-				ui_failure = error.GetMessage();
-				if (editor) dialogs->decisions.push_back(agi::InteractionResult::No);
-				window->Close();
+				fail_shared_workflow(error.GetMessage());
 			}
 		},
 												   100);

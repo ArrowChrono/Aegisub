@@ -65,6 +65,7 @@ struct PreferencesOptions {
 	std::string screenshot_path;
 	std::string dictionary_path;
 	bool call_tips = true;
+	bool color_swatches_click_to_edit = false;
 	std::string font_face;
 	std::int64_t font_size = 10;
 	std::int64_t editor_preferred_height = -1;

@@ -1629,6 +1629,16 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
             LABELS "smoke;gacui;workspace;subtitle;sources;process;windows"
             RUN_SERIAL TRUE TIMEOUT 85)
+        add_test(NAME gacui_secondary_style_catalog_watch_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-workspace-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-style-watch"
+                -Suite workspace -SecondaryStyleWatch -TimeoutSeconds 75)
+        set_tests_properties(gacui_secondary_style_catalog_watch_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;workspace;subtitle;watch;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 85)
         foreach(_suite IN ITEMS visual-tools visual-edit-document)
             string(REPLACE "-" "_" _suite_name "${_suite}")
             add_test(NAME gacui_${_suite_name}_smoke
@@ -2554,6 +2564,97 @@ if(TARGET aegisub_gacui_host)
     endif()
 endif()
 
+if(BUILD_TESTING AND TARGET gacui-video-session-smoke)
+    add_test(NAME gacui_secondary_provider_policy_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-video-session-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-provider-policy"
+            -Suite video-session -SecondaryProviderPolicy -TimeoutSeconds 60)
+    set_tests_properties(gacui_secondary_provider_policy_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;subtitle;provider;policy;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
+
+
+if(BUILD_TESTING AND TARGET gacui-video-session-smoke)
+    add_test(NAME gacui_secondary_provider_preferences_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-video-session-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-provider-preferences"
+            -Suite video-session -SecondaryProviderPreferences -TimeoutSeconds 120)
+    set_tests_properties(gacui_secondary_provider_preferences_smoke PROPERTIES
+        TIMEOUT 135 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;preferences;subtitle;provider;native;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
+
+if(BUILD_TESTING AND TARGET gacui-video-session-smoke)
+    add_test(NAME gacui_secondary_provider_rendered_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-video-session-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-provider-rendered"
+            -Suite video-session -SecondaryProviderRendered -TimeoutSeconds 60)
+    set_tests_properties(gacui_secondary_provider_rendered_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;subtitle;provider;rendered;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
+
+if(BUILD_TESTING AND TARGET gacui-editor-smoke)
+    add_test(NAME gacui_text_drag_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-editor-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/text-drag"
+            -Suite editor -TextDrag
+            -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+            -TimeoutSeconds 60)
+    set_tests_properties(gacui_text_drag_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;editor;drag-cancel-gate;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    add_test(NAME gacui_color_swatches_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-editor-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/color-swatches"
+            -Suite editor -ColorSwatches
+            -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+            -TimeoutSeconds 60)
+    set_tests_properties(gacui_color_swatches_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;editor;color-swatches;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    add_test(NAME gacui_color_target_model_smoke
+        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+            -Executable $<TARGET_FILE:gacui-editor-smoke>
+            -ArtifactsRoot "${PROJECT_BINARY_DIR}/color-target-model"
+            -Suite editor -ColorTargetModel
+            -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+            -TimeoutSeconds 60)
+    set_tests_properties(gacui_color_target_model_smoke PROPERTIES
+        TIMEOUT 85 RUN_SERIAL TRUE
+        LABELS "smoke;gacui;editor;color-model;process;windows"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        add_test(NAME gacui_ass_appearance_smoke
+            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable $<TARGET_FILE:gacui-editor-smoke>
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/ass-appearance"
+                -Suite editor -AssAppearance
+                -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+                -TimeoutSeconds 60)
+        set_tests_properties(gacui_ass_appearance_smoke PROPERTIES
+            TIMEOUT 85 RUN_SERIAL TRUE
+            LABELS "smoke;gacui;editor;ass-appearance;process;windows"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
+
 if(TARGET AegisubGac AND BUILD_TESTING AND AEGISUB_GACUI_AUTOMATION_TRIAL)
     add_test(NAME gacui_workflow_mailbox_contract_smoke
         COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
@@ -3188,95 +3289,4 @@ if(TARGET AegisubGac AND NOT AEGISUB_GACUI_AUTOMATION_TRIAL AND BUILD_TESTING)
             TIMEOUT 100 RUN_SERIAL TRUE WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
             LABELS "smoke;gacui;preferences;localization;uia;shipping;process;windows")
     endforeach()
-endif()
-
-if(BUILD_TESTING AND TARGET gacui-editor-smoke)
-    add_test(NAME gacui_text_drag_smoke
-        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
-            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
-            -Executable $<TARGET_FILE:gacui-editor-smoke>
-            -ArtifactsRoot "${PROJECT_BINARY_DIR}/text-drag"
-            -Suite editor -TextDrag
-            -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
-            -TimeoutSeconds 60)
-    set_tests_properties(gacui_text_drag_smoke PROPERTIES
-        TIMEOUT 85 RUN_SERIAL TRUE
-        LABELS "smoke;gacui;editor;drag-cancel-gate;process;windows"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-    add_test(NAME gacui_color_swatches_smoke
-        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
-            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
-            -Executable $<TARGET_FILE:gacui-editor-smoke>
-            -ArtifactsRoot "${PROJECT_BINARY_DIR}/color-swatches"
-            -Suite editor -ColorSwatches
-            -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
-            -TimeoutSeconds 60)
-    set_tests_properties(gacui_color_swatches_smoke PROPERTIES
-        TIMEOUT 85 RUN_SERIAL TRUE
-        LABELS "smoke;gacui;editor;color-swatches;process;windows"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-    add_test(NAME gacui_color_target_model_smoke
-        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
-            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
-            -Executable $<TARGET_FILE:gacui-editor-smoke>
-            -ArtifactsRoot "${PROJECT_BINARY_DIR}/color-target-model"
-            -Suite editor -ColorTargetModel
-            -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
-            -TimeoutSeconds 60)
-    set_tests_properties(gacui_color_target_model_smoke PROPERTIES
-        TIMEOUT 85 RUN_SERIAL TRUE
-        LABELS "smoke;gacui;editor;color-model;process;windows"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-        add_test(NAME gacui_ass_appearance_smoke
-            COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
-                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
-                -Executable $<TARGET_FILE:gacui-editor-smoke>
-                -ArtifactsRoot "${PROJECT_BINARY_DIR}/ass-appearance"
-                -Suite editor -AssAppearance
-                -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
-                -TimeoutSeconds 60)
-        set_tests_properties(gacui_ass_appearance_smoke PROPERTIES
-            TIMEOUT 85 RUN_SERIAL TRUE
-            LABELS "smoke;gacui;editor;ass-appearance;process;windows"
-            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-endif()
-
-if(BUILD_TESTING AND TARGET gacui-video-session-smoke)
-    add_test(NAME gacui_secondary_provider_policy_smoke
-        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
-            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
-            -Executable $<TARGET_FILE:gacui-video-session-smoke>
-            -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-provider-policy"
-            -Suite video-session -SecondaryProviderPolicy -TimeoutSeconds 60)
-    set_tests_properties(gacui_secondary_provider_policy_smoke PROPERTIES
-        TIMEOUT 85 RUN_SERIAL TRUE
-        LABELS "smoke;gacui;subtitle;provider;policy;process;windows"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-endif()
-
-
-if(BUILD_TESTING AND TARGET gacui-video-session-smoke)
-    add_test(NAME gacui_secondary_provider_preferences_smoke
-        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
-            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
-            -Executable $<TARGET_FILE:gacui-video-session-smoke>
-            -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-provider-preferences"
-            -Suite video-session -SecondaryProviderPreferences -TimeoutSeconds 120)
-    set_tests_properties(gacui_secondary_provider_preferences_smoke PROPERTIES
-        TIMEOUT 135 RUN_SERIAL TRUE
-        LABELS "smoke;gacui;preferences;subtitle;provider;native;process;windows"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-endif()
-
-if(BUILD_TESTING AND TARGET gacui-video-session-smoke)
-    add_test(NAME gacui_secondary_provider_rendered_smoke
-        COMMAND "${AEGISUB_AUTOMATION_PWSH}" -NoLogo -NoProfile -NonInteractive
-            -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
-            -Executable $<TARGET_FILE:gacui-video-session-smoke>
-            -ArtifactsRoot "${PROJECT_BINARY_DIR}/secondary-provider-rendered"
-            -Suite video-session -SecondaryProviderRendered -TimeoutSeconds 60)
-    set_tests_properties(gacui_secondary_provider_rendered_smoke PROPERTIES
-        TIMEOUT 85 RUN_SERIAL TRUE
-        LABELS "smoke;gacui;subtitle;provider;rendered;process;windows"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()

@@ -661,6 +661,7 @@ void VideoWindow::RegisterToolbarBitmap(GuiControl& button, elements::GuiImageFr
 		image_bounds->GetParent()->RemoveChild(image_bounds);
 		button_bounds->AddChild(image_bounds);
 	}
+	image_bounds->SetTransparentToMouse(true);
 	image_bounds->SetAlignmentToParent(Margin(4, 4, 4, 4));
 	image_bounds->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
 	button_bounds->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);

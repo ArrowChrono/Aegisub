@@ -24,7 +24,7 @@
 - Numeric PreserveDrafts 会推进文档 general revision 而保留未变化的 body projection；旧投影必须有明确 source/line/body/checker/option 与 metadata-only checkpoint 证明，不能泛化成 revision 小于等于即通过，也不能在 getter 偷贴当前戳。实际 option 改变仍需新投影；词菜单的当前交互 revision 检查不因此放宽。
 ## 普通 ASS 块步进移动
 
-- Edit 菜单的 Move ASS Block Left/Right 使用 `gacui/edit/block/left`、`gacui/edit/block/right`，进入既有 Preferences Hotkeys；不新增默认绑定，不承诺默认 Alt+Left/Right。菜单使用当前正文保留的 caret，热键只认实际正文焦点；其他 viewer/metadata/timing/grid/modal/popup 不借用正文目标。
+- Edit 菜单的 Move ASS Block Left/Right 使用 `gacui/edit/block/left`、`gacui/edit/block/right`，进入既有 Preferences Hotkeys；正文内建 Alt+Left/Right 在宿主 Alt 菜单前路由到同一命令，要求仅 Alt、实际正文焦点，沿用命令的 auto-repeat/可用性门控。菜单使用当前正文保留的 caret；其他 viewer/metadata/timing/grid/modal/popup 不借用正文目标，Ctrl+Alt/Shift+Alt 不按块移动处理。
 - 每次完整 source 重新 tokenize，复用 MoveBlockAtPosition。两端均在块内时随 UTF-8 delta 移动并保留方向，否则按 wx 收起；新 UTF-16 bookmark 必须从替换后的完整 source 换算。确有内容改变时普通 UpdateText 一次广播 selected＋active，前后 EndTextEdit 隔离事务；byte-identical/unhandled 不调用 UpdateText，避免覆盖不同正文的选中行。只刷新正文及 grid，不能用会清草稿的全量 RefreshRows。
 - 2026-10-25 本批 A4 五阶段＋I1 六阶段实际通过，各两次正常生命周期；A4 20 项 literal 矩阵，I1 同 profile/document/window 串联菜单、热键、calltip、真实 spelling/thesaurus、toolbar、draft/history、Save/Close 和不 reseed 重启。共享编辑直接测试 58/58（含 nudge 9 项），全 C++ 2993＝2971 pass＋22 skip、0 fail/error；两份生产 cpp tidy 无新增 modernize/performance。实际 focused4/5、composition1/2，A5/I2 未用，A1/A2/A3 新场景错误及全部失败保留。Windows x64 RelWithDebInfo/120 DPI 之外、强制 loading/no-active/read-only GUI 门控不作覆盖承诺；EDIT-12 仅关闭该子能力，EDIT-13/14 和 GAC-EDITOR-MARKER-001 状态不变。详见[契约、验收与恢复](../../docs/gacui-ass-block-movement.md)。
 

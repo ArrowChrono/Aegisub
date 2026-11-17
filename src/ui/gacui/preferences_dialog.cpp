@@ -190,6 +190,7 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(previewValue077)
 	EXPOSE(previewValue078)
 	EXPOSE(callTips)
+	EXPOSE(colorSwatchesClickToEdit)
 	EXPOSE(timeEditOverwrite)
 	EXPOSE(previewValue081)
 	EXPOSE(previewValue082)
@@ -789,6 +790,7 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"previewValue077", layout->previewValue077},
 			{"previewValue078", layout->previewValue078},
 			{"callTips", layout->callTips},
+			{"colorSwatchesClickToEdit", layout->colorSwatchesClickToEdit},
 			{"timeEditOverwrite", layout->timeEditOverwrite},
 			{"previewValue081", layout->previewValue081},
 			{"previewValue082", layout->previewValue082},
@@ -1188,6 +1190,7 @@ void PreferencesDialog::CaptureInterfaceDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	auto& options = state.options;
 	options.call_tips = layout->GetCallTips();
+	options.color_swatches_click_to_edit = layout->GetColorSwatchesClickToEdit();
 	options.font_face = Narrow(layout->GetFontFace());
 	if (layout->GetDictionaryAvailable())
 		options.dictionary_path = Narrow(layout->GetDictionaryPath());
@@ -1673,6 +1676,7 @@ void PreferencesDialog::Load() {
 	layout->SetBackupPath(Wide(baseline.backup_path));
 	layout->SetScreenshotPath(Wide(baseline.screenshot_path));
 	layout->SetCallTips(baseline.call_tips);
+	layout->SetColorSwatchesClickToEdit(baseline.color_swatches_click_to_edit);
 	layout->SetDrawingEndpointUnderline(baseline.drawing_endpoint_underline);
 	layout->SetFontFace(Wide(baseline.font_face));
 #ifdef WITH_HUNSPELL

@@ -979,6 +979,7 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	}
 	else if (phase == "apply") {
 		Require(ReadPreferencesOptions().time_edit_overwrite, "Existing default must be true");
+		Require(!ReadPreferencesOptions().color_swatches_click_to_edit, "Colour swatch click-to-edit default must remain disabled");
 		OPT_SET("Subtitle/Edit Box/Character Markers/Show/Line Endings")->SetBool(true);
 		OPT_SET("Audio/Display/Draw/Keyframes in Karaoke Mode")->SetBool(false);
 		config::opt->Flush();
@@ -1018,15 +1019,24 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 				"Clearing the secondary subtitles provider did not restore following the main provider");
 		static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(baseline)["Video"])["Secondary Subtitles"])["Provider"] = "";
 		Require(Canonical(Read(config)) == Canonical(baseline), "Clearing the secondary subtitles provider changed configuration beyond its one existing key");
+		pending = ReadPreferencesOptions();
+		pending.color_swatches_click_to_edit = true;
+		Require(!OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool() && Canonical(Read(config)) == Canonical(baseline), "Pending colour click preference changed the live or persistent option");
+		WritePreferencesOptions(pending);
+		Require(ReadPreferencesOptions().color_swatches_click_to_edit && OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool(), "Colour click Apply did not update the typed projection and existing option");
+		static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(baseline)["Subtitle"])["Highlight"])["Color Swatches Click to Edit"] = true;
+		Require(Canonical(Read(config)) == Canonical(baseline), "Colour click Apply changed configuration beyond its one existing key");
 		applied = Read(config);
 		Write(artifacts / "applied-config.json", applied);
 	}
 	else if (phase == "reset") {
 		LiteralState(false);
+		Require(ReadPreferencesOptions().color_swatches_click_to_edit && OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool(), "Fresh process lost the applied colour click preference");
 		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "applied-config.json")), "Fresh process changed the persisted applied tree");
 		Write(artifacts / "reopened-config.json", Read(config));
 		ResetPreferencesOptions();
 		LiteralState(true);
+		Require(!ReadPreferencesOptions().color_swatches_click_to_edit && !OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool(), "Restore did not reset the colour click preference to disabled");
 		auto restored = Read(config);
 		Require(Canonical(restored) == Canonical(Read(artifacts / "baseline-config.json")), "Restore changed defaults or unrelated sentinels in the complete tree");
 		Write(artifacts / "restored-config.json", restored);
@@ -1034,6 +1044,7 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	else {
 		Require(phase == "verify", "Unknown process phase");
 		LiteralState(true);
+		Require(!ReadPreferencesOptions().color_swatches_click_to_edit && !OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool(), "Fresh process lost the restored disabled colour click preference");
 		Require(Canonical(Read(config)) == Canonical(Read(artifacts / "baseline-config.json")), "Fresh process did not retain restored defaults and sentinels");
 		Write(artifacts / "final-config.json", Read(config));
 	}

@@ -1727,6 +1727,10 @@ bool EditorWindow::CanUseBodySemantics() const {
 }
 
 bool EditorWindow::OnBodyKey(NativeWindowKeyInfo const& info) {
+	// Body navigation must precede the host's Alt-menu routing, just as Home/End
+	// precede ordinary document navigation. Other input owners keep their keys.
+	if (info.alt && !info.ctrl && !info.shift && !info.osSuper && (info.code == VKEY::KEY_LEFT || info.code == VKEY::KEY_RIGHT))
+		return ExecuteShortcutCommand(info.code == VKEY::KEY_LEFT ? "gacui/edit/block/left" : "gacui/edit/block/right", info, window);
 	if (info.ctrl || info.alt || info.osSuper)
 		return false;
 	if ((info.code == VKEY::KEY_APPS && !info.shift) || (info.code == VKEY::KEY_F10 && info.shift)) {
