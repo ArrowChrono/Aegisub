@@ -17,7 +17,7 @@ Concurrent work is excluded from the upgrade patch, but the consumer build
 includes the worktree's existing application sources.
 
 Vendor files are not patched in place. The [current baseline](gacui-release-upgrade.md)
-owns the three per-source fingerprints, BOM/line-ending policy and complete
+owns per-source fingerprints, BOM/line-ending policy and the complete
 adaptation list. [Preparation](../cmake/GacuiAsyncDelay.cmake) still rejects
 unknown source identities and substitutions that do not match exactly once.
 Both reflection metadata binaries change in this release; GacGen and every XML
@@ -132,11 +132,13 @@ the predeclared 150-second CDB sampling threshold, so no debugger was actually
 invoked and no dump was captured. The final `AegisubGac` build then exited 0;
 `entry-build-final.log` records that result.
 
-The timeout was not reproduced without another build running, but its root
-cause and whether the release introduced it remain unknown. This is not a
-claim that the timeout was fixed. The first entry attempt, single isolated
-diagnostic and final incremental entry attempt are the complete sequence;
-no timeout, assertion or source guard was relaxed.
+At the upgrade checkpoint, the timeout had not been reproduced without another
+build running, and its root cause and release attribution were unknown. The
+first entry attempt, single isolated diagnostic and final incremental entry
+attempt are the complete upgrade sequence; no timeout, assertion or source guard
+was relaxed. The subsequent [bounded Preferences investigation](gacgen-preferences-timeout.md)
+records a fresh idle timeout, native stacks and a compiler-only fix separately;
+it does not turn the original failure into a pass.
 
 ### Test-value evidence
 
@@ -161,5 +163,5 @@ Packaging, clean-machine deployment, genuine different-DPI migration, other
 platforms, physical audio/input, IME, clipboard and exceptional UIA teardown
 remain unverified. The user deferred different-DPI migration; it is not passed.
 Compilation compatibility is verified for this configuration, not SDK runtime
-acceptance or concurrent cold-build reliability. The retained resource timeout
-still needs a separately bounded root-cause investigation.
+acceptance or universal concurrent cold-build reliability. The retained timeout
+and the subsequent compiler investigation have separate evidence records.

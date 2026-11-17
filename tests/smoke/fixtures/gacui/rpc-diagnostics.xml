@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">RpcDiagnostics</Text>
+      <Text name="CppResource">RpcDiagnosticsResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Dialogs">
+    <Instance name="DiagnosticsResource">
+      <Instance ref.CodeBehind="false" ref.Class="codegen::DiagnosticsWindow">
+        <ref.Members><![CDATA[
+@rpc:Interface
+func NotAnInterface() : void {}
+        ]]></ref.Members>
+        <Window/>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

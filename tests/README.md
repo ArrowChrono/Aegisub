@@ -17,6 +17,24 @@
 Generated runtime data belongs under `build-dir/tests-runtime`; the source
 tree should contain only test sources and reusable fixtures.
 
+## GacUI compiler diagnostics
+
+After building `aegisub_gacgen`, run this non-GUI check from the repository root
+with a matching `Reflection64.bin` beside the executable and a fresh artifact
+directory:
+
+```powershell
+cmake -DGACGEN=build-gacui-1.5.2.0/gacui-tools/RelWithDebInfo/aegisub_gacgen.exe `
+  -DARTIFACT_DIR=build-gacui/artifacts/rpc-diagnostics `
+  -P tests/smoke/gacui_codegen_diagnostics_smoke.cmake
+```
+
+The invalid RPC attribute must be rejected at its authored XML line and column,
+and the resource runner must not publish a success stamp. Its 15-second process
+bound is for this tiny fixture, not a performance threshold for full resources.
+The [Preferences investigation](../docs/gacgen-preferences-timeout.md) separately
+records real-resource performance evidence.
+
 ## Font usage inventory
 
 After building Aegisub, run the real-process inventory contract suite from the

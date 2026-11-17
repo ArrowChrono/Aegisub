@@ -1,13 +1,16 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/GacuiCompiler.cmake")
 
 # Keep the METAONLY resource compiler separate from the application's Lite
 # runtime. This is the Windows source list from the pinned GacGen.vcxproj.
 set(_gacui_codegen_import "${PROJECT_SOURCE_DIR}/vendor/gacui/Import")
 set(_gacui_codegen_tools "${PROJECT_SOURCE_DIR}/vendor/gacui/Tools")
 set(_AEGISUB_GACUI_CODEGEN_RUNNER "${CMAKE_CURRENT_LIST_DIR}/RunGacuiCodegen.cmake")
+set(_gacui_codegen_compiler "${PROJECT_BINARY_DIR}/gacui-patched/GacUICompiler.cpp")
+aegisub_prepare_gacui_compiler("${_gacui_codegen_import}/GacUICompiler.cpp" "${_gacui_codegen_compiler}")
 add_executable(aegisub_gacgen EXCLUDE_FROM_ALL
     "${_gacui_codegen_import}/GacUI.cpp"
-    "${_gacui_codegen_import}/GacUICompiler.cpp"
+    "${_gacui_codegen_compiler}"
     "${_gacui_codegen_import}/GacUIReflection.cpp"
     "${_gacui_codegen_import}/Vlpp.cpp"
     "${_gacui_codegen_import}/Vlpp.Windows.cpp"
@@ -35,6 +38,7 @@ set_target_properties(aegisub_gacgen PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/gacui-tools"
     FOLDER "External/GacUI"
 )
+unset(_gacui_codegen_compiler)
 unset(_gacui_codegen_import)
 unset(_gacui_codegen_tools)
 
