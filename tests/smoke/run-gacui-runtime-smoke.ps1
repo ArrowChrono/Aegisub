@@ -46,6 +46,31 @@ if (($ExpectBackendFailure -or $RetireLostContext) -and $Suite -ne 'video') { th
 if ($VideoRenderer -ne 'opengl' -and $Suite -notin @('video', 'visual-tools')) { throw 'Renderer variants require the video or visual-tools suite.' }
 if ($ExpectBackendFailure -and ($VideoRenderer -ne 'libplacebo' -or $RetireLostContext)) { throw 'Unavailable-backend validation requires libplacebo without context-retirement injection.' }
 
+function New-RuntimeDeadlineBudget([long]$SupervisorDeadline, [bool]$FailureDebugger) {
+    if ($SupervisorDeadline -le 0) { throw 'A positive absolute supervisor deadline is required.' }
+    # These are reservations inside the original timeout, not extra time after it.
+    $collectionMilliseconds = if ($FailureDebugger) { 8000 } else { 0 }
+    return [ordered]@{
+        supervisor_deadline_tick = $SupervisorDeadline
+        worker_deadline_tick = $SupervisorDeadline - 2000
+        collection_deadline_tick = $SupervisorDeadline - 7000
+        scenario_deadline_tick = $SupervisorDeadline - 7000 - $collectionMilliseconds
+        collection_budget_ms = $collectionMilliseconds
+        cleanup_budget_ms = 7000
+        supervisor_cleanup_budget_ms = 2000
+    }
+}
+function Get-RuntimeRemainingMilliseconds([long]$Deadline) {
+    return [int][Math]::Max(0, [Math]::Min([int]::MaxValue, $Deadline - [Environment]::TickCount64))
+}
+
+$supervisorBeganTick = [Environment]::TickCount64
+$supervisorDeadline = $supervisorBeganTick + $TimeoutSeconds * 1000
+if ($Worker -and (![long]::TryParse($env:AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE, [ref]$supervisorDeadline) -or $supervisorDeadline -le 0)) {
+    throw 'The runtime worker requires its original absolute supervisor deadline.'
+}
+$runtimeBudget = New-RuntimeDeadlineBudget $supervisorDeadline (![string]::IsNullOrEmpty($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER))
+
 $repo = (Get-Location).Path
 if (!(Test-Path -LiteralPath 'CMakeLists.txt') -or !(Test-Path -LiteralPath 'tools/gui-resize-probe.ps1')) {
     throw 'Run the GacUI runtime smoke from the repository root.'
@@ -56,6 +81,7 @@ $artifactsPath = [IO.Path]::GetFullPath($ArtifactsRoot, $repo)
 if (!$Worker) {
     $RunDirectory = Join-Path $artifactsPath ('gacui-' + $Suite + '-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $RunDirectory | Out-Null
+    $runtimeBudget | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'runtime-budget.json') -Encoding utf8NoBOM
     foreach ($name in @('profile', 'profile/AppData/Roaming', 'profile/AppData/Local', 'temp')) {
         New-Item -ItemType Directory -Path (Join-Path $RunDirectory $name) -Force | Out-Null
     }
@@ -166,61 +192,71 @@ if (!$Worker) {
     }
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $start
-    $start.Environment['AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE'] = [string]([Environment]::TickCount64 + $TimeoutSeconds * 1000)
-    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $start.Environment['AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE'] = [string]$runtimeBudget.supervisor_deadline_tick
     $timedOut = $false
     $exitCode = -1
     $started = $false
     $completed = $false
+    $supervisorPrimary = $null
     try {
+        if ((Get-RuntimeRemainingMilliseconds $runtimeBudget.scenario_deadline_tick) -le 0) { throw 'Smoke preparation exhausted the original scenario deadline.' }
         if (!$process.Start()) { throw 'Could not start the isolated smoke supervisor.' }
         $started = $true
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
+        if (!$process.WaitForExit((Get-RuntimeRemainingMilliseconds $runtimeBudget.worker_deadline_tick))) {
             $timedOut = $true
             $process.Kill($true)
-            if (!$process.WaitForExit(5000)) { throw 'The timed-out smoke process tree did not terminate.' }
+            if (!$process.WaitForExit((Get-RuntimeRemainingMilliseconds $runtimeBudget.supervisor_deadline_tick))) { throw 'The timed-out smoke process tree did not terminate before the supervisor deadline.' }
         }
         $exitCode = $process.ExitCode
-        if (!$stdout.Wait(2000) -or !$stderr.Wait(2000)) { throw 'Collecting smoke output exceeded its deadline.' }
+        if (![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), (Get-RuntimeRemainingMilliseconds $runtimeBudget.supervisor_deadline_tick))) { throw 'Collecting smoke output exceeded its deadline.' }
         [IO.File]::WriteAllText((Join-Path $RunDirectory 'stdout.log'), $stdout.Result)
         [IO.File]::WriteAllText((Join-Path $RunDirectory 'stderr.log'), $stderr.Result)
         $completed = $true
+    } catch {
+        $supervisorPrimary = $_
+        throw
     } finally {
-        if ($started -and !$process.HasExited) {
-            $process.Kill($true)
-            $null = $process.WaitForExit(5000)
+        try {
+            if ($started -and !$process.HasExited) {
+                $process.Kill($true)
+                if (!$process.WaitForExit((Get-RuntimeRemainingMilliseconds $runtimeBudget.supervisor_deadline_tick))) { throw 'Supervisor cleanup did not confirm worker exit before its deadline.' }
+            }
+        } catch {
+            if (!$supervisorPrimary -and !$timedOut) { throw }
+            Write-Warning ('Supervisor cleanup also failed: ' + $_.Exception.Message)
+        } finally {
+            $process.Dispose()
+            [ordered]@{
+                status = $(if ($completed -and !$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
+                timed_out = $timedOut
+                worker_exit_code = $exitCode
+                timeout_seconds = $TimeoutSeconds
+                elapsed_ms = [Environment]::TickCount64 - $supervisorBeganTick
+                isolated_desktop = $true
+                global_input = $false
+                small_commands = $SmallCommands.IsPresent
+                input_transport = $(if ($SmallCommands) { 'AutomationService HTTP Controls/IO' } else { 'owned native IO' })
+                http_port = $(if ($SmallCommands) { $Port } else { $null })
+                compatibility_pipeline_forced = $CompatibilityPipeline.IsPresent
+                video_renderer = $VideoRenderer
+                near_camera = $NearCamera.IsPresent
+                expected_backend_failure = $ExpectBackendFailure.IsPresent
+                retire_lost_context = $RetireLostContext.IsPresent
+                drawing_endpoint_style = $DrawingEndpoint.IsPresent
+                secondary_provider_policy = $SecondaryProviderPolicy.IsPresent
+                secondary_provider_rendered = $SecondaryProviderRendered.IsPresent
+                secondary_provider_preferences = $SecondaryProviderPreferences.IsPresent
+                ass_appearance = $AssAppearance.IsPresent
+                text_drag = $TextDrag.IsPresent
+                color_target_model = $ColorTargetModel.IsPresent
+                color_swatches = $ColorSwatches.IsPresent
+                secondary_session_sources = $SecondarySources.IsPresent
+                ass_semantics = $AssSemantics.IsPresent
+                ass_native_mouse_diagnostic = $AssNativeMouseDiagnostic.IsPresent
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
         }
-        $process.Dispose()
-        [ordered]@{
-            status = $(if ($completed -and !$timedOut -and $exitCode -eq 0) { 'passed' } else { 'failed' })
-            timed_out = $timedOut
-            worker_exit_code = $exitCode
-            timeout_seconds = $TimeoutSeconds
-            elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 1)
-            isolated_desktop = $true
-            global_input = $false
-            small_commands = $SmallCommands.IsPresent
-            input_transport = $(if ($SmallCommands) { 'AutomationService HTTP Controls/IO' } else { 'owned native IO' })
-            http_port = $(if ($SmallCommands) { $Port } else { $null })
-            compatibility_pipeline_forced = $CompatibilityPipeline.IsPresent
-            video_renderer = $VideoRenderer
-            near_camera = $NearCamera.IsPresent
-            expected_backend_failure = $ExpectBackendFailure.IsPresent
-            retire_lost_context = $RetireLostContext.IsPresent
-            drawing_endpoint_style = $DrawingEndpoint.IsPresent
-            secondary_provider_policy = $SecondaryProviderPolicy.IsPresent
-            secondary_provider_rendered = $SecondaryProviderRendered.IsPresent
-            secondary_provider_preferences = $SecondaryProviderPreferences.IsPresent
-            ass_appearance = $AssAppearance.IsPresent
-            text_drag = $TextDrag.IsPresent
-            color_target_model = $ColorTargetModel.IsPresent
-            color_swatches = $ColorSwatches.IsPresent
-            secondary_session_sources = $SecondarySources.IsPresent
-            ass_semantics = $AssSemantics.IsPresent
-            ass_native_mouse_diagnostic = $AssNativeMouseDiagnostic.IsPresent
-        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'supervisor.json') -Encoding utf8NoBOM
     }
     Write-Output ('Smoke artifacts: ' + [IO.Path]::GetRelativePath($repo, $RunDirectory))
     if ($timedOut) { throw 'The GacUI smoke exceeded its total deadline; its process tree was terminated.' }
@@ -266,7 +302,7 @@ $definitions = [regex]::Matches($source, "(?ms)^Add-Type -TypeDefinition @'\r?\n
 if ($definitions.Count -ne 1) { throw 'The existing isolated-desktop helper could not be located unambiguously.' }
 Add-Type -TypeDefinition $definitions[0].Groups['code'].Value
 
-function Invoke-ToolbarUiaProbe($RequestPath, $Phase, $Session, $RemainingMilliseconds) {
+function Invoke-ToolbarUiaProbe($RequestPath, $Phase, $Session, [long]$ScenarioDeadline) {
     $ackPath = Join-Path $outputPath ('toolbar-probe-' + $Phase + '.ack')
     try {
         $request = Get-Content -LiteralPath $RequestPath -Raw | ConvertFrom-Json
@@ -312,18 +348,18 @@ function Invoke-ToolbarUiaProbe($RequestPath, $Phase, $Session, $RemainingMillis
             $started = $true
             $stdout = $probe.StandardOutput.ReadToEndAsync()
             $stderr = $probe.StandardError.ReadToEndAsync()
-            $finished = $probe.WaitForExit([Math]::Min(8000, $RemainingMilliseconds))
+            $finished = $probe.WaitForExit([Math]::Min(8000, (Get-RuntimeRemainingMilliseconds $ScenarioDeadline)))
             if (!$finished) {
                 $probe.Kill($true)
-                if (!$probe.WaitForExit(2000)) { throw 'The timed-out toolbar UIA observer did not terminate.' }
+                if (!$probe.WaitForExit([Math]::Min(2000, (Get-RuntimeRemainingMilliseconds $ScenarioDeadline)))) { throw 'The timed-out toolbar UIA observer did not terminate.' }
             }
-            if (!$stdout.Wait(1000) -or !$stderr.Wait(1000)) { throw 'Collecting toolbar UIA output exceeded its deadline.' }
+            if (![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), [Math]::Min(1000, (Get-RuntimeRemainingMilliseconds $ScenarioDeadline)))) { throw 'Collecting toolbar UIA output exceeded its deadline.' }
             [IO.File]::WriteAllText((Join-Path $outputPath ('toolbar-uia-' + $Phase + '.stdout.log')), $stdout.Result)
             [IO.File]::WriteAllText((Join-Path $outputPath ('toolbar-uia-' + $Phase + '.stderr.log')), $stderr.Result)
             if (!$finished) { throw 'The isolated toolbar UIA observer exceeded eight seconds.' }
             if ($probe.ExitCode -ne 0) { throw 'The isolated toolbar UIA observer failed; inspect its JSON and stderr artifacts.' }
         } finally {
-            if ($started -and !$probe.HasExited) { $probe.Kill($true); $null = $probe.WaitForExit(2000) }
+            if ($started -and !$probe.HasExited) { $probe.Kill($true); $null = $probe.WaitForExit([Math]::Min(2000, (Get-RuntimeRemainingMilliseconds $ScenarioDeadline))) }
             $probe.Dispose()
         }
         $result = Get-Content -LiteralPath $probePath -Raw | ConvertFrom-Json
@@ -357,10 +393,52 @@ function Invoke-ToolbarUiaProbe($RequestPath, $Phase, $Session, $RemainingMillis
     }
 }
 
-function Save-RuntimeFailureEvidence($Session, $Receipt, [long]$SupervisorDeadline) {
+function Stop-RuntimeSession($Session, $Receipt, [long]$Deadline) {
+    $record = [ordered]@{status='not_started'; pid=$Receipt.pid; started_tick=[Environment]::TickCount64; deadline_tick=$Deadline; target_debugger_attached=$null; exit_confirmed=$false; error=$null}
+    try {
+        if (!$Session) { $record.status='no_owned_target'; return }
+        $target = $Session.Process
+        if (!$target.HasExited -and $Receipt -and ($target.Id -ne $Receipt.pid -or $target.StartTime.ToUniversalTime().ToString('O') -cne $Receipt.start_utc -or
+            ![string]::Equals([RuntimeFailureNative]::ImagePath($target), $Receipt.path, [StringComparison]::OrdinalIgnoreCase))) { throw 'Owned runtime cleanup target changed PID, executable or start time.' }
+        try {
+            if (!$target.HasExited) { $record.target_debugger_attached = [RuntimeFailureNative]::IsBeingDebugged($target) }
+        } finally {
+            # The session retains its original process handle even if receipt or
+            # debugger-state observation failed; those failures must not leak it.
+            $Session.DisposeBefore($Deadline)
+        }
+        $record.exit_confirmed = $true
+        $record.status = 'completed'
+    } catch {
+        $record.status = 'cleanup_failed'
+        $record.error = $_.Exception.Message
+        throw
+    } finally {
+        $record.finished_tick = [Environment]::TickCount64
+        $record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'runtime-cleanup.json') -Encoding utf8NoBOM
+    }
+}
+
+function Assert-RuntimeDebuggerImage([string]$Path) {
+    # Reject malformed images without entering the OS loader: CreateProcess can
+    # otherwise spend the collection reservation just reporting a bad image.
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $image = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+        try {
+            if (!$image.PEHeaders.PEHeader -or
+                !($image.PEHeaders.CoffHeader.Characteristics -band [System.Reflection.PortableExecutable.Characteristics]::ExecutableImage) -or
+                ($image.PEHeaders.CoffHeader.Characteristics -band [System.Reflection.PortableExecutable.Characteristics]::Dll)) {
+                throw 'The runtime failure debugger must be a Windows executable image.'
+            }
+        } finally { $image.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
+function Save-RuntimeFailureEvidence($Session, $Receipt, $Budget) {
     $began = [Environment]::TickCount64
-    $deadline = [Math]::Min($began + 8000, $SupervisorDeadline - 7000)
-    $record = [ordered]@{status='not_started'; pid=$Receipt.pid; path=$Receipt.path; start_utc=$Receipt.start_utc; max_ms=8000; cleanup_reserved_ms=7000; deadline_tick=$deadline; dump_present=$false; dump_complete=$null; detached=$null; collector_exit_code=$null; error=$null}
+    $deadline = [Math]::Min($began + $Budget.collection_budget_ms, $Budget.collection_deadline_tick)
+    $record = [ordered]@{status='not_started'; pid=$Receipt.pid; path=$Receipt.path; start_utc=$Receipt.start_utc; max_ms=$Budget.collection_budget_ms; cleanup_reserved_ms=$Budget.cleanup_budget_ms; started_tick=$began; deadline_tick=$deadline; dump_present=$false; dump_complete=$null; detached=$null; collector_exit_code=$null; collector_exited=$false; error=$null}
     $debugger = $null
     $started = $false
     $stdout = $null
@@ -374,7 +452,8 @@ function Save-RuntimeFailureEvidence($Session, $Receipt, [long]$SupervisorDeadli
         $record.windows = @([RuntimeFailureNative]::Windows($Session.OwnedDesktopHandle, $target.Id) | ForEach-Object { @{hwnd=$_[0]; pid=$_[1]; tid=$_[2]} })
         $record.thread_ids = @($target.Threads | ForEach-Object Id)
         if ($deadline - [Environment]::TickCount64 -lt 2000) { $record.status='deadline_exhausted'; return }
-        $commands = '.lastevent; .effmach; ~* kb 0n64; .dump /m "failure.dmp"; qd'
+        Assert-RuntimeDebuggerImage $env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER
+        $commands = '.lastevent; .effmach; ~* kb 0n64; .dump /m "failure.dmp"; .detach; q'
         [IO.File]::WriteAllText((Join-Path $outputPath 'failure.cdb'), $commands, [Text.Encoding]::ASCII)
         $start = [Diagnostics.ProcessStartInfo]::new($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER)
         $start.WorkingDirectory = $outputPath
@@ -390,6 +469,7 @@ function Save-RuntimeFailureEvidence($Session, $Receipt, [long]$SupervisorDeadli
         if ($target.HasExited) { $record.status='target_exited'; return }
         if ($target.Id -ne $Receipt.pid -or $target.StartTime.ToUniversalTime().ToString('O') -cne $Receipt.start_utc -or
             ![string]::Equals([RuntimeFailureNative]::ImagePath($target), $Receipt.path, [StringComparison]::OrdinalIgnoreCase)) { throw 'Owned runtime target identity changed immediately before CDB attach.' }
+        if ((Get-RuntimeRemainingMilliseconds $deadline) -lt 2000) { $record.status='deadline_exhausted'; return }
         $debugger = [Diagnostics.Process]::new()
         $debugger.StartInfo = $start
         if (!$debugger.Start()) { throw 'Owned runtime failure debugger did not start.' }
@@ -411,6 +491,7 @@ function Save-RuntimeFailureEvidence($Session, $Receipt, [long]$SupervisorDeadli
                     $remaining = [int][Math]::Max(0, [Math]::Min(1000, $deadline - [Environment]::TickCount64))
                     if ($remaining -gt 0) { $null=$debugger.WaitForExit($remaining) }
                 }
+                if ($started) { $record.collector_exited = $debugger.HasExited }
                 if ($stdout -and $stderr) {
                     $remaining = [int][Math]::Max(0, $deadline - [Environment]::TickCount64)
                     if ($remaining -gt 0) { $null=[Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout,$stderr),$remaining) }
@@ -426,14 +507,16 @@ function Save-RuntimeFailureEvidence($Session, $Receipt, [long]$SupervisorDeadli
             finally { $debugger.Dispose() }
         }
         $record.dump_present=Test-Path -LiteralPath (Join-Path $outputPath 'failure.dmp') -PathType Leaf
-        $record.elapsed_ms=[Environment]::TickCount64-$began
+        $record.finished_tick=[Environment]::TickCount64
+        $record.elapsed_ms=$record.finished_tick-$began
+        $record.deadline_exceeded=$record.finished_tick -gt $deadline
+        if ($record.status -ceq 'completed' -and $record.deadline_exceeded) { $record.status='timed_out' }
         if ($record.status -ceq 'completed' -and ($record.collector_exit_code -ne 0 -or !$record.dump_present -or $record.dump_complete -ne $true -or $record.detached -ne $true)) { $record.status='capture_failed' }
         $record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outputPath 'failure-debugger.json') -Encoding utf8NoBOM
     }
 }
 if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER -and !(Test-Path -LiteralPath $env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER -PathType Leaf)) { throw 'Requested runtime failure debugger does not exist.' }
-if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER -or $TextDrag) {
-    Add-Type -TypeDefinition @'
+Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -449,6 +532,16 @@ public static class RuntimeFailureNative {
         if (!QueryFullProcessImageNameW(process.SafeHandle, 0, path, ref size))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "QueryFullProcessImageName failed");
         return new string(path, 0, checked((int)size));
+    }
+    [DllImport("kernel32.dll", SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CheckRemoteDebuggerPresent(Microsoft.Win32.SafeHandles.SafeProcessHandle process,
+        [MarshalAs(UnmanagedType.Bool)] out bool present);
+    public static bool IsBeingDebugged(System.Diagnostics.Process process) {
+        bool present;
+        if (!CheckRemoteDebuggerPresent(process.SafeHandle, out present))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "CheckRemoteDebuggerPresent failed");
+        return present;
     }
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -469,10 +562,10 @@ public static class RuntimeFailureNative {
     }
 }
 '@
-}
 
 $session = $null
 $ownedReceipt = $null
+$primary = $null
 try {
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_ONLY = $(if ($SecondaryProviderPolicy) { '1' } else { $null })
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_RENDERED_ONLY = $(if ($SecondaryProviderRendered) { '1' } else { $null })
@@ -492,6 +585,7 @@ try {
     $env:AEGISUB_GACUI_MOTION_PRECISION = $(if ($MotionPrecision) { '1' } else { $null })
     $env:AEGISUB_GACUI_VISUAL_MOTION_APPLY = $(if ($VisualMotionApply) { $VisualMotionApply } else { $null })
     $env:AEGISUB_GACUI_VISUAL_NEAR_CAMERA = $(if ($NearCamera) { '1' } else { $null })
+    if ((Get-RuntimeRemainingMilliseconds $runtimeBudget.scenario_deadline_tick) -le 0) { throw 'Worker preparation exhausted the original scenario deadline.' }
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
     if ($TextDrag) {
         $spawn = [ordered]@{pid=$session.Process.Id; expected_path=$executablePath; start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O'); actual_path=$null}
@@ -501,34 +595,31 @@ try {
         if ([string]::IsNullOrEmpty($spawn.actual_path)) { throw 'Text drag process identity is unavailable' }
         if ($spawn.actual_path -ine $executablePath) { throw 'Text drag launched a different image' }
     }
-    if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
-        $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
-        if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime launch receipt does not match the requested executable.' }
-        $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-process.json') -Encoding utf8NoBOM
-    }
+    $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
+    if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime launch receipt does not match the requested executable.' }
+    $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-process.json') -Encoding utf8NoBOM
     if ($Suite -eq 'workspace' -and !$SecondarySources) {
-        $watch = [Diagnostics.Stopwatch]::StartNew()
         $phases = @('initial', 'opposite', 'disabled')
         $phaseIndex = 0
         while (!$session.Process.HasExited) {
-            $remaining = ($TimeoutSeconds - 10) * 1000 - [int]$watch.ElapsedMilliseconds
+            $remaining = Get-RuntimeRemainingMilliseconds $runtimeBudget.scenario_deadline_tick
             if ($remaining -le 0) { throw 'The runtime process exceeded its total deadline.' }
             if ($phaseIndex -lt $phases.Count) {
                 $phase = $phases[$phaseIndex]
                 $requestPath = Join-Path $outputPath ('toolbar-probe-' + $phase + '.json')
                 if (Test-Path -LiteralPath $requestPath) {
-                    Invoke-ToolbarUiaProbe $requestPath $phase $session $remaining
+                    Invoke-ToolbarUiaProbe $requestPath $phase $session $runtimeBudget.scenario_deadline_tick
                     ++$phaseIndex
                 }
             }
             Start-Sleep -Milliseconds 10
         }
-        $remaining = ($TimeoutSeconds - 10) * 1000 - [int]$watch.ElapsedMilliseconds
+        $remaining = Get-RuntimeRemainingMilliseconds $runtimeBudget.scenario_deadline_tick
         if ($remaining -le 0) { throw 'The runtime process exceeded its total deadline.' }
         $exitCode = $session.WaitForExit($remaining)
         if ($exitCode -eq 0 -and $phaseIndex -ne $phases.Count) { throw 'The workspace did not complete all three isolated toolbar UIA observations.' }
     } else {
-        $exitCode = $session.WaitForExit(($TimeoutSeconds - 10) * 1000)
+        $exitCode = $session.WaitForExit((Get-RuntimeRemainingMilliseconds $runtimeBudget.scenario_deadline_tick))
     }
     if ($RetireLostContext) {
         $markers = @(Get-Content -LiteralPath (Join-Path $outputPath 'video-context-retirement.txt'))
@@ -1498,20 +1589,18 @@ try {
             }
             Assert-MotionDiskOptions
             Copy-Item -LiteralPath $configPath -Destination (Join-Path $outputPath 'motion-track-first-config.json')
-            $session.Dispose()
+            $session.DisposeBefore($runtimeBudget.worker_deadline_tick)
             $session = $null
-            $remaining = [long]$env:AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE - [Environment]::TickCount64 - 10000
+            $remaining = Get-RuntimeRemainingMilliseconds $runtimeBudget.scenario_deadline_tick
             if ($remaining -le 0) { throw 'The Motion reload exhausted the original supervisor deadline.' }
             $env:AEGISUB_GACUI_MOTION_RELOAD = '1'
             $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
             $lifecycle.reload_pid = $session.Process.Id
-            if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
-                $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
-                if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Motion reload receipt does not match the requested executable.' }
-                $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-reload-process.json') -Encoding utf8NoBOM
-            }
+            $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
+            if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Motion reload receipt does not match the requested executable.' }
+            $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-reload-process.json') -Encoding utf8NoBOM
             if ($lifecycle.reload_pid -eq $lifecycle.first_pid) { throw 'Motion reload did not receive a fresh process identity.' }
-            $remaining = [long]$env:AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE - [Environment]::TickCount64 - 10000
+            $remaining = Get-RuntimeRemainingMilliseconds $runtimeBudget.scenario_deadline_tick
             if ($remaining -le 0) { throw 'The Motion reload exhausted the original supervisor deadline.' }
             $lifecycle.reload_exit_code = $session.WaitForExit([int]$remaining)
             if ($lifecycle.reload_exit_code -ne 0) { throw 'The Motion reload process did not exit normally.' }
@@ -1583,8 +1672,11 @@ try {
 } catch {
     $primary = $_
     if ($env:AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER) {
-        try { Save-RuntimeFailureEvidence $session $ownedReceipt ([long]$env:AEGISUB_GACUI_RUNTIME_SUPERVISOR_DEADLINE) }
-        catch { [IO.File]::WriteAllText((Join-Path $outputPath 'failure-collector-error.txt'),$_.Exception.ToString()) }
+        try { Save-RuntimeFailureEvidence $session $ownedReceipt $runtimeBudget }
+        catch {
+            try { [IO.File]::WriteAllText((Join-Path $outputPath 'failure-collector-error.txt'),$_.Exception.ToString()) }
+            catch { Write-Warning ('Recording the failure collector error also failed: ' + $_.Exception.Message) }
+        }
     }
     throw $primary
 } finally {
@@ -1592,5 +1684,9 @@ try {
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_RENDERED_ONLY = $null
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_PREFERENCES_ONLY = $null
     $env:AEGISUB_GACUI_SECONDARY_SOURCES_ONLY = $null
-    if ($null -ne $session) { $session.Dispose() }
+    try { Stop-RuntimeSession $session $ownedReceipt $runtimeBudget.worker_deadline_tick }
+    catch {
+        if (!$primary) { throw }
+        Write-Warning ('Runtime cleanup also failed: ' + $_.Exception.Message)
+    }
 }

@@ -402,11 +402,18 @@ public sealed class ResizeProbeDesktop : IDisposable {
             throw new Win32Exception(Marshal.GetLastWin32Error(), "GetExitCodeProcess failed");
         return unchecked((int)exitCode);
     }
-    public void Dispose() {
+    public void Dispose() { DisposeBefore(Environment.TickCount64 + 5000); }
+    public void DisposeBefore(long deadlineTick) {
         try {
             if (Process != null) {
-                if (!Process.HasExited) { Process.Kill(true); Process.WaitForExit(5000); }
-                Process.Dispose();
+                try {
+                    if (!Process.HasExited) {
+                        Process.Kill(true);
+                        int remaining = (int)Math.Max(0, Math.Min(int.MaxValue, deadlineTick - Environment.TickCount64));
+                        if (!Process.WaitForExit(remaining))
+                            throw new TimeoutException("The isolated process did not terminate before its cleanup deadline");
+                    }
+                } finally { Process.Dispose(); }
             }
         } finally { processHandle.Dispose(); desktop.Dispose(); }
     }
