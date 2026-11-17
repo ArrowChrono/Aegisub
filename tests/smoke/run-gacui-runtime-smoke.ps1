@@ -609,7 +609,8 @@ try {
     $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
     if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime launch receipt does not match the requested executable.' }
     $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-process.json') -Encoding utf8NoBOM
-    if ($Suite -eq 'workspace' -and !$VisualRail -and !$SecondarySources -and !$SecondaryStyleWatch) {
+    $observeToolbarUia = $Suite -eq 'workspace' -and !$VisualRail -and !$SecondarySources -and !$SecondaryStyleWatch
+    if ($observeToolbarUia) {
         $phases = @('initial', 'opposite', 'disabled')
         $phaseIndex = 0
         while (!$session.Process.HasExited) {
@@ -628,7 +629,6 @@ try {
         $remaining = Get-RuntimeRemainingMilliseconds $runtimeBudget.scenario_deadline_tick
         if ($remaining -le 0) { throw 'The runtime process exceeded its total deadline.' }
         $exitCode = $session.WaitForExit($remaining)
-        if ($exitCode -eq 0 -and $phaseIndex -ne $phases.Count) { throw 'The workspace did not complete all three isolated toolbar UIA observations.' }
     } else {
         $exitCode = $session.WaitForExit((Get-RuntimeRemainingMilliseconds $runtimeBudget.scenario_deadline_tick))
     }
@@ -640,6 +640,15 @@ try {
     }
     if ($exitCode -ne 0) { throw ('The runtime process exited with code ' + $exitCode) }
     $lines = @(Get-Content -LiteralPath (Join-Path $outputPath ($Suite + '-result.txt')))
+    if ($Suite -eq 'workspace') {
+        # A reported scene failure explains why later UIA phases never ran.
+        $failureIndex = [Array]::IndexOf($lines, 'STATUS failed')
+        if ($failureIndex -ge 0) {
+            $diagnostic = $lines | Select-Object -Skip ($failureIndex + 1)
+            throw ("The workspace reported a failure.`n" + ($diagnostic -join "`n"))
+        }
+        if ($observeToolbarUia -and $phaseIndex -ne $phases.Count) { throw 'The workspace did not complete all three isolated toolbar UIA observations.' }
+    }
     $expected = if ($TextDrag) { @(
         'PASS BodyDragPreviewIsNonMutatingAndNativeGpuMarkerDisappears',
         'PASS BodyDragMoveRightPreservesSelectedActiveAndOneGlobalHistory',
@@ -1459,7 +1468,7 @@ try {
             'PASS VideoSessionSceneChangeSourceReplacementAndShutdownWhileScanning'
         ) + @($expected[$windowIndex..($expected.Count - 1)])
     }
-    if ($Suite -eq 'workspace' -and !$VisualRail -and !$SecondarySources -and !$SecondaryStyleWatch) {
+    if ($observeToolbarUia) {
         $capabilities = Get-Content -LiteralPath (Join-Path $outputPath 'combined-preferences-capabilities.txt')
         if (($capabilities -join "`n") -ceq "dictionary_editable=0`nexpected_config_changes=2") {
             $expected = @($expected | ForEach-Object {

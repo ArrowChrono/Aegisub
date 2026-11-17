@@ -1046,6 +1046,10 @@ class WorkspaceSmoke {
 		};
 		auto const deadline = Clock::now() + std::chrono::seconds(20);
 		gate->deadline = deadline;
+		auto const& secondary = input->SecondarySubtitles();
+		auto const current_secondary_revision = secondary.Snapshot().source_revision;
+		Require(secondary.IsFollowingCurrentScript() && secondary.Document() == &input_document && current_secondary_revision != 0,
+				"Pending-secondary teardown did not start with the borrowed Current Script source");
 		input->OpenInputs({"pending-secondary-teardown.ass", "pending-secondary-teardown.y4m"});
 		auto *destination = input->GetInputDestinationDialog();
 		Require(destination && destination->IsOpen() && !input_window->GetEnabled(), "The teardown witness did not reach its owned subtitle destination choice");
@@ -1070,10 +1074,13 @@ class WorkspaceSmoke {
 					"The teardown witness did not retain exactly one live resource operation");
 		}
 		Require(input->IsInputBusy() && !input->IsAssociatedMediaComplete() && input->Video().Snapshot().opening_path == expected_video &&
-					input_window->GetEnabled() && !input_loader.IsLoading() && !input->SecondarySubtitles().Document() && input->SecondarySubtitles().Snapshot().source_revision == 0 &&
+					input_window->GetEnabled() && !input_loader.IsLoading() &&
 					input->Editor().HasDraft() && input->Editor().GetStartEditor()->GetText() == L"pending secondary timing draft" &&
 					input->Editor().GetTextEditor()->GetCaretBegin() == TextPos(0, 9) && input->Editor().GetTextEditor()->GetCaretEnd() == TextPos(0, 2),
-				"The live Resources phase lost its aggregate owner, published secondary subtitles early or changed the primary draft/caret");
+				"The live Resources phase lost its aggregate owner or changed the primary draft/caret");
+		Require(secondary.IsFollowingCurrentScript() && secondary.Document() == &input_document &&
+					secondary.Snapshot().source_revision == current_secondary_revision,
+				"The pending resource open replaced or republished the Current Script secondary source");
 		retained();
 		auto const handle = windows::GetWindowsForm(input_window->GetNativeWindow())->GetWindowHandle();
 		Require(IsWindow(handle) && (GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_ACCEPTFILES), "The teardown witness lost its owned native input host");
@@ -4279,6 +4286,10 @@ class WorkspaceSmoke {
 		RequireTimingCommandsBlocked();
 		queue.Until([&] {
 			auto const& state = workspace->Video().Snapshot();
+			if (!state.last_open.error.empty())
+				throw std::runtime_error("OpenCombinedDocuments video open failed: " + state.last_open.error);
+			if (!state.subtitles_error.empty())
+				throw std::runtime_error("OpenCombinedDocuments subtitle renderer failed: " + state.subtitles_error);
 			return state.loaded && state.subtitles_ready && !state.subtitles_pending;
 		});
 		auto before = workspace->Video().DebugAcceptedFrameCount();
