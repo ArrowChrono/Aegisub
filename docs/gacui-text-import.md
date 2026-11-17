@@ -1,17 +1,18 @@
 # GacUI Manager text import
 
-## Current boundary (2026-10-20)
+## Historical boundary (2026-10-20)
 
-This topic is the Style Manager's TXT import, not an ordinary subtitle Open port.
-The current ordinary `EditorWindow::Open` chooser and
-`SubtitleDocument::Load` extension gate accept **ASS/SSA/SRT**; the old ASS/SSA-only
-description below was the initial Manager checkpoint. Ordinary TXT/other input
-formats, explicit Open with Charset, embedded-subtitle/from-video import and
-autosave-copy discovery/selection remain separate missing host workflows.
-Periodic recovery-file writing and the Export writer inventory do not implement
-those Open operations. See [SRT input/save behavior](gacui-srt-workflow.md),
+This topic records the Style Manager's TXT import, not an ordinary subtitle Open
+port. At this checkpoint, ordinary `EditorWindow::Open` and
+`SubtitleDocument::Load` accepted **ASS/SSA/SRT**; the old ASS/SSA-only
+description below was the initial Manager checkpoint. Ordinary TXT/other input,
+explicit charset selection, embedded-subtitle input and recovery discovery were
+outside this Manager batch, not capabilities supplied by periodic recovery-file
+writing or Export. Later delivery is tracked separately in
+[ordinary TXT intake](gacui-txt-intake.md),
+[SRT input/save behavior](gacui-srt-workflow.md),
 [autosave boundaries](gacui-preferences-port.md) and the
-[current roadmap matrix](gacui-probe-progress.md#current-roadmap-reconciliation).
+[current migration ledger](gacui-migration-ledger.md).
 
 The Manager form, pre-worker decision and focused evidence recorded here remain
 implemented. They do not prove Unicode/multicharacter delimiter parsing or the
@@ -92,10 +93,11 @@ Cancel/X followed by Manager close/reopen is not equivalent coverage.
 
 ## Limits and origin
 
-The shared parser erases pos + 1 after a separator. Multicharacter and multibyte
-separator parsing is intentionally neither fixed nor claimed. UTF-8 and empty
-values are UI round-trip cases. The wx cancellation-empty-file wrapper bug is
-not changed.
+The shared parser's complete-separator consumption fix and direct-reader
+evidence are recorded in [ordinary TXT intake](gacui-txt-intake.md#shared-actor-separator-repair).
+That repair also reaches Manager import through the shared parser. The UTF-8
+and empty-value UI round trips recorded here are still not multicharacter GUI
+acceptance. The wx cancellation-empty-file wrapper bug is not changed.
 
 The GacUI Manager previously rejected TXT after file selection; that missing
 host capability originated in 1eb77f4d46e906088c09bc71a562b8a23dddc574, the

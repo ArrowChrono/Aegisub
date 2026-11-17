@@ -46,16 +46,44 @@ import uses the same snapshot before its worker; non-TXT readers retain their
 existing behavior. The adopted subtitle document remains independent from later
 configuration/catalog changes.
 
-## Known inherited parser boundary
+## Shared actor-separator repair
 
-The shared TXT reader removes `pos + 1` after locating an actor separator,
-regardless of separator length (`5199923a66`). Multi-character/multi-byte actor
-separators therefore retain an inherited shared parsing defect. This integration
-does not silently fix that issue in Gac: shared existing defects follow the
-project's exp-first policy. Representative acceptance uses single-byte actor
-separators or disables actor splitting; multi-character comment prefixes are a
-separate supported path. This limitation is not claimed fixed or empirically
-validated as arbitrary actor-separator support.
+Shared fix `5947ebd4016fe3fca33519178aece359168ef2e6` consumes
+`pos + separator.size()` after locating an actor separator. The matcher returns
+a byte offset and the input/separator are UTF-8 byte strings, so the full byte
+length must be removed. The inherited `pos + 1` behavior (`5199923a66`) left
+multicharacter suffixes or orphan UTF-8 continuation bytes in the body.
+
+The fix was implemented and verified in the exp workspace before integration.
+Gac keeps its complete `TXTImportSettings` snapshot, owned initial-file seed
+and per-line cancellation check; only consumption length changes in the same
+parser used by the virtual wrapper and worker-facing explicit-settings entry.
+No caller workaround, second parser or mutable worker configuration is added.
+
+The nine imported direct-reader cases use literal Actor/Text/Comment oracles
+for one-byte compatibility, complete multicharacter/multibyte delimiters,
+unchanged no-match/indented rows, Actor inheritance, comment priority, disabled
+splitting and a delimiter at end-of-line. The source fix's paired red/green
+evidence is retained in its exp-workspace
+`build-dir/artifacts/txt-actor-e84ab8/`; Gac integration evidence is under
+`build-gacui/artifacts/txt-actor-integration-20261117/`.
+
+### Integration verification (2026-11-17)
+
+Windows x64 / VS18 MSVC / `RelWithDebInfo`, with GacUI Release 1.5.2.0:
+
+| Check | Actual result |
+| --- | --- |
+| Real `AegisubGac` entry | Recompiled the shared TXT parser and linked successfully, exit 0. |
+| `subtitle_format_txt.*` | Nine direct cases passed, none failed/skipped; the separate CTest data-setup fixture also passed. Imported test bytes match the source fix. |
+| Full `test-aegisub` in the separate wx-enabled unit build | 3260 reported, 3208 passed, 52 skipped, zero failures; the XML includes all nine TXT cases. Skipped optional provider/platform cases are not passes. |
+| Formatting and `clang-tidy` | New test file and changed parser line passed formatting checks. Both translation units passed analysis using a separately generated database; no new changed-range modernize/performance diagnostics. |
+
+The exp-workspace old-parser red/green pair remains source-revision evidence;
+it is not claimed as another paired experiment on the Gac snapshot wrapper.
+The historical GUI acceptance below used single-byte actor separators or
+disabled splitting. It is not retroactive Unicode/multicharacter GUI evidence;
+this integration authorizes no new GUI run or budget reset.
 
 ## Acceptance protocol
 
