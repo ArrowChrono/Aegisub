@@ -1,6 +1,6 @@
 include_guard(GLOBAL)
 
-# Release 1.5.1.2 snapshots and removes due delays before invoking ordinary
+# Release 1.5.2.0 snapshots and removes due delays before invoking ordinary
 # callbacks. A callback entering the framework's own ShowModal/RunOneCycle loop
 # then strands those delays on its outer stack. Claim each delay immediately
 # before dispatch instead, just as the pinned runtime already does for tasks.
@@ -30,7 +30,7 @@ function(aegisub_prepare_gacui_windows_extents source output)
     file(READ "${source}" _gacui_patched)
     string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
     string(SHA256 source_sha256 "${_gacui_patched}")
-    if(NOT source_sha256 STREQUAL "9783e713c0fb4505c7972b824b79a6d4cf0b4601d6f162bcc2f85f0785ec759e")
+    if(NOT source_sha256 STREQUAL "7dde8c85c2f1ce4c2fe804ae9c066ed840e9cc85f354daed56cb8e3d549fd87a")
         message(FATAL_ERROR
             "The pinned GacUI Windows source fingerprint changed; review the extent adaptation before updating the runtime")
     endif()
@@ -182,7 +182,7 @@ function(aegisub_prepare_gacui_async_delay source output)
     # Git checkout line-ending policy must not change the pinned fingerprint.
     string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
     string(SHA256 source_sha256 "${_gacui_patched}")
-    if(NOT source_sha256 STREQUAL "5cd2c08ec39b8a75067249435fe43b63ff3591a4c4ee0d13975248d6d844d8b2")
+    if(NOT source_sha256 STREQUAL "dc458f7f7ce698fa1566b31dab1d9e0d57e3b35678fc4067f6ddb2ed3e8105f9")
         message(FATAL_ERROR
             "The pinned GacUI source fingerprint changed; review GacuiAsyncDelay.cmake before updating the runtime")
     endif()
@@ -493,12 +493,16 @@ function(aegisub_prepare_gacui_async_delay source output)
 
     set(before [=[
 		{
-			auto __vwsn_event_handler_ = vl::Func(::vl_workflow_global::__vwsnf42_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this));
-			::vl::__vwsn::EventAttach(::vl::__vwsn::This(this->__vwsn_precompile_24.Obj())->SelectedFolderChanged, __vwsn_event_handler_);
+			auto __vwsn_event_handler_ = vl::Func(::vl_workflow_global::__vwsnf50_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this));
+			::vl::__vwsn::EventAttach(::vl::__vwsn::This(this->__vwsn_precompile_30.Obj())->SelectedFolderChanged, __vwsn_event_handler_);
 		}
 		{
-			auto __vwsn_event_handler_ = vl::Func(::vl_workflow_global::__vwsnf43_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this));
-			::vl::__vwsn::EventAttach(::vl::__vwsn::This(this->__vwsn_precompile_24.Obj())->IsLoadingFilesChanged, __vwsn_event_handler_);
+			auto __vwsn_event_handler_ = vl::Func(::vl_workflow_global::__vwsnf51_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this));
+			::vl::__vwsn::EventAttach(::vl::__vwsn::This(this->__vwsn_precompile_30.Obj())->FileOperationsChanged, __vwsn_event_handler_);
+		}
+		{
+			auto __vwsn_event_handler_ = vl::Func(::vl_workflow_global::__vwsnf52_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this));
+			::vl::__vwsn::EventAttach(::vl::__vwsn::This(this->__vwsn_precompile_30.Obj())->IsLoadingFilesChanged, __vwsn_event_handler_);
 		}
 ]=])
     set(after [=[
@@ -508,6 +512,7 @@ function(aegisub_prepare_gacui_async_delay source output)
 				::vl::Ptr<::vl::presentation::IFileDialogViewModel> viewModel;
 			public:
 				::vl::Ptr<::vl::reflection::description::IEventHandler> selectedFolderHandler;
+				::vl::Ptr<::vl::reflection::description::IEventHandler> fileOperationsHandler;
 				::vl::Ptr<::vl::reflection::description::IEventHandler> loadingFilesHandler;
 
 				explicit FilePickerViewModelEvents(::vl::Ptr<::vl::presentation::IFileDialogViewModel> const& model)
@@ -518,19 +523,23 @@ function(aegisub_prepare_gacui_async_delay source output)
 				void Detach(::vl::presentation::controls::GuiInstanceRootObject*) override
 				{
 					::vl::__vwsn::EventDetach(viewModel->SelectedFolderChanged, selectedFolderHandler);
+					::vl::__vwsn::EventDetach(viewModel->FileOperationsChanged, fileOperationsHandler);
 					::vl::__vwsn::EventDetach(viewModel->IsLoadingFilesChanged, loadingFilesHandler);
 					selectedFolderHandler = nullptr;
+					fileOperationsHandler = nullptr;
 					loadingFilesHandler = nullptr;
 					viewModel = nullptr;
 				}
 			};
 
-			auto events = new FilePickerViewModelEvents(this->__vwsn_precompile_24);
+			auto events = new FilePickerViewModelEvents(this->__vwsn_precompile_30);
 			this->self->AddComponent(events);
-			events->selectedFolderHandler = ::vl::__vwsn::EventAttach(this->__vwsn_precompile_24->SelectedFolderChanged,
-				vl::Func(::vl_workflow_global::__vwsnf42_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this)));
-			events->loadingFilesHandler = ::vl::__vwsn::EventAttach(this->__vwsn_precompile_24->IsLoadingFilesChanged,
-				vl::Func(::vl_workflow_global::__vwsnf43_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this)));
+			events->selectedFolderHandler = ::vl::__vwsn::EventAttach(this->__vwsn_precompile_30->SelectedFolderChanged,
+				vl::Func(::vl_workflow_global::__vwsnf50_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this)));
+			events->fileOperationsHandler = ::vl::__vwsn::EventAttach(this->__vwsn_precompile_30->FileOperationsChanged,
+				vl::Func(::vl_workflow_global::__vwsnf51_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this)));
+			events->loadingFilesHandler = ::vl::__vwsn::EventAttach(this->__vwsn_precompile_30->IsLoadingFilesChanged,
+				vl::Func(::vl_workflow_global::__vwsnf52_GuiFakeDialogServiceUI_gaclib_controls_FilePickerControlConstructor___vwsn_gaclib_controls_FilePickerControl_Initialize_(this)));
 		}
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")

@@ -1,11 +1,17 @@
 # GacUI SDK known issues
 
-Current dependency: **1.5.1.2**. See the
-[upgrade assessment and measured issue matrix](gacui-1.5.1.2-upgrade.md).
-The sections below retain their original 1.5.0.0 investigation context.
-In 1.5.1.2, issue 119 item 8 is covered upstream, item 11 has a partial upstream
-fix, and the new native-popup retirement regression is adapted locally.
-Tooltip shrink and the UIA terminal-quit boundary remain unresolved.
+Current dependency: **1.5.2.0**. The
+[current upgrade assessment](gacui-1.5.2.0-upgrade.md) records its source review
+and non-GUI verification. The sections below retain their original 1.5.0.0
+investigation context; the [1.5.1.2 measured issue matrix](gacui-1.5.1.2-upgrade.md#issue-119-shipped-behavior-and-local-adaptations)
+remains historical evidence. Its upstream item 8 fix, partial item 11 fix and
+local native-popup retirement adaptation are retained. The new picker
+`FileOperationsChanged` subscription is also retired locally.
+
+The 1.5.2.0 UIA dispatcher still interprets both queue-drain payloads without
+checking their message types, and the Direct2D background merger still lacks
+a horizontal-adjacency check. Neither is repaired by this release. Tooltip
+shrink also remains unresolved; no new GUI reproduction or acceptance is claimed.
 
 ## UI Automation shutdown misinterprets WM_QUIT
 
