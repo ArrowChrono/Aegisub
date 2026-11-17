@@ -479,6 +479,68 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		}
 	}
 	result["body_brackets"] = std::move(bracket_styles);
+	json::Object body_drag;
+	auto const drag = editor.GetBodyTextDragState();
+	body_drag["phase"] = static_cast<json::Integer>(drag.phase);
+	body_drag["copy"] = drag.copy;
+	body_drag["target_valid"] = drag.target_valid;
+	body_drag["target_utf16"] = drag.target_utf16;
+	body_drag["interaction"] = static_cast<json::Integer>(drag.interaction);
+	body_drag["marker"] = bounds(drag.marker_bounds);
+	auto *native = body->GetRelatedControlHost()->GetNativeWindow();
+	auto const marker_start = native->Convert(drag.marker_bounds.LeftTop());
+	auto const marker_end = native->Convert(drag.marker_bounds.RightBottom());
+	body_drag["native_marker"] = bounds(Rect(marker_start.x.value, marker_start.y.value, marker_end.x.value, marker_end.y.value));
+	auto const foreground = OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor();
+	json::Object marker_color;
+	marker_color["r"] = foreground.r;
+	marker_color["g"] = foreground.g;
+	marker_color["b"] = foreground.b;
+	body_drag["foreground"] = std::move(marker_color);
+	json::Array caret_targets;
+	compositions::GuiGraphicsComposition *document_composition = nullptr;
+	std::vector<compositions::GuiGraphicsComposition *> pending{body->GetBoundsComposition()};
+	while (!pending.empty()) {
+		auto *node = pending.back();
+		pending.pop_back();
+		if (node->GetOwnedElement().Cast<elements::GuiDocumentElement>()) {
+			if (document_composition)
+				throw std::runtime_error("The body observer found multiple document elements");
+			document_composition = node;
+		}
+		for (auto *child : node->Children())
+			pending.push_back(child);
+	}
+	if (!document_composition)
+		throw std::runtime_error("The body observer has no actual document element");
+	auto *composition = document_composition;
+	auto const origin = composition->GetGlobalBounds();
+	body_drag["single_paragraph"] = body_model->paragraphs.Count() == 1;
+	for (int offset : {1, static_cast<int>(body->GetText().Length())}) {
+		if (body_model->paragraphs.Count() != 1 || offset > body->GetText().Length()) continue;
+		auto const paragraph = body_model->paragraphs[0]->ConvertToText(true);
+		if (offset > 0 && offset < paragraph.Length() && IS_HIGH_SURROGATE(paragraph[offset - 1]) && IS_LOW_SURROGATE(paragraph[offset])) continue;
+		auto const caret = TextPos(0, offset);
+		auto const area = body->GetCaretBounds(caret, false);
+		Point const local(area.x1, (area.y1 + area.y2) / 2);
+		Point const logical(origin.x1 + local.x, origin.y1 + local.y);
+		auto const device = native->Convert(logical);
+		auto const back = native->Convert(device);
+		bool visible = body->CalculateCaretFromPoint(local) == caret &&
+					   body->CalculateCaretFromPoint(Point(back.x - origin.x1, back.y - origin.y1)) == caret;
+		for (auto *ancestor = composition; ancestor; ancestor = ancestor->GetParent())
+			visible = visible && ancestor->GetVisible() && ancestor->GetGlobalBounds().Contains(logical) && ancestor->GetGlobalBounds().Contains(back);
+		json::Object target;
+		target["offset"] = offset;
+		target["visible"] = visible;
+		target["x"] = static_cast<json::Integer>(logical.x);
+		target["y"] = static_cast<json::Integer>(logical.y);
+		target["device_x"] = device.x.value;
+		target["device_y"] = device.y.value;
+		caret_targets.emplace_back(std::move(target));
+	}
+	body_drag["targets"] = std::move(caret_targets);
+	result["body_drag"] = std::move(body_drag);
 	json::Object numeric;
 	auto observe_numeric = [&](char const *name, controls::GuiSinglelineTextBox *input) {
 		generated::NumericSpinner *spinner = nullptr;
@@ -545,21 +607,6 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	if (tip.visible) {
 		auto *body = editor.GetTextEditor();
 		auto *body_root = body->GetBoundsComposition();
-		compositions::GuiGraphicsComposition *document_composition = nullptr;
-		std::vector<compositions::GuiGraphicsComposition *> pending{body_root};
-		while (!pending.empty()) {
-			auto *node = pending.back();
-			pending.pop_back();
-			if (node->GetOwnedElement().Cast<elements::GuiDocumentElement>()) {
-				if (document_composition)
-					throw std::runtime_error("The calltip observer found multiple body document elements");
-				document_composition = node;
-			}
-			for (auto *child : node->Children())
-				pending.push_back(child);
-		}
-		if (!document_composition)
-			throw std::runtime_error("The calltip observer has no actual body document element");
 		auto const body_bounds = body_root->GetGlobalBounds();
 		auto const document_bounds = document_composition->GetGlobalBounds();
 		auto measured = body->GetCaretBounds(tip.tag_caret, false);

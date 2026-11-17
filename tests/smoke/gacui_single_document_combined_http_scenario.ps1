@@ -15,6 +15,7 @@ $script:singleDocumentCases=@(
     'EntrySingleDocumentAdvancedSecondaryPublicationDefersObservedExternalReload',
     'EntrySingleDocumentDeferredExternalReloadRetainsPublishedSecondaryAndMedia'
 )
+. (Join-Path $PSScriptRoot 'gacui_single_document_text_drag_http_scenario.ps1')
 function SingleDocument-Require([bool]$Condition,[string]$Message) {if(!$Condition){throw $Message}}
 function SingleDocument-Project([string]$Path) {
     $properties=@{};$inside=$false
@@ -130,7 +131,21 @@ function SingleDocument-MutateVideo([string]$Path) {
 }
 function Assert-SingleDocumentReport($Report,[string]$Directory) {
     if($Report.status -cne 'passed' -or $Report.scenario -cne 'real-entry-single-document' -or $Report.normal_exit -isnot [bool] -or !$Report.normal_exit -or
-        $Report.assertions -isnot [array] -or ($Report.assertions -join ',') -cne ($singleDocumentCases -join ',') -or $Report.failures -isnot [array] -or $Report.failures.Count){throw 'Single-document combined report lacks its exact assertions, typed exit or failure inventory.'}
+        $Report.assertions -isnot [array] -or ($Report.assertions -join ',') -cne ($singleDocumentExpectedCases -join ',') -or $Report.failures -isnot [array] -or $Report.failures.Count){throw 'Single-document combined report lacks its exact assertions, typed exit or failure inventory.'}
+    if($Report.drag_marker_receipts.Count -ne 3 -or ($Report.drag_marker_receipts.id -join ',') -cne 'single-drag-move,single-drag-copy,single-drag-cancel' -or $Report.drag_history_receipts.Count -ne 2 -or
+        ($Report.drag_history_receipts.id -join ',') -cne 'single-drag-move,single-drag-copy'){throw 'Combined body drag lacks its exact marker/history inventory.'}
+    foreach($r in $Report.drag_marker_receipts) {
+        if($r.process_id -ne $Report.launches[0].process_id -or $r.copy -isnot [bool] -or $r.preview.count -lt $r.preview.height-1 -or $r.before.count -ge $r.preview.count-3 -or $r.clear.count -ge $r.preview.count-3){throw 'Combined body drag lacks actual before/preview/cleared native marker pixels.'}
+    }
+    foreach($r in $Report.drag_history_receipts) {
+        if($r.process_id -ne $Report.launches[0].process_id -or $r.committed_revision -ne $r.before_revision+1 -or
+            ($r.before|ConvertTo-Json -Compress) -cne ($r.undone|ConvertTo-Json -Compress) -or ($r.committed|ConvertTo-Json -Compress) -cne ($r.redone|ConvertTo-Json -Compress)){throw 'Combined body drag lacks exact one-transaction global history and bookmarks.'}
+    }
+    $native=@(Get-Content (Join-Path $Directory 'single-body-drag-native.jsonl')|ForEach-Object {$_|ConvertFrom-Json})
+    if($native.Count -ne 10 -or ($native.receipt.Message -join ',') -cne '513,512,514,513,512,514,513,512,31,514' -or
+        ($native.receipt.Flags -join ',') -cne '1,1,0,9,9,8,1,1,0,0' -or @($native|Where-Object {$_.receipt.ProcessId -ne $Report.launches[0].process_id -or
+            $_.receipt.Delivered -isnot [bool] -or !$_.receipt.Delivered -or $_.receipt.NonInputDesktop -isnot [bool] -or !$_.receipt.NonInputDesktop -or
+            $_.receipt.DpiRestored -isnot [bool] -or !$_.receipt.DpiRestored -or $_.receipt.PrimaryError -or $_.receipt.RestoreError -or $_.receipt.FinishedTick -ge $_.receipt.DeadlineTick}).Count){throw 'Combined body drag lacks its exact owned native pointer/cancel/late-release stream.'}
     $phases=@('single-first','single-external-restart','single-embedded-restart','single-replaced-restart','single-declined-autoload','single-ui-off-restart','single-reload-race')
     if($Report.launches.Count -ne 7 -or ($Report.launches.phase -join ',') -cne ($phases -join ',') -or @($Report.launches.process_id|Sort-Object -Unique).Count -ne 7 -or
         @($Report.launches|Where-Object {$_.exit_code -ne 0 -or $_.process_id -isnot [long] -or $_.process_id -le 0}).Count){throw 'Combined workflow did not complete seven distinct normal process lifetimes.'}
@@ -440,14 +455,15 @@ function Entry-Scenario {
     Entry-Evidence $singleDocumentCases[0] $external.tree -Image
 
     $colored=SingleDocument-EditorCompose $external
+    $colored=SingleDocument-TextDragCompose $colored
     $coloredBody=$colored.state.grid.fields.body.text
-    $oldTail='Primary combined Ω';$tailStart=$coloredBody.Length-$oldTail.Length
-    SingleDocument-Require ($coloredBody.EndsWith($oldTail,[StringComparison]::Ordinal)) 'The composed primary body lost the exact tail to replace.'
-    Entry-ClickTarget (Grid-Field $colored 'body');Entry-Key 'Ctrl+End'
+    $oldTail='Primary combined Ω';$tailStart=$coloredBody.Length-3-$oldTail.Length
+    SingleDocument-Require ($coloredBody.EndsWith(($oldTail+'你😀'),[StringComparison]::Ordinal)) 'The composed primary body lost the exact tail to replace.'
+    Entry-ClickTarget (Grid-Field $colored 'body');Entry-Key 'Ctrl+End';Entry-Key 'Left';Entry-Key 'Left'
     for($i=0;$i -lt $oldTail.Length;$i++){Entry-Key 'Shift+Left'}
-    $beforeTyping=Grid-Wait 'single-primary-tail-selected' {param($s) $s.grid.fields.body.text -ceq $coloredBody -and $s.document.bookmark.selection_start -eq $tailStart -and $s.document.bookmark.selection_end -eq $coloredBody.Length -and $s.document.bookmark.insertion_point -eq $tailStart}
-    # Typing ASS delimiters invokes separate auto-close transactions; replace only the ordinary tail for a single text edit.
-    $body='你😀{\c&H00FF00&\alpha&H80&}Edited combined primary Ω'
+    $beforeTyping=Grid-Wait 'single-primary-tail-selected' {param($s) $s.grid.fields.body.text -ceq $coloredBody -and $s.document.bookmark.selection_start -eq $tailStart -and $s.document.bookmark.selection_end -eq $coloredBody.Length-3 -and $s.document.bookmark.insertion_point -eq $tailStart}
+    # Preserve the copied Unicode suffix; ASS delimiters would invoke separate auto-close transactions.
+    $body='你😀{\c&H00FF00&\alpha&H80&}Edited combined primary Ω你😀'
     $null=Entry-Request 'IO' $beforeTyping.state.window_id '!Type:Edited combined primary Ω'
     $dirty=Grid-Wait 'single-primary-edit' {param($s) $s.document.modified -and $s.document.can_undo -and $s.grid.fields.body.text -ceq $body}
     Entry-Key 'Ctrl+Z';$undone=Grid-Wait 'single-undo' {param($s) $s.grid.fields.body.text -ceq $coloredBody -and $s.document.can_redo}

@@ -1301,6 +1301,63 @@ $guard=@'
             } finally {receipt.FinishedTick=Environment.TickCount64;}
         }
     }
+    [DllImport("user32.dll", EntryPoint="GetUserObjectInformationW", SetLastError=true)]
+    static extern bool QueryEntryDesktopInput(IntPtr desktop,int index,out int receives,uint length,out uint needed);
+    public sealed class EntryBodyMouseReceipt {
+        public long Handle, DeadlineTick, StartedTick, FinishedTick, LParam;
+        public int ProcessId, DeviceX, DeviceY;
+        public uint ThreadId, Message, Flags, Dpi;
+        public bool? NonInputDesktop, Delivered, DpiRestored;
+        public string PrimaryError, RestoreError;
+    }
+    public void SendEntryBodyMouse(long handleValue,uint expectedThread,uint expectedDpi,int x,int y,uint message,uint flags,long deadlineTick,EntryBodyMouseReceipt receipt) {
+        receipt.Handle=handleValue;receipt.ProcessId=Process.Id;receipt.ThreadId=expectedThread;
+        receipt.Message=message;receipt.Flags=flags;receipt.DeviceX=x;receipt.DeviceY=y;
+        receipt.DeadlineTick=deadlineTick;receipt.StartedTick=Environment.TickCount64;
+        IntPtr previous=IntPtr.Zero;
+        Exception primary=null;
+        try {
+            if(message!=0x200 && message!=0x201 && message!=0x202 && message!=0x1F)
+                throw new InvalidOperationException("Unsupported composed body pointer message");
+            if((flags&~9U)!=0 || (message==0x1F && flags!=0)) throw new InvalidOperationException("Unsupported composed pointer flags");
+            uint needed;int receives;
+            if(!QueryEntryDesktopInput(OwnedDesktopHandle,6,out receives,4,out needed)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            receipt.NonInputDesktop=receives==0;
+            if(receives!=0) throw new InvalidOperationException("Body input desktop receives physical input");
+            var handle=new IntPtr(ValidateOwnedWindow(handleValue));
+            var context=GetWindowDpiAwarenessContext(handle);
+            if(!AreDpiAwarenessContextsEqual(context,new IntPtr(-4))) throw new InvalidOperationException("Body input requires the owned per-monitor-v2 target");
+            previous=SetThreadDpiAwarenessContext(context);
+            if(previous==IntPtr.Zero) throw new InvalidOperationException("Could not enter the body target DPI context");
+            uint pid;var client=OwnedClientBounds(handleValue);receipt.Dpi=OwnedWindowDpi(handleValue);
+            if(Process.HasExited || handle!=MainWindow || GetWindowThreadProcessId(handle,out pid)!=expectedThread || pid!=Process.Id || expectedThread==0 ||
+                IsWindowEnabled(handle)==0 || receipt.Dpi!=expectedDpi || x<0 || y<0 || x>=client.Right || y>=client.Bottom || x>32767 || y>32767 ||
+                !AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),context)) throw new InvalidOperationException("Body input lost its enabled main owner, allocation, thread or DPI");
+            long remaining=deadlineTick-Environment.TickCount64;
+            if(remaining<=0) throw new TimeoutException("Body input exceeded the original business deadline");
+            receipt.LParam=message==0x1F?0:(y<<16)|x;
+            UIntPtr result;
+            var delivered=SendMessageTimeoutW(handle,message,new UIntPtr(flags),new IntPtr(receipt.LParam),0x22,(uint)Math.Min(remaining,2000),out result);
+            receipt.Delivered=delivered!=IntPtr.Zero;
+            if(delivered==IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(),"Owned body message completion is unknown");
+            ValidateOwnedWindow(handleValue);
+            if(GetWindowThreadProcessId(handle,out pid)!=expectedThread || pid!=Process.Id || OwnedWindowDpi(handleValue)!=expectedDpi)
+                throw new InvalidOperationException("Body input owner changed during dispatch");
+        } catch(Exception error) {primary=error;receipt.PrimaryError=error.ToString();throw;}
+        finally {
+            try {
+                if(previous!=IntPtr.Zero) {
+                    if(SetThreadDpiAwarenessContext(previous)==IntPtr.Zero) throw new InvalidOperationException("Could not restore the body input caller DPI context");
+                    receipt.DpiRestored=AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),previous);
+                    if(receipt.DpiRestored!=true) throw new InvalidOperationException("Body input caller DPI restoration differs");
+                }
+            } catch(Exception error) {
+                receipt.RestoreError=error.ToString();
+                if(primary!=null) throw new AggregateException("Body dispatch and DPI restoration both failed",primary,error);
+                throw;
+            } finally {receipt.FinishedTick=Environment.TickCount64;}
+        }
+    }
     public sealed class EntryAppsReceipt {
         public long Handle, DeadlineTick, StartedTick, FinishedTick;
         public int ProcessId;
