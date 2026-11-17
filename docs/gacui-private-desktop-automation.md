@@ -5,11 +5,32 @@ Native GacUI smokes run on a fresh supervisor-owned
 SDK IO addresses observed owned window IDs rather than injecting global mouse
 or keyboard input.
 
-A private desktop does not isolate physical audio devices or the system clipboard. The test-only `SilentPlayer` and `MemoryRowClipboard` provide the existing injection boundaries without changing the playback state machine. In trial `AegisubGac` launches with `--automation-port`, the entry selects these services and the stock fake clipboard; ordinary launches keep their production services. The entry checks the non-input desktop before window creation and again before starting HTTP. `Entry-Start` validates the actual PID/thread/UOI receipt and retains a separate copy for each normal process lifetime. The restart workflow does not exercise physical playback, row-copy commands, IME or the real clipboard.
-
-Successful CLI document startup uses the existing exact three-Automation-modal contract, unlike the blank-startup pair. An expected native error is acknowledged only through the verified owned dialog, then fresh Controls must bind the original main HWND before resize or later input. Reports retain failed fixture runs rather than resetting their budgets.
-
-The existing localhost HTTP route is used under the user-approved local-network conditions. That is a usage assumption, not proof that the SDK HTTP.sys prefix binds only to loopback; interface binding and external inaccessibility remain unverified. No machine-wide HTTP/firewall changes are part of this workflow.
+A private desktop does not isolate audio devices or the system clipboard. The
+workspace and media-command fixtures inject the shared test-only `SilentPlayer`
+from `tests/smoke/gacui_test_services.h`; source loading and the playback state
+machine still run, but no audio device is opened by the player. Each workspace
+constructor in the workspace fixture also receives an in-memory row clipboard.
+Both fixtures substitute the stock text/image clipboard with GacUI
+`FakeClipboardService` before creating their windows. The row clipboard and
+stock control clipboard are different boundaries and must both be isolated.
+The trial `AegisubGac` entry also selects these player and row-clipboard
+substitutions when `--automation-port` is present; normal builds and launches
+without that option retain their production services. The entry checks the
+non-input desktop before creating its window and again before starting HTTP,
+and writes its receipt under the profile artifacts directory. `Entry-Start`
+checks the current PID and retains a separate receipt for each launch phase.
+The single-document completion startup workflow has exercised four normal trial-entry
+lifetimes with matching per-phase PID/UOI_IO receipts, plus CLI rejection, editing,
+saving and recovery. Its evidence is bound to the entry-startup patch and binary,
+not to later product changes. It does not exercise playback or row-copy commands,
+so this wiring and startup pass are not dynamic proof of those substitution paths.
+Audit their side effects and retain the same entry guards before running them. In particular, the SDK HTTP.sys `localhost` URL prefix routes by
+Host header, not by listening interface, and the current public start API has no
+peer-address filter. Loopback-only binding remains unverified. The completion run is authorized to
+use the existing HTTP route from local clients under the user-approved local
+network conditions; that is an environment/usage assumption, not proof of SDK
+interface binding or external inaccessibility. Do not change machine-wide
+HTTP/firewall settings to seek a passing result.
 
 The guard queries the current thread's borrowed desktop handle with the public
 `GetUserObjectInformationW(..., UOI_IO, ...)` API. It requires the supervisor
@@ -17,6 +38,13 @@ name prefix, successful query and `receives_input == FALSE`. The output starts
 as TRUE, and any API failure still rejects the run. It does not open the input
 desktop, which can be protected by Winlogon's ACL when the session is locked.
 This preserves the safety purpose without depending on access to that object.
+The owned-IO helper records the successful non-input query in
+`desktop-isolation.tsv`, then checks the actual target HWND, process, UI thread
+and native owner before every IO command. `owned-window-io.tsv` records the
+validated window identities for that fixture process. Neither file replaces the
+live checks, expected scenario inventory, supervisor result or teardown proof.
+
+The historical single-document combined restart receipt is bound to its recorded source and binaries, not to later workspace readiness or full-family acceptance. That scene reuses these guards and one profile across four normal process lifetimes. Its final scoped source has complete current-draw, saved-byte and per-lifetime PID/UOI receipts. The restore-only counterfactual fails the intended source assertion with a clean enabled primary and a drawn video; restoring the exact correct bytes and rebuilding returns the same scene to green. Earlier startup/header/report-helper failures remain retained and counted; they are not reclassified as behavioral reds. The cumulative budget is 11 of 12 actual runs, with all other scenario budgets unchanged. Native error acknowledgement is followed by fresh Controls binding to the original main HWND before resize or more input.
 
 The proof is instantaneous, not permission to switch a test desktop into the
 interactive session. Rendering/device failures remain failures; an unavailable

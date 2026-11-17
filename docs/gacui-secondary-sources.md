@@ -36,9 +36,9 @@ External file watching covers the selected source and, for VobSub, its companion
 
 Arming a new source unconditionally marks one initial reconciliation pending. The watcher first scans the source and companion to establish a successful baseline fingerprint; only then may it consume that pending reconciliation and request one reload. This does not depend on a filesystem notification arriving before the baseline. The reload establishes the active content against the watched baseline and does not loop. This conservative ordering can cause one extra read, but avoids a change racing with watcher setup and leaving loaded content out of sync with the watch baseline. Re-publishing the same path does not re-arm the watcher.
 
-PGS, VobSub and Matroska packet processing propagate cooperative cancellation through the shared reader and parser. File reads are bounded to 64 KiB, with stop checks at packet/data-block boundaries before successful publication. This does not promise hard-real-time interruption of a blocked OS read or a third-party decoder call.
+PGS, VobSub and Matroska packet processing now propagates cooperative cancellation through the shared reader and parser. File reads are bounded to 64 KiB, and packet/data-block boundaries observe stop requests before successful publication. Deterministic read-boundary and Matroska pre-stop/final-packet cases distinguish the old defect from the fix. This is not hard-real-time interruption of a blocking OS read or third-party decode call.
 
-SRT file watching also follows the active style-catalog file and configured catalog path. Changes coalesce into the existing background scan and wait while the strip is hidden or input is blocked. Replacing the source retires the old source/catalog subscriptions.
+SRT file watching also follows the selected style-catalog file and configured catalog path. Changes coalesce into the existing background scan and wait while the strip is hidden or input is blocked. Replacing the source retires the old source/catalog subscriptions. The dedicated `gacui_secondary_style_catalog_watch_smoke` checks these boundaries; its fixture and registration are included here, but no new GUI acceptance result is claimed.
 
 ## Project association and normal restart
 
@@ -64,7 +64,7 @@ Genuine different-DPI transitions and complete family acceptance remain unverifi
 
 ## Remaining VIDEO-05 work and verification
 
-Remaining family-level parity and verification include secondary provider preference following/selection, automatic multi-track VobSub selection persistence, legacy-specific embedded track parity and non-Windows acceptance. Style-catalog watching, bounded parsing cancellation and the association/restart workflow have their own scoped evidence; none makes the complete family accepted. The migration ledger remains **Partial**.
+Remaining family-level parity and verification include automatic multi-track VobSub selection persistence, legacy-specific embedded track parity and non-Windows acceptance. Quick switching and provider preferences have scoped evidence above; style-catalog watching, bounded parsing cancellation and the association/restart workflow do not make the complete family accepted. The migration ledger remains **Partial**.
 
 The post-CSRI-fix full C++ unit run reports 3,223 total tests, 3,201 passed, 22 skipped, and 0 failures/errors. Its result artifact is `build-dir/tests-runtime/secondary-sources-completion-results.xml`.
 
@@ -74,4 +74,4 @@ The workspace scenario produced six new secondary-source receipts in round 5, an
 
 Round 6 media evidence is retained under `build-gacui/artifacts/gacui-media-commands-20463d99f2a1462dbc76aa1b122574ae`. The new secondary-source menu receipt and `MediaMenusUseXmlLeavesAndNativeViewState` passed. Multiple existing video-sizing, detached-window and context-menu checks also passed. The cross-native leave correction passed the targeted media-menu stage. The complete media suite still failed later at the XML editor-menu inventory: the assertion introduced by `7e3d1384ae` expects 100 entries, while current HEAD and worktree both contain 101. The unique additional `app/language` → `appLanguage` entry, added by `d905d29fc5` for next-start language selection, is not a worktree-only change; all five secondary commands are in `media_items`. This is a stale inventory assertion, not evidence of an extra secondary command. That earlier round did not correct or rerun the stale assertion. The later isolated source-list increment checks the exact 101-command inventory and completed the full media scene; the original failure evidence remains retained.
 
-Uncovered scenarios remain: bitmap-specific advanced-load busy/hidden combinations; embedded failed-open behavior; controlled races during initial baseline reconciliation; non-Windows acceptance; and hard-real-time interruption of blocking OS or third-party decoder calls. These limits, together with the partial GUI result, keep VIDEO-05 Partial.
+Uncovered scenarios remain: bitmap-specific advanced-load busy/hidden combinations; embedded failed-open behavior; controlled races during initial baseline reconciliation; non-Windows acceptance; and hard-real-time cancellation of blocking OS or third-party decoder calls. These limits, together with the partial GUI result, keep VIDEO-05 Partial.
