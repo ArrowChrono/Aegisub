@@ -23,7 +23,7 @@
 
 三次早期 GUI（A、早期 C、早期 composition）执行于 SHA-256 前缀 `149516FF7F9D`；随后最终构建的冻结二进制为 `9331268225C6`，supplement-1 C、supplement-2 C3/M2 均使用该快照。C3/M2 同一源码快照 `27c326255` 且期间无源码改动。Supplemental-2 先做 40/40 离线 preflight，再按授权顺序执行 C3 和通过后 M2；没有重建、重跑 C++、build 或 tidy。
 
-用户明确预算/历史记录见 `artifacts/gac-endpoint-20261026/supplement-2/budget.json`：原 focused 两个预算槽位中 A 通过、C 失败，原 composition 一次失败保留；supplement-1 focused C 失败、条件 composition 0 次保留；supplement-2 C3/M2 各运行一次并通过。没有重置计数、自动重试或覆盖失败。更早的完整结果、freeze identity、每次场景 artifact 及独立 oracle 见[端点专题](gacui-endpoint-underline.md)。
+用户明确预算/历史记录见 [budget history](gacui-endpoint-underline.md#budget-history)：原 focused 两个预算槽位中 A 通过、C 失败，原 composition 一次失败保留；supplement-1 focused C 失败、条件 composition 0 次保留；supplement-2 C3/M2 各运行一次并通过。没有重置计数、自动重试或覆盖失败。更早的完整结果、freeze identity、每次场景 artifact 及独立 oracle 见[端点专题](gacui-endpoint-underline.md)。
 
 实际 GUI 环境为 Windows x64 RelWithDebInfo / DPI 120（125%）。其他 DPI、平台及 18 项可选 runtime skip 均未覆盖。M2 的独立 artifact review 与主代理原图/字面值核验均完成：完整 ASS、配置、hotkeys、真实 Lua job/gate、重建表单与正常退出证据一致，未发现阻断。
 

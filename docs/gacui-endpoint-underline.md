@@ -51,7 +51,11 @@ Expected 手写于独立场景，不从 lexer 或 projection 生成：
 
 C3 通过后，M2 composition 通过 5 个精确阶段、2 个正常进程（PID 101904、85496），业务时间 86.625 秒，cleanup 2 ms。Artifact：`build-dir/m2/gacui-entry-persistence-d2de74cc30124cd9bebbec90aeb9a1d6-profile Ω space`。同一会话覆盖 numeric mouse/key、step Preferences、正文块移动/calltip/拼写/词菜单、端点样式、metadata Undo/Redo、A 参数保存、pristine rebind、restart 后 Export 与继续编辑。独立 M2 artifact review 已完成且无阻断：两次保存的完整 ASS expected/actual 逐字节相等，四个实际 Lua job/gate 的 source/revision/owner/busy 身份与磁盘字节一致，accepted/pristine/restart map 与 typed/literal oracle 相等，两份 Export 排除 project metadata；最终完整 config 仅 step=7、endpoint=true，173 条 hotkeys 不变。主代理复核组合 on/off 原图（capture 9/11）及重启 Export 表单（capture 16），并独立核对最终保存/Export 的手写 literal。
 
-预算账本 `artifacts/gac-endpoint-20261026/supplement-2/budget.json` 保留所有授权历史：原 focused 两个预算槽位（A通过、C失败）、原 composition 一次失败、supplement-1 focused C 失败及其条件 composition 未运行均保持原状；supplement-2 C3 与条件 M2 各运行一次并通过。没有重置预算、自动重试或覆盖旧失败。Supplement-2 使用冻结二进制 `9331268225C6`；源码快照为 `27c326255`，C3/M2 间无源码变更。本次未重建，也未重跑 C++、build 或 tidy。
+### Budget history
+
+The original runtime artifact `artifacts/gac-endpoint-20261026/supplement-2/budget.json` is unavailable in the current worktree. This section retains the documented budget history, not a verified entry to the original file. The missing artifact does not reset consumed budget, revoke the recorded bounded acceptance, or authorize another GUI run.
+
+原 focused 两个预算槽位（A通过、C失败）、原 composition 一次失败、supplement-1 focused C 失败及其条件 composition 未运行均保持原状；supplement-2 C3 与条件 M2 各运行一次并通过。没有重置预算、自动重试或覆盖旧失败。Supplement-2 使用冻结二进制 `9331268225C6`；源码快照为 `27c326255`，C3/M2 间无源码变更。本次未重建，也未重跑 C++、build 或 tidy。
 ## 边界
 
 本记录不关闭整体 PREF-04、EDIT-13、LUA-05 或 release gate。Plugin Bridge 延后；marker、文本 DnD、swatch、karaoke、advanced visual、Lua Workspace/LuaLS 不属于本批。Windows x64 RelWithDebInfo / DPI 120 的有限动态范围如上；其他 DPI/平台、A 副本/recovery 及可选 runtime 跳过分支不作通过结论。本批约定的有限 C 工作流及组合已在上述边界内验收，不代表整体迁移或发布完成。
