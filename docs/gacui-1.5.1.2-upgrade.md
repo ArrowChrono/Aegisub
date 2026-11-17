@@ -8,10 +8,13 @@ The dependency moves from Release `1.5.0.0`
 The latter was the latest published release when checked on 2026-11-09,
 published at 02:00 UTC that day.
 
-This work starts at application commit
-`c54f591c3cdaef6502088cbf9067486dd2a42e38` in an isolated worktree.
-Concurrent uncommitted editor, preferences, visual-tool and documentation changes
-in the original worktree are outside this validation.
+The isolated upgrade started at application commit
+`c54f591c3cdaef6502088cbf9067486dd2a42e38`; it was integrated by
+`d8b60439c289eb3dd72019fc53466f57243af1e7`. Concurrent uncommitted editor,
+preferences, visual-tool and documentation changes in the original worktree
+were outside that upgrade-specific validation. The [current release baseline](gacui-release-upgrade.md)
+owns the per-source fingerprint guards and current adaptation list;
+[subsequent consumer evidence](#subsequent-consumer-evidence) has its own scope.
 No vendor files are edited: the submodule remains the upstream tag, and the
 existing exact-match adaptations produce build-local runtime sources.
 
@@ -128,11 +131,13 @@ input-desktop switch is used.
 | Stock UIA quit under CDB | Access violation; `message={0x12,0x25,0}`, null request |
 | Old 1.5.0.0 adapted tooltip comparison | Reuse passes; shrink fails identically to 1.5.1.2 adapted |
 
-The integration host configuration disables Skia audio and media decoder
-backends. Full media playback, IME, physical touch, other DPI values, other
-platforms, and the concurrent dirty worktree are not validated by these runs.
-The 49 unit skips remain skips, including unavailable optional runtime/fixture
-cases; they are not counted as passes.
+The isolated upgrade host configuration had Skia audio and media decoder
+backends disabled. Those runs alone do not validate full media playback, IME,
+physical touch, other DPI values, other platforms or the concurrent dirty
+worktree. This is not a claim that every later consumer disables those backends
+or that later media/editor workflows are unvalidated; their separate evidence
+is below. The 49 unit skips remain skips, including unavailable optional
+runtime/fixture cases; they are not counted as passes.
 
 The first parallel host build hit the existing 300-second Preferences resource
 generation limit. A subsequent isolated generation completed within the same
@@ -161,6 +166,53 @@ Tooltip shrink remains unresolved:
 adapted SDKs. CDB confirms the timer receives the smaller content minimum and
 requests a smaller native size; this does not establish the complete remaining
 layout/native root cause. Do not report all of item 9 as fixed.
+
+## Subsequent consumer evidence
+
+The later Windows x64 RelWithDebInfo real-entry composition is a separate
+acceptance boundary, not a rerun or extension of the isolated upgrade probes.
+On accepted drag product base `8903469c8`, the fixture committed as `ab9937f97`
+records correct 38, exact-restored 41 and actual-checkout 42, each passing
+16 ordered checks and seven normal process lifetimes. The checks compose native
+Unicode move/Ctrl-copy/cancel and exact global history with color editing,
+secondary-source/provider presentation, simulated playback, Save, same-profile
+restart and the retained reload-race gates. See
+[real-entry drag composition](gacui-editor-text-drag.md#real-entry-composition)
+and [secondary-source composition](gacui-secondary-sources.md#project-association-and-normal-restart).
+
+The actual consumer uses `build-gacui-preferences-validation` with
+`AEGISUB_BUILD_GACUI_HOST=ON`, `AEGISUB_GACUI_AUTOMATION_TRIAL=ON`,
+`WITH_SMOKE=ON`, `WITH_FFMS2=ON` and `WITH_GACUI_SKIA_AUDIO=ON`. Its current
+cache is byte-identical to the protected acceptance preflight cache. These are
+compiled capabilities, not proof of every backend's activation or audio quality:
+the composed fixture uses the owned silent player and in-process clipboard,
+not physical audio or system clipboard transport.
+
+The actual trial binary has 38 selected source/header PDB bindings and three
+runtime-library identities. Its recorded affected build and actual main/header
+static checks passed with no new changed-range modernize/performance diagnostics.
+Full C++ ran separately in `build-dir`: 3251 total, 3229 passed, 22 skipped,
+zero failures/errors; the trial host directory itself keeps `WITH_TEST=OFF`.
+These counts do not replace the earlier upgrade suite's 2935 total/49 skips.
+No-drop 39 and hidden-marker 40 retain raw CTest 8 at their intended assertions;
+exact restoration returns the unchanged fixture to green. Wrapper success for
+a declared red is not a passing scenario. Native pixels, receipts and visual
+review are distinguished from state-only checks in the topic records.
+
+The frozen [composition evidence](../build-gacui/artifacts/gac-single-document-20261115-remaining/drag-composition-candidate/test-value-evidence.md),
+`integrated-build-identity.json`, `integrated-offline-verification.json` and
+`commit-receipt.json` under that evidence directory bind the consumer, complete
+counts and committed fixture patch. They identify the retained original mixed
+checkout; they do not certify every dirty hunk or any later unrecorded change.
+The 2026-11-17 documentation reconciliation checked those existing records and
+the unchanged cache, without running another build, test or GUI scenario.
+
+Neither this selected composition nor the upgrade probes repair UIA terminal-quit
+or tooltip shrink. Genuine different-DPI migration was subsequently deferred
+by the user, remaining unverified. Physical input/audio, other platforms, broad
+accessibility and the [packaging/release obligations](gacui-migration-ledger.md#acceptance-and-release-obligations)
+remain distinct gates; the selected single-document scope is not whole-application
+release sign-off.
 
 ## Opportunities from the new mechanisms
 

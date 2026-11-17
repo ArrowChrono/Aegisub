@@ -1,73 +1,128 @@
 # GacUI release baseline
 
-The experimental Windows host uses the official **GacUI 1.5.0.0** release,
-published on **2026-10-06 at 01:03:48 UTC**. The `vendor/gacui` gitlink pins the
-peeled release commit `1351fc7fba67c467a058023a58abff1d1f4f6a83`, not upstream
-`master`. The preceding baseline was release 1.4.1.2 at
-`3f8b914a8f23d316314522871fa52cb532144e05`.
+## Current dependency and source identity
 
-- [Official release](https://github.com/vczh-libraries/Release/releases/tag/1.5.0.0)
-- [Pinned source](https://github.com/vczh-libraries/Release/tree/1351fc7fba67c467a058023a58abff1d1f4f6a83)
+The experimental Windows host pins **GacUI Release 1.5.1.2**, not upstream
+`master`. Both the committed `vendor/gacui` gitlink and the submodule checkout
+are `b5a92dce2df6052bea0875776b4d90d3f318245f`. Application commit
+`d8b60439c289eb3dd72019fc53466f57243af1e7` integrated this upgrade.
+The [dated upgrade assessment](gacui-1.5.1.2-upgrade.md) owns its original
+experiments, failures and upstream comparison; this page describes the current
+build baseline. It does not claim that this is the newest upstream release today.
+
+- [Official release](https://github.com/vczh-libraries/Release/releases/tag/1.5.1.2)
+- [Pinned source](https://github.com/vczh-libraries/Release/tree/b5a92dce2df6052bea0875776b4d90d3f318245f)
+- [Runtime target and source selection](../cmake/Gacui.cmake)
+- [Fingerprint guards and exact-once substitutions](../cmake/GacuiAsyncDelay.cmake)
+
+Each preparation helper checks its own Import source before writing a build-local
+copy. These SHA-256 values normalize CRLF to LF but retain the source UTF-8 BOM,
+matching CMake `file(READ)` and `string(SHA256)`. A decoded-text hash that strips
+the BOM, or a raw CRLF file hash, is not the same identity.
+
+| Import source | LF-normalized SHA-256, BOM retained | Preparation helper | Build-directory output |
+| --- | --- | --- | --- |
+| `GacUI.cpp` | `5cd2c08ec39b8a75067249435fe43b63ff3591a4c4ee0d13975248d6d844d8b2` | `aegisub_prepare_gacui_async_delay` | `gacui-patched/GacUI.cpp` |
+| `GacUI.Windows.cpp` | `9783e713c0fb4505c7972b824b79a6d4cf0b4601d6f162bcc2f85f0785ec759e` | `aegisub_prepare_gacui_windows_extents` | `gacui-patched/GacUI.Windows.cpp` |
+| `VlppOS.Windows.cpp` | `22c3826fa4a09bee10827ac5195f0a347f60a53f106f8b9c80c7ece95383a56d` | `aegisub_prepare_gacui_windows_paths` | `gacui-patched/VlppOS.Windows.cpp` |
+
+Compare each source only with its corresponding guard. The helper rejects a
+changed fingerprint or a substitution that does not match exactly once; do not
+update a hash alone to bypass review. Vendor files and the gitlink remain
+unchanged by these preparations.
 
 ## Runtime adaptations
 
-`cmake/GacuiAsyncDelay.cmake` still requires the exact LF-normalized source
-SHA256 `0361dd8ca7967b7755d24ceabcf3ae1bc8f0a042ce87626b3403a287a1adc666` and
-exactly one match for each of its twelve adaptations. The complete enclosing
-functions and supporting delay, disposal, tooltip ownership and combo-selection
-contracts were compared with 1.4.1.2 and are unchanged in 1.5.0.0. The local
-nested-delay, tooltip lifetime/refit and combo-clear fixes therefore remain.
-Vendor sources remain unmodified; CMake compiles a build-local adapted copy.
+The current helpers retain the following scoped adaptations. Their presence
+does not mean every related upstream issue is fixed.
 
-The Windows native extent adaptation has an independent LF-normalized source
-SHA256 `09b7eba744eb21aec177f1e53a15cfdc6423460850b90d392fa680ec13abf074`
-for `Import/GacUI.Windows.cpp` and exactly one replacement of
-`WindowsForm::Convert(Size)`. `aegisub_prepare_gacui_windows_extents` uses the
-same fail-closed fingerprint/exact-once mechanism, emitting
-`gacui-patched/GacUI.Windows.cpp` under the build directory for compilation.
-It rounds nonnegative logical extents up to the minimal device-pixel size, so
-fractional-DPI conversion cannot undercut a logical minimum. Point, Margin and
-reverse NativeSize-to-Size conversions are unchanged. The vendor source and
-gitlink remain at the release commit above; this is a project-local adaptation,
-not an SDK upgrade or upstream repair. Root cause, introducing history and scoped
-evidence are recorded in
-[SDK known issues](gacui-sdk-known-issues.md#fractional-dpi-native-extent-conversion-undercuts-minimum-size).
+| Owning source | Retained adaptation and boundary |
+| --- | --- |
+| `GacUI.cpp` | Claim due delays immediately before dispatch, so nested modal loops can execute pending delays rather than strand them on an outer callback stack. |
+| `GacUI.cpp` | Cancel host/window tooltip delays and guard borrowed controls with disposal flags; detach temporary tooltip content before its owner disappears. Recreate a cached tooltip after native retirement, even when a replacement owner reuses the C++ address. |
+| `GacUI.cpp` | Retire popup registration and placement/owner state when its native window disappears. This adapts the 1.5.1.2 native-popup retirement regression at its owning transition, rather than skipping stale entries during later teardown. |
+| `GacUI.cpp` | Request tooltip size from its content minimum. The retained refit adaptation does **not** close the measured long-to-short shrink failure. |
+| `GacUI.cpp` | Clear the combo-owned selection as well as the contained list, and preserve an unmatched text draft when Return has no highlighted item. |
+| `GacUI.cpp` | Compose selected picker paths with Windows filesystem semantics and detach picker view-model event subscriptions with the owning component. Upstream canonical absolute-path support does not replace the stronger rooted/normalized-path handling. |
+| `GacUI.cpp` | Give registered Alt shortcuts application priority before mnemonic handling, with disposal checks around dispatch. This is not a claim of physical AltGr/OEM-key acceptance. |
+| `GacUI.Windows.cpp` | Round nonnegative logical extents outward to the minimal device-pixel size. Point, Margin and reverse NativeSize-to-Size conversions are unchanged; this is not all-DPI migration acceptance. |
+| `VlppOS.Windows.cpp` | Size current-directory, full-path, short-name and long-name buffers from native API results instead of a fixed MAX_PATH buffer. This does not promise universal Windows filesystem or asynchronous-error recovery. |
+
+The two old tooltip-content detach substitutions are no longer duplicated:
+1.5.1.2 provides those transitions upstream. The application still needs the
+separate delay, popup-retirement and cache-recreation adaptations above.
+The [Issue 119 matrix](gacui-1.5.1.2-upgrade.md#issue-119-shipped-behavior-and-local-adaptations)
+distinguishes stock behavior, retained adaptations and measured outcomes.
 
 The released Windows UIA implementation uses Windows SDK `min`/`max` macros.
-The build-local `GacUI.Windows.cpp` compilation still privately undefines the project's
-global `NOMINMAX` setting. This source-specific compatibility option does not
-change definitions for application code or alter the immutable vendor source.
-The separate recorded UI Automation `WM_QUIT` shutdown issue remains unrepaired;
-the extent adaptation does not touch its queue drains or teardown ordering.
-
-The new composition-mutation and window-bounds events support native Windows
-UI Automation. Tooltip detachment still occurs while borrowed content is alive,
-which also permits the new UIA observers to retire the detached subtree.
+Only the build-local `GacUI.Windows.cpp` compilation privately undefines the
+project-wide `NOMINMAX` setting; application sources retain their definitions.
+The recorded UI Automation `WM_QUIT` shutdown defect remains unrepaired, and
+tooltip shrink remains unresolved. Neither ordinary normal-exit acceptance nor
+the extent/popup adaptations close those independent boundaries.
 
 ## Native startup boundary
 
-`src/ui/gacui/native_entry.cpp` retains the existing
-`Custom_DefaultSkinPlugin` name, its `GacGen_DarkSkinResourceLoader` dependency,
-DarkSkin registration and Direct2D renderer startup. It deliberately does not
-inherit the release launcher's automatic Debug HTTP automation listener or
-`/AsPort` parser. Normal application builds do not start an HTTP service, change
-URL permissions, or alter the shared wx/plain-process command-line contract.
-The upstream native Windows UIA provider remains part of renderer initialization.
+`src/ui/gacui/native_entry.cpp` retains `Custom_DefaultSkinPlugin`, its
+`GacGen_DarkSkinResourceLoader` dependency, DarkSkin registration and Direct2D
+startup. It does not inherit the upstream launcher's automatic Debug HTTP
+listener or `/AsPort` parser. Normal application builds do not start an HTTP
+service or change URL permissions. The upstream Windows UIA provider remains
+part of renderer initialization.
 
-HTTP automation experiments belong in a separate opt-in test executable. The
-public service classes are available in RelWithDebInfo, but require explicit
-mandatory service substitution before their first getter; normal Windows
-startup only supplies an optional unavailable automation service.
+Development observation is explicit: a separate build with
+`AEGISUB_GACUI_AUTOMATION_TRIAL=ON` enables the real `AegisubGac` entry's
+`--automation-port` path, which also requires `--profile-dir`. That path installs
+the test services before their first use; it is not restricted to a standalone
+probe executable. The normal build rejects the option. See
+[entry configuration and persistence](gacui-entry-persistence.md) and
+[automation boundaries](gacui-private-desktop-automation.md). Using a localhost
+HTTP prefix is not proof of loopback-only transport or external inaccessibility.
 
 ## Resource compatibility
 
-GacGen and the runtime use the same pinned release. Both architecture-specific
-reflection metadata files changed from 1.4.1.2. Authored XML resources must be
-regenerated with the matching metadata and new compiler; generated outputs from
-the previous release are not a compatibility baseline.
+GacGen and the runtime consume the same pinned release and matching reflection
+metadata. Authored XML must be regenerated by that compiler; generated output
+from an older release is not a compatibility baseline. The project keeps its
+existing resource-generation pipeline; upgrading the SDK is not an implicit
+migration to another resource tool.
 
-Easy-layout conversion and a new HTTP/native UIA test harness are separate
-follow-up work, not part of this dependency upgrade.
+## Verification and release boundary
+
+The [upgrade-specific report](gacui-1.5.1.2-upgrade.md#validation-and-retained-limits)
+records an isolated host with Skia audio and media decoder backends disabled.
+That limitation belongs to those runs, not to every later 1.5.1.2 consumer.
+[Subsequent consumer evidence](gacui-1.5.1.2-upgrade.md#subsequent-consumer-evidence)
+separately records the actual trial entry with enabled backends, source/PDB/runtime
+identities, representative media/editor/save/restart composition, and its own
+full C++ and static checks. Neither record replaces or retroactively broadens
+the other; no new build, test or GUI run is claimed by this documentation update.
+
+The remaining release obligations are distinct from those accepted workflows:
+
+- Reproducible Gac packaging, resources/catalogs/providers/notices, clean-machine
+  installation, update and uninstall are not supplied by local runtime staging
+  or the existing wx-target installer.
+- Physical audio/A-V synchronization, IME/system clipboard, supported GPU/device
+  environments, accessibility, localization and equivalent-workflow performance
+  still require their own acceptance. Genuine different-DPI migration was
+  explicitly deferred by the user on 2026-11-17; it is unverified, not passed.
+- UIA terminal-quit and tooltip shrink retain their known limitations. Do not
+  switch the default host or retire wx on the strength of the selected workflows.
+
+See [release obligations](gacui-migration-ledger.md#acceptance-and-release-obligations)
+and [SDK known issues](gacui-sdk-known-issues.md) for their separate ownership.
+
+## Historical baselines
+
+Release **1.5.0.0**, published on **2026-10-06 at 01:03:48 UTC**, was the previous
+baseline, pinned to `1351fc7fba67c467a058023a58abff1d1f4f6a83` by application
+commit `5aac6279fa297d108be87f6989c35fdca2f99913`. It was preceded by 1.4.1.2
+at `3f8b914a8f23d316314522871fa52cb532144e05`. Both architecture-specific
+reflection metadata files changed in that 1.4.1.2-to-1.5.0.0 transition. These
+are historical migration facts, not the current pin or current fingerprint guards.
+The original [1.5.0.0 release](https://github.com/vczh-libraries/Release/releases/tag/1.5.0.0)
+and its retained experiments are not rewritten as 1.5.1.2 results.
 
 ## Buffered native Unicode input
 
