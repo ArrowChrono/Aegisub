@@ -12415,6 +12415,10 @@ msgstr ""
 "查位置。"
 
 #: ../src/ui/gacui/resources/preferences.xml
+msgid "Apply refreshes subtitle previews with the selected provider."
+msgstr "应用设置会使用所选提供器刷新字幕预览。"
+
+#: ../src/ui/gacui/resources/preferences.xml
 msgid ""
 "Used on the next application start. Apply does not replace the current "
 "renderer."
@@ -15675,9 +15679,6 @@ msgstr "自动更新："
 #, c-format
 #~ msgid "* Symlinked %s.\n"
 #~ msgstr "* 已链接 %s。\n"
-
-#~ msgid "Apply refreshes subtitle previews with the selected provider."
-#~ msgstr "应用设置会使用所选提供器刷新字幕预览。"
 
 #~ msgid "Are you sure you want to delete these %d styles?"
 #~ msgstr "您确定要删除这个 %d 样式？"

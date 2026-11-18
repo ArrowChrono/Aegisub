@@ -12135,6 +12135,10 @@ msgid ""
 msgstr ""
 
 #: ../src/ui/gacui/resources/preferences.xml
+msgid "Apply refreshes subtitle previews with the selected provider."
+msgstr ""
+
+#: ../src/ui/gacui/resources/preferences.xml
 msgid ""
 "Used on the next application start. Apply does not replace the current "
 "renderer."

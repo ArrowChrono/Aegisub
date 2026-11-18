@@ -250,15 +250,35 @@ else()
     add_custom_target(aegisub_gacui_catalogs
         COMMAND ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/gacui-locales")
 endif()
+
+# Several executables can share a runtime directory. Resolve their paths at
+# generate time and let a single build target stage each destination once.
+set(_staging_script "${CMAKE_CURRENT_BINARY_DIR}/stage-gacui-catalogs-$<CONFIG>.cmake")
+string(CONFIGURE [=[
+set(runtime_dirs "$<TARGET_GENEX_EVAL:aegisub_gacui_staged_catalogs,$<TARGET_PROPERTY:aegisub_gacui_staged_catalogs,AEGISUB_GACUI_CATALOG_RUNTIME_DIRS>>")
+list(REMOVE_DUPLICATES runtime_dirs)
+set(languages "@_gacui_linguas@")
+foreach(runtime_dir IN LISTS runtime_dirs)
+    set(locale_dir "${runtime_dir}/locale")
+    file(MAKE_DIRECTORY "${locale_dir}")
+    foreach(language IN LISTS languages)
+        set(catalog "${language}/LC_MESSAGES/aegisub.mo")
+        # Refresh by content even when the catalog timestamps match.
+        configure_file("@PROJECT_BINARY_DIR@/gacui-locales/${catalog}" "${locale_dir}/${catalog}" COPYONLY)
+    endforeach()
+endforeach()
+]=] _staging_content @ONLY)
+file(GENERATE OUTPUT "${_staging_script}" CONTENT "${_staging_content}")
+add_custom_target(aegisub_gacui_staged_catalogs
+    COMMAND ${CMAKE_COMMAND} -P "${_staging_script}"
+    DEPENDS aegisub_gacui_catalogs
+    COMMENT "Staging GacUI catalogs"
+    VERBATIM)
+
 function(aegisub_stage_gacui_catalogs target)
-    set(_staging_script "${CMAKE_CURRENT_BINARY_DIR}/${target}-catalogs-$<CONFIG>.cmake")
-    file(GENERATE OUTPUT "${_staging_script}"
-        CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_directory \"${PROJECT_BINARY_DIR}/gacui-locales\" \"$<TARGET_FILE_DIR:${target}>/locale\" RESULT_VARIABLE _result)\nif(NOT _result EQUAL 0)\n    message(FATAL_ERROR \"Could not stage GacUI catalogs\")\nendif()\n")
-    add_custom_target(${target}_catalogs
-        COMMAND ${CMAKE_COMMAND} -P "${_staging_script}"
-        DEPENDS aegisub_gacui_catalogs
-        VERBATIM)
-    add_dependencies(${target} ${target}_catalogs)
+    set_property(TARGET aegisub_gacui_staged_catalogs APPEND PROPERTY
+        AEGISUB_GACUI_CATALOG_RUNTIME_DIRS "$<TARGET_FILE_DIR:${target}>")
+    add_dependencies(${target} aegisub_gacui_staged_catalogs)
 endfunction()
 
 add_executable(AegisubGac WIN32 main.cpp main_entry.cpp)
