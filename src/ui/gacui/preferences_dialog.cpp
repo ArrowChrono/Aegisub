@@ -406,7 +406,7 @@ std::int64_t ReadScriptResolutionMismatch(vint selected, std::int64_t stored) {
 			   ? static_cast<std::int64_t>(script_resolution_modes[selected])
 			   : stored;
 }
-void LoadProviderChoices(GuiComboBoxListControl *control, std::vector<std::pair<std::string, std::string>> const& choices, std::string const& stored) {
+void LoadProviderChoices(GuiComboBoxListControl *control, std::vector<std::pair<std::string, std::string>> const& choices, std::string const& stored, bool available = true) {
 	auto *items = static_cast<GuiTextList *>(control->GetContainedListControl());
 	items->GetItems().Clear();
 	vint selected = -1;
@@ -419,7 +419,7 @@ void LoadProviderChoices(GuiComboBoxListControl *control, std::vector<std::pair<
 	control->SetSelectedIndex(selected);
 	if (selected < 0)
 		control->SetText(Wide(stored));
-	control->SetEnabled(!choices.empty());
+	control->SetEnabled(available && !choices.empty());
 }
 void LocalizePageNavigation(GuiTreeView& pages) {
 	auto nodes = pages.Nodes();
@@ -437,7 +437,8 @@ std::string ReadProviderChoice(vint selected, std::vector<std::pair<std::string,
 	return selected >= 0 && static_cast<std::size_t>(selected) < choices.size() ? choices[selected].second : stored;
 }
 }
-PreferencesDialog::PreferencesDialog(std::function<void()> changed, std::shared_ptr<agi::hotkey::Hotkey> hotkeys, std::map<std::string, std::string> commands) : hotkeys(std::move(hotkeys)), hotkey_commands(std::move(commands)), changed(std::move(changed)) {
+PreferencesDialog::PreferencesDialog(bool uses_skia_audio, std::function<void()> changed, std::shared_ptr<agi::hotkey::Hotkey> hotkeys, std::map<std::string, std::string> commands)
+	: uses_skia_audio(uses_skia_audio), hotkeys(std::move(hotkeys)), hotkey_commands(std::move(commands)), changed(std::move(changed)) {
 	window = std::make_unique<PreferencesWindow>();
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	BindLocalization(*layout);
@@ -1127,7 +1128,8 @@ void PreferencesDialog::CaptureAudioDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	auto& options = state.options;
 	options.audio_when_video_stepping = layout->GetAudioWhenVideoStepping();
-	options.audio_skia_enabled = layout->GetAudioRenderingAvailable() ? layout->GetAudioSkiaEnabled() : baseline.audio_skia_enabled;
+	if (layout->GetSkiaAudioAvailable())
+		options.audio_skia_enabled = layout->GetAudioSkiaEnabled();
 	options.audio_lock_scroll_on_cursor = layout->GetAudioLockScrollOnCursor();
 	options.audio_inactive_lines_display_mode = layout->GetAudioInactiveLinesDisplayMode();
 	options.audio_inactive_comments = layout->GetAudioInactiveComments();
@@ -1135,12 +1137,14 @@ void PreferencesDialog::CaptureAudioDraft(PreferencesDraft& state) const {
 	options.audio_seconds = layout->GetAudioSeconds();
 	options.audio_overlay_font_face = Narrow(layout->GetAudioOverlayFontFace());
 	options.audio_dialogue_keyframes = layout->GetAudioDialogueKeyframes();
-	options.audio_waveform_style = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->audioWaveformStyle, layout->GetAudioWaveformStyle(), baseline.audio_waveform_style) : baseline.audio_waveform_style;
-	options.spectrum_quality = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumQuality, layout->GetSpectrumQuality(), baseline.spectrum_quality) : baseline.spectrum_quality;
-	options.spectrum_input_format = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumInputFormat, layout->GetSpectrumInputFormat(), baseline.spectrum_input_format) : baseline.spectrum_input_format;
-	options.spectrum_computation_mode = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumComputationMode, layout->GetSpectrumComputationMode(), baseline.spectrum_computation_mode) : baseline.spectrum_computation_mode;
-	options.spectrum_mono_mix_mode = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumMonoMixMode, layout->GetSpectrumMonoMixMode(), baseline.spectrum_mono_mix_mode) : baseline.spectrum_mono_mix_mode;
-	options.spectrum_freq_curve = layout->GetAudioRenderingAvailable() ? ReadIntegerChoice(layout->spectrumFreqCurve, layout->GetSpectrumFreqCurve(), baseline.spectrum_freq_curve) : baseline.spectrum_freq_curve;
+	if (uses_skia_audio) {
+		options.audio_waveform_style = ReadIntegerChoice(layout->audioWaveformStyle, layout->GetAudioWaveformStyle(), baseline.audio_waveform_style);
+		options.spectrum_quality = ReadIntegerChoice(layout->spectrumQuality, layout->GetSpectrumQuality(), baseline.spectrum_quality);
+		options.spectrum_input_format = ReadIntegerChoice(layout->spectrumInputFormat, layout->GetSpectrumInputFormat(), baseline.spectrum_input_format);
+		options.spectrum_computation_mode = ReadIntegerChoice(layout->spectrumComputationMode, layout->GetSpectrumComputationMode(), baseline.spectrum_computation_mode);
+		options.spectrum_mono_mix_mode = ReadIntegerChoice(layout->spectrumMonoMixMode, layout->GetSpectrumMonoMixMode(), baseline.spectrum_mono_mix_mode);
+		options.spectrum_freq_curve = ReadIntegerChoice(layout->spectrumFreqCurve, layout->GetSpectrumFreqCurve(), baseline.spectrum_freq_curve);
+	}
 	options.media_flags[0] = layout->GetWheelZoom();
 	options.media_flags[1] = layout->GetSnapMarkers();
 	options.media_flags[2] = layout->GetAudioFocus();
@@ -1215,9 +1219,10 @@ void PreferencesDialog::CaptureColorsDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	auto& options = state.options;
 	options.audio_seconds_color = audio_seconds_color;
-	options.audio_colors = layout->GetAudioRenderingAvailable() ? audio_colors : baseline.audio_colors;
-	options.audio_spectrum_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->GetAudioSpectrumSchemeIndex(), audio_scheme_choices, baseline.audio_spectrum_scheme) : baseline.audio_spectrum_scheme;
-	options.audio_waveform_scheme = layout->GetAudioRenderingAvailable() ? ReadProviderChoice(layout->GetAudioWaveformSchemeIndex(), audio_scheme_choices, baseline.audio_waveform_scheme) : baseline.audio_waveform_scheme;
+	options.audio_colors = audio_colors;
+	options.audio_waveform_scheme = ReadProviderChoice(layout->GetAudioWaveformSchemeIndex(), audio_scheme_choices, baseline.audio_waveform_scheme);
+	if (uses_skia_audio)
+		options.audio_spectrum_scheme = ReadProviderChoice(layout->GetAudioSpectrumSchemeIndex(), audio_scheme_choices, baseline.audio_spectrum_scheme);
 	options.grid_colors = grid_colors;
 	options.visual_colors = visual_colors;
 	if (layout->previewValue163->GetValid())
@@ -1271,7 +1276,7 @@ void PreferencesDialog::CaptureAdvancedAudioDraft(PreferencesDraft& state) const
 	options.ffms_audio_index_all_tracks = layout->GetFFMSAvailable() ? layout->GetFFMSAudioIndexAllTracks() : baseline.ffms_audio_index_all_tracks;
 	options.ffms_audio_downmix = layout->GetFFMSAvailable() ? layout->GetFFMSAudioDownmix() : baseline.ffms_audio_downmix;
 	options.lsmas_audio_downmix = layout->GetLsmasAvailable() ? layout->GetLsmasAudioDownmix() : baseline.lsmas_audio_downmix;
-	if (layout->GetSpectrumCacheAvailable())
+	if (uses_skia_audio)
 		CaptureInteger(state, DraftPage::AdvancedAudio, DraftField::SpectrumCacheMemory, *layout->spectrumCacheMemorySpinner, layout->GetSpectrumCacheMemory(), Tr("Cache memory max (MB)"), options.spectrum_cache_memory);
 	if (layout->GetAudioBufferAvailable())
 		CaptureInteger(state, DraftPage::AdvancedAudio, DraftField::AudioBufferLatency, *layout->audioBufferLatency, layout->GetAudioBufferLatency(), Tr("Buffer latency"), options.audio_buffer_latency);
@@ -1611,20 +1616,17 @@ void PreferencesDialog::Load() {
 	layout->SetAudioDialogueKeyframes(baseline.audio_dialogue_keyframes);
 	layout->SetVideoSliderKeyframes(baseline.video_slider_keyframes);
 #ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
-	layout->SetAudioRenderingAvailable(true);
-#else
-	layout->SetAudioRenderingAvailable(false);
+	layout->SetSkiaAudioAvailable(true);
 #endif
+	layout->SetSkiaAudioActive(uses_skia_audio);
 	audio_colors = baseline.audio_colors;
 	RefreshAudioColorSwatches();
 	audio_seconds_color = baseline.audio_seconds_color;
 	layout->previewValue123->SetSwatchColor(Color(audio_seconds_color.r, audio_seconds_color.g, audio_seconds_color.b));
 	audio_scheme_choices.clear();
-#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (auto const& scheme : OPT_GET("Audio/Colour Schemes")->GetListString())
 		audio_scheme_choices.emplace_back(scheme, scheme);
-#endif
-	LoadProviderChoices(layout->audioSpectrumScheme, audio_scheme_choices, baseline.audio_spectrum_scheme);
+	LoadProviderChoices(layout->audioSpectrumScheme, audio_scheme_choices, baseline.audio_spectrum_scheme, uses_skia_audio);
 	LoadProviderChoices(layout->audioWaveformScheme, audio_scheme_choices, baseline.audio_waveform_scheme);
 	LoadIntegerChoice(layout->audioWaveformStyle, {Tr("Maximum"), Tr("Maximum + Average")}, baseline.audio_waveform_style);
 	layout->SetAudioWaveformStyle(layout->audioWaveformStyle->GetSelectedIndex());
@@ -1750,11 +1752,6 @@ void PreferencesDialog::Load() {
 	layout->SetSaveUiState(baseline.save_ui_state);
 	layout->SetShowToolbar(baseline.show_toolbar);
 	layout->SetToolbarIconSize(itow(baseline.toolbar_icon_size));
-#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
-	layout->SetSpectrumCacheAvailable(true);
-#else
-	layout->SetSpectrumCacheAvailable(false);
-#endif
 	layout->SetSpectrumCacheMemory(itow(baseline.spectrum_cache_memory));
 
 	audio_provider_choices = GetAudioProviderChoices();
@@ -1842,8 +1839,8 @@ void PreferencesDialog::Refresh() {
 		return;
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	draft = CaptureDraft();
-	layout->SetSpectrumMonoMixAvailable(layout->GetAudioRenderingAvailable() && draft.options.spectrum_input_format == 1);
-	layout->SetSpectrumFreqCurveAvailable(layout->GetAudioRenderingAvailable() && draft.options.spectrum_computation_mode != 0);
+	layout->SetSpectrumMonoMixAvailable(uses_skia_audio && draft.options.spectrum_input_format == 1);
+	layout->SetSpectrumFreqCurveAvailable(uses_skia_audio && draft.options.spectrum_computation_mode != 0);
 	layout->SetFontSizeValid(draft.font_size_valid);
 	layout->SetGridFontSizeValid(draft.grid_font_size_valid);
 	layout->SetValid(draft.IsValid());
@@ -1915,8 +1912,7 @@ void PreferencesDialog::RefreshAudioColorSwatches() {
 	}
 }
 void PreferencesDialog::PickAudioColor(std::size_t slot) {
-	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	if (!open || !layout->GetAudioRenderingAvailable() || (color_picker && color_picker->IsOpen()))
+	if (!open || (color_picker && color_picker->IsOpen()))
 		return;
 	auto const generation = show_generation;
 	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), audio_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
@@ -2076,7 +2072,7 @@ void PreferencesDialog::RestoreDefaults() {
 			agi::hotkey::Hotkey compiled({}, std::pair{defaults.data(), defaults.size()});
 			hotkeys->SetHotkeyMap(compiled.GetHotkeyMap());
 		}
-		ResetPreferencesOptions();
+		ResetPreferencesOptions(uses_skia_audio);
 		if (changed)
 			changed();
 		reopen = true;

@@ -780,16 +780,12 @@ not C++ or XML. Production automation trial stays OFF.
 ### Spectrum cache budget continuation
 
 Advanced Audio now exposes the existing `Audio/Renderer/Spectrum/Memory Max`
-option through NumericSpinner: integer 2..1024 MB, step 1, default 128. Capability
-is gated by `AEGISUB_WITH_GACUI_SKIA_AUDIO`, not the separate wx Skia switch.
-Without that capability the field remains gray, and save/default reset do not
-include its key. No extra cache implementation or renderer framework was added:
-AudioSkiaView already subscribes to this option and recalculates its budget.
-
-Supported builds now have 18 editable fields in the 214-field preview inventory
-and 29 keys in the exact Restore Defaults scope; unsupported builds retain the
-previous 17 fields/28 keys. Other previews, unknown/unavailable models and Hotkeys
-remain excluded. The same ordinary modal form and ez layout are retained.
+option through NumericSpinner with integer values from 2 to 1024 MB, a step
+of 1 and a default of 128. The current Skia window enables the field. While
+Direct2D is active, Apply and confirmed Restore Defaults preserve its value.
+`AudioSkiaView` subscribes to the option and recalculates its budget. The
+[renderer selection and capability contract](gacui-waveform.md#paint-settings-and-effective-renderer)
+describes how Preferences treats the next-start choice.
 
 The independent `-SpectrumCache` mode of the existing Preferences HTTP runner
 verifies native invalid Unicode/fraction/out-of-range input, retained raw text,
@@ -1254,11 +1250,11 @@ Mono mix editing requires the float input choice. Frequency mapping editing is
 unavailable in legacy-linear mode. Disabling these controls preserves both stored
 and pending choices rather than resetting them to an effective rendering default.
 
-The six waveform/spectrum controls are capability-gated by
-`AEGISUB_WITH_GACUI_SKIA_AUDIO`. Without that implementation, their keys are not
-written or reset. The three timing values and dialogue-keyframe setting remain
-available. The old Skia Audio switch, karaoke settings and seconds markers are
-not added to this editable scope.
+The current Skia window enables the six waveform and spectrum controls. While
+Direct2D is active, Apply and confirmed Restore Defaults preserve their stored
+values. The three timing values and dialogue-keyframe setting are available on
+both renderers. Builds with Skia also expose the renderer choice for the next
+start, independently of the current renderer.
 
 The existing C++ timing commands read the duration/lead values. Default duration
 is exercised when timing navigation prepares a default interval and when Insert

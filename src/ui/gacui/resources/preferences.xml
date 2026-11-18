@@ -104,7 +104,8 @@ prop SpectrumInputFormat : int = -1 {}
 prop SpectrumComputationMode : int = -1 {}
 prop SpectrumMonoMixMode : int = -1 {}
 prop SpectrumFreqCurve : int = -1 {}
-prop AudioRenderingAvailable : bool = false {}
+prop SkiaAudioAvailable : bool = false {}
+prop SkiaAudioActive : bool = false {}
 prop AudioCursorTime : bool = true {}
 prop AudioSeconds : bool = true {}
 prop AudioOverlayFontFace : string = "" {}
@@ -164,7 +165,6 @@ prop AudioBufferAvailable : bool = false {}
 prop AudioBufferLatency : string = "" {}
 prop AudioBufferLength : string = "" {}
 prop SpectrumCacheMemory : string = "" {}
-prop SpectrumCacheAvailable : bool = false {}
 
 prop DiscordAvailable : bool = false {}
 prop DiscordEnabled : bool = false {}
@@ -587,7 +587,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <CheckBox ref.Name="audioSkiaEnabled" Enabled-bind="self.AudioRenderingAvailable" Selected-bind="self.AudioSkiaEnabled">
+                                        <CheckBox ref.Name="audioSkiaEnabled" Enabled-bind="self.SkiaAudioAvailable" Selected-bind="self.AudioSkiaEnabled">
                                           <ev.SelectedChanged-eval><![CDATA[{ if (self.AudioSkiaEnabled != audioSkiaEnabled.Selected) { self.AudioSkiaEnabled = audioSkiaEnabled.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </CheckBox>
@@ -888,7 +888,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel042" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Waveform Style")'></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <ComboBox ref.Name="audioWaveformStyle" Enabled-bind="self.AudioRenderingAvailable" SelectedIndex-bind="self.AudioWaveformStyle">
+                                        <ComboBox ref.Name="audioWaveformStyle" Enabled-bind="self.SkiaAudioActive" SelectedIndex-bind="self.AudioWaveformStyle">
                                           <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.AudioWaveformStyle != audioWaveformStyle.SelectedIndex) { self.AudioWaveformStyle = audioWaveformStyle.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.ListControl>
@@ -902,7 +902,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel043" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Spectrum Quality")'></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <ComboBox ref.Name="spectrumQuality" Enabled-bind="self.AudioRenderingAvailable" SelectedIndex-bind="self.SpectrumQuality">
+                                        <ComboBox ref.Name="spectrumQuality" Enabled-bind="self.SkiaAudioActive" SelectedIndex-bind="self.SpectrumQuality">
                                           <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.SpectrumQuality != spectrumQuality.SelectedIndex) { self.SpectrumQuality = spectrumQuality.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.ListControl>
@@ -916,7 +916,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel044" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Spectrum Input Format")'></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <ComboBox ref.Name="spectrumInputFormat" Enabled-bind="self.AudioRenderingAvailable" SelectedIndex-bind="self.SpectrumInputFormat">
+                                        <ComboBox ref.Name="spectrumInputFormat" Enabled-bind="self.SkiaAudioActive" SelectedIndex-bind="self.SpectrumInputFormat">
                                           <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.SpectrumInputFormat != spectrumInputFormat.SelectedIndex) { self.SpectrumInputFormat = spectrumInputFormat.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.ListControl>
@@ -930,7 +930,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel045" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Spectrum Computation Mode")'></Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <ComboBox ref.Name="spectrumComputationMode" Enabled-bind="self.AudioRenderingAvailable" SelectedIndex-bind="self.SpectrumComputationMode">
+                                        <ComboBox ref.Name="spectrumComputationMode" Enabled-bind="self.SkiaAudioActive" SelectedIndex-bind="self.SpectrumComputationMode">
                                           <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.SpectrumComputationMode != spectrumComputationMode.SelectedIndex) { self.SpectrumComputationMode = spectrumComputationMode.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         <att.ListControl>
@@ -2200,7 +2200,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel118" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Play cursor")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue118" Enabled-bind="self.AudioRenderingAvailable">
+                                        <common:ColorSwatchButton ref.Name="previewValue118">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2210,7 +2210,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel119" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Line boundary start")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue119" Enabled-bind="self.AudioRenderingAvailable">
+                                        <common:ColorSwatchButton ref.Name="previewValue119">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2220,7 +2220,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel120" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Line boundary end")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue120" Enabled-bind="self.AudioRenderingAvailable">
+                                        <common:ColorSwatchButton ref.Name="previewValue120">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2230,7 +2230,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel121" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Line boundary inactive line")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue121" Enabled-bind="self.AudioRenderingAvailable">
+                                        <common:ColorSwatchButton ref.Name="previewValue121">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2536,7 +2536,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel142" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Spectrum")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <ComboBox ref.Name="audioSpectrumScheme" Enabled-bind="self.AudioRenderingAvailable" SelectedIndex-bind="self.AudioSpectrumSchemeIndex">
+                                        <ComboBox ref.Name="audioSpectrumScheme" SelectedIndex-bind="self.AudioSpectrumSchemeIndex">
                                           <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.AudioSpectrumSchemeIndex != audioSpectrumScheme.SelectedIndex) { self.AudioSpectrumSchemeIndex = audioSpectrumScheme.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           <att.ListControl><TextList /></att.ListControl>
@@ -2548,7 +2548,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel143" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Waveform")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <ComboBox ref.Name="audioWaveformScheme" Enabled-bind="self.AudioRenderingAvailable" SelectedIndex-bind="self.AudioWaveformSchemeIndex">
+                                        <ComboBox ref.Name="audioWaveformScheme" SelectedIndex-bind="self.AudioWaveformSchemeIndex">
                                           <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.AudioWaveformSchemeIndex != audioWaveformScheme.SelectedIndex) { self.AudioWaveformSchemeIndex = audioWaveformScheme.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           <att.ListControl><TextList /></att.ListControl>
@@ -3281,14 +3281,14 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel193" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Cache memory max (MB)")' Enabled-bind="self.SpectrumCacheAvailable">
+                                        <Label ref.Name="previewLabel193" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Cache memory max (MB)")' Enabled-bind="self.SkiaAudioActive">
                                           <att.TooltipControl>
-                                            <Label Text-bind="self.SpectrumCacheAvailable ? self.Localize(&quot;Spectrum cache memory limit&quot;) : self.Localize(&quot;Skia audio display is unavailable in this build&quot;)" />
+                                            <Label Text-bind="self.SkiaAudioActive ? self.Localize(&quot;Spectrum cache memory limit&quot;) : (self.SkiaAudioAvailable ? self.Localize(&quot;Enable Skia audio display and restart to use the spectrum cache.&quot;) : self.Localize(&quot;Skia audio display is unavailable in this build&quot;))" />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:NumericSpinner ref.Name="spectrumCacheMemorySpinner" Enabled-bind="self.SpectrumCacheAvailable" Text-bind="self.SpectrumCacheMemory" Minimum="2" Maximum="1024" DefaultValue="128" StepValue="1">
+                                        <common:NumericSpinner ref.Name="spectrumCacheMemorySpinner" Enabled-bind="self.SkiaAudioActive" Text-bind="self.SpectrumCacheMemory" Minimum="2" Maximum="1024" DefaultValue="128" StepValue="1">
                                           <ev.TextChanged-eval><![CDATA[{ if (self.SpectrumCacheMemory != spectrumCacheMemorySpinner.Text) { self.SpectrumCacheMemory = spectrumCacheMemorySpinner.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:NumericSpinner>

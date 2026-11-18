@@ -147,7 +147,7 @@ function Run-AudioColors {
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo';$null=Wait-State {param($s) !$s.confirm}
     if((Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw) -cne $before) {throw 'Declined Restore changed persisted color settings.'}
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes';$s=Wait-State {param($s) !$s.confirm -and !$s.fields.apply_enabled}
-    AudioColors-Values $defaults 'Icy Blue' 'Green';Click 'cancel';$null=Wait-State {param($s) !$s.open}
+    AudioColors-Values $defaults 'Icy Blue' 'Green';$null=Disk-Defaults;Click 'cancel';$null=Wait-State {param($s) !$s.open}
     $null=AudioColors-Frame 'AudioColorsRestoreDefaultsRebuildsNativeMarkersAndPreservesDocument' 1 $defaults
     $null=AudioColors-Page;Click 'cancel';$s=Wait-State {param($s) !$s.open};Srt-Unchanged $s $audioColorsDocument
     Click 'finish'

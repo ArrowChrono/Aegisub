@@ -99,9 +99,11 @@ Both renderers use opaque RGB from these existing options:
 | `Colour/Audio Display/Play Cursor` | Interaction, playback and video positions |
 | `Colour/Audio Display/Seconds Line` | Dotted seconds markers when `Audio/Display/Draw/Seconds` is enabled |
 
-The window selects its renderer at construction. Use `AudioWindow::UsesSkiaAudio()`
-for the effective Preferences capabilities and `AEGISUB_WITH_GACUI_SKIA_AUDIO`
-for build-time availability. `IsSpectrum()` describes the window’s current mode.
+The window selects its renderer at construction. The workspace passes
+`AudioWindow::UsesSkiaAudio()` through the editor to Preferences. The build flag
+`AEGISUB_WITH_GACUI_SKIA_AUDIO` controls whether the user can choose a renderer
+for the next start. Applying that choice preserves the current view.
+`IsSpectrum()` describes the current Skia view mode.
 
 | Build | Selection | Stored `Audio/Display/Skia/Enabled` | Effective renderer |
 | --- | --- | --- | --- |
@@ -110,8 +112,10 @@ for build-time availability. `IsSpectrum()` describes the window’s current mod
 | Skia ON | `Legacy` | Either | Direct2D mono |
 | Skia ON | `Configured` | On | Skia waveform or spectrum |
 
-Direct2D consumes the options above. Skia also supports the spectrum scheme
-(`Colour/Audio Display/Spectrum`) and the existing channel, downmix and FFT controls.
+Preferences enables the marker colors and waveform scheme for both renderers.
+Waveform style, spectrum scheme, spectrum computation settings and spectrum
+cache become editable when the current audio window uses Skia. Confirmed
+Restore Defaults preserves those Skia-only values while Direct2D is active.
 The waveform smoke records the selected renderer and current source/request in
 `waveform-backend.tsv` and retains RGBA captures of the Direct2D color changes.
 Its native ruler and marker checks use fixed RGB values and geometric stroke

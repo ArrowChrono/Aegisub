@@ -283,17 +283,18 @@ function Run-AudioParameters {
     if(($s.events -join "`n") -cne ($original -join "`n")) {throw 'Undo failed to restore every original event after native duration insertion.'}
     AudioParameters-Case 'AudioParametersNativeInsertDefaultDurationUndoCompleteEvents' $s @{actual_applied=$insertApplied;restored=$s;expected_interval=@(57000,61123)}
     AudioPlayback-Menu 'audioMenu' 'audioClose';$null=Wait-State {param($s) !$s.audio_playback.loaded}
-    $s=AudioParameters-Page;$scope=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'));Text 'audioDefaultDuration' '4888';$generation=$s.generation
+    $s=AudioParameters-Page;$scope=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -EditorPalette;Text 'audioDefaultDuration' '4888';$generation=$s.generation
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmNo';$s=Wait-State {param($s) !$s.confirm}
     if($s.generation -ne $generation -or (AudioParameters-Value $s 'audioDefaultDuration') -cne '4888') {throw 'Restore No changed pending timing or generation.'}
     AudioParameters-Case 'AudioParametersRestoreNoPreservesPendingDraft' $s
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes';$s=Wait-State {param($s) !$s.confirm -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled}
     $defaults=@(3000,100,350,$true,0,1,0,0,0,2);AudioParameters-Values $s $defaults -Disk;$raw=Disk-Defaults
-    if((Without-LiveOptions $raw) -cne $scope) {throw 'Restore exceeded complete supported editable scope.'}
+    if((Without-LiveOptions $raw -EditorPalette) -cne $scope) {throw 'Restore exceeded complete supported editable scope.'}
     AudioParameters-Case 'AudioParametersRestoreYesFullScopeImmediateDefaults' $s
     Click 'cancel';$s=CommandsBar-Restart 'parameters-restored';AudioParameters-Values $s $defaults -Disk;AudioParameters-Case 'AudioParametersRestoreFreshProcessDefaults' $s
     CommandsBar-Finish;Hotkeys-ArchiveProcess 'parameters-before-unknown';$session.Dispose()
     $config=Read-SharedText (Join-Path $outputPath 'profile/user/config.json') | ConvertFrom-Json -AsHashtable
+    $config.Audio.Display.Skia.Enabled=$true
     $config.Audio.Display['Waveform Style']=9
     foreach($key in @('Quality','Input Format','Computation Mode','Mono Mix Mode','FreqCurve')) {$config.Audio.Renderer.Spectrum[$key]=9}
     $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM

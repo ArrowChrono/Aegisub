@@ -28,6 +28,7 @@ class FontPickerDialog;
 class ColorPickerDialog;
 class KeyboardShortcuts;
 class PreferencesDialog {
+	bool const uses_skia_audio;
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
 	std::unique_ptr<FontPickerDialog> font_picker;
 	std::unique_ptr<ColorPickerDialog> color_picker;
@@ -216,7 +217,7 @@ class PreferencesDialog {
 	void Close();
 
 	public:
-	explicit PreferencesDialog(std::function<void()> changed = {}, std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {}, std::map<std::string, std::string> commands = {});
+	explicit PreferencesDialog(bool uses_skia_audio, std::function<void()> changed = {}, std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {}, std::map<std::string, std::string> commands = {});
 	~PreferencesDialog();
 	void Show(vl::presentation::controls::GuiWindow& owner);
 	void SetDiscordStatusProvider(std::function<std::string()> provider);

@@ -28,6 +28,31 @@ function AudioBackend-Page {
     $null=Open-Preferences;Click 'page:audio'
     return Ensure-Target 'audioSkiaEnabled'
 }
+function AudioBackend-AssertControls($s, [string]$Actual, [bool]$SkiaAvailable) {
+    if ($s.audio_backend.actual -cne $Actual -or $s.fields.audio_skia.enabled -cne $SkiaAvailable) {
+        throw 'Renderer selection must stay editable in a Skia build regardless of the active renderer.'
+    }
+    $skiaActive = $Actual -ceq 'Skia'
+    $expected = [ordered]@{
+        audioWaveformStyle = $skiaActive
+        spectrumQuality = $skiaActive
+        spectrumInputFormat = $skiaActive
+        spectrumComputationMode = $skiaActive
+        spectrumCacheMemorySpinner = $skiaActive
+        audioSpectrumScheme = $skiaActive
+        audioWaveformScheme = $true
+        previewValue118 = $true
+        previewValue119 = $true
+        previewValue120 = $true
+        previewValue121 = $true
+    }
+    foreach ($name in $expected.Keys) {
+        $fields = @($s.previews | Where-Object name -CEQ $name)
+        if ($fields.Count -ne 1 -or !$fields[0].input_capable -or $fields[0].enabled -cne $expected[$name]) {
+            throw "Audio preference $name on $Actual (Skia build=$SkiaAvailable) expected enabled=$($expected[$name]), observed $($fields[0].enabled)."
+        }
+    }
+}
 function AudioBackend-Set([bool]$Enabled) {
     $s=Wait-State {param($s) $s.open -and $s.fields.audio_skia.enabled}
     if($s.fields.audio_skia.selected -ne $Enabled) {Click 'audioSkiaEnabled'}
@@ -113,7 +138,7 @@ function AudioBackend-Load {
 function AudioBackend-Stage([switch]$KeepSelection) {
     if(!$KeepSelection) {Click 'gridRow2';Native-Click 'gridRow0' 'Left' 'ctrl';$null=Wait-State {param($s) $s.active -eq 0 -and ($s.grid.selected -join ',') -ceq '0,2'}}
     Text 'start' '0:01:05.00';Text 'actor' 'Pending backend actor Ω😀';Text 'effect' 'Pending backend effect é';Text 'layer' '-';Text 'margin' 'oops'
-    Click 'body';Key 'body' 'Home';Key 'body' @('Right','Shift+Right')
+    Click 'body';Key 'body' 'Ctrl+Home';Key 'body' @('Right','Shift+Right')
     return Wait-State {param($s) $s.draft -and $s.owner_fields.start -ceq '0:01:05.00' -and $s.owner_fields.layer -ceq '-' -and $s.owner_fields.margin -ceq 'oops' -and ($s.body_caret -join ',') -ceq '0,1,0,2'}
 }
 function AudioBackend-Finish {
@@ -160,7 +185,7 @@ function AudioBackend-Apply([bool]$Enabled,[string]$Actual,[string]$Id) {
     $null=AudioBackend-Page;$null=AudioBackend-Set $Enabled;Click 'apply'
     $s=Wait-State {param($s) $s.open -and !$s.fields.apply_enabled -and $s.options.audio_skia_enabled -eq $Enabled -and $s.audio_playback.playing -and $s.audio_playback.id -eq $playing.audio_playback.id -and $s.audio_playback.current -gt $playing.audio_playback.current}
     AudioBackend-Option $s $Enabled -Disk;AudioBackend-Unchanged $s $owner
-    if($s.audio_backend.actual -cne $Actual) {throw 'Apply replaced the current audio backend instead of deferring until construction.'}
+    AudioBackend-AssertControls $s $Actual $true
     $diff=Preferences-ConfigDiff $disk (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw)
     if($diff.Count -ne 1 -or $diff[0].path -cne '/Audio/Display/Skia/Enabled' -or $diff[0].after_value -ne $Enabled) {throw 'Audio backend Apply changed more than its single persisted boolean.'}
     AudioBackend-Case $Id $s @($playing.audio_playback,$s.audio_playback,$diff)
@@ -174,6 +199,7 @@ function Run-AudioBackend {
     $s=AudioBackend-Page
     if($s.fields.audio_skia.enabled -ne $result.skia_available -or !$s.fields.audio_skia.selected) {throw 'Skia restart checkbox must reflect saved selection and actual build capability.'}
     if($s.audio_backend.actual -cne $(if($result.skia_available){'Skia'}else{'Direct2D'})) {throw 'Constructed backend does not honor saved selection and build capability.'}
+    AudioBackend-AssertControls $s $(if($result.skia_available){'Skia'}else{'Direct2D'}) $result.skia_available
     $s=CommandsBar-Capture 'AudioBackendCapabilityBoundNativeCheckboxAndConfiguredStartup' 'audioSkiaEnabled'
     AudioBackend-Case 'AudioBackendCapabilityBoundNativeCheckboxAndConfiguredStartup' $s
     Click 'cancel';$null=Wait-State {param($s) !$s.open};$null=AudioBackend-Load
@@ -205,7 +231,9 @@ function Run-AudioBackend {
     $null=AudioBackend-NativeSpectrumNoOp 'disabled'
     $null=AudioBackend-Pixels 'AudioBackendFreshDisabledProcessRendersNativeWaveformWithoutSkiaRequests' 'Direct2D'
     $s=AudioBackend-Stage;$owner=AudioBackend-Owner $s;$disk=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw
-    $null=AudioBackend-Page;$null=AudioBackend-Set $true;Click 'cancel';$s=Wait-State {param($s) !$s.open}
+    $s=AudioBackend-Page;AudioBackend-AssertControls $s 'Direct2D' $true
+    $s=AudioBackend-Set $true;AudioBackend-AssertControls $s 'Direct2D' $true
+    Click 'cancel';$s=Wait-State {param($s) !$s.open}
     AudioBackend-Unchanged $s $owner;AudioBackend-Option $s $false -Disk
     if($s.audio_backend.actual -cne 'Direct2D' -or (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw) -cne $disk) {throw 'Pending enable Cancel changed native backend or disk.'}
     AudioBackend-Case 'AudioBackendPendingEnableCancelKeepsNativeBackendAndDisk' $s

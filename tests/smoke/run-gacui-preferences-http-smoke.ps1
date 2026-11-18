@@ -687,10 +687,14 @@ $initialAudioConfig | Add-Member -NotePropertyName App -NotePropertyValue ([pscu
 [IO.File]::WriteAllText((Join-Path $outputPath 'ui-language.txt'),$UiLanguage)
 [IO.File]::WriteAllText((Join-Path $outputPath 'ui-font-scale.txt'),$UiFontScale.ToString([Globalization.CultureInfo]::InvariantCulture))
 $initialAudioConfig.Audio | Add-Member -NotePropertyName 'Lock Scroll on Cursor' -NotePropertyValue $true -Force
-# Only Skia rendering scenarios opt in; other profiles retain the shared false default.
-if ($AudioDisplay -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or ($AudioOverlayFont -and !$AudioOverlayNative) -or ($AudioSeconds -and !$AudioSecondsNative)) {
+# Skia-specific scenarios start a configured Skia window when it is available.
+if ($AudioDisplay -or $SpectrumCache -or $AudioParameters -or $AudioColors -or $AudioColorsUnlisted -or ($AudioOverlayFont -and !$AudioOverlayNative) -or ($AudioSeconds -and !$AudioSecondsNative)) {
     if (!$initialAudioConfig.Audio.PSObject.Properties['Display']) { $initialAudioConfig.Audio | Add-Member -NotePropertyName Display -NotePropertyValue ([pscustomobject]@{}) }
     $initialAudioConfig.Audio.Display | Add-Member -NotePropertyName Skia -NotePropertyValue ([pscustomobject]@{Enabled=$true}) -Force
+}
+if ($Scenario -ceq 'preferences') {
+    # This profile starts in Direct2D. Global Restore must preserve these disabled fields.
+    $initialAudioConfig.Audio | Add-Member -NotePropertyName Renderer -NotePropertyValue ([pscustomobject]@{Spectrum=[pscustomobject]@{Quality=2;'Memory Max'=257}})
 }
 $initialAudioConfig | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
 Copy-Item -LiteralPath 'tests/smoke/fixtures/gacui/preferences-hotkeys.json.in' -Destination (Join-Path $outputPath 'profile/user/hotkey.json')
@@ -819,7 +823,8 @@ function Wait-State([scriptblock] $Predicate, [switch] $UseWorkerDeadline) {
         if ($published) {
             $state = (Read-SharedText $published.FullName) | ConvertFrom-Json
             $script:lastObservedState = $state
-            $script:spectrumCacheAvailable = [bool]$state.spectrum_cache_available
+            $script:skiaAudioAvailable = [bool]$state.spectrum_cache_available
+            $script:skiaAudioActive = [bool]$state.skia_audio_active
             $script:advancedBufferAvailable = [bool]$state.options.advanced_media.buffer_available
             $script:advancedFfmsAvailable = [bool]$state.options.advanced_provider.ffms_available
             $script:advancedLsmasAvailable = [bool]$state.options.advanced_provider.lsmas_available
@@ -1062,15 +1067,15 @@ function Disk-Defaults {
         $config.Video.'Scroll Action' -ne 0 -or $config.Video.'Ctrl Scroll Action' -ne 2 -or $config.Video.'Shift Scroll Action' -ne 4 -or
         $config.Video.'Default Zoom' -ne 7 -or $config.Path.Screenshot -cne '?video') { throw 'Immediate persisted media defaults differ from all 14 independent literals.' }
     if ($config.Video.Slider.'Show Keyframes' -ne $true) { throw 'Restore must persist the independent true slider keyframes default.' }
-    if ($script:spectrumCacheAvailable -and $config.Audio.Display.Skia.Enabled -cne $false) { throw 'Restore must persist the independent false Skia audio display default for the next window construction.' }
+    if ($script:skiaAudioAvailable -and $config.Audio.Display.Skia.Enabled -cne $false) { throw 'Restore must persist the independent false Skia audio display default for the next window construction.' }
     if ($config.Timing.'Default Duration' -ne 3000 -or $config.Audio.Lead.IN -ne 100 -or $config.Audio.Lead.OUT -ne 350 -or $config.Audio.Display.Draw.'Keyframes in Dialogue Mode' -ne $true) { throw 'Restore must persist all four literal timing and keyframe defaults.' }
-    if ($script:spectrumCacheAvailable -and ($config.Audio.Display.'Waveform Style' -ne 0 -or $config.Audio.Renderer.Spectrum.Quality -ne 1 -or $config.Audio.Renderer.Spectrum.'Input Format' -ne 0 -or $config.Audio.Renderer.Spectrum.'Computation Mode' -ne 0 -or $config.Audio.Renderer.Spectrum.'Mono Mix Mode' -ne 0 -or $config.Audio.Renderer.Spectrum.FreqCurve -ne 2)) { throw 'Restore must persist all six capability gated renderer defaults.' }
+    if ($script:skiaAudioActive -and ($config.Audio.Display.'Waveform Style' -ne 0 -or $config.Audio.Renderer.Spectrum.Quality -ne 1 -or $config.Audio.Renderer.Spectrum.'Input Format' -ne 0 -or $config.Audio.Renderer.Spectrum.'Computation Mode' -ne 0 -or $config.Audio.Renderer.Spectrum.'Mono Mix Mode' -ne 0 -or $config.Audio.Renderer.Spectrum.FreqCurve -ne 2)) { throw 'Restore must persist all six capability gated renderer defaults.' }
     if($config.Audio.'Plays When Stepping Video' -ne $false -or @($config.Audio.Play.Section.Before,$config.Audio.Play.Section.After,$config.Audio.Play.Section.Begin,$config.Audio.Play.Section.End) -join ',' -cne '500,500,500,500') {throw 'Restore must persist all five literal audio playback defaults.'}
     if ($config.App.Auto.Backup -ne $true -or $config.Path.Auto.Backup -cne '?user/autoback') { throw 'Restore must persist original backup true and ?user/autoback defaults.' }
     if ($config.App.Auto.'Reload External Changes' -ne $true) { throw 'Restore must persist the independent external-change default true.' }
     if ($config.App.Auto.'Save on Every Change' -ne $false) { throw 'Restore must persist the independent every-change default false.' }
     if ($config.App.Auto.Save -ne $true -or $config.App.Auto.'Save Every Seconds' -ne 60 -or $config.Path.Auto.Save -cne '?user/autosave') { throw 'Restore must persist original autosave true, 60 seconds and ?user/autosave defaults.' }
-    if ($script:spectrumCacheAvailable -and $config.Audio.Renderer.Spectrum.'Memory Max' -ne 128) { throw 'Supported spectrum cache Restore did not persist independent default 128 MB.' }
+    if ($script:skiaAudioActive -and $config.Audio.Renderer.Spectrum.'Memory Max' -ne 128) { throw 'Supported spectrum cache Restore did not persist independent default 128 MB.' }
     if ($config.Path.Automation.Base -cne '?data/automation/' -or
         $config.Path.Automation.Include -cne '?user/automation/include/|?data/automation/include/' -or
         $config.Path.Automation.Autoload -cne '?user/automation/autoload/|?data/automation/autoload/' -or
@@ -1152,8 +1157,13 @@ function Without-LiveOptions([string] $Raw,[switch] $EditorPalette) {
     $null=$config.Subtitle.'Edit Box'.Remove('Command Buttons')
     foreach ($key in @('Lock Scroll on Cursor','Line Boundaries Thickness','Inactive Lines Display Mode','Wheel Default to Zoom','Drag Timing','Start Drag Sensitivity','Drag Dead Zone')) { $null=$config.Audio.Remove($key) }
     $null=$config.Timing.Remove('Default Duration'); $null=$config.Audio.Lead.Remove('IN'); $null=$config.Audio.Lead.Remove('OUT'); $null=$config.Audio.Display.Draw.Remove('Keyframes in Dialogue Mode')
-    if ($script:spectrumCacheAvailable -and $config.Audio.Display.ContainsKey('Skia')) { $null=$config.Audio.Display.Skia.Remove('Enabled'); if (!$config.Audio.Display.Skia.Count) { $null=$config.Audio.Display.Remove('Skia') } }
-    if ($script:spectrumCacheAvailable) { $null=$config.Audio.Display.Remove('Waveform Style'); foreach($key in @('Quality','Input Format','Computation Mode','Mono Mix Mode','FreqCurve')) { $null=$config.Audio.Renderer.Spectrum.Remove($key) } }
+    if ($script:skiaAudioAvailable -and $config.Audio.Display.ContainsKey('Skia')) { $null=$config.Audio.Display.Skia.Remove('Enabled'); if (!$config.Audio.Display.Skia.Count) { $null=$config.Audio.Display.Remove('Skia') } }
+    foreach ($key in @('Play Cursor','Line boundary Start','Line boundary End','Line Boundary Inactive Line','Waveform')) { $null=$config.Colour.'Audio Display'.Remove($key) }
+    if ($script:skiaAudioActive) {
+        $null=$config.Audio.Display.Remove('Waveform Style')
+        $null=$config.Colour.'Audio Display'.Remove('Spectrum')
+        foreach ($key in @('Quality','Input Format','Computation Mode','Mono Mix Mode','FreqCurve','Memory Max')) { $null=$config.Audio.Renderer.Spectrum.Remove($key) }
+    }
     if ($config.Audio.ContainsKey('Karaoke')) { $null=$config.Audio.Karaoke.Remove('Font Face'); $null=$config.Audio.Karaoke.Remove('Font Size'); if (!$config.Audio.Karaoke.Count) {$null=$config.Audio.Remove('Karaoke')} }
     $null=$config.Audio.Remove('Plays When Stepping Video')
     foreach($key in @('Before','After','Begin','End')) {$null=$config.Audio.Play.Section.Remove($key)}
@@ -1168,7 +1178,6 @@ function Without-LiveOptions([string] $Raw,[switch] $EditorPalette) {
     $null=$config.App.Auto.Remove('Reload External Changes')
     $null=$config.App.Auto.Remove('Save on Every Change')
     $null=$config.App.Auto.Remove('Save'); $null=$config.App.Auto.Remove('Save Every Seconds'); $null=$config.Path.Auto.Remove('Save')
-    if ($script:spectrumCacheAvailable) { $null=$config.Audio.Renderer.Spectrum.Remove('Memory Max') }
     foreach ($key in @('Provider','Player')) { $null=$config.Audio.Remove($key) }
     $null=$config.Video.Remove('Provider')
     $null=$config.Video.Renderer.Remove('Backend')
@@ -1327,10 +1336,14 @@ function Check-Readonly($State) {
     }
     $editable += 144..156 | ForEach-Object {"previewValue$_"}
     if (@($State.previews | Where-Object name -ceq 'scriptResolutionAuto')[0].value -ceq 'false') { $editable += 'scriptResolutionWidthSpinner','scriptResolutionHeightSpinner' }
-    if ($State.spectrum_cache_available) { $editable += 'previewValue118','previewValue119','previewValue120','previewValue121','audioSpectrumScheme','audioWaveformScheme' }
+    $editable += 'previewValue118','previewValue119','previewValue120','previewValue121','audioWaveformScheme'
     $editable += 'audioDefaultDuration','audioLeadIn','audioLeadOut','audioDialogueKeyframes','audioSeconds','audioOverlayFontFace','audioOverlayFontSize','previewValue123'
     if ($State.spectrum_cache_available) { $editable += 'audioSkiaEnabled' }
-    if ($State.spectrum_cache_available) { $editable += 'spectrumCacheMemorySpinner','audioWaveformStyle','spectrumQuality','spectrumInputFormat','spectrumComputationMode'; if ($State.fields.audio_parameters.spectrumMonoMixMode.enabled) { $editable += 'spectrumMonoMixMode' }; if ($State.fields.audio_parameters.spectrumFreqCurve.enabled) { $editable += 'spectrumFreqCurve' } }
+    if ($State.skia_audio_active) {
+        $editable += 'spectrumCacheMemorySpinner','audioWaveformStyle','spectrumQuality','spectrumInputFormat','spectrumComputationMode','audioSpectrumScheme'
+        if ($State.fields.audio_parameters.spectrumMonoMixMode.enabled) { $editable += 'spectrumMonoMixMode' }
+        if ($State.fields.audio_parameters.spectrumFreqCurve.enabled) { $editable += 'spectrumFreqCurve' }
+    }
     foreach ($name in @('audioProvider','audioPlayer','videoProvider')) { if ($State.fields.advanced_media_choices.$name.items.Count -gt 0) { $editable += $name } }
     if ($State.options.advanced_media.buffer_available) { $editable += 'audioBufferLatency','audioBufferLength' }
     if ($State.options.advanced_provider.ffms_available) { $editable += 'ffmsAudioErrorHandling','ffmsAudioIndexAllTracks','ffmsAudioDownmix','ffmsLogLevel','ffmsVideoThreads','ffmsUnsafeSeeking' }
@@ -2831,10 +2844,10 @@ function Run-SpectrumCache {
     $null=Open-Preferences; $null=Select-Preview 'advanced' 12 'Advanced'
     $s=Select-Preview 'advancedAudio' 13 'Audio'
     Spectrum-Unchanged $s $baseline $events
-    if (!$s.spectrum_cache_available) {
+    if (!$s.skia_audio_active) {
         $s=Attempt-Readonly 'advancedAudio' 13 'Audio' 'Audio/Renderer/Spectrum/Memory Max'
         if ((Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $store -or $s.spectrum_cache_memory -ne 128) { throw 'Unsupported spectrum cache native input changed options/store.' }
-        $result.assertions += 'Unsupported build keeps actual spectrum cache preview disabled and processed native typing cannot persist it; exact 15-page/214-field inventory and document draft preserved'
+        $result.assertions += 'Direct2D keeps the spectrum cache field disabled and native typing preserves the stored value and document draft'
     } else {
         $s=Ensure-Target 'spectrumCacheMemory'
         if ($s.fields.spectrumCacheMemory -cne '128' -or !$s.fields.spectrumCacheValid -or $s.fields.spectrumCacheMinimum -ne 2 -or
@@ -2874,17 +2887,17 @@ function Run-SpectrumCache {
         Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
         $s=Wait-State {param($s) !$s.confirm -and $s.fields.spectrumCacheMemory -ceq '300'}
         if ($s.spectrum_cache_memory -ne 257 -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $applied) { throw 'Declining Restore changed spectrum cache draft/store.' }
-        $restoreScope=Without-LiveOptions $applied
+        $restoreScope=Without-LiveOptions $applied -EditorPalette
         Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
         $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.spectrum_cache_memory -eq 128 -and $s.fields.spectrumCacheMemory -ceq '128' -and !$s.fields.apply_enabled}
         $restored=Disk-Defaults
-        if ((Without-LiveOptions $restored) -cne $restoreScope) { throw 'Restore exceeded exact supported 48/49-key scope.' }
+        if ((Without-LiveOptions $restored -EditorPalette) -cne $restoreScope) { throw 'Restore changed configuration outside the editable scope.' }
         [IO.File]::WriteAllText((Join-Path $outputPath 'spectrum-cache-restored-config.json'),$restored)
         Spectrum-Unchanged $s $baseline $events
         Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $null=Open-Preferences
         $s=Ensure-Target 'spectrumCacheMemory'
         if ($s.spectrum_cache_memory -ne 128 -or $s.fields.spectrumCacheMemory -cne '128' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate spectrum cache defaults.' }
-        $result.assertions += 'Actual native Preferences NumericSpinner rejects invalid Unicode text/fraction/adjacent out-of-range values without rewriting or Apply; inclusive 2/1024 boundaries and one-MB up/down; Cancel discard, one-key 257 MB Apply/persistence/reopen; Restore No preserves draft and Yes immediately restores 128 with exact32key scope that later Cancel cannot undo; complete source ASS/history/selection/UTF16 caret and pending invalid metadata/timing preserved; UI/config oracle only, no renderer-memory claim'
+        $result.assertions += 'Actual native Preferences NumericSpinner rejects invalid Unicode text/fraction/adjacent out-of-range values without rewriting or Apply; inclusive 2/1024 boundaries and one-MB up/down; Cancel discard, one-key 257 MB Apply/persistence/reopen; Restore No preserves draft and Yes immediately restores 128 with the editable scope that later Cancel cannot undo; complete source ASS/history/selection/UTF16 caret and pending invalid metadata/timing preserved; UI/config oracle only, no renderer-memory claim'
     }
     $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Spectrum-Unchanged $s $baseline $events

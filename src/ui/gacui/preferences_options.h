@@ -131,6 +131,6 @@ std::array<char const *, 15> const& EditorColorKeys();
 std::string GacColorDefaultsConfig();
 void InitializeGridColorDefaults();
 PreferencesOptions ReadPreferencesOptions();
-void ResetPreferencesOptions();
+void ResetPreferencesOptions(bool uses_skia_audio = false);
 void WritePreferencesOptions(PreferencesOptions const& options);
 }

@@ -361,10 +361,10 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 						   std::shared_ptr<agi::FileDialogService> files, std::shared_ptr<agi::InteractionSink> interactions,
 						   std::function<void(std::exception_ptr)> report_error, GuiControl *container,
 						   std::shared_ptr<RowClipboard> clipboard, std::shared_ptr<agi::hotkey::Hotkey> hotkeys,
-						   std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, EditorMounts mounts)
+						   std::shared_ptr<agi::BackgroundRunnerFactory> background_runners, EditorMounts mounts, bool uses_skia_audio)
 	: window(window), container(container ? *container : window), document(document), loader(loader), files(std::move(files)),
 	  interactions(std::move(interactions)), clipboard(std::move(clipboard)), hotkeys(std::move(hotkeys)),
-	  background_runners(std::move(background_runners)), report_error(std::move(report_error)) {
+	  background_runners(std::move(background_runners)), report_error(std::move(report_error)), uses_skia_audio(uses_skia_audio) {
 	if (!this->hotkeys) {
 		if (!config::path || !config::opt)
 			throw std::logic_error(_("The editor needs runtime configuration or an injected hotkey map"));
@@ -4569,7 +4569,7 @@ void EditorWindow::ShowPreferences() {
 			if (!help.empty())
 				descriptions[name] = _(help);
 	if (!preferences_dialog) {
-		preferences_dialog = std::make_unique<PreferencesDialog>([this] { NotifyCommandChanged(); }, hotkeys);
+		preferences_dialog = std::make_unique<PreferencesDialog>(uses_skia_audio, [this] { NotifyCommandChanged(); }, hotkeys);
 		preferences_dialog->GetWindow()->WindowClosed.AttachLambda([this, weak = activation.GetLifetime()](GuiGraphicsComposition *, GuiEventArgs&) {
 			agi::ui::MainAsyncIfAlive(weak, [this] { NotifyCommandChanged(); });
 		});

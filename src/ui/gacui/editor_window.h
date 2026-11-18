@@ -579,6 +579,7 @@ class EditorWindow {
 	EditorStatusView status_panel;
 	std::unique_ptr<UiTimer> activity_timer;
 	std::function<std::string()> discord_status_provider;
+	bool const uses_skia_audio;
 
 	template <typename Event, typename Callback>
 	void Listen(Event& event, Callback callback) {
@@ -746,7 +747,7 @@ class EditorWindow {
 				 std::shared_ptr<RowClipboard> clipboard = {},
 				 std::shared_ptr<agi::hotkey::Hotkey> hotkeys = {},
 				 std::shared_ptr<agi::BackgroundRunnerFactory> background_runners = {},
-				 EditorMounts mounts = {});
+				 EditorMounts mounts = {}, bool uses_skia_audio = false);
 	~EditorWindow();
 	EditorWindow(EditorWindow const&) = delete;
 	EditorWindow& operator=(EditorWindow const&) = delete;

@@ -1589,6 +1589,7 @@ class Fixture final : public INativeControllerListener {
 			false
 #endif
 			   << R"(,"spectrum_cache_available":)" << spectrum_cache_available << R"(,"spectrum_cache_memory":)" << options.spectrum_cache_memory
+			   << R"(,"skia_audio_active":)" << workspace->Audio().UsesSkiaAudio()
 			   << R"(,"confirm":)" << static_cast<bool>(PreferencesDialogsPlugin::instance->dialogs.message) << R"(,"hotkey":)" << Json(hotkeys->GetHotkey("Default", "app/options")) << R"(,"owner_enabled":)" << owner.GetEnabled() << R"(,"loaded":)" << document.HasDocument()
 			   << R"(,"hidden_deferred_started":)" << observed.hidden_deferred_started
 			   << R"(,"hidden_deferred_destroying":)" << observed.hidden_deferred_destroying

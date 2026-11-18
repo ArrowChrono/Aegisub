@@ -144,11 +144,11 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.audio_lead_in = OPT_GET("Audio/Lead/IN")->GetInt();
 	result.audio_lead_out = OPT_GET("Audio/Lead/OUT")->GetInt();
 	result.audio_dialogue_keyframes = OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool();
-#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (std::size_t index = 0; index < audio_color_options.size(); ++index)
 		result.audio_colors[index] = OPT_GET(audio_color_options[index])->GetColor();
-	result.audio_spectrum_scheme = OPT_GET("Colour/Audio Display/Spectrum")->GetString();
 	result.audio_waveform_scheme = OPT_GET("Colour/Audio Display/Waveform")->GetString();
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	result.audio_spectrum_scheme = OPT_GET("Colour/Audio Display/Spectrum")->GetString();
 	result.audio_waveform_style = OPT_GET("Audio/Display/Waveform Style")->GetInt();
 	result.spectrum_quality = OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt();
 	result.spectrum_input_format = OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt();
@@ -258,7 +258,7 @@ PreferencesOptions ReadPreferencesOptions() {
 #endif
 	return result;
 }
-void ResetPreferencesOptions() {
+void ResetPreferencesOptions(bool uses_skia_audio) {
 	OPT_SET("Tool/Visual/Autohide")->Reset();
 	OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->Reset();
 	for (auto const *option : visual_color_options)
@@ -339,14 +339,14 @@ void ResetPreferencesOptions() {
 	OPT_SET("Audio/Lead/IN")->Reset();
 	OPT_SET("Audio/Lead/OUT")->Reset();
 	OPT_SET("Audio/Display/Draw/Keyframes in Dialogue Mode")->Reset();
-#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
-	OPT_SET("Audio/Display/Waveform Style")->Reset();
-	OPT_SET("Audio/Renderer/Spectrum/Quality")->Reset();
-	OPT_SET("Audio/Renderer/Spectrum/Input Format")->Reset();
-	OPT_SET("Audio/Renderer/Spectrum/Computation Mode")->Reset();
-	OPT_SET("Audio/Renderer/Spectrum/Mono Mix Mode")->Reset();
-	OPT_SET("Audio/Renderer/Spectrum/FreqCurve")->Reset();
-#endif
+	if (uses_skia_audio) {
+		OPT_SET("Audio/Display/Waveform Style")->Reset();
+		OPT_SET("Audio/Renderer/Spectrum/Quality")->Reset();
+		OPT_SET("Audio/Renderer/Spectrum/Input Format")->Reset();
+		OPT_SET("Audio/Renderer/Spectrum/Computation Mode")->Reset();
+		OPT_SET("Audio/Renderer/Spectrum/Mono Mix Mode")->Reset();
+		OPT_SET("Audio/Renderer/Spectrum/FreqCurve")->Reset();
+	}
 	OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->Reset();
 	OPT_SET("Subtitle/Edit Box/Command Buttons/Commands")->Reset();
 	for (auto const *option : default_style_catalog_options)
@@ -391,13 +391,13 @@ void ResetPreferencesOptions() {
 	for (auto const *option : editor_color_options)
 		OPT_SET(option)->Reset();
 	OPT_SET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->Reset();
-#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (auto const *option : audio_color_options)
 		OPT_SET(option)->Reset();
-	OPT_SET("Colour/Audio Display/Spectrum")->Reset();
 	OPT_SET("Colour/Audio Display/Waveform")->Reset();
-	OPT_SET("Audio/Renderer/Spectrum/Memory Max")->Reset();
-#endif
+	if (uses_skia_audio) {
+		OPT_SET("Colour/Audio Display/Spectrum")->Reset();
+		OPT_SET("Audio/Renderer/Spectrum/Memory Max")->Reset();
+	}
 	config::opt->Flush();
 }
 void WritePreferencesOptions(PreferencesOptions const& options) {
@@ -531,14 +531,14 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 		OPT_SET("Audio/Lead/OUT")->SetInt(options.audio_lead_out);
 	if (OPT_GET("Audio/Display/Draw/Keyframes in Dialogue Mode")->GetBool() != options.audio_dialogue_keyframes)
 		OPT_SET("Audio/Display/Draw/Keyframes in Dialogue Mode")->SetBool(options.audio_dialogue_keyframes);
-#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
 	for (std::size_t index = 0; index < audio_color_options.size(); ++index)
 		if (OPT_GET(audio_color_options[index])->GetColor() != options.audio_colors[index])
 			OPT_SET(audio_color_options[index])->SetColor(options.audio_colors[index]);
-	if (OPT_GET("Colour/Audio Display/Spectrum")->GetString() != options.audio_spectrum_scheme)
-		OPT_SET("Colour/Audio Display/Spectrum")->SetString(options.audio_spectrum_scheme);
 	if (OPT_GET("Colour/Audio Display/Waveform")->GetString() != options.audio_waveform_scheme)
 		OPT_SET("Colour/Audio Display/Waveform")->SetString(options.audio_waveform_scheme);
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	if (OPT_GET("Colour/Audio Display/Spectrum")->GetString() != options.audio_spectrum_scheme)
+		OPT_SET("Colour/Audio Display/Spectrum")->SetString(options.audio_spectrum_scheme);
 	if (OPT_GET("Audio/Display/Waveform Style")->GetInt() != options.audio_waveform_style)
 		OPT_SET("Audio/Display/Waveform Style")->SetInt(options.audio_waveform_style);
 	if (OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt() != options.spectrum_quality)

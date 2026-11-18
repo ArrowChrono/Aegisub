@@ -142,7 +142,7 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	if (!background_runners)
 		background_runners = CreateBackgroundRunnerFactory(window, timeline_activation.GetLifetime());
 	secondary_runners = background_runners;
-	editor = std::make_unique<EditorWindow>(window, document, loader, files, std::move(interactions), this->report_error, layout->GetEditorMount(), clipboard, std::move(hotkeys), background_runners, layout->GetEditorMounts());
+	editor = std::make_unique<EditorWindow>(window, document, loader, files, std::move(interactions), this->report_error, layout->GetEditorMount(), clipboard, std::move(hotkeys), background_runners, layout->GetEditorMounts(), audio->UsesSkiaAudio());
 	video->SetVisualEditCallbacks([this] { return editor->CanVisualEditInput() && !editor->CommandsBlocked(); },
 								  [this](bool selection_changed) { editor->RefreshAfterVideoAlignment(selection_changed); });
 	autosave = std::make_unique<PeriodicAutosave>(document, timers, [this](auto const& message) { editor->ShowAutosaveStatus(message); });

@@ -1,7 +1,7 @@
 # GacUI audio Colors preferences
 
-Preferences → Interface → Colors exposes only the six settings with existing
-Gac Skia audio consumers:
+Preferences → Interface → Colors exposes five settings for both audio renderers
+and one for an active Skia renderer:
 
 | Setting | Existing option | Default |
 | --- | --- | --- |
@@ -20,19 +20,19 @@ presented as an unsupported rendering capability.
 
 Scheme choices come from the existing `Audio/Colour Schemes` list. An unknown
 persisted scheme remains visible as stored text and survives unrelated Apply;
-it is not silently replaced with a listed choice. Defaults restore immediately
-through the shared configuration service. Builds without
-`AEGISUB_WITH_GACUI_SKIA_AUDIO` leave these controls disabled and do not write or
-reset their options.
+it is not silently replaced with a listed choice. The four marker colors and
+waveform scheme are editable in both Direct2D and Skia. The spectrum scheme is
+editable while the current audio window uses Skia. Confirmed Restore Defaults
+immediately resets the supported values and preserves the spectrum scheme
+while Direct2D is active.
 
 Apply uses existing audio renderer option subscriptions, without reopening the
 source or recreating the player. The inactive-boundary consumer introduced in
 `dd245b37a` lacked the corresponding subscription; adding that key to the same
 subscription set makes an already-open audio view refresh immediately too.
 
-Other Colors controls, including Grid, Syntax Highlighting and unsupported audio
-seconds/karaoke colors, remain outside this migration. No Visual Tools support
-is added.
+The seconds marker has a separate color control. Sound, timing and text
+options use their own preference groups.
 
 ## Verification boundary
 
@@ -98,9 +98,12 @@ was increased and no application fix for those intermittent failures is claimed.
 A successful later run is acceptance of that run, not proof of their root cause.
 
 
-## Current verification
+## Verification history
 
-The final application build and matching isolated fixture passed:
+The integrated G1 build passed the registered audio Colors and unlisted-scheme
+scenarios. Backend checks exercised Skia and Direct2D through restart, and the
+Skia-OFF build ran Direct2D. The original Skia Colors delivery also recorded
+these results.
 
 - Full generic Preferences workflow: 13 assertions, 87.688 seconds, unchanged
   110-second worker limit.
