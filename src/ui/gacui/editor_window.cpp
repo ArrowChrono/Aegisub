@@ -207,13 +207,6 @@ void BackupLoadedSubtitles(SubtitleDocument const& loaded) {
 	}
 }
 
-// The colour buttons defer the dialog a lone click reports for exactly as long as
-// the port pairs two presses into a double click.
-int ColorDoubleClickIntervalMs() {
-	auto const ms = static_cast<int>(::GetDoubleClickTime());
-	return ms > 0 ? ms : 400;
-}
-
 // wx names the command the pick runs in its armed hint, which also tells the user
 // that hovering magnifies. The host's magnifier answers to the same description.
 vl::WString ColorPickModeName(ColorSlot slot) {
@@ -256,6 +249,8 @@ enum class BodyTextState : std::uint8_t { Ready,
 										  PendingSurrogate,
 										  Invalid };
 
+// The SDK holds a high surrogate before publishing text. This value is only
+// exposed to derived classes in the pinned SDK.
 class NativeBodyInputState : public GuiDocumentCommonInterface {
 	public:
 	[[nodiscard]] static bool HasPendingScalar(GuiDocumentCommonInterface const& body) {
@@ -354,6 +349,13 @@ auto const& MainToolbarCommands() {
 	return toolbar_commands;
 }
 }
+
+struct EditorWindow::BodyAnalysis {
+	AssBodyAnalysis ass;
+	AssFile const *source = nullptr;
+	int line_id = 0;
+	std::optional<std::vector<subtitle_edit_ops::ColorSpan>> colors;
+};
 
 EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, SubtitleLoader& loader,
 						   std::shared_ptr<agi::FileDialogService> files, std::shared_ptr<agi::InteractionSink> interactions,
@@ -819,7 +821,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		});
 	mounts.additional_text_editors.push_back(editor);
 	for (auto *text_editor : mounts.additional_text_editors) {
-		Listen(text_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { NotifyCommandChanged(); });
+		if (text_editor != editor)
+			Listen(text_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { NotifyCommandChanged(); });
 		auto *events = text_editor->GetFocusableComposition()->GetEventReceiver();
 		Listen(events->gotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { NotifyCommandChanged(); });
 		Listen(events->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -862,9 +865,23 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			field_range = std::nullopt;
 		UpdateDraft();
 	};
-	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { UpdateBody(); }); });
+	Listen(editor->TextChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+		body_projection_dirty = true;
+		QueueBodyColorSwatches();
+		RunAction([this] { UpdateBody(); });
+		if (!updating_editor)
+			QueueBodyProjectionUpdate();
+	});
 	Listen(editor->GetFocusableComposition()->GetEventReceiver()->charInput,
-		   [this](GuiGraphicsComposition *, GuiCharEventArgs&) { RunAction([this] { RefreshState(false); }); });
+		   [this](GuiGraphicsComposition *, GuiCharEventArgs&) {
+			   // The SDK can hold a high surrogate without raising TextChanged.
+			   if (!updating_editor && (body_input_incomplete || NativeBodyInputState::HasPendingScalar(*editor)) &&
+				   body_input_incomplete != (InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)) {
+				   QueueBodyCalltipUpdate();
+				   QueueBodyColorSwatches();
+				   RunAction([this] { RefreshState(false); });
+			   }
+		   });
 	Listen(editor->GetFocusableComposition()->GetEventReceiver()->gotFocus,
 		   [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
 	Listen(editor->GetFocusableComposition()->GetEventReceiver()->lostFocus,
@@ -874,7 +891,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   body_double_click_selection.reset();
 			   RunAction([this] { RefreshState(false); });
 		   });
-	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { HideBodyCalltip(); QueueBodySpellingFocusCheck(); body_double_click_selection.reset(); body_color_armed.reset(); });
+	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { HideBodyCalltip(); QueueBodySpellingFocusCheck(); body_double_click_selection.reset(); ++body_color_interaction; body_color_armed.reset(); });
 	Listen(window.WindowGotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
 	Listen(window.BoundsChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); QueueBodyColorSwatches(); });
 	Listen(editor->VisibleChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyColorSwatches(); });
@@ -925,21 +942,27 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		   });
 	Listen(editor->SelectionChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		QueueBodyCalltipUpdate();
-		if (!updating_editor && !this->loader.IsLoading() && InspectBodyInput(*editor, editor->GetText()) == BodyTextState::Ready) {
+		if (!updating_editor && !this->loader.IsLoading() && !NativeBodyInputState::HasPendingScalar(*editor)) {
+			if (!CurrentBodyAnalysis())
+				return;
 			auto const selection = CaptureTextSelection();
 			if (selection.insertion_point != before_selection.insertion_point ||
-				selection.selection_start != before_selection.selection_start || selection.selection_end != before_selection.selection_end)
+				selection.selection_start != before_selection.selection_start || selection.selection_end != before_selection.selection_end) {
 				this->document.EndTextEdit();
+				++body_color_interaction;
+				body_color_armed.reset();
+			}
 			before_selection = selection;
 			this->document.SetTextSelection(before_selection);
-			RefreshBodySyntax();
+			body_analysis->ass.UpdateBrackets(*editor);
 		}
 	});
 	// GacUI records a local step after TextChanged. Clear it after PushStep's
 	// notification instead; ClearUndoRedo itself does not raise this event.
 	Listen(editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		editor->ClearUndoRedo();
-		RefreshBodySyntax();
+		if (!updating_editor && body_projection_dirty)
+			RefreshBodySyntax();
 	});
 	Listen(start_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { start_editor->ClearUndoRedo(); });
 	Listen(end_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { end_editor->ClearUndoRedo(); });
@@ -977,6 +1000,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		body_thesaurus = std::make_unique<Thesaurus>();
 		body_thesaurus_connection = body_thesaurus->AddStateChangedListener([this] { HideBodySpellingMenu(); });
 	}
+	RefreshStyleChoices();
+	RefreshMetadataChoices();
 	LoadEditor();
 	RefreshState();
 	ApplyEditorFont();
@@ -984,7 +1009,27 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	// A pick writes into the row it was armed against, so a commit, a row change or
 	// an undo while it waits ends the wait instead of tagging wherever the caret has
 	// since wandered. wx invalidates its session through the same signals.
-	document_connections.emplace_back(document.AddContentChangedListener([this] {
+	document_connections.emplace_back(document.AddCommitDetailsListener([this](AssFileCommitDetails const& commit) {
+		auto const flags = commit.type;
+		constexpr int choice_changes = AssFile::COMMIT_ORDER | AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_META;
+		constexpr int known_changes = choice_changes | AssFile::COMMIT_DIAG_TEXT | AssFile::COMMIT_DIAG_TIME |
+		                              AssFile::COMMIT_STYLES | AssFile::COMMIT_SCRIPTINFO | AssFile::COMMIT_ATTACHMENT | AssFile::COMMIT_EXTRADATA;
+		bool const reset = flags == AssFile::COMMIT_NEW || (flags & ~known_changes) != 0;
+		if (reset) {
+			body_analysis.reset();
+			body_projection_dirty = true;
+			QueueBodyProjectionUpdate();
+		}
+		if (reset || (flags & AssFile::COMMIT_STYLES))
+			RefreshStyleChoices();
+		if (reset || (flags & choice_changes))
+			RefreshMetadataChoices();
+		if (reset || (flags & (AssFile::COMMIT_DIAG_META | AssFile::COMMIT_STYLES)))
+			RefreshStyleMetadata();
+		if (CurrentBodyAnalysis())
+			body_spelling_state.revision = this->document.Revision();
+		else
+			QueueBodyProjectionUpdate();
 		QueueBodyCalltipUpdate();
 		QueueBodyColorSwatches();
 		HideBodySpellingMenu();
@@ -992,10 +1037,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		if (shift_times_dialog && shift_times_dialog->IsOpen())
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 		CancelVideoColorPick();
-		RefreshStyleMetadata();
-		RefreshMetadataChoices();
-		RefreshHistoryState();
-		NotifyCommandChanged();
+		// Native edits refresh after the draft and grid agree with the commit.
+		if (!native_edit_in_progress) {
+			RefreshHistoryState();
+			NotifyCommandChanged();
+		}
 	}));
 	document_connections.emplace_back(document.AddFileSavedListener([this] { QueueBodySpellingUpdate(); QueueBodyColorSwatches(); }));
 	document_connections.emplace_back(document.AddSelectedSetChangedListener([this] {
@@ -1005,6 +1051,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			shift_times_dialog->UpdateContext(!this->document.SelectedRows().empty(), TimingFramerate());
 	}));
 	document_connections.emplace_back(document.AddActiveLineChangedListener([this] {
+		QueueBodyProjectionUpdate();
 		QueueBodyColorSwatches();
 		HideBodyCalltip();
 		HideBodySpellingMenu();
@@ -1087,9 +1134,48 @@ void EditorWindow::ApplyEditorFont() {
 	QueueBodyColorSwatches();
 }
 
-void EditorWindow::RefreshBodySyntax() {
-	if (!config::opt || InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)
+EditorWindow::BodyAnalysis const *EditorWindow::CurrentBodyAnalysis() const {
+	auto const *line = document.ActiveLine();
+	if (body_projection_dirty || !body_analysis || body_analysis->source != document.ReadOnlyFile() ||
+		body_analysis->line_id != (line ? line->Id : 0) || body_analysis->ass.Text() != document.ActiveText())
+		return nullptr;
+	return body_analysis.get();
+}
+
+void EditorWindow::QueueBodyProjectionUpdate() {
+	if (!activation.IsActive() || std::exchange(body_projection_update_queued, true))
 		return;
+	// SetDocument raises TextChanged without recording a native undo step.
+	// Normal typing can project sooner, from the UndoRedoChanged handler.
+	agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
+		body_projection_update_queued = false;
+		if (!CurrentBodyAnalysis())
+			RunAction([this] { RefreshBodySyntax(); });
+	});
+}
+
+void EditorWindow::RefreshBodySyntax() {
+	if (NativeBodyInputState::HasPendingScalar(*editor))
+		return;
+	if (!CurrentBodyAnalysis()) {
+		if (InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready)
+			return;
+		auto const *line = document.ActiveLine();
+		auto const line_id = line ? line->Id : 0;
+		auto const *source = document.ReadOnlyFile();
+		if (!body_analysis || body_analysis->source != source || body_analysis->line_id != line_id ||
+			body_analysis->ass.Text() != document.ActiveText())
+			body_analysis = std::make_unique<BodyAnalysis>();
+		body_projection_dirty = true;
+		if (!body_analysis->ass.Read(*editor, &document.ActiveText()))
+			return;
+		body_analysis->source = source;
+		body_analysis->line_id = line_id;
+		body_projection_dirty = false;
+	}
+	if (!config::opt)
+		return;
+
 	auto const syntax_enabled = OPT_GET("Subtitle/Highlight/Syntax")->GetBool();
 	auto const normal = OPT_GET("Colour/Subtitle/Syntax/Normal")->GetColor();
 	AssSyntaxPalette palette;
@@ -1115,25 +1201,29 @@ void EditorWindow::RefreshBodySyntax() {
 	control_template->SetOwnedElement(body_background);
 	control_template->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
 	document_element->SetCaretColor(palette[agi::ass::SyntaxStyle::NORMAL]);
-	body_spelling_state = {
+	BodySpellingState spelling{
 		.provider_present = static_cast<bool>(body_spellchecker),
 		.enabled = !OPT_GET("Tool/Spell Checker/Language")->GetString().empty(),
 		.available = body_spellchecker && body_spellchecker->IsAvailable(),
 		.syntax_enabled = syntax_enabled,
 		.language = OPT_GET("Tool/Spell Checker/Language")->GetString(),
-		.source_text = document.ActiveText(),
+		.source_text = body_analysis->ass.Text(),
 		.checker = body_spellchecker.get(),
-		.source = document.ReadOnlyFile(),
+		.source = body_analysis->source,
 		.revision = document.Revision(),
-		.line_id = document.ActiveLine() ? document.ActiveLine()->Id : 0};
-	auto *checker = body_spelling_state.enabled && body_spelling_state.available && body_spelling_state.syntax_enabled && !body_spelling_update_queued
-						? body_spellchecker.get()
-						: nullptr;
-	for (auto const& range : ApplyAssSyntaxStyle(*editor, palette, syntax_enabled && OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool(), checker, emphasis)) {
-		auto const start = TextOffsetOf(body_spelling_state.source_text, static_cast<int>(range.start));
-		auto const end = TextOffsetOf(body_spelling_state.source_text, static_cast<int>(range.start + range.length));
-		body_spelling_state.misspellings.push_back({.start_byte = range.start, .length_byte = range.length, .start_utf16 = start, .end_utf16 = end, .start_caret = BodyCaretPosition(start), .end_caret = BodyCaretPosition(end)});
+		.line_id = body_analysis->line_id};
+	auto *checker = spelling.enabled && spelling.available && syntax_enabled && !body_spelling_update_queued
+		? body_spellchecker.get() : nullptr;
+	auto& ass = body_analysis->ass;
+	ass.UpdateDiagnostics(checker);
+	ass.Project(*editor, palette, syntax_enabled && OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool(), emphasis);
+	for (auto const& range : ass.Misspellings()) {
+		auto const start = TextOffsetOf(spelling.source_text, static_cast<int>(range.start));
+		auto const end = TextOffsetOf(spelling.source_text, static_cast<int>(range.start + range.length));
+		spelling.misspellings.push_back({.start_byte = range.start, .length_byte = range.length, .start_utf16 = start,
+			.end_utf16 = end, .start_caret = ass.CaretPosition(start), .end_caret = ass.CaretPosition(end)});
 	}
+	body_spelling_state = std::move(spelling);
 	QueueBodyCalltipUpdate();
 	QueueBodyColorSwatches();
 }
@@ -1145,6 +1235,8 @@ void EditorWindow::QueueBodySpellingUpdate() {
 	body_spelling_update_queued = true;
 	agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
 		body_spelling_update_queued = false;
+		if (body_analysis)
+			body_analysis->ass.InvalidateDiagnostics();
 		RunAction([this] { RefreshBodySyntax(); });
 	});
 }
@@ -1247,9 +1339,12 @@ bool EditorWindow::ShowBodySpellingMenu(TextPos caret, Point anchor, bool keyboa
 		HideBodySpellingMenu();
 		return true;
 	}
-	auto const& text = document.ActiveText();
-	auto const position = static_cast<std::size_t>(ByteOffsetOf(text, BodyBookmarkOffset(caret)));
-	auto tokens = agi::ass::TokenizeDialogueBody(text);
+	auto const *analysis = CurrentBodyAnalysis();
+	if (!analysis)
+		return false;
+	auto const& text = analysis->ass.Text();
+	auto const position = static_cast<std::size_t>(ByteOffsetOf(text, analysis->ass.BookmarkOffset(caret)));
+	auto tokens = analysis->ass.Tokens();
 	agi::ass::SplitWords(text, tokens);
 	std::size_t start = 0;
 	std::size_t length = 0;
@@ -1435,12 +1530,16 @@ void EditorWindow::RefreshBodyCalltip() {
 		HideBodyCalltip();
 		return;
 	}
-	auto const text = SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText()));
+	auto const *analysis = CurrentBodyAnalysis();
+	if (!analysis) {
+		HideBodyCalltip();
+		return;
+	}
+	auto const& text = analysis->ass.Text();
 	auto const caret = editor->GetCaretEnd();
-	auto const caret_utf16 = BodyBookmarkOffset(caret);
+	auto const caret_utf16 = analysis->ass.BookmarkOffset(caret);
 	auto const caret_byte = ByteOffsetOf(text, caret_utf16);
-	auto const tokens = agi::ass::TokenizeDialogueBody(text);
-	auto const tip = agi::GetCalltip(tokens, text, static_cast<std::size_t>(caret_byte));
+	auto const tip = agi::GetCalltip(analysis->ass.Tokens(), text, static_cast<std::size_t>(caret_byte));
 	if (!tip.text) {
 		HideBodyCalltip();
 		return;
@@ -1516,6 +1615,7 @@ void EditorWindow::RefreshBodyCalltip() {
 
 void EditorWindow::ClearBodyColorSwatches() {
 	++body_color_generation;
+	++body_color_interaction;
 	body_color_armed.reset();
 	body_color_state = {};
 	body_color_compositions.clear();
@@ -1525,6 +1625,7 @@ void EditorWindow::ClearBodyColorSwatches() {
 
 void EditorWindow::QueueBodyColorSwatches() {
 	if (!activation.IsActive()) return;
+	++body_color_interaction;
 	body_color_armed.reset();
 	body_color_state.layout_ready = false;
 	if (std::exchange(body_color_update_queued, true)) return;
@@ -1552,59 +1653,56 @@ bool EditorWindow::IsBodyColorTargetCurrent(std::uint64_t generation) const {
 }
 
 void EditorWindow::RefreshBodyColorSwatches() {
-	ClearBodyColorSwatches();
-	if (!config::GetBoolOptionOrDefault("Subtitle/Highlight/Color Swatches", true) || loader.IsLoading() || !document.ActiveLine() ||
-		InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready || !editor->GetBoundsComposition()->GetEventuallyVisible())
+	auto const *analysis = CurrentBodyAnalysis();
+	auto *native = window.GetNativeWindow();
+	if (!analysis || !native || !document.ActiveLine() || loader.IsLoading() || NativeBodyInputState::HasPendingScalar(*editor) ||
+		!config::GetBoolOptionOrDefault("Subtitle/Highlight/Color Swatches", true) || !editor->GetBoundsComposition()->GetEventuallyVisible()) {
+		ClearBodyColorSwatches();
 		return;
-	auto const text = SubtitleDocument::NormalizeBodyText(ToUtf8(editor->GetText()));
-	// A model edit can precede the native draft rebind. That is an unavailable
-	// projection, not permission to publish old geometry against the new source.
-	if (text != document.ActiveText())
-		return;
+	}
 
-	// This layer is a sibling of the stock template, not a document run. Its
-	// minimum stays zero even when a swatch is at the viewport's right edge.
-	std::unique_ptr<GuiBoundsComposition, decltype(&SafeDeleteComposition)> layer(new GuiBoundsComposition, SafeDeleteComposition);
-	layer->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-	layer->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	layer->SetTransparentToMouse(true);
+	auto const& ass = analysis->ass;
+	auto const& text = ass.Text();
+	if (!body_analysis->colors)
+		body_analysis->colors = subtitle_edit_ops::FindColorSpans(text, ass.Tokens());
 	auto *parent = editor->GetBoundsComposition();
-	if (!parent->AddChild(layer.get()))
-		throw std::logic_error("Could not attach the body colour layer");
-	auto detach = agi::make_scope_exit([&] {
-		if (layer) parent->RemoveChild(layer.get());
-	});
-	window.GetBoundsComposition()->ForceCalculateSizeImmediately();
+	// An aligned overlay fills the editor's cached client area. Verify the
+	// actual allocation after layout before using it for input.
+	auto const layer_bounds = parent->GetGlobalBounds();
 	auto *document_composition = BodyDocumentComposition();
 	auto const document_bounds = document_composition->GetGlobalBounds();
-	auto const layer_bounds = layer->GetGlobalBounds();
+	auto const native_size = native->GetClientSize();
 	auto clip = layer_bounds;
 	for (auto *ancestor = document_composition; ancestor; ancestor = ancestor->GetParent()) {
-		if (!ancestor->GetVisible()) return;
+		if (!ancestor->GetVisible()) {
+			ClearBodyColorSwatches();
+			return;
+		}
 		auto const bounds = ancestor->GetGlobalBounds();
 		clip = Rect(std::max(clip.x1, bounds.x1), std::max(clip.y1, bounds.y1), std::min(clip.x2, bounds.x2), std::min(clip.y2, bounds.y2));
 	}
-	if (clip.Width() <= 0 || clip.Height() <= 0) return;
+	if (clip.Width() <= 0 || clip.Height() <= 0) {
+		ClearBodyColorSwatches();
+		return;
+	}
 
 	BodyColorState state{
 		.enabled = true,
 		.source_text = text,
 		.revision = document.Revision(),
-		.source = document.ReadOnlyFile(),
-		.line_id = document.ActiveLine()->Id};
-	std::vector<GuiBoundsComposition *> compositions;
-	auto const generation = body_color_generation;
-	auto const editable = config::GetBoolOptionOrDefault("Subtitle/Highlight/Color Swatches Click to Edit", false);
-	auto const tokens = agi::ass::TokenizeDialogueBody(text);
-	for (auto const& span : subtitle_edit_ops::FindColorSpans(text, tokens)) {
-		if (span.is_alpha || span.nested) continue;
+		.source = analysis->source,
+		.line_id = analysis->line_id};
+	for (auto const& span : *body_analysis->colors) {
+		if (span.is_alpha || span.nested)
+			continue;
 		if (span.slot < 1 || span.slot > 4)
 			throw std::logic_error("Invalid RGB colour slot");
 		auto const [start_byte, length_byte] = subtitle_edit_ops::GetColorValueBounds(text, span);
-		if (!length_byte) continue;
+		if (!length_byte)
+			continue;
 		auto const start = TextOffsetOf(text, start_byte), end = TextOffsetOf(text, start_byte + length_byte);
-		auto const first = editor->GetCaretBounds(BodyCaretPosition(start), false);
-		auto const last = editor->GetCaretBounds(BodyCaretPosition(end), true);
+		auto const first = editor->GetCaretBounds(ass.CaretPosition(start), false);
+		auto const last = editor->GetCaretBounds(ass.CaretPosition(end), true);
 		std::vector<Rect> pieces;
 		auto append_piece = [&](Rect const& begin, Rect const& finish) {
 			if (begin.Height() <= 0 || finish.Height() <= 0)
@@ -1622,66 +1720,109 @@ void EditorWindow::RefreshBodyColorSwatches() {
 		else {
 			// Hex digits are ASCII, but a single tag can cross soft-wrapped lines.
 			for (int position = start; position < end; ++position)
-				append_piece(editor->GetCaretBounds(BodyCaretPosition(position), false), editor->GetCaretBounds(BodyCaretPosition(position + 1), true));
+				append_piece(editor->GetCaretBounds(ass.CaretPosition(position), false), editor->GetCaretBounds(ass.CaretPosition(position + 1), true));
 		}
 		for (auto const& piece : pieces) {
 			Rect area(std::max(clip.x1, piece.x1 + document_bounds.x1),
 					  std::max(clip.y1, piece.y2 + document_bounds.y1 - std::min<vl::vint>(4, piece.Height())),
 					  std::min(clip.x2, piece.x2 + document_bounds.x1), std::min(clip.y2, piece.y2 + document_bounds.y1));
-			if (area.Width() <= 2 || area.Height() < 3) continue;
-			auto composition = std::make_unique<GuiBoundsComposition>();
-			composition->SetExpectedBounds(Rect(area.x1 - layer_bounds.x1, area.y1 - layer_bounds.y1, area.x2 - layer_bounds.x1, area.y2 - layer_bounds.y1));
-			auto fill = vl::Ptr<elements::GuiSolidBackgroundElement>(elements::GuiSolidBackgroundElement::Create());
-			auto const rgb = span.rgb();
-			fill->SetColor(Color(rgb.r, rgb.g, rgb.b));
-			composition->SetOwnedElement(fill);
-			composition->SetTransparentToMouse(!editable);
-			auto const index = state.swatches.size();
-			auto *receiver = composition->GetEventReceiver();
-			receiver->mouseDown.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
-				if (weak.expired() || args.handled || args.button != NativeMouseButton::Left || args.ctrl || args.alt || args.shift || args.osSuper || !IsBodyColorTargetCurrent(generation)) return;
-				body_color_armed = index;
-				args.handled = true;
-			});
-			receiver->mouseMove.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
-				if (!weak.expired() && generation == body_color_generation && body_color_armed == index) args.handled = true;
-			});
-			receiver->mouseLeave.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *, GuiEventArgs&) {
-				if (!weak.expired() && generation == body_color_generation && body_color_armed == index) body_color_armed.reset();
-			});
-			receiver->mouseDoubleClick.AttachLambda([this, weak = activation.GetLifetime(), generation](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
-				if (!weak.expired() && args.button == NativeMouseButton::Left && IsBodyColorTargetCurrent(generation)) args.handled = true;
-			});
-			receiver->mouseUp.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *sender, GuiMouseEventArgs& args) {
-				if (weak.expired() || generation != body_color_generation || args.button != NativeMouseButton::Left || body_color_armed != index) return;
-				body_color_armed.reset();
-				args.handled = true;
-				auto const bounds = sender->GetCachedBounds();
-				if (args.ctrl || args.alt || args.shift || args.osSuper || args.x < 0 || args.y < 0 || args.x >= bounds.Width() || args.y >= bounds.Height() || !IsBodyColorTargetCurrent(generation)) return;
-				// Showing a modal window must not change capture while the host is
-				// still retiring this MouseUp. Recheck the immutable target afterward.
-				agi::ui::MainAsyncIfAlive(weak, [this, generation, index] {
-					if (!IsBodyColorTargetCurrent(generation)) return;
-					auto const& target = body_color_state.swatches.at(index);
-					RunAction([&] { PickColor(static_cast<ColorSlot>(target.slot - 1), target.target_utf16); });
-				});
-			});
-			if (!layer->AddChild(composition.get()))
-				throw std::logic_error("Could not attach an RGB colour swatch");
-			compositions.push_back(composition.release());
-			state.swatches.push_back({.start_byte = start_byte, .length_byte = length_byte, .slot = span.slot, .target_utf16 = start, .color = rgb, .bounds = area});
+			if (area.Width() <= 2 || area.Height() < 3)
+				continue;
+			auto const native_first = native->Convert(area.LeftTop());
+			auto const native_last = native->Convert(area.RightBottom());
+			if (native_first.x.value < 0 || native_first.y.value < 0 || native_last.x.value > native_size.x.value || native_last.y.value > native_size.y.value)
+				continue;
+			state.swatches.push_back({.start_byte = start_byte, .length_byte = length_byte, .slot = span.slot,
+				.target_utf16 = start, .color = span.rgb(), .bounds = area});
 		}
 	}
-	window.GetBoundsComposition()->ForceCalculateSizeImmediately();
-	if (document_composition->GetGlobalBounds() != document_bounds || layer->GetGlobalBounds() != layer_bounds)
-		throw std::logic_error("Colour overlays changed the document allocation");
+
+	auto const editable = config::GetBoolOptionOrDefault("Subtitle/Highlight/Color Swatches Click to Edit", false);
+	bool reuse_layer = body_color_layer && body_color_layer->GetGlobalBounds() == layer_bounds &&
+		state.swatches == body_color_state.swatches && editable == body_color_editable;
+	for (std::size_t i = 0; reuse_layer && i < state.swatches.size(); ++i)
+		reuse_layer = body_color_compositions[i]->GetGlobalBounds() == state.swatches[i].bounds;
+	if (!reuse_layer && (body_color_layer || !state.swatches.empty()))
+		RebuildBodyColorLayer(layer_bounds, state.swatches, editable);
+	if (window.GetNativeWindow() != native || native->GetClientSize() != native_size ||
+		document_composition->GetGlobalBounds() != document_bounds)
+		throw std::logic_error("Colour overlays changed the native document allocation");
+	state.layout_ready = true;
+	body_color_state = std::move(state);
+}
+
+void EditorWindow::RebuildBodyColorLayer(Rect const& layer_bounds, std::vector<BodyColorSwatch> const& swatches, bool editable) {
+	ClearBodyColorSwatches();
+	if (swatches.empty())
+		return;
+	// This sibling of the stock template has zero minimum size. Local layout
+	// uses the already-rendered editor allocation and cannot move its viewport.
+	std::unique_ptr<GuiBoundsComposition, decltype(&SafeDeleteComposition)> layer(new GuiBoundsComposition, SafeDeleteComposition);
+	layer->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
+	layer->SetAlignmentToParent(Margin(0, 0, 0, 0));
+	layer->SetTransparentToMouse(true);
+	auto *parent = editor->GetBoundsComposition();
+	if (!parent->AddChild(layer.get()))
+		throw std::logic_error("Could not attach the body colour layer");
+	auto detach = agi::make_scope_exit([&] {
+		if (layer) parent->RemoveChild(layer.get());
+	});
+	std::vector<GuiBoundsComposition *> compositions;
+	compositions.reserve(swatches.size());
+	auto const generation = body_color_generation;
+	for (std::size_t index = 0; index < swatches.size(); ++index) {
+		auto const& swatch = swatches[index];
+		auto const& area = swatch.bounds;
+		auto composition = std::make_unique<GuiBoundsComposition>();
+		composition->SetExpectedBounds(Rect(area.x1 - layer_bounds.x1, area.y1 - layer_bounds.y1, area.x2 - layer_bounds.x1, area.y2 - layer_bounds.y1));
+		auto fill = vl::Ptr<elements::GuiSolidBackgroundElement>(elements::GuiSolidBackgroundElement::Create());
+		auto const& rgb = swatch.color;
+		fill->SetColor(Color(rgb.r, rgb.g, rgb.b));
+		composition->SetOwnedElement(fill);
+		composition->SetTransparentToMouse(!editable);
+		auto *receiver = composition->GetEventReceiver();
+		receiver->mouseDown.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+			if (weak.expired() || args.handled || args.button != NativeMouseButton::Left || args.ctrl || args.alt || args.shift || args.osSuper || !IsBodyColorTargetCurrent(generation)) return;
+			body_color_armed = index;
+			args.handled = true;
+		});
+		receiver->mouseMove.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+			if (!weak.expired() && generation == body_color_generation && body_color_armed == index) args.handled = true;
+		});
+		receiver->mouseLeave.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *, GuiEventArgs&) {
+			if (!weak.expired() && generation == body_color_generation && body_color_armed == index) body_color_armed.reset();
+		});
+		receiver->mouseDoubleClick.AttachLambda([this, weak = activation.GetLifetime(), generation](GuiGraphicsComposition *, GuiMouseEventArgs& args) {
+			if (!weak.expired() && args.button == NativeMouseButton::Left && IsBodyColorTargetCurrent(generation)) args.handled = true;
+		});
+		receiver->mouseUp.AttachLambda([this, weak = activation.GetLifetime(), generation, index](GuiGraphicsComposition *sender, GuiMouseEventArgs& args) {
+			if (weak.expired() || generation != body_color_generation || args.button != NativeMouseButton::Left || body_color_armed != index) return;
+			body_color_armed.reset();
+			args.handled = true;
+			auto const bounds = sender->GetCachedBounds();
+			if (args.ctrl || args.alt || args.shift || args.osSuper || args.x < 0 || args.y < 0 || args.x >= bounds.Width() || args.y >= bounds.Height() || !IsBodyColorTargetCurrent(generation)) return;
+			// Showing a modal window must not change capture while the host is
+			// still retiring this MouseUp. Recheck the immutable target afterward.
+			auto const interaction = body_color_interaction;
+			agi::ui::MainAsyncIfAlive(weak, [this, generation, index, interaction] {
+				if (body_color_interaction != interaction || !IsBodyColorTargetCurrent(generation)) return;
+				auto const& target = body_color_state.swatches.at(index);
+				RunAction([&] { PickColor(static_cast<ColorSlot>(target.slot - 1), target.target_utf16); });
+			});
+		});
+		if (!layer->AddChild(composition.get()))
+			throw std::logic_error("Could not attach an RGB colour swatch");
+		compositions.push_back(composition.release());
+	}
+	layer->ForceCalculateSizeImmediately();
+	if (layer->GetGlobalBounds() != layer_bounds)
+		throw std::logic_error("Colour layer allocation differs from its editor viewport");
 	for (std::size_t index = 0; index < compositions.size(); ++index)
-		if (compositions[index]->GetGlobalBounds() != state.swatches[index].bounds)
+		if (compositions[index]->GetGlobalBounds() != swatches[index].bounds)
 			throw std::logic_error("Colour swatch allocation differs from its live caret range");
 	body_color_layer = layer.release();
 	body_color_compositions = std::move(compositions);
-	state.layout_ready = true;
-	body_color_state = std::move(state);
+	body_color_editable = editable;
 }
 
 BodyColorState EditorWindow::GetBodyColorState() const {
@@ -1723,7 +1864,8 @@ GuiGraphicsComposition *EditorWindow::BodyDocumentComposition() const {
 bool EditorWindow::CanUseBodySemantics() const {
 	return !CommandsBlocked() && !updating_editor && !loader.IsLoading() && document.ActiveLine() &&
 		   editor->GetVisuallyEnabled() && editor->GetEditMode() != GuiDocumentEditMode::ViewOnly &&
-		   InspectBodyInput(*editor, editor->GetText()) == BodyTextState::Ready;
+		   (CurrentBodyAnalysis() ? !NativeBodyInputState::HasPendingScalar(*editor)
+								  : InspectBodyInput(*editor, editor->GetText()) == BodyTextState::Ready);
 }
 
 bool EditorWindow::OnBodyKey(NativeWindowKeyInfo const& info) {
@@ -2373,7 +2515,6 @@ void EditorWindow::RefreshStyleMetadata() {
 	auto previous = updating_metadata;
 	updating_metadata = true;
 	auto reset = agi::make_scope_exit([this, previous] { updating_metadata = previous; });
-	RefreshStyleChoices();
 	auto const *line = document.ActiveLine();
 	auto const *file = document.ReadOnlyFile();
 	auto found = line ? std::ranges::find(style_names, line->Style.get()) : style_names.end();
@@ -2402,26 +2543,33 @@ void EditorWindow::RefreshMetadataChoices() {
 	auto const previous = updating_metadata;
 	updating_metadata = true;
 	auto reset = agi::make_scope_exit([this, previous] { updating_metadata = previous; });
-	for (auto const& [combo, items, text, field] : std::array{std::tuple{actor_combo, actor_items, actor_editor, &AssDialogue::Actor}, std::tuple{effect_combo, effect_items, effect_editor, &AssDialogue::Effect}}) {
-		std::unordered_set<std::string_view> seen;
-		std::vector<vl::WString> values;
-		if (auto const *file = document.ReadOnlyFile())
-			for (auto const& line : file->Events) {
-				auto const& value = (line.*field).get();
-				if (!value.empty() && seen.insert(value).second)
-					values.push_back(ToGac(value));
-			}
+	std::unordered_set<std::string_view> seen_actors, seen_effects;
+	std::vector<vl::WString> actors, effects;
+	if (auto const *file = document.ReadOnlyFile()) {
+		for (auto const& line : file->Events) {
+			auto const& actor = line.Actor.get();
+			auto const& effect = line.Effect.get();
+			if (!actor.empty() && seen_actors.insert(actor).second)
+				actors.push_back(ToGac(actor));
+			if (!effect.empty() && seen_effects.insert(effect).second)
+				effects.push_back(ToGac(effect));
+		}
+	}
+	auto update = [](auto *combo, auto *items, auto *editor, auto const& values) {
 		auto& choices = items->GetItems();
 		bool unchanged = std::cmp_equal(choices.Count(), values.size());
 		for (vl::vint index = 0; unchanged && index < choices.Count(); ++index)
 			unchanged = choices.Get(index)->GetText() == values[index];
-		if (!unchanged) {
-			choices.Clear();
-			for (auto const& value : values)
-				choices.Add(vl::Ptr(new list::TextItem(value)));
-		}
-		combo->SetText(text->GetText());
-	}
+		if (unchanged)
+			return;
+		auto const text = editor->GetText();
+		choices.Clear();
+		for (auto const& value : values)
+			choices.Add(vl::Ptr(new list::TextItem(value)));
+		combo->SetText(text);
+	};
+	update(actor_combo, actor_items, actor_editor, actors);
+	update(effect_combo, effect_items, effect_editor, effects);
 }
 
 void EditorWindow::RefreshMetadata(bool refresh_values) {
@@ -2453,7 +2601,8 @@ void EditorWindow::RefreshMetadata(bool refresh_values) {
 	};
 	set_text(actor_editor, line ? ToGac(line->Actor.get()) : vl::WString{});
 	set_text(effect_editor, line ? ToGac(line->Effect.get()) : vl::WString{});
-	RefreshMetadataChoices();
+	actor_combo->SetText(actor_editor->GetText());
+	effect_combo->SetText(effect_editor->GetText());
 	set_text(layer_editor, line ? vl::itow(line->Layer) : vl::WString{});
 	for (std::size_t index = 0; index < margin_editors.size(); ++index)
 		set_text(margin_editors[index], line ? vl::itow(line->Margin[index]) : vl::WString{});
@@ -2867,7 +3016,13 @@ void EditorWindow::CompleteInput(std::shared_ptr<InputRequest> const& input, Sub
 
 void EditorWindow::RunAction(std::function<void()> const& action, std::shared_ptr<InputRequest> const& input) {
 	try {
-		action();
+		{
+			++command_update_depth;
+			auto unwind = agi::make_scope_exit([this] { --command_update_depth; });
+			action();
+		}
+		if (!command_update_depth && command_update_pending)
+			PublishCommandState();
 	}
 	catch (...) {
 		SetActivity(Tr("Operation failed; unsaved text and timing are retained."));
@@ -2889,11 +3044,8 @@ void EditorWindow::RefreshHistoryState() {
 	window.SetText(L"AegisubGac | " + name + ((timing_draft || incomplete_body || document.IsModified()) ? L" *" : L""));
 }
 
-void EditorWindow::RefreshState(bool refresh_metadata) {
-	if (refresh_metadata)
-		RefreshStyleMetadata();
-	if (shift_times_dialog && shift_times_dialog->IsOpen())
-		shift_times_dialog->UpdateContext(!document.SelectedRows().empty(), TimingFramerate());
+void EditorWindow::RefreshState(bool refresh_metadata, bool timecodes_changed) {
+	RefreshVideoDisplayState(timecodes_changed);
 	bool loading = loader.IsLoading();
 	bool loaded = document.HasDocument();
 	bool const invalid_timing = HasUncommittableInput();
@@ -2902,6 +3054,7 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	if (styling_assistant_dialog)
 		styling_assistant_dialog->UpdateInputState();
 	bool const incomplete_body = InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready;
+	body_input_incomplete = incomplete_body;
 	GetButton(EditorAction::Open)->SetEnabled(!loading);
 	GetButton(EditorAction::New)->SetEnabled(!loading);
 	GetButton(EditorAction::InsertBefore)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
@@ -3014,8 +3167,6 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 			entry.enabled = flag(sort_enabled);
 		}
 	RefreshHistoryState();
-	RefreshVideoState();
-	NotifyCommandChanged();
 	if (rows_menu) {
 		rows_menu->SetEnabled(row_operations);
 		if (!row_operations)
@@ -3050,8 +3201,6 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	start_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	end_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
 	duration_editor->SetEnabled(!loading && document.ActiveRow() >= 0);
-	RefreshVideoState();
-	NotifyCommandChanged();
 	RefreshMetadata(refresh_metadata);
 	if (loading)
 		status->SetText(cancel_requested ? Tr("Cancelling load; previous document and draft are retained.") : Tr("Loading... editing is disabled until the result is published."));
@@ -3067,7 +3216,6 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 		// Loading is cancellable even when the optional main toolbar is hidden.
 		if (status_panel.table->GetColumns() > 4)
 			status_panel.table->SetColumnOption(4, GuiCellOption::AbsoluteOption(loading ? 100 : 0));
-		RefreshSelectionNavigationState();
 		auto const selected = static_cast<vl::vint>(document.SelectedRows().size());
 		summary->SetText(selected > 1 ? ToGac(FormatTr("{} lines selected", selected)) : vl::WString());
 	}
@@ -3079,9 +3227,12 @@ void EditorWindow::RefreshState(bool refresh_metadata) {
 	}
 	if (timing_state_changed)
 		timing_state_changed();
+	NotifyCommandChanged();
 }
 
 int EditorWindow::BodyBookmarkOffset(TextPos position) const {
+	if (auto const *analysis = CurrentBodyAnalysis())
+		return analysis->ass.BookmarkOffset(position);
 	auto const& paragraphs = editor->GetDocument()->paragraphs;
 	std::string prefix;
 	for (vl::vint row = 0; row < position.row; ++row) {
@@ -3093,6 +3244,8 @@ int EditorWindow::BodyBookmarkOffset(TextPos position) const {
 }
 
 TextPos EditorWindow::BodyCaretPosition(int bookmark_offset) const {
+	if (auto const *analysis = CurrentBodyAnalysis())
+		return analysis->ass.CaretPosition(bookmark_offset);
 	auto const& paragraphs = editor->GetDocument()->paragraphs;
 	for (vl::vint row = 0; row < paragraphs.Count(); ++row) {
 		auto const text = ToUtf8(paragraphs[row]->ConvertToText(true));
@@ -3233,10 +3386,15 @@ std::int64_t EditorWindow::EndForDisplayedDuration(std::int64_t start_ms, std::i
 }
 
 void EditorWindow::ApplyTimeDisplayMode(SubtitleTimeDisplayMode mode) {
+	if (SetTimeDisplayMode(mode))
+		RefreshState(false);
+}
+
+bool EditorWindow::SetTimeDisplayMode(SubtitleTimeDisplayMode mode) {
 	if (mode == SubtitleTimeDisplayMode::Frame && !TimingFramerate())
 		mode = non_frame_display_mode;
 	if (mode == time_display_mode)
-		return;
+		return false;
 	// Without a pending edit the fields mirror the document, so re-render from the
 	// stored milliseconds: reading the previous mode's text back would lose whatever
 	// that mode cannot name. A draft is the user's own input, so it is read under the
@@ -3250,7 +3408,7 @@ void EditorWindow::ApplyTimeDisplayMode(SubtitleTimeDisplayMode mode) {
 		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
 		LoadTimingFields(range);
 	}
-	RefreshState(false);
+	return true;
 }
 
 void EditorWindow::SyncTimeDisplayModeFromFile(bool force) {
@@ -3321,7 +3479,7 @@ void EditorWindow::UpdateBody() {
 		// Windows delivers a supplementary character as two native Char events.
 		// Preserve the pre-pair bookmark and complete document until its low
 		// surrogate arrives; never round-trip the half-pair through UTF-8.
-		RefreshState();
+		RefreshState(false);
 		return;
 	}
 	auto const selection = CaptureTextSelection();
@@ -3333,9 +3491,14 @@ void EditorWindow::UpdateBody() {
 		auto reset = agi::make_scope_exit([&] { refreshing_rows = false; });
 		grid->RefreshRows(false);
 	}
+	else {
+		document.EndTextEdit();
+		document.SetTextSelection(selection);
+	}
 	before_selection = selection;
 	SetActivity({});
-	RefreshState();
+	RefreshCharacterCount();
+	RefreshState(false);
 }
 
 void EditorWindow::SetDisplayedVideoCallback(std::function<std::optional<DisplayedVideoFrame>()> callback) {
@@ -3401,16 +3564,23 @@ void EditorWindow::RefreshGridFrameHighlight() {
 }
 
 void EditorWindow::RefreshVideoState() {
+	if (time_display_mode == SubtitleTimeDisplayMode::Frame && !TimingFramerate()) {
+		RefreshState(false);
+		return;
+	}
+	RefreshVideoDisplayState(false);
+	RefreshVideoCommandState();
+}
+
+void EditorWindow::RefreshVideoDisplayState(bool timecodes_changed) {
 	RefreshGridFrameHighlight();
 	if (shift_times_dialog && shift_times_dialog->IsOpen())
 		shift_times_dialog->UpdateContext(!document.SelectedRows().empty(), TimingFramerate());
-	RefreshVideoCommandState();
 	// Frame timing cannot be shown without timecodes, so the mode gives way to the
 	// one it replaced as soon as the media stops supplying them.
 	if (time_display_mode == SubtitleTimeDisplayMode::Frame && !TimingFramerate())
-		ApplyTimeDisplayMode(non_frame_display_mode);
-	else
-		RefreshTimeModeControls();
+		SetTimeDisplayMode(non_frame_display_mode);
+	RefreshTimeModeControls(timecodes_changed);
 }
 
 void EditorWindow::RefreshVideoCommandState() {
@@ -3457,14 +3627,14 @@ void EditorWindow::SetTimecodesCallback(std::function<agi::vfr::Framerate const 
 }
 
 void EditorWindow::RefreshTimingSource(std::optional<std::pair<std::int64_t, std::int64_t>> const& range) {
-	RefreshVideoState();
-	RefreshTimeModeControls(true);
+	if (time_display_mode == SubtitleTimeDisplayMode::Frame && !TimingFramerate())
+		SetTimeDisplayMode(non_frame_display_mode);
 	if (range) {
 		updating_editor = true;
 		auto reset = agi::make_scope_exit([&] { updating_editor = false; });
 		LoadTimingFields(range);
 	}
-	RefreshState(false);
+	RefreshState(false, true);
 }
 
 void EditorWindow::SetEditorHeightRequestCallback(std::function<void(vl::vint)> callback) {
@@ -3560,7 +3730,7 @@ bool EditorWindow::ApplyDraft(bool coalesce) {
 	refreshing_rows = true;
 	auto reset_rows = agi::make_scope_exit([&] { refreshing_rows = false; });
 	grid->RefreshRows(false);
-	RefreshState();
+	RefreshState(false);
 	return changed;
 }
 
@@ -5208,7 +5378,7 @@ void EditorWindow::BindColorButton(std::string open_command, char const *pick_co
 			if (!weak.expired())
 				ConfirmPendingColorClick();
 		},
-												   ColorDoubleClickIntervalMs());
+												   static_cast<int>(::GetDoubleClickTime()));
 	});
 }
 
@@ -5444,10 +5614,8 @@ void EditorWindow::RefreshCommandButtons() {
 			command_buttons_row->AddChild(item);
 			item->AddChild(button->GetBoundsComposition());
 			button->Clicked.AttachLambda([this, name](auto *, auto&) {
-				if (!command_buttons_rebuild_queued && QueryCommandButton(name).enabled) {
+				if (!command_buttons_rebuild_queued && QueryCommandButton(name).enabled)
 					ExecuteCommand(name);
-					NotifyCommandChanged();
-				}
 			});
 			command_buttons.emplace_back(name, button);
 		}
@@ -5464,6 +5632,22 @@ void EditorWindow::RefreshCommandButtons() {
 }
 
 void EditorWindow::NotifyCommandChanged() {
+	if (!activation.IsActive())
+		return;
+	command_update_pending = true;
+	if (command_update_depth == 0)
+		PublishCommandState();
+}
+
+bool EditorWindow::DeferWorkspaceCommandRefresh() {
+	if (command_update_depth == 0)
+		return false;
+	NotifyCommandChanged();
+	return true;
+}
+
+void EditorWindow::PublishCommandState() {
+	command_update_pending = false;
 	if (!activation.IsActive())
 		return;
 	bool const numeric_enabled = !loader.IsLoading() && document.ActiveLine() && !CommandsBlocked();
@@ -5483,15 +5667,16 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 	auto found = commands.find(name);
 	if (found == commands.end())
 		return workspace_command && workspace_command(name, false);
-	if (!CommandsBlocked() && before_command)
-		RunAction(before_command);
-	if (!CommandsBlocked() && (!found->second.button || found->second.button->GetEnabled()) && (!found->second.enabled || found->second.enabled())) {
-		SetLastCommand(found->second.display_name);
-		RunAction(found->second.execute);
-	}
-	// Snap commits bypass RefreshState; re-publish the menu/toolbar state after
-	// any handled command, not only ones which end in a full refresh.
-	NotifyCommandChanged();
+	RunAction([&] {
+		if (!CommandsBlocked() && before_command)
+			RunAction(before_command);
+		if (!CommandsBlocked() && (!found->second.button || found->second.button->GetEnabled()) && (!found->second.enabled || found->second.enabled())) {
+			SetLastCommand(found->second.display_name);
+			RunAction(found->second.execute);
+		}
+		// Some commands bypass RefreshState and still need a publication.
+		NotifyCommandChanged();
+	});
 	return true;
 }
 

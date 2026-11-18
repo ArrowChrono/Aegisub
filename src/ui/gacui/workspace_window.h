@@ -231,6 +231,9 @@ class WorkspaceWindow {
 	void QueueAutomationInitialize();
 	AssFile const *automation_document = nullptr;
 	bool automation_refresh_queued = false;
+	bool automation_menu_dirty = false;
+	bool AutomationCommandsIdle() const;
+	bool UpdateAutomationMenuRows(bool idle);
 	void RefreshAutomationMenu(bool validate = false);
 	void QueueAutomationRefresh();
 	void ShowAutomationManager();

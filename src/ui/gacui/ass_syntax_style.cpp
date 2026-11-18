@@ -1,119 +1,184 @@
 #include "ass_syntax_style.h"
 #include "subtitle_edit_ops.h"
+#include "text_offsets.h"
 
 #include <algorithm>
+#include <span>
 #include <stdexcept>
-#include <string>
+#include <string_view>
 #include <utility>
-#include <vector>
 
 namespace aegisub::gacui {
 
 using namespace vl::presentation;
 
-std::vector<AssSpellingRange> ApplyAssSyntaxStyle(controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette, bool underline_drawing_endpoints, agi::SpellChecker *spellchecker, AssSyntaxEmphasis const& emphasis) {
-	struct Paragraph {
-		vl::WString text;
-		std::size_t begin;
-		std::size_t end;
-		vl::Ptr<DocumentParagraphRun> projection;
-	};
-
-	auto model = editor.GetDocument();
-	std::string dialogue;
-	std::vector<Paragraph> paragraphs;
-	paragraphs.reserve(static_cast<std::size_t>(model->paragraphs.Count()));
+bool AssBodyAnalysis::Read(controls::GuiDocumentViewer& editor, std::string const *expected) {
+	auto const model = editor.GetDocument();
+	std::string text;
+	std::vector<Paragraph> native;
+	int bookmark = 0;
+	native.reserve(static_cast<std::size_t>(model->paragraphs.Count()));
 	for (auto const& paragraph : model->paragraphs) {
-		if (!paragraphs.empty())
-			dialogue += "\\N";
-		auto const text = paragraph->ConvertToText(true);
-		auto const bytes = vl::wtou8(text);
-		auto const begin = dialogue.size();
-		dialogue.append(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length()));
-		paragraphs.push_back({.text = text, .begin = begin, .end = dialogue.size(), .projection = vl::Ptr(new DocumentParagraphRun)});
+		if (!native.empty()) {
+			text += "\\N";
+			bookmark += 2;
+		}
+		auto const wide = paragraph->ConvertToText(true);
+		auto const bytes = vl::wtou8(wide);
+		auto const begin = text.size();
+		text.append(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length()));
+		native.push_back({.text = wide, .begin = begin, .end = text.size(), .bookmark = bookmark});
+		bookmark += static_cast<int>(wide.Length());
 	}
-
-	std::optional<std::pair<int, int>> bracket_pair;
-	if (emphasis.highlight_brackets && !paragraphs.empty()) {
-		auto const caret = editor.GetCaretEnd();
-		if (caret.row < 0 || std::cmp_greater_equal(caret.row, paragraphs.size()))
-			throw std::logic_error("ASS syntax caret is outside the native paragraphs");
-		auto const& paragraph = paragraphs[static_cast<std::size_t>(caret.row)];
-		if (caret.column < 0 || caret.column > paragraph.text.Length())
-			throw std::logic_error("ASS syntax caret is outside the native paragraph");
-		auto const prefix = vl::wtou8(paragraph.text.Left(caret.column));
-		bracket_pair = subtitle_edit_ops::FindMatchingBrackets(dialogue, static_cast<int>(paragraph.begin + static_cast<std::size_t>(prefix.Length())));
+	if (expected && text != *expected)
+		return false;
+	if (paragraphs.empty() || text != dialogue) {
+		tokens = agi::ass::TokenizeDialogueBody(text);
+		dialogue = std::move(text);
+		InvalidateDiagnostics();
 	}
+	paragraphs = std::move(native);
+	return true;
+}
 
-	auto tokens = agi::ass::TokenizeDialogueBody(dialogue);
-	if (spellchecker)
-		agi::ass::SplitWords(dialogue, tokens);
+int AssBodyAnalysis::BookmarkOffset(TextPos caret) const {
+	auto const& paragraph = paragraphs.at(static_cast<std::size_t>(caret.row));
+	if (caret.column < 0 || caret.column > paragraph.text.Length())
+		throw std::logic_error("ASS syntax caret is outside the native paragraph");
+	// GacUI uses wchar_t columns, which are UTF-16 code units in this host.
+	static_assert(sizeof(wchar_t) == sizeof(char16_t));
+	return paragraph.bookmark + static_cast<int>(caret.column);
+}
+
+TextPos AssBodyAnalysis::CaretPosition(int bookmark) const {
+	for (std::size_t row = 0; row < paragraphs.size(); ++row) {
+		auto const& paragraph = paragraphs[row];
+		auto const length = static_cast<int>(paragraph.text.Length());
+		if (bookmark <= paragraph.bookmark + length || row + 1 == paragraphs.size())
+			return TextPos(static_cast<vl::vint>(row), std::clamp(bookmark - paragraph.bookmark, 0, length));
+	}
+	throw std::logic_error("ASS body has no paragraph for its caret");
+}
+
+void AssBodyAnalysis::UpdateDiagnostics(agi::SpellChecker *checker) {
+	if (!diagnostics_dirty && styled_checker == checker)
+		return;
+	// Word segmentation and drawing classification both change token boundaries.
+	auto derived = tokens;
+	if (checker)
+		agi::ass::SplitWords(dialogue, derived);
 	else
-		agi::ass::MarkDrawings(dialogue, tokens);
-	auto const styles = agi::ass::SyntaxHighlight(dialogue, tokens, spellchecker);
-	std::vector<AssSpellingRange> misspellings;
-	std::size_t token_begin = 0;
-	std::size_t paragraph_index = 0;
+		agi::ass::MarkDrawings(dialogue, derived);
+	styles = agi::ass::SyntaxHighlight(dialogue, derived, checker);
+	misspellings.clear();
+	std::size_t begin = 0;
 	for (auto const& token : styles) {
-		if (token.length > dialogue.size() - token_begin)
+		if (token.length > dialogue.size() - begin)
 			throw std::logic_error("ASS syntax ranges exceed the dialogue text");
+		if (token.type == agi::ass::SyntaxStyle::SPELLING)
+			misspellings.push_back({.start = begin, .length = token.length});
+		begin += token.length;
+	}
+	if (begin != dialogue.size())
+		throw std::logic_error("ASS syntax ranges do not cover the dialogue text");
+	styled_checker = checker;
+	diagnostics_dirty = false;
+}
+
+void AssBodyAnalysis::Project(controls::GuiDocumentViewer& editor, AssSyntaxPalette const& palette, bool underline_drawing_endpoints, AssSyntaxEmphasis const& emphasis) {
+	auto const model = editor.GetDocument();
+	std::vector<vl::Ptr<DocumentParagraphRun>> projection;
+	projection.reserve(paragraphs.size());
+	for (std::size_t i = 0; i < paragraphs.size(); ++i)
+		projection.push_back(vl::Ptr(new DocumentParagraphRun));
+	brackets.clear();
+	bracket_pair = emphasis.highlight_brackets && !paragraphs.empty()
+		? subtitle_edit_ops::FindMatchingBrackets(dialogue, ByteOffsetOf(dialogue, BookmarkOffset(editor.GetCaretEnd())))
+		: std::nullopt;
+	std::size_t token_begin = 0;
+	std::size_t row = 0;
+	for (auto const& token : styles) {
 		auto const token_end = token_begin + token.length;
 		bool const spelling = token.type == agi::ass::SyntaxStyle::SPELLING;
 		bool const endpoint = token.type == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_X || token.type == agi::ass::SyntaxStyle::DRAWING_ENDPOINT_Y;
-		if (spelling)
-			misspellings.push_back({.start = token_begin, .length = token.length});
-		while (paragraph_index < paragraphs.size() && paragraphs[paragraph_index].begin < token_end) {
-			auto& paragraph = paragraphs[paragraph_index];
+		auto const role = static_cast<std::size_t>(spelling ? agi::ass::SyntaxStyle::NORMAL : token.type);
+		while (row < paragraphs.size() && paragraphs[row].begin < token_end) {
+			auto const& paragraph = paragraphs[row];
 			auto begin = std::max(token_begin, paragraph.begin);
 			auto const end = std::min(token_end, paragraph.end);
 			while (begin < end) {
 				auto next = end;
-				bool matched = false;
-				if (bracket_pair) {
-					for (auto const position : {bracket_pair->first, bracket_pair->second}) {
-						auto const offset = static_cast<std::size_t>(position);
-						if (begin < offset)
-							next = std::min(next, offset);
-						else if (begin == offset) {
-							next = std::min(next, offset + 1);
-							matched = true;
-						}
-					}
+				bool bracket = false;
+				if (emphasis.highlight_brackets) {
+					auto const pos = std::string_view(dialogue).substr(begin, end - begin).find_first_of("{}()");
+					bracket = pos == 0;
+					if (pos != std::string_view::npos)
+						next = begin + (bracket ? 1 : pos);
 				}
 				auto text = vl::Ptr(new DocumentTextRun);
 				text->text = vl::u8tow(vl::U8String::CopyFrom(
 					reinterpret_cast<char8_t const *>(dialogue.data() + begin), static_cast<vl::vint>(next - begin)));
 				auto run = vl::Ptr(new DocumentStylePropertiesRun);
 				run->style = vl::Ptr(new DocumentStyleProperties);
-				auto const role = static_cast<std::size_t>(spelling ? agi::ass::SyntaxStyle::NORMAL : token.type);
 				run->style->color = palette.at(role);
 				run->style->bold = emphasis.bold.at(role);
-				// Direct2D coalesces equal-colour backgrounds across transparent gaps;
-				// underline keeps the pair distinct without replacing the stock renderer.
-				if (matched || spelling || endpoint)
-					run->style->underline = matched || spelling || underline_drawing_endpoints;
+				bool const underline = spelling || (endpoint && underline_drawing_endpoints);
+				if (bracket) {
+					auto const offset = static_cast<int>(begin);
+					brackets.push_back({.offset = offset, .row = static_cast<vl::vint>(row), .style = run->style, .underline = underline});
+					bool const matched = bracket_pair && (offset == bracket_pair->first || offset == bracket_pair->second);
+					run->style->underline = underline || matched;
+				}
+				else if (spelling || endpoint)
+					run->style->underline = underline;
 				run->runs.Add(text);
-				paragraph.projection->runs.Add(run);
+				projection[row]->runs.Add(run);
 				begin = next;
 			}
 			if (paragraph.end > token_end)
 				break;
-			++paragraph_index;
+			++row;
 		}
 		token_begin = token_end;
 	}
-	if (token_begin != dialogue.size())
-		throw std::logic_error("ASS syntax ranges do not cover the dialogue text");
-	for (auto& paragraph : paragraphs) {
-		if (paragraph.text.Length() == 0)
-			paragraph.projection->runs.Add(vl::Ptr(new DocumentTextRun));
-		if (paragraph.projection->ConvertToText(true) != paragraph.text)
+	for (std::size_t i = 0; i < paragraphs.size(); ++i) {
+		if (paragraphs[i].text.Length() == 0)
+			projection[i]->runs.Add(vl::Ptr(new DocumentTextRun));
+		if (projection[i]->ConvertToText(true) != paragraphs[i].text)
 			throw std::logic_error("ASS syntax projection changed the native paragraph text");
+		model->paragraphs[static_cast<vl::vint>(i)]->runs = std::move(projection[i]->runs);
 	}
-	for (std::size_t i = 0; i < paragraphs.size(); ++i)
-		model->paragraphs[static_cast<vl::vint>(i)]->runs = std::move(paragraphs[i].projection->runs);
 	if (!paragraphs.empty())
 		editor.NotifyParagraphUpdated(0, model->paragraphs.Count(), model->paragraphs.Count(), false, true);
-	return misspellings;
+}
+
+void AssBodyAnalysis::UpdateBrackets(controls::GuiDocumentViewer& editor) {
+	if (brackets.empty())
+		return;
+	auto const match = subtitle_edit_ops::FindMatchingBrackets(dialogue, ByteOffsetOf(dialogue, BookmarkOffset(editor.GetCaretEnd())));
+	if (match == bracket_pair)
+		return;
+	// Only the old and new pair can change. Mutate the owned runs without
+	// going through EditStyle, which would create a native undo step.
+	std::array<vl::vint, 4> dirty_rows{};
+	std::size_t count = 0;
+	auto set_pair = [&](auto const& pair, bool matched) {
+		if (!pair)
+			return;
+		for (auto offset : {pair->first, pair->second}) {
+			auto const bracket = std::ranges::lower_bound(brackets, offset, {}, &Bracket::offset);
+			if (bracket == brackets.end() || bracket->offset != offset)
+				throw std::logic_error("Matched bracket has no native style run");
+			bracket->style->underline = bracket->underline || matched;
+			auto const rows = std::span(dirty_rows).first(count);
+			if (std::ranges::find(rows, bracket->row) == rows.end())
+				dirty_rows[count++] = bracket->row;
+		}
+	};
+	set_pair(bracket_pair, false);
+	set_pair(match, true);
+	bracket_pair = match;
+	for (auto row : std::span(dirty_rows).first(count))
+		editor.NotifyParagraphUpdated(row, 1, 1, false, true);
 }
 }
