@@ -744,9 +744,9 @@ if(GTEST_FOUND)
     if(WIN32)
         target_link_libraries(gtest-run PRIVATE ws2_32)
         add_custom_target(test-aegisub
-            COMMAND "${PROJECT_SOURCE_DIR}/tests/setup.bat"
-            COMMAND gtest-run
+            COMMAND "${PROJECT_SOURCE_DIR}/tests/setup.bat" -TestExecutable "$<TARGET_FILE:gtest-run>"
             WORKING_DIRECTORY "${AEGISUB_TEST_RUNTIME_DIR}"
+            VERBATIM
         )
     else()
         add_custom_target(test-aegisub
@@ -761,6 +761,15 @@ if(GTEST_FOUND)
                 NAME aegisub_test_data_setup
                 COMMAND "${PROJECT_SOURCE_DIR}/tests/setup.bat"
                 WORKING_DIRECTORY "${AEGISUB_TEST_RUNTIME_DIR}"
+            )
+            add_test(
+                NAME aegisub_test_data_cleanup
+                COMMAND "${PROJECT_SOURCE_DIR}/tests/setup.bat" -Cleanup
+                WORKING_DIRECTORY "${AEGISUB_TEST_RUNTIME_DIR}"
+            )
+            set_tests_properties(aegisub_test_data_cleanup PROPERTIES
+                FIXTURES_CLEANUP aegisub_test_data
+                LABELS "cleanup"
             )
         else()
             add_test(
