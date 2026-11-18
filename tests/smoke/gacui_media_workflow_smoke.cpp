@@ -12,6 +12,7 @@
 #include "ui/gacui/audio_waveform.h"
 #include "ui/gacui/composited_video_surface.h"
 #include "ui/gacui/keyboard_shortcuts.h"
+#include "ui/gacui/native_bitmaps.h"
 #include "ui/gacui/row_clipboard.h"
 #include "ui/gacui/runtime_host.h"
 #include "ui/gacui/single_choice_dialog.h"
@@ -663,7 +664,9 @@ void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path
 	auto const& result = audio ? Audio().Snapshot().last_open : Video().Snapshot().last_open;
 	auto const& selected = audio ? Audio().Snapshot().selected_provider : Video().Snapshot().selected_provider;
 	auto const& filename = audio ? Audio().Snapshot().path : Video().Snapshot().path;
-	Require(result.opened && filename == path && selected == name && result.selected_provider == name && result.provider_report.selected_provider == name && result.provider_report.preferred_provider == name && !aegisub::provider_selection_diagnostics::UsedFallback(result.provider_report), "Real workflow did not use its explicitly selected provider on the expected file");
+	Require(result.opened && filename == path && selected == name && result.selected_provider == name && result.provider_report.selected_provider == name && result.provider_report.preferred_provider == name && !aegisub::provider_selection_diagnostics::UsedFallback(result.provider_report),
+			std::string(audio ? "Audio" : "Video") + " provider check expected " + name + " on " + path + ", got " + selected + " on " + filename.string() +
+				" (opened=" + std::to_string(result.opened) + ", preferred=" + result.provider_report.preferred_provider + ", error=" + result.error + ")");
 	Require(std::ranges::any_of(result.provider_report.attempts, [&](auto const& attempt) { return attempt.provider_name == name && attempt.outcome == "opened"; }), "Selected provider has no successful real factory attempt");
 	if (audio)
 		Require(Audio().Snapshot().sample_rate == SampleRate && Audio().Snapshot().total_samples == TotalSamples && Audio().Snapshot().decoded_samples == TotalSamples && Audio().Snapshot().storage_kind == "memory" && Audio().UsesSkiaAudio(), "Same-file audio metadata, default RAM cache readiness or configured Skia host differs from contract");
@@ -683,41 +686,109 @@ void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path
 		auto const panel = owner->GetVideoPanelView();
 		Require(panel.image_scroll && panel.tracks && panel.activity && !panel.tracks->GetVisible() && !panel.activity->GetVisible(),
 				"Settled XML video track or activity header still consumes image viewport space");
+		auto *native = window->GetNativeWindow();
+		Require(native && native->IsVisible() && &Video().GetWindow() == window.get() && panel.image_scroll->GetRelatedControlHost() == window.get(),
+				"Settled video is not in the workflow's native workspace window");
+		std::array ordered{panel.visual_tools[0], panel.visual_tools[1], panel.visual_tools[3], panel.visual_tools[4], panel.visual_tools[5],
+						   panel.visual_tools[2], panel.visual_tools[7], panel.visual_tools[6], panel.visual_tools[8], panel.motion_track, panel.geometry_linking};
+		GuiScrollContainer *rail = nullptr;
+		for (auto *control = ordered.front() ? ordered.front()->GetParent() : nullptr; control && control != panel.content; control = control->GetParent()) {
+			if (auto *scroll = dynamic_cast<GuiScrollContainer *>(control)) {
+				rail = scroll;
+				break;
+			}
+		}
+		Require(rail && rail != panel.image_scroll && rail->GetRelatedControlHost() == window.get(),
+				"The settled visual toolbar lost its independent native scroll host");
+		auto *rail_clip = rail->TypedControlTemplateObject(true)->GetContainerComposition();
+		auto const rail_bounds = rail->GetBoundsComposition()->GetGlobalBounds();
+		auto const clip_bounds = rail_clip->GetGlobalBounds();
+		auto const content_bounds = rail->GetContainerComposition()->GetGlobalBounds();
 		auto const viewport_bounds = panel.image_scroll->GetBoundsComposition()->GetGlobalBounds();
-		auto const collapsed_header_origin = pane_bounds.y1 + 5;
-		Require(viewport_bounds.y1 == collapsed_header_origin,
-				"Settled XML video header did not collapse above the image viewport");
-		vl::vint rail_right = pane_bounds.x1;
-		Rect previous;
-		bool first = true;
-		for (auto *button : panel.visual_tools) {
-			Require(button && button->GetVisible(), "The settled visual toolbar lost a declared XML command");
+		auto const rail_position = rail->GetViewPosition();
+		auto const image_position = panel.image_scroll->GetViewPosition();
+		auto const contains = [](Rect outer, Rect inner) {
+			return outer.x1 <= inner.x1 && outer.y1 <= inner.y1 && inner.x2 <= outer.x2 && inner.y2 <= outer.y2;
+		};
+		constexpr vl::vint gap = 2; // EazyLayout padding between adjacent items.
+		auto const collapsed_header_origin = pane_bounds.y1 + 3 + 2; // Table inset and padding after the collapsed row.
+		Require(contains(pane_bounds, rail_bounds) && contains(pane_bounds, viewport_bounds) && rail_bounds.x1 == pane_bounds.x1 + 3 &&
+					rail_bounds.y1 == collapsed_header_origin && viewport_bounds.y1 == rail_bounds.y1 && viewport_bounds.x1 == rail_bounds.x2 + gap,
+				"Settled XML video header or gap between the rail and image viewport differs from the declared layout");
+		Require(clip_bounds.x1 == rail_bounds.x1 + 1 && clip_bounds.y1 == rail_bounds.y1 + 1 &&
+					content_bounds.x1 == clip_bounds.x1 - rail_position.x && content_bounds.y1 == clip_bounds.y1 - rail_position.y,
+				"Tool rail content did not follow its one-DIP scroll border and view position");
+		auto const extent = ToolbarIconSize() + 2 * 4; // Toolbar buttons reserve four DIP on each side of the icon.
+		auto check_slot = [&](GuiSelectableButton *button) {
+			Require(button && button->GetVisible() && button->GetRelatedControlHost() == window.get(),
+					"The settled visual toolbar lost a declared XML command or its native owner");
 			auto const bounds = button->GetBoundsComposition()->GetGlobalBounds();
-			Require(bounds.Width() >= 26 && bounds.Height() >= 26 && bounds.x1 == pane_bounds.x1 + 3 && bounds.y2 <= viewport_bounds.y2 &&
-						(first ? bounds.y1 == collapsed_header_origin : bounds.x1 == previous.x1 && bounds.x2 == previous.x2 && bounds.y1 == previous.y2 + 2),
-					"Settled XML visual tools did not form the wx-ordered vertical left rail: pane=" +
-						std::to_string(pane_bounds.x1) + "," + std::to_string(pane_bounds.y1) + "," + std::to_string(pane_bounds.x2) + "," + std::to_string(pane_bounds.y2) +
-						" bounds=" + std::to_string(bounds.x1) + "," + std::to_string(bounds.y1) + "," + std::to_string(bounds.x2) + "," + std::to_string(bounds.y2));
-			rail_right = std::max(rail_right, bounds.x2);
-			previous = bounds;
-			first = false;
+			Require(contains(content_bounds, bounds) && bounds.x1 == content_bounds.x1 && bounds.Width() == extent && bounds.Height() == extent,
+					"Settled visual rail button does not match the configured " + std::to_string(extent) + "-DIP slot");
+			return bounds;
+		};
+		auto next_y = content_bounds.y1;
+		for (auto *button : ordered) {
+			if (button == panel.geometry_linking)
+				next_y += 4 + gap; // The four-DIP separator occupies its own row.
+			auto const bounds = check_slot(button);
+			Require(bounds.y1 == next_y, "Settled XML visual tools lost their declared order or spacing");
+			next_y = bounds.y2 + gap;
 		}
-		Require(viewport_bounds.x1 == rail_right + 2 && viewport_bounds.x2 <= pane_bounds.x2,
-				"Settled XML image viewport did not follow the left visual rail's exact two-DIP gap");
-		bool const drag = Video().GetVisualTool() == aegisub::gacui::VideoVisualTool::Drag;
-		Require(panel.visual_move && panel.visual_move->GetVisible() == drag,
-				"The Drag-only position/move subtool has incorrect visibility");
+		bool const drag = Video().GetVisualTool() == VideoVisualTool::Drag;
+		Require(panel.visual_move && panel.visual_move->GetRelatedControlHost() == window.get() && panel.visual_move->GetVisible() == drag,
+				"The Drag-only position/move subtool has incorrect visibility or native ownership");
 		if (drag) {
-			auto const bounds = panel.visual_move->GetBoundsComposition()->GetGlobalBounds();
-			Require(bounds.Width() >= 26 && bounds.Height() >= 26 && bounds.x1 == previous.x1 && bounds.x2 == rail_right &&
-						bounds.y1 >= previous.y2 + 2 && bounds.y2 == viewport_bounds.y2,
-					"The Drag position/move subtool did not occupy the separate bottom of the left rail");
+			auto const bounds = check_slot(panel.visual_move);
+			// The two hidden Normalize buttons retain their bottom slots.
+			Require(bounds.y1 >= next_y && bounds.y2 + 2 * (extent + gap) == content_bounds.y2,
+					"The Drag position/move subtool did not occupy the separate bottom group of the left rail");
 		}
+		auto require_reachable = [&](GuiSelectableButton *button) {
+			auto *composition = button->GetBoundsComposition();
+			auto bounds = composition->GetGlobalBounds();
+			// A valid scroll rail can hold more buttons than fit in one viewport.
+			auto const clip = rail_clip->GetGlobalBounds();
+			if (!contains(clip, bounds)) {
+				auto position = rail->GetViewPosition();
+				position.y += bounds.y1 - clip.y1;
+				rail->SetViewPosition(position);
+				window->ForceCalculateSizeImmediately();
+				bounds = composition->GetGlobalBounds();
+			}
+			Require(window->GetNativeWindow() == native && composition->GetRelatedControlHost() == window.get() && composition->GetEventuallyVisible() &&
+						contains(rail_clip->GetGlobalBounds(), bounds),
+					"Visual rail button cannot be revealed in its original native host");
+			bool owned = false;
+			for (auto *parent = composition->GetParent(); parent; parent = parent->GetParent()) {
+				owned = owned || parent == rail_clip;
+				Require(contains(parent->GetGlobalBounds(), bounds), "Revealed visual rail button is clipped by an ancestor");
+			}
+			Require(owned, "Revealed visual rail button is outside its declared scroll host");
+			auto const first = native->Convert(bounds.LeftTop());
+			auto const last = native->Convert(Point(bounds.x2, bounds.y2));
+			auto const client = native->GetClientSize();
+			Require(first.x.value >= 0 && first.y.value >= 0 && last.x.value <= client.x.value && last.y.value <= client.y.value,
+					"Revealed visual rail button is clipped by the native client");
+		};
+		for (auto *button : ordered)
+			require_reachable(button);
+		if (drag)
+			require_reachable(panel.visual_move);
+		if (rail->GetViewPosition() != rail_position) {
+			rail->SetViewPosition(rail_position);
+			window->ForceCalculateSizeImmediately();
+		}
+		Require(rail->GetViewPosition() == rail_position && window->GetNativeWindow() == native && &Video().GetWindow() == window.get() &&
+					panel.image_scroll->GetViewPosition() == image_position && panel.image_scroll->GetBoundsComposition()->GetGlobalBounds() == viewport_bounds &&
+					Video().GetDisplayComposition()->GetGlobalBounds() == display_bounds,
+				"Checking the visual rail changed the settled video host or image viewport");
 		Require(display_bounds.x1 == viewport_bounds.x1 + 1 && display_bounds.y1 == viewport_bounds.y1 + 1,
 				"Actual video image does not follow the scroll viewport's one-DIP content border");
 		std::ofstream header("video-header-geometry.tsv", std::ios::app);
 		header << path << '\t' << name << '\t' << pane_bounds.y1 << '\t' << viewport_bounds.y1 << '\t' << display_bounds.y1
-			   << '\t' << panel.tracks->GetVisible() << '\t' << panel.activity->GetVisible() << '\t' << collapsed_header_origin << '\t' << rail_right << '\t' << viewport_bounds.x1 << '\t' << drag << '\n';
+			   << '\t' << panel.tracks->GetVisible() << '\t' << panel.activity->GetVisible() << '\t' << collapsed_header_origin << '\t' << rail_bounds.x2 << '\t' << viewport_bounds.x1
+			   << '\t' << drag << '\t' << extent << '\t' << clip_bounds.x1 << '\t' << clip_bounds.y1 << '\n';
 		Require(static_cast<bool>(header), "Settled video header geometry artifact was not written");
 	}
 }
@@ -957,25 +1028,31 @@ void WorkflowSmoke::SameFile() {
 	Require(Video().GetProviderChoice() == nullptr && Audio().GetProviderChoice() == nullptr, "Workspace still exposes a diagnostic media provider selector");
 	OPT_SET("Audio/Provider")->SetString("FFmpegSource");
 	SelectProvider(false, "FFmpegSource");
+	auto check_linked_audio = [&](char const *path) {
+		// The previous source can still be fully decoded before the deferred open starts.
+		queue.Until([&] {
+			auto const& state = Audio().Snapshot();
+			return workspace->IsAssociatedMediaComplete() && !state.opening && (!state.last_open.opened || state.decoded_samples == TotalSamples);
+		});
+		CheckProvider(true, "FFmpegSource", path);
+	};
 	Open(false, "primary.mkv");
 	CheckProvider(false, "FFmpegSource", "primary.mkv");
-	queue.Until([&] { return !Audio().Snapshot().opening && Audio().Snapshot().decoded_samples == TotalSamples; });
-	CheckProvider(true, "FFmpegSource", "primary.mkv");
+	check_linked_audio("primary.mkv");
 	Require(gates->attempted_audio == 1 && workspace->IsAudioVisible() && dialogs->audio_file_requests == 0, "One video open did not reveal exactly one automatic audio source without a second file chooser");
 	auto initial_audio = Audio().Snapshot().source_generation;
 	Open(false, "primary.mkv");
+	check_linked_audio("primary.mkv");
 	Require(gates->attempted_audio == 1 && Audio().Snapshot().source_generation == initial_audio, "Reopening the same video redundantly replaced its accepted audio");
 	Open(false, "replacement.mkv");
-	queue.Until([&] { return !Audio().Snapshot().opening && Audio().Snapshot().decoded_samples == TotalSamples; });
-	CheckProvider(true, "FFmpegSource", "replacement.mkv");
+	check_linked_audio("replacement.mkv");
 	Require(gates->attempted_audio == 2 && Audio().Snapshot().source_generation != initial_audio, "Replacing video did not replace linked audio exactly once");
 	auto replacement_count = pcm->Ranges().size();
 	Require(Audio().PlayRangeForVideo(0, 2000) != 0, "Automatically replaced source cannot be auditioned");
 	CheckPcm(replacement_count, 0, TotalSamples, true);
 	Stop();
 	Open(false, "primary.mkv");
-	queue.Until([&] { return !Audio().Snapshot().opening && Audio().Snapshot().decoded_samples == TotalSamples; });
-	CheckProvider(true, "FFmpegSource", "primary.mkv");
+	check_linked_audio("primary.mkv");
 	Require(gates->attempted_audio == 3, "Returning to the first video did not open its matching audio exactly once");
 	CheckAudioView();
 	WaitFrame(0);
@@ -2055,12 +2132,12 @@ void WorkflowSmoke::StatusWorkflow(WorkspaceLayout& layout) {
 	Require(view.labels[2]->GetText() == previous_command && document.CanUndo() && document.ActiveText() != initial.rows[0].text,
 			"Typing was recorded as a registered command or did not edit shared history");
 	io->Run(L"!KeyPress:Ctrl+Z");
-	Require(view.labels[2]->GetText() == L"Undo" && State().rows == initial.rows, "Registered Undo did not publish its command caption or restore the body");
+	Require(view.labels[2]->GetText() == L"Undo Subtitle Change" && State().rows == initial.rows, "Registered Undo did not publish its command caption or restore the body");
 	io->Run(L"!KeyPress:Ctrl+Shift+Z");
-	Require(view.labels[2]->GetText() == L"Redo" && !document.CanRedo(), "Registered Redo did not update its recent-command field");
+	Require(view.labels[2]->GetText() == L"Redo Subtitle Change" && !document.CanRedo(), "Registered Redo did not update its recent-command field");
 	auto const redone = State();
 	io->Run(L"!KeyPress:Ctrl+Shift+Z");
-	Require(State() == redone && view.labels[2]->GetText() == L"Redo", "A disabled registered Redo changed the model or recent-command field");
+	Require(State() == redone && view.labels[2]->GetText() == L"Redo Subtitle Change", "A disabled registered Redo changed the model or recent-command field");
 	io->Run(L"!KeyPress:Ctrl+Z");
 	Require(State().rows == initial.rows && !document.IsModified(), "Status command probe failed to restore the saved checkpoint");
 	StatusEvidence(layout, "status-command-undo");
