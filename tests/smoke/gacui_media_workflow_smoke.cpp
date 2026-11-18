@@ -25,6 +25,8 @@
 
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/background_runner.h>
+#include <libaegisub/cajun/elements.h>
+#include <libaegisub/cajun/writer.h>
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
@@ -546,7 +548,7 @@ class WorkflowSmoke {
 	EditorState State();
 	void SelectProvider(bool audio, std::string const& name);
 	void Open(bool audio, char const *path, bool succeed = true);
-	void CheckProvider(bool audio, char const *name, char const *path);
+	void CheckProvider(bool audio, char const *name, char const *path, std::string_view checkpoint = {});
 	void CheckAudioView();
 	void WaitFrame(int frame, std::uint64_t after = 0);
 	std::vector<unsigned char> Draw(int frame, bool replacement = false);
@@ -659,11 +661,67 @@ void WorkflowSmoke::Open(bool audio, char const *path, bool succeed) {
 		queue.Until([&] { return Video().Snapshot().displayed_frame >= 0 && !Video().Snapshot().frame_pending && !Video().Snapshot().subtitles_pending; });
 	}
 }
-void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path) {
-	auto const& result = audio ? Audio().Snapshot().last_open : Video().Snapshot().last_open;
-	auto const& selected = audio ? Audio().Snapshot().selected_provider : Video().Snapshot().selected_provider;
-	auto const& filename = audio ? Audio().Snapshot().path : Video().Snapshot().path;
-	Require(result.opened && filename == path && selected == name && result.selected_provider == name && result.provider_report.selected_provider == name && result.provider_report.preferred_provider == name && !aegisub::provider_selection_diagnostics::UsedFallback(result.provider_report), "Real workflow did not use its explicitly selected provider on the expected file");
+void WorkflowSmoke::CheckProvider(bool audio, char const *name, char const *path, std::string_view checkpoint) {
+	auto const& audio_state = Audio().Snapshot();
+	auto const& video_state = Video().Snapshot();
+	auto const& result = audio ? audio_state.last_open : video_state.last_open;
+	auto const& selected = audio ? audio_state.selected_provider : video_state.selected_provider;
+	auto const& filename = audio ? audio_state.path : video_state.path;
+	bool const matches = result.opened && filename == path && selected == name && result.selected_provider == name &&
+						 result.provider_report.selected_provider == name && result.provider_report.preferred_provider == name &&
+						 !aegisub::provider_selection_diagnostics::UsedFallback(result.provider_report);
+	if (!checkpoint.empty()) {
+		auto session_identity = [](auto const& state) {
+			auto const& open = state.last_open;
+			auto const& report = open.provider_report;
+			json::Array attempts;
+			for (auto const& attempt : report.attempts) {
+				json::Object entry;
+				entry["provider"] = attempt.provider_name;
+				entry["outcome"] = attempt.outcome;
+				entry["detail"] = attempt.detail;
+				attempts.emplace_back(std::move(entry));
+			}
+			json::Object selection;
+			selection["preferred_provider"] = report.preferred_provider;
+			selection["selected_provider"] = report.selected_provider;
+			selection["used_fallback"] = aegisub::provider_selection_diagnostics::UsedFallback(report);
+			selection["attempts"] = std::move(attempts);
+			json::Object last_open;
+			last_open["opened"] = open.opened;
+			last_open["status"] = static_cast<json::Integer>(open.status);
+			last_open["selected_provider"] = open.selected_provider;
+			last_open["error"] = open.error;
+			last_open["provider_report"] = std::move(selection);
+			json::Object identity;
+			identity["path"] = agi::fs::PathToGenericString(state.path);
+			identity["opening_path"] = agi::fs::PathToGenericString(state.opening_path);
+			identity["loaded"] = state.loaded;
+			identity["opening"] = state.opening;
+			identity["open_revision"] = static_cast<json::Integer>(state.open_revision);
+			identity["source_generation"] = static_cast<json::Integer>(state.source_generation);
+			identity["selected_provider"] = state.selected_provider;
+			identity["last_open"] = std::move(last_open);
+			return identity;
+		};
+		json::Object receipt;
+		receipt["checkpoint"] = std::string(checkpoint);
+		receipt["checked_session"] = audio ? "audio" : "video";
+		receipt["expected_path"] = path;
+		receipt["expected_provider"] = name;
+		receipt["matches"] = matches;
+		receipt["audio_factory_attempts"] = gates->attempted_audio.load();
+		receipt["audio_decoded_samples"] = static_cast<json::Integer>(audio_state.decoded_samples);
+		receipt["audio"] = session_identity(audio_state);
+		receipt["video"] = session_identity(video_state);
+		// Close the receipt before the assertion can unwind the workspace.
+		std::ofstream output("same-file-provider-" + std::string(checkpoint) + ".json", std::ios::binary);
+		agi::JsonWriter::Write(receipt, output);
+		output << '\n';
+		output.close();
+		Require(!output.fail(), "Cannot retain same-file provider receipt");
+	}
+	Require(matches, "Real workflow did not use its explicitly selected provider on the expected file");
 	Require(std::ranges::any_of(result.provider_report.attempts, [&](auto const& attempt) { return attempt.provider_name == name && attempt.outcome == "opened"; }), "Selected provider has no successful real factory attempt");
 	if (audio)
 		Require(Audio().Snapshot().sample_rate == SampleRate && Audio().Snapshot().total_samples == TotalSamples && Audio().Snapshot().decoded_samples == TotalSamples && Audio().Snapshot().storage_kind == "memory" && Audio().UsesSkiaAudio(), "Same-file audio metadata, default RAM cache readiness or configured Skia host differs from contract");
@@ -957,25 +1015,34 @@ void WorkflowSmoke::SameFile() {
 	Require(Video().GetProviderChoice() == nullptr && Audio().GetProviderChoice() == nullptr, "Workspace still exposes a diagnostic media provider selector");
 	OPT_SET("Audio/Provider")->SetString("FFmpegSource");
 	SelectProvider(false, "FFmpegSource");
+	auto wait_for_linked_audio = [&] {
+		// The previous audio can be fully decoded before the queued linked open starts.
+		queue.Until([&] {
+			auto const& audio = Audio().Snapshot();
+			return workspace->IsAssociatedMediaComplete() && !audio.opening &&
+				   (!audio.last_open.opened || audio.decoded_samples == audio.total_samples);
+		});
+	};
 	Open(false, "primary.mkv");
-	CheckProvider(false, "FFmpegSource", "primary.mkv");
-	queue.Until([&] { return !Audio().Snapshot().opening && Audio().Snapshot().decoded_samples == TotalSamples; });
-	CheckProvider(true, "FFmpegSource", "primary.mkv");
+	CheckProvider(false, "FFmpegSource", "primary.mkv", "01-primary-video");
+	wait_for_linked_audio();
+	CheckProvider(true, "FFmpegSource", "primary.mkv", "02-primary-audio");
 	Require(gates->attempted_audio == 1 && workspace->IsAudioVisible() && dialogs->audio_file_requests == 0, "One video open did not reveal exactly one automatic audio source without a second file chooser");
 	auto initial_audio = Audio().Snapshot().source_generation;
 	Open(false, "primary.mkv");
+	wait_for_linked_audio();
 	Require(gates->attempted_audio == 1 && Audio().Snapshot().source_generation == initial_audio, "Reopening the same video redundantly replaced its accepted audio");
 	Open(false, "replacement.mkv");
-	queue.Until([&] { return !Audio().Snapshot().opening && Audio().Snapshot().decoded_samples == TotalSamples; });
-	CheckProvider(true, "FFmpegSource", "replacement.mkv");
+	wait_for_linked_audio();
+	CheckProvider(true, "FFmpegSource", "replacement.mkv", "03-replacement-audio");
 	Require(gates->attempted_audio == 2 && Audio().Snapshot().source_generation != initial_audio, "Replacing video did not replace linked audio exactly once");
 	auto replacement_count = pcm->Ranges().size();
 	Require(Audio().PlayRangeForVideo(0, 2000) != 0, "Automatically replaced source cannot be auditioned");
 	CheckPcm(replacement_count, 0, TotalSamples, true);
 	Stop();
 	Open(false, "primary.mkv");
-	queue.Until([&] { return !Audio().Snapshot().opening && Audio().Snapshot().decoded_samples == TotalSamples; });
-	CheckProvider(true, "FFmpegSource", "primary.mkv");
+	wait_for_linked_audio();
+	CheckProvider(true, "FFmpegSource", "primary.mkv", "04-return-to-primary-audio");
 	Require(gates->attempted_audio == 3, "Returning to the first video did not open its matching audio exactly once");
 	CheckAudioView();
 	WaitFrame(0);
