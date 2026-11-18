@@ -70,9 +70,13 @@ On a shared host, acquire both `Local\AegisubGacPreferencesBuild` and
 `Local\AegisubGacPreferencesNativeE2E` atomically with host-MTA `WaitAll`
 before either compilation or native UI execution. Use a finite 1200-second
 acquisition deadline and release both in `finally`; never hold one while
-waiting for the other or use an isolated sandbox mutex namespace. Each scenario keeps finite
-worker, supervisor and CTest deadlines of 190, 200 and 210 seconds respectively;
-individual HTTP requests retain a five-second limit.
+waiting for the other or use an isolated sandbox mutex namespace. The worker,
+supervisor and CTest deadlines are 190, 200 and 210 seconds respectively.
+Cold startup waits for the owned fixture's first state, Automation initialization
+and command readiness within the worker deadline. Interaction state waits and
+HTTP requests have a five-second limit. `preferences-startup.jsonl` records
+launch and readiness milestones for each renderer. `desktop-isolation.tsv`
+records the earlier private desktop check.
 
 The scenario generates sixty seconds of real stereo integer PCM at 48 kHz,
 loads three representative ASS events and keyframes, and retains multiselection,

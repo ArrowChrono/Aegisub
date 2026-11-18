@@ -438,7 +438,7 @@ function AudioSeconds-SelectBodyCharacter {
 }
 function Run-AudioSeconds {
     $result.screenshots=@();$script:audioSecondsCases=@();$default=@(0,100,255);$custom=@(17,91,203);$other=@(211,63,149)
-    $s=Wait-State {param($s) !$s.open -and $s.geometry_ready -and $s.commands_ready}
+    $s=Wait-PreferencesStartup
     if(!$AudioSecondsNative -and !$s.spectrum_cache_available) {throw 'Skia seconds requires the actual compiled Skia capability.'}
     if(($s.audio_display.seconds_geometry.dense -join ',') -cne ((0..36) -join ',') -or $s.audio_display.seconds_geometry.native_dense_reachable -ne $false) {throw 'Shared-helper dense geometry or explicit native-reachability report is wrong.'}
     AudioSeconds-Case 'AudioSecondsDenseProjectionAndHalfOpenGeometry' $s $s.audio_display.seconds_geometry
