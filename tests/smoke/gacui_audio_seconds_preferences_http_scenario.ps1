@@ -76,9 +76,16 @@ function AudioSeconds-Preserved($s,[string]$Owner,$Playback,[switch]$Playing) {
     }
     if(($actual | ConvertTo-Json -Depth 20 -Compress) -cne ($expected | ConvertTo-Json -Depth 20 -Compress)) {throw 'Seconds preferences changed the full stationary/playing audio playback snapshot beyond allowed forward progress.'}
 }
-function AudioSeconds-ViewPreserved($s,[string]$Owner,$Playback) {
+function AudioSeconds-ViewPreserved($s,[string]$Owner,$Playback,[int]$TextColumnGrowth=0) {
     $expected=$Owner | ConvertFrom-Json -AsHashtable
     $expected.viewport=@($s.audio_display.start,$s.audio_display.end,$s.audio_display.zoom)
+    if($TextColumnGrowth) {
+        $document=$expected.document | ConvertFrom-Json -AsHashtable
+        $snapshot=$document.owner | ConvertFrom-Json -AsHashtable
+        $snapshot.columns[-1]+=$TextColumnGrowth
+        $document.owner=$snapshot | ConvertTo-Json -Depth 30 -Compress
+        $expected.document=$document | ConvertTo-Json -Depth 40 -Compress
+    }
     AudioSeconds-Preserved $s ($expected | ConvertTo-Json -Depth 40 -Compress) $Playback
     return AudioOverlay-Owner $s
 }
@@ -343,6 +350,14 @@ function AudioSeconds-Pixels([string]$Id,[bool]$Enabled,[int[]]$Rgb,[int]$Minimu
     }
     $timingEvidence=$null
     if($BoundaryPriority -or $TimingBoundary) {
+        # Both timing probes run after Restore, so the bundled marker default
+        # supplies the expected stroke color on either renderer.
+        $defaults=Get-Content -LiteralPath (Join-Path $repo 'src/libresrc/default_config.json') -Raw | ConvertFrom-Json
+        $startColor=$defaults.Colour.'Audio Display'.'Line boundary Start'
+        if($startColor -cnotmatch '^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$') {
+            throw 'The bundled Line boundary Start default must be an RGB triplet.'
+        }
+        $timingRgb=@([byte]$Matches[1],[byte]$Matches[2],[byte]$Matches[3])
         $expectedCollision=[bool]($BoundaryPriority -or (!$AudioSecondsNative -and $TimingBoundary))
         if($s.audio_display.range[0] -ne 2000) {throw 'The active two-second timing draft is missing from timing/seconds coverage.'}
         $span=$s.audio_display.end-$s.audio_display.start
@@ -356,14 +371,13 @@ function AudioSeconds-Pixels([string]$Id,[bool]$Enabled,[int[]]$Rgb,[int]$Minimu
             # Existing native timing strokes retain their continuous DIP center;
             # seconds instead use a rounded origin plus projected integer column.
             $timingContinuous=($b.x1+(2000.0-$s.audio_display.start)*$s.audio_display.width/$span)*$sx
-            $timingRgb=@(219,156,79)
         } else {
-            $timingMarkers=@($frame.markers | Where-Object {!$_.dotted -and [uint64]$_.color -eq [uint64]4292345856})
+            $timingArgb=[uint64]4278190080+[uint64]($timingRgb[0]*65536+$timingRgb[1]*256+$timingRgb[2])
+            $timingMarkers=@($frame.markers | Where-Object {!$_.dotted -and [uint64]$_.color -eq $timingArgb})
             if($timingMarkers.Count -ne 1) {throw 'Actual Skia frame does not uniquely expose the solid active timing-start marker.'}
             $observedTimingMarker=$timingMarkers[0]
             $timingMetadataMatches=[float]$observedTimingMarker.x -eq [float]$expectedTimingLocal
             $timingContinuous=$left+$frame.x+[double]$observedTimingMarker.x
-            $timingRgb=@(216,0,0)
         }
         $timingGlobal=[int][Math]::Floor($timingContinuous)
         $timingEvidence=[ordered]@{phase='projected-before-bmp-assertions';backend=$(if($AudioSecondsNative){'DirectWrite'}else{'Skia'});time_ms=2000;start_ms=$s.audio_display.start;end_ms=$s.audio_display.end;expected_seconds_columns=$expected;seconds_ordinal=$ordinal;seconds_local_column=$secondsLocal;seconds_global_column=$secondsGlobal;independent_timing_local=$expectedTimingLocal;observed_skia_timing_marker=$observedTimingMarker;skia_timing_metadata_matches=$timingMetadataMatches;timing_center_global_exact=$timingContinuous;timing_opaque_global_column=$timingGlobal;positions_match=($timingGlobal -eq $secondsGlobal);collision_expected=$expectedCollision;exact_timing_rgb=$timingRgb;body_rows=@($y1,$y2)}
@@ -424,9 +438,14 @@ function AudioSeconds-Pixels([string]$Id,[bool]$Enabled,[int[]]$Rgb,[int]$Minimu
     $data | ConvertTo-Json -Depth 25 | Set-Content (Join-Path $outputPath ($Id+'Pixels.json')) -Encoding utf8NoBOM
     return @{state=$s;pixels=$data}
 }
+function AudioSeconds-SelectBodyCharacter {
+    Click 'body'
+    # Plain Home navigates ASS blocks from the clicked caret. Ctrl+Home starts at the body origin.
+    Key 'body' @('Ctrl+Home', 'Right', 'Shift+Right')
+}
 function Run-AudioSeconds {
     $result.screenshots=@();$script:audioSecondsCases=@();$default=@(0,100,255);$custom=@(17,91,203);$other=@(211,63,149)
-    $s=Wait-State {param($s) !$s.open -and $s.geometry_ready -and $s.commands_ready}
+    $s=Wait-PreferencesStartup
     if(!$AudioSecondsNative -and !$s.spectrum_cache_available) {throw 'Skia seconds requires the actual compiled Skia capability.'}
     if(($s.audio_display.seconds_geometry.dense -join ',') -cne ((0..36) -join ',') -or $s.audio_display.seconds_geometry.native_dense_reachable -ne $false) {throw 'Shared-helper dense geometry or explicit native-reachability report is wrong.'}
     AudioSeconds-Case 'AudioSecondsDenseProjectionAndHalfOpenGeometry' $s $s.audio_display.seconds_geometry
@@ -440,8 +459,12 @@ function Run-AudioSeconds {
     $null=Open-Preferences;Click 'accept';$s=Wait-State {param($s) !$s.open};AudioSeconds-Values $s $true $default -Disk
     Click 'gridRow2';Native-Click 'gridRow0' 'Left' 'ctrl';$null=Wait-State {param($s) $s.active -eq 0 -and ($s.grid.selected -join ',') -ceq '0,2'}
     Text 'start' '0:00:02.00';Text 'actor' 'Pending seconds actor Ω😀';Text 'effect' 'Pending seconds effect é';Text 'layer' '-';Text 'margin' 'oops'
-    Click 'body';Key 'body' 'Home';Key 'body' @('Right','Shift+Right')
-    $s=Wait-State {param($s) $s.draft -and $s.owner_fields.start -ceq '0:00:02.00' -and $s.owner_fields.layer -ceq '-' -and $s.owner_fields.margin -ceq 'oops' -and ($s.body_caret -join ',') -ceq '0,1,0,2'}
+    AudioSeconds-SelectBodyCharacter
+    $s=Wait-State {
+        param($s)
+        $s.draft -and $s.owner_fields.start -ceq '0:00:02.00' -and $s.owner_fields.layer -ceq '-' -and $s.owner_fields.margin -ceq 'oops' -and
+            $s.focus.body -and $s.focus.host_body -and ($s.body_caret -join ',') -ceq '0,1,0,2'
+    }
     if(($s.audio_display.range -join ',') -cne '2000,55000') {throw 'The complex pending timing draft must retain the valid 2000..55000ms range for collision coverage.'}
     $owner=AudioOverlay-Owner $s;$playback=$s.audio_playback
     AudioSeconds-ViewportClick 'audioSecondsOffset';$s=Wait-State {param($s) $s.audio_display.start -eq 123 -and $s.audio_display.end -eq 10123};$owner=AudioSeconds-ViewPreserved $s $owner $playback
@@ -469,8 +492,11 @@ function Run-AudioSeconds {
     AudioSeconds-Values $s $false $custom -Disk;AudioSeconds-Preserved $s $owner $playback
     if((AudioSeconds-Scope (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw)) -cne (AudioSeconds-Scope $beforeNoApply)) {throw 'Applying the Restore No draft altered unrelated options.'}
     AudioSeconds-Case 'AudioSecondsRestoreNoKeepsPendingToggleAndRgb' $s
-    $scope=Without-LiveOptions (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw)
-    Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes';$s=Wait-State {param($s) !$s.confirm -and !$s.fields.apply_enabled};AudioSeconds-Values $s $true $default -Disk;Hotkeys-DefaultOracle $s
+    $scope=Without-LiveOptions (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw) -EditorPalette
+    $generation=$s.generation
+    Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes'
+    $s=Wait-State {param($s) $s.open -and $s.generation -eq ($generation+1) -and !$s.confirm -and !$s.fields.apply_enabled}
+    AudioSeconds-Values $s $true $default -Disk;Hotkeys-DefaultOracle $s
     # Restore intentionally replaces hotkeys. Retain their complete field and
     # compare the independent default multiset, rather than omit the field.
     $defaultRows=Hotkeys-JsonRows ([IO.File]::ReadAllText((Join-Path $repo 'src/libresrc/default_hotkey.json')));$defaultRows+=,@('GacUI','gacui/edit/apply','Ctrl-Enter');$defaultRows+=,@('GacUI','edit/redo','Ctrl-Shift-Z')
@@ -479,7 +505,10 @@ function Run-AudioSeconds {
     $expectedDocument.hotkeys=Hotkeys-Normalized $defaultRows;$actualDocument.hotkeys=Hotkeys-Normalized $actualDocument.hotkeys
     $expectedOwner.document=$expectedDocument | ConvertTo-Json -Depth 40 -Compress;$actualOwner.document=$actualDocument | ConvertTo-Json -Depth 40 -Compress
     if(($expectedOwner | ConvertTo-Json -Depth 50 -Compress) -cne ($actualOwner | ConvertTo-Json -Depth 50 -Compress)) {throw 'Restore mutated complete owner snapshot beyond independently verified default hotkeys.'}
-    if((Without-LiveOptions (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw)) -cne $scope) {throw 'Immediate Restore exceeded its exact active option scope.'}
+    $restored=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw
+    Assert-EditorPaletteDefaults -State $s -Config ($restored | ConvertFrom-Json)
+    $script:restoredEditorPalette=$true
+    if((Without-LiveOptions $restored -EditorPalette) -cne $scope) {throw 'Immediate Restore exceeded its exact active option scope.'}
     $owner=AudioOverlay-Owner $s;AudioSeconds-Preserved $s $owner $playback;Click 'cancel';$null=Wait-State {param($s) !$s.open}
     $p=AudioSeconds-Pixels 'AudioSecondsRestoreYesThenCancelRetainsNativeDefaults' $true $default -BoundaryPriority;AudioSeconds-Case 'AudioSecondsRestoreYesThenCancelRetainsNativeDefaults' $p.state $p.pixels
     AudioSeconds-ViewportClick 'audioSecondsEndpoints';$s=Wait-State {param($s) $s.audio_display.start -eq 1000 -and $s.audio_display.end -eq 4000};$owner=AudioSeconds-ViewPreserved $s $owner $playback
@@ -506,13 +535,21 @@ function Run-AudioSeconds {
     }
     AudioSeconds-Case 'AudioSecondsZoomUsesAbsoluteWholeSecondsNotRulerTicks' $p.state $views
     Click 'discardDraft';$null=Wait-State {param($s) !$s.draft};AudioSeconds-MenuAction 'secondsPlay';$playing=Wait-State {param($s) $s.audio_playback.playing -and $s.audio_playback.current -gt 48000}
-    Text 'start' '0:01:05.00';Text 'actor' 'Playing seconds actor Ω😀';Text 'effect' 'Playing seconds effect é';Text 'layer' '-';Text 'margin' 'oops';Click 'body';Key 'body' 'Home';Key 'body' @('Right','Shift+Right')
-    $playing=Wait-State {param($s) $s.draft -and $s.audio_playback.playing -and ($s.body_caret -join ',') -ceq '0,1,0,2'};$playingOwner=AudioOverlay-Owner $playing
+    Text 'start' '0:01:05.00';Text 'actor' 'Playing seconds actor Ω😀';Text 'effect' 'Playing seconds effect é';Text 'layer' '-';Text 'margin' 'oops'
+    AudioSeconds-SelectBodyCharacter
+    $playing=Wait-State {
+        param($s)
+        $s.draft -and $s.audio_playback.playing -and $s.focus.body -and $s.focus.host_body -and ($s.body_caret -join ',') -ceq '0,1,0,2'
+    }
+    $playingOwner=AudioOverlay-Owner $playing
     $off=AudioSeconds-Apply $false $default $playingOwner $playing.audio_playback -Playing
     $on=AudioSeconds-Apply $true $custom $playingOwner $off.audio_playback -Playing
     AudioSeconds-Case 'AudioSecondsPlayingToggleAndRgbApplyPreservePositionAndIdentities' $on @($playing.audio_playback,$off.audio_playback,$on.audio_playback)
     AudioSeconds-MenuAction 'secondsStop';$s=Wait-State {param($s) !$s.audio_playback.playing -and !$s.audio_playback.stopping};$owner=AudioOverlay-Owner $s;$playback=$s.audio_playback
     $resizeBeforeWindow=@($s.capture_size);$resizeBeforeAudio=[int]$s.audio_display.width
+    $beforeGrid=$s.grid
+    Grid-Columns $s
+    if($beforeGrid.manual_columns[-1] -or $beforeGrid.columns[-1] -le $beforeGrid.column_minimums[-1]) {throw 'Resize requires an automatic Text column already filling surplus grid width.'}
     $resizeObserved=@{}
     $resizeEvidence=[ordered]@{requested_window=@(1520,960);before_window=$resizeBeforeWindow;before_audio_width=$resizeBeforeAudio;observed=$false;actual_window=$null;actual_audio_width=$null}
     $resizeFile=Join-Path $outputPath 'AudioSecondsResizeRequest.json'
@@ -522,7 +559,8 @@ function Run-AudioSeconds {
         $s=Wait-State {
             param($s)
             $resizeObserved.state=$s
-            return $s.capture_size[0] -ge 1500 -and $s.capture_size[0] -le 1540 -and $s.capture_size[0] -ne $resizeBeforeWindow[0] -and $s.capture_size[1] -eq 960 -and $s.audio_display.width -ne $resizeBeforeAudio
+            return $s.geometry_ready -and $s.capture_size[0] -ge 1500 -and $s.capture_size[0] -le 1540 -and $s.capture_size[0] -ne $resizeBeforeWindow[0] -and
+                $s.capture_size[1] -eq 960 -and $s.audio_display.width -ne $resizeBeforeAudio -and $s.grid.column_layout_publications -gt $beforeGrid.column_layout_publications
         }
     } finally {
         if($resizeObserved.ContainsKey('state')) {
@@ -530,7 +568,12 @@ function Run-AudioSeconds {
         }
         $resizeEvidence | ConvertTo-Json -Depth 8 | Set-Content $resizeFile -Encoding utf8NoBOM
     }
-    $owner=AudioSeconds-ViewPreserved $s $owner $playback
+    Grid-Columns $s
+    $beforeGridWidth=$beforeGrid.viewport_bounds[2]-$beforeGrid.viewport_bounds[0]
+    $gridWidth=$s.grid.viewport_bounds[2]-$s.grid.viewport_bounds[0]
+    if($gridWidth -le $beforeGridWidth -or ($s.grid.manual_columns -join ',') -cne ($beforeGrid.manual_columns -join ',')) {throw 'Resize must widen the grid viewport and preserve manual column ownership.'}
+    # The automatic Text column absorbs all extra width in this wide layout.
+    $owner=AudioSeconds-ViewPreserved $s $owner $playback -TextColumnGrowth ($gridWidth-$beforeGridWidth)
     $p=AudioSeconds-Pixels 'AudioSecondsResizeKeepsOneDevicePixelDottedBody' $true $custom;AudioSeconds-Preserved $p.state $owner $playback;AudioSeconds-Case 'AudioSecondsResizeKeepsOneDevicePixelDottedBody' $p.state $p.pixels
     Click 'discardDraft';$null=Wait-State {param($s) !$s.draft};Click 'finish'
     if($session.WaitForExit(5000) -ne 0) {throw 'Audio seconds fixture did not close normally.'}

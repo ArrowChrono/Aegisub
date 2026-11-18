@@ -45,8 +45,11 @@ if ($MotionPrecision -and $Suite -ne 'motion-track') { throw 'MotionPrecision re
 if ($NearCamera -and $Suite -ne 'visual-tools') { throw 'NearCamera requires the visual-tools suite.' }
 if ($VisualMotionApply -and ($Suite -ne 'visual-tools' -or $NearCamera)) { throw 'VisualMotionApply requires the visual-tools suite without NearCamera.' }
 if ($SmallCommands -and $Suite -ne 'media-commands') { throw 'SmallCommands requires the media-commands suite.' }
-if (($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint -or $AssAppearance -or $TextDrag -or $ColorTargetModel -or $ColorSwatches) -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
-if ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent + [int]$DrawingEndpoint.IsPresent + [int]$AssAppearance.IsPresent + [int]$TextDrag.IsPresent + [int]$ColorTargetModel.IsPresent + [int]$ColorSwatches.IsPresent -gt 1) { throw 'ASS component modes are distinct.' }
+$editorComponentModeCount = ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent +
+    [int]$DrawingEndpoint.IsPresent + [int]$AssAppearance.IsPresent + [int]$TextDrag.IsPresent +
+    [int]$ColorTargetModel.IsPresent + [int]$ColorSwatches.IsPresent)
+if ($editorComponentModeCount -gt 0 -and $Suite -ne 'editor') { throw 'ASS modes require the editor suite.' }
+if ($editorComponentModeCount -gt 1) { throw 'ASS component modes are distinct.' }
 if (($ExpectBackendFailure -or $RetireLostContext) -and $Suite -ne 'video') { throw 'Renderer failure injection requires the video suite.' }
 if ($VideoRenderer -ne 'opengl' -and $Suite -notin @('video', 'visual-tools')) { throw 'Renderer variants require the video or visual-tools suite.' }
 if ($ExpectBackendFailure -and ($VideoRenderer -ne 'libplacebo' -or $RetireLostContext)) { throw 'Unavailable-backend validation requires libplacebo without context-retirement injection.' }
@@ -85,6 +88,17 @@ $artifactsPath = [IO.Path]::GetFullPath($ArtifactsRoot, $repo)
 
 if (!$Worker) {
     $RunDirectory = Join-Path $artifactsPath ('gacui-' + $Suite + '-' + [Guid]::NewGuid().ToString('N'))
+    if ($Suite -eq 'editor' -and $editorComponentModeCount -eq 0) {
+        # The longest fixture in EditorRecoveryCatalogSelectionAndGuardedFormatHandoffs
+        # uses ordinary file streams and must fit in MAX_PATH including the terminator.
+        $recoveryFixture = 'recovery-ui-profile/foreign-script/saved-autosave/WrongAuto.2026-10-21-00-00-00.AUTOSAVE.ass'
+        $fixturePathLength = (Join-Path $RunDirectory $recoveryFixture).Length
+        $maxPathLength = 259
+        if ($fixturePathLength -gt $maxPathLength) {
+            $excess = $fixturePathLength - $maxPathLength
+            throw "The editor smoke recovery fixture '$recoveryFixture' would use $fixturePathLength characters (limit $maxPathLength). Shorten the resolved -ArtifactsRoot by at least $excess character(s)."
+        }
+    }
     New-Item -ItemType Directory -Path $RunDirectory | Out-Null
     $runtimeBudget | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $RunDirectory 'runtime-budget.json') -Encoding utf8NoBOM
     foreach ($name in @('profile', 'profile/AppData/Roaming', 'profile/AppData/Local', 'temp')) {
@@ -111,7 +125,7 @@ if (!$Worker) {
     if ($Suite -eq 'editor') {
         Copy-Item -LiteralPath 'tests/fixtures/charset-intake' -Destination (Join-Path $RunDirectory 'charset-intake') -Recurse
     }
-    if ($AssSemantics -or $AssNativeMouseDiagnostic -or $DrawingEndpoint -or $AssAppearance -or $TextDrag -or $ColorTargetModel -or $ColorSwatches) {
+    if ($editorComponentModeCount -gt 0) {
         Copy-Item -LiteralPath 'src/libresrc/default_config.json' -Destination (Join-Path $RunDirectory 'syntax-default-config.json')
     }
     if ($ExpectBackendFailure) {

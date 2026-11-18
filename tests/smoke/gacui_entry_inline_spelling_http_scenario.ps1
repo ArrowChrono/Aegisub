@@ -119,11 +119,39 @@ function Spelling-Language($Sample,[string]$Code) {
     $caption=if($Code){$Code}else{'Disable'}
     $null=Entry-Wait {param($tree) @(foreach($p in $tree.Popups){Entry-Nodes $p|Where-Object {(Entry-NodeText $_.node) -ceq $caption}}).Count -eq 1}
     $popup=Grid-Observe 'inline-spelling-language-popup'
-    Entry-ClickTarget (Spelling-MenuItem $popup $caption -AnyPopup)
-    $after=Grid-Wait ('inline-spelling-language-'+$caption) {param($s) !$s.inline_spelling.menu.visible -and $s.inline_spelling.language -ceq $Code}
-    Calltip-Preserve $after $menu -Caret
-    if([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'profile/user/config.json'))) -cne $configBytes){throw 'Inline language selection flushed shared configuration before its normal persistence boundary.'}
-    return $after
+    $root=Spelling-MenuWindow $popup
+    $rootNative=Entry-NativeWindow $popup $root
+    $choice=Spelling-MenuItem $popup $caption -AnyPopup
+    $submenu=Entry-NativeWindow $popup $choice.window
+    if($submenu.window.Owner -ne $rootNative.hwnd -or !$submenu.window.Enabled){throw 'Language choice does not belong to the current owned submenu.'}
+    $before=Spelling-State $popup
+    $bookmark=$popup.state.document.bookmark
+    Calltip-Preserve $popup $menu
+    Visual-Bookmark $popup $before.source_text $bookmark.selection_start $bookmark.selection_end
+    $receipt=[ordered]@{
+        phase=$phase;process_id=$popup.state.process_id;main_hwnd=$popup.state.hwnd
+        menu_window_id=$root.windowId;menu_hwnd=$rootNative.hwnd
+        submenu_window_id=$choice.window.windowId;submenu_hwnd=$submenu.hwnd;submenu_owner=$submenu.window.Owner
+        observed_language=$before.language;requested_language=$Code
+        before_sequence=$popup.state.sequence;click_sequence=$sequence+1;after_sequence=$null
+    }
+    try {
+        Entry-ClickTarget $choice
+        $after=Grid-Wait ('inline-spelling-language-'+$caption) {param($s) !$s.inline_spelling.menu.visible -and !$s.inline_spelling.menu.source_text -and $s.inline_spelling.language -ceq $Code}
+        $current=Spelling-State $after
+        Calltip-Preserve $after $popup
+        Visual-Bookmark $after $before.source_text $bookmark.selection_start $bookmark.selection_end
+        if($current.source_id -cne $before.source_id -or $current.line_id -ne $before.line_id -or
+           $current.enabled -ne [bool]$Code -or $current.available -ne [bool]$Code){throw 'Language selection changed the source or failed to switch the checker.'}
+        $popupIds=@($root.windowId,$choice.window.windowId)
+        if(@(@($after.tree.Popups)+@($after.tree.SubWindows) | Where-Object {$_.windowId -cin $popupIds}).Count -or
+           @($after.state.tools.native_windows | Where-Object {$_.window_id -cin $popupIds -and $_.visible}).Count){throw 'Language selection left a visible owned menu or submenu.'}
+        if([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath 'profile/user/config.json'))) -cne $configBytes){throw 'Inline language selection flushed shared configuration before its normal persistence boundary.'}
+        $receipt.after_sequence=$after.state.sequence
+        return $after
+    } finally {
+        $receipt|ConvertTo-Json -Compress|Add-Content (Join-Path $outputPath 'inline-spelling-languages.jsonl') -Encoding utf8NoBOM
+    }
 }
 function Spelling-History($Before,[string]$Id,[string]$Key,$Events,[int]$Start,[int]$End,[bool]$Dirty,[bool]$Undo,[bool]$Redo,[int]$Active=0,[int[]]$Selected=@(0)) {
     Entry-Key $Key

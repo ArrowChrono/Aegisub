@@ -809,7 +809,8 @@ function Check-Process {
         throw 'Automation fixture exited before completing the scenario.'
     }
 }
-function Wait-State([scriptblock] $Predicate) {
+function Wait-State([scriptblock] $Predicate, [switch] $UseWorkerDeadline) {
+    # Cold startup uses the existing worker deadline enforced by Check-Process.
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     do {
         Check-Process
@@ -826,11 +827,51 @@ function Wait-State([scriptblock] $Predicate) {
             # Toolbar startup/restart already tests commands_ready in this wait.
             # Also fence initialization that is queued but has not entered Busy.
             # Do not gate later modal Preferences waits on commands_ready.
-            if ((!$Toolbar -or $state.command_bar_automation.initialized) -and (& $Predicate $state)) { return $state }
+            if ((!$Toolbar -or $state.command_bar_automation.initialized) -and (& $Predicate $state)) {
+                if ($UseWorkerDeadline) { Check-Process }
+                return $state
+            }
         }
         Start-Sleep -Milliseconds 16
-    } while ($deadline.Elapsed.TotalSeconds -lt 5)
+    } while ($UseWorkerDeadline -or $deadline.Elapsed.TotalSeconds -lt 5)
     throw 'Observed fixture state did not reach the required condition within five seconds.'
+}
+function Write-PreferencesStartupStage([string] $Phase, $Detail = $null) {
+    [ordered]@{ phase=$Phase; worker_elapsed_ms=$watch.ElapsedMilliseconds; utc=[DateTime]::UtcNow.ToString('O'); detail=$Detail } |
+        ConvertTo-Json -Depth 5 -Compress | Add-Content -LiteralPath (Join-Path $outputPath 'preferences-startup.jsonl') -Encoding utf8NoBOM
+}
+function Wait-PreferencesStartup {
+    $fixtureId = $session.Process.Id
+    $startupObservation = @{ last=$null; automation_initialized=$false }
+    try {
+        $state = Wait-State -UseWorkerDeadline {
+            param($s)
+            if ($s.fixture_pid -ne $fixtureId) { throw 'Startup state does not belong to the launched Preferences fixture.' }
+            if (!$startupObservation.last) {
+                $first = Get-Item -LiteralPath (Join-Path $outputPath 'state-000001.json')
+                Write-PreferencesStartupStage 'first_state' @{ published_utc=$first.LastWriteTimeUtc.ToString('O') }
+            }
+            $startupObservation.last = $s
+            if (!$startupObservation.automation_initialized -and $s.command_bar_automation.initialized) {
+                $startupObservation.automation_initialized = $true
+                Write-PreferencesStartupStage 'automation_initialized'
+            }
+            return !$s.open -and $s.geometry_ready -and $s.owner_enabled -and $s.commands_ready -and $s.command_bar_automation.initialized
+        }
+        Write-PreferencesStartupStage 'commands_ready'
+        return $state
+    } catch {
+        $startupError = $_.Exception.Message
+        try {
+            $desktopPath = Join-Path $outputPath 'desktop-isolation.tsv'
+            $desktopUtc = if (Test-Path -LiteralPath $desktopPath -PathType Leaf) { (Get-Item -LiteralPath $desktopPath).LastWriteTimeUtc.ToString('O') }
+            $last = if ($startupObservation.last) { $startupObservation.last | Select-Object geometry_ready, owner_enabled, commands_ready, open }
+            Write-PreferencesStartupStage 'failed' @{ desktop_verified_utc=$desktopUtc; last_state=$last; error=$startupError }
+        } catch {
+            $result['startup_evidence_error'] = $_.Exception.Message
+        }
+        throw
+    }
 }
 function Request([string] $Operation, [string] $WindowId = '', [string] $Command = '', [Threading.CancellationToken] $CancellationToken = [Threading.CancellationToken]::None) {
     Check-Process
@@ -4092,7 +4133,11 @@ if($BackendLocale) {
 . (Join-Path $repo 'tests/smoke/gacui_subtitle_provider_preferences_http_scenario.ps1')
 if ($LayoutMatrix) { [IO.File]::WriteAllText((Join-Path $outputPath 'layout-matrix-mode.txt'),'actual active-page layout geometry') }
 try {
+    if ($AudioSeconds) { Write-PreferencesStartupStage 'launch_started' }
     $session = [ResizeProbeDesktop]::new($executablePath, [string[]]@(), $outputPath)
+    if ($AudioSeconds) {
+        Write-PreferencesStartupStage 'process_launched' @{ fixture_pid=$session.Process.Id; started_utc=$session.Process.StartTime.ToUniversalTime().ToString('O') }
+    }
     $session.ExpectedPreferencesTitle=$(if($UiLanguage -ceq 'zh_CN'){'偏好'}else{'Preferences'})
     if ($LayoutMatrix) { Run-LayoutMatrix; return }
     if ($UiaWorkflow) { Run-UiaWorkflow; return }

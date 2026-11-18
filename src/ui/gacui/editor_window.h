@@ -591,10 +591,10 @@ class EditorWindow {
 	bool BodySpellingOwnsFocus() const;
 	void HideBodySpellingMenu();
 	bool ShowBodySpellingMenu(vl::presentation::TextPos caret, vl::presentation::Point anchor, bool keyboard);
-	bool IsBodyWordTargetCurrent(BodySpellingMenuState const& target, std::uint64_t interaction) const;
+	bool IsBodyWordTargetCurrent(BodySpellingMenuState const& target) const;
 	enum class BodySuggestionKind { Spelling,
 									Thesaurus };
-	void ApplyBodyWordSuggestion(BodySpellingMenuState const& target, std::uint64_t interaction, std::string const& replacement, BodySuggestionKind kind);
+	void ApplyBodyWordSuggestion(BodySpellingMenuState const& target, std::string const& replacement, BodySuggestionKind kind);
 	void QueueBodyCalltipUpdate();
 	void RefreshBodyCalltip();
 	void HideBodyCalltip();

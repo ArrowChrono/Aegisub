@@ -74,6 +74,11 @@ its isolated worker. Preparation, the scenario wait, workspace UIA observation,
 and Motion reload all consume that same deadline; none restarts a relative
 scenario timeout. The requested total timeout and scenario assertions stay unchanged.
 
+For the full `editor` suite, the supervisor checks that the longest recovery
+fixture path, including the generated run directory, fits the legacy Windows
+limit of 259 characters before creating the run directory. If the path is too
+long, pass a shorter `-ArtifactsRoot` as indicated in the error.
+
 When `AEGISUB_GACUI_RUNTIME_FAILURE_DEBUGGER` names a debugger executable, the
 scenario ends 15 seconds before the supervisor deadline: eight seconds are
 reserved for failure collection and seven for cleanup. Without a debugger, only
