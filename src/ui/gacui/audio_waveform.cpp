@@ -1,5 +1,6 @@
 #include "audio_waveform.h"
 #include "audio_seconds_markers.h"
+#include "audio_waveform_colors.h"
 
 #include "ui_dispatch.h"
 #include "options.h"
@@ -15,7 +16,6 @@
 
 #include <libaegisub/scope_exit.h>
 #include <libaegisub/ass/time.h>
-#include <libaegisub/color.h>
 #include <libaegisub/signal.h>
 #include <wrl/client.h>
 
@@ -53,6 +53,20 @@ class AudioWaveform::Impl {
 	enum class CancelFocus : std::uint8_t { Preserve,
 											Changing,
 											Release };
+	struct PaintSettings {
+		AudioRgb start{};
+		AudioRgb end{};
+		AudioRgb inactive{};
+		AudioRgb cursor{};
+		AudioRgb seconds{};
+		float gain = 1.f;
+		float marker_width = 2.f;
+		bool draw_seconds = false;
+		bool draw_video_position = false;
+		bool draw_cursor_time = false;
+	};
+	PaintSettings paint;
+	std::optional<AudioWaveformColors> waveform_colors;
 	GuiCustomControl *control;
 	GuiBoundsComposition *composition;
 	vl::Ptr<elements::GuiDirect2DElement> element;
@@ -187,12 +201,15 @@ class AudioWaveform::Impl {
 		disconnect.emplace_back([event = &event, handler] { event->Detach(handler); });
 	}
 
+	void InvalidatePaint() {
+		if (auto *host = composition->GetRelatedGraphicsHost())
+			host->RequestRender();
+	}
+
 	void RequestRender() {
 		if (callbacks.on_visual_changed)
 			callbacks.on_visual_changed();
-		if (auto *host = composition->GetRelatedGraphicsHost()) {
-			host->RequestRender();
-		}
+		InvalidatePaint();
 	}
 
 	void PublishViewport() {
@@ -521,12 +538,42 @@ class AudioWaveform::Impl {
 		args.handled = true;
 	}
 
-	void Color(float red, float green, float blue, float alpha = 1.0f) {
-		brush->SetColor(D2D1::ColorF(red, green, blue, alpha));
+	void RefreshPalette() {
+		try {
+			// The legacy renderer always shows the average stroke.
+			waveform_colors = ReadAudioWaveformColors(true);
+		}
+		catch (agi::Exception const&) {
+			if (!report_error)
+				throw;
+			report_error(std::current_exception());
+			return;
+		}
+		InvalidatePaint();
+	}
+
+	void RefreshPaintSettings() {
+		paint = {
+			.start = OpaqueRgb(OPT_GET(start_color_option)->GetColor()),
+			.end = OpaqueRgb(OPT_GET(end_color_option)->GetColor()),
+			.inactive = OpaqueRgb(OPT_GET(inactive_color_option)->GetColor()),
+			.cursor = OpaqueRgb(OPT_GET(cursor_color_option)->GetColor()),
+			.seconds = OpaqueRgb(OPT_GET("Colour/Audio Display/Seconds Line")->GetColor()),
+			.gain = static_cast<float>(std::pow(std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Vertical")->GetInt(), 1, 100) / 50.0, 3)),
+			.marker_width = static_cast<float>(std::clamp<std::int64_t>(OPT_GET("Audio/Line Boundaries Thickness")->GetInt(), 1, std::numeric_limits<int>::max())),
+			.draw_seconds = OPT_GET("Audio/Display/Draw/Seconds")->GetBool(),
+			.draw_video_position = OPT_GET("Audio/Display/Draw/Video Position")->GetBool(),
+			.draw_cursor_time = OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool(),
+		};
+		InvalidatePaint();
+	}
+
+	void Color(AudioRgb const& rgb) {
+		brush->SetColor(D2D1::ColorF(rgb[0] / 255.f, rgb[1] / 255.f, rgb[2] / 255.f));
 	}
 
 	void Draw(elements::GuiDirect2DElementEventArgs const& args) {
-		if (!args.rt || args.bounds.Width() <= 0 || args.bounds.Height() <= 0) {
+		if (!waveform_colors || !args.rt || args.bounds.Width() <= 0 || args.bounds.Height() <= 0) {
 			return;
 		}
 		if (brush_target != args.rt) {
@@ -568,65 +615,64 @@ class AudioWaveform::Impl {
 		auto amplitude = std::max(0.0f, (bottom - body_top) * 0.5f - 3.0f);
 		args.rt->PushAxisAlignedClip(D2D1::RectF(left, top, right, bottom), D2D1_ANTIALIAS_MODE_ALIASED);
 		auto pop = agi::make_scope_exit([&] { args.rt->PopAxisAlignedClip(); });
-		Color(0.10f, 0.12f, 0.15f);
-		args.rt->FillRectangle(D2D1::RectF(left, top, right, bottom), brush.Get());
-		Color(0.23f, 0.25f, 0.29f);
+		auto *host = composition->GetRelatedGraphicsHost();
+		auto const& chrome = waveform_colors->chrome[host && host->GetFocusedComposition() == composition];
+		Color(chrome.dark);
+		args.rt->FillRectangle(D2D1::RectF(left, top, right, body_top), brush.Get());
+		// Only available columns receive a palette background. Missing data
+		// retains its hatching even inside a selected interval.
+		Color({26, 31, 38});
+		args.rt->FillRectangle(D2D1::RectF(left, body_top, right, bottom), brush.Get());
+		Color({59, 64, 74});
 		auto stripes = static_cast<int>(std::ceil((right - left + bottom - body_top) / 12.0f));
 		for (int stripe = 0; stripe < stripes; ++stripe) {
 			auto x = left - (bottom - body_top) + static_cast<float>(stripe) * 12.0f;
 			args.rt->DrawLine(D2D1::Point2F(x, bottom), D2D1::Point2F(x + bottom - body_top, body_top), brush.Get());
 		}
-		auto span = static_cast<double>(snapshot.viewport_end_ms - snapshot.viewport_start_ms);
-		auto width = static_cast<int>(args.bounds.Width());
-		for (int x = 0; columns && x < width; ++x) {
-			auto time = static_cast<double>(snapshot.viewport_start_ms) + span * x / width;
-			auto next_time = static_cast<double>(snapshot.viewport_start_ms) + span * (x + 1) / width;
-			auto index = std::floor((time - first_ms) / column_ms);
-			auto end_index = std::ceil((next_time - first_ms) / column_ms);
-			if (index < 0.0 || index >= static_cast<double>(columns->size()) ||
-				end_index > static_cast<double>(columns->size())) {
-				continue;
-			}
-			auto value = columns->at(static_cast<std::size_t>(index));
-			// A resize/zoom can temporarily reuse more detailed columns. Preserve
-			// their extrema rather than dropping narrow peaks between sample points.
-			for (auto i = static_cast<std::size_t>(index) + 1; i < static_cast<std::size_t>(end_index); ++i) {
-				auto const& next = columns->at(i);
-				value.peak_min = std::min(value.peak_min, next.peak_min);
-				value.peak_max = std::max(value.peak_max, next.peak_max);
-				value.avg_min = std::min(value.avg_min, next.avg_min);
-				value.avg_max = std::max(value.avg_max, next.avg_max);
-			}
-			Color(0.06f, 0.08f, 0.10f);
-			args.rt->FillRectangle(D2D1::RectF(left + x, body_top, left + x + 1.0f, bottom), brush.Get());
-			Color(0.18f, 0.25f, 0.27f);
-			args.rt->DrawLine(D2D1::Point2F(left + x, mid), D2D1::Point2F(left + x + 1.0f, mid), brush.Get());
-			auto gain = static_cast<float>(std::pow(std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Vertical")->GetInt(), 1, 100) / 50.0, 3));
-			auto y = [&](float sample) { return mid - std::clamp(sample * gain, -1.0f, 1.0f) * amplitude; };
-			Color(0.19f, 0.65f, 0.48f);
-			args.rt->DrawLine(D2D1::Point2F(left + x + 0.5f, y(value.peak_max)),
-							  D2D1::Point2F(left + x + 0.5f, y(value.peak_min)), brush.Get());
-			Color(0.44f, 0.88f, 0.67f);
-			args.rt->DrawLine(D2D1::Point2F(left + x + 0.5f, y(value.avg_max)),
-							  D2D1::Point2F(left + x + 0.5f, y(value.avg_min)), brush.Get());
+		auto const span = static_cast<double>(snapshot.viewport_end_ms - snapshot.viewport_start_ms);
+		auto const width = static_cast<int>(args.bounds.Width());
+		if (columns) {
+			auto y = [&](float sample) { return mid - std::clamp(sample * paint.gain, -1.0f, 1.0f) * amplitude; };
+			// A logical column has one role, chosen at the same center as its signal stroke.
+			auto project = [this](std::int64_t time) { return std::ceil(XAt(static_cast<long double>(time)) - 0.5f); };
+			ForEachAudioStyleSpan(snapshot, static_cast<float>(width), project, [&](int style, float begin, float end) {
+				auto const& colors = waveform_colors->styles[style];
+				for (auto x = static_cast<int>(begin); x < static_cast<int>(end); ++x) {
+					auto time = static_cast<double>(snapshot.viewport_start_ms) + span * x / width;
+					auto next_time = static_cast<double>(snapshot.viewport_start_ms) + span * (x + 1) / width;
+					auto index = std::floor((time - first_ms) / column_ms);
+					auto end_index = std::ceil((next_time - first_ms) / column_ms);
+					if (index < 0.0 || index >= static_cast<double>(columns->size()) ||
+						end_index > static_cast<double>(columns->size())) {
+						continue;
+					}
+					auto value = columns->at(static_cast<std::size_t>(index));
+					// A resize/zoom can temporarily reuse more detailed columns. Preserve
+					// their extrema rather than dropping narrow peaks between sample points.
+					for (auto i = static_cast<std::size_t>(index) + 1; i < static_cast<std::size_t>(end_index); ++i) {
+						auto const& next = columns->at(i);
+						value.peak_min = std::min(value.peak_min, next.peak_min);
+						value.peak_max = std::max(value.peak_max, next.peak_max);
+						value.avg_min = std::min(value.avg_min, next.avg_min);
+						value.avg_max = std::max(value.avg_max, next.avg_max);
+					}
+					Color(colors.background);
+					args.rt->FillRectangle(D2D1::RectF(left + x, body_top, left + x + 1.0f, bottom), brush.Get());
+					Color(colors.zero);
+					args.rt->DrawLine(D2D1::Point2F(left + x, mid), D2D1::Point2F(left + x + 1.0f, mid), brush.Get());
+					Color(colors.peak);
+					args.rt->DrawLine(D2D1::Point2F(left + x + 0.5f, y(value.peak_max)),
+									  D2D1::Point2F(left + x + 0.5f, y(value.peak_min)), brush.Get());
+					Color(colors.average);
+					args.rt->DrawLine(D2D1::Point2F(left + x + 0.5f, y(value.avg_max)),
+									  D2D1::Point2F(left + x + 0.5f, y(value.avg_min)), brush.Get());
+				}
+			});
 		}
-		auto const marker_width = static_cast<float>(std::clamp<std::int64_t>(OPT_GET("Audio/Line Boundaries Thickness")->GetInt(), 1, std::numeric_limits<int>::max()));
-		for (auto const& context : snapshot.context_ranges) {
-			auto const start = left + XAt(static_cast<long double>(context.range.first));
-			auto const end = left + XAt(static_cast<long double>(context.range.second));
-			Color(0.30f, 0.48f, 0.90f, context.selected ? 0.18f : 0.08f);
-			args.rt->FillRectangle(D2D1::RectF(start, body_top, end, bottom), brush.Get());
-		}
-		if (snapshot.range) {
-			auto start = left + XAt(static_cast<long double>(snapshot.range->first));
-			auto end = left + XAt(static_cast<long double>(snapshot.range->second));
-			Color(0.30f, 0.48f, 0.90f, 0.23f);
-			args.rt->FillRectangle(D2D1::RectF(start, body_top, end, bottom), brush.Get());
-		}
-		snapshot.seconds_enabled = snapshot.enabled && snapshot.duration_ms > 0 && OPT_GET("Audio/Display/Draw/Seconds")->GetBool();
+		snapshot.seconds_enabled = snapshot.enabled && snapshot.duration_ms > 0 && paint.draw_seconds;
 		snapshot.seconds_markers = snapshot.seconds_enabled ? BuildAudioSecondsColumns(snapshot.viewport_start_ms, snapshot.viewport_end_ms, static_cast<int>(std::lround((right - left) * scale_x))) : std::vector<int>{};
-		auto const seconds_color = OPT_GET("Colour/Audio Display/Seconds Line")->GetColor();
-		snapshot.seconds_color = 0xFF000000u | (static_cast<std::uint32_t>(seconds_color.r) << 16) | (static_cast<std::uint32_t>(seconds_color.g) << 8) | seconds_color.b;
+		auto const [red, green, blue] = paint.seconds;
+		snapshot.seconds_color = 0xFF000000u | (static_cast<std::uint32_t>(red) << 16) | (static_cast<std::uint32_t>(green) << 8) | blue;
 		snapshot.seconds_scale_x = scale_x;
 		snapshot.seconds_body_top = (body_top - top) * scale_y;
 		snapshot.seconds_body_bottom = (bottom - top) * scale_y;
@@ -639,7 +685,7 @@ class AudioWaveform::Impl {
 																					 D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10.f, D2D1_DASH_STYLE_CUSTOM),
 														 dots, 2, seconds_style.GetAddressOf()));
 			}
-			Color(seconds_color.r / 255.f, seconds_color.g / 255.f, seconds_color.b / 255.f);
+			Color(paint.seconds);
 			auto const old_antialias = args.rt->GetAntialiasMode();
 			args.rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
 			for (auto const pixel : snapshot.seconds_markers) {
@@ -649,36 +695,37 @@ class AudioWaveform::Impl {
 			args.rt->SetAntialiasMode(old_antialias);
 		}
 		// Timing and cursor strokes retain priority at coincident columns.
-		Color(0.55f, 0.57f, 0.60f);
+		Color(paint.inactive);
 		for (auto const& context : snapshot.context_ranges) {
 			auto const start = left + XAt(static_cast<long double>(context.range.first));
 			auto const end = left + XAt(static_cast<long double>(context.range.second));
-			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), marker_width);
-			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), marker_width);
+			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), paint.marker_width);
+			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), paint.marker_width);
 		}
 		if (snapshot.range) {
 			auto const start = left + XAt(static_cast<long double>(snapshot.range->first));
 			auto const end = left + XAt(static_cast<long double>(snapshot.range->second));
-			Color(0.86f, 0.61f, 0.31f);
-			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), marker_width);
-			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), marker_width);
+			Color(paint.start);
+			args.rt->DrawLine(D2D1::Point2F(start, body_top), D2D1::Point2F(start, bottom), brush.Get(), paint.marker_width);
+			Color(paint.end);
+			args.rt->DrawLine(D2D1::Point2F(end, body_top), D2D1::Point2F(end, bottom), brush.Get(), paint.marker_width);
 		}
-		if (snapshot.video_position_ms && OPT_GET("Audio/Display/Draw/Video Position")->GetBool()) {
+		if (snapshot.video_position_ms && paint.draw_video_position) {
 			auto x = left + XAt(static_cast<long double>(*snapshot.video_position_ms));
-			Color(1.f, 1.f, 1.f);
+			Color(paint.cursor);
 			args.rt->DrawLine(D2D1::Point2F(x, body_top), D2D1::Point2F(x, bottom), brush.Get());
 		}
 
 		if (snapshot.cursor_ms) {
 			auto x = left + XAt(static_cast<long double>(*snapshot.cursor_ms));
-			Color(1.0f, 0.91f, 0.39f);
+			Color(paint.cursor);
 			args.rt->DrawLine(D2D1::Point2F(x, body_top), D2D1::Point2F(x, bottom), brush.Get(), 1.5f);
 		}
 		auto rough_step = std::max(1.0, span / 6.0);
 		auto decade = std::pow(10.0, std::floor(std::log10(rough_step)));
 		auto step = decade * (rough_step / decade <= 2.0 ? 2.0 : rough_step / decade <= 5.0 ? 5.0
 																							: 10.0);
-		Color(0.82f, 0.86f, 0.90f);
+		Color(chrome.light);
 		auto first_tick = std::ceil(static_cast<double>(snapshot.viewport_start_ms) / step) * step;
 		// The nice-step rule produces at most seven visible ticks. Count them
 		// explicitly instead of relying on floating-point time progress.
@@ -695,7 +742,7 @@ class AudioWaveform::Impl {
 				snapshot.ruler_label_bounds = {x + 3.f - left, 1.f, x + 112.f - left, body_top - top};
 			args.rt->DrawLine(D2D1::Point2F(x, body_top - 4.0f), D2D1::Point2F(x, body_top), brush.Get());
 		}
-		if (snapshot.cursor_ms && !snapshot.playback_cursor && OPT_GET("Audio/Display/Draw/Cursor Time")->GetBool()) {
+		if (snapshot.cursor_ms && !snapshot.playback_cursor && paint.draw_cursor_time) {
 			auto const time = agi::Time(static_cast<int>(std::clamp<std::int64_t>(*snapshot.cursor_ms, 0, std::numeric_limits<int>::max()))).GetAssFormatted();
 			std::wstring const label(time.begin(), time.end());
 			ComPtr<IDWriteTextLayout> layout;
@@ -707,9 +754,9 @@ class AudioWaveform::Impl {
 			auto const label_height = std::ceil(metrics.height);
 			auto const x = std::clamp(left + XAt(static_cast<long double>(*snapshot.cursor_ms)) - label_width * 0.5f,
 									  left + 2.f, std::max(left + 2.f, right - label_width - 2.f));
-			Color(0.10f, 0.12f, 0.15f);
+			Color(chrome.dark);
 			args.rt->FillRectangle(D2D1::RectF(x, body_top + 2.f, x + label_width, body_top + 2.f + label_height), brush.Get());
-			Color(1.f, 1.f, 1.f);
+			Color(chrome.light);
 			args.rt->DrawTextLayout(D2D1::Point2F(x, body_top + 2.f), layout.Get(), brush.Get());
 			snapshot.cursor_label_bounds = {x - left, body_top + 2.f - top, x + label_width - left, body_top + 2.f + label_height - top};
 			snapshot.cursor_time_drawn = true;
@@ -722,8 +769,6 @@ class AudioWaveform::Impl {
 		 std::function<void(std::exception_ptr)> report_error, bool external_rendering, std::shared_ptr<UiTimerHost> timers)
 		: control(new GuiCustomControl(theme::ThemeName::CustomControl)),
 		  composition(control->GetBoundsComposition()), callbacks(std::move(callbacks)), report_error(std::move(report_error)) {
-		for (auto const *name : {"Audio/Karaoke/Font Face", "Audio/Karaoke/Font Size", "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time", "Audio/Display/Draw/Seconds", "Colour/Audio Display/Seconds Line"})
-			option_connections.emplace_back(OPT_SUB(name, &Impl::RequestRender, this));
 		snapshot.zoom_level = static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Horizontal")->GetInt(), -30, 50));
 		if (!timers)
 			timers = GetUiTimerHost();
@@ -744,6 +789,13 @@ class AudioWaveform::Impl {
 		container.AddChild(control);
 		control->SetFocusableComposition(composition);
 		if (!external_rendering) {
+			for (auto const *name : {start_color_option, end_color_option, inactive_color_option, cursor_color_option,
+									 "Colour/Audio Display/Seconds Line", "Audio/Display/Draw/Seconds", "Audio/Display/Draw/Video Position",
+									 "Audio/Display/Draw/Cursor Time", "Audio/Line Boundaries Thickness", "Audio/Zoom/Vertical"})
+				option_connections.emplace_back(OPT_SUB(name, &Impl::RefreshPaintSettings, this));
+			for (auto const *name : {"Audio/Karaoke/Font Face", "Audio/Karaoke/Font Size"})
+				option_connections.emplace_back(OPT_SUB(name, &Impl::InvalidatePaint, this));
+			option_connections.emplace_back(OPT_SUB(waveform_scheme_option, &Impl::RefreshPalette, this));
 			element = vl::Ptr(elements::GuiDirect2DElement::Create());
 			composition->SetOwnedElement(element);
 			Listen(element->BeforeRenderTargetChanged, [this](GuiGraphicsComposition *, elements::GuiDirect2DElementEventArgs&) {
@@ -808,9 +860,19 @@ class AudioWaveform::Impl {
 				CancelInteraction(CancelFocus::Preserve, AudioWaveformSeekCancelCause::Escape);
 			}
 		});
-		Listen(events->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { CancelInteraction(CancelFocus::Changing, AudioWaveformSeekCancelCause::FocusLost); });
+		if (element)
+			Listen(events->gotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { InvalidatePaint(); });
+		Listen(events->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			CancelInteraction(CancelFocus::Changing, AudioWaveformSeekCancelCause::FocusLost);
+			if (element)
+				InvalidatePaint();
+		});
 		Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { CancelInteraction(CancelFocus::Preserve, AudioWaveformSeekCancelCause::WindowFocusLost); });
 		try {
+			if (element) {
+				RefreshPaintSettings();
+				RefreshPalette();
+			}
 			auto *native = window.GetNativeWindow();
 			auto *form = native ? windows::GetWindowsForm(native) : nullptr;
 			native_handle = form ? form->GetWindowHandle() : nullptr;

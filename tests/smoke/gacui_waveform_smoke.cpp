@@ -47,6 +47,7 @@
 #include <deque>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -498,6 +499,38 @@ Pixels Capture(AudioWaveform& wave, GuiWindow& window) {
 	return pixels;
 }
 
+using Rgb = std::array<int, 3>;
+
+Rgb ReadRgb(Pixels const& image, int x, int y) {
+	auto const offset = static_cast<std::size_t>((y * 320 + x) * 4);
+	return {image.at(offset), image.at(offset + 1), image.at(offset + 2)};
+}
+
+void RequireRgb(Rgb actual, Rgb expected, std::string_view role) {
+	for (std::size_t channel = 0; channel < actual.size(); ++channel) {
+		Require(std::abs(actual[channel] - expected[channel]) <= 2,
+				std::format("{} channel {} was {}, expected {}", role, channel, actual[channel], expected[channel]));
+	}
+}
+
+Rgb Over(Rgb const& foreground, Rgb background, double coverage) {
+	for (std::size_t i = 0; i < background.size(); ++i)
+		background[i] = static_cast<int>(std::lround(background[i] + coverage * (foreground[i] - background[i])));
+	return background;
+}
+
+void SaveCapture(std::string_view name, Pixels const& image) {
+	std::ofstream file(std::string(name) + ".rgba", std::ios::binary);
+	file.write(reinterpret_cast<char const *>(image.data()), static_cast<std::streamsize>(image.size()));
+	file.close();
+	Require(static_cast<bool>(file), "Could not write waveform capture");
+}
+
+void RequireNativeRepaint(AudioWaveform const& wave, std::uint64_t previous_draw, std::string_view setting) {
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	Require(wave.Snapshot().draw_count > previous_draw, std::string(setting) + " did not schedule a native waveform repaint");
+}
+
 struct EdgeTimerState {
 	std::function<void()> callback;
 	bool running = false;
@@ -859,41 +892,158 @@ void WaveformSmoke::ControlPixelsAndInput() {
 	visual.ForceCalculateSizeImmediately();
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 	Require(wave.Snapshot().width == 320 && wave.Snapshot().height == 160, "Waveform fixture did not establish exact logical dimensions");
+	// Fixed quantized samples from the built-in Green and Icy Blue palettes.
 	auto pixels = Capture(wave, visual);
-	auto color = [&](Pixels const& image, int x, int y) { auto offset=static_cast<std::size_t>((y*320+x)*4); return std::array<int,3>{image.at(offset),image.at(offset+1),image.at(offset+2)}; };
-	auto green_count = [&](Pixels const& image, int x) { int count=0; for(int y=25;y<155;++y) { auto c=color(image,x,y); if(c[1]>c[0]+50 && c[1]>c[2]+20) { ++count; } } return count; };
-	Require(green_count(pixels, 20) == 0 && green_count(pixels, 60) > 10 && green_count(pixels, 117) > 40, "Actual waveform pixels did not distinguish silence, amplitude and narrow transient");
-	auto silence = color(pixels, 20, 50), unknown = color(pixels, 270, 50);
-	Require(unknown != silence && unknown[0] > silence[0] && unknown[2] > silence[2], "Unknown suffix rendered as decoded silent waveform");
-	wave.SetRange(WaveformRange{300, 600});
+	SaveCapture("d2d-green-normal", pixels);
+	auto signal_count = [](Pixels const& image, int x) {
+		int count = 0;
+		for (int y = 25; y < 155; ++y) {
+			auto const pixel = ReadRgb(image, x, y);
+			if (pixel == Rgb{0, 156, 0} || pixel == Rgb{19, 255, 19})
+				++count;
+		}
+		return count;
+	};
+	RequireRgb(ReadRgb(pixels, 20, 50), {0, 0, 0}, "Green normal background");
+	Require(signal_count(pixels, 20) == 0 && signal_count(pixels, 60) > 10 && signal_count(pixels, 117) > 40,
+			"Actual waveform pixels did not distinguish silence, amplitude and narrow transient");
+	RequireRgb(ReadRgb(pixels, 20, 90), {73, 128, 73}, "Green silence zero line at 50% coverage");
+	RequireRgb(ReadRgb(pixels, 117, 87), {19, 255, 19}, "Green transient average");
+	auto const unknown = ReadRgb(pixels, 240, 50);
+	Require(unknown != ReadRgb(pixels, 20, 50) && ReadRgb(pixels, 240, 90) != ReadRgb(pixels, 20, 90),
+			"Unknown suffix rendered as decoded silent waveform");
+
+	wave.SetContextRanges({{.range = {150, 255}}, {.range = {195, 570}, .selected = true}});
+	wave.SetRange(WaveformRange{300, 810});
 	auto selected = Capture(wave, visual);
-	Require(color(selected, 90, 50) == color(pixels, 90, 50) && color(selected, 130, 50)[2] > color(pixels, 130, 50)[2] + 20,
-			"Range selection did not tint its own timeline interval exclusively");
+	Require(ReadRgb(selected, 30, 50) == ReadRgb(pixels, 30, 50) && ReadRgb(selected, 130, 50) != ReadRgb(pixels, 130, 50),
+			"Selection did not change its own timeline interval exclusively");
+	Require(ReadRgb(selected, 240, 50) == unknown && ReadRgb(selected, 240, 90) == ReadRgb(pixels, 240, 90),
+			"A selected unknown column lost its unavailable rendering");
 	wave.SetCursor(450);
-	auto marked = Capture(wave, visual);
-	auto handle = color(marked, 100, 50);
-	auto cursor = color(marked, 150, 50);
-	auto background = color(selected, 150, 50);
-	constexpr std::array<double, 3> handle_brush{0.86, 0.61, 0.31};
-	constexpr std::array<double, 3> cursor_brush{1.0, 0.91, 0.39};
-	// A 1.5 px stroke centered at integer x covers each adjacent pixel by 75%.
-	// Compare against a separately rendered range-only background, not opaque
-	// yellow: Direct2D blends the declared brush with that pixel before readback.
-	for (std::size_t channel = 0; channel < 3; ++channel) {
-		auto expected_handle = std::lround(handle_brush[channel] * 255.0);
-		auto expected_cursor = std::lround(background[channel] + 0.75 * (cursor_brush[channel] * 255.0 - background[channel]));
-		Require(std::abs(handle[channel] - expected_handle) <= 2 && std::abs(cursor[channel] - expected_cursor) <= 2,
-				"Range/cursor pixel did not match its declared brush and antialiased stroke coverage");
+	wave.SetVideoPosition(555);
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	auto const marked = Capture(wave, visual);
+	SaveCapture("d2d-green-markers-before", marked);
+	struct MarkerCase {
+		char const *key;
+		Rgb before;
+		Rgb after;
+		int x;
+		double coverage;
+	};
+	constexpr MarkerCase markers[]{
+		{.key = "Colour/Audio Display/Line boundary Start", .before = {216, 0, 0}, .after = {17, 221, 91}, .x = 100, .coverage = 1.0},
+		{.key = "Colour/Audio Display/Line boundary End", .before = {0, 0, 216}, .after = {231, 87, 35}, .x = 270, .coverage = 1.0},
+		{.key = "Colour/Audio Display/Line Boundary Inactive Line", .before = {190, 190, 190}, .after = {31, 103, 243}, .x = 50, .coverage = 1.0},
+		{.key = "Colour/Audio Display/Play Cursor", .before = {255, 255, 255}, .after = {198, 53, 173}, .x = 150, .coverage = 0.75},
+	};
+	auto restore_markers = agi::make_scope_exit([&] {
+		for (auto const& marker : markers)
+			OPT_SET(marker.key)->SetColor(agi::Color(marker.before[0], marker.before[1], marker.before[2]));
+	});
+	// The integer-centered cursor and video strokes cover each adjacent pixel
+	// by 75% and 50%, respectively. Capture their backdrop separately.
+	RequireRgb(ReadRgb(marked, 185, 50), Over({255, 255, 255}, ReadRgb(selected, 185, 50), 0.5), "Video position before change");
+	for (auto const& marker : markers) {
+		auto const backdrop = ReadRgb(selected, marker.x, 50);
+		RequireRgb(ReadRgb(marked, marker.x, 50), Over(marker.before, backdrop, marker.coverage), marker.key);
+		auto const draw = wave.Snapshot().draw_count;
+		OPT_SET(marker.key)->SetColor(agi::Color(marker.after[0], marker.after[1], marker.after[2]));
+		RequireNativeRepaint(wave, draw, marker.key);
+		RequireRgb(ReadRgb(Capture(wave, visual), marker.x, 50), Over(marker.after, backdrop, marker.coverage), marker.key);
 	}
-	Require(color(marked, 148, 50) == color(selected, 148, 50) && color(marked, 152, 50) == color(selected, 152, 50) && cursor[0] > cursor[1] && cursor[1] > cursor[2] + 60,
-			"Cursor stroke moved outside the requested timeline column or lost its yellow color");
+	auto const recolored = Capture(wave, visual);
+	SaveCapture("d2d-green-markers-after", recolored);
+	RequireRgb(ReadRgb(recolored, 185, 50), Over(markers[3].after, ReadRgb(selected, 185, 50), 0.5), "Video position after change");
+	Require(ReadRgb(recolored, 148, 50) == ReadRgb(selected, 148, 50) && ReadRgb(recolored, 152, 50) == ReadRgb(selected, 152, 50),
+			"Cursor stroke moved outside the requested timeline column");
+
+	auto *scheme = OPT_SET("Colour/Audio Display/Waveform");
+	auto *choices = OPT_SET("Audio/Colour Schemes");
+	auto const saved_choices = choices->GetListString();
+	auto restore_scheme = agi::make_scope_exit([&] {
+		scheme->SetString("Green");
+		choices->SetListString(saved_choices);
+	});
+	choices->SetListString({"Green"});
+	auto draw = wave.Snapshot().draw_count;
+	scheme->SetString("Icy Blue");
+	RequireNativeRepaint(wave, draw, "Unlisted Icy Blue waveform scheme");
+	auto icy = Capture(wave, visual);
+	SaveCapture("d2d-icy-blue", icy);
+	RequireRgb(ReadRgb(icy, 319, 0), {8, 4, 13}, "Icy Blue ruler background");
+	RequireRgb(ReadRgb(icy, 58, 50), {31, 24, 39}, "Icy Blue inactive background");
+	RequireRgb(ReadRgb(icy, 75, 50), {31, 16, 47}, "Icy Blue selected background over inactive");
+	RequireRgb(ReadRgb(icy, 130, 50), {63, 32, 95}, "Icy Blue primary background over selected");
+	RequireRgb(ReadRgb(icy, 58, 80), {49, 128, 164}, "Icy Blue inactive peak");
+	RequireRgb(ReadRgb(icy, 75, 80), {32, 134, 181}, "Icy Blue selected peak over inactive");
+	RequireRgb(ReadRgb(icy, 117, 50), {58, 168, 219}, "Icy Blue primary transient over selected");
+	Require(ReadRgb(icy, 240, 50) == unknown, "Scheme change discarded the unknown-data background");
+	RequireRgb(ReadRgb(icy, 200, 20), Over({89, 145, 220}, {8, 4, 13}, 0.5), "Icy Blue unfocused ruler tick");
+	draw = wave.Snapshot().draw_count;
+	visual.GetGraphicsHost()->SetFocus(wave.GetComposition());
+	RequireNativeRepaint(wave, draw, "Waveform focus");
+	RequireRgb(ReadRgb(Capture(wave, visual), 200, 20), Over({205, 240, 226}, {8, 4, 13}, 0.5), "Icy Blue focused ruler tick");
+	draw = wave.Snapshot().draw_count;
+	visual.GetGraphicsHost()->ClearFocus();
+	RequireNativeRepaint(wave, draw, "Waveform focus loss");
+
+	scheme->SetString("Fixture missing palette");
+	Require(errors.size() == 1 && errors.back().find("Colour/Audio Display/Waveform") != std::string::npos &&
+				errors.back().find("Fixture missing palette") != std::string::npos && scheme->GetString() == "Fixture missing palette",
+			"Missing palette did not report the failing waveform selection or rewrote it");
+	errors.pop_back();
+	Require(Capture(wave, visual) == icy, "Missing palette replaced the last valid waveform colors");
+	scheme->SetString("Green");
+	wave.SetContextRanges({});
 	wave.SetRange({});
+	wave.SetVideoPosition({});
 	wave.SetCursor({});
 	id = session.RequestWaveform(0, 1300, 1);
 	WaitWave(session, id, 1300);
 	wave.SetData(session.WaveformSnapshot().columns, 0, 1);
 	wave.SetViewport(0, 1280);
-	Require(green_count(Capture(wave, visual), 87) > 40, "Zoomed-out rendering dropped a transient between detailed cached columns");
+	auto const zoomed = Capture(wave, visual);
+	SaveCapture("d2d-green-zoomed", zoomed);
+	Require(signal_count(zoomed, 87) > 40, "Zoomed-out rendering dropped a transient between detailed cached columns");
+	RequireRgb(ReadRgb(zoomed, 87, 50), {19, 255, 19}, "Average stroke of the transient aggregated from one-millisecond columns");
+
+	{
+		auto *draw_seconds = OPT_SET("Audio/Display/Draw/Seconds");
+		auto *seconds_color = OPT_SET("Colour/Audio Display/Seconds Line");
+		auto const saved_seconds = draw_seconds->GetBool();
+		auto const saved_color = seconds_color->GetColor();
+		auto restore_seconds = agi::make_scope_exit([&] {
+			draw_seconds->SetBool(saved_seconds);
+			seconds_color->SetColor(saved_color);
+		});
+		draw = wave.Snapshot().draw_count;
+		seconds_color->SetColor(agi::Color(212, 81, 149));
+		RequireNativeRepaint(wave, draw, "Seconds Line");
+		auto const dotted = Capture(wave, visual);
+		int dots = 0;
+		for (int y = 60; y < 80; ++y) {
+			auto const pixel = ReadRgb(dotted, 250, y); // 1000 ms in a 1280 ms span.
+			if (pixel == Rgb{212, 81, 149})
+				++dots;
+			else
+				Require(pixel == Rgb{0, 0, 0}, "Seconds line dot gap did not show its waveform background");
+		}
+		Require(dots == 10, "Seconds line did not draw one-device-pixel dots with equal gaps");
+		draw = wave.Snapshot().draw_count;
+		draw_seconds->SetBool(false);
+		RequireNativeRepaint(wave, draw, "Draw Seconds toggle");
+		auto const hidden = Capture(wave, visual);
+		for (int y = 60; y < 80; ++y)
+			Require(ReadRgb(hidden, 250, y) == Rgb{0, 0, 0}, "Seconds line survived disabling its draw toggle");
+		draw_seconds->SetBool(true);
+		wave.SetRange(WaveformRange{1000, 1200});
+		auto const over_seconds = Capture(wave, visual);
+		for (int y = 60; y < 80; ++y)
+			RequireRgb(ReadRgb(over_seconds, 250, y), {17, 221, 91}, "Primary start over coincident Seconds Line");
+		wave.SetRange({});
+	}
 
 	Mouse(wave, 0, 200);
 	Mouse(wave, 1, 50);
@@ -1109,24 +1259,64 @@ void WaveformSmoke::OpenWorkspace() {
 	window->GetBoundsComposition()->SetPreferredMinSize(Size(820, 840));
 	auto const *requested_backend = std::getenv("AEGISUB_GACUI_TEST_AUDIO_BACKEND");
 	auto const backend_name = requested_backend ? std::string_view(requested_backend) : std::string_view("legacy");
-	Require(backend_name == "legacy" || backend_name == "skia", "Waveform smoke backend must be legacy or skia");
+	Require(backend_name == "legacy" || backend_name == "skia" || backend_name == "explicit-legacy", "Unknown waveform smoke backend");
 	auto const use_skia = backend_name == "skia";
-#ifndef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	auto const backend = backend_name == "explicit-legacy" ? AudioDisplayBackend::Legacy : AudioDisplayBackend::Configured;
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	auto const stored_skia = backend_name != "legacy";
+#else
 	Require(!use_skia, "Skia waveform smoke requires Skia audio support");
+	auto const stored_skia = true;
 #endif
-	OPT_SET("Audio/Display/Skia/Enabled")->SetBool(use_skia);
-	auto const backend = use_skia ? AudioDisplayBackend::Configured : AudioDisplayBackend::Legacy;
+	OPT_SET("Audio/Display/Skia/Enabled")->SetBool(stored_skia);
+	OPT_SET("Audio/Spectrum")->SetBool(false);
 	workspace = std::make_unique<WorkspaceWindow>(*window, document, loader, dialogs, dialogs, [this](std::exception_ptr const& error) { errors.push_back(Describe(error)); }, [control = source](auto const&, auto, auto&, auto const&) { return std::make_unique<SignalSource>(control); }, PlayerFactory(player), VideoSessionSourceFactory{}, PlaybackClock{}, std::shared_ptr<UiTimerHost>{}, std::shared_ptr<RowClipboard>{}, std::shared_ptr<agi::hotkey::Hotkey>{}, std::shared_ptr<agi::BackgroundRunnerFactory>{}, backend);
 	Require(workspace->Audio().UsesSkiaAudio() == use_skia, "Waveform smoke silently selected a different audio backend");
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();
 	dialogs->path = std::filesystem::absolute("waveform.wav").lexically_normal();
 	Require(std::filesystem::is_regular_file(dialogs->path), "Waveform workspace audio fixture does not exist");
-	Click(workspace->Audio().GetButton(AudioAction::Open));
-	queue.Until([&] { return workspace->Audio().Snapshot().loaded; });
-	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
-	WaitDisplay(workspace->Audio());
-	auto& free_wave = workspace->Audio().Waveform();
+	auto& audio = workspace->Audio();
+	auto& free_wave = audio.Waveform();
+	std::uint64_t drawn_request = 0;
+	std::uint64_t draw_count = free_wave.Snapshot().draw_count;
+	std::chrono::steady_clock::time_point first_frame{};
+	vl::Ptr<elements::GuiDirect2DElement> element;
+	vl::Ptr<IGuiGraphicsEventHandler> on_draw;
+	if (!use_skia) {
+		element = free_wave.GetComposition()->GetOwnedElement().Cast<elements::GuiDirect2DElement>();
+		Require(element != nullptr, "Direct2D waveform did not own its native element");
+		on_draw = element->Rendering.AttachLambda([&](auto *, auto&) {
+			auto const& data = audio.WaveformData();
+			auto const count = free_wave.Snapshot().draw_count;
+			if (count > draw_count && drawn_request != data.request_id && data.columns && !data.pending &&
+				data.source_generation == audio.Snapshot().source_generation) {
+				drawn_request = data.request_id;
+				first_frame = std::chrono::steady_clock::now();
+			}
+			draw_count = count;
+		});
+	}
+	auto detach_draw = agi::make_scope_exit([&] { if (element) element->Rendering.Detach(on_draw); });
+	auto const opened = std::chrono::steady_clock::now();
+	Click(audio.GetButton(AudioAction::Open));
+	queue.Until([&] { return audio.Snapshot().loaded; });
+	WaitDisplay(audio);
+	if (use_skia)
+		first_frame = std::chrono::steady_clock::now();
+	else
+		Require(drawn_request == audio.WaveformData().request_id && first_frame >= opened, "Native D2D never drew the current waveform request");
+	auto const spectrum_available = audio.GetButton(AudioAction::ToggleSpectrum)->GetEnabled();
+	Require(spectrum_available == use_skia && !audio.IsSpectrum(), "Effective waveform renderer reported the wrong spectrum capability");
+	auto const request = use_skia ? audio.ContentData().request_id : audio.WaveformData().request_id;
+	auto const hwnd = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+	std::ofstream backend_report("waveform-backend.tsv");
+	backend_report << "requested\tstored_skia\tuses_skia\tsource_generation\trequest\tdpi\tfirst_waveform_ms\tspectrum_available\n"
+				   << (backend == AudioDisplayBackend::Legacy ? "Legacy" : "Configured") << '\t' << stored_skia << '\t' << audio.UsesSkiaAudio() << '\t'
+				   << audio.Snapshot().source_generation << '\t' << request << '\t' << GetDpiForWindow(hwnd) << '\t'
+				   << std::chrono::duration<double, std::milli>(first_frame - opened).count() << '\t' << spectrum_available << '\n';
+	backend_report.close();
+	Require(static_cast<bool>(backend_report), "Could not save the effective waveform backend receipt");
 	auto untouched = document.Revision();
 	Require(!document.HasDocument(), "Audio-only fixture unexpectedly loaded subtitles");
 	free_wave.SetViewport(0, free_wave.Snapshot().width);
@@ -1466,8 +1656,22 @@ void WaveformSmoke::PlaybackInterference() {
 #endif
 	{
 		auto const before = wave.Snapshot().draw_count;
-		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
-		Require(wave.Snapshot().draw_count > before, "Playing cursor did not cause real waveform drawing");
+		RequireNativeRepaint(wave, before, "Playing cursor");
+		auto const state = [&] {
+			auto const& view = wave.Snapshot();
+			return std::tuple{audio.Snapshot().source_generation, audio.WaveformData(), audio.Snapshot().playback_id,
+							  audio.Snapshot().current_sample, audio.Snapshot().playing, player->created, player->Starts(),
+							  document.Revision(), document.CommittedRevision(), document.CanUndo(), document.CanRedo(),
+							  view.viewport_start_ms, view.viewport_end_ms, view.range, view.cursor_ms};
+		};
+		auto const previous = state();
+		auto *cursor_color = OPT_SET("Colour/Audio Display/Play Cursor");
+		auto const saved_color = cursor_color->GetColor();
+		auto restore_cursor = agi::make_scope_exit([&] { cursor_color->SetColor(saved_color); });
+		auto draw = wave.Snapshot().draw_count;
+		cursor_color->SetColor(agi::Color(49, 173, 229));
+		RequireNativeRepaint(wave, draw, "Play Cursor during playback");
+		Require(state() == previous, "Color-only waveform repaint changed playback, content, viewport, timing or subtitle history");
 	}
 	Click(audio.GetButton(AudioAction::FitLine));
 	Require(wave.Snapshot().viewport_start_ms <= 250 && wave.Snapshot().viewport_end_ms >= 650 && audio.Snapshot().playback_id == identity, "Fit selection omitted the applied range or interfered with playback");
@@ -1480,8 +1684,27 @@ void WaveformSmoke::PlaybackInterference() {
 	Click(workspace->Editor().GetButton(EditorAction::Apply));
 	Require(audio.Snapshot().playback_id == 0 && document.Revision() == revision + 1, "Applying committed timing failed to revoke the old playback clock");
 	queue.Until([&] { return !audio.Snapshot().playing && !audio.Snapshot().stopping; });
+	auto const closed_generation = audio.Snapshot().source_generation;
+	auto const audio_path = audio.Snapshot().path;
 	Click(audio.GetButton(AudioAction::Close));
 	Require(!audio.Snapshot().loaded && !audio.WaveformData().columns && audio.ContentData().tiles.empty() && !wave.Snapshot().enabled && !audio.GetButton(AudioAction::PlaySelection)->GetEnabled(), "Closing audio left old waveform data or audition enabled");
+	if (!audio.UsesSkiaAudio()) {
+		auto *scheme = OPT_SET("Colour/Audio Display/Waveform");
+		scheme->SetString("Icy Blue");
+		dialogs->path = audio_path;
+		Click(audio.GetButton(AudioAction::Open));
+		queue.Until([&] { return audio.Snapshot().loaded; });
+		WaitDisplay(audio);
+		auto const reopened_generation = audio.Snapshot().source_generation;
+		Require(reopened_generation != closed_generation && audio.WaveformData().source_generation == reopened_generation,
+				"Reopen did not publish data from the new source generation");
+		RequireRgb(ReadRgb(Capture(wave, *window), 319, 0), {8, 4, 13}, "Waveform scheme set while closed");
+		auto const draw = wave.Snapshot().draw_count;
+		scheme->SetString("Green");
+		RequireNativeRepaint(wave, draw, "Waveform scheme after reopening");
+		RequireRgb(ReadRgb(Capture(wave, *window), 319, 0), {0, 10, 0}, "Live ruler recolor after reopen");
+		Click(audio.GetButton(AudioAction::Close));
+	}
 	loader.CancelAndWait();
 	workspace.reset();
 	queue.Flush();

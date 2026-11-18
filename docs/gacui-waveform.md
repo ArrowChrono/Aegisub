@@ -78,6 +78,46 @@ independent presentation loop. The combined workspace gives the audio pane
 210 layout units. The main window starts at 1100 × 1040 with an 820 × 840
 preferred minimum, leaving room for the waveform and subtitle editor.
 
+## Paint settings and effective renderer
+
+Direct2D repaints the open waveform when the waveform scheme or marker colors
+change. The scheme supplies background, peak, average and zero-line colors for
+available columns. Primary ranges take precedence over Selected, Inactive and
+Normal ranges. Unavailable columns retain their hatch pattern inside any range.
+The ruler uses the scheme’s focused or unfocused UI colors. A built-in scheme
+can be used outside the choice list. A missing definition reports a configuration
+error and preserves the stored value and any previously loaded palette.
+
+Both renderers use opaque RGB from these existing options:
+
+| Option | Role |
+| --- | --- |
+| `Colour/Audio Display/Waveform` | Waveform palette and waveform-mode ruler |
+| `Colour/Audio Display/Line boundary Start` | Active start boundary |
+| `Colour/Audio Display/Line boundary End` | Active end boundary |
+| `Colour/Audio Display/Line Boundary Inactive Line` | Other subtitle boundaries |
+| `Colour/Audio Display/Play Cursor` | Interaction, playback and video positions |
+| `Colour/Audio Display/Seconds Line` | Dotted seconds markers when `Audio/Display/Draw/Seconds` is enabled |
+
+The window selects its renderer at construction. Use `AudioWindow::UsesSkiaAudio()`
+for the effective Preferences capabilities and `AEGISUB_WITH_GACUI_SKIA_AUDIO`
+for build-time availability. `IsSpectrum()` describes the window’s current mode.
+
+| Build | Selection | Stored `Audio/Display/Skia/Enabled` | Effective renderer |
+| --- | --- | --- | --- |
+| Skia OFF | Either | Either | Direct2D mono |
+| Skia ON | `Configured` | Off | Direct2D mono |
+| Skia ON | `Legacy` | Either | Direct2D mono |
+| Skia ON | `Configured` | On | Skia waveform or spectrum |
+
+Direct2D consumes the options above. Skia also supports the spectrum scheme
+(`Colour/Audio Display/Spectrum`) and the existing channel, downmix and FFT controls.
+The waveform smoke records the selected renderer and current source/request in
+`waveform-backend.tsv` and retains RGBA captures of the Direct2D color changes.
+Its native ruler and marker checks use fixed RGB values and geometric stroke
+coverage. See the [Preferences documentation](gacui-audio-colors-preferences.md)
+for the currently exposed controls.
+
 ## Timing and audition contract
 
 Dragging near a range edge adjusts that edge; dragging elsewhere previews a new

@@ -3,9 +3,8 @@
 #include "audio_seconds_markers.h"
 
 #include "audio_color_palette.h"
-#include "audio_rendering_style.h"
 #include "audio_session.h"
-#include "audio_waveform.h"
+#include "audio_waveform_colors.h"
 #include "composited_audio_surface.h"
 #include "options.h"
 #include "ui_dispatch.h"
@@ -30,12 +29,12 @@ namespace {
 
 namespace audio = aegisub::skia::audio;
 
-std::uint32_t Argb(std::array<unsigned char, 3> const& rgb) {
+std::uint32_t Argb(AudioRgb const& rgb) {
 	return 0xff000000u | (static_cast<std::uint32_t>(rgb[0]) << 16) | (static_cast<std::uint32_t>(rgb[1]) << 8) | rgb[2];
 }
 
 std::uint32_t Argb(agi::Color const& color) {
-	return Argb(std::array<unsigned char, 3>{color.r, color.g, color.b});
+	return Argb(OpaqueRgb(color));
 }
 
 std::string Describe(std::exception_ptr const& error) {
@@ -80,6 +79,7 @@ class AudioSkiaView::Impl final {
 	std::uint32_t start_color = 0xffd80000u;
 	std::uint32_t end_color = 0xff0000d8u;
 	std::uint32_t cursor_color = 0xffffffffu;
+	std::uint32_t inactive_color = 0xffbebebeu;
 	float amplitude = 1.f;
 	int marker_width = 2;
 	std::uint64_t palette_revision = 0;
@@ -339,32 +339,14 @@ class AudioSkiaView::Impl final {
 		auto x = [this](std::int64_t time) {
 			return static_cast<float>((static_cast<long double>(time) - view.viewport_start_ms) / viewport.milliseconds_per_column);
 		};
-		auto append_style = [&](int index, float begin, float end) {
-			if (end <= begin)
-				return;
+		ForEachAudioStyleSpan(view, frame.width, x, [&](int index, float begin, float end) {
 			auto style = styles[index];
 			style.x = begin;
 			style.width = end - begin;
 			if (frame.kind == audio::ContentKind::Spectrum)
 				style.background_color = style.spectrum_palette->colors.front();
 			frame.styles.push_back(std::move(style));
-		};
-		// Partition overlaps once, using wx's Normal < Inactive < Selected < Primary priority.
-		struct Boundary {
-			float x;
-			int style;
-			int delta;
-		};
-		std::vector<Boundary> boundaries{{.x = 0, .style = AudioStyle_Normal, .delta = 1},
-										 {.x = frame.width, .style = AudioStyle_Normal, .delta = -1}};
-		auto add_range = [&](WaveformRange range, int style) {
-			auto first = std::clamp(x(range.first), 0.f, frame.width);
-			auto last = std::clamp(x(range.second), first, frame.width);
-			if (last > first) {
-				boundaries.push_back({.x = first, .style = style, .delta = 1});
-				boundaries.push_back({.x = last, .style = style, .delta = -1});
-			}
-		};
+		});
 		auto const width = static_cast<int>(std::clamp(std::round(marker_width * layout.scale_x), 1.0, static_cast<double>(std::numeric_limits<int>::max())));
 		if (loaded && view.enabled && OPT_GET("Audio/Display/Draw/Seconds")->GetBool()) {
 			auto const color = Argb(OPT_GET("Colour/Audio Display/Seconds Line")->GetColor());
@@ -372,23 +354,8 @@ class AudioSkiaView::Impl final {
 				frame.markers.push_back({.x = static_cast<float>(pixel), .color = color, .line_style = audio::MarkerLineStyle::Dotted});
 		}
 		for (auto const& context : view.context_ranges) {
-			add_range(context.range, context.selected ? AudioStyle_Selected : AudioStyle_Inactive);
-			auto const color = Argb(OPT_GET("Colour/Audio Display/Line Boundary Inactive Line")->GetColor());
-			frame.markers.push_back({.x = x(context.range.first), .color = color, .width = width});
-			frame.markers.push_back({.x = x(context.range.second), .color = color, .width = width});
-		}
-		if (view.range)
-			add_range(*view.range, AudioStyle_Primary);
-		std::ranges::sort(boundaries, [](auto const& a, auto const& b) { return a.x < b.x; });
-		std::array<int, AudioStyle_MAX> counts{};
-		float previous = 0;
-		for (auto const& boundary : boundaries) {
-			int style = AudioStyle_Primary;
-			while (style > AudioStyle_Normal && counts[style] == 0)
-				--style;
-			append_style(style, previous, boundary.x);
-			counts[boundary.style] += boundary.delta;
-			previous = boundary.x;
+			frame.markers.push_back({.x = x(context.range.first), .color = inactive_color, .width = width});
+			frame.markers.push_back({.x = x(context.range.second), .color = inactive_color, .width = width});
 		}
 
 		if (view.range) {
@@ -426,8 +393,8 @@ class AudioSkiaView::Impl final {
 		for (auto const *name : {"Audio/Karaoke/Font Face", "Audio/Karaoke/Font Size", "Audio/Spectrum", "Audio/Renderer/Spectrum/Quality", "Audio/Renderer/Spectrum/Input Format",
 								 "Audio/Renderer/Spectrum/Mono Mix Mode", "Audio/Renderer/Spectrum/Computation Mode", "Audio/Renderer/Spectrum/FreqCurve",
 								 "Audio/Renderer/Spectrum/Memory Max", "Audio/Display/Waveform Style", "Colour/Audio Display/Spectrum",
-								 "Colour/Audio Display/Waveform", "Colour/Audio Display/Line boundary Start", "Colour/Audio Display/Line boundary End", "Colour/Audio Display/Line Boundary Inactive Line",
-								 "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time", "Audio/Display/Draw/Seconds", "Colour/Audio Display/Seconds Line", "Audio/Zoom/Vertical", "Colour/Audio Display/Play Cursor",
+								 waveform_scheme_option, start_color_option, end_color_option, inactive_color_option,
+								 "Audio/Line Boundaries Thickness", "Audio/Display/Draw/Cursor Time", "Audio/Display/Draw/Seconds", "Colour/Audio Display/Seconds Line", "Audio/Zoom/Vertical", cursor_color_option,
 								 "Audio/Display/Draw/Video Position", "Audio/Display/Draw/Keyframes in Dialogue Mode", "Colour/Audio Display/Keyframe"})
 			connections.emplace_back(OPT_SUB(name, &Impl::RefreshSettings, this));
 	}
@@ -505,6 +472,8 @@ class AudioSkiaView::Impl final {
 	void RefreshSettings() {
 		if (terminal)
 			return;
+		auto const next_draw_average = OPT_GET("Audio/Display/Waveform Style")->GetInt() != 0;
+		auto const waveform_colors = ReadAudioWaveformColors(next_draw_average);
 		auto const previous_analysis = analysis;
 		auto const previous_scale = spectrum_scale;
 		auto const previous_reference = frequency_reference;
@@ -533,17 +502,16 @@ class AudioSkiaView::Impl final {
 		frequency_reference = audio::SpectrumFrequencyReferenceForPreset(static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Audio/Renderer/Spectrum/FreqCurve")->GetInt(), 0, 4)));
 		auto const mebibytes = std::max<std::int64_t>(0, OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt());
 		cache_budget = std::max<std::size_t>(1, static_cast<std::size_t>(std::min<std::uint64_t>(mebibytes, std::numeric_limits<std::size_t>::max() / (1024 * 1024))) * (1024 * 1024));
-		draw_average = OPT_GET("Audio/Display/Waveform Style")->GetInt() != 0;
+		draw_average = next_draw_average;
 		amplitude = static_cast<float>(std::pow(std::clamp<std::int64_t>(OPT_GET("Audio/Zoom/Vertical")->GetInt(), 1, 100) / 50.0, 3));
-		auto const waveform_scheme = OPT_GET("Colour/Audio Display/Waveform")->GetString();
 		auto const spectrum_scheme = OPT_GET("Colour/Audio Display/Spectrum")->GetString();
 		for (int index = 0; index < AudioStyle_MAX; ++index) {
-			AudioColorPalette palette(6, waveform_scheme, index);
+			auto const& waveform = waveform_colors.styles[index];
 			auto& style = styles[index];
-			style.background_color = Argb(palette.Rgb(0.f));
-			style.waveform_peak_color = Argb(palette.Rgb(0.4f));
-			style.waveform_average_color = Argb(palette.Rgb(0.7f));
-			style.waveform_zero_color = Argb(palette.Rgb(draw_average ? 1.f : 0.4f));
+			style.background_color = Argb(waveform.background);
+			style.waveform_peak_color = Argb(waveform.peak);
+			style.waveform_average_color = Argb(waveform.average);
+			style.waveform_zero_color = Argb(waveform.zero);
 			if (analysis.kind == audio::ContentKind::Spectrum) {
 				AudioColorPalette spectrum(12, spectrum_scheme, index);
 				auto colors = std::make_shared<audio::SpectrumPalette>();
@@ -555,15 +523,15 @@ class AudioSkiaView::Impl final {
 			else
 				style.spectrum_palette.reset();
 		}
-		auto const& chrome_scheme = analysis.kind == audio::ContentKind::Spectrum ? spectrum_scheme : waveform_scheme;
-		for (int focused = 0; focused < 2; ++focused) {
-			auto prefix = "Colour/Schemes/" + chrome_scheme + (focused ? "/UI Focused/" : "/UI/");
-			chrome_background[focused] = Argb(OPT_GET(prefix + "Dark")->GetColor());
-			chrome_foreground[focused] = Argb(OPT_GET(prefix + "Light")->GetColor());
+		auto const chrome = analysis.kind == audio::ContentKind::Spectrum ? ReadAudioChromeColors(spectrum_scheme) : waveform_colors.chrome;
+		for (std::size_t i = 0; i < chrome.size(); ++i) {
+			chrome_background[i] = Argb(chrome[i].dark);
+			chrome_foreground[i] = Argb(chrome[i].light);
 		}
-		start_color = Argb(OPT_GET("Colour/Audio Display/Line boundary Start")->GetColor());
-		end_color = Argb(OPT_GET("Colour/Audio Display/Line boundary End")->GetColor());
-		cursor_color = Argb(OPT_GET("Colour/Audio Display/Play Cursor")->GetColor());
+		start_color = Argb(OPT_GET(start_color_option)->GetColor());
+		end_color = Argb(OPT_GET(end_color_option)->GetColor());
+		inactive_color = Argb(OPT_GET(inactive_color_option)->GetColor());
+		cursor_color = Argb(OPT_GET(cursor_color_option)->GetColor());
 		marker_width = static_cast<int>(std::clamp<std::int64_t>(OPT_GET("Audio/Line Boundaries Thickness")->GetInt(), 1, std::numeric_limits<int>::max()));
 		if (retry || previous_analysis != analysis || previous_scale != spectrum_scale ||
 			previous_reference != frequency_reference || previous_budget != cache_budget)
