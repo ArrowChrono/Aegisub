@@ -303,7 +303,6 @@ class WorkspaceMediaCommands::Impl final {
 		video.RefreshContextCommands();
 		if (automation_refresh)
 			automation_refresh();
-		editor.RefreshConfiguredCommandButtons();
 	}
 
 	void BindItem(GuiToolstripButton *item, std::string name, std::function<void()> execute,
@@ -323,7 +322,7 @@ class WorkspaceMediaCommands::Impl final {
 		  set_display(std::move(set_display)), display_state(std::move(display_state)), bar(menu_view.bar), recent_menus(menu_view.recent_menus),
 		  set_recent_items(menu_view.set_recent_items), set_recent_enabled(menu_view.set_recent_enabled) {
 		for (auto const& [name, menu] : menu_view.top_level)
-			Listen(menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
+			Listen(menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshImmediately(); });
 		file_menu = menu_view.top_level.at("File");
 		edit_menu = menu_view.top_level.at("Edit");
 		subtitle_menu = menu_view.top_level.at("Subtitle");
@@ -340,7 +339,7 @@ class WorkspaceMediaCommands::Impl final {
 			if (!set_secondary_source_items)
 				throw std::invalid_argument("The secondary source menu requires its item projection");
 			Listen(secondary_sources_menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) {
-				RefreshMenus();
+				RefreshImmediately();
 				auto items = secondary_subtitles.sources ? secondary_subtitles.sources() : std::vector<WorkspaceRecentItem>{};
 				for (auto& item : items) {
 					item.execute = [this, action = std::move(item.execute)] {
@@ -362,10 +361,10 @@ class WorkspaceMediaCommands::Impl final {
 				set_secondary_source_items(items);
 			});
 		}
-		Listen(aspect_menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
+		Listen(aspect_menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshImmediately(); });
 		for (auto const& [type, menu] : recent_menus)
 			Listen(menu->BeforeSubMenuOpening, [this, type](GuiGraphicsComposition *, GuiEventArgs&) {
-				RefreshMenus();
+				RefreshImmediately();
 				RefreshRecentMenu(type);
 			});
 		for (auto const& [name, item] : menu_view.editor_items) {
@@ -392,7 +391,7 @@ class WorkspaceMediaCommands::Impl final {
 				 DisplayMode{.command = "app/display/audio_subs", .video = false, .audio = true},
 				 DisplayMode{.command = "app/display/video_subs", .video = true, .audio = false},
 				 DisplayMode{.command = "app/display/full", .video = true, .audio = true}}) {
-			BindItem(menu_view.media_items.at(mode.command), mode.command, [this, mode] { this->set_display(mode.video, mode.audio); RefreshMenus(); }, [] { return true; }, false, [this, mode] { return this->display_state() == std::pair{mode.video, mode.audio}; });
+			BindItem(menu_view.media_items.at(mode.command), mode.command, [this, mode] { this->set_display(mode.video, mode.audio); RefreshState(); }, [] { return true; }, false, [this, mode] { return this->display_state() == std::pair{mode.video, mode.audio}; });
 		}
 
 		BindItem(menu_view.media_items.at("app/toggle/toolbar"), "app/toggle/toolbar", [] { OPT_SET("App/Show Toolbar")->SetBool(!OPT_GET("App/Show Toolbar")->GetBool()); }, [] { return true; });
@@ -512,10 +511,10 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(nullptr, "video/play/line", [this] {
 			this->set_display(true, this->display_state().second); this->playback.PlayLine(); }, [this] { return VideoReady() && !this->audio.Snapshot().opening && this->video.GetButton(VideoAction::PlayLine)->GetEnabled(); }, false, {}, Tr("Play Applied Line"));
 		BindItem(nullptr, "video/stop", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserStop); }, [this] { return PlayingVideo(); }, false, {}, Tr("Stop"));
-		BindItem(nullptr, "video/tool/geometry_linking", [this] { this->video.ToggleGeometryLinking(); RefreshMenus(); }, [this] { return this->video.CanToggleGeometryLinking(); }, false, [this] { return this->video.GeometryLinkingEnabled(); }, Tr("Geometry Linking"));
-		BindItem(nullptr, "video/tool/motion_track", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.ShowMotionTrack(); RefreshMenus(); }, [this] { return this->video.CanShowMotionTrack(); }, false, [this] { return this->video.GetVisualTool() == VideoVisualTool::MotionTrack; }, Tr("Motion Track"));
+		BindItem(nullptr, "video/tool/geometry_linking", [this] { this->video.ToggleGeometryLinking(); RefreshState(); }, [this] { return this->video.CanToggleGeometryLinking(); }, false, [this] { return this->video.GeometryLinkingEnabled(); }, Tr("Geometry Linking"));
+		BindItem(nullptr, "video/tool/motion_track", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.ShowMotionTrack(); RefreshState(); }, [this] { return this->video.CanShowMotionTrack(); }, false, [this] { return this->video.GetVisualTool() == VideoVisualTool::MotionTrack; }, Tr("Motion Track"));
 		for (auto const& [name, tool] : {std::pair{"video/tool/cross", VideoVisualTool::Cross}, {"video/tool/drag", VideoVisualTool::Drag}, {"video/tool/clip", VideoVisualTool::RectClip}, {"video/tool/rotate/z", VideoVisualTool::RotateZ}, {"video/tool/rotate/xy", VideoVisualTool::RotateXY}, {"video/tool/scale", VideoVisualTool::Scale}, {"video/tool/shear", VideoVisualTool::Shear}, {"video/tool/vector_clip", VideoVisualTool::VectorClip}, {"video/tool/measure", VideoVisualTool::Measure}})
-			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshMenus(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Cross ? Tr("Standard") : tool == VideoVisualTool::Drag     ? Tr("Drag")
+			BindItem(nullptr, name, [this, tool] { this->video.SetVisualTool(tool); RefreshState(); }, [this] { return this->video.CanSetVisualTool(); }, false, [this, tool] { return this->video.GetVisualTool() == tool; }, tool == VideoVisualTool::Cross ? Tr("Standard") : tool == VideoVisualTool::Drag     ? Tr("Drag")
 																																																							: tool == VideoVisualTool::RectClip   ? Tr("Clip")
 																																																							: tool == VideoVisualTool::RotateZ    ? Tr("Rotate Z")
 																																																							: tool == VideoVisualTool::RotateXY   ? Tr("Rotate XY")
@@ -530,10 +529,10 @@ class WorkspaceMediaCommands::Impl final {
 			Tr("Vector clip: Freehand"), Tr("Vector clip: Freehand smooth"), Tr("Vector clip: Move")};
 		for (std::size_t i = 0; i < vector_commands.size(); ++i) {
 			auto const mode = static_cast<visual_vector_clip::Mode>(i);
-			BindItem(nullptr, std::string("video/tool/vector_clip/") + vector_commands[i], [this, mode] { this->video.SetVisualVectorClipMode(mode); RefreshMenus(); }, [this, mode] { return VideoReady() && this->video.CanSetVisualVectorClipMode(mode); }, false, [this, mode] { return this->video.GetVisualTool() == VideoVisualTool::VectorClip && this->video.GetVisualVectorClipMode() == mode; }, vector_captions[i]);
+			BindItem(nullptr, std::string("video/tool/vector_clip/") + vector_commands[i], [this, mode] { this->video.SetVisualVectorClipMode(mode); RefreshState(); }, [this, mode] { return VideoReady() && this->video.CanSetVisualVectorClipMode(mode); }, false, [this, mode] { return this->video.GetVisualTool() == VideoVisualTool::VectorClip && this->video.GetVisualVectorClipMode() == mode; }, vector_captions[i]);
 		}
 		for (auto const& [name, mode] : {std::pair{"video/tool/measure/segment", MeasureMode::Segment}, {"video/tool/measure/perspective", MeasureMode::PerspectiveQuad}})
-			BindItem(nullptr, name, [this, mode] { this->video.SetMeasureMode(mode); RefreshMenus(); }, [this, mode] { return VideoReady() && this->video.CanSetMeasureMode(mode); }, false, [this, mode] { return this->video.GetVisualTool() == VideoVisualTool::Measure && this->video.GetMeasureMode() == mode; }, mode == MeasureMode::Segment ? Tr("Measure: Segment") : Tr("Measure: Perspective Quad"));
+			BindItem(nullptr, name, [this, mode] { this->video.SetMeasureMode(mode); RefreshState(); }, [this, mode] { return VideoReady() && this->video.CanSetMeasureMode(mode); }, false, [this, mode] { return this->video.GetVisualTool() == VideoVisualTool::Measure && this->video.GetMeasureMode() == mode; }, mode == MeasureMode::Segment ? Tr("Measure: Segment") : Tr("Measure: Perspective Quad"));
 		std::array<char const *, 8> const measure_commands{
 			"guide/clear", "perspective/use_current", "perspective/fit_text", "perspective/best_fit",
 			"perspective/fax_frz_only", "perspective/apply", "perspective/clear_target", "guide/delete"};
@@ -542,7 +541,7 @@ class WorkspaceMediaCommands::Impl final {
 			Tr("Fax + Frz Only"), Tr("Measure: Apply Perspective Quad"), Tr("Clear Target"), Tr("Measure: Delete Guide")};
 		for (std::size_t i = 0; i < measure_commands.size(); ++i) {
 			auto const action = static_cast<MeasureAction>(i);
-			BindItem(nullptr, std::string("video/tool/measure/") + measure_commands[i], [this, action] { this->video.ExecuteMeasureAction(action); RefreshMenus(); }, [this, action] { return VideoReady() && this->video.CanMeasureAction(action); }, false, [this, action] { return this->video.MeasureActionChecked(action); }, measure_captions[i]);
+			BindItem(nullptr, std::string("video/tool/measure/") + measure_commands[i], [this, action] { this->video.ExecuteMeasureAction(action); RefreshState(); }, [this, action] { return VideoReady() && this->video.CanMeasureAction(action); }, false, [this, action] { return this->video.MeasureActionChecked(action); }, measure_captions[i]);
 		}
 		for (bool large : {false, true}) {
 			auto const bind_nudge = [this, large](char const *direction, Vector2D delta, vl::WString const& caption) {
@@ -591,13 +590,13 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("video/show_overscan"), "video/show_overscan", [] { OPT_SET("Video/Overscan Mask")->SetBool(!OPT_GET("Video/Overscan Mask")->GetBool()); }, [this] { return VideoReady(); }, false, [] { return OPT_GET("Video/Overscan Mask")->GetBool(); });
 
 		Listen(video.GetButton(VideoAction::Stop)->EnabledChanged,
-			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
+			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshState(); });
 		for (auto const *option : {"App/Show Toolbar", "Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Subtitle Sync", "Video/Scale with DPI", "Video/Overscan Mask", "Video/Secondary Subtitles/Enabled"})
-			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshMenus, this));
+			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshState, this));
 		for (auto const& [name, button] : editor.GetMainToolbarButtons())
 			if (commands.contains(name) && !editor.QueryCommand(name).exists)
 				Listen(button->Clicked, [this, name](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
-		RefreshMenus();
+		RefreshState();
 	}
 
 	~Impl() {
@@ -637,7 +636,15 @@ class WorkspaceMediaCommands::Impl final {
 		bar->SetEnabled(false);
 	}
 
-	void RefreshState() { RefreshMenus(); }
+	void RefreshState() {
+		if (!editor.DeferWorkspaceCommandRefresh())
+			RefreshImmediately();
+	}
+
+	void RefreshImmediately() {
+		RefreshMenus();
+		editor.RefreshConfiguredCommandButtons();
+	}
 	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const {
 		if (ResolveSubtitleRecent(name))
 			return {.exists = true, .enabled = RecentEnabled("Subtitle")};
@@ -650,7 +657,7 @@ class WorkspaceMediaCommands::Impl final {
 	void SetAutomationRefresh(std::function<void()> refresh) { automation_refresh = std::move(refresh); }
 	void SetSecondarySubtitleCommands(SecondarySubtitleCommands callbacks) {
 		secondary_subtitles = std::move(callbacks);
-		RefreshMenus();
+		RefreshState();
 	}
 	void SetExternalUrlLauncher(std::function<void(std::string const&)> launcher) {
 		external_url_launcher = launcher ? std::move(launcher) : LaunchExternalUrl;

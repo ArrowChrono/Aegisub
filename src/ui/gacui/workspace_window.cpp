@@ -497,7 +497,12 @@ WorkspaceWindow::WorkspaceWindow(vl::presentation::controls::GuiWindow& window,
 	}));
 	connections.emplace_back(document.AddActiveLineChangedListener([this] { QueueAutomationRefresh(); }));
 	connections.emplace_back(document.AddSelectedSetChangedListener([this] { QueueAutomationRefresh(); }));
-	media_commands->SetAutomationRefresh([this] { QueueAutomationRefresh(); });
+	media_commands->SetAutomationRefresh([this] {
+		// The caller is about to refresh the configured bar. Give it current
+		// eligibility without rebuilding native popup items in an editor event.
+		if (UpdateAutomationMenuRows(AutomationCommandsIdle()) || automation_validation_pending)
+			QueueAutomationRefresh();
+	});
 	auto opening = layout->GetAutomationMenu()->BeforeSubMenuOpening.AttachLambda([this](auto *, auto&) {
 		try {
 			RefreshAutomationMenu(true);
@@ -610,8 +615,11 @@ void WorkspaceWindow::QueueAutomationRefresh() {
 	});
 }
 
-void WorkspaceWindow::RefreshAutomationMenu(bool validate) {
-	bool const idle = automation_initialized && !automation->Busy() && !editor->CommandsBlocked();
+bool WorkspaceWindow::AutomationCommandsIdle() const {
+	return automation_initialized && !automation->Busy() && !editor->CommandsBlocked();
+}
+
+bool WorkspaceWindow::UpdateAutomationMenuRows(bool idle) {
 	auto *debug_service = config::automation_debug_service;
 	bool const debug_enabled = debug_service && debug_service->IsEnabled();
 	std::string debug_label = debug_enabled ? _("Live Debug: Enabled") : (debug_service ? _("Live Debug: Disabled") : _("Live Debug: Unavailable"));
@@ -620,32 +628,52 @@ void WorkspaceWindow::RefreshAutomationMenu(bool validate) {
 		if (endpoint.available)
 			debug_label += " (" + endpoint.host + ":" + std::to_string(endpoint.port) + ")";
 	}
-	automation_menu_rows = {{.id = "am/manager", .name = _("Automation Manager..."), .help = _("Manage local and autoload scripts"), .enabled = idle},
-							{.id = "am/reload", .name = _("Reload All Scripts"), .help = _("Reload local and autoload scripts"), .enabled = idle}};
-	automation_menu_rows.push_back({.id = "am/debug/toggle",
-									.name = std::move(debug_label),
-									.help = _("Enable or disable live automation debug mode in the running Aegisub process"),
-									.enabled = idle && debug_service && !video->IsDialogOpen() && !video->Snapshot().opening && !audio->Snapshot().opening,
-									.checked = debug_enabled});
+	auto const& video_state = video->Snapshot();
+	bool const media_idle = !video_state.opening && !audio->Snapshot().opening;
+	std::vector<AutomationMacroRow> rows{
+		{.id = "am/manager", .name = _("Automation Manager..."), .help = _("Manage local and autoload scripts"), .enabled = idle},
+		{.id = "am/reload", .name = _("Reload All Scripts"), .help = _("Reload local and autoload scripts"), .enabled = idle},
+		{.id = "am/debug/toggle", .name = std::move(debug_label), .help = _("Enable or disable live automation debug mode in the running Aegisub process"),
+		 .enabled = idle && debug_service && !video->IsDialogOpen() && media_idle, .checked = debug_enabled}};
+	if (automation_macros.empty())
+		rows.push_back({.id = "", .name = _("No automation macros loaded"), .help = "", .enabled = false});
+	else {
+		bool const can_run_macros = idle && media_idle && !video_state.scenechange_pending && !video_state.keypoint_pending && editor->CanRunAutomation();
+		for (auto row : automation_macros) {
+			row.enabled = row.enabled && can_run_macros;
+			rows.push_back(std::move(row));
+		}
+	}
+	if (std::ranges::equal(rows, automation_menu_rows, [](auto const& left, auto const& right) {
+			return left.id == right.id && left.name == right.name && left.help == right.help &&
+				   left.enabled == right.enabled && left.checked == right.checked;
+		}))
+		return false;
+	automation_menu_rows = std::move(rows);
+	automation_menu_dirty = true;
+	return true;
+}
+
+void WorkspaceWindow::RefreshAutomationMenu(bool validate) {
+	bool const idle = AutomationCommandsIdle();
 	if (idle && (validate || automation_validation_pending)) {
 		automation_macros = automation->Macros();
 		automation_validation_pending = false;
 	}
-	if (automation_macros.empty())
-		automation_menu_rows.push_back({.id = "", .name = _("No automation macros loaded"), .help = "", .enabled = false});
-	for (auto row : automation_macros) {
-		row.enabled = row.enabled && idle && editor->CanRunAutomation() && !video->Snapshot().opening && !video->Snapshot().scenechange_pending && !video->Snapshot().keypoint_pending && !audio->Snapshot().opening;
-		automation_menu_rows.push_back(std::move(row));
+	bool const rows_changed = UpdateAutomationMenuRows(idle);
+	if (automation_menu_dirty) {
+		layout->SetAutomationItems(automation_menu_rows, [this, weak = timeline_activation.GetLifetime()](std::string const& id) {
+			agi::ui::MainAsyncIfAlive(weak, [this, id = std::string(id)] { ExecuteAutomationCommand(id); });
+		});
+		automation_menu_dirty = false;
 	}
-	layout->SetAutomationItems(automation_menu_rows, [this, weak = timeline_activation.GetLifetime()](std::string const& id) {
-		agi::ui::MainAsyncIfAlive(weak, [this, id = std::string(id)] { ExecuteAutomationCommand(id); });
-	});
 	if (automation_manager && automation_manager->IsOpen())
 		automation_manager->Refresh();
 	auto toolbar = std::find_if(editor->GetMainToolbarButtons().begin(), editor->GetMainToolbarButtons().end(), [](auto const& item) { return item.first == "am/meta"; });
 	if (toolbar != editor->GetMainToolbarButtons().end())
 		toolbar->second->SetEnabled(idle);
-	editor->RefreshConfiguredCommandButtons();
+	if (rows_changed)
+		editor->RefreshConfiguredCommandButtons();
 }
 
 void WorkspaceWindow::ShowAutomationManager() {

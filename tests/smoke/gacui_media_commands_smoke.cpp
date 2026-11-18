@@ -55,6 +55,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -443,8 +444,9 @@ class MediaSmoke {
 	vl::WString http_route;
 	bool http_started = false;
 	int http_sequence = 0;
-	vl::WString HttpRequest(vl::WString const& method, vl::WString const& route, vl::WString const& body = {});
-	void HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target = nullptr, std::optional<Point> offset = {});
+	vl::WString HttpRequest(vl::WString const& method, vl::WString const& route, vl::WString const& body, Clock::time_point deadline);
+	void HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target = nullptr, std::optional<Point> offset = {},
+				   Clock::time_point deadline = Clock::time_point::max());
 	void StopHttp(Clock::time_point deadline, GuiWindow& drain_host);
 	void HttpCommand(std::string const& name);
 	void HttpText(GuiControl *control, vl::WString const& value);
@@ -527,6 +529,13 @@ class MediaSmoke {
 	void VideoOptionCommandGuards();
 	void DefaultDialogueKeys();
 	void NativeMenus();
+	struct VisualRail {
+		GuiScrollContainer& scroll;
+		VideoScrollContainer& image;
+	};
+	using ResolveControl = std::function<GuiControl *()>;
+	GuiGraphicsComposition *PrepareHelpTarget(GuiWindow& host, ResolveControl const& resolve, Clock::time_point deadline, bool enabled, VisualRail const *rail);
+	void HelpClick(GuiWindow& host, ResolveControl const& resolve, Clock::time_point deadline, VisualRail const *rail, bool enabled = true, bool hover = false);
 	void HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled = true, bool hover = false);
 	void HelpLeaf(GuiWindow& host, WorkspaceMediaCommands& commands, std::string const& command, Clock::time_point deadline);
 	void HelpLeaf(std::string const& command, Clock::time_point deadline);
@@ -2477,62 +2486,135 @@ void MediaSmoke::VideoOptionCommandGuards() {
 	Require(static_cast<bool>(evidence) && Clock::now() < deadline, "VIDEO04 option guards did not finish within their original deadline");
 	Pass("MediaVideoOptionCommandsRespectRepeatModalPendingAndSourceGuards");
 }
-void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled, bool hover) {
-	Require(Clock::now() < deadline && control, "UI09 native target is missing or its total scenario deadline expired");
-	auto record_target = [&](char const *stage) {
+GuiGraphicsComposition *MediaSmoke::PrepareHelpTarget(GuiWindow& host, ResolveControl const& resolve, Clock::time_point deadline, bool enabled, VisualRail const *rail) {
+	auto *native = host.GetNativeWindow();
+	Require(native && host.GetOpening() && native->IsVisible(), "UI09 input host has no visible native window");
+	auto const handle = windows::GetWindowsForm(native)->GetWindowHandle();
+	auto require_host = [&] {
+		Require(Clock::now() < deadline, "UI09 native target preparation exceeded its original total deadline");
+		Require(host.GetNativeWindow() == native && host.GetOpening() && native->IsVisible() &&
+					windows::GetWindowsForm(native)->GetWindowHandle() == handle,
+				"UI09 input host changed during target preparation");
+	};
+	auto resolve_target = [&] {
+		require_host();
+		auto *control = resolve();
+		Require(control, "UI09 native target is missing");
+		return control;
+	};
+	auto record_target = [&](char const *stage, GuiControl *control) {
 		auto *composition = control->GetBoundsComposition();
 		auto const bounds = composition->GetGlobalBounds();
 		auto const client = host.GetClientSize();
-		auto *native = host.GetNativeWindow();
 		std::ofstream evidence("small-commands-click-targets.tsv", std::ios::app);
 		evidence << "phase=" << phase << "\tstage=" << stage
-				 << "\thost=" << reinterpret_cast<std::uintptr_t>(&host)
+				 << "\thost=" << reinterpret_cast<std::uintptr_t>(&host) << "\thwnd=" << reinterpret_cast<std::uintptr_t>(handle)
 				 << "\tcontrol=" << reinterpret_cast<std::uintptr_t>(control) << "\tcaption=" << FromGac(control->GetText())
 				 << "\tcontrol_host=" << reinterpret_cast<std::uintptr_t>(control->GetRelatedControlHost())
 				 << "\tcomposition_host=" << reinterpret_cast<std::uintptr_t>(composition->GetRelatedControlHost())
 				 << "\tvisible=" << control->GetVisible() << "\tenabled=" << control->GetEnabled()
 				 << "\texpected_enabled=" << enabled << "\tx1=" << bounds.x1 << "\ty1=" << bounds.y1
 				 << "\tx2=" << bounds.x2 << "\ty2=" << bounds.y2 << "\tclient_width=" << client.x << "\tclient_height=" << client.y;
-		if (native) {
-			auto const first = native->Convert(Point(bounds.x1, bounds.y1)), last = native->Convert(Point(bounds.x2, bounds.y2));
-			auto const native_client = native->GetClientSize();
-			evidence << "\tnative_visible=" << native->IsVisible() << "\tnative_x1=" << first.x.value << "\tnative_y1=" << first.y.value
-					 << "\tnative_x2=" << last.x.value << "\tnative_y2=" << last.y.value
-					 << "\tnative_width=" << native_client.x.value << "\tnative_height=" << native_client.y.value;
+		auto const first = native->Convert(Point(bounds.x1, bounds.y1)), last = native->Convert(Point(bounds.x2, bounds.y2));
+		auto const native_client = native->GetClientSize();
+		evidence << "\tnative_visible=" << native->IsVisible() << "\tnative_x1=" << first.x.value << "\tnative_y1=" << first.y.value
+				 << "\tnative_x2=" << last.x.value << "\tnative_y2=" << last.y.value
+				 << "\tnative_width=" << native_client.x.value << "\tnative_height=" << native_client.y.value;
+		if (rail) {
+			auto const viewport = rail->scroll.TypedControlTemplateObject(true)->GetContainerComposition()->GetGlobalBounds();
+			evidence << "\tdpi=" << GetDpiForWindow(handle) << "\trail_view_y=" << rail->scroll.GetViewPosition().y << "\trail_viewport="
+					 << viewport.x1 << ',' << viewport.y1 << ',' << viewport.x2 << ',' << viewport.y2;
 		}
 		evidence << '\n'
 				 << std::flush;
 		Require(static_cast<bool>(evidence), "Cannot retain the actual native click target state");
 	};
-	record_target("before-layout");
-	if (http)
-		CalculateOwnedHostLayout(host);
-	else
-		host.ForceCalculateSizeImmediately();
-	smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, deadline);
-	record_target("after-layout-tasks");
+	auto settle_layout = [&] {
+		require_host();
+		if (http)
+			CalculateOwnedHostLayout(host);
+		else
+			host.ForceCalculateSizeImmediately();
+		require_host();
+		smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, deadline);
+		return resolve_target();
+	};
+	record_target("before-layout", resolve_target());
+	auto *control = settle_layout();
+	record_target("after-layout-tasks", control);
+	if (rail) {
+		auto rail_viewport = [&](GuiControl *target) {
+			Require(rail->scroll.GetRelatedControlHost() == &host && rail->image.GetRelatedControlHost() == &host && target->GetRelatedControlHost() == &host,
+					"UI09 visual rail and target do not belong to the same input host");
+			auto *viewport = rail->scroll.TypedControlTemplateObject(true)->GetContainerComposition();
+			auto *ancestor = target->GetBoundsComposition()->GetParent();
+			while (ancestor && ancestor != viewport)
+				ancestor = ancestor->GetParent();
+			Require(ancestor, "UI09 visual target is outside its owning rail viewport");
+			return viewport;
+		};
+		auto const clip = rail_viewport(control)->GetGlobalBounds();
+		auto const bounds = control->GetBoundsComposition()->GetGlobalBounds();
+		auto const current = rail->scroll.GetViewPosition();
+		auto position = current;
+		if (bounds.y1 < clip.y1)
+			position.y += bounds.y1 - clip.y1;
+		else if (bounds.y2 > clip.y2)
+			position.y += bounds.y2 - clip.y2;
+		if (position != current) {
+			require_host();
+			auto const image_position = rail->image.GetViewPosition();
+			rail->scroll.SetViewPosition(position);
+			control = settle_layout();
+			rail_viewport(control);
+			Require(rail->image.GetViewPosition() == image_position, "Revealing the visual tool moved the video image scroll");
+			record_target("after-rail-reveal", control);
+		}
+	}
 	auto *composition = control->GetBoundsComposition();
 	auto const bounds = composition->GetGlobalBounds();
 	auto const client = host.GetClientSize();
-	auto *native = host.GetNativeWindow();
-	Require(native && native->IsVisible(), "UI09 input host has no visible native window");
 	auto const first = native->Convert(Point(bounds.x1, bounds.y1));
 	auto const last = native->Convert(Point(bounds.x2, bounds.y2));
 	auto const native_client = native->GetClientSize();
 	Require(first.x.value >= 0 && first.y.value >= 0 && last.x.value <= native_client.x.value && last.y.value <= native_client.y.value,
 			"UI09 complete target bounds are clipped by the actual native client");
-	Require(control->GetRelatedControlHost() == &host && control->GetVisible() && control->GetEnabled() == enabled &&
+	Require(control->GetRelatedControlHost() == &host && composition->GetRelatedControlHost() == &host &&
+				control->GetVisible() && composition->GetEventuallyVisible() && control->GetEnabled() == enabled &&
 				bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y,
 			"UI09 native target has the wrong owner, enabled state or complete client bounds");
 	for (auto *parent = composition->GetParent(); parent; parent = parent->GetParent()) {
 		auto const area = parent->GetGlobalBounds();
-		Require(bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2,
-				"UI09 native target is clipped by an ancestor");
+		if (bounds.x1 >= area.x1 && bounds.y1 >= area.y1 && bounds.x2 <= area.x2 && bounds.y2 <= area.y2)
+			continue;
+		std::ostringstream reason;
+		reason << "UI09 native target is clipped by an ancestor: target=(" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2
+			   << ") ancestor=(" << area.x1 << ',' << area.y1 << ',' << area.x2 << ',' << area.y2 << ')';
+		for (auto *owner = control->GetParent(); owner; owner = owner->GetParent()) {
+			auto *scroll = dynamic_cast<GuiScrollContainer *>(owner);
+			if (scroll && parent == scroll->TypedControlTemplateObject(true)->GetContainerComposition()) {
+				reason << " (scroll viewport, view_y=" << scroll->GetViewPosition().y
+					   << ", content_height=" << scroll->GetContainerComposition()->GetGlobalBounds().Height() << ')';
+				break;
+			}
+		}
+		throw std::runtime_error(reason.str());
 	}
+	require_host();
+	return composition;
+}
+
+void MediaSmoke::HelpClick(GuiWindow& host, GuiControl *control, Clock::time_point deadline, bool enabled, bool hover) {
+	HelpClick(host, [control] { return control; }, deadline, nullptr, enabled, hover);
+}
+
+void MediaSmoke::HelpClick(GuiWindow& host, ResolveControl const& resolve, Clock::time_point deadline, VisualRail const *rail, bool enabled, bool hover) {
+	auto *composition = PrepareHelpTarget(host, resolve, deadline, enabled, rail);
 	auto const action = hover ? L"!MouseMove:" : L"!LeftClick:";
 	if (http)
-		HttpInput(host, action, composition);
+		HttpInput(host, action, composition, std::nullopt, deadline);
 	else {
+		auto const bounds = composition->GetGlobalBounds();
 		smoke::OwnedKeyIo input(host);
 		input.Run(vl::WString(action) + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 	}
@@ -5149,7 +5231,7 @@ void MediaSmoke::HttpText(GuiControl *control, vl::WString const& value) {
 	HttpInput(*owner, L"!KeyPress:Ctrl+A");
 	HttpInput(*owner, L"!Type:" + value);
 }
-vl::WString MediaSmoke::HttpRequest(vl::WString const& method, vl::WString const& route, vl::WString const& body) {
+vl::WString MediaSmoke::HttpRequest(vl::WString const& method, vl::WString const& route, vl::WString const& body, Clock::time_point deadline) {
 	using namespace vl::inter_process::windows_http;
 	using Result = vl::Variant<HttpResponse, HttpError>;
 	struct Completion {
@@ -5157,7 +5239,7 @@ vl::WString MediaSmoke::HttpRequest(vl::WString const& method, vl::WString const
 		std::atomic<bool> ready = false;
 	};
 	auto completed = std::make_shared<Completion>();
-	auto const request_deadline = std::min(small_deadline, Clock::now() + std::chrono::seconds(5));
+	auto const request_deadline = std::min(deadline, Clock::now() + std::chrono::seconds(5));
 	auto const remaining = std::chrono::duration_cast<std::chrono::milliseconds>(request_deadline - Clock::now()).count();
 	Require(http && remaining > 0, "Small commands HTTP request exceeded its original total deadline");
 	vl::inter_process::windows_http::HttpRequest request;
@@ -5199,15 +5281,15 @@ vl::WString MediaSmoke::HttpRequest(vl::WString const& method, vl::WString const
 	receipts << number << '\t' << GetCurrentProcessId() << '\t' << FromGac(method) << '\t' << FromGac(request.query) << '\t' << response.statusCode << '\n';
 	receipts.close();
 	vl::WString text;
-	Require(static_cast<bool>(receipts) && response.statusCode == 200 && response.TryGetBodyUtf8(text) && Clock::now() < small_deadline,
+	Require(static_cast<bool>(receipts) && response.statusCode == 200 && response.TryGetBodyUtf8(text) && Clock::now() < request_deadline,
 			"Small commands HTTP status, strict UTF-8, receipts or original deadline failed");
 	return text;
 }
 
-void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target, std::optional<Point> offset) {
+void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target, std::optional<Point> offset, Clock::time_point deadline) {
+	deadline = std::min(deadline, small_deadline);
+	Require(Clock::now() < deadline, "HTTP input exceeded its original deadline before layout");
 	smoke::RequireIsolatedKeyDesktop();
-	CalculateOwnedHostLayout(host);
-	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 	auto *native = host.GetNativeWindow();
 	Require(native && host.GetOpening() && native->IsVisible(), "HTTP input has no open actual host");
 	auto *service = dynamic_cast<windows::WindowsAutomationService *>(GetCurrentController()->AutomationService());
@@ -5217,7 +5299,9 @@ void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComp
 	DWORD process = 0;
 	Require(GetWindowThreadProcessId(handle, &process) && process == GetCurrentProcessId(),
 			"HTTP input native HWND is not owned by this fixture PID");
-	auto const response = HttpRequest(L"GET", L"/Controls");
+	CalculateOwnedHostLayout(host);
+	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	auto const response = HttpRequest(L"GET", L"/Controls", {}, deadline);
 	std::istringstream stream(FromGac(response));
 	auto tree = agi::json_util::parse(stream);
 	auto const& root = static_cast<json::Object const&>(tree);
@@ -5234,7 +5318,7 @@ void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComp
 		}
 	DWORD observed_process = 0;
 	Require(match && static_cast<json::String const&>(match->at("title")) == FromGac(host.GetText()) &&
-				host.GetNativeWindow() == native && host.GetOpening() && windows::GetWindowsForm(native)->GetWindowHandle() == handle &&
+				host.GetNativeWindow() == native && host.GetOpening() && native->IsVisible() && windows::GetWindowsForm(native)->GetWindowHandle() == handle &&
 				GetWindowThreadProcessId(handle, &observed_process) && observed_process == GetCurrentProcessId(),
 			"Fresh HTTP Controls did not retain the same native ID, title and owned host");
 	if (target) {
@@ -5275,9 +5359,9 @@ void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComp
 		Require(point.x >= 0 && point.y >= 0 && point.x < bounds.Width() && point.y < bounds.Height(), "HTTP pointer is outside the freshly resolved target allocation");
 		command += vl::itow(bounds.x1 + point.x) + L"," + vl::itow(bounds.y1 + point.y);
 	}
-	Require(HttpRequest(L"POST", L"/IO/" + identity, command) == L"Queued", "HTTP IO did not acknowledge the exact queued input");
-	smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, small_deadline);
-	Require(Clock::now() < small_deadline, "HTTP input application exceeded its original deadline");
+	Require(HttpRequest(L"POST", L"/IO/" + identity, command, deadline) == L"Queued", "HTTP IO did not acknowledge the exact queued input");
+	smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, deadline);
+	Require(Clock::now() < deadline, "HTTP input application exceeded its original deadline");
 }
 
 void MediaSmoke::StopHttp(Clock::time_point deadline, GuiWindow& drain_host) {
@@ -5570,10 +5654,28 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 		layout = dynamic_cast<WorkspaceLayout *>(control);
 	Require(layout, "Visual command fixture has no actual XML owner");
 	auto const panel = layout->GetVideoPanelView();
-	auto tool_button = [&](VideoVisualTool mode) {
+	GuiScrollContainer *rail_scroll = nullptr;
+	Require(panel.visual_tools[0], "Visual command fixture is missing the first rail button");
+	for (auto *control = panel.visual_tools[0]->GetParent(); control && control != panel.content; control = control->GetParent())
+		if (auto *scroll = dynamic_cast<GuiScrollContainer *>(control)) {
+			Require(!rail_scroll, "Visual command rail has multiple scroll owners");
+			rail_scroll = scroll;
+		}
+	Require(rail_scroll && panel.image_scroll && rail_scroll != panel.image_scroll, "Visual command targets need an independent rail scroll owner");
+	VisualRail const rail{.scroll = *rail_scroll, .image = *panel.image_scroll};
+	auto rail_item = [layout](auto member, std::size_t index) {
+		return [layout, member, index] { return (layout->GetVideoPanelView().*member).at(index); };
+	};
+	auto tool_target = [&](VideoVisualTool mode) {
 		auto const found = std::ranges::find(VideoVisualToolbarModes, mode);
 		Require(found != VideoVisualToolbarModes.end(), "The requested visual tool has no toolbar identity");
-		return panel.visual_tools.at(static_cast<std::size_t>(found - VideoVisualToolbarModes.begin()));
+		return rail_item(&VideoPanelView::visual_tools, static_cast<std::size_t>(found - VideoVisualToolbarModes.begin()));
+	};
+	auto tool_button = [&](VideoVisualTool mode) { return tool_target(mode)(); };
+	auto require_reachable = [&](GuiWindow& owner, ResolveControl const& resolve, Clock::time_point until) {
+		auto *button = resolve();
+		Require(button, "A required visual rail button is missing");
+		PrepareHelpTarget(owner, resolve, until, button->GetEnabled(), &rail);
 	};
 	auto verify = [&](VideoVisualTool mode) {
 		Require(Video().GetVisualTool() == mode && tool_button(mode)->GetSelected() &&
@@ -5597,10 +5699,10 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	}
 	Draft();
 	auto const draft_state = State();
-	HelpClick(*window, tool_button(VideoVisualTool::Cross), deadline);
+	HelpClick(*window, tool_target(VideoVisualTool::Cross), deadline, &rail);
 	verify(VideoVisualTool::Cross);
 	CheckDraft(draft_state);
-	HelpClick(*window, tool_button(VideoVisualTool::Shear), deadline);
+	HelpClick(*window, tool_target(VideoVisualTool::Shear), deadline, &rail);
 	verify(VideoVisualTool::Shear);
 	CheckDraft(draft_state);
 	Key(L"!KeyPress:F6");
@@ -5612,7 +5714,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Key(L"!KeyPress:F10");
 	verify(VideoVisualTool::RotateXY);
 	CheckDraft(draft_state);
-	HelpClick(*window, tool_button(VideoVisualTool::RotateXY), deadline);
+	HelpClick(*window, tool_target(VideoVisualTool::RotateXY), deadline, &rail);
 	verify(VideoVisualTool::RotateXY);
 	CheckDraft(draft_state);
 	Key(L"!KeyPress:F9");
@@ -5979,7 +6081,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Require(document.ActiveText() == scale_nudged && document.CommittedRevision() == scale_revision + 1,
 			"Nudge followed by already-normal Y did not preserve the single changed transaction");
 	Require(panel.visual_normalize[0] && panel.visual_normalize[0]->GetEnabled(), "The XML Scale Normalize X button is unavailable");
-	HelpClick(*window, panel.visual_normalize[0], deadline);
+	HelpClick(*window, rail_item(&VideoPanelView::visual_normalize, 0), deadline, &rail);
 	command_done();
 	record_command("scale-normalize-x-toolbar");
 	auto const normalized_text = document.ActiveText();
@@ -5989,9 +6091,11 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	EditorLeaf("edit/undo");
 	command_done();
 	Require(document.ActiveText() == scale_nudged, "One Normalize Undo did not restore only its preceding Nudge");
+	record_command("scale-normalize-x-undo");
 	EditorLeaf("edit/undo");
 	command_done();
 	Require(document.ActiveText() == scale_before, "The next Undo did not restore the preceding Scale Nudge baseline");
+	record_command("scale-nudge-undo");
 	EditorLeaf("edit/line/paste/over");
 	modal = Editor().GetPasteOverDialog();
 	Require(modal && modal->IsOpen() && Editor().CommandsBlocked(), "Visual keyboard modal did not acquire editor authority");
@@ -6030,14 +6134,17 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	auto const shear_baseline = R"({\alpha&HFF&\pos(16,16)\org(12,14)\fax0.2\fay-0.1}shear command)";
 	HttpText(Editor().GetTextEditor(), LR"({\alpha&HFF&\pos(16,16)\org(12,14)\fax0.2\fay-0.1}shear command)");
 	Require(document.ActiveText() == shear_baseline && !Editor().HasDraft(), "Shear keyboard fixture did not commit its exact independent source");
-	HelpClick(*window, tool_button(VideoVisualTool::Shear), deadline);
+	auto const shear_state = State();
+	auto const shear_committed = document.CommittedRevision();
+	HelpClick(*window, tool_target(VideoVisualTool::Shear), deadline, &rail);
 	verify(VideoVisualTool::Shear);
 	command_ready();
+	Require(State() == shear_state && document.CommittedRevision() == shear_committed && !Editor().HasDraft(),
+			"Shear toolbar selection changed the subtitle, history or draft");
 	focus_video();
 	Require(Commands().KeyboardContext() == "Visual Shear" && !display->GetAssociatedCursor() &&
 				window->GetNativeWindow()->GetWindowCursor() != cross_cursor,
 			"Shear toolbar did not own its normal cursor and actual keyboard context");
-	auto const shear_committed = document.CommittedRevision();
 	Key(L"!KeyPress:Right");
 	Key(L"!KeyPress:Alt+Up");
 	Require(document.ActiveText() == shear_baseline && document.CommittedRevision() == shear_committed &&
@@ -6391,11 +6498,12 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 					document.ActiveText() == FromGac(vector_baseline) && !Editor().HasDraft(),
 				"Selection-only Vector submode changes rewrote source bytes, selection, history or editor draft");
 	};
+	auto vector_target = [&](std::size_t index) { return rail_item(&VideoPanelView::visual_vector_modes, index); };
 	auto verify_vector_layout = [&](GuiWindow& owner) {
 		CalculateOwnedHostLayout(owner);
 		Require(panel.visual_vector_toolbar && panel.visual_vector_toolbar->GetVisible(),
 				"Vector subtoolbar is absent from its actual host");
-		vl::vint last_bottom = -1;
+		std::optional<vl::vint> last_bottom;
 		vl::vint column_left = -1;
 		for (auto index : vector_order) {
 			auto *button = panel.visual_vector_modes[index];
@@ -6403,33 +6511,25 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 			auto *composition = button->GetBoundsComposition();
 			Require(composition->GetRelatedControlHost() == &owner, "Vector subtool belongs to a stale native host");
 			auto const area = composition->GetGlobalBounds();
-			Require(area.Width() > 0 && area.Height() > 0 && area.y1 >= last_bottom &&
+			Require(area.Width() > 0 && area.Height() > 0 && (!last_bottom || area.y1 >= *last_bottom) &&
 						(column_left < 0 || area.x1 == column_left),
 					"Vector subtools do not retain the migrated vertical ordering and grouping");
 			last_bottom = area.y2;
 			column_left = area.x1;
-			for (auto point : {Point(area.x1, area.y1), Point(area.x2 - 1, area.y2 - 1)}) {
-				auto const native_point = owner.GetNativeWindow()->Convert(point);
-				auto const client = owner.GetNativeWindow()->GetClientSize();
-				Require(native_point.x.value >= 0 && native_point.y.value >= 0 &&
-							native_point.x.value < client.x.value && native_point.y.value < client.y.value,
-						"Vector subtool is outside its native client");
-				for (auto *ancestor = composition->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
-					auto const bounds = ancestor->GetGlobalBounds();
-					Require(point.x >= bounds.x1 && point.x < bounds.x2 && point.y >= bounds.y1 && point.y < bounds.y2,
-							"Vector subtool is clipped by its actual ancestor");
-				}
-			}
 		}
+		// Order is measured at one scroll position. Reachability is measured one button at a time.
+		for (auto index : vector_order)
+			require_reachable(owner, vector_target(index), deadline);
 	};
 	verify_vector_layout(*window);
 	for (auto index : vector_order) {
-		HelpClick(*window, panel.visual_vector_modes[index], deadline);
+		HelpClick(*window, vector_target(index), deadline, &rail);
 		vector_ready();
 		verify_vector_mode(index);
 	}
-	HelpClick(*window, panel.visual_vector_modes[0], deadline);
+	HelpClick(*window, vector_target(0), deadline, &rail);
 	vector_ready();
+	verify_vector_mode(0);
 	focus_video();
 	for (int index = 0; index < 9; ++index) {
 		auto const key = L"!KeyPress:Ctrl+" + std::to_wstring(index + 1);
@@ -6460,8 +6560,9 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Require(vector_detached && vector_detached->GetOpening(), "Vector toolbar did not acquire a detached owner");
 	vector_ready();
 	verify_vector_layout(*vector_detached);
-	HelpClick(*vector_detached, panel.visual_vector_modes[0], deadline);
+	HelpClick(*vector_detached, vector_target(0), deadline, &rail);
 	vector_ready();
+	verify_vector_mode(0);
 	HttpInput(*vector_detached, L"!LeftClick:", display, Point(24, 24));
 	vector_ready();
 	Require(vector_detached->GetGraphicsHost()->GetFocusedComposition() == display &&
@@ -6470,7 +6571,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HttpInput(*vector_detached, L"!KeyPress:Ctrl+5");
 	vector_ready();
 	verify_vector_mode(4);
-	HelpClick(*vector_detached, panel.visual_vector_modes[3], deadline);
+	HelpClick(*vector_detached, vector_target(3), deadline, &rail);
 	vector_ready();
 	verify_vector_mode(3);
 	smoke::CaptureWindow(*vector_detached, "small-commands-vector-detached.bmp");
@@ -6565,32 +6666,28 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 					Video().Snapshot().displayed_frame == measure_frame && Video().Snapshot().source_generation == measure_source,
 				"Guide or target-only Measure action changed subtitle history, selection, draft or media identity");
 	};
+	auto measure_mode_target = [&](std::size_t index) { return rail_item(&VideoPanelView::visual_measure_modes, index); };
+	auto measure_action_target = [&](std::size_t index) { return rail_item(&VideoPanelView::visual_measure_actions, index); };
+	auto click_measure_rail = [&](ResolveControl const& target) {
+		HelpClick(*window, target, deadline, &rail);
+		measure_ready();
+		require_measure_source();
+	};
 	auto verify_measure_layout = [&](GuiWindow& owner, MeasureMode expected) {
 		CalculateOwnedHostLayout(owner);
 		Require(Video().GetMeasureMode() == expected && panel.visual_measure_toolbar && panel.visual_measure_toolbar->GetVisible(),
 				"Measure subtoolbar is absent or has the wrong mode");
-		vl::vint last_bottom = -1, column_left = -1;
+		std::optional<vl::vint> last_bottom;
+		vl::vint column_left = -1;
 		auto inspect = [&](GuiControl *control) {
 			Require(control && control->GetVisible(), "A required Measure subtool is hidden");
 			auto *composition = control->GetBoundsComposition();
 			auto const area = composition->GetGlobalBounds();
 			Require(composition->GetRelatedControlHost() == &owner && area.Width() > 0 && area.Height() > 0 &&
-						area.y1 >= last_bottom && (column_left < 0 || area.x1 == column_left),
+						(!last_bottom || area.y1 >= *last_bottom) && (column_left < 0 || area.x1 == column_left),
 					"Measure subtools lost their actual owner, vertical order or column");
 			last_bottom = area.y2;
 			column_left = area.x1;
-			for (auto point : {Point(area.x1, area.y1), Point(area.x2 - 1, area.y2 - 1)}) {
-				auto const native_point = owner.GetNativeWindow()->Convert(point);
-				auto const client = owner.GetNativeWindow()->GetClientSize();
-				Require(native_point.x.value >= 0 && native_point.y.value >= 0 &&
-							native_point.x.value < client.x.value && native_point.y.value < client.y.value,
-						"Measure subtool is outside its complete native client");
-				for (auto *ancestor = composition->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
-					auto const bounds = ancestor->GetGlobalBounds();
-					Require(point.x >= bounds.x1 && point.x < bounds.x2 && point.y >= bounds.y1 && point.y < bounds.y2,
-							"Measure subtool is clipped by its actual ancestor");
-				}
-			}
 		};
 		for (std::size_t i = 0; i < panel.visual_measure_modes.size(); ++i) {
 			auto *button = panel.visual_measure_modes[i];
@@ -6612,6 +6709,11 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 						"Measure action button readiness or checked value disagrees with its owner");
 			}
 		}
+		for (std::size_t i = 0; i < panel.visual_measure_modes.size(); ++i)
+			require_reachable(owner, measure_mode_target(i), deadline);
+		for (std::size_t i = 0; i < panel.visual_measure_actions.size(); ++i)
+			if (panel.visual_measure_actions[i]->GetVisible())
+				require_reachable(owner, measure_action_target(i), deadline);
 	};
 	verify_measure_layout(*window, MeasureMode::Segment);
 	Require(std::string_view(Video().VisualToolKeyboardContext()) == "Video" && Video().GuideSnapshot().guides.empty(),
@@ -6635,18 +6737,18 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 				!window->GetNativeWindow()->IsCapturing(),
 			"Segment release did not create exactly one selected session guide");
 	require_measure_source();
-	HelpClick(*window, tool_button(VideoVisualTool::Cross), deadline);
+	HelpClick(*window, tool_target(VideoVisualTool::Cross), deadline, &rail);
 	command_done();
+	verify(VideoVisualTool::Cross);
+	require_measure_source();
 	Require(Video().GuideSnapshot().guides == held_guides.guides && Video().GuideSnapshot().generation == held_guides.generation,
 			"Main-tool switch discarded or mutated the persistent guide");
-	HelpClick(*window, tool_button(VideoVisualTool::Measure), deadline);
-	measure_ready();
-	HelpClick(*window, panel.visual_measure_actions[0], deadline);
-	measure_ready();
+	click_measure_rail(tool_target(VideoVisualTool::Measure));
+	verify(VideoVisualTool::Measure);
+	click_measure_rail(measure_action_target(0));
 	Require(Video().GuideSnapshot().guides.empty() && !Video().GuideSnapshot().selected_id &&
 				Video().GuideSnapshot().generation == held_guides.generation + 1,
 			"Actual Clear Guides button did not clear precisely the session collection");
-	require_measure_source();
 	HttpInput(*window, L"!MouseMove:", display, guide_first);
 	measure_ready();
 	HttpInput(*window, L"!LeftDown:", display, guide_first);
@@ -6665,8 +6767,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	require_measure_source();
 	record_measure("segment-cleared");
 	Pass("SmallCommandsMeasureSegmentToolbarPreservesSessionAndSubtitleOwners");
-	HelpClick(*window, panel.visual_measure_modes[1], deadline);
-	measure_ready();
+	click_measure_rail(measure_mode_target(1));
 	verify_measure_layout(*window, MeasureMode::PerspectiveQuad);
 	Require(!Video().MeasureSnapshot().target_quad && Video().CanMeasureAction(MeasureAction::UseCurrent) &&
 				!Video().CanMeasureAction(MeasureAction::Apply),
@@ -6683,42 +6784,38 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 		}
 	};
 	perspective::Quad const current_quad{{{.x = 8, .y = 12}, {.x = 28, .y = 12}, {.x = 28, .y = 20}, {.x = 8, .y = 20}}};
-	HelpClick(*window, panel.visual_measure_actions[1], deadline);
-	measure_ready();
+	click_measure_rail(measure_action_target(1));
 	require_quad(current_quad);
 	Require(!Video().CanMeasureAction(MeasureAction::UseCurrent) && !Video().CanMeasureAction(MeasureAction::Apply),
 			"Unmodified current quad permits repeated initialization or Apply");
-	HelpClick(*window, panel.visual_measure_actions[2], deadline);
-	measure_ready();
+	click_measure_rail(measure_action_target(2));
 	Require(!OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool() && !panel.visual_measure_actions[2]->GetSelected(),
 			"Actual Fit Text button failed to update its persistent option and check state");
-	HelpClick(*window, panel.visual_measure_actions[4], deadline);
-	measure_ready();
-	HelpClick(*window, panel.visual_measure_actions[3], deadline);
-	measure_ready();
+	click_measure_rail(measure_action_target(4));
+	Require(OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool() && panel.visual_measure_actions[4]->GetSelected(),
+			"Actual Fax plus Frz button did not switch its saved option and check state on");
+	click_measure_rail(measure_action_target(3));
 	Require(OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool() && OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool() &&
 				panel.visual_measure_actions[3]->GetSelected() && panel.visual_measure_actions[4]->GetSelected() &&
 				!panel.visual_measure_actions[4]->GetEnabled() && !Video().CanMeasureAction(MeasureAction::FaxFrzOnly),
 			"Best Fit did not disable Fax plus Frz while retaining its independently saved checked value");
-	HelpClick(*window, panel.visual_measure_actions[3], deadline);
-	measure_ready();
+	click_measure_rail(measure_action_target(3));
 	Require(!OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool() && panel.visual_measure_actions[4]->GetEnabled() &&
 				panel.visual_measure_actions[4]->GetSelected(),
 			"Leaving Best Fit lost the retained Fax plus Frz preference");
-	HelpClick(*window, panel.visual_measure_actions[4], deadline);
-	measure_ready();
-	HelpClick(*window, panel.visual_measure_actions[2], deadline);
-	measure_ready();
+	click_measure_rail(measure_action_target(4));
+	Require(!OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool() && !panel.visual_measure_actions[4]->GetSelected(),
+			"Actual Fax plus Frz button did not switch its saved option and check state off");
+	click_measure_rail(measure_action_target(2));
+	Require(OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool() && panel.visual_measure_actions[2]->GetSelected(),
+			"Actual Fit Text button did not restore its saved option and check state");
 	require_quad(current_quad);
-	HelpClick(*window, panel.visual_measure_actions[6], deadline);
-	measure_ready();
+	click_measure_rail(measure_action_target(6));
 	Require(!Video().MeasureSnapshot().target_quad && Video().CanMeasureAction(MeasureAction::UseCurrent) &&
 				!Video().CanMeasureAction(MeasureAction::ClearTarget) && !Video().CanMeasureAction(MeasureAction::Apply),
 			"Clear Target did not retire just the target and restore explicit Use Current readiness");
-	HelpClick(*window, panel.visual_measure_actions[1], deadline);
-	measure_ready();
+	click_measure_rail(measure_action_target(1));
 	require_quad(current_quad);
-	require_measure_source();
 	record_measure("perspective-actions");
 	Pass("SmallCommandsMeasurePerspectiveActionsPreserveTargetAndOptions");
 	auto measure_keys = hotkeys->GetHotkeyMap();
@@ -6759,8 +6856,8 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	verify_measure_layout(*window, MeasureMode::PerspectiveQuad);
 	Require(Commands().KeyboardContext() == "Visual Measure" && !Video().MeasureSnapshot().target_quad,
 			"Actual Perspective key failed to select its context or retained a retired submode target");
-	HelpClick(*window, panel.visual_measure_actions[1], deadline);
-	measure_ready();
+	click_measure_rail(measure_action_target(1));
+	require_quad(current_quad);
 	focus_video();
 	measure_ready();
 	Key(L"!KeyPress:Right");
@@ -6825,13 +6922,19 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 			"Native Redo did not replay exactly the one explicit Apply");
 	record_measure("apply-undo-redo");
 	Pass("SmallCommandsMeasureKeysRespectFocusModalAndExplicitApplyHistory");
+	auto require_applied_history = [&] {
+		Require(document.ActiveText() == measure_applied && document.CommittedRevision() == measure_revision + 3 &&
+					Video().Snapshot().displayed_frame == measure_frame && !Video().GetWindow().GetNativeWindow()->IsCapturing(),
+				"Detached Measure input changed subtitle history, sought video or leaked native capture");
+	};
 	HttpCommand("video/detach");
 	auto *measure_detached = workspace->GetDetachedVideoWindow();
 	Require(measure_detached && measure_detached->GetOpening(), "Measure toolbar did not acquire a detached native owner");
 	measure_ready();
 	verify_measure_layout(*measure_detached, MeasureMode::PerspectiveQuad);
-	HelpClick(*measure_detached, panel.visual_measure_modes[0], deadline);
+	HelpClick(*measure_detached, measure_mode_target(0), deadline, &rail);
 	measure_ready();
+	require_applied_history();
 	verify_measure_layout(*measure_detached, MeasureMode::Segment);
 	HttpInput(*measure_detached, L"!LeftClick:", display, Point(24, 24));
 	measure_ready();
@@ -6841,8 +6944,10 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HttpInput(*measure_detached, L"!KeyPress:Ctrl+2");
 	measure_ready();
 	verify_measure_layout(*measure_detached, MeasureMode::PerspectiveQuad);
-	HelpClick(*measure_detached, panel.visual_measure_actions[1], deadline);
+	HelpClick(*measure_detached, measure_action_target(1), deadline, &rail);
 	measure_ready();
+	require_quad(written_quad);
+	require_applied_history();
 	HttpInput(*measure_detached, L"!LeftClick:", display, Point(24, 24));
 	measure_ready();
 	Require(measure_detached->GetGraphicsHost()->GetFocusedComposition() == display &&
@@ -6852,9 +6957,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	measure_ready();
 	perspective::Quad const detached_quad{{{.x = 8.05, .y = 8.5}, {.x = 28.05, .y = 8.5}, {.x = 28.05, .y = 16.5}, {.x = 8.05, .y = 16.5}}};
 	require_quad(detached_quad);
-	Require(document.ActiveText() == measure_applied && document.CommittedRevision() == measure_revision + 3 &&
-				Video().Snapshot().displayed_frame == measure_frame && !measure_detached->GetNativeWindow()->IsCapturing(),
-			"Detached target nudge changed subtitle history, sought video or leaked native capture");
+	require_applied_history();
 	smoke::CaptureWindow(*measure_detached, "small-commands-measure-detached.bmp");
 	HttpCommand("video/detach");
 	measure_ready();
@@ -6920,49 +7023,44 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 					Editor().GetTextEditor()->GetCaretBegin() == composition_caret_begin && Editor().GetTextEditor()->GetCaretEnd() == composition_caret_end,
 				"Workspace tool composition changed subtitle, history, media or independent editor input state");
 	};
+	ResolveControl const motion_target = [layout] { return layout->GetVideoPanelView().motion_track; };
+	ResolveControl const linking_target = [layout] { return layout->GetVideoPanelView().geometry_linking; };
 	auto verify_composition_rail = [&](GuiWindow& owner, bool overlay_expected = true) {
 		composition_ready("rail", overlay_expected);
-		std::array controls{tool_button(VideoVisualTool::Measure), panel.motion_track, panel.geometry_linking};
-		vl::vint bottom = -1, column = -1;
-		for (std::size_t i = 0; i < controls.size(); ++i) {
-			auto *control = controls[i];
+		std::array<ResolveControl, 3> const targets{tool_target(VideoVisualTool::Measure), motion_target, linking_target};
+		std::optional<vl::vint> bottom;
+		vl::vint column = -1;
+		for (std::size_t i = 0; i < targets.size(); ++i) {
+			auto *control = targets[i]();
 			Require(control && control->GetVisible() && control->GetEnabled(), "Workspace Motion or Geometry toolbar item is unavailable");
 			auto *bounds = control->GetBoundsComposition();
 			auto const area = bounds->GetGlobalBounds();
 			Require(bounds->GetRelatedControlHost() == &owner && area.Width() > 0 && area.Height() > 0 &&
-						area.y1 >= bottom && (column < 0 || area.x1 == column),
+						(!bottom || area.y1 >= *bottom) && (column < 0 || area.x1 == column),
 					"Workspace Measure, Motion and Geometry tools lost their actual vertical order or owner");
 			if (i == 2)
-				Require(area.y1 > bottom, "Geometry Linking lost its separate toolbar group");
+				Require(area.y1 > *bottom, "Geometry Linking lost its separate toolbar group");
 			bottom = area.y2;
 			column = area.x1;
-			for (auto point : {Point(area.x1, area.y1), Point(area.x2 - 1, area.y2 - 1)}) {
-				auto const native = owner.GetNativeWindow()->Convert(point);
-				auto const client = owner.GetNativeWindow()->GetClientSize();
-				Require(native.x.value >= 0 && native.y.value >= 0 && native.x.value < client.x.value && native.y.value < client.y.value,
-						"Workspace composition toolbar is outside its actual native client");
-				for (auto *ancestor = bounds->GetParent(); ancestor; ancestor = ancestor->GetParent()) {
-					auto const clip = ancestor->GetGlobalBounds();
-					Require(point.x >= clip.x1 && point.x < clip.x2 && point.y >= clip.y1 && point.y < clip.y2,
-							"Workspace composition toolbar is clipped by its actual ancestor");
-				}
-			}
 			composition_evidence << "rail\t" << workspace->IsVideoDetached() << '\t' << i << '\t'
 								 << area.x1 << '\t' << area.y1 << '\t' << area.x2 << '\t' << area.y2 << '\n'
 								 << std::flush;
 		}
+		for (auto const& target : targets)
+			require_reachable(owner, target, composition_deadline);
 		Require(static_cast<bool>(composition_evidence), "Cannot retain actual workspace composition toolbar geometry");
 	};
 	verify_composition_rail(*window);
 	Require(!Video().GeometryLinkingEnabled() && !panel.geometry_linking->GetSelected() &&
 				Commands().QueryCommand("video/tool/geometry_linking").exists && !Commands().QueryCommand("video/tool/geometry_linking").checked,
 			"Geometry Linking did not begin with its independent unchecked workspace state");
-	HelpClick(*window, panel.geometry_linking, composition_deadline);
+	HelpClick(*window, linking_target, composition_deadline, &rail);
 	composition_ready("geometry-on");
 	Require(Video().GeometryLinkingEnabled() && panel.geometry_linking->GetSelected() &&
 				Commands().QueryCommand("video/tool/geometry_linking").checked && Video().GetVisualTool() == VideoVisualTool::Measure,
 			"Actual Geometry Linking toolbar click did not update command and checked state without replacing the visual tool");
-	HelpClick(*window, tool_button(VideoVisualTool::Scale), composition_deadline);
+	composition_unchanged();
+	HelpClick(*window, tool_target(VideoVisualTool::Scale), composition_deadline, &rail);
 	composition_ready("scale-selected");
 	Require(Video().GetVisualTool() == VideoVisualTool::Scale && Video().GeometryLinkingEnabled() &&
 				panel.geometry_linking->GetSelected() && panel.visual_normalize[0]->GetVisible() && panel.visual_normalize[1]->GetVisible(),
@@ -6975,12 +7073,13 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	composition_unchanged();
 	smoke::CaptureWindow(*window, "small-commands-geometry-workspace.bmp");
 	Pass("SmallCommandsGeometryToolbarKeepsVerticalOrderAndIndependentState");
-	HelpClick(*window, panel.motion_track, composition_deadline);
+	HelpClick(*window, motion_target, composition_deadline, &rail);
 	composition_ready("motion-docked-open");
 	auto *motion = Video().GetMotionTrackDialog();
 	Require(motion && motion->IsOpen() && !motion->IsModal() && motion->GetWindow()->GetNativeWindow()->GetParent() == window->GetNativeWindow() &&
 				window->GetEnabled() && Video().GetVisualTool() == VideoVisualTool::MotionTrack && panel.motion_track->GetSelected(),
 			"Actual docked Motion toolbar did not open its modeless dialog under the current owner");
+	composition_unchanged();
 	for (auto const& [name, value] : {std::pair{"roiX", L"8"}, {"roiY", L"8"}, {"roiW", L"24"}, {"roiH", L"16"}})
 		HttpText(motion->GetControl(name), value);
 	composition_ready("motion-roi-ready");
@@ -7027,7 +7126,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Require(!motion->IsOpen() && !motion->IsBusy() && !motion->GetWindow()->GetOpening() &&
 				!Video().Snapshot().motion_track_pending && !window->GetNativeWindow()->IsCapturing(),
 			"Workspace Motion composition retained a native window, job or capture after close");
-	HelpClick(*window, panel.geometry_linking, composition_deadline);
+	HelpClick(*window, linking_target, composition_deadline, &rail);
 	composition_ready("geometry-off", false);
 	Require(!Video().GeometryLinkingEnabled() && !panel.geometry_linking->GetSelected() &&
 				!Commands().QueryCommand("video/tool/geometry_linking").checked,

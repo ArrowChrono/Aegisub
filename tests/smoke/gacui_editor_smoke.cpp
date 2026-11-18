@@ -1562,7 +1562,25 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Require(globe != std::wstring::npos, "The non-BMP text fixture did not contain its sentinel");
 		auto column = static_cast<int>(globe);
 		text_box->SetCaret(TextPos(0, column), TextPos(0, column + 2));
-		text_box->SetSelectionText(L"✨🌟");
+		auto const actor = editor->GetActorEditor()->GetText();
+		auto const end_time = editor->GetEndEditor()->GetText();
+		editor->GetActorEditor()->SetText(L"uncommitted actor");
+		editor->GetEndEditor()->SetText(L"invalid timing draft");
+		int publications = 0;
+		bool undo_ready_at_publication = false;
+		{
+			editor->SetCommandChangedCallback([&] {
+				++publications;
+				undo_ready_at_publication = editor->QueryCommand("edit/undo").enabled;
+			});
+			auto clear_callback = agi::make_scope_exit([&] { editor->SetCommandChangedCallback({}); });
+			text_box->SetSelectionText(L"✨🌟");
+		}
+		Require(publications == 1 && undo_ready_at_publication, "The standalone body edit did not publish completed Undo eligibility exactly once");
+		Require(editor->GetActorEditor()->GetText() == L"uncommitted actor" && editor->GetEndEditor()->GetText() == L"invalid timing draft",
+				"A native body edit replaced a raw metadata or timing draft");
+		editor->GetActorEditor()->SetText(actor);
+		editor->GetEndEditor()->SetText(end_time);
 		auto edited = original;
 		edited.replace(edited.find("🌏"), std::string("🌏").size(), "✨🌟");
 		Require(!editor->HasDraft() && FromGac(text_box->GetText()) == edited && ui_document.ActiveText() == edited && ui_document.CanUndo() && ui_document.IsModified(),
@@ -5966,6 +5984,15 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		return palette;
 	}
 
+	static void ProjectAssSyntax(GuiDocumentViewer& viewer, aegisub::gacui::AssSyntaxPalette const& palette,
+								 bool underline_endpoints, agi::SpellChecker *checker = nullptr,
+								 aegisub::gacui::AssSyntaxEmphasis const& emphasis = {}) {
+		aegisub::gacui::AssBodyAnalysis analysis;
+		Require(analysis.Read(viewer), "Could not read the syntax fixture's native paragraphs");
+		analysis.UpdateDiagnostics(checker);
+		analysis.Project(viewer, palette, underline_endpoints, emphasis);
+	}
+
 	void AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges() {
 		{
 			auto host = std::make_unique<GuiWindow>(theme::ThemeName::Window);
@@ -5994,8 +6021,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			auto history_event = isolated->UndoRedoChanged.AttachLambda([&](auto *, auto&) { ++history_changes; });
 			auto detach_events = agi::make_scope_exit([&] { isolated->TextChanged.Detach(text_event); isolated->UndoRedoChanged.Detach(history_event); });
 			auto palette = SyntaxPalette();
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
+			ProjectAssSyntax(*isolated, palette, false);
+			ProjectAssSyntax(*isolated, palette, false);
 			Require(isolated->GetText() == source && isolated->GetCaretBegin() == begin && isolated->GetCaretEnd() == end,
 					"Syntax projection changed Unicode text, paragraph breaks or reverse selection");
 			Require(text_changes == 0 && history_changes == 0,
@@ -6023,7 +6050,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			Require(isolated->Redo() && isolated->GetText() == source && isolated->Redo() && isolated->GetText() == source + L"!" && !isolated->CanRedo(),
 					"Native redo did not replay the original text transactions after syntax projection");
 			isolated->LoadTextAndClearUndoRedo(L"{\\p1}m 0 0 b 10 20 30 40 50 60{\\p0}");
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
+			ProjectAssSyntax(*isolated, palette, false);
 			require_color(TextPos(0, 13), TextPos(0, 15), Color(20, 100, 180));
 			require_color(TextPos(0, 16), TextPos(0, 18), Color(120, 40, 150));
 			require_color(TextPos(0, 19), TextPos(0, 21), Color(20, 100, 180));
@@ -6041,8 +6068,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			Require(isolated->Undo() && isolated->CanUndo() && isolated->CanRedo(), "Endpoint fixture did not establish both native histories");
 			isolated->SetCaret(TextPos(0, 33), TextPos(0, 25));
 			text_changes = history_changes = 0;
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, true);
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, true);
+			ProjectAssSyntax(*isolated, palette, true);
+			ProjectAssSyntax(*isolated, palette, true);
 			for (auto const& range : {std::pair{28, 31}, std::pair{31, 33}}) {
 				auto const style = isolated->GetDocument()->SummarizeStyle(TextPos(0, range.first), TextPos(0, range.second));
 				Require(style && style->underline && style->underline.Value(), "Literal cubic endpoint range did not receive underline");
@@ -6069,20 +6096,20 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				std::vector<std::string> GetLanguageList() override { return {}; }
 			} checker;
 			isolated->LoadTextAndClearUndoRedo(ToGac(endpoint_source + " incorrect"));
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false, &checker);
+			ProjectAssSyntax(*isolated, palette, false, &checker);
 			auto spelling = isolated->GetDocument()->SummarizeStyle(TextPos(0, 40), TextPos(0, 49));
 			auto endpoint = isolated->GetDocument()->SummarizeStyle(TextPos(0, 28), TextPos(0, 33));
 			Require(spelling && spelling->underline && spelling->underline.Value() && endpoint && (!endpoint->underline || !endpoint->underline.Value()),
 					"Disabled endpoint underline removed independent spelling underline or decorated an endpoint");
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
+			ProjectAssSyntax(*isolated, palette, false);
 			spelling = isolated->GetDocument()->SummarizeStyle(TextPos(0, 40), TextPos(0, 49));
 			Require(spelling && (!spelling->underline || !spelling->underline.Value()), "The existing no-checker spelling gate retained old underline");
 			isolated->LoadTextAndClearUndoRedo(L"");
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
+			ProjectAssSyntax(*isolated, palette, false);
 			Require(isolated->GetText() == L"" && !isolated->CanUndo() && !isolated->CanRedo() && isolated->GetCaretBegin() == TextPos(0, 0),
 					"Syntax projection changed empty text or created history");
 			isolated->LoadTextAndClearUndoRedo(source);
-			aegisub::gacui::ApplyAssSyntaxStyle(*isolated, palette, false);
+			ProjectAssSyntax(*isolated, palette, false);
 			aegisub::gacui::smoke::CaptureWindow(*host, "ass-syntax-native-lifecycle.bmp");
 		}
 		Pass("AssSyntaxProjectionPreservesNativeHistoryAndUnicodeRanges");
@@ -6133,18 +6160,13 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		body->SetCaret(TextPos(0, 4), TextPos(0, 1));
 		auto const bookmark = ui_document.TextSelection();
 		auto palette = SyntaxPalette();
-		aegisub::gacui::AssSyntaxEmphasis emphasis;
-		constexpr std::array roles{"Normal", "Comment", "Drawing Command", "Drawing X", "Drawing Y", "Drawing X", "Drawing Y",
-								   "Brackets", "Slashes", "Tags", "Error", "Parameters", "Line Break", "Karaoke Template", "Karaoke Variable"};
-		for (std::size_t i = 0; i < roles.size(); ++i)
-			emphasis.bold[i] = OPT_GET(std::string("Colour/Subtitle/Syntax/Bold/") + roles[i])->GetBool();
 		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-plain.bmp");
 		auto const body_bounds = body->GetBoundsComposition()->GetGlobalBounds();
 		auto const tag_bounds = body->GetCaretBounds(TextPos(0, 6), true);
-		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette, false, nullptr, emphasis);
+		ProjectAssSyntax(*body, palette, false);
 		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-colors.bmp");
 		palette[agi::ass::SyntaxStyle::TAG] = Color(210, 0, 130);
-		aegisub::gacui::ApplyAssSyntaxStyle(*body, palette, false, nullptr, emphasis);
+		ProjectAssSyntax(*body, palette, false);
 		aegisub::gacui::smoke::CaptureWindow(*window, "ass-syntax-recolored.bmp");
 		auto const plain_blue = CapturedBodyColorMask("ass-syntax-plain.bmp", body_bounds, Color(0, 64, 220));
 		auto const plain_magenta = CapturedBodyColorMask("ass-syntax-plain.bmp", body_bounds, Color(210, 0, 130));
@@ -6195,6 +6217,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		std::string const suffix = R"({\t(0,100,\3c&H00FFFF&)\1a&H20&})";
 		auto fixture = ReadBytes("style-toggle.ass");
 		fixture.replace(fixture.find(R"({\u1}你好 🌏\N日本語, café)"), std::string_view(R"({\u1}你好 🌏\N日本語, café)").size(), first + suffix);
+		fixture.replace(fixture.find("kept comment"), std::string_view("kept comment").size(), third);
 		fixture.replace(fixture.find("Third row"), std::string_view("Third row").size(), third);
 		{
 			std::ofstream file("color-swatch.ass", std::ios::binary);
@@ -6487,6 +6510,28 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 					editor->GetActorEditor()->GetText() == L"pending scrolled swatch actor" && editor->GetEndEditor()->GetText() == L"invalid scrolled swatch time",
 				"Cancelling the scrolled swatch changed text, history or unrelated drafts");
 		RequireBookmark(ui_document, scrolled_bookmark);
+
+		// Undo wrapping and recoloring, since each changed the selected third row.
+		Click(EditorAction::Discard);
+		Click(EditorAction::Undo);
+		Click(EditorAction::Undo);
+		Require(current_rows() == before_rows, "The same-text rebind requires the original identical bodies");
+		Require(ui_document.ApplyVisualSelection({2}, 2), "Cannot select the first identical-text row");
+		editor->RefreshAfterVideoAlignment(true);
+		render("same-text-first");
+		auto const first_row = editor->GetBodyColorState();
+		Require(first_row.layout_ready && first_row.source_text == third && first_row.swatches.size() == 2,
+				"The first identical-text row did not render its swatches");
+		Require(ui_document.ApplyVisualSelection({1}, 1), "Cannot select the second identical-text row");
+		editor->RefreshAfterVideoAlignment(true);
+		Require(!editor->GetBodyColorState().layout_ready, "A same-text rebind retained the previous row's hit targets before rendering");
+		render("same-text-second");
+		auto const second_row = editor->GetBodyColorState();
+		Require(second_row.layout_ready && second_row.source_text == third && second_row.swatches.size() == 2 &&
+					second_row.line_id == ui_document.ActiveLine()->Id && first_row.line_id != second_row.line_id &&
+					second_row.revision == ui_document.Revision(),
+				"The same-text rebind did not publish swatches for the new active row");
+		require_geometry(second_row);
 		Pass("BodyColorSwatchesRecomputeWrappedAndScrolledGeometry");
 	}
 

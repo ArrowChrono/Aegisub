@@ -97,6 +97,7 @@ struct BodyColorSwatch {
 	int target_utf16 = 0;
 	agi::Color color;
 	vl::presentation::Rect bounds;
+	bool operator==(BodyColorSwatch const&) const = default;
 };
 
 struct BodyColorState {
@@ -360,6 +361,8 @@ class EditorWindow {
 	};
 	std::map<std::string, CommandEntry, std::less<>> commands;
 	std::function<void()> command_changed;
+	unsigned command_update_depth = 0;
+	bool command_update_pending = false;
 	std::function<void()> before_save;
 	std::function<void()> before_command;
 	std::function<void(SubtitleDocument&&, SubtitleAdoptionPolicy)> document_adopt;
@@ -369,6 +372,10 @@ class EditorWindow {
 	agi::ui::UiActivationScope activation;
 	std::vector<std::function<void()>> disconnect;
 	std::vector<agi::signal::Connection> option_connections;
+	struct BodyAnalysis;
+	std::unique_ptr<BodyAnalysis> body_analysis;
+	bool body_projection_dirty = true;
+	bool body_projection_update_queued = false;
 	vl::Ptr<vl::presentation::elements::GuiSolidBackgroundElement> body_background;
 	std::unique_ptr<AssCalltipContent> body_calltip_content;
 	std::unique_ptr<vl::presentation::controls::GuiTooltip> body_calltip;
@@ -381,6 +388,8 @@ class EditorWindow {
 	std::vector<vl::presentation::compositions::GuiBoundsComposition *> body_color_compositions;
 	BodyColorState body_color_state;
 	std::uint64_t body_color_generation = 0;
+	std::uint64_t body_color_interaction = 0;
+	bool body_color_editable = false;
 	std::optional<std::size_t> body_color_armed;
 	bool body_color_update_queued = false;
 	std::unique_ptr<agi::SpellChecker> body_spellchecker;
@@ -536,6 +545,7 @@ class EditorWindow {
 	std::optional<BodyDoubleClickSelection> body_double_click_selection;
 	bool updating_editor = false;
 	bool native_edit_in_progress = false;
+	bool body_input_incomplete = false;
 	bool timing_draft = false;
 	// The milliseconds the time fields stand for, kept beside their text: a display
 	// mode that cannot name a stored value must not lose it.
@@ -580,12 +590,15 @@ class EditorWindow {
 	static void CompleteInput(std::shared_ptr<InputRequest> const& input, SubtitleInputOutcome outcome, std::shared_ptr<SubtitleDocument> secondary = {});
 	void RunAction(std::function<void()> const& action, std::shared_ptr<InputRequest> const& input = {});
 	void RefreshHistoryState();
-	void RefreshState(bool refresh_metadata = true);
+	void RefreshState(bool refresh_metadata = true, bool timecodes_changed = false);
+	void RefreshVideoDisplayState(bool timecodes_changed);
 	void SetActivity(vl::WString text);
 	// The edit-box font options are a point size and an optional face; an empty
 	// face means the platform's own GUI font.
 	void ApplyEditorFont();
 	void RefreshBodySyntax();
+	BodyAnalysis const *CurrentBodyAnalysis() const;
+	void QueueBodyProjectionUpdate();
 	void QueueBodySpellingUpdate();
 	void QueueBodySpellingFocusCheck();
 	bool BodySpellingOwnsFocus() const;
@@ -600,6 +613,7 @@ class EditorWindow {
 	void HideBodyCalltip();
 	void QueueBodyColorSwatches();
 	void RefreshBodyColorSwatches();
+	void RebuildBodyColorLayer(vl::presentation::Rect const& layer_bounds, std::vector<BodyColorSwatch> const& swatches, bool editable);
 	void ClearBodyColorSwatches();
 	bool IsBodyColorTargetCurrent(std::uint64_t generation) const;
 	vl::presentation::compositions::GuiGraphicsComposition *BodyDocumentComposition() const;
@@ -628,6 +642,7 @@ class EditorWindow {
 	// The frame rate the display may use, or null when the media has none.
 	[[nodiscard]] agi::vfr::Framerate const *TimingFramerate() const;
 	void ApplyTimeDisplayMode(SubtitleTimeDisplayMode mode);
+	bool SetTimeDisplayMode(SubtitleTimeDisplayMode mode);
 	void SyncTimeDisplayModeFromFile(bool force);
 	void RefreshTimeModeControls(bool timecodes_changed = false);
 	void UpdateDraft(bool clear_audio_ranges = true);
@@ -668,6 +683,7 @@ class EditorWindow {
 	bool CanExecuteActiveTextCommand(ActiveTextCommand command, vl::presentation::controls::GuiDocumentViewer *target) const;
 	void ExecuteActiveTextCommand(ActiveTextCommand command);
 	void NotifyCommandChanged();
+	void PublishCommandState();
 	bool OnKey(vl::presentation::NativeWindowKeyInfo const& info);
 	std::optional<bool> OnTimingClipboardKey(vl::presentation::NativeWindowKeyInfo const& info);
 	bool OnTimingKey(vl::presentation::NativeWindowKeyInfo const& info);
@@ -888,6 +904,8 @@ class EditorWindow {
 	// The workspace subscribes once; RefreshState and command execution both
 	// re-publish through this callback while it is set.
 	void SetCommandChangedCallback(std::function<void()> callback);
+	// A synchronous media notification can arrive before the edit finishes.
+	[[nodiscard]] bool DeferWorkspaceCommandRefresh();
 	void SetBeforeSaveCallback(std::function<void()> callback) { before_save = std::move(callback); }
 	void SetBeforeCommandCallback(std::function<void()> callback) { before_command = std::move(callback); }
 	void SetSaveAsCallback(std::function<void(agi::fs::path const&)> callback) { save_as_callback = std::move(callback); }
