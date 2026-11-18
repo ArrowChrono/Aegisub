@@ -16,7 +16,7 @@ $script:backendLocaleEnglish=@(
     'Unavailable in this GacUI host: Avisynth provider factories are not registered by GacUI startup. The saved wx memory-limit setting is preserved.'
 )
 $script:backendLocaleChinese=@(
-    '使用 Skia 音频显示（需要重启）',
+    '使用 Skia 音频显示（需重启）',
     '下次启动应用时选择 Skia 或 Direct2D 单声道波形。应用设置不会替换当前显示或音频会话。需要启用 GacUI Skia 音频支持的构建。',
     'GacUI 中不可用：字幕网格使用 GacUI 列表视图组合，尚未实现 GacUI Skia 网格。保留已保存的 wx 设置。',
     'GacUI 中不可用：此网格使用 GacUI 文本渲染器，而非 wx Skia 网格。保留已保存的 wx ClearType 设置。',
