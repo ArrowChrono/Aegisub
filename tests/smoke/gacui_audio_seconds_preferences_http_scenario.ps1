@@ -350,6 +350,14 @@ function AudioSeconds-Pixels([string]$Id,[bool]$Enabled,[int[]]$Rgb,[int]$Minimu
     }
     $timingEvidence=$null
     if($BoundaryPriority -or $TimingBoundary) {
+        # Both timing probes run after Restore, so the bundled marker default
+        # supplies the expected stroke color on either renderer.
+        $defaults=Get-Content -LiteralPath (Join-Path $repo 'src/libresrc/default_config.json') -Raw | ConvertFrom-Json
+        $startColor=$defaults.Colour.'Audio Display'.'Line boundary Start'
+        if($startColor -cnotmatch '^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$') {
+            throw 'The bundled Line boundary Start default must be an RGB triplet.'
+        }
+        $timingRgb=@([byte]$Matches[1],[byte]$Matches[2],[byte]$Matches[3])
         $expectedCollision=[bool]($BoundaryPriority -or (!$AudioSecondsNative -and $TimingBoundary))
         if($s.audio_display.range[0] -ne 2000) {throw 'The active two-second timing draft is missing from timing/seconds coverage.'}
         $span=$s.audio_display.end-$s.audio_display.start
@@ -363,14 +371,13 @@ function AudioSeconds-Pixels([string]$Id,[bool]$Enabled,[int[]]$Rgb,[int]$Minimu
             # Existing native timing strokes retain their continuous DIP center;
             # seconds instead use a rounded origin plus projected integer column.
             $timingContinuous=($b.x1+(2000.0-$s.audio_display.start)*$s.audio_display.width/$span)*$sx
-            $timingRgb=@(219,156,79)
         } else {
-            $timingMarkers=@($frame.markers | Where-Object {!$_.dotted -and [uint64]$_.color -eq [uint64]4292345856})
+            $timingArgb=[uint64]4278190080+[uint64]($timingRgb[0]*65536+$timingRgb[1]*256+$timingRgb[2])
+            $timingMarkers=@($frame.markers | Where-Object {!$_.dotted -and [uint64]$_.color -eq $timingArgb})
             if($timingMarkers.Count -ne 1) {throw 'Actual Skia frame does not uniquely expose the solid active timing-start marker.'}
             $observedTimingMarker=$timingMarkers[0]
             $timingMetadataMatches=[float]$observedTimingMarker.x -eq [float]$expectedTimingLocal
             $timingContinuous=$left+$frame.x+[double]$observedTimingMarker.x
-            $timingRgb=@(216,0,0)
         }
         $timingGlobal=[int][Math]::Floor($timingContinuous)
         $timingEvidence=[ordered]@{phase='projected-before-bmp-assertions';backend=$(if($AudioSecondsNative){'DirectWrite'}else{'Skia'});time_ms=2000;start_ms=$s.audio_display.start;end_ms=$s.audio_display.end;expected_seconds_columns=$expected;seconds_ordinal=$ordinal;seconds_local_column=$secondsLocal;seconds_global_column=$secondsGlobal;independent_timing_local=$expectedTimingLocal;observed_skia_timing_marker=$observedTimingMarker;skia_timing_metadata_matches=$timingMetadataMatches;timing_center_global_exact=$timingContinuous;timing_opaque_global_column=$timingGlobal;positions_match=($timingGlobal -eq $secondsGlobal);collision_expected=$expectedCollision;exact_timing_rgb=$timingRgb;body_rows=@($y1,$y2)}
