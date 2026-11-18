@@ -594,6 +594,44 @@ class RuntimeSmoke {
 		worker.join();
 	}
 
+	void CheckOwnedWindowTaskFlushDeadlines() {
+		using namespace vl::presentation;
+		using Clock = std::chrono::steady_clock;
+		namespace smoke = aegisub::gacui::smoke;
+		VerifyMainThread();
+		auto *native = window->GetNativeWindow();
+		auto *service = dynamic_cast<SharedAsyncService *>(windows::GetWindowsNativeController()->AsyncService());
+		Require(native && service, "Owned-window flush test requires a native window and its async service");
+
+		auto calls = std::make_shared<int>(0);
+		auto queue_task = [&] {
+			service->InvokeInMainThread(native, [calls] { ++*calls; });
+		};
+		queue_task();
+		smoke::FlushOwnedWindowTasks(*window);
+		Require(*calls == 1, "The successful flush returned before its queued work ran");
+
+		auto expect_expired_flush_failure = [&](std::string_view message) {
+			try {
+				smoke::FlushOwnedWindowTasks(*window, smoke::RequireIsolatedKeyDesktop, Clock::now());
+			}
+			catch (std::runtime_error const& error) {
+				Require(error.what() == message, error.what());
+				return;
+			}
+			throw std::runtime_error("The expired flush reported success");
+		};
+		queue_task();
+		expect_expired_flush_failure("Owned window task flush exceeded its deadline");
+		Require(*calls == 2, "The expired flush reported failure before retiring its queued work");
+
+		service->InvokeInMainThread(native, [] { throw std::runtime_error("queued task failure"); });
+		queue_task();
+		expect_expired_flush_failure("queued task failure");
+		Require(*calls == 3, "The failing callback prevented the flush from retiring later queued work");
+		Pass("OwnedWindowTaskFlushReportsDeadlineAndQueueFailuresAfterDraining");
+	}
+
 	void CheckNativeAsyncNestedDrains() {
 		using vl::presentation::INativeDelay;
 		using vl::presentation::SharedAsyncService;
@@ -1712,6 +1750,7 @@ class RuntimeSmoke {
 		window->SetText(L"AegisubGac runtime smoke");
 		window->SetClientSize(vl::presentation::Size(480, 320));
 		InitializeRuntime();
+		CheckOwnedWindowTaskFlushDeadlines();
 		CheckNativeAsyncNestedDrains();
 		CheckNativeAsyncPendingDelays();
 		QueueCallbacks();

@@ -753,6 +753,7 @@ try {
         'PASS RuntimeFailureRollsBackAndReinitializes',
         'PASS RuntimeUsesIsolatedProfile',
         'PASS RuntimeRejectsDuplicateInitializationAndRestartsAfterShutdown',
+        'PASS OwnedWindowTaskFlushReportsDeadlineAndQueueFailuresAfterDraining',
         'PASS NativeAsyncNestedDrainsExecuteDueTimersExactlyOnce',
         'PASS NativeAsyncPendingDelaysRespectCancellationRescheduleAndEntrySnapshot',
         'PASS MainQueueDispatchesAndContainsExceptions',

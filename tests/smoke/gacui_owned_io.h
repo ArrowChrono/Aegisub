@@ -59,6 +59,7 @@ inline void RequireIsolatedKeyDesktop() {
 
 inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window, void (&require_desktop)() = RequireIsolatedKeyDesktop, std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5)) {
 	using namespace vl::presentation;
+	using Clock = std::chrono::steady_clock;
 	require_desktop();
 	auto *native = window.GetNativeWindow();
 	auto *service = dynamic_cast<SharedAsyncService *>(windows::GetWindowsNativeController()->AsyncService());
@@ -72,9 +73,11 @@ inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window,
 	catch (...) {
 		std::terminate();
 	}
-	if (auto const local_limit = std::chrono::steady_clock::now() + std::chrono::seconds(5); deadline > local_limit) deadline = local_limit;
+	// Pending IO may borrow caller state. Retire the barrier within a separate
+	// cleanup bound before reporting a missed scenario deadline.
+	auto const drain_deadline = Clock::now() + std::chrono::seconds(5);
 	std::exception_ptr failure;
-	for (int attempt = 0; attempt < 32 && !*finished && std::chrono::steady_clock::now() < deadline; ++attempt) {
+	for (int attempt = 0; attempt < 32 && !*finished && Clock::now() < drain_deadline; ++attempt) {
 		try {
 			service->ExecuteAsyncTasks();
 		}
@@ -87,6 +90,8 @@ inline void FlushOwnedWindowTasks(vl::presentation::controls::GuiWindow& window,
 		std::terminate();
 	if (failure)
 		std::rethrow_exception(failure);
+	if (auto const now = Clock::now(); now >= deadline || now >= drain_deadline)
+		throw std::runtime_error("Owned window task flush exceeded its deadline");
 }
 
 // Framework IO addresses the new listener directly, so Windows does not send
