@@ -1683,7 +1683,7 @@ if($G2Workflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTiming
 }
 if($G2Workflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_g2_workflow_http_scenario.ps1')
-    $result.scenario='real-entry-g2-b-handoff'
+    $result.scenario='real-entry-g2-preferences'
 }
 if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_structural_editing_http_scenario.ps1')

@@ -970,13 +970,15 @@ function Ensure-Target([string] $Name) {
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     $state = Wait-State {param($s) $s.open -and $s.layout_ready -and $null -ne $s.targets.$Name}
     while (!(Contains-Bounds $state.layout.viewport.bounds $state.targets.$Name.bounds)) {
-        if ($deadline.Elapsed.TotalSeconds -ge 5) { throw 'Native page scrolling did not expose the requested control within five seconds.' }
+        if ($deadline.Elapsed.TotalSeconds -ge 5) { throw "Native page scrolling did not expose '$Name' within five seconds." }
         $b=$state.targets.$Name.bounds; $v=$state.layout.viewport.bounds
         $direction = $(if ($b.x1 -lt $v.x1) {'Left'} elseif ($b.x2 -gt $v.x2) {'Right'} elseif ($b.y1 -lt $v.y1) {'Up'} else {'Down'})
+        $gap = [Math]::Max($v.y1 - $b.y1, $b.y2 - $v.y2)
+        $ticks = if ($direction -in 'Up','Down' -and $gap -gt ($v.y2 - $v.y1) / 2) { 6 } else { 3 }
         $beforeX=$state.layout.scroll_x; $beforeY=$state.layout.scroll_y
         $viewport = Resolve-Target 'viewport'
         $null = Request 'IO' $viewport.id "!MouseMove:$($viewport.target.center[0]),$($viewport.target.center[1])"
-        $null = Request 'IO' $viewport.id "!MouseWheel${direction}:3"
+        $null = Request 'IO' $viewport.id "!MouseWheel${direction}:$ticks"
         $state = Wait-State {param($s) $s.layout_ready -and ($s.layout.scroll_x -ne $beforeX -or $s.layout.scroll_y -ne $beforeY)}
     }
     return $state
@@ -984,21 +986,21 @@ function Ensure-Target([string] $Name) {
 $script:expectedLeadIn=137
 $script:restoredEditorPalette=$false
 $script:editorPaletteDefaults=[ordered]@{
-    'Colour/Subtitle/Background'=@('#1E1E1E / A:0','rgb(30, 30, 30)')
-    'Colour/Subtitle/Syntax/Normal'=@('#DCDCDC / A:0','rgb(220, 220, 220)')
-    'Colour/Subtitle/Syntax/Comment'=@('#6A9955 / A:0','rgb(106, 153, 85)')
-    'Colour/Subtitle/Syntax/Drawing Command'=@('#DCDCAA / A:0','rgb(220, 220, 170)')
-    'Colour/Subtitle/Syntax/Drawing X'=@('#B5CEA8 / A:0','rgb(181, 206, 168)')
-    'Colour/Subtitle/Syntax/Drawing Y'=@('#9CDCFE / A:0','rgb(156, 220, 254)')
-    'Colour/Subtitle/Syntax/Brackets'=@('#FFD26F / A:0','rgb(255, 210, 111)')
-    'Colour/Subtitle/Syntax/Slashes'=@('#D4D4D4 / A:0','rgb(212, 212, 212)')
-    'Colour/Subtitle/Syntax/Tags'=@('#569CD6 / A:0','rgb(86, 156, 214)')
-    'Colour/Subtitle/Syntax/Parameters'=@('#CE9178 / A:0','rgb(206, 145, 120)')
-    'Colour/Subtitle/Syntax/Error'=@('#FF6C6C / A:0','rgb(255, 108, 108)')
-    'Colour/Subtitle/Syntax/Background/Error'=@('#642323 / A:0','rgb(100, 35, 35)')
-    'Colour/Subtitle/Syntax/Line Break'=@('#C586C0 / A:0','rgb(197, 134, 192)')
-    'Colour/Subtitle/Syntax/Karaoke Template'=@('#4EC9B0 / A:0','rgb(78, 201, 176)')
-    'Colour/Subtitle/Syntax/Karaoke Variable'=@('#DCDCAA / A:0','rgb(220, 220, 170)')
+    'Colour/Subtitle/Background'=@('#1E1E1E','rgb(30, 30, 30)')
+    'Colour/Subtitle/Syntax/Normal'=@('#DCDCDC','rgb(220, 220, 220)')
+    'Colour/Subtitle/Syntax/Comment'=@('#6A9955','rgb(106, 153, 85)')
+    'Colour/Subtitle/Syntax/Drawing Command'=@('#DCDCAA','rgb(220, 220, 170)')
+    'Colour/Subtitle/Syntax/Drawing X'=@('#B5CEA8','rgb(181, 206, 168)')
+    'Colour/Subtitle/Syntax/Drawing Y'=@('#9CDCFE','rgb(156, 220, 254)')
+    'Colour/Subtitle/Syntax/Brackets'=@('#FFD26F','rgb(255, 210, 111)')
+    'Colour/Subtitle/Syntax/Slashes'=@('#D4D4D4','rgb(212, 212, 212)')
+    'Colour/Subtitle/Syntax/Tags'=@('#569CD6','rgb(86, 156, 214)')
+    'Colour/Subtitle/Syntax/Parameters'=@('#CE9178','rgb(206, 145, 120)')
+    'Colour/Subtitle/Syntax/Error'=@('#FF6C6C','rgb(255, 108, 108)')
+    'Colour/Subtitle/Syntax/Background/Error'=@('#642323','rgb(100, 35, 35)')
+    'Colour/Subtitle/Syntax/Line Break'=@('#C586C0','rgb(197, 134, 192)')
+    'Colour/Subtitle/Syntax/Karaoke Template'=@('#4EC9B0','rgb(78, 201, 176)')
+    'Colour/Subtitle/Syntax/Karaoke Variable'=@('#DCDCAA','rgb(220, 220, 170)')
 }
 function Assert-EditorPaletteDefaults($State=$null,$Config=$null) {
     foreach($key in $script:editorPaletteDefaults.Keys) {
@@ -1352,7 +1354,8 @@ function Check-Readonly($State) {
     $editable += 'audioCacheType','audioCachePath','videoRenderer','videoCacheMemory'
     if ($State.fields.subtitle_provider.enabled) { $editable += 'subtitleProvider' }
     if ($State.discord_available) { $editable += 'discordEnabled','discordApplicationId','discordApplicationName','discordLargeImageKey' }
-    $editable += 'drawingEndpointUnderline'
+    $editable += 'syntaxHighlighting','colorSwatches','drawingEndpointUnderline'
+    $editable += @(124..129 + 131..139 | ForEach-Object {"previewValue$_"})
     $editable += 'commandButtonsEnabled','previewValue166'
     $editable += 'debugListenPortSpinner','debugRequireToken'
     if (@($State.previews | Where-Object name -ceq 'debugRequireToken')[0].value -ceq 'true') { $editable += 'debugToken' }
@@ -1373,7 +1376,7 @@ function Check-Readonly($State) {
         $node=@($State.layout.tree_inventory | Where-Object tag -eq $index)
         if ($node.Count -ne 1 -or $node[0].label -cne $labels[$index] -or $State.layout.page_visibility[$index] -ne ($index -eq $State.layout.selected_page)) { throw 'Stable page tags, source labels or selected scroll page visibility differ.' }
     }
-    $expected=@{'Audio/Display/Draw/Keyframes in Karaoke Mode'='true'; 'Colour/Subtitle/Syntax/Normal'='#112233 / A:0'; 'Player/Audio/OSS/Device'='preview-cache'}
+    $expected=@{'Audio/Display/Draw/Keyframes in Karaoke Mode'='true'; 'Colour/Audio Display/Syllable Boundaries'='#FFFF00 / A:0'; 'Colour/Subtitle/Syntax/Normal'='#112233'; 'Player/Audio/OSS/Device'='preview-cache'}
     if($script:restoredEditorPalette) {
         Assert-EditorPaletteDefaults -State $State
         $expected['Colour/Subtitle/Syntax/Normal']=$script:editorPaletteDefaults['Colour/Subtitle/Syntax/Normal'][0]
@@ -4399,7 +4402,7 @@ try {
     $readonlyConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
     $s=Attempt-Readonly 'audio' 3 'Audio' 'Audio/Display/Draw/Keyframes in Karaoke Mode'
     $s=Capture-Layout $s
-    $s=Attempt-Readonly 'colors' 7 'Colors' 'Colour/Subtitle/Syntax/Normal'
+    $s=Attempt-Readonly 'colors' 7 'Colors' 'Colour/Audio Display/Syllable Boundaries'
     $s=Capture-Layout $s
     $s=Select-Preview 'advanced' 12 'Advanced'
     $s=Attempt-Readonly 'advancedAudio' 13 'Audio' 'Player/Audio/OSS/Device'
@@ -4477,6 +4480,13 @@ try {
     $s = Wait-State { param($s) $s.fields.fontSize -ceq '1x' -and !$s.fields.accept_enabled -and !$s.fields.apply_enabled }
     if ($s.fields.choose_enabled) { throw 'Font picker must be disabled when its font-size seed has an invalid suffix.' }
     Same-Options $s @($false,$false,$false,$true,$false,$false) 'Arial' 18 5
+    $invalidDraftConfig = Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    $s = Select-Preview 'colors' 7 'Colors'
+    Click 'drawingEndpointUnderline'
+    $s = Wait-State {param($s) $s.layout.selected_page -eq 7 -and $s.fields.fontSize -ceq '1x' -and !$s.fields.accept_enabled -and !$s.fields.apply_enabled}
+    Click 'drawingEndpointUnderline'
+    $s = Select-Page 1
+    if ($s.fields.fontSize -cne '1x' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $invalidDraftConfig) { throw 'A Colors edit lost invalid Interface input or wrote to the option store.' }
     Text 'fontSize' '20'; Click 'ignoreWhitespace'
     $s = Select-Page 0; $null = Wait-State { param($s) $null -ne $s.targets.findHistory }
     Text 'findHistory' '-1'

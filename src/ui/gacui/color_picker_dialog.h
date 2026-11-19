@@ -39,6 +39,7 @@ class ColorPickerDialog {
 	void Show(vl::presentation::controls::GuiWindow& owner);
 	void SetPreviewCallback(std::function<void(agi::Color)> preview);
 	void SetAlphaEnabled(bool enabled);
+	void SetRememberState(bool remember);
 	void SetScreenSource(std::shared_ptr<ColorPickerScreenSource> source);
 	[[nodiscard]] vl::presentation::controls::GuiWindow *GetWindow() const;
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(ColorPickerAction action) const;

@@ -30,6 +30,9 @@ struct DarkThemePalette {
 	vl::presentation::Color status_warning;
 	vl::presentation::Color translation_active;
 	vl::presentation::Color grid_unconfigured_highlight;
+	agi::Color audio_boundary_start;
+	agi::Color audio_boundary_end;
+	agi::Color style_preview_background;
 	NormalizedRgb log_search_match;
 	NormalizedRgb log_search_current;
 	NormalizedRgb video_keyframe;

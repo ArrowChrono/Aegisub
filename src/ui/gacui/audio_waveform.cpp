@@ -631,7 +631,8 @@ class AudioWaveform::Impl {
 		}
 		auto const span = static_cast<double>(snapshot.viewport_end_ms - snapshot.viewport_start_ms);
 		auto const width = static_cast<int>(args.bounds.Width());
-		if (columns) {
+		bool columns_drawn = false;
+		if (columns && bottom > body_top) {
 			auto y = [&](float sample) { return mid - std::clamp(sample * paint.gain, -1.0f, 1.0f) * amplitude; };
 			// A logical column has one role, chosen at the same center as its signal stroke.
 			auto project = [this](std::int64_t time) { return std::ceil(XAt(static_cast<long double>(time)) - 0.5f); };
@@ -666,6 +667,7 @@ class AudioWaveform::Impl {
 					Color(colors.average);
 					args.rt->DrawLine(D2D1::Point2F(left + x + 0.5f, y(value.avg_max)),
 									  D2D1::Point2F(left + x + 0.5f, y(value.avg_min)), brush.Get());
+					columns_drawn = true;
 				}
 			});
 		}
@@ -761,6 +763,7 @@ class AudioWaveform::Impl {
 			snapshot.cursor_label_bounds = {x - left, body_top + 2.f - top, x + label_width - left, body_top + 2.f + label_height - top};
 			snapshot.cursor_time_drawn = true;
 		}
+		snapshot.current_columns_drawn = columns_drawn;
 		++snapshot.draw_count;
 	}
 
@@ -949,6 +952,8 @@ class AudioWaveform::Impl {
 		if (!std::isfinite(first) || first < 0.0 || !std::isfinite(step) || step <= 0.0) {
 			throw std::invalid_argument("Waveform columns require a nonnegative finite origin and positive finite interval");
 		}
+		if (columns != value || first_ms != first || column_ms != step)
+			snapshot.current_columns_drawn = false;
 		columns = std::move(value);
 		first_ms = first;
 		column_ms = step;

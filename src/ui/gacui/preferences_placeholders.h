@@ -45,7 +45,6 @@ struct PreferencesPlaceholderSnapshot {
 	PreferencesPlaceholderStatus status;
 	std::string value;
 };
-inline constexpr char PreferencesPlaceholderTooltip[] = "编辑界面尚未移植，暂不能在此修改";
 std::span<PreferencesPreviewPage const> PreferencesPreviewPages();
 std::span<PreferencesPlaceholderField const> PreferencesPlaceholderFields();
 std::vector<PreferencesPlaceholderSnapshot> ReadPreferencesPlaceholderSnapshot(agi::Options& options);

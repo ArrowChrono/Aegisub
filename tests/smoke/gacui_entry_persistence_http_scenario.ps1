@@ -285,10 +285,16 @@ function Entry-Field([string]$Caption,[string]$Title='Preferences',[string]$Kind
                 if($geometry -cne $previousGeometry) {$previousGeometry=$geometry;continue}
                 return $fields[0]
             }
+            $scrollViews=@($label.ancestors | Where-Object {$_.control -ceq 'ScrollView'})
+            if(!$scrollViews.Count) {continue}
+            $viewport=$scrollViews[-1]
+            if(!(Entry-Visible $viewport $window)) {continue}
+            $viewBounds=$viewport.bounds
+            $direction=if($b.x1 -lt $viewBounds.x1){'Left'}elseif($b.x2 -gt $viewBounds.x2){'Right'}elseif($b.y1 -lt $viewBounds.y1){'Up'}else{'Down'}
+            $p=Entry-Point ([pscustomobject]@{node=$viewport})
             $pendingScrollBounds=$labelBounds;$previousGeometry=$null
-            $x=[int]($window.bounds.x2-35);$y=[int]($window.bounds.y2-120)
-            $null=Entry-Request 'IO' $window.windowId "!MouseMove:$x,$y"
-            $null=Entry-Request 'IO' $window.windowId '!MouseWheelDown:3'
+            $null=Entry-Request 'IO' $window.windowId ("!MouseMove:"+$p[0]+','+$p[1])
+            $null=Entry-Request 'IO' $window.windowId "!MouseWheel${direction}:3"
         } else {$previousGeometry=$null}
     } while($deadline.Elapsed.TotalSeconds -lt 5)
     throw "The real form did not expose a stable $Kind control beside '$Caption' within five seconds."
@@ -311,22 +317,26 @@ function Entry-FormReadback([string]$Caption,[string]$Expected,[string]$Kind='Te
     if($readback.Count -ne 1) {throw "Real '$Caption' $Kind did not expose exactly the expected '$Expected' value."}
     return $field
 }
-function Entry-GridBackground([int[]]$Rgb,[switch]$Readback) {
-    Entry-Page 'Colors'
-    Entry-ClickTarget (Entry-Field 'Standard background' -Kind 'Button')
+function Entry-PickPreferenceColor([string]$Field,[int[]]$Rgb,[switch]$Readback,[string]$CaptureId) {
+    Entry-ClickTarget (Entry-Field $Field -Kind 'Button')
     $null=Entry-Wait {
         param($tree)
         $windows=@($tree.SubWindows | Where-Object {$_.title -ceq 'Select Color'})
-        if($windows.Count -gt 1) {throw 'Grid background opened more than one real color picker.'}
+        if($windows.Count -gt 1) {throw 'Preferences opened more than one real color picker.'}
         return $windows.Count -eq 1 -and @(Entry-Nodes $windows[0] | Where-Object {(Entry-NodeText $_.node) -ceq 'OK' -and (Entry-Visible $_.node $windows[0])}).Count -eq 1
     }
     foreach($channel in @(@('Red:',$Rgb[0]),@('Green:',$Rgb[1]),@('Blue:',$Rgb[2]))) {
         if(!$Readback) {Entry-TypeTarget (Entry-Field $channel[0] 'Select Color') ([string]$channel[1])}
         $null=Entry-FormReadback $channel[0] ([string]$channel[1]) -Title 'Select Color'
     }
-    if($Readback) {Entry-CaptureImage 'grid-background-fresh-picker' (Entry-Tree) 'Select Color'}
+    if($CaptureId) {Entry-CaptureImage $CaptureId (Entry-Tree) 'Select Color'}
     Entry-Click $(if($Readback){'Cancel'}else{'OK'}) 'Select Color'
     return Entry-Wait {param($tree) !@($tree.SubWindows | Where-Object {$_.title -ceq 'Select Color'}).Count -and @($tree.SubWindows | Where-Object {$_.title -ceq 'Preferences'}).Count -eq 1}
+}
+function Entry-GridBackground([int[]]$Rgb,[switch]$Readback) {
+    Entry-Page 'Colors'
+    $capture=if($Readback){'grid-background-fresh-picker'}else{''}
+    return Entry-PickPreferenceColor 'Standard background' $Rgb -Readback:$Readback -CaptureId $capture
 }
 function Entry-GridBackgroundConfiguration($Stored) {
     if($Stored.Colour.'Subtitle Grid'.Background.Background -isnot [string] -or $Stored.Colour.'Subtitle Grid'.Background.Background -cne 'rgb(31, 67, 109)') {throw 'Grid standard background did not persist the exact independent RGB literal.'}

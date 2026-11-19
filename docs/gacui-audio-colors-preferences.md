@@ -6,13 +6,15 @@ and one for an active Skia renderer:
 | Setting | Existing option | Default |
 | --- | --- | --- |
 | Play cursor | `Colour/Audio Display/Play Cursor` | RGB 255,255,255 |
-| Line boundary start | `Colour/Audio Display/Line boundary Start` | RGB 216,0,0 |
-| Line boundary end | `Colour/Audio Display/Line boundary End` | RGB 0,0,216 |
+| Line boundary start | `Colour/Audio Display/Line boundary Start` | RGB 255,127,120 |
+| Line boundary end | `Colour/Audio Display/Line boundary End` | RGB 110,173,255 |
 | Inactive line boundary | `Colour/Audio Display/Line Boundary Inactive Line` | RGB 190,190,190 |
 | Spectrum scheme | `Colour/Audio Display/Spectrum` | Icy Blue |
 | Waveform scheme | `Colour/Audio Display/Waveform` | Green |
 
-The controls reuse the existing color swatch and native Gac color picker.
+The GacUI defaults apply to fresh profiles and confirmed Restore Defaults.
+Saved marker colors are preserved on startup. The controls use the native Gac
+color picker.
 Selecting a color changes only the pending Preferences model; Apply/OK commit,
 and Cancel discards pending edits. The audio renderer uses opaque RGB. Alpha
 editing is hidden and the stored color's alpha is preserved rather than

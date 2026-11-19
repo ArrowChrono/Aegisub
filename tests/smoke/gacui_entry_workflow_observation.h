@@ -15,6 +15,10 @@
 #include "gacui_entry_video02_observation.h"
 #include "gacui_test_services.h"
 
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+#include "../../src/skia/audio/skia_audio_presenter.h"
+#include "../../src/ui/gacui/audio_skia_view.h"
+#endif
 #include "../../src/ui/gacui/composited_video_surface.h"
 #include "../../src/ui/gacui/preferences_options.h"
 #include "../../src/ui/gacui/subtitle_document.h"
@@ -353,6 +357,31 @@ inline void ProcessWorkflowRequest(agi::fs::path const& directory,
 		audio_data["selected_provider"] = audio_state.selected_provider;
 		audio_data["sample_rate"] = audio_state.sample_rate;
 		audio_data["total_samples"] = static_cast<json::Integer>(audio_state.total_samples);
+		auto& audio = workspace.Audio();
+		bool const uses_skia = audio.UsesSkiaAudio();
+		audio_data["renderer"] = uses_skia ? "Skia" : "Direct2D";
+		audio_data["requested_skia"] = OPT_GET("Audio/Display/Skia/Enabled")->GetBool();
+		auto const& wave_data = audio.WaveformData();
+		bool waveform_drawn = !uses_skia && audio_state.loaded && wave_data.request_id &&
+			wave_data.source_generation == audio_state.source_generation && !wave_data.pending &&
+			wave_data.error.empty() && audio.Waveform().Snapshot().current_columns_drawn;
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+		audio_data["skia_available"] = true;
+		if (auto* view = audio.SkiaView()) {
+			auto const snapshot = view->DebugSnapshot();
+			auto const& content = audio.ContentData();
+			waveform_drawn = audio_state.loaded && !snapshot.pending && !content.pending &&
+				snapshot.error.empty() && content.error.empty() && snapshot.request_id &&
+				snapshot.request_id == content.request_id && snapshot.source_generation == audio_state.source_generation &&
+				content.source_generation == audio_state.source_generation && snapshot.frame &&
+				snapshot.frame->kind == skia::audio::ContentKind::Waveform && !snapshot.frame->tiles.empty() &&
+				snapshot.surface.visible && !snapshot.surface.failed && snapshot.surface.drawn_revision &&
+				snapshot.surface.drawn_revision == snapshot.surface.content_revision;
+		}
+#else
+		audio_data["skia_available"] = false;
+#endif
+		audio_data["waveform_drawn"] = waveform_drawn;
 		json::Object audio_playback;
 		audio_playback["id"] = static_cast<json::Integer>(audio_state.playback_id);
 		audio_playback["playing"] = audio_state.playing;

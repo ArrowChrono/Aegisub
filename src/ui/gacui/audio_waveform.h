@@ -97,6 +97,7 @@ struct AudioWaveformSnapshot {
 	int width = 0;
 	int height = 0;
 	std::size_t ready_columns = 0;
+	bool current_columns_drawn = false;
 	std::uint64_t draw_count = 0;
 	std::string overlay_font_face;
 	float overlay_font_size = 0;

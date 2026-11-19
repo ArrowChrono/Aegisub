@@ -396,8 +396,8 @@ try {
             for ($index = 0; $index -lt $keys.Count; ++$index) {
                 $preview = $snapshot.previews[$index]; $color = $previewPalette[$index]
                 Require-Fields $preview @('key','value','fully_allocated','bounds','rendered_frame')
-                $expectedText = '#{0:X2}{1:X2}{2:X2} / A:{3}' -f $color[0],$color[1],$color[2],$color[3]
-                if ($preview.key -cne $keys[$index] -or $preview.value -cne $expectedText -or $preview.fully_allocated -isnot [bool] -or !$preview.fully_allocated -or $preview.bounds.Count -ne 4 -or $preview.bounds[2] -le $preview.bounds[0] -or $preview.bounds[3] -le $preview.bounds[1] -or $preview.rendered_frame -le 0) { throw 'Bound editor preview differs from independent RGBA literals or allocated render evidence.' }
+                $expectedText = '#{0:X2}{1:X2}{2:X2}' -f $color[0],$color[1],$color[2]
+                if ($preview.key -cne $keys[$index] -or $preview.value -cne $expectedText -or $preview.fully_allocated -isnot [bool] -or !$preview.fully_allocated -or $preview.bounds.Count -ne 4 -or $preview.bounds[2] -le $preview.bounds[0] -or $preview.bounds[3] -le $preview.bounds[1] -or $preview.rendered_frame -le 0) { throw 'Bound editor swatch differs from independent RGB literals or allocated render evidence.' }
             }
         }
         Save-Json (Join-Path $phaseOutput 'screenshot-inventory.json') $captures.ToArray()

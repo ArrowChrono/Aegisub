@@ -107,6 +107,14 @@ EditorPalette const dark_editor_palette{
 
 void ExpectedEditorPalette(json::UnknownElement& tree, EditorPalette const& palette);
 
+void ExpectedAudioMarkerDefaults(json::UnknownElement& tree) {
+	auto& colour = static_cast<json::Object&>(static_cast<json::Object&>(tree)["Colour"]);
+	auto& audio = static_cast<json::Object&>(colour["Audio Display"]);
+	audio["Play Cursor"] = agi::Color(255, 255, 255).GetRgbFormatted();
+	audio["Line boundary Start"] = agi::Color(255, 127, 120).GetRgbFormatted();
+	audio["Line boundary End"] = agi::Color(110, 173, 255).GetRgbFormatted();
+}
+
 void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::string const& phase) {
 	auto custom = legacy_grid_palette;
 	custom[4] = agi::Color(12, 34, 56);
@@ -139,8 +147,10 @@ void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::stri
 		config::opt->Flush();
 		auto expected_tree = Read(seed_artifact);
 		ExpectedGridPalette(expected_tree, expected, true);
-		if (phase == "GridColorLegacyResetReopen" || phase == "GridColorCustomResetReopen")
+		if (phase == "GridColorLegacyResetReopen" || phase == "GridColorCustomResetReopen") {
 			ExpectedEditorPalette(expected_tree, dark_editor_palette);
+			ExpectedAudioMarkerDefaults(expected_tree);
+		}
 		Require(Canonical(Read(config)) == Canonical(expected_tree), "Palette initialization or restart changed unrelated persisted options");
 		if (phase == "GridColorLegacyReopen") {
 			auto pending = ReadPreferencesOptions();
@@ -153,6 +163,7 @@ void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::stri
 			GridPaletteState(dark_grid_palette, true, true);
 			ExpectedGridPalette(expected_tree, dark_grid_palette, true);
 			ExpectedEditorPalette(expected_tree, dark_editor_palette);
+			ExpectedAudioMarkerDefaults(expected_tree);
 			Require(Canonical(Read(config)) == Canonical(expected_tree), "Restoring dark defaults changed unrelated persisted options");
 		}
 	}
@@ -225,7 +236,12 @@ void SeedEditorProfile(fs::path const& config, bool custom) {
 	subtitle["Character Marker"] = agi::Color(90, 120, 180).GetRgbFormatted();
 	subtitle["Character Marker Error"] = agi::Color(210, 60, 60).GetRgbFormatted();
 	static_cast<json::Object&>(static_cast<json::Object&>(subtitle["Syntax"])["Bold"])["Comment"] = false;
-	static_cast<json::Object&>(colour["Audio Display"])["Play Cursor"] = agi::Color(90, 80, 70).GetRgbFormatted();
+	auto& audio = static_cast<json::Object&>(colour["Audio Display"]);
+	audio["Play Cursor"] = agi::Color(90, 80, 70).GetRgbFormatted();
+	audio["Line boundary Start"] = agi::Color(216, 0, 0).GetRgbFormatted();
+	audio["Line boundary End"] = (custom ? agi::Color(19, 41, 237) : agi::Color(0, 0, 216)).GetRgbFormatted();
+	static_cast<json::Object&>(static_cast<json::Object&>(colour["Style Editor"])["Background"])["Preview"] =
+		(custom ? agi::Color(137, 65, 190) : agi::Color(125, 153, 176)).GetRgbFormatted();
 	auto& grid = static_cast<json::Object&>(colour["Subtitle Grid"]);
 	grid["Collision"] = agi::Color(12, 34, 56).GetRgbFormatted();
 	auto& subtitle_options = static_cast<json::Object&>(root["Subtitle"]);
@@ -237,6 +253,10 @@ void SeedEditorProfile(fs::path const& config, bool custom) {
 void EditorColorPhase(fs::path const& artifacts, fs::path const& config, std::string const& phase) {
 	if (phase == "EditorColorFreshDefaults") {
 		EditorPaletteState(dark_editor_palette);
+		Require(OPT_GET("Colour/Audio Display/Line boundary Start")->GetColor() == agi::Color(255, 127, 120) &&
+				OPT_GET("Colour/Audio Display/Line boundary End")->GetColor() == agi::Color(110, 173, 255) &&
+				OPT_GET("Colour/Style Editor/Background/Preview")->GetColor() == agi::Color(85, 91, 101),
+				"Fresh Gac audio boundaries or style-preview background differ from independent dark RGB defaults");
 		auto const baseline = ReadPreferencesOptions();
 		WritePreferencesOptions(baseline);
 		EditorPaletteState(dark_editor_palette);
@@ -246,6 +266,10 @@ void EditorColorPhase(fs::path const& artifacts, fs::path const& config, std::st
 	bool const legacy = phase == "EditorColorLegacySeed" || phase == "EditorColorLegacyPreserved";
 	auto const& original = legacy ? legacy_editor_palette : CustomEditorPalette();
 	auto const seed_file = artifacts / (legacy ? "editor-legacy-seed-config.json" : "editor-custom-seed-config.json");
+	Require(OPT_GET("Colour/Audio Display/Line boundary Start")->GetColor() == agi::Color(216, 0, 0) &&
+			OPT_GET("Colour/Audio Display/Line boundary End")->GetColor() == (legacy ? agi::Color(0, 0, 216) : agi::Color(19, 41, 237)) &&
+			OPT_GET("Colour/Style Editor/Background/Preview")->GetColor() == (legacy ? agi::Color(125, 153, 176) : agi::Color(137, 65, 190)),
+			"Gac frontend defaults replaced saved legacy or customized audio/style RGB");
 	Require(OPT_GET("Colour/Subtitle/Character Marker")->GetColor() == agi::Color(90, 120, 180) &&
 				OPT_GET("Colour/Subtitle/Character Marker Error")->GetColor() == agi::Color(210, 60, 60) &&
 				OPT_GET("Colour/Audio Display/Play Cursor")->GetColor() == agi::Color(90, 80, 70) &&
@@ -283,10 +307,10 @@ void EditorColorPhase(fs::path const& artifacts, fs::path const& config, std::st
 			EditorPaletteState(dark_editor_palette);
 			ExpectedEditorPalette(expected, dark_editor_palette);
 			ExpectedGridPalette(expected, dark_grid_palette, true);
-#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
-			auto& audio = static_cast<json::Object&>(static_cast<json::Object&>(static_cast<json::Object&>(expected)["Colour"])["Audio Display"]);
-			audio["Play Cursor"] = agi::Color(255, 255, 255).GetRgbFormatted();
-#endif
+			auto& colour = static_cast<json::Object&>(static_cast<json::Object&>(expected)["Colour"]);
+			ExpectedAudioMarkerDefaults(expected);
+			auto& syntax = static_cast<json::Object&>(static_cast<json::Object&>(colour["Subtitle"])["Syntax"]);
+			static_cast<json::Object&>(syntax["Bold"])["Comment"] = true;
 			Require(Canonical(Read(config)) == Canonical(expected), "Global Restore omitted editor colors or changed outside its known editable color defaults");
 		}
 		else {

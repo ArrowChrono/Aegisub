@@ -111,7 +111,7 @@ function AudioColors-Frame([string]$Id,[int]$Kind,[int[][]]$Colors) {
     return [pscustomobject]@{state=$s;hash=(Get-FileHash $file).Hash}
 }
 function Run-AudioColors {
-    $result.screenshots=@();$script:audioColorsChosen=@(@(17,91,203),@(229,37,61),@(23,173,89),@(181,73,211));$defaults=@(@(255,255,255),@(216,0,0),@(0,0,216),@(190,190,190))
+    $result.screenshots=@();$script:audioColorsChosen=@(@(17,91,203),@(229,37,61),@(23,173,89),@(181,73,211));$defaults=@(@(255,255,255),@(255,127,120),@(110,173,255),@(190,190,190))
     $s=Wait-State {param($s) !$s.open -and $s.commands_ready -and $s.geometry_ready}
     if(!$s.spectrum_cache_available) {throw 'Audio Colors pixel scenario requires this build actual Skia audio capability.'}
     AudioDisplay-Load;$null=AudioDisplay-Apply $false 3 3 $true $true;Click 'audioFit'

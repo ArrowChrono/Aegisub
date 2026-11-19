@@ -51,7 +51,8 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	public:
 	GuiNotifyEvent DraftEdited;
 
-	PreferencesWindow() : DraftEdited(GetBoundsComposition()) {
+	explicit PreferencesWindow(Ptr<generated::IPreferencesAppearance> appearance)
+		: generated::PreferencesWindow(std::move(appearance)), DraftEdited(GetBoundsComposition()) {
 		draft_changed_handler = DraftChanged.Add([this] {
 			GuiEventArgs args(GetBoundsComposition());
 			DraftEdited.Execute(args);
@@ -79,12 +80,6 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(contains)
 	EXPOSE(expand)
 	EXPOSE(compact)
-	EXPOSE(ignoreWhitespace)
-	EXPOSE(ignorePunctuation)
-	EXPOSE(fontFace)
-	EXPOSE(fontSize)
-	EXPOSE(gridFontFace)
-	EXPOSE(gridFontSize)
 	EXPOSE(chooseGridFont)
 	EXPOSE(findHistory)
 	EXPOSE(chooseFont)
@@ -188,91 +183,8 @@ class PreferencesWindow final : public generated::PreferencesWindow {
 	EXPOSE(visualShearLargeStepSpinner)
 	EXPOSE(previewValue076)
 	EXPOSE(previewValue077)
-	EXPOSE(previewValue078)
-	EXPOSE(callTips)
-	EXPOSE(colorSwatchesClickToEdit)
-	EXPOSE(timeEditOverwrite)
-	EXPOSE(previewValue081)
-	EXPOSE(previewValue082)
-	EXPOSE(previewValue083)
-	EXPOSE(previewValue084)
-	EXPOSE(previewValue085)
-	EXPOSE(marginSpinStep)
-	EXPOSE(previewValue087)
-	EXPOSE(previewValue088)
-	EXPOSE(previewValue089)
-	EXPOSE(previewValue090)
-	EXPOSE(previewValue091)
-	EXPOSE(previewValue092)
-	EXPOSE(previewValue093)
-	EXPOSE(previewValue094)
-	EXPOSE(previewValue095)
-	EXPOSE(previewValue096)
-	EXPOSE(previewValue097)
-	EXPOSE(previewValue098)
-	EXPOSE(previewValue099)
-	EXPOSE(previewValue100)
-	EXPOSE(previewValue101)
-	EXPOSE(previewValue102)
-	EXPOSE(previewValue103)
-	EXPOSE(previewValue104)
-	EXPOSE(previewValue105)
-	EXPOSE(characterLimit)
-	EXPOSE(cpsWarningThreshold)
-	EXPOSE(cpsErrorThreshold)
-	EXPOSE(showDecimalCps)
-	EXPOSE(previewValue110)
-	EXPOSE(previewValue111)
-	EXPOSE(gridFocusOnClick)
-	EXPOSE(gridFrameHighlight)
-	EXPOSE(gridOverrideReplacement)
-	EXPOSE(translationSkipWhitespace)
-	EXPOSE(previewValue118)
-	EXPOSE(previewValue119)
-	EXPOSE(previewValue120)
-	EXPOSE(previewValue121)
-	EXPOSE(previewValue122)
-	EXPOSE(previewValue123)
-	EXPOSE(previewValue124)
-	EXPOSE(previewValue125)
-	EXPOSE(previewValue126)
-	EXPOSE(previewValue127)
-	EXPOSE(previewValue128)
-	EXPOSE(previewValue129)
-	EXPOSE(drawingEndpointUnderline)
-	EXPOSE(previewValue131)
-	EXPOSE(previewValue132)
-	EXPOSE(previewValue133)
-	EXPOSE(previewValue134)
-	EXPOSE(previewValue135)
-	EXPOSE(previewValue136)
-	EXPOSE(previewValue137)
-	EXPOSE(previewValue138)
-	EXPOSE(previewValue139)
-	EXPOSE(previewValue140)
-	EXPOSE(previewValue141)
 	EXPOSE(audioSpectrumScheme)
 	EXPOSE(audioWaveformScheme)
-	EXPOSE(previewValue144)
-	EXPOSE(previewValue145)
-	EXPOSE(previewValue146)
-	EXPOSE(previewValue147)
-	EXPOSE(previewValue148)
-	EXPOSE(previewValue149)
-	EXPOSE(previewValue150)
-	EXPOSE(previewValue151)
-	EXPOSE(previewValue152)
-	EXPOSE(previewValue153)
-	EXPOSE(previewValue154)
-	EXPOSE(previewValue155)
-	EXPOSE(previewValue156)
-	EXPOSE(previewValue157)
-	EXPOSE(previewValue158)
-	EXPOSE(previewValue159)
-	EXPOSE(previewValue160)
-	EXPOSE(previewValue161)
-	EXPOSE(previewValue162)
-	EXPOSE(previewValue163)
 	EXPOSE(commandButtonsEnabled)
 	EXPOSE(previewValue166)
 	EXPOSE(previewValue167)
@@ -437,13 +349,203 @@ std::string ReadProviderChoice(vint selected, std::vector<std::pair<std::string,
 	return selected >= 0 && static_cast<std::size_t>(selected) < choices.size() ? choices[selected].second : stored;
 }
 }
+class PreferencesDialog::AppearanceDraft final : public Object, public generated::IPreferencesAppearance {
+	PreferencesDialog& dialog;
+	using Flag = generated::PreferencesFlag;
+	using Text = generated::PreferencesText;
+	using Number = generated::PreferencesNumber;
+	using ColorField = generated::PreferencesColor;
+	struct NumericField {
+		DraftField field;
+		char const* caption;
+		double minimum, maximum;
+		std::int64_t PreferencesOptions::* integer;
+	};
+	static constexpr auto numbers = std::to_array<NumericField>({
+		{.field = DraftField::FontSize, .caption = N_("Font Size"),
+			.minimum = 1, .maximum = 10000, .integer = &PreferencesOptions::font_size},
+		{.field = DraftField::GridFontSize, .caption = N_("Font Size (pt)"),
+			.minimum = 1, .maximum = 10000, .integer = &PreferencesOptions::grid_font_size},
+		{.field = DraftField::EditorPreferredHeight, .caption = N_("Edit box height"),
+			.minimum = -1, .maximum = 2000, .integer = &PreferencesOptions::editor_preferred_height},
+		{.field = DraftField::MarginSpinStep, .caption = N_("Margin spin step"),
+			.minimum = 1, .maximum = 10000, .integer = &PreferencesOptions::margin_spin_step},
+		{.field = DraftField::CharacterLimit, .caption = N_("Maximum characters per line"),
+			.minimum = 0, .maximum = 1000, .integer = &PreferencesOptions::character_limit},
+		{.field = DraftField::CpsWarningThreshold, .caption = N_("Characters Per Second Warning Threshold"),
+			.minimum = 0, .maximum = 1000, .integer = &PreferencesOptions::cps_warning_threshold},
+		{.field = DraftField::CpsErrorThreshold, .caption = N_("Characters Per Second Error Threshold"),
+			.minimum = 0, .maximum = 1000, .integer = &PreferencesOptions::cps_error_threshold},
+		{.field = DraftField::VisualShadedAlpha, .caption = N_("Shaded Area"),
+			.minimum = 0, .maximum = 1, .integer = nullptr},
+	});
+	std::array<WString, numbers.size()> raw;
+	std::array<std::optional<DraftIssue>, numbers.size()> issues;
+
+	template<class Field>
+	static std::size_t Index(Field field) { return static_cast<std::size_t>(field); }
+
+	static bool& FlagValue(PreferencesOptions& pending, Flag field) {
+		static constexpr auto members = std::to_array({
+			&PreferencesOptions::call_tips, &PreferencesOptions::syntax_highlighting,
+			&PreferencesOptions::color_swatches, &PreferencesOptions::color_swatches_click_to_edit,
+			&PreferencesOptions::drawing_endpoint_underline, &PreferencesOptions::time_edit_overwrite,
+			&PreferencesOptions::grid_focus_on_click, &PreferencesOptions::grid_frame_highlight,
+			&PreferencesOptions::show_decimal_cps, &PreferencesOptions::translation_skip_whitespace,
+		});
+		if (field == Flag::IgnoreWhitespace)
+			return pending.flags[4];
+		if (field == Flag::IgnorePunctuation)
+			return pending.flags[5];
+		return pending.*members.at(Index(field));
+	}
+
+	static std::string& TextValue(PreferencesOptions& pending, Text field) {
+		static constexpr auto members = std::to_array({
+			&PreferencesOptions::font_face, &PreferencesOptions::grid_font_face,
+			&PreferencesOptions::dictionary_path, &PreferencesOptions::grid_override_replacement,
+		});
+		return pending.*members.at(Index(field));
+	}
+
+	static agi::Color& ColorValue(PreferencesOptions& pending, ColorField field) {
+		if (field < ColorField::AudioSeconds)
+			return pending.audio_colors.at(Index(field));
+		if (field == ColorField::AudioSeconds)
+			return pending.audio_seconds_color;
+		if (field < ColorField::GridStandard)
+			return pending.editor_colors.at(Index(field) - Index(ColorField::EditorBackground));
+		if (field < ColorField::VisualLinesPrimary)
+			return pending.grid_colors.at(Index(field) - Index(ColorField::GridStandard));
+		return pending.visual_colors.at(Index(field) - Index(ColorField::VisualLinesPrimary));
+	}
+
+	static WString FormatVisualShadedAlpha(double value) {
+		std::array<char, 64> buffer;
+		auto const formatted = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+		if (formatted.ec != std::errc{})
+			throw std::logic_error("Visual shaded alpha preference cannot be formatted");
+		return Wide(std::string(buffer.data(), formatted.ptr));
+	}
+
+	void ValidateNumber(std::size_t index) {
+		auto const& spec = numbers[index];
+		auto value = ParseNumericText(raw[index], spec.integer ? 0 : 2);
+		// An unchanged saved alpha may have more precision than the spinner accepts for new edits.
+		if (!value && !spec.integer && raw[index] == FormatVisualShadedAlpha(dialog.baseline.visual_shaded_alpha))
+			value = Nullable<double>(dialog.baseline.visual_shaded_alpha);
+		if (!value || value.Value() < spec.minimum || value.Value() > spec.maximum) {
+			issues[index] = DraftIssue{.field = spec.field,
+				.page = spec.integer ? DraftPage::Interface : DraftPage::Colors,
+				.reason = spec.integer ? DraftReason::Integer : DraftReason::Decimal,
+				.raw = raw[index], .caption = Tr(spec.caption)};
+			return;
+		}
+		issues[index].reset();
+		if (spec.integer)
+			dialog.draft.options.*spec.integer = static_cast<std::int64_t>(value.Value());
+		else
+			dialog.draft.options.visual_shaded_alpha = value.Value();
+	}
+
+	void PublishFields() {
+		FieldsChanged();
+		dialog.PublishDraft();
+	}
+
+	public:
+	explicit AppearanceDraft(PreferencesDialog& dialog) : dialog(dialog) {}
+
+	void Load() {
+		auto const& pending = dialog.draft.options;
+		for (std::size_t i = 0; i < numbers.size(); ++i) {
+			if (auto member = numbers[i].integer)
+				raw[i] = itow(pending.*member);
+			else
+				raw[i] = FormatVisualShadedAlpha(pending.visual_shaded_alpha);
+		}
+		ValidateNumbers();
+		FieldsChanged();
+		PaletteChanged();
+	}
+
+	void ValidateNumbers() {
+		for (std::size_t index = 0; index < numbers.size(); ++index)
+			ValidateNumber(index);
+	}
+	DraftIssue const* FirstIssue() const {
+		for (auto const& issue : issues)
+			if (issue)
+				return &*issue;
+		return nullptr;
+	}
+
+	bool GetFlag(Flag field) override { return FlagValue(dialog.draft.options, field); }
+	void SetFlag(Flag field, bool value) override {
+		if (!dialog.open || dialog.syncing)
+			return;
+		auto& pending = FlagValue(dialog.draft.options, field);
+		if (value == pending)
+			return;
+		pending = value;
+		PublishFields();
+	}
+	WString GetText(Text field) override { return Wide(TextValue(dialog.draft.options, field)); }
+	void SetText(Text field, WString const& value) override {
+		if (!dialog.open || dialog.syncing)
+			return;
+		auto& pending = TextValue(dialog.draft.options, field);
+		if (field == Text::DictionaryPath && !static_cast<PreferencesWindow*>(dialog.window.get())->GetDictionaryAvailable())
+			return;
+		auto utf8 = Narrow(value);
+		if (utf8 == pending)
+			return;
+		pending = std::move(utf8);
+		PublishFields();
+	}
+	WString GetNumberText(Number field) override { return raw.at(Index(field)); }
+	void SetNumberText(Number field, WString const& value) override {
+		if (!dialog.open || dialog.syncing)
+			return;
+		auto const index = Index(field);
+		if (raw.at(index) == value)
+			return;
+		raw[index] = value;
+		ValidateNumber(index);
+		PublishFields();
+	}
+	bool NumberValid(Number field) override { return !issues.at(Index(field)); }
+	double Minimum(Number field) override { return numbers.at(Index(field)).minimum; }
+	double Maximum(Number field) override { return numbers.at(Index(field)).maximum; }
+	vint64_t DecimalPlaces(Number field) override { return numbers.at(Index(field)).integer ? 0 : 2; }
+	Color GetColor(ColorField field) override {
+		auto const& color = ColorValue(dialog.draft.options, field);
+		return Color(color.r, color.g, color.b);
+	}
+	void PickColor(ColorField field) override { dialog.PickColor(ColorValue(dialog.draft.options, field)); }
+	bool GetBold(ColorField field) override { return dialog.draft.options.editor_bold.at(Index(field) - Index(ColorField::EditorBackground)); }
+	void SetBold(ColorField field, bool value) override {
+		if (!dialog.open || dialog.syncing)
+			return;
+		auto& pending = dialog.draft.options.editor_bold.at(Index(field) - Index(ColorField::EditorBackground));
+		if (value == pending)
+			return;
+		pending = value;
+		PublishFields();
+	}
+};
+
 PreferencesDialog::PreferencesDialog(bool uses_skia_audio, std::function<void()> changed, std::shared_ptr<agi::hotkey::Hotkey> hotkeys, std::map<std::string, std::string> commands)
 	: uses_skia_audio(uses_skia_audio), hotkeys(std::move(hotkeys)), hotkey_commands(std::move(commands)), changed(std::move(changed)) {
-	window = std::make_unique<PreferencesWindow>();
+	appearance = Ptr(new AppearanceDraft(*this));
+	window = std::make_unique<PreferencesWindow>(appearance);
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	BindLocalization(*layout);
 	LocalizePageNavigation(*layout->pages);
 	connections.Listen(layout->DraftEdited, [this](auto *, auto&) { Refresh(); });
+	for (auto const* name : {"fontSize", "gridFontSize", "previewValue085", "marginSpinStep", "characterLimit",
+							"cpsWarningThreshold", "cpsErrorThreshold", "previewValue163"})
+		ConfigureNumericSpinner(*FindObjectByName<generated::NumericSpinner>(layout, Wide(name)));
 	ConfigureNumericSpinner(*layout->toolbarIconSize);
 	ConfigureNumericSpinner(*layout->videoCacheMemory);
 	ConfigureNumericSpinner(*layout->ffmsVideoThreads);
@@ -451,19 +553,11 @@ PreferencesDialog::PreferencesDialog(bool uses_skia_audio, std::function<void()>
 	ConfigureNumericSpinner(*layout->audioBufferLatency);
 	ConfigureNumericSpinner(*layout->audioBufferLength);
 	ConfigureNumericSpinner(*layout->audioOverlayFontSize);
-	ConfigureNumericSpinner(*layout->fontSize);
-	ConfigureNumericSpinner(*layout->gridFontSize);
 	ConfigureNumericSpinner(*layout->findHistory);
-	ConfigureNumericSpinner(*layout->characterLimit);
-	ConfigureNumericSpinner(*layout->cpsWarningThreshold);
-	ConfigureNumericSpinner(*layout->cpsErrorThreshold);
 	ConfigureNumericSpinner(*layout->mruLimit);
 	ConfigureNumericSpinner(*layout->undoLevels);
-	ConfigureNumericSpinner(*layout->previewValue085);
-	ConfigureNumericSpinner(*layout->marginSpinStep);
 	ConfigureNumericSpinner(*layout->fastJumpStepSpinner);
 	ConfigureNumericSpinner(*layout->previewValue065);
-	ConfigureNumericSpinner(*layout->previewValue163);
 	for (auto *spinner : {layout->previewValue068, layout->previewValue069, layout->previewValue076, layout->previewValue077,
 						  layout->previewValue070, layout->previewValue071, layout->previewValue072,
 						  layout->previewValue073, layout->previewValue074, layout->previewValue075,
@@ -489,16 +583,17 @@ PreferencesDialog::PreferencesDialog(bool uses_skia_audio, std::function<void()>
 	notifications = CreateNotificationSink(*layout, activation.GetLifetime());
 	interactions = CreateInteractionSink(*layout, activation.GetLifetime());
 	files = CreateFileDialogService(*layout, activation.GetLifetime());
-	std::array grid_swatches{layout->previewValue144, layout->previewValue145, layout->previewValue146, layout->previewValue147, layout->previewValue148, layout->previewValue149, layout->previewValue150, layout->previewValue151, layout->previewValue152, layout->previewValue153, layout->previewValue154, layout->previewValue155, layout->previewValue156};
-	for (std::size_t slot = 0; slot < grid_swatches.size(); ++slot)
-		connections.Listen(grid_swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickGridColor(slot); });
-	std::array visual_swatches{layout->previewValue157, layout->previewValue158, layout->previewValue159, layout->previewValue160, layout->previewValue161, layout->previewValue162};
-	for (std::size_t slot = 0; slot < visual_swatches.size(); ++slot)
-		connections.Listen(visual_swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickVisualColor(slot); });
-	std::array swatches{layout->previewValue118, layout->previewValue119, layout->previewValue120, layout->previewValue121};
-	for (std::size_t slot = 0; slot < swatches.size(); ++slot)
-		connections.Listen(swatches[slot]->GetButton()->Clicked, [this, slot](auto *, auto&) { PickAudioColor(slot); });
-	connections.Listen(layout->previewValue123->GetButton()->Clicked, [this](auto *, auto&) { PickAudioSecondsColor(); });
+	auto const on_scheme = [this](GuiComboBoxListControl* combo, std::string PreferencesOptions::*option, bool available) {
+		connections.Listen(combo->SelectedIndexChanged, [this, combo, option, available](auto*, auto&) {
+			if (!open || syncing || !available)
+				return;
+			auto& pending = draft.options.*option;
+			pending = ReadProviderChoice(combo->GetSelectedIndex(), audio_scheme_choices, pending);
+			PublishDraft();
+		});
+	};
+	on_scheme(layout->audioWaveformScheme, &PreferencesOptions::audio_waveform_scheme, true);
+	on_scheme(layout->audioSpectrumScheme, &PreferencesOptions::audio_spectrum_scheme, uses_skia_audio);
 	connections.Listen(layout->chooseAudioCachePath->Clicked, [this, layout](auto *, auto&) { PickDirectory(*layout->audioCachePath, _("Select audio cache folder")); });
 	connections.Listen(layout->chooseBackupPath->Clicked, [this, layout](auto *, auto&) {
 		if (layout->backupEnabled->GetSelected())
@@ -589,6 +684,7 @@ PreferencesDialog::~PreferencesDialog() {
 	if (window->GetOpening())
 		window->Close();
 	connections.DisconnectAll();
+	window.reset();
 }
 GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
@@ -789,21 +885,6 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"visualShearLargeStepSpinner", layout->visualShearLargeStepSpinner},
 			{"previewValue076", layout->previewValue076},
 			{"previewValue077", layout->previewValue077},
-			{"previewValue078", layout->previewValue078},
-			{"callTips", layout->callTips},
-			{"colorSwatchesClickToEdit", layout->colorSwatchesClickToEdit},
-			{"timeEditOverwrite", layout->timeEditOverwrite},
-			{"previewValue081", layout->previewValue081},
-			{"previewValue082", layout->previewValue082},
-			{"previewValue083", layout->previewValue083},
-			{"previewValue084", layout->previewValue084},
-			{"dictionaryPath", layout->previewValue084},
-			{"previewValue085", layout->previewValue085},
-			{"editorPreferredHeightSpinner", layout->previewValue085},
-			{"editorPreferredHeight", layout->previewValue085->GetTextEditor()},
-			{"editorPreferredHeightUp", layout->previewValue085->GetIncreaseButton()},
-			{"editorPreferredHeightDown", layout->previewValue085->GetDecreaseButton()},
-			{"marginSpinStep", layout->marginSpinStep->GetTextEditor()},
 			{"fastJumpStep", layout->fastJumpStepSpinner->GetTextEditor()},
 			{"fastJumpUp", layout->fastJumpStepSpinner->GetIncreaseButton()},
 			{"fastJumpDown", layout->fastJumpStepSpinner->GetDecreaseButton()},
@@ -828,94 +909,6 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"scriptResolutionHeight", layout->scriptResolutionHeightSpinner->GetTextEditor()},
 			{"scriptResolutionHeightUp", layout->scriptResolutionHeightSpinner->GetIncreaseButton()},
 			{"scriptResolutionHeightDown", layout->scriptResolutionHeightSpinner->GetDecreaseButton()},
-			{"marginSpinStepUp", layout->marginSpinStep->GetIncreaseButton()},
-			{"marginSpinStepDown", layout->marginSpinStep->GetDecreaseButton()},
-			{"previewValue087", layout->previewValue087},
-			{"previewValue088", layout->previewValue088},
-			{"previewValue089", layout->previewValue089},
-			{"previewValue090", layout->previewValue090},
-			{"previewValue091", layout->previewValue091},
-			{"previewValue092", layout->previewValue092},
-			{"previewValue093", layout->previewValue093},
-			{"previewValue094", layout->previewValue094},
-			{"previewValue095", layout->previewValue095},
-			{"previewValue096", layout->previewValue096},
-			{"previewValue097", layout->previewValue097},
-			{"previewValue098", layout->previewValue098},
-			{"previewValue099", layout->previewValue099},
-			{"previewValue100", layout->previewValue100},
-			{"previewValue101", layout->previewValue101},
-			{"previewValue102", layout->previewValue102},
-			{"previewValue103", layout->previewValue103},
-			{"previewValue104", layout->previewValue104},
-			{"previewValue105", layout->previewValue105},
-			{"characterLimit", layout->characterLimit->GetTextEditor()},
-			{"characterLimitUp", layout->characterLimit->GetIncreaseButton()},
-			{"characterLimitDown", layout->characterLimit->GetDecreaseButton()},
-			{"cpsWarningThreshold", layout->cpsWarningThreshold->GetTextEditor()},
-			{"cpsWarningThresholdUp", layout->cpsWarningThreshold->GetIncreaseButton()},
-			{"cpsWarningThresholdDown", layout->cpsWarningThreshold->GetDecreaseButton()},
-			{"cpsErrorThreshold", layout->cpsErrorThreshold->GetTextEditor()},
-			{"cpsErrorThresholdUp", layout->cpsErrorThreshold->GetIncreaseButton()},
-			{"cpsErrorThresholdDown", layout->cpsErrorThreshold->GetDecreaseButton()},
-			{"showDecimalCps", layout->showDecimalCps},
-			{"previewValue110", layout->previewValue110},
-			{"previewValue111", layout->previewValue111},
-			{"gridFocusOnClick", layout->gridFocusOnClick},
-			{"gridFrameHighlight", layout->gridFrameHighlight},
-			{"gridOverrideReplacement", layout->gridOverrideReplacement},
-			{"translationSkipWhitespace", layout->translationSkipWhitespace},
-			{"previewValue118", layout->previewValue118->GetButton()},
-			{"audioPlayCursorColor", layout->previewValue118->GetButton()},
-			{"previewValue119", layout->previewValue119->GetButton()},
-			{"audioBoundaryStartColor", layout->previewValue119->GetButton()},
-			{"previewValue120", layout->previewValue120->GetButton()},
-			{"audioBoundaryEndColor", layout->previewValue120->GetButton()},
-			{"previewValue121", layout->previewValue121->GetButton()},
-			{"audioBoundaryInactiveColor", layout->previewValue121->GetButton()},
-			{"previewValue122", layout->previewValue122},
-			{"previewValue123", layout->previewValue123->GetButton()},
-			{"audio_seconds_color", layout->previewValue123->GetButton()},
-			{"previewValue124", layout->previewValue124},
-			{"previewValue125", layout->previewValue125},
-			{"previewValue126", layout->previewValue126},
-			{"previewValue127", layout->previewValue127},
-			{"previewValue128", layout->previewValue128},
-			{"previewValue129", layout->previewValue129},
-			{"drawingEndpointUnderline", layout->drawingEndpointUnderline},
-			{"previewValue131", layout->previewValue131},
-			{"previewValue132", layout->previewValue132},
-			{"previewValue133", layout->previewValue133},
-			{"previewValue134", layout->previewValue134},
-			{"previewValue135", layout->previewValue135},
-			{"previewValue136", layout->previewValue136},
-			{"previewValue137", layout->previewValue137},
-			{"previewValue138", layout->previewValue138},
-			{"previewValue139", layout->previewValue139},
-			{"previewValue140", layout->previewValue140},
-			{"previewValue141", layout->previewValue141},
-			{"audioSpectrumScheme", layout->audioSpectrumScheme},
-			{"audioWaveformScheme", layout->audioWaveformScheme},
-			{"previewValue144", layout->previewValue144->GetButton()},
-			{"previewValue145", layout->previewValue145->GetButton()},
-			{"previewValue146", layout->previewValue146->GetButton()},
-			{"previewValue147", layout->previewValue147->GetButton()},
-			{"previewValue148", layout->previewValue148->GetButton()},
-			{"previewValue149", layout->previewValue149->GetButton()},
-			{"previewValue150", layout->previewValue150->GetButton()},
-			{"previewValue151", layout->previewValue151->GetButton()},
-			{"previewValue152", layout->previewValue152->GetButton()},
-			{"previewValue153", layout->previewValue153->GetButton()},
-			{"previewValue154", layout->previewValue154->GetButton()},
-			{"previewValue155", layout->previewValue155->GetButton()},
-			{"previewValue156", layout->previewValue156->GetButton()},
-			{"previewValue157", layout->previewValue157->GetButton()},
-			{"previewValue158", layout->previewValue158->GetButton()},
-			{"previewValue159", layout->previewValue159->GetButton()},
-			{"previewValue160", layout->previewValue160->GetButton()},
-			{"previewValue161", layout->previewValue161->GetButton()},
-			{"previewValue162", layout->previewValue162->GetButton()},
-			{"previewValue163", layout->previewValue163},
 			{"previewValue166", layout->previewValue166},
 			{"previewValue167", layout->previewValue167},
 			{"autosaveIntervalSpinner", layout->autosaveIntervalSpinner},
@@ -966,30 +959,46 @@ GuiControl *PreferencesDialog::GetControl(std::string const& name) const {
 			{"contains", layout->contains},
 			{"expand", layout->expand},
 			{"compact", layout->compact},
-			{"ignoreWhitespace", layout->ignoreWhitespace},
-			{"ignorePunctuation", layout->ignorePunctuation},
-			{"fontFace", layout->fontFace},
-			{"fontSize", layout->fontSize->GetTextEditor()},
 			{"findHistory", layout->findHistory->GetTextEditor()},
 			{"historyUp", layout->findHistory->GetIncreaseButton()},
 			{"historyDown", layout->findHistory->GetDecreaseButton()},
-			{"fontUp", layout->fontSize->GetIncreaseButton()},
-			{"fontDown", layout->fontSize->GetDecreaseButton()},
-			{"chooseFont", layout->chooseFont},
-			{"gridFontFace", layout->gridFontFace},
-			{"gridFontSize", layout->gridFontSize->GetTextEditor()},
-			{"gridFontUp", layout->gridFontSize->GetIncreaseButton()},
-			{"gridFontDown", layout->gridFontSize->GetDecreaseButton()},
-			{"chooseGridFont", layout->chooseGridFont},
 			{"validation", layout->validation},
 			{"accept", layout->accept},
 			{"cancel", layout->cancel},
 			{"apply", layout->apply},
 			{"restore", layout->restore},
-			{"restoreEditorColors", layout->restoreEditorColors},
 			{"help", layout->help}};
 	}
-	return controls.at(name);
+	if (auto found = controls.find(name); found != controls.end())
+		return found->second;
+
+	static std::map<std::string_view, std::string_view> const aliases{
+		{"previewValue081", "syntaxHighlighting"}, {"previewValue082", "colorSwatches"},
+		{"dictionaryPath", "previewValue084"}, {"editorPreferredHeightSpinner", "previewValue085"},
+		{"audioPlayCursorColor", "previewValue118"}, {"audioBoundaryStartColor", "previewValue119"},
+		{"audioBoundaryEndColor", "previewValue120"}, {"audioBoundaryInactiveColor", "previewValue121"},
+		{"audio_seconds_color", "previewValue123"}};
+	std::string_view field = name;
+	if (auto alias = aliases.find(field); alias != aliases.end())
+		field = alias->second;
+	if (auto* control = TryFindObjectByName<GuiControl>(layout, Wide(std::string(field)))) {
+		if (auto* swatch = dynamic_cast<generated::ColorSwatchButton*>(control))
+			return swatch->GetButton();
+		if (auto* spinner = dynamic_cast<generated::NumericSpinner*>(control); spinner && !field.starts_with("previewValue") && name != "editorPreferredHeightSpinner")
+			return spinner->GetTextEditor();
+		return control;
+	}
+	static std::map<std::string_view, std::string_view> const spinner_names{
+		{"font", "fontSize"}, {"gridFont", "gridFontSize"}, {"editorPreferredHeight", "previewValue085"},
+		{"marginSpinStep", "marginSpinStep"}, {"characterLimit", "characterLimit"},
+		{"cpsWarningThreshold", "cpsWarningThreshold"}, {"cpsErrorThreshold", "cpsErrorThreshold"}};
+	bool const up = field.ends_with("Up");
+	bool const down = field.ends_with("Down");
+	if (up || down)
+		field.remove_suffix(up ? 2 : 4);
+	auto* spinner = FindObjectByName<generated::NumericSpinner>(layout, Wide(std::string(spinner_names.at(field))));
+	return up ? static_cast<GuiControl*>(spinner->GetIncreaseButton())
+			  : down ? static_cast<GuiControl*>(spinner->GetDecreaseButton()) : spinner->GetTextEditor();
 }
 GuiTreeView *PreferencesDialog::GetPageTree() const {
 	return static_cast<PreferencesWindow *>(window.get())->pages;
@@ -1015,15 +1024,13 @@ bool PreferencesDialog::CaptureInteger(PreferencesDraft& state, DraftPage page, 
 	return true;
 }
 PreferencesDialog::PreferencesDraft PreferencesDialog::CaptureDraft() const {
-	PreferencesDraft state{.options = baseline};
+	PreferencesDraft state{.options = draft.options};
 	CaptureGeneralDraft(state);
 	CaptureDefaultStylesDraft(state);
 	CaptureDiscordDraft(state);
 	CaptureAudioDraft(state);
 	CaptureVideoDraft(state);
 	CaptureVisualToolsDraft(state);
-	CaptureInterfaceDraft(state);
-	CaptureColorsDraft(state);
 	CaptureCommandsBarDraft(state);
 	CaptureBackupDraft(state);
 	CaptureAutomationDraft(state);
@@ -1189,48 +1196,6 @@ void PreferencesDialog::CaptureVideoDraft(PreferencesDraft& state) const {
 		state.issues.push_back({.field = DraftField::VideoShiftScroll, .page = DraftPage::Video, .reason = DraftReason::Selection, .raw = itow(layout->GetVideoShiftScroll()), .caption = Tr("Shift+Scrolling on the video display")});
 	if (layout->GetDefaultZoom() < 0)
 		state.issues.push_back({.field = DraftField::DefaultZoom, .page = DraftPage::Video, .reason = DraftReason::Selection, .raw = itow(layout->GetDefaultZoom()), .caption = Tr("Default zoom (new windows)")});
-}
-void PreferencesDialog::CaptureInterfaceDraft(PreferencesDraft& state) const {
-	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	auto& options = state.options;
-	options.call_tips = layout->GetCallTips();
-	options.color_swatches_click_to_edit = layout->GetColorSwatchesClickToEdit();
-	options.font_face = Narrow(layout->GetFontFace());
-	if (layout->GetDictionaryAvailable())
-		options.dictionary_path = Narrow(layout->GetDictionaryPath());
-	options.grid_font_face = Narrow(layout->GetGridFontFace());
-	options.grid_override_replacement = Narrow(layout->GetGridOverrideReplacement());
-	options.grid_focus_on_click = layout->GetGridFocusOnClick();
-	options.grid_frame_highlight = layout->GetGridFrameHighlight();
-	options.show_decimal_cps = layout->GetShowDecimalCps();
-	options.translation_skip_whitespace = layout->GetTranslationSkipWhitespace();
-	options.time_edit_overwrite = layout->GetTimeEditOverwrite();
-	options.flags[4] = layout->GetIgnoreWhitespace();
-	options.flags[5] = layout->GetIgnorePunctuation();
-	state.font_size_valid = CaptureInteger(state, DraftPage::Interface, DraftField::FontSize, *layout->fontSize, layout->GetFontSize(), Tr("Font Size"), options.font_size);
-	state.grid_font_size_valid = CaptureInteger(state, DraftPage::Interface, DraftField::GridFontSize, *layout->gridFontSize, layout->GetGridFontSize(), Tr("Font Size (pt)"), options.grid_font_size);
-	CaptureInteger(state, DraftPage::Interface, DraftField::EditorPreferredHeight, *layout->previewValue085, layout->GetEditorPreferredHeight(), Tr("Edit box height"), options.editor_preferred_height);
-	CaptureInteger(state, DraftPage::Interface, DraftField::MarginSpinStep, *layout->marginSpinStep, layout->GetMarginSpinStep(), Tr("Margin spin step"), options.margin_spin_step);
-	CaptureInteger(state, DraftPage::Interface, DraftField::CharacterLimit, *layout->characterLimit, layout->GetCharacterLimit(), Tr("Maximum characters per line"), options.character_limit);
-	CaptureInteger(state, DraftPage::Interface, DraftField::CpsWarningThreshold, *layout->cpsWarningThreshold, layout->GetCpsWarningThreshold(), Tr("Characters Per Second Warning Threshold"), options.cps_warning_threshold);
-	CaptureInteger(state, DraftPage::Interface, DraftField::CpsErrorThreshold, *layout->cpsErrorThreshold, layout->GetCpsErrorThreshold(), Tr("Characters Per Second Error Threshold"), options.cps_error_threshold);
-}
-void PreferencesDialog::CaptureColorsDraft(PreferencesDraft& state) const {
-	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	auto& options = state.options;
-	options.audio_seconds_color = audio_seconds_color;
-	options.audio_colors = audio_colors;
-	options.audio_waveform_scheme = ReadProviderChoice(layout->GetAudioWaveformSchemeIndex(), audio_scheme_choices, baseline.audio_waveform_scheme);
-	if (uses_skia_audio)
-		options.audio_spectrum_scheme = ReadProviderChoice(layout->GetAudioSpectrumSchemeIndex(), audio_scheme_choices, baseline.audio_spectrum_scheme);
-	options.grid_colors = grid_colors;
-	options.visual_colors = visual_colors;
-	if (layout->previewValue163->GetValid())
-		options.visual_shaded_alpha = layout->previewValue163->GetParsedValue().Value();
-	else
-		state.issues.push_back({.field = DraftField::VisualShadedAlpha, .page = DraftPage::Colors, .reason = DraftReason::Decimal, .raw = layout->GetVisualShadedAlpha(), .caption = Tr("Shaded Area")});
-	options.editor_colors = editor_colors;
-	options.drawing_endpoint_underline = layout->GetDrawingEndpointUnderline();
 }
 void PreferencesDialog::CaptureCommandsBarDraft(PreferencesDraft& state) const {
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
@@ -1542,18 +1507,30 @@ void PreferencesDialog::ApplyHotkeys() {
 	hotkeys_changed = false;
 }
 void PreferencesDialog::Load() {
+	syncing = true;
 	baseline = ReadPreferencesOptions();
-	editor_colors = baseline.editor_colors;
+	draft = {.options = baseline};
+	appearance->Load();
 	LoadHotkeys();
 	command_buttons = baseline.command_buttons;
 	editing_command_button = -1;
 	RefreshCommandButtons();
 	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	auto preview = vl::reflection::description::IValueList::Create();
-	for (auto const& field : ReadPreferencesPlaceholderSnapshot(*config::opt))
-		preview->Add(vl::reflection::description::BoxValue(Wide(field.value)));
+	std::map<WString, WString> appearance_previews;
+	for (auto const& value : ReadPreferencesPlaceholderSnapshot(*config::opt)) {
+		auto const& field = PreferencesPlaceholderFields()[value.field_index];
+		if (std::string_view(field.page_id) == "interface" || std::string_view(field.page_id) == "colors") {
+			appearance_previews.emplace(Wide(field.option_key), Wide(value.value));
+			preview->Add({});
+		}
+		else
+			preview->Add(vl::reflection::description::BoxValue(Wide(value.value)));
+	}
 	layout->SetPreviewValues(preview);
-	syncing = true;
+	layout->SetAppearancePreview(Func<WString(WString)>{[values = std::move(appearance_previews)](WString const& key) {
+		return values.at(key);
+	}});
 	layout->SetCommandButtonsEnabled(baseline.command_buttons_enabled);
 	layout->commandButtonCommandItems->GetItems().Clear();
 	for (auto const& [name, description] : hotkey_commands)
@@ -1590,12 +1567,6 @@ void PreferencesDialog::Load() {
 	layout->SetContains(baseline.flags[1]);
 	layout->SetExpand(baseline.flags[2]);
 	layout->SetCompact(baseline.flags[3]);
-	layout->SetIgnoreWhitespace(baseline.flags[4]);
-	layout->SetIgnorePunctuation(baseline.flags[5]);
-	layout->SetCharacterLimit(itow(baseline.character_limit));
-	layout->SetCpsWarningThreshold(itow(baseline.cps_warning_threshold));
-	layout->SetCpsErrorThreshold(itow(baseline.cps_error_threshold));
-	layout->SetShowDecimalCps(baseline.show_decimal_cps);
 	layout->SetAudioSkiaEnabled(baseline.audio_skia_enabled);
 	layout->SetWheelZoom(baseline.media_flags[0]);
 	layout->SetSnapMarkers(baseline.media_flags[1]);
@@ -1619,10 +1590,6 @@ void PreferencesDialog::Load() {
 	layout->SetSkiaAudioAvailable(true);
 #endif
 	layout->SetSkiaAudioActive(uses_skia_audio);
-	audio_colors = baseline.audio_colors;
-	RefreshAudioColorSwatches();
-	audio_seconds_color = baseline.audio_seconds_color;
-	layout->previewValue123->SetSwatchColor(Color(audio_seconds_color.r, audio_seconds_color.g, audio_seconds_color.b));
 	audio_scheme_choices.clear();
 	for (auto const& scheme : OPT_GET("Audio/Colour Schemes")->GetListString())
 		audio_scheme_choices.emplace_back(scheme, scheme);
@@ -1677,42 +1644,18 @@ void PreferencesDialog::Load() {
 	layout->SetBackupEnabled(baseline.backup_enabled);
 	layout->SetBackupPath(Wide(baseline.backup_path));
 	layout->SetScreenshotPath(Wide(baseline.screenshot_path));
-	layout->SetCallTips(baseline.call_tips);
-	layout->SetColorSwatchesClickToEdit(baseline.color_swatches_click_to_edit);
-	layout->SetDrawingEndpointUnderline(baseline.drawing_endpoint_underline);
-	layout->SetFontFace(Wide(baseline.font_face));
 #ifdef WITH_HUNSPELL
 	layout->SetDictionaryAvailable(true);
 #else
 	layout->SetDictionaryAvailable(false);
 #endif
-	layout->SetDictionaryPath(Wide(baseline.dictionary_path));
-	layout->SetFontSize(itow(baseline.font_size));
-	layout->SetGridFontFace(Wide(baseline.grid_font_face));
-	layout->SetGridFontSize(itow(baseline.grid_font_size));
-	layout->SetGridOverrideReplacement(Wide(baseline.grid_override_replacement));
-	layout->SetGridFocusOnClick(baseline.grid_focus_on_click);
-	layout->SetGridFrameHighlight(baseline.grid_frame_highlight);
-	grid_colors = baseline.grid_colors;
-	RefreshGridColorSwatches();
-	visual_colors = baseline.visual_colors;
-	RefreshVisualColorSwatches();
 	layout->SetVisualAutohide(baseline.visual_autohide);
-	std::array<char, 64> visual_alpha_buffer;
-	auto const visual_alpha_formatted = std::to_chars(visual_alpha_buffer.data(), visual_alpha_buffer.data() + visual_alpha_buffer.size(), baseline.visual_shaded_alpha);
-	if (visual_alpha_formatted.ec != std::errc{})
-		throw std::logic_error("Visual shaded alpha preference cannot be formatted");
-	layout->SetVisualShadedAlpha(Wide(std::string(visual_alpha_buffer.data(), visual_alpha_formatted.ptr)));
-	layout->SetTranslationSkipWhitespace(baseline.translation_skip_whitespace);
-	layout->SetTimeEditOverwrite(baseline.time_edit_overwrite);
 	layout->SetLinkedFilePolicy(baseline.linked_file_policy);
 	SelectIntegerChoice(layout->linkedFilePolicy, baseline.linked_file_policy);
 	layout->SetVideoOpenAudio(baseline.video_open_audio);
 	layout->SetFindHistory(itow(baseline.find_history));
 	layout->SetMruLimit(itow(baseline.mru_limit));
 	layout->SetUndoLevels(itow(baseline.undo_levels));
-	layout->SetEditorPreferredHeight(itow(baseline.editor_preferred_height));
-	layout->SetMarginSpinStep(itow(baseline.margin_spin_step));
 	layout->SetFastJumpStep(itow(baseline.fast_jump_step));
 	layout->SetVisualCoordinateFontSize(itow(baseline.visual_coordinate_font_size));
 	layout->SetVisualPerspectiveFitText(baseline.visual_perspective_fit_text);
@@ -1837,16 +1780,23 @@ void PreferencesDialog::Load() {
 void PreferencesDialog::Refresh() {
 	if (syncing)
 		return;
-	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	draft = CaptureDraft();
+	PublishDraft();
+}
+void PreferencesDialog::PublishDraft() {
+	if (syncing)
+		return;
+	auto *layout = static_cast<PreferencesWindow *>(window.get());
 	layout->SetSpectrumMonoMixAvailable(uses_skia_audio && draft.options.spectrum_input_format == 1);
 	layout->SetSpectrumFreqCurveAvailable(uses_skia_audio && draft.options.spectrum_computation_mode != 0);
-	layout->SetFontSizeValid(draft.font_size_valid);
-	layout->SetGridFontSizeValid(draft.grid_font_size_valid);
-	layout->SetValid(draft.IsValid());
+	auto const* appearance_issue = appearance->FirstIssue();
+	auto const* first_issue = draft.issues.empty() ? nullptr : &draft.issues.front();
+	if (appearance_issue && (!first_issue || appearance_issue->page < first_issue->page))
+		first_issue = appearance_issue;
+	layout->SetValid(!first_issue);
 	WString validation_text;
-	if (!draft.issues.empty()) {
-		auto const& issue = draft.issues.front();
+	if (first_issue) {
+		auto const& issue = *first_issue;
 		WString page;
 		switch (issue.page) {
 			case DraftPage::General: page = Tr("General"); break;
@@ -1879,17 +1829,22 @@ void PreferencesDialog::Refresh() {
 							   : Tr("Enter valid integers for toolbar icon size, font size, history, audio timing and playback lengths, character counters, markers, script resolution, cache memory and Live Debug port (0..65535); select a video action and zoom.");
 	}
 	layout->SetValidationText(validation_text);
-	layout->SetChanged(draft.IsValid() && (draft.options != baseline || hotkeys_changed));
+	layout->SetChanged(!first_issue && (draft.options != baseline || hotkeys_changed));
 }
 void PreferencesDialog::Apply(bool close) {
-	if (!open || !draft.IsValid())
+	if (!open)
 		return;
-	auto options = draft.options;
+	appearance->ValidateNumbers();
+	Refresh();
+	if (appearance->FirstIssue() || !draft.issues.empty())
+		return;
+	auto const options = draft.options;
 	try {
 		ApplyHotkeys();
 		WritePreferencesOptions(options);
-		baseline = options;
-		Refresh();
+		baseline = ReadPreferencesOptions();
+		draft.options = baseline;
+		PublishDraft();
 		if (changed)
 			changed();
 		RefreshDiscordStatus();
@@ -1903,114 +1858,40 @@ void PreferencesDialog::Apply(bool close) {
 		notifications->ShowError(_("Preferences"), error.what());
 	}
 }
-void PreferencesDialog::RefreshAudioColorSwatches() {
-	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	std::array swatches{layout->previewValue118, layout->previewValue119, layout->previewValue120, layout->previewValue121};
-	for (std::size_t slot = 0; slot < swatches.size(); ++slot) {
-		auto const& color = audio_colors[slot];
-		swatches[slot]->SetSwatchColor(Color(color.r, color.g, color.b));
-	}
-}
-void PreferencesDialog::PickAudioColor(std::size_t slot) {
+void PreferencesDialog::PickColor(agi::Color& pending) {
 	if (!open || (color_picker && color_picker->IsOpen()))
 		return;
 	auto const generation = show_generation;
-	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), audio_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
-		if (weak.expired())
-			return;
-		if (open && show_generation == generation && color) {
-			audio_colors[slot] = *color;
-			RefreshAudioColorSwatches();
-			Refresh();
-		}
-	});
+	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), pending,
+		[this, &pending, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
+			if (!weak.expired() && open && show_generation == generation && color) {
+				pending = *color;
+				appearance->PaletteChanged();
+				PublishDraft();
+			}
+		});
 	color_picker->SetAlphaEnabled(false);
-	color_picker->Show(*window);
-}
-void PreferencesDialog::PickAudioSecondsColor() {
-	if (!open || (color_picker && color_picker->IsOpen()))
-		return;
-	auto const generation = show_generation;
-	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), audio_seconds_color, [this, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
-		if (weak.expired())
-			return;
-		if (open && show_generation == generation && color) {
-			audio_seconds_color = *color;
-			auto *layout = static_cast<PreferencesWindow *>(window.get());
-			layout->previewValue123->SetSwatchColor(Color(color->r, color->g, color->b));
-			Refresh();
-		}
-	});
-	color_picker->SetAlphaEnabled(false);
-	color_picker->Show(*window);
-}
-void PreferencesDialog::RefreshGridColorSwatches() {
-	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	std::array swatches{layout->previewValue144, layout->previewValue145, layout->previewValue146, layout->previewValue147, layout->previewValue148, layout->previewValue149, layout->previewValue150, layout->previewValue151, layout->previewValue152, layout->previewValue153, layout->previewValue154, layout->previewValue155, layout->previewValue156};
-	for (std::size_t slot = 0; slot < swatches.size(); ++slot) {
-		auto const& color = grid_colors[slot];
-		swatches[slot]->SetSwatchColor(Color(color.r, color.g, color.b));
-	}
-}
-void PreferencesDialog::PickGridColor(std::size_t slot) {
-	if (!open || (color_picker && color_picker->IsOpen()))
-		return;
-	auto const generation = show_generation;
-	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), grid_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
-		if (weak.expired())
-			return;
-		if (open && show_generation == generation && color) {
-			grid_colors[slot] = *color;
-			RefreshGridColorSwatches();
-			Refresh();
-		}
-	});
-	color_picker->SetAlphaEnabled(false);
-	color_picker->Show(*window);
-}
-void PreferencesDialog::RefreshVisualColorSwatches() {
-	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	std::array swatches{layout->previewValue157, layout->previewValue158, layout->previewValue159, layout->previewValue160, layout->previewValue161, layout->previewValue162};
-	for (std::size_t slot = 0; slot < swatches.size(); ++slot) {
-		auto const& color = visual_colors[slot];
-		swatches[slot]->SetSwatchColor(Color(color.r, color.g, color.b));
-	}
-}
-void PreferencesDialog::PickVisualColor(std::size_t slot) {
-	if (!open || (color_picker && color_picker->IsOpen()))
-		return;
-	auto const generation = show_generation;
-	color_picker = std::make_unique<ColorPickerDialog>(Tr("Select Color"), visual_colors[slot], [this, slot, generation, weak = activation.GetLifetime()](std::optional<agi::Color> color) {
-		if (weak.expired())
-			return;
-		if (open && show_generation == generation && color) {
-			visual_colors[slot] = *color;
-			RefreshVisualColorSwatches();
-			Refresh();
-		}
-	});
-	color_picker->SetAlphaEnabled(false);
+	// Preferences only persists values accepted by the outer transaction.
+	color_picker->SetRememberState(false);
 	color_picker->Show(*window);
 }
 void PreferencesDialog::PickFont(bool grid) {
-	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	auto *face = grid ? layout->gridFontFace : layout->fontFace;
-	auto *spinner = grid ? layout->gridFontSize : layout->fontSize;
-	auto size = spinner->GetParsedValue();
-	if (!open || !spinner->GetValid())
+	auto const number = grid ? generated::PreferencesNumber::GridFontSize : generated::PreferencesNumber::FontSize;
+	auto const text = grid ? generated::PreferencesText::GridFontFace : generated::PreferencesText::FontFace;
+	if (!open || (font_picker && font_picker->IsOpen()) || !appearance->NumberValid(number))
 		return;
-	auto seed_face = Narrow(face->GetText());
+	auto seed_face = Narrow(appearance->GetText(text));
 	if (grid && seed_face.empty())
 		seed_face = "Tahoma";
-	font_picker = std::make_unique<FontPickerDialog>(std::move(seed_face), static_cast<int>(size.Value()), [this, grid, weak = activation.GetLifetime()](auto result) {
-		if (weak.expired() || !open || !result)
-			return;
-		auto *layout = static_cast<PreferencesWindow *>(window.get());
-		auto *face = grid ? layout->gridFontFace : layout->fontFace;
-		auto *spinner = grid ? layout->gridFontSize : layout->fontSize;
-		face->SetText(Wide(result->first));
-		spinner->SetText(itow(result->second));
-	});
+	auto const size = grid ? draft.options.grid_font_size : draft.options.font_size;
+	auto const generation = show_generation;
+	font_picker = std::make_unique<FontPickerDialog>(std::move(seed_face), static_cast<int>(size),
+		[this, number, text, generation, weak = activation.GetLifetime()](auto result) {
+			if (weak.expired() || !open || show_generation != generation || !result)
+				return;
+			appearance->SetText(text, Wide(result->first));
+			appearance->SetNumberText(number, itow(result->second));
+		});
 	font_picker->Show(*window);
 }
 void PreferencesDialog::PickDirectory(GuiSinglelineTextBox& text, std::string const& title) {
@@ -2037,35 +1918,18 @@ void PreferencesDialog::PickDirectory(GuiSinglelineTextBox& text, std::string co
 void PreferencesDialog::RestoreEditorThemeColors() {
 	if (!open)
 		return;
-	editor_colors = DarkEditorColors();
-	RefreshEditorColorPreview();
-	Refresh();
-}
-void PreferencesDialog::RefreshEditorColorPreview() {
-	auto *layout = static_cast<PreferencesWindow *>(window.get());
-	auto preview = vl::reflection::description::IValueList::Create();
-	auto current = layout->GetPreviewValues();
-	auto const fields = PreferencesPlaceholderFields();
-	auto const& keys = EditorColorKeys();
-	for (vint index = 0; index < current->GetCount(); ++index) {
-		auto value = current->Get(index);
-		auto const key = std::string_view(fields[static_cast<std::size_t>(index)].option_key);
-		for (std::size_t slot = 0; slot < keys.size(); ++slot) {
-			if (key != keys[slot])
-				continue;
-			auto const& color = editor_colors[slot];
-			value = vl::reflection::description::BoxValue(Wide(color.GetHexFormatted() + " / A:" + std::to_string(color.a)));
-			break;
-		}
-		preview->Add(value);
-	}
-	layout->SetPreviewValues(preview);
+	draft.options.editor_colors = DarkEditorColors();
+	appearance->PaletteChanged();
+	PublishDraft();
 }
 void PreferencesDialog::RestoreDefaults() {
 	if (!open)
 		return;
+	auto const generation = show_generation;
+	auto const weak = activation.GetLifetime();
 	try {
-		if (interactions->Request({.title = _("Restore defaults?"), .message = _("Restore the default values for all editable settings? Read-only settings will not be changed."), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes)
+		if (interactions->Request({.title = _("Restore defaults?"), .message = _("Restore the default values for all editable settings? Read-only settings will not be changed."), .buttons = agi::InteractionButtons::YesNo, .icon = agi::InteractionIcon::Question}) != agi::InteractionResult::Yes ||
+			weak.expired() || !open || show_generation != generation)
 			return;
 		if (hotkeys) {
 			auto defaults = EditorHotkeyDefaults();
@@ -2110,10 +1974,6 @@ void PreferencesDialog::StopDiscordStatusTimer() {
 		discord_status_timer->Stop();
 }
 void PreferencesDialog::Close() {
-	editor_colors = baseline.editor_colors;
-	RefreshEditorColorPreview();
-	StopDiscordStatusTimer();
-	color_picker.reset();
 	if (open)
 		window->Close();
 }
@@ -2127,13 +1987,18 @@ void PreferencesDialog::Show(GuiWindow& owner) {
 	RefreshDiscordStatus();
 	StartDiscordStatusTimer();
 	window->MoveToScreenCenter();
-	window->ShowModal(&owner, [this, weak = activation.GetLifetime()] {
-		if (weak.expired())
+	window->ShowModal(&owner, [this, generation = show_generation, weak = activation.GetLifetime()] {
+		if (weak.expired() || show_generation != generation)
 			return;
 		open = false;
 		StopDiscordStatusTimer();
-		if (reopen)
-			agi::ui::MainAsyncIfAlive(weak, [this] { reopen = false; Show(*this->owner); });
+		font_picker.reset();
+		color_picker.reset();
+		if (std::exchange(reopen, false))
+			agi::ui::MainAsyncIfAlive(weak, [this, generation] {
+				if (show_generation == generation)
+					Show(*this->owner);
+			});
 	});
 }
 }

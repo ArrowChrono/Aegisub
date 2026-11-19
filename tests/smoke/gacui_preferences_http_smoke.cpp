@@ -1,6 +1,7 @@
 #include "gacui_automation_fixture.h"
 #include "gacui_window_capture.h"
 #include "gacui_grid_content_observation.h"
+#include "AegisubColorSwatch.h"
 #include "AegisubIntegerSpinner.h"
 #include "AegisubPreferences.h"
 #include "AegisubSubtitleGridRow.h"
@@ -141,19 +142,11 @@ std::string FixtureFailureText(std::exception_ptr const& failure) {
 	catch (vl::Exception const& exception) {
 		return Narrow(exception.Message());
 	}
+	catch (agi::Exception const& exception) {
+		return exception.GetMessage();
+	}
 	catch (...) {
 		return FailureText(failure);
-	}
-}
-std::string BackupFailureText(std::exception_ptr const& failure) {
-	try {
-		std::rethrow_exception(failure);
-	}
-	catch (agi::Exception const& error) {
-		return error.GetMessage();
-	}
-	catch (...) {
-		return FixtureFailureText(failure);
 	}
 }
 #ifdef WITH_FFMS2
@@ -192,7 +185,15 @@ std::string ObserveFFMSIndex(agi::fs::path const& path) {
 	return result.str();
 }
 #endif
+generated::ColorSwatchButton* FindSwatch(GuiControl* control) {
+	return dynamic_cast<generated::ColorSwatchButton*>(control->GetParent());
+}
+
 std::string ControlValue(GuiControl *control) {
+	if (auto* swatch = FindSwatch(control)) {
+		auto const color = swatch->GetSwatchColor();
+		return agi::Color(color.r, color.g, color.b).GetHexFormatted();
+	}
 	if (auto *choice = dynamic_cast<GuiComboBoxListControl *>(control))
 		return std::to_string(choice->GetSelectedIndex());
 	if (auto *check = dynamic_cast<GuiSelectableButton *>(control))
@@ -499,7 +500,7 @@ class Fixture final : public INativeControllerListener {
 	std::string editor_colors_live_baseline;
 	std::size_t editor_colors_preview_index = 0;
 	bool editor_colors_preview_scrolling = false;
-	bool editor_colors_capturing = false;
+	bool editor_colors_advancing = false;
 	json::Array editor_colors_preview_observations;
 	std::string editor_colors_last_entry;
 	int editor_colors_command_dispatches = 0;
@@ -1348,7 +1349,12 @@ class Fixture final : public INativeControllerListener {
 		output << '}';
 	}
 	std::string PreviewName(std::size_t index) {
-		if (std::string_view(PreferencesPlaceholderFields()[index].option_key) == "Colour/Subtitle/Syntax/Underline/Drawing Endpoint")
+		auto const key = std::string_view(PreferencesPlaceholderFields()[index].option_key);
+		if (key == "Subtitle/Highlight/Syntax")
+			return "syntaxHighlighting";
+		if (key == "Subtitle/Highlight/Color Swatches")
+			return "colorSwatches";
+		if (key == "Colour/Subtitle/Syntax/Underline/Drawing Endpoint")
 			return "drawingEndpointUnderline";
 		auto const control_index = index < 63 ? index : index + 1;
 		auto const field = control_index < 115 ? control_index : control_index < 163 ? control_index + 2
@@ -3547,8 +3553,9 @@ class Fixture final : public INativeControllerListener {
 	bool EditorThemePreviewReady(EditorThemePalette const& expected) {
 		for (std::size_t index = 0; index < editor_theme_previews.size(); ++index) {
 			auto const name = "previewValue" + std::to_string(editor_theme_previews[index]);
-			Require(Narrow(preferences->GetControl(name)->GetText()) == expected[index].GetHexFormatted() + " / A:" + std::to_string(expected[index].a),
-					"Actual bound editor color preview differs from its independent RGB and alpha literal");
+			auto* control = preferences->GetControl(name);
+			Require(FindSwatch(control) && control->GetEnabled() && ControlValue(control) == expected[index].GetHexFormatted(),
+					"Actual editor color swatch differs from its independent RGB literal");
 		}
 		if (editor_colors_preview_index == editor_theme_previews.size())
 			return true;
@@ -3563,7 +3570,7 @@ class Fixture final : public INativeControllerListener {
 		json::Object preview;
 		preview["key"] = EditorThemeKey(editor_colors_preview_index);
 		preview["control"] = name;
-		preview["value"] = Narrow(preferences->GetControl(name)->GetText());
+		preview["value"] = ControlValue(preferences->GetControl(name));
 		json::Array bounds;
 		for (auto const coordinate : {rect.x1, rect.y1, rect.x2, rect.y2})
 			bounds.emplace_back(static_cast<int64_t>(coordinate));
@@ -3609,20 +3616,16 @@ class Fixture final : public INativeControllerListener {
 		EditorThemeAssertState(committed);
 		auto const palette = ReadPreferencesOptions().editor_colors;
 		auto snapshot = EditorThemeLivePalette(palette);
-		{
-			editor_colors_capturing = true;
-			auto reset = agi::make_scope_exit([this] { editor_colors_capturing = false; });
-			auto const prefix = "editor-colors-" + std::to_string(editor_colors_cycle) + "-" + stage;
-			auto const owner_image = prefix + "-owner.bmp";
-			CaptureWindow(owner, owner_image);
-			snapshot["owner_image"] = owner_image;
-			if (preferences->IsOpen() && editor_colors_window->GetOpening()) {
-				auto const preferences_image = prefix + "-preferences.bmp";
-				CaptureWindow(*editor_colors_window, preferences_image);
-				snapshot["preferences_image"] = preferences_image;
-			}
-			Require(std::chrono::steady_clock::now() < editor_colors_deadline, "Editor theme capture exceeded its non-resetting total scenario deadline");
+		auto const prefix = "editor-colors-" + std::to_string(editor_colors_cycle) + "-" + stage;
+		auto const owner_image = prefix + "-owner.bmp";
+		CaptureWindow(owner, owner_image);
+		snapshot["owner_image"] = owner_image;
+		if (preferences->IsOpen() && editor_colors_window->GetOpening()) {
+			auto const preferences_image = prefix + "-preferences.bmp";
+			CaptureWindow(*editor_colors_window, preferences_image);
+			snapshot["preferences_image"] = preferences_image;
 		}
+		Require(std::chrono::steady_clock::now() < editor_colors_deadline, "Editor theme capture exceeded its non-resetting total scenario deadline");
 		EditorThemeAssertState(committed);
 		snapshot["stage"] = stage;
 		snapshot["cycle"] = int64_t{editor_colors_cycle};
@@ -3715,10 +3718,11 @@ class Fixture final : public INativeControllerListener {
 	}
 
 	void EditorThemeRestoreStagesCancelApplyAndReopen() {
-		if (editor_colors_step == 5 || editor_colors_step == 7)
+		if (editor_colors_step == 5)
+			return;
+		if (!EditorThemeOwnerReady(std::chrono::seconds(45)))
 			return;
 		if (editor_colors_step == 0) {
-			editor_colors_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
 			std::ifstream("editor-colors-phase.txt") >> editor_colors_phase;
 			std::ifstream("editor-colors-palette.txt") >> editor_colors_palette;
 			Require(editor_colors_phase == "cancel" || editor_colors_phase == "apply" || editor_colors_phase == "ok" || editor_colors_phase == "restart", "Editor theme self-check requires an explicit lifecycle phase");
@@ -3765,14 +3769,12 @@ class Fixture final : public INativeControllerListener {
 			editor_colors_live_baseline = EditorThemeCanonical(EditorThemeLivePalette(expected));
 			editor_colors_step = 6;
 		}
-		Require(std::chrono::steady_clock::now() < editor_colors_deadline, "Editor theme self-check exceeded its non-resetting total deadline");
 		editor_colors_owner_check();
 		if (editor_colors_step == 6) {
 			auto const ready = EditorThemeEntryDiagnostic("waiting-for-entry");
 			Require(error.empty(), error.c_str());
 			if (!ready)
 				return;
-			editor_colors_step = 7;
 			++editor_colors_command_dispatches;
 			EditorThemeEntryDiagnostic("before-command");
 			editor->ExecuteCommand("app/options");
@@ -3943,12 +3945,23 @@ class Fixture final : public INativeControllerListener {
 		return result;
 	}
 
+	bool EditorThemeOwnerReady(std::chrono::seconds timeout) {
+		auto const now = std::chrono::steady_clock::now();
+		if (editor_colors_deadline == std::chrono::steady_clock::time_point{})
+			editor_colors_deadline = now + timeout;
+		Require(now < editor_colors_deadline, "Editor appearance self-check exceeded its total deadline");
+		Require(error.empty(), error.c_str());
+		// Startup Automation runs a nested message loop while loading scripts for the current document.
+		return workspace->IsAutomationInitialized();
+	}
+
 	void DrawingEndpointUnderlineTransactions() {
 		constexpr auto key = "Colour/Subtitle/Syntax/Underline/Drawing Endpoint";
-		if (editor_colors_step == 5 || editor_colors_step == 7)
+		if (editor_colors_step == 5)
+			return;
+		if (!EditorThemeOwnerReady(std::chrono::seconds(180)))
 			return;
 		if (editor_colors_step == 0) {
-			editor_colors_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
 			OPT_SET(key)->SetBool(true);
 			auto const enabled = ReadPreferencesOptions();
 			OPT_SET(key)->SetBool(false);
@@ -3982,7 +3995,6 @@ class Fixture final : public INativeControllerListener {
 			};
 			editor_colors_step = 6;
 		}
-		Require(std::chrono::steady_clock::now() < editor_colors_deadline, "Endpoint Preferences exceeded its non-resetting 180-second deadline");
 		editor_colors_owner_check();
 		auto const accepted = endpoint_accepted;
 		auto expected_config = EditorThemeClone(editor_colors_config);
@@ -4027,7 +4039,6 @@ class Fixture final : public INativeControllerListener {
 			auto const command = editor->QueryCommand("app/options");
 			if (!owner.GetOpening() || !owner.GetNativeWindow()->IsVisible() || !owner.GetEnabled() || owner.GetBlockedByModalWindow() || !command.enabled)
 				return;
-			editor_colors_step = 7;
 			editor->ExecuteCommand("app/options");
 			preferences = editor->GetPreferencesDialog();
 			Require(preferences && preferences->IsOpen(), "Endpoint Preferences command did not open its real dialog");
@@ -4137,8 +4148,11 @@ class Fixture final : public INativeControllerListener {
 
 	public:
 	void GlobalTimer() override {
-		if (!running || editor_colors_capturing)
+		if (!running || editor_colors_advancing)
 			return;
+		// Document adoption, modal commands and captures can pump the native timer before this step finishes.
+		editor_colors_advancing = endpoint_underline_mode || editor_colors_mode;
+		auto finish_step = agi::make_scope_exit([this] { editor_colors_advancing = false; });
 		try {
 			if (endpoint_underline_mode)
 				DrawingEndpointUnderlineTransactions();
@@ -4151,7 +4165,8 @@ class Fixture final : public INativeControllerListener {
 			error = FixtureFailureText(std::current_exception());
 			std::ofstream("fixture-result.txt") << "STATUS failed\n"
 												<< error;
-			if (endpoint_underline_mode || editor_colors_mode) {
+			if (editor_colors_advancing) {
+				running = false;
 				auto result = endpoint_underline_mode ? EndpointPreferencesResult("failed") : EditorThemeResult("failed");
 				result["detail"] = error;
 				EditorThemeArtifact(endpoint_underline_mode ? "endpoint-preferences-result.json" : "editor-colors-selfcheck-result.json", result);
@@ -4331,7 +4346,7 @@ class Fixture final : public INativeControllerListener {
 		});
 		workspace = std::make_unique<WorkspaceWindow>(owner, document, loader, CreateFileDialogService(owner, activation.GetLifetime()), CreateInteractionSink(owner, activation.GetLifetime()), [this](auto const& failure) {
 			if (std::filesystem::exists("srt-mode.txt")) {
-				auto const text = BackupFailureText(failure);
+				auto const text = FixtureFailureText(failure);
 				if (!std::filesystem::exists("srt-expected-parse-error.txt") || text.find("Parsing SRT: Expected timestamp pair at line 2") == std::string::npos)
 					error = text;
 				else {
@@ -4340,7 +4355,7 @@ class Fixture final : public INativeControllerListener {
 				}
 			}
 			else if (std::filesystem::exists("backup-mode.txt")) {
-				auto const text = BackupFailureText(failure);
+				auto const text = FixtureFailureText(failure);
 				std::ofstream("workspace-native-errors.jsonl", std::ios::app)
 					<< std::boolalpha << R"({"phase":"workspace-error","owner_enabled":)" << owner.GetEnabled()
 					<< R"(,"message":)" << Json(text) << "}\n";

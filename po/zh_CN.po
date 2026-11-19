@@ -12469,6 +12469,24 @@ msgstr "Discord"
 msgid "Editing UI not ported; cannot change here"
 msgstr "编辑界面尚未移植；无法在此更改"
 
+msgid "GacUI uses its own subtitle edit box."
+msgstr "GacUI 使用自己的字幕编辑框。"
+
+msgid "The GacUI subtitle edit box does not render these character markers."
+msgstr "GacUI 字幕编辑框不显示这些字符标记。"
+
+msgid "GacUI audio does not draw syllable boundary markers."
+msgstr "GacUI 音频显示不绘制音节边界标记。"
+
+msgid "Dictionary settings require the Hunspell spell-checking provider."
+msgstr "字典设置需要 Hunspell 拼写检查提供器。"
+
+msgid "Error Foreground"
+msgstr "错误前景色"
+
+msgid "Changing the spectrum scheme requires the current audio window to use Skia."
+msgstr "更改频谱配色方案需要当前音频窗口使用 Skia。"
+
 #: ../src/ui/gacui/resources/preferences.xml:22
 msgid "Show or hide the main toolbar"
 msgstr "显示或隐藏主工具栏"

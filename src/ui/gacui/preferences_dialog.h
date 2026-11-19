@@ -29,14 +29,11 @@ class ColorPickerDialog;
 class KeyboardShortcuts;
 class PreferencesDialog {
 	bool const uses_skia_audio;
+	class AppearanceDraft;
+	vl::Ptr<AppearanceDraft> appearance;
 	std::unique_ptr<vl::presentation::controls::GuiWindow> window;
 	std::unique_ptr<FontPickerDialog> font_picker;
 	std::unique_ptr<ColorPickerDialog> color_picker;
-	std::array<agi::Color, 4> audio_colors;
-	agi::Color audio_seconds_color;
-	std::array<agi::Color, 13> grid_colors;
-	std::array<agi::Color, 6> visual_colors;
-	std::array<agi::Color, 15> editor_colors;
 	std::vector<std::pair<std::string, std::string>> audio_scheme_choices;
 	std::vector<vl::WString> default_style_catalog_choices;
 	std::shared_ptr<agi::NotificationSink> notifications;
@@ -179,9 +176,6 @@ class PreferencesDialog {
 	struct PreferencesDraft {
 		PreferencesOptions options;
 		std::vector<DraftIssue> issues;
-		bool font_size_valid = false;
-		bool grid_font_size_valid = false;
-		[[nodiscard]] bool IsValid() const { return issues.empty(); }
 	};
 	PreferencesDraft draft;
 	bool CaptureInteger(PreferencesDraft& state, DraftPage page, DraftField field, generated::NumericSpinner& spinner, vl::WString const& raw, vl::WString caption, std::int64_t& value) const;
@@ -192,8 +186,6 @@ class PreferencesDialog {
 	void CaptureAudioDraft(PreferencesDraft& state) const;
 	void CaptureVideoDraft(PreferencesDraft& state) const;
 	void CaptureVisualToolsDraft(PreferencesDraft& state) const;
-	void CaptureInterfaceDraft(PreferencesDraft& state) const;
-	void CaptureColorsDraft(PreferencesDraft& state) const;
 	void CaptureCommandsBarDraft(PreferencesDraft& state) const;
 	void CaptureBackupDraft(PreferencesDraft& state) const;
 	void CaptureAutomationDraft(PreferencesDraft& state) const;
@@ -201,18 +193,12 @@ class PreferencesDialog {
 	void CaptureAdvancedVideoDraft(PreferencesDraft& state) const;
 	void Load();
 	void Refresh();
+	void PublishDraft();
 	void Apply(bool close);
 	void PickFont(bool grid);
-	void PickAudioColor(std::size_t slot);
-	void PickAudioSecondsColor();
-	void PickGridColor(std::size_t slot);
-	void PickVisualColor(std::size_t slot);
-	void RefreshAudioColorSwatches();
-	void RefreshGridColorSwatches();
-	void RefreshVisualColorSwatches();
+	void PickColor(agi::Color& pending);
 	void PickDirectory(vl::presentation::controls::GuiSinglelineTextBox& text, std::string const& title);
 	void RestoreEditorThemeColors();
-	void RefreshEditorColorPreview();
 	void RestoreDefaults();
 	void Close();
 

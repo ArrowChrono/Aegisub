@@ -15,9 +15,10 @@
         <ref.Members><![CDATA[
           prop SwatchColor : Color = cast Color "#000000" {}
           func GetButton() : GuiButton* { return button; }
+          event SwatchClicked();
         ]]></ref.Members>
         <CustomControl ref.Name="self">
-          <Button ref.Name="button" Text-bind="self.Text" Font-bind="self.Font">
+          <Button ref.Name="button" ev.Clicked-eval="self.SwatchClicked();" Text-bind="self.Text" Font-bind="self.Font">
             <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
             <att.ContainerComposition-set>
               <SolidBackground Color-bind="self.SwatchColor" />

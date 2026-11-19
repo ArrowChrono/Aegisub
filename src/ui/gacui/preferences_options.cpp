@@ -7,6 +7,7 @@
 #include <libaegisub/cajun/writer.h>
 
 #include <sstream>
+#include <string_view>
 
 namespace aegisub::gacui {
 namespace {
@@ -45,6 +46,12 @@ constexpr std::array<char const *, 15> editor_color_options{
 	"Colour/Subtitle/Syntax/Line Break",
 	"Colour/Subtitle/Syntax/Karaoke Template",
 	"Colour/Subtitle/Syntax/Karaoke Variable"};
+std::string EditorBoldKey(std::string_view color_key) {
+	constexpr std::string_view syntax = "Colour/Subtitle/Syntax/";
+	if (!color_key.starts_with(syntax) || color_key.starts_with("Colour/Subtitle/Syntax/Background/"))
+		return {};
+	return std::string(syntax) + "Bold/" + std::string(color_key.substr(syntax.size()));
+}
 constexpr std::array<char const *, 4> audio_playback_options{
 	audio_playback_section::BeforeOption, audio_playback_section::AfterOption,
 	audio_playback_section::BeginOption, audio_playback_section::EndOption};
@@ -91,6 +98,9 @@ std::string GacColorDefaultsConfig() {
 	auto const& editor_colors = DarkEditorColors();
 	for (std::size_t index = 0; index < editor_colors.size(); ++index)
 		defaults[editor_color_options[index]] = editor_colors[index].GetRgbFormatted();
+	defaults[audio_color_options[1]] = DarkPalette().audio_boundary_start.GetRgbFormatted();
+	defaults[audio_color_options[2]] = DarkPalette().audio_boundary_end.GetRgbFormatted();
+	defaults["Colour/Style Editor/Background/Preview"] = DarkPalette().style_preview_background.GetRgbFormatted();
 	std::ostringstream stream;
 	agi::JsonWriter::Write(defaults, stream);
 	return stream.str();
@@ -174,6 +184,8 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.screenshot_path = OPT_GET("Path/Screenshot")->GetString();
 	result.dictionary_path = OPT_GET("Path/Dictionary")->GetString();
 	result.call_tips = OPT_GET("App/Call Tips")->GetBool();
+	result.syntax_highlighting = OPT_GET("Subtitle/Highlight/Syntax")->GetBool();
+	result.color_swatches = OPT_GET("Subtitle/Highlight/Color Swatches")->GetBool();
 	result.color_swatches_click_to_edit = OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool();
 	result.font_face = OPT_GET("Subtitle/Edit Box/Font Face")->GetString();
 	result.font_size = OPT_GET("Subtitle/Edit Box/Font Size")->GetInt();
@@ -191,8 +203,12 @@ PreferencesOptions ReadPreferencesOptions() {
 	result.grid_frame_highlight = OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
 	for (std::size_t index = 0; index < grid_color_options.size(); ++index)
 		result.grid_colors[index] = OPT_GET(grid_color_options[index])->GetColor();
-	for (std::size_t index = 0; index < editor_color_options.size(); ++index)
-		result.editor_colors[index] = OPT_GET(editor_color_options[index])->GetColor();
+	for (std::size_t index = 0; index < editor_color_options.size(); ++index) {
+		auto const* key = editor_color_options[index];
+		result.editor_colors[index] = OPT_GET(key)->GetColor();
+		if (auto bold_key = EditorBoldKey(key); !bold_key.empty())
+			result.editor_bold[index] = OPT_GET(bold_key)->GetBool();
+	}
 	result.drawing_endpoint_underline = OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool();
 	result.character_limit = OPT_GET("Subtitle/Character Limit")->GetInt();
 	result.cps_warning_threshold = OPT_GET("Subtitle/Character Counter/CPS Warning Threshold")->GetInt();
@@ -381,6 +397,8 @@ void ResetPreferencesOptions(bool uses_skia_audio) {
 #endif
 	OPT_SET("Tool/Translation Assistant/Skip Whitespace")->Reset();
 	OPT_SET("Subtitle/Time Edit/Insert Mode")->Reset();
+	OPT_SET("Subtitle/Highlight/Syntax")->Reset();
+	OPT_SET("Subtitle/Highlight/Color Swatches")->Reset();
 	OPT_SET("Subtitle/Highlight/Color Swatches Click to Edit")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
 	OPT_SET("Video/Open Audio")->Reset();
@@ -388,8 +406,11 @@ void ResetPreferencesOptions(bool uses_skia_audio) {
 		OPT_SET(option)->Reset();
 	for (auto const *option : grid_color_options)
 		OPT_SET(option)->Reset();
-	for (auto const *option : editor_color_options)
+	for (auto const* option : editor_color_options) {
 		OPT_SET(option)->Reset();
+		if (auto bold_key = EditorBoldKey(option); !bold_key.empty())
+			OPT_SET(bold_key)->Reset();
+	}
 	OPT_SET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->Reset();
 	for (auto const *option : audio_color_options)
 		OPT_SET(option)->Reset();
@@ -607,6 +628,10 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 #endif
 	if (OPT_GET("App/Call Tips")->GetBool() != options.call_tips)
 		OPT_SET("App/Call Tips")->SetBool(options.call_tips);
+	if (OPT_GET("Subtitle/Highlight/Syntax")->GetBool() != options.syntax_highlighting)
+		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(options.syntax_highlighting);
+	if (OPT_GET("Subtitle/Highlight/Color Swatches")->GetBool() != options.color_swatches)
+		OPT_SET("Subtitle/Highlight/Color Swatches")->SetBool(options.color_swatches);
 	if (OPT_GET("Subtitle/Highlight/Color Swatches Click to Edit")->GetBool() != options.color_swatches_click_to_edit)
 		OPT_SET("Subtitle/Highlight/Color Swatches Click to Edit")->SetBool(options.color_swatches_click_to_edit);
 	if (OPT_GET("Subtitle/Edit Box/Font Face")->GetString() != options.font_face)
@@ -638,9 +663,13 @@ void WritePreferencesOptions(PreferencesOptions const& options) {
 	for (std::size_t index = 0; index < grid_color_options.size(); ++index)
 		if (OPT_GET(grid_color_options[index])->GetColor() != options.grid_colors[index])
 			OPT_SET(grid_color_options[index])->SetColor(options.grid_colors[index]);
-	for (std::size_t index = 0; index < editor_color_options.size(); ++index)
-		if (OPT_GET(editor_color_options[index])->GetColor() != options.editor_colors[index])
-			OPT_SET(editor_color_options[index])->SetColor(options.editor_colors[index]);
+	for (std::size_t index = 0; index < editor_color_options.size(); ++index) {
+		auto const* key = editor_color_options[index];
+		if (OPT_GET(key)->GetColor() != options.editor_colors[index])
+			OPT_SET(key)->SetColor(options.editor_colors[index]);
+		if (auto bold_key = EditorBoldKey(key); !bold_key.empty() && OPT_GET(bold_key)->GetBool() != options.editor_bold[index])
+			OPT_SET(bold_key)->SetBool(options.editor_bold[index]);
+	}
 	if (OPT_GET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->GetBool() != options.drawing_endpoint_underline)
 		OPT_SET("Colour/Subtitle/Syntax/Underline/Drawing Endpoint")->SetBool(options.drawing_endpoint_underline);
 	if (OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool() != options.grid_frame_highlight)

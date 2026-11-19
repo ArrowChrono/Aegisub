@@ -13,6 +13,7 @@ namespace aegisub::gacui {
 namespace {
 constexpr int maximum_decimal_places = std::numeric_limits<double>::digits - std::numeric_limits<double>::min_exponent;
 constexpr size_t format_buffer_size = 1 + std::numeric_limits<double>::max_exponent10 + 1 + 1 + maximum_decimal_places;
+}
 
 vl::Nullable<double> ParseNumericText(vl::WString const& text, vl::vint decimal_places) {
 	if (decimal_places < 0 || decimal_places > maximum_decimal_places || text.Length() == 0)
@@ -53,6 +54,7 @@ vl::Nullable<double> ParseNumericText(vl::WString const& text, vl::vint decimal_
 	return vl::Nullable<double>(value);
 }
 
+namespace {
 vl::WString FormatNumericValue(double value, vl::vint decimal_places) {
 	if (decimal_places < 0 || decimal_places > maximum_decimal_places || !std::isfinite(value))
 		return {};

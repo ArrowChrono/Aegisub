@@ -9,8 +9,123 @@
     </Folder>
   </Folder>
   <Folder name="Dialogs">
+    <Script name="PreferencesAppearanceModel">
+      <Workflow><![CDATA[
+        module preferencesappearance;
+        using presentation::*;
+
+        namespace aegisub
+        {
+          namespace gacui
+          {
+            namespace generated
+            {
+              enum PreferencesFlag
+              {
+                CallTips = 0,
+                SyntaxHighlighting = 1,
+                ColorSwatches = 2,
+                ColorSwatchesClickToEdit = 3,
+                DrawingEndpointUnderline = 4,
+                TimeEditOverwrite = 5,
+                GridFocusOnClick = 6,
+                GridFrameHighlight = 7,
+                ShowDecimalCps = 8,
+                TranslationSkipWhitespace = 9,
+                IgnoreWhitespace = 10,
+                IgnorePunctuation = 11,
+              }
+
+              enum PreferencesText
+              {
+                FontFace = 0,
+                GridFontFace = 1,
+                DictionaryPath = 2,
+                GridOverrideReplacement = 3,
+              }
+
+              enum PreferencesNumber
+              {
+                FontSize = 0,
+                GridFontSize = 1,
+                EditorPreferredHeight = 2,
+                MarginSpinStep = 3,
+                CharacterLimit = 4,
+                CpsWarningThreshold = 5,
+                CpsErrorThreshold = 6,
+                VisualShadedAlpha = 7,
+              }
+
+              enum PreferencesColor
+              {
+                AudioPlayCursor = 0,
+                AudioBoundaryStart = 1,
+                AudioBoundaryEnd = 2,
+                AudioBoundaryInactive = 3,
+                AudioSeconds = 4,
+                EditorBackground = 5,
+                Normal = 6,
+                Comment = 7,
+                DrawingCommand = 8,
+                DrawingX = 9,
+                DrawingY = 10,
+                Brackets = 11,
+                Slashes = 12,
+                Tags = 13,
+                Parameters = 14,
+                Error = 15,
+                ErrorBackground = 16,
+                LineBreak = 17,
+                KaraokeTemplate = 18,
+                KaraokeVariable = 19,
+                GridStandard = 20,
+                GridBackground = 21,
+                GridSelection = 22,
+                GridSelectionBackground = 23,
+                GridCollision = 24,
+                GridInFrame = 25,
+                GridComment = 26,
+                GridSelectedComment = 27,
+                GridHeader = 28,
+                GridLeftColumn = 29,
+                GridActiveBorder = 30,
+                GridLines = 31,
+                GridCpsError = 32,
+                VisualLinesPrimary = 33,
+                VisualLinesSecondary = 34,
+                VisualHighlightPrimary = 35,
+                VisualHighlightSecondary = 36,
+                VisualInvalidLine = 37,
+                VisualInvalidHandle = 38,
+              }
+
+              interface IPreferencesAppearance
+              {
+                event FieldsChanged();
+                event PaletteChanged();
+                func GetFlag(field : PreferencesFlag) : bool;
+                func SetFlag(field : PreferencesFlag, value : bool) : void;
+                func GetText(field : PreferencesText) : string;
+                func SetText(field : PreferencesText, value : string) : void;
+                func GetNumberText(field : PreferencesNumber) : string;
+                func SetNumberText(field : PreferencesNumber, value : string) : void;
+                func NumberValid(field : PreferencesNumber) : bool;
+                func Minimum(field : PreferencesNumber) : double;
+                func Maximum(field : PreferencesNumber) : double;
+                func DecimalPlaces(field : PreferencesNumber) : int;
+                func GetColor(field : PreferencesColor) : Color;
+                func PickColor(field : PreferencesColor) : void;
+                func GetBold(field : PreferencesColor) : bool;
+                func SetBold(field : PreferencesColor, value : bool) : void;
+              }
+            }
+          }
+        }
+      ]]></Workflow>
+    </Script>
     <Instance name="PreferencesResource">
       <Instance xmlns:common="aegisub::gacui::generated::*" ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::PreferencesWindow">
+        <ref.Parameter Name="Appearance" Class="aegisub::gacui::generated::IPreferencesAppearance"/>
         <ref.Members><![CDATA[
 static func DefaultLocalize(text : string) : string { return text; }
 var localize : func(string):string = DefaultLocalize;
@@ -23,43 +138,19 @@ prop SelectedPage : int = 0 {}
 event DraftChanged();
 prop ValidationText : string = "" {}
 prop Valid : bool = true {}
-prop FontSizeValid : bool = true {}
-prop GridFontSizeValid : bool = true {}
 prop Changed : bool = false {}
 prop Localized : bool = false {}
 prop Contains : bool = false {}
 prop Expand : bool = false {}
 prop Compact : bool = false {}
-prop IgnoreWhitespace : bool = false {}
-prop IgnorePunctuation : bool = false {}
-prop CharacterLimit : string = "" {}
-prop CpsWarningThreshold : string = "" {}
-prop CpsErrorThreshold : string = "" {}
-prop ShowDecimalCps : bool = false {}
-prop CallTips : bool = true {}
-prop ColorSwatchesClickToEdit : bool = false {}
-prop DrawingEndpointUnderline : bool = true {}
-prop FontFace : string = "" {}
-prop DictionaryPath : string = "" {}
 prop DictionaryAvailable : bool = false {}
-prop FontSize : string = "" {}
-prop GridFontFace : string = "" {}
-prop GridFontSize : string = "" {}
-prop GridOverrideReplacement : string = "" {}
-prop GridFocusOnClick : bool = true {}
-prop GridFrameHighlight : bool = true {}
-prop TimeEditOverwrite : bool = true {}
-prop TranslationSkipWhitespace : bool = true {}
 prop LinkedFilePolicy : int = 2 {}
 prop VideoOpenAudio : bool = true {}
 prop FindHistory : string = "" {}
 prop MruLimit : string = "" {}
 prop UndoLevels : string = "" {}
-prop EditorPreferredHeight : string = "" {}
-prop MarginSpinStep : string = "" {}
 prop FastJumpStep : string = "" {}
 prop VisualAutohide : bool = false {}
-prop VisualShadedAlpha : string = "" {}
 prop VisualCoordinateFontSize : string = "" {}
 prop VisualRotateStep : string = "" {}
 prop VisualRotateLargeStep : string = "" {}
@@ -178,13 +269,16 @@ prop DefaultStyleMicroDvdIndex : int = -1 {}
 prop DefaultStyleSrtIndex : int = -1 {}
 prop DefaultStyleTtxtIndex : int = -1 {}
 prop DefaultStylePlainTextIndex : int = -1 {}
-prop AudioSpectrumSchemeIndex : int = -1 {}
-prop AudioWaveformSchemeIndex : int = -1 {}
 prop CommandButtonsEnabled : bool = false {}
 prop SpectrumMonoMixAvailable : bool = false {}
 prop SpectrumFreqCurveAvailable : bool = false {}
 
 prop PreviewValues : string[] = {} {}
+var appearancePreview : (func (string) : string) = func(key : string) : string { return ""; };
+func GetAppearancePreview() : (func (string) : string) { return appearancePreview; }
+func SetAppearancePreview(value : (func (string) : string)) : void { appearancePreview = value; AppearancePreviewChanged(); }
+event AppearancePreviewChanged();
+prop AppearancePreview : (func (string) : string) {GetAppearancePreview, SetAppearancePreview : AppearancePreviewChanged}
 ]]></ref.Members>
         <ref.Ctor><![CDATA[pages.SetSelected(0, true);]]></ref.Ctor>
         <Window ref.Name="self" Text-bind='self.Localize("Preferences")' Font="size:12" MaximizedBox="false" MinimizedBox="false" SizeBox="true" ClientSize="x:520 y:720">
@@ -1513,12 +1607,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel078" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Use styled edit box")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("GacUI uses its own subtitle edit box.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue078" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 77 ? self.PreviewValues[77] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue078" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Use STC")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1528,8 +1622,8 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel079" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Enable call tips")'/>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <CheckBox ref.Name="callTips" Selected-bind="self.CallTips">
-                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.CallTips != callTips.Selected) { self.CallTips = callTips.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        <CheckBox ref.Name="callTips" Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::CallTips) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::CallTips, callTips.Selected);</ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </CheckBox>
                                       </ez:Column>
@@ -1543,44 +1637,38 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <CheckBox ref.Name="timeEditOverwrite" Selected-bind="self.TimeEditOverwrite">
-                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.TimeEditOverwrite != timeEditOverwrite.Selected) { self.TimeEditOverwrite = timeEditOverwrite.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        <CheckBox ref.Name="timeEditOverwrite" Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::TimeEditOverwrite) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::TimeEditOverwrite, timeEditOverwrite.Selected);</ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel081" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Enable syntax highlighting")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel081" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Enable syntax highlighting")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue081" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 80 ? self.PreviewValues[80] : self.Localize(&quot;Unavailable&quot;)">
+                                        <CheckBox ref.Name="syntaxHighlighting" Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::SyntaxHighlighting) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::SyntaxHighlighting, syntaxHighlighting.Selected);</ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel082" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Show color swatches on color tags")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel082" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Show color swatches on color tags")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue082" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 81 ? self.PreviewValues[81] : self.Localize(&quot;Unavailable&quot;)">
+                                        <CheckBox ref.Name="colorSwatches" Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::ColorSwatches) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::ColorSwatches, colorSwatches.Selected);</ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellSpan="2">
-                                        <CheckBox ref.Name="colorSwatchesClickToEdit" Text-bind='self.Localize("Click color swatches to open color picker")' Selected-bind="self.ColorSwatchesClickToEdit">
-                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.ColorSwatchesClickToEdit != colorSwatchesClickToEdit.Selected) { self.ColorSwatchesClickToEdit = colorSwatchesClickToEdit.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        <CheckBox ref.Name="colorSwatchesClickToEdit" Enabled-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::ColorSwatches) on _.FieldsChanged)" Text-bind='self.Localize("Click color swatches to open color picker")' Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::ColorSwatchesClickToEdit) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::ColorSwatchesClickToEdit, colorSwatchesClickToEdit.Selected);</ev.SelectedChanged-eval>
                                         </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
@@ -1588,12 +1676,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel083" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Use DirectWrite for styled edit box (experimental)")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC)) &amp;&amp; (defined(__WXMSW__))")' />
+                                            <Label Text-bind='self.Localize("GacUI uses its own subtitle edit box.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue083" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 82 ? self.PreviewValues[82] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue083" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Use DirectWrite")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1602,13 +1690,13 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel084" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Dictionaries path")' Enabled-bind="self.DictionaryAvailable">
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("After Apply, new spell-checking sessions use this directory. An already open spell checker keeps its current dictionary and position.")' />
+                                            <Label Text-bind='self.DictionaryAvailable ? self.Localize("After Apply, new spell-checking sessions use this directory. An already open spell checker keeps its current dictionary and position.") : self.Localize("Dictionary settings require the Hunspell spell-checking provider.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue084" Enabled-bind="self.DictionaryAvailable" Text-bind="self.DictionaryPath">
-                                          <ev.TextChanged-eval><![CDATA[{ if (self.DictionaryPath != previewValue084.Text) { self.DictionaryPath = previewValue084.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                        <SinglelineTextBox ref.Name="previewValue084" Enabled-bind="self.DictionaryAvailable" Text-bind="Appearance.observe as _ (_.GetText(aegisub::gacui::generated::PreferencesText::DictionaryPath) on _.FieldsChanged)">
+                                          <ev.TextChanged-eval>Appearance.SetText(aegisub::gacui::generated::PreferencesText::DictionaryPath, previewValue084.Text);</ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1618,8 +1706,8 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel085" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Edit box height")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:NumericSpinner ref.Name="previewValue085" Text-bind="self.EditorPreferredHeight" Minimum="-1" Maximum="2000" DefaultValue="-1" StepValue="1">
-                                          <ev.TextChanged-eval><![CDATA[{ if (self.EditorPreferredHeight != previewValue085.Text) { self.EditorPreferredHeight = previewValue085.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                        <common:NumericSpinner ref.Name="previewValue085" Text-bind="Appearance.observe as _ (_.GetNumberText(aegisub::gacui::generated::PreferencesNumber::EditorPreferredHeight) on _.FieldsChanged)" Minimum-eval="Appearance.Minimum(aegisub::gacui::generated::PreferencesNumber::EditorPreferredHeight)" Maximum-eval="Appearance.Maximum(aegisub::gacui::generated::PreferencesNumber::EditorPreferredHeight)" DefaultValue="-1" StepValue="1" DecimalPlaces-eval="Appearance.DecimalPlaces(aegisub::gacui::generated::PreferencesNumber::EditorPreferredHeight)">
+                                          <ev.TextChanged-eval>Appearance.SetNumberText(aegisub::gacui::generated::PreferencesNumber::EditorPreferredHeight, previewValue085.Text);</ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" />
                                         </common:NumericSpinner>
                                       </ez:Column>
@@ -1630,8 +1718,8 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:NumericSpinner ref.Name="marginSpinStep" Text-bind="self.MarginSpinStep" Minimum="1" Maximum="10000" DefaultValue="1" StepValue="1">
-                                          <ev.TextChanged-eval><![CDATA[{ if (self.MarginSpinStep != marginSpinStep.Text) { self.MarginSpinStep = marginSpinStep.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                        <common:NumericSpinner ref.Name="marginSpinStep" Text-bind="Appearance.observe as _ (_.GetNumberText(aegisub::gacui::generated::PreferencesNumber::MarginSpinStep) on _.FieldsChanged)" Minimum-eval="Appearance.Minimum(aegisub::gacui::generated::PreferencesNumber::MarginSpinStep)" Maximum-eval="Appearance.Maximum(aegisub::gacui::generated::PreferencesNumber::MarginSpinStep)" DefaultValue="1" StepValue="1" DecimalPlaces-eval="Appearance.DecimalPlaces(aegisub::gacui::generated::PreferencesNumber::MarginSpinStep)">
+                                          <ev.TextChanged-eval>Appearance.SetNumberText(aegisub::gacui::generated::PreferencesNumber::MarginSpinStep, marginSpinStep.Text);</ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:NumericSpinner>
                                       </ez:Column>
@@ -1644,13 +1732,13 @@ prop PreviewValues : string[] = {} {}
                                               <Label Text-bind='self.Localize("Font Face")' />
                                             </ez:Column>
                                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                                              <SinglelineTextBox ref.Name="fontFace" Text-bind="self.FontFace">
-                                                <ev.TextChanged-eval><![CDATA[{ if (self.FontFace != fontFace.Text) { self.FontFace = fontFace.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                              <SinglelineTextBox ref.Name="fontFace" Text-bind="Appearance.observe as _ (_.GetText(aegisub::gacui::generated::PreferencesText::FontFace) on _.FieldsChanged)">
+                                                <ev.TextChanged-eval>Appearance.SetText(aegisub::gacui::generated::PreferencesText::FontFace, fontFace.Text);</ev.TextChanged-eval>
                                                 <att.BoundsComposition-set PreferredMinSize="x:160 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                               </SinglelineTextBox>
                                             </ez:Column>
                                             <ez:Column CellOption="composeType:MinSize">
-                                              <Button ref.Name="chooseFont" Text-bind='self.Localize("Choose...")' Enabled-bind="self.FontSizeValid">
+                                              <Button ref.Name="chooseFont" Text-bind='self.Localize("Choose...")' Enabled-bind="Appearance.observe as _ (_.NumberValid(aegisub::gacui::generated::PreferencesNumber::FontSize) on _.FieldsChanged)">
                                                 <att.BoundsComposition-set PreferredMinSize="x:80 y:28" />
                                               </Button>
                                             </ez:Column>
@@ -1666,8 +1754,8 @@ prop PreviewValues : string[] = {} {}
                                               <Label Text-bind='self.Localize("Font Size")' />
                                             </ez:Column>
                                             <ez:Column CellOption="composeType:MinSize">
-                                              <common:NumericSpinner ref.Name="fontSize" Text-bind="self.FontSize" Minimum="1" Maximum="10000" DefaultValue="10" StepValue="1">
-                                                <ev.TextChanged-eval><![CDATA[{ if (self.FontSize != fontSize.Text) { self.FontSize = fontSize.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                              <common:NumericSpinner ref.Name="fontSize" Text-bind="Appearance.observe as _ (_.GetNumberText(aegisub::gacui::generated::PreferencesNumber::FontSize) on _.FieldsChanged)" Minimum-eval="Appearance.Minimum(aegisub::gacui::generated::PreferencesNumber::FontSize)" Maximum-eval="Appearance.Maximum(aegisub::gacui::generated::PreferencesNumber::FontSize)" DefaultValue="10" StepValue="1" DecimalPlaces-eval="Appearance.DecimalPlaces(aegisub::gacui::generated::PreferencesNumber::FontSize)">
+                                                <ev.TextChanged-eval>Appearance.SetNumberText(aegisub::gacui::generated::PreferencesNumber::FontSize, fontSize.Text);</ev.TextChanged-eval>
                                                 <att.BoundsComposition-set PreferredMinSize="x:108 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                               </common:NumericSpinner>
                                             </ez:Column>
@@ -1689,12 +1777,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel087" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Show normal spaces")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue087" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 86 ? self.PreviewValues[86] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue087" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Show/Space")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1703,12 +1791,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel088" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Show ideographic spaces")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue088" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 87 ? self.PreviewValues[87] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue088" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Show/Ideographic Space")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1717,12 +1805,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel089" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Show no-break and other Unicode spaces")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue089" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 88 ? self.PreviewValues[88] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue089" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Show/Unicode Whitespace")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1731,12 +1819,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel090" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Show CR/LF")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue090" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 89 ? self.PreviewValues[89] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue090" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Show/Line Endings")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1745,12 +1833,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel091" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Show control characters")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue091" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 90 ? self.PreviewValues[90] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue091" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Show/Control Characters")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1759,12 +1847,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel092" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Show Unicode invisible characters")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue092" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 91 ? self.PreviewValues[91] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue092" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Show/Invisible Characters")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1782,12 +1870,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel093" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Enable character error highlights")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue093" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 92 ? self.PreviewValues[92] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue093" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Enabled")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1796,12 +1884,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel094" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark normal spaces as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue094" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 93 ? self.PreviewValues[93] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue094" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Space")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1810,12 +1898,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel095" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark ideographic spaces as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue095" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 94 ? self.PreviewValues[94] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue095" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Ideographic Space")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1824,12 +1912,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel096" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark no-break spaces as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue096" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 95 ? self.PreviewValues[95] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue096" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/No-Break Space")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1838,12 +1926,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel097" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark other Unicode whitespace as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue097" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 96 ? self.PreviewValues[96] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue097" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Other Unicode Whitespace")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1852,12 +1940,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel098" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark CR/LF as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue098" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 97 ? self.PreviewValues[97] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue098" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Line Endings")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1866,12 +1954,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel099" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark TAB as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue099" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 98 ? self.PreviewValues[98] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue099" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Tab")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1880,12 +1968,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel100" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark other control characters as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue100" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 99 ? self.PreviewValues[99] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue100" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Other Control Characters")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1894,12 +1982,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel101" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark bidi control characters as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue101" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 100 ? self.PreviewValues[100] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue101" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Bidi Controls")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1908,12 +1996,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel102" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark join control characters as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue102" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 101 ? self.PreviewValues[101] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue102" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Join Controls")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1922,12 +2010,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel103" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Mark other invisible characters as errors")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue103" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 102 ? self.PreviewValues[102] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue103" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Other Invisible Characters")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1936,12 +2024,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel104" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Join control context policy")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue104" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 103 ? self.PreviewValues[103] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue104" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Join Control Context Policy")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1950,12 +2038,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel105" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Variation selector context policy")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue105" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 104 ? self.PreviewValues[104] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue105" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Edit Box/Character Markers/Error/Variation Selector Context Policy")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -1975,8 +2063,8 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:NumericSpinner ref.Name="characterLimit" Text-bind="self.CharacterLimit" Minimum="0" Maximum="1000" DefaultValue="40" StepValue="1">
-                                          <ev.TextChanged-eval><![CDATA[{ if (self.CharacterLimit != characterLimit.Text) { self.CharacterLimit = characterLimit.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                        <common:NumericSpinner ref.Name="characterLimit" Text-bind="Appearance.observe as _ (_.GetNumberText(aegisub::gacui::generated::PreferencesNumber::CharacterLimit) on _.FieldsChanged)" Minimum-eval="Appearance.Minimum(aegisub::gacui::generated::PreferencesNumber::CharacterLimit)" Maximum-eval="Appearance.Maximum(aegisub::gacui::generated::PreferencesNumber::CharacterLimit)" DefaultValue="40" StepValue="1" DecimalPlaces-eval="Appearance.DecimalPlaces(aegisub::gacui::generated::PreferencesNumber::CharacterLimit)">
+                                          <ev.TextChanged-eval>Appearance.SetNumberText(aegisub::gacui::generated::PreferencesNumber::CharacterLimit, characterLimit.Text);</ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:NumericSpinner>
                                       </ez:Column>
@@ -1987,8 +2075,8 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:NumericSpinner ref.Name="cpsWarningThreshold" Text-bind="self.CpsWarningThreshold" Minimum="0" Maximum="1000" DefaultValue="15" StepValue="1">
-                                          <ev.TextChanged-eval><![CDATA[{ if (self.CpsWarningThreshold != cpsWarningThreshold.Text) { self.CpsWarningThreshold = cpsWarningThreshold.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                        <common:NumericSpinner ref.Name="cpsWarningThreshold" Text-bind="Appearance.observe as _ (_.GetNumberText(aegisub::gacui::generated::PreferencesNumber::CpsWarningThreshold) on _.FieldsChanged)" Minimum-eval="Appearance.Minimum(aegisub::gacui::generated::PreferencesNumber::CpsWarningThreshold)" Maximum-eval="Appearance.Maximum(aegisub::gacui::generated::PreferencesNumber::CpsWarningThreshold)" DefaultValue="15" StepValue="1" DecimalPlaces-eval="Appearance.DecimalPlaces(aegisub::gacui::generated::PreferencesNumber::CpsWarningThreshold)">
+                                          <ev.TextChanged-eval>Appearance.SetNumberText(aegisub::gacui::generated::PreferencesNumber::CpsWarningThreshold, cpsWarningThreshold.Text);</ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:NumericSpinner>
                                       </ez:Column>
@@ -1999,8 +2087,8 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:NumericSpinner ref.Name="cpsErrorThreshold" Text-bind="self.CpsErrorThreshold" Minimum="0" Maximum="1000" DefaultValue="30" StepValue="1">
-                                          <ev.TextChanged-eval><![CDATA[{ if (self.CpsErrorThreshold != cpsErrorThreshold.Text) { self.CpsErrorThreshold = cpsErrorThreshold.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                        <common:NumericSpinner ref.Name="cpsErrorThreshold" Text-bind="Appearance.observe as _ (_.GetNumberText(aegisub::gacui::generated::PreferencesNumber::CpsErrorThreshold) on _.FieldsChanged)" Minimum-eval="Appearance.Minimum(aegisub::gacui::generated::PreferencesNumber::CpsErrorThreshold)" Maximum-eval="Appearance.Maximum(aegisub::gacui::generated::PreferencesNumber::CpsErrorThreshold)" DefaultValue="30" StepValue="1" DecimalPlaces-eval="Appearance.DecimalPlaces(aegisub::gacui::generated::PreferencesNumber::CpsErrorThreshold)">
+                                          <ev.TextChanged-eval>Appearance.SetNumberText(aegisub::gacui::generated::PreferencesNumber::CpsErrorThreshold, cpsErrorThreshold.Text);</ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:NumericSpinner>
                                       </ez:Column>
@@ -2011,8 +2099,8 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <CheckBox ref.Name="showDecimalCps" Selected-bind="self.ShowDecimalCps">
-                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.ShowDecimalCps != showDecimalCps.Selected) { self.ShowDecimalCps = showDecimalCps.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        <CheckBox ref.Name="showDecimalCps" Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::ShowDecimalCps) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::ShowDecimalCps, showDecimalCps.Selected);</ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </CheckBox>
                                       </ez:Column>
@@ -2022,13 +2110,13 @@ prop PreviewValues : string[] = {} {}
                                         <ez:Layout Padding="0" Border="false">
                                           <ez:Row CellOption="composeType:MinSize">
                                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                                              <CheckBox ref.Name="ignoreWhitespace" Text-bind='self.Localize("Ignore whitespace")' Selected-bind="self.IgnoreWhitespace" >
-                                                <ev.SelectedChanged-eval><![CDATA[{ if (self.IgnoreWhitespace != ignoreWhitespace.Selected) { self.IgnoreWhitespace = ignoreWhitespace.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                              <CheckBox ref.Name="ignoreWhitespace" Text-bind='self.Localize("Ignore whitespace")' Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::IgnoreWhitespace) on _.FieldsChanged)" >
+                                                <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::IgnoreWhitespace, ignoreWhitespace.Selected);</ev.SelectedChanged-eval>
                                               </CheckBox>
                                             </ez:Column>
                                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                                              <CheckBox ref.Name="ignorePunctuation" Text-bind='self.Localize("Ignore punctuation")' Selected-bind="self.IgnorePunctuation" >
-                                                <ev.SelectedChanged-eval><![CDATA[{ if (self.IgnorePunctuation != ignorePunctuation.Selected) { self.IgnorePunctuation = ignorePunctuation.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                              <CheckBox ref.Name="ignorePunctuation" Text-bind='self.Localize("Ignore punctuation")' Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::IgnorePunctuation) on _.FieldsChanged)" >
+                                                <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::IgnorePunctuation, ignorePunctuation.Selected);</ev.SelectedChanged-eval>
                                               </CheckBox>
                                             </ez:Column>
                                           </ez:Row>
@@ -2053,7 +2141,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue110" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 109 ? self.PreviewValues[109] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue110" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Grid/Skia/Enabled")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2067,7 +2155,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue111" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 110 ? self.PreviewValues[110] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue111" Enabled="false" Text-bind='self.AppearancePreview("Subtitle/Grid/Skia/ClearType")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2081,8 +2169,8 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <CheckBox ref.Name="gridFocusOnClick" Selected-bind="self.GridFocusOnClick">
-                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.GridFocusOnClick != gridFocusOnClick.Selected) { self.GridFocusOnClick = gridFocusOnClick.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        <CheckBox ref.Name="gridFocusOnClick" Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::GridFocusOnClick) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::GridFocusOnClick, gridFocusOnClick.Selected);</ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </CheckBox>
                                       </ez:Column>
@@ -2096,8 +2184,8 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <CheckBox ref.Name="gridFrameHighlight" Selected-bind="self.GridFrameHighlight">
-                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.GridFrameHighlight != gridFrameHighlight.Selected) { self.GridFrameHighlight = gridFrameHighlight.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        <CheckBox ref.Name="gridFrameHighlight" Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::GridFrameHighlight) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::GridFrameHighlight, gridFrameHighlight.Selected);</ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </CheckBox>
                                       </ez:Column>
@@ -2111,8 +2199,8 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="gridOverrideReplacement" Text-bind="self.GridOverrideReplacement">
-                                          <ev.TextChanged-eval><![CDATA[{ if (self.GridOverrideReplacement != gridOverrideReplacement.Text) { self.GridOverrideReplacement = gridOverrideReplacement.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                        <SinglelineTextBox ref.Name="gridOverrideReplacement" Text-bind="Appearance.observe as _ (_.GetText(aegisub::gacui::generated::PreferencesText::GridOverrideReplacement) on _.FieldsChanged)">
+                                          <ev.TextChanged-eval>Appearance.SetText(aegisub::gacui::generated::PreferencesText::GridOverrideReplacement, gridOverrideReplacement.Text);</ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2125,13 +2213,13 @@ prop PreviewValues : string[] = {} {}
                                               <Label Text-bind='self.Localize("Font Face")' />
                                             </ez:Column>
                                             <ez:Column CellOption="composeType:Percentage percentage:1">
-                                              <SinglelineTextBox ref.Name="gridFontFace" Text-bind="self.GridFontFace">
-                                                <ev.TextChanged-eval><![CDATA[{ if (self.GridFontFace != gridFontFace.Text) { self.GridFontFace = gridFontFace.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                              <SinglelineTextBox ref.Name="gridFontFace" Text-bind="Appearance.observe as _ (_.GetText(aegisub::gacui::generated::PreferencesText::GridFontFace) on _.FieldsChanged)">
+                                                <ev.TextChanged-eval>Appearance.SetText(aegisub::gacui::generated::PreferencesText::GridFontFace, gridFontFace.Text);</ev.TextChanged-eval>
                                                 <att.BoundsComposition-set PreferredMinSize="x:160 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                               </SinglelineTextBox>
                                             </ez:Column>
                                             <ez:Column CellOption="composeType:MinSize">
-                                              <Button ref.Name="chooseGridFont" Text-bind='self.Localize("Choose...")' Enabled-bind="self.GridFontSizeValid">
+                                              <Button ref.Name="chooseGridFont" Text-bind='self.Localize("Choose...")' Enabled-bind="Appearance.observe as _ (_.NumberValid(aegisub::gacui::generated::PreferencesNumber::GridFontSize) on _.FieldsChanged)">
                                                 <att.BoundsComposition-set PreferredMinSize="x:80 y:28" />
                                               </Button>
                                             </ez:Column>
@@ -2147,8 +2235,8 @@ prop PreviewValues : string[] = {} {}
                                               <Label Text-bind='self.Localize("Font Size (pt)")' />
                                             </ez:Column>
                                             <ez:Column CellOption="composeType:MinSize">
-                                              <common:NumericSpinner ref.Name="gridFontSize" Text-bind="self.GridFontSize" Minimum="1" Maximum="10000" DefaultValue="8" StepValue="1">
-                                                <ev.TextChanged-eval><![CDATA[{ if (self.GridFontSize != gridFontSize.Text) { self.GridFontSize = gridFontSize.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                              <common:NumericSpinner ref.Name="gridFontSize" Text-bind="Appearance.observe as _ (_.GetNumberText(aegisub::gacui::generated::PreferencesNumber::GridFontSize) on _.FieldsChanged)" Minimum-eval="Appearance.Minimum(aegisub::gacui::generated::PreferencesNumber::GridFontSize)" Maximum-eval="Appearance.Maximum(aegisub::gacui::generated::PreferencesNumber::GridFontSize)" DefaultValue="8" StepValue="1" DecimalPlaces-eval="Appearance.DecimalPlaces(aegisub::gacui::generated::PreferencesNumber::GridFontSize)">
+                                                <ev.TextChanged-eval>Appearance.SetNumberText(aegisub::gacui::generated::PreferencesNumber::GridFontSize, gridFontSize.Text);</ev.TextChanged-eval>
                                                 <att.BoundsComposition-set PreferredMinSize="x:108 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                               </common:NumericSpinner>
                                             </ez:Column>
@@ -2172,8 +2260,8 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <CheckBox ref.Name="translationSkipWhitespace" Selected-bind="self.TranslationSkipWhitespace">
-                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.TranslationSkipWhitespace != translationSkipWhitespace.Selected) { self.TranslationSkipWhitespace = translationSkipWhitespace.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        <CheckBox ref.Name="translationSkipWhitespace" Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::TranslationSkipWhitespace) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::TranslationSkipWhitespace, translationSkipWhitespace.Selected);</ev.SelectedChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </CheckBox>
                                       </ez:Column>
@@ -2200,7 +2288,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel118" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Play cursor")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue118">
+                                        <common:ColorSwatchButton ref.Name="previewValue118" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::AudioPlayCursor) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::AudioPlayCursor);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2210,7 +2298,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel119" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Line boundary start")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue119">
+                                        <common:ColorSwatchButton ref.Name="previewValue119" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::AudioBoundaryStart) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::AudioBoundaryStart);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2220,7 +2308,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel120" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Line boundary end")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue120">
+                                        <common:ColorSwatchButton ref.Name="previewValue120" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::AudioBoundaryEnd) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::AudioBoundaryEnd);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2230,7 +2318,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel121" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Line boundary inactive line")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue121">
+                                        <common:ColorSwatchButton ref.Name="previewValue121" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::AudioBoundaryInactive) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::AudioBoundaryInactive);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2239,12 +2327,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel122" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Syllable boundaries")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
+                                            <Label Text-bind='self.Localize("GacUI audio does not draw syllable boundary markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue122" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 119 ? self.PreviewValues[119] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue122" Enabled="false" Text-bind='self.AppearancePreview("Colour/Audio Display/Syllable Boundaries")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2258,7 +2346,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue123">
+                                        <common:ColorSwatchButton ref.Name="previewValue123" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::AudioSeconds) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::AudioSeconds);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2279,231 +2367,288 @@ prop PreviewValues : string[] = {} {}
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel124" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Background")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel124" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Background")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue124" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 121 ? self.PreviewValues[121] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:ColorSwatchButton ref.Name="previewValue124" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::EditorBackground) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::EditorBackground);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel125" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Normal")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel125" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Normal")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue125" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 122 ? self.PreviewValues[122] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue125" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::Normal) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::Normal);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="normalBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::Normal) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::Normal, normalBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel126" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Comments")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel126" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Comments")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue126" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 123 ? self.PreviewValues[123] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue126" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::Comment) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::Comment);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="commentBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::Comment) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::Comment, commentBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel127" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Drawing commands")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel127" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Drawing commands")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue127" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 124 ? self.PreviewValues[124] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue127" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::DrawingCommand) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::DrawingCommand);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="drawingCommandBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::DrawingCommand) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::DrawingCommand, drawingCommandBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel128" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Drawing X coordinates")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel128" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Drawing X coordinates")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue128" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 125 ? self.PreviewValues[125] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue128" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::DrawingX) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::DrawingX);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="drawingXBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::DrawingX) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::DrawingX, drawingXBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel129" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Drawing Y coordinates")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel129" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Drawing Y coordinates")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue129" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 126 ? self.PreviewValues[126] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue129" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::DrawingY) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::DrawingY);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="drawingYBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::DrawingY) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::DrawingY, drawingYBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellSpan="2">
-                                        <CheckBox ref.Name="drawingEndpointUnderline" Text-bind='self.Localize("Underline drawing curve endpoints")' Selected-bind="self.DrawingEndpointUnderline">
-                                          <ev.SelectedChanged-eval><![CDATA[{ if (self.DrawingEndpointUnderline != drawingEndpointUnderline.Selected) { self.DrawingEndpointUnderline = drawingEndpointUnderline.Selected; self.DraftChanged(); } }]]></ev.SelectedChanged-eval>
+                                        <CheckBox ref.Name="drawingEndpointUnderline" Text-bind='self.Localize("Underline drawing curve endpoints")' Selected-bind="Appearance.observe as _ (_.GetFlag(aegisub::gacui::generated::PreferencesFlag::DrawingEndpointUnderline) on _.FieldsChanged)">
+                                          <ev.SelectedChanged-eval>Appearance.SetFlag(aegisub::gacui::generated::PreferencesFlag::DrawingEndpointUnderline, drawingEndpointUnderline.Selected);</ev.SelectedChanged-eval>
                                         </CheckBox>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel131" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Brackets")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel131" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Brackets")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue131" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 128 ? self.PreviewValues[128] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue131" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::Brackets) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::Brackets);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="bracketsBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::Brackets) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::Brackets, bracketsBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel132" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Slashes and Parentheses")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel132" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Slashes and Parentheses")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue132" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 129 ? self.PreviewValues[129] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue132" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::Slashes) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::Slashes);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="slashesBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::Slashes) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::Slashes, slashesBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel133" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Tags")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel133" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Tags")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue133" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 130 ? self.PreviewValues[130] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue133" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::Tags) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::Tags);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="tagsBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::Tags) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::Tags, tagsBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel134" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Parameters")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel134" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Parameters")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue134" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 131 ? self.PreviewValues[131] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue134" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::Parameters) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::Parameters);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="parametersBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::Parameters) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::Parameters, parametersBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel135" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Error")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel135" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Error Foreground")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue135" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 132 ? self.PreviewValues[132] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue135" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::Error) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::Error);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="errorBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::Error) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::Error, errorBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel136" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Error Background")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel136" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Error Background")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue136" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 133 ? self.PreviewValues[133] : self.Localize(&quot;Unavailable&quot;)">
+                                        <common:ColorSwatchButton ref.Name="previewValue136" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::ErrorBackground) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::ErrorBackground);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        </common:ColorSwatchButton>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel137" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Line Break")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel137" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Line Break")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue137" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 134 ? self.PreviewValues[134] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue137" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::LineBreak) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::LineBreak);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="lineBreakBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::LineBreak) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::LineBreak, lineBreakBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel138" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Karaoke templates")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel138" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Karaoke templates")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue138" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 135 ? self.PreviewValues[135] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue138" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::KaraokeTemplate) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::KaraokeTemplate);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="karaokeTemplateBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::KaraokeTemplate) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::KaraokeTemplate, karaokeTemplateBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel139" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Karaoke variables")'>
-                                          <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
-                                          </att.TooltipControl>
-                                        </Label>
+                                        <Label ref.Name="previewLabel139" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Karaoke variables")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue139" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 136 ? self.PreviewValues[136] : self.Localize(&quot;Unavailable&quot;)">
-                                          <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                        </SinglelineTextBox>
+                                        <ez:Layout Padding="4" Border="false">
+                                          <ez:Fill Direction="Horizontal">
+                                            <common:ColorSwatchButton ref.Name="previewValue139" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::KaraokeVariable) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::KaraokeVariable);">
+                                              <att.BoundsComposition-set PreferredMinSize="x:50 y:28" />
+                                            </common:ColorSwatchButton>
+                                          </ez:Fill>
+                                          <ez:Right>
+                                            <CheckBox ref.Name="karaokeVariableBold" Text-bind='self.Localize("Bold")' Selected-bind="Appearance.observe as _ (_.GetBold(aegisub::gacui::generated::PreferencesColor::KaraokeVariable) on _.FieldsChanged)">
+                                              <ev.SelectedChanged-eval>Appearance.SetBold(aegisub::gacui::generated::PreferencesColor::KaraokeVariable, karaokeVariableBold.Selected);</ev.SelectedChanged-eval>
+                                            </CheckBox>
+                                          </ez:Right>
+                                        </ez:Layout>
                                       </ez:Column>
                                     </ez:Row>
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel140" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Character marker")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue140" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 137 ? self.PreviewValues[137] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue140" Enabled="false" Text-bind='self.AppearancePreview("Colour/Subtitle/Character Marker")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2512,12 +2657,12 @@ prop PreviewValues : string[] = {} {}
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
                                         <Label ref.Name="previewLabel141" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Character marker error")'>
                                           <att.TooltipControl>
-                                            <Label Text-bind='self.Localize("Editing UI not ported; cannot change here. Conditional wx feature; source condition: (defined(WITH_WXSTC))")' />
+                                            <Label Text-bind='self.Localize("The GacUI subtitle edit box does not render these character markers.")' />
                                           </att.TooltipControl>
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <SinglelineTextBox ref.Name="previewValue141" Enabled="false" Text-bind="self.PreviewValues.Count &gt; 138 ? self.PreviewValues[138] : self.Localize(&quot;Unavailable&quot;)">
+                                        <SinglelineTextBox ref.Name="previewValue141" Enabled="false" Text-bind='self.AppearancePreview("Colour/Subtitle/Character Marker Error")'>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </SinglelineTextBox>
                                       </ez:Column>
@@ -2533,11 +2678,12 @@ prop PreviewValues : string[] = {} {}
                                   <ez:Layout Padding="6" Border="true">
                                     <ez:Row CellOption="composeType:MinSize">
                                       <ez:Column CellOption="composeType:Percentage percentage:1">
-                                        <Label ref.Name="previewLabel142" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Spectrum")' />
+                                        <Label ref.Name="previewLabel142" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Spectrum")'>
+                                          <att.TooltipControl><Label Text-bind='self.Localize("Changing the spectrum scheme requires the current audio window to use Skia.")' /></att.TooltipControl>
+                                        </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <ComboBox ref.Name="audioSpectrumScheme" SelectedIndex-bind="self.AudioSpectrumSchemeIndex">
-                                          <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.AudioSpectrumSchemeIndex != audioSpectrumScheme.SelectedIndex) { self.AudioSpectrumSchemeIndex = audioSpectrumScheme.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
+                                        <ComboBox ref.Name="audioSpectrumScheme">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           <att.ListControl><TextList /></att.ListControl>
                                         </ComboBox>
@@ -2548,8 +2694,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel143" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Waveform")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <ComboBox ref.Name="audioWaveformScheme" SelectedIndex-bind="self.AudioWaveformSchemeIndex">
-                                          <ev.SelectedIndexChanged-eval><![CDATA[{ if (self.AudioWaveformSchemeIndex != audioWaveformScheme.SelectedIndex) { self.AudioWaveformSchemeIndex = audioWaveformScheme.SelectedIndex; self.DraftChanged(); } }]]></ev.SelectedIndexChanged-eval>
+                                        <ComboBox ref.Name="audioWaveformScheme">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                           <att.ListControl><TextList /></att.ListControl>
                                         </ComboBox>
@@ -2570,7 +2715,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue144">
+                                        <common:ColorSwatchButton ref.Name="previewValue144" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridStandard) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridStandard);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2581,7 +2726,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue145">
+                                        <common:ColorSwatchButton ref.Name="previewValue145" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridBackground) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridBackground);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2592,7 +2737,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue146">
+                                        <common:ColorSwatchButton ref.Name="previewValue146" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridSelection) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridSelection);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2603,7 +2748,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue147">
+                                        <common:ColorSwatchButton ref.Name="previewValue147" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridSelectionBackground) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridSelectionBackground);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2614,7 +2759,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue148">
+                                        <common:ColorSwatchButton ref.Name="previewValue148" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridCollision) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridCollision);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2625,7 +2770,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue149">
+                                        <common:ColorSwatchButton ref.Name="previewValue149" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridInFrame) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridInFrame);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2636,7 +2781,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue150">
+                                        <common:ColorSwatchButton ref.Name="previewValue150" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridComment) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridComment);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2647,7 +2792,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue151">
+                                        <common:ColorSwatchButton ref.Name="previewValue151" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridSelectedComment) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridSelectedComment);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2658,7 +2803,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue152">
+                                        <common:ColorSwatchButton ref.Name="previewValue152" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridHeader) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridHeader);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2669,7 +2814,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue153">
+                                        <common:ColorSwatchButton ref.Name="previewValue153" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridLeftColumn) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridLeftColumn);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2680,7 +2825,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue154">
+                                        <common:ColorSwatchButton ref.Name="previewValue154" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridActiveBorder) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridActiveBorder);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2691,7 +2836,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue155">
+                                        <common:ColorSwatchButton ref.Name="previewValue155" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridLines) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridLines);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2702,7 +2847,7 @@ prop PreviewValues : string[] = {} {}
                                         </Label>
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue156">
+                                        <common:ColorSwatchButton ref.Name="previewValue156" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::GridCpsError) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::GridCpsError);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2721,7 +2866,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel157" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Primary Lines")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue157">
+                                        <common:ColorSwatchButton ref.Name="previewValue157" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::VisualLinesPrimary) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::VisualLinesPrimary);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2731,7 +2876,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel158" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Secondary Lines")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue158">
+                                        <common:ColorSwatchButton ref.Name="previewValue158" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::VisualLinesSecondary) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::VisualLinesSecondary);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2741,7 +2886,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel159" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Primary Highlight")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue159">
+                                        <common:ColorSwatchButton ref.Name="previewValue159" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::VisualHighlightPrimary) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::VisualHighlightPrimary);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2751,7 +2896,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel160" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Secondary Highlight")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue160">
+                                        <common:ColorSwatchButton ref.Name="previewValue160" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::VisualHighlightSecondary) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::VisualHighlightSecondary);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2761,7 +2906,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel161" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Perspective Invalid Line")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue161">
+                                        <common:ColorSwatchButton ref.Name="previewValue161" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::VisualInvalidLine) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::VisualInvalidLine);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2771,7 +2916,7 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel162" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Perspective Invalid Handle")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:ColorSwatchButton ref.Name="previewValue162">
+                                        <common:ColorSwatchButton ref.Name="previewValue162" SwatchColor-bind="Appearance.observe as _ (_.GetColor(aegisub::gacui::generated::PreferencesColor::VisualInvalidHandle) on _.PaletteChanged)" ev.SwatchClicked-eval="Appearance.PickColor(aegisub::gacui::generated::PreferencesColor::VisualInvalidHandle);">
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:ColorSwatchButton>
                                       </ez:Column>
@@ -2781,8 +2926,8 @@ prop PreviewValues : string[] = {} {}
                                         <Label ref.Name="previewLabel163" ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-bind='self.Localize("Shaded Area")' />
                                       </ez:Column>
                                       <ez:Column CellOption="composeType:Absolute absolute:150">
-                                        <common:NumericSpinner ref.Name="previewValue163" Text-bind="self.VisualShadedAlpha" Minimum="0" Maximum="1" DefaultValue="0.5" StepValue="0.1" DecimalPlaces="2">
-                                          <ev.TextChanged-eval><![CDATA[{ if (self.VisualShadedAlpha != previewValue163.Text) { self.VisualShadedAlpha = previewValue163.Text; self.DraftChanged(); } }]]></ev.TextChanged-eval>
+                                        <common:NumericSpinner ref.Name="previewValue163" Text-bind="Appearance.observe as _ (_.GetNumberText(aegisub::gacui::generated::PreferencesNumber::VisualShadedAlpha) on _.FieldsChanged)" Minimum-eval="Appearance.Minimum(aegisub::gacui::generated::PreferencesNumber::VisualShadedAlpha)" Maximum-eval="Appearance.Maximum(aegisub::gacui::generated::PreferencesNumber::VisualShadedAlpha)" DefaultValue="0.5" StepValue="0.1" DecimalPlaces-eval="Appearance.DecimalPlaces(aegisub::gacui::generated::PreferencesNumber::VisualShadedAlpha)">
+                                          <ev.TextChanged-eval>Appearance.SetNumberText(aegisub::gacui::generated::PreferencesNumber::VisualShadedAlpha, previewValue163.Text);</ev.TextChanged-eval>
                                           <att.BoundsComposition-set PreferredMinSize="x:150 y:28" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
                                         </common:NumericSpinner>
                                       </ez:Column>

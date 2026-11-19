@@ -48,7 +48,7 @@ The private-desktop native scenario exercises the actual checkbox and buttons, d
 
 theme_palette 集中 dark editor 的15个颜色；preferences_options 的 key 表和既有 JSON default overlay 连接它们；现有 EditorWindow 颜色订阅和 AssSyntaxPalette 消费有效配置。除 background 与13个 syntax foreground 外，仅包含已有字符计数 consumer 使用的 error background，不顺带启用 marker/swatch/calltip。
 
-Preferences 复用 baseline/pending/Apply/Cancel 与现有只读 PreviewValues，新增 localized XML button，不构造新的 theme service 或配置框架。syntax 字体强调、endpoint underline、色块及独立装饰仍未接入；选区继续由 stock skin 处理，caret 跟随当前 Normal 色。
+Preferences binds Interface and Colors to a typed pending draft. Interface exposes syntax highlighting and swatch visibility. Colors exposes the supported syntax RGB roles and bold flags, with separate controls for the error foreground, the character counter’s error background, and drawing-endpoint underlining. Apply and OK accept the draft. The stock skin still draws the selection, and the caret follows the Normal color.
 
 平台无关的颜色表、配置与输入策略不包含 HWND/COM/UIA。Windows renderer/入口仍是既有平台边界；Linux/macOS 未因本批配置测试而获得实际宿主验收。
 

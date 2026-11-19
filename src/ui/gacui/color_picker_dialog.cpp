@@ -211,6 +211,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 	GuiGraphicsComposition *previous_focus = nullptr;
 	bool open = false, closing = false, pending = false, syncing = false, alpha_enabled = true, sampling = false;
 	bool click_armed = false;
+	bool remember_state = true;
 	Point grab;
 	int drag_axis = -1;
 
@@ -262,7 +263,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 		connections.Listen(window->alphaUp->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepAlpha(1); });
 		connections.Listen(window->alphaDown->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { StepAlpha(-1); });
 		connections.Listen(window->mode->SelectedIndexChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) {
-			if (config::opt)
+			if (remember_state && config::opt)
 				OPT_SET("Tool/Colour Picker/Mode")->SetInt(Mode());
 			window->GetGraphicsHost()->RequestRender();
 		});
@@ -374,7 +375,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 		auto const current_size = window->GetClientSize();
 		if (current_size.x < minimum.x || current_size.y < minimum.y)
 			window->FitClientSize(Size(std::max(current_size.x, minimum.x), std::max(current_size.y, minimum.y)));
-		if (!open || !config::opt)
+		if (!open || !remember_state || !config::opt)
 			return;
 		auto const bounds = window->GetNativeWindow()->GetBounds();
 		OPT_SET("Tool/Colour Picker/Last/X")->SetInt(bounds.x1.value);
@@ -724,7 +725,7 @@ class ColorPickerDialog::Impl : public INativeWindowListener {
 			recent.insert(recent.begin(), current);
 			recent.resize(32);
 		}
-		if (config::opt)
+		if (remember_state && config::opt)
 			OPT_SET("Tool/Colour Picker/Recent Colours")->SetListColor(recent);
 		closing = true;
 		window->Close();
@@ -808,6 +809,7 @@ void ColorPickerDialog::SetAlphaEnabled(bool enabled) {
 		impl->Sync();
 	}
 }
+void ColorPickerDialog::SetRememberState(bool remember) { impl->remember_state = remember; }
 void ColorPickerDialog::SetScreenSource(std::shared_ptr<ColorPickerScreenSource> source) {
 	auto const weak = impl->activation.GetLifetime();
 	impl->StopSampling();

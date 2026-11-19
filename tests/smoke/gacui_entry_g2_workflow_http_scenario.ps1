@@ -1,4 +1,4 @@
-# This is the B handoff on the current build. The final G2 gate also requires D.
+# Combined command, grid, editor appearance and audio behavior in the real entry.
 $script:g2Cases=@(
     'EntryG2AppliedCommandShortcutPaletteAndAudio',
     'EntryG2HiddenEffectPreservesSelectionAndHistory',
@@ -6,8 +6,42 @@ $script:g2Cases=@(
     'EntryG2HotkeyDuplicateExactSelectionUndoRedo',
     'EntryG2BarDuplicateExactSelectionUndoRedo',
     'EntryG2CancelledPreferencesPreserveAppliedState',
-    'EntryG2SameProfileRestartRestoresNativeState'
+    'EntryG2SameProfileRestartRestoresNativeState',
+    'EntryG2ThemeRestoreOnlyStagesEditorRgb',
+    'EntryG2GlobalRestoreKeepsActiveRendererAndGridVisibility'
 )
+
+$script:g2EditorRgb=@(39,63,88)
+$script:g2EditorColor='rgb(39, 63, 88)'
+
+function G2-OpenAudio([string]$Id,[string]$Renderer) {
+    Entry-ClickTarget (Folding-MenuTarget 'Audio' ($Id+'-menu') -MenuBar)
+    Entry-ClickTarget (Folding-MenuTarget 'Open 2h30 Blank Audio' ($Id+'-item'))
+    return Grid-Wait ($Id+'-draw') {
+        param($s)
+        $s.audio.loaded -and !$s.audio.opening -and $s.audio.path -like 'dummy-audio:silence?*' -and
+            $s.audio.renderer -ceq $Renderer -and $s.audio.waveform_drawn
+    }
+}
+function G2-EditorDraw([string]$Id,$Sample,[int[]]$Rgb) {
+    $binding=Grid-EditorBinding $Sample
+    if(!$binding.ready) {throw 'Editor color capture requires the live native body for the active row.'}
+    $body=$Sample.state.grid.fields.body.bounds
+    if(!(Grid-InMainClient (Grid-MainClient $Sample) $body)) {throw 'The editor body escaped the observed native client.'}
+    Entry-CaptureImage $Id $Sample.tree
+    $capture=$result.captures[-1]
+    if($capture.hwnd -ne $Sample.state.hwnd) {throw 'Editor pixel capture belongs to a different native window.'}
+    $x=[int][Math]::Floor((($body.x1+$body.x2)/2)*$capture.dpi/96)
+    $y=[int][Math]::Floor((($body.y1+$body.y2)/2)*$capture.dpi/96)
+    $stream=[IO.File]::OpenRead((Join-Path $outputPath ($Id+'.bmp')))
+    try {
+        $bitmap=[Drawing.Bitmap]::new([IO.Stream]$stream)
+        try {$pixel=$bitmap.GetPixel($x,$y)} finally {$bitmap.Dispose()}
+    } finally {$stream.Dispose()}
+    [ordered]@{x=$x;y=$y;rgb=@($pixel.R,$pixel.G,$pixel.B);hwnd=$capture.hwnd;dpi=$capture.dpi;sequence=$capture.sequence} |
+        ConvertTo-Json | Set-Content (Join-Path $outputPath ($Id+'-pixel.json')) -Encoding utf8NoBOM
+    if(($Rgb -join ',') -cne (@($pixel.R,$pixel.G,$pixel.B) -join ',')) {throw 'Drawn editor body does not match the expected background RGB.'}
+}
 
 function G2-OpenPreferences {
     Entry-Key 'Ctrl+Shift+P'
@@ -96,7 +130,8 @@ function G2-Configuration {
     $stored=Entry-Config
     $bar=$stored.Subtitle.'Edit Box'.'Command Buttons'
     if($bar.Enabled -isnot [bool] -or !$bar.Enabled -or (@($bar.Commands|ForEach-Object {$_.string}) -join ',') -cne 'edit/line/duplicate|G2 Duplicate') {throw 'Persisted Commands Bar differs from its independent one-command oracle.'}
-    if($stored.Timing.'Default Duration' -ne 1230) {throw 'Applied audio timing option differs from its independent oracle.'}
+    if($stored.Timing.'Default Duration' -ne 1230 -or $stored.Audio.Display.Skia.Enabled -ne $script:g2SkiaAvailable) {throw 'Applied audio timing or next-start renderer option differs from its independent oracle.'}
+    if($stored.Colour.Subtitle.Background -cne $script:g2EditorColor) {throw 'Editor background did not persist the exact RGB literal.'}
     Entry-GridBackgroundConfiguration $stored
     $keys=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json'))|ConvertFrom-Json
     if(($keys.'Subtitle Grid'.'edit/line/duplicate' -join ',') -cne 'Ctrl-F7' -or ($keys.Default.'app/options' -join ',') -cne 'Ctrl-Shift-P') {throw 'Persisted grid shortcut or Preferences shortcut differs from its exact expected binding.'}
@@ -159,24 +194,24 @@ function G2-Stop {
     $session.Dispose();$script:session=$null;$script:base=$null;Check-Process
 }
 function Assert-G2Report($Report,[string]$Directory) {
-    if($Report.scenario -cne 'real-entry-g2-b-handoff' -or $Report.status -cne 'passed' -or $Report.normal_exit -isnot [bool] -or !$Report.normal_exit -or
+    if($Report.scenario -cne 'real-entry-g2-preferences' -or $Report.status -cne 'passed' -or $Report.normal_exit -isnot [bool] -or !$Report.normal_exit -or
        $Report.assertions -isnot [array] -or ($Report.assertions -join ',') -cne ($script:g2Cases -join ',') -or
        $Report.failures -isnot [array] -or $Report.failures.Count -ne 0 -or $Report.launches -isnot [array] -or $Report.launches.Count -ne 2 -or
-       ($Report.launches.phase -join ',') -cne 'g2-first,g2-restart' -or @($Report.launches.process_id|Sort-Object -Unique).Count -ne 2) {throw 'B handoff report lacks the exact ordered cases and two distinct normal lifetimes.'}
+       ($Report.launches.phase -join ',') -cne 'g2-first,g2-restart' -or @($Report.launches.process_id|Sort-Object -Unique).Count -ne 2) {throw 'G2 report lacks the exact ordered cases and two distinct normal lifetimes.'}
     foreach($launch in $Report.launches) {
-        if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0) {throw 'B handoff exit receipt lacks a typed owned process and successful exit.'}
+        if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0) {throw 'G2 exit receipt lacks a typed owned process and successful exit.'}
     }
     $contract=[IO.File]::ReadAllText((Join-Path $Directory 'g2-contract.json'))|ConvertFrom-Json
-    if($contract.scope -cne 'B handoff; final G2 requires integrated B and D' -or $contract.command -cne 'edit/line/duplicate' -or
+    if($contract.scope -cne 'Integrated B and D preferences' -or $contract.command -cne 'edit/line/duplicate' -or
        ($contract.routes -join ',') -cne 'menu,hotkey,bar' -or $contract.worker_seconds -ne 300 -or $contract.supervisor_seconds -ne 310 -or
-       $contract.maximum_attempts -ne 3 -or $contract.reseed_after_restart -isnot [bool] -or $contract.reseed_after_restart) {throw 'B handoff scope, route, restart or deadline receipt differs from the fixed contract.'}
+       $contract.maximum_attempts -ne 3 -or $contract.reseed_after_restart -isnot [bool] -or $contract.reseed_after_restart) {throw 'G2 scope, route, restart or deadline receipt differs from the fixed contract.'}
 }
 function Entry-Scenario {
     $migrations=@('cj','7035','7070','edit/line/duplicate/shift_back','grid/selection/history','lua/code-edit-box/open-workspace','visual_tool_nudge','visual_tool_nudge_alt_large','visual_tool_shear','duplicate -> split')|ForEach-Object {@{string=$_}}
-    $config=@{App=@{Language='en_US';'First Start'=$false;'Hotkey Migrations'=$migrations;Auto=@{Save=$false;'Save on Every Change'=$false;Backup=$false;'Load Linked Files'=1}};Discord=@{Enabled=$false};Path=@{Last=@{Subtitles=$outputPath}};Subtitle=@{Grid=@{'Font Face'='Tahoma';'Font Size'=11;'Hide Overrides'=0;'Focus Allow'=$true};'Edit Box'=@{'Display Height'=180;'Command Buttons'=@{Enabled=$true;Commands=@(@{string='edit/undo|G2 Original'})}}}}
+    $config=@{App=@{Language='en_US';'First Start'=$false;'Hotkey Migrations'=$migrations;Auto=@{Save=$false;'Save on Every Change'=$false;Backup=$false;'Load Linked Files'=1}};Discord=@{Enabled=$false};Audio=@{Spectrum=$false};Path=@{Last=@{Subtitles=$outputPath}};Subtitle=@{Grid=@{'Font Face'='Tahoma';'Font Size'=11;'Hide Overrides'=0;'Focus Allow'=$true};'Edit Box'=@{'Display Height'=180;'Command Buttons'=@{Enabled=$true;Commands=@(@{string='edit/undo|G2 Original'})}}}}
     $config|ConvertTo-Json -Depth 20|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
     [IO.File]::WriteAllText((Join-Path $outputPath 'profile/user/hotkey.json'),'{"Default":{"app/options":["Ctrl-Shift-P"],"subtitle/open":["Ctrl-O"],"edit/undo":["Ctrl-Z"],"edit/redo":["Ctrl-Y"]},"Subtitle Grid":{"edit/line/duplicate":["Ctrl-F8"]}}')
-    [ordered]@{scope='B handoff; final G2 requires integrated B and D';command='edit/line/duplicate';routes=@('menu','hotkey','bar');worker_seconds=$workerTimeout;supervisor_seconds=$supervisorTimeout;maximum_attempts=3;reseed_after_restart=$false}|ConvertTo-Json|Set-Content (Join-Path $outputPath 'g2-contract.json') -Encoding utf8NoBOM
+    [ordered]@{scope='Integrated B and D preferences';command='edit/line/duplicate';routes=@('menu','hotkey','bar');worker_seconds=$workerTimeout;supervisor_seconds=$supervisorTimeout;maximum_attempts=3;reseed_after_restart=$false}|ConvertTo-Json|Set-Content (Join-Path $outputPath 'g2-contract.json') -Encoding utf8NoBOM
     $template=[IO.File]::ReadAllText((Join-Path $repo 'tests/smoke/fixtures/gacui/entry-visual-workflow.ass.in'))
     $header=(@($template -split '\r?\n'|Where-Object {$_ -notmatch '^(Dialogue|Comment):'}) -join "`n").TrimEnd()
     $script:gridStyles=@($header -split '\r?\n'|Where-Object {$_ -match '^Style:'})
@@ -188,15 +223,25 @@ function Entry-Scenario {
     $initial=Grid-WaitDocumentBinding 'g2-initial' $path 40;$script:gridIdentity=@{instance=$initial.state.grid.instance;hwnd=$initial.state.hwnd;window=$initial.state.window_id}
     Grid-Content $initial $events 0 @(0)
     if($initial.state.document.modified -or $initial.state.document.can_undo -or $initial.state.document.can_redo -or $initial.state.grid.columns.Count -ne 12) {throw 'G2 fixture must begin with clean history and twelve native columns.'}
+    $script:g2SkiaAvailable=$initial.state.audio.skia_available
+    if($script:g2SkiaAvailable -isnot [bool] -or $initial.state.audio.requested_skia -or $initial.state.audio.renderer -cne 'Direct2D') {throw 'G2 must start with the native renderer and a disabled next-start Skia preference.'}
+    $audio=G2-OpenAudio 'g2-initial-audio' 'Direct2D'
+    Grid-PreserveEditor $audio $initial
     G2-OpenPreferences
     G2-EditBar 'G2 Original' 'G2 Duplicate' 'edit/line/duplicate'
     Entry-SetHotkey 'edit/line/duplicate' 'Ctrl+F7';$null=Entry-FormReadback 'Hotkey' 'Ctrl-F7'
     Entry-Page 'Audio';Entry-Form 'Default timing length (ms)' '1230';$null=Entry-FormReadback 'Default timing length (ms)' '1230'
+    if($script:g2SkiaAvailable) {Entry-ClickTarget (Entry-Field 'Use Skia Audio Display (restart required)' -Kind 'CheckBox')}
     $null=Entry-GridBackground @(31,67,109)
+    $null=Entry-PickPreferenceColor 'Background' $g2EditorRgb
     Entry-Click 'Apply' 'Preferences'
-    $null=Entry-Wait {param($tree) $c=Entry-Config;return $c.Timing.'Default Duration' -eq 1230 -and $c.Colour.'Subtitle Grid'.Background.Background -ceq 'rgb(31, 67, 109)'}
+    $null=Entry-Wait {param($tree) (Entry-Config).Colour.Subtitle.Background -ceq $g2EditorColor}
     G2-Configuration;$null=Entry-ClosePreferences
     $applied=G2-WaitBar 'g2-applied';Grid-PreserveEditor $applied $initial
+    if($applied.state.audio.renderer -cne 'Direct2D' -or !$applied.state.audio.waveform_drawn -or
+        $applied.state.audio.source_generation -ne $audio.state.audio.source_generation -or
+        $applied.state.audio.playback.id -ne $audio.state.audio.playback.id) {throw 'Apply did not retain the live audio renderer, source and player authority.'}
+    G2-EditorDraw 'g2-applied-editor' $applied $g2EditorRgb
     Entry-Evidence $g2Cases[0] $applied.tree
     $hidden=Folding-Column $applied 'Effect' 7 $false;G2-Columns $hidden
     Folding-Select $hidden 0 1;$multi=Grid-Wait 'g2-multiselection' {param($s) $s.document.active_row -eq 1 -and ($s.document.selected_rows -join ',') -ceq '0,1'}
@@ -210,10 +255,12 @@ function Entry-Scenario {
     G2-OpenPreferences;G2-EditBar 'G2 Duplicate' 'G2 Cancelled' 'edit/redo'
     Entry-SetHotkey 'edit/line/duplicate' 'Ctrl+F9';$null=Entry-FormReadback 'Hotkey' 'Ctrl-F9'
     Entry-Page 'Audio';Entry-Form 'Default timing length (ms)' '2220';$null=Entry-GridBackground @(211,73,19)
+    $null=Entry-PickPreferenceColor 'Background' @(57,88,46)
     $null=Entry-ClosePreferences
     foreach($name in 'config.json','hotkey.json') {if([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $outputPath ('profile/user/'+$name)))) -cne $bytes[$name]) {throw 'Cancel changed applied config or shortcut bytes.'}}
     G2-Configuration;$cancelled=Grid-Wait 'g2-cancelled';Grid-PreserveEditor $cancelled $multi;G2-Check $cancelled $events 1 @(0,1) 1 $false $false $true
     $null=G2-BarTarget $cancelled
+    G2-EditorDraw 'g2-cancelled-editor' $cancelled $g2EditorRgb
     Folding-Select $cancelled 0 1;$cancelKeyReady=Grid-Wait 'g2-cancelled-key-selection' {param($s) $s.document.active_row -eq 1 -and ($s.document.selected_rows -join ',') -ceq '0,1'}
     G2-Check $cancelKeyReady $events 1 @(0,1) 0 $false $false $true
     Entry-Key 'Ctrl+F9';$afterCancelledKey=Grid-Observe 'g2-cancelled-hotkey';Grid-PreserveEditor $afterCancelledKey $cancelKeyReady
@@ -227,11 +274,44 @@ function Entry-Scenario {
     $script:gridIdentity=$null;$null=Entry-Start 'g2-restart';$session.Resize(1920,1000);Entry-Picker $path
     $restart=Grid-WaitDocumentBinding 'g2-restarted' $path 40;$script:gridIdentity=@{instance=$restart.state.grid.instance;hwnd=$restart.state.hwnd;window=$restart.state.window_id}
     G2-Check $restart $events 0 @(0) 0 $false $false $false;$restart=G2-WaitBar 'g2-restarted-bar';G2-Configuration
-    G2-OpenPreferences;Entry-Page 'Audio';$null=Entry-FormReadback 'Default timing length (ms)' '1230';$null=Entry-GridBackground @(31,67,109) -Readback;$null=Entry-ClosePreferences
+    $renderer=if($script:g2SkiaAvailable){'Skia'}else{'Direct2D'}
+    $restart=G2-OpenAudio 'g2-restarted-audio' $renderer
+    if($restart.state.audio.requested_skia -ne $script:g2SkiaAvailable) {throw 'Fresh process did not read the applied next-start selection.'}
+    G2-EditorDraw 'g2-restarted-editor' $restart $g2EditorRgb
+    G2-OpenPreferences;Entry-Page 'Audio';$null=Entry-FormReadback 'Default timing length (ms)' '1230';$null=Entry-GridBackground @(31,67,109) -Readback
+    $null=Entry-PickPreferenceColor 'Background' $g2EditorRgb -Readback
+    $null=Entry-ClosePreferences
     $restart=Grid-Wait 'g2-restart-preferences';G2-Check $restart $events 0 @(0) 0 $false $false $false
     Folding-Select $restart 0 1;$restart=Grid-Wait 'g2-restart-selection' {param($s) $s.document.active_row -eq 1 -and ($s.document.selected_rows -join ',') -ceq '0,1'}
     $restart=G2-Duplicate 'hotkey' $restart $events $expected $false
-    Entry-Evidence $g2Cases[6] $restart.tree;G2-Stop
-    if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne $originalBytes) {throw 'Same-profile restart changed the original ASS file.'}
+    Entry-Evidence $g2Cases[6] $restart.tree
     G2-Configuration
+
+    $configPath=Join-Path $outputPath 'profile/user/config.json'
+    $beforeRestore=[Convert]::ToBase64String([IO.File]::ReadAllBytes($configPath))
+    G2-OpenPreferences;Entry-Page 'Colors'
+    Entry-Click 'Restore Editor Theme Colors' 'Preferences'
+    $null=Entry-PickPreferenceColor 'Background' @(30,30,30) -Readback
+    if([Convert]::ToBase64String([IO.File]::ReadAllBytes($configPath)) -cne $beforeRestore) {throw 'Theme-only Restore wrote the pending palette.'}
+    Entry-RestoreDefaults 'No'
+    $null=Entry-PickPreferenceColor 'Background' @(30,30,30) -Readback
+    if([Convert]::ToBase64String([IO.File]::ReadAllBytes($configPath)) -cne $beforeRestore) {throw 'Declining global Restore changed the saved options.'}
+    $null=Entry-ClosePreferences
+    $beforeGlobal=Grid-Observe 'g2-theme-restore-cancelled'
+    Grid-PreserveEditor $beforeGlobal $restart;G2-Configuration
+    G2-EditorDraw 'g2-theme-restore-editor' $beforeGlobal $g2EditorRgb
+    Entry-Evidence $g2Cases[7] $beforeGlobal.tree
+
+    G2-OpenPreferences;Entry-RestoreDefaults 'Yes';$null=Entry-ClosePreferences
+    $restored=Grid-Wait 'g2-global-restore' {param($s) $s.audio.waveform_drawn}
+    Grid-PreserveEditor $restored $beforeGlobal;G2-Columns $restored
+    $defaults=Entry-Config
+    if($defaults.Colour.Subtitle.Background -cne 'rgb(30, 30, 30)' -or $defaults.Timing.'Default Duration' -ne 3000 -or
+        $defaults.Audio.Display.Skia.Enabled -ne $false -or $defaults.Subtitle.'Edit Box'.'Command Buttons'.Enabled -ne $false -or
+        $restored.state.audio.renderer -cne $renderer -or $restored.state.audio.source_generation -ne $beforeGlobal.state.audio.source_generation -or
+        $restored.state.audio.playback.id -ne $beforeGlobal.state.audio.playback.id -or (G2-BarButton (Entry-Window $restored.tree))) {throw 'Confirmed global Restore did not commit the supported scope and retain the live renderer and media.'}
+    G2-EditorDraw 'g2-global-restore-editor' $restored @(30,30,30)
+    Entry-Evidence $g2Cases[8] $restored.tree
+    G2-Stop
+    if([Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) -cne $originalBytes) {throw 'Same-profile restart changed the original ASS file.'}
 }

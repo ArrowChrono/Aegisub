@@ -350,14 +350,8 @@ function AudioSeconds-Pixels([string]$Id,[bool]$Enabled,[int[]]$Rgb,[int]$Minimu
     }
     $timingEvidence=$null
     if($BoundaryPriority -or $TimingBoundary) {
-        # Both timing probes run after Restore, so the bundled marker default
-        # supplies the expected stroke color on either renderer.
-        $defaults=Get-Content -LiteralPath (Join-Path $repo 'src/libresrc/default_config.json') -Raw | ConvertFrom-Json
-        $startColor=$defaults.Colour.'Audio Display'.'Line boundary Start'
-        if($startColor -cnotmatch '^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$') {
-            throw 'The bundled Line boundary Start default must be an RGB triplet.'
-        }
-        $timingRgb=@([byte]$Matches[1],[byte]$Matches[2],[byte]$Matches[3])
+        # Both timing probes run after Restore to the GacUI frontend defaults.
+        $timingRgb=@(255,127,120)
         $expectedCollision=[bool]($BoundaryPriority -or (!$AudioSecondsNative -and $TimingBoundary))
         if($s.audio_display.range[0] -ne 2000) {throw 'The active two-second timing draft is missing from timing/seconds coverage.'}
         $span=$s.audio_display.end-$s.audio_display.start

@@ -18,6 +18,7 @@
 #include "skia/audio/skia_audio_presenter.h"
 #endif
 #include "ui/gacui/editor_window.h"
+#include "ui/gacui/preferences_options.h"
 #include "ui/gacui/subtitle_document.h"
 #include "ui/gacui/subtitle_grid.h"
 #include "ui/gacui/subtitle_loader.h"
@@ -933,8 +934,8 @@ void WaveformSmoke::ControlPixelsAndInput() {
 		double coverage;
 	};
 	constexpr MarkerCase markers[]{
-		{.key = "Colour/Audio Display/Line boundary Start", .before = {216, 0, 0}, .after = {17, 221, 91}, .x = 100, .coverage = 1.0},
-		{.key = "Colour/Audio Display/Line boundary End", .before = {0, 0, 216}, .after = {231, 87, 35}, .x = 270, .coverage = 1.0},
+		{.key = "Colour/Audio Display/Line boundary Start", .before = {255, 127, 120}, .after = {17, 221, 91}, .x = 100, .coverage = 1.0},
+		{.key = "Colour/Audio Display/Line boundary End", .before = {110, 173, 255}, .after = {231, 87, 35}, .x = 270, .coverage = 1.0},
 		{.key = "Colour/Audio Display/Line Boundary Inactive Line", .before = {190, 190, 190}, .after = {31, 103, 243}, .x = 50, .coverage = 1.0},
 		{.key = "Colour/Audio Display/Play Cursor", .before = {255, 255, 255}, .after = {198, 53, 173}, .x = 150, .coverage = 0.75},
 	};
@@ -1720,6 +1721,7 @@ void WaveformSmoke::Run() {
 	std::filesystem::create_directories(profile / "local");
 	AppRuntimeInitOptions options;
 	options.shell_mode = RuntimeShellMode::Gui;
+	options.config_defaults = aegisub::gacui::GacColorDefaultsConfig();
 	options.path_overrides.user_directory = std::make_shared<agi::fs::path>(profile / "user");
 	options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
 	options.path_overrides.allow_portable_config = false;
