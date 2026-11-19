@@ -444,11 +444,12 @@ class MediaSmoke {
 	vl::WString http_route;
 	bool http_started = false;
 	int http_sequence = 0;
+	using Progress = std::function<void(std::string_view stage, std::string_view details)>;
 	vl::WString HttpRequest(vl::WString const& method, vl::WString const& route, vl::WString const& body, Clock::time_point deadline);
 	void HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target = nullptr, std::optional<Point> offset = {},
-				   Clock::time_point deadline = Clock::time_point::max());
+				   Clock::time_point deadline = Clock::time_point::max(), Progress const& progress = {});
 	void StopHttp(Clock::time_point deadline, GuiWindow& drain_host);
-	void HttpCommand(std::string const& name);
+	void HttpCommand(std::string const& name, Progress const& progress = {});
 	void HttpText(GuiControl *control, vl::WString const& value);
 	bool RecordSmallCommandsReadiness(char const *stage);
 	auto& Commands() { return workspace->MediaCommands(); }
@@ -5216,14 +5217,14 @@ void MediaSmoke::Lifetime() {
 	}
 	Pass("MediaCommandsRestoreManagersAndRevokeDestroyedOwners");
 }
-void MediaSmoke::HttpCommand(std::string const& name) {
+void MediaSmoke::HttpCommand(std::string const& name, Progress const& progress) {
 	auto const previous = hotkeys->GetHotkeyMap();
 	auto map = previous;
 	map.emplace(name, agi::hotkey::Combo("GacUI", name, "Ctrl-F12"));
 	hotkeys->SetHotkeyMap(map);
 	auto restore = agi::make_scope_exit([&] { hotkeys->SetHotkeyMap(previous); });
 	Require(hotkeys->ScanExact("GacUI", KeyChord({.code = VKEY::KEY_F12, .ctrl = true})) == name, "HTTP setup command did not own its explicit configured shortcut");
-	HttpInput(*window, L"!KeyPress:Ctrl+F12");
+	HttpInput(*window, L"!KeyPress:Ctrl+F12", nullptr, std::nullopt, small_deadline, progress);
 }
 
 void MediaSmoke::HttpText(GuiControl *control, vl::WString const& value) {
@@ -5288,7 +5289,8 @@ vl::WString MediaSmoke::HttpRequest(vl::WString const& method, vl::WString const
 	return text;
 }
 
-void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target, std::optional<Point> offset, Clock::time_point deadline) {
+void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComposition *target, std::optional<Point> offset,
+						   Clock::time_point deadline, Progress const& progress) {
 	deadline = std::min(deadline, small_deadline);
 	Require(Clock::now() < deadline, "HTTP input exceeded its original deadline before layout");
 	smoke::RequireIsolatedKeyDesktop();
@@ -5362,7 +5364,9 @@ void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComp
 		command += vl::itow(bounds.x1 + point.x) + L"," + vl::itow(bounds.y1 + point.y);
 	}
 	Require(HttpRequest(L"POST", L"/IO/" + identity, command, deadline) == L"Queued", "HTTP IO did not acknowledge the exact queued input");
+	if (progress) progress("io-queued", "200 Queued");
 	smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, deadline);
+	if (progress) progress("io-drained", {});
 	Require(Clock::now() < deadline, "HTTP input application exceeded its original deadline");
 }
 
@@ -6447,20 +6451,65 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	Require(hotkeys->ScanExact("Video", "J") == "video/tool/vector_clip", "The shipped J key does not select Vector Clip");
 	Key(L"!KeyPress:J");
 	verify(VideoVisualTool::VectorClip);
-	auto vector_ready = [&] {
-		until([&] {
-			auto& owner = Video().GetWindow();
-			CalculateOwnedHostLayout(owner);
-			smoke::FlushOwnedWindowTasks(owner, smoke::RequireIsolatedKeyDesktop, deadline);
-			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
-			auto const area = display->GetGlobalBounds();
-			auto const surface = Video().DebugSurfaceSnapshot();
-			return display->GetRelatedControlHost() == &owner && area.Width() > 0 && area.Height() > 0 &&
-				   surface.logical_width == area.Width() && surface.logical_height == area.Height() &&
-				   Video().IsCurrentFrameDrawn() && !Video().DebugVisualInteractionPending() &&
-				   surface.drawn_revision == surface.upload_revision && surface.drawn_visual_tool_snapshot &&
-				   Video().CanSetVisualVectorClipMode(aegisub::visual_vector_clip::Mode::Drag);
-		});
+	auto vector_ready = [&](Progress const& progress = {}) {
+		std::string_view operation = "layout";
+		std::string_view previous_unmet;
+		std::string last_observation;
+		try {
+			until([&] {
+				auto& owner = Video().GetWindow();
+				operation = "layout";
+				CalculateOwnedHostLayout(owner);
+				operation = "readiness-window-flush";
+				smoke::FlushOwnedWindowTasks(owner, smoke::RequireIsolatedKeyDesktop, deadline);
+				operation = "global-timer";
+				GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+				operation = "readiness-check";
+				auto const area = display->GetGlobalBounds();
+				auto const surface = Video().DebugSurfaceSnapshot();
+				auto *display_owner = display->GetRelatedControlHost();
+				std::string_view unmet;
+				if (display_owner != &owner)
+					unmet = "display-owner";
+				else if (area.Width() <= 0 || area.Height() <= 0)
+					unmet = "positive-display-extent";
+				else if (surface.logical_width != area.Width() || surface.logical_height != area.Height())
+					unmet = "surface-extent";
+				else if (!Video().IsCurrentFrameDrawn())
+					unmet = "current-frame-drawn";
+				else if (Video().DebugVisualInteractionPending())
+					unmet = "interaction-settled";
+				else if (surface.drawn_revision != surface.upload_revision || !surface.drawn_visual_tool_snapshot)
+					unmet = "drawn-tool-snapshot";
+				else if (!Video().CanSetVisualVectorClipMode(aegisub::visual_vector_clip::Mode::Drag))
+					unmet = "vector-mode-authority";
+				if (progress && (last_observation.empty() || previous_unmet != unmet)) {
+					auto const& video = Video().Snapshot();
+					std::ostringstream details;
+					details << "first_unmet=" << (unmet.empty() ? "none" : unmet)
+							<< " host=" << &owner << " display_host=" << display_owner
+							<< " display_size=" << area.Width() << ',' << area.Height()
+							<< " surface_size=" << surface.logical_width << ',' << surface.logical_height
+							<< " source=" << video.source_generation << " requested_frame=" << video.requested_frame
+							<< " displayed_frame=" << video.displayed_frame << " uploaded_frame=" << surface.frame_number
+							<< " drawn_frame=" << surface.drawn_frame_number << " frame_pending=" << video.frame_pending
+							<< " upload_revision=" << surface.upload_revision << " drawn_revision=" << surface.drawn_revision
+							<< " drawn_snapshot=" << surface.drawn_visual_tool_snapshot.get() << " present_count=" << surface.present_count
+							<< " visible=" << surface.visible << " failed=" << surface.failed
+							<< " interaction_pending=" << Video().DebugVisualInteractionPending()
+							<< " editor_blocked=" << Editor().CommandsBlocked() << " editor_visual_input=" << Editor().CanVisualEditInput();
+					last_observation = details.str();
+					previous_unmet = unmet;
+					progress("readiness", last_observation);
+				}
+				operation = "between-readiness-checks";
+				return unmet.empty();
+			});
+		}
+		catch (...) {
+			if (progress) progress(operation, last_observation);
+			throw;
+		}
 	};
 	vector_ready();
 	Require(Video().GetVisualVectorClipMode() == aegisub::visual_vector_clip::Mode::Drag &&
@@ -6557,10 +6606,46 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 	HelpClick(*modal->GetWindow(), modal->GetButton(PasteOverAction::Cancel), deadline);
 	DrainClose(*modal->GetWindow());
 	queue.Flush();
-	HttpCommand("video/detach");
+	{
+		std::ofstream trace("small-commands-vector-detach.tsv");
+		trace << "elapsed_us\tremaining_us\tpid\ttid\thttp_sequence\tstage\tdetails\n";
+		auto const began = Clock::now();
+		Progress progress = [&](std::string_view stage, std::string_view details) {
+			auto const now = Clock::now();
+			trace << std::chrono::duration_cast<std::chrono::microseconds>(now - began).count() << '\t'
+				  << std::chrono::duration_cast<std::chrono::microseconds>(deadline - now).count() << '\t'
+				  << GetCurrentProcessId() << '\t' << GetCurrentThreadId() << '\t' << http_sequence << '\t'
+				  << stage << '\t' << details << '\n' << std::flush;
+		};
+		auto hwnd = [](GuiControlHost *host) -> HWND {
+			auto *native = host ? host->GetNativeWindow() : nullptr;
+			return native ? windows::GetWindowsForm(native)->GetWindowHandle() : nullptr;
+		};
+		agi::signal::Connection detach_started = OPT_SUB("Video/Detached/Enabled", [&](agi::OptionValue const& option) {
+			progress("detach-option-set", option.GetBool() ? "1" : "0");
+		});
+		bool drew = false;
+		Video().SetSurfaceDeliveryObserver([&](CompositedVideoDeliveryEvent const& event) {
+			if (drew || event.stage != CompositedVideoDeliveryStage::Drawn || !workspace->IsVideoDetached()) return;
+			drew = true;
+			std::ostringstream details;
+			details << " hwnd=" << hwnd(&Video().GetWindow()) << " frame=" << event.frame_number
+					<< " upload_revision=" << event.upload_revision << " drawn_revision=" << event.drawn_revision;
+			progress("first-detached-draw", details.str());
+		});
+		auto clear_observer = agi::make_scope_exit([&] { Video().SetSurfaceDeliveryObserver({}); });
+		progress("before-detach", {});
+		HttpCommand("video/detach", progress);
+		auto *detached = workspace->GetDetachedVideoWindow();
+		std::ostringstream host_details;
+		host_details << "expected_hwnd=" << hwnd(detached) << " video_hwnd=" << hwnd(&Video().GetWindow())
+					 << " display_hwnd=" << hwnd(display->GetRelatedControlHost()) << " main_hwnd=" << hwnd(window.get());
+		progress("detached-host", host_details.str());
+		Require(detached && detached->GetOpening(), "Vector toolbar did not acquire a detached owner");
+		vector_ready(progress);
+		Require(static_cast<bool>(trace), "Could not retain Vector Clip detach readiness evidence");
+	}
 	auto *vector_detached = workspace->GetDetachedVideoWindow();
-	Require(vector_detached && vector_detached->GetOpening(), "Vector toolbar did not acquire a detached owner");
-	vector_ready();
 	verify_vector_layout(*vector_detached);
 	HelpClick(*vector_detached, vector_target(0), deadline, &rail);
 	vector_ready();
