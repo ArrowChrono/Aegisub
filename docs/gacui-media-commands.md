@@ -139,7 +139,7 @@ The default Help menu exposes Contents, Changelog, Visual Typesetting, Website
 and Bug Tracker. Visual Typesetting follows Changelog before the separator;
 this fifth visible entry is intentional even though the inspected wx default
 menu does not mount its registered `help/video` command. About and Log retain
-their existing owners. Forums and Check for Updates remain disabled; language
+their existing owners. The Gac Help menu omits Forums and keeps Check for Updates disabled; language
 selection and update checking are outside UI-09.
 
 | Command | Preserved destination |

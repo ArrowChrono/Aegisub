@@ -544,6 +544,7 @@ class Fixture final : public INativeControllerListener {
 	} owner_capture, preferences_capture, translation_capture;
 	INativeWindow *owner_capture_native = nullptr, *preferences_capture_native = nullptr, *translation_capture_native = nullptr;
 	int capture_native_key_ups = 0, capture_native_triggers = 0, capture_width = 0, capture_height = 0;
+	float capture_dpi_x = 0, capture_dpi_y = 0;
 	std::string capture_title;
 	std::atomic<std::uint64_t> audio_source_creations{0}, audio_player_creations{0};
 	int fast_jump_key_sequence = 0, fast_jump_before_frame = -1, fast_jump_after_frame = -1;
@@ -586,7 +587,11 @@ class Fixture final : public INativeControllerListener {
 				Require(static_cast<bool>(pixels), "Could not persist actual renderer frame pixels");
 			}
 		}
-		auto const size = host.GetNativeWindow()->GetClientSize();
+		auto *native = host.GetNativeWindow();
+		auto *target = elements_windows_d2d::GetWindowsDirect2DObjectProvider()->GetNativeWindowDirect2DRenderTarget(native);
+		Require(target, "The captured window has no Direct2D render target");
+		target->GetDpi(&capture_dpi_x, &capture_dpi_y);
+		auto const size = native->GetClientSize();
 		capture_width = static_cast<int>(size.x.value);
 		capture_height = static_cast<int>(size.y.value);
 		capture_title = Narrow(host.GetText());
@@ -1837,10 +1842,10 @@ class Fixture final : public INativeControllerListener {
 		output << R"(,"source":)" << Json(document.Path().filename().string()) << R"(,"source_events":[)" << content_events << ',' << active_events << ',' << selected_events << ',' << text_selection_events
 			   << R"(],"grid":{"face":)" << Json(Narrow(grid->GetDisplayFont().fontFamily)) << R"(,"size":)" << grid->GetDisplayFont().size
 			   << R"(,"first":)" << snapshot.first_visible_row << R"(,"total":)" << scroll->GetTotalSize() << R"(,"override_mode":)" << OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt() << R"(,"page":)" << scroll->GetPageSize() << R"(,"position":)" << scroll->GetPosition() << R"(,"columns":[)";
-		for (int index = 0; index < 8; ++index) {
+		for (std::size_t index = 0; index < snapshot.column_widths.size(); ++index) {
 			if (index)
 				output << ',';
-			output << columns->GetColumnSize(index);
+			output << snapshot.column_widths[index];
 		}
 		output << R"(],"column_minimums":[)";
 		for (std::size_t index = 0; index < snapshot.column_minimums.size(); ++index) {
@@ -1872,9 +1877,9 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << ']';
 		auto *column_arranger = dynamic_cast<list::ListViewColumnItemArranger *>(grid->GetArranger());
-		Require(column_arranger && column_arranger->GetColumnButtons().Count() == 8, "Actual grid must realize all eight native headers");
+		Require(column_arranger && std::cmp_equal(column_arranger->GetColumnButtons().Count(), snapshot.displayed_columns.size()), "Actual grid header count differs from the visible column map");
 		output << R"(,"header_titles":[)";
-		for (int index = 0; index < 8; ++index) {
+		for (vl::vint index = 0; index < column_arranger->GetColumnButtons().Count(); ++index) {
 			if (index)
 				output << ',';
 			output << Json(Narrow(column_arranger->GetColumnButtons()[index]->GetText()));
@@ -1893,16 +1898,14 @@ class Fixture final : public INativeControllerListener {
 				row_comma = true;
 
 				std::vector<GuiGraphicsComposition *> pending{style};
-				std::string realized_text;
 				struct LabelGeometry {
 					Rect text;
 					Rect cell;
-					elements::GuiSolidLabelElement *label;
+					elements::GuiSolidLabelElement *label = nullptr;
 				};
-				std::vector<LabelGeometry> labels;
+				auto const& displayed = snapshot.displayed_columns;
+				std::vector<LabelGeometry> labels(displayed.size());
 				std::vector<Rect> vertical_lines;
-				Color foreground;
-				vint rightmost_label = -1;
 				while (!pending.empty()) {
 					auto *node = pending.back();
 					pending.pop_back();
@@ -1911,12 +1914,20 @@ class Fixture final : public INativeControllerListener {
 					if (dynamic_cast<GuiCellComposition *>(node->GetParent()) && node->GetOwnedElement().Cast<elements::GuiSolidBackgroundElement>() && node->GetGlobalBounds().Width() == 1)
 						vertical_lines.push_back(node->GetGlobalBounds());
 					if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>()) {
-						labels.push_back({.text = node->GetGlobalBounds(), .cell = node->GetParent()->GetGlobalBounds(), .label = label.Obj()});
-					}
-					if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>(); label && node->GetGlobalBounds().x1 > rightmost_label) {
-						rightmost_label = node->GetGlobalBounds().x1;
-						realized_text = Narrow(label->GetText());
-						foreground = label->GetColor();
+						// The primary label is nested inside the outer detail-table cell.
+						GuiCellComposition *cell = nullptr;
+						for (auto *parent = node->GetParent(); parent != style; parent = parent->GetParent()) {
+							auto *candidate = dynamic_cast<GuiCellComposition *>(parent);
+							if (candidate && candidate->GetTableParent() && candidate->GetTableParent()->GetParent() == style) {
+								cell = candidate;
+								break;
+							}
+						}
+						Require(cell && cell->GetColumn() >= 0 && std::cmp_less(cell->GetColumn(), labels.size()),
+								"Actual grid label has no visible detail-table column");
+						auto& entry = labels[cell->GetColumn()];
+						Require(!entry.label, "Actual grid column contains more than one label");
+						entry = {.text = node->GetGlobalBounds(), .cell = cell->GetGlobalBounds(), .label = label.Obj()};
 					}
 					for (auto *child : node->Children())
 						pending.push_back(child);
@@ -1932,21 +1943,40 @@ class Fixture final : public INativeControllerListener {
 				auto tint_color = tint->GetColor();
 				auto row_bounds = style->GetGlobalBounds();
 				auto const& font = style->GetFont();
-				std::ranges::sort(labels, {}, [](auto const& entry) { return entry.text.x1; });
-				Require(labels.size() == 8, "Actual grid must realize all eight native column labels");
+				Require(std::ranges::all_of(labels, &LabelGeometry::label), "Actual grid labels differ from the visible column map");
+				auto label_for = [&](aegisub::grid::SubtitleGridColumn column) -> LabelGeometry const * {
+					auto position = std::ranges::find(displayed, column);
+					return position == displayed.end() ? nullptr : &labels[position - displayed.begin()];
+				};
+				auto const *text = label_for(aegisub::grid::SubtitleGridColumn::Text);
+				Require(text, "The mandatory Text column is missing from the realized row");
+				auto const *layer = label_for(aegisub::grid::SubtitleGridColumn::Layer);
+				auto const *cps = label_for(aegisub::grid::SubtitleGridColumn::Cps);
+				auto const foreground = text->label->GetColor();
+				bool const in_frame = background->GetVisibleAtCurrentFrame() && !style->GetSelected() && !background->GetComment();
 				auto rect_json = [&](char const *name, Rect bounds) {
 					output << ",\"" << name << "\":[" << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << ']';
 				};
 				output << R"({"row":)" << row << R"(,"height":)" << style->GetCachedBounds().Height() << R"(,"face":)" << Json(Narrow(font.fontFamily))
-					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"native_id":)" << reinterpret_cast<std::uintptr_t>(style) << R"(,"selected":)" << style->GetSelected() << R"(,"text":)" << Json(realized_text) << R"(,"comment":)" << background->GetComment() << R"(,"overlay":)" << overlay->GetVisible()
+					   << R"(,"size":)" << font.size << R"(,"bold":)" << font.bold << R"(,"native_id":)" << reinterpret_cast<std::uintptr_t>(style) << R"(,"selected":)" << style->GetSelected() << R"(,"text":)" << Json(Narrow(text->label->GetText())) << R"(,"comment":)" << background->GetComment() << R"(,"overlay":)" << in_frame
 					   << R"(,"theme_selected":)" << native_theme->GetSelected() << R"(,"theme_focused":)" << native_theme->GetFocused() << R"(,"background_focused":)" << background->GetFocused() << R"(,"theme_state":)" << static_cast<int>(native_theme->GetState()) << R"(,"background_state":)" << static_cast<int>(background->GetState())
 					   << R"(,"tint":[)" << static_cast<int>(tint_color.r) << ',' << static_cast<int>(tint_color.g) << ',' << static_cast<int>(tint_color.b) << ',' << static_cast<int>(tint_color.a)
 					   << R"(],"foreground":[)" << static_cast<int>(foreground.r) << ',' << static_cast<int>(foreground.g) << ',' << static_cast<int>(foreground.b) << ',' << static_cast<int>(foreground.a)
-					   << R"(],"sample":[)" << labels[1].cell.x1 + 3 << ',' << (row_bounds.y1 + row_bounds.y2) / 2 << ']';
+					   << R"(],"sample":)";
+				if (layer)
+					output << '[' << layer->cell.x1 + 3 << ',' << (row_bounds.y1 + row_bounds.y2) / 2 << ']';
+				else
+					output << "null";
 				rect_json("bounds", row_bounds);
-				rect_json("text_bounds", labels[7].text);
+				rect_json("text_bounds", text->text);
 				rect_json("left_bounds", background->Children()[1]->Children()[0]->GetGlobalBounds());
-				rect_json("cps_bounds", labels[4].cell);
+				rect_json("border_bounds", background->Children()[4]->GetGlobalBounds());
+				if (cps) {
+					rect_json("cps_bounds", cps->cell);
+					output << R"(,"cps_text":)" << Json(Narrow(cps->label->GetText()));
+				} else {
+					output << R"(,"cps_bounds":null,"cps_text":null)";
+				}
 				output << R"(,"vertical_lines":[)";
 				for (std::size_t i = 0; i < vertical_lines.size(); ++i) {
 					if (i)
@@ -1954,10 +1984,7 @@ class Fixture final : public INativeControllerListener {
 					auto bounds = vertical_lines[i];
 					output << '[' << bounds.x1 << ',' << bounds.y1 << ',' << bounds.x2 << ',' << bounds.y2 << ']';
 				}
-				output << ']';
-				output << R"(,"cps_text":)" << Json(Narrow(labels[4].label->GetText()))
-					   << R"(,"line_sample":[)" << row_bounds.x2 - 16 << ',' << row_bounds.y2 - 1
-					   << R"(],"active_border_sample":[)" << row_bounds.x2 - 16 << ',' << row_bounds.y2 - 1 << "]}";
+				output << "]}";
 			}
 		}
 		output << R"(],"document_ids":[)";
@@ -2169,7 +2196,8 @@ class Fixture final : public INativeControllerListener {
 		}
 		output << R"(},"capture_native":{"owner_attached":)" << static_cast<bool>(owner_capture_native) << R"(,"preferences_attached":)" << static_cast<bool>(preferences_capture_native)
 			   << R"(,"key_ups":)" << capture_native_key_ups << R"(,"triggers":)" << capture_native_triggers << R"(,"title":)" << Json(capture_title)
-			   << R"(,"source":"direct2d-final-composition","width":)" << capture_width << R"(,"height":)" << capture_height;
+			   << R"(,"source":"direct2d-final-composition","width":)" << capture_width << R"(,"height":)" << capture_height
+			   << R"(,"dpi":[)" << capture_dpi_x << ',' << capture_dpi_y << ']';
 		output << R"(},"preferences_entry":{"toolbar_before":)" << preferences_toolbar_before << R"(,"toolbar_clicked":)" << preferences_toolbar_clicked
 			   << R"(,"toolbar_enabled":)" << preferences_toolbar->GetEnabled() << R"(,"toolbar_visually_enabled":)" << preferences_toolbar->GetVisuallyEnabled()
 			   << R"(,"fixture_before":)" << preferences_open_before << R"(,"fixture_clicked":)" << preferences_open_clicked;

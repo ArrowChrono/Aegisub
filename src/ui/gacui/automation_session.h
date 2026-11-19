@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class AssStyle;
@@ -86,6 +87,7 @@ class AutomationSession {
 	[[nodiscard]] AutomationManagerSnapshot Snapshot() const;
 	[[nodiscard]] AutomationManagerActions ManagerActions();
 	[[nodiscard]] std::vector<AutomationMacroRow> Macros(bool validate = true);
+	[[nodiscard]] bool HasMacro(std::string_view id) const;
 	Automation4::AutomationInvocationOutcome RunMacro(std::string const& id);
 	[[nodiscard]] std::vector<Automation4::AutomationExportFilter *> Filters() const;
 	[[nodiscard]] AutomationExportContext ExportContext();

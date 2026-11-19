@@ -42,8 +42,9 @@ function Mru-DocumentFence {
 }
 function Entry-Scenario {
     $config=@{App=@{Language='en_US';'First Start'=$false;Auto=@{Save=$false;'Save on Every Change'=$false}};Discord=@{Enabled=$false};Limits=@{MRU=3};Path=@{Last=@{Subtitles=$outputPath;Timecodes=$outputPath}};Player=@{Audio=@{OSS=@{Device='mru-unported-sentinel'}}};Video=@{Dummy=@{Last=@{Width=640;Height=480;Length=300};FPS=25.0}}}
+    $config.Subtitle=@{'Edit Box'=@{'Command Buttons'=@{Enabled=$true;Commands=@(@{string='recent/timecodes/1|Open second recent timecodes'})}}}
     $config | ConvertTo-Json -Depth 20 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
-    [IO.File]::WriteAllText((Join-Path $outputPath 'profile/user/hotkey.json'),'{"Default":{"app/options":["Alt-O"],"subtitle/open":["Ctrl-O"],"subtitle/save":["Ctrl-S"],"edit/undo":["Ctrl-Z"],"video/jump":["Ctrl-G"]}}')
+    [IO.File]::WriteAllText((Join-Path $outputPath 'profile/user/hotkey.json'),'{"Default":{"app/options":["Alt-O"],"subtitle/open":["Ctrl-O"],"subtitle/save":["Ctrl-S"],"edit/undo":["Ctrl-Z"],"video/jump":["Ctrl-G"],"recent/timecodes/1":["Ctrl-F8"]}}')
     $template=[IO.File]::ReadAllText((Join-Path $repo 'tests/smoke/fixtures/gacui/preferences.ass.in'))
     $header=($template -split '\r?\n' | Where-Object {$_ -notmatch '^(Dialogue|Comment):'}) -join [Environment]::NewLine
     $events=@('Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,MRU document first Ω','Dialogue: 0,0:00:10.00,0:00:12.00,Default,,0,0,0,,MRU document second','Dialogue: 0,0:00:20.00,0:00:22.00,Default,,0,0,0,,MRU document third')
@@ -77,6 +78,11 @@ function Entry-Scenario {
     Entry-Picker (Join-Path $outputPath 'delta.txt') -Timecodes;Mru-Wait @('delta.txt','gamma.txt')
     $null=Entry-Recent @('delta.txt','gamma.txt') 'gamma.txt' -ReenterRecent;Mru-Wait @('gamma.txt','delta.txt')
     $tree=Entry-TimecodeConsumer 1100;Entry-Evidence 'EntryMruNewInsertionPrunesAndRecentRotatesWithoutDuplicates' $tree -Image
+    Entry-Click 'Open second recent timecodes'
+    Mru-Wait @('delta.txt','gamma.txt');$null=Entry-TimecodeConsumer 1300
+    Entry-Key 'Ctrl+F8'
+    Mru-Wait @('gamma.txt','delta.txt');$tree=Entry-TimecodeConsumer 1100
+    Entry-Evidence 'EntryMruConfiguredCommandAndHotkeyResolveCurrentTimecodeIndex' $tree
     $null=Entry-Preferences;Entry-Page 'General';$bytes=Mru-ConfigBytes
     Entry-Form 'Files' '1';$null=Entry-ClosePreferences
     if((Mru-ConfigBytes) -cne $bytes) {throw 'Cancel changed complete committed config bytes.'}

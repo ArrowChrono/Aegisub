@@ -135,16 +135,21 @@ void SubtitleGridMetrics::Reset(AssFile const& file) {
 	rows.clear();
 	styles = {};
 	actors = {};
+	effects = {};
+	for (auto& margin : margins)
+		margin.clear();
 	layers.clear();
 	starts.clear();
 	ends.clear();
 	for (auto const& line : file.Events) {
-		RowMetadata row{.layer = line.Layer, .start = line.Start.GetMillisecond(), .end = line.End.GetMillisecond(), .style = styles.Add(SubtitleDocument::BoundGridField(line.Style.get())), .actor = actors.Add(SubtitleDocument::BoundGridField(line.Actor.get()))};
+		RowMetadata row{.layer = line.Layer, .start = line.Start.GetMillisecond(), .end = line.End.GetMillisecond(), .style = styles.Add(SubtitleDocument::BoundGridField(line.Style.get())), .actor = actors.Add(SubtitleDocument::BoundGridField(line.Actor.get())), .effect = effects.Add(SubtitleDocument::BoundGridField(line.Effect.get())), .margins = line.Margin};
 		if (!rows.emplace(line.Id, row).second)
 			throw std::logic_error("Subtitle grid line identity is not unique");
 		AddCount(layers, row.layer);
 		AddCount(starts, row.start);
 		AddCount(ends, row.end);
+		for (std::size_t i = 0; i < margins.size(); ++i)
+			AddCount(margins[i], row.margins[i]);
 		++scanned_rows;
 	}
 	dirty = true;
@@ -174,6 +179,9 @@ void SubtitleGridMetrics::Update(std::span<AssDialogue const *const> changed) {
 		update_integer(ends, row.end, line->End.GetMillisecond());
 		update_text(styles, row.style, SubtitleDocument::BoundGridField(line->Style.get()));
 		update_text(actors, row.actor, SubtitleDocument::BoundGridField(line->Actor.get()));
+		update_text(effects, row.effect, SubtitleDocument::BoundGridField(line->Effect.get()));
+		for (std::size_t i = 0; i < margins.size(); ++i)
+			update_integer(margins[i], row.margins[i], line->Margin[i]);
 		++updated_rows;
 	}
 }
@@ -181,6 +189,7 @@ void SubtitleGridMetrics::Update(std::span<AssDialogue const *const> changed) {
 void SubtitleGridMetrics::InvalidateMeasurements() {
 	styles.InvalidateMeasurements();
 	actors.InvalidateMeasurements();
+	effects.InvalidateMeasurements();
 	measurement_valid = false;
 	dirty = true;
 }
@@ -194,7 +203,7 @@ grid::SubtitleGridWidths SubtitleGridMetrics::Measure(gui::FontProperties const&
 	if (measured_font != font || measured_target != target || measured_titles != titles)
 		InvalidateMeasurements();
 	bool measure_context = !measurement_valid;
-	if (measure_context || !styles.pending.empty() || !actors.pending.empty()) {
+	if (measure_context || !styles.pending.empty() || !actors.pending.empty() || !effects.pending.empty()) {
 		NaturalText text(font, target, text_measurements);
 		if (measure_context) {
 			digit_width = 0;
@@ -210,7 +219,7 @@ grid::SubtitleGridWidths SubtitleGridMetrics::Measure(gui::FontProperties const&
 			measured_titles = titles;
 			measurement_valid = true;
 		}
-		for (auto *index : {&styles, &actors}) {
+		for (auto *index : {&styles, &actors, &effects}) {
 			for (auto *entry : index->pending) {
 				entry->second.width = text.Measure(ToGac(entry->first));
 				AddCount(index->widths, entry->second.width);
@@ -224,7 +233,8 @@ grid::SubtitleGridWidths SubtitleGridMetrics::Measure(gui::FontProperties const&
 
 	for (std::size_t i = 0; i < titles.size(); ++i)
 		minimum[i] = std::max(32, Width(static_cast<std::int64_t>(header_text_widths[i]) + header_padding[i]));
-	minimum[7] = std::max(minimum[7], Width(12LL * digit_width + CellPadding));
+	constexpr auto text_column = static_cast<std::size_t>(grid::SubtitleGridColumn::Text);
+	minimum[text_column] = std::max(minimum[text_column], Width(12LL * digit_width + CellPadding));
 	intrinsic = minimum;
 	auto apply = [&](std::size_t column, int width) {
 		intrinsic[column] = std::max(minimum[column], Width(static_cast<std::int64_t>(width) + CellPadding));
@@ -239,6 +249,11 @@ grid::SubtitleGridWidths SubtitleGridMetrics::Measure(gui::FontProperties const&
 	int text_cap = Width(24LL * digit_width);
 	apply(5, std::min(styles.MaximumWidth(), text_cap));
 	apply(6, std::min(actors.MaximumWidth(), text_cap));
+	apply(7, std::min(effects.MaximumWidth(), text_cap));
+	for (std::size_t i = 0; i < margins.size(); ++i) {
+		if (margins[i].size() != 1 || margins[i].begin()->first != 0)
+			apply(8 + i, IntegerRangeWidth(margins[i], digit_width, minus_width));
+	}
 	measured_mode = options.time_display_mode;
 	measured_timecodes = options.timecodes;
 	measured_decimal_cps = options.show_decimal_cps;

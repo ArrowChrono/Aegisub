@@ -106,9 +106,9 @@ function Grid-WaitDocumentBinding([string]$Id,[string]$Path,[int]$Rows) {
     throw ('Replacement did not bind an enabled native editor within twenty seconds: '+$Id)
 }
 function Grid-Geometry($Sample) {
-    $g=$Sample.state.grid;$titles=@('Line','Layer','Start','End','CPS','Style','Actor','Text');$total=0;$floor=0
-    if($g.columns.Count -ne 8 -or $g.visible_rows -le 0 -or $g.visible_rows -ge $g.total_rows -or $g.realized_rows -ge $g.total_rows) {throw 'Long document is not using a bounded realized grid viewport.'}
-    for($i=0;$i -lt 8;$i++) {
+    $g=$Sample.state.grid;$titles=if($g.columns.Count -eq 8){@('Line','Layer','Start','End','CPS','Style','Actor','Text')}else{@('Line','Layer','Start','End','CPS','Style','Actor','Effect','Left','Right','Vert','Text')};$textIndex=$titles.Count-1;$total=0;$floor=0
+    if(($env:AEGISUB_GRID_BASELINE -ne '1' -and $g.columns.Count -ne 12) -or $g.columns.Count -notin 8,12 -or $g.visible_rows -le 0 -or $g.visible_rows -ge $g.total_rows -or $g.realized_rows -ge $g.total_rows) {throw 'Long document is not using the expected bounded realized grid viewport.'}
+    for($i=0;$i -lt $titles.Count;$i++) {
         $c=$g.columns[$i];$b=$c.bounds;$total+=$c.width
         if($c.title -cne $titles[$i] -or $c.width -ne $b.x2-$b.x1 -or $c.width -le 0 -or $c.minimum -le 0) {throw 'Actual native header order or allocation differs from grid publication.'}
         if(!$c.manual) {
@@ -116,13 +116,17 @@ function Grid-Geometry($Sample) {
             $labels=@($c.labels|Where-Object text -CEQ $titles[$i])
             if($labels.Count -ne 1 -or $labels[0].required_width -le 0 -or $labels[0].bounds.x2-$labels[0].bounds.x1 -lt $labels[0].required_width) {throw 'An automatic native header clips its actual natural glyph extent.'}
         }
-        $floor+=$(if(!$c.manual -and $i -in 5,6,7){$c.minimum}else{$c.width})
+        $floor+=$(if(!$c.manual -and $i -in @(5,6,$textIndex)){$c.minimum}else{$c.width})
     }
     $available=$g.view_width-$g.splitter_width
-    if(!$g.columns[7].manual -and $total -ne [Math]::Max($floor,$available)) {throw 'Automatic Text leaves a gap or introduces unnecessary horizontal overflow.'}
+    if(!$g.columns[$textIndex].manual -and $total -ne [Math]::Max($floor,$available)) {throw 'Automatic Text leaves a gap or introduces unnecessary horizontal overflow.'}
     foreach($row in $g.rows) {
-        $labels=@($row.labels|Sort-Object {$_.bounds.x1})
-        if($labels.Count -ne 8) {throw 'Realized grid row lost its eight native cells.'}
+        $labels=@($row.labels | Where-Object {
+            $gutter=$row.fold_bounds
+            !$gutter -or $_.bounds.x1 -ne $gutter.x1 -or $_.bounds.x2 -ne $gutter.x2 -or
+                $_.bounds.y1 -ne $gutter.y1 -or $_.bounds.y2 -ne $gutter.y2
+        } | Sort-Object {$_.bounds.x1})
+        if($labels.Count -ne $titles.Count) {throw 'Realized grid row lost a native cell.'}
         for($i=0;$i -lt 5;$i++) {if(!$g.columns[$i].manual -and $labels[$i].bounds.x2-$labels[$i].bounds.x1 -lt $labels[$i].required_width) {throw 'Automatic numeric cell clips its actual glyphs.'}}
     }
     return $Sample
@@ -162,7 +166,8 @@ function Grid-Field($Sample,[string]$Name) {
 }
 function Grid-Widths($Sample) {return ($Sample.state.grid.columns.width -join ',')}
 function Grid-Manual($Sample,$Baseline) {
-    for($i=0;$i -lt 8;$i++) {if($Sample.state.grid.columns[$i].manual -ne ($i -in 5,7) -or ($i -in 5,7 -and $Sample.state.grid.columns[$i].width -ne $Baseline.state.grid.columns[$i].width)) {throw 'Font, resize, history or document replacement changed manual column ownership/width.'}}
+    $textIndex=$Sample.state.grid.columns.Count-1
+    for($i=0;$i -lt $Sample.state.grid.columns.Count;$i++) {if($Sample.state.grid.columns[$i].manual -ne ($i -in @(5,$textIndex)) -or ($i -in @(5,$textIndex) -and $Sample.state.grid.columns[$i].width -ne $Baseline.state.grid.columns[$i].width)) {throw 'Font, resize, history or document replacement changed manual column ownership/width.'}}
 }
 function Grid-EditEvent($Events,[int]$Row,[int]$Field,[string]$Value) {$parts=$Events[$Row].Split(',',10);$parts[$Field]=$Value;$Events[$Row]=$parts -join ','}
 function Grid-History([string]$Id,[string]$Key,$Events,[int]$Active,[int[]]$Selected,[bool]$Dirty) {
@@ -171,6 +176,31 @@ function Grid-History([string]$Id,[string]$Key,$Events,[int]$Active,[int[]]$Sele
     Grid-Content $s $Events $Active $Selected
     if($s.state.document.modified -ne $Dirty -or $s.state.document.draft -or $s.state.grid.anchor_row -ne $Active) {throw 'Undo/Redo did not restore the expected dirty checkpoint, history anchor and committed content.'}
     return Grid-Geometry $s
+}
+function Grid-ContextTarget($Sample,[string]$Command) {
+    $context=$Sample.state.grid.context;$item=$context.commands.$Command
+    if(!$context.open -or !$context.visible -or !$context.enabled -or !$item -or !$item.enabled -or $context.process_id -ne $session.Process.Id -or $context.dpi -le 0) {throw 'The current grid context command has no enabled owned native popup.'}
+    $popups=@($Sample.tree.Popups|Where-Object windowId -CEQ $context.window_id)
+    if($popups.Count -ne 1) {throw 'The grid context popup does not match one Controls window.'}
+    $hits=@(Entry-Nodes $popups[0] | Where-Object {
+        $b=$_.node.bounds; $target=$item.bounds
+        $_.node.control -ceq 'MenuItemButton' -and $b.x1 -eq $target.x1 -and $b.y1 -eq $target.y1 -and $b.x2 -eq $target.x2 -and $b.y2 -eq $target.y2
+    })
+    if($hits.Count -ne 1 -or !(Entry-Visible $hits[0].node $popups[0])) {throw 'The grid context command has no unique visible native control.'}
+    $bounds=$hits[0].node.bounds
+    foreach($ancestor in $hits[0].ancestors) {$b=$ancestor.bounds;if($b.x2 -le $b.x1 -or $b.y2 -le $b.y1 -or $bounds.x1 -lt $b.x1 -or $bounds.y1 -lt $b.y1 -or $bounds.x2 -gt $b.x2 -or $bounds.y2 -gt $b.y2){throw 'The grid context target is clipped by an ancestor.'}}
+    $client=$session.OwnedClientBounds([long]$context.hwnd);$dpi=$session.OwnedWindowDpi([long]$context.hwnd)
+    if($dpi -ne $context.dpi -or $client.Right -ne $context.client.x2 -or $client.Bottom -ne $context.client.y2 -or $bounds.x1 -lt 0 -or $bounds.y1 -lt 0 -or [long]$bounds.x2*$dpi -gt [long]$client.Right*96 -or [long]$bounds.y2*$dpi -gt [long]$client.Bottom*96) {throw 'The complete grid context command is not inside its observed native client.'}
+    $inventory=@([AttachmentShellInput]::TopWindows($session.OwnedDesktopHandle));$native=@($inventory|Where-Object {$_.Handle -eq $context.hwnd -and $_.ProcessId -eq $session.Process.Id -and $_.Visible -and $_.Enabled})
+    if($native.Count -ne 1) {throw 'The grid context popup is not one enabled current-process native window.'}
+    $current=$native[0];$visited=@{}
+    while($current.Handle -ne $Sample.state.hwnd) {
+        if($visited.ContainsKey([string]$current.Handle) -or $visited.Count -ge $inventory.Count) {throw 'The grid context popup owner chain is cyclic.'}
+        $visited[[string]$current.Handle]=$true;$owners=@($inventory|Where-Object {$_.Handle -eq $current.Owner -and $_.ProcessId -eq $session.Process.Id -and $_.Visible})
+        if($owners.Count -ne 1) {throw 'The grid context popup is not owned by the current main window.'};$current=$owners[0]
+    }
+    Entry-CaptureImage 'grid-context-command' $Sample.tree -NativeWindow $popups[0]
+    return [pscustomobject]@{node=$hits[0].node;window=$popups[0]}
 }
 function Grid-File([string]$Path,$Events,[string]$Id) {
     $bytes=[IO.File]::ReadAllBytes($Path);$raw=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xfeff);$lines=$raw -split '\r?\n'
@@ -206,6 +236,33 @@ function Entry-Scenario {
     Grid-Content $initial $events 0 @(0)
     if($initial.state.document.modified -or $initial.state.document.can_undo -or $initial.state.document.can_redo -or @($initial.state.grid.rows|Where-Object index -EQ 319).Count -or $initial.state.grid.columns[5].width -le $initial.state.grid.columns[5].minimum -or $initial.state.grid.columns[6].width -le $initial.state.grid.columns[6].minimum) {throw 'Initial clean long document lacks offscreen metadata maxima or automatic columns.'}
     Entry-Evidence 'EntryGridLongDocumentAndOffscreenMetadata' $initial.tree -Image
+    if($initial.state.grid.columns.Count -eq 12) {
+        if($initial.state.grid.PSObject.Properties.Name -cnotcontains 'context') {throw 'The twelve-column grid did not publish context popup observation.'}
+        Grid-Focus $initial 0;Entry-Key 'Shift+Down'
+        $beforeContext=Grid-Wait 'context-multiselection' {param($s) $s.document.active_row -eq 1 -and ($s.document.selected_rows -join ',') -ceq '0,1'}
+        $row=@($beforeContext.state.grid.rows|Where-Object index -EQ 2);if($row.Count -ne 1){throw 'Context test needs one visible unselected row.'}
+        $b=$row[0].bounds;$v=$beforeContext.state.grid.viewport
+        $rowTarget=@{x1=[Math]::Max($b.x1,$v.x1)+4;x2=[Math]::Min($b.x2,$v.x2)-4;y1=[Math]::Max($b.y1,$v.y1);y2=[Math]::Min($b.y2,$v.y2)}
+        $point=Entry-Point (Grid-Target $beforeContext $rowTarget)
+        $null=Entry-Request 'IO' $beforeContext.state.window_id ('!RightClick:'+($point -join ','))
+        $opened=Grid-Wait 'context-right-open' {param($s) $s.grid.context.open};Grid-Content $opened $events 1 @(0,1)
+        if(($opened.state.ass.row_ids -join ',') -cne ($beforeContext.state.ass.row_ids -join ',')) {throw 'Right-click changed source identities.'}
+        Entry-ClickTarget (Grid-ContextTarget $opened 'edit/line/duplicate')
+        $duplicated=Grid-Wait 'context-duplicate' {param($s) $s.grid.total_rows -eq 322}
+        $duplicateEvents=@($events[0],$events[1],$events[0],$events[1])+@($events[2..319]);Grid-Content $duplicated $duplicateEvents 2 @(2,3)
+        if(($duplicated.state.ass.row_ids[0..1] -join ',') -cne ($beforeContext.state.ass.row_ids[0..1] -join ',') -or
+            $duplicated.state.ass.row_ids[2] -in $beforeContext.state.ass.row_ids -or $duplicated.state.ass.row_ids[3] -in $beforeContext.state.ass.row_ids -or
+            $duplicated.state.ass.row_ids[2] -eq $duplicated.state.ass.row_ids[3]) {throw 'Context duplicate did not duplicate exactly the original selection with new line identities.'}
+        Entry-Key 'Ctrl+Z';$undone=Grid-Wait 'context-duplicate-undo' {param($s) $s.document.revision -gt $duplicated.state.document.revision}
+        Grid-Content $undone $events 1 @(0,1);if($undone.state.document.modified){throw 'One Undo did not restore the clean multi-selection checkpoint.'}
+        $redone=Grid-History 'context-duplicate-redo' 'Ctrl+Y' $duplicateEvents 2 @(2,3) $true
+        Entry-Key 'Ctrl+Z';$initial=Grid-Wait 'context-duplicate-restore' {param($s) $s.document.revision -gt $redone.state.document.revision}
+        Grid-Content $initial $events 1 @(0,1);if($initial.state.document.modified){throw 'Context history did not return to the clean checkpoint.'}
+        Grid-Focus $initial 0;Entry-Key 'Shift+F10';$keyboard=Grid-Wait 'context-keyboard-open' {param($s) $s.grid.context.open}
+        Grid-Content $keyboard $events 0 @(0);$null=Grid-ContextTarget $keyboard 'edit/line/duplicate';Entry-Key 'Esc'
+        $initial=Grid-Wait 'context-cancel' {param($s) !$s.grid.context.open};Grid-Content $initial $events 0 @(0)
+        Entry-Evidence 'EntryGridContextSelectionDuplicateUndoRedoAndCancel' $initial.tree -Image
+    }
     Grid-Focus $initial 0;Entry-Key 'End';$bottom=Grid-Wait 'navigate-end' {param($s) $s.document.active_row -eq 319};Grid-NoSizingWork $bottom $initial
     $short=@($events[0..318]);Entry-Key 'Delete';$deleted=Grid-Wait 'delete-longest' {param($s) $s.grid.total_rows -eq 319};$null=Grid-Geometry $deleted;Grid-Content $deleted $short 318 @(318)
     if($deleted.state.grid.columns[5].width -ge $initial.state.grid.columns[5].width -or $deleted.state.grid.columns[6].width -ge $initial.state.grid.columns[6].width) {throw 'Deleting the unique offscreen maxima did not shrink automatic metadata columns.'}
@@ -243,8 +300,9 @@ function Entry-Scenario {
     Grid-Content $draft $events 2 @(0,1,2)
     if($draft.state.document.committed_revision -ne $styleEdit.state.document.committed_revision -or $draft.state.grid.fields.end.text -cne '0:00:02.87') {throw 'Staging native timing changed committed history or failed to retain pending text.'}
     $styleEdit=$draft
-    foreach($index in 5,7) {
-        $s=Grid-Observe ('splitter-'+$index);$b=$s.state.grid.columns[$index].splitter;$p=Entry-Point (Grid-Target $s $b);$delta=if($index -eq 7){-60}else{30};$end=@(($p[0]+$delta),$p[1])
+    $textIndex=$styleEdit.state.grid.columns.Count-1
+    foreach($index in 5,$textIndex) {
+        $s=Grid-Observe ('splitter-'+$index);$b=$s.state.grid.columns[$index].splitter;$p=Entry-Point (Grid-Target $s $b);$delta=if($index -eq $textIndex){-60}else{30};$end=@(($p[0]+$delta),$p[1])
         $null=Entry-Request 'IO' $s.state.window_id ('!MouseMove:'+($p -join ','));$null=Entry-Request 'IO' $s.state.window_id ('!LeftDown:'+($p -join ','));$null=Entry-Request 'IO' $s.state.window_id ('!MouseMove:'+($end -join ','));$null=Entry-Request 'IO' $s.state.window_id ('!LeftUp:'+($end -join ','))
         $manual=Grid-Wait ('manual-'+$index) {param($x) $x.grid.columns[$index].manual}
         if(($delta -gt 0 -and $manual.state.grid.columns[$index].width -le $s.state.grid.columns[$index].width) -or ($delta -lt 0 -and $manual.state.grid.columns[$index].width -ge $s.state.grid.columns[$index].width)) {throw 'Native splitter gesture failed to resize its column in the requested direction.'}

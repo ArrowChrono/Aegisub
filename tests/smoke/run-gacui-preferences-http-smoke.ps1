@@ -1440,9 +1440,9 @@ function Parameter-Key([string] $Field, [string] $Direction, [string] $Expected)
 }
 
 function Grid-Columns($State) {
-    if ($State.grid.columns.Count -ne 8 -or $State.grid.column_minimums.Count -ne 8 -or $State.grid.manual_columns.Count -ne 8 -or
-        ($State.grid.header_titles -join ',') -cne 'Line,Layer,Start,End,CPS,Style,Actor,Text') { throw 'Actual grid must expose eight semantic headers, widths, minimums and manual-override flags in native order.' }
-    for ($column=0; $column -lt 8; $column++) {
+    if ($State.grid.columns.Count -ne 12 -or $State.grid.column_minimums.Count -ne 12 -or $State.grid.manual_columns.Count -ne 12 -or
+        ($State.grid.header_titles -join ',') -cne 'Line,Layer,Start,End,CPS,Style,Actor,Effect,Left,Right,Vert,Text') { throw 'Actual grid must expose twelve semantic headers, widths, minimums and manual-override flags in native order.' }
+    for ($column=0; $column -lt $State.grid.columns.Count; $column++) {
         if ($State.grid.columns[$column] -le 0 -or $State.grid.column_minimums[$column] -le 0 -or $State.grid.manual_columns[$column] -isnot [bool] -or
             (!$State.grid.manual_columns[$column] -and $State.grid.columns[$column] -lt $State.grid.column_minimums[$column])) { throw 'Actual automatic grid column does not fit its positive measured header minimum.' }
     }
@@ -1460,7 +1460,7 @@ function Grid-Unchanged($State, $Baseline) {
     if (($State.source_events -join ',') -cne ($Baseline.source_events -join ',') -or $State.source -cne 'input.ass' -or
         ($State.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',') -or ($State.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or
         ($State.grid.manual_columns -join ',') -cne ($Baseline.grid.manual_columns -join ',')) { throw 'Grid preference operation emitted document/selection events or altered source/selection/manual column ownership.' }
-    for ($column=0; $column -lt 8; $column++) {
+    for ($column=0; $column -lt $State.grid.columns.Count; $column++) {
         if ($Baseline.grid.manual_columns[$column] -and $State.grid.columns[$column] -ne $Baseline.grid.columns[$column]) { throw 'Grid preference operation changed an explicitly dragged column width.' }
     }
 }
@@ -3110,7 +3110,7 @@ function Run-GridFont {
         if ($node.cursor -ceq 'SizeWE' -and (Contains-Bounds $target.target.bounds $node.bounds)) { $node }
         foreach ($child in $node.children) { $pending.Push($child) }
     }) | Sort-Object {$_.bounds.x1}
-    if ($splitters.Count -ne 8) { throw 'Actual grid HTTP tree must expose eight native SizeWE header splitters.' }
+    if ($splitters.Count -ne 12) { throw 'Actual grid HTTP tree must expose twelve native SizeWE header splitters.' }
     $beforeDrag=Wait-State {param($s) $s.geometry_ready}; Grid-Columns $beforeDrag; $initialLineWidth=$beforeDrag.grid.columns[0]
     $splitter=$splitters[0].bounds
     $x=[int](($splitter.x1+$splitter.x2)/2); $y=[int](($splitter.y1+$splitter.y2)/2)
@@ -3240,7 +3240,7 @@ function Run-GridDisplay {
         if ($node.cursor -ceq 'SizeWE' -and (Contains-Bounds $target.target.bounds $node.bounds)) { $node }
         foreach ($child in $node.children) { $pending.Push($child) }
     }) | Sort-Object {$_.bounds.x1}
-    if ($splitters.Count -ne 8) { throw 'Actual grid HTTP tree must expose eight native SizeWE header splitters.' }
+    if ($splitters.Count -ne 12) { throw 'Actual grid HTTP tree must expose twelve native SizeWE header splitters.' }
     $beforeDrag=Wait-State {param($s) $s.geometry_ready}; Grid-Columns $beforeDrag; $initialLineWidth=$beforeDrag.grid.columns[0]
     $splitter=$splitters[0].bounds
     $x=[int](($splitter.x1+$splitter.x2)/2); $y=[int](($splitter.y1+$splitter.y2)/2)
@@ -3347,7 +3347,7 @@ function Grid-FocusSplitter([bool] $Expected, $Baseline) {
         if ($node.cursor -ceq 'SizeWE' -and (Contains-Bounds $target.target.bounds $node.bounds)) { $node }
         foreach ($child in $node.children) { $pending.Push($child) }
     }) | Sort-Object {$_.bounds.x1}
-    if ($splitters.Count -ne 8) { throw 'Actual grid must expose eight native header splitters.' }
+    if ($splitters.Count -ne 12) { throw 'Actual grid must expose twelve native header splitters.' }
     $b=$splitters[0].bounds; $x=[int](($b.x1+$b.x2)/2); $y=[int](($b.y1+$b.y2)/2); $width=$Baseline.grid.columns[0]
     $null=Request 'IO' $target.id "!LeftDown:$x,$y"
     $null=Request 'IO' $target.id "!MouseMove:$($x+35),$y"
@@ -3357,11 +3357,11 @@ function Grid-FocusSplitter([bool] $Expected, $Baseline) {
     Grid-Columns $s; Grid-Columns $Baseline
     if (($s.source_events -join ',') -cne ($Baseline.source_events -join ',') -or ($s.grid.document_ids -join ',') -cne ($Baseline.grid.document_ids -join ',') -or
         ($s.grid.selected -join ',') -cne ($Baseline.grid.selected -join ',') -or ($s.grid.columns[1..4] -join ',') -cne ($Baseline.grid.columns[1..4] -join ',') -or
-        ($s.grid.manual_columns[1..7] -join ',') -cne ($Baseline.grid.manual_columns[1..7] -join ',') -or
+        ($s.grid.manual_columns[1..11] -join ',') -cne ($Baseline.grid.manual_columns[1..11] -join ',') -or
         ($s.grid.viewport_bounds -join ',') -cne ($Baseline.grid.viewport_bounds -join ',') -or $s.grid.first -ne $Baseline.grid.first) { throw 'Native splitter focus changed draft/document/selection/anchor, numeric columns, manual ownership or viewport.' }
-    for ($column=1; $column -lt 8; $column++) {
+    for ($column=1; $column -lt $s.grid.columns.Count; $column++) {
         if ($Baseline.grid.manual_columns[$column] -and $s.grid.columns[$column] -ne $Baseline.grid.columns[$column]) { throw 'Dragging Line changed another explicitly dragged column width.' }
-        if ($column -ge 5 -and !$Baseline.grid.manual_columns[$column] -and $s.grid.columns[$column] -gt $Baseline.grid.columns[$column]) { throw 'Growing Line expanded an automatic Style, Actor or Text column instead of sharing available space.' }
+        if ($column -ge 5 -and !$Baseline.grid.manual_columns[$column] -and $s.grid.columns[$column] -gt $Baseline.grid.columns[$column]) { throw 'Growing Line expanded an automatic metadata or Text column instead of sharing available space.' }
     }
     return $s
 }

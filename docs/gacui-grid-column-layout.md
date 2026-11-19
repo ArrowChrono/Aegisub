@@ -3,9 +3,12 @@
 ## Scope and behavior
 
 The Gac grid uses its own font-aware layout rather than copying wx pixel widths.
-The stable column order is **Line, Layer, Start, End, CPS, Style, Actor, Text**.
-Effect/margin columns, column visibility preferences, theme switching and
-persistent column-width preferences are outside this change.
+The logical column order is **Line, Layer, Start, End, CPS, Style, Actor, Effect,
+Left, Right, Vert, Text**, matching the shared grid preference positions. Missing
+visibility entries default to visible; Text is always visible. The header menu
+writes all twelve positions. Hidden columns are removed from the native header,
+cell and splitter mapping, while the folding gutter follows the first visible
+column. Theme switching and persistent column widths remain outside this scope.
 
 - Automatic columns retain their localized headers. Empty Actor and zero Layer
   do not hide columns or move their neighbors.
@@ -13,7 +16,7 @@ persistent column-width preferences are outside this change.
   widest regular/bold digit and the required sign/separator widths. Start/End
   follow ASS, exact-time or frame display. CPS reserves its integer/decimal
   format independently of subtitle text.
-- Style/Actor measure the distinct displayed values. Their content contribution
+- Style, Actor and Effect measure the distinct displayed values. Their content contribution
   is capped at 24 widest-digit widths, plus the cell's 16 logical-unit padding.
   Headers can require a larger minimum than this content cap.
 - Automatic Text takes the remaining viewport, with a minimum of the header or
@@ -35,7 +38,7 @@ dividing rounded native-device dimensions by DPI.
 
 `SubtitleGridMetrics` owns the narrow metadata index and measurement cache.
 It does not retain borrowed dialogue pointers or subtitle body text. Stable
-line IDs identify entries; Style/Actor values are bounded with the same
+line IDs identify entries; Style, Actor and Effect values are bounded with the same
 UTF-8-safe `SubtitleDocument::BoundGridField` rule as displayed rows.
 
 Natural, unellipsized labels measure both regular and bold fonts using the
@@ -51,9 +54,10 @@ padding and adornments. The outer header bounds are not intrinsic chrome:
 so treating that value as padding feeds the last allocation back into the next
 one. Font-based recomputation runs after inherited child font propagation.
 
-`AllocateSubtitleGridColumns` is a pure eight-column calculation with wide
-intermediate sums. Native column sizes are published in a batch, with equality
-and reentrancy checks. Native minimum-size feedback is not treated as a user
+`AllocateSubtitleGridColumns` is a pure twelve-column calculation with wide
+intermediate sums and zero allocation for hidden columns. Native column sizes
+are published in a batch, with equality and reentrancy checks. Repeated layout
+requests with the same inputs reuse the previous allocation. Native minimum-size feedback is not treated as a user
 drag. The grid owns and disconnects its document commit subscription before
 the native provider is destroyed; row-count notification precedes any layout
 that can query new/deleted rows.
@@ -68,8 +72,14 @@ This contract concerns column sizing, not the entire editor or renderer.
 | Known metadata/time edit affecting K rows | Update those IDs and value counts; measure only new distinct names |
 | Text-only edit, pure reorder, selection, scrolling, palette/frame highlight | No full metadata scan or new name measurement |
 | Font/render-target change | Remeasure distinct names and bounded numeric/header samples, without rescanning document rows |
-| Viewport resize | Fixed eight-column allocation/comparison; refresh visible styles only if published widths change |
+| Viewport resize | Fixed twelve-column allocation/comparison; refresh visible styles only if published widths change |
 | Time format, CPS precision, same-object timecode reload | Derive widths from indexed extrema and cached numeric glyph widths |
+
+The grid snapshot reports metadata rows scanned and updated, text measurements,
+layout publications, layout attempts, allocations and row-style refreshes.
+The G1 comparison uses the first four counters shared by both revisions.
+An unchanged gutter width avoids a redundant row refresh and forced layout on
+ordinary commits.
 
 The ordered value/reference indexes make a full rebuild approximately
 O(N log N), and a known K-row edit approximately O(K log N), excluding bounded
@@ -79,7 +89,7 @@ visible-style work.
 
 The index intentionally uses O(N + U) additional metadata memory, plus distinct
 bounded string bytes and container overhead. N is the row count and U the
-number of distinct Style/Actor values. Only the UI row cache is viewport-bounded;
+number of distinct Style, Actor and Effect values. Only the UI row cache is viewport-bounded;
 the complete grid is not a constant-memory structure. Removed names are evicted
 when their reference count reaches zero. Structural edits still rebuild the
 index and are not claimed to be incremental.
@@ -89,8 +99,10 @@ index and are not claimed to be incremental.
 The independent `-GridWorkflow` scene exercises the actual `AegisubGac` entry,
 not a grid fixture standing in for an editor. It uses one isolated profile,
 one native main window and the same grid instance throughout. This is
-same-process editing and document replacement acceptance, not cross-process
-column-width persistence. It does not extend the save-error/recovery chain.
+same-process editing and document replacement coverage; the folding scene also
+checks visibility across a same-profile restart. It does not extend the
+save-error/recovery chain. Results below describe an earlier revision and do
+not establish acceptance of the twelve-column or context-menu changes.
 
 The trial-only workflow observer accepts an optional third token, `grid`, while
 preserving the existing two-token request and document schema. It reads actual
@@ -110,6 +122,7 @@ contract; text, grouped metadata and applied timing are three transactions.
 | Requirement | Exact ordered case |
 | --- | --- |
 | Clean long document, bounded realization and offscreen metadata maxima | `EntryGridLongDocumentAndOffscreenMetadata` |
+| Right-click outside a multi-selection, duplicate it, Undo/Redo and cancel a keyboard popup | `EntryGridContextSelectionDuplicateUndoRedoAndCancel` |
 | Delete the unique maxima, render three-digit rows and Undo/Redo/Undo with restored widths and selection | `EntryGridLongestDeletionRestoresSelectionAndColumns` |
 | Native navigation/wheel scrolling and Unicode/non-BMP typing, UTF-16 bookmark and no sizing scans/measurements | `EntryGridNavigationAndTextAvoidSizingWork` |
 | Native range selection, actor Enter/style combo edits on exactly three rows, incremental counters and grouped Undo/Redo | `EntryGridMultirowMetadataCommitsAndUndoRedo` |
@@ -138,7 +151,7 @@ and was rejected by the native virtualization regression. This correction
 belongs to the GacUI template adapter, not the shared editor or `vendor/gacui`.
 Unexpected template structure remains an explicit invariant failure.
 
-### Current results and raw evidence
+### Earlier results and raw evidence
 
 Validation used Windows x64 `RelWithDebInfo`, the existing validation build and
 an observed 120 DPI (125%). The frozen final runtime is

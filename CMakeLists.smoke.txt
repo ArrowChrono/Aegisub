@@ -1619,6 +1619,16 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             RUN_SERIAL TRUE
             TIMEOUT 135
         )
+        add_test(NAME gacui_workspace_command_publication_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-workspace-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite workspace -CommandPublication -TimeoutSeconds 45)
+        set_tests_properties(gacui_workspace_command_publication_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;workspace;process;windows"
+            RUN_SERIAL TRUE TIMEOUT 60)
         add_test(NAME gacui_secondary_session_sources_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
                 -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
@@ -1736,6 +1746,21 @@ if(WIN32 AND AEGISUB_BUILD_GACUI_HOST)
             LABELS "smoke;gacui;grid;process;windows"
             RUN_SERIAL TRUE
             TIMEOUT 75
+        )
+        add_test(NAME gacui_grid_column_alignment_smoke
+            COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive
+                -File "${PROJECT_SOURCE_DIR}/tests/smoke/run-gacui-runtime-smoke.ps1"
+                -Executable "$<TARGET_FILE:gacui-grid-smoke>"
+                -ArtifactsRoot "${PROJECT_BINARY_DIR}/artifacts"
+                -Suite grid -GridColumnAlignment
+                -FixtureDirectory "${PROJECT_SOURCE_DIR}/tests/smoke/fixtures/gacui"
+                -TimeoutSeconds 30
+        )
+        set_tests_properties(gacui_grid_column_alignment_smoke PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            LABELS "smoke;gacui;grid;process;windows"
+            RUN_SERIAL TRUE
+            TIMEOUT 45
         )
         add_test(NAME gacui_editor_smoke
             COMMAND "${AEGISUB_PWSH_EXECUTABLE}" -NoLogo -NoProfile -NonInteractive

@@ -1,11 +1,12 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SingleDocumentWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[switch]$IntegratedCommands,[switch]$CalltipWorkflow,[switch]$CalltipIntegration,[switch]$InlineSpellingWorkflow,[switch]$InlineSpellingIntegration,[switch]$InlineThesaurusWorkflow,[switch]$InlineThesaurusIntegration,[switch]$BlockMoveWorkflow,[switch]$BlockMoveIntegration,[switch]$NumericStepWorkflow,[switch]$NumericStepIntegration,[ValidateSet('','settings','underline','composition','recovery','recovery-composition')][string]$EndpointBatch='',[switch]$VideoLeftoversWorkflow,[switch]$Video02Workflow,[switch]$PickerReadinessDiagnostic,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
+param([Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$ArtifactsRoot,[ValidateRange(1024,65535)][int]$Port=8932,[switch]$Worker,[string]$RunDirectory,[switch]$GeneralMru,[switch]$GeneralUndo,[switch]$GeneralSaveUi,[switch]$LiveDebug,[switch]$VisualWorkflow,[switch]$SubtitleProviderWorkflow,[switch]$GridWorkflow,[switch]$GridCost,[switch]$G2Workflow,[switch]$ObservationWorkflow,[switch]$FoldingWorkflow,[switch]$StructuralWorkflow,[switch]$RecombineTimingWorkflow,[switch]$SelectionNavigationWorkflow,[switch]$TagDisplayWorkflow,[switch]$SubtitleRecentWorkflow,[switch]$TtxtWorkflow,[switch]$TxtWorkflow,[switch]$MicrodvdWorkflow,[switch]$MatroskaWorkflow,[switch]$CharsetWorkflow,[switch]$TextCharsetWorkflow,[switch]$File03CompositionWorkflow,[switch]$AutosaveRecoveryWorkflow,[switch]$FileDropWorkflow,[switch]$ProjectInputWorkflow,[switch]$DetachedSecondaryWorkflow,[switch]$SingleDocumentWorkflow,[switch]$SoleMediaWorkflow,[switch]$MatroskaMediaWorkflow,[switch]$StartupWorkflow,[switch]$SortingWorkflow,[switch]$CursorSplitWorkflow,[switch]$FrameSplitWorkflow,[switch]$VideoInsertWorkflow,[switch]$KaraokeSplitWorkflow,[switch]$Edit08FamilyWorkflow,[switch]$ToolsWorkflow,[switch]$FontInventoryWorkflow,[switch]$MainMaximizedWorkflow,[switch]$DailyWorkflow,[switch]$MergedDailyCloseExitWorkflow,[switch]$LanguageSelectionWorkflow,[switch]$IntegratedCommands,[switch]$CalltipWorkflow,[switch]$CalltipIntegration,[switch]$InlineSpellingWorkflow,[switch]$InlineSpellingIntegration,[switch]$InlineThesaurusWorkflow,[switch]$InlineThesaurusIntegration,[switch]$BlockMoveWorkflow,[switch]$BlockMoveIntegration,[switch]$NumericStepWorkflow,[switch]$NumericStepIntegration,[ValidateSet('','settings','underline','composition','recovery','recovery-composition')][string]$EndpointBatch='',[switch]$VideoLeftoversWorkflow,[switch]$Video02Workflow,[switch]$PickerReadinessDiagnostic,[string]$FailureDebugger='',[long]$SupervisorDeadlineTick=0)
 $ErrorActionPreference='Stop'
 if($EndpointBatch) {
     if($NumericStepWorkflow -or $NumericStepIntegration) {throw 'EndpointBatch owns its numeric helper selection; do not combine workflow selectors.'}
     $NumericStepWorkflow=$true
 }
+if($GridCost -and !$GridWorkflow){throw 'GridCost requires the grid workflow harness.'}
 if($IntegratedCommands -and !$MergedDailyCloseExitWorkflow){throw 'IntegratedCommands requires the merged daily Close/Exit workflow.'}
 if($CalltipIntegration -and !$CalltipWorkflow){throw 'CalltipIntegration requires the focused calltip workflow.'}
 if($InlineSpellingIntegration -and !$InlineSpellingWorkflow){throw 'InlineSpellingIntegration requires the focused inline spelling workflow.'}
@@ -22,7 +23,7 @@ if($FailureDebugger) {$FailureDebugger=(Resolve-Path -LiteralPath $FailureDebugg
 if($FailureDebugger -and $LiveDebug) {throw 'Failure dumps are not supported for the credential-bearing Live Debug scenario.'}
 $artifactsPath=[IO.Path]::GetFullPath($ArtifactsRoot,$repo)
 $workerTimeout=$(if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow -or $ToolsWorkflow -or $FontInventoryWorkflow){600}elseif($GeneralSaveUi -or $LiveDebug){190}elseif($GeneralMru -or $GeneralUndo){110}else{300});$supervisorTimeout=$workerTimeout+10; if($EndpointBatch){$supervisorTimeout=325}
-if([int]$Video02Workflow.IsPresent+[int]$VideoLeftoversWorkflow.IsPresent+[int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SelectionNavigationWorkflow.IsPresent+[int]$TagDisplayWorkflow.IsPresent+[int]$SubtitleRecentWorkflow.IsPresent+[int]$TtxtWorkflow.IsPresent+[int]$TxtWorkflow.IsPresent+[int]$MicrodvdWorkflow.IsPresent+[int]$MatroskaWorkflow.IsPresent+[int]$CharsetWorkflow.IsPresent+[int]$TextCharsetWorkflow.IsPresent+[int]$File03CompositionWorkflow.IsPresent+[int]$ProjectInputWorkflow.IsPresent+[int]$DetachedSecondaryWorkflow.IsPresent+[int]$SingleDocumentWorkflow.IsPresent+[int]$SoleMediaWorkflow.IsPresent+[int]$MatroskaMediaWorkflow.IsPresent+[int]$FileDropWorkflow.IsPresent+[int]$AutosaveRecoveryWorkflow.IsPresent+[int]$StartupWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$Edit08FamilyWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent+[int]$MainMaximizedWorkflow.IsPresent+[int]$DailyWorkflow.IsPresent+[int]$MergedDailyCloseExitWorkflow.IsPresent+[int]$LanguageSelectionWorkflow.IsPresent+[int]$CalltipWorkflow.IsPresent+[int]$InlineSpellingWorkflow.IsPresent+[int]$InlineThesaurusWorkflow.IsPresent+[int]$BlockMoveWorkflow.IsPresent+[int]$NumericStepWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
+if([int]$Video02Workflow.IsPresent+[int]$VideoLeftoversWorkflow.IsPresent+[int]$GeneralMru.IsPresent+[int]$GeneralUndo.IsPresent+[int]$GeneralSaveUi.IsPresent+[int]$LiveDebug.IsPresent+[int]$VisualWorkflow.IsPresent+[int]$SubtitleProviderWorkflow.IsPresent+[int]$GridWorkflow.IsPresent+[int]$G2Workflow.IsPresent+[int]$ObservationWorkflow.IsPresent+[int]$FoldingWorkflow.IsPresent+[int]$StructuralWorkflow.IsPresent+[int]$RecombineTimingWorkflow.IsPresent+[int]$SelectionNavigationWorkflow.IsPresent+[int]$TagDisplayWorkflow.IsPresent+[int]$SubtitleRecentWorkflow.IsPresent+[int]$TtxtWorkflow.IsPresent+[int]$TxtWorkflow.IsPresent+[int]$MicrodvdWorkflow.IsPresent+[int]$MatroskaWorkflow.IsPresent+[int]$CharsetWorkflow.IsPresent+[int]$TextCharsetWorkflow.IsPresent+[int]$File03CompositionWorkflow.IsPresent+[int]$ProjectInputWorkflow.IsPresent+[int]$DetachedSecondaryWorkflow.IsPresent+[int]$SingleDocumentWorkflow.IsPresent+[int]$SoleMediaWorkflow.IsPresent+[int]$MatroskaMediaWorkflow.IsPresent+[int]$FileDropWorkflow.IsPresent+[int]$AutosaveRecoveryWorkflow.IsPresent+[int]$StartupWorkflow.IsPresent+[int]$SortingWorkflow.IsPresent+[int]$CursorSplitWorkflow.IsPresent+[int]$FrameSplitWorkflow.IsPresent+[int]$VideoInsertWorkflow.IsPresent+[int]$KaraokeSplitWorkflow.IsPresent+[int]$Edit08FamilyWorkflow.IsPresent+[int]$ToolsWorkflow.IsPresent+[int]$FontInventoryWorkflow.IsPresent+[int]$MainMaximizedWorkflow.IsPresent+[int]$DailyWorkflow.IsPresent+[int]$MergedDailyCloseExitWorkflow.IsPresent+[int]$LanguageSelectionWorkflow.IsPresent+[int]$CalltipWorkflow.IsPresent+[int]$InlineSpellingWorkflow.IsPresent+[int]$InlineThesaurusWorkflow.IsPresent+[int]$BlockMoveWorkflow.IsPresent+[int]$NumericStepWorkflow.IsPresent -gt 1) {throw 'Select one bounded entry scenario.'}
 if($VideoLeftoversWorkflow) {$workerTimeout=600;$supervisorTimeout=665}
 if($Video02Workflow) {$workerTimeout=180;$supervisorTimeout=200}
 if($SingleDocumentWorkflow) {$workerTimeout=360;$supervisorTimeout=380}
@@ -391,14 +392,16 @@ $foldingWorkflowCases=@(
     'EntryFoldingNativeGutterClickAndUndoRedo',
     'EntryFoldingWholeGroupDuplicatePreservesIndependentMetadata',
     'EntryFoldingWholeGroupMoveAndBoundaryDeleteUndoRedo',
+    $(if($env:AEGISUB_GRID_BASELINE -ne '1') {'EntryFoldingHiddenLinePreservesGutterAndManualWidth'}),
     'EntryFoldingHeaderVisibilityPreservesDraftSelectionAndHistory',
     'EntryFoldingNormalSavePreservesCompleteAssAndCheckpoint',
     'EntryFoldingSameProcessReplacementAndReturnRebindCleanly',
     'EntryFoldingFirstProcessNormalExitPersistsVisibility',
+    $(if($env:AEGISUB_GRID_BASELINE -ne '1') {'EntryFoldingColumnVisibilityPersistsAcrossRestart'}),
     'EntryFoldingFreshProcessLoadsHiddenGutterAndPersistedGroups',
-    'EntryFoldingZeroGroupsRetainEightColumnsAndNativeInput',
+    'EntryFoldingZeroGroupsRetainColumnsAndNativeInput',
     'EntryFoldingRestartUnicodeUndoRedoSaveAndBothNormalExits'
-)
+) | Where-Object { $_ }
 $visualWorkflowCases=@(
     'EntryVisualInitialRealSourceAndOldDictionary',
     'EntryVisualPreferencesDraftApplyCancelPreserveOwnerAndSession',
@@ -487,6 +490,8 @@ if(!$Worker) {
     if($VisualWorkflow) {$start.ArgumentList.Add('-VisualWorkflow')}
     if($SubtitleProviderWorkflow) {$start.ArgumentList.Add('-SubtitleProviderWorkflow')}
     if($GridWorkflow) {$start.ArgumentList.Add('-GridWorkflow')}
+    if($GridCost) {$start.ArgumentList.Add('-GridCost')}
+    if($G2Workflow) {$start.ArgumentList.Add('-G2Workflow')}
     if($ObservationWorkflow) {$start.ArgumentList.Add('-ObservationWorkflow')}
     if($FoldingWorkflow) {$start.ArgumentList.Add('-FoldingWorkflow')}
     if($StructuralWorkflow) {$start.ArgumentList.Add('-StructuralWorkflow')}
@@ -622,6 +627,10 @@ if(!$Worker) {
            @($report.launches.process_id|Sort-Object -Unique).Count -ne 5){throw 'Main maximized workflow lacks exact cases and distinct native process lifetimes.'}
         foreach($launch in $report.launches){if($launch.process_id -isnot [long] -or $launch.process_id -le 0 -or $launch.exit_code -isnot [long] -or $launch.exit_code -ne 0){throw 'Main maximized workflow exit receipt has invalid typed ownership or result.'}}
     }
+    if($G2Workflow) {
+        . (Join-Path $repo 'tests/smoke/gacui_entry_g2_workflow_http_scenario.ps1')
+        Assert-G2Report $report $RunDirectory
+    }
     if($ObservationWorkflow) {
         $expected=@(
             'EntryObservationFirstPreferencesReadyAcceptsImmediateOk',
@@ -638,9 +647,16 @@ if(!$Worker) {
         if($report.scenario -cne 'real-entry-observation-workflow' -or $report.assertions -isnot [array] -or
             ($report.assertions -join "`n") -cne ($expected -join "`n") -or $report.failures -isnot [array] -or $report.failures.Count -ne 0) {throw 'Observation workflow lacks its exact ordered cases and explicit empty failure inventory.'}
     }
-    if($GridWorkflow) {
+    if($GridCost) {
+        if($report.scenario -cne 'real-entry-grid-cost' -or ($report.assertions -join ',') -cne 'EntryGridCost8Rows,EntryGridCost320Rows' -or
+            $report.failures.Count -ne 0 -or ($report.grid_cost.rows -join ',') -cne '8,320' -or
+            @($report.grid_cost | Where-Object { $_.dpi -le 0 -or !$_.renderer }).Count) {
+            throw 'Grid cost comparison requires both documents, native DPI and effective renderer receipts.'
+        }
+    } elseif($GridWorkflow) {
         $expected=@(
             'EntryGridLongDocumentAndOffscreenMetadata',
+            $(if($env:AEGISUB_GRID_BASELINE -ne '1') {'EntryGridContextSelectionDuplicateUndoRedoAndCancel'}),
             'EntryGridLongestDeletionRestoresSelectionAndColumns',
             'EntryGridNavigationAndTextAvoidSizingWork',
             'EntryGridMultirowMetadataCommitsAndUndoRedo',
@@ -650,7 +666,7 @@ if(!$Worker) {
             'EntryGridSaveAsPreservesCompleteAssAndHistory',
             'EntryGridReplacementAndReturnRecomputeAutomaticColumns',
             'EntryGridReopenedUnicodeUndoRedoSaveAndNormalExit'
-        )
+        ) | Where-Object { $_ }
         if($report.scenario -cne 'real-entry-grid-workflow' -or $report.assertions -isnot [array] -or
             ($report.assertions -join "`n") -cne ($expected -join "`n") -or $report.failures -isnot [array] -or $report.failures.Count -ne 0) {throw 'Grid workflow lacks its exact ordered cases and explicit empty failure inventory.'}
     }
@@ -1640,7 +1656,7 @@ if($LiveDebug) {
     . (Join-Path $repo 'tests/smoke/gacui_live_debug_preferences_http_scenario.ps1')
     $result.scenario='real-entry-live-debug-preferences'
 }
-if($VisualWorkflow -or $SubtitleProviderWorkflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($VisualWorkflow -or $SubtitleProviderWorkflow -or $G2Workflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_preferences_uia_http_scenario.ps1')
     . (Join-Path $repo 'tests/smoke/gacui_entry_visual_workflow_http_scenario.ps1')
     $result.scenario='real-entry-visual-workflow'
@@ -1649,17 +1665,25 @@ if($SubtitleProviderWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_subtitle_provider_workflow_http_scenario.ps1')
     $result.scenario='real-entry-subtitle-provider-workflow'
 }
-if($GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($G2Workflow -or $GridWorkflow -or $ObservationWorkflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_grid_workflow_http_scenario.ps1')
     $result.scenario='real-entry-grid-workflow'
+}
+if($GridCost) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_grid_cost_http_scenario.ps1')
+    $result.scenario='real-entry-grid-cost'
 }
 if($ObservationWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_observation_workflow_http_scenario.ps1')
     $result.scenario='real-entry-observation-workflow'
 }
-if($FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
+if($G2Workflow -or $FoldingWorkflow -or $StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_folding_workflow_http_scenario.ps1')
     $result.scenario='real-entry-folding-workflow'
+}
+if($G2Workflow) {
+    . (Join-Path $repo 'tests/smoke/gacui_entry_g2_workflow_http_scenario.ps1')
+    $result.scenario='real-entry-g2-b-handoff'
 }
 if($StructuralWorkflow -or $RecombineTimingWorkflow -or $SelectionNavigationWorkflow -or $TagDisplayWorkflow -or $SubtitleRecentWorkflow -or $TtxtWorkflow -or $TxtWorkflow -or $MicrodvdWorkflow -or $MatroskaWorkflow -or $CharsetWorkflow -or $TextCharsetWorkflow -or $File03CompositionWorkflow -or $ProjectInputWorkflow -or $SoleMediaWorkflow -or $MatroskaMediaWorkflow -or $DetachedSecondaryWorkflow -or $FileDropWorkflow -or $AutosaveRecoveryWorkflow -or $StartupWorkflow -or $SortingWorkflow -or $CursorSplitWorkflow -or $FrameSplitWorkflow -or $VideoInsertWorkflow -or $KaraokeSplitWorkflow -or $Edit08FamilyWorkflow) {
     . (Join-Path $repo 'tests/smoke/gacui_entry_structural_editing_http_scenario.ps1')

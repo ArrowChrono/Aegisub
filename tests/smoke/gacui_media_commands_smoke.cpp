@@ -883,7 +883,7 @@ void MediaSmoke::EditorMenus() {
 		std::vector<char const *> commands;
 	};
 	std::array const expected_editor_menus{
-		ExpectedEditorMenuGroup{.top_level = "File", .submenu = "", .commands = {"subtitle/new", "subtitle/open", "subtitle/open/charset", "subtitle/open/autosave", "subtitle/save", "subtitle/save/as", "subtitle/properties", "tool/font_collector", "tool/font_usage_inventory", "tool/font_portability_audit", "tool/export", "subtitle/close", "app/exit"}},
+		ExpectedEditorMenuGroup{.top_level = "File", .submenu = "", .commands = {"subtitle/new", "subtitle/open", "subtitle/open/charset", "subtitle/open/autosave", "subtitle/save", "subtitle/save/as", "subtitle/properties", "subtitle/attachment", "tool/font_collector", "tool/font_usage_inventory", "tool/font_portability_audit", "tool/export", "subtitle/close", "app/exit"}},
 		ExpectedEditorMenuGroup{.top_level = "Edit", .submenu = "", .commands = {"edit/undo", "edit/redo", "edit/line/cut", "edit/line/copy", "edit/line/paste", "edit/line/paste/over", "subtitle/find", "subtitle/find/next", "subtitle/find/all", "edit/find_replace"}},
 		ExpectedEditorMenuGroup{.top_level = "Subtitle", .submenu = "", .commands = {"tool/style/manager", "tool/line/select", "tool/style/assistant", "tool/translation_assistant", "tool/resampleres", "subtitle/spellcheck", "subtitle/attachment", "subtitle/insert/before", "subtitle/insert/after", "subtitle/insert/before/videotime", "subtitle/insert/after/videotime", "edit/line/duplicate", "edit/line/delete", "edit/line/recombine", "grid/selection/back", "grid/selection/forward", "grid/selection/anchor", "grid/line/prev", "grid/line/next", "edit/line/split/by_karaoke", "grid/swap", "edit/line/split/by_whitespace", "edit/line/split/estimate", "edit/line/split/preserve", "edit/line/split/video", "edit/line/split/before", "edit/line/split/after", "subtitle/select/all", "grid/move/up", "grid/move/down", "gacui/tool/check-fonts"}},
 		ExpectedEditorMenuGroup{.top_level = "Subtitle", .submenu = "Join Lines", .commands = {"edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks"}},
@@ -911,66 +911,68 @@ void MediaSmoke::EditorMenus() {
 			popup = child_popup;
 		}
 		for (auto const *command : group.commands) {
-			Require(expected_commands.insert(command).second && view.editor_items.contains(command), std::string("XML editor command is duplicated or missing: ") + command);
-			auto *item = view.editor_items.at(command);
-			Require(item && unique_items.insert(item).second && item->GetRelatedControlHost() == popup &&
-						popup->GetToolstripItems().Contains(item) && Editor().QueryCommand(command).exists && Commands().GetMenuItem(command) == item,
+			expected_commands.insert(command);
+			auto const [first, last] = view.editor_items.equal_range(command);
+			auto found = std::find_if(first, last, [popup](auto const& entry) { return entry.second->GetRelatedControlHost() == popup; });
+			Require(found != last && unique_items.insert(found->second).second && popup->GetToolstripItems().Contains(found->second) &&
+					Editor().QueryCommand(command).exists,
 					std::string("XML editor command lost its unique leaf, exact popup or dispatcher route: ") + command);
 		}
 	}
-	Require(expected_commands.size() == 101 && view.editor_items.size() == expected_commands.size(), "XML editor menu command inventory differs from the exact 101-command contract");
+	Require(expected_commands.size() == 101 && view.editor_items.size() == unique_items.size() && unique_items.size() == expected_commands.size() + 1,
+			"XML editor command inventory must have 101 IDs and two Attachments leaves");
 	for (auto const& [command, menu] : {std::pair{"tool/line/select", "Subtitle"}, {"tool/time/postprocess", "Timing"}}) {
-		auto *item = view.editor_items.at(command);
+		auto *item = Commands().GetMenuItem(command);
 		auto const state = Editor().QueryCommand(command);
 		Require(state.exists && item->GetEnabled() == state.enabled && Commands().GetMenuItem(command) == item &&
 					item->GetRelatedControlHost() == view.top_level.at(menu)->GetToolstripSubMenu(),
 				"UI-07 default menu leaf lost its existing command, live guard or real popup owner");
 	}
-	auto *select_lines = view.editor_items.at("tool/line/select");
+	auto *select_lines = Commands().GetMenuItem("tool/line/select");
 	auto const& subtitle_tools = view.top_level.at("Subtitle")->GetToolstripSubMenu()->GetToolstripItems();
 	Require(FromGac(select_lines->GetText()) == "Select Lines..." && select_lines->GetAlt() == L"E" &&
-				subtitle_tools.IndexOf(select_lines) == subtitle_tools.IndexOf(view.editor_items.at("grid/swap")) + 1 &&
-				subtitle_tools.IndexOf(view.editor_items.at("subtitle/select/all")) == subtitle_tools.IndexOf(select_lines) + 1,
+				subtitle_tools.IndexOf(select_lines) == subtitle_tools.IndexOf(Commands().GetMenuItem("grid/swap")) + 1 &&
+				subtitle_tools.IndexOf(Commands().GetMenuItem("subtitle/select/all")) == subtitle_tools.IndexOf(select_lines) + 1,
 			"UI-07 Select Lines lost its reference label, access key or adjacent Swap/Select All placement");
-	auto *postprocess = view.editor_items.at("tool/time/postprocess");
+	auto *postprocess = Commands().GetMenuItem("tool/time/postprocess");
 	auto const& timing_tools = view.top_level.at("Timing")->GetToolstripSubMenu()->GetToolstripItems();
 	Require(FromGac(postprocess->GetText()) == "Timing Post-Processor..." && postprocess->GetAlt() == L"T" &&
-				timing_tools.IndexOf(postprocess) == timing_tools.IndexOf(view.editor_items.at("time/shift")) + 1 &&
-				timing_tools.IndexOf(view.editor_items.at("tool/time/kanji")) == timing_tools.IndexOf(postprocess) + 1,
+				timing_tools.IndexOf(postprocess) == timing_tools.IndexOf(Commands().GetMenuItem("time/shift")) + 1 &&
+				timing_tools.IndexOf(Commands().GetMenuItem("tool/time/kanji")) == timing_tools.IndexOf(postprocess) + 1,
 			"UI-07 Timing Post-Processor lost its reference label, access key or adjacent Shift/Processor/Kanji group");
-	auto *charset = view.editor_items.at("subtitle/open/charset");
+	auto *charset = Commands().GetMenuItem("subtitle/open/charset");
 	auto const charset_state = Editor().QueryCommand("subtitle/open/charset");
 	auto *file_popup = view.top_level.at("File")->GetToolstripSubMenu();
 	for (auto const *name : {"subtitle/close", "app/exit"}) {
-		auto *item = view.editor_items.at(name);
+		auto *item = Commands().GetMenuItem(name);
 		auto const state = Editor().QueryCommand(name);
 		Require(state.exists && state.enabled && item->GetEnabled() && Commands().GetMenuItem(name) == item && item->GetRelatedControlHost() == file_popup,
 				"XML Close and Exit must share the actual File popup and the live editor close guard");
 	}
-	auto const close_index = file_popup->GetToolstripItems().IndexOf(view.editor_items.at("subtitle/close"));
-	Require(close_index == file_popup->GetToolstripItems().IndexOf(view.editor_items.at("tool/font_portability_audit")) + 2 &&
-				file_popup->GetToolstripItems().IndexOf(view.editor_items.at("app/exit")) == close_index + 1,
+	auto const close_index = file_popup->GetToolstripItems().IndexOf(Commands().GetMenuItem("subtitle/close"));
+	Require(close_index == file_popup->GetToolstripItems().IndexOf(Commands().GetMenuItem("tool/font_portability_audit")) + 2 &&
+				file_popup->GetToolstripItems().IndexOf(Commands().GetMenuItem("app/exit")) == close_index + 1,
 			"XML Close and Exit must follow the File tools separator in reference order");
 	Require(charset_state.exists && charset_state.enabled && charset->GetEnabled() && Commands().GetMenuItem("subtitle/open/charset") == charset &&
 				FromGac(charset->GetText()) == "Open Subtitles with Charset..." && charset->GetRelatedControlHost() == file_popup &&
-				file_popup->GetToolstripItems().IndexOf(charset) == file_popup->GetToolstripItems().IndexOf(view.editor_items.at("subtitle/save/as")) + 2,
+				file_popup->GetToolstripItems().IndexOf(charset) == file_popup->GetToolstripItems().IndexOf(Commands().GetMenuItem("subtitle/save/as")) + 2,
 			"XML File charset row lost its enabled command mapping or reference placement after the Save As separator");
-	auto *recovery = view.editor_items.at("subtitle/open/autosave");
+	auto *recovery = Commands().GetMenuItem("subtitle/open/autosave");
 	auto const recovery_state = Editor().QueryCommand("subtitle/open/autosave");
 	Require(recovery_state.exists && recovery_state.enabled && recovery->GetEnabled() &&
 				Commands().GetMenuItem("subtitle/open/autosave") == recovery &&
 				FromGac(recovery->GetText()) == "Open Autosaved Subtitles..." && recovery->GetRelatedControlHost() == file_popup &&
 				file_popup->GetToolstripItems().IndexOf(recovery) == file_popup->GetToolstripItems().IndexOf(charset) + 2,
 			"XML File recovery row lost its enabled command mapping or reference placement");
-	auto *recombine_popup = dynamic_cast<GuiToolstripMenu *>(view.editor_items.at("edit/line/recombine")->GetRelatedControlHost());
+	auto *recombine_popup = dynamic_cast<GuiToolstripMenu *>(Commands().GetMenuItem("edit/line/recombine")->GetRelatedControlHost());
 	Require(recombine_popup, "Karaoke XML placement has no owning Subtitle popup");
 	auto const& subtitle_items = recombine_popup->GetToolstripItems();
-	auto const recombine_index = subtitle_items.IndexOf(view.editor_items.at("edit/line/recombine"));
-	Require(recombine_index >= 0 && subtitle_items.IndexOf(view.editor_items.at("edit/line/split/by_karaoke")) == recombine_index + 1 &&
-				subtitle_items.IndexOf(view.editor_items.at("grid/swap")) == recombine_index + 2,
+	auto const recombine_index = subtitle_items.IndexOf(Commands().GetMenuItem("edit/line/recombine"));
+	Require(recombine_index >= 0 && subtitle_items.IndexOf(Commands().GetMenuItem("edit/line/split/by_karaoke")) == recombine_index + 1 &&
+				subtitle_items.IndexOf(Commands().GetMenuItem("grid/swap")) == recombine_index + 2,
 			"XML karaoke split lost its reference placement after Recombine and before Swap");
 	for (auto const& [command, item] : view.editor_items)
-		Require(Commands().GetMenuItem(command) == item, "An XML editor menu command is bound to the wrong generated control");
+		Require(command == "subtitle/attachment" || Commands().GetMenuItem(command) == item, "An XML editor menu command is bound to the wrong generated control");
 	std::ofstream layout("editor-menu-layout.tsv");
 	layout << "menu\ttext\talt\tshortcut\tbinding\tenabled\tx1\ty1\tx2\ty2\n";
 	std::vector<std::string> disabled;
@@ -1026,7 +1028,7 @@ void MediaSmoke::EditorMenus() {
 		DrainClose(*popup);
 	}
 	Require(std::ranges::all_of(text_seen, [](bool seen) { return seen; }), "XML editor inventory omitted a focused text command");
-	Require(disabled == std::vector<std::string>{"File/Attachments..."} && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
+	Require(disabled.empty() && static_cast<bool>(layout), "XML editor disabled inventory or layout artifact is incomplete");
 	for (auto const *key : {"text", "text_stripped", "text_length", "text_stripped_length"}) {
 		for (auto const *scope : {"", "/selected"})
 			Require(view.editor_items.contains(std::string("grid/sort/") + key + scope), "XML editor menu omitted a text-sort key or scope");
@@ -2721,19 +2723,19 @@ void MediaSmoke::HelpCommands() {
 		auto *item = dynamic_cast<GuiToolstripButton *>(control);
 		order.emplace_back(item ? item->GetText() : L"|");
 	}
-	Require(order == std::vector<vl::WString>{L"Contents", L"Changelog", L"Visual Typesetting", L"|", L"Website", L"Forums", L"Bug Tracker...", L"|", L"Check for Updates...", L"About...", L"Log window"},
+	Require(order == std::vector<vl::WString>{L"Contents", L"Changelog", L"Visual Typesetting", L"|", L"Website", L"Bug Tracker...", L"|", L"Check for Updates...", L"About...", L"Log window"},
 			"UI09 Help popup changed exact leaf order, labels or separators");
-	auto const captions = Commands().GetHotkeyCommandLabels();
+	auto const captions = Editor().GetCommandCatalog();
 	for (auto const& link : HelpLinks) {
 		auto *item = Commands().GetMenuItem(link.command);
 		auto const state = Commands().QueryCommand(link.command);
 		Require(item && item->GetRelatedControlHost() == popup && item->GetEnabled() && item->GetText() == link.label &&
-					state.exists && state.enabled && captions.at(link.command) == FromGac(link.label),
+					state.exists && state.enabled && captions.at(link.command).label == FromGac(link.label),
 				"UI09 Help command lost its exact native leaf, enabled query, label or command caption");
 	}
 	for (auto *control : popup->GetToolstripItems()) {
 		auto *item = dynamic_cast<GuiToolstripButton *>(control);
-		if (item && (item->GetText() == L"Forums" || item->GetText() == L"Check for Updates...")) {
+		if (item && item->GetText() == L"Check for Updates...") {
 			HelpClick(*popup, item, deadline, false);
 			Require(root->GetSubMenuOpening() && launched.empty(), "UI09 unavailable Help operation closed its popup or launched a URL");
 		}
@@ -2918,7 +2920,7 @@ void MediaSmoke::NativeMenus() {
 	auto *help_popup = help->GetToolstripSubMenu();
 	Require(help->GetSubMenuOpening() && help_popup->GetOpening(), "Native Help click failed to open its owned popup");
 	help_popup->ForceCalculateSizeImmediately();
-	std::array help_labels{L"Contents", L"Changelog", L"Visual Typesetting", L"Website", L"Forums", L"Bug Tracker...",
+	std::array help_labels{L"Contents", L"Changelog", L"Visual Typesetting", L"Website", L"Bug Tracker...",
 						   L"Check for Updates...", L"About...", L"Log window"};
 	std::size_t help_index = 0;
 	smoke::OwnedKeyIo help_io(*help_popup);
@@ -2948,7 +2950,7 @@ void MediaSmoke::NativeMenus() {
 		Require(State() == before_unimplemented && help->GetSubMenuOpening(),
 				"Unavailable Help operation mutated the document or dismissed the popup");
 	}
-	Require(help_index == help_labels.size(), "Help menu did not contain all nine declared operations");
+	Require(help_index == help_labels.size(), "Help menu did not contain all eight declared operations");
 	help->SetSubMenuOpening(false);
 	DrainClose(*help_popup);
 	OpenMenu(true);
@@ -3178,7 +3180,7 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 	Commands().Execute(names[4], true);
 	Require(executions[4] == 0, "Repeated secondary subtitle cancellation invoked its non-repeatable callback");
 	Require(Commands().QueryCommand(names[5]).enabled && !Commands().QueryCommand(names[5]).checked, "Secondary visibility must remain independently available while a source is loading");
-	Require(Commands().GetHotkeyCommandLabels().contains(names[5]), "Secondary visibility is absent from the real hotkey command catalogue");
+	Require(Editor().GetCommandCatalog().contains(names[5]), "Secondary visibility is absent from the real hotkey command catalogue");
 	Commands().Execute(names[5], true);
 	Require(executions[5] == 0 && !visible, "Repeated secondary visibility key toggled its wanted state");
 	Commands().RefreshState();
@@ -3215,7 +3217,7 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 	auto *sources = dynamic_cast<GuiToolstripButton *>(popup->GetToolstripItems().Get(3));
 	Require(sources && sources->GetToolstripSubMenu() && sources->GetRelatedControlHost() == popup && !sources->GetEnabled(),
 			"Source list submenu must be present but disabled without a session-source owner");
-	auto const labels = Commands().GetHotkeyCommandLabels();
+	auto const labels = Editor().GetCommandCatalog();
 	std::ofstream geometry("secondary-subtitle-source-menu-geometry.tsv");
 	geometry << "command\tlogical_x1\tlogical_y1\tlogical_x2\tlogical_y2\tlogical_width\tlogical_height\tnative_x1\tnative_y1\tnative_x2\tnative_y2\tnative_width\tnative_height\n";
 	auto *native = popup->GetNativeWindow();
@@ -3230,7 +3232,7 @@ void MediaSmoke::SecondarySubtitleCommandRouting() {
 				 << client.x << '\t' << client.y << '\t' << first.x.value << '\t' << first.y.value << '\t' << last.x.value << '\t' << last.y.value << '\t'
 				 << native_client.x.value << '\t' << native_client.y.value << '\n'
 				 << std::flush;
-		Require(item->GetRelatedControlHost() == popup && labels.at(names[index]) == FromGac(order[index < 3 ? index : index + 1]),
+		Require(item->GetRelatedControlHost() == popup && labels.at(names[index]).label == FromGac(order[index < 3 ? index : index + 1]),
 				"Secondary subtitle source command lost its real popup leaf or hotkey caption");
 		Require(item->GetVisible() && item->GetBoundsComposition()->GetEventuallyVisible() && bounds.Width() > 0 && bounds.Height() > 0 &&
 					bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= client.x && bounds.y2 <= client.y &&
@@ -5470,7 +5472,7 @@ void MediaSmoke::ToolbarCommand(Clock::time_point deadline) {
 		auto const state = Commands().QueryCommand("app/toggle/toolbar");
 		auto const expected = visible ? L"Hide Toolbar" : L"Show Toolbar";
 		Require(item && state.exists && state.enabled && item->GetEnabled() && !state.checked && item->GetText() == expected &&
-					Commands().GetHotkeyCommandLabels().at("app/toggle/toolbar") == FromGac(expected) &&
+					Editor().GetCommandCatalog().at("app/toggle/toolbar").label == FromGac(expected) &&
 					OPT_GET("App/Show Toolbar")->GetBool() == visible && layout->GetToolbarMount()->GetVisible() == visible,
 				"Toolbar option, real mount, dynamic caption and available command disagree");
 		unchanged();
@@ -5563,7 +5565,7 @@ void MediaSmoke::AspectAliases(Clock::time_point deadline) {
 			auto *item = Commands().GetMenuItem(canonical);
 			Require(query.exists && query.enabled && query.enabled == original.enabled && query.checked == (index == active) &&
 						query.checked == original.checked && item == Commands().GetMenuItem(alias) && item->GetSelected() == query.checked &&
-						Commands().GetHotkeyCommandLabels().at(alias) == Commands().GetHotkeyCommandLabels().at(canonical),
+						Editor().GetCommandCatalog().at(alias).label == Editor().GetCommandCatalog().at(canonical).label,
 					"Aspect execution alias disagrees with its one canonical menu/radio/caption owner");
 		}
 		unchanged();

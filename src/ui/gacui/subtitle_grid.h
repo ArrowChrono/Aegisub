@@ -1,5 +1,6 @@
 #pragma once
 
+#include "grid_core/subtitle_grid_columns.h"
 #include "presentation/presentation_contract.h"
 #include "presentation/subtitle_grid_display.h"
 
@@ -10,7 +11,13 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
+
+class AssFile;
 
 namespace aegisub::gacui {
 
@@ -31,17 +38,30 @@ struct SubtitleGridSnapshot {
 	std::vector<int> visible_display_row_indices;
 	std::vector<int> visible_selected_rows;
 	std::vector<int> selected_rows;
-	std::array<int, 8> column_widths{};
-	std::array<int, 8> column_minimums{};
-	std::array<bool, 8> manual_columns{};
+	grid::SubtitleGridWidths column_widths{};
+	grid::SubtitleGridWidths column_minimums{};
+	grid::SubtitleGridVisibility manual_columns{};
+	grid::SubtitleGridVisibility visible_columns{};
+	std::vector<grid::SubtitleGridColumn> displayed_columns;
 	std::uint64_t metadata_scanned_rows = 0;
 	std::uint64_t metadata_updated_rows = 0;
 	std::uint64_t column_text_measurements = 0;
 	std::uint64_t column_layout_publications = 0;
+	std::uint64_t column_layout_attempts = 0;
+	std::uint64_t column_allocations = 0;
+	std::uint64_t row_style_refreshes = 0;
 };
 
 // GacUI owns only visible row compositions; SubtitleDocument owns selection.
 class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView {
+	public:
+	struct ContextCommand {
+		vl::WString label;
+		bool enabled = false;
+		bool checked = false;
+	};
+
+	private:
 	class Provider;
 	class Style;
 
@@ -50,14 +70,32 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	std::function<void()> selection_changed;
 	std::function<bool(int)> fold_toggle_handler;
 	std::function<bool(int, int)> frame_visible;
+	std::function<std::optional<ContextCommand>(std::string_view)> query_context_command;
+	std::function<void(std::string const&)> execute_context_command;
+	std::unique_ptr<vl::presentation::controls::GuiToolstripMenu> context_menu;
+	std::unordered_map<std::string, vl::presentation::controls::GuiToolstripButton *> context_items;
+	std::uint64_t context_generation = 0;
+	std::uint64_t column_layout_attempts = 0;
+	std::uint64_t row_style_refreshes = 0;
+	struct ContextTarget {
+		AssFile const *source = nullptr;
+		presentation::Revision revision = 0;
+		std::uint64_t generation = 0;
+		int source_row = -1;
+		int line_id = -1;
+		int active_id = -1;
+		std::vector<int> selected_ids;
+	};
 	int line_height = 24;
 	int viewport_anchor_line_id = -1;
 	std::uint64_t restore_generation = 0;
 	agi::signal::Connection column_commit_connection;
 	agi::signal::Connection folding_column_connection;
+	agi::signal::Connection column_visibility_connection;
 	std::unique_ptr<vl::presentation::controls::GuiCustomControl> folding_menu_owner;
 	vl::presentation::controls::GuiToolstripMenu *folding_menu = nullptr;
 	vl::presentation::controls::GuiToolstripButton *folding_column = nullptr;
+	std::array<vl::presentation::controls::GuiToolstripButton *, grid::SubtitleGridColumnCount> visibility_items{};
 	bool updating_columns = false;
 
 	SubtitleGrid(SubtitleDocument& document, Provider *provider, std::function<void()> selection_changed);
@@ -70,8 +108,11 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	void RefreshProjection(bool preserve_anchor);
 	int DisplayAnchor(int source_row) const;
 	void RefreshFoldingColumn();
+	void RefreshColumnVisibility();
 	void ToggleFold(int display_row);
 	void ShowHeaderMenu(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiMouseEventArgs& args);
+	bool ShowContextMenu(int source_row, vl::presentation::Point anchor);
+	bool IsContextTargetCurrent(ContextTarget const& target);
 	void ApplyRowStyle(int row, ItemStyle *style);
 	int RealizedLineHeight() const;
 	void FocusOnMouseDown(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiMouseEventArgs& args);
@@ -105,6 +146,8 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	void ApplyDisplayFont(vl::presentation::FontProperties const& font);
 	void SetFrameVisibilityQuery(std::function<bool(int, int)> query);
 	void SetFoldToggleHandler(std::function<bool(int)> handler);
+	void SetContextCommandCallbacks(std::function<std::optional<ContextCommand>(std::string_view)> query,
+		std::function<void(std::string const&)> execute);
 	void RefreshFrameHighlight();
 	void RefreshPalette();
 	// Notify structural row-count changes before refreshing native properties.
@@ -114,6 +157,8 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	[[nodiscard]] vl::presentation::Rect DebugFoldBounds(int display_row);
 	[[nodiscard]] vl::presentation::controls::GuiToolstripMenu *DebugFoldingMenu() const { return folding_menu; }
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *DebugFoldingMenuButton() const { return folding_column; }
+	[[nodiscard]] vl::presentation::controls::GuiToolstripMenu *DebugContextMenu() const { return context_menu.get(); }
+	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *DebugContextCommand(std::string_view name) const;
 };
 
 }

@@ -233,6 +233,11 @@ class WorkspaceWindow {
 	bool automation_refresh_queued = false;
 	bool automation_menu_dirty = false;
 	bool AutomationCommandsIdle() const;
+	bool AutomationMacroInputReady() const;
+	void InvalidateAutomationValidation();
+	void RefreshAutomationValidation();
+	[[nodiscard]] std::optional<CommandDescriptor> DescribeAutomationCommand(std::string_view name) const;
+	[[nodiscard]] EditorCommandState QueryAutomationCommand(std::string_view name) const;
 	bool UpdateAutomationMenuRows(bool idle);
 	void RefreshAutomationMenu(bool validate = false);
 	void QueueAutomationRefresh();

@@ -42,16 +42,20 @@ class SubtitleGridMetrics final {
 		int end;
 		TextIndex::Entries::iterator style;
 		TextIndex::Entries::iterator actor;
+		TextIndex::Entries::iterator effect;
+		std::array<int, 3> margins;
 	};
 
 	TextIndex styles;
 	TextIndex actors;
+	TextIndex effects;
 	std::unordered_map<int, RowMetadata> rows;
 	std::map<int, std::size_t> layers;
 	std::map<int, std::size_t> starts;
 	std::map<int, std::size_t> ends;
-	grid::SubtitleGridWidths intrinsic{32, 32, 32, 32, 32, 32, 32, 32};
-	grid::SubtitleGridWidths minimum{32, 32, 32, 32, 32, 32, 32, 32};
+	std::array<std::map<int, std::size_t>, 3> margins;
+	grid::SubtitleGridWidths intrinsic{};
+	grid::SubtitleGridWidths minimum{};
 	grid::SubtitleGridWidths header_text_widths{};
 	grid::SubtitleGridWidths measured_header_padding{};
 	vl::presentation::FontProperties measured_font;

@@ -221,7 +221,7 @@ function Entry-Page([string]$Page) {
         $items=@($nodes | Where-Object {
             (Entry-NodeText $_.node) -ceq $Page -and
             @($_.ancestors | Where-Object {[object]::ReferenceEquals($_,$view[0])}).Count -and
-            ($Page -in @('Colors','Hotkeys') -or $_.node.bounds.x1 -eq $anchors.General.node.bounds.x1)
+            ($Page -in @('Colors','Commands Bar','Hotkeys') -or $_.node.bounds.x1 -eq $anchors.General.node.bounds.x1)
         })
         if(!$items.Count) {return $false}
         if($items.Count -ne 1) {throw 'Unexpected duplicate semantic TreeView page at its actual hierarchy level while awaiting realization.'}
@@ -237,9 +237,9 @@ function Entry-Page([string]$Page) {
         (Entry-NodeText $_.node) -ceq $Page -and (Entry-Visible $_.node $window) -and
         @($_.ancestors | Where-Object {[object]::ReferenceEquals($_,$views[0])}).Count
     })
-    if($Page -notin @('Colors','Hotkeys')) {$matches=@($matches | Where-Object {$_.node.bounds.x1 -eq $general.node.bounds.x1})}
+    if($Page -notin @('Colors','Commands Bar','Hotkeys')) {$matches=@($matches | Where-Object {$_.node.bounds.x1 -eq $general.node.bounds.x1})}
     if($matches.Count -ne 1) {throw 'Requested semantic page is not unique at its actual tree hierarchy level.'}
-    if($Page -in @('Colors','Hotkeys')) {
+    if($Page -in @('Colors','Commands Bar','Hotkeys')) {
         $interface=Entry-Caption $window 'Interface' 'TreeView'
         $backup=Entry-Caption $window 'Backup' 'TreeView'
         if($matches[0].node.bounds.x1 -le $interface.node.bounds.x1 -or $matches[0].node.bounds.y1 -le $interface.node.bounds.y2 -or $matches[0].node.bounds.y2 -ge $backup.node.bounds.y1) {throw 'The requested page must be an indented Interface child before the Backup root sibling.'}
@@ -847,14 +847,14 @@ function Entry-Recent([string[]]$Names,[string]$Choose='',[switch]$ReenterRecent
     } else {Entry-Key 'Esc';Entry-Key 'Esc'}
     return $tree
 }
-function Entry-SetOptionsHotkey([string]$Chord) {
+function Entry-SetHotkey([string]$Command,[string]$Chord) {
     Entry-Page 'Hotkeys'
     $window=Entry-Window (Entry-Tree) 'Preferences'
     $search=@(Entry-Nodes $window | Where-Object {$_.node.control -match 'TextBox'} | Sort-Object {$_.node.bounds.y1})[0]
-    Entry-TypeTarget $search 'app/options'
+    Entry-TypeTarget $search $Command
     $hotkeyRow={
         param($w)
-        $rows=@(Entry-Nodes $w | Where-Object {(Entry-NodeText $_.node) -ceq 'app/options' -and @($_.ancestors | Where-Object {$_.control -ceq 'ListView'}).Count})
+        $rows=@(Entry-Nodes $w | Where-Object {(Entry-NodeText $_.node) -ceq $Command -and @($_.ancestors | Where-Object {$_.control -ceq 'ListView'}).Count})
         if($rows.Count -gt 1) {throw 'Filtered hotkey command must be unique in its actual ListView.'}
         if($rows.Count -ne 1) {return $null}
         $row=$rows[0];$b=$row.node.bounds
@@ -881,6 +881,7 @@ function Entry-SetOptionsHotkey([string]$Chord) {
     Entry-ClickTarget $capture
     $null=Entry-Request 'IO' $capture.window.windowId ('!KeyPress:'+$Chord)
 }
+function Entry-SetOptionsHotkey([string]$Chord) {Entry-SetHotkey 'app/options' $Chord}
 function Entry-Failure([string]$Id,[string[]]$Arguments,[string]$Preserve='') {
     if($watch.Elapsed.TotalSeconds -ge 300) {throw 'Failure boundary exceeded total deadline.'}
     $sentinelPath=''

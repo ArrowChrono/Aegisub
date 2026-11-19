@@ -6,8 +6,8 @@ Interface → Colors → Subtitle Grid exposes all 13 existing
 `Colour/Subtitle Grid` RGB options through the existing native swatch and picker.
 The original readonly rows were introduced by `293d3617e`; `6ee51ef3c` connected
 only Inframe, and `4efd79565` added the complete palette and CPS drawing consumers.
-The current revision gives the GacUI host dark Grid defaults, migrates an untouched
-legacy palette once, and improves highlighted CPS text contrast locally in GacUI.
+The earlier dark-default revision gives the GacUI host dark Grid defaults, migrates
+an untouched legacy palette once, and improves highlighted CPS text contrast locally in GacUI.
 It does not add a theme switch. Visual Tools remain excluded.
 The dark-default revision builds in RelWithDebInfo. Its four process-preferences
 CTest groups pass, including all ten `--grid-colors` phases. The complete C++
@@ -16,7 +16,7 @@ workflow passes with 41 operations. Changed C++ files have been checked with
 clang-tidy; the two new modernize warnings were corrected. The runtime initializer
 check uses `/Y-` because the separate tidy database has no generated MSVC PCH.
 
-**The complete native palette workflow is not accepted yet.** Actual native
+**The complete native palette workflow was not accepted in that run.** Actual native
 captures verify the dark blank surface, row roles, custom Apply/Cancel/OK and CPS
 contrast. GridColor and GridFrame then fail their existing viewport-preservation
 gate after Restore: the grid page shrinks by 101 logical pixels. The unchanged
@@ -30,14 +30,15 @@ the unchanged five-second timeout; their cause remains unknown. A later CDB
 snapshot at a separate stale test-oracle failure showed an idle UI thread, not
 the earlier timeout's cause.
 
-Current evidence is retained under `build-gacui-preferences-validation/` in
+Earlier evidence is retained under `build-gacui-preferences-validation/` in
 `dark-grid-final-process.log`, `dark-grid-final/`, `dark-grid-GridFrame/`,
 `dark-grid-CharacterCounter/` and `dark-grid-UiaWorkflow/`; earlier failures remain
 in `dark-grid-baseline-native/`, `dark-grid-accepted/`, `dark-grid-verified/`,
 `dark-grid-serial/` and `dark-grid-diagnostic/`. Full C++ output is
 `build-dir/dark-grid-full-unit-build.log`. The accepted runs farther below are
 historical evidence for their named earlier revisions, not a substitute for
-these incomplete current native gates. No Linux/macOS or alternate-DPI run was
+those incomplete native gates. The current composition changes need their own
+native verification. No Linux/macOS or alternate-DPI run was
 performed for this Windows-host change.
 
 | Setting | Shared key suffix | GacUI default RGB | Native consumer |
@@ -47,11 +48,11 @@ performed for this Windows-host change.
 | Selection foreground | `Selection` | `241,241,241` | Selected non-colliding row text |
 | Selection background | `Background/Selection` | `37,79,120` | Selected non-comment row body |
 | Collision foreground | `Collision` | `255,173,173` | Text of a row overlapping the committed active row |
-| In frame background | `Background/Inframe` | `91,140,101` | Existing alpha-64 displayed-frame overlay |
+| In frame background | `Background/Inframe` | `91,140,101` | Fixed alpha-64 displayed-frame composition |
 | Comment background | `Background/Comment` | `50,50,62` | Unselected comment row body |
 | Selected comment background | `Background/Selected Comment` | `69,64,95` | Selected comment row body |
 | Header background | `Header` | `45,45,48` | Native column-header fill |
-| Left Column | `Left Column` | `45,45,48` | Line-number strip |
+| Left Column | `Left Column` | `45,45,48` | First visible column strip |
 | Active Line Border | `Active Border` | `105,183,240` | Active-row outline |
 | Lines | `Lines` | `67,67,70` | Other row outlines, cell separators and header lines |
 | CPS Error | `CPS Error` | `255,107,107` | Shared CPS warning/error gradient in the CPS cell |
@@ -95,24 +96,23 @@ the current change does not silently create one.
 ## Drawing precedence and CPS
 
 The row background is selected-comment, selection, comment or ordinary according
-to those row flags. The line-number strip has its own Left Column fill. Text
+to those row flags. The first visible column has its own Left Column fill. Text
 uses collision before selection before Standard; collision is computed from the
 committed active dialogue, not pending timing edits. The active row uses Active
 Border, while other outlines and separators use Lines.
 
 Inframe retains the existing fixed alpha 64 and is suppressed for both selected
-and comment rows. It is now blended over the configured ordinary background,
-not over the former implicit dark native fill, and starts after the line-number
-strip. Displayed-frame/START/last-END/CFR/VFR semantics are unchanged. The native
+and comment rows. The configured palette path computes the blended ordinary
+background once in C++ and passes that exact color to the XML row fill and CPS
+contrast calculation. The first visible column retains its Left Column fill. Displayed-frame/START/last-END/CFR/VFR semantics are unchanged. The native
 selection/focus/state template is still forwarded even though explicit palette
 fills now determine the visible colors. Neither the original implicit native
 dark fill nor the later white default is the current pixel oracle: the resolved
 palette values and the existing alpha-64 rule determine the expected pixels.
 
-The native column order is **Line, Layer, Start, End, Style, Actor, CPS, Text**.
-The new CPS column is 65 logical pixels wide; existing column widths are retained.
-Header labels use ellipsis so larger Grid fonts cannot inflate their minimum
-widths and silently change configured columns.
+The native column order follows the visible subset of **Line, Layer, Start, End,
+CPS, Style, Actor, Effect, Left, Right, Vert, Text**. Header minimums and content
+are measured using the actual grid font and render target.
 CPS calculation, formatting and cell colors reuse the C++ presentation helpers
 also consumed by the wx Grid: rendered-text counting, whitespace/punctuation
 policy, display-duration projection and integer/one-decimal formatting do not

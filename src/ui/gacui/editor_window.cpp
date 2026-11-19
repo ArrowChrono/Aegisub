@@ -541,6 +541,15 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BuildMetadataControls(mounts);
 	BuildOriginalControls(mounts);
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
+	grid->SetContextCommandCallbacks(
+		[this](std::string_view name) -> std::optional<SubtitleGrid::ContextCommand> {
+			auto descriptor = DescribeCommand(name);
+			if (!descriptor)
+				return {};
+			auto const state = QueryCommand(name);
+			return SubtitleGrid::ContextCommand{ToGac(descriptor->label), state.enabled, state.checked};
+		},
+		[this](std::string const& name) { ExecuteCommand(name); });
 	grid->SetFoldToggleHandler([this, weak = activation.GetLifetime()](int source_row) {
 		return !weak.expired() && ApplyFold(SubtitleFoldAction::Toggle, source_row);
 	});
@@ -824,9 +833,20 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		if (text_editor != editor)
 			Listen(text_editor->UndoRedoChanged, [this](GuiGraphicsComposition *, GuiEventArgs&) { NotifyCommandChanged(); });
 		auto *events = text_editor->GetFocusableComposition()->GetEventReceiver();
-		Listen(events->gotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { NotifyCommandChanged(); });
+		Listen(events->gotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
+			if (published_text_focus != GetActiveTextEditor())
+				NotifyCommandChanged();
+		});
 		Listen(events->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
-			agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { NotifyCommandChanged(); });
+			// The host changes its focus pointer after LostFocus. The receiving
+			// control or a grid selection can publish first.
+			if (std::exchange(command_focus_update_queued, true))
+				return;
+			agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
+				command_focus_update_queued = false;
+				if (published_text_focus != GetActiveTextEditor())
+					NotifyCommandChanged();
+			});
 		});
 	}
 	BindCommand("gacui/subtitle/cancel-load", GetButton(EditorAction::CancelLoad), [this] { CancelLoad(); });
@@ -838,6 +858,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		BindCommand("time/align", align_button, [this] { if (align_to_video) align_to_video(); });
 	else
 		RegisterCommand("time/align", nullptr, [this] { if (align_to_video) align_to_video(); });
+	commands.at("time/align").enabled = [this] { return can_align_to_video && can_align_to_video(); };
 	BindCommand("time/snap/start_video", GetButton(EditorAction::SnapStart), [this] { SnapTiming(true); });
 	BindCommand("time/snap/end_video", GetButton(EditorAction::SnapEnd), [this] { SnapTiming(false); });
 	if (auto *button = mounts.toolbar_buttons[11])
@@ -860,6 +881,9 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 	BindColorButton("edit/color/secondary", "edit/color/secondary/pick/video", ColorSlot::Secondary, GetButton(EditorAction::ColorSecondary));
 	BindColorButton("edit/color/outline", "edit/color/outline/pick/video", ColorSlot::Outline, GetButton(EditorAction::ColorOutline));
 	BindColorButton("edit/color/shadow", "edit/color/shadow/pick/video", ColorSlot::Shadow, GetButton(EditorAction::ColorShadow));
+	for (auto const& [name, button] : main_toolbar_buttons)
+		if (name != "am/meta" && GetCommandButton(name) != button)
+			Listen(button->Clicked, [this, name](GuiGraphicsComposition *, GuiEventArgs&) { ExecuteCommand(name); });
 	auto changed = [this](GuiGraphicsComposition *, GuiEventArgs&) {
 		if (!updating_editor)
 			field_range = std::nullopt;
@@ -889,7 +913,8 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			   HideBodyCalltip();
 			   HideBodySpellingMenu();
 			   body_double_click_selection.reset();
-			   RunAction([this] { RefreshState(false); });
+			   if (body_input_incomplete)
+				   RunAction([this] { RefreshState(false); });
 		   });
 	Listen(window.WindowLostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { HideBodyCalltip(); QueueBodySpellingFocusCheck(); body_double_click_selection.reset(); ++body_color_interaction; body_color_armed.reset(); });
 	Listen(window.WindowGotFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) { QueueBodyCalltipUpdate(); });
@@ -1094,7 +1119,7 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation", "Subtitle/Character Limit", "Colour/Subtitle/Syntax/Background/Error"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshCharacterCount, this));
 		for (auto const *option : {"Subtitle/Edit Box/Command Buttons/Commands", "Subtitle/Edit Box/Command Buttons/Enabled"})
-			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshCommandButtons(); }));
+			option_connections.emplace_back(OPT_SUB(option, [this] { InvalidateCommandCatalog(); NotifyCommandChanged(); }));
 	}
 	// GacUI's previewKey also runs on key-up. Its shortcut manager is key-down
 	// only, before text controls, so a physical gesture executes at most once.
@@ -2861,7 +2886,12 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 			image_bounds->GetParent()->RemoveChild(image_bounds);
 			button_bounds->AddChild(image_bounds);
 		}
-		InstallTooltip(button, button->GetTooltipControl());
+		auto *help = button->GetTooltipControl();
+		if (!help)
+			throw std::logic_error(_("The main toolbar button requires a tooltip label"));
+		// The toolbar's Automation modifier gesture has help specific to am/meta.
+		help->SetText(ToGac(DescribeGacCommand(command, {}).help));
+		InstallTooltip(button, help);
 		main_toolbar_buttons.emplace_back(command, button);
 	}
 	main_toolbar_mount = mounts.toolbar;
@@ -2883,7 +2913,10 @@ void EditorWindow::ApplyMainToolbarOptions(bool force_layout) {
 	for (std::size_t index = 0; index < main_toolbar_buttons.size(); ++index) {
 		auto *bounds = main_toolbar_buttons[index].second->GetBoundsComposition();
 		bounds->GetParent()->SetPreferredMinSize(Size(button_size, button_size));
-		ApplyToolbarBitmap(*main_toolbar_buttons[index].second, *main_toolbar_images[index], commands[index].second);
+		auto const descriptor = DescribeCommand(main_toolbar_buttons[index].first);
+		// Standalone mounts and unavailable toolbar slots have no workspace owner.
+		auto const& icon = descriptor && descriptor->toolbar_icon ? *descriptor->toolbar_icon : commands[index].second;
+		ApplyToolbarBitmap(*main_toolbar_buttons[index].second, *main_toolbar_images[index], icon);
 	}
 	// Separators participate in the same flow measurement as buttons, including
 	// wrapped rows after resize. Their original horizontal width is unchanged.
@@ -2924,6 +2957,7 @@ EditorWindow::~EditorWindow() {
 	body_double_click_selection.reset();
 	loader.Cancel();
 	activation.Deactivate();
+	grid->SetContextCommandCallbacks({}, {});
 	body_spelling_menu.reset();
 	body_spellchecker.reset();
 	body_thesaurus_connection.Disconnect();
@@ -2932,7 +2966,7 @@ EditorWindow::~EditorWindow() {
 	autosave_recovery_dialog.reset();
 	load_choice.reset();
 	text_import_options.reset();
-	SetWorkspaceCommands({}, {});
+	SetWorkspaceCommands({});
 	style_editor_dialog.reset();
 	font_picker_dialog.reset();
 	document.CancelFontPreview();
@@ -2996,8 +3030,9 @@ void EditorWindow::SetLastCommand(vl::WString const& caption) {
 }
 
 void EditorWindow::SetCommandDisplayName(std::string const& name, vl::WString const& caption) {
-	if (auto found = commands.find(name); found != commands.end())
-		found->second.display_name = caption;
+	if (caption.Length())
+		if (auto found = commands.find(name); found != commands.end())
+			found->second.descriptor.label = ToUtf8(caption);
 }
 
 struct EditorWindow::InputRequest {
@@ -3024,7 +3059,7 @@ void EditorWindow::RunAction(std::function<void()> const& action, std::shared_pt
 			auto unwind = agi::make_scope_exit([this] { --command_update_depth; });
 			action();
 		}
-		if (!command_update_depth && command_update_pending)
+		if (!command_update_depth && command_update_pending && !publishing_command_state)
 			PublishCommandState();
 	}
 	catch (...) {
@@ -3040,8 +3075,6 @@ void EditorWindow::RefreshHistoryState() {
 	auto const redo_enabled = !loader.IsLoading() && document.CanRedo();
 	commands.at("edit/undo").enabled = [undo_enabled] { return undo_enabled; };
 	commands.at("edit/redo").enabled = [redo_enabled] { return redo_enabled; };
-	GetButton(EditorAction::Undo)->SetEnabled(undo_enabled);
-	GetButton(EditorAction::Redo)->SetEnabled(redo_enabled);
 	auto name = document.Path().empty() ? vl::WString(document.HasDocument() ? Tr("Untitled") : Tr("No document")) : vl::WString(document.Path().filename().c_str());
 	auto const incomplete_body = InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready;
 	window.SetText(L"AegisubGac | " + name + ((timing_draft || incomplete_body || document.IsModified()) ? L" *" : L""));
@@ -3058,20 +3091,10 @@ void EditorWindow::RefreshState(bool refresh_metadata, bool timecodes_changed) {
 		styling_assistant_dialog->UpdateInputState();
 	bool const incomplete_body = InspectBodyInput(*editor, editor->GetText()) != BodyTextState::Ready;
 	body_input_incomplete = incomplete_body;
-	GetButton(EditorAction::Open)->SetEnabled(!loading);
-	GetButton(EditorAction::New)->SetEnabled(!loading);
-	GetButton(EditorAction::InsertBefore)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
-	GetButton(EditorAction::InsertAfter)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
-	GetButton(EditorAction::NextLine)->SetEnabled(!loading && !invalid_timing && document.ActiveLine());
-	GetButton(EditorAction::Delete)->SetEnabled(!loading && !invalid_timing && !document.SelectedRows().empty());
 	// A toggle rewrites the body text, so it needs an active row, a selected set
 	// to write, and a control whose text the document already mirrors. Staged
 	// timing is untouched, so an uncommitted timing draft does not block it.
 	bool const style_toggle = loaded && !loading && !incomplete_body && document.ActiveLine() && !document.SelectedRows().empty();
-	for (auto const action : {
-			 EditorAction::Bold, EditorAction::Italic, EditorAction::Underline, EditorAction::Strikeout, EditorAction::Font,
-			 EditorAction::ColorPrimary, EditorAction::ColorSecondary, EditorAction::ColorOutline, EditorAction::ColorShadow})
-		GetButton(action)->SetEnabled(style_toggle);
 	// The original-text commands rewrite the active line through the same text
 	// transaction, so they need the same authority over the body control.
 	for (auto const action : {EditorAction::Revert, EditorAction::Clear, EditorAction::ClearText, EditorAction::InsertOriginal})
@@ -3081,43 +3104,21 @@ void EditorWindow::RefreshState(bool refresh_metadata, bool timecodes_changed) {
 	auto const& selected = document.SelectedRows();
 	auto const flag = [](bool value) { return [value] { return value; }; };
 	commands.at("tool/translation_assistant").enabled = flag(loaded && !loading && document.ActiveLine());
-	if (auto *button = commands.at("tool/translation_assistant").button)
-		button->SetEnabled(loaded && !loading && document.ActiveLine() && !CommandsBlocked());
 	commands.at("tool/style/assistant").enabled = flag(loaded && !loading);
-	if (auto *button = commands.at("tool/style/assistant").button)
-		button->SetEnabled(loaded && !loading);
-	if (auto *button = commands.at("app/options").button)
-		button->SetEnabled(true);
 	commands.at("tool/line/select").enabled = flag(loaded && !loading);
-	if (auto *button = commands.at("grid/tag/cycle_hiding").button)
-		button->SetEnabled(config::opt != nullptr && !CommandsBlocked());
 	commands.at("tool/time/kanji").enabled = flag(row_operations);
-	if (auto *copier_button = commands.at("tool/time/kanji").button)
-		copier_button->SetEnabled(row_operations && !CommandsBlocked());
 	commands.at("subtitle/spellcheck").enabled = flag(loaded && !loading && document.ActiveLine());
-	if (auto *button = commands.at("subtitle/spellcheck").button)
-		button->SetEnabled(loaded && !loading && document.ActiveLine() && !CommandsBlocked());
 	for (auto const *name : {"subtitle/find", "edit/find_replace", "subtitle/find/next", "subtitle/find/all"})
 		commands.at(name).enabled = flag(loaded && !loading && !invalid_timing && !incomplete_body);
 	commands.at("subtitle/properties").enabled = flag(loaded && !loading);
-	if (auto *button = commands.at("subtitle/properties").button)
-		button->SetEnabled(loaded && !loading);
 	commands.at("tool/time/postprocess").enabled = flag(row_operations);
-	if (auto *timing_button = commands.at("tool/time/postprocess").button)
-		timing_button->SetEnabled(row_operations && !CommandsBlocked());
 	commands.at("tool/export").enabled = flag(loaded && !loading && !HasUncommittableInput());
 	commands.at("tool/resampleres").enabled = flag(loaded && !loading);
 	for (auto const *name : {"tool/font_portability_audit", "tool/font_variant_audit", "tool/font_collector/normalize"})
 		commands.at(name).enabled = flag(loaded && !loading && !invalid_timing && !HasDraft());
 	commands.at("tool/font_collector").enabled = flag(loaded && !loading);
 	commands.at("tool/font_usage_inventory").enabled = flag(!loading);
-	if (auto *collector_button = commands.at("tool/font_collector").button)
-		collector_button->SetEnabled(loaded && !loading && !CommandsBlocked());
-	if (auto *resample_button = commands.at("tool/resampleres").button)
-		resample_button->SetEnabled(loaded && !loading && !CommandsBlocked());
 	commands.at("tool/style/manager").enabled = flag(loaded && !loading);
-	if (auto *manager_button = commands.at("tool/style/manager").button)
-		manager_button->SetEnabled(loaded && !loading && !CommandsBlocked());
 	commands.at("subtitle/new").enabled = flag(!loading);
 	commands.at("subtitle/open").enabled = flag(!loading);
 	commands.at("subtitle/open/charset").enabled = flag(!loading);
@@ -3127,6 +3128,7 @@ void EditorWindow::RefreshState(bool refresh_metadata, bool timecodes_changed) {
 	commands.at("gacui/subtitle/cancel-load").enabled = flag(loading && !cancel_requested);
 	commands.at("subtitle/insert/before").enabled = flag(!loading && !invalid_timing && document.ActiveLine());
 	commands.at("subtitle/insert/after").enabled = flag(!loading && !invalid_timing && document.ActiveLine());
+	commands.at("grid/line/next/create").enabled = commands.at("subtitle/insert/after").enabled;
 	commands.at("edit/line/delete").enabled = flag(!loading && !invalid_timing && !selected.empty());
 	commands.at("edit/line/duplicate").enabled = flag(row_operations && !selected.empty());
 	for (auto const *name : {"edit/line/join/concatenate", "edit/line/join/keep_first", "edit/line/join/as_karaoke", "edit/line/join/with_line_breaks"})
@@ -3144,14 +3146,10 @@ void EditorWindow::RefreshState(bool refresh_metadata, bool timecodes_changed) {
 	commands.at("edit/line/copy").enabled = flag(row_operations && !selected.empty());
 	commands.at("edit/line/cut").enabled = flag(row_operations && !selected.empty());
 	commands.at("time/shift").enabled = flag(row_operations);
-	if (auto *shift_button = commands.at("time/shift").button)
-		shift_button->SetEnabled(row_operations && !CommandsBlocked());
 	commands.at("edit/line/paste").enabled = flag(row_operations);
 	commands.at("edit/line/paste/over").enabled = flag(row_operations && !selected.empty());
 	commands.at("gacui/tool/check-fonts").enabled = flag(row_operations);
 	commands.at("subtitle/attachment").enabled = flag(loaded && !loading && !invalid_timing);
-	if (auto *button = commands.at("subtitle/attachment").button)
-		button->SetEnabled(loaded && !loading && !invalid_timing);
 	commands.at("edit/style/bold").enabled = flag(style_toggle);
 	commands.at("edit/style/italic").enabled = flag(style_toggle);
 	commands.at("edit/style/underline").enabled = flag(style_toggle);
@@ -3161,6 +3159,8 @@ void EditorWindow::RefreshState(bool refresh_metadata, bool timecodes_changed) {
 	commands.at("edit/color/secondary").enabled = flag(style_toggle);
 	commands.at("edit/color/outline").enabled = flag(style_toggle);
 	commands.at("edit/color/shadow").enabled = flag(style_toggle);
+	for (auto const *name : {"edit/color/primary/pick/video", "edit/color/secondary/pick/video", "edit/color/outline/pick/video", "edit/color/shadow/pick/video"})
+		commands.at(name).enabled = flag(style_toggle);
 	commands.at("gacui/edit/apply").enabled = flag(timing_draft && !loading);
 	commands.at("gacui/edit/discard").enabled = flag(timing_draft && !loading);
 	for (auto& [name, entry] : commands)
@@ -3175,29 +3175,11 @@ void EditorWindow::RefreshState(bool refresh_metadata, bool timecodes_changed) {
 		if (!row_operations)
 			rows_menu->SetSubMenuOpening(false);
 	}
-	GetButton(EditorAction::Duplicate)->SetEnabled(row_operations && !selected.empty());
-	GetButton(EditorAction::CopyLines)->SetEnabled(row_operations && !selected.empty());
-	GetButton(EditorAction::CutLines)->SetEnabled(row_operations && !selected.empty());
-	// Do not read the clipboard on refresh. The actual command handles an empty
-	// or unavailable clipboard without modifying the document.
-	GetButton(EditorAction::PasteLines)->SetEnabled(row_operations);
-	GetButton(EditorAction::PasteOver)->SetEnabled(row_operations && !selected.empty());
-	GetButton(EditorAction::CheckFonts)->SetEnabled(row_operations);
-	// A selection filling the leading/trailing edge cannot move past that edge.
-	GetButton(EditorAction::MoveUp)->SetEnabled(row_operations && !selected.empty() && std::cmp_greater_equal(selected.back(), selected.size()));
-	GetButton(EditorAction::MoveDown)->SetEnabled(row_operations && !selected.empty() && selected.front() < document.RowCount() - static_cast<int>(selected.size()));
 	for (bool selected_only : {false, true}) {
 		bool const enabled = row_operations && !HasDraft() && (selected_only ? selected.size() > 1 : document.RowCount() > 1);
 		auto const index = selected_only ? 1 : 0;
 		sort_menus.at(index)->SetEnabled(enabled);
-		for (auto *item : sort_buttons.at(index))
-			item->SetEnabled(enabled);
 	}
-	GetButton(EditorAction::Save)->SetEnabled(loaded && !loading);
-	GetButton(EditorAction::SaveAs)->SetEnabled(loaded && !loading);
-	GetButton(EditorAction::Apply)->SetEnabled(timing_draft && !loading);
-	GetButton(EditorAction::Discard)->SetEnabled(timing_draft && !loading);
-	GetButton(EditorAction::CancelLoad)->SetEnabled(loading && !cancel_requested);
 	GetButton(EditorAction::CancelLoad)->SetVisible(loading);
 	grid->SetEnabled(!loading && !invalid_timing);
 	editor->SetEnabled(!loading && document.ActiveRow() >= 0);
@@ -3572,7 +3554,7 @@ void EditorWindow::RefreshVideoState() {
 		return;
 	}
 	RefreshVideoDisplayState(false);
-	RefreshVideoCommandState();
+	NotifyCommandChanged();
 }
 
 void EditorWindow::RefreshVideoDisplayState(bool timecodes_changed) {
@@ -3590,38 +3572,12 @@ void EditorWindow::RefreshVideoCommandState() {
 	auto const frame = displayed_video ? displayed_video() : std::nullopt;
 	bool const enabled = !loader.IsLoading() && !HasUncommittableInput() && !document.SelectedRows().empty() &&
 						 frame && frame->frame >= 0 && frame->timecodes && frame->timecodes->IsLoaded();
-	bool const blocked = CommandsBlocked();
-	for (auto const& spec : CursorSplitCommands) {
-		if (auto command = commands.find(spec.name); command != commands.end() && command->second.button)
-			command->second.button->SetEnabled(CanSplitLineAtCursor(spec.mode));
-	}
-	for (auto const& spec : FrameSplitCommands) {
-		if (auto command = commands.find(spec.name); command != commands.end() && command->second.button)
-			command->second.button->SetEnabled(CanSplitSelectedLinesAtFrame());
-	}
-	for (auto const& spec : VideoTimeInsertCommands) {
-		if (auto command = commands.find(spec.name); command != commands.end() && command->second.button)
-			command->second.button->SetEnabled(CanInsertLineAtVideoTime());
-	}
-	if (auto command = commands.find("time/align"); command != commands.end()) {
-		command->second.enabled = [this] { return can_align_to_video && can_align_to_video(); };
-		if (command->second.button)
-			command->second.button->SetEnabled(!blocked && command->second.enabled());
-	}
-	if (auto command = commands.find("subtitle/select/visible"); command != commands.end() && command->second.button)
-		command->second.button->SetEnabled(command->second.enabled && command->second.enabled() && !blocked);
-	GetButton(EditorAction::SnapStart)->SetEnabled(enabled && !blocked);
-	GetButton(EditorAction::SnapEnd)->SetEnabled(enabled && !blocked);
+	commands.at("time/snap/start_video").enabled = [enabled] { return enabled; };
+	commands.at("time/snap/end_video").enabled = commands.at("time/snap/start_video").enabled;
 	bool const current_frame_enabled = enabled && !frame->opening && frame->frame != std::numeric_limits<int>::max() && document.ActiveLine();
 	bool const scene_enabled = current_frame_enabled && frame->keyframes && !frame->keyframes->empty() && frame->frame < frame->frame_count;
-	for (auto const& [name, available] : {std::pair{"time/snap/scene", scene_enabled}, std::pair{"time/frame/current", current_frame_enabled}}) {
-		auto command = commands.find(name);
-		if (command == commands.end())
-			continue;
-		command->second.enabled = [available] { return available; };
-		if (command->second.button)
-			command->second.button->SetEnabled(available && !blocked);
-	}
+	commands.at("time/frame/current").enabled = [current_frame_enabled] { return current_frame_enabled; };
+	commands.at("time/snap/scene").enabled = [scene_enabled] { return scene_enabled; };
 }
 
 void EditorWindow::SetTimecodesCallback(std::function<agi::vfr::Framerate const *()> callback) {
@@ -3689,8 +3645,10 @@ bool EditorWindow::ShiftTimingToCurrentFrame() {
 void EditorWindow::SelectionChanged() {
 	if (refreshing_rows)
 		return;
-	LoadEditor();
-	RefreshState();
+	RunAction([this] {
+		LoadEditor();
+		RefreshState();
+	});
 }
 
 void EditorWindow::RefreshRows(bool ensure_active_visible) {
@@ -4090,17 +4048,12 @@ void EditorWindow::RefreshSelectionNavigationState() {
 	auto caption = Tr("Anchor Current Line");
 	if (anchor)
 		caption = ToGac(agi::format((anchor->available ? _("Return to Anchor (line %d)") : _("Clear Unavailable Anchor (line %d)")).c_str(), anchor->row + 1));
-	SetCommandDisplayName("grid/selection/anchor", caption);
 	if (auto *button = GetCommandButton("grid/selection/anchor"); button && button->GetText() != caption) {
 		button->SetText(caption);
 		auto *menu = dynamic_cast<GuiMenu *>(button->GetBoundsComposition()->GetRelatedControlHost());
 		if (!menu)
 			throw std::logic_error("Selection anchor command must belong to a menu");
 		menu->GetBoundsComposition()->ForceCalculateSizeImmediately();
-	}
-	for (auto const *name : {"grid/selection/back", "grid/selection/forward", "grid/selection/anchor", "grid/line/prev", "grid/line/next"}) {
-		auto const& command = commands.at(name);
-		command.button->SetEnabled(command.enabled());
 	}
 	if (status_panel.table)
 		status_panel.labels[0]->SetText(anchor ? caption : vl::WString{});
@@ -4537,37 +4490,18 @@ void EditorWindow::ShowLanguage() {
 void EditorWindow::ShowPreferences() {
 	if (CommandsBlocked())
 		return;
-	auto catalog = workspace_command_labels ? workspace_command_labels() : std::map<std::string, std::string>{};
-	for (auto const& [name, entry] : commands)
-		catalog[name] = ToUtf8(entry.display_name);
+	std::map<std::string, std::string> catalog;
 	std::map<std::string, std::string> descriptions;
-	for (auto const& [name, label] : catalog) {
-		auto help_name = name.starts_with("video/ar/") ? "video/aspect/" + name.substr(9) : name;
-		if (auto help = agi::CommandHelp(help_name); !help.empty())
-			descriptions[name] = _(std::string(help));
+	for (auto const& [name, descriptor] : GetCommandCatalog()) {
+		catalog.emplace(name, descriptor.label);
+		if (!descriptor.help.empty())
+			descriptions.emplace(name, descriptor.help);
 	}
 	if (hotkeys)
 		for (auto const& [name, combo] : hotkeys->GetHotkeyMap())
-			if (auto help = agi::CommandHelp(name); !help.empty())
-				descriptions[name] = _(std::string(help));
-	descriptions["gacui/edit/apply"] = _("Apply pending edits to the current subtitle line");
-	descriptions["gacui/edit/discard"] = _("Discard pending edits to the current subtitle line");
-	descriptions["gacui/edit/block/left"] = _("Move the ASS override, comment or escape block at the body caret one step left");
-	descriptions["gacui/edit/block/right"] = _("Move the ASS override, comment or escape block at the body caret one step right");
-	descriptions["gacui/subtitle/cancel-load"] = _("Cancel loading the subtitle file");
-	descriptions["gacui/tool/check-fonts"] = _("Check fonts used by the subtitle document");
-	descriptions["gacui/audio/cancel-open"] = _("Cancel opening the audio file");
-	descriptions["gacui/audio/fit-selection"] = _("Zoom the audio display to fit the current selection");
-	descriptions["gacui/audio/pan-left"] = _("Scroll the audio display left");
-	descriptions["gacui/audio/pan-right"] = _("Scroll the audio display right");
-	descriptions["gacui/audio/play-applied-line"] = _("Play the audio for the subtitle line's applied timing");
-	descriptions["gacui/audio/zoom-in"] = _("Zoom in on the audio display");
-	descriptions["gacui/audio/zoom-out"] = _("Zoom out on the audio display");
-	descriptions["gacui/video/cancel-open"] = _("Cancel opening the video file");
-	if (workspace_command_descriptions)
-		for (auto const& [name, help] : workspace_command_descriptions())
-			if (!help.empty())
-				descriptions[name] = _(help);
+			if (!catalog.contains(name))
+				if (auto help = agi::CommandHelp(name); !help.empty())
+					descriptions[name] = _(std::string(help));
 	if (!preferences_dialog) {
 		preferences_dialog = std::make_unique<PreferencesDialog>(uses_skia_audio, [this] { NotifyCommandChanged(); }, hotkeys);
 		preferences_dialog->GetWindow()->WindowClosed.AttachLambda([this, weak = activation.GetLifetime()](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -5320,6 +5254,38 @@ bool EditorWindow::RequestClose() {
 	return ConfirmDiscardChanges(true);
 }
 
+CommandDescriptor DescribeGacCommand(std::string_view id, std::string label, bool repeat, std::string help) {
+	if (help.empty()) {
+		static const std::map<std::string_view, char const *, std::less<>> host_help{
+			{"gacui/edit/apply", N_("Apply pending edits to the current subtitle line")},
+			{"gacui/edit/discard", N_("Discard pending edits to the current subtitle line")},
+			{"gacui/edit/block/left", N_("Move the ASS override, comment or escape block at the body caret one step left")},
+			{"gacui/edit/block/right", N_("Move the ASS override, comment or escape block at the body caret one step right")},
+			{"gacui/subtitle/cancel-load", N_("Cancel loading the subtitle file")},
+			{"gacui/tool/check-fonts", N_("Check fonts used by the subtitle document")},
+			{"gacui/audio/cancel-open", N_("Cancel opening the audio file")},
+			{"gacui/audio/fit-selection", N_("Zoom the audio display to fit the current selection")},
+			{"gacui/audio/pan-left", N_("Scroll the audio display left")},
+			{"gacui/audio/pan-right", N_("Scroll the audio display right")},
+			{"gacui/audio/play-applied-line", N_("Play the audio for the subtitle line's applied timing")},
+			{"gacui/audio/zoom-in", N_("Zoom in on the audio display")},
+			{"gacui/audio/zoom-out", N_("Zoom out on the audio display")},
+			{"gacui/video/cancel-open", N_("Cancel opening the video file")}};
+		if (auto found = host_help.find(id); found != host_help.end())
+			help = _(found->second);
+		else {
+			auto const help_id = id.starts_with("video/ar/") ? "video/aspect/" + std::string(id.substr(9)) : std::string(id);
+			if (auto shared = agi::CommandHelp(help_id); !shared.empty())
+				help = _(std::string(shared));
+		}
+	}
+	auto const& toolbar = MainToolbarCommands();
+	auto const toolbar_id = id == "am/manager" ? std::string_view("am/meta") : id;
+	auto const icon = std::ranges::find_if(toolbar, [toolbar_id](auto const& entry) { return entry.first == toolbar_id; });
+	return {.id = std::string(id), .label = label.empty() ? std::string(id) : std::move(label),
+			.help = std::move(help), .repeat = repeat, .toolbar_icon = icon == toolbar.end() ? nullptr : &icon->second};
+}
+
 void EditorWindow::RegisterCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
 	auto caption = button ? button->GetText() : vl::WString();
 	static const std::map<std::string_view, char const *, std::less<>> icon_names{
@@ -5338,7 +5304,8 @@ void EditorWindow::RegisterCommand(std::string name, GuiButton *button, std::fun
 		if (auto found = icon_names.find(name); found != icon_names.end())
 			caption = Tr(found->second);
 	}
-	commands.emplace(std::move(name), CommandEntry{.button = button, .execute = std::move(action), .enabled = {}, .checked = {}, .grid_only = grid_only, .display_name = caption});
+	auto descriptor = DescribeGacCommand(name, ToUtf8(caption));
+	commands.emplace(std::move(name), CommandEntry{.button = button, .execute = std::move(action), .enabled = {}, .checked = {}, .grid_only = grid_only, .descriptor = std::move(descriptor)});
 }
 
 void EditorWindow::BindCommand(std::string name, GuiButton *button, std::function<void()> action, bool grid_only) {
@@ -5473,26 +5440,30 @@ GuiButton *EditorWindow::GetCommandButton(std::string_view name) const {
 	return command == commands.end() ? nullptr : command->second.button;
 }
 
+CommandCatalog EditorWindow::GetCommandCatalog() const {
+	auto catalog = workspace_commands.catalog ? workspace_commands.catalog() : CommandCatalog{};
+	for (auto const& [name, entry] : commands)
+		catalog.insert_or_assign(name, entry.descriptor);
+	return catalog;
+}
+
+std::optional<CommandDescriptor> EditorWindow::DescribeCommand(std::string_view name) const {
+	if (auto found = commands.find(name); found != commands.end())
+		return found->second.descriptor;
+	return workspace_commands.describe ? workspace_commands.describe(name) : std::nullopt;
+}
+
 EditorCommandState EditorWindow::QueryCommand(std::string_view name) const {
-	auto found = commands.find(name);
-	if (found == commands.end())
-		return {};
-	auto const& entry = found->second;
-	return {.exists = true,
-			.enabled = (!entry.button || entry.button->GetEnabled()) && (!entry.enabled || entry.enabled()) && !CommandsBlocked(),
-			.checked = entry.checked && entry.checked()};
+	if (auto found = commands.find(name); found != commands.end()) {
+		auto const& entry = found->second;
+		return {.exists = true, .enabled = !CommandsBlocked() && (!entry.enabled || entry.enabled()),
+				.checked = entry.checked && entry.checked()};
+	}
+	return workspace_commands.query ? workspace_commands.query(name) : EditorCommandState{};
 }
 
 void EditorWindow::SetCommandChangedCallback(std::function<void()> callback) {
 	command_changed = std::move(callback);
-}
-
-EditorCommandState EditorWindow::QueryCommandButton(std::string_view name) const {
-	auto state = QueryCommand(name);
-	if (!state.exists && workspace_command_query)
-		state = workspace_command_query(name);
-	state.enabled = state.enabled && !CommandsBlocked();
-	return state;
 }
 
 void EditorWindow::UpdateEditorHeightRequest() {
@@ -5510,8 +5481,10 @@ void EditorWindow::UpdateEditorHeightRequest() {
 }
 
 void EditorWindow::RefreshCommandButtons() {
-	if (!activation.IsActive() || !config::opt || !edit_table)
+	if (!activation.IsActive() || !config::opt || !edit_table || command_buttons_rebuild_queued)
 		return;
+	command_buttons_catalog_dirty = false;
+	++command_work.catalog_reads;
 	auto entries = toolbar::NormalizeCommandButtonCommands(toolbar::LoadCommandButtonCommands(*OPT_GET("Subtitle/Edit Box/Command Buttons/Commands")));
 	if (entries != command_buttons_warning_entries) {
 		command_buttons_warning_entries = entries;
@@ -5520,19 +5493,35 @@ void EditorWindow::RefreshCommandButtons() {
 	}
 	if (entries.size() > 64)
 		entries.resize(64);
-	if (command_buttons_rebuild_queued) {
-		for (auto const& item : command_buttons)
-			item.second->SetEnabled(false);
-		return;
-	}
-	auto labels = workspace_command_labels ? workspace_command_labels() : std::map<std::string, std::string>{};
-	for (auto const& [name, entry] : commands)
-		labels[name] = ToUtf8(entry.display_name);
-	std::vector<std::string> signature;
+	std::vector<std::pair<std::string, std::string>> signature;
+	bool separator = false;
 	for (auto const& entry : entries) {
-		auto const [name, custom] = toolbar::ParseCommandEntry(entry);
-		auto const label = labels.find(name);
-		signature.push_back(entry + "\n" + (label == labels.end() ? name : label->second) + "\n" + (QueryCommandButton(name).exists ? "1" : "0"));
+		auto [name, custom] = toolbar::ParseCommandEntry(entry);
+		if (name.empty()) {
+			separator = !signature.empty();
+			continue;
+		}
+		auto descriptor = DescribeCommand(name);
+		if (!descriptor)
+			continue;
+		if (separator)
+			signature.emplace_back();
+		separator = false;
+		if (custom.empty()) {
+			auto const& label = descriptor->label;
+			for (std::size_t i = 0; i < label.size(); ++i) {
+				if (label[i] != '&')
+					custom += label[i];
+				else if (i + 1 < label.size() && label[i + 1] == '&') {
+					custom += '&';
+					++i;
+				}
+			}
+			agi::util::strings::trim_inplace(custom);
+			if (custom.empty())
+				custom = name;
+		}
+		signature.emplace_back(std::move(name), std::move(custom));
 	}
 	if (!command_buttons_cell) {
 		auto const row = edit_table->GetRows();
@@ -5541,21 +5530,20 @@ void EditorWindow::RefreshCommandButtons() {
 		edit_table->SetRowOption(row, GuiCellOption::MinSizeOption());
 	}
 	if (command_buttons_row && signature != command_buttons_signature) {
-		for (auto const& item : command_buttons)
-			item.second->SetEnabled(false);
-		if (!command_buttons_rebuild_queued) {
-			command_buttons_rebuild_queued = true;
-			agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
-				command_buttons_rebuild_queued = false;
-				SafeDeleteComposition(std::exchange(command_buttons_row, nullptr));
-				RefreshCommandButtons();
-			});
-		}
+		for (auto const& [name, button] : command_buttons)
+			button->SetEnabled(false);
+		command_buttons_rebuild_queued = true;
+		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
+			command_buttons_rebuild_queued = false;
+			command_buttons.clear();
+			SafeDeleteComposition(std::exchange(command_buttons_row, nullptr));
+			RefreshCommandButtons();
+		});
 		return;
 	}
 	if (!command_buttons_row) {
-		command_buttons.clear();
 		command_buttons_signature = std::move(signature);
+		++command_work.bar_rebuilds;
 		command_buttons_row = new GuiFlowComposition;
 		command_buttons_row->SetAlignmentToParent(Margin(0, 2, 0, 2));
 		command_buttons_row->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
@@ -5566,14 +5554,8 @@ void EditorWindow::RefreshCommandButtons() {
 				UpdateEditorHeightRequest();
 		});
 		command_buttons_cell->AddChild(command_buttons_row);
-		bool separator = false;
-		for (auto const& entry : entries) {
-			auto const [name, custom] = toolbar::ParseCommandEntry(entry);
+		for (auto const& [name, label] : command_buttons_signature) {
 			if (name.empty()) {
-				separator = true;
-				continue;
-			}
-			if (separator) {
 				auto *item = new GuiFlowItemComposition;
 				item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
 				command_buttons_row->AddChild(item);
@@ -5581,29 +5563,15 @@ void EditorWindow::RefreshCommandButtons() {
 				line->SetText(L"│");
 				line->GetBoundsComposition()->SetPreferredMinSize(Size(8, 28));
 				item->AddChild(line->GetBoundsComposition());
-				separator = false;
-			}
-			if (!QueryCommandButton(name).exists)
 				continue;
-			auto label = custom.empty() ? (labels.contains(name) ? labels.at(name) : name) : custom;
-			if (custom.empty()) {
-				std::string display;
-				for (std::size_t i = 0; i < label.size(); ++i) {
-					if (label[i] != '&')
-						display += label[i];
-					else if (i + 1 < label.size() && label[i + 1] == '&') {
-						display += '&';
-						++i;
-					}
-				}
-				agi::util::strings::trim_inplace(display);
-				label = display.empty() ? name : display;
 			}
 			auto *button = new GuiToolstripButton(theme::ThemeName::ToolstripButton);
 			button->SetAutoSelection(false);
 			button->SetText(ToGac(label));
 			button->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
 			button->GetBoundsComposition()->SetPreferredMinSize(Size(0, 28));
+			// The caption is a child control, and its whole area belongs to the button.
+			button->SetIgnoreChildControlMouseEvents(false);
 			auto *caption = new GuiLabel(theme::ThemeName::Label);
 			caption->SetText(ToGac(label));
 			caption->GetBoundsComposition()->SetAlignmentToParent(Margin(3, 0, 3, 0));
@@ -5617,7 +5585,7 @@ void EditorWindow::RefreshCommandButtons() {
 			command_buttons_row->AddChild(item);
 			item->AddChild(button->GetBoundsComposition());
 			button->Clicked.AttachLambda([this, name](auto *, auto&) {
-				if (!command_buttons_rebuild_queued && QueryCommandButton(name).enabled)
+				if (!command_buttons_rebuild_queued)
 					ExecuteCommand(name);
 			});
 			command_buttons.emplace_back(name, button);
@@ -5626,59 +5594,88 @@ void EditorWindow::RefreshCommandButtons() {
 	bool const visible = OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool();
 	command_buttons_row->SetVisible(visible);
 	edit_table->SetRowOption(edit_table->GetRows() - 1, visible ? GuiCellOption::MinSizeOption() : GuiCellOption::AbsoluteOption(0));
+	ApplyCommandButtonState();
+	UpdateEditorHeightRequest();
+}
+
+void EditorWindow::ApplyCommandButtonState() {
+	if (command_buttons_rebuild_queued)
+		return;
 	for (auto const& [name, button] : command_buttons) {
-		auto const state = QueryCommandButton(name);
+		auto const state = QueryCommand(name);
 		button->SetEnabled(state.enabled);
 		static_cast<GuiSelectableButton *>(button)->SetSelected(state.checked);
 	}
-	UpdateEditorHeightRequest();
 }
 
 void EditorWindow::NotifyCommandChanged() {
 	if (!activation.IsActive())
 		return;
 	command_update_pending = true;
-	if (command_update_depth == 0)
+	if (command_update_depth == 0 && !publishing_command_state)
 		PublishCommandState();
-}
-
-bool EditorWindow::DeferWorkspaceCommandRefresh() {
-	if (command_update_depth == 0)
-		return false;
-	NotifyCommandChanged();
-	return true;
 }
 
 void EditorWindow::PublishCommandState() {
 	command_update_pending = false;
 	if (!activation.IsActive())
 		return;
+	publishing_command_state = true;
+	auto release = agi::make_scope_exit([this] { publishing_command_state = false; command_update_pending = false; });
+	++command_work.publications;
+	published_text_focus = GetActiveTextEditor();
 	bool const numeric_enabled = !loader.IsLoading() && document.ActiveLine() && !CommandsBlocked();
 	for (auto *spinner : {layer_spinner, margin_spinners[0], margin_spinners[1], margin_spinners[2]})
 		spinner->SetEnabled(numeric_enabled);
 	RefreshSelectionNavigationState();
 	RefreshVideoCommandState();
-	if (auto command = commands.find("edit/line/split/by_karaoke"); command != commands.end() && command->second.button)
-		command->second.button->SetEnabled(CanSplitSelectedLinesByKaraoke());
+	for (auto const& [name, entry] : commands) {
+		if (!entry.button)
+			continue;
+		auto const state = QueryCommand(name);
+		entry.button->SetEnabled(state.enabled);
+		if (entry.checked)
+			if (auto *selectable = dynamic_cast<GuiSelectableButton *>(entry.button))
+				selectable->SetSelected(state.checked);
+	}
+	for (auto const& [name, button] : main_toolbar_buttons) {
+		auto const state = QueryCommand(name);
+		button->SetEnabled(state.enabled);
+		if (auto *selectable = dynamic_cast<GuiSelectableButton *>(button))
+			selectable->SetSelected(state.checked);
+	}
 	if (command_changed)
 		command_changed();
-	RefreshCommandButtons();
+	if (command_buttons_catalog_dirty)
+		RefreshCommandButtons();
+	else
+		ApplyCommandButtonState();
 }
 
-bool EditorWindow::ExecuteCommand(std::string const& name) {
+bool EditorWindow::ExecuteCommand(std::string const& name, bool repeat) {
 	body_double_click_selection.reset();
-	auto found = commands.find(name);
-	if (found == commands.end())
-		return workspace_command && workspace_command(name, false);
+	auto const found = commands.find(name);
+	if (found == commands.end()) {
+		if (!workspace_commands.execute || !QueryCommand(name).exists)
+			return false;
+		bool handled = false;
+		RunAction([&] {
+			handled = workspace_commands.execute(name, repeat);
+			if (handled)
+				NotifyCommandChanged();
+		});
+		return handled;
+	}
 	RunAction([&] {
+		if (repeat && !found->second.descriptor.repeat)
+			return;
 		if (!CommandsBlocked() && before_command)
 			RunAction(before_command);
-		if (!CommandsBlocked() && (!found->second.button || found->second.button->GetEnabled()) && (!found->second.enabled || found->second.enabled())) {
-			SetLastCommand(found->second.display_name);
+		if (QueryCommand(name).enabled) {
+			SetLastCommand(ToGac(found->second.descriptor.label));
 			RunAction(found->second.execute);
+			NotifyCommandChanged();
 		}
-		// Some commands bypass RefreshState and still need a publication.
-		NotifyCommandChanged();
 	});
 	return true;
 }
@@ -5686,16 +5683,15 @@ bool EditorWindow::ExecuteCommand(std::string const& name) {
 bool EditorWindow::ExecuteShortcutCommand(std::string const& name, NativeWindowKeyInfo const& info, GuiWindow& key_owner) {
 	if (CommandsBlocked())
 		return true;
-	auto const found = commands.find(name);
-	if (found == commands.end())
-		return false;
-	auto const focus = GetKeyboardFocus(key_owner, grid);
-	auto *focused_text = GetFocusedDocumentViewer(key_owner);
-	if (info.autoRepeatKeyDown || (found->second.grid_only && focus != KeyboardFocus::Grid) ||
-		((name == "gacui/edit/block/left" || name == "gacui/edit/block/right") && focused_text != editor) ||
-		(name.starts_with("edit/text/") && (!focused_text || focused_text != GetActiveTextEditor())))
-		return true;
-	return ExecuteCommand(name);
+	if (auto const found = commands.find(name); found != commands.end()) {
+		auto const focus = GetKeyboardFocus(key_owner, grid);
+		auto *focused_text = GetFocusedDocumentViewer(key_owner);
+		if ((found->second.grid_only && focus != KeyboardFocus::Grid) ||
+			((name == "gacui/edit/block/left" || name == "gacui/edit/block/right") && focused_text != editor) ||
+			(name.starts_with("edit/text/") && (!focused_text || focused_text != GetActiveTextEditor())))
+			return true;
+	}
+	return ExecuteCommand(name, info.autoRepeatKeyDown);
 }
 
 bool EditorWindow::CommandsBlocked() const {
@@ -5715,19 +5711,9 @@ bool EditorWindow::HasBlockingInteraction() const {
 		   (font_picker_dialog && font_picker_dialog->IsOpen()) || (style_editor_dialog && style_editor_dialog->IsOpen()) || (subtitle_properties_dialog && subtitle_properties_dialog->IsOpen()) || (resample_dialog && resample_dialog->IsOpen()) || (font_collector_dialog && font_collector_dialog->IsOpen()) || (font_portability_audit_dialog && font_portability_audit_dialog->IsOpen()) || (timing_processor_dialog && timing_processor_dialog->IsOpen()) || (style_manager_dialog && style_manager_dialog->IsBlockingOwner()) || (attachment_manager_dialog && attachment_manager_dialog->IsOpen());
 }
 
-void EditorWindow::SetWorkspaceCommands(std::function<std::string()> key_context,
-										std::function<bool(std::string const&, bool)> execute,
-										std::function<std::map<std::string, std::string>()> labels,
-										std::function<EditorCommandState(std::string_view)> query,
-										std::function<std::map<std::string, std::string>()> descriptions,
-										std::function<bool(NativeWindowKeyInfo const&)> raw_key) {
-	workspace_command_query = std::move(query);
-	workspace_command_labels = std::move(labels);
-	workspace_command_descriptions = std::move(descriptions);
-	workspace_key_context = std::move(key_context);
-	workspace_raw_key = std::move(raw_key);
-	workspace_command = std::move(execute);
-	RefreshCommandButtons();
+void EditorWindow::SetWorkspaceCommands(WorkspaceCommandSource source) {
+	workspace_commands = std::move(source);
+	InvalidateCommandCatalog();
 }
 
 bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
@@ -5762,7 +5748,7 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	bool const always = config::opt && OPT_GET("Audio/Medusa Timing Hotkeys")->GetBool();
 	auto command = always ? hotkeys->ScanExact("Always", chord) : std::string{};
 	bool const explicit_always = !command.empty();
-	if (!explicit_always && workspace_raw_key && workspace_raw_key(info))
+	if (!explicit_always && workspace_commands.raw_key && workspace_commands.raw_key(info))
 		return true;
 	auto *focused_document = GetActiveTextEditor();
 	bool const foreign_document = focused_document && focused_document != editor;
@@ -5797,7 +5783,7 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	std::string context = focus == KeyboardFocus::Text && !foreign_document ? "Subtitle Edit Box" : focus == KeyboardFocus::Grid ? "Subtitle Grid"
 																																 : "Default";
 	if (focus == KeyboardFocus::Other) {
-		auto media_context = workspace_key_context ? workspace_key_context() : std::string{};
+		auto media_context = workspace_commands.key_context ? workspace_commands.key_context() : std::string{};
 		if (!media_context.empty())
 			context = std::move(media_context);
 		else if (!explicit_always && PreserveControlInput(window, info))
@@ -5810,8 +5796,7 @@ bool EditorWindow::OnKey(NativeWindowKeyInfo const& info) {
 	// Host-only defaults never replace an explicit shared/unsupported match.
 	if (command.empty())
 		command = hotkeys->ScanExact("GacUI", chord);
-	bool const handled = ExecuteShortcutCommand(command, info, window) ||
-						 (workspace_command && workspace_command(command, info.autoRepeatKeyDown));
+	bool const handled = ExecuteShortcutCommand(command, info, window);
 	// GacUI dispatches native Char independently of the consumed KeyDown, so a
 	// command that answers a key the text control would have taken as text has to
 	// swallow the character phase too. Only Always chords and the body's Enter are

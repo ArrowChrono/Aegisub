@@ -37,7 +37,7 @@ function AudioColors-NativeClick($Target) {
     $b=$Target.node.bounds;$x=[int](($b.x1+$b.x2)/2);$y=[int](($b.y1+$b.y2)/2)
     $null=Request 'IO' $Target.window.windowId "!LeftClick:$x,$y"
 }
-function AudioColors-Picker([string]$Name,[int[]]$Rgb,[switch]$Cancel) {
+function AudioColors-Picker([string]$Name,[int[]]$Rgb,[switch]$Cancel,[switch]$Html) {
     Click $Name
     $deadline=[Diagnostics.Stopwatch]::StartNew();$window=$null
     do {
@@ -46,16 +46,22 @@ function AudioColors-Picker([string]$Name,[int[]]$Rgb,[switch]$Cancel) {
         Start-Sleep -Milliseconds 40
     } while($deadline.Elapsed.TotalSeconds -lt 5)
     if(!$window) {throw 'Actual Select Color form did not realize its native footer within five seconds.'}
-    foreach($channel in @(@('Red:',$Rgb[0]),@('Green:',$Rgb[1]),@('Blue:',$Rgb[2]))) {
-        $w=AudioColors-Tree 'Select Color';$labels=@(AudioColors-Nodes $w | Where-Object {(AudioColors-NativeText $_.node) -ceq $channel[0] -and (AudioColors-Visible $_.node $w)})
-        if($labels.Count -ne 1) {throw 'Native RGB channel caption is not unique.'}
+    $inputs=@(@('Red:',$Rgb[0]),@('Green:',$Rgb[1]),@('Blue:',$Rgb[2]))
+    if($Html) { $inputs=,@('HTML:',('#{0:X2}{1:X2}{2:X2}' -f $Rgb[0],$Rgb[1],$Rgb[2])) }
+    $w=$window
+    foreach($inputField in $inputs) {
+        $labels=@(AudioColors-Nodes $w | Where-Object {(AudioColors-NativeText $_.node) -ceq $inputField[0] -and (AudioColors-Visible $_.node $w)})
+        if($labels.Count -ne 1) {throw 'Native color input caption is not unique.'}
         $b=$labels[0].node.bounds
         $fields=@(AudioColors-Nodes $w | Where-Object {$_.node.control -match 'TextBox' -and (AudioColors-Visible $_.node $w) -and $_.node.bounds.x1 -ge $b.x2 -and $_.node.bounds.y1 -le ($b.y1+$b.y2)/2 -and $_.node.bounds.y2 -ge ($b.y1+$b.y2)/2} | Sort-Object {$_.node.bounds.x1})
-        if(!$fields.Count) {throw 'Native RGB editor is missing beside its channel caption.'}
+        if(!$fields.Count) {throw 'Native color editor is missing beside its caption.'}
         AudioColors-NativeClick $fields[0]
-        $null=Request 'IO' $w.windowId '!KeyPress:Ctrl+A';$null=Request 'IO' $w.windowId ('!Type:'+[string]$channel[1])
+        $null=Request 'IO' $w.windowId '!KeyPress:Ctrl+A';$null=Request 'IO' $w.windowId ('!Type:'+[string]$inputField[1])
+        $after=AudioColors-Tree 'Select Color'
+        if(!$after -or $after.windowId -cne $w.windowId) {throw 'Native color picker identity changed after editing a field.'}
+        $w=$after
     }
-    $w=AudioColors-Tree 'Select Color';$caption=$(if($Cancel){'Cancel'}else{'OK'})
+    $caption=$(if($Cancel){'Cancel'}else{'OK'})
     $buttons=@(AudioColors-Nodes $w | Where-Object {(AudioColors-NativeText $_.node) -ceq $caption -and (AudioColors-Visible $_.node $w)})
     if($buttons.Count -ne 1) {throw 'Native color picker answer is not unique.'}
     AudioColors-NativeClick $buttons[0]

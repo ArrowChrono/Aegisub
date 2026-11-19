@@ -3,6 +3,8 @@
 #include "ui/gacui/subtitle_loader.h"
 #include "gacui_window_capture.h"
 #include "gacui_grid_content_observation.h"
+#include "../../src/options.h"
+#include "default_config.h"
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
@@ -26,6 +28,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -72,12 +75,14 @@ class GridSmoke {
 	bool sample_scroll_frames = false;
 	int sampled_scroll_frames = 0;
 	std::string scroll_frame_failure;
+	bool context_enabled = true;
+	std::vector<std::string> context_executed;
 	std::array<std::string, 3> fixture_bytes;
 	std::ofstream column_trace{"column-geometry.tsv"};
 	SubtitleGridSnapshot column_baseline;
 	SubtitleGridSnapshot long_columns;
 	SubtitleGridSnapshot short_columns;
-	std::array<int, 8> manual_widths{};
+	aegisub::grid::SubtitleGridWidths manual_widths{};
 	agi::vfr::Framerate column_framerate = agi::vfr::Framerate(25.0);
 	static constexpr int LargeRowCount = 10000;
 	static constexpr std::array<char const *, 3> FixtureNames{"unicode.ass", "empty.ass", "invalid.ass"};
@@ -596,7 +601,58 @@ class GridSmoke {
 		Selection(9999, 9999, {9999});
 		Require(selection_notifications == 9, "Keyboard changes did not report exactly one notification per action");
 		Pass("VirtualGridKeyboardUsesCoreSelection");
-		Schedule([this] { ScrollGrid(); });
+		ContextMenuInteractions();
+	}
+
+	void ContextMenuInteractions() {
+		grid->SetContextCommandCallbacks([this](std::string_view name) -> std::optional<SubtitleGrid::ContextCommand> {
+			if (name == "edit/line/duplicate")
+				return SubtitleGrid::ContextCommand{L"Duplicate", context_enabled, false};
+			return {};
+		}, [this](std::string const& name) { context_executed.push_back(name); });
+		Mouse(9998, {.shift = true});
+		Selection(9998, 9999, {9998, 9999});
+		GuiItemMouseEventArgs right(grid->GetBoundsComposition());
+		right.button = NativeMouseButton::Right;
+		right.itemIndex = 9997;
+		grid->ItemRightButtonDown.Execute(right);
+		Require(right.handled && grid->DebugContextMenu() && grid->DebugContextMenu()->GetOpening(), "Right-click did not open the grid context popup");
+		Selection(9998, 9999, {9998, 9999});
+		InvokeContextCommand();
+		Schedule([this] {
+			Require(context_executed == std::vector<std::string>{"edit/line/duplicate"}, "Context popup did not dispatch the selected command once");
+			Key(VKEY::KEY_APPS);
+			context_enabled = false;
+			InvokeContextCommand();
+			Schedule([this] {
+				Require(context_executed.size() == 1, "Context popup dispatched after eligibility was revoked");
+				context_enabled = true;
+				Key(VKEY::KEY_APPS);
+				InvokeContextCommand();
+				Mouse(9997);
+				Schedule([this] {
+					Require(context_executed.size() == 1, "Context popup dispatched against a changed selection");
+					Key(VKEY::KEY_APPS);
+					InvokeContextCommand();
+					grid->SetContextCommandCallbacks({}, {});
+					Schedule([this] {
+						Require(context_executed.size() == 1, "Context popup dispatched after callback detachment");
+						Key(VKEY::KEY_END);
+						Pass("GridContextPreservesSelectionAndRejectsStaleCommands");
+						ScrollGrid();
+					});
+				});
+			});
+		});
+	}
+
+	void InvokeContextCommand() {
+		auto *menu = grid->DebugContextMenu();
+		Require(menu && menu->GetOpening() && menu->GetToolstripItems().Count() == 1, "Context popup has no unique command");
+		auto *button = dynamic_cast<GuiToolstripButton *>(menu->GetToolstripItems()[0]);
+		Require(button && button->GetEnabled(), "Context popup command was not enabled at presentation");
+		GuiEventArgs event(button->GetBoundsComposition());
+		button->BeforeClicked.Execute(event);
 	}
 
 	void ScrollGrid() {
@@ -641,7 +697,7 @@ class GridSmoke {
 					Require(cells != nullptr, "The real detail control did not expose its cell provider");
 					Require(cells->GetText(0) == L"1" && cells->GetSubItem(0, 0) == L"2" && cells->GetSubItem(0, 1) == L"0:00:01.23" && cells->GetSubItem(0, 2) == L"0:00:04.56",
 							"The real detail control displayed incorrect row/layer/timing cells");
-					Require(cells->GetSubItem(0, 4) == L"注釈" && cells->GetSubItem(0, 5) == L"語り手" && cells->GetSubItem(0, 6) == LR"({\u1}你好 🌏\N日本語, café)",
+					Require(cells->GetSubItem(0, 4) == L"注釈" && cells->GetSubItem(0, 5) == L"語り手" && cells->GetSubItem(0, 10) == LR"({\u1}你好 🌏\N日本語, café)",
 							"The real detail control lost Unicode or literal ASS text");
 					Pass("VirtualGridReplacementClearsStaleRows");
 					RapidScrollCoverage();
@@ -670,15 +726,15 @@ class GridSmoke {
 	SubtitleGridSnapshot CheckColumns(char const *phase) {
 		auto snapshot = grid->DebugSnapshot();
 		auto *arranger = dynamic_cast<list::ListViewColumnItemArranger *>(grid->GetArranger());
-		Require(arranger && arranger->GetColumnButtons().Count() == 8, "Adaptive grid lost native headers");
+		Require(arranger && arranger->GetColumnButtons().Count() == 12, "Adaptive grid lost native headers");
 		auto const viewport = grid->GetContainerComposition()->GetGlobalBounds();
 		auto const available = std::max<vl::vint>(0, grid->GetViewSize().x - arranger->splitterWidth);
 		auto const total = std::accumulate(snapshot.column_widths.begin(), snapshot.column_widths.end(), std::int64_t{});
 		auto hwnd = vl::presentation::windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
 		auto const dpi = GetDpiForWindow(hwnd);
 		Require(dpi > 0, "Could not observe adaptive grid native DPI");
-		std::array<wchar_t const *, 8> titles{L"Line", L"Layer", L"Start", L"End", L"CPS", L"Style", L"Actor", L"Text"};
-		for (int column = 0; column < 8; ++column) {
+		std::array<wchar_t const *, 12> titles{L"Line", L"Layer", L"Start", L"End", L"CPS", L"Style", L"Actor", L"Effect", L"Left", L"Right", L"Vert", L"Text"};
+		for (int column = 0; column < 12; ++column) {
 			auto *header = arranger->GetColumnButtons()[column];
 			auto const bounds = header->GetBoundsComposition()->GetGlobalBounds();
 			Require(header->GetText() == titles[column], "Native adaptive column order differs");
@@ -707,14 +763,14 @@ class GridSmoke {
 						 << snapshot.metadata_updated_rows << '\t' << snapshot.column_text_measurements << '\t'
 						 << snapshot.column_layout_publications << '\t' << bounds.x1 << '\t' << bounds.x2 << '\n';
 		}
-		if (!snapshot.manual_columns[7]) {
-			auto floor = total - snapshot.column_widths[7] + snapshot.column_minimums[7];
+		if (!snapshot.manual_columns[11]) {
+			auto floor = total - snapshot.column_widths[11] + snapshot.column_minimums[11];
 			for (int column : {5, 6})
 				if (!snapshot.manual_columns[column])
 					floor -= snapshot.column_widths[column] - snapshot.column_minimums[column];
 			Require(total == std::max<std::int64_t>(floor, available), "Automatic Text left a gap or added unnecessary overflow");
 			if (total == available && grid->GetViewPosition().x == 0) {
-				auto const right = arranger->GetColumnButtons()[7]->GetBoundsComposition()->GetGlobalBounds().x2;
+				auto const right = arranger->GetColumnButtons()[11]->GetBoundsComposition()->GetGlobalBounds().x2;
 				Require(right + arranger->splitterWidth == viewport.x2, "Native Text edge plus trailing splitter does not fill the viewport");
 			}
 		}
@@ -734,7 +790,7 @@ class GridSmoke {
 					pending.push_back(child);
 			}
 			std::ranges::sort(labels, {}, [](auto const& label) { return label.first->GetGlobalBounds().x1; });
-			Require(labels.size() == 8, "Adaptive row must retain all eight native labels");
+			Require(labels.size() == 12, "Adaptive row must retain all twelve native labels");
 			for (int column = 0; column < 5; ++column) {
 				if (snapshot.manual_columns[column])
 					continue;
@@ -747,13 +803,73 @@ class GridSmoke {
 		return snapshot;
 	}
 
+	void ColumnAlignment() {
+		auto *option = OPT_SET("Subtitle/Grid/Column");
+		auto const previous = option->GetListBool();
+		auto restore = agi::make_scope_exit([&] { option->SetListBool(previous); });
+		auto *columns = dynamic_cast<list::IColumnItemView *>(grid->GetItemProvider()->RequestView(list::IColumnItemView::Identifier));
+		Require(columns, "The grid does not expose its native column view");
+		struct ColumnRefreshProbe final : vl::Object, list::IColumnItemViewCallback {
+			std::function<void()> refresh;
+			void OnColumnRebuilt() override { refresh(); }
+			void OnColumnChanged(bool) override {}
+		} probe;
+		Require(columns->AttachCallback(&probe), "Could not observe the native column rebuild");
+		auto detach = agi::make_scope_exit([&] { columns->DetachCallback(&probe); });
+		auto check_labels = [&](char const *phase, vl::vint expected_count, int cps_index) {
+			auto *row = grid->GetArranger()->GetVisibleStyle(0);
+			Require(row, "The column alignment probe has no realized first row");
+			row->ForceCalculateSizeImmediately();
+			std::vector<std::pair<vl::vint, Alignment>> labels;
+			std::vector<GuiGraphicsComposition *> pending{row};
+			while (!pending.empty()) {
+				auto *node = pending.back();
+				pending.pop_back();
+				if (!aegisub::gacui::smoke::IsSubtitleGridContentComposition(node))
+					continue;
+				if (auto label = node->GetOwnedElement().Cast<elements::GuiSolidLabelElement>())
+					labels.emplace_back(node->GetGlobalBounds().x1, label->GetHorizontalAlignment());
+				for (auto *child : node->Children())
+					pending.push_back(child);
+			}
+			std::ranges::sort(labels, {}, &std::pair<vl::vint, Alignment>::first);
+			Require(static_cast<vl::vint>(labels.size()) == expected_count, "Unexpected realized column count in alignment probe");
+			for (int index = 0; index < static_cast<int>(labels.size()); ++index) {
+				auto const expected = index == cps_index ? Alignment::Center : Alignment::Left;
+				Require(labels[index].second == expected, std::string(phase) + ": unexpected native label alignment at column " + std::to_string(index));
+			}
+		};
+		auto check = [&](char const *phase, std::vector<bool> visibility, int cps_index) {
+			auto const count = std::ranges::count(visibility, true);
+			probe.refresh = [&, phase, count, cps_index] {
+				// Exercise the native template refresh while the column mapping is
+				// updated and the row still has its old label elements.
+				auto *row = dynamic_cast<list::DetailListViewItemTemplate *>(grid->GetArranger()->GetVisibleStyle(0));
+				Require(row, "Column rebuild did not retain a detail row before refresh");
+				row->RefreshItem();
+				check_labels(phase, count, cps_index);
+			};
+			option->SetListBool(std::move(visibility));
+			window->ForceCalculateSizeImmediately();
+			check_labels(phase, count, cps_index);
+		};
+		check("all visible", std::vector<bool>(12, true), 4);
+		check("CPS in the primary label", {false, false, false, false, true, true, false, false, false, false, false, true}, 0);
+		check("CPS moves to a subitem at the same count", {true, false, false, false, true, false, false, false, false, false, false, true}, 1);
+		check("CPS hidden at the same count", {true, true, false, false, false, false, false, false, false, false, false, true}, -1);
+		check("all restored", std::vector<bool>(12, true), 4);
+		Pass("OnlyCpsIsCenteredAfterNativeColumnRemapping");
+	}
+
 	void AdaptiveColumns() {
 		Require(static_cast<bool>(column_trace), "Could not create adaptive grid geometry evidence");
 		column_trace << "phase\tcolumn\tdpi\tviewport\twidth\tminimum\tmanual\tscanned\tupdated\tmeasurements\tpublications\theader_left\theader_right\n";
 		std::ofstream fixture("columns.ass", std::ios::binary);
 		fixture << "[Script Info]\nScriptType: v4.00+\n[Events]\n";
 		for (int row = 0; row < LargeRowCount; ++row) {
-			if (row == 9000)
+			if (row == 0)
+				fixture << "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,11,22,33,scroll up,AAAAAAAAAAAAAAAAAAAAAAAAA\n";
+			else if (row == 9000)
 				fixture << "Dialogue: 2147483647,9:59:58.00,9:59:59.99,最长字幕样式名前後漢字Ω,最长登场人物名語り手🌏,0,0,0,,字幕 café 🌏\n";
 			else
 				fixture << "Dialogue: 0,0:00:01.00," << (row == 1 ? "0:00:01.00" : "0:00:02.00")
@@ -772,6 +888,12 @@ class GridSmoke {
 		window->SetClientSize(Size(1700, 480));
 		AfterRender([this] {
 			long_columns = CheckColumns("long-offscreen");
+			auto *cells = dynamic_cast<list::IListViewItemView *>(grid->GetItemProvider()->RequestView(list::IListViewItemView::Identifier));
+			Require(cells && cells->GetSubItem(0, 6) == L"scroll up" && cells->GetSubItem(0, 7) == L"11" &&
+					cells->GetSubItem(0, 8) == L"22" && cells->GetSubItem(0, 9) == L"33" &&
+					cells->GetSubItem(0, 10) == L"AAAAAAAAAAAAAAAAAAAAAAAAA",
+					"Effect, margin and text cells are not mapped to their distinct values");
+			Pass("GridEffectAndMarginsUseLogicalColumns");
 			Require(long_columns.metadata_scanned_rows - column_baseline.metadata_scanned_rows == static_cast<std::uint64_t>(LargeRowCount),
 					"Replacing the document did not scan exactly its metadata rows once");
 			Require(long_columns.column_text_measurements - column_baseline.column_text_measurements < 128,
@@ -858,8 +980,9 @@ class GridSmoke {
 		AfterRender([this] {
 			auto current = CheckColumns("navigation-text");
 			Require(current.metadata_scanned_rows == column_baseline.metadata_scanned_rows && current.metadata_updated_rows == column_baseline.metadata_updated_rows &&
-						current.column_text_measurements == column_baseline.column_text_measurements && current.column_layout_publications == column_baseline.column_layout_publications,
-					"Selection, scrolling, palette, frame highlight, text or order edit rebuilt adaptive metadata");
+						current.column_text_measurements == column_baseline.column_text_measurements && current.column_layout_publications == column_baseline.column_layout_publications &&
+						current.column_allocations == column_baseline.column_allocations,
+					"Selection, scrolling, palette, frame highlight, text or order edit rebuilt adaptive metadata or repeated allocation");
 			Require(current.column_widths == column_baseline.column_widths, "Navigation changed stable content widths");
 			Require(document.ActiveRow() == 1 && document.QueryRows(1, 1).rows.front().text == "Changed body only 字幕 🌏",
 					"Order-only edit did not preserve the moved row identity and content");
@@ -920,7 +1043,7 @@ class GridSmoke {
 
 	void DragColumn(int column, int delta) {
 		auto *arranger = dynamic_cast<list::ListViewColumnItemArranger *>(grid->GetArranger());
-		Require(arranger && arranger->GetColumnSplitters().Count() == 8, "Adaptive grid has no native splitters");
+		Require(arranger && arranger->GetColumnSplitters().Count() == 12, "Adaptive grid has no native splitters");
 		auto *splitter = arranger->GetColumnSplitters()[column];
 		auto const bounds = splitter->GetGlobalBounds();
 		auto const viewport = grid->GetContainerComposition()->GetGlobalBounds();
@@ -975,10 +1098,10 @@ class GridSmoke {
 				AfterRender([this] {
 					DragColumn(5, 27);
 					AfterRender([this] {
-						DragColumn(7, -43);
+						DragColumn(11, -43);
 						AfterRender([this] {
 							auto manual = CheckColumns("manual-splitters");
-							Require(manual.manual_columns == std::array<bool, 8>{true, false, false, false, false, true, false, true},
+							Require(manual.manual_columns == aegisub::grid::SubtitleGridVisibility{true, false, false, false, false, true, false, false, false, false, false, true},
 									"Resizing individual native splitters pinned unrelated automatic columns");
 							manual_widths = manual.column_widths;
 							column_baseline = manual;
@@ -1002,9 +1125,9 @@ class GridSmoke {
 
 	void RequireManualColumns(char const *phase) {
 		auto current = CheckColumns(phase);
-		Require(current.manual_columns == std::array<bool, 8>{true, false, false, false, false, true, false, true},
+		Require(current.manual_columns == aegisub::grid::SubtitleGridVisibility{true, false, false, false, false, true, false, false, false, false, false, true},
 				"Manual column ownership changed after font, format, resize or document replacement");
-		for (int column : {0, 5, 7})
+		for (int column : {0, 5, 11})
 			Require(current.column_widths[column] == manual_widths[column], "A manual width was silently replaced by automatic sizing");
 	}
 
@@ -1085,13 +1208,29 @@ class GridSmoke {
 		Require(static_cast<bool>(report), "Could not create the smoke report");
 		for (std::size_t i = 0; i < FixtureNames.size(); ++i)
 			fixture_bytes[i] = ReadBytes(FixtureNames[i]);
-		LoadsUnicodeAssFields();
-		FailedAndCancelledLoads();
-		EmptyAndAdoptedDocuments();
-		LargeDocumentQueriesStayBounded();
-		SelectionUsesCorePolicy();
-		AsyncLoaderChecks();
-		document.Load("large.ass");
+		wchar_t mode[2]{};
+		bool const column_alignment_only = GetEnvironmentVariableW(L"AEGISUB_GACUI_GRID_COLUMN_ALIGNMENT_ONLY", mode, 2) == 1 && mode[0] == L'1';
+		std::optional<agi::Options> alignment_options;
+		auto *previous_options = config::opt;
+		auto restore_options = agi::make_scope_exit([&] {
+			if (alignment_options) {
+				window.reset();
+				config::opt = previous_options;
+			}
+		});
+		if (column_alignment_only) {
+			alignment_options.emplace("grid-alignment-options.json", std::pair{reinterpret_cast<char const *>(default_config), default_config_size}, agi::Options::FLUSH_SKIP);
+			config::opt = &*alignment_options;
+		}
+		if (!column_alignment_only) {
+			LoadsUnicodeAssFields();
+			FailedAndCancelledLoads();
+			EmptyAndAdoptedDocuments();
+			LargeDocumentQueriesStayBounded();
+			SelectionUsesCorePolicy();
+			AsyncLoaderChecks();
+		}
+		document.Load(column_alignment_only ? "unicode.ass" : "large.ass");
 		window = std::make_unique<GuiWindow>(vl::presentation::theme::ThemeName::Window);
 		window->SetText(L"AegisubGac grid smoke");
 		window->SetClientSize(Size(960, 480));
@@ -1114,7 +1253,15 @@ class GridSmoke {
 		});
 		frame_probe->SetOwnedElement(vl::Ptr(observer));
 		window->GetContainerComposition()->AddChild(frame_probe);
-		Schedule([this] { GridInteractions(); });
+		Schedule([this, column_alignment_only] {
+			if (column_alignment_only) {
+				ColumnAlignment();
+				completed = true;
+				window->Close();
+			}
+			else
+				GridInteractions();
+		});
 		GetApplication()->Run(window.get());
 		Require(failure.empty(), failure);
 		Require(completed, "The real window exited before the grid checks completed");

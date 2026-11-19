@@ -214,7 +214,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="fileUnbound2" Text-bind="self.Localize(&quot;Open Autosaved Subtitles...&quot;)" Alt="U" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fileUnbound3" Text-bind="self.Localize(&quot;Export...&quot;)" Alt="E" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fileUnbound4" Text-bind="self.Localize(&quot;Properties...&quot;)" Alt="P" AutoSelection="false" Enabled="false"/>
-                      <MenuItemButton ref.Name="fileUnbound5" Text-bind="self.Localize(&quot;Attachments...&quot;)" Alt="T" AutoSelection="false" Enabled="false"/>
+                      <MenuItemButton ref.Name="fileAttachments" Text-bind="self.Localize(&quot;Attachments...&quot;)" Alt="T" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fileUnbound6" Text-bind="self.Localize(&quot;Font Collector...&quot;)" Alt="F" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fontUsageInventory" Text-bind="self.Localize(&quot;Font Usage List...&quot;)" AutoSelection="false"/>
                       <MenuItemButton ref.Name="fontPortabilityAudit" Text-bind="self.Localize(&quot;Audit Font Portability...&quot;)" AutoSelection="false"/>
@@ -731,7 +731,6 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                       <MenuItemButton ref.Name="helpItem2" Text-bind="self.Localize(&quot;Visual Typesetting&quot;)" Alt="T" AutoSelection="false"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="helpItem3" Text-bind="self.Localize(&quot;Website&quot;)" Alt="W" AutoSelection="false"/>
-                      <MenuItemButton ref.Name="helpItem4" Text-bind="self.Localize(&quot;Forums&quot;)" Alt="F" Enabled="false"/>
                       <MenuItemButton ref.Name="helpItem5" Text-bind="self.Localize(&quot;Bug Tracker...&quot;)" Alt="B" AutoSelection="false"/>
                       <MenuSplitter/>
                       <MenuItemButton ref.Name="helpItem7" Text-bind="self.Localize(&quot;Check for Updates...&quot;)" Alt="C" Enabled="false"/>
@@ -753,7 +752,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage0" Stretch="true" Enabled-bind="mainButton0.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("New subtitles")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -764,7 +763,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage1" Stretch="true" Enabled-bind="mainButton1.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open a subtitles file")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -775,7 +774,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage2" Stretch="true" Enabled-bind="mainButton2.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Save the current subtitles")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -789,7 +788,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage3" Stretch="true" Enabled-bind="mainButton3.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Jump to frame or time")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -800,7 +799,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage4" Stretch="true" Enabled-bind="mainButton4.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Zoom video in")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -811,7 +810,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage5" Stretch="true" Enabled-bind="mainButton5.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Zoom video out")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -822,7 +821,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage6" Stretch="true" Enabled-bind="mainButton6.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Jump the video to the start frame of current subtitle")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -833,7 +832,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage7" Stretch="true" Enabled-bind="mainButton7.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Jump the video to the end frame of current subtitle")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -847,7 +846,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage8" Stretch="true" Enabled-bind="mainButton8.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Set start of selected subtitles to current video frame")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -858,7 +857,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage9" Stretch="true" Enabled-bind="mainButton9.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Set end of selected subtitles to current video frame")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -869,7 +868,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage10" Stretch="true" Enabled-bind="mainButton10.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Select all dialogue lines that are visible on the current video frame")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -880,7 +879,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage11" Stretch="true" Enabled-bind="mainButton11.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Set start and end of subtitles to the keyframes around current video frame")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -891,7 +890,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage12" Stretch="true" Enabled-bind="mainButton12.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Shift selection so that the active line starts at current frame")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -902,7 +901,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage13" Stretch="true" Enabled-bind="mainButton13.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Align subtitle to video by key points")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -916,7 +915,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage14" Stretch="true" Enabled-bind="mainButton14.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open the styles manager")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -927,7 +926,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage15" Stretch="true" Enabled-bind="mainButton15.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open script properties window")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -938,7 +937,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage16" Stretch="true" Enabled-bind="mainButton16.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open the attachment manager dialog")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -949,7 +948,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage17" Stretch="true" Enabled-bind="mainButton17.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open fonts collector")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -963,7 +962,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage18" Stretch="true" Enabled-bind="mainButton18.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open automation manager. Ctrl: Rescan autoload folder. Ctrl+Shift: Rescan autoload folder and reload all automation scripts")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -977,7 +976,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage19" Stretch="true" Enabled-bind="mainButton19.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Launch the ASSDraw3 tool for vector drawing")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -991,7 +990,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage20" Stretch="true" Enabled-bind="mainButton20.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Shift subtitles by time or frames")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -1002,7 +1001,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage21" Stretch="true" Enabled-bind="mainButton21.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open styling assistant")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -1013,7 +1012,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage22" Stretch="true" Enabled-bind="mainButton22.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open translation assistant")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -1024,7 +1023,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage23" Stretch="true" Enabled-bind="mainButton23.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Resample subtitles to maintain their current appearance at a different script resolution")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -1035,7 +1034,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage24" Stretch="true" Enabled-bind="mainButton24.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Post-process the subtitle timing to add lead-ins and lead-outs, snap timing to scene changes, etc.")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -1046,7 +1045,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage25" Stretch="true" Enabled-bind="mainButton25.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open the Kanji timer copier")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -1057,7 +1056,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage26" Stretch="true" Enabled-bind="mainButton26.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Open spell checker")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -1071,7 +1070,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage27" Stretch="true" Enabled-bind="mainButton27.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Configure Aegisub")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>
@@ -1082,7 +1081,7 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
                         <ImageFrame ref.Name="mainImage28" Stretch="true" Enabled-bind="mainButton28.VisuallyEnabled"/>
                       </Bounds>
                       <att.TooltipControl>
-                        <Label><att.Text-bind>self.Localize("Cycle through tag hiding modes")</att.Text-bind></Label>
+                        <Label/>
                       </att.TooltipControl>
                     </Button>
                   </FlowItem>

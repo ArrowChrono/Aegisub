@@ -52,14 +52,14 @@ function Toolbar-Unchanged($s,[string]$Owner,$Playing=$null) {
     if($null -ne $Playing -and (!$s.audio_playback.playing -or $s.audio_playback.id -ne $Playing.id -or $s.audio_playback.first -ne $Playing.first -or $s.audio_playback.end -ne $Playing.end -or $s.audio_playback.current -lt $Playing.current)) {throw 'Toolbar preference stopped/restarted/retimed active audio playback.'}
 }
 function Toolbar-ResizeUnchanged($s,[string]$Owner,$Baseline,$Playing) {
-    if($s.grid.columns.Count -ne 8 -or $Baseline.grid.columns.Count -ne 8 -or ($s.grid.columns[0..6] -join ',') -cne ($Baseline.grid.columns[0..6] -join ',')) {throw 'Resizing changed a non-text grid column instead of preserving the seven content-sized columns.'}
+    if($s.grid.columns.Count -ne 12 -or $Baseline.grid.columns.Count -ne 12 -or ($s.grid.columns[0..10] -join ',') -cne ($Baseline.grid.columns[0..10] -join ',')) {throw 'Resizing changed a non-text grid column instead of preserving the eleven content-sized columns.'}
     $viewportWidth=$s.grid.viewport_bounds[2]-$s.grid.viewport_bounds[0]
     $baselineWidth=$Baseline.grid.viewport_bounds[2]-$Baseline.grid.viewport_bounds[0]
-    $expectedTextWidth=$Baseline.grid.columns[7]+$viewportWidth-$baselineWidth
-    if($viewportWidth -le 0 -or $baselineWidth -le 0 -or $expectedTextWidth -le 0 -or $s.grid.columns[7] -ne $expectedTextWidth) {throw 'The text column did not absorb the exact observed grid viewport width change.'}
+    $expectedTextWidth=$Baseline.grid.columns[-1]+$viewportWidth-$baselineWidth
+    if($viewportWidth -le 0 -or $baselineWidth -le 0 -or $expectedTextWidth -le 0 -or $s.grid.columns[-1] -ne $expectedTextWidth) {throw 'The text column did not absorb the exact observed grid viewport width change.'}
     $expected=$Owner | ConvertFrom-Json
     $expectedOwner=$expected.owner | ConvertFrom-Json
-    $expectedOwner.columns[7]=$expectedTextWidth
+    $expectedOwner.columns[-1]=$expectedTextWidth
     $expected.owner=$expectedOwner | ConvertTo-Json -Depth 30 -Compress
     Toolbar-Unchanged $s ($expected | ConvertTo-Json -Depth 35 -Compress) $Playing
 }
@@ -233,9 +233,7 @@ function Toolbar-ConsumerStage($s,$Baseline,$Previous,[string]$Text,[int[]]$Care
         ('Comment: 7,0:00:02.00,0:04:00.00,Default,Comment,1,2,3,kara,'+$normalized),
         $script:toolbarEvents[2],$script:toolbarEvents[3])
     if($s.owner_fields.body -cne $Text -or ($s.body_caret -join ',') -cne ($Caret -join ',') -or ($s.selection -join ',') -cne "$Offset,$Offset,$Offset" -or ($s.events -join "`n") -cne ($events -join "`n")) {throw 'Consumer focus native text/Space differed from the independent UTF16 and complete selected-row ASS oracle.'}
-    $expectedContext=Toolbar-ConsumerContext $Baseline | ConvertFrom-Json
-    $expectedContext.metadata.actor='Comment'; $expectedContext.metadata.effect='kara'; $expectedContext.metadata.layer='7'; $expectedContext.metadata.margin='1'
-    if((Toolbar-ConsumerContext $s) -cne ($expectedContext | ConvertTo-Json -Depth 35 -Compress) -or !$s.modified -or !$s.can_undo -or $s.can_redo -or $s.revision -le $Previous.revision -or $s.committed_revision -le $Previous.committed_revision -or $s.source_events[0] -le $Previous.source_events[0]) {throw 'Consumer focus typing must change only selected-row text/history/caret and reload the active committed metadata editors, preserving ASS metadata/timing, IDs, row selection, styles, attachments and video.'}
+    if((Toolbar-ConsumerContext $s) -cne (Toolbar-ConsumerContext $Baseline) -or !$s.modified -or !$s.can_undo -or $s.can_redo -or $s.revision -le $Previous.revision -or $s.committed_revision -le $Previous.committed_revision -or $s.source_events[0] -le $Previous.source_events[0]) {throw 'Consumer focus typing must preserve pending metadata and timing, source selection, IDs, styles, attachments and video while updating body text and history.'}
     if($s.open -or $s.toolbar.show -or $s.toolbar.focus.role -cne 'body' -or !$s.toolbar.focus.visible -or !$s.focus.host_body -or (@($s.toolbar.buttons | Select-Object before,clicked) | ConvertTo-Json -Compress) -cne $Counters) {throw 'Native keys after consumer hide must stay in the visible body without any hidden toolbar dispatch.'}
     $audio=$s.audio_playback
     if(!$audio.loaded -or $audio.opening -or $audio.starting -or $audio.playing -or $audio.stopping -or $audio.completed -or $audio.id -ne 0 -or $audio.first -ne $Playing.first -or $audio.end -ne $Playing.end -or $audio.rate -ne $Playing.rate -or $audio.samples -ne $Playing.samples -or $audio.provider -cne $Playing.provider -or $audio.error -cne '' -or $audio.current -lt $Previous.audio_playback.current -or $audio.current -gt $Playing.end) {throw 'Body text commits must settle the existing subtitle-content playback stop: id0, stopped flags, retained source/range, no error and bounded final clock.'}

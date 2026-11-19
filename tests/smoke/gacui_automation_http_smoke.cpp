@@ -175,6 +175,7 @@ class Fixture final : public INativeControllerListener {
 	std::map<std::string, GuiButton *> commands;
 
 	bool running = false;
+	bool observe_macro_buttons = false;
 	int sequence = 0, commands_completed = 0;
 	void CreateWorkspace() {
 		auto hotkeys = std::make_shared<agi::hotkey::Hotkey>(agi::fs::path{"profile/user/hotkey.json"}, R"({"Default":{"gacui/edit/discard":["Ctrl-Shift-D"]},"Subtitle Edit Box":{"gacui/edit/discard":["Ctrl-Shift-D"]}})");
@@ -307,7 +308,25 @@ class Fixture final : public INativeControllerListener {
 			comma = true;
 			out << R"({"id":)" << Json(row.id) << R"(,"help":)" << Json(row.help) << R"(,"name":)" << Json(row.name) << R"(,"enabled":)" << row.enabled << R"(,"checked":)" << row.checked << '}';
 		}
-		out << R"(],"fields":{)";
+		out << ']';
+		if (observe_macro_buttons) {
+			auto& editor = workspace->Editor();
+			auto const& toolbar = editor.GetMainToolbarButtons();
+			auto const manager_button = std::ranges::find_if(toolbar, [](auto const& entry) { return entry.first == "am/meta"; });
+			Require(manager_button != toolbar.end(), "Automation Manager toolbar button is missing");
+			out << R"(,"automation_toolbar_enabled":)" << manager_button->second->GetEnabled();
+			auto const& bar = editor.GetCommandButtons();
+			auto const macro_button = std::ranges::find_if(bar, [](auto const& entry) { return entry.first == "automation/lua/native/Native success"; });
+			out << R"(,"macro_button":)";
+			if (macro_button == bar.end())
+				out << "null";
+			else {
+				auto *button = dynamic_cast<GuiSelectableButton *>(macro_button->second);
+				Require(button, "Configured macro is not a selectable button");
+				out << R"({"enabled":)" << button->GetEnabled() << R"(,"checked":)" << button->GetSelected() << '}';
+			}
+		}
+		out << R"(,"fields":{)";
 		comma = false;
 		if (p) {
 			CaptureKey(*parameters->GetWindow());
@@ -516,6 +535,11 @@ class Fixture final : public INativeControllerListener {
 			OPT_SET("Path/Automation/Autoload")->SetString("autoload");
 		if (suite == "media")
 			OPT_SET("Video/Open Audio")->SetBool(false);
+		observe_macro_buttons = suite == "macro";
+		if (observe_macro_buttons) {
+			OPT_SET("Subtitle/Edit Box/Command Buttons/Commands")->SetListString({"automation/lua/native/Native success"});
+			OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->SetBool(true);
+		}
 		document.Load("input.ass");
 		owner.SetText(L"Native Automation owner");
 		owner.SetClientSize(Size(1280, 900));

@@ -14,6 +14,8 @@ param(
     [ValidateSet('drag', 'rect-clip', 'both')] [string] $VisualMotionApply,
     [switch] $MotionPrecision,
     [switch] $SmallCommands,
+    [switch] $GridColumnAlignment,
+    [switch] $CommandPublication,
     [ValidateRange(1024, 65535)] [int] $Port = 8947,
     [switch] $AssSemantics,
     [switch] $DrawingEndpoint,
@@ -35,8 +37,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($Suite -ne 'motion-track' -and $TimeoutSeconds -gt 180) { throw 'Only the motion-track suite supports a supervisor budget over 180 seconds.' }
-if (($VisualRail -or $SecondarySources -or $SecondaryStyleWatch) -and $Suite -ne 'workspace') { throw 'Secondary sources/watch modes require the workspace suite.' }
-if ([int]$VisualRail.IsPresent + [int]$SecondarySources.IsPresent + [int]$SecondaryStyleWatch.IsPresent -gt 1) { throw 'Visual rail, secondary sources and style-watch modes are distinct.' }
+if (($CommandPublication -or $VisualRail -or $SecondarySources -or $SecondaryStyleWatch) -and $Suite -ne 'workspace') { throw 'Workspace modes require the workspace suite.' }
+if ([int]$CommandPublication.IsPresent + [int]$VisualRail.IsPresent + [int]$SecondarySources.IsPresent + [int]$SecondaryStyleWatch.IsPresent -gt 1) { throw 'Select at most one workspace mode.' }
 if ($SecondaryProviderPolicy -and $Suite -ne 'video-session') { throw 'SecondaryProviderPolicy requires the video-session suite.' }
 if ($SecondaryProviderRendered -and $Suite -ne 'video-session') { throw 'SecondaryProviderRendered requires the video-session suite.' }
 if ($SecondaryProviderPreferences -and $Suite -ne 'video-session') { throw 'SecondaryProviderPreferences requires the video-session suite.' }
@@ -44,6 +46,7 @@ if ([int]$SecondaryProviderPolicy.IsPresent + [int]$SecondaryProviderRendered.Is
 if ($MotionPrecision -and $Suite -ne 'motion-track') { throw 'MotionPrecision requires the motion-track suite.' }
 if ($NearCamera -and $Suite -ne 'visual-tools') { throw 'NearCamera requires the visual-tools suite.' }
 if ($VisualMotionApply -and ($Suite -ne 'visual-tools' -or $NearCamera)) { throw 'VisualMotionApply requires the visual-tools suite without NearCamera.' }
+if ($GridColumnAlignment -and $Suite -ne 'grid') { throw 'GridColumnAlignment requires the grid suite.' }
 if ($SmallCommands -and $Suite -ne 'media-commands') { throw 'SmallCommands requires the media-commands suite.' }
 $editorComponentModeCount = ([int]$AssSemantics.IsPresent + [int]$AssNativeMouseDiagnostic.IsPresent +
     [int]$DrawingEndpoint.IsPresent + [int]$AssAppearance.IsPresent + [int]$TextDrag.IsPresent +
@@ -177,6 +180,8 @@ if (!$Worker) {
         $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS'] = '1'
         $start.Environment['AEGISUB_GACUI_SMALL_COMMANDS_PORT'] = [string]$Port
     }
+    if ($GridColumnAlignment) { $start.ArgumentList.Add('-GridColumnAlignment') }
+    if ($CommandPublication) { $start.ArgumentList.Add('-CommandPublication') }
     if ($DrawingEndpoint) { $start.ArgumentList.Add('-DrawingEndpoint') }
     if ($AssAppearance) { $start.ArgumentList.Add('-AssAppearance') }
     if ($TextDrag) { $start.ArgumentList.Add('-TextDrag') }
@@ -594,6 +599,8 @@ $session = $null
 $ownedReceipt = $null
 $primary = $null
 try {
+    $env:AEGISUB_GACUI_COMMAND_PUBLICATION_ONLY = $(if ($CommandPublication) { '1' } else { $null })
+    $env:AEGISUB_GACUI_GRID_COLUMN_ALIGNMENT_ONLY = $(if ($GridColumnAlignment) { '1' } else { $null })
     $env:AEGISUB_GACUI_VISUAL_RAIL_ONLY = $(if ($VisualRail) { '1' } else { $null })
     $env:AEGISUB_GACUI_SECONDARY_STYLE_WATCH_ONLY = $(if ($SecondaryStyleWatch) { '1' } else { $null })
     $env:AEGISUB_GACUI_SECONDARY_SOURCES_ONLY = $(if ($SecondarySources) { '1' } else { $null })
@@ -627,7 +634,7 @@ try {
     $ownedReceipt = [ordered]@{pid=$session.Process.Id; path=[RuntimeFailureNative]::ImagePath($session.Process); start_utc=$session.Process.StartTime.ToUniversalTime().ToString('O')}
     if (![string]::Equals($ownedReceipt.path,$executablePath,[StringComparison]::OrdinalIgnoreCase)) { throw 'Runtime launch receipt does not match the requested executable.' }
     $ownedReceipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'owned-process.json') -Encoding utf8NoBOM
-    $observeToolbarUia = $Suite -eq 'workspace' -and !$VisualRail -and !$SecondarySources -and !$SecondaryStyleWatch
+    $observeToolbarUia = $Suite -eq 'workspace' -and !$CommandPublication -and !$VisualRail -and !$SecondarySources -and !$SecondaryStyleWatch
     if ($observeToolbarUia) {
         $phases = @('initial', 'opposite', 'disabled')
         $phaseIndex = 0
@@ -698,6 +705,10 @@ try {
         'PASS BodyDragRealCloseLeasesControllerModelAndWindowThroughDrain',
         'PASS BodyDragDestroyedQueuedOwnerAndForeignTicketsCannotTouchFreshStream',
         'PASS BodyDragActualControllerRetirementRejectsLateInputWithoutDanglingBorrows',
+        'STATUS passed'
+    ) } elseif ($CommandPublication) { @(
+        'PASS WorkspaceOpensSubtitleAndVideoControlsWithRealLibassPixels',
+        'PASS WorkspaceStateOnlyCommandsDoNotRebuildConfiguredButtons',
         'STATUS passed'
     ) } elseif ($VisualRail) { @(
         'PASS WorkspaceConsumesStoredEditorHeightDuringConstruction',
@@ -804,6 +815,10 @@ try {
         'PASS StyleManagerImportAndClipboardUseOwnedChoicesAndOneTransaction',
         'PASS StyleManagerCatalogDeleteAndClosePreserveLastStorage',
         'STATUS passed'
+    ) } elseif ($GridColumnAlignment) { @(
+        'PASS OnlyCpsIsCenteredAfterNativeColumnRemapping',
+        'PASS InputSubtitleFilesRemainByteIdentical',
+        'STATUS passed'
     ) } elseif ($Suite -eq 'grid') { @(
         'PASS LoadsUnicodeAssFields',
         'PASS FailedLoadPreservesDocument',
@@ -819,11 +834,13 @@ try {
         'PASS VirtualGridRendersOnlyVisibleRows',
         'PASS VirtualGridMouseUsesCoreSelection',
         'PASS VirtualGridKeyboardUsesCoreSelection',
+        'PASS GridContextPreservesSelectionAndRejectsStaleCommands',
         'PASS VirtualGridResizeRecomputesVisibleWindow',
         'PASS VirtualGridScrollKeepsBoundedCache',
         'PASS VirtualGridReplacementClearsStaleRows',
         'PASS VirtualGridRapidScrollFillsViewport',
         'PASS VirtualGridWheelFramesFillViewport',
+        'PASS GridEffectAndMarginsUseLogicalColumns',
         'PASS AdaptiveColumnsMeasureAndResizeNativeGeometry',
         'PASS AdaptiveColumnsCacheIgnoresNavigationAndText',
         'PASS AdaptiveColumnsTrackIncrementalMetadataAndHistory',
@@ -1003,6 +1020,7 @@ try {
         'PASS WorkspaceAutomaticEditorHeightDragCountsExtraControlsOnce',
         'PASS WorkspaceEditorAreaPreferenceCoordinatesOriginalAndWrappedCommands',
         'PASS WorkspaceNativeRegisteredToolbarRoutesShareGuardsAndCommitEffects',
+        'PASS WorkspaceStateOnlyCommandsDoNotRebuildConfiguredButtons',
         'PASS WorkspaceNativeStyleManagerRoutesPreserveDraftAndModelessOwnership',
         'PASS WorkspaceNativeXmlVisualToolsSelectModesToggleMoveAndUndo',
         'PASS WorkspaceVisualToolsSynchronizeEditorGridSelectionAndPreserveDraft',
@@ -1697,7 +1715,7 @@ try {
             }
         }
     }
-    if ($Suite -eq 'grid') {
+    if ($Suite -eq 'grid' -and !$GridColumnAlignment) {
         $geometry = @(Import-Csv -LiteralPath (Join-Path $outputPath 'column-geometry.tsv') -Delimiter "`t")
         foreach ($phase in @('long-offscreen', 'longest-numeric-row', 'longest-numeric-return', 'resize-roundtrip', 'navigation-text', 'shortened-longest',
                 'undo-longest', 'deleted-longest', 'undo-delete', 'redo-delete', 'history-restored',
@@ -1705,7 +1723,7 @@ try {
                 'manual-large-frame-resize', 'manual-reloaded-timecodes', 'manual-restored-timecodes',
                 'manual-no-timecodes', 'manual-replaced', 'manual-empty')) {
             $rows = @($geometry | Where-Object phase -CEQ $phase)
-            if ($rows.Count -ne 8 -or ($rows.column -join ',') -cne '0,1,2,3,4,5,6,7') {
+            if ($rows.Count -ne 12 -or ($rows.column -join ',') -cne ((0..11) -join ',')) {
                 throw "Adaptive grid geometry is missing a complete native column observation for $phase."
             }
             foreach ($row in $rows) {
@@ -1734,6 +1752,8 @@ try {
     }
     throw $primary
 } finally {
+    $env:AEGISUB_GACUI_COMMAND_PUBLICATION_ONLY = $null
+    $env:AEGISUB_GACUI_GRID_COLUMN_ALIGNMENT_ONLY = $null
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_ONLY = $null
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_RENDERED_ONLY = $null
     $env:AEGISUB_GACUI_SECONDARY_PROVIDER_PREFERENCES_ONLY = $null

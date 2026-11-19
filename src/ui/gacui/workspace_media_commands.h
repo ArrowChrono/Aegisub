@@ -1,5 +1,9 @@
 #pragma once
 
+#include "command_catalog.h"
+
+#include <optional>
+
 #include <exception>
 #include <functional>
 #include <memory>
@@ -19,7 +23,6 @@ namespace aegisub::gacui {
 
 class EditorWindow;
 class SubtitleDocument;
-struct EditorCommandState;
 class AudioWindow;
 class VideoWindow;
 class PlaybackController;
@@ -53,7 +56,7 @@ struct WorkspaceMenuView {
 	vl::presentation::controls::GuiToolstripMenuBar *bar;
 	vl::presentation::controls::GuiToolstripButton *aspect_menu;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> top_level;
-	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> editor_items;
+	std::multimap<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> editor_items;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> media_items;
 	vl::presentation::controls::GuiToolstripButton *secondary_sources_menu = nullptr;
 	std::map<std::string, vl::presentation::controls::GuiToolstripButton *, std::less<>> recent_menus;
@@ -88,7 +91,8 @@ class WorkspaceMediaCommands final {
 	void SetExternalUrlLauncher(std::function<void(std::string const&)> launcher);
 	bool Execute(std::string const& name, bool repeat = false);
 	[[nodiscard]] std::string KeyboardContext() const;
-	[[nodiscard]] std::map<std::string, std::string> GetHotkeyCommandLabels() const;
+	[[nodiscard]] CommandCatalog GetCommandCatalog() const;
+	[[nodiscard]] std::optional<CommandDescriptor> DescribeCommand(std::string_view name) const;
 	[[nodiscard]] AboutDialog *GetAboutDialog() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetHelpMenuButton() const;
 	[[nodiscard]] vl::presentation::controls::GuiToolstripButton *GetMenuButton(bool audio) const;

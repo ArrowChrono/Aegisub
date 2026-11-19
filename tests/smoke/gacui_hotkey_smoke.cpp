@@ -432,6 +432,10 @@ void HotkeySmoke::TextInput() {
 		Require(GetKeyboardFocus(*window, editor->GetGrid()) == KeyboardFocus::Text, "Actual edit control focus was misclassified");
 		auto text = control->GetText();
 		for (auto const& input : inputs) {
+			bool const paste = (input.ctrl && !input.shift && input.key == VKEY::KEY_V) ||
+				(!input.ctrl && input.shift && input.key == VKEY::KEY_INSERT);
+			if (control == editor->GetTextEditor() && paste)
+				continue; // The body owns these gestures and normalizes multiline ASS input.
 			bool const timing_clipboard = control != editor->GetTextEditor() &&
 										  ((input.ctrl && (input.key == VKEY::KEY_C || input.key == VKEY::KEY_X || input.key == VKEY::KEY_V)) ||
 										   (!input.ctrl && input.shift && input.key == VKEY::KEY_INSERT));
@@ -469,6 +473,22 @@ void HotkeySmoke::TextInput() {
 		}
 	}
 	Require(!document.CanUndo() && !editor->HasDraft(), "Text routing sentinel created document history or draft");
+	auto *body = editor->GetTextEditor();
+	Focus(body);
+	for (auto key : {L"!KeyPress:Ctrl+V", L"!KeyPress:Shift+Insert"}) {
+		auto writer = native_clipboard->WriteClipboard();
+		Require(static_cast<bool>(writer), "In-process clipboard has no writer");
+		writer->SetText(L"first\r\nsecond");
+		Require(writer->Submit(), "In-process clipboard rejected the body paste fixture");
+		body->SetCaret(TextPos(0, 0), TextPos(0, body->GetText().Length()));
+		auto expected = Rows(document);
+		expected.at(static_cast<std::size_t>(document.ActiveRow())).text = "first\\Nsecond";
+		Key(key);
+		Require(Rows(document) == expected && document.CanUndo() && !editor->HasDraft() && clipboard->reads == reads && clipboard->writes == writes,
+			"Body paste did not commit the expected ASS text or escaped into row clipboard");
+		editor->Undo();
+		Require(Rows(document) == original && !document.CanUndo(), "Body paste did not undo as one text transaction");
+	}
 	Pass("HotkeysPreserveNativeInputAndTimingClipboardContract");
 }
 void HotkeySmoke::Navigation() {

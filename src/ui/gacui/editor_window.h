@@ -1,5 +1,7 @@
 #pragma once
 
+#include "command_catalog.h"
+
 #include "audio_timing_edit.h"
 #include "timing_processor_settings.h"
 #include "color_pick_result.h"
@@ -263,10 +265,19 @@ struct VideoResolution {
 	bool operator==(VideoResolution const&) const = default;
 };
 
-struct EditorCommandState {
-	bool exists = false;
-	bool enabled = false;
-	bool checked = false;
+struct WorkspaceCommandSource {
+	std::function<std::string()> key_context;
+	std::function<bool(vl::presentation::NativeWindowKeyInfo const&)> raw_key;
+	std::function<std::optional<CommandDescriptor>(std::string_view)> describe;
+	std::function<CommandCatalog()> catalog;
+	std::function<EditorCommandState(std::string_view)> query;
+	std::function<bool(std::string const&, bool)> execute;
+};
+
+struct CommandWork {
+	std::uint64_t catalog_reads = 0;
+	std::uint64_t publications = 0;
+	std::uint64_t bar_rebuilds = 0;
 };
 
 struct EditorPanelView {
@@ -345,24 +356,23 @@ class EditorWindow {
 	std::shared_ptr<agi::BackgroundRunnerFactory> background_runners;
 	std::unique_ptr<KeyboardShortcuts> keyboard;
 	std::vector<std::unique_ptr<TimingTextInput>> timing_inputs;
-	std::function<std::string()> workspace_key_context;
-	std::function<bool(vl::presentation::NativeWindowKeyInfo const&)> workspace_raw_key;
-	std::function<bool(std::string const&, bool)> workspace_command;
-	std::function<std::map<std::string, std::string>()> workspace_command_labels;
-	std::function<std::map<std::string, std::string>()> workspace_command_descriptions;
-	std::function<EditorCommandState(std::string_view)> workspace_command_query;
+	WorkspaceCommandSource workspace_commands;
+	CommandWork command_work;
 	struct CommandEntry {
 		vl::presentation::controls::GuiButton *button;
 		std::function<void()> execute;
 		std::function<bool()> enabled;
 		std::function<bool()> checked;
 		bool grid_only;
-		vl::WString display_name;
+		CommandDescriptor descriptor;
 	};
 	std::map<std::string, CommandEntry, std::less<>> commands;
 	std::function<void()> command_changed;
 	unsigned command_update_depth = 0;
 	bool command_update_pending = false;
+	bool publishing_command_state = false;
+	vl::presentation::controls::GuiDocumentViewer *published_text_focus = nullptr;
+	bool command_focus_update_queued = false;
 	std::function<void()> before_save;
 	std::function<void()> before_command;
 	std::function<void(SubtitleDocument&&, SubtitleAdoptionPolicy)> document_adopt;
@@ -411,12 +421,13 @@ class EditorWindow {
 	vl::presentation::compositions::GuiFlowComposition *command_buttons_row = nullptr;
 	vl::presentation::compositions::GuiCellComposition *command_buttons_cell = nullptr;
 	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> command_buttons;
-	std::vector<std::string> command_buttons_signature;
+	std::vector<std::pair<std::string, std::string>> command_buttons_signature;
 	std::vector<std::string> command_buttons_warning_entries;
+	bool command_buttons_catalog_dirty = true;
 	bool command_buttons_rebuild_queued = false;
 	void RefreshCommandButtons();
 	void UpdateEditorHeightRequest();
-	[[nodiscard]] EditorCommandState QueryCommandButton(std::string_view name) const;
+	void ApplyCommandButtonState();
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
 
 	std::unique_ptr<ColorPickerDialog> color_picker_dialog;
@@ -880,17 +891,17 @@ class EditorWindow {
 	bool RequestClose();
 	// Menu and keyboard actions share this guarded dispatcher. Unknown commands
 	// return false; recognized but disabled commands are consumed without mutation.
-	bool ExecuteCommand(std::string const& name);
+	bool ExecuteCommand(std::string const& name, bool repeat = false);
 	bool ExecuteShortcutCommand(std::string const& name, vl::presentation::NativeWindowKeyInfo const& info,
 								vl::presentation::controls::GuiWindow& key_owner);
 	// Resolve the shared hotkey map once, then delegate commands not owned by
 	// this editor. The workspace unregisters these callbacks before teardown.
-	void SetWorkspaceCommands(std::function<std::string()> key_context,
-							  std::function<bool(std::string const&, bool)> execute,
-							  std::function<std::map<std::string, std::string>()> labels = {},
-							  std::function<EditorCommandState(std::string_view)> query = {},
-							  std::function<std::map<std::string, std::string>()> descriptions = {},
-							  std::function<bool(vl::presentation::NativeWindowKeyInfo const&)> raw_key = {});
+	void SetWorkspaceCommands(WorkspaceCommandSource source);
+	[[nodiscard]] CommandCatalog GetCommandCatalog() const;
+	[[nodiscard]] std::optional<CommandDescriptor> DescribeCommand(std::string_view name) const;
+	[[nodiscard]] CommandWork DebugCommandWork() const { return command_work; }
+	void InvalidateCommandCatalog() { command_buttons_catalog_dirty = true; }
+	void RefreshCommandPresentation() { NotifyCommandChanged(); }
 	[[nodiscard]] bool CommandsBlocked() const;
 	[[nodiscard]] bool HasBlockingInteraction() const;
 	[[nodiscard]] bool ReadyForExternalFilePrompt() const;
@@ -905,8 +916,6 @@ class EditorWindow {
 	// The workspace subscribes once; RefreshState and command execution both
 	// re-publish through this callback while it is set.
 	void SetCommandChangedCallback(std::function<void()> callback);
-	// A synchronous media notification can arrive before the edit finishes.
-	[[nodiscard]] bool DeferWorkspaceCommandRefresh();
 	void SetBeforeSaveCallback(std::function<void()> callback) { before_save = std::move(callback); }
 	void SetBeforeCommandCallback(std::function<void()> callback) { before_command = std::move(callback); }
 	void SetSaveAsCallback(std::function<void(agi::fs::path const&)> callback) { save_as_callback = std::move(callback); }
@@ -962,7 +971,6 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetBodyCalltipContent() const;
 	bool ReplaceBodySelection(std::string const& text);
 	[[nodiscard]] auto const& GetMainToolbarButtons() const { return main_toolbar_buttons; }
-	void RefreshConfiguredCommandButtons() { RefreshCommandButtons(); }
 	[[nodiscard]] auto const& GetCommandButtons() const { return command_buttons; }
 	[[nodiscard]] auto *GetCommandButtonsRow() const { return command_buttons_row; }
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(EditorAction action) const {

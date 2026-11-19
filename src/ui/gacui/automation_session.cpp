@@ -665,6 +665,10 @@ std::vector<AutomationMacroRow> AutomationSession::Macros(bool validate) {
 	return result;
 }
 
+bool AutomationSession::HasMacro(std::string_view id) const {
+	return impl->features->macros.contains(id);
+}
+
 AutomationInvocationOutcome AutomationSession::RunMacro(std::string const& id) {
 	impl->CheckIdle();
 	if (!impl->document.HasDocument() || !impl->bindings->settings.ready())

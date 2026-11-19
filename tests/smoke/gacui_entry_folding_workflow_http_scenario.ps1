@@ -66,8 +66,8 @@ function Folding-Check($Sample,$Events,$Groups,[int[]]$UnrelatedRows,[int]$Activ
     $hasGutter=$Show -and $Groups.Count -gt 0
     if($f.show_column -ne $Show -or ($hasGutter -and $f.gutter_width -le 0) -or (!$hasGutter -and $f.gutter_width -ne 0) -or
         $s.document.active_row -ne $Active -or ($s.document.selected_rows -join ',') -cne ($Selected -join ',') -or $g.anchor_row -ne $Anchor) {throw 'Gutter allocation or source selection/active/anchor differs from its independent oracle.'}
-    $titles=if($script:foldingColumnTitles){$script:foldingColumnTitles}else{@('Line','Layer','Start','End','CPS','Style','Actor','Text')}
-    if($g.columns.Count -ne 8 -or ($g.columns.title -join ',') -cne ($titles -join ',')) {throw 'Folding changed the eight content-column schema.'}
+    $titles=if($g.columns.Count -eq 8){@('Line','Layer','Start','End','CPS','Style','Actor','Text')}else{@('Line','Layer','Start','End','CPS','Style','Actor','Effect','Left','Right','Vert','Text')}
+    if(($env:AEGISUB_GRID_BASELINE -ne '1' -and $g.columns.Count -ne 12) -or $g.columns.Count -notin 8,12 -or ($g.columns.title -join ',') -cne ($titles -join ',')) {throw 'Folding changed the content-column schema.'}
     foreach($row in $g.rows) {
         if($row.display_index -lt 0 -or $row.display_index -ge $visible.Count -or $row.index -ne $visible[$row.display_index] -or
             $row.source_index -ne $row.index -or $row.line_id -ne $s.ass.row_ids[$row.index] -or
@@ -81,8 +81,12 @@ function Folding-Check($Sample,$Events,$Groups,[int[]]$UnrelatedRows,[int]$Activ
             (($Show -and $start) -ne ($row.fold_bounds.x2 -gt $row.fold_bounds.x1))) {throw 'A native row displays incorrect fold boundary, collapse, hidden count or marker allocation.'}
         $labels=@($row.labels|Where-Object {!($_.text -cin @('>','v') -and $_.bounds.x1 -ge $row.bounds.x1 -and $_.bounds.x2 -le $g.columns[0].bounds.x2)}|Sort-Object {$_.bounds.x1})
         $parts=$Events[$row.index].Split(',',10)
-        if($labels.Count -ne 8 -or $labels[0].text -cne [string]($row.index+1) -or $labels[1].text -cne $parts[0].Split(' ')[1] -or
-            $labels[5].text -cne $parts[3] -or $labels[6].text -cne $parts[4] -or $labels[7].text -cne $parts[9]) {throw 'A native row lost its eight ordered content cells or their independent source values.'}
+        if($labels.Count -ne $titles.Count -or $labels[0].text -cne [string]($row.index+1) -or $labels[1].text -cne $parts[0].Split(' ')[1] -or
+            $labels[5].text -cne $parts[3] -or $labels[6].text -cne $parts[4] -or $labels[-1].text -cne $parts[9]) {throw 'A native row lost its ordered content cells or their independent source values.'}
+        if($titles.Count -eq 12) {
+            $margin=@(foreach($i in 5,6,7){$value=[int]$parts[$i];if($value){[string]$value}else{''}})
+            if($labels[7].text -cne $parts[8] -or $labels[8].text -cne $margin[0] -or $labels[9].text -cne $margin[1] -or $labels[10].text -cne $margin[2]) {throw 'Effect and margins do not match their independent ASS fields.'}
+        }
     }
     foreach($command in 'create','toggle','expand','collapse','clear','expand/all','collapse/all','clear/all') {
         $state=$g.fold_commands.('grid/fold/'+$command);Folding-RequireField $state 'exists' ([bool]);Folding-RequireField $state 'enabled' ([bool])
@@ -325,6 +329,16 @@ function Folding-Visibility($Before,[bool]$Show) {
     Grid-PreserveEditor $after $Before
     return $after
 }
+function Folding-Column($Before,[string]$Title,[int]$Logical,[bool]$Show) {
+    $target=Grid-Target $Before $Before.state.grid.columns[0].bounds;$point=Entry-Point $target
+    $null=Entry-Request 'IO' $target.window.windowId ("!RightClick:"+$point[0]+','+$point[1])
+    $caption=if($Show){'    '+$Title}else{'✓  '+$Title}
+    Entry-ClickTarget (Folding-MenuTarget $caption ('column-visibility-'+$script:gridSequence))
+    $after=Grid-Wait 'column-visibility' {param($s) $s.grid.column_visibility.Count -eq 12 -and $s.grid.column_visibility[$Logical] -eq $Show -and $s.grid.columns.Count -eq $(if($Show){12}else{11})}
+    Grid-PreserveEditor $after $Before
+    if($after.state.grid.first_visible_row -ne $Before.state.grid.first_visible_row -or @($after.state.grid.columns|Where-Object logical_index -EQ $Logical).Count -ne $(if($Show){1}else{0})) {throw 'Column visibility changed the source anchor or retained a hidden native input column.'}
+    return $after
+}
 function Entry-Scenario {
     $result.fold_commands=@()
     $config=@{App=@{Language='en_US';'First Start'=$false;Auto=@{Save=$false;'Save on Every Change'=$false;Backup=$false;'Load Linked Files'=0}};Discord=@{Enabled=$false};Subtitle=@{Grid=@{'Show Folding Column'=$true;'Hide Overrides'=0;'Focus Allow'=$true};'Edit Box'=@{'Display Height'=180}}}
@@ -448,6 +462,14 @@ function Entry-Scenario {
         $minimum=Folding-Visibility $hidden $true;$null=Folding-Check $minimum $events $groups @(2) 0 @(0) 0 $true $ids
         if(!$minimum.state.grid.columns[0].manual -or $minimum.state.grid.columns[0].width -ne $minimumWidth) {throw 'Repeated show/hide accumulated native first-column minimum width drift.'}
     }
+    if($minimum.state.grid.columns.Count -eq 12) {
+        if($minimum.state.grid.column_visibility.Count -ne 12) {throw 'The twelve-column grid did not publish its visibility state.'}
+        $withoutLine=Folding-Column $minimum 'Line' 0 $false
+        if($withoutLine.state.grid.columns[0].logical_index -ne 1 -or $withoutLine.state.grid.folding.gutter_width -ne $gutterWidth -or $withoutLine.state.grid.folding.gutter_bounds.x2 -le $withoutLine.state.grid.folding.gutter_bounds.x1) {throw 'Hiding Line lost the native fold gutter on the first visible column.'}
+        $minimum=Folding-Column $withoutLine 'Line' 0 $true
+        if(!$minimum.state.grid.columns[0].manual -or $minimum.state.grid.columns[0].width -ne $minimumWidth) {throw 'Hiding and restoring Line lost its session width.'}
+        Entry-Evidence 'EntryFoldingHiddenLinePreservesGutterAndManualWidth' $minimum.tree -Image
+    }
     $hidden=Folding-Visibility $minimum $false;$null=Folding-Check $hidden $events $groups @(2) 0 @(0) 0 $false $ids
     if(!$hidden.state.document.draft -or $hidden.state.grid.fields.end.text -cne '0:00:02.87') {throw 'Hiding the gutter discarded the pending timing draft.'}
     Visual-Bookmark $hidden ($body+' Ж😀') ($body.Length+4) ($body.Length+4)
@@ -475,13 +497,24 @@ function Entry-Scenario {
     $null=Folding-Check $reopen $events $groups @(2) 0 @(0) 0 $false
     if($reopen.state.document.modified -or $reopen.state.document.can_undo -or $reopen.state.document.can_redo) {throw 'Returning to the saved folded source retained stale history.'}
     Entry-Evidence 'EntryFoldingSameProcessReplacementAndReturnRebindCleanly' $reopen.tree -Image
+    if($reopen.state.grid.columns.Count -eq 12) {$reopen=Folding-Column $reopen 'Effect' 7 $false}
     Entry-Stop
     if((Entry-Config).Subtitle.Grid.'Show Folding Column' -isnot [bool] -or (Entry-Config).Subtitle.Grid.'Show Folding Column' -ne $false -or
         (Folding-Disk $path $events $groups @(2) 'first-normal-exit') -cne $savedHash) {throw 'First normal exit did not preserve hidden-gutter preference and complete saved ASS.'}
+    if($reopen.state.grid.column_visibility.Count -eq 12) {
+        $savedColumns=@((Entry-Config).Subtitle.Grid.Column)
+        if($savedColumns.Count -ne 12 -or $savedColumns[7].bool -ne $false -or $savedColumns[11].bool -ne $true) {throw 'Normal exit did not persist all twelve logical column positions.'}
+    }
     Entry-Evidence 'EntryFoldingFirstProcessNormalExitPersistsVisibility' $reopen.tree
     $script:gridIdentity=$null;$null=Entry-Start 'folding-second';$session.Resize(1920,1000);Entry-Picker $path
     $restart=Folding-Wait 'fresh-process-folded' {param($s) $s.document.path -ceq $path -and $s.grid.total_source_rows -eq $events.Count}
     $script:gridIdentity=@{instance=$restart.state.grid.instance;hwnd=$restart.state.hwnd;window=$restart.state.window_id};$restartIds=@($restart.state.ass.row_ids)
+    if($reopen.state.grid.column_visibility.Count -eq 12) {
+        if($restart.state.grid.column_visibility.Count -ne 12) {throw 'The restarted grid did not publish its visibility state.'}
+        if($restart.state.grid.column_visibility[7] -or @($restart.state.grid.columns|Where-Object logical_index -EQ 7).Count) {throw 'Same-profile restart did not restore the hidden Effect column.'}
+        $restart=Folding-Column $restart 'Effect' 7 $true
+        Entry-Evidence 'EntryFoldingColumnVisibilityPersistsAcrossRestart' $restart.tree -Image
+    }
     $null=Folding-Check $restart $events $groups @(2) 0 @(0) 0 $false $restartIds
     if($restart.state.document.modified -or $restart.state.document.can_undo -or $restart.state.document.can_redo) {throw 'Fresh process did not consume persisted groups with a clean history.'}
     Folding-Select $restart 2;Entry-Key 'Down';$hiddenNav=Folding-Wait 'hidden-gutter-native-navigation' {param($s) $s.document.active_row -eq 6};$null=Folding-Check $hiddenNav $events $groups @(2) 6 @(6) 6 $false $restartIds
@@ -493,7 +526,7 @@ function Entry-Scenario {
     Folding-Select $zero 3;Entry-Key 'Down';$zero=Folding-Wait 'zero-group-native-navigation' {param($s) $s.document.active_row -eq 4};$null=Folding-Check $zero $events @() @(2) 4 @(4) 4 $true $restartIds
     $restored=Folding-History 'restart-clear-all-undo' 'Ctrl+Z' $events $groups @(2) 0 @(0) 0 $true $restartIds
     if($restored.state.document.modified) {throw 'Undoing the only restart edit did not return to its clean saved checkpoint.'}
-    Entry-Evidence 'EntryFoldingZeroGroupsRetainEightColumnsAndNativeInput' $restored.tree -Image
+    Entry-Evidence 'EntryFoldingZeroGroupsRetainColumnsAndNativeInput' $restored.tree -Image
     Folding-Select $restored 0;$before=Grid-Observe 'restart-before-unicode';$oldBody=$events[0].Split(',',10)[9]
     Entry-ClickTarget (Grid-Field $before 'body');Entry-Key 'Ctrl+End';$null=Entry-Request 'IO' $before.state.window_id '!Type: Ω😀'
     $finalEvents=@($events);Grid-EditEvent $finalEvents 0 9 ($oldBody+' Ω😀');$final=Folding-Wait 'restart-unicode' {param($s) $s.document.modified};$null=Folding-Check $final $finalEvents $groups @(2) 0 @(0) 0 $true $restartIds

@@ -25,6 +25,7 @@
 #include <libaegisub/signal.h>
 #include <shellapi.h>
 
+#include <array>
 #include <map>
 #include <charconv>
 #include <algorithm>
@@ -40,8 +41,17 @@ using namespace vl::presentation;
 using namespace vl::presentation::controls;
 using namespace vl::presentation::compositions;
 
+std::string ToUtf8(vl::WString const& text) {
+	auto const bytes = vl::wtou8(text);
+	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
+}
+
+vl::WString ToGac(std::string const& text) {
+	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vl::vint>(text.size())));
+}
+
 void LaunchExternalUrl(std::string const& url) {
-	auto const wide = vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(url.data()), static_cast<vl::vint>(url.size())));
+	auto const wide = ToGac(url);
 	auto const result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wide.Buffer(), nullptr, nullptr, SW_SHOWNORMAL));
 	if (result <= 32)
 		throw std::runtime_error(FormatTr("Could not open the help page in the default browser (error {}).", result));
@@ -62,7 +72,26 @@ class WorkspaceMediaCommands::Impl final {
 				return canonical;
 		return name;
 	}
-	static constexpr std::string_view SubtitleRecentPrefix = "recent/subtitle/";
+	enum class RecentKind { Subtitle, Video, Audio, Keyframes, Timecodes };
+	struct RecentFamily {
+		RecentKind kind;
+		char const *list;
+		std::string_view prefix;
+		std::string_view open_command;
+		char const *label;
+	};
+	static constexpr std::array RecentFamilies{
+		RecentFamily{RecentKind::Subtitle, "Subtitle", "recent/subtitle/", "subtitle/open", N_("Open recent subtitles")},
+		RecentFamily{RecentKind::Video, "Video", "recent/video/", "video/open", N_("Open recent video")},
+		RecentFamily{RecentKind::Audio, "Audio", "recent/audio/", "audio/open", N_("Open recent audio")},
+		RecentFamily{RecentKind::Keyframes, "Keyframes", "recent/keyframes/", "keyframe/open", N_("Open recent keyframes")},
+		RecentFamily{RecentKind::Timecodes, "Timecodes", "recent/timecodes/", "timecode/open", N_("Open recent timecodes")}};
+	struct RecentTarget {
+		RecentFamily const *family;
+		std::size_t index;
+		agi::fs::path path;
+		bool operator==(RecentTarget const&) const = default;
+	};
 	agi::ui::UiActivationScope activation;
 	GuiWindow& window;
 	SubtitleDocument& document;
@@ -94,14 +123,14 @@ class WorkspaceMediaCommands::Impl final {
 	std::function<void(std::string const&, std::vector<WorkspaceRecentItem> const&)> set_recent_items;
 	std::function<void(std::string const&, bool)> set_recent_enabled;
 	struct Command {
-		GuiToolstripButton *item;
-		vl::WString caption;
+		CommandDescriptor descriptor;
 		std::function<void()> execute;
 		std::function<bool()> enabled;
 		std::function<bool()> checked;
-		bool repeat;
 	};
 	std::map<std::string, Command, std::less<>> commands;
+	std::multimap<std::string, GuiToolstripButton *, std::less<>> menu_bindings;
+	std::array<std::vector<agi::fs::path>, RecentFamilies.size()> observed_recent_paths;
 	std::vector<std::function<void()>> disconnect;
 	std::vector<agi::signal::Connection> option_connections;
 
@@ -215,87 +244,105 @@ class WorkspaceMediaCommands::Impl final {
 			   (video.GetChoiceDialog() && video.GetChoiceDialog()->IsOpen());
 	}
 
-	[[nodiscard]] bool RecentEnabled(std::string const& type) const {
-		if (type == "Subtitle")
-			return !CommandsBlocked() && editor.QueryCommand("subtitle/open").enabled;
-		return !CommandsBlocked() && !(type == "Audio" ? audio.Snapshot().opening : video.Snapshot().opening);
+	[[nodiscard]] bool RecentEnabled(RecentFamily const& family) const {
+		if (CommandsBlocked())
+			return false;
+		switch (family.kind) {
+			case RecentKind::Subtitle: return editor.QueryCommand(family.open_command).enabled;
+			case RecentKind::Audio: return !audio.Snapshot().opening;
+			case RecentKind::Video: return !video.Snapshot().opening;
+			case RecentKind::Keyframes:
+			case RecentKind::Timecodes: return !video.Snapshot().opening && !video.Snapshot().keypoint_pending;
+		}
+		throw std::logic_error("Unknown recent file family");
 	}
 
-	[[nodiscard]] std::optional<agi::fs::path> ResolveSubtitleRecent(std::string_view name) const {
-		if (!config::mru || !name.starts_with(SubtitleRecentPrefix))
+	[[nodiscard]] std::optional<RecentTarget> ResolveRecent(std::string_view name) const {
+		if (!config::mru || !name.starts_with("recent/"))
 			return {};
-		auto const suffix = name.substr(SubtitleRecentPrefix.size());
-		std::size_t index = 0;
-		auto const [end, error] = std::from_chars(suffix.data(), suffix.data() + suffix.size(), index);
-		auto const& paths = *config::mru->Get("Subtitle");
-		if (error != std::errc{} || end != suffix.data() + suffix.size() || index >= paths.size())
+		for (auto const& family : RecentFamilies) {
+			if (!name.starts_with(family.prefix))
+				continue;
+			auto const suffix = name.substr(family.prefix.size());
+			std::size_t index = 0;
+			auto const [end, error] = std::from_chars(suffix.data(), suffix.data() + suffix.size(), index);
+			auto const& paths = *config::mru->Get(family.list);
+			if (error == std::errc{} && end == suffix.data() + suffix.size() && index < paths.size())
+				return RecentTarget{&family, index, paths[index]};
 			return {};
-		return paths[index];
+		}
+		return {};
 	}
 
-	void RefreshRecentMenu(std::string const& type) {
+	[[nodiscard]] static std::string RecentId(RecentFamily const& family, std::size_t index) {
+		return std::string(family.prefix) + std::to_string(index);
+	}
+
+	[[nodiscard]] static std::wstring RecentFilename(agi::fs::path const& path) {
+		auto const& name = path.native();
+		return !name.empty() && name.front() == L'?' ? name : path.filename().wstring();
+	}
+
+	[[nodiscard]] static CommandDescriptor DescribeRecent(RecentFamily const& family, std::size_t index, agi::fs::path const& path) {
+		auto label = Tr(family.label) + L" " + vl::WString(RecentFilename(path).c_str());
+		return DescribeGacCommand(RecentId(family, index), ToUtf8(label), false, _(family.label));
+	}
+
+	void RefreshRecentMenu(RecentFamily const& family) {
 		std::vector<WorkspaceRecentItem> items;
 		if (config::mru) {
-			auto const& paths = *config::mru->Get(type.c_str());
+			auto const& paths = *config::mru->Get(family.list);
 			items.reserve(paths.size());
-			for (size_t index = 0; index < paths.size(); ++index) {
-				auto const path = paths[index];
-				auto const full_name = path.wstring();
-				auto const name = !full_name.empty() && full_name.front() == L'?' ? full_name : path.filename().wstring();
+			for (std::size_t index = 0; index < paths.size(); ++index) {
+				auto const id = RecentId(family, index);
 				auto const number = std::to_wstring(index + 1);
-				auto label = number;
-				label += L" ";
-				label += name;
-				items.push_back({.label = std::move(label),
-								 .alt = index < 10 ? std::wstring(1, number.front()) : std::wstring{},
-								 .enabled = RecentEnabled(type),
-								 .execute = [this, type, path] {
-									 if (!RecentEnabled(type))
-										 return;
-									 auto on_error = report_error;
-									 try {
-										 if (type == "Timecodes")
-											 video.LoadTimecodes(path);
-										 else if (type == "Keyframes")
-											 video.LoadKeyframes(path);
-										 else if (type == "Audio")
-											 audio.Open(path, config::GetStringOptionOrDefault("Audio/Provider", {}));
-										 else if (type == "Video")
-											 video.Open(path, config::GetStringOptionOrDefault("Video/Provider", {}));
-										 else if (type == "Subtitle") {
-											 editor.SetLastCommand(Tr("Open recent subtitles"));
-											 editor.OpenPath(path);
-										 }
-									 }
-									 catch (...) {
-										 if (on_error)
-											 on_error(std::current_exception());
-									 }
-								 }});
+				items.push_back({.label = number + L" " + RecentFilename(paths[index]),
+					.alt = index < 10 ? std::wstring(1, number.front()) : std::wstring{},
+					.enabled = RecentEnabled(family),
+					.execute = [this, id, target = RecentTarget{&family, index, paths[index]}] {
+						// Menu rows name the file visible when this popup opened.
+						if (ResolveRecent(id) == target)
+							editor.ExecuteCommand(id);
+					}});
 			}
 		}
-		set_recent_items(type, items);
+		set_recent_items(family.list, items);
 	}
 
 	void RefreshMenus() {
-		auto& toolbar = commands.at("app/toggle/toolbar");
-		toolbar.caption = OPT_GET("App/Show Toolbar")->GetBool() ? Tr("Hide Toolbar") : Tr("Show Toolbar");
-		toolbar.item->SetText(toolbar.caption);
-		bool const blocked = CommandsBlocked();
-		for (auto const& [name, command] : commands) {
-			if (command.item) {
-				if (editor.GetCommandButton(name) != command.item)
-					command.item->SetEnabled(!blocked && command.enabled());
-				command.item->SetSelected(command.checked && command.checked());
-			}
+		auto const toolbar_caption = OPT_GET("App/Show Toolbar")->GetBool() ? Tr("Hide Toolbar") : Tr("Show Toolbar");
+		auto& toolbar_descriptor = commands.at("app/toggle/toolbar").descriptor;
+		if (auto caption = ToUtf8(toolbar_caption); toolbar_descriptor.label != caption) {
+			toolbar_descriptor.label = std::move(caption);
+			menu_bindings.find("app/toggle/toolbar")->second->SetText(toolbar_caption);
+			editor.InvalidateCommandCatalog();
 		}
-		for (auto const& [name, button] : editor.GetMainToolbarButtons())
-			if (commands.contains(name) && !editor.QueryCommand(name).exists)
-				button->SetEnabled(!blocked && commands.at(name).enabled());
-		for (auto const& [type, menu] : recent_menus) {
-			menu->SetEnabled(RecentEnabled(type));
+		bool const blocked = CommandsBlocked();
+		for (auto const& [name, item] : menu_bindings) {
+			auto state = editor.QueryCommand(name);
+			if (!state.exists)
+				state = QueryCommand(name);
+			item->SetEnabled(!blocked && state.enabled);
+			item->SetSelected(state.checked);
+		}
+		for (std::size_t i = 0; i < RecentFamilies.size(); ++i) {
+			auto const& family = RecentFamilies[i];
+			auto const enabled = RecentEnabled(family);
+			recent_menus.at(family.list)->SetEnabled(enabled);
 			if (set_recent_enabled)
-				set_recent_enabled(type, RecentEnabled(type));
+				set_recent_enabled(family.list, enabled);
+			auto& observed = observed_recent_paths[i];
+			if (config::mru) {
+				auto const& paths = *config::mru->Get(family.list);
+				if (observed != paths) {
+					observed = paths;
+					editor.InvalidateCommandCatalog();
+				}
+			}
+			else if (!observed.empty()) {
+				observed.clear();
+				editor.InvalidateCommandCatalog();
+			}
 		}
 		aspect_menu->SetEnabled(!blocked && video.CanSetAspectRatio());
 		if (secondary_sources_menu)
@@ -305,11 +352,20 @@ class WorkspaceMediaCommands::Impl final {
 			automation_refresh();
 	}
 
+	void BindMenu(GuiToolstripButton *item, std::string const& name) {
+		if (!item)
+			return;
+		menu_bindings.emplace(name, item);
+		if (editor.GetCommandButton(name) != item)
+			Listen(item->Clicked, [this, name](GuiGraphicsComposition *, GuiEventArgs&) { editor.ExecuteCommand(name); });
+	}
+
 	void BindItem(GuiToolstripButton *item, std::string name, std::function<void()> execute,
 				  std::function<bool()> enabled, bool repeat = false, std::function<bool()> checked = {}, vl::WString const& caption = {}) {
-		commands.emplace(name, Command{.item = item, .caption = item ? item->GetText() : caption, .execute = std::move(execute), .enabled = std::move(enabled), .checked = std::move(checked), .repeat = repeat});
-		if (item && editor.GetCommandButton(name) != item)
-			Listen(item->Clicked, [this, name = std::move(name)](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
+		auto descriptor = DescribeGacCommand(name, ToUtf8(caption.Length() || !item ? caption : item->GetText()), repeat);
+		BindMenu(item, name);
+		commands.emplace(std::move(name), Command{.descriptor = std::move(descriptor), .execute = std::move(execute),
+			.enabled = std::move(enabled), .checked = std::move(checked)});
 	}
 
 	public:
@@ -322,7 +378,7 @@ class WorkspaceMediaCommands::Impl final {
 		  set_display(std::move(set_display)), display_state(std::move(display_state)), bar(menu_view.bar), recent_menus(menu_view.recent_menus),
 		  set_recent_items(menu_view.set_recent_items), set_recent_enabled(menu_view.set_recent_enabled) {
 		for (auto const& [name, menu] : menu_view.top_level)
-			Listen(menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshImmediately(); });
+			Listen(menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
 		file_menu = menu_view.top_level.at("File");
 		edit_menu = menu_view.top_level.at("Edit");
 		subtitle_menu = menu_view.top_level.at("Subtitle");
@@ -339,7 +395,7 @@ class WorkspaceMediaCommands::Impl final {
 			if (!set_secondary_source_items)
 				throw std::invalid_argument("The secondary source menu requires its item projection");
 			Listen(secondary_sources_menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) {
-				RefreshImmediately();
+				RefreshMenus();
 				auto items = secondary_subtitles.sources ? secondary_subtitles.sources() : std::vector<WorkspaceRecentItem>{};
 				for (auto& item : items) {
 					item.execute = [this, action = std::move(item.execute)] {
@@ -361,15 +417,15 @@ class WorkspaceMediaCommands::Impl final {
 				set_secondary_source_items(items);
 			});
 		}
-		Listen(aspect_menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshImmediately(); });
-		for (auto const& [type, menu] : recent_menus)
-			Listen(menu->BeforeSubMenuOpening, [this, type](GuiGraphicsComposition *, GuiEventArgs&) {
-				RefreshImmediately();
-				RefreshRecentMenu(type);
+		Listen(aspect_menu->BeforeSubMenuOpening, [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshMenus(); });
+		for (auto const& family : RecentFamilies)
+			Listen(recent_menus.at(family.list)->BeforeSubMenuOpening, [this, family = &family](GuiGraphicsComposition *, GuiEventArgs&) {
+				RefreshMenus();
+				RefreshRecentMenu(*family);
 			});
 		for (auto const& [name, item] : menu_view.editor_items) {
 			editor.SetCommandDisplayName(name, item->GetText());
-			BindItem(item, name, [this, name] { this->editor.ExecuteCommand(name); }, [this, name] { return this->editor.QueryCommand(name).enabled; }, false, [this, name] { return this->editor.QueryCommand(name).checked; });
+			BindMenu(item, name);
 		}
 
 		editor.SetCommandChangedCallback([this] { this->video.RefreshVisualToolState(); RefreshMenus(); });
@@ -487,11 +543,11 @@ class WorkspaceMediaCommands::Impl final {
 		BindItem(menu_view.media_items.at("video/jump"), "video/jump", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.ShowJumpTo(this->window); }, [this] { return VideoReady() && this->video.Snapshot().summary.timecodes.IsLoaded(); });
 		for (auto const& [name, mode] : {std::pair{"video/jump/start", agi::vfr::START}, {"video/jump/end", agi::vfr::END}})
 			BindItem(menu_view.media_items.at(name), name, [this, mode] { this->video.JumpToLineBoundary(mode); }, [this] { return VideoReady(); });
-		BindItem(menu_view.media_items.at("timecode/open"), "timecode/open", [this] { this->video.OpenTimecodes(); }, [this] { return !this->video.Snapshot().opening; });
+		BindItem(menu_view.media_items.at("timecode/open"), "timecode/open", [this] { this->video.OpenTimecodes(); }, [this] { return RecentEnabled(RecentFamilies[4]); });
 		BindItem(menu_view.media_items.at("timecode/save"), "timecode/save", [this] { this->video.SaveTimecodes(); }, [this] { return !this->video.Snapshot().opening && this->video.Snapshot().summary.timecodes.IsLoaded(); });
 		BindItem(menu_view.media_items.at("timecode/close"), "timecode/close", [this] { this->video.CloseTimecodes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().timecodes_file.empty(); });
 		BindItem(menu_view.media_items.at("video/keyframes/generate"), "video/keyframes/generate", [this] { this->playback.Stop(PlaybackDiagnosticCause::UserCommand); this->video.GenerateSceneChangeKeyframes(); }, [this] { return VideoReady() && this->video.Snapshot().scenechange_available; });
-		BindItem(menu_view.media_items.at("keyframe/open"), "keyframe/open", [this] { this->video.OpenKeyframes(); }, [this] { return !this->video.Snapshot().opening; });
+		BindItem(menu_view.media_items.at("keyframe/open"), "keyframe/open", [this] { this->video.OpenKeyframes(); }, [this] { return RecentEnabled(RecentFamilies[3]); });
 		BindItem(menu_view.media_items.at("keyframe/save"), "keyframe/save", [this] { this->video.SaveKeyframes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().summary.keyframes.empty(); });
 		BindItem(menu_view.media_items.at("keyframe/close"), "keyframe/close", [this] { this->video.CloseKeyframes(); }, [this] { return !this->video.Snapshot().opening && !this->video.Snapshot().keyframes_file.empty(); });
 		for (std::size_t index = 0; index < VideoWindow::ContextCommandNames.size(); ++index) {
@@ -499,11 +555,8 @@ class WorkspaceMediaCommands::Impl final {
 			auto const menu_item = menu_view.media_items.find(name);
 			BindItem(menu_item == menu_view.media_items.end() ? nullptr : menu_item->second, name, [this, name] { this->video.ExecuteContextCommand(name); }, [this, name] { return this->video.ContextCommandEnabled(name); }, false, {}, video.GetContextButton(index)->GetText());
 		}
-		video.SetContextCommandCallbacks([this](std::string const& name) { return Execute(name, false); },
-										 [this](std::string_view name) {
-											 auto const found = commands.find(CanonicalName(name));
-											 return found != commands.end() && !CommandsBlocked() && found->second.enabled();
-										 });
+		video.SetContextCommandCallbacks([this](std::string const& name) { return this->editor.ExecuteCommand(name); },
+										 [this](std::string_view name) { return QueryCommand(name).enabled; });
 		BindItem(nullptr, "gacui/video/cancel-open", [this] { this->video.CancelOpen(); }, [this] { return this->video.Snapshot().opening; }, false, {}, Tr("Cancel Open"));
 		BindItem(nullptr, "video/play", [this] {
 			if (PlayingVideo()) this->playback.Stop(PlaybackDiagnosticCause::UserStop);
@@ -593,9 +646,6 @@ class WorkspaceMediaCommands::Impl final {
 			   [this](GuiGraphicsComposition *, GuiEventArgs&) { RefreshState(); });
 		for (auto const *option : {"App/Show Toolbar", "Audio/Auto/Commit", "Audio/Next Line on Commit", "Audio/Auto/Scroll", "Audio/Link", "Audio/Medusa Timing Hotkeys", "Audio/Spectrum", "Video/Subtitle Sync", "Video/Scale with DPI", "Video/Overscan Mask", "Video/Secondary Subtitles/Enabled"})
 			option_connections.emplace_back(OPT_SUB(option, &Impl::RefreshState, this));
-		for (auto const& [name, button] : editor.GetMainToolbarButtons())
-			if (commands.contains(name) && !editor.QueryCommand(name).exists)
-				Listen(button->Clicked, [this, name](GuiGraphicsComposition *, GuiEventArgs&) { Execute(name, false); });
 		RefreshState();
 	}
 
@@ -636,18 +686,11 @@ class WorkspaceMediaCommands::Impl final {
 		bar->SetEnabled(false);
 	}
 
-	void RefreshState() {
-		if (!editor.DeferWorkspaceCommandRefresh())
-			RefreshImmediately();
-	}
+	void RefreshState() { editor.RefreshCommandPresentation(); }
 
-	void RefreshImmediately() {
-		RefreshMenus();
-		editor.RefreshConfiguredCommandButtons();
-	}
 	[[nodiscard]] EditorCommandState QueryCommand(std::string_view name) const {
-		if (ResolveSubtitleRecent(name))
-			return {.exists = true, .enabled = RecentEnabled("Subtitle")};
+		if (auto target = ResolveRecent(name))
+			return {.exists = true, .enabled = RecentEnabled(*target->family)};
 		auto const found = commands.find(CanonicalName(name));
 		if (found == commands.end())
 			return {};
@@ -664,29 +707,36 @@ class WorkspaceMediaCommands::Impl final {
 	}
 
 	bool Execute(std::string const& name, bool repeat) {
-		std::function<void()> action;
-		if (auto path = ResolveSubtitleRecent(name)) {
-			if (repeat || !RecentEnabled("Subtitle"))
-				return true;
-			editor.SetLastCommand(Tr("Open recent subtitles"));
-			action = [this, path = std::move(*path)] { editor.OpenPath(path); };
-		}
-		else {
-			auto const found = commands.find(CanonicalName(name));
-			if (found == commands.end())
-				return false;
-			auto const& command = found->second;
-			if (CommandsBlocked() || (repeat && !command.repeat) || !command.enabled())
-				return true;
-			if (!editor.QueryCommand(name).exists)
-				editor.SetLastCommand(command.caption);
-			action = command.execute;
-		}
+		auto const target = ResolveRecent(name);
+		auto const canonical = CanonicalName(name);
+		auto const found = commands.find(canonical);
+		if (!target && found == commands.end())
+			return false;
+		if ((repeat && (target || !found->second.descriptor.repeat)) || !QueryCommand(name).enabled)
+			return true;
 		auto on_error = report_error;
 		try {
-			if (name != "video/tool/geometry_linking" && !name.starts_with("video/tool/nudge/") && !name.starts_with("video/tool/scale/normalize/") && !name.starts_with("video/tool/shear/reset/") && !name.starts_with("video/tool/vector_clip/") && !name.starts_with("video/tool/measure/"))
+			if (canonical != "video/tool/geometry_linking" && !canonical.starts_with("video/tool/nudge/") && !canonical.starts_with("video/tool/scale/normalize/") && !canonical.starts_with("video/tool/shear/reset/") && !canonical.starts_with("video/tool/vector_clip/") && !canonical.starts_with("video/tool/measure/"))
 				video.FinishVisualInteraction();
-			action();
+			if (!QueryCommand(name).enabled)
+				return true;
+			if (target) {
+				if (ResolveRecent(name) != target)
+					return true;
+				editor.SetLastCommand(Tr(target->family->label));
+				auto const& path = target->path;
+				switch (target->family->kind) {
+					case RecentKind::Subtitle: editor.OpenPath(path); break;
+					case RecentKind::Audio: audio.Open(path, config::GetStringOptionOrDefault("Audio/Provider", {})); break;
+					case RecentKind::Video: video.Open(path, config::GetStringOptionOrDefault("Video/Provider", {})); break;
+					case RecentKind::Keyframes: video.LoadKeyframes(path); break;
+					case RecentKind::Timecodes: video.LoadTimecodes(path); break;
+				}
+			}
+			else {
+				editor.SetLastCommand(ToGac(found->second.descriptor.label));
+				found->second.execute();
+			}
 		}
 		catch (...) {
 			if (on_error)
@@ -695,22 +745,30 @@ class WorkspaceMediaCommands::Impl final {
 		return true;
 	}
 
-	[[nodiscard]] std::map<std::string, std::string> GetHotkeyCommandLabels() const {
-		std::map<std::string, std::string> labels;
-		for (auto const& [name, command] : commands) {
-			auto bytes = vl::wtou8(command.caption);
-			labels.emplace(name, bytes.Length() ? std::string(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())) : name);
-		}
+	[[nodiscard]] std::optional<CommandDescriptor> DescribeCommand(std::string_view name) const {
+		if (auto target = ResolveRecent(name))
+			return DescribeRecent(*target->family, target->index, target->path);
+		if (auto found = commands.find(CanonicalName(name)); found != commands.end())
+			return found->second.descriptor;
+		return {};
+	}
+
+	[[nodiscard]] CommandCatalog GetCommandCatalog() const {
+		CommandCatalog catalog;
+		for (auto const& [name, command] : commands)
+			catalog.emplace(name, command.descriptor);
 		for (auto const& [alias, canonical] : AspectAliases)
-			labels.emplace(alias, labels.at(std::string(canonical)));
-		if (config::mru) {
-			auto const& paths = *config::mru->Get("Subtitle");
-			for (std::size_t index = 0; index < paths.size(); ++index) {
-				auto bytes = vl::wtou8(Tr("Open recent subtitles") + L" " + vl::WString(paths[index].filename().wstring().c_str()));
-				labels.emplace(std::string(SubtitleRecentPrefix) + std::to_string(index), std::string(reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())));
+			catalog.emplace(alias, commands.find(canonical)->second.descriptor);
+		if (config::mru)
+			for (auto const& family : RecentFamilies) {
+				auto const& paths = *config::mru->Get(family.list);
+				for (std::size_t index = 0; index < paths.size(); ++index) {
+					auto descriptor = DescribeRecent(family, index, paths[index]);
+					auto id = descriptor.id;
+					catalog.emplace(std::move(id), std::move(descriptor));
+				}
 			}
-		}
-		return labels;
+		return catalog;
 	}
 
 	[[nodiscard]] std::string KeyboardContext() const {
@@ -727,8 +785,8 @@ class WorkspaceMediaCommands::Impl final {
 	[[nodiscard]] AboutDialog *GetAboutDialog() const { return about.get(); }
 	[[nodiscard]] GuiToolstripButton *GetHelpMenuButton() const { return help_menu; }
 	[[nodiscard]] GuiToolstripButton *GetMenuItem(std::string const& name) const {
-		auto const found = commands.find(CanonicalName(name));
-		return found == commands.end() ? nullptr : found->second.item;
+		auto const found = menu_bindings.find(CanonicalName(name));
+		return found == menu_bindings.end() ? nullptr : found->second;
 	}
 	[[nodiscard]] GuiToolstripButton *GetRecentMenuButton(std::string const& type) const { return recent_menus.at(type); }
 	[[nodiscard]] GuiToolstripButton *GetAspectMenuButton() const { return aspect_menu; }
@@ -750,7 +808,8 @@ void WorkspaceMediaCommands::SetSecondarySubtitleCommands(SecondarySubtitleComma
 void WorkspaceMediaCommands::SetExternalUrlLauncher(std::function<void(std::string const&)> launcher) { impl->SetExternalUrlLauncher(std::move(launcher)); }
 bool WorkspaceMediaCommands::Execute(std::string const& name, bool repeat) { return impl->Execute(name, repeat); }
 std::string WorkspaceMediaCommands::KeyboardContext() const { return impl->KeyboardContext(); }
-std::map<std::string, std::string> WorkspaceMediaCommands::GetHotkeyCommandLabels() const { return impl->GetHotkeyCommandLabels(); }
+CommandCatalog WorkspaceMediaCommands::GetCommandCatalog() const { return impl->GetCommandCatalog(); }
+std::optional<CommandDescriptor> WorkspaceMediaCommands::DescribeCommand(std::string_view name) const { return impl->DescribeCommand(name); }
 AboutDialog *WorkspaceMediaCommands::GetAboutDialog() const { return impl->GetAboutDialog(); }
 GuiToolstripButton *WorkspaceMediaCommands::GetHelpMenuButton() const { return impl->GetHelpMenuButton(); }
 GuiToolstripButton *WorkspaceMediaCommands::GetMenuButton(bool audio) const { return impl->GetMenuButton(audio); }

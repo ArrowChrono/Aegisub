@@ -477,6 +477,12 @@ try {
  Capture 'body'
  Click 'grid'; Key 'grid' 'Ctrl+Home'; Key 'grid' 'Shift+Down'
  $s=Wait-State {param($s) ($s.selection -join ',') -ceq '0,1' -and $s.active -eq 1}
+ if($Suite -eq 'macro') {
+  $s=Wait-State {param($s) ($s.selection -join ',') -ceq '0,1' -and !$s.automation_menu_open -and $s.macro_button.enabled -and $s.macro_button.checked}
+  $null=Request 'Controls'
+  Assert-Events $s $events
+  Case 'CommandBarMacroValidatesSelectionBeforeOpeningAutomationMenu' $s
+ }
  $s=Refresh-AutomationMenu
  $s=Wait-State {param($s) ($s.selection -join ',') -ceq '0,1' -and $s.active -eq 1 -and @($s.macros|Where-Object name -ceq 'Native success')[0].enabled -and @($s.macros|Where-Object name -ceq 'Native success')[0].checked}
  Case 'DynamicValidationCheckedWithActiveComment' $s
@@ -563,7 +569,13 @@ try {
  }
   $revision=$s.revision; $before=$s.completed; Click 'Native progress'
  $s=Wait-State {param($s) $s.busy -and $s.progress_positive -and $null -ne $s.targets.progressCancel}
+ if($Suite -eq 'macro' -and $s.automation_toolbar_enabled){throw 'Automation Manager toolbar stayed enabled during a running macro.'}
  Capture 'progressCancel'; Click 'progressCancel'; $s=Finish-Command $before; Assert-Events $s $events
+ if($Suite -eq 'macro') {
+  $s=Wait-State {param($s) !$s.busy -and $s.completed -gt $before -and $s.automation_toolbar_enabled}
+  $null=Request 'Controls'
+  Case 'AutomationToolbarRecoversAfterMacroCancellation' $s
+ }
  if($s.revision -ne $revision -or $s.can_undo){throw 'Positive progress cancellation published staged Lua changes.'}
  Case 'RealPositiveProgressCancelNoStagedPublication' $s
  $before=$s.completed; Click 'Native chooser'

@@ -8,7 +8,7 @@ if ($CommandsBar) {
     $config.App.Auto.Save=$false
     $config.App.Auto['Save on Every Change']=$false
     $config.Subtitle['Edit Box']['Command Buttons']=@{Enabled=$true;Commands=@(
-        @{string='gacui/edit/discard|Discard staged body once'}, @{string=''},
+        @{string='gacui/edit/discard|Discard staged timing once'}, @{string=''},
         @{string='edit/line/duplicate|Duplicate selected event once'}, @{string='gacui/audio/zoom-in|Zoom audio viewport once'},
         @{string='video/frame/next|Advance video exactly one frame'}, @{string='am/manager|Open Automation manager once'},
         @{string='legacy/unknown|Unavailable preserved command'}, @{string='edit/line/duplicate|Repeated command remains distinct'})}
@@ -18,7 +18,7 @@ if ($CommandsBar) {
         $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
     }
     [IO.File]::WriteAllText((Join-Path $outputPath 'profile/user/hotkey.json'), '{"Default":{"app/options":["Alt-O"],"legacy/unknown":["Ctrl-F11"]},"Subtitle Grid":{"edit/line/duplicate":["Ctrl-F8"]},"Audio":{"gacui/audio/zoom-in":["Ctrl-F9"]}}')
-    $script:commandBarSeed=@('gacui/edit/discard|Discard staged body once','','edit/line/duplicate|Duplicate selected event once','gacui/audio/zoom-in|Zoom audio viewport once','video/frame/next|Advance video exactly one frame','am/manager|Open Automation manager once','legacy/unknown|Unavailable preserved command','edit/line/duplicate|Repeated command remains distinct')
+    $script:commandBarSeed=@('gacui/edit/discard|Discard staged timing once','','edit/line/duplicate|Duplicate selected event once','gacui/audio/zoom-in|Zoom audio viewport once','video/frame/next|Advance video exactly one frame','am/manager|Open Automation manager once','legacy/unknown|Unavailable preserved command','edit/line/duplicate|Repeated command remains distinct')
 }
 function CommandsBar-Capture([string] $Id,[string] $Target) {
     $s=Wait-State {param($s) $s.geometry_ready -and $(if($s.open) {$s.capture_native.preferences_attached} else {$s.capture_native.owner_attached})}
@@ -194,14 +194,22 @@ function Run-CommandsBar {
     Preferences-Evidence 'CommandsBarDisabledButtonNativeClickHasNoDocumentEffect' $s
     Click 'load'; $null=Wait-State {param($s) $s.file_open -and !$s.file_loading}
     Text 'fileName' (Join-Path $outputPath 'input.ass'); Click 'fileAccept'; $s=Wait-State {param($s) $s.loaded -and !$s.loading -and !$s.file_open}
-    Text 'body' 'Commands Bar body Ω😀'; Text 'start' '0:00:00.85'; Text 'actor' 'Commands Bar actor Ω'
-    $s=Wait-State {param($s) $s.draft -and $s.owner_fields.actor -ceq 'Commands Bar actor Ω'}; $snapshot=Srt-Snapshot $s
+    Text 'body' 'Commands Bar body Ω😀'
+    Text 'actor' 'Commands Bar actor Ω'; Key 'actor' 'Enter'
+    $null=Wait-State {param($s) !$s.draft -and $s.events[0].Contains(',Commands Bar actor Ω,') -and $s.events[0].EndsWith(',Commands Bar body Ω😀')}
+    Text 'start' '0:00:00.85'
+    $s=Wait-State {param($s) $s.draft -and $s.owner_fields.start -ceq '0:00:00.85'}; $snapshot=Srt-Snapshot $s
     $null=CommandsBar-Page; Click 'commandBar0'; $s=CommandsBar-Barrier
     Srt-Unchanged $s $snapshot
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Srt-Unchanged $s $snapshot
     Preferences-Evidence 'CommandsBarModalPreferencesBlocksNativeOwnerClickPreservesComplexDraft' $s
-    Click 'commandBar0'; $s=Wait-State {param($s) !$s.draft -and $s.owner_fields.actor -ceq 'Actor' -and $s.owner_fields.start -ceq '0:00:01.00'}
-    Preferences-Evidence 'CommandsBarBodyDiscardClickRestoresAllStagedFieldsOnce' $s
+    $events=@($s.events); $revision=$s.revision
+    Click 'commandBar0'; $s=Wait-State {param($s) !$s.draft -and $s.owner_fields.start -ceq '0:00:01.00'}
+    if($s.revision -ne $revision -or ($s.events -join "`n") -cne ($events -join "`n") -or
+        $s.owner_fields.actor -cne 'Commands Bar actor Ω' -or $s.owner_fields.body -cne 'Commands Bar body Ω😀' -or $s.command_bar.buttons[0].enabled) {
+        throw 'Discard staged timing changed committed content, history or command eligibility.'
+    }
+    Preferences-Evidence 'CommandsBarDiscardRestoresTimingAndPreservesLiveEdits' $s
     Click 'gridRow0'; $s=Wait-State {param($s) $s.active -eq 0 -and ($s.grid.selected -join ',') -ceq '0'}
     $before=@($s.events); $rev=$s.revision
     Click 'commandBar1'; $s=Wait-State {param($s) $s.events.Count -eq ($before.Count+1) -and $s.revision -gt $rev}

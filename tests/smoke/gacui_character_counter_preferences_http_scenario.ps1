@@ -6,7 +6,7 @@ if ($CharacterCounter) {
     # after Script Info and before Styles. All other nonempty header records
     # are preserved literally from the independent input fixture, not a save.
     $script:characterCounterFinalHeader=@(foreach($line in $header) {if($line -ceq '[V4+ Styles]') {'[Aegisub Project Garbage]'};$line})
-    $script:characterCounterTexts=@('{\i1}AB😀\N中 z,!','ABCDE','ABCDEF','ABCDEFGHIJKLMNOP','ABCDEFGHIJKLMNOPQRSTUVWXYZ1234','ABCDEFGHIJKLMNOPQRSTUVWXYZ12345','A B,😀!','No duration 😀')
+    $script:characterCounterTexts=@('A{\i1}B😀\N中 z,!{\p1}m 0 0 l 9 9{\p0}','ABCDE','ABCDEF','ABCDEFGHIJKLMNOP','ABCDEFGHIJKLMNOPQRSTUVWXYZ1234','ABCDEFGHIJKLMNOPQRSTUVWXYZ12345','A B,😀!','No duration 😀')
     $script:characterCounterEnds=@('0:00:01.40','0:00:01.40','0:00:01.40','0:00:02.00','0:00:02.00','0:00:02.00','0:00:01.20','0:00:01.00')
     $script:characterCounterEvents=@(for($row=0;$row -lt 180;$row++) {"Dialogue: 0,0:00:01.00,$($script:characterCounterEnds[$row%8]),Default,Actor,0,0,0,,$($script:characterCounterTexts[$row%8])"})
     @($header)+$script:characterCounterEvents | Set-Content (Join-Path $outputPath 'input.ass') -Encoding utf8NoBOM
@@ -62,7 +62,9 @@ function CharacterCounter-Owner($State) {
     Grid-Columns $State
     $snapshot=(Backup-Snapshot $State) | ConvertFrom-Json -AsHashtable
     $snapshot.manual_columns=@($State.grid.manual_columns)
-    foreach($column in @(4,7)) {
+    # CPS content is remeasured and Text receives the remaining width.
+    foreach($name in 'CPS','Text') {
+        $column=[Array]::IndexOf($State.grid.header_titles,$name)
         if(!$State.grid.manual_columns[$column]) {$snapshot.columns[$column]=$null}
     }
     return [ordered]@{snapshot=($snapshot | ConvertTo-Json -Depth 30 -Compress);committed_revision=$State.committed_revision;styles=$State.styles;attachments=$State.attachments;event_times=$State.event_times;script_info=$State.script_info;script_info_entries=$State.script_info_entries;project_references=$State.project_references} | ConvertTo-Json -Depth 40 -Compress
@@ -118,8 +120,8 @@ function CharacterCounter-Apply([int] $Limit,[int] $Warning,[int] $Error,[bool] 
 }
 # These are independent corpus counts, not a reimplementation of the production
 # tokenizer/Unicode counter. Pattern 0 contains overrides, a hard line break,
-# a supplementary-plane grapheme, CJK, whitespace and punctuation. The draft
-# additionally contains ASS drawing commands, which must not enter either count.
+# a supplementary-plane grapheme, CJK, whitespace, punctuation and ASS drawing
+# commands. The drawing must not enter either count.
 function CharacterCounter-Count([int] $Pattern,[bool] $Whitespace,[bool] $Punctuation) {
     if($Pattern -eq 0) {return 5+$(if($Whitespace){0}else{1})+$(if($Punctuation){0}else{2})}
     if($Pattern -eq 6) {return 3+$(if($Whitespace){0}else{1})+$(if($Punctuation){0}else{2})}
@@ -169,20 +171,22 @@ function CharacterCounter-Pixels($State,[string] $Id,[int] $Limit,[int] $Warning
     Add-Type -AssemblyName System.Drawing
     $bitmap=[Drawing.Bitmap]::new((Join-Path $outputPath ($Id+'.bmp')))
     try {
+        $scale=GridColor-CaptureScale $bitmap $State
         $maximum=CharacterCounter-Max $Whitespace $Punctuation
-        if($State.counter -cne [string]$maximum -or ($State.counter_error_color -join ',') -cne '255,200,200') {throw 'Actual label text or independent default error RGB differs.'}
+        $warningColor=@(100,35,35)
+        if($State.counter -cne [string]$maximum -or ($State.counter_error_color -join ',') -cne ($warningColor -join ',')) {throw 'Actual label text or independent GacUI dark default error RGB differs.'}
         $warn=$Limit -gt 0 -and $maximum -gt $Limit
-        $rgba=if($warn) {'255,200,200,255'} else {'0,0,0,0'}
+        $rgba=if($warn) {(@($warningColor)+@(255)) -join ','} else {'0,0,0,0'}
         if(($State.counter_background -join ',') -cne $rgba) {throw 'Actual character label background failed strict greater-than/zero-disabled transition.'}
         $bounds=$State.counter_bounds
         if($bounds.Count -ne 4 -or $bounds[2]-$bounds[0] -lt 5 -or $bounds[3]-$bounds[1] -lt 5) {throw 'Actual character label has no usable native paint bounds.'}
-        $point=@(($bounds[0]+1),($bounds[1]+1));$pixel=GridColor-Pixel $bitmap $State $point
-        if($warn) {GridColor-PixelEqual $pixel @(255,200,200) 'character limit warning'}
-        elseif($null -eq $script:characterCounterClearPixel) {$script:characterCounterClearPixel=$pixel;if(($pixel -join ',') -ceq '255,200,200') {throw 'Initial transparent label is already error-colored.'}}
+        $point=@(($bounds[0]+1),($bounds[1]+1));$pixel=GridColor-Pixel $bitmap $scale $point
+        if($warn) {GridColor-PixelEqual $pixel $warningColor 'character limit warning'}
+        elseif($null -eq $script:characterCounterClearPixel) {$script:characterCounterClearPixel=$pixel;if(($pixel -join ',') -ceq ($warningColor -join ',')) {throw 'Initial transparent label is already error-colored.'}}
         else {GridColor-PixelEqual $pixel $script:characterCounterClearPixel 'cleared character limit warning'}
         # The pinned DarkSkin LabelTemplate uses TextNormal (#F1F1F1), unlike
         # grid CPS glyphs whose colors are independently calculated below.
-        GridColor-Glyph $bitmap $State $bounds @(241,241,241) 'actual character-count label'
+        GridColor-Glyph $bitmap $scale $bounds @(241,241,241) 'actual character-count label'
         $evidence=@([ordered]@{role='character-counter';text=$State.counter;limit=$Limit;maximum=$maximum;warning=$warn;actual=$pixel;actual_rgba=$State.counter_background})
         $patterns=@{}
         foreach($row in $State.grid.rows) {
@@ -199,10 +203,10 @@ function CharacterCounter-Pixels($State,[string] $Id,[int] $Limit,[int] $Warning
                 $readable=GridColor-ReadableText $expectedBackground;$expectedForeground=$readable.foreground;$contrast=$readable.contrast
                 if($contrast -lt 4.5) {throw 'Highlighted native CPS glyph does not meet minimum readable foreground contrast.'}
             }
-            $actual=GridColor-Pixel $bitmap $State @(($row.cps_bounds[0]+3),(($row.cps_bounds[1]+$row.cps_bounds[3])/2))
+            $actual=GridColor-Pixel $bitmap $scale @(($row.cps_bounds[0]+3),(($row.cps_bounds[1]+$row.cps_bounds[3])/2))
             GridColor-PixelEqual $actual $expectedBackground "row $($row.row) CPS heat background"
             if(($row.foreground -join ',') -cne ((@($foreground)+@(255)) -join ',')) {throw 'Native row foreground differs from independent overlapping fixture intervals/active selection.'}
-            if($cps -lt 0) {GridColor-Blank $bitmap $State $row.cps_bounds $background} else {GridColor-Glyph $bitmap $State $row.cps_bounds $expectedForeground "row $($row.row) actual CPS glyph"}
+            if($cps -lt 0) {GridColor-Blank $bitmap $scale $row.cps_bounds $background} else {GridColor-Glyph $bitmap $scale $row.cps_bounds $expectedForeground "row $($row.row) actual CPS glyph"}
             $patterns[[int]($row.row%8)]=$true
             $evidence+=@([ordered]@{role='cps';row=$row.row;text=$row.cps_text;cps=$cps;alpha=$alpha;actual_background=$actual;expected_background=$expectedBackground;expected_foreground=$expectedForeground;contrast=$contrast})
         }
@@ -297,8 +301,13 @@ function Run-CharacterCounter {
     # history plus separate uncommitted timing/metadata and a UTF16 selection.
     Key 'grid' 'Ctrl+Up'
     $s=Wait-State {param($s) $s.active -eq 0 -and ($s.grid.selected -join ',') -ceq '0,1'}
-    $body='{\i1}AB😀\N中 z,!{\p1}m 0 0 l 9 9{\p0}'
-    Text 'body' $body
+    $body='C'+$script:characterCounterTexts[0].Substring(1)
+    # Replace one ordinary character through the native editor. Typing an
+    # entire override block would trigger brace completion and separate edits.
+    Click 'body';Key 'body' @('Ctrl+Home','Shift+Right')
+    $null=Wait-State {param($s) $s.focus.body -and ($s.body_caret -join ',') -ceq '0,0,0,1'}
+    $target=Resolve-Target 'body'
+    $null=Request 'IO' $target.id '!Type:C'
     $s=Wait-State {param($s) $s.modified -and $s.can_undo -and $s.owner_fields.body -ceq $body}
     # UpdateBody uses the real multiselection consumer: both selected rows are
     # edited, while the remaining 178 corpus events must remain untouched.
@@ -380,10 +389,10 @@ function Run-CharacterCounter {
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and [string]$s.fields.character_limit.text -ceq '40' -and [string]$s.fields.cps_warning_threshold.text -ceq '15' -and [string]$s.fields.cps_error_threshold.text -ceq '30' -and !$s.fields.show_decimal_cps}
     CharacterCounter-Unchanged $s;CharacterCounter-Options $s 40 15 30 $false
-    $afterRestore=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))
+    $afterRestore=Disk-Defaults
     [IO.File]::WriteAllText((Join-Path $outputPath 'character-counter-restore-before.json'),$beforeRestore)
     [IO.File]::WriteAllText((Join-Path $outputPath 'character-counter-restore-after.json'),$afterRestore)
-    if((Without-LiveOptions $beforeRestore) -cne (Without-LiveOptions $afterRestore)) {throw 'Restore changed non-live/unrelated persisted configuration.'}
+    if((Without-LiveOptions $beforeRestore -EditorPalette) -cne (Without-LiveOptions $afterRestore -EditorPalette)) {throw 'Restore changed non-live/unrelated persisted configuration.'}
     CharacterCounter-Case 'CharacterCounterRestoreYesPersistsDefaultsAndScope' $s
     Click 'cancel';$s=Wait-State {param($s) !$s.open}
     $s=CharacterCounter-Prove $s 'CharacterCounterRestoreThenCancelKeepsLiveDefaults' 40 15 30 $false

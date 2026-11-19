@@ -305,6 +305,7 @@ WorkspaceMenuView WorkspaceLayout::GetMenuView() {
 						 {"tool/resampleres", subtitleUnbound3},
 						 {"subtitle/spellcheck", subtitleUnbound4},
 						 {"time/shift", timingUnbound0},
+						 {"subtitle/attachment", fileAttachments},
 						 {"subtitle/attachment", subtitleAttachments},
 						 {"edit/undo", editUndo},
 						 {"edit/redo", editRedo},

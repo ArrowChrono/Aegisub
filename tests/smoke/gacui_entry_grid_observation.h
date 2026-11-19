@@ -31,8 +31,8 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	if (!grid)
 		throw std::runtime_error("The real editor has no subtitle grid");
 	auto *arranger = dynamic_cast<controls::list::ListViewColumnItemArranger *>(grid->GetArranger());
-	if (!arranger || arranger->GetColumnButtons().Count() != 8 || arranger->GetColumnSplitters().Count() != 8)
-		throw std::runtime_error("The real grid does not have eight native columns");
+	if (!arranger)
+		throw std::runtime_error("The real grid does not have a native column arranger");
 	auto bounds = [](Rect const& value) {
 		json::Object result;
 		result["x1"] = static_cast<json::Integer>(value.x1);
@@ -95,21 +95,33 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 	result["metadata_updated_rows"] = static_cast<json::Integer>(snapshot.metadata_updated_rows);
 	result["text_measurements"] = static_cast<json::Integer>(snapshot.column_text_measurements);
 	result["layout_publications"] = static_cast<json::Integer>(snapshot.column_layout_publications);
+	result["layout_attempts"] = static_cast<json::Integer>(snapshot.column_layout_attempts);
+	result["column_allocations"] = static_cast<json::Integer>(snapshot.column_allocations);
+	result["row_style_refreshes"] = static_cast<json::Integer>(snapshot.row_style_refreshes);
+	json::Array visible_columns;
+	for (auto value : snapshot.visible_columns)
+		visible_columns.emplace_back(value);
+	result["column_visibility"] = std::move(visible_columns);
 	result["font_size"] = static_cast<json::Integer>(grid->GetDisplayFont().size);
 	result["font_face"] = text(grid->GetDisplayFont().fontFamily);
 	result["time_mode"] = static_cast<int>(editor.GetTimeDisplayMode());
 	result["override_mode"] = OPT_GET("Subtitle/Grid/Hide Overrides")->GetInt();
 	result["override_replacement"] = OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString();
 	json::Array columns;
-	for (int index = 0; index < 8; ++index) {
-		auto *header = arranger->GetColumnButtons()[index];
+	if (arranger->GetColumnButtons().Count() != static_cast<vl::vint>(snapshot.displayed_columns.size()) ||
+		arranger->GetColumnSplitters().Count() != static_cast<vl::vint>(snapshot.displayed_columns.size()))
+		throw std::runtime_error("The native grid columns differ from the displayed logical columns");
+	for (std::size_t native_index = 0; native_index < snapshot.displayed_columns.size(); ++native_index) {
+		auto const index = static_cast<std::size_t>(snapshot.displayed_columns[native_index]);
+		auto *header = arranger->GetColumnButtons()[static_cast<vl::vint>(native_index)];
 		json::Object column;
 		column["title"] = text(header->GetText());
 		column["width"] = snapshot.column_widths[index];
 		column["minimum"] = snapshot.column_minimums[index];
 		column["manual"] = snapshot.manual_columns[index];
 		column["bounds"] = bounds(header->GetBoundsComposition()->GetGlobalBounds());
-		column["splitter"] = bounds(arranger->GetColumnSplitters()[index]->GetGlobalBounds());
+		column["logical_index"] = static_cast<json::Integer>(index);
+		column["splitter"] = bounds(arranger->GetColumnSplitters()[static_cast<vl::vint>(native_index)]->GetGlobalBounds());
 		column["labels"] = labels(header->GetBoundsComposition());
 		columns.emplace_back(std::move(column));
 	}
@@ -193,6 +205,40 @@ inline json::Object ObserveEntryGrid(EditorWindow& editor, SubtitleDocument cons
 		folding["menu_native"] = std::move(menu_native);
 	}
 	result["folding"] = std::move(folding);
+	json::Object context;
+	auto *context_menu = grid->DebugContextMenu();
+	context["open"] = context_menu && context_menu->GetOpening();
+	if (context_menu && context_menu->GetOpening()) {
+		auto *native = context_menu->GetNativeWindow();
+		auto *form = native ? windows::GetWindowsForm(native) : nullptr;
+		if (!form)
+			throw std::runtime_error("The grid context popup has no native host");
+		auto hwnd = form->GetWindowHandle();
+		DWORD process_id = 0;
+		RECT client{};
+		if (!GetWindowThreadProcessId(hwnd, &process_id) || !GetClientRect(hwnd, &client))
+			throw std::runtime_error("Could not inspect the grid context popup native client");
+		context["window_id"] = std::to_string(reinterpret_cast<std::uintptr_t>(native));
+		context["hwnd"] = static_cast<json::Integer>(reinterpret_cast<std::uintptr_t>(hwnd));
+		context["process_id"] = static_cast<json::Integer>(process_id);
+		context["dpi"] = static_cast<json::Integer>(GetDpiForWindow(hwnd));
+		context["client"] = bounds(Rect(client.left, client.top, client.right, client.bottom));
+		context["visible"] = IsWindowVisible(hwnd) != FALSE;
+		context["enabled"] = IsWindowEnabled(hwnd) != FALSE;
+		json::Object commands;
+		for (auto const *name : {"edit/line/duplicate", "edit/line/delete", "edit/line/copy", "edit/line/paste", "grid/fold/toggle", "audio/save/clip"}) {
+			if (auto *button = grid->DebugContextCommand(name)) {
+				json::Object value;
+				value["text"] = text(button->GetText());
+				value["enabled"] = button->GetEnabled();
+				value["checked"] = button->GetSelected();
+				value["bounds"] = bounds(button->GetBoundsComposition()->GetGlobalBounds());
+				commands[name] = std::move(value);
+			}
+		}
+		context["commands"] = std::move(commands);
+	}
+	result["context"] = std::move(context);
 	json::Object navigation;
 	navigation["can_back"] = document.CanNavigateSelectionBack();
 	navigation["can_forward"] = document.CanNavigateSelectionForward();

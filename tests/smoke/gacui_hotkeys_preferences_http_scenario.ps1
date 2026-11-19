@@ -2,7 +2,7 @@ if ($Hotkeys) {
     $config=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) | ConvertFrom-Json -AsHashtable
     if(!$config.ContainsKey('App')) {$config.App=@{}}
     if(!$config.App.ContainsKey('Auto')) {$config.App.Auto=@{}}
-    $config.App['Hotkey Migrations']=@('cj','7035','7070','edit/line/duplicate/shift_back','grid/selection/history','lua/code-edit-box/open-workspace','visual_tool_nudge','visual_tool_nudge_alt_large','duplicate -> split') | ForEach-Object { @{string=$_} }
+    $config.App['Hotkey Migrations']=@('cj','7035','7070','edit/line/duplicate/shift_back','grid/selection/history','lua/code-edit-box/open-workspace','visual_tool_nudge','visual_tool_nudge_alt_large','visual_tool_shear','duplicate -> split') | ForEach-Object { @{string=$_} }
     $config.App.Auto.Save=$false
     $config.App.Auto['Save on Every Change']=$false
     $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
@@ -276,10 +276,12 @@ function Run-Hotkeys {
     $script:session=[ResizeProbeDesktop]::new($executablePath,[string[]]@(),$outputPath)
     $s=Wait-State {param($s) !$s.open -and $s.geometry_ready -and $s.commands_ready}
     $migrated=@(@('Video','time/align','KP_TAB'),@('Audio','audio/play/line','R'),@('Subtitle Edit Box','edit/color/primary','Alt-1'),@('Subtitle Edit Box','edit/color/secondary','Alt-2'),@('Subtitle Edit Box','edit/color/outline','Alt-3'),@('Subtitle Edit Box','edit/color/shadow','Alt-4'),@('Default','edit/line/split/after','Ctrl-Shift-D'),@('Default','grid/selection/back','MouseBack'),@('Default','grid/selection/forward','MouseForward'),@('Lua Code Edit Box','automation/lua/open-current-line','Shift-Enter'))
-    foreach($context in @('Visual Rotate Z','Visual Rotate XY','Visual Scale')) { foreach($direction in @(@('left','Left'),@('right','Right'),@('up','Up'),@('down','Down'))) {
+    foreach($context in @('Visual Rotate Z','Visual Rotate XY','Visual Scale','Visual Shear')) { foreach($direction in @(@('left','Left'),@('right','Right'),@('up','Up'),@('down','Down'))) {
         $migrated += ,@($context,('video/tool/nudge/'+$direction[0]),$direction[1])
         $migrated += ,@($context,('video/tool/nudge/'+$direction[0]+'/large'),('Alt-'+$direction[1]))
     } }
+    $migrated += ,@('Visual Shear','video/tool/shear/reset/x','Ctrl-Home')
+    $migrated += ,@('Visual Shear','video/tool/shear/reset/y','Ctrl-End')
     Hotkeys-Map $s $migrated -Disk
     if(Test-Path -LiteralPath $backup) {throw 'Migration incorrectly classified a valid empty file as legacy object format.'}
     Hotkeys-Evidence 'HotkeysPendingMigrationsUseSharedLoaderWithoutOverlayingDefaults' $s
@@ -287,7 +289,7 @@ function Run-Hotkeys {
     $migrationBytes=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json'))
     $config=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')) | ConvertFrom-Json -AsHashtable
     $markers=@($config.App['Hotkey Migrations'] | ForEach-Object { $_.string })
-    $expectedMarkers=@('placeholder since empty arrays aren''t supported','cj','7035','7070','edit/line/duplicate/shift_back','grid/selection/history','lua/code-edit-box/open-workspace','visual_tool_nudge','visual_tool_nudge_alt_large','duplicate -> split')
+    $expectedMarkers=@('placeholder since empty arrays aren''t supported','cj','7035','7070','edit/line/duplicate/shift_back','grid/selection/history','lua/code-edit-box/open-workspace','visual_tool_nudge','visual_tool_nudge_alt_large','visual_tool_shear','duplicate -> split')
     if(($markers -join "`n") -cne ($expectedMarkers -join "`n")) {throw 'Migration markers did not persist exactly once in their expected order.'}
     $script:session=[ResizeProbeDesktop]::new($executablePath,[string[]]@(),$outputPath)
     $s=Wait-State {param($s) !$s.open -and $s.geometry_ready -and $s.commands_ready}; Hotkeys-Map $s $migrated -Disk

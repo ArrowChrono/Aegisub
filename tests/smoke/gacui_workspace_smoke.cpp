@@ -11,6 +11,7 @@
 #include "ass_style.h"
 #include "ass_style_storage.h"
 #include "ass_attachment.h"
+#include "command_help.generated.h"
 #include "vector2d.h"
 #include "visual_tool_render_snapshot.h"
 #include "ui/gacui/attachment_manager_dialog.h"
@@ -493,6 +494,10 @@ class WorkspaceSmoke {
 	std::size_t capture_sequence = 0;
 	std::string failure;
 	bool completed = false;
+	bool const command_publication_only = [] {
+		wchar_t mode[2]{};
+		return GetEnvironmentVariableW(L"AEGISUB_GACUI_COMMAND_PUBLICATION_ONLY", mode, 2) == 1 && mode[0] == L'1';
+	}();
 	bool visual_rail_only = [] { auto mode = std::getenv("AEGISUB_GACUI_VISUAL_RAIL_ONLY"); return mode && std::string_view(mode) == "1"; }();
 	bool secondary_sources_only = [] { auto mode = std::getenv("AEGISUB_GACUI_SECONDARY_SOURCES_ONLY"); return mode && std::string_view(mode) == "1"; }();
 	bool secondary_style_watch_only = [] { auto mode = std::getenv("AEGISUB_GACUI_SECONDARY_STYLE_WATCH_ONLY"); return mode && std::string_view(mode) == "1"; }();
@@ -1975,7 +1980,8 @@ class WorkspaceSmoke {
 			"subtitle/spellcheck",
 			"app/options",
 			"grid/tag/cycle_hiding"};
-		auto const& buttons = workspace->Editor().GetMainToolbarButtons();
+		auto& editor = workspace->Editor();
+		auto const& buttons = editor.GetMainToolbarButtons();
 		Require(buttons.size() == expected.size(), "The main toolbar is missing wx command inventory");
 		auto const revision = document.Revision();
 		auto const selected = document.SelectedRows();
@@ -1989,8 +1995,16 @@ class WorkspaceSmoke {
 			Require(command == expected[index] && button->GetVisible() && button->GetText().Length() == 0 &&
 						button->GetTooltipControl() != nullptr,
 					"The main toolbar lost wx ordering, icon-only shape or hover help");
-			bool const implemented = workspace->Editor().QueryCommand(command).exists || command == "video/jump" ||
-									 command == "video/zoom/in" || command == "video/zoom/out" || command == "video/jump/start" || command == "video/jump/end" || command == "am/meta";
+			auto const state = editor.QueryCommand(command);
+			auto const descriptor = editor.DescribeCommand(command);
+			auto const help = agi::CommandHelp(expected[index]);
+			Require(!help.empty() && FromGac(button->GetTooltipControl()->GetText()) == help,
+					"The actual main toolbar tooltip differs from the generated command help");
+			bool const implemented = command != "tool/assdraw";
+			Require(state.exists == implemented && descriptor.has_value() == implemented &&
+					(!descriptor || (descriptor->toolbar_icon && descriptor->id == (command == "am/meta" ? "am/manager" : command))) &&
+					button->GetEnabled() == state.enabled,
+					"The native toolbar and the shared command descriptor or state disagree");
 			if (implemented && command != "subtitle/new" && command != "subtitle/open" && command != "app/options" && command != "grid/tag/cycle_hiding" && command != "am/meta") {
 				Require(!button->GetEnabled(), "A document or video toolbar command was enabled before its source existed");
 				NativeToolbarClick(button);
@@ -2076,6 +2090,105 @@ class WorkspaceSmoke {
 		Pass("WorkspaceWxMainToolbarInventoryAndDisabledNativeInput");
 	}
 
+	void CommandPublication() {
+		auto& editor = workspace->Editor();
+		auto *options = OPT_SET("Subtitle/Edit Box/Command Buttons/Commands");
+		auto *visible = OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled");
+		auto *sync = OPT_SET("Video/Subtitle Sync");
+		auto const old_entries = options->GetListString();
+		bool const old_visible = visible->GetBool();
+		bool const old_sync = sync->GetBool();
+		auto restore = agi::make_scope_exit([&] {
+			options->SetListString(old_entries);
+			visible->SetBool(old_visible);
+			sync->SetBool(old_sync);
+			queue.Flush();
+		});
+		// Subtitle sync starts a separate video seek when the active row changes.
+		sync->SetBool(false);
+		options->SetListString({"edit/undo", "edit/line/delete", "video/aspect/default", "unavailable/probe"});
+		visible->SetBool(true);
+		queue.Flush();
+		auto *bar = editor.GetCommandButtonsRow();
+		Require(bar && bar->GetVisible() && bar->Children().Count() == 3, "Commands Bar did not retain the known commands and omit the unavailable command");
+		auto const alias = editor.DescribeCommand("video/aspect/default");
+		auto const canonical = editor.DescribeCommand("video/ar/default");
+		Require(alias && canonical && alias->id == "video/ar/default" && alias->label == canonical->label && alias->help == canonical->help,
+				"Serialized aspect alias did not resolve to its canonical descriptor");
+		NativeGridSelectRow(0);
+		editor.GetTextEditor()->SetFocused();
+		queue.Flush();
+		auto& video = workspace->Video();
+		auto const deadline = Clock::now() + std::chrono::seconds(10);
+		auto drain_ui = [&] {
+			queue.Flush();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(*window, aegisub::gacui::smoke::RequireIsolatedKeyDesktop, deadline);
+			queue.Flush();
+		};
+		queue.Until([&] { return !video.Snapshot().frame_pending && !video.Snapshot().subtitles_pending; }, deadline);
+		drain_ui();
+		auto const& state = video.Snapshot();
+		auto const frame = state.displayed_frame;
+		auto const generation = state.source_generation;
+		auto const revision = state.frame_revision;
+		auto const version = state.accepted_frame_version;
+		Require(state.loaded && !state.opening && frame >= 0 && state.requested_frame == frame && version && !state.frame_pending,
+				"The command publication probe requires a settled video frame");
+		std::ofstream trace("command-publication.tsv");
+		trace << "action\tcatalog_reads\tpublications\tbar_rebuilds\n";
+		std::ofstream context("command-publication-context.tsv");
+		context << "phase\tdpi\tbackend\tsource_generation\tframe\tframe_revision\tprovider\tcontent\n";
+		auto record_frame = [&](char const *phase) {
+			auto const hwnd = windows::GetWindowsForm(window->GetNativeWindow())->GetWindowHandle();
+			context << phase << '\t' << GetDpiForWindow(hwnd) << '\t' << video.DebugSurfaceSnapshot().renderer_backend
+					<< '\t' << state.source_generation << '\t' << state.displayed_frame << '\t' << state.frame_revision
+					<< '\t' << state.accepted_frame_version->provider << '\t' << state.accepted_frame_version->content << '\n' << std::flush;
+			Require(static_cast<bool>(context), "Unable to write accepted-frame context");
+		};
+		record_frame("before_edit");
+		auto work = editor.DebugCommandWork();
+		auto record = [&](char const *action) {
+			auto const next = editor.DebugCommandWork();
+			auto const publications = next.publications - work.publications;
+			trace << action << '\t' << next.catalog_reads - work.catalog_reads << '\t' << publications
+				  << '\t' << next.bar_rebuilds - work.bar_rebuilds << '\n' << std::flush;
+			Require(trace && next.catalog_reads == work.catalog_reads && next.bar_rebuilds == work.bar_rebuilds && editor.GetCommandButtonsRow() == bar,
+					std::string(action) + ": state-only work reread the catalog or rebuilt the Commands Bar");
+			work = next;
+			return publications;
+		};
+		auto const original = document.ActiveText();
+		// Owned key IO drains native tasks. Worker delivery uses the separate
+		// MainQueue in this fixture, so the edit can be sampled before acceptance.
+		io->Run(L"!Type:x");
+		auto const edit_publications = record("edit");
+		Require(document.ActiveText() != original && document.CanUndo(), "Representative native body edit never committed");
+		Require(state.frame_pending && state.frame_revision == revision, "The edit did not leave its overlay update pending on MainQueue");
+		queue.Until([&] {
+			Require(state.source_generation == generation && state.requested_frame == frame, "The edit superseded the measured video frame");
+			Require(state.last_frame_error.empty() && state.subtitles_error.empty(), "The overlay update failed before acceptance");
+			return !state.frame_pending && state.frame_revision > revision;
+		}, deadline);
+		auto const video_publications = record("edit_video_completion");
+		Require(state.displayed_frame == frame && state.accepted_frame_version && state.accepted_frame_version->provider == version->provider &&
+				state.accepted_frame_version->content > version->content,
+				"The edit did not deliver a new subtitle overlay on the same source frame");
+		record_frame("accepted_overlay");
+		drain_ui();
+		auto const edit_deferred = record("edit_deferred");
+		auto const edited_frame_revision = state.frame_revision;
+		NativeGridSelectRow(1);
+		auto const selection_publications = record("selection");
+		drain_ui();
+		auto const selection_deferred = record("selection_deferred");
+		Require(!state.frame_pending && state.frame_revision == edited_frame_revision && document.SelectedRows() == std::vector<int>{1},
+				"Row selection with subtitle sync disabled changed the video frame or selected set");
+		Require(edit_publications == 1 && video_publications == 1 && edit_deferred == 0 && selection_publications == 1 && selection_deferred == 0,
+				"Expected one publication each for the edit, accepted overlay and selection, with no duplicate deferred publications");
+		editor.Undo();
+		Pass("WorkspaceStateOnlyCommandsDoNotRebuildConfiguredButtons");
+	}
+
 	void MainToolbarRegisteredRoutes() {
 		auto& editor = workspace->Editor();
 		auto const& toolbar = editor.GetMainToolbarButtons();
@@ -2153,6 +2266,28 @@ class WorkspaceSmoke {
 		aegisub::gacui::smoke::CaptureWindow(*attachments->GetWindow(), "main-toolbar-attachments.bmp");
 		close(*attachments->GetWindow());
 		queue.Until([&] { return !editor.CommandsBlocked(); });
+		auto const menus = layout->GetMenuView();
+		for (auto const *name : {"File", "Subtitle"}) {
+			auto *menu = menus.top_level.at(name);
+			click(*window, menu);
+			auto *popup = menu->GetToolstripSubMenu();
+			Require(popup && popup->GetOpening(), "Attachments menu did not open on its native owner");
+			auto const& items = popup->GetToolstripItems();
+			GuiToolstripButton *leaf = nullptr;
+			for (vl::vint i = 0; i < items.Count(); ++i) {
+				auto *item = dynamic_cast<GuiToolstripButton *>(items.Get(i));
+				if (item && item->GetText() == L"Attachments...")
+					leaf = item;
+			}
+			Require(leaf && leaf->GetEnabled(), "Attachments leaf is missing or disabled");
+			click(*popup, leaf);
+			queue.Flush();
+			attachments = editor.GetAttachmentManagerDialog();
+			Require(attachments && attachments->IsOpen() && !window->GetEnabled(), "Attachments leaf did not open the workspace's modal manager");
+			close(*attachments->GetWindow());
+			queue.Until([&] { return !editor.CommandsBlocked(); });
+			Require(document.Revision() == revision && document.SelectedRows() == selected, "Closing Attachments changed the subtitle selection or history");
+		}
 		NativeToolbarClick(toolbar[21].second);
 		auto *styling = editor.GetStylingAssistantDialog();
 		Require(styling && styling->IsOpen() && window->GetEnabled(), "Styling toolbar did not open its modeless assistant");
@@ -2690,7 +2825,7 @@ class WorkspaceSmoke {
 							document.IsModified() == modified && document.CanUndo() == undo && document.CanRedo() == redo,
 						"Direct tag display command changed draft, selection or document history");
 			}
-			auto const rendered = cells->GetSubItem(0, 6);
+			auto const rendered = cells->GetSubItem(0, static_cast<vl::vint>(aegisub::grid::SubtitleGridColumn::Text) - 1);
 			auto const expected_text = expected == 0 ? ToGac(InitialText) : expected == 1 ? ToGac(OPT_GET("Subtitle/Grid/Hide Overrides Char")->GetString() + "MMMM")
 																						  : vl::WString(L"MMMM");
 			Require(rendered == expected_text && editor.GetGrid()->GetItemProvider()->GetTextValue(0) == expected_text,
@@ -7484,6 +7619,16 @@ class WorkspaceSmoke {
 	void RunScenes() {
 		try {
 			window->ForceCalculateSizeImmediately();
+			if (command_publication_only) {
+				OpenCombinedDocuments();
+				CommandPublication();
+				workspace.reset();
+				queue.Flush();
+				Require(errors.empty(), "The command publication scenario reported a runtime error");
+				completed = true;
+				window->Close();
+				return;
+			}
 			if (secondary_sources_only || secondary_style_watch_only) {
 				if (secondary_style_watch_only) SecondaryStyleCatalogWatch();
 				else SecondarySessionSources();
@@ -7513,6 +7658,7 @@ class WorkspaceSmoke {
 			AppliedPreferencesVisualLifecycle();
 			PreferredEditorAreaHeight();
 			MainToolbarRegisteredRoutes();
+			CommandPublication();
 			StyleManagerEntryRoutes();
 			VideoPanelControls();
 			VideoInputInteraction();
@@ -7593,7 +7739,7 @@ class WorkspaceSmoke {
 		OPT_SET("Path/Automation/Autoload")->SetString("");
 		OPT_SET("Video/Script Resolution Mismatch")->SetInt(0);
 		if (secondary_sources_only || secondary_style_watch_only) OPT_SET("Video/Open Audio")->SetBool(false);
-		if (!visual_rail_only && !secondary_sources_only && !secondary_style_watch_only) {
+		if (!command_publication_only && !visual_rail_only && !secondary_sources_only && !secondary_style_watch_only) {
 			PendingStartupRejectsCompetingInputsAndPreShowDestruction();
 			NativeFileDropOwnershipAndDelivery();
 		}
@@ -7631,7 +7777,7 @@ class WorkspaceSmoke {
 		Require(completed, "The workspace window closed before its checks completed");
 		{
 			std::scoped_lock lock(player->mutex);
-			Require(((visual_rail_only || secondary_sources_only || secondary_style_watch_only) ? player->created == 0 : player->created > 0) && player->created == player->destroyed && !player->wrong_thread, "Workspace audio substitution retained a player or crossed its worker boundary");
+			Require(((command_publication_only || visual_rail_only || secondary_sources_only || secondary_style_watch_only) ? player->created == 0 : player->created > 0) && player->created == player->destroyed && !player->wrong_thread, "Workspace audio substitution retained a player or crossed its worker boundary");
 			std::ofstream isolation("isolated-services.tsv");
 			isolation << "audio_players_created\taudio_players_destroyed\tsimulated_starts\tphysical_audio\tsystem_clipboard\n"
 					  << player->created << '\t' << player->destroyed << '\t' << player->starts.size() << "\t0\t0\n";
