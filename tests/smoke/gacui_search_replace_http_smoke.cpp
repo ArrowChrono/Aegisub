@@ -208,8 +208,12 @@ class Fixture final : public INativeControllerListener {
 				out << ',';
 			out << document.SelectedRows()[i];
 		}
-		auto caret = document.TextSelection();
-		out << R"(],"caret":[)" << caret.insertion_point << ',' << caret.selection_start << ',' << caret.selection_end << R"(],"events":)";
+		auto const caret = document.TextSelection();
+		auto const anchor = editor->GetTextEditor()->GetCaretBegin();
+		auto const focus = editor->GetTextEditor()->GetCaretEnd();
+		out << R"(],"caret":[)" << caret.insertion_point << ',' << caret.selection_start << ',' << caret.selection_end
+			<< R"(],"body_caret":[)" << anchor.row << ',' << anchor.column << ',' << focus.row << ',' << focus.column
+			<< R"(],"events":)";
 		Strings(out, Events());
 		out << R"(,"fields":{"find":)" << Json(dialog ? Narrow(dialog->GetFindText()->GetText()) : "")
 			<< R"(,"replace":)" << Json(dialog ? Narrow(dialog->GetReplaceText()->GetText()) : "")

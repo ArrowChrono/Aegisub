@@ -239,6 +239,27 @@ function Assert-Events($State, [string[]] $Expected) {
 function Assert-Caret($State, [int] $Row, [string] $Caret) {
     if ($State.active -ne $Row -or ($State.caret -join ',') -cne $Caret) { throw "Independent UTF-16 oracle expected row $Row caret [$Caret], got row $($State.active) [$($State.caret -join ',')]." }
 }
+function Assert-BodyCaret($State, [int] $Anchor, [int] $Focus) {
+    Assert-Caret $State 0 "$Focus,$([Math]::Min($Anchor,$Focus)),$([Math]::Max($Anchor,$Focus))"
+    $actual = $State.body_caret -join ','
+    if ($actual -cne "0,$Anchor,0,$Focus") { throw "Native body caret expected [0,$Anchor,0,$Focus], got [$actual]." }
+}
+function Assert-FindRematch($State, [string] $Context, [string[]] $Ranges, [bool] $Orphaned, [string] $UnaffectedHits) {
+    $status = if ($Orphaned) { '5 matches found.  (3 no longer match)' } else { '8 matches found.' }
+    if (!$State.report_open -or $State.report_stale -or $State.fields.report_count -ne 8 -or $State.report_status -cne $status) {
+        throw "Find report expected '$status' for '$Context', got '$($State.report_status)'."
+    }
+    for ($i=0; $i -lt 3; ++$i) {
+        $hit = $State.report_hits[$i]
+        if ($hit.row -ne 0 -or $hit.context -cne $Context -or $hit.grey -ne $Orphaned -or
+            ($hit.range -join ',') -cne $Ranges[$i] -or ($hit.jump -join ',') -cne $Ranges[$i]) {
+            throw "Find report hit $i has the wrong Context, orphan state or byte/jump range for '$Context'."
+        }
+    }
+    if (($State.report_hits[3..7] | ConvertTo-Json -Compress -Depth 8) -cne $UnaffectedHits) {
+        throw 'Body editing or Undo changed a Find report hit on another row.'
+    }
+}
 function Find-Expected([int] $Row, [string] $Caret, [bool] $Enter = $false) {
     if ($Enter) { Click 'find'; Key 'find' 'Enter' } else { Click 'findNext' }
     $s = Wait-State { param($s) $s.active -eq $Row -and ($s.caret -join ',') -ceq $Caret }
@@ -415,42 +436,69 @@ try {
         Click 'resultsCopy'; $s=Wait-State { param($s) $s.clipboard -ceq ($context0+"`n"+$context0) }
         Click 'row1'; $null=Wait-State { param($s) $s.active -eq 1 }
         Click 'resultRow_0' $true; $s=Wait-State { param($s) $s.active -eq 0 -and ($s.caret -join ',') -ceq '8,3,8' }
-        Text 'body' ('xx '+$context0)
-        $s=Wait-State { param($s) $s.report_hits[0].context -ceq ('xx '+$context0) -and ($s.report_hits[0].range -join ',') -ceq '8,13' }
-        if($s.report_hits[3].context -cne $events[1].Split(',',10)[9] -or $s.report_hits[0].grey -or $s.fields.report_count -ne 8) { throw 'Targeted Find rematch damaged unaffected reports or failed to update shifted range.' }
-        Text 'body' 'no hit'; $s=Wait-State { param($s) $s.report_hits[0].grey -and $s.report_hits[1].grey -and $s.report_hits[2].grey -and !$s.report_stale }
-        if($s.report_status -cne '5 matches found.  (3 no longer match)' -or $s.report_hits[0].context -cne 'no hit') { throw 'Orphaned hits did not retain live Context with correct usable-count status.' }
-        Text 'body' ($context0+' alpha'); $s=Wait-State { param($s) !$s.report_hits[0].grey -and !$s.report_hits[1].grey -and !$s.report_hits[2].grey }
-        if($s.fields.report_count -ne 8 -or $s.report_hits[0].context -cne ($context0+' alpha')) { throw 'Find rematch added fresh hits instead of realigning the frozen historical report shape.' }
-        $eventPrefix=($events[0].Split(',',10)[0..8] -join ',')+','
-        $noHitEvents=@($events); $noHitEvents[0]=$eventPrefix+'no hit'
-        $shiftedEvents=@($events); $shiftedEvents[0]=$eventPrefix+'xx '+$context0
-        $undoSteps=@(
-            @{events=$noHitEvents; context='no hit'; ranges=@('5,10','16,21','27,32'); orphan=$true; canUndo=$true; modified=$true; status='5 matches found.  (3 no longer match)'},
-            @{events=$shiftedEvents; context=('xx '+$context0); ranges=@('8,13','19,24','30,35'); orphan=$false; canUndo=$true; modified=$true; status='8 matches found.'},
-            @{events=$events; context=$context0; ranges=@('5,10','16,21','27,32'); orphan=$false; canUndo=$false; modified=$false; status='8 matches found.'}
+        if ($s.modified -or $s.can_undo) { throw 'The body-edit sequence did not start at the saved checkpoint.' }
+        foreach ($hit in $s.report_hits[3..7]) {
+            if ($hit.grey -or $hit.context -cne $events[$hit.row].Split(',',10)[9]) {
+                throw 'The initial Find report does not match the unaffected fixture rows.'
+            }
+        }
+        $unaffectedHits = $s.report_hits[3..7] | ConvertTo-Json -Compress -Depth 8
+        $originalRanges = @('5,10','16,21','27,32')
+        $shiftedRanges = @('8,13','19,24','30,35')
+        $shiftedContext = 'xx '+$context0
+        $recoveredContext = $context0+' alpha'
+        $eventPrefix = ($events[0].Split(',',10)[0..8] -join ',')+','
+        $shiftedEvents = @($events); $shiftedEvents[0] = $eventPrefix+$shiftedContext
+        $noHitEvents = @($events); $noHitEvents[0] = $eventPrefix+'no hit'
+        $recoveredEvents = @($events); $recoveredEvents[0] = $eventPrefix+$recoveredContext
+
+        Click 'body'; Key 'body' 'Ctrl+Home'
+        $s = Wait-State { param($s) ($s.caret -join ',') -ceq '0,0,0' }
+        Assert-BodyCaret $s 0 0
+        $bodyTarget = Resolve-Target 'body'
+        $null = Request 'IO' $bodyTarget.id '!Type:xx '
+        $s = Wait-State { param($s) $s.events[0] -ceq $shiftedEvents[0] }
+        Assert-Events $s $shiftedEvents; Assert-BodyCaret $s 3 3
+        if (!$s.modified -or !$s.can_undo -or $s.can_redo) { throw 'Prefix typing did not start a new dirty history branch.' }
+        Assert-FindRematch $s $shiftedContext $shiftedRanges $false $unaffectedHits
+
+        Text 'body' 'no hit'
+        $s = Wait-State { param($s) $s.events[0] -ceq $noHitEvents[0] }
+        Assert-Events $s $noHitEvents; Assert-BodyCaret $s 6 6
+        if (!$s.modified -or !$s.can_undo -or $s.can_redo) { throw 'Replacing the body with no hit lost the dirty history state.' }
+        Assert-FindRematch $s 'no hit' $shiftedRanges $true $unaffectedHits
+
+        # Copy through the dialog into the fixture's clipboard. Typing ASS braces in
+        # the body would create their own smart-pair edits. Paste the tagged line whole.
+        Text 'replace' $recoveredContext
+        Key 'replace' 'Ctrl+A'; Key 'replace' 'Ctrl+C'
+        $null = Wait-State { param($s) $s.clipboard -ceq $recoveredContext }
+        Click 'body'; Key 'body' 'Ctrl+A'
+        $s = Wait-State { param($s) ($s.caret -join ',') -ceq '6,0,6' }
+        Assert-BodyCaret $s 0 6
+        $beforePaste = $s.revision
+        Key 'body' 'Ctrl+V'
+        $s = Wait-State { param($s) $s.revision -gt $beforePaste }
+        Assert-Events $s $recoveredEvents; Assert-BodyCaret $s 36 36
+        if ($s.revision -ne $beforePaste+1 -or !$s.can_undo -or $s.can_redo -or !$s.modified) {
+            throw 'Pasting the tagged body did not make one edit from the no-hit state.'
+        }
+        Assert-FindRematch $s $recoveredContext $originalRanges $false $unaffectedHits
+
+        $undoSteps = @(
+            @{events=$noHitEvents; caret=6; context='no hit'; ranges=$originalRanges; orphan=$true; dirty=$true},
+            @{events=$shiftedEvents; caret=33; context=$shiftedContext; ranges=$shiftedRanges; orphan=$false; dirty=$true},
+            @{events=$events; caret=0; context=$context0; ranges=$originalRanges; orphan=$false; dirty=$false}
         )
-        foreach($step in $undoSteps) {
-            $beforeUndo=$s.revision
-            Click 'undo'; $s=Wait-State { param($s) $s.revision -eq $beforeUndo+1 -and $s.events[0] -ceq $step.events[0] }
-            Assert-Events $s $step.events
-            if($s.can_undo -ne $step.canUndo -or !$s.can_redo -or $s.modified -ne $step.modified -or
-                !$s.report_open -or $s.report_stale -or $s.fields.report_count -ne 8 -or $s.report_status -cne $step.status) {
-                throw 'A distinct body-edit Undo did not restore its exact history and reconciled report state.'
+        foreach ($step in $undoSteps) {
+            $beforeUndo = $s.revision
+            Click 'undo'; $s = Wait-State { param($s) $s.revision -gt $beforeUndo }
+            if ($s.events[0] -cne $step.events[0]) { throw "Body-edit Undo expected '$($step.events[0])', got '$($s.events[0])'." }
+            Assert-Events $s $step.events; Assert-BodyCaret $s 0 $step.caret
+            if ($s.revision -ne $beforeUndo+1 -or $s.can_undo -ne $step.dirty -or !$s.can_redo -or $s.modified -ne $step.dirty) {
+                throw 'Body-edit Undo did not restore the expected history and saved checkpoint.'
             }
-            for($hitIndex=0; $hitIndex -lt 3; ++$hitIndex) {
-                $hit=$s.report_hits[$hitIndex]
-                if($hit.context -cne $step.context -or $hit.grey -ne $step.orphan -or
-                    ($hit.range -join ',') -cne $step.ranges[$hitIndex] -or ($hit.jump -join ',') -cne $step.ranges[$hitIndex]) {
-                    throw 'Body-edit Undo lost exact live Context, original-hit orphan state or rematched byte/jump ranges.'
-                }
-            }
-            for($hitIndex=3; $hitIndex -lt 8; ++$hitIndex) {
-                $hit=$s.report_hits[$hitIndex]
-                if($hit.grey -or $hit.context -cne $events[$hit.row].Split(',',10)[9]) {
-                    throw 'Body-edit Undo damaged an unaffected report line.'
-                }
-            }
+            Assert-FindRematch $s $step.context $step.ranges $step.orphan $unaffectedHits
         }
         Click 'pureInfo'; $s=Wait-State { param($s) $s.can_undo -and !$s.report_stale }
         if($s.report_hits[0].context -cne $context0) { throw 'Pure script-info commit invalidated the report Context.' }
@@ -459,7 +507,7 @@ try {
         Click 'undo'; $s=Wait-State { param($s) !$s.can_undo -and !$s.report_stale -and $s.events.Count -eq 8 }; Assert-Events $s $events
         if($CaptureDialogs) { $beforeCapture=$s.captureDone; Click 'armResultsCapture'; Key 'resultsList' 'F10'; $null=Wait-State { param($s) $s.captureDone -eq $beforeCapture+1 } }
         Click 'resultsClose'; $null=Wait-State { param($s) !$s.report_open -and $s.open }
-        $result.assertions += 'Independent resizable Search Results table exposes literal Context/Match/byte ranges; native multiselect copy preserves duplicate field lines; native double-click navigates from a different active row to exact UTF-16 match; targeted body rematch shifts, greys and recovers only original hits; three distinct Ctrl+A body-edit Undo steps restore complete literal events, exact ranges, orphan/usable counts and saved history through stable-ID reconciliation; close leaves query modeless'
+        $result.assertions += 'Independent resizable Search Results table exposes literal Context/Match/byte ranges; native multiselect copy preserves duplicate field lines; native double-click navigates from a different active row to exact UTF-16 match; targeted body rematch shifts, greys and recovers only original hits; three distinct typing and paste Undo steps restore complete events, native and document carets, live hit ranges and orphan counts, and the saved checkpoint; close leaves query modeless'
 
         $large=('alpha '*40).TrimEnd()
         Text 'body' $large
