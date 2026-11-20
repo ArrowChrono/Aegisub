@@ -3526,13 +3526,12 @@ function Frame-Capture($State, [string] $Label) {
 function Frame-Pixel($State, [int] $Row) {
     $rowState=@($State.grid.rows | Where-Object row -eq $Row)
     if ($rowState.Count -ne 1) { throw 'Pixel contrast sample row is not actually realized.' }
-    Add-Type -AssemblyName System.Drawing
-    $bitmap=[Drawing.Bitmap]::new((Join-Path $outputPath "preferences-$($State.captureDone).bmp"))
-    try {
+    Use-PreferencesCaptureBitmap (Join-Path $outputPath "preferences-$($State.captureDone).bmp") {
+        param($bitmap)
         $x=[int]($rowState[0].sample[0]*$bitmap.Width/$State.capture_size[0]); $y=[int]($rowState[0].sample[1]*$bitmap.Height/$State.capture_size[1])
         $color=$bitmap.GetPixel($x,$y)
         return @([int]$color.R,[int]$color.G,[int]$color.B)
-    } finally { $bitmap.Dispose() }
+    }
 }
 function Frame-Preferences {
     Click 'open'; $s=Wait-State {param($s) $s.open -and $s.layout_ready}; Click 'page:interface'; return Ensure-Target 'gridFrameHighlight'

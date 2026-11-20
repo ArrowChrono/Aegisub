@@ -168,9 +168,8 @@ function CharacterCounter-Capture($State,[string] $Id) {
     return $s
 }
 function CharacterCounter-Pixels($State,[string] $Id,[int] $Limit,[int] $Warning,[int] $Error,[bool] $Decimal,[bool] $Whitespace=$true,[bool] $Punctuation=$true,[switch] $RequireCorpus) {
-    Add-Type -AssemblyName System.Drawing
-    $bitmap=[Drawing.Bitmap]::new((Join-Path $outputPath ($Id+'.bmp')))
-    try {
+    Use-PreferencesCaptureBitmap (Join-Path $outputPath ($Id+'.bmp')) {
+        param($bitmap)
         $scale=GridColor-CaptureScale $bitmap $State
         $maximum=CharacterCounter-Max $Whitespace $Punctuation
         $warningColor=@(100,35,35)
@@ -213,7 +212,7 @@ function CharacterCounter-Pixels($State,[string] $Id,[int] $Limit,[int] $Warning
         if($RequireCorpus) {foreach($pattern in 0..7) {if(!$patterns.ContainsKey([int]$pattern)) {throw "Native paint evidence omitted representative corpus pattern $pattern."}}}
         if($patterns.Count -lt 4) {throw 'Native paint evidence contains fewer than four fully visible corpus patterns.'}
         $evidence | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $outputPath ($Id+'-pixels.json')) -Encoding utf8NoBOM
-    } finally {$bitmap.Dispose()}
+    }
 }
 function CharacterCounter-Prove($State,[string] $Id,[int] $Limit,[int] $Warning,[int] $Error,[bool] $Decimal,[bool] $Whitespace=$true,[bool] $Punctuation=$true,[switch] $RequireCorpus) {
     CharacterCounter-Grid $State $Warning $Error $Decimal $Whitespace $Punctuation

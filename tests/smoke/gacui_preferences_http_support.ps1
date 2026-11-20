@@ -1,3 +1,19 @@
+function Use-PreferencesCaptureBitmap([string] $Path, [scriptblock] $Action) {
+    Add-Type -AssemblyName System.Drawing
+    # GDI+ filename APIs can reject long artifact paths.
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $bitmap = [Drawing.Bitmap]::new($stream)
+        try {
+            & $Action $bitmap
+        } finally {
+            $bitmap.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
 function Preferences-EvidenceFile([string] $Id) {
     return 'evidence/'+$Id+'.json'
 }

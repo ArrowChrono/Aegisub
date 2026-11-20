@@ -143,9 +143,9 @@ function GridColor-BlankSurface($State,$Palette) {
     $viewport=$State.grid.viewport_bounds;$top=$State.grid.header_bounds[3]
     foreach ($row in $State.grid.rows) {$top=[Math]::Max($top,$row.bounds[3])}
     if ($viewport.Count -ne 4 -or $viewport[2] -le $viewport[0] -or $viewport[3] -le $top) {throw 'Startup native grid has no actual unoccupied viewport below its realized rows.'}
-    Add-Type -AssemblyName System.Drawing
-    $bitmap=[Drawing.Bitmap]::new((Join-Path $outputPath "preferences-$($State.captureDone).bmp"));$evidence=@()
-    try {
+    Use-PreferencesCaptureBitmap (Join-Path $outputPath "preferences-$($State.captureDone).bmp") {
+        param($bitmap)
+        $evidence=@()
         $scale=GridColor-CaptureScale $bitmap $State
         foreach ($fraction in @(0.25,0.5,0.75)) {
             $point=@(($viewport[0]+($viewport[2]-$viewport[0])*$fraction),($top+($viewport[3]-$top)*$fraction))
@@ -153,13 +153,13 @@ function GridColor-BlankSurface($State,$Palette) {
             $evidence+=@([ordered]@{role='unoccupied-grid-surface';viewport=$viewport;top=$top;point=$point;actual=$actual;expected=$Palette[1]})
         }
         $evidence | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $outputPath 'GridColorStartupBlankSurface-pixels.json') -Encoding utf8NoBOM
-    } finally {$bitmap.Dispose()}
+    }
 }
 function GridColor-Pixels($State,$Palette,[string] $Label,[switch] $RequireRoles,[switch] $RequireFullCps,[int] $SampleRow=-1) {
     if ($State.grid.viewport_bounds.Count -ne 4 -or $State.grid.viewport_bounds[3] -le $State.grid.header_bounds[3]) {throw 'Actual native grid clipping viewport is missing or has no visible rows.'}
-    Add-Type -AssemblyName System.Drawing
-    $bitmap=[Drawing.Bitmap]::new((Join-Path $outputPath "preferences-$($State.captureDone).bmp"));$evidence=@()
-    try {
+    Use-PreferencesCaptureBitmap (Join-Path $outputPath "preferences-$($State.captureDone).bmp") {
+        param($bitmap)
+        $evidence=@()
         $scale=GridColor-CaptureScale $bitmap $State
         $header=GridColor-Pixel $bitmap $scale $State.grid.header_sample;GridColor-PixelEqual $header $Palette[8] 'header'
         $evidence+=@([ordered]@{role='header';actual=$header;expected=$Palette[8]})
@@ -215,7 +215,7 @@ function GridColor-Pixels($State,$Palette,[string] $Label,[switch] $RequireRoles
             if ($sample.Count -ne 1) {throw 'The in-frame color comparison row has no fully visible native sample.'}
             return $sample[0].background
         }
-    } finally {$bitmap.Dispose()}
+    }
 }
 function GridColor-EnsureLongRow($State) {
     if ($State.grid.viewport_bounds.Count -ne 4 -or $State.grid.viewport_bounds[3] -le $State.grid.header_bounds[3]) {throw 'Actual native grid clipping viewport is missing for long-row realization.'}

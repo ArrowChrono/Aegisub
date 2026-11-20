@@ -42,15 +42,20 @@ function Discord-Capture([string] $EvidenceId,$State) {
     if($State.captureDone -ne ($before+1) -or $State.capture_native.source -cne 'direct2d-final-composition') {throw 'Discord page capture did not observe one actual native final composition.'}
     $source='preferences-'+$State.captureDone+'.bmp'
     $png=$EvidenceId+'.png'
-    Add-Type -AssemblyName System.Drawing
-    $bitmap=[Drawing.Bitmap]::new((Join-Path $outputPath $source))
-    try {
+    $pngPath=Join-Path $outputPath $png
+    Use-PreferencesCaptureBitmap (Join-Path $outputPath $source) {
+        param($bitmap)
         if($bitmap.Width -le 0 -or $bitmap.Height -le 0 -or $bitmap.Width -ne $State.capture_native.width -or $bitmap.Height -ne $State.capture_native.height) {throw 'Discord source capture dimensions differ from actual native texture.'}
-        $bitmap.Save((Join-Path $outputPath $png),[Drawing.Imaging.ImageFormat]::Png)
+        $pngStream=[IO.File]::Create($pngPath)
+        try {
+            $bitmap.Save($pngStream,[Drawing.Imaging.ImageFormat]::Png)
+        } finally {
+            $pngStream.Dispose()
+        }
         if(!$result.Contains('screenshots')) {$result['screenshots']=@()}
         $result.screenshots += [ordered]@{case=$EvidenceId;image=$png;source_image=$source;state=$EvidenceId+'.json';width=$bitmap.Width;height=$bitmap.Height;source=$State.capture_native.source}
-    } finally {$bitmap.Dispose()}
-    $bytes=[IO.File]::ReadAllBytes((Join-Path $outputPath $png))
+    }
+    $bytes=[IO.File]::ReadAllBytes($pngPath)
     if($bytes.Length -lt 33 -or ([Convert]::ToHexString($bytes[0..7])) -cne '89504E470D0A1A0A') {throw 'Discord screenshot is not an actual generated PNG artifact.'}
     Discord-Evidence $EvidenceId $State
     return $State
