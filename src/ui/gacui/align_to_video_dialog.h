@@ -25,7 +25,7 @@ class AlignToVideoDialog {
 	public:
 	AlignToVideoDialog(std::shared_ptr<VideoFrame> preview,
 					   std::function<bool(AlignToVideoParameters const&)> accept,
-					   std::function<void()> closed, std::function<void(std::exception_ptr)> report);
+					   std::function<void(std::exception_ptr)> report);
 	~AlignToVideoDialog();
 	void Show(vl::presentation::controls::GuiWindow& owner);
 	void SetScanning(bool scanning);

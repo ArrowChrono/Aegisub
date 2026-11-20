@@ -916,9 +916,9 @@ void WorkspaceWindow::ShowAlignToVideo() {
 					catch (...) {
 						align_dialog->Finish(_("Could not align the subtitle to the video."));
 					}
-				}); }, [this, weak, intent] { if (!weak.expired() && intent == align_intent) editor->RefreshVideoCommandState(); }, report_error);
+				});
+		}, report_error);
 	align_dialog->Show(window);
-	editor->RefreshVideoCommandState();
 }
 
 std::string WorkspaceWindow::GetDiscordStatus() const {

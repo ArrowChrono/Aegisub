@@ -3716,11 +3716,14 @@ class WorkspaceSmoke {
 			aegisub::gacui::smoke::OwnedKeyIo input(target);
 			input.Run(vl::WString(L"!LeftClick:") + vl::itow((bounds.x1 + bounds.x2) / 2) + L"," + vl::itow((bounds.y1 + bounds.y2) / 2));
 		};
-		auto drain_close = [&](HWND handle) {
+		auto dispatch_close = [](HWND handle) {
 			MSG message{};
 			for (int count = 0; count < 32 && PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_REMOVE); ++count)
 				DispatchMessageW(&message);
 			Require(!PeekMessageW(&message, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE), "Align native close exceeded its finite bound");
+		};
+		auto drain_close = [&](HWND handle) {
+			dispatch_close(handle);
 			for (int phase = 0; phase < 4; ++phase)
 				queue.Flush();
 		};
@@ -3729,6 +3732,8 @@ class WorkspaceSmoke {
 			NativeToolbarClick(entry);
 			auto *dialog = workspace->GetAlignToVideoDialog();
 			Require(dialog && dialog->IsOpen() && !window->GetEnabled(), "Native time/align toolbar did not open its owned modal dialog");
+			Require(!entry->GetEnabled() && !editor.QueryCommand("time/align").enabled,
+					"Opening Align left the mounted command enabled");
 			return dialog;
 		};
 		auto field = [](aegisub::gacui::AlignToVideoDialog *dialog, char const *name) {
@@ -3747,8 +3752,12 @@ class WorkspaceSmoke {
 		auto cancel = [&](aegisub::gacui::AlignToVideoDialog *dialog) {
 			auto handle = windows::GetWindowsForm(dialog->GetWindow()->GetNativeWindow())->GetWindowHandle();
 			click(*dialog->GetWindow(), dialog->GetControl("cancel"));
-			drain_close(handle);
-			Require(!dialog->IsOpen() && window->GetEnabled(), "Align Cancel did not restore the workspace owner");
+			dispatch_close(handle);
+			// Sample command state as soon as the close transaction releases the owner.
+			queue.Until([&] { return !dialog->IsOpen(); });
+			Require(window->GetEnabled(), "Align Cancel did not restore the workspace owner");
+			Require(entry->GetEnabled() && editor.QueryCommand("time/align").enabled,
+					"Align Cancel left the mounted command disabled when it restored the workspace owner");
 		};
 		open_source("align-interior.y4m");
 		NativeGridSelectRow(0);

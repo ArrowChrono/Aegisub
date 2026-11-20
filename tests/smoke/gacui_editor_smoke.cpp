@@ -5104,18 +5104,15 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		Require(editor->QueryCommand("edit/line/split/estimate").enabled && editor->QueryCommand("edit/line/split/video").enabled,
 				"Ready displayed video did not enable both dependent cursor strategies");
 		frame->opening = true;
-		editor->RefreshVideoCommandState();
 		auto const revision = ui_document.Revision();
 		Require(!editor->QueryCommand("edit/line/split/estimate").enabled && !editor->QueryCommand("edit/line/split/video").enabled &&
 					!editor->SplitLineAtCursor(SubtitleCursorSplitMode::Video) && ui_document.Revision() == revision,
 				"Opening video allowed a cursor split or changed shared history");
 		frame->opening = false;
 		frame->frame = std::numeric_limits<int>::max();
-		editor->RefreshVideoCommandState();
 		Require(!editor->QueryCommand("edit/line/split/video").enabled && !editor->SplitLineAtCursor(SubtitleCursorSplitMode::Video),
 				"An unconvertible displayed frame reached cursor split timing conversion");
 		frame->frame = 48;
-		editor->RefreshVideoCommandState();
 		body->SetCaret(TextPos(0, 3), TextPos(0, 3));
 		Require(editor->SplitLineAtCursor(SubtitleCursorSplitMode::Video) &&
 					ui_document.TimingRange(0)->second == fps.TimeAtFrame(48, agi::vfr::END) &&
@@ -5346,12 +5343,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				 DisplayedVideoFrame{.frame = 96, .timecodes = &fps, .frame_count = 96, .presented = true},
 				 DisplayedVideoFrame{.frame = 0, .timecodes = &fps, .frame_count = 0, .presented = true}}) {
 			frame = unavailable;
-			editor->RefreshVideoCommandState();
 			denied();
 		}
 		frame = DisplayedVideoFrame{.frame = 48, .timecodes = &fps, .frame_count = 96, .presented = true};
 		editor->SetExternalCommandsBlocked([] { return true; });
-		editor->RefreshVideoCommandState();
 		denied();
 		editor->SetExternalCommandsBlocked({});
 		for (auto const& [control, value] : std::array{
@@ -5393,7 +5388,6 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		editor->RefreshAfterAutomation();
 		for (auto const& [current, mode] : std::array{std::pair{0, FrameSplitMode::Before}, std::pair{95, FrameSplitMode::After}}) {
 			frame->frame = current;
-			editor->RefreshVideoCommandState();
 			Require(editor->CanSplitSelectedLinesAtFrame() && editor->SplitSelectedLinesAtFrame(mode), "A valid first or last video frame was disabled");
 			auto const& source = ui_document.ReadOnlyFile()->Events.front();
 			auto const& copy = *std::next(ui_document.ReadOnlyFile()->Events.begin());
@@ -5428,6 +5422,8 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 			for (auto const& [name, mode] : std::array{
 					 std::pair{"edit/line/split/before", FrameSplitMode::Before},
 					 std::pair{"edit/line/split/after", FrameSplitMode::After}}) {
+				auto *button = editor->GetCommandButton(name);
+				Require(button && !button->GetEnabled(), "An unpresented frame left the mounted split commands enabled");
 				Require(!editor->CanSplitSelectedLinesAtFrame() && !editor->QueryCommand(name).enabled &&
 							editor->ExecuteCommand(name) && !editor->SplitSelectedLinesAtFrame(mode),
 						"Frame split accepted an uploaded but unpresented frame or failed presentation");
@@ -5441,17 +5437,17 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		denied();
 		frame.presented = true;
 		editor->RefreshVideoState();
-		for (auto const *name : {"edit/line/split/before", "edit/line/split/after"})
-			Require(editor->QueryCommand(name).enabled && editor->GetCommandButton(name)->GetEnabled(),
+		for (auto const *name : {"edit/line/split/before", "edit/line/split/after"}) {
+			auto *button = editor->GetCommandButton(name);
+			Require(button && button->GetEnabled() && editor->QueryCommand(name).enabled,
 					"A drawn frame did not recover the mounted frame split commands");
+		}
 		Require(editor->SplitSelectedLinesAtFrame(FrameSplitMode::Before) && ui_document.RowCount() == 4,
 				"A presented frame was rejected by the frame split consumer");
 		Click(EditorAction::Undo);
 		frame.presented = false;
 		editor->RefreshVideoState();
 		denied();
-		for (auto const *name : {"edit/line/split/before", "edit/line/split/after"})
-			Require(!editor->GetCommandButton(name)->GetEnabled(), "An unpresented frame left the mounted split commands enabled");
 		Pass("EditorFrameSplitRequiresPresentedFrameBeforeMutation");
 	}
 
@@ -5687,7 +5683,6 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		auto const undo = ui_document.CanUndo(), redo = ui_document.CanRedo();
 		auto const denied = [&] {
 			auto const begin = body->GetCaretBegin(), end = body->GetCaretEnd();
-			editor->RefreshVideoCommandState();
 			for (auto const& [name, before] : std::array{
 					 std::pair{"subtitle/insert/before/videotime", true},
 					 std::pair{"subtitle/insert/after/videotime", false}}) {
@@ -5736,7 +5731,6 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		aegisub::gacui::smoke::OwnedKeyIo(*window).Run(vl::WString(L"!Type:") + vl::WString::FromChar(static_cast<wchar_t>(0xD83D)));
 		denied();
 		Require(window->GetGraphicsHost()->SetFocus(editor->GetStartEditor()->GetFocusableComposition()), "Cannot cancel video-time insertion's incomplete Unicode case");
-		editor->RefreshVideoCommandState();
 		Require(editor->CanInsertLineAtVideoTime() && editor->QueryCommand("subtitle/insert/before/videotime").enabled &&
 					editor->QueryCommand("subtitle/insert/after/videotime").enabled,
 				"Resolved input and a drawn frame did not recover video-time insertion commands");

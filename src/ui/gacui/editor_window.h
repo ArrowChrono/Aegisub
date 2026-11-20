@@ -611,6 +611,7 @@ class EditorWindow {
 	void RefreshHistoryState();
 	void RefreshState(bool refresh_metadata = true, bool timecodes_changed = false);
 	void RefreshVideoDisplayState(bool timecodes_changed);
+	void RefreshVideoCommandState();
 	void SetActivity(vl::WString text);
 	// The edit-box font options are a point size and an optional face; an empty
 	// face means the platform's own GUI font.
@@ -889,7 +890,6 @@ class EditorWindow {
 	// Asks the workspace for extra pane height while the original-text row is shown.
 	void SetEditorHeightRequestCallback(std::function<void(vl::vint)> callback);
 	void RefreshVideoState();
-	void RefreshVideoCommandState();
 	void RefreshTimingSource(std::optional<std::pair<std::int64_t, std::int64_t>> const& range);
 	void DiscardDraft();
 	void Undo();

@@ -92,7 +92,6 @@ class AlignToVideoDialog::Impl {
 	std::array<generated::NumericSpinner *, 3> numbers{};
 	std::map<std::string, GuiControl *, std::less<>> controls;
 	std::function<bool(AlignToVideoParameters const&)> accept;
-	std::function<void()> closed;
 	std::function<void(std::exception_ptr)> report;
 	EventConnections connections;
 	agi::ui::UiActivationScope activation;
@@ -104,8 +103,8 @@ class AlignToVideoDialog::Impl {
 	bool owner_enabled = true;
 
 	Impl(std::shared_ptr<VideoFrame> preview, std::function<bool(AlignToVideoParameters const&)> accept,
-		 std::function<void()> closed, std::function<void(std::exception_ptr)> report)
-		: frame(std::move(preview)), accept(std::move(accept)), closed(std::move(closed)), report(std::move(report)) {
+		 std::function<void(std::exception_ptr)> report)
+		: frame(std::move(preview)), accept(std::move(accept)), report(std::move(report)) {
 		if (!frame)
 			throw std::invalid_argument(_("No preview frame is available for key-point alignment."));
 		native_image = PreviewImage(*frame);
@@ -332,13 +331,11 @@ class AlignToVideoDialog::Impl {
 			}
 			pending = true;
 			agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
+				// Enabling the owner publishes commands, so release the modal guard first.
+				pending = false;
 				owner->SetEnabled(owner_enabled);
 				if (previous_focus)
 					owner->GetGraphicsHost()->SetFocus(previous_focus);
-				pending = false;
-				auto finish = std::move(closed);
-				if (finish)
-					finish();
 			});
 		});
 		connections.Listen(window->WindowReadyToClose, [this](auto *, auto&) {if(pending && activation.IsActive())owner->SetEnabled(false); });
@@ -351,7 +348,6 @@ class AlignToVideoDialog::Impl {
 	~Impl() {
 		activation.Deactivate();
 		scan_progress.reset();
-		closed = {};
 		color_dialog.reset();
 		if (open) {
 			try {
@@ -368,8 +364,8 @@ class AlignToVideoDialog::Impl {
 		connections.DisconnectAll();
 	}
 };
-AlignToVideoDialog::AlignToVideoDialog(std::shared_ptr<VideoFrame> preview, std::function<bool(AlignToVideoParameters const&)> accept, std::function<void()> closed, std::function<void(std::exception_ptr)> report)
-	: impl(std::make_unique<Impl>(std::move(preview), std::move(accept), std::move(closed), std::move(report))) {}
+AlignToVideoDialog::AlignToVideoDialog(std::shared_ptr<VideoFrame> preview, std::function<bool(AlignToVideoParameters const&)> accept, std::function<void(std::exception_ptr)> report)
+	: impl(std::make_unique<Impl>(std::move(preview), std::move(accept), std::move(report))) {}
 AlignToVideoDialog::~AlignToVideoDialog() = default;
 void AlignToVideoDialog::Show(GuiWindow& owner) { impl->Show(owner); }
 void AlignToVideoDialog::SetScanning(bool scanning) { impl->SetScanning(scanning); }

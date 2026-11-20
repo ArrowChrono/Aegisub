@@ -3316,7 +3316,7 @@ void EditorWindow::SetDisplayedVideoCallback(std::function<std::optional<Display
 void EditorWindow::SetAlignToVideoCallbacks(std::function<void()> execute, std::function<bool()> enabled) {
 	align_to_video = std::move(execute);
 	can_align_to_video = std::move(enabled);
-	RefreshVideoCommandState();
+	NotifyCommandChanged();
 }
 
 bool EditorWindow::CanAlignToVideoInput() const {
