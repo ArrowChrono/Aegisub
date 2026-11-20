@@ -1,6 +1,6 @@
 # Aegisub 从 wxWidgets 迁移至 GacUI 总体进度与后续推进计划
 
-> **对账基线**：`9c211b2ac`（2026-10-26）。本文基于仓库当前源码、构建拓扑及专题验收证据整理，作为总体架构进度、功能完成度、推后/挂起边界与下一阶段推进方向的汇总入口。细粒度台账与单次运行证据仍以 [迁移主台账](gacui-migration-ledger.md) 及各专题文档为准。
+> 2026-11-20 对账覆盖 E 完成后的网格、菜单、配置和视觉工具。历史验收仍绑定各自的源码和运行范围。P8 第 5 轮通过了同进程保存、正常关闭和同配置重启。重启确认同一 ASS、附件、列显隐、首选项、快捷键、MRU 和实际 Skia 波形。 [迁移主台账](gacui-migration-ledger.md) · [P8 收据](../artifacts/gacui-p8/acceptance.md)
 
 ---
 
@@ -42,8 +42,8 @@
    - 基于 stock `GuiDocumentViewer` 的共享编辑器：Unicode 正文实时编辑、粗/斜/下划线/删除线、字体与四色选取、Original 原文对照、独立时间草稿、全局 Undo/Redo 与保存检查点（`EDIT-01`）。
    - 结构化行操作：前/后插入、删除、普通复制、上下移动（`EDIT-02`）、交换与全文档行全选（`EDIT-03`）、4 种合并模式与 Recombine（`EDIT-06`）、按 Unicode 空白分词切行（`EDIT-07`）、**全部 8 条光标/当前帧/视频时间切分与插入路由（`EDIT-08`）**、连续时间轴衔接与前后导时间增减（`EDIT-15`）。
    - 排序与导航：原有 6 键稳定排序（`EDIT-04`）+ **新增文本/去标签文本/原始长度/渲染字符数 4 键排序（`EDIT-05`）**；普通选区与当前视频时间可见行选择（`EDIT-09`）；**稳定行 ID 选区历史回退/前进与显式 Pin 锚点（`EDIT-10`）**。
-   - 网格与剪贴板：**折叠投影、全部 8 个 `grid/fold/*` 命令与折叠槽显隐（`GRID-01`）**；8 列自适应宽度、手动拖拽分隔、13 色调色板与 CPS 告警列（`GRID-02`）；Override 标签隐藏/简化/显示切换（`GRID-03`）；行复制/剪切/粘贴与字段选择性 Paste Over（`EDIT-11`）。
-   - ASS 智能输入与辅助：Phase 1 智能 Home/End、成对符号补全/跳过/退格、按编辑单元双击选词、**ASS 标签块左右移动命令与可配热键（`EDIT-12`）**；**普通 ASS 参数 Call Tips、当前行拼写检查下划线与替换、当前行同义词（Thesaurus）三级状态菜单、语法高亮前景色与编辑器主题色恢复（`EDIT-13`）**；**普通 ASS 三次贝塞尔曲线端点 X/Y 下划线及 Preferences 实时联动（`PREF-04` / `9c211b2ac`）**。
+   - 网格支持折叠投影、8 个 `grid/fold/*` 命令和折叠槽显隐（`GRID-01`）。`GRID-02` 已接入行右键菜单、含 Effect 和三列边距的十二列布局、表头显隐及配置持久化。手动列宽在当前网格内保留。另有 Override 标签隐藏/简化/显示切换（`GRID-03`）和行剪贴板操作（`EDIT-11`）。 [网格合同与验收](gacui-grid-column-layout.md)
+   - ASS 智能输入与辅助：Phase 1 智能 Home/End、成对符号补全/跳过/退格、按编辑单元双击选词、**ASS 标签块左右移动命令与可配热键（`EDIT-12`）**；**普通 ASS 参数 Call Tips、当前行拼写检查下划线与替换、当前行同义词（Thesaurus）三级状态菜单、语法高亮前景色与编辑器主题色恢复（`EDIT-13`）**；**普通 ASS 三次贝塞尔曲线端点 X/Y 下划线及 Preferences 实时联动（`PREF-04` / `9c211b2ac`）**。正文色块点击编辑需主动启用。同正文 Unicode 选区移动和 Ctrl 拖拽复制已完成有界 Windows 验收（`EDIT-14`）。 [色块与配置](gacui-editor-colors.md) · [正文拖放](gacui-editor-text-drag.md)
 3. **文件接入、恢复与工程关联（`FILE-01` ~ `FILE-07`）**
    - ASS/SSA/SRT/TXT/MicroDVD/TTXT 及 MKV 内嵌 ASS/UTF8 字幕打开、保存与关闭守卫（`FILE-01`, `FILE-02`）。
    - 显式字符集选择打开、从当前已加载 Matroska 视频打开内嵌文本字幕（`subtitle/open/video`，`FILE-03`）。
@@ -51,14 +51,14 @@
    - 启动命令行多文件、单独媒体文件、`--media` 显式容器开关及原生窗口文件拖放（File Drop）的主/副字幕与媒体聚合接入（`FILE-06`），以及工程关联媒体与保存相对路径重写（`FILE-07`）。
 4. **工具集、Lua 宏与导出（`TOOL-01` ~ `TOOL-09`, `LUA-01` ~ `LUA-05`, `EXPORT-01`）**
    - Subtitle Properties、Attachment Manager、Style Editor、非模态 Style Manager 与样式库 TXT 导入（`TOOL-01`）。
-   - Find & Replace 及按行聚合的非模态替换报告对话框（`TOOL-02`）、Select Lines（`TOOL-03`）、Translation Assistant、Styling Assistant、独立 Spell Checker（`TOOL-04`）、Resample Resolution、Shift Times、Timing Post-Processor（`TOOL-05`）、Kanji Karaoke Timing Copier（`TOOL-06`）。
+   - Find & Replace 及按行聚合的非模态替换报告对话框（`TOOL-02`）、Select Lines（`TOOL-03`）、Translation Assistant、Styling Assistant、独立 Spell Checker（`TOOL-04`）、Resample Resolution、Shift Times、Timing Post-Processor（`TOOL-05`）、Kanji Karaoke Timing Copier（`TOOL-06`）。默认菜单中的 Subtitle → Select Lines 和 Timing → Timing Post-Processor 已接通，后者也有主工具栏入口。 [菜单验收](gacui-default-tool-menus.md)
    - 字体检查、字体便携性/变体审计与安全规范化前端（`TOOL-07`）、Font Collector 目录复制前端（`TOOL-08`）、**非模态文件监听式聚合字体使用清单（`TOOL-09` `tool/font_usage_inventory`）**。
    - Lua Automation Manager、全局/本地脚本加载、动态宏命令、参数表单与历史提交（`LUA-01`）、外部 DAP Live Debug 监听与鉴权配置（`LUA-02`）、Export 对话框与 EBU STL 导出选项（`EXPORT-01`）、**Export 表单参数写入 ASS `[Aegisub Project Garbage]` 并在重开工程时恢复重建（`LUA-05` P1+W1，`a83fcaa92`）**。
 5. **音视频、合成呈现与基础视觉工具（`MEDIA-01` ~ `PRESENT-01`）**
    - 音视频异步打开、轨道/Provider 选择、Dummy Video、Video Details（`MEDIA-01`）、时间码/关键帧读写与 MRU（`MEDIA-02`）、手动与自动 SceneChange 关键帧扫描（`MEDIA-03`）。
    - 全套音频播放范围路由、滚动/居中/缩放/自动提交/Medusa（`AUDIO-01`, `AUDIO-02`）、单声道波形与可选 Skia 多声道/频谱视图（`AUDIO-03`）、**Shift+滚轮垂直振幅缩放（`AUDIO-04`）**、选中字幕区间导出 WAV 音频片段（`AUDIO-05`）。
-   - 音画同步播放/行播放/帧步进/Jump To/快进快退（`VIDEO-01`）、关键帧/行边界跳转与双向 `video/focus_seek`（`VIDEO-03`）、选中行自动 Seek 与字幕 Provider 循环切换（`VIDEO-04`）、副字幕条展示（含独立窗口生命周期）与当前时间关键帧高亮提示（`VIDEO-05`）、视频停靠/分离/缩放/宽高比别名路由/画面平移（`VIDEO-06`）、画面/原始帧截图、剪贴板复制、坐标拾取与取色放大镜（`VIDEO-07`）。
-   - Visual Tools 基础三项：`None`、`Drag`（位置/移动子工具）与矩形 `Clip` 的预览/提交/历史生命周期（`VIS-01`），以及单父窗口 D3D11/DXGI 共享纹理合成 OpenGL/libplacebo 视频呈现（`PRESENT-01`）。
+   - 音画同步播放/行播放/帧步进/Jump To/快进快退（`VIDEO-01`）、关键帧/行边界跳转与双向 `video/focus_seek`（`VIDEO-03`）、选中行自动 Seek 与字幕 Provider 循环切换（`VIDEO-04`）、副字幕条、多个会话来源的选择列表、独立窗口及当前时间关键帧高亮（`VIDEO-05`）、视频停靠/分离/缩放/宽高比别名路由/画面平移（`VIDEO-06`）、画面/原始帧截图、剪贴板复制、坐标拾取与取色放大镜（`VIDEO-07`）。
+   - Visual Tools 已接入 Standard Cross、Drag、矩形 Clip、Rotate Z/XY、Scale、Static Shear、Vector Clip 和 Measure/Perspective，以及 Geometry Linking、Motion Track 和对应设置（`VIS-01`、`VIS-02`、`PREF-05`）。单父窗口通过 D3D11/DXGI 合成 OpenGL/libplacebo 视频（`PRESENT-01`）。Measure Best Fit 的 wx 性能门槛失败保留在专项记录。 [当前工具范围](gacui-visual-tools-next.md) · [Measure 验收](gacui-measure-port.md)
 
 ---
 
@@ -71,11 +71,10 @@
 | **`UI-08` / `PREF-07`** | **自动更新检查器（Update Checker）** | **用户明确推后（2026-10-26）**。`app/updates` 与启动自动检查预览保持只读/未接入；待后续明确可信更新源、版本比较契约、HTTPS 传输边界与用户授权策略后再启动。 | [更新检查器决策材料](gacui-update-checker-decision.md) |
 | **`LUA-04`** | **Plugin Bridge / .NET 插件桥接** | **用户明确推后（2026-10-26）**。底层无宿主 ABI/loader 已存在，但 Gac 宏绑定、文档适配器与声明式 UI 暂不立项，不单删 CMake 守卫。 | [Plugin Bridge 调查](investigations/gac-2026-10-26-baseline-9a7c4b4/D-lua04-plugin-bridge.md) |
 | **`EDIT-13` (`GAC-EDITOR-MARKER-001`)** | **当前行特殊字符标记与错误提示** | **用户明确搁置（2026-10-25，不改上游 SDK）**。stock GacUI 按 shaping cluster 提供 caret 几何，无法在原文无损前提下为密集零宽序列提供独立可命中且不遮挡正文的标记。 | [技术限制](../.github/Memories/open-issues.md)、[SDK 已知问题](gacui-sdk-known-issues.md) |
-| **`EDIT-14`** | **正文选中文本拖放（Text Drag-and-Drop）与自动补全** | **Stock-only 阻塞 / 推后**。鼠标拖拽选区已存在；但同正文选中文本移动/复制预览缺少 stock capture-loss / cancel 公开通知契约。未作平台专属或 SDK 扩展决定前不开发半成品 DnD。 | [文本拖放调查](investigations/gac-2026-10-26-baseline-9a7c4b4/B-edit14-text-drag.md) |
-| **`VIS-02` / `PREF-05`** | **高级视觉工具与几何链接** | **推后**。包括 RotateXY/Z、Scale、Vector Clip、Measure、Perspective、Motion Track UI、Static Shear、Geometry Linking、Perspective Best Fit 及 Visual Tools 页 15 项配置。 | [视觉工具范围](gacui-visual-tools.md) |
+| **`EDIT-14`** | **正文自动补全** | **待独立设计**。同正文 Unicode 选区移动与复制已有验收记录。 | [正文编辑范围](gacui-editor-text-drag.md) |
+| **`VIS-02` / `PREF-05`** | **Skia visual tools** | **推后**。当前工具和外观设置的实际覆盖见专题验收。 | [视觉工具范围](gacui-visual-tools-next.md) |
 | **`AUDIO-06` / `TOOL-10`** | **交互式音频卡拉 OK 切分与 ASSDraw** | **推后**。工具栏与工作区保留禁用占位，不将 Kanji Karaoke Copier 冒充为完整音节切分器。 | [工作流验收范围](gacui-workflow-acceptance.md) |
 | **`TOOL-08` 子项** | **Font Collector ZIP 归档输出** | **推后**。目录复制与检查模式已可用，ZIP 打包保持延后。 | [字体收集器](gacui-font-collector.md) |
-| **`EDIT-13` / `PREF-04` 子项** | **正文内联颜色色块（Color Swatches）点击编辑** | **推后**。需独立设计呈现与点击编辑策略，当前不立项。 | [编辑器颜色](gacui-editor-colors.md) |
 
 ---
 
@@ -87,8 +86,8 @@
 flowchart TD
     subgraph P1["第一阶段：现有能力收尾与轻量边界闭合"]
         A1["LUA-05 副本/Recovery 恢复链验证与 dirty 策略确认"]
-        A2["VIDEO-02 播放中中键 Seek 语义对齐评估与保留缺陷核销"]
-        A3["AegisubGac CLI 子命令入口对齐与 Color Alpha 契约拍板"]
+        A2["VIDEO-02 按独立决策跟踪中键 Seek 语义"]
+        A3["Color Alpha 持久化契约"]
     end
 
     subgraph P2["第二阶段：需前置架构/产品决策的中型特性（按需择一立项）"]
@@ -113,16 +112,14 @@ flowchart TD
    - **现状**：普通 ASS 保存→关闭→同 Profile 重开→重建 Export 表单并重执行的真实入口（Focused A 与 M2）已验收通过。
    - **推进内容**：补齐**自动保存副本 / Recovery 恢复路径（`FILE-04`）**下的 `automation_settings` 元数据保留验证；同时由产品层面确认“仅修改并接受 Export 参数（未改字幕行）”是否需要触发文档 `IsModified()` dirty 标记或保持当前行为。
 2. **音视频交互细节对齐与历史挂起缺陷核销**
-   - **`VIDEO-02` 波形中键 Seek 语义对比**：对照 exp 先前修复的连续音频播放中 Seek 行为（`5d7e482e3`、`6bda38bd4`），评估是否调整 [`PlaybackController`](../src/ui/gacui/playback_controller.cpp) 在播放态下 Seek 时重启 Begin/Stop 门控的策略。
-   - **`GAC-VIDEO-001` / `GAC-VIDEO-002` 原始报告场景复核**：在具备明确输入/请求/接受/实际绘制帧身份记录的前提下，对早期挂起的两项视频交互报告执行受控验证与销项。
-   - **`VIS-01` 十字准星路由（`video/tool/cross`）**：核对 `None` 模式与 wx `video/tool/cross` 的命令别名及坐标辅助线显示差异，完成轻量收口。
+   - `VIDEO-02` 的 wx 式波形中键 Seek 按用户决定推后。当前实现、已复现的修复和原 `GAC-VIDEO-002` 未知根因按主台账跟踪。 [技术状态](gacui-migration-ledger.md#stability-and-retained-unknowns)
 3. **配置契约与入口对齐**
    - **Color Option Alpha 契约拍板**：针对 [`open-issues.md`](../.github/Memories/open-issues.md) 中 `Options::Flush` 仅序列化 RGB 的问题，明确产品是否承诺配置持久化保留 Alpha；若确定为 RGB-only 则转为正式格式契约并关闭该遗留项，若需保留则另开兼容序列化修复。
-   - **`AegisubGac` 命令行入口对齐**：评估是否让 `AegisubGac` 接入与主程序一致的 `fontcollector` / 字体使用清单 CLI 子命令分发，消除双入口 CLI 差异。
+   - 两个宿主已共享 `fontcollector` 分发，包括 `inventory`。 [双宿主验证](gacui-font-cli.md)
 
 ### 第二阶段：需前置架构/产品决策的中型特性（按需单独立项）
 
-以下两项是除推后项外仅剩的“未实现（Missing）”完整功能块，必须在完成前置设计决策后，以独立 worktree 专项推进：
+下面两个功能块各自需要先明确所有权和生命周期。
 
 1. **`UI-10` 多文档窗口 / `app/new_window`（需先拍板生命周期策略）**
    - **前置决策**（详见 [`docs/gacui-new-window-decision.md`](gacui-new-window-decision.md)）：

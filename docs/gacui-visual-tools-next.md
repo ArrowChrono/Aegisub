@@ -52,9 +52,9 @@ Motion ROI 行为 10/10、RGB 14/14、性能门槛 6/6 通过。Preferences 完�
 
 当前能力以[宿主模式](../src/ui/gacui/video_visual_tools.h)、
 [命令绑定](../src/ui/gacui/workspace_media_commands.cpp)和
-[共享 controller](../src/visual_edit_controller.cpp)为准。旧迁移台账和 roadmap
-把旋转、缩放整体写为 Deferred 的条目是历史状态；它们不能覆盖后续已交付能力。
-[首批工具记录](gacui-visual-tools.md)只描述当时的 Drag／矩形 Clip 范围。
+[共享 controller](../src/visual_edit_controller.cpp)为准。
+迁移台账汇总当前状态，首批记录保留 Drag／矩形 Clip 的原始验收范围。
+[迁移台账](gacui-migration-ledger.md#audio-video-and-presentation) · [首批工具记录](gacui-visual-tools.md)
 
 | 已接通的编辑工具 | 当前范围与边界 |
 |---|---|

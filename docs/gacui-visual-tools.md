@@ -1,17 +1,9 @@
 # GacUI visual tools: first batch
-For the current five editing tools, missing tool families and staged follow-up,
-see [the current inventory and plan](gacui-visual-tools-next.md). Reusable
-sharing and performance lessons are in the
-[visual-tools memory](../.github/Memories/visual-tools-shared-port.md).
-The first-batch text below remains historical evidence, not the current global
-capability list.
 
-The accepted first-batch contract below remains the Drag/rectangular-Clip
-baseline. The current Z-rotation/X/Y-scale implementation and its scoped Windows/OpenGL
-acceptance are recorded in the
-[rotation/scale batch topic](gacui-rotation-scale-batch.md). That narrow
-follow-up does not authorize the other deferred tools or certify its new modes
-using the historical results below.
+This record preserves the scoped Drag and rectangular Clip baseline. Standard
+Cross, rotation and scale, Static Shear, Vector Clip, Measure/Perspective,
+Geometry Linking and Motion Track have since been integrated with their own
+acceptance records. [Current tool inventory](gacui-visual-tools-next.md) · [Visual-tools memory](../.github/Memories/visual-tools-shared-port.md)
 
 ## Scope
 
@@ -34,9 +26,10 @@ radio state from that owner. Configured shortcuts work in the docked and detache
 hosts. Selection requires accepted video, no source/keyframe job, a usable
 presentation and the visible enabled actual video host; existing shared modal
 command guards still apply. Tool selection itself does not require committing
-body/timing drafts. `video/tool/cross` remains unknown: None is not established
-as an equivalent wx crosshair tool. No default shortcuts or duplicate tool menus
-are introduced.
+body/timing drafts. This command batch covered Drag and Clip without new default
+shortcuts or duplicate menus. The subsequent Standard Cross implementation
+added `video/tool/cross` and retained None as the programmatic off mode.
+[Standard Cross acceptance](gacui-visual-cross.md)
 
 A tool change calls the existing `SetMode`/`Finish` transition. A legal unreleased
 preview is finalized as one history transaction before the new mode is selected;

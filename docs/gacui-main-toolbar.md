@@ -8,7 +8,7 @@ Shift to Current Frame have routes; the Automation button also has its real
 Manager/rescan/reload adapter. A registered route and its enabled state are
 different from full-workflow or cross-platform acceptance.
 
-## Current route reconciliation (2026-10-20)
+## Current route reconciliation
 
 Use the [migration master ledger](gacui-migration-ledger.md#scope-and-status)
 for the canonical current capability inventory and
@@ -49,12 +49,14 @@ placeholders also route through their existing command registrations. Menu,
 toolbar and keyboard dispatch reuse capability and modal guards rather than
 creating separate document operations.
 
-Reachability still differs by surface: Select Lines (`tool/line/select`) is
-registered but absent from the default XML menu. Timing Post-Processor
-(`tool/time/postprocess`) has its working toolbar route but no default
-Timing-menu leaf. TOOL-02 now supplies grouped replacement reports with full
-final fields and multiple ranges; Find reports retain per-match rows. These
-remaining reachability gaps are not evidence that the underlying tools are absent.
+Subtitle → Select Lines (`tool/line/select`) and Timing → Timing Post-Processor
+(`tool/time/postprocess`) are mounted in the default workspace menu. Timing
+Post-Processor also keeps its main toolbar route. File and Subtitle Attachments
+use the same `subtitle/attachment` command and modal owner. The focused menu
+acceptance retains its own build and scenario scope. [Workspace XML](../src/ui/gacui/resources/workspace.xml) · [Menu acceptance](gacui-default-tool-menus.md)
+
+Grouped replacement reports contain the full final fields and multiple ranges.
+Find reports keep one row per match. [Find and Replace scope](gacui-migration-ledger.md#tools-dialogs-scripts-and-export)
 
 Preferences close posts only command-state notification after modal completion.
 It must not refresh committed metadata over pending actor/effect/layer/margin

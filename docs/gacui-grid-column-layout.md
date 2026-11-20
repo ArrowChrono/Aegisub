@@ -8,7 +8,8 @@ Left, Right, Vert, Text**, matching the shared grid preference positions. Missin
 visibility entries default to visible; Text is always visible. The header menu
 writes all twelve positions. Hidden columns are removed from the native header,
 cell and splitter mapping, while the folding gutter follows the first visible
-column. Theme switching and persistent column widths remain outside this scope.
+column. The stored list controls visibility. Manual width overrides live only
+in the grid instance.
 
 - Automatic columns retain their localized headers. Empty Actor and zero Layer
   do not hide columns or move their neighbors.
@@ -94,15 +95,24 @@ the complete grid is not a constant-memory structure. Removed names are evicted
 when their reference count reaches zero. Structural edits still rebuild the
 index and are not claimed to be incremental.
 
+## Current column and context acceptance
+
+| Capability | Scoped evidence |
+| --- | --- |
+| Row context menu | The P8 real entry preserved a multi-selection when opening the menu over a different row. Duplicate created two new selected identities. Undo/Redo restored the complete event set and original identities. |
+| Four added columns | P8 observed Effect, Left, Right and Vert in the twelve-column logical order on the same document. |
+| Column visibility | P8 hid Effect using the live header and verified the twelve typed positions and eleven remaining native columns. P8 attempt 5 reopened the same file and profile, confirmed those twelve positions and eleven native columns, and passed the remaining restart checks. |
+
+Both runs recorded 120 DPI. The source maps visibility by logical column
+identity and keeps Text mandatory. [P8 integration acceptance](../artifacts/gacui-p8/acceptance.md) · [Visibility normalization](../src/grid_core/subtitle_grid_columns.cpp)
+
 ## Real-entry workflow acceptance
 
-The independent `-GridWorkflow` scene exercises the actual `AegisubGac` entry,
-not a grid fixture standing in for an editor. It uses one isolated profile,
-one native main window and the same grid instance throughout. This is
-same-process editing and document replacement coverage; the folding scene also
-checks visibility across a same-profile restart. It does not extend the
-save-error/recovery chain. Results below describe an earlier revision and do
-not establish acceptance of the twelve-column or context-menu changes.
+The earlier `-GridWorkflow` scene used one isolated `AegisubGac` profile,
+one native main window and the same grid instance for editing and document
+replacement. The companion folding scene exercised visibility across a
+same-profile restart. The following results retain their original revision
+and scope.
 
 The trial-only workflow observer accepts an optional third token, `grid`, while
 preserving the existing two-token request and document schema. It reads actual
