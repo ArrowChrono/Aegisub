@@ -22,165 +22,161 @@ prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
         <Window ref.Name="self" Font="size:12" Text-bind="self.Localize(&quot;Select Font&quot;)" ClientSize="x:640 y:390" MaximizedBox="false" MinimizedBox="false" SizeBox="true">
           <att.BoundsComposition-set PreferredMinSize="x:640 y:390" MinSizeLimitation="LimitToElementAndChildren" />
           <att.ContainerComposition-set MinSizeLimitation="LimitToElementAndChildren" />
-          <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-            <Bounds AlignmentToParent="left:10 top:10 right:10 bottom:10" MinSizeLimitation="LimitToElementAndChildren">
-              <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="10" Border="false">
-                <ez:Row CellOption="composeType:MinSize">
-                  <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                    <GroupBox Font="size:12" Text-bind="self.Localize(&quot;Font&quot;)" ref.Name="fontGroup">
-                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
-                      <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                        <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
-                          <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
-                            <ez:Row CellOption="composeType:MinSize">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                                  <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:-1" MinSizeLimitation="LimitToElementAndChildren">
-                                    <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
-                                      <ez:Row CellOption="composeType:Absolute absolute:28">
-                                        <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                          <ComboBox Font="size:12" ref.Name="familyCombo" IgnoreChildControlMouseEvents="true">
-                                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                            <SinglelineTextBox Font="size:12" ref.Name="face" AcceptTabInput="false">
-                                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
-                                            </SinglelineTextBox>
-                                            <att.ListControl>
-                                              <TextList Font="size:12" ref.Name="families" View="Text" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" />
-                                            </att.ListControl>
-                                            <att.TooltipControl>
-                                              <Label Font="size:12" Text-bind="self.Localize(&quot;Font face; this exact name will be written to ASS&quot;)" />
-                                            </att.TooltipControl>
-                                          </ComboBox>
-                                        </ez:Column>
-                                        <ez:Column CellOption="composeType:MinSize">
-                                          <ComboBox Font="size:12" ref.Name="variantCombo">
-                                            <att.BoundsComposition-set PreferredMinSize="x:110 y:0" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                            <att.ListControl>
-                                              <TextList Font="size:12" ref.Name="variants" View="Text" MultiSelect="false" />
-                                            </att.ListControl>
-                                            <att.TooltipControl>
-                                              <Label Font="size:12" Text-bind="self.Localize(&quot;Font style&quot;)" />
-                                            </att.TooltipControl>
-                                          </ComboBox>
-                                        </ez:Column>
-                                        <ez:Column CellOption="composeType:Absolute absolute:80">
-                                          <common:NumericSpinner ref.Name="sizeSpinner" Font="size:12" Minimum="0" Maximum="10000" DefaultValue="48" StepValue="1" DecimalPlaces="0">
-                                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                            <att.TooltipControl>
-                                              <Label Font="size:12" Text-bind="self.Localize(&quot;Font size&quot;)" />
-                                            </att.TooltipControl>
-                                          </common:NumericSpinner>
-                                        </ez:Column>
-                                      </ez:Row>
-                                    </ez:Layout>
-                                  </Bounds>
-                                </Bounds>
-                              </ez:Column>
-                            </ez:Row>
-                            <ez:Row CellOption="composeType:MinSize">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+          <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="10" Border="true">
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <GroupBox Font="size:12" Text-bind="self.Localize(&quot;Font&quot;)" ref.Name="fontGroup">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                  <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                    <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                      <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                              <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:-1" MinSizeLimitation="LimitToElementAndChildren">
                                 <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
-                                  <ez:Row CellOption="composeType:MinSize">
-                                    <ez:Column CellOption="composeType:Percentage percentage:1.0" />
-                                    <ez:Column CellOption="composeType:MinSize">
-                                      <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                                        <CheckBox Font="size:12" ref.Name="bold" Text-bind="self.Localize(&quot;Bold&quot;)" />
-                                      </Bounds>
+                                  <ez:Row CellOption="composeType:Absolute absolute:28">
+                                    <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                                      <ComboBox Font="size:12" ref.Name="familyCombo" IgnoreChildControlMouseEvents="true">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                        <SinglelineTextBox Font="size:12" ref.Name="face" AcceptTabInput="false">
+                                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit" />
+                                        </SinglelineTextBox>
+                                        <att.ListControl>
+                                          <TextList Font="size:12" ref.Name="families" View="Text" MultiSelect="false" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false" />
+                                        </att.ListControl>
+                                        <att.TooltipControl>
+                                          <Label Font="size:12" Text-bind="self.Localize(&quot;Font face; this exact name will be written to ASS&quot;)" />
+                                        </att.TooltipControl>
+                                      </ComboBox>
                                     </ez:Column>
                                     <ez:Column CellOption="composeType:MinSize">
-                                      <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                                        <CheckBox Font="size:12" ref.Name="italic" Text-bind="self.Localize(&quot;Italic&quot;)" />
-                                      </Bounds>
+                                      <ComboBox Font="size:12" ref.Name="variantCombo">
+                                        <att.BoundsComposition-set PreferredMinSize="x:110 y:0" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                        <att.ListControl>
+                                          <TextList Font="size:12" ref.Name="variants" View="Text" MultiSelect="false" />
+                                        </att.ListControl>
+                                        <att.TooltipControl>
+                                          <Label Font="size:12" Text-bind="self.Localize(&quot;Font style&quot;)" />
+                                        </att.TooltipControl>
+                                      </ComboBox>
                                     </ez:Column>
-                                    <ez:Column CellOption="composeType:MinSize">
-                                      <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                                        <CheckBox Font="size:12" ref.Name="underline" Text-bind="self.Localize(&quot;Underline&quot;)" />
-                                      </Bounds>
+                                    <ez:Column CellOption="composeType:Absolute absolute:80">
+                                      <common:NumericSpinner ref.Name="sizeSpinner" Font="size:12" Minimum="0" Maximum="10000" DefaultValue="48" StepValue="1" DecimalPlaces="0">
+                                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                                        <att.TooltipControl>
+                                          <Label Font="size:12" Text-bind="self.Localize(&quot;Font size&quot;)" />
+                                        </att.TooltipControl>
+                                      </common:NumericSpinner>
                                     </ez:Column>
-                                    <ez:Column CellOption="composeType:MinSize">
-                                      <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                                        <CheckBox Font="size:12" ref.Name="vertical" Text-bind="self.Localize(&quot;Vertical&quot;)" />
-                                      </Bounds>
-                                    </ez:Column>
-                                    <ez:Column CellOption="composeType:Percentage percentage:1.0" />
                                   </ez:Row>
                                 </ez:Layout>
-                              </ez:Column>
-                            </ez:Row>
-                            <ez:Row CellOption="composeType:MinSize">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                                  <CheckBox Font="size:12" ref.Name="replaceExplicit" Text-bind="self.Localize(&quot;Allow replacing explicit weight/italic&quot;)" />
-                                </Bounds>
-                              </ez:Column>
-                            </ez:Row>
-                            <ez:Row CellOption="composeType:MinSize">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                                  <Label Font="size:12" ref.Name="status" />
-                                </Bounds>
-                              </ez:Column>
-                            </ez:Row>
-                          </ez:Layout>
-                        </Bounds>
-                      </Bounds>
-                    </GroupBox>
-                  </ez:Column>
-                </ez:Row>
-                <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                  <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                    <GroupBox Font="size:12" ref.Name="informationGroup" Text-bind="self.Localize(&quot;Selected Font Information&quot;)">
-                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
-                      <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                        <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
-                          <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
-                            <ez:Row CellOption="composeType:Percentage percentage:1.0">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <MultilineTextBox Font="size:12" ref.Name="information" EditMode="Selectable" AcceptTabInput="false">
-                                  <att.BoundsComposition-set PreferredMinSize="x:0 y:130" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                                  <att.TooltipControl>
-                                    <Label Font="size:12" Text-bind="self.Localize(&quot;Select text and copy it, or use Copy All&quot;)" />
-                                  </att.TooltipControl>
-                                </MultilineTextBox>
-                              </ez:Column>
-                            </ez:Row>
-                            <ez:Row CellOption="composeType:MinSize">
-                              <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                                <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
-                                  <Button Font="size:12" ref.Name="copyInformation" Text-bind="self.Localize(&quot;Copy All&quot;)">
-                                    <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:-1 top:0 right:0 bottom:-1" />
-                                  </Button>
-                                </Bounds>
-                              </ez:Column>
-                            </ez:Row>
-                          </ez:Layout>
-                        </Bounds>
-                      </Bounds>
-                    </GroupBox>
-                  </ez:Column>
-                </ez:Row>
-                <ez:Row CellOption="composeType:MinSize">
-                  <ez:Column CellOption="composeType:Percentage percentage:1.0">
-                    <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
-                      <ez:Row CellOption="composeType:Absolute absolute:28">
-                        <ez:Column CellOption="composeType:Percentage percentage:1.0" />
-                        <ez:Column CellOption="composeType:Absolute absolute:90">
-                          <Button Font="size:12" ref.Name="accept" Text-bind="self.Localize(&quot;OK&quot;)">
-                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                          </Button>
-                        </ez:Column>
-                        <ez:Column CellOption="composeType:Absolute absolute:90">
-                          <Button Font="size:12" ref.Name="cancel" Text-bind="self.Localize(&quot;Cancel&quot;)">
-                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
-                          </Button>
-                        </ez:Column>
-                      </ez:Row>
-                    </ez:Layout>
-                  </ez:Column>
-                </ez:Row>
-              </ez:Layout>
-            </Bounds>
-          </Bounds>
+                              </Bounds>
+                            </Bounds>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
+                              <ez:Row CellOption="composeType:MinSize">
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0" />
+                                <ez:Column CellOption="composeType:MinSize">
+                                  <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <CheckBox Font="size:12" ref.Name="bold" Text-bind="self.Localize(&quot;Bold&quot;)" />
+                                  </Bounds>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:MinSize">
+                                  <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <CheckBox Font="size:12" ref.Name="italic" Text-bind="self.Localize(&quot;Italic&quot;)" />
+                                  </Bounds>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:MinSize">
+                                  <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <CheckBox Font="size:12" ref.Name="underline" Text-bind="self.Localize(&quot;Underline&quot;)" />
+                                  </Bounds>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:MinSize">
+                                  <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                                    <CheckBox Font="size:12" ref.Name="vertical" Text-bind="self.Localize(&quot;Vertical&quot;)" />
+                                  </Bounds>
+                                </ez:Column>
+                                <ez:Column CellOption="composeType:Percentage percentage:1.0" />
+                              </ez:Row>
+                            </ez:Layout>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                              <CheckBox Font="size:12" ref.Name="replaceExplicit" Text-bind="self.Localize(&quot;Allow replacing explicit weight/italic&quot;)" />
+                            </Bounds>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                              <Label Font="size:12" ref.Name="status" />
+                            </Bounds>
+                          </ez:Column>
+                        </ez:Row>
+                      </ez:Layout>
+                    </Bounds>
+                  </Bounds>
+                </GroupBox>
+              </ez:Column>
+            </ez:Row>
+            <ez:Row CellOption="composeType:Percentage percentage:1.0">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <GroupBox Font="size:12" ref.Name="informationGroup" Text-bind="self.Localize(&quot;Selected Font Information&quot;)">
+                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
+                  <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                    <Bounds AlignmentToParent="left:8 top:8 right:8 bottom:8" MinSizeLimitation="LimitToElementAndChildren">
+                      <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
+                        <ez:Row CellOption="composeType:Percentage percentage:1.0">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <MultilineTextBox Font="size:12" ref.Name="information" EditMode="Selectable" AcceptTabInput="false">
+                              <att.BoundsComposition-set PreferredMinSize="x:0 y:130" AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                              <att.TooltipControl>
+                                <Label Font="size:12" Text-bind="self.Localize(&quot;Select text and copy it, or use Copy All&quot;)" />
+                              </att.TooltipControl>
+                            </MultilineTextBox>
+                          </ez:Column>
+                        </ez:Row>
+                        <ez:Row CellOption="composeType:MinSize">
+                          <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                            <Bounds AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+                              <Button Font="size:12" ref.Name="copyInformation" Text-bind="self.Localize(&quot;Copy All&quot;)">
+                                <att.BoundsComposition-set PreferredMinSize="x:90 y:28" AlignmentToParent="left:-1 top:0 right:0 bottom:-1" />
+                              </Button>
+                            </Bounds>
+                          </ez:Column>
+                        </ez:Row>
+                      </ez:Layout>
+                    </Bounds>
+                  </Bounds>
+                </GroupBox>
+              </ez:Column>
+            </ez:Row>
+            <ez:Row CellOption="composeType:MinSize">
+              <ez:Column CellOption="composeType:Percentage percentage:1.0">
+                <ez:Layout MinSizeLimitation="LimitToElementAndChildren" Padding="5" Border="false">
+                  <ez:Row CellOption="composeType:Absolute absolute:28">
+                    <ez:Column CellOption="composeType:Percentage percentage:1.0" />
+                    <ez:Column CellOption="composeType:Absolute absolute:90">
+                      <Button Font="size:12" ref.Name="accept" Text-bind="self.Localize(&quot;OK&quot;)">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                      </Button>
+                    </ez:Column>
+                    <ez:Column CellOption="composeType:Absolute absolute:90">
+                      <Button Font="size:12" ref.Name="cancel" Text-bind="self.Localize(&quot;Cancel&quot;)">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" />
+                      </Button>
+                    </ez:Column>
+                  </ez:Row>
+                </ez:Layout>
+              </ez:Column>
+            </ez:Row>
+          </ez:Layout>
         </Window>
       </Instance>
     </Instance>

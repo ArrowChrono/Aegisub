@@ -1,6 +1,9 @@
 #include "workspace_layout.h"
+#include "audio_panel.h"
+#include "editor_panel.h"
 #include "localization.h"
 #include "theme_palette.h"
+#include "video_panel.h"
 
 #include <AegisubToolbarIcon.h>
 
@@ -31,33 +34,15 @@ std::array<vl::presentation::controls::GuiMenuButton *, 6> VideoContextMenu::Get
 }
 
 WorkspaceLayout::WorkspaceLayout() {
-	auto viewport = std::unique_ptr<VideoScrollContainer, decltype(&SafeDeleteControl)>(new VideoScrollContainer, SafeDeleteControl);
-	viewport->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
-	viewport->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-	if (!videoViewportMount->AddChild(viewport.get()))
-		throw vl::Error(L"Video viewport must attach to its XML mount.");
-	video_viewport = viewport.release();
+	video_panel = VideoPanel::Mount(*videoMount);
+	audio_panel = AudioPanel::Mount(*audioMount);
+	editor_panel = EditorPanel::Mount(*editorSlot);
 	auto const& palette = DarkPalette();
 	SetMenuMarkerForeground(palette.menu_marker_foreground);
 	SetMenuMarkerDisabled(palette.menu_marker_disabled);
 	SetToolbarSeparator(palette.toolbar_separator);
 	SetSplitterColor(palette.splitter);
 	BindLocalization(*this);
-	auto theme_factory = theme::GetCurrentTheme()->CreateStyle(theme::ThemeName::ToolstripButton);
-	for (auto *button : {videoVisualNone, videoVisualDrag, videoVisualClip, videoVisualMove, videoAutoscroll, audioToggleLink, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleSpectrum, audioToggleMedusa}) {
-		bool const visual = button == videoVisualNone || button == videoVisualDrag || button == videoVisualClip || button == videoVisualMove;
-		auto const inset = visual ? Margin(5, 5, 5, 5) : button == videoAutoscroll ? Margin(4, 5, 4, 5)
-																				   : Margin(4, 4, 4, 4);
-		button->SetControlTemplate([theme_factory, inset](vl::reflection::description::Value const& value) -> templates::GuiControlTemplate * {
-			auto *theme = dynamic_cast<templates::GuiToolstripButtonTemplate *>(theme_factory(value));
-			if (!theme)
-				throw vl::Error(L"Workspace requires a toolstrip button theme.");
-			auto *layout = new generated::ToolbarIconButtonTemplate;
-			layout->SetIconInset(inset);
-			layout->InstallTheme(theme);
-			return layout;
-		});
-	}
 	applied_upper_height = workTable->GetRowOption(0).absolute;
 	applied_audio_height = audioTable->GetRowOption(0).absolute;
 	applied_video_width = mediaTable->GetColumnOption(0).absolute;
@@ -88,113 +73,38 @@ WorkspaceLayout::WorkspaceLayout() {
 		auto bounds = pane->CachedBoundsChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
 		disconnect.emplace_back([pane, bounds] { pane->CachedBoundsChanged.Detach(bounds); });
 	}
-	auto secondary_visibility = secondaryDisplay->VisibleChanged.AttachLambda([this](auto *, auto&) {
-		secondaryCell->SetMinSizeLimitation(secondaryDisplay->GetVisible() ? GuiGraphicsComposition::LimitToElementAndChildren : GuiGraphicsComposition::NoLimit);
-		ClampSizes();
-	});
-	disconnect.emplace_back([this, secondary_visibility] { secondaryDisplay->VisibleChanged.Detach(secondary_visibility); });
-	auto *secondary_bounds = secondaryStrip->GetBoundsComposition();
+	auto *secondary = video_panel->GetSecondaryMount();
+	auto secondary_visibility = secondary->VisibleChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
+	disconnect.emplace_back([secondary, secondary_visibility] { secondary->VisibleChanged.Detach(secondary_visibility); });
+	auto *secondary_bounds = video_panel->GetSecondaryStrip()->GetBoundsComposition();
 	auto secondary_minimum = secondary_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
 	disconnect.emplace_back([secondary_bounds, secondary_minimum] { secondary_bounds->CachedMinSizeChanged.Detach(secondary_minimum); });
-	auto *editor_bounds = editorMount->GetBoundsComposition();
+	auto *editor_bounds = editor_panel->GetBoundsComposition();
 	auto editor_minimum = editor_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
 	disconnect.emplace_back([editor_bounds, editor_minimum] { editor_bounds->CachedMinSizeChanged.Detach(editor_minimum); });
-	auto *rail_scroll_bounds = videoVisualScroll->GetBoundsComposition();
-	auto *rail_viewport = videoVisualScroll->TypedControlTemplateObject(true)->GetContainerComposition();
-	for (auto *composition : {static_cast<GuiGraphicsComposition *>(videoVisualRails), static_cast<GuiGraphicsComposition *>(rail_scroll_bounds), rail_viewport}) {
-		auto bounds = composition->CachedBoundsChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
-		disconnect.emplace_back([composition, bounds] { composition->CachedBoundsChanged.Detach(bounds); });
-		auto minimum = composition->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
-		disconnect.emplace_back([composition, minimum] { composition->CachedMinSizeChanged.Detach(minimum); });
-	}
-	auto *rail_scrollbar = videoVisualScroll->GetVerticalScroll();
-	if (!rail_scrollbar)
-		throw vl::Error(L"Visual tool rails require a vertical scrollbar.");
-	auto scrollbar_visibility = rail_scrollbar->VisibleChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
-	disconnect.emplace_back([rail_scrollbar, scrollbar_visibility] { rail_scrollbar->VisibleChanged.Detach(scrollbar_visibility); });
-	auto scrollbar_small_move = rail_scrollbar->SmallMoveChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
-	disconnect.emplace_back([rail_scrollbar, scrollbar_small_move] { rail_scrollbar->SmallMoveChanged.Detach(scrollbar_small_move); });
-	auto *scrollbar_bounds = rail_scrollbar->GetBoundsComposition();
-	auto scrollbar_minimum = scrollbar_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { UpdateVideoToolsMinimum(); });
-	disconnect.emplace_back([scrollbar_bounds, scrollbar_minimum] { scrollbar_bounds->CachedMinSizeChanged.Detach(scrollbar_minimum); });
-	UpdateVideoToolsMinimum();
-	auto *video_bounds = videoContent->GetBoundsComposition();
+	auto *video_bounds = video_panel->GetBoundsComposition();
 	auto video_minimum = video_bounds->CachedMinSizeChanged.AttachLambda([this](auto *, auto&) { ClampSizes(); });
 	disconnect.emplace_back([video_bounds, video_minimum] { video_bounds->CachedMinSizeChanged.Detach(video_minimum); });
 }
 
 VideoPanelView WorkspaceLayout::GetVideoPanelView() const {
-	return {
-		.content = videoContent,
-		.play = videoPlay,
-		.play_line = videoPlayLine,
-		.stop = videoStop,
-		.autoscroll = videoAutoscroll,
-		.secondary_subtitles = videoSecondarySubtitles,
-		.seek = videoSeek,
-		.frame_up = videoFrameUp,
-		.frame_down = videoFrameDown,
-		.frame_number = videoFrameNumber,
-		.frame_time = videoFrameTime,
-		.relative_time = videoRelativeTime,
-		.zoom = videoZoom,
-		.zoom_items = videoZoomItems,
-		.zoom_editor = videoZoomEditor,
-		.display = video_viewport->GetCanvas(),
-		.image_scroll = video_viewport,
-		.visual_tools = {videoVisualNone, videoVisualDrag, videoVisualClip, videoVisualRotateZ, videoVisualRotateXY, videoVisualScale, videoVisualShear, videoVisualVectorClip, videoVisualMeasure},
-		.visual_move = videoVisualMove,
-		.visual_normalize = {videoVisualNormalizeX, videoVisualNormalizeY},
-		.visual_images = {videoVisualImage0.Obj(), videoVisualImage1.Obj(), videoVisualImage2.Obj(), videoVisualImage3.Obj(), videoVisualImage4.Obj(), videoVisualImage5.Obj(), videoVisualImage6.Obj(), videoVisualImage7.Obj(), videoVisualImage8.Obj(), videoVisualImage9.Obj(), videoVisualImage10.Obj(), videoVisualImage11.Obj()},
-		.visual_labels = {videoVisualLabel0, videoVisualLabel1, videoVisualLabel2, videoVisualLabel3, videoVisualLabel4, videoVisualLabel5, videoVisualLabel6, videoVisualLabel7, videoVisualLabel8, videoVisualLabel9, videoVisualLabel10, videoVisualLabel11},
-		.motion_track = videoMotionTrack,
-		.motion_track_image = videoMotionTrackImage.Obj(),
-		.motion_track_label = videoMotionTrackLabel,
-		.geometry_linking = videoGeometryLinking,
-		.geometry_linking_image = videoGeometryLinkingImage.Obj(),
-		.geometry_linking_label = videoGeometryLinkingLabel,
-		.visual_vector_toolbar = videoVisualVectorToolbar,
-		.visual_vector_modes = {videoVisualVectorDrag, videoVisualVectorLine, videoVisualVectorBicubic, videoVisualVectorConvert, videoVisualVectorInsert, videoVisualVectorRemove, videoVisualVectorFreehand, videoVisualVectorFreehandSmooth, videoVisualVectorMove},
-		.visual_vector_images = {videoVisualVectorImage0.Obj(), videoVisualVectorImage1.Obj(), videoVisualVectorImage2.Obj(), videoVisualVectorImage3.Obj(), videoVisualVectorImage4.Obj(), videoVisualVectorImage5.Obj(), videoVisualVectorImage6.Obj(), videoVisualVectorImage7.Obj(), videoVisualVectorImage8.Obj()},
-		.visual_vector_labels = {videoVisualVectorLabel0, videoVisualVectorLabel1, videoVisualVectorLabel2, videoVisualVectorLabel3, videoVisualVectorLabel4, videoVisualVectorLabel5, videoVisualVectorLabel6, videoVisualVectorLabel7, videoVisualVectorLabel8},
-		.visual_measure_toolbar = videoVisualMeasureToolbar,
-		.visual_measure_modes = {videoVisualMeasureSegment, videoVisualMeasurePerspective},
-		.visual_measure_actions = {videoVisualMeasureClearGuides, videoVisualMeasureUseCurrent, videoVisualMeasureFitText, videoVisualMeasureBestFit, videoVisualMeasureFaxFrzOnly, videoVisualMeasureApply, videoVisualMeasureClearTarget},
-		.visual_measure_images = {videoVisualMeasureImage0.Obj(), videoVisualMeasureImage1.Obj(), videoVisualMeasureImage2.Obj(), videoVisualMeasureImage3.Obj(), videoVisualMeasureImage4.Obj(), videoVisualMeasureImage5.Obj(), videoVisualMeasureImage6.Obj(), videoVisualMeasureImage7.Obj(), videoVisualMeasureImage8.Obj()},
-		.visual_measure_labels = {videoVisualMeasureLabel0, videoVisualMeasureLabel1, videoVisualMeasureLabel2, videoVisualMeasureLabel3, videoVisualMeasureLabel4, videoVisualMeasureLabel5, videoVisualMeasureLabel6, videoVisualMeasureLabel7, videoVisualMeasureLabel8},
-		.buttons = {videoOpen, videoPrevious, videoNext, videoClose, videoCancelOpen, videoChooseTrack, videoPlay, videoPlayLine, videoStop},
-		.images = {videoImage0.Obj(), videoImage1.Obj(), videoImage2.Obj(), videoImage3.Obj(), videoImage4.Obj()},
-		.tracks = videoTracks,
-		.track_items = videoTrackItems,
-		.status = videoStatus,
-		.activity = videoActivity,
-		.transport_status = videoTransportStatus};
+	return video_panel->GetView();
+}
+
+vl::presentation::controls::GuiControl *WorkspaceLayout::GetSecondaryMount() const {
+	return video_panel->GetSecondaryMount();
 }
 
 AudioPanelView WorkspaceLayout::GetAudioPanelView() const {
-	return {
-		.buttons = {audioOpen, audioPlayLine, audioStop, audioClose, audioCancelOpen, audioChooseTrack, audioZoomIn, audioZoomOut, audioFitLine, audioPlaySelection, audioPanLeft, audioPanRight, audioToggleSpectrum, audioPrevious, audioNext, audioPlayBefore, audioPlayAfter, audioPlayBegin, audioPlayEnd, audioPlayToEnd, audioLeadIn, audioLeadOut, audioCommit, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleLink, audioSpectrumOptions, audioToggleMedusa},
-		.tracks = audioTracks,
-		.track_items = audioTrackItems,
-		.status = audioStatus,
-		.activity = audioActivity,
-		.volume = audioVolume,
-		.amplitude = audioAmplitude,
-		.horizontal_zoom = audioHorizontalZoom,
-		.scrollbar = audioScrollbar,
-		.display = audioDisplay,
-		.images = {audioImage0.Obj(), audioImage1.Obj(), audioImage2.Obj(), audioImage3.Obj(), audioImage4.Obj(), audioImage5.Obj(), audioImage6.Obj(), audioImage7.Obj(), audioImage8.Obj(), audioImage9.Obj(), audioImage10.Obj(), audioImage11.Obj(), audioImage12.Obj(), audioImage13.Obj(), audioImage14.Obj(), audioImage15.Obj(), audioImage16.Obj(), audioImage17.Obj(), audioImage18.Obj(), audioImage19.Obj(), audioImage20.Obj()},
-		.toolbar = audioToolbar,
-		.slider_group = audioSliderGroup,
-		.toolbar_buttons = {audioPrevious, audioNext, audioPlaySelection, audioPlayLine, audioStop, audioPlayBefore, audioPlayAfter, audioPlayBegin, audioPlayEnd, audioPlayToEnd, audioLeadIn, audioLeadOut, audioCommit, audioFitLine, audioToggleAutoCommit, audioToggleAutoNext, audioToggleAutoScroll, audioToggleSpectrum, audioToggleMedusa, audioKaraoke},
-		.separators = {audioSeparator0, audioSeparator1, audioSeparator2, audioSeparator3, audioSeparator4},
-		.table = audioPanelTable,
-		.track_row = audioTrackRow,
-		.activity_row = audioActivityRow};
+	return audio_panel->GetView();
 }
 
 EditorStatusView WorkspaceLayout::GetStatusView() const {
 	return {.labels = {statusAnchor, statusActivity, statusCommand, statusSelection}, .table = statusTable};
+}
+
+vl::presentation::controls::GuiControl *WorkspaceLayout::GetEditorMount() const {
+	return editor_panel;
 }
 
 EditorMounts WorkspaceLayout::GetEditorMounts() const {
@@ -224,51 +134,12 @@ EditorMounts WorkspaceLayout::GetEditorMounts() const {
 	mounts.buttons[static_cast<std::size_t>(EditorAction::PasteOver)] = editPasteOver;
 	mounts.buttons[static_cast<std::size_t>(EditorAction::CheckFonts)] = subtitleCheckFonts;
 	mounts.toolbar_buttons = {mainButton0, mainButton1, mainButton2, mainButton3, mainButton4, mainButton5, mainButton6, mainButton7, mainButton8, mainButton9, mainButton10, mainButton11, mainButton12, mainButton13, mainButton14, mainButton15, mainButton16, mainButton17, mainButton18, mainButton19, mainButton20, mainButton21, mainButton22, mainButton23, mainButton24, mainButton25, mainButton26, mainButton27, mainButton28};
-	mounts.toolbar_images = {mainImage0.Obj(), mainImage1.Obj(), mainImage2.Obj(), mainImage3.Obj(), mainImage4.Obj(), mainImage5.Obj(), mainImage6.Obj(), mainImage7.Obj(), mainImage8.Obj(), mainImage9.Obj(), mainImage10.Obj(), mainImage11.Obj(), mainImage12.Obj(), mainImage13.Obj(), mainImage14.Obj(), mainImage15.Obj(), mainImage16.Obj(), mainImage17.Obj(), mainImage18.Obj(), mainImage19.Obj(), mainImage20.Obj(), mainImage21.Obj(), mainImage22.Obj(), mainImage23.Obj(), mainImage24.Obj(), mainImage25.Obj(), mainImage26.Obj(), mainImage27.Obj(), mainImage28.Obj()};
+	mounts.toolbar_images = {mainImage0->GetImageElement().Obj(), mainImage1->GetImageElement().Obj(), mainImage2->GetImageElement().Obj(), mainImage3->GetImageElement().Obj(), mainImage4->GetImageElement().Obj(), mainImage5->GetImageElement().Obj(), mainImage6->GetImageElement().Obj(), mainImage7->GetImageElement().Obj(), mainImage8->GetImageElement().Obj(), mainImage9->GetImageElement().Obj(), mainImage10->GetImageElement().Obj(), mainImage11->GetImageElement().Obj(), mainImage12->GetImageElement().Obj(), mainImage13->GetImageElement().Obj(), mainImage14->GetImageElement().Obj(), mainImage15->GetImageElement().Obj(), mainImage16->GetImageElement().Obj(), mainImage17->GetImageElement().Obj(), mainImage18->GetImageElement().Obj(), mainImage19->GetImageElement().Obj(), mainImage20->GetImageElement().Obj(), mainImage21->GetImageElement().Obj(), mainImage22->GetImageElement().Obj(), mainImage23->GetImageElement().Obj(), mainImage24->GetImageElement().Obj(), mainImage25->GetImageElement().Obj(), mainImage26->GetImageElement().Obj(), mainImage27->GetImageElement().Obj(), mainImage28->GetImageElement().Obj()};
 	mounts.navigation_buttons = {subtitleSelectionBack, subtitleSelectionForward, subtitleSelectionAnchor, subtitleLinePrevious, subtitleLineNext};
 	mounts.sort_menus = {subtitleSortAll, subtitleSortSelected};
 	mounts.sort_buttons[0] = {subtitleSortAllStart, subtitleSortAllEnd, subtitleSortAllStyle, subtitleSortAllActor, subtitleSortAllEffect, subtitleSortAllLayer, subtitleSortAllText, subtitleSortAllTextStripped, subtitleSortAllTextLength, subtitleSortAllTextStrippedLength};
 	mounts.sort_buttons[1] = {subtitleSortSelectedStart, subtitleSortSelectedEnd, subtitleSortSelectedStyle, subtitleSortSelectedActor, subtitleSortSelectedEffect, subtitleSortSelectedLayer, subtitleSortSelectedText, subtitleSortSelectedTextStripped, subtitleSortSelectedTextLength, subtitleSortSelectedTextStrippedLength};
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Apply)] = editApply;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Discard)] = editDiscard;
-	mounts.panel = {
-		.body = editBody,
-		.start = editStart,
-		.end = editEnd,
-		.duration = editDuration,
-		.comment = editComment,
-		.style = editStyle,
-		.style_items = editStyleItems,
-		.style_edit = editStyleEdit,
-		.actor_combo = editActorCombo,
-		.actor_items = editActorItems,
-		.actor = editActor,
-		.effect_combo = editEffectCombo,
-		.effect_items = editEffectItems,
-		.effect = editEffect,
-		.layer = editLayer,
-		.margins = {editMargin0, editMargin1, editMargin2},
-		.char_count = editCharCount,
-		.button_images = {editImage0.Obj(), editImage1.Obj(), editImage2.Obj(), editImage3.Obj(), editImage4.Obj(), editImage5.Obj(), editImage6.Obj(), editImage7.Obj(), editImage8.Obj(), editImage9.Obj()},
-		.modes = {editModeAss, editModeExact, editModeFrame},
-		.show_original = editShowOriginal,
-		.original = editOriginal,
-		.original_row = editOriginalRow,
-		.table = editTable};
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Bold)] = editBold;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Italic)] = editItalic;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Underline)] = editUnderline;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Strikeout)] = editStrikeout;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Font)] = editFont;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::ColorPrimary)] = editColorPrimary;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::ColorSecondary)] = editColorSecondary;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::ColorOutline)] = editColorOutline;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::ColorShadow)] = editColorShadow;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::NextLine)] = editNextLine;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Revert)] = editRevert;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::Clear)] = editClear;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::ClearText)] = editClearText;
-	mounts.buttons[static_cast<std::size_t>(EditorAction::InsertOriginal)] = editInsertOriginal;
+	editor_panel->PopulateMounts(mounts);
 	return mounts;
 }
 
@@ -450,37 +321,12 @@ WorkspaceLayout::~WorkspaceLayout() {
 }
 
 vl::vint WorkspaceLayout::GetEditorMinimumHeight() const {
-	return std::max(EditorMinHeight + editor_extra_height, editorMount->GetBoundsComposition()->GetCachedMinSize().y);
-}
-
-void WorkspaceLayout::UpdateVideoToolsMinimum() {
-	if (updating_video_tools_minimum)
-		return;
-	updating_video_tools_minimum = true;
-	auto *bounds = videoVisualScroll->GetBoundsComposition();
-	auto const content = videoVisualRails->GetCachedMinSize();
-	auto const allocation = bounds->GetCachedBounds().GetSize();
-	auto const viewport = videoVisualScroll->GetViewSize();
-	if (viewport.y > 0)
-		videoVisualScroll->SetExtendToFullHeight(content.y <= viewport.y);
-	auto *scrollbar = videoVisualScroll->GetVerticalScroll();
-	auto chrome_width = viewport.x > 0 ? std::max(vl::vint{0}, allocation.x - viewport.x) : vl::vint{0};
-	auto const chrome_height = viewport.y > 0 ? std::max(vl::vint{0}, allocation.y - viewport.y) : vl::vint{0};
-	if (!scrollbar->GetVisible() || allocation.x <= 0 || viewport.x <= 0)
-		chrome_width += scrollbar->GetBoundsComposition()->GetCachedMinSize().x;
-	auto const button_height = std::max({videoVisualNone->GetBoundsComposition()->GetCachedMinSize().y,
-										 videoVisualMove->GetBoundsComposition()->GetCachedMinSize().y,
-										 videoVisualVectorLine->GetBoundsComposition()->GetCachedMinSize().y,
-										 videoVisualMeasureSegment->GetBoundsComposition()->GetCachedMinSize().y});
-	auto const minimum = Size(content.x + chrome_width, button_height + 2 * scrollbar->GetSmallMove() + chrome_height);
-	if (bounds->GetPreferredMinSize() != minimum)
-		bounds->SetPreferredMinSize(minimum);
-	updating_video_tools_minimum = false;
+	return std::max(EditorMinHeight + editor_extra_height, editor_panel->GetBoundsComposition()->GetCachedMinSize().y);
 }
 
 Size WorkspaceLayout::GetVideoMinimumSize() const {
-	auto const controls = videoContent->GetBoundsComposition()->GetCachedMinSize();
-	auto const secondary_height = secondaryDisplay->GetVisible() ? secondaryStrip->GetBoundsComposition()->GetCachedMinSize().y : vl::vint{0};
+	auto const controls = video_panel->GetBoundsComposition()->GetCachedMinSize();
+	auto const secondary_height = GetSecondaryMount()->GetVisible() ? video_panel->GetSecondaryStrip()->GetBoundsComposition()->GetCachedMinSize().y : vl::vint{0};
 	return Size(std::max(VideoMinWidth, controls.x), std::max(VideoMinHeight + secondary_height, controls.y));
 }
 
@@ -554,8 +400,8 @@ void WorkspaceLayout::SetEditorPreferredHeight(vl::vint height) {
 
 Size WorkspaceLayout::GetRequestedVideoPaneSize(Size viewport) const {
 	auto const minimum = GetVideoMinimumSize();
-	auto const pane = videoContent->GetBoundsComposition()->GetCachedBounds().GetSize();
-	auto const view = video_viewport->GetViewSize();
+	auto const pane = video_panel->GetBoundsComposition()->GetCachedBounds().GetSize();
+	auto const view = video_panel->GetViewport()->GetViewSize();
 	auto const padding = Size(pane.x - view.x, pane.y - view.y);
 	return Size(std::max(minimum.x, viewport.x + padding.x + 1),
 				std::max(minimum.y, viewport.y + padding.y + 1));

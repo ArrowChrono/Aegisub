@@ -47,6 +47,7 @@ class Hotkey;
 namespace aegisub::gacui {
 
 namespace generated {
+class CommandsBarView;
 class NumericSpinner;
 }
 
@@ -311,7 +312,7 @@ struct EditorStatusView {
 	vl::presentation::compositions::GuiTableComposition *table = nullptr;
 };
 
-// Optional workspace mounts; omitted mounts retain the standalone editor.
+// A host can supply its panel and workspace command controls. Standalone hosts mount the shared panel themselves.
 struct EditorMounts {
 	EditorPanelView panel;
 	EditorStatusView status_panel;
@@ -418,14 +419,20 @@ class EditorWindow {
 	vl::presentation::compositions::GuiTableComposition *workspace_table = nullptr;
 	std::array<vl::presentation::elements::GuiImageFrameElement *, 29> main_toolbar_images{};
 	void ApplyMainToolbarOptions(bool force_layout = true);
-	vl::presentation::compositions::GuiFlowComposition *command_buttons_row = nullptr;
-	vl::presentation::compositions::GuiCellComposition *command_buttons_cell = nullptr;
-	std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> command_buttons;
-	std::vector<std::pair<std::string, std::string>> command_buttons_signature;
+	generated::CommandsBarView *commands_bar = nullptr;
+	std::uint64_t command_buttons_generation = 0;
+	struct CommandButtonSpec {
+		std::string command;
+		std::string caption;
+		std::string help;
+		bool operator==(CommandButtonSpec const&) const = default;
+	};
+	std::vector<CommandButtonSpec> command_buttons_signature;
 	std::vector<std::string> command_buttons_warning_entries;
 	bool command_buttons_catalog_dirty = true;
 	bool command_buttons_rebuild_queued = false;
 	void RefreshCommandButtons();
+	void ReplaceCommandButtons();
 	void UpdateEditorHeightRequest();
 	void ApplyCommandButtonState();
 	std::unique_ptr<PasteOverDialog> paste_over_dialog;
@@ -971,8 +978,8 @@ class EditorWindow {
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetBodyCalltipContent() const;
 	bool ReplaceBodySelection(std::string const& text);
 	[[nodiscard]] auto const& GetMainToolbarButtons() const { return main_toolbar_buttons; }
-	[[nodiscard]] auto const& GetCommandButtons() const { return command_buttons; }
-	[[nodiscard]] auto *GetCommandButtonsRow() const { return command_buttons_row; }
+	[[nodiscard]] std::vector<std::pair<std::string, vl::presentation::controls::GuiButton *>> GetCommandButtons() const;
+	[[nodiscard]] vl::presentation::compositions::GuiFlowComposition *GetCommandButtonsRow() const;
 	[[nodiscard]] vl::presentation::controls::GuiButton *GetButton(EditorAction action) const {
 		return buttons.at(static_cast<std::size_t>(action));
 	}

@@ -26,6 +26,7 @@ class NotificationSink;
 
 namespace aegisub::gacui {
 class ColorPickerDialog;
+class KeyboardShortcuts;
 namespace generated {
 class ColorSwatchButton;
 }
@@ -37,6 +38,7 @@ class StyleEditorDialog {
 	vl::presentation::compositions::GuiBoundsComposition *preview_bounds = nullptr;
 	std::map<std::string, vl::presentation::controls::GuiControl *, std::less<>> controls;
 	EventConnections connections;
+	std::unique_ptr<KeyboardShortcuts> keyboard;
 	std::unique_ptr<ColorPickerDialog> color_dialog;
 	std::array<generated::ColorSwatchButton *, 5> color_swatches{};
 	std::unique_ptr<AssFile> preview_file;

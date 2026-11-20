@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubCommandsBar</Text>
+      <Text name="CppResource">AegisubCommandsBarResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="CommandsBar">
+    <Script name="CommandBarItemModel">
+      <Workflow><![CDATA[
+        module commandbar;
+        using system::*;
+
+        namespace aegisub
+        {
+          namespace gacui
+          {
+            namespace generated
+            {
+              class CommandBarItem
+              {
+                var commandId : string = "";
+                var captionText : string = "";
+                var helpText : string = "";
+                func GetCommand() : string { return commandId; }
+                func GetCaption() : string { return captionText; }
+                func GetHelp() : string { return helpText; }
+                func GetSeparator() : bool { return commandId == ""; }
+                prop Command : string {GetCommand}
+                prop Caption : string {GetCaption}
+                prop Help : string {GetHelp}
+                prop Separator : bool {GetSeparator}
+                prop Enabled : bool = false {}
+                prop Selected : bool = false {}
+                var action : (func() : void) = func() : void {};
+
+                new(command : string, caption : string, help : string, execute : (func() : void))
+                {
+                  commandId = command;
+                  captionText = caption;
+                  helpText = help;
+                  action = execute;
+                }
+
+                func Execute() : void
+                {
+                  if (Enabled and not Separator) { action(); }
+                }
+              }
+            }
+          }
+        }
+      ]]></Workflow>
+    </Script>
+    <Instance name="CommandBarItemTemplateResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::CommandBarItemTemplate">
+        <ref.Parameter Name="Item" Class="aegisub::gacui::generated::CommandBarItem" />
+        <ref.Members><![CDATA[
+          func GetCommandButton() : GuiToolstripButton* { return commandButton; }
+        ]]></ref.Members>
+        <ControlTemplate MinSizeLimitation="LimitToElementAndChildren">
+          <ToolstripButton ref.Name="commandButton" Text-eval="Item.Caption"
+                           Enabled-bind="Item.Enabled" Selected-bind="Item.Selected" AutoSelection="false"
+                           IgnoreChildControlMouseEvents="false" TooltipWidth="300" ev.Clicked-eval="Item.Execute();">
+            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28" />
+            <Label Text-eval="Item.Caption">
+              <att.BoundsComposition-set AlignmentToParent="left:3 top:0 right:3 bottom:0" TransparentToMouse="true" />
+            </Label>
+            <att.TooltipControl>
+              <Label ControlTemplate="aegisub::gacui::generated::WrappingLabelTemplate" Text-eval="Item.Help" />
+            </att.TooltipControl>
+          </ToolstripButton>
+        </ControlTemplate>
+      </Instance>
+    </Instance>
+    <Instance name="CommandBarSeparatorTemplateResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::CommandBarSeparatorTemplate">
+        <ControlTemplate MinSizeLimitation="LimitToElementAndChildren">
+          <Label Text="│">
+            <att.BoundsComposition-set PreferredMinSize="x:8 y:28" />
+          </Label>
+        </ControlTemplate>
+      </Instance>
+    </Instance>
+    <Instance name="CommandsBarViewResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::CommandsBarView">
+        <ref.Members><![CDATA[
+          var items : observe CommandBarItem^[] = {};
+          func AppendItem(item : CommandBarItem^) : void { items.Add(item); }
+          func ClearItems() : void { items.Clear(); }
+          func GetItemCount() : int { return items.Count; }
+          func GetItem(index : int) : CommandBarItem^ { return items[index]; }
+          func GetFlow() : GuiRepeatFlowComposition* { return flow; }
+
+          func CreateItemTemplate(value : object) : GuiTemplate*
+          {
+            var item = cast CommandBarItem^ value;
+            if (item.Separator) { return new CommandBarSeparatorTemplate*(); }
+            return new CommandBarItemTemplate*(item);
+          }
+        ]]></ref.Members>
+        <ControlTemplate ref.Name="self" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+          <RepeatFlow ref.Name="flow" AlignmentToParent="left:0 top:2 right:0 bottom:2" MinSizeLimitation="LimitToElementAndChildren" RowPadding="2" ColumnPadding="2">
+            <att.ItemTemplate-eval>self.CreateItemTemplate</att.ItemTemplate-eval>
+            <att.ItemSource-eval>self.items</att.ItemSource-eval>
+          </RepeatFlow>
+        </ControlTemplate>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

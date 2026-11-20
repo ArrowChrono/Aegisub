@@ -7,6 +7,7 @@
 #include "AegisubIntegerSpinner.h"
 #include "numeric_spinner.h"
 #include "font_family_input.h"
+#include "keyboard_shortcuts.h"
 #include "../../font_family_catalog_cache.h"
 #include "../../font_variant_policy.h"
 #include "../../gdi_font_resolver.h"
@@ -29,13 +30,10 @@ class PickerWindow final : public generated::FontPickerWindow {
 		auto *native = GetNativeWindow();
 		if (!native)
 			return;
-		auto target = native->Convert(client_size);
-		auto const rounded = native->Convert(target);
-		if (rounded.x < client_size.x)
-			++target.x.value;
-		if (rounded.y < client_size.y)
-			++target.y.value;
-		if (native->GetClientSize() != target)
+		auto const current = native->GetClientSize();
+		auto const minimum = native->Convert(client_size);
+		auto const target = NativeSize(std::max(current.x, minimum.x), std::max(current.y, minimum.y));
+		if (current != target)
 			native->SetClientSize(target);
 	}
 	void UpdateClientSizeAfterRendering(Size, Size client_size) override { FitClientSize(client_size); }
@@ -200,9 +198,8 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 			return;
 		selection.face_name = ToNarrow(face->GetText());
 		selection.selected_family_id.reset();
-		family_combo->SetSelectedIndex(-1);
-		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { MatchFamilies(); });
 		SyncControls(false);
+		MatchFamilies();
 		QueuePreview();
 	});
 	connections.Listen(face->GetFocusableComposition()->GetEventReceiver()->lostFocus, [this](GuiGraphicsComposition *, GuiEventArgs&) {
@@ -285,11 +282,12 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 		if (!writer->Submit())
 			throw std::runtime_error(_("Clipboard write failed"));
 	});
-	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
-		if (args.ctrl || args.shift || args.alt || args.osSuper)
-			return;
-		if (args.code == VKEY::KEY_ESCAPE) {
-			args.handled = true;
+	keyboard = std::make_unique<KeyboardShortcuts>(*window, [this](NativeWindowKeyInfo const& key) {
+		if (key.ctrl || key.alt || key.shift || key.osSuper || (key.code != VKEY::KEY_ESCAPE && key.code != VKEY::KEY_RETURN))
+			return false;
+		if (!open || closing || key.autoRepeatKeyDown)
+			return true;
+		if (key.code == VKEY::KEY_ESCAPE) {
 			if (family_combo->GetSubMenuOpening())
 				family_combo->SetSubMenuOpening(false);
 			else if (variant_combo->GetSubMenuOpening())
@@ -297,8 +295,7 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 			else
 				Cancel();
 		}
-		else if (args.code == VKEY::KEY_RETURN) {
-			args.handled = true;
+		else {
 			if (family_combo->GetSubMenuOpening()) {
 				CommitFamilyChoice(families->GetSelectedItemIndex());
 				family_combo->SetSubMenuOpening(false);
@@ -310,6 +307,7 @@ FontPickerDialog::FontPickerDialog(FontFaceDialogSelection initial, FontFamilySe
 			else
 				Accept();
 		}
+		return true;
 	});
 	window->GetBoundsComposition()->ForceCalculateSizeImmediately();
 	static_cast<PickerWindow *>(window.get())->FitClientSize(window->GetBoundsComposition()->GetCachedMinSize());

@@ -8,9 +8,16 @@ function VideoToolbar-Contained($Outer,$Inner) {
 
 function VideoToolbar-SizeReady($State,[int]$Size) {
     if($State.toolbar.size -ne $Size) {return $false}
-    $icons=@($State.video_toolbar.groups.icons | Where-Object {$_.geometry.visible})
+    $toolbar=$State.video_toolbar
+    $scroll=$toolbar.scroll
+    if(!$scroll -or !$scroll.viewport.visible -or !$scroll.content.visible) {return $false}
+    $icons=@($toolbar.groups.icons | Where-Object {$_.geometry.visible})
     if(!$icons.Count) {return $false}
     foreach($icon in $icons) {
+        $bounds=$icon.geometry.bounds
+        if(($bounds.x2-$bounds.x1) -ne ($Size+8) -or ($bounds.y2-$bounds.y1) -ne ($Size+8)) {return $false}
+        if($icon.in_shared_rail -and (!(VideoToolbar-Contained $scroll.content.bounds $bounds) -or
+            $bounds.x1 -lt $scroll.viewport.bounds.x1 -or $bounds.x2 -gt $scroll.viewport.bounds.x2)) {return $false}
         if($Size -eq 0) {
             if($icon.image.visible) {return $false}
         } elseif(!$icon.image.visible -or ($icon.image.bounds.x2-$icon.image.bounds.x1) -ne $Size -or ($icon.image.bounds.y2-$icon.image.bounds.y1) -ne $Size) {return $false}
@@ -38,7 +45,9 @@ function VideoToolbar-AssertOperable($icon,[int]$Size,[string]$Name) {
     }
 }
 
-function VideoToolbar-Wheel($State,[string]$Direction) {
+function VideoToolbar-Wheel([string]$Direction) {
+    $target=Resolve-Target 'videoToolbarRailViewport'
+    $State=$target.state
     $before=$State.video_toolbar.scroll
     $hostIdentity=$before.native_host
     $display=$State.video_toolbar.display | ConvertTo-Json -Depth 8 -Compress
@@ -46,7 +55,6 @@ function VideoToolbar-Wheel($State,[string]$Direction) {
     $zoom=$State.video_toolbar.zoom
     if(!$State.video_toolbar.image_scroll -or $null -eq $zoom) {throw 'Native rail wheel requires actual video image scroll and zoom observations.'}
     $transportGeometry=$State.video_toolbar.groups[0].icons.geometry | ConvertTo-Json -Depth 8 -Compress
-    $target=Resolve-Target 'videoToolbarRailViewport'
     $null=Request 'IO' $target.id "!MouseMove:$($target.target.center[0]),$($target.target.center[1])"
     $null=Request 'IO' $target.id "!MouseWheel${Direction}:1"
     $next=Wait-State {
@@ -64,6 +72,14 @@ function VideoToolbar-Wheel($State,[string]$Direction) {
 }
 
 function VideoToolbar-Reach($State,[int]$Size,[string]$Only='') {
+    $tool=$State.video_toolbar.tool
+    $mode=$State.video_toolbar.measure_mode
+    $hostId=$State.video_toolbar.scroll.native_host
+    $State=Wait-State {
+        param($s)
+        $s.video_toolbar.tool -eq $tool -and $s.video_toolbar.measure_mode -eq $mode -and
+            $s.video_toolbar.scroll.native_host -ceq $hostId -and (VideoToolbar-SizeReady $s $Size)
+    }
     if(!$State.video_toolbar.scroll) {throw 'Actual main toolbar parent chain has no shared GuiScrollContainer.'}
     if(!(VideoToolbar-Contained $State.video_toolbar.scroll.native_client $State.video_toolbar.scroll.native_bounds)) {throw 'Actual shared rail viewport escaped its native client.'}
     $seen=@{}; $evidence=@(); $wheels=@()
@@ -90,7 +106,7 @@ function VideoToolbar-Reach($State,[int]$Size,[string]$Only='') {
         if($step -eq 40) {throw 'Shared rail reachability exceeded the predeclared 40 native wheel operations.'}
         $viewport=$State.video_toolbar.scroll.viewport.bounds
         $direction=if(@($remaining | Where-Object {$_.geometry.bounds.y1 -lt $viewport.y1}).Count) {'Up'} else {'Down'}
-        $State=VideoToolbar-Wheel $State $direction
+        $State=VideoToolbar-Wheel $direction
         $wheels+=@{direction=$direction;position=@($State.video_toolbar.scroll.position)}
     }
 }
@@ -129,8 +145,8 @@ function VideoToolbar-Assert($State,[int]$Size,[string]$VisibleGroup='') {
 
 function VideoToolbar-Case([string]$Id,$State,[int]$Size,[string]$VisibleGroup='') {
     if($Id -cnotmatch '^VideoToolbar[A-Za-z0-9]+$' -or $Id -cin $result.case_ids) {throw 'Video toolbar cases must be unique and report safe.'}
-    VideoToolbar-Assert $State $Size $VisibleGroup
     $State=VideoToolbar-Reach $State $Size
+    VideoToolbar-Assert $State $Size $VisibleGroup
     $result.case_ids += $Id
     $result.case_count=$result.case_ids.Count
     Preferences-Evidence $Id $State
@@ -166,7 +182,11 @@ function Run-VideoToolbar {
             $session.ResizeCommandsBarOwner([int]$narrowSize[0],[int]$narrowSize[1],[string]$s.targets.body.window_title)
             $s=Wait-State {param($s) $s.logical_client_size[0] -eq $narrowSize[0] -and $s.logical_client_size[1] -eq $narrowSize[1] -and $s.video_toolbar.drawn -and $s.grid.column_layout_publications -gt $resizeBaseline.grid.column_layout_publications}
             Toolbar-ResizeUnchanged $s $resizeOwner $resizeBaseline $null
-            $result.resize_checks+=@{size=$size;requested=$narrowSize;logical=@($s.logical_client_size);native=@($s.native_client_size);restore_requested=$restoreSize}
+            $rail=Resolve-Target 'videoToolbarRailViewport'
+            $native=$session.CommandsBarOwnerClient([string]$rail.target.window_title)
+            if(($rail.state.native_client_size -join ',') -cne "$($native[2]),$($native[3])" -or
+                ($rail.state.logical_client_size -join ',') -cne ($narrowSize -join ',')) {throw 'Narrow video rail Controls and owned native client have different allocations.'}
+            $result.resize_checks+=@{size=$size;requested=$narrowSize;logical=@($s.logical_client_size);native=@($s.native_client_size);restore_requested=$restoreSize;window_id=$rail.id;hwnd=$native[0];actual_os_dpi=$native[1]}
         }
         VideoToolbar-Case ('VideoToolbarLive'+$size+'AllSixResources') $s $size 'visual'
         VideoToolbar-ClickIcon 'visual' 10; $s=Wait-State {param($s) @($s.video_toolbar.groups[4].icons | Where-Object {$_.geometry.visible}).Count -eq 9}
@@ -183,6 +203,12 @@ function Run-VideoToolbar {
             $s=Wait-State {param($s) $s.logical_client_size[0] -eq $restoreSize[0] -and $s.logical_client_size[1] -eq $restoreSize[1] -and $s.video_toolbar.drawn -and $s.grid.column_layout_publications -gt $narrowBaseline.grid.column_layout_publications}
             Toolbar-ResizeUnchanged $s $narrowOwner $narrowBaseline $null
             $s=VideoToolbar-Reach $s $size
+            $rail=Resolve-Target 'videoToolbarRailViewport'
+            $native=$session.CommandsBarOwnerClient([string]$rail.target.window_title)
+            $narrow=$result.resize_checks[-1]
+            if($rail.id -cne $narrow.window_id -or $native[0] -ne $narrow.hwnd -or $native[1] -ne $narrow.actual_os_dpi -or
+                ($rail.state.native_client_size -join ',') -cne "$($native[2]),$($native[3])" -or
+                ($rail.state.logical_client_size -join ',') -cne ($restoreSize -join ',')) {throw 'Restored video rail Controls and native owner no longer match.'}
             $result.resize_checks[-1].restore_logical=@($s.logical_client_size)
             $result.resize_checks[-1].restore_native=@($s.native_client_size)
             $result.resize_checks[-1].restore_reachability=@($s.video_toolbar.reachability)

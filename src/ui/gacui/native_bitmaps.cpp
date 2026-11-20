@@ -1,6 +1,8 @@
 #include "native_bitmaps.h"
 #include "options.h"
 
+#include <AegisubToolbarIcon.h>
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -51,6 +53,21 @@ vl::Ptr<INativeImage> DecodeFrame(NativeBitmapFrames const& frames, vl::vint dev
 void SetBitmapImage(vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames, vl::vint logical_width) {
 	auto const device_width = std::max<vl::vint>(1, static_cast<vl::vint>(logical_width * static_cast<double>(::GetDpiForSystem()) / 96.0));
 	image.SetImage(DecodeFrame(frames, device_width));
+}
+
+void SetToolbarIconTemplate(vl::presentation::controls::GuiButton& button, bool selected_as_pressed) {
+	auto const theme = button.GetControlThemeName();
+	button.SetControlTemplate([theme, selected_as_pressed](vl::reflection::description::Value const& value) -> vl::presentation::templates::GuiControlTemplate * {
+		auto *style = vl::presentation::theme::GetCurrentTheme()->CreateStyle(theme)(value);
+		auto *button_style = dynamic_cast<vl::presentation::templates::GuiButtonTemplate *>(style);
+		if (!button_style) {
+			vl::presentation::compositions::SafeDeleteComposition(style);
+			throw vl::Error(L"Toolbar icons require a button theme.");
+		}
+		auto *layout = new generated::ToolbarIconButtonTemplate;
+		layout->InstallTheme(button_style, selected_as_pressed);
+		return layout;
+	});
 }
 
 vl::vint ToolbarIconSize() {

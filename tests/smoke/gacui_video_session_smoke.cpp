@@ -862,7 +862,7 @@ class SessionSmoke {
 		owner.SetClientSize(Size(480, 320));
 		owner.ShowDeactivated();
 		int applied = 0;
-		aegisub::gacui::PreferencesDialog preferences([&] { ++applied; });
+		aegisub::gacui::PreferencesDialog preferences(false, [&] { ++applied; });
 		auto *host = preferences.GetWindow();
 		aegisub::gacui::smoke::OwnedKeyIo input(*host);
 		std::ofstream actions("secondary-preferences-native.tsv");
@@ -1839,6 +1839,83 @@ class SessionSmoke {
 
 #endif
 
+	void TinyVisualRail(aegisub::gacui::VideoWindow& video, vl::presentation::controls::GuiWindow& window, aegisub::gacui::smoke::OwnedKeyIo& io) {
+		using namespace vl::presentation;
+		using namespace vl::presentation::controls;
+		auto const& panel = video.DebugPanelView();
+		auto *first = panel.visual_tools[0];
+		auto *parent = first->GetParent();
+		for (; parent && !dynamic_cast<GuiScrollContainer *>(parent); parent = parent->GetParent()) {}
+		auto *rail = dynamic_cast<GuiScrollContainer *>(parent);
+		Require(rail && rail->GetRelatedControlHost() == &window && !panel.visual_vector_toolbar->GetVisible() && !panel.visual_measure_toolbar->GetVisible(),
+				"Tiny rail check did not start in the native single-column video toolbar");
+		auto const original_client = window.GetClientSize();
+		auto *option = OPT_SET("App/Toolbar Icon Size");
+		auto const original_size = option->GetInt();
+		auto restore = agi::make_scope_exit([&] {
+			window.SetClientSize(original_client);
+			option->SetInt(original_size);
+		});
+		option->SetInt(8);
+		auto settle = [&] {
+			window.ForceCalculateSizeImmediately();
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(window);
+			window.ForceCalculateSizeImmediately();
+		};
+		settle();
+		auto *vertical = rail->GetVerticalScroll();
+		auto *horizontal = rail->GetHorizontalScroll();
+		auto const width = [&] { return rail->GetBoundsComposition()->GetGlobalBounds().Width(); };
+		auto const tall_width = width();
+		auto const tall_display_left = panel.display->GetBoundsComposition()->GetGlobalBounds().x1;
+		Require(!vertical->GetVisible() && first->GetBoundsComposition()->GetGlobalBounds().Width() == 16,
+				"The tall client did not fit the requested eight-DIP single rail without scrolling");
+		window.SetClientSize(Size(original_client.x, 196));
+		settle();
+		auto const client = window.GetClientSize();
+		auto const viewport = rail->TypedControlTemplateObject(true)->GetContainerComposition()->GetGlobalBounds();
+		auto const view = rail->GetViewSize();
+		auto const button = first->GetBoundsComposition()->GetGlobalBounds();
+		auto const short_display_left = panel.display->GetBoundsComposition()->GetGlobalBounds().x1;
+		auto const hwnd = windows::GetWindowsForm(window.GetNativeWindow())->GetWindowHandle();
+		std::ofstream geometry("video-session-tiny-rail.tsv");
+		geometry << "actual_os_dpi\tclient_width\tclient_height\ttall_width\tshort_width\tview_width\tview_height\tvertical\thorizontal\ttall_display_x\tshort_display_x\n"
+				 << GetDpiForWindow(hwnd) << '\t' << client.x << '\t' << client.y << '\t' << tall_width << '\t' << width() << '\t' << view.x << '\t' << view.y
+				 << '\t' << vertical->GetVisible() << '\t' << horizontal->GetVisible() << '\t' << tall_display_left << '\t' << short_display_left << '\n' << std::flush;
+		Require(client.y < original_client.y && vertical->GetVisible() && vertical->GetTotalSize() > vertical->GetPageSize(),
+				"The short native client did not activate vertical scrolling in the tiny rail");
+		Require(view.x == viewport.Width() && button.Width() == 16 && button.x1 >= viewport.x1 && button.x2 <= viewport.x2 &&
+					button.y1 >= viewport.y1 && button.y2 <= viewport.y2 && !horizontal->GetVisible(),
+				"Vertical scrolling clipped the eight-DIP rail or introduced horizontal overflow");
+		Require(width() == tall_width && short_display_left == tall_display_left,
+				"Activating the vertical scrollbar changed the reserved rail width or shifted the video canvas");
+		for (compositions::GuiGraphicsComposition *ancestor = rail->GetBoundsComposition(); ancestor; ancestor = ancestor->GetParent()) {
+			auto const area = ancestor->GetGlobalBounds();
+			auto const margin = ancestor->GetInternalMargin();
+			Require(ancestor->GetEventuallyVisible() && viewport.x1 >= area.x1 + margin.left && viewport.y1 >= area.y1 + margin.top &&
+						viewport.x2 <= area.x2 - margin.right && viewport.y2 <= area.y2 - margin.bottom,
+					"The tiny rail viewport was clipped by an ancestor");
+		}
+		auto *native = window.GetNativeWindow();
+		auto const device_client = native->GetClientSize();
+		auto const top_left = native->Convert(viewport.LeftTop());
+		auto const bottom_right = native->Convert(viewport.RightBottom());
+		Require(top_left.x.value >= 0 && top_left.y.value >= 0 && bottom_right.x.value <= device_client.x.value && bottom_right.y.value <= device_client.y.value,
+				"The tiny rail viewport escaped its actual native client");
+		auto const before = rail->GetViewPosition();
+		io.Run(vl::WString(L"!MouseMove:") + vl::itow((viewport.x1 + viewport.x2) / 2) + L"," + vl::itow((viewport.y1 + viewport.y2) / 2));
+		io.Run(L"!MouseWheelDown:1");
+		settle();
+		auto const after = rail->GetViewPosition();
+		geometry << "wheel_position\t" << before.x << ',' << before.y << '\t' << after.x << ',' << after.y << '\n' << std::flush;
+		Require(geometry && after.x == before.x && after.y > before.y, "Owned wheel input did not scroll the tiny rail vertically");
+		window.SetClientSize(original_client);
+		settle();
+		Require(!vertical->GetVisible() && rail->GetViewPosition() == Point(0, 0) && width() == tall_width &&
+					panel.display->GetBoundsComposition()->GetGlobalBounds().x1 == tall_display_left,
+				"Restoring the tall client changed the rail allocation or kept a scroll offset");
+	}
+
 	void WindowControlsRealMedia() {
 		using namespace vl::presentation;
 		using namespace vl::presentation::controls;
@@ -1894,6 +1971,8 @@ class SessionSmoke {
 		queue.Until([&] { return video.Snapshot().displayed_frame == 0; });
 		Require(dialogs->requests == 1 && video.Snapshot().selected_provider == "FFmpegSource" && !video.GetButton(VideoAction::Previous)->GetEnabled() && video.GetButton(VideoAction::Next)->GetEnabled() && video.GetSeekBar()->GetEnabled(), "Opening through the actual video controls lost provider selection or enabled state");
 		aegisub::gacui::smoke::OwnedKeyIo io(window);
+		aegisub::gacui::smoke::FlushOwnedWindowTasks(window);
+		window.ForceCalculateSizeImmediately();
 		auto *seek = video.GetSeekBar();
 		auto track = seek->GetBoundsComposition()->GetGlobalBounds();
 		auto mouse = [&](wchar_t const *action, vl::vint x, vl::vint y) {
@@ -1904,7 +1983,11 @@ class SessionSmoke {
 		auto require_frame = [&](int frame, std::array<int, 3> rgb) {
 			Require(video.Snapshot().requested_frame == frame, "Native seek input did not request the expected frame");
 			queue.Until([&] { return video.Snapshot().displayed_frame == frame; });
+			aegisub::gacui::smoke::FlushOwnedWindowTasks(window);
+			window.ForceCalculateSizeImmediately();
 			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+			if (error)
+				std::rethrow_exception(error);
 			auto surface = video.DebugSurfaceSnapshot();
 			auto pixels = video.CaptureRgba();
 			Require(surface.width > 0 && surface.height > 0 && surface.drawn_frame_number == frame &&
@@ -1952,6 +2035,7 @@ class SessionSmoke {
 		mouse(L"!MouseMove:", track.x2 - 2, middle_y);
 		mouse(L"!LeftUp:", track.x2 - 2, middle_y);
 		require_frame(2, {0, 0, 255});
+		TinyVisualRail(video, window, io);
 		click(VideoAction::Close);
 		Require(!video.Snapshot().loaded && !video.GetSeekBar()->GetEnabled() && !video.GetButton(VideoAction::Close)->GetEnabled(), "Closing through the controls retained an active media session");
 		if (error)

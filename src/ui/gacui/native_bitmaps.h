@@ -12,6 +12,7 @@ struct NativeBitmapFrames {
 	std::size_t length[5];
 };
 
+void SetToolbarIconTemplate(vl::presentation::controls::GuiButton& button, bool selected_as_pressed = false);
 [[nodiscard]] vl::vint ToolbarIconSize();
 void ApplyToolbarBitmap(vl::presentation::controls::GuiControl& button, vl::presentation::elements::GuiImageFrameElement& image, NativeBitmapFrames const& frames);
 

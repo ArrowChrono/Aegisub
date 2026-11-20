@@ -482,6 +482,10 @@ try {
   $null=Request 'Controls'
   Assert-Events $s $events
   Case 'CommandBarMacroValidatesSelectionBeforeOpeningAutomationMenu' $s
+  if ($s.macro_button.help -cne 'Select two rows with active comment' -or $s.no_help_macro_tooltip -cne 'automation/lua/native/Native noop') {
+    throw "Unexpected Commands Bar macro tooltips. Help: '$($s.macro_button.help)'. Fallback: '$($s.no_help_macro_tooltip)'."
+  }
+  Case 'CommandBarMacroTooltipsUseDescriptionOrCommandId' $s
  }
  $s=Refresh-AutomationMenu
  $s=Wait-State {param($s) ($s.selection -join ',') -ceq '0,1' -and $s.active -eq 1 -and @($s.macros|Where-Object name -ceq 'Native success')[0].enabled -and @($s.macros|Where-Object name -ceq 'Native success')[0].checked}

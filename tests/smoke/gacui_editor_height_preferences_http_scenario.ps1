@@ -81,11 +81,13 @@ function Run-EditorHeight {
     if ($s.generation -ne $generation -or $s.fields.editor_height.text -cne '777' -or !$s.fields.apply_enabled -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $beforeRestore) { throw 'Restore No changed pending height, generation or configuration.' }
     EditorHeight-Unchanged $s $snapshot; EditorHeight-Options $s 371
     EditorHeight-Case 'EditorHeightRestoreNoPreservesPendingAndAppliedState' $s
-    $scope = Without-LiveOptions $beforeRestore
+    $scope = Without-LiveOptions $beforeRestore -EditorPalette
     Click 'restore'; $null = Wait-State { param($s) $s.confirm }; Click 'confirmYes'
     $s = Wait-State { param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation + 1) -and !$s.fields.apply_enabled -and $s.fields.editor_height.text -ceq '-1' }
     EditorHeight-Options $s -1; EditorHeight-Unchanged $s $snapshot
-    if ((Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json'))) -cne $scope) { throw 'Restore changed configuration outside supported editable options.' }
+    $restored = Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -EditorPalette
+    $changes = Preferences-ConfigDiff $scope $restored
+    if ($changes.Count) { throw ('Restore changed configuration outside supported editable options: ' + ($changes.path -join ', ')) }
     $s = Ensure-Target 'editorPreferredHeight'; $s = Capture-Layout $s
     EditorHeight-Case 'EditorHeightRestoreYesImmediatelyPersistsAndReopensClean' $s
     Click 'cancel'; $s = Wait-State { param($s) !$s.open -and $s.owner_enabled }

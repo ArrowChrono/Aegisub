@@ -5440,7 +5440,7 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 		};
 		denied();
 		frame.presented = true;
-		editor->RefreshVideoCommandState();
+		editor->RefreshVideoState();
 		for (auto const *name : {"edit/line/split/before", "edit/line/split/after"})
 			Require(editor->QueryCommand(name).enabled && editor->GetCommandButton(name)->GetEnabled(),
 					"A drawn frame did not recover the mounted frame split commands");
@@ -5448,8 +5448,10 @@ Dialogue: Marked=0,0:00:01.23,0:00:04.56,Default,,0011,0022,0033,,Legacy 字幕
 				"A presented frame was rejected by the frame split consumer");
 		Click(EditorAction::Undo);
 		frame.presented = false;
-		editor->RefreshVideoCommandState();
+		editor->RefreshVideoState();
 		denied();
+		for (auto const *name : {"edit/line/split/before", "edit/line/split/after"})
+			Require(!editor->GetCommandButton(name)->GetEnabled(), "An unpresented frame left the mounted split commands enabled");
 		Pass("EditorFrameSplitRequiresPresentedFrameBeforeMutation");
 	}
 

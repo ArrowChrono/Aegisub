@@ -99,6 +99,8 @@ struct VideoPanelView {
 	vl::presentation::controls::GuiComboBoxListControl *tracks = nullptr;
 	vl::presentation::controls::GuiTextList *track_items = nullptr;
 	vl::presentation::controls::GuiLabel *status = nullptr, *activity = nullptr, *transport_status = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *providers = nullptr;
+	vl::presentation::controls::GuiTextList *provider_items = nullptr;
 };
 
 // The window owns controls; this adapter owns the session and graphics resources.

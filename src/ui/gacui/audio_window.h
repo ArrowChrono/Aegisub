@@ -75,6 +75,8 @@ struct AudioPanelView {
 	vl::presentation::compositions::GuiTableComposition *table = nullptr;
 	vl::presentation::compositions::GuiCellComposition *track_row = nullptr;
 	vl::presentation::compositions::GuiCellComposition *activity_row = nullptr;
+	vl::presentation::controls::GuiComboBoxListControl *providers = nullptr;
+	vl::presentation::controls::GuiTextList *provider_items = nullptr;
 };
 
 enum class AudioPlaybackSection { Before,
@@ -86,9 +88,7 @@ enum class AudioPlaybackSection { Before,
 // shutting down AppRuntime; the session never uses the UI thread for playback.
 class AudioWindow {
 	vl::presentation::controls::GuiWindow *window;
-	vl::presentation::controls::GuiControl& container;
 	bool compact_layout;
-	bool xml_panel;
 	std::shared_ptr<agi::FileDialogService> files;
 	std::function<void(std::exception_ptr)> report_error;
 	std::unique_ptr<AudioSession> session;

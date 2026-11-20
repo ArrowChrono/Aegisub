@@ -16,15 +16,19 @@
           prop IconInset : Margin = {left:4 top:4 right:4 bottom:4} {}
 
           @cpp:Private
-          var theme : GuiToolstripButtonTemplate* = null;
+          var theme : GuiButtonTemplate* = null;
+
+          @cpp:Private
+          var selectedAsPressed : bool = false;
 
           @cpp:Private
           func SyncTheme() : void
           {
             if (theme is not null)
             {
-              theme.Selected = self.Selected;
-              theme.State = self.Selected ? ButtonState::Pressed : self.State;
+              var selectable = theme as GuiSelectableButtonTemplate*;
+              if (selectable is not null) { selectable.Selected = self.Selected; }
+              theme.State = selectedAsPressed and self.Selected ? ButtonState::Pressed : self.State;
               theme.VisuallyEnabled = self.VisuallyEnabled;
               theme.Font = self.Font;
               theme.Focused = self.Focused;
@@ -33,9 +37,10 @@
             }
           }
 
-          func InstallTheme(value : GuiToolstripButtonTemplate*) : void
+          func InstallTheme(value : GuiButtonTemplate*, pressed : bool) : void
           {
             theme = value;
+            selectedAsPressed = pressed;
             theme.AlignmentToParent = {left:0 top:0 right:0 bottom:0};
             theme.TransparentToMouse = true;
             themeSite.AddChild(theme);
@@ -43,9 +48,9 @@
             SyncTheme();
           }
         ]]></ref.Members>
-        <ToolstripButtonTemplate ref.Name="self" ContainerComposition-ref="content" MinSizeLimitation="LimitToElementAndChildren" TransparentToMouse="true">
+        <ToolstripButtonTemplate ref.Name="self" ContainerComposition-ref="content" MinSizeLimitation="NoLimit" TransparentToMouse="true">
           <Bounds ref.Name="themeSite" AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true" />
-          <Bounds ref.Name="content" AlignmentToParent-bind="self.IconInset" MinSizeLimitation="LimitToElementAndChildren" TransparentToMouse="true" />
+          <Bounds ref.Name="content" AlignmentToParent-bind="self.IconInset" TransparentToMouse="true" />
           <ev.SelectedChanged-eval>self.SyncTheme();</ev.SelectedChanged-eval>
           <ev.StateChanged-eval>self.SyncTheme();</ev.StateChanged-eval>
           <ev.VisuallyEnabledChanged-eval>self.SyncTheme();</ev.VisuallyEnabledChanged-eval>
@@ -54,6 +59,17 @@
           <ev.TextChanged-eval>self.SyncTheme();</ev.TextChanged-eval>
           <ev.ContextChanged-eval>self.SyncTheme();</ev.ContextChanged-eval>
         </ToolstripButtonTemplate>
+      </Instance>
+    </Instance>
+    <Instance name="ToolbarIconResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::ToolbarIcon">
+        <ref.Members><![CDATA[
+          prop Enabled : bool = true {}
+          func GetImageElement() : GuiImageFrameElement^ { return icon; }
+        ]]></ref.Members>
+        <ControlTemplate ref.Name="self" AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true">
+          <ImageFrame ref.Name="icon" Stretch="true" Enabled-bind="self.Enabled" />
+        </ControlTemplate>
       </Instance>
     </Instance>
   </Folder>

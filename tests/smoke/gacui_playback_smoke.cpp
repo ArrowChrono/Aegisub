@@ -1308,6 +1308,9 @@ void PlaybackSmoke::DetachedVideoLifecycle() {
 		Require(main_scroll && main_scroll == vector_scroll && main_scroll == measure_scroll,
 				"Detached tool columns do not share one standard rail scroll owner");
 		auto const rail_outer = contained("rail-scroll", main_scroll);
+		if (mode == VideoVisualTool::None)
+			Require(rail_outer.Width() > 0 && rail_outer.Width() < 2 * main[0].Width(),
+					"Idle visual rail is wider than a single primary toolbar");
 		auto const main_content = main_scroll->GetContainerComposition()->GetGlobalBounds();
 		auto const vector_column = local_bounds(panel.visual_vector_toolbar);
 		auto const measure_column = local_bounds(panel.visual_measure_toolbar);
@@ -1414,6 +1417,40 @@ void PlaybackSmoke::DetachedVideoLifecycle() {
 				workspace->Video().Snapshot().source_generation == source.source_generation,
 			"Tiny detached mode input did not select Cross without changing document or source ownership");
 	require_rail(VideoVisualTool::Cross);
+	{
+		auto *rail = toolbar_scroll(panel.visual_tools[0]);
+		Require(rail, "Small-icon toolbar lacks its native scroll owner");
+		auto *icon_size = OPT_SET("App/Toolbar Icon Size");
+		auto const original_size = icon_size->GetInt();
+		auto const short_client = owner.GetClientSize();
+		auto restore_icons = agi::make_scope_exit([&] { icon_size->SetInt(original_size); });
+		auto settle = [&] {
+			owner.ForceCalculateSizeImmediately();
+			smoke::FlushOwnedWindowTasks(owner, smoke::RequireIsolatedKeyDesktop, rail_deadline);
+			owner.ForceCalculateSizeImmediately();
+		};
+		auto horizontal_layout = [&] {
+			return std::pair{rail->GetBoundsComposition()->GetGlobalBounds().Width(), panel.display->GetBoundsComposition()->GetGlobalBounds().x1};
+		};
+		icon_size->SetInt(8);
+		owner.SetClientSize(Size(short_client.x, 640));
+		settle();
+		auto const tall_client = owner.GetClientSize();
+		auto const tall = horizontal_layout();
+		Require(tall_client.x == short_client.x && tall_client.y > short_client.y && !rail->GetVerticalScroll()->GetVisible(),
+				"Tall detached video did not fit the eight-DIP icon rail at the same width");
+		owner.SetClientSize(short_client);
+		settle();
+		auto const short_layout = horizontal_layout();
+		auto const hwnd = windows::GetWindowsForm(owner.GetNativeWindow())->GetWindowHandle();
+		geometry << "small-icons\tdpi=" << GetDpiForWindow(hwnd) << "\tclient=" << owner.GetClientSize().x << ',' << owner.GetClientSize().y
+				 << "\ttall_width=" << tall.first << "\tshort_width=" << short_layout.first << "\ttall_canvas_x=" << tall.second
+				 << "\tshort_canvas_x=" << short_layout.second << "\tvertical=" << rail->GetVerticalScroll()->GetVisible() << '\n'
+				 << std::flush;
+		Require(owner.GetClientSize() == short_client && rail->GetVerticalScroll()->GetVisible() && tall == short_layout,
+				"Vertical scrolling shifted the eight-DIP detached rail or canvas");
+		require_rail(VideoVisualTool::Cross);
+	}
 	timers->Fire();
 	queue.Until([&] { return workspace->Audio().Snapshot().playing; });
 	auto native_handle = native->GetWindowHandle();

@@ -61,7 +61,8 @@ local function chooser(subs,selected)
   if saved then error('Save chooser was not cancelled') end
 end
 for _, item in ipairs({{'Native success',success,enabled,checked},{'Native parameters',parameters},{'Native defaults',defaults},{'Native cancel',cancelled},{'Native error',failed},{'Native nil error',nilfailed},{'Native progress',progress},{'Native chooser',chooser},{'Native noop',function() end}}) do
-  aegisub.register_macro(item[1],item[1]..' help',item[2],item[3],item[4])
+  local help = item[1] == 'Native noop' and '' or item[1]..' help'
+  aegisub.register_macro(item[1],help,item[2],item[3],item[4])
 end
 local function escape_roles(subs, selected)
   local button, values = aegisub.dialog.display({{class='intedit',name='roleInteger',value=7,min=-9,max=99,x=0,y=0}}, {'Proceed Ω','Close Ω','No Ω'}, {ok='Proceed Ω',close='Close Ω',no='No Ω'})

@@ -351,19 +351,51 @@ class StyleSmoke {
 			Require(bounds.Width() > 0 && bounds.Height() > 0 && bounds.x1 >= 0 && bounds.y1 >= 0 && bounds.x2 <= size.x && bounds.y2 <= size.y, std::string("Cropped style control ") + name);
 		}
 		smoke::CaptureAllocation(*Dialog().GetWindow(), "style-editor-initial.bmp");
-		auto before_size = Dialog().GetWindow()->GetClientSize();
-		Dialog().GetWindow()->SetClientSize(Size(before_size.x + 180, before_size.y));
-		Dialog().GetWindow()->ForceCalculateSizeImmediately();
-		smoke::FlushOwnedWindowTasks(*Dialog().GetWindow());
-		queue.Flush();
-		auto image = Dialog().GetPreviewImage();
-		auto preview = Dialog().GetPreviewComposition()->GetCachedBounds();
-		Require(image && image->GetFrame(0)->GetSize() == Size(preview.Width(), preview.Height()), "Resizing stretched a stale preview bitmap instead of re-rendering its ASS viewport");
-		Require(Lines(document) == baseline && !document.CanUndo(), "Preview resize mutated the document or history");
-		smoke::CaptureAllocation(*Dialog().GetWindow(), "style-editor-resized.bmp");
-		Dialog().GetWindow()->SetClientSize(before_size);
-		Dialog().GetWindow()->ForceCalculateSizeImmediately();
-		smoke::FlushOwnedWindowTasks(*Dialog().GetWindow());
+		auto *window = Dialog().GetWindow();
+		auto *native = window->GetNativeWindow();
+		auto const handle = windows::GetWindowsForm(native)->GetWindowHandle();
+		auto const dpi = GetDpiForWindow(handle);
+		Require(dpi != 0, "Style Editor resize requires the actual owner DPI");
+		auto const before_size = window->GetClientSize();
+		auto const normal = Size(before_size.x + 180, before_size.y + 32);
+		std::array<NativeSize, 2> first_allocations{};
+		int resize_index = 0;
+		for (auto requested : {normal, Size(1, 1), normal, Size(1, 1), normal}) {
+			window->SetClientSize(requested);
+			window->ForceCalculateSizeImmediately();
+			smoke::FlushOwnedWindowTasks(*window);
+			queue.Flush();
+			Click("name");
+			smoke::OwnedKeyIo(*window).Run(L"!KeyPress:Ctrl+A");
+			auto *name = dynamic_cast<GuiSinglelineTextBox *>(Dialog().GetControl("name"));
+			Require(name && name->GetText().Length() > 0 && name->GetCaretBegin() == TextPos(0, 0) && name->GetCaretEnd() == TextPos(0, name->GetText().Length()), "Resized Style Editor name field did not receive native selection input");
+			auto const minimum = window->GetBoundsComposition()->GetCachedMinSize();
+			auto const logical = Size(std::max(requested.x, minimum.x), std::max(requested.y, minimum.y));
+			auto const allocation = native->GetClientSize();
+			RECT client{};
+			trace << "style resize=" << resize_index << " hwnd=" << handle << " actual_os_dpi=" << GetDpiForWindow(handle)
+				  << " requested=" << requested.x << ',' << requested.y << " minimum=" << minimum.x << ',' << minimum.y
+				  << " native=" << allocation.x.value << ',' << allocation.y.value << " font=" << window->GetDisplayFont().size << '\n' << std::flush;
+			Require(window->GetNativeWindow() == native && IsWindowVisible(handle) && GetDpiForWindow(handle) == dpi && GetClientRect(handle, &client) &&
+						allocation == NativeSize((logical.x * dpi + 95) / 96, (logical.y * dpi + 95) / 96) && native->Convert(allocation) == logical &&
+						client.right == allocation.x.value && client.bottom == allocation.y.value,
+					"Style Editor client did not use the smallest native extent containing the settled logical allocation");
+			auto& first = first_allocations[resize_index % 2];
+			if (resize_index < 2)
+				first = allocation;
+			else
+				Require(allocation == first, "Repeated Style Editor resize did not restore the original native allocation");
+			auto image = Dialog().GetPreviewImage();
+			auto preview = Dialog().GetPreviewComposition()->GetCachedBounds();
+			Require(image && image->GetFrame(0)->GetSize() == Size(preview.Width(), preview.Height()), "Resizing stretched a stale preview bitmap instead of re-rendering its ASS viewport");
+			Require(Lines(document) == baseline && !document.CanUndo(), "Preview resize mutated the document or history");
+			if (resize_index == 0)
+				smoke::CaptureAllocation(*window, "style-editor-resized.bmp");
+			++resize_index;
+		}
+		window->SetClientSize(before_size);
+		window->ForceCalculateSizeImmediately();
+		smoke::FlushOwnedWindowTasks(*window);
 		queue.Flush();
 		auto numeric_snapshot = [&] {
 			auto const& draft = Dialog().Draft();
@@ -524,19 +556,54 @@ class StyleSmoke {
 		Type("family", L"New");
 		auto *family_combo = dynamic_cast<GuiComboBoxListControl *>(Dialog().GetControl("familyCombo"));
 		auto *family_items = dynamic_cast<GuiTextList *>(Dialog().GetControl("familyItems"));
+		auto observe_family_popup = [&](char const *phase, bool check_anchor = false) {
+			auto *combo = dynamic_cast<GuiComboBoxListControl *>(Dialog().GetControl("familyCombo"));
+			auto *list = dynamic_cast<GuiTextList *>(Dialog().GetControl("familyItems"));
+			auto *menu = combo->GetSubMenu();
+			if (check_anchor)
+				menu->ForceCalculateSizeImmediately();
+			auto *popup_window = menu->GetNativeWindow();
+			auto const popup = popup_window ? windows::GetWindowsForm(popup_window)->GetWindowHandle() : nullptr;
+			auto const dialog = windows::GetWindowsForm(Dialog().GetWindow()->GetNativeWindow())->GetWindowHandle();
+			RECT client{};
+			POINT popup_origin{};
+			bool const have_client = GetClientRect(popup, &client) && ClientToScreen(popup, &popup_origin);
+			auto const dialog_dpi = GetDpiForWindow(dialog);
+			trace << phase << " query=" << Narrow(Dialog().GetControl("family")->GetText()) << " row=" << list->GetSelectedItemIndex()
+				  << " selected=" << combo->GetSelectedIndex() << " open=" << combo->GetSubMenuOpening()
+				  << " live=" << IsWindow(popup) << " popup=" << popup << " dialog=" << dialog << " owner=" << GetWindow(popup, GW_OWNER)
+				  << " client=" << client.right << ',' << client.bottom << " origin=" << popup_origin.x << ',' << popup_origin.y
+				  << " dpi=" << dialog_dpi << ',' << GetDpiForWindow(popup) << " font=" << Dialog().GetWindow()->GetDisplayFont().size << '\n' << std::flush;
+			if (check_anchor) {
+				POINT dialog_origin{};
+				Require(have_client && ClientToScreen(dialog, &dialog_origin) && IsWindowVisible(popup) && GetWindow(popup, GW_OWNER) == dialog && GetDpiForWindow(popup) != 0,
+						"Style font popup is not a live native window attached to the current dialog");
+				auto const anchor = combo->GetBoundsComposition()->GetGlobalBounds();
+				auto const left = dialog_origin.x + anchor.x1 * dialog_dpi / 96;
+				auto const top = dialog_origin.y + anchor.y1 * dialog_dpi / 96;
+				auto const right = left + (anchor.Width() * dialog_dpi + 95) / 96;
+				auto const bottom = top + (anchor.Height() * dialog_dpi + 95) / 96;
+				trace << "anchor=" << left << ',' << top << ',' << right << ',' << bottom << '\n' << std::flush;
+				Require(client.right > 0 && client.bottom > 0 && (popup_origin.x == left || popup_origin.x + client.right == right) &&
+							(popup_origin.y == bottom || popup_origin.y + client.bottom == top),
+						"Style font popup client origin is not anchored to the native combo edge");
+			}
+			return popup;
+		};
+		observe_family_popup("contains", true);
 		Require(family_combo->GetSubMenuOpening() && family_items->GetItems().Count() == 2 && family_items->GetSelectedItemIndex() == 1 && family_combo->GetSelectedIndex() == -1, "Contains matching did not highlight the first match while retaining the complete uncommitted list");
 		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
 		queue.Flush();
-		trace << "font escape before drain open=" << family_combo->GetSubMenuOpening() << " query=" << Narrow(Dialog().GetControl("family")->GetText()) << '\n'
-			  << std::flush;
+		observe_family_popup("escape before drain");
 		DrainPopup(family_combo);
-		trace << "font escape after drain open=" << family_combo->GetSubMenuOpening() << " query=" << Narrow(Dialog().GetControl("family")->GetText()) << '\n'
-			  << std::flush;
+		observe_family_popup("escape after drain");
 		Require(Dialog().IsOpen() && !family_combo->GetSubMenuOpening() && Dialog().GetControl("family")->GetText() == L"New", "Escape committed the match, changed typed query or cancelled the style dialog instead of dismissing its font popup");
 		OPT_SET("Subtitle/Font/Use Contains Matching")->SetBool(false);
 		Type("family", L"Roman");
+		observe_family_popup("contains-only while in prefix mode");
 		Require(!family_combo->GetSubMenuOpening(), "Prefix mode opened a popup for a contains-only match");
 		Type("family", L"Times");
+		observe_family_popup("prefix", true);
 		Require(family_combo->GetSubMenuOpening() && family_items->GetSelectedItemIndex() == 1 && Dialog().GetControl("family")->GetText() == L"Times", "Prefix mode did not auto-expand without replacing the typed query");
 		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Enter");
 		queue.Flush();
@@ -607,6 +674,23 @@ class StyleSmoke {
 		Require(document.Redo() && Lines(document) == committed && document.ActiveStyle()->name == "Renamed;Style", "Redo did not restore combined style/reference transaction");
 		Pass("StyleEditorRenameUndoRedoPreserveBookmarksAndSavedCheckpoint");
 		Open();
+		revision = document.Revision();
+		OPT_SET("Subtitle/Font/Auto Expand List On Input")->SetBool(true);
+		Type("family", L"Times");
+		auto const closing_popup = observe_family_popup("before native dialog close", true);
+		auto const closing_dialog = windows::GetWindowsForm(Dialog().GetWindow()->GetNativeWindow())->GetWindowHandle();
+		Dialog().GetWindow()->Close();
+		Closed(closing_dialog);
+		Require(!IsWindowVisible(closing_popup) && document.Revision() == revision && Lines(document) == committed,
+				"Closing Style Editor left its font popup visible or changed the document");
+		Open();
+		Type("family", L"Times");
+		observe_family_popup("after native dialog reopen", true);
+		auto *reopened_combo = dynamic_cast<GuiComboBoxListControl *>(Dialog().GetControl("familyCombo"));
+		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+		DrainPopup(reopened_combo);
+		Require(!reopened_combo->GetSubMenuOpening(), "Reopened Style Editor did not dismiss its own popup");
+		OPT_SET("Subtitle/Font/Auto Expand List On Input")->SetBool(false);
 		revision = document.Revision();
 		Type("name", L"Other");
 		auto notification_count = dialogs->notifications.size();

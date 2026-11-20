@@ -1,0 +1,465 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubAudioPanel</Text>
+      <Text name="CppResource">AegisubAudioPanelResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Views">
+    <Instance name="AudioPanelLayoutResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::AudioPanelLayout" xmlns:common="aegisub::gacui::generated::*">
+        <ref.Members><![CDATA[
+          prop Standalone : bool = false {}
+          prop SplitterColor : Color = cast Color "#00000000" {}
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <CustomControl ref.Name="self">
+          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+          <Bounds AlignmentToParent="left:3 top:3 right:3 bottom:3">
+            <ez:Layout Padding="0" Border="false">
+              <ez:Top>
+                <Flow ColumnPadding="6" RowPadding="3" MinSizeLimitation-bind="(self.Standalone ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)" Visible-bind="self.Standalone">
+                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="audioOpen" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Open audio...&quot;)">
+                      <att.BoundsComposition-set PreferredMinSize="x:105 y:30"/>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                    <ComboBox ref.Name="audioProviders" Visible-bind="self.Standalone">
+                      <att.BoundsComposition-set PreferredMinSize="x:166 y:30"/>
+                      <att.ListControl><TextList ref.Name="audioProviderItems"/></att.ListControl>
+                    </ComboBox>
+                  </FlowItem>
+                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="audioClose" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Close audio&quot;)">
+                      <att.BoundsComposition-set PreferredMinSize="x:95 y:30"/>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="audioCancelOpen" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Cancel&quot;)">
+                      <att.BoundsComposition-set PreferredMinSize="x:70 y:30"/>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="audioZoomIn" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Zoom +&quot;)">
+                      <att.BoundsComposition-set PreferredMinSize="x:70 y:30"/>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="audioZoomOut" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Zoom -&quot;)">
+                      <att.BoundsComposition-set PreferredMinSize="x:70 y:30"/>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="audioPanLeft" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Pan &lt;&quot;)">
+                      <att.BoundsComposition-set PreferredMinSize="x:70 y:30"/>
+                    </Button>
+                  </FlowItem>
+                  <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                    <Button ref.Name="audioPanRight" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Pan &gt;&quot;)">
+                      <att.BoundsComposition-set PreferredMinSize="x:70 y:30"/>
+                    </Button>
+                  </FlowItem>
+                </Flow>
+              </ez:Top>
+              <ez:Top>
+                <Label ref.Name="audioStatus" Visible-bind="self.Standalone">
+                  <att.BoundsComposition-set MinSizeLimitation-bind="(self.Standalone ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)"/>
+                </Label>
+              </ez:Top>
+              <ez:Fill>
+                <Table BorderVisible="false" CellPadding="2" ref.Name="audioPanelTable">
+                  <att.Rows>
+                    <CellOption>composeType:MinSize</CellOption>
+                    <CellOption>composeType:MinSize</CellOption>
+                    <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                    <CellOption>composeType:MinSize</CellOption>
+                  </att.Rows>
+                  <att.Columns>
+                    <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                  </att.Columns>
+                  <Cell Site="row:0 column:0" MinSizeLimitation="NoLimit" PreferredMinSize-bind="{x:0 y:(audioTracks.Visible ? 28 : 0)} of Size" ref.Name="audioTrackRow">
+                    <Flow AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" ColumnPadding="6">
+                      <FlowItem MinSizeLimitation-bind="(audioTracks.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)" Visible-bind="audioTracks.Visible">
+                        <ComboBox ref.Name="audioTracks" Visible="false">
+                          <att.BoundsComposition-set PreferredMinSize="x:350 y:26" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                          <att.ListControl>
+                            <TextList ref.Name="audioTrackItems"/>
+                          </att.ListControl>
+                        </ComboBox>
+                      </FlowItem>
+                      <FlowItem MinSizeLimitation-bind="(audioChooseTrack.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)" Visible-bind="audioChooseTrack.Visible">
+                        <Button ref.Name="audioChooseTrack" Text-bind="self.Localize(&quot;Use track&quot;)" Visible="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:90 y:26"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Use the selected audio track")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </Button>
+                      </FlowItem>
+                    </Flow>
+                  </Cell>
+                  <Cell Site="row:1 column:0" MinSizeLimitation="NoLimit" PreferredMinSize-bind="{x:0 y:(audioActivity.Visible ? 18 : 0)} of Size" ref.Name="audioActivityRow">
+                    <Label ref.Name="audioActivity" Visible="false">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                    </Label>
+                  </Cell>
+                  <Cell Site="row:2 column:0">
+                    <Table BorderVisible="false" CellPadding="3" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                      <att.Rows>
+                        <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                        <CellOption>composeType:Absolute absolute:14</CellOption>
+                      </att.Rows>
+                      <att.Columns>
+                        <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                        <CellOption>composeType:Absolute absolute:22</CellOption>
+                        <CellOption>composeType:Absolute absolute:47</CellOption>
+                      </att.Columns>
+                      <Cell Site="row:0 column:0">
+                        <CustomControl ref.Name="audioDisplay">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Left: set start / drag timing\nRight: set end\nAlt: move range\nCtrl-wheel: horizontal zoom\nTiming edits are drafts until Commit (G / Enter), unless Auto commit is enabled.")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </CustomControl>
+                      </Cell>
+                      <Cell Site="row:0 column:1">
+                        <VTracker ref.Name="audioHorizontalZoom" TotalSize="80" PageSize="0" SmallMove="1" BigMove="10">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Horizontal zoom")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </VTracker>
+                      </Cell>
+                      <Cell Site="row:0 column:2">
+                        <Table ref.Name="audioSliderGroup" BorderVisible="false" CellPadding="2" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                          <att.Rows>
+                            <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                            <CellOption>composeType:Absolute absolute:24</CellOption>
+                            <CellOption>composeType:Absolute absolute:24</CellOption>
+                          </att.Rows>
+                          <att.Columns>
+                            <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                            <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                          </att.Columns>
+                          <Cell Site="row:0 column:0">
+                            <VTracker ref.Name="audioAmplitude" TotalSize="100" PageSize="0" SmallMove="1" BigMove="10">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              <att.TooltipControl>
+                                <Label>
+                                  <att.Text-bind>self.Localize("Vertical zoom")</att.Text-bind>
+                                </Label>
+                              </att.TooltipControl>
+                            </VTracker>
+                          </Cell>
+                          <Cell Site="row:0 column:1">
+                            <VTracker ref.Name="audioVolume" TotalSize="100" PageSize="0" SmallMove="1" BigMove="10">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              <att.TooltipControl>
+                                <Label>
+                                  <att.Text-bind>self.Localize("Audio volume")</att.Text-bind>
+                                </Label>
+                              </att.TooltipControl>
+                            </VTracker>
+                          </Cell>
+                          <Cell Site="row:1 column:0 columnSpan:2">
+                            <ToolstripButton ref.Name="audioToggleLink" AutoSelection="false">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                              <common:ToolbarIcon ref.Name="audioImage20" Enabled-bind="audioToggleLink.VisuallyEnabled"/>
+                              <att.TooltipControl>
+                                <Label>
+                                  <att.Text-bind>self.Localize("Link vertical zoom and playback volume")</att.Text-bind>
+                                </Label>
+                              </att.TooltipControl>
+                            </ToolstripButton>
+                          </Cell>
+                          <Cell Site="row:2 column:0 columnSpan:2">
+                            <Button ref.Name="audioSpectrumOptions" Text-bind="self.Localize(&quot;CH&quot;)">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              <att.TooltipControl>
+                                <Label>
+                                  <att.Text-bind>self.Localize("Spectrum display options")</att.Text-bind>
+                                </Label>
+                              </att.TooltipControl>
+                            </Button>
+                          </Cell>
+                        </Table>
+                      </Cell>
+                      <Cell Site="row:1 column:0">
+                        <HScroll ref.Name="audioScrollbar">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                        </HScroll>
+                      </Cell>
+                    </Table>
+                  </Cell>
+                  <Cell Site="row:3 column:0">
+                    <Flow ref.Name="audioToolbar" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" RowPadding="2" ColumnPadding="2">
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioPrevious">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage0" Enabled-bind="audioPrevious.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Previous line (Z / Left)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioNext">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage1" Enabled-bind="audioNext.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Next line (X / Right)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioPlaySelection">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage2" Enabled-bind="audioPlaySelection.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Play selection (S / Space)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioPlayLine">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage3" Enabled-bind="audioPlayLine.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Play current line (R)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioStop">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage4" Enabled-bind="audioStop.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Stop (H)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem ref.Name="audioSeparator0" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                        <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                          <SolidBackground Color-bind="self.SplitterColor"/>
+                        </Bounds>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioPlayBefore">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage5" Enabled-bind="audioPlayBefore.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Play before selection (Q)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioPlayAfter">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage6" Enabled-bind="audioPlayAfter.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Play after selection (W)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioPlayBegin">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage7" Enabled-bind="audioPlayBegin.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Play beginning of selection (E)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioPlayEnd">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage8" Enabled-bind="audioPlayEnd.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Play end of selection (D)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioPlayToEnd">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage9" Enabled-bind="audioPlayToEnd.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Play selection start to end of file (T)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem ref.Name="audioSeparator1" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                        <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                          <SolidBackground Color-bind="self.SplitterColor"/>
+                        </Bounds>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioLeadIn">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage10" Enabled-bind="audioLeadIn.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Add lead in (C)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioLeadOut">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage11" Enabled-bind="audioLeadOut.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Add lead out (V)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem ref.Name="audioSeparator2" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                        <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                          <SolidBackground Color-bind="self.SplitterColor"/>
+                        </Bounds>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioCommit">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage12" Enabled-bind="audioCommit.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Commit audio timing (G / Enter)")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioFitLine">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage13" Enabled-bind="audioFitLine.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Scroll to selection without changing zoom")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem ref.Name="audioSeparator3" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                        <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                          <SolidBackground Color-bind="self.SplitterColor"/>
+                        </Bounds>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioToggleAutoCommit" AutoSelection="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage14" Enabled-bind="audioToggleAutoCommit.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Automatically commit timing edits")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioToggleAutoNext" AutoSelection="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage15" Enabled-bind="audioToggleAutoNext.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Move to next line after Commit")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioToggleAutoScroll" AutoSelection="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage16" Enabled-bind="audioToggleAutoScroll.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Automatically follow active line")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioToggleSpectrum" AutoSelection="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage17" Enabled-bind="audioToggleSpectrum.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Switch waveform / spectrum")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioToggleMedusa" AutoSelection="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage18" Enabled-bind="audioToggleMedusa.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Use audio timing hotkeys outside the Audio Box")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem ref.Name="audioSeparator4" FlowOption="baseline:FromTop distance:0" PreferredMinSize="x:6 y:24">
+                        <Bounds AlignmentToParent="left:2 top:3 right:2 bottom:3">
+                          <SolidBackground Color-bind="self.SplitterColor"/>
+                        </Bounds>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="audioKaraoke" Enabled="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:24" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="audioImage19" Enabled-bind="audioKaraoke.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label>
+                              <att.Text-bind>self.Localize("Toggle karaoke mode")</att.Text-bind>
+                            </Label>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                    </Flow>
+                  </Cell>
+                </Table>
+              </ez:Fill>
+            </ez:Layout>
+          </Bounds>
+        </CustomControl>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

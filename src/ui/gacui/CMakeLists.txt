@@ -52,6 +52,7 @@ add_library(aegisub_gacui_host STATIC
     subtitle_grid_metrics.cpp
     ../../grid_core/subtitle_grid_columns.cpp
     editor_window.cpp
+    editor_panel.cpp
     editor_text_drag.cpp
     ass_syntax_style.cpp
     color_picker_dialog.cpp
@@ -85,6 +86,7 @@ add_library(aegisub_gacui_host STATIC
     audio_session.cpp
     audio_content.cpp
     audio_window.cpp
+    audio_panel.cpp
     audio_waveform.cpp
     audio_spectrum_options.cpp
     ../../audio_player.cpp
@@ -106,6 +108,26 @@ set_target_properties(aegisub_gacui_common_widgets_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_common_widgets_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_common_widgets_layout>)
+
+add_library(aegisub_gacui_editor_panel_layout OBJECT)
+target_link_libraries(aegisub_gacui_editor_panel_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_editor_panel_layout
+    resources/editor_panel.xml AegisubEditorPanel DEPENDENCIES AegisubIntegerSpinner)
+target_compile_options(aegisub_gacui_editor_panel_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_editor_panel_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_editor_panel_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_editor_panel_layout>)
+
+add_library(aegisub_gacui_commands_bar_layout OBJECT)
+target_link_libraries(aegisub_gacui_commands_bar_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_commands_bar_layout
+    resources/commands_bar.xml AegisubCommandsBar DEPENDENCIES AegisubWrappingLabel)
+target_compile_options(aegisub_gacui_commands_bar_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_commands_bar_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_commands_bar_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_commands_bar_layout>)
 
 add_library(aegisub_gacui_paste_over_layout OBJECT)
 target_link_libraries(aegisub_gacui_paste_over_layout PUBLIC aegisub_gacui_runtime)
@@ -328,10 +350,28 @@ target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_font_layout)
 target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_font_layout>)
 
 
+add_library(aegisub_gacui_audio_panel_layout OBJECT)
+target_link_libraries(aegisub_gacui_audio_panel_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_audio_panel_layout
+    resources/audio_panel.xml AegisubAudioPanel DEPENDENCIES AegisubToolbarIcon)
+target_compile_options(aegisub_gacui_audio_panel_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_audio_panel_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_audio_panel_layout)
+target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_audio_panel_layout>)
+
+add_library(aegisub_gacui_video_panel_layout OBJECT)
+target_link_libraries(aegisub_gacui_video_panel_layout PUBLIC aegisub_gacui_runtime)
+aegisub_add_gacui_resource(aegisub_gacui_video_panel_layout
+    resources/video_panel.xml AegisubVideoPanel DEPENDENCIES AegisubToolbarIcon)
+target_compile_options(aegisub_gacui_video_panel_layout PRIVATE /W3 /bigobj /utf-8)
+set_target_properties(aegisub_gacui_video_panel_layout PROPERTIES
+    CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
+
 add_library(aegisub_gacui_workspace_layout OBJECT)
 target_link_libraries(aegisub_gacui_workspace_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_workspace_layout
-    resources/workspace.xml AegisubWorkspace DEPENDENCIES AegisubToolbarIcon AegisubIntegerSpinner)
+    resources/workspace.xml AegisubWorkspace DEPENDENCIES AegisubToolbarIcon)
 target_compile_options(aegisub_gacui_workspace_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_workspace_layout PROPERTIES
     CXX_CLANG_TIDY ""
@@ -364,6 +404,7 @@ add_library(aegisub_gacui_video_surface STATIC
     ../../video_overlay_text_win.cpp
     video_color_zoom.cpp
     video_window.cpp
+    video_panel.cpp
     video_slider_keyframes.cpp
     video_window_timing_files.cpp
     video_window_dummy.cpp
@@ -394,7 +435,7 @@ target_link_libraries(aegisub_gacui_video_surface PRIVATE windowscodecs)
 if(WITH_LIBPLACEBO AND HAVE_LIBPLACEBO)
     target_sources(aegisub_gacui_video_surface PRIVATE ../../video_renderer_placebo_gl.cpp)
 endif()
-target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_workspace_layout)
+target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_workspace_layout aegisub_gacui_video_panel_layout)
 
 add_library(aegisub_gacui_details_layout OBJECT)
 target_link_libraries(aegisub_gacui_details_layout PUBLIC aegisub_gacui_runtime)
@@ -430,6 +471,7 @@ target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_jump_layo
 # objects to final executables so static-library dead stripping cannot omit it.
 target_sources(aegisub_gacui_video_surface INTERFACE
     $<TARGET_OBJECTS:aegisub_gacui_workspace_layout>
+    $<TARGET_OBJECTS:aegisub_gacui_video_panel_layout>
     $<TARGET_OBJECTS:aegisub_gacui_jump_layout>)
 target_link_libraries(AegisubGac PRIVATE aegisub_gacui_video_surface)
 
@@ -463,6 +505,9 @@ add_executable(AegisubGacVideoProbe WIN32 video_probe_main.cpp)
 target_compile_features(AegisubGacVideoProbe PRIVATE cxx_std_20)
 target_compile_options(AegisubGacVideoProbe PRIVATE /W4 /utf-8)
 target_link_libraries(AegisubGacVideoProbe PRIVATE aegisub_gacui_video_surface)
+if(AEGISUB_GACUI_AUTOMATION_TRIAL)
+    target_compile_definitions(AegisubGacVideoProbe PRIVATE AEGISUB_GACUI_VIDEO_PROBE_AUTOMATION=1)
+endif()
 aegisub_stage_xaudio2_runtime(AegisubGacVideoProbe)
 set_target_properties(AegisubGacVideoProbe PROPERTIES
     CXX_EXTENSIONS OFF

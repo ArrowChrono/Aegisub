@@ -11,6 +11,7 @@
 #include "font_family_input.h"
 #include "font_variant_resolver.h"
 #include "include/aegisub/subtitles_provider.h"
+#include "keyboard_shortcuts.h"
 #include "numeric_spinner.h"
 #include "options.h"
 #include "ui_services.h"
@@ -42,20 +43,11 @@ class StyleWindow final : public generated::StyleEditorWindow {
 		auto *native = GetNativeWindow();
 		if (!native)
 			return;
-		auto current = native->GetClientSize();
-		auto logical = native->Convert(current);
-		auto requested = native->Convert(client_size);
-		auto rounded = native->Convert(requested);
-		if (rounded.x < client_size.x)
-			++requested.x.value;
-		if (rounded.y < client_size.y)
-			++requested.y.value;
-		if (logical.x < client_size.x)
-			current.x = requested.x;
-		if (logical.y < client_size.y)
-			current.y = requested.y;
-		if (native->GetClientSize() != current)
-			native->SetClientSize(current);
+		auto const current = native->GetClientSize();
+		auto const minimum = native->Convert(client_size);
+		auto const target = NativeSize(std::max(current.x, minimum.x), std::max(current.y, minimum.y));
+		if (current != target)
+			native->SetClientSize(target);
 	}
 	void UpdateClientSizeAfterRendering(Size, Size client_size) override { FitClientSize(client_size); }
 	void Moved() override {
@@ -262,8 +254,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 					return;
 				if (name == "family") {
 					selected_family_id.reset();
-					Combo(*this, "familyCombo")->SetSelectedIndex(-1);
-					agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] { MatchFamilies(false); });
+					MatchFamilies(false);
 				}
 				UpdatePreview();
 			});
@@ -324,18 +315,18 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	connections.Listen(dynamic_cast<GuiButton *>(GetControl("apply"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Apply(false); });
 	connections.Listen(dynamic_cast<GuiButton *>(GetControl("cancel"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Close(); });
 	connections.Listen(dynamic_cast<GuiButton *>(GetControl("help"))->Clicked, [](GuiGraphicsComposition *, GuiEventArgs&) { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/styles/", nullptr, nullptr, SW_SHOWNORMAL); });
-	connections.Listen(window->GetBoundsComposition()->GetEventReceiver()->previewKey, [this](GuiGraphicsComposition *, GuiKeyEventArgs& args) {
-		if (args.ctrl || args.alt || args.shift || args.osSuper)
-			return;
-		if (args.code == VKEY::KEY_ESCAPE) {
-			args.handled = true;
+	keyboard = std::make_unique<KeyboardShortcuts>(*window, [this](NativeWindowKeyInfo const& key) {
+		if (key.ctrl || key.alt || key.shift || key.osSuper || (key.code != VKEY::KEY_ESCAPE && key.code != VKEY::KEY_RETURN))
+			return false;
+		if (!open || closing || key.autoRepeatKeyDown)
+			return true;
+		if (key.code == VKEY::KEY_ESCAPE) {
 			if (Combo(*this, "familyCombo")->GetSubMenuOpening())
 				Combo(*this, "familyCombo")->SetSubMenuOpening(false);
 			else
 				Close();
 		}
-		else if (args.code == VKEY::KEY_RETURN) {
-			args.handled = true;
+		else {
 			if (Combo(*this, "familyCombo")->GetSubMenuOpening()) {
 				CommitFamilyChoice(dynamic_cast<GuiTextList *>(GetControl("familyItems"))->GetSelectedItemIndex());
 				Combo(*this, "familyCombo")->SetSubMenuOpening(false);
@@ -353,6 +344,7 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 				Apply(true);
 			}
 		}
+		return true;
 	});
 	if (config::opt)
 		activation.AddConnection(OPT_SUB("Subtitle/Provider", [this] {

@@ -22,6 +22,8 @@ class NumericSpinner;
 }
 
 namespace aegisub::gacui {
+class KeyboardShortcuts;
+
 enum class FontPickerAction { Accept,
 							  Cancel,
 							  CopyInformation };
@@ -54,6 +56,7 @@ class FontPickerDialog {
 	std::unique_ptr<UiTimer> catalog_timer;
 	std::vector<FontVariantChoice> variant_choices;
 	EventConnections connections;
+	std::unique_ptr<KeyboardShortcuts> keyboard;
 	std::function<void(std::optional<FontFaceDialogSelection>)> completed;
 	agi::ui::UiActivationScope activation;
 	std::optional<FontFaceDialogSelection> result;

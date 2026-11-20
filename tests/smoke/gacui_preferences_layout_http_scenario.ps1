@@ -46,6 +46,7 @@ function Move-LayoutPage([string] $Axis, [bool] $End) {
         if($clock.Elapsed.TotalSeconds -ge 5) { throw 'Native page scrolling did not reach its boundary within five seconds.' }
         $before=$s.layout.matrix.$Axis.position
         $destination=if($End -and $s.layout.matrix.$Axis.enabled){[Math]::Max(0,$s.layout.matrix.$Axis.total-$s.layout.matrix.$Axis.page)}else{0}
+        if($before -eq $destination) {return $s}
         $target=Resolve-Target 'viewport'
         $null=Request 'IO' $target.id "!MouseMove:$($target.target.center[0]),$($target.target.center[1])"
         $null=Request 'IO' $target.id "!MouseWheel${direction}:20"

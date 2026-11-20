@@ -2908,10 +2908,11 @@ class Fixture final : public INativeControllerListener {
 			output << Json(options.command_buttons[i]);
 		}
 		output << R"(],"buttons":[)";
-		for (std::size_t i = 0; i < editor->GetCommandButtons().size(); ++i) {
+		auto const command_buttons = editor->GetCommandButtons();
+		for (std::size_t i = 0; i < command_buttons.size(); ++i) {
 			if (i)
 				output << ',';
-			auto const& [command, button] = editor->GetCommandButtons()[i];
+			auto const& [command, button] = command_buttons[i];
 			output << R"({"command":)" << Json(command) << R"(,"caption":)" << Json(Narrow(button->GetText())) << R"(,"enabled":)" << button->GetEnabled() << R"(,"geometry":)";
 			Geometry(output, button->GetBoundsComposition());
 			output << '}';
@@ -3032,9 +3033,9 @@ class Fixture final : public INativeControllerListener {
 			output << ',';
 			Target(output, "commandBarAutomationClose", *automation_manager->GetWindow(), automation_manager->GetControl("close"));
 		}
-		for (std::size_t i = 0; i < editor->GetCommandButtons().size(); ++i) {
+		for (std::size_t i = 0; i < command_buttons.size(); ++i) {
 			output << ',';
-			Target(output, ("commandBar" + std::to_string(i)).c_str(), owner, editor->GetCommandButtons()[i].second);
+			Target(output, ("commandBar" + std::to_string(i)).c_str(), owner, command_buttons[i].second);
 		}
 		if (std::filesystem::exists("toolbar-mode.txt")) {
 			for (std::size_t i = 0; i < editor->GetMainToolbarButtons().size(); ++i) {

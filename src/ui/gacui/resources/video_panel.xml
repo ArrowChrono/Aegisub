@@ -1,0 +1,625 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubVideoPanel</Text>
+      <Text name="CppResource">AegisubVideoPanelResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Views">
+    <Instance name="VideoRailScrollTemplateResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::VideoRailScrollTemplate">
+        <ref.Members><![CDATA[
+          var trackSize : int = 16;
+          var borderSize : int = 1;
+          prop BackgroundColor : Color = cast Color "#00000000" {}
+          prop BorderColor : Color = cast Color "#00000000" {}
+          func GetScrollChromeWidth() : int { return trackSize + 2 * borderSize; }
+        ]]></ref.Members>
+        <ref.Ctor><![CDATA[
+          {
+            var look = new GuiCommonScrollViewLook*(self.trackSize);
+            look.AlignmentToParent = {left:self.borderSize top:self.borderSize right:self.borderSize bottom:self.borderSize};
+            scrollFrame.AddChild(look);
+            self.ContainerComposition = look.ContainerComposition;
+            self.HorizontalScroll = look.HScroll;
+            self.VerticalScroll = look.VScroll;
+          }
+        ]]></ref.Ctor>
+        <ScrollViewTemplate ref.Name="self" MinSizeLimitation="LimitToElementAndChildren">
+          <SolidBackground Color-bind="self.BackgroundColor"/>
+          <Bounds ref.Name="scrollFrame" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren">
+            <SolidBorder Color-bind="self.BorderColor"/>
+          </Bounds>
+        </ScrollViewTemplate>
+      </Instance>
+    </Instance>
+    <Instance name="VideoPanelLayoutResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::VideoPanelLayout" xmlns:common="aegisub::gacui::generated::*">
+        <ref.Members><![CDATA[
+          prop Standalone : bool = false {}
+          prop ToolbarSeparator : Color = cast Color "#00000000" {}
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <CustomControl ref.Name="self">
+          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+          <ez:Layout Padding="0" Border="false">
+            <ez:Top>
+              <Flow MinSizeLimitation-bind="(self.Standalone ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)" ColumnPadding="6" RowPadding="3" Visible-bind="self.Standalone">
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="videoOpen" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Open video...&quot;)">
+                    <att.BoundsComposition-set PreferredMinSize="x:120 y:32"/>
+                  </Button>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <ComboBox ref.Name="videoProviders" Visible-bind="self.Standalone">
+                    <att.BoundsComposition-set PreferredMinSize="x:222 y:32"/>
+                    <att.ListControl><TextList ref.Name="videoProviderItems"/></att.ListControl>
+                  </ComboBox>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="videoPrevious" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Previous&quot;)">
+                    <att.BoundsComposition-set PreferredMinSize="x:90 y:32"/>
+                  </Button>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="videoNext" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Next&quot;)">
+                    <att.BoundsComposition-set PreferredMinSize="x:80 y:32"/>
+                  </Button>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="videoClose" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Close video&quot;)">
+                    <att.BoundsComposition-set PreferredMinSize="x:100 y:32"/>
+                  </Button>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="videoCancelOpen" Visible-bind="self.Standalone" Text-bind="self.Localize(&quot;Cancel open&quot;)">
+                    <att.BoundsComposition-set PreferredMinSize="x:110 y:32"/>
+                  </Button>
+                </FlowItem>
+              </Flow>
+            </ez:Top>
+            <ez:Fill>
+              <Bounds MinSizeLimitation="LimitToElementAndChildren">
+                <Table BorderVisible="false" CellPadding="2" AlignmentToParent="left:3 top:3 right:3 bottom:3" MinSizeLimitation="LimitToElementAndChildren">
+                  <att.Rows>
+                    <CellOption>composeType:MinSize</CellOption>
+                    <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                    <CellOption>composeType:Absolute absolute:22</CellOption>
+                    <CellOption>composeType:MinSize</CellOption>
+                  </att.Rows>
+                  <att.Columns>
+                    <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                  </att.Columns>
+                  <Cell Site="row:0 column:0" MinSizeLimitation="NoLimit" PreferredMinSize-bind="{x:0 y:(videoTracks.Visible ? 28 : (videoActivity.Visible ? 18 : 0))} of Size">
+                    <Table BorderVisible="false" CellPadding="3" AlignmentToParent="left:0 top:0 right:0 bottom:0" Visible-bind="videoTracks.Visible">
+                      <att.Rows>
+                        <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                      </att.Rows>
+                      <att.Columns>
+                        <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                        <CellOption>composeType:Absolute absolute:86</CellOption>
+                      </att.Columns>
+                      <Cell Site="row:0 column:0">
+                        <ComboBox ref.Name="videoTracks" Visible="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                          <att.ListControl>
+                            <TextList ref.Name="videoTrackItems"/>
+                          </att.ListControl>
+                        </ComboBox>
+                      </Cell>
+                      <Cell Site="row:0 column:1">
+                        <Button ref.Name="videoChooseTrack" Text-bind="self.Localize(&quot;Use track&quot;)" Visible="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                        </Button>
+                      </Cell>
+                    </Table>
+                    <Label ref.Name="videoActivity" Visible="false">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                    </Label>
+                  </Cell>
+                  <Cell Site="row:1 column:0">
+                    <ez:Layout Padding="2" Border="false">
+                      <ez:Left>
+                        <ScrollContainer ref.Name="videoVisualScroll" ControlTemplate="aegisub::gacui::generated::VideoRailScrollTemplate"
+                                         ExtendToFullWidth="true" ExtendToFullHeight="true" HorizontalAlwaysVisible="false" VerticalAlwaysVisible="false">
+                          <att.BoundsComposition-set MinSizeLimitation="NoLimit"/>
+                          <ez:Layout ref.Name="videoVisualRails" Padding="2" Border="false">
+                            <ez:Left>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoVisualNone" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage0" Enabled-bind="videoVisualNone.VisuallyEnabled"/>
+                                  <att.TooltipControl>
+                                    <Label ref.Name="videoVisualLabel0"/>
+                                  </att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoVisualDrag" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage1" Enabled-bind="videoVisualDrag.VisuallyEnabled"/>
+                                  <att.TooltipControl>
+                                    <Label ref.Name="videoVisualLabel1"/>
+                                  </att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoVisualRotateZ" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage3" Enabled-bind="videoVisualRotateZ.VisuallyEnabled"/>
+                                  <att.TooltipControl>
+                                    <Label ref.Name="videoVisualLabel3"/>
+                                  </att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoVisualRotateXY" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage4" Enabled-bind="videoVisualRotateXY.VisuallyEnabled"/>
+                                  <att.TooltipControl>
+                                    <Label ref.Name="videoVisualLabel4"/>
+                                  </att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoVisualScale" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage5" Enabled-bind="videoVisualScale.VisuallyEnabled"/>
+                                  <att.TooltipControl>
+                                    <Label ref.Name="videoVisualLabel5"/>
+                                  </att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoVisualClip" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage2" Enabled-bind="videoVisualClip.VisuallyEnabled"/>
+                                  <att.TooltipControl>
+                                    <Label ref.Name="videoVisualLabel2"/>
+                                  </att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoVisualVectorClip" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage10" Enabled-bind="videoVisualVectorClip.VisuallyEnabled"/>
+                                  <att.TooltipControl><Label ref.Name="videoVisualLabel10"/></att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoVisualShear" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage9" Enabled-bind="videoVisualShear.VisuallyEnabled"/>
+                                  <att.TooltipControl>
+                                    <Label ref.Name="videoVisualLabel9"/>
+                                  </att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoVisualMeasure" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage11" Enabled-bind="videoVisualMeasure.VisuallyEnabled"/>
+                                  <att.TooltipControl><Label ref.Name="videoVisualLabel11"/></att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoMotionTrack" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoMotionTrackImage" Enabled-bind="videoMotionTrack.VisuallyEnabled"/>
+                                  <att.TooltipControl><Label ref.Name="videoMotionTrackLabel"/></att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Top>
+                                <Bounds PreferredMinSize="x:0 y:4">
+                                  <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                </Bounds>
+                              </ez:Top>
+                              <ez:Top>
+                                <ToolstripButton ref.Name="videoGeometryLinking" AutoSelection="false" Enabled="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoGeometryLinkingImage" Enabled-bind="videoGeometryLinking.VisuallyEnabled"/>
+                                  <att.TooltipControl><Label ref.Name="videoGeometryLinkingLabel"/></att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Top>
+                              <ez:Bottom>
+                                <ToolstripButton ref.Name="videoVisualMove" AutoSelection="false" Enabled="false" Visible="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage6" Enabled-bind="videoVisualMove.VisuallyEnabled"/>
+                                  <att.TooltipControl>
+                                    <Label ref.Name="videoVisualLabel6"/>
+                                  </att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Bottom>
+                              <ez:Bottom>
+                                <ToolstripButton ref.Name="videoVisualNormalizeX" AutoSelection="false" Enabled="false" Visible="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage7" Enabled-bind="videoVisualNormalizeX.VisuallyEnabled"/>
+                                  <att.TooltipControl><Label ref.Name="videoVisualLabel7"/></att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Bottom>
+                              <ez:Bottom>
+                                <ToolstripButton ref.Name="videoVisualNormalizeY" AutoSelection="false" Enabled="false" Visible="false">
+                                  <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                  <common:ToolbarIcon ref.Name="videoVisualImage8" Enabled-bind="videoVisualNormalizeY.VisuallyEnabled"/>
+                                  <att.TooltipControl><Label ref.Name="videoVisualLabel8"/></att.TooltipControl>
+                                </ToolstripButton>
+                              </ez:Bottom>
+                            </ez:Left>
+                            <ez:Left>
+                              <CustomControl ref.Name="videoVisualVectorToolbar" Visible="false">
+                                <att.BoundsComposition-set MinSizeLimitation-bind="(videoVisualVectorToolbar.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)"/>
+                                <ez:Layout Padding="2" Border="false">
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualVectorDrag" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualVectorImage0" Enabled-bind="videoVisualVectorDrag.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualVectorLabel0"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualVectorLine" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualVectorImage1" Enabled-bind="videoVisualVectorLine.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualVectorLabel1"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualVectorMove" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualVectorImage8" Enabled-bind="videoVisualVectorMove.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualVectorLabel8"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualVectorBicubic" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualVectorImage2" Enabled-bind="videoVisualVectorBicubic.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualVectorLabel2"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <Bounds PreferredMinSize="x:0 y:4">
+                                      <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                    </Bounds>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualVectorConvert" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualVectorImage3" Enabled-bind="videoVisualVectorConvert.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualVectorLabel3"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualVectorInsert" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualVectorImage4" Enabled-bind="videoVisualVectorInsert.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualVectorLabel4"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualVectorRemove" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualVectorImage5" Enabled-bind="videoVisualVectorRemove.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualVectorLabel5"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <Bounds PreferredMinSize="x:0 y:4">
+                                      <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                    </Bounds>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualVectorFreehand" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualVectorImage6" Enabled-bind="videoVisualVectorFreehand.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualVectorLabel6"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualVectorFreehandSmooth" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualVectorImage7" Enabled-bind="videoVisualVectorFreehandSmooth.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualVectorLabel7"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                </ez:Layout>
+                              </CustomControl>
+                            </ez:Left>
+                            <ez:Left>
+                              <CustomControl ref.Name="videoVisualMeasureToolbar" Visible="false">
+                                <att.BoundsComposition-set MinSizeLimitation-bind="(videoVisualMeasureToolbar.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)"/>
+                                <ez:Layout Padding="2" Border="false">
+                                  <ez:Top>
+                                    <Bounds PreferredMinSize="x:0 y:4">
+                                      <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                    </Bounds>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualMeasureSegment" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualMeasureImage0" Enabled-bind="videoVisualMeasureSegment.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel0"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualMeasurePerspective" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualMeasureImage1" Enabled-bind="videoVisualMeasurePerspective.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel1"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <Bounds PreferredMinSize="x:0 y:4">
+                                      <Bounds AlignmentToParent="left:3 top:1 right:3 bottom:2"><SolidBackground Color-bind="self.ToolbarSeparator"/></Bounds>
+                                    </Bounds>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualMeasureClearGuides" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualMeasureImage2" Enabled-bind="videoVisualMeasureClearGuides.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel2"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualMeasureUseCurrent" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualMeasureImage3" Enabled-bind="videoVisualMeasureUseCurrent.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel3"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualMeasureFitText" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualMeasureImage4" Enabled-bind="videoVisualMeasureFitText.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel4"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualMeasureBestFit" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualMeasureImage5" Enabled-bind="videoVisualMeasureBestFit.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel5"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualMeasureFaxFrzOnly" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualMeasureImage6" Enabled-bind="videoVisualMeasureFaxFrzOnly.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel6"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualMeasureApply" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualMeasureImage7" Enabled-bind="videoVisualMeasureApply.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel7"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                  <ez:Top>
+                                    <ToolstripButton ref.Name="videoVisualMeasureClearTarget" AutoSelection="false" Enabled="false">
+                                      <att.BoundsComposition-set PreferredMinSize="x:26 y:26" MinSizeLimitation="NoLimit"/>
+                                      <common:ToolbarIcon ref.Name="videoVisualMeasureImage8" Enabled-bind="videoVisualMeasureClearTarget.VisuallyEnabled"/>
+                                      <att.TooltipControl><Label ref.Name="videoVisualMeasureLabel8"/></att.TooltipControl>
+                                    </ToolstripButton>
+                                  </ez:Top>
+                                </ez:Layout>
+                              </CustomControl>
+                            </ez:Left>
+                          </ez:Layout>
+                        </ScrollContainer>
+                      </ez:Left>
+                      <ez:Fill>
+                        <Table BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                          <att.Rows>
+                            <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                            <CellOption>composeType:MinSize</CellOption>
+                          </att.Rows>
+                          <att.Columns><CellOption>composeType:Percentage percentage:1.0</CellOption></att.Columns>
+                          <Cell Site="row:0 column:0">
+                            <CustomControl ref.Name="videoViewportMount">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                            </CustomControl>
+                          </Cell>
+                          <Cell ref.Name="secondaryCell" Site="row:1 column:0" MinSizeLimitation="NoLimit">
+                            <CustomControl ref.Name="secondaryStrip" Visible-bind="secondaryDisplay.Visible">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                              <ez:Layout Padding="2" Border="false">
+                                <ez:Top>
+                                  <Label Text-bind="self.Localize(&quot;Secondary subtitles&quot;)"/>
+                                </ez:Top>
+                                <ez:Fill>
+                                  <CustomControl ref.Name="secondaryDisplay" Visible="false">
+                                    <att.BoundsComposition-set PreferredMinSize="x:0 y:120"/>
+                                  </CustomControl>
+                                </ez:Fill>
+                              </ez:Layout>
+                            </CustomControl>
+                          </Cell>
+                        </Table>
+                      </ez:Fill>
+                    </ez:Layout>
+                  </Cell>
+                  <Cell Site="row:2 column:0">
+                    <HTracker ref.Name="videoSeek" PageSize="0" SmallMove="1">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                      <att.TooltipControl>
+                        <Label Text-bind="self.Localize(&quot;Seek video&quot;)"/>
+                      </att.TooltipControl>
+                    </HTracker>
+                  </Cell>
+                  <Cell Site="row:3 column:0">
+                    <Flow AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" RowPadding="2" ColumnPadding="3">
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="videoPlay">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="videoImage0" Enabled-bind="videoPlay.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label Text-bind="self.Localize(&quot;Play video starting on this position&quot;)"/>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="videoPlayLine">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="videoImage1" Enabled-bind="videoPlayLine.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label Text-bind="self.Localize(&quot;Play current line&quot;)"/>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="videoStop">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="videoImage2" Enabled-bind="videoStop.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label Text-bind="self.Localize(&quot;Stop video playback&quot;)"/>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="videoAutoscroll" AutoSelection="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="videoImage3" Enabled-bind="videoAutoscroll.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label Text-bind="self.Localize(&quot;Toggle automatically seeking video to the start time of selected lines&quot;)"/>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ToolstripButton ref.Name="videoSecondarySubtitles" AutoSelection="false" Enabled="false">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:24 y:26" MinSizeLimitation="NoLimit"/>
+                          <common:ToolbarIcon ref.Name="videoImage4" Enabled-bind="videoSecondarySubtitles.VisuallyEnabled"/>
+                          <att.TooltipControl>
+                            <Label Text-bind="self.Localize(&quot;Show or hide the secondary subtitle strip below the main video&quot;)"/>
+                          </att.TooltipControl>
+                        </ToolstripButton>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <Table BorderVisible="false" CellPadding="0" PreferredMinSize="x:78 y:26" MinSizeLimitation="LimitToElementAndChildren" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                          <att.Rows>
+                            <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                          </att.Rows>
+                          <att.Columns>
+                            <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                            <CellOption>composeType:Absolute absolute:18</CellOption>
+                          </att.Columns>
+                          <Cell Site="row:0 column:0">
+                            <SinglelineTextBox ref.Name="videoFrameNumber" AcceptTabInput="false">
+                              <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:26"/>
+                              <att.TooltipControl>
+                                <Label Text-bind="self.Localize(&quot;Current frame; enter a frame number to jump&quot;)"/>
+                              </att.TooltipControl>
+                            </SinglelineTextBox>
+                          </Cell>
+                          <Cell Site="row:0 column:1">
+                            <Table BorderVisible="false" CellPadding="0" AlignmentToParent="left:0 top:0 right:0 bottom:0">
+                              <att.Rows>
+                                <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                                <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                              </att.Rows>
+                              <att.Columns>
+                                <CellOption>composeType:Percentage percentage:1.0</CellOption>
+                              </att.Columns>
+                              <Cell Site="row:0 column:0">
+                                <Button ref.Name="videoFrameUp" Text="▴" AutoFocus="false">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                </Button>
+                              </Cell>
+                              <Cell Site="row:1 column:0">
+                                <Button ref.Name="videoFrameDown" Text="▾" AutoFocus="false">
+                                  <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                                </Button>
+                              </Cell>
+                            </Table>
+                          </Cell>
+                        </Table>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <SinglelineTextBox ref.Name="videoFrameTime" AcceptTabInput="false" EditMode="Selectable">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:86 y:26"/>
+                          <att.TooltipControl>
+                            <Label Text-bind="self.Localize(&quot;Current frame time&quot;)"/>
+                          </att.TooltipControl>
+                        </SinglelineTextBox>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <SinglelineTextBox ref.Name="videoRelativeTime" AcceptTabInput="false" EditMode="Selectable">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:198 y:26"/>
+                          <att.TooltipControl>
+                            <Label Text-bind="self.Localize(&quot;Time of this frame relative to start and end of current subs&quot;)"/>
+                          </att.TooltipControl>
+                        </SinglelineTextBox>
+                      </FlowItem>
+                      <FlowItem FlowOption="baseline:FromTop distance:0" MinSizeLimitation="LimitToElementAndChildren">
+                        <ComboBox ref.Name="videoZoom" IgnoreChildControlMouseEvents="true">
+                          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:104 y:26"/>
+                          <SinglelineTextBox ref.Name="videoZoomEditor" AcceptTabInput="false">
+                            <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="NoLimit"/>
+                            <att.TooltipControl>
+                              <Label Text-bind="self.Localize(&quot;Video zoom&quot;)"/>
+                            </att.TooltipControl>
+                          </SinglelineTextBox>
+                          <att.ListControl>
+                            <TextList ref.Name="videoZoomItems">
+                              <att.Items>
+                                <TextItem Text="12.5%"/>
+                                <TextItem Text="25%"/>
+                                <TextItem Text="37.5%"/>
+                                <TextItem Text="50%"/>
+                                <TextItem Text="62.5%"/>
+                                <TextItem Text="75%"/>
+                                <TextItem Text="87.5%"/>
+                                <TextItem Text="100%"/>
+                                <TextItem Text="112.5%"/>
+                                <TextItem Text="125%"/>
+                                <TextItem Text="137.5%"/>
+                                <TextItem Text="150%"/>
+                                <TextItem Text="162.5%"/>
+                                <TextItem Text="175%"/>
+                                <TextItem Text="187.5%"/>
+                                <TextItem Text="200%"/>
+                                <TextItem Text="212.5%"/>
+                                <TextItem Text="225%"/>
+                                <TextItem Text="237.5%"/>
+                                <TextItem Text="250%"/>
+                                <TextItem Text="262.5%"/>
+                                <TextItem Text="275%"/>
+                                <TextItem Text="287.5%"/>
+                                <TextItem Text="300%"/>
+                              </att.Items>
+                            </TextList>
+                          </att.ListControl>
+                          <att.TooltipControl>
+                            <Label Text-bind="self.Localize(&quot;Video zoom&quot;)"/>
+                          </att.TooltipControl>
+                        </ComboBox>
+                      </FlowItem>
+                    </Flow>
+                  </Cell>
+                </Table>
+              </Bounds>
+            </ez:Fill>
+            <ez:Bottom>
+              <Label ref.Name="videoTransportStatus" Visible="false">
+                <att.BoundsComposition-set MinSizeLimitation-bind="(videoTransportStatus.Visible ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)"/>
+              </Label>
+            </ez:Bottom>
+            <ez:Bottom>
+              <Label ref.Name="videoStatus" Visible-bind="self.Standalone">
+                <att.BoundsComposition-set MinSizeLimitation-bind="(self.Standalone ? LimitToElementAndChildren : NoLimit) of (GuiGraphicsComposition::MinSizeLimitation)"/>
+              </Label>
+            </ez:Bottom>
+          </ez:Layout>
+        </CustomControl>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

@@ -70,9 +70,8 @@ void CheckSnapshot(AssFile const& snapshot, std::vector<std::string> const& expe
 	Require(ReadBytes((name + ".ass").c_str()) == ReadBytes((name + "-expected.ass").c_str()), "Snapshot lost permanent events, styles, info, project state, extradata or attachment bytes");
 	Require(snapshot.next_extradata_id == 8 && snapshot.Extradata.size() == 1 && snapshot.Extradata[0].id == 7 && snapshot.Extradata[0].key == "font.snapshot" && snapshot.Extradata[0].value == "persistent payload", "Snapshot lost extradata identity or allocation state");
 	Require(snapshot.Attachments.size() == 1 && snapshot.Attachments[0].GetFileName(true) == "snapshot.bin" && snapshot.Attachments[0].GetEntryData() == "filename: snapshot.bin\r\n!!!!\r\n", "Snapshot lost complete encoded attachment");
-	auto const expected_settings = std::map<std::string, std::string>{{" snapshot", "preserved"}};
+	auto const expected_settings = std::map<std::string, std::string>{{"snapshot", "preserved"}};
 	Require(expected.Properties.automation_settings == expected_settings && snapshot.Properties.automation_settings == expected_settings, "Fixture or snapshot lost independent automation settings sentinel");
-	Require(snapshot.Properties.automation_settings == expected.Properties.automation_settings, "Snapshot lost automation settings omitted by shared writer");
 }
 FontFamilySelectionModel Catalog() {
 	std::vector<FontFamilyRecord> records;
@@ -186,7 +185,7 @@ class Scenario {
 		Require(Texts(document) == texts && document.Path() == path && ReadBytes("font-fixture.ass") == source_bytes, "Snapshot capture/write changed live text, path or source bytes");
 		WriteSnapshot(*document.ReadOnlyFile(), name + "-live-after.ass");
 		Require(ReadBytes((name + "-live-before.ass").c_str()) == ReadBytes((name + "-live-after.ass").c_str()), "Snapshot capture/write changed non-text live ASS content");
-		Require(document.ReadOnlyFile()->Properties.automation_settings == automation_settings && document.ReadOnlyFile()->next_extradata_id == next_extradata_id, "Snapshot capture/write changed live settings or extradata allocation state omitted by shared writer");
+		Require(document.ReadOnlyFile()->Properties.automation_settings == automation_settings && document.ReadOnlyFile()->next_extradata_id == next_extradata_id, "Snapshot capture/write changed live automation settings or extradata allocation state");
 		std::size_t index = 0;
 		for (auto const& line : document.ReadOnlyFile()->Events) {
 			Require(line.Id == ids[index] && &line == addresses[index], "Snapshot capture replaced live rows or identities");
@@ -255,8 +254,7 @@ class Scenario {
 		}
 		queue.Flush();
 	}
-	void List(GuiTextList *list, int index) {
-		auto *combo = list == picker->GetFamilyList() ? picker->GetFamilyCombo() : picker->GetVariantCombo();
+	GuiWindow *OpenPopup(GuiComboBoxListControl *combo) {
 		CheckBounds(*picker->GetWindow(), combo->GetBoundsComposition());
 		if (!combo->GetSubMenuOpening()) {
 			auto bounds = combo->GetBoundsComposition()->GetGlobalBounds();
@@ -266,6 +264,11 @@ class Scenario {
 		Require(combo->GetSubMenuOpening(), "Native chooser combo did not open");
 		auto *popup = combo->GetSubMenu();
 		popup->ForceCalculateSizeImmediately();
+		return popup;
+	}
+	void List(GuiTextList *list, int index) {
+		auto *combo = list == picker->GetFamilyList() ? picker->GetFamilyCombo() : picker->GetVariantCombo();
+		auto *popup = OpenPopup(combo);
 		list->EnsureItemVisible(index);
 		popup->ForceCalculateSizeImmediately();
 		smoke::FlushOwnedWindowTasks(*popup);
@@ -367,10 +370,49 @@ class Scenario {
 		InformationViewport(*picker, "font-information-short-after-long");
 		Require(!information->GetHorizontalScroll()->GetEnabled(), "Short information retained long-line horizontal overflow");
 		int resize_index = 0;
-		for (auto requested : {Size(760, 520), Size(640, 426), Size(760, 520), Size(640, 426)}) {
-			picker->GetWindow()->SetClientSize(requested);
-			InformationViewport(*picker, "font-information-resize-" + std::to_string(resize_index++));
-			Require(picker->GetWindow()->GetClientSize().x == requested.x && !information->GetHorizontalScroll()->GetEnabled(), "Information viewport resizing inflated the dialog or retained stale horizontal overflow");
+		auto *native = window->GetNativeWindow();
+		auto const owner_handle = windows::GetWindowsForm(native)->GetWindowHandle();
+		auto const dpi = GetDpiForWindow(owner_handle);
+		Require(dpi != 0, "Font Picker resize requires the actual owner DPI");
+		std::array<NativeSize, 2> first_allocations{};
+		for (auto requested : {Size(760, 520), Size(640, 426), Size(760, 520), Size(640, 426), Size(760, 520)}) {
+			window->SetClientSize(requested);
+			auto const stage = "font-information-resize-" + std::to_string(resize_index);
+			InformationViewport(*picker, stage);
+			FormMetrics(stage.c_str());
+			Require(window->GetClientSize().x == requested.x && !information->GetHorizontalScroll()->GetEnabled(), "Information viewport resizing inflated the dialog or retained stale horizontal overflow");
+			auto const minimum = window->GetBoundsComposition()->GetCachedMinSize();
+			auto const logical = Size(std::max(requested.x, minimum.x), std::max(requested.y, minimum.y));
+			auto const expected = NativeSize((logical.x * dpi + 95) / 96, (logical.y * dpi + 95) / 96);
+			auto const allocation = native->GetClientSize();
+			RECT client{};
+			Require(GetClientRect(owner_handle, &client) && allocation == expected && native->Convert(allocation) == logical &&
+						client.right == allocation.x.value && client.bottom == allocation.y.value,
+					"Font Picker client did not use the smallest native extent containing the settled logical allocation");
+			auto& first = first_allocations[resize_index % 2];
+			if (resize_index < 2)
+				first = allocation;
+			else
+				Require(allocation == first, "Repeated Font Picker resize did not restore the original native allocation");
+
+			auto *combo = picker->GetFamilyCombo();
+			auto *popup = OpenPopup(combo);
+			auto *popup_native = popup->GetNativeWindow();
+			Require(popup_native != nullptr, "Family popup has no native window after opening");
+			auto const popup_handle = windows::GetWindowsForm(popup_native)->GetWindowHandle();
+			RECT popup_client{};
+			Require(IsWindowVisible(popup_handle) && GetWindow(popup_handle, GW_OWNER) == owner_handle && GetClientRect(popup_handle, &popup_client) &&
+						popup_client.right > 0 && popup_client.bottom > 0,
+					"Resized Font Picker did not open its live owned family popup");
+			std::ofstream metrics("font-picker-form-metrics.txt", std::ios::app);
+			metrics << stage << " native=" << allocation.x.value << ',' << allocation.y.value
+					<< " minimum=" << minimum.x << ',' << minimum.y << " popup=" << popup_client.right << ',' << popup_client.bottom
+					<< " popup-dpi=" << GetDpiForWindow(popup_handle) << " font=" << window->GetDisplayFont().size << '\n';
+			smoke::OwnedKeyIo(*window).Run(vl::WString(L"!KeyPress:") + GetCurrentController()->InputService()->GetKeyName(VKEY::KEY_ESCAPE));
+			DrainPopup(combo);
+			Require(picker->IsOpen() && !combo->GetSubMenuOpening() && !IsWindowVisible(popup_handle) && picker->GetFaceEditor()->GetText() == L"Q",
+					"Escape after resize did not retire the popup with the original font draft intact");
+			++resize_index;
 		}
 
 		Text(picker->GetFaceEditor(), L"Shared Alias");

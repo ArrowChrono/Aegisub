@@ -316,6 +316,10 @@ class Fixture final : public INativeControllerListener {
 			Require(manager_button != toolbar.end(), "Automation Manager toolbar button is missing");
 			out << R"(,"automation_toolbar_enabled":)" << manager_button->second->GetEnabled();
 			auto const& bar = editor.GetCommandButtons();
+			auto tooltip_text = [](GuiButton *button) {
+				auto *tooltip = button->GetTooltipControl();
+				return tooltip ? Narrow(tooltip->GetText()) : std::string{};
+			};
 			auto const macro_button = std::ranges::find_if(bar, [](auto const& entry) { return entry.first == "automation/lua/native/Native success"; });
 			out << R"(,"macro_button":)";
 			if (macro_button == bar.end())
@@ -323,8 +327,11 @@ class Fixture final : public INativeControllerListener {
 			else {
 				auto *button = dynamic_cast<GuiSelectableButton *>(macro_button->second);
 				Require(button, "Configured macro is not a selectable button");
-				out << R"({"enabled":)" << button->GetEnabled() << R"(,"checked":)" << button->GetSelected() << '}';
+				out << R"({"enabled":)" << button->GetEnabled() << R"(,"checked":)" << button->GetSelected()
+					<< R"(,"help":)" << Json(tooltip_text(button)) << '}';
 			}
+			auto const no_help = std::ranges::find_if(bar, [](auto const& entry) { return entry.first == "automation/lua/native/Native noop"; });
+			out << R"(,"no_help_macro_tooltip":)" << (no_help == bar.end() ? "null" : Json(tooltip_text(no_help->second)));
 		}
 		out << R"(,"fields":{)";
 		comma = false;
@@ -537,7 +544,7 @@ class Fixture final : public INativeControllerListener {
 			OPT_SET("Video/Open Audio")->SetBool(false);
 		observe_macro_buttons = suite == "macro";
 		if (observe_macro_buttons) {
-			OPT_SET("Subtitle/Edit Box/Command Buttons/Commands")->SetListString({"automation/lua/native/Native success"});
+			OPT_SET("Subtitle/Edit Box/Command Buttons/Commands")->SetListString({"automation/lua/native/Native success", "automation/lua/native/Native noop"});
 			OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled")->SetBool(true);
 		}
 		document.Load("input.ass");

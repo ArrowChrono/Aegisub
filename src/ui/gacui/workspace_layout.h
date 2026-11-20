@@ -13,6 +13,10 @@
 
 namespace aegisub::gacui {
 
+class AudioPanel;
+class EditorPanel;
+class VideoPanel;
+
 class VideoContextMenu final : public generated::VideoContextMenu {
 	public:
 	VideoContextMenu();
@@ -23,11 +27,12 @@ class VideoContextMenu final : public generated::VideoContextMenu {
 // The generated control owns the visual tree; existing C++ controllers own
 // document and media behavior. No runtime reflection is needed for these mounts.
 class WorkspaceLayout final : public generated::WorkspaceLayout {
-	VideoScrollContainer *video_viewport = nullptr;
+	VideoPanel *video_panel = nullptr;
+	AudioPanel *audio_panel = nullptr;
+	EditorPanel *editor_panel = nullptr;
 	bool video_visible = true;
 	bool audio_visible = true;
 	bool adjusting = false;
-	bool updating_video_tools_minimum = false;
 	vl::vint video_width = 400;
 	vl::vint audio_height = 210;
 	vl::vint media_height = 480;
@@ -40,7 +45,6 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	std::vector<std::function<void()>> disconnect;
 
 	void ClampSizes();
-	void UpdateVideoToolsMinimum();
 	[[nodiscard]] vl::vint GetEditorMinimumHeight() const;
 	[[nodiscard]] vl::presentation::Size GetVideoMinimumSize() const;
 
@@ -67,9 +71,9 @@ class WorkspaceLayout final : public generated::WorkspaceLayout {
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetMenuMount() const { return menuMount; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetToolbarMount() const { return toolbarMount; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetVideoMount() const { return videoMount; }
-	[[nodiscard]] vl::presentation::controls::GuiControl *GetSecondaryMount() const { return secondaryDisplay; }
+	[[nodiscard]] vl::presentation::controls::GuiControl *GetSecondaryMount() const;
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetAudioMount() const { return audioMount; }
-	[[nodiscard]] vl::presentation::controls::GuiControl *GetEditorMount() const { return editorMount; }
+	[[nodiscard]] vl::presentation::controls::GuiControl *GetEditorMount() const;
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetGridMount() const { return gridMount; }
 	[[nodiscard]] vl::presentation::controls::GuiControl *GetStatusMount() const { return statusMount; }
 	[[nodiscard]] vl::presentation::compositions::GuiTableComposition *GetLayoutTable() const { return table; }

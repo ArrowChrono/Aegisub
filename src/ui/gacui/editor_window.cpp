@@ -1,7 +1,9 @@
 #include "editor_window.h"
+#include "editor_panel.h"
 #include "editor_text_drag.h"
 #include "ass_syntax_style.h"
 #include "AegisubAssCalltip.h"
+#include "AegisubCommandsBar.h"
 #include "AegisubIntegerSpinner.h"
 #include "numeric_spinner.h"
 #include "text_offsets.h"
@@ -236,15 +238,6 @@ vl::WString DescribeColorPick(VideoColorSample const& sample) {
 	return text;
 }
 
-GuiDocumentConfig BodyBehavior() {
-	return {.pasteAsPlainText = true,
-			.wrapLine = true,
-			.paragraphMode = GuiDocumentParagraphMode::Singleline,
-			.paragraphPadding = false,
-			.doubleLineBreaksBetweenParagraph = false,
-			.spaceForFlattenedLineBreak = true,
-			.paragraphRecycle = true};
-}
 enum class BodyTextState : std::uint8_t { Ready,
 										  PendingSurrogate,
 										  Invalid };
@@ -374,11 +367,25 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		this->clipboard = CreateRowClipboard(window, activation.GetLifetime());
 	if (!this->background_runners)
 		this->background_runners = CreateBackgroundRunnerFactory(window, activation.GetLifetime());
+	GuiTableComposition *standalone_layout = nullptr;
+	GuiFlowComposition *standalone_actions = nullptr;
+	if (!mounts.grid) {
+		standalone_layout = MakeEditorTable(this->container.GetContainerComposition(), 5, 1);
+		standalone_layout->SetAlignmentToParent(Margin(12, 52, 12, 12));
+		standalone_layout->SetRowOption(1, GuiCellOption::PercentageOption(1));
+		standalone_actions = new GuiFlowComposition;
+		standalone_actions->SetAlignmentToParent(Margin(0, 0, 0, 0));
+		standalone_actions->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+		standalone_actions->SetColumnPadding(6);
+		standalone_actions->SetRowPadding(6);
+		AddEditorCell(standalone_layout, 2, 0)->AddChild(standalone_actions);
+	}
 	struct ButtonSpec {
 		EditorAction action;
 		vl::WString text;
 		int x;
 		int width;
+		bool below_grid = false;
 	};
 	for (auto const& spec : std::array{
 			 ButtonSpec{.action = EditorAction::Open, .text = Tr("Open..."), .x = 12, .width = 90},
@@ -388,31 +395,28 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			 ButtonSpec{.action = EditorAction::Redo, .text = Tr("Redo"), .x = 374, .width = 75},
 			 ButtonSpec{.action = EditorAction::CancelLoad, .text = Tr("Cancel load"), .x = 457, .width = 115},
 			 ButtonSpec{.action = EditorAction::New, .text = Tr("New"), .x = 580, .width = 70},
-			 ButtonSpec{.action = EditorAction::Apply, .text = Tr("Apply text + timing"), .x = 12, .width = 160},
-			 ButtonSpec{.action = EditorAction::Discard, .text = Tr("Discard timing"), .x = 180, .width = 125},
-			 ButtonSpec{.action = EditorAction::SnapStart, .text = Tr("Start = displayed frame"), .x = 313, .width = 190},
-			 ButtonSpec{.action = EditorAction::SnapEnd, .text = Tr("End = displayed frame"), .x = 511, .width = 185},
-			 ButtonSpec{.action = EditorAction::InsertBefore, .text = Tr("Insert before"), .x = 430, .width = 110},
-			 ButtonSpec{.action = EditorAction::InsertAfter, .text = Tr("Insert after"), .x = 548, .width = 110},
-			 ButtonSpec{.action = EditorAction::Delete, .text = Tr("Delete lines"), .x = 666, .width = 124}}) {
+			 ButtonSpec{.action = EditorAction::SnapStart, .text = Tr("Start = displayed frame"), .x = 313, .width = 190, .below_grid = true},
+			 ButtonSpec{.action = EditorAction::SnapEnd, .text = Tr("End = displayed frame"), .x = 511, .width = 185, .below_grid = true},
+			 ButtonSpec{.action = EditorAction::InsertBefore, .text = Tr("Insert before"), .x = 430, .width = 110, .below_grid = true},
+			 ButtonSpec{.action = EditorAction::InsertAfter, .text = Tr("Insert after"), .x = 548, .width = 110, .below_grid = true},
+			 ButtonSpec{.action = EditorAction::Delete, .text = Tr("Delete lines"), .x = 666, .width = 124, .below_grid = true}}) {
 		if (auto *mounted = mounts.buttons.at(static_cast<std::size_t>(spec.action))) {
 			buttons.at(static_cast<std::size_t>(spec.action)) = mounted;
 			continue;
 		}
 		auto button = new GuiButton(theme::ThemeName::Button);
 		button->SetText(spec.text);
-		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 12), Size(spec.width, 32)));
-		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard ||
-			spec.action == EditorAction::SnapStart || spec.action == EditorAction::SnapEnd)
-			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 174));
-		if (spec.action == EditorAction::InsertBefore || spec.action == EditorAction::InsertAfter || spec.action == EditorAction::Delete) {
-			button->GetBoundsComposition()->SetAlignmentToParent(Margin(spec.x, -1, -1, 212));
-			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 12), Size(spec.width, 28)));
-		}
 		this->container.AddChild(button);
+		if (spec.below_grid && standalone_actions) {
+			button->GetBoundsComposition()->SetPreferredMinSize(Size(spec.width, 30));
+			auto *item = new GuiFlowItemComposition;
+			item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
+			standalone_actions->AddChild(item);
+			MoveEditorControl(button, item);
+		}
+		else
+			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(spec.x, 12), Size(spec.width, 32)));
 		buttons.at(static_cast<std::size_t>(spec.action)) = button;
-		if (spec.action == EditorAction::Apply || spec.action == EditorAction::Discard)
-			button->SetVisible(false);
 	}
 	rows_menu = dynamic_cast<GuiToolstripButton *>(mounts.buttons.at(static_cast<std::size_t>(EditorAction::Rows)));
 	buttons.at(static_cast<std::size_t>(EditorAction::Rows)) = rows_menu;
@@ -512,32 +516,22 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 		summary->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 12));
 		this->container.AddChild(summary);
 	}
-	if (mounts.panel.body) {
-		editor = mounts.panel.body;
-		start_editor = mounts.panel.start;
-		end_editor = mounts.panel.end;
-		edit_table = mounts.panel.table;
+	if (standalone_layout && !status_panel.table) {
+		MoveEditorControl(status, AddEditorCell(standalone_layout, 0, 0));
+		MoveEditorControl(summary, AddEditorCell(standalone_layout, 4, 0));
 	}
-	else {
-		editor = new GuiDocumentViewer(theme::ThemeName::DocumentViewer, BodyBehavior());
-		editor->SetEditMode(GuiDocumentEditMode::Editable);
-		// Both wx body editors navigate between controls on Tab. GacUI's text
-		// controls accept literal tabs by default, even in a single-line time field.
-		editor->SetAcceptTabInput(false);
-		editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 40));
+	if (!mounts.panel.body) {
+		auto *host = standalone_layout ? AddEditorCell(standalone_layout, 3, 0) : this->container.GetContainerComposition();
+		EditorPanel::Mount(*host)->PopulateMounts(mounts);
+	}
+	editor = mounts.panel.body;
+	start_editor = mounts.panel.start;
+	end_editor = mounts.panel.end;
+	edit_table = mounts.panel.table;
+	if (standalone_layout)
 		editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 126));
-		this->container.AddChild(editor);
-		auto make_time_editor = [&](int x) {
-			auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
-			control->SetAcceptTabInput(false);
-			control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(96, 24)));
-			control->GetBoundsComposition()->SetPreferredMinSize(Size(96, 24));
-			this->container.AddChild(control);
-			return control;
-		};
-		start_editor = make_time_editor(134);
-		end_editor = make_time_editor(236);
-	}
+	for (auto action : {EditorAction::Apply, EditorAction::Discard})
+		buttons.at(static_cast<std::size_t>(action)) = mounts.buttons.at(static_cast<std::size_t>(action));
 	BuildMetadataControls(mounts);
 	BuildOriginalControls(mounts);
 	grid = new SubtitleGrid(document, [this, weak = activation.GetLifetime()] { if (!weak.expired()) SelectionChanged(); });
@@ -573,10 +567,11 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			return true;
 		}
 	});
-	grid->GetBoundsComposition()->SetAlignmentToParent(Margin(12, 180, 12, 250));
 	this->container.AddChild(grid);
 	if (mounts.grid)
 		MountWorkspaceControls(mounts);
+	else
+		MoveEditorControl(grid, AddEditorCell(standalone_layout, 1, 0));
 
 	BindCommand("subtitle/open", GetButton(EditorAction::Open), [this] { Open(); });
 	RegisterCommand("subtitle/open/charset", nullptr, [this] { Open(true); });
@@ -2118,76 +2113,21 @@ void EditorWindow::ApplyGridFont() {
 }
 
 void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
-	if (mounts.panel.body) {
-		comment_check = mounts.panel.comment;
-		style_items = mounts.panel.style_items;
-		style_combo = mounts.panel.style;
-		style_edit = mounts.panel.style_edit;
-		if (style_edit)
-			Listen(style_edit->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { OpenStyleEditor(BuildGacFontFamilySelectionModel()); }); });
-		actor_combo = mounts.panel.actor_combo;
-		actor_items = mounts.panel.actor_items;
-		actor_editor = mounts.panel.actor;
-		effect_combo = mounts.panel.effect_combo;
-		effect_items = mounts.panel.effect_items;
-		effect_editor = mounts.panel.effect;
-		char_count_label = mounts.panel.char_count;
-		layer_spinner = mounts.panel.layer;
-		duration_editor = mounts.panel.duration;
-		margin_spinners = mounts.panel.margins;
-	}
-	else {
-		auto make_text_field = [this](int x, int width, int y) {
-			auto *control = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
-			control->SetAcceptTabInput(false);
-			control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, y), Size(width, 24)));
-			control->GetBoundsComposition()->SetPreferredMinSize(Size(width, 24));
-			this->container.AddChild(control);
-			return control;
-		};
-
-		comment_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
-		comment_check->SetText(Tr("Comment"));
-		comment_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 84), Size(112, 24)));
-		this->container.AddChild(comment_check);
-
-		style_items = new GuiTextList(theme::ThemeName::TextList);
-		style_combo = new GuiComboBoxListControl(theme::ThemeName::ComboBox, style_items);
-		style_combo->GetBoundsComposition()->SetExpectedBounds(Rect(Point(130, 84), Size(150, 24)));
-		this->container.AddChild(style_combo);
-
-		auto make_choice_field = [this](int x, GuiComboBoxListControl *& combo, GuiTextList *& items, GuiSinglelineTextBox *& text) {
-			items = new GuiTextList(theme::ThemeName::TextList);
-			combo = new GuiComboBoxListControl(theme::ThemeName::ComboBox, items);
-			combo->SetIgnoreChildControlMouseEvents(true);
-			combo->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 84), Size(150, 24)));
-			combo->GetBoundsComposition()->SetPreferredMinSize(Size(150, 24));
-			this->container.AddChild(combo);
-			text = new GuiSinglelineTextBox(theme::ThemeName::SinglelineTextBox);
-			text->SetAcceptTabInput(false);
-			text->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
-			combo->AddChild(text);
-		};
-		make_choice_field(286, actor_combo, actor_items, actor_editor);
-		make_choice_field(442, effect_combo, effect_items, effect_editor);
-
-		char_count_label = new GuiLabel(theme::ThemeName::Label);
-		char_count_label->GetBoundsComposition()->SetExpectedBounds(Rect(Point(600, 84), Size(60, 24)));
-		this->container.AddChild(char_count_label);
-
-		auto make_spinner = [this](int x, int width) {
-			auto *control = new generated::NumericSpinner;
-			control->GetBoundsComposition()->SetExpectedBounds(Rect(Point(x, 116), Size(width, 26)));
-			control->GetBoundsComposition()->SetPreferredMinSize(Size(width, 26));
-			this->container.AddChild(control);
-			return control;
-		};
-		layer_spinner = make_spinner(12, 116);
-		duration_editor = make_text_field(338, 96, 116);
-		margin_spinners[0] = make_spinner(440, 86);
-		margin_spinners[1] = make_spinner(532, 86);
-		margin_spinners[2] = make_spinner(624, 86);
-	}
+	comment_check = mounts.panel.comment;
+	style_items = mounts.panel.style_items;
+	style_combo = mounts.panel.style;
+	style_edit = mounts.panel.style_edit;
+	Listen(style_edit->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { RunAction([this] { OpenStyleEditor(BuildGacFontFamilySelectionModel()); }); });
+	actor_combo = mounts.panel.actor_combo;
+	actor_items = mounts.panel.actor_items;
+	actor_editor = mounts.panel.actor;
+	effect_combo = mounts.panel.effect_combo;
+	effect_items = mounts.panel.effect_items;
+	effect_editor = mounts.panel.effect;
+	char_count_label = mounts.panel.char_count;
+	layer_spinner = mounts.panel.layer;
+	duration_editor = mounts.panel.duration;
+	margin_spinners = mounts.panel.margins;
 	layer_editor = layer_spinner->GetTextEditor();
 	for (std::size_t index = 0; index < margin_editors.size(); ++index)
 		margin_editors[index] = margin_spinners[index]->GetTextEditor();
@@ -2198,97 +2138,35 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 	// wx keeps the style toggles in a button bar beside the middle-left row. The
 	// pane has no width for a bar beside two numeric rows, so they take a row of
 	// their own below them, in the same order and with the same help texts.
-	struct StyleButtonSpec {
-		EditorAction action;
-		NativeBitmapFrames icon;
-		vl::WString help;
-		// The colour buttons answer a second press with a video sample, and wx says
-		// so in their tooltip.
-		bool video_pick = false;
-	};
-	int style_x = 12;
 	std::size_t style_index = 0;
-	for (auto const& spec : std::array{
-			 StyleButtonSpec{.action = EditorAction::Bold, .icon = AEGISUB_NATIVE_BITMAP(button_bold), .help = Tr("Toggle bold (\\b) for the current selection or at the current cursor position")},
-			 StyleButtonSpec{.action = EditorAction::Italic, .icon = AEGISUB_NATIVE_BITMAP(button_italics), .help = Tr("Toggle italics (\\i) for the current selection or at the current cursor position")},
-			 StyleButtonSpec{.action = EditorAction::Underline, .icon = AEGISUB_NATIVE_BITMAP(button_underline), .help = Tr("Toggle underline (\\u) for the current selection or at the current cursor position")},
-			 StyleButtonSpec{.action = EditorAction::Strikeout, .icon = AEGISUB_NATIVE_BITMAP(button_strikeout), .help = Tr("Toggle strikeout (\\s) for the current selection or at the current cursor position")},
-			 StyleButtonSpec{.action = EditorAction::Font, .icon = AEGISUB_NATIVE_BITMAP(button_fontname), .help = Tr("Select a font face and size")},
-			 StyleButtonSpec{.action = EditorAction::ColorPrimary, .icon = AEGISUB_NATIVE_BITMAP(button_color_one), .help = Tr("Set the primary fill color (\\c) at the cursor position"), .video_pick = true},
-			 StyleButtonSpec{.action = EditorAction::ColorSecondary, .icon = AEGISUB_NATIVE_BITMAP(button_color_two), .help = Tr("Set the secondary (karaoke) fill color (\\2c) at the cursor position"), .video_pick = true},
-			 StyleButtonSpec{.action = EditorAction::ColorOutline, .icon = AEGISUB_NATIVE_BITMAP(button_color_three), .help = Tr("Set the outline color (\\3c) at the cursor position"), .video_pick = true},
-			 StyleButtonSpec{.action = EditorAction::ColorShadow, .icon = AEGISUB_NATIVE_BITMAP(button_color_four), .help = Tr("Set the shadow color (\\4c) at the cursor position"), .video_pick = true},
-			 StyleButtonSpec{.action = EditorAction::NextLine, .icon = AEGISUB_NATIVE_BITMAP(button_audio_commit), .help = Tr("Move to the next subtitle line, creating a new one if needed")}}) {
-		auto *button = mounts.buttons.at(static_cast<std::size_t>(spec.action));
-		if (mounts.panel.body) {
-			SetBitmapImage(*mounts.panel.button_images[style_index], spec.icon, 24);
-			InstallTooltip(button, button->GetTooltipControl());
-		}
-		else {
-			button = new GuiButton(theme::ThemeName::Button);
-			auto *help = new GuiLabel(theme::ThemeName::Label);
-			auto text = vl::WString(spec.help);
-			if (spec.video_pick)
-				text += Tr("\nDouble-click to pick this color straight from the video.");
-			help->SetText(text);
-			InstallTooltip(button, help);
-			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(style_x, 148), Size(28, 28)));
-			button->GetBoundsComposition()->SetPreferredMinSize(Size(28, 28));
-			SetControlBitmap(*button, spec.icon, 2);
-			this->container.AddChild(button);
-			style_x += 38;
-		}
-		buttons.at(static_cast<std::size_t>(spec.action)) = button;
-		++style_index;
+	for (auto const& [action, icon] : std::array{
+			 std::pair{EditorAction::Bold, AEGISUB_NATIVE_BITMAP(button_bold)},
+			 std::pair{EditorAction::Italic, AEGISUB_NATIVE_BITMAP(button_italics)},
+			 std::pair{EditorAction::Underline, AEGISUB_NATIVE_BITMAP(button_underline)},
+			 std::pair{EditorAction::Strikeout, AEGISUB_NATIVE_BITMAP(button_strikeout)},
+			 std::pair{EditorAction::Font, AEGISUB_NATIVE_BITMAP(button_fontname)},
+			 std::pair{EditorAction::ColorPrimary, AEGISUB_NATIVE_BITMAP(button_color_one)},
+			 std::pair{EditorAction::ColorSecondary, AEGISUB_NATIVE_BITMAP(button_color_two)},
+			 std::pair{EditorAction::ColorOutline, AEGISUB_NATIVE_BITMAP(button_color_three)},
+			 std::pair{EditorAction::ColorShadow, AEGISUB_NATIVE_BITMAP(button_color_four)},
+			 std::pair{EditorAction::NextLine, AEGISUB_NATIVE_BITMAP(button_audio_commit)}}) {
+		auto const index = static_cast<std::size_t>(action);
+		auto *button = mounts.buttons.at(index);
+		SetBitmapImage(*mounts.panel.button_images[style_index++], icon, 24);
+		InstallTooltip(button, button->GetTooltipControl());
+		buttons.at(index) = button;
 	}
-
-	// wx ends the same bar with the three time display modes. GacUI's radio group
-	// controller is a separate object the framework expects to outlive the control,
-	// so the buttons do not toggle themselves and only the mode setter moves the
-	// selection; that also keeps a click on the selected radio from clearing it.
-	int mode_x = 392;
-	for (auto const& spec : std::array{
-			 std::pair{SubtitleTimeDisplayMode::Ass, std::pair{Tr("ASS"), Tr("Display ASS storage timestamps (h:mm:ss.cs)")}},
-			 std::pair{SubtitleTimeDisplayMode::Exact, std::pair{Tr("Exact"), Tr("Display exact timestamps (h:mm:ss.mmm)")}},
-			 std::pair{SubtitleTimeDisplayMode::Frame, std::pair{Tr("Frame"), Tr("Time by frame number")}}}) {
-		auto *button = mounts.panel.modes[static_cast<std::size_t>(spec.first)];
-		auto const width = spec.first == SubtitleTimeDisplayMode::Ass ? 52 : 58;
-		if (!button) {
-			button = new GuiSelectableButton(theme::ThemeName::RadioButton);
-			button->SetText(spec.second.first);
-			button->SetAutoSelection(false);
-			auto *help = new GuiLabel(theme::ThemeName::Label);
-			help->SetText(spec.second.second);
-			InstallTooltip(button, help);
-			button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(width, 24)));
-			button->GetBoundsComposition()->SetPreferredMinSize(Size(width, 24));
-			this->container.AddChild(button);
-		}
-		if (mounts.panel.body)
-			InstallTooltip(button, button->GetTooltipControl());
-		mode_buttons[static_cast<std::size_t>(spec.first)] = button;
-		Listen(button->Clicked, [this, mode = spec.first](GuiGraphicsComposition *, GuiEventArgs&) {
+	for (auto mode : {SubtitleTimeDisplayMode::Ass, SubtitleTimeDisplayMode::Exact, SubtitleTimeDisplayMode::Frame}) {
+		auto const index = static_cast<std::size_t>(mode);
+		auto *button = mounts.panel.modes[index];
+		InstallTooltip(button, button->GetTooltipControl());
+		mode_buttons[index] = button;
+		Listen(button->Clicked, [this, mode](GuiGraphicsComposition *, GuiEventArgs&) {
 			RunAction([this, mode] { ApplyTimeDisplayMode(mode); });
 		});
-		mode_x += width + 6;
 	}
-
-	// wx closes the bar with the switch that reveals the original text and the four
-	// commands built on it.
 	show_original_check = mounts.panel.show_original;
-	if (!show_original_check) {
-		show_original_check = new GuiSelectableButton(theme::ThemeName::CheckBox);
-		show_original_check->SetText(Tr("Show Original"));
-		auto *show_help = new GuiLabel(theme::ThemeName::Label);
-		show_help->SetText(Tr("Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language."));
-		InstallTooltip(show_original_check, show_help);
-		show_original_check->GetBoundsComposition()->SetExpectedBounds(Rect(Point(mode_x, 150), Size(124, 24)));
-		show_original_check->GetBoundsComposition()->SetPreferredMinSize(Size(124, 24));
-		this->container.AddChild(show_original_check);
-	}
-
-	if (mounts.panel.body)
-		InstallTooltip(show_original_check, show_original_check->GetTooltipControl());
+	InstallTooltip(show_original_check, show_original_check->GetTooltipControl());
 
 	for (auto const& [combo, text, items] : std::array{std::tuple{actor_combo, actor_editor, actor_items}, std::tuple{effect_combo, effect_editor, effect_items}}) {
 		Listen(combo->TextChanged, [this, combo, text](auto *, auto&) {
@@ -2406,58 +2284,18 @@ void EditorWindow::BuildMetadataControls(EditorMounts const& mounts) {
 }
 
 void EditorWindow::BuildOriginalControls(EditorMounts const& mounts) {
-	if (mounts.panel.body) {
-		original_editor = mounts.panel.original;
-		original_row = mounts.panel.original_row;
-	}
-	else {
-		// wx keeps the original text in a second, read-only editor and the four commands
-		// that act on it in a row under that. Both start hidden and appear together.
-		original_editor = new GuiMultilineTextBox(theme::ThemeName::MultilineTextBox);
-		// Selectable, not ViewOnly: the original is there to be read and copied.
-		original_editor->SetEditMode(GuiDocumentEditMode::Selectable);
-		original_editor->SetAcceptTabInput(false);
-		original_editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, 74));
-		original_editor->GetBoundsComposition()->SetPreferredMinSize(Size(0, 100));
-		this->container.AddChild(original_editor);
-
-		original_row = new GuiFlowComposition;
-		original_row->SetAlignmentToParent(Margin(12, -1, 12, 40));
-		original_row->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-		original_row->SetRowPadding(6);
-		original_row->SetColumnPadding(6);
-		this->container.GetContainerComposition()->AddChild(original_row);
-	}
-
-	struct OriginalSpec {
-		EditorAction action;
-		vl::WString text;
-		char const *command;
-		vl::WString help;
-	};
-	for (auto const& spec : std::array{
-			 OriginalSpec{.action = EditorAction::Revert, .text = Tr("Revert"), .command = "edit/revert", .help = Tr("Revert the active line to its initial state (shown in the upper editor)")},
-			 OriginalSpec{.action = EditorAction::Clear, .text = Tr("Clear"), .command = "edit/clear", .help = Tr("Clear the current line's text")},
-			 OriginalSpec{.action = EditorAction::ClearText, .text = Tr("Clear Text"), .command = "edit/clear/text", .help = Tr("Clear the current line's text, leaving override tags")},
-			 OriginalSpec{.action = EditorAction::InsertOriginal, .text = Tr("Insert Original"), .command = "edit/insert_original", .help = Tr("Insert the original line text at the cursor")}}) {
-		auto *button = mounts.buttons.at(static_cast<std::size_t>(spec.action));
-		if (!button) {
-			button = new GuiButton(theme::ThemeName::Button);
-			button->SetText(spec.text);
-			auto *help = new GuiLabel(theme::ThemeName::Label);
-			help->SetText(spec.help);
-			InstallTooltip(button, help);
-			button->GetBoundsComposition()->SetPreferredMinSize(Size(0, 28));
-			this->container.AddChild(button);
-			auto *item = new GuiFlowItemComposition;
-			item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-			original_row->AddChild(item);
-			MoveEditorControl(button, item);
-		}
-		if (mounts.panel.body)
-			InstallTooltip(button, button->GetTooltipControl());
-		buttons.at(static_cast<std::size_t>(spec.action)) = button;
-		BindCommand(spec.command, button, [this, action = spec.action] { ApplyOriginalTextEdit(action); }, true);
+	original_editor = mounts.panel.original;
+	original_row = mounts.panel.original_row;
+	for (auto const& [action, command] : std::array{
+			 std::pair{EditorAction::Revert, "edit/revert"},
+			 std::pair{EditorAction::Clear, "edit/clear"},
+			 std::pair{EditorAction::ClearText, "edit/clear/text"},
+			 std::pair{EditorAction::InsertOriginal, "edit/insert_original"}}) {
+		auto const index = static_cast<std::size_t>(action);
+		auto *button = mounts.buttons.at(index);
+		InstallTooltip(button, button->GetTooltipControl());
+		buttons.at(index) = button;
+		BindCommand(command, button, [this, action] { ApplyOriginalTextEdit(action); }, true);
 	}
 
 	// The row starts hidden; the ctor applies that once the grid exists to refresh.
@@ -2478,17 +2316,12 @@ void EditorWindow::SetShowOriginal(bool show) {
 	original_editor->SetEnabled(show);
 	original_editor->SetVisible(show);
 	original_row->SetVisible(show);
+	for (auto action : {EditorAction::Revert, EditorAction::Clear, EditorAction::ClearText, EditorAction::InsertOriginal})
+		GetButton(action)->SetVisible(show);
 	UpdateEditorHeightRequest();
-	if (edit_table) {
-		// Hiding the controls is not enough: an invisible child still contributes its
-		// preferred minimum to the table's minimum, which left the body editor pinned
-		// at its own floor for the rest of the session. A hidden row is pinned to zero
-		// instead, and only the shown state asks for space.
-		edit_table->SetRowOption(3, show ? GuiCellOption::PercentageOption(1) : GuiCellOption::AbsoluteOption(0));
-		edit_table->SetRowOption(4, show ? GuiCellOption::MinSizeOption() : GuiCellOption::AbsoluteOption(0));
-	}
-	else
-		editor->GetBoundsComposition()->SetAlignmentToParent(Margin(12, -1, 12, show ? 180 : 40));
+	// GacUI still counts hidden children when measuring this table.
+	edit_table->SetRowOption(3, show ? GuiCellOption::PercentageOption(1) : GuiCellOption::AbsoluteOption(0));
+	edit_table->SetRowOption(4, show ? GuiCellOption::MinSizeOption() : GuiCellOption::AbsoluteOption(0));
 	RefreshState();
 }
 
@@ -2874,18 +2707,7 @@ void EditorWindow::MountWorkspaceControls(EditorMounts const& mounts) {
 		auto *button = mounts.toolbar_buttons[index];
 		if (!button || !mounts.toolbar_images[index])
 			throw std::logic_error(_("The workspace XML must supply the complete main toolbar"));
-		// The button's themed container already has padding. Put the existing
-		// four-DIP image inset directly inside its hit bounds, as native bitmap
-		// controls do, rather than applying the theme's padding a second time.
-		auto *image_bounds = mounts.toolbar_images[index]->GetOwnerComposition();
-		auto *button_bounds = button->GetBoundsComposition();
-		// Icon-only buttons must also shrink below the theme's text-button
-		// minimum at small sizes, including the valid zero-icon boundary.
-		button_bounds->SetMinSizeLimitation(GuiGraphicsComposition::NoLimit);
-		if (image_bounds->GetParent() != button_bounds) {
-			image_bounds->GetParent()->RemoveChild(image_bounds);
-			button_bounds->AddChild(image_bounds);
-		}
+		SetToolbarIconTemplate(*button);
 		auto *help = button->GetTooltipControl();
 		if (!help)
 			throw std::logic_error(_("The main toolbar button requires a tooltip label"));
@@ -5470,10 +5292,8 @@ void EditorWindow::UpdateEditorHeightRequest() {
 	if (!activation.IsActive() || !editor_height_request)
 		return;
 	auto extra = show_original ? OriginalRowHeight : 0;
-	if (command_buttons_row && command_buttons_row->GetVisible()) {
-		auto const margin = command_buttons_row->GetAlignmentToParent();
-		extra += command_buttons_row->GetCachedMinSize().y + margin.top + margin.bottom + edit_table->GetCellPadding();
-	}
+	if (commands_bar && commands_bar->GetVisible())
+		extra += commands_bar->GetCachedMinSize().y + edit_table->GetCellPadding();
 	if (extra != editor_requested_extra_height) {
 		editor_requested_extra_height = extra;
 		editor_height_request(extra);
@@ -5493,7 +5313,7 @@ void EditorWindow::RefreshCommandButtons() {
 	}
 	if (entries.size() > 64)
 		entries.resize(64);
-	std::vector<std::pair<std::string, std::string>> signature;
+	decltype(command_buttons_signature) signature;
 	bool separator = false;
 	for (auto const& entry : entries) {
 		auto [name, custom] = toolbar::ParseCommandEntry(entry);
@@ -5521,91 +5341,94 @@ void EditorWindow::RefreshCommandButtons() {
 			if (custom.empty())
 				custom = name;
 		}
-		signature.emplace_back(std::move(name), std::move(custom));
+		auto help = descriptor->help.empty() ? name : std::move(descriptor->help);
+		signature.push_back({.command = std::move(name), .caption = std::move(custom), .help = std::move(help)});
 	}
-	if (!command_buttons_cell) {
+	if (!commands_bar) {
 		auto const row = edit_table->GetRows();
 		edit_table->SetRowsAndColumns(row + 1, edit_table->GetColumns());
-		command_buttons_cell = AddEditorCell(edit_table, static_cast<int>(row), 0);
-		edit_table->SetRowOption(row, GuiCellOption::MinSizeOption());
-	}
-	if (command_buttons_row && signature != command_buttons_signature) {
-		for (auto const& [name, button] : command_buttons)
-			button->SetEnabled(false);
-		command_buttons_rebuild_queued = true;
-		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
-			command_buttons_rebuild_queued = false;
-			command_buttons.clear();
-			SafeDeleteComposition(std::exchange(command_buttons_row, nullptr));
-			RefreshCommandButtons();
-		});
-		return;
-	}
-	if (!command_buttons_row) {
-		command_buttons_signature = std::move(signature);
-		++command_work.bar_rebuilds;
-		command_buttons_row = new GuiFlowComposition;
-		command_buttons_row->SetAlignmentToParent(Margin(0, 2, 0, 2));
-		command_buttons_row->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-		command_buttons_row->SetRowPadding(2);
-		command_buttons_row->SetColumnPadding(2);
-		command_buttons_row->CachedMinSizeChanged.AttachLambda([this, weak = activation.GetLifetime()](auto *, auto&) {
+		auto *cell = AddEditorCell(edit_table, static_cast<int>(row), 0);
+		commands_bar = new generated::CommandsBarView;
+		cell->AddChild(commands_bar);
+		commands_bar->CachedMinSizeChanged.AttachLambda([this, weak = activation.GetLifetime()](auto *, auto&) {
 			if (!weak.expired())
 				UpdateEditorHeightRequest();
 		});
-		command_buttons_cell->AddChild(command_buttons_row);
-		for (auto const& [name, label] : command_buttons_signature) {
-			if (name.empty()) {
-				auto *item = new GuiFlowItemComposition;
-				item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-				command_buttons_row->AddChild(item);
-				auto *line = new GuiLabel(theme::ThemeName::Label);
-				line->SetText(L"│");
-				line->GetBoundsComposition()->SetPreferredMinSize(Size(8, 28));
-				item->AddChild(line->GetBoundsComposition());
-				continue;
-			}
-			auto *button = new GuiToolstripButton(theme::ThemeName::ToolstripButton);
-			button->SetAutoSelection(false);
-			button->SetText(ToGac(label));
-			button->GetBoundsComposition()->SetAlignmentToParent(Margin(0, 0, 0, 0));
-			button->GetBoundsComposition()->SetPreferredMinSize(Size(0, 28));
-			// The caption is a child control, and its whole area belongs to the button.
-			button->SetIgnoreChildControlMouseEvents(false);
-			auto *caption = new GuiLabel(theme::ThemeName::Label);
-			caption->SetText(ToGac(label));
-			caption->GetBoundsComposition()->SetAlignmentToParent(Margin(3, 0, 3, 0));
-			caption->GetBoundsComposition()->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-			button->AddChild(caption);
-			auto *help = new GuiLabel(theme::ThemeName::Label);
-			help->SetText(ToGac(name));
-			InstallTooltip(button, help);
-			auto *item = new GuiFlowItemComposition;
-			item->SetMinSizeLimitation(GuiGraphicsComposition::LimitToElementAndChildren);
-			command_buttons_row->AddChild(item);
-			item->AddChild(button->GetBoundsComposition());
-			button->Clicked.AttachLambda([this, name](auto *, auto&) {
-				if (!command_buttons_rebuild_queued)
-					ExecuteCommand(name);
-			});
-			command_buttons.emplace_back(name, button);
-		}
 	}
 	bool const visible = OPT_GET("Subtitle/Edit Box/Command Buttons/Enabled")->GetBool();
-	command_buttons_row->SetVisible(visible);
+	bool const rebuild = signature != command_buttons_signature ||
+		static_cast<vl::vint>(signature.size()) != commands_bar->GetItemCount();
+	if (rebuild && commands_bar->GetItemCount()) {
+		// The active item may have changed the catalog in its own Clicked handler.
+		command_buttons_rebuild_queued = true;
+		++command_buttons_generation;
+		for (vl::vint index = 0; index < commands_bar->GetItemCount(); ++index)
+			commands_bar->GetItem(index)->SetEnabled(false);
+		agi::ui::MainAsyncIfAlive(activation.GetLifetime(), [this] {
+			commands_bar->ClearItems();
+			command_buttons_rebuild_queued = false;
+			RefreshCommandButtons();
+		});
+	}
+	else if (rebuild) {
+		command_buttons_signature = std::move(signature);
+		ReplaceCommandButtons();
+	}
+	if (!visible || command_buttons_rebuild_queued) {
+		if (auto *host = commands_bar->GetRelatedGraphicsHost()) {
+			for (auto *focus = host->GetFocusedComposition(); focus; focus = focus->GetParent()) {
+				if (focus == commands_bar) {
+					FocusBody();
+					break;
+				}
+			}
+		}
+	}
+	commands_bar->SetVisible(visible);
+	commands_bar->GetFlow()->SetVisible(visible);
 	edit_table->SetRowOption(edit_table->GetRows() - 1, visible ? GuiCellOption::MinSizeOption() : GuiCellOption::AbsoluteOption(0));
 	ApplyCommandButtonState();
 	UpdateEditorHeightRequest();
 }
 
-void EditorWindow::ApplyCommandButtonState() {
-	if (command_buttons_rebuild_queued)
-		return;
-	for (auto const& [name, button] : command_buttons) {
-		auto const state = QueryCommand(name);
-		button->SetEnabled(state.enabled);
-		static_cast<GuiSelectableButton *>(button)->SetSelected(state.checked);
+void EditorWindow::ReplaceCommandButtons() {
+	++command_work.bar_rebuilds;
+	auto const weak = activation.GetLifetime();
+	auto const generation = command_buttons_generation;
+	for (auto const& [name, caption, help] : command_buttons_signature) {
+		vl::Func<void()> click = [this, weak, generation, name] {
+			if (!weak.expired() && generation == command_buttons_generation && commands_bar->GetVisible() && QueryCommand(name).enabled)
+				ExecuteCommand(name);
+		};
+		commands_bar->AppendItem(vl::Ptr(new generated::CommandBarItem(ToGac(name), ToGac(caption), ToGac(help), click)));
 	}
+}
+
+void EditorWindow::ApplyCommandButtonState() {
+	if (!commands_bar || command_buttons_rebuild_queued)
+		return;
+	for (vl::vint index = 0; index < commands_bar->GetItemCount(); ++index) {
+		auto item = commands_bar->GetItem(index);
+		if (item->GetSeparator())
+			continue;
+		auto const state = QueryCommand(command_buttons_signature[static_cast<std::size_t>(index)].command);
+		item->SetEnabled(state.enabled);
+		item->SetSelected(state.checked);
+	}
+}
+
+GuiFlowComposition *EditorWindow::GetCommandButtonsRow() const {
+	return commands_bar ? commands_bar->GetFlow() : nullptr;
+}
+
+std::vector<std::pair<std::string, GuiButton *>> EditorWindow::GetCommandButtons() const {
+	std::vector<std::pair<std::string, GuiButton *>> buttons;
+	if (auto *flow = GetCommandButtonsRow())
+		for (auto *item : flow->GetFlowItems())
+			for (auto *child : item->Children())
+				if (auto *view = dynamic_cast<generated::CommandBarItemTemplate *>(child))
+					buttons.emplace_back(ToUtf8(view->GetItem()->GetCommand()), view->GetCommandButton());
+	return buttons;
 }
 
 void EditorWindow::NotifyCommandChanged() {

@@ -1,0 +1,345 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Resource>
+  <Folder name="GacGenConfig">
+    <Folder name="Cpp">
+      <Text name="SourceFolder">Source</Text>
+      <Text name="NormalInclude">GacUI.h</Text>
+      <Text name="Name">AegisubEditorPanel</Text>
+      <Text name="CppResource">AegisubEditorPanelResource.cpp</Text>
+    </Folder>
+  </Folder>
+  <Folder name="Views">
+    <Instance name="EditorPanelLayoutResource">
+      <Instance ref.CodeBehind="false" ref.Class="aegisub::gacui::generated::EditorPanelLayout" xmlns:common="aegisub::gacui::generated::*">
+        <ref.Members><![CDATA[
+          static func DefaultLocalize(text:string):string { return text; }
+          var localize : func(string):string = DefaultLocalize;
+func GetLocalize() : func(string):string { return localize; }
+func SetLocalize(value : func(string):string) : void { localize = value; LocalizeChanged(); }
+event LocalizeChanged();
+prop Localize : func(string):string {GetLocalize, SetLocalize : LocalizeChanged}
+        ]]></ref.Members>
+        <CustomControl ref.Name="self">
+          <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren"/>
+          <Button ref.Name="editApply" Text-bind="self.Localize(&quot;Apply text + timing&quot;)" Visible="false"/>
+          <Button ref.Name="editDiscard" Text-bind="self.Localize(&quot;Discard timing&quot;)" Visible="false"/>
+          <Table ref.Name="editTable" AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6">
+            <att.Rows>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:MinSize</CellOption>
+              <CellOption>composeType:Percentage percentage:1.0</CellOption>
+              <CellOption>composeType:Absolute absolute:0</CellOption>
+              <CellOption>composeType:Absolute absolute:0</CellOption>
+            </att.Rows>
+            <att.Columns>
+              <CellOption>composeType:Percentage percentage:1.0</CellOption>
+            </att.Columns>
+            <Cell Site="row:0 column:0">
+              <Table AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" BorderVisible="false" CellPadding="6">
+                <att.Rows>
+                  <CellOption>composeType:MinSize</CellOption>
+                </att.Rows>
+                <att.Columns>
+                  <CellOption>composeType:MinSize</CellOption>
+                  <CellOption>composeType:Percentage percentage:2.0</CellOption>
+                  <CellOption>composeType:MinSize</CellOption>
+                  <CellOption>composeType:Percentage percentage:2.0</CellOption>
+                  <CellOption>composeType:Percentage percentage:3.0</CellOption>
+                  <CellOption>composeType:MinSize</CellOption>
+                </att.Columns>
+                <Cell Site="row:0 column:0">
+                  <CheckBox ref.Name="editComment" Text-bind="self.Localize(&quot;Comment&quot;)">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
+                  </CheckBox>
+                </Cell>
+                <Cell Site="row:0 column:1">
+                  <ComboBox ref.Name="editStyle">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
+                    <att.ListControl>
+                      <TextList ref.Name="editStyleItems"/>
+                    </att.ListControl>
+                  </ComboBox>
+                </Cell>
+                <Cell Site="row:0 column:2">
+                  <Button ref.Name="editStyleEdit" Text-bind="self.Localize(&quot;Edit&quot;)"><att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:40 y:24"/></Button>
+                </Cell>
+                <Cell Site="row:0 column:3">
+                  <ComboBox ref.Name="editActorCombo" IgnoreChildControlMouseEvents="true">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:150 y:24"/>
+                    <SinglelineTextBox ref.Name="editActor" AcceptTabInput="false">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                    </SinglelineTextBox>
+                    <att.ListControl>
+                      <TextList ref.Name="editActorItems" MultiSelect="false"/>
+                    </att.ListControl>
+                  </ComboBox>
+                </Cell>
+                <Cell Site="row:0 column:4">
+                  <ComboBox ref.Name="editEffectCombo" IgnoreChildControlMouseEvents="true">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:150 y:24"/>
+                    <SinglelineTextBox ref.Name="editEffect" AcceptTabInput="false">
+                      <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0"/>
+                    </SinglelineTextBox>
+                    <att.ListControl>
+                      <TextList ref.Name="editEffectItems" MultiSelect="false"/>
+                    </att.ListControl>
+                  </ComboBox>
+                </Cell>
+                <Cell Site="row:0 column:5">
+                  <Label ref.Name="editCharCount">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:24"/>
+                  </Label>
+                </Cell>
+              </Table>
+            </Cell>
+            <Cell Site="row:1 column:0">
+              <Flow AlignmentToParent="left:6 top:6 right:6 bottom:6" MinSizeLimitation="LimitToElementAndChildren" RowPadding="6" ColumnPadding="6">
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <common:NumericSpinner ref.Name="editLayer" Minimum="0" Maximum="2147483647">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:116 y:26"/>
+                  </common:NumericSpinner>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <SinglelineTextBox ref.Name="editStart" AcceptTabInput="false">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:24"/>
+                  </SinglelineTextBox>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <SinglelineTextBox ref.Name="editEnd" AcceptTabInput="false">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:24"/>
+                  </SinglelineTextBox>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <SinglelineTextBox ref.Name="editDuration" AcceptTabInput="false">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:96 y:24"/>
+                  </SinglelineTextBox>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <ez:Layout Padding="6" Border="false">
+                    <ez:Left>
+                      <common:NumericSpinner ref.Name="editMargin0" Minimum="-10000" Maximum="10000">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:86 y:26"/>
+                      </common:NumericSpinner>
+                    </ez:Left>
+                    <ez:Left>
+                      <common:NumericSpinner ref.Name="editMargin1" Minimum="-10000" Maximum="10000">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:86 y:26"/>
+                      </common:NumericSpinner>
+                    </ez:Left>
+                    <ez:Left>
+                      <common:NumericSpinner ref.Name="editMargin2" Minimum="-10000" Maximum="10000">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:86 y:26"/>
+                      </common:NumericSpinner>
+                    </ez:Left>
+                  </ez:Layout>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <ez:Layout Padding="6" Border="false">
+                    <ez:Left>
+                      <Button ref.Name="editBold" TooltipWidth="300">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                          <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                            <ImageFrame ref.Name="editImage0" Stretch="true" Enabled-bind="editBold.VisuallyEnabled"/>
+                          </Bounds>
+                        </att.BoundsComposition-set>
+                        <att.TooltipControl>
+                          <Label><att.Text-bind>self.Localize("Toggle bold (\\b) for the current selection or at the current cursor position")</att.Text-bind></Label>
+                        </att.TooltipControl>
+                      </Button>
+                    </ez:Left>
+                    <ez:Left>
+                      <Button ref.Name="editItalic" TooltipWidth="300">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                          <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                            <ImageFrame ref.Name="editImage1" Stretch="true" Enabled-bind="editItalic.VisuallyEnabled"/>
+                          </Bounds>
+                        </att.BoundsComposition-set>
+                        <att.TooltipControl>
+                          <Label><att.Text-bind>self.Localize("Toggle italics (\\i) for the current selection or at the current cursor position")</att.Text-bind></Label>
+                        </att.TooltipControl>
+                      </Button>
+                    </ez:Left>
+                    <ez:Left>
+                      <Button ref.Name="editUnderline" TooltipWidth="300">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                          <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                            <ImageFrame ref.Name="editImage2" Stretch="true" Enabled-bind="editUnderline.VisuallyEnabled"/>
+                          </Bounds>
+                        </att.BoundsComposition-set>
+                        <att.TooltipControl>
+                          <Label><att.Text-bind>self.Localize("Toggle underline (\\u) for the current selection or at the current cursor position")</att.Text-bind></Label>
+                        </att.TooltipControl>
+                      </Button>
+                    </ez:Left>
+                    <ez:Left>
+                      <Button ref.Name="editStrikeout" TooltipWidth="300">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                          <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                            <ImageFrame ref.Name="editImage3" Stretch="true" Enabled-bind="editStrikeout.VisuallyEnabled"/>
+                          </Bounds>
+                        </att.BoundsComposition-set>
+                        <att.TooltipControl>
+                          <Label><att.Text-bind>self.Localize("Toggle strikeout (\\s) for the current selection or at the current cursor position")</att.Text-bind></Label>
+                        </att.TooltipControl>
+                      </Button>
+                    </ez:Left>
+                    <ez:Left>
+                      <Button ref.Name="editFont" TooltipWidth="300">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                          <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                            <ImageFrame ref.Name="editImage4" Stretch="true" Enabled-bind="editFont.VisuallyEnabled"/>
+                          </Bounds>
+                        </att.BoundsComposition-set>
+                        <att.TooltipControl>
+                          <Label><att.Text-bind>self.Localize("Select a font face and size")</att.Text-bind></Label>
+                        </att.TooltipControl>
+                      </Button>
+                    </ez:Left>
+                    <ez:Left>
+                      <Button ref.Name="editColorPrimary" TooltipWidth="300">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                          <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                            <ImageFrame ref.Name="editImage5" Stretch="true" Enabled-bind="editColorPrimary.VisuallyEnabled"/>
+                          </Bounds>
+                        </att.BoundsComposition-set>
+                        <att.TooltipControl>
+                          <Label><att.Text-bind>self.Localize("Set the primary fill color (\\c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
+                        </att.TooltipControl>
+                      </Button>
+                    </ez:Left>
+                    <ez:Left>
+                      <Button ref.Name="editColorSecondary" TooltipWidth="300">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                          <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                            <ImageFrame ref.Name="editImage6" Stretch="true" Enabled-bind="editColorSecondary.VisuallyEnabled"/>
+                          </Bounds>
+                        </att.BoundsComposition-set>
+                        <att.TooltipControl>
+                          <Label><att.Text-bind>self.Localize("Set the secondary (karaoke) fill color (\\2c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
+                        </att.TooltipControl>
+                      </Button>
+                    </ez:Left>
+                    <ez:Left>
+                      <Button ref.Name="editColorOutline" TooltipWidth="300">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                          <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                            <ImageFrame ref.Name="editImage7" Stretch="true" Enabled-bind="editColorOutline.VisuallyEnabled"/>
+                          </Bounds>
+                        </att.BoundsComposition-set>
+                        <att.TooltipControl>
+                          <Label><att.Text-bind>self.Localize("Set the outline color (\\3c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
+                        </att.TooltipControl>
+                      </Button>
+                    </ez:Left>
+                    <ez:Left>
+                      <Button ref.Name="editColorShadow" TooltipWidth="300">
+                        <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                          <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                            <ImageFrame ref.Name="editImage8" Stretch="true" Enabled-bind="editColorShadow.VisuallyEnabled"/>
+                          </Bounds>
+                        </att.BoundsComposition-set>
+                        <att.TooltipControl>
+                          <Label><att.Text-bind>self.Localize("Set the shadow color (\\4c) at the cursor position\nDouble-click to pick this color straight from the video.")</att.Text-bind></Label>
+                        </att.TooltipControl>
+                      </Button>
+                    </ez:Left>
+                  </ez:Layout>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="editNextLine" TooltipWidth="300">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:28 y:28">
+                      <Bounds AlignmentToParent="left:2 top:2 right:2 bottom:2">
+                        <ImageFrame ref.Name="editImage9" Stretch="true" Enabled-bind="editNextLine.VisuallyEnabled"/>
+                      </Bounds>
+                    </att.BoundsComposition-set>
+                    <att.TooltipControl>
+                      <Label><att.Text-bind>self.Localize("Move to the next subtitle line, creating a new one if needed")</att.Text-bind></Label>
+                    </att.TooltipControl>
+                  </Button>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <RadioButton ref.Name="editModeAss" Text-bind="self.Localize(&quot;ASS&quot;)" AutoSelection="false" TooltipWidth="300">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:52 y:24"/>
+                    <att.TooltipControl>
+                      <Label><att.Text-bind>self.Localize("Display ASS storage timestamps (h:mm:ss.cs)")</att.Text-bind></Label>
+                    </att.TooltipControl>
+                  </RadioButton>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <RadioButton ref.Name="editModeExact" Text-bind="self.Localize(&quot;Exact&quot;)" AutoSelection="false" TooltipWidth="300">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:58 y:24"/>
+                    <att.TooltipControl>
+                      <Label><att.Text-bind>self.Localize("Display exact timestamps (h:mm:ss.mmm)")</att.Text-bind></Label>
+                    </att.TooltipControl>
+                  </RadioButton>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <RadioButton ref.Name="editModeFrame" Text-bind="self.Localize(&quot;Frame&quot;)" AutoSelection="false" TooltipWidth="300">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:58 y:24"/>
+                    <att.TooltipControl>
+                      <Label><att.Text-bind>self.Localize("Time by frame number")</att.Text-bind></Label>
+                    </att.TooltipControl>
+                  </RadioButton>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <CheckBox ref.Name="editShowOriginal" Text-bind="self.Localize(&quot;Show Original&quot;)" TooltipWidth="300">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:124 y:24"/>
+                    <att.TooltipControl>
+                      <Label><att.Text-bind>self.Localize("Show the contents of the subtitle line when it was first selected above the edit box. This is sometimes useful when editing subtitles or translating subtitles into another language.")</att.Text-bind></Label>
+                    </att.TooltipControl>
+                  </CheckBox>
+                </FlowItem>
+              </Flow>
+            </Cell>
+            <Cell Site="row:2 column:0">
+              <DocumentViewer ref.Name="editBody" Behavior="wrapLine:true pasteAsPlainText:true paragraphMode:Singleline paragraphPadding:false doubleLineBreaksBetweenParagraph:false spaceForFlattenedLineBreak:true" EditMode="Editable" AcceptTabInput="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:64"/>
+              </DocumentViewer>
+            </Cell>
+            <Cell Site="row:3 column:0">
+              <MultilineTextBox ref.Name="editOriginal" EditMode="Selectable" AcceptTabInput="false" Visible="false">
+                <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:100"/>
+              </MultilineTextBox>
+            </Cell>
+            <Cell Site="row:4 column:0">
+              <Flow ref.Name="editOriginalRow" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" RowPadding="6" ColumnPadding="6" Visible="false">
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="editRevert" Text-bind="self.Localize(&quot;Revert&quot;)" TooltipWidth="300">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/>
+                    <att.TooltipControl>
+                      <Label><att.Text-bind>self.Localize("Revert the active line to its initial state (shown in the upper editor)")</att.Text-bind></Label>
+                    </att.TooltipControl>
+                  </Button>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="editClear" Text-bind="self.Localize(&quot;Clear&quot;)" TooltipWidth="300">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/>
+                    <att.TooltipControl>
+                      <Label><att.Text-bind>self.Localize("Clear the current line's text")</att.Text-bind></Label>
+                    </att.TooltipControl>
+                  </Button>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="editClearText" Text-bind="self.Localize(&quot;Clear Text&quot;)" TooltipWidth="300">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/>
+                    <att.TooltipControl>
+                      <Label><att.Text-bind>self.Localize("Clear the current line's text, leaving override tags")</att.Text-bind></Label>
+                    </att.TooltipControl>
+                  </Button>
+                </FlowItem>
+                <FlowItem MinSizeLimitation="LimitToElementAndChildren">
+                  <Button ref.Name="editInsertOriginal" Text-bind="self.Localize(&quot;Insert Original&quot;)" TooltipWidth="300">
+                    <att.BoundsComposition-set AlignmentToParent="left:0 top:0 right:0 bottom:0" PreferredMinSize="x:0 y:28"/>
+                    <att.TooltipControl>
+                      <Label><att.Text-bind>self.Localize("Insert the original line text at the cursor")</att.Text-bind></Label>
+                    </att.TooltipControl>
+                  </Button>
+                </FlowItem>
+              </Flow>
+            </Cell>
+          </Table>
+        </CustomControl>
+      </Instance>
+    </Instance>
+  </Folder>
+</Resource>

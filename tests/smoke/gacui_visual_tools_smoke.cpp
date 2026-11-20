@@ -665,6 +665,7 @@ class Smoke final {
 	AppRuntime runtime;
 	SubtitleDocument document;
 	std::unique_ptr<GuiWindow> window;
+	GuiCustomControl *video_host = nullptr;
 	std::unique_ptr<VideoWindow> video;
 	std::unique_ptr<OwnedKeyIo> input;
 	std::vector<std::function<void()>> pointer_disconnect;
@@ -801,14 +802,12 @@ class Smoke final {
 			  "The visual fixture did not reach its exact native-representable display allocation");
 		record("extent_ready");
 		auto const unaligned = display->GetGlobalBounds();
-		auto const shift_x = (4 - unaligned.x1 % 4) % 4, shift_y = (4 - unaligned.y1 % 4) % 4;
-		auto alignment = display->GetAlignmentToParent();
-		Require(alignment.right >= shift_x && alignment.bottom >= shift_y, "The display cannot own its declared native-aligned allocation");
-		alignment.left += shift_x;
-		alignment.right -= shift_x;
-		alignment.top += shift_y;
-		alignment.bottom -= shift_y;
-		display->SetAlignmentToParent(alignment);
+		auto *host_bounds = video_host->GetBoundsComposition();
+		auto const old = host_bounds->GetAlignmentToParent();
+		auto const left = 4 + (4 - (unaligned.x1 - old.left) % 4) % 4;
+		auto const top = 4 + (4 - (unaligned.y1 - old.top) % 4) % 4;
+		auto const shift_x = left - old.left, shift_y = top - old.top;
+		host_bounds->SetAlignmentToParent(Margin(left, top, 8 - left, 8 - top));
 		Until([&] {
 			auto const bounds = display->GetGlobalBounds();
 			auto const actual = video->DebugSurfaceSnapshot();
@@ -2308,11 +2307,12 @@ class Smoke final {
 		auto *native = window->GetNativeWindow();
 		auto *display = video->GetDisplayComposition();
 		auto const original_client = native->GetClientSize();
-		auto const original_alignment = display->GetAlignmentToParent();
+		auto *host_bounds = video_host->GetBoundsComposition();
+		auto const original_alignment = host_bounds->GetAlignmentToParent();
 		auto restore = agi::make_scope_exit([&] {
 			video->SetStateChangedCallback({});
 			video->SetVisualTool(VideoVisualTool::None);
-			display->SetAlignmentToParent(original_alignment);
+			host_bounds->SetAlignmentToParent(original_alignment);
 			native->SetClientSize(original_client);
 		});
 		bool exact_gesture_viewport = false;
@@ -2382,7 +2382,13 @@ class Smoke final {
 					"Vector Clip lost hidden sources, its independent active anchor, or the ordinary cursor");
 		};
 		auto set_mode = [&](Mode mode) {
-			Require(video->CanSetVisualVectorClipMode(mode), "An idle Vector Clip submode was unavailable");
+			// Revealing the rail can change the viewport after the first Vector Clip draw.
+			if (!video->CanSetVisualVectorClipMode(mode)) {
+				TraceState("vector-submode-awaiting-current-viewport", delivered_pointer);
+				Until([&] {
+					return video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending() && video->CanSetVisualVectorClipMode(mode);
+				}, "An idle Vector Clip submode did not become available on the current drawn viewport");
+			}
 			video->SetVisualVectorClipMode(mode);
 			ready();
 			Require(video->GetVisualVectorClipMode() == mode, "Vector Clip published the wrong requested submode");
@@ -2834,7 +2840,8 @@ class Smoke final {
 		auto *native = window->GetNativeWindow();
 		auto *display = video->GetDisplayComposition();
 		auto const original_client = native->GetClientSize();
-		auto const original_alignment = display->GetAlignmentToParent();
+		auto *host_bounds = video_host->GetBoundsComposition();
+		auto const original_alignment = host_bounds->GetAlignmentToParent();
 		auto const saved_fit = OPT_GET("Tool/Visual/Perspective/Fit Text")->GetBool();
 		auto const saved_best = OPT_GET("Tool/Visual/Perspective/Best Fit")->GetBool();
 		auto const saved_fax = OPT_GET("Tool/Visual/Perspective/Fax Frz Only")->GetBool();
@@ -2846,7 +2853,7 @@ class Smoke final {
 		auto restore = agi::make_scope_exit([&] {
 			video->SetStateChangedCallback({});
 			video->SetVisualTool(VideoVisualTool::None);
-			display->SetAlignmentToParent(original_alignment);
+			host_bounds->SetAlignmentToParent(original_alignment);
 			native->SetClientSize(original_client);
 			OPT_SET("Tool/Visual/Perspective/Fit Text")->SetBool(saved_fit);
 			OPT_SET("Tool/Visual/Perspective/Best Fit")->SetBool(saved_best);
@@ -2955,9 +2962,10 @@ class Smoke final {
 		auto set_mode = [&](MeasureMode value) {
 			record_command("mode_before_ready", static_cast<int>(value), video->CanSetMeasureMode(value));
 			ready();
-			bool const allowed = video->CanSetMeasureMode(value);
-			record_command("mode", static_cast<int>(value), allowed);
-			Require(allowed, "The expected Measure submode was disabled");
+			Until([&] {
+				return video->IsCurrentFrameDrawn() && !video->DebugVisualInteractionPending() && video->CanSetMeasureMode(value);
+			}, "The expected Measure submode did not become available on the current drawn viewport");
+			record_command("mode", static_cast<int>(value), video->CanSetMeasureMode(value));
 			video->SetMeasureMode(value);
 			ready();
 			Require(video->GetMeasureMode() == value, "Measure published the wrong submode");
@@ -3439,7 +3447,8 @@ class Smoke final {
 		auto *native = window->GetNativeWindow();
 		auto *display = video->GetDisplayComposition();
 		auto const original_client = native->GetClientSize();
-		auto const original_alignment = display->GetAlignmentToParent();
+		auto *host_bounds = video_host->GetBoundsComposition();
+		auto const original_alignment = host_bounds->GetAlignmentToParent();
 		bool const old_autohide = OPT_GET("Tool/Visual/Autohide")->GetBool();
 		double const old_alpha = OPT_GET("Colour/Visual Tools/Shaded Area Alpha")->GetDouble();
 		std::array<char const *, 6> const color_keys{
@@ -3453,7 +3462,7 @@ class Smoke final {
 			OPT_SET("Tool/Visual/Autohide")->SetBool(old_autohide);
 			OPT_SET("Colour/Visual Tools/Shaded Area Alpha")->SetDouble(old_alpha);
 			for (size_t i = 0; i < color_keys.size(); ++i) OPT_SET(color_keys[i])->SetColor(old_colors[i]);
-			display->SetAlignmentToParent(original_alignment);
+			host_bounds->SetAlignmentToParent(original_alignment);
 			native->SetClientSize(original_client);
 		});
 		OPT_SET("Tool/Visual/Autohide")->SetBool(false);
@@ -3745,9 +3754,9 @@ class Smoke final {
 	void GeometryLinkingWorkflow() {
 		using Axis = visual_tool_scale_policy::Axis;
 		auto *native = window->GetNativeWindow();
-		auto *display = video->GetDisplayComposition();
 		auto const original_client = native->GetClientSize();
-		auto const original_alignment = display->GetAlignmentToParent();
+		auto *host_bounds = video_host->GetBoundsComposition();
+		auto const original_alignment = host_bounds->GetAlignmentToParent();
 		bool const old_autohide = OPT_GET("Tool/Visual/Autohide")->GetBool();
 		std::array<char const *, 3> const step_keys{
 			"Tool/Visual/Nudge/Scale Step", "Tool/Visual/Nudge/Rotate Step", "Tool/Visual/Nudge/Origin Step"};
@@ -3759,7 +3768,7 @@ class Smoke final {
 			if (video->GeometryLinkingEnabled()) video->ToggleGeometryLinking();
 			OPT_SET("Tool/Visual/Autohide")->SetBool(old_autohide);
 			for (std::size_t i = 0; i < step_keys.size(); ++i) OPT_SET(step_keys[i])->SetDouble(old_steps[i]);
-			display->SetAlignmentToParent(original_alignment);
+			host_bounds->SetAlignmentToParent(original_alignment);
 			native->SetClientSize(original_client);
 		});
 		OPT_SET("Tool/Visual/Autohide")->SetBool(false);
@@ -5572,7 +5581,11 @@ class Smoke final {
 		window = std::make_unique<GuiWindow>(theme::ThemeName::Window);
 		window->SetText(L"Visual tools smoke");
 		window->SetClientSize(Size(900, 720));
-		video = std::make_unique<VideoWindow>(*window, nullptr, [this](std::exception_ptr const& error) { if (!failure) failure = error; });
+		// The fixture owns the slack used to align exact gesture operands to device pixels.
+		video_host = new GuiCustomControl(theme::ThemeName::CustomControl);
+		video_host->GetBoundsComposition()->SetAlignmentToParent(Margin(4, 4, 4, 4));
+		Require(window->AddChild(video_host), "Could not mount the video gesture fixture host");
+		video = std::make_unique<VideoWindow>(*window, nullptr, [this](std::exception_ptr const& error) { if (!failure) failure = error; }, video_host);
 		input = std::make_unique<OwnedKeyIo>(*window);
 		auto observe = [this](auto& event) {
 			auto handler = event.AttachLambda([this](GuiGraphicsComposition *, GuiMouseEventArgs& args) {

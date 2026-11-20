@@ -595,6 +595,20 @@ $commandsBarDesktop = @'
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Discord owned SC_CLOSE failed");
         return found.ToInt64();
     }
+    public long[] CommandsBarOwnerClient(string expectedTitle) {
+        ValidateCommandsBarOwner(expectedTitle);
+        IntPtr previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
+        if (previousDpi == IntPtr.Zero) throw new InvalidOperationException("Could not read physical owner client coordinates");
+        try {
+            uint dpi = GetDpiForWindow(commandsBarOwnerWindow);
+            Rect client;
+            if (dpi == 0 || GetClientRect(commandsBarOwnerWindow, out client) == 0)
+                throw new InvalidOperationException("Owned client size or DPI is unavailable");
+            return new long[] { commandsBarOwnerWindow.ToInt64(), dpi, client.Right - client.Left, client.Bottom - client.Top };
+        } finally {
+            SetThreadDpiAwarenessContext(previousDpi);
+        }
+    }
     public void ResizeCommandsBarOwner(int width, int height, string expectedTitle) {
         if (commandsBarOwnerWindow == IntPtr.Zero) {
             IntPtr found = IntPtr.Zero;
@@ -935,6 +949,7 @@ function Resolve-Target([string] $Name) {
         if (!$id) { return $false }
         $resolved.target = $target
         $resolved.id = $id
+        $resolved.state = $s
         return $true
     }
     return $resolved

@@ -2120,7 +2120,68 @@ Dialogue: 0,0:00:00.80,0:00:01.60,Default,Sam,10,10,10,,مرحبا بالعال�
 	Focus(Editor().GetTextEditor());
 	auto body = Editor().GetTextEditor()->GetText();
 	io->Run(L"!KeyPress:Tab");
-	Require(window->GetGraphicsHost()->GetFocusedComposition() != Editor().GetTextEditor()->GetFocusableComposition() && Editor().GetTextEditor()->GetText() == body && State().rows == edited && !document.IsModified(), "UI-1 body Tab was trapped or inserted subtitle content instead of navigating");
+	auto *focused = window->GetGraphicsHost()->GetFocusedComposition();
+	bool const focus_moved = focused && focused != Editor().GetTextEditor()->GetFocusableComposition();
+	bool const text_preserved = Editor().GetTextEditor()->GetText() == body;
+	bool const document_preserved = State().rows == edited && !document.IsModified();
+	state << "body_tab_focus_moved=" << focus_moved << "\nbody_tab_text_preserved=" << text_preserved
+		  << "\nbody_tab_document_preserved=" << document_preserved << '\n';
+	auto record_hidden_stops = [&](auto&& visit, GuiControl *control, char const *panel) -> void {
+		auto *tab = control->QueryTypedService<IGuiTabAction>();
+		auto *target = control->GetFocusableComposition();
+		if (target && tab && tab->IsTabAvailable() && tab->IsTabEnabled() && !target->GetEventuallyVisible()) {
+			auto caption = vl::wtou8(control->GetText());
+			state << "hidden_tab_stop=" << panel << '\t' << reinterpret_cast<char const *>(caption.Buffer()) << '\n';
+		}
+		for (vl::vint index = 0; index < control->GetChildrenCount(); ++index)
+			visit(visit, control->GetChild(index), panel);
+	};
+	state << "body_tab_accepts_text=" << Editor().GetTextEditor()->GetAcceptTabInput() << '\n';
+	record_hidden_stops(record_hidden_stops, layout, "workspace");
+	Require(focus_moved && focused->GetEventuallyVisible() && text_preserved && document_preserved,
+			"UI-1 body Tab did not reach visible focus with unchanged subtitle content");
+	{
+		auto *entries = OPT_SET("Subtitle/Edit Box/Command Buttons/Commands");
+		auto *enabled = OPT_SET("Subtitle/Edit Box/Command Buttons/Enabled");
+		auto const previous_entries = entries->GetListString();
+		auto const previous_enabled = enabled->GetBool();
+		auto restore_bar = agi::make_scope_exit([&] {
+			entries->SetListString(previous_entries);
+			enabled->SetBool(previous_enabled);
+		});
+		entries->SetListString({"edit/line/duplicate"});
+		enabled->SetBool(true);
+		smoke::FlushOwnedWindowTasks(*window);
+		window->ForceCalculateSizeImmediately();
+		auto const buttons = Editor().GetCommandButtons();
+		Require(buttons.size() == 1 && buttons.front().first == "edit/line/duplicate", "Configured Tab fixture command is missing");
+		auto *command = buttons.front().second;
+		auto *tab = command->QueryTypedService<IGuiTabAction>();
+		auto *command_focus = command->GetFocusableComposition();
+		auto *body_focus = Editor().GetTextEditor()->GetFocusableComposition();
+		Require(tab && command_focus && command->GetEnabled() && command_focus->GetEventuallyVisible(),
+				"The configured command was disabled or hidden while the Commands Bar was shown");
+		Focus(command);
+		enabled->SetBool(false);
+		Require(window->GetGraphicsHost()->GetFocusedComposition() == body_focus && !command_focus->GetEventuallyVisible(),
+				"Hiding the Commands Bar did not release its focused command to the body");
+		auto const publications = Editor().DebugCommandWork().publications;
+		Editor().RefreshCommandPresentation();
+		Require(Editor().DebugCommandWork().publications > publications && Editor().QueryCommand("edit/line/duplicate").enabled,
+				"The hidden-bar fixture did not republish an enabled command");
+		io->Run(L"!KeyPress:Tab");
+		auto *next_focus = window->GetGraphicsHost()->GetFocusedComposition();
+		bool const tab_available = tab->IsTabAvailable();
+		bool const tab_enabled = tab->IsTabEnabled();
+		state << "hidden_command_tab_available=" << tab_available << "\nhidden_command_tab_enabled=" << tab_enabled
+			  << "\nhidden_bar_tab_left_body=" << (next_focus && next_focus != body_focus)
+			  << "\nhidden_bar_tab_document_preserved=" << (State() == stable) << '\n' << std::flush;
+		Require(!(tab_available && tab_enabled) && next_focus && next_focus != body_focus && next_focus->GetEventuallyVisible() && State() == stable,
+				"A hidden, republished Commands Bar command intercepted Tab from the body or changed the document");
+		enabled->SetBool(true);
+		window->ForceCalculateSizeImmediately();
+		Require(command->GetEnabled() && command_focus->GetEventuallyVisible(), "Showing the Commands Bar did not restore the enabled command");
+	}
 	Require(static_cast<bool>(geometry) && static_cast<bool>(state) && errors.empty(), "UI-1 artifacts failed or the workspace reported errors");
 	StatusWorkflow(*layout);
 	window->SetClientSize(Size(1400, 1040));

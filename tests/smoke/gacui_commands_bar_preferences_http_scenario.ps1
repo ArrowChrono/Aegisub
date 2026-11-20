@@ -59,6 +59,26 @@ function CommandsBar-Geometry($s) {
         if($row.x1 -lt $b.x2 -and $b.x1 -lt $row.x2 -and $row.y1 -lt $b.y2 -and $b.y1 -lt $row.y2) {throw 'Wrapped row overlaps the body or subtitle grid.'}
     }
 }
+function CommandsBar-ExerciseResizedOwner($State) {
+    CommandsBar-Geometry $State
+    $resolved=Resolve-Target 'commandBar3'
+    $s=$resolved.state
+    CommandsBar-Geometry $s
+    $native=$session.CommandsBarOwnerClient([string]$resolved.target.window_title)
+    if(($s.native_client_size -join ',') -cne "$($native[2]),$($native[3])" -or
+        ($s.logical_client_size -join ',') -cne ($State.logical_client_size -join ',')) {throw 'Resized Controls and owned native client have different allocations.'}
+    $logicalClient=@{x1=0;y1=0;x2=$s.logical_client_size[0];y2=$s.logical_client_size[1]}
+    foreach($button in $s.command_bar.buttons) {
+        if(!$button.geometry.visible -or !(Contains-Bounds $logicalClient $button.geometry.bounds)) {throw 'A visible Commands Bar item escaped its client after resize.'}
+    }
+    $snapshot=Hotkeys-DocumentSnapshot $s
+    $next=$s.video.frame+1
+    $center=$resolved.target.center
+    $null=Request 'IO' $resolved.id "!LeftClick:$($center[0]),$($center[1])"
+    $after=Wait-State {param($s) $s.video.frame -eq $next -and $s.video.requested -eq $next -and $s.video.drawn -and !$s.video.pending}
+    if((Hotkeys-DocumentSnapshot $after) -cne $snapshot) {throw 'Resized Commands Bar button changed the document.'}
+    return [ordered]@{window_id=$resolved.id; hwnd=$native[0]; actual_os_dpi=$native[1]; logical=@($s.logical_client_size); native_client=@($native[2],$native[3]); row=$s.command_bar.row.bounds; video_frame=$after.video.frame}
+}
 function CommandsBar-WithoutConfig([string] $Raw) {
     $config=$Raw | ConvertFrom-Json -AsHashtable
     $null=$config.Subtitle.'Edit Box'.Remove('Command Buttons')
@@ -245,19 +265,34 @@ function Run-CommandsBar {
     if((Hotkeys-DocumentSnapshot $s) -cne $videoSnapshot) {throw 'Automation manager opening changed the document.'}
     Click 'commandBarAutomationClose'; $s=Wait-State {param($s) !$s.command_bar_automation.open -and $s.owner_enabled}
     Preferences-Evidence 'CommandsBarAutomationManagerClickOpensRealModalAndClosesNormally' $s
-    $wideLogicalWidth=$s.logical_client_size[0]; $wideNativeWidth=$s.native_client_size[0]
-    $wideRowWidth=$s.command_bar.row.bounds.x2-$s.command_bar.row.bounds.x1
-    $session.ResizeCommandsBarOwner(1100,960,[string]$s.targets.body.window_title)
-    $s=Wait-State {param($s) $s.logical_client_size[0] -eq 1100 -and $s.logical_client_size[0] -lt $wideLogicalWidth -and $s.native_client_size[0] -lt $wideNativeWidth -and ($s.command_bar.row.bounds.x2-$s.command_bar.row.bounds.x1) -lt $wideRowWidth -and $s.command_bar.buttons.Count -eq 6 -and @($s.command_bar.buttons | ForEach-Object {$_.geometry.bounds.y1} | Select-Object -Unique).Count -ge 3}
-    CommandsBar-Geometry $s
-    $s=CommandsBar-Capture 'CommandsBarNarrowOwnerWrapsAllButtonsWithinExpandedFlowRow' 'body'
-    Preferences-Evidence 'CommandsBarNarrowOwnerWrapsAllButtonsWithinExpandedFlowRow' $s
-    $narrowLogicalWidth=$s.logical_client_size[0]
-    $narrowRowHeight=$s.command_bar.row.bounds.y2-$s.command_bar.row.bounds.y1
-    $session.ResizeCommandsBarOwner(1280,960,[string]$s.targets.body.window_title)
-    $s=Wait-State {param($s) $s.logical_client_size[0] -eq 1280 -and $s.logical_client_size[0] -gt $narrowLogicalWidth -and ($s.command_bar.row.bounds.y2-$s.command_bar.row.bounds.y1) -lt $narrowRowHeight}
-    CommandsBar-Geometry $s
-    Preferences-Evidence 'CommandsBarWideRestoreReturnsRowHeightAndKeepsEditorGridSeparated' $s
+    $result.resize_checks=@()
+    foreach($cycle in 1..2) {
+        $wideLogicalWidth=$s.logical_client_size[0]; $wideNativeWidth=$s.native_client_size[0]
+        $wideRowWidth=$s.command_bar.row.bounds.x2-$s.command_bar.row.bounds.x1
+        $wideGridPublication=$s.grid.column_layout_publications
+        $session.ResizeCommandsBarOwner(1100,960,[string]$s.targets.body.window_title)
+        $s=Wait-State {param($s) $s.grid.column_layout_publications -gt $wideGridPublication -and $s.logical_client_size[0] -eq 1100 -and $s.logical_client_size[0] -lt $wideLogicalWidth -and $s.native_client_size[0] -lt $wideNativeWidth -and ($s.command_bar.row.bounds.x2-$s.command_bar.row.bounds.x1) -lt $wideRowWidth -and $s.command_bar.buttons.Count -eq 6 -and @($s.command_bar.buttons | ForEach-Object {$_.geometry.bounds.y1} | Select-Object -Unique).Count -ge 3}
+        $narrow=CommandsBar-ExerciseResizedOwner $s
+        if($cycle -eq 1) {
+            $s=CommandsBar-Capture 'CommandsBarNarrowOwnerWrapsAllButtonsWithinExpandedFlowRow' 'body'
+            Preferences-Evidence 'CommandsBarNarrowOwnerWrapsAllButtonsWithinExpandedFlowRow' $s
+        }
+        $narrowLogicalWidth=$s.logical_client_size[0]
+        $narrowRowHeight=$s.command_bar.row.bounds.y2-$s.command_bar.row.bounds.y1
+        $narrowGridPublication=$s.grid.column_layout_publications
+        $session.ResizeCommandsBarOwner(1280,960,[string]$s.targets.body.window_title)
+        $s=Wait-State {param($s) $s.grid.column_layout_publications -gt $narrowGridPublication -and $s.logical_client_size[0] -eq 1280 -and $s.logical_client_size[0] -gt $narrowLogicalWidth -and ($s.command_bar.row.bounds.y2-$s.command_bar.row.bounds.y1) -lt $narrowRowHeight}
+        $wide=CommandsBar-ExerciseResizedOwner $s
+        if($wide.window_id -cne $narrow.window_id -or $wide.hwnd -ne $narrow.hwnd -or $wide.actual_os_dpi -ne $narrow.actual_os_dpi) {throw 'Commands Bar resize changed the observed owner window or DPI.'}
+        if($cycle -eq 1) { Preferences-Evidence 'CommandsBarWideRestoreReturnsRowHeightAndKeepsEditorGridSeparated' $s }
+        else {
+            foreach($field in @('logical','native_client','row')) {
+                if(($result.resize_checks[0].narrow[$field] | ConvertTo-Json -Compress) -cne ($narrow[$field] | ConvertTo-Json -Compress) -or
+                    ($result.resize_checks[0].wide[$field] | ConvertTo-Json -Compress) -cne ($wide[$field] | ConvertTo-Json -Compress)) {throw "Repeated Commands Bar resize changed $field."}
+            }
+        }
+        $result.resize_checks+=@{cycle=$cycle;narrow=$narrow;wide=$wide}
+    }
     $null=CommandsBar-Page; $null=CommandsBar-Edit 6 'Pending restore' 'legacy/pending'
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'
     $s=Wait-State {param($s) !$s.confirm -and $s.command_bar_ui.rows[6][1] -ceq 'legacy/pending'}; CommandsBar-Entries $s $expected $true -Disk

@@ -24,13 +24,19 @@ FontFamilyInputMatch MatchFontFamilyInput(vl::WString const& text, std::span<Fon
 
 void RevealFontFamilyInputMatch(vl::presentation::controls::GuiComboBoxListControl& combo,
 								vl::presentation::controls::GuiTextList& list, vl::vint index, bool opening, bool auto_expand) {
-	if (index < 0)
+	// The combo's selected index commits a family and dismisses its menu.
+	// Typing only changes the list's highlight.
+	if (index < 0) {
+		list.ClearSelection();
+		if (!opening)
+			combo.SetSubMenuOpening(false);
 		return;
-	if (auto_expand && !opening && !combo.GetSubMenuOpening())
+	}
+	if (auto_expand && !opening)
 		combo.SetSubMenuOpening(true);
-	if (!combo.GetSubMenuOpening())
-		return;
-	list.SetSelected(index, true);
-	list.EnsureItemVisible(index);
+	if (combo.GetSubMenuOpening()) {
+		list.SetSelected(index, true);
+		list.EnsureItemVisible(index);
+	}
 }
 }
