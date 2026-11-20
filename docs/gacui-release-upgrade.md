@@ -24,7 +24,7 @@ the BOM, or a raw CRLF file hash, is not the same identity.
 | Import source | LF-normalized SHA-256, BOM retained | Preparation helper | Build-directory output |
 | --- | --- | --- | --- |
 | `GacUI.cpp` | `dc458f7f7ce698fa1566b31dab1d9e0d57e3b35678fc4067f6ddb2ed3e8105f9` | `aegisub_prepare_gacui_async_delay` | `gacui-patched/GacUI.cpp` |
-| `GacUI.Windows.cpp` | `7dde8c85c2f1ce4c2fe804ae9c066ed840e9cc85f354daed56cb8e3d549fd87a` | `aegisub_prepare_gacui_windows_extents` | `gacui-patched/GacUI.Windows.cpp` |
+| `GacUI.Windows.cpp` | `7dde8c85c2f1ce4c2fe804ae9c066ed840e9cc85f354daed56cb8e3d549fd87a` | `aegisub_prepare_gacui_windows` | `gacui-patched/GacUI.Windows.cpp` |
 | `VlppOS.Windows.cpp` | `22c3826fa4a09bee10827ac5195f0a347f60a53f106f8b9c80c7ece95383a56d` | `aegisub_prepare_gacui_windows_paths` | `gacui-patched/VlppOS.Windows.cpp` |
 | `GacUICompiler.cpp` | `5c77aaba0f8c798bdb3aa582c27c83245478d29ac4d7d3c75b46aeefec5a8b7b` | `aegisub_prepare_gacui_compiler` | `gacui-patched/GacUICompiler.cpp` |
 
@@ -48,6 +48,7 @@ does not mean every related upstream issue is fixed.
 | `GacUI.cpp` | Compose selected picker paths with Windows filesystem semantics and detach all three picker view-model subscriptions with the owning component: `SelectedFolderChanged`, new `FileOperationsChanged`, and `IsLoadingFilesChanged`. Upstream canonical absolute-path support does not replace the stronger rooted/normalized-path handling. |
 | `GacUI.cpp` | Give registered Alt shortcuts application priority before mnemonic handling, with disposal checks around dispatch. This is not a claim of physical AltGr/OEM-key acceptance. |
 | `GacUI.Windows.cpp` | Round nonnegative logical extents outward to the minimal device-pixel size. Point, Margin and reverse NativeSize-to-Size conversions are unchanged; this is not all-DPI migration acceptance. |
+| `GacUI.Windows.cpp` | Skip redundant native style updates on hidden menus when the style bits and applied custom frame mode match. A real style or frame-mode change still recalculates the native frame. |
 | `VlppOS.Windows.cpp` | Size current-directory, full-path, short-name and long-name buffers from native API results instead of a fixed MAX_PATH buffer. This does not promise universal Windows filesystem or asynchronous-error recovery. |
 
 The two old tooltip-content detach substitutions are no longer duplicated:

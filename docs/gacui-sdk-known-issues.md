@@ -173,14 +173,14 @@ P7 Table migration `57a2cdc81` introduced the truncation.
 
 ### Project-local adaptation
 
-`aegisub_prepare_gacui_windows_extents` in `cmake/GacuiAsyncDelay.cmake` reuses the
+`aegisub_prepare_gacui_windows` in `cmake/GacuiAsyncDelay.cmake` reuses the
 existing LF-normalized fingerprint and exact-once replacement guard. CMake emits
 and compiles `gacui-patched/GacUI.Windows.cpp` under the build directory. A changed
 upstream fingerprint or missing/duplicate source snippet fails configuration and
 requires review; there is no unchecked replacement or vendor-file edit.
 
-Only `WindowsForm::Convert(Size)` changes: nonnegative extents scale to the
-smallest native pixel count not below the requested logical size. Point and
+`WindowsForm::Convert(Size)` rounds each nonnegative extent up to the
+smallest native pixel count that satisfies the requested logical size. Point and
 Margin conversion and the reverse NativeSize-to-Size conversion remain unchanged.
 This does not add caption-based horizontal scrolling to TextList, normalize user
 window placement, or change the dialog's completion, owner or media lifetimes.

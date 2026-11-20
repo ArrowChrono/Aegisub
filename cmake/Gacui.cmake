@@ -21,7 +21,7 @@ set(_gacui_runtime_source "${PROJECT_BINARY_DIR}/gacui-patched/GacUI.cpp")
 set(_gacui_windows_source "${PROJECT_BINARY_DIR}/gacui-patched/GacUI.Windows.cpp")
 set(_gacui_windows_paths_source "${PROJECT_BINARY_DIR}/gacui-patched/VlppOS.Windows.cpp")
 aegisub_prepare_gacui_async_delay("${_gacui_import}/GacUI.cpp" "${_gacui_runtime_source}")
-aegisub_prepare_gacui_windows_extents("${_gacui_import}/GacUI.Windows.cpp" "${_gacui_windows_source}")
+aegisub_prepare_gacui_windows("${_gacui_import}/GacUI.Windows.cpp" "${_gacui_windows_source}")
 aegisub_prepare_gacui_windows_paths("${_gacui_import}/VlppOS.Windows.cpp" "${_gacui_windows_paths_source}")
 # The released UIA provider relies on SDK min/max macros despite our global
 # NOMINMAX: https://github.com/vczh-libraries/Release/releases/tag/1.5.2.0

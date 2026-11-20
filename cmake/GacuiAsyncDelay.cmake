@@ -25,14 +25,14 @@ function(_aegisub_gacui_replace_once variable before after)
     set("${variable}" "${patched}" PARENT_SCOPE)
 endfunction()
 
-function(aegisub_prepare_gacui_windows_extents source output)
+function(aegisub_prepare_gacui_windows source output)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
     file(READ "${source}" _gacui_patched)
     string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
     string(SHA256 source_sha256 "${_gacui_patched}")
     if(NOT source_sha256 STREQUAL "7dde8c85c2f1ce4c2fe804ae9c066ed840e9cc85f354daed56cb8e3d549fd87a")
         message(FATAL_ERROR
-            "The pinned GacUI Windows source fingerprint changed; review the extent adaptation before updating the runtime")
+            "The pinned GacUI Windows source fingerprint changed; review the Windows adaptations before updating the runtime")
     endif()
 
     set(before [=[
@@ -50,6 +50,72 @@ function(aegisub_prepare_gacui_windows_extents source output)
 						return scaled / 96 + (scaled % 96 > 0 ? 1 : 0);
 					};
 					return NativeSize(scaleExtent(value.x, dpiX), scaleExtent(value.y, dpiY));
+				}
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    # Combo boxes construct hidden native menus and repeatedly apply their frame
+    # properties. Avoid sending SWP_FRAMECHANGED for an unchanged menu style.
+    set(before [=[
+				bool								customFrameMode = false;
+]=])
+    set(after [=[
+				bool								customFrameMode = false;
+				Nullable<bool>							lastAppliedCustomFrameMode;
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+				void InternalSetStyle(LONG_PTR style)
+				{
+					SetWindowLongPtr(handle, GWL_STYLE, style);
+					SetWindowPos(handle, 0, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+				}
+]=])
+    set(after [=[
+				void InternalSetStyle(LONG_PTR style)
+				{
+					auto frameMode = customFrameMode;
+					auto* nativeHandle = handle;
+					// The native calls can synchronously dispatch messages that destroy this window.
+					auto disposed = flagDisposed;
+					lastAppliedCustomFrameMode.Reset();
+					SetWindowLongPtr(nativeHandle, GWL_STYLE, style);
+					if (!*disposed.Obj() && SetWindowPos(nativeHandle, nullptr, 0, 0, 0, 0,
+						SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED) != 0 && !*disposed.Obj())
+					{
+						lastAppliedCustomFrameMode = frameMode;
+					}
+				}
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    set(before [=[
+				void SetStyle(LONG_PTR style, bool available)
+				{
+					if (available)
+					{
+						InternalSetStyle(TurnOnStyle(InternalGetStyle(), style));
+					}
+					else
+					{
+						InternalSetStyle(TurnOffStyle(InternalGetStyle(), style));
+					}
+				}
+]=])
+    set(after [=[
+				void SetStyle(LONG_PTR style, bool available)
+				{
+					auto current = InternalGetStyle();
+					auto requested = available ? TurnOnStyle(current, style) : TurnOffStyle(current, style);
+					// Changing custom frame mode still requires WM_NCCALCSIZE, even with identical style bits.
+					if (windowMode == INativeWindow::Menu && requested == current
+						&& lastAppliedCustomFrameMode && lastAppliedCustomFrameMode.Value() == customFrameMode
+						&& IsWindowVisible(handle) == 0)
+					{
+						return;
+					}
+					InternalSetStyle(requested);
 				}
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
