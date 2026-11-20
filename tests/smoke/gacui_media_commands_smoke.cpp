@@ -420,6 +420,8 @@ class SmallCommandsAutomationPlugin final : public smoke::AutomationFixturePlugi
 GUI_REGISTER_PLUGIN(SmallCommandsAutomationPlugin)
 class MediaSmoke {
 	std::ofstream report{"media-commands-result.txt"};
+	std::ofstream timing{"media-commands-timing.tsv"};
+	Clock::time_point const timing_origin = Clock::now();
 	MainQueue queue;
 	AppRuntime runtime;
 	SubtitleDocument document;
@@ -456,8 +458,21 @@ class MediaSmoke {
 	auto& Editor() { return workspace->Editor(); }
 	auto& Audio() { return workspace->Audio(); }
 	auto& Video() { return workspace->Video(); }
-	void Pass(char const *name) { report << "PASS " << name << '\n'
-										 << std::flush; }
+	void RecordTiming(std::string_view event, Clock::duration ui_work = {}) {
+		timing << std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - timing_origin).count()
+		       << '\t' << phase << '\t' << http_sequence << '\t' << event
+		       << '\t' << std::chrono::duration_cast<std::chrono::microseconds>(ui_work).count() << '\n';
+	}
+	void FlushTasks(GuiWindow& host, Clock::time_point deadline) {
+		RecordTiming("barrier-start");
+		smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, deadline);
+		RecordTiming("barrier-complete");
+	}
+	void Pass(char const *name) {
+		report << "PASS " << name << '\n' << std::flush;
+		RecordTiming(name);
+		timing.flush();
+	}
 	void Trace(char const *stage) {
 		std::ofstream("media-commands-trace.txt", std::ios::app) << phase << ": " << stage
 																 << " frame=" << Video().Snapshot().displayed_frame << " requested=" << Video().Snapshot().requested_frame
@@ -609,6 +624,7 @@ void MediaSmoke::Reset(bool audio, bool video, bool empty_map, bool preserve_det
 	io = std::make_unique<smoke::OwnedKeyIo>(*window);
 	window->ShowDeactivated();
 	window->ForceCalculateSizeImmediately();
+	RecordTiming(Audio().UsesSkiaAudio() ? "workspace-skia" : "workspace-direct2d");
 	if (http)
 		queue.Until([&] { return RecordSmallCommandsReadiness("reset"); }, small_deadline);
 	if (video)
@@ -4538,10 +4554,10 @@ void MediaSmoke::DetachedLifecyclePersistence() {
 	trace << "action\tactual\twanted\tvisible\ttitle\tleft\ttop\twidth\theight\tlast_x\tlast_y\tmaximized\tsource\tframe\taccepted\trevision\tcanvas_width\tcanvas_height\tviewport_width\tviewport_height\n";
 	auto settle = [&] {
 		for (int phase = 0; phase < 3; ++phase) {
-			smoke::FlushOwnedWindowTasks(*window);
+			FlushTasks(*window, Clock::now() + std::chrono::seconds(5));
 			window->ForceCalculateSizeImmediately();
 			if (auto *detached = workspace->GetDetachedVideoWindow()) {
-				smoke::FlushOwnedWindowTasks(*detached);
+				FlushTasks(*detached, Clock::now() + std::chrono::seconds(5));
 				detached->ForceCalculateSizeImmediately();
 			}
 			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
@@ -5258,17 +5274,22 @@ vl::WString MediaSmoke::HttpRequest(vl::WString const& method, vl::WString const
 		   << FromGac(request.contentType) << '\t' << request.body.Count() << "\tsubmitting\n";
 	intent.close();
 	Require(static_cast<bool>(intent) && Clock::now() < request_deadline, "HTTP request intent could not be retained within its deadline");
+	RecordTiming("http-submit");
 	http->HttpQuery(request, [completed](Result result) {
 		completed->result.emplace(std::move(result));
 		completed->ready.store(true, std::memory_order_release);
 	});
 	auto *async = dynamic_cast<SharedAsyncService *>(GetCurrentController()->AsyncService());
 	Require(async && async->IsInMainThread(nullptr), "Small commands HTTP wait is not on the owned UI service");
+	Clock::duration ui_work{};
 	while (!completed->ready.load(std::memory_order_acquire)) {
-		Require(Clock::now() < request_deadline, "Small commands HTTP completion exceeded its bounded request deadline");
+		auto const dispatch_start = Clock::now();
+		Require(dispatch_start < request_deadline, "Small commands HTTP completion exceeded its bounded request deadline");
 		async->ExecuteAsyncTasks();
+		ui_work += Clock::now() - dispatch_start;
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
+	RecordTiming("http-observed", ui_work);
 	if (auto error = completed->result->TryGet<HttpError>()) {
 		std::ofstream(name + ".error.txt") << FromGac(error->operation) << '\n'
 										   << error->errorCode << '\n'
@@ -5283,6 +5304,7 @@ vl::WString MediaSmoke::HttpRequest(vl::WString const& method, vl::WString const
 	std::ofstream receipts("small-commands-http.tsv", std::ios::app);
 	receipts << number << '\t' << GetCurrentProcessId() << '\t' << FromGac(method) << '\t' << FromGac(request.query) << '\t' << response.statusCode << '\n';
 	receipts.close();
+	RecordTiming("http-receipts-written");
 	vl::WString text;
 	Require(static_cast<bool>(receipts) && response.statusCode == 200 && response.TryGetBodyUtf8(text) && Clock::now() < request_deadline,
 			"Small commands HTTP status, strict UTF-8, receipts or original deadline failed");
@@ -5303,8 +5325,10 @@ void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComp
 	DWORD process = 0;
 	Require(GetWindowThreadProcessId(handle, &process) && process == GetCurrentProcessId(),
 			"HTTP input native HWND is not owned by this fixture PID");
+	RecordTiming("layout-start");
 	CalculateOwnedHostLayout(host);
 	GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
+	RecordTiming("layout-complete");
 	auto const response = HttpRequest(L"GET", L"/Controls", {}, deadline);
 	std::istringstream stream(FromGac(response));
 	auto tree = agi::json_util::parse(stream);
@@ -5365,7 +5389,7 @@ void MediaSmoke::HttpInput(GuiWindow& host, vl::WString command, GuiGraphicsComp
 	}
 	Require(HttpRequest(L"POST", L"/IO/" + identity, command, deadline) == L"Queued", "HTTP IO did not acknowledge the exact queued input");
 	if (progress) progress("io-queued", "200 Queued");
-	smoke::FlushOwnedWindowTasks(host, smoke::RequireIsolatedKeyDesktop, deadline);
+	FlushTasks(host, deadline);
 	if (progress) progress("io-drained", {});
 	Require(Clock::now() < deadline, "HTTP input application exceeded its original deadline");
 }
@@ -6461,7 +6485,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 				operation = "layout";
 				CalculateOwnedHostLayout(owner);
 				operation = "readiness-window-flush";
-				smoke::FlushOwnedWindowTasks(owner, smoke::RequireIsolatedKeyDesktop, deadline);
+				FlushTasks(owner, deadline);
 				operation = "global-timer";
 				GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 				operation = "readiness-check";
@@ -6713,7 +6737,7 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 		until([&] {
 			auto& owner = Video().GetWindow();
 			CalculateOwnedHostLayout(owner);
-			smoke::FlushOwnedWindowTasks(owner, smoke::RequireIsolatedKeyDesktop, deadline);
+			FlushTasks(owner, deadline);
 			GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 			auto const area = display->GetGlobalBounds();
 			auto const surface = Video().DebugSurfaceSnapshot();
@@ -7232,6 +7256,8 @@ void MediaSmoke::VisualToolCommands(Clock::time_point deadline) {
 
 void MediaSmoke::Run() {
 	Require(static_cast<bool>(report), "Cannot create media-command smoke report");
+	Require(static_cast<bool>(timing), "Cannot create media-command timing receipt");
+	timing << "elapsed_us\tphase\thttp_sequence\tevent\tui_work_us\n";
 	smoke::RequireIsolatedKeyDesktop();
 	auto profile = std::filesystem::current_path() / "profile";
 	std::filesystem::create_directories(profile / "user");
@@ -7378,6 +7404,8 @@ void MediaSmoke::Run() {
 		}
 		catch (...) {
 			failure = phase + ": " + Describe(std::current_exception());
+			RecordTiming("scenario-failed");
+			timing.flush();
 			std::ofstream("small-commands-primary.txt") << failure;
 			if (http_started) {
 				try {
@@ -7399,6 +7427,9 @@ void MediaSmoke::Run() {
 	GetApplication()->Run(&driver);
 	Require(failure.empty(), failure);
 	Require(completed, "Media-command smoke closed before completion");
+	RecordTiming("scenario-complete");
+	timing.close();
+	Require(static_cast<bool>(timing), "Could not retain media-command timing evidence");
 	if (std::getenv("AEGISUB_GACUI_SMALL_COMMANDS"))
 		Require(Clock::now() < small_deadline, "Small commands final result exceeded its original total deadline");
 	report << "STATUS passed\n"
