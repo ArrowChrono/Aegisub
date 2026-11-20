@@ -857,37 +857,77 @@ function Entry-Recent([string[]]$Names,[string]$Choose='',[switch]$ReenterRecent
     } else {Entry-Key 'Esc';Entry-Key 'Esc'}
     return $tree
 }
+function Entry-IntersectBounds($Bounds,[object[]]$Clips) {
+    $visible=@{x1=$Bounds.x1;y1=$Bounds.y1;x2=$Bounds.x2;y2=$Bounds.y2}
+    foreach($clip in $Clips) {
+        $visible.x1=[Math]::Max($visible.x1,$clip.x1);$visible.y1=[Math]::Max($visible.y1,$clip.y1)
+        $visible.x2=[Math]::Min($visible.x2,$clip.x2);$visible.y2=[Math]::Min($visible.y2,$clip.y2)
+    }
+    if($visible.x2 -gt $visible.x1 -and $visible.y2 -gt $visible.y1) {return $visible}
+}
 function Entry-SetHotkey([string]$Command,[string]$Chord) {
     Entry-Page 'Hotkeys'
     $window=Entry-Window (Entry-Tree) 'Preferences'
     $search=@(Entry-Nodes $window | Where-Object {$_.node.control -match 'TextBox'} | Sort-Object {$_.node.bounds.y1})[0]
     Entry-TypeTarget $search $Command
-    $hotkeyRow={
-        param($w)
-        $rows=@(Entry-Nodes $w | Where-Object {(Entry-NodeText $_.node) -ceq $Command -and @($_.ancestors | Where-Object {$_.control -ceq 'ListView'}).Count})
-        if($rows.Count -gt 1) {throw 'Filtered hotkey command must be unique in its actual ListView.'}
-        if($rows.Count -ne 1) {return $null}
-        $row=$rows[0];$b=$row.node.bounds
-        $clipped=@{x1=$b.x1;y1=$b.y1;x2=$b.x2;y2=$b.y2}
-        $viewports=@($w.bounds)+@($row.ancestors | Where-Object {$_.control -in @('ListView','ScrollView')} | ForEach-Object {$_.bounds})
-        foreach($v in $viewports) {
-            $clipped.x1=[Math]::Max($clipped.x1,$v.x1);$clipped.y1=[Math]::Max($clipped.y1,$v.y1)
-            $clipped.x2=[Math]::Min($clipped.x2,$v.x2);$clipped.y2=[Math]::Min($clipped.y2,$v.y2)
+
+    $lookup=@{row=$null;hwnd=$null;rewinding=$true;lastItems=$null}
+    $null=Entry-Wait {
+        param($tree)
+        $w=Entry-Window $tree 'Preferences'
+        $geometry=Entry-ObservePreferences $tree
+        if($w.windowId -cne $window.windowId -or ($lookup.hwnd -and $geometry.hwnd -ne $lookup.hwnd)) {
+            throw 'Preferences changed identity during hotkey lookup.'
         }
-        if($clipped.x2 -le $clipped.x1 -or $clipped.y2 -le $clipped.y1) {return $null}
-        return [pscustomobject]@{node=[pscustomobject]@{bounds=$clipped};window=$w}
+        if(!$geometry.ready) {return $false}
+        $lookup.hwnd=$geometry.hwnd
+        $nodes=@(Entry-Nodes $w)
+        $headers=@($nodes | Where-Object {$_.node.elementText -ceq 'Context / Hotkey' -and $_.ancestors.control -ccontains 'ListView'})
+        if(!$headers.Count) {return $false}
+        if($headers.Count -ne 1) {throw 'Hotkeys column header must identify one actual ListView.'}
+        $header=$headers[0]
+        $list=@($header.ancestors | Where-Object control -CEQ 'ListView')[-1]
+        $columns=@($header.ancestors | Where-Object layout -CEQ 'Stack')[-1]
+        if(!$columns) {throw 'Hotkeys detail columns have no header composition.'}
+        # The column header and virtualized rows share the inner viewport.
+        $clips=@($w.bounds,$geometry.native_client_logical)
+        foreach($ancestor in $header.ancestors) {
+            if([object]::ReferenceEquals($ancestor,$columns)) {break}
+            $clips+=$ancestor.bounds
+        }
+        $body=Entry-IntersectBounds $list.bounds $clips
+        if(!$body) {return $false}
+        $body.y1=[Math]::Max($body.y1,$columns.bounds.y2)
+        if($body.y2 -le $body.y1) {return $false}
+
+        $cells=@($nodes | Where-Object {$_.node.elementText -and $_.ancestors.control -ccontains 'ListItemBackground' -and $_.ancestors.Contains($list)})
+        $rows=@($cells | Where-Object {$_.node.elementText -ceq $Command})
+        if($rows.Count -gt 1) {throw 'Filtered hotkey command must be unique in its actual ListView.'}
+        if($rows.Count -eq 1) {
+            $row=$rows[0]
+            $bounds=Entry-IntersectBounds $row.node.bounds (@($body)+@($row.ancestors.bounds))
+            if($bounds -and $bounds.y1 -eq $row.node.bounds.y1 -and $bounds.y2 -eq $row.node.bounds.y2) {
+                $lookup.row=[pscustomobject]@{node=[pscustomobject]@{bounds=$bounds};window=$w}
+                return $true
+            }
+        }
+
+        # Filtering retains all context headers. Walk the list within the existing wait.
+        $items=($cells | ForEach-Object {"$($_.node.bounds.y1):$($_.node.elementText)"}) -join [char]10
+        if($items -ceq $lookup.lastItems) {
+            if(!$lookup.rewinding) {return $false}
+            $lookup.rewinding=$false
+        }
+        $lookup.lastItems=$items
+        Entry-ClickTarget ([pscustomobject]@{node=[pscustomobject]@{bounds=$body};window=$w}) -Hover
+        $wheel=if($lookup.rewinding) {'!MouseWheelUp:20'} else {'!MouseWheelDown:1'}
+        $null=Entry-Request 'IO' $w.windowId $wheel
+        return $false
     }
-    $tree=Entry-Wait {
-        param($t)
-        $w=Entry-Window $t 'Preferences'
-        return $null -ne (& $hotkeyRow $w)
-    }
-    $window=Entry-Window $tree 'Preferences'
-    $row=& $hotkeyRow $window
-    if($null -eq $row) {throw 'Filtered hotkey command has no visible intersection with its actual list viewport.'}
-    Entry-ClickTarget $row
+    Entry-ClickTarget $lookup.row
     Entry-Click 'Edit' 'Preferences'
     $capture=Entry-Field 'Hotkey'
+    if($capture.window.windowId -cne $window.windowId) {throw 'Hotkey capture belongs to a different Preferences window.'}
     Entry-ClickTarget $capture
     $null=Entry-Request 'IO' $capture.window.windowId ('!KeyPress:'+$Chord)
 }
