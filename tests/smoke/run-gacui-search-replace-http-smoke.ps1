@@ -304,7 +304,12 @@ try {
         $s=Find-Expected 6 '1,0,1'; Assert-Events $s $events
         if($s.can_undo -or $s.modified) { throw 'Native owner caret movement changed document history.' }
         Click 'row0'; $null=Wait-State { param($s) $s.active -eq 0 }
-        Click 'body'; Key 'body' 'Home'; $null=Wait-State { param($s) ($s.caret -join ',') -ceq '0,0,0' }
+        Click 'body'; Key 'body' 'Ctrl+End'
+        $s=Wait-State { param($s) $s.active -eq 0 -and ($s.caret -join ',') -ceq '30,30,30' }
+        Assert-BodyCaret $s 30 30
+        Key 'body' 'Ctrl+Home'
+        $s=Wait-State { param($s) $s.active -eq 0 -and ($s.caret -join ',') -ceq '0,0,0' }
+        Assert-BodyCaret $s 0 0
         Query '(?=alpha)|alpha' '' 'textField' $true $true $false $true
         $s=Find-Expected 0 '14,14,14'; Assert-Events $s $events
         $s=Find-Expected 0 '19,14,19'; Assert-Events $s $events
