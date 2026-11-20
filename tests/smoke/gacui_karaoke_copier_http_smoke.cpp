@@ -138,8 +138,11 @@ class FixtureFiles final : public agi::FileDialogService {
 	agi::fs::path selection;
 	int open_requests = 0;
 	agi::fs::path RequestOpenFile(agi::OpenFileDialogRequest const& request) override {
-		Require(request.title == "Open ASS / SSA / SRT subtitles", "Reload did not use the production subtitle file request title");
-		Require(request.wildcard == "ASS / SSA / SRT subtitles (*.ass;*.ssa;*.srt)|*.ass;*.ssa;*.srt", "Reload did not preserve the ASS / SSA / SRT subtitle filter");
+		Require(request.title == "Open ASS / SSA / SRT / TTXT / TXT / MicroDVD / Matroska subtitles",
+				"Reload did not use the production subtitle file request title");
+		Require(request.wildcard == "Subtitle files (*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub;*.mkv;*.mka;*.mks)"
+									"|*.ass;*.ssa;*.srt;*.ttxt;*.txt;*.sub;*.mkv;*.mka;*.mks",
+				"Reload did not use the exact supported subtitle filter");
 		Require(request.must_exist, "Reload did not require an existing subtitle file");
 		++open_requests;
 		return std::exchange(selection, {});
