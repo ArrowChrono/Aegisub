@@ -488,8 +488,8 @@ class DocumentOpsSmoke {
 	void SortMenu(SubtitleSortKey key, bool selected_only) {
 		for (auto const& [menu_name, action, label] : std::array{
 				 std::tuple{"File", EditorAction::SaveAs, L"Save Subtitles as..."},
-				 std::tuple{"Edit", EditorAction::Undo, L"Undo"},
-				 std::tuple{"Edit", EditorAction::Redo, L"Redo"},
+				 std::tuple{"Edit", EditorAction::Undo, L"Undo Subtitle Change"},
+				 std::tuple{"Edit", EditorAction::Redo, L"Redo Subtitle Change"},
 				 std::tuple{"Subtitle", EditorAction::InsertBefore, L"Insert (before)"},
 				 std::tuple{"Subtitle", EditorAction::InsertAfter, L"Insert (after)"},
 				 std::tuple{"Subtitle", EditorAction::Delete, L"Delete Lines"},
