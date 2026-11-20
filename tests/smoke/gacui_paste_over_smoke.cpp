@@ -111,14 +111,6 @@ std::vector<LineState> Lines(SubtitleDocument const& document) {
 	Require(result.size() == static_cast<std::size_t>(document.RowCount()), "Indexed row count disagrees with actual ASS events");
 	return result;
 }
-void RenderedLabels(GuiGraphicsComposition *composition, std::vector<std::string>& labels) {
-	if (!aegisub::gacui::smoke::IsSubtitleGridContentComposition(composition))
-		return;
-	if (auto *label = dynamic_cast<elements::GuiSolidLabelElement *>(composition->GetOwnedElement().Obj()))
-		labels.push_back(FromGac(label->GetText()));
-	for (auto *child : composition->Children())
-		RenderedLabels(child, labels);
-}
 void Bookmark(SubtitleDocument const& document, int active, std::vector<int> const& selection, SubtitleTextSelection caret = {}) {
 	auto actual = document.TextSelection();
 	Require(document.ActiveRow() == active && document.AnchorRow() == active && document.SelectedRows() == selection &&
@@ -398,22 +390,24 @@ class PasteOverSmoke {
 				++lit;
 		Require(lit > 1000, blue ? "Blue vector subtitle not rendered" : "Red vector subtitle not rendered");
 	}
-	void Grid() {
+	void Grid(std::array<std::string_view, 5> const& expected_cps) {
 		window->ForceCalculateSizeImmediately();
 		GetCurrentController()->CallbackService()->Invoker()->InvokeGlobalTimer();
 		auto *grid = workspace->Editor().GetGrid();
 		auto state = grid->DebugSnapshot();
 		auto lines = Lines(document);
+		Require(OPT_GET("Subtitle/Character Counter/Ignore Whitespace")->GetBool() &&
+					OPT_GET("Subtitle/Character Counter/Ignore Punctuation")->GetBool() &&
+					!OPT_GET("Subtitle/Character Counter/Show Decimal CPS")->GetBool(),
+				"Paste Over CPS oracle requires exact default character-counter options");
+		Require(lines.size() == expected_cps.size(), "Paste Over CPS oracle does not cover the document rows");
 		Require(state.total_rows == document.RowCount() && state.active_row == document.ActiveRow() && state.selected_rows == document.SelectedRows() && !state.visible_row_indices.empty(), "Paste Over left stale native grid selection");
 		std::vector<int> painted;
 		for (int row : state.visible_row_indices) {
 			auto const& line = lines.at(static_cast<std::size_t>(row));
 			auto *style = grid->GetArranger()->GetVisibleStyle(row);
 			Require(style && style->GetFont().bold == (row == document.ActiveRow()), "Paste Over lost native active-row style");
-			std::vector<std::string> labels;
-			RenderedLabels(style, labels);
-			Require(labels.size() == 8, "Paste Over native row does not expose exactly eight cells");
-			Require(std::vector<std::string>{labels[0], labels[1], labels[2], labels[3], labels[5], labels[6], labels[7]} == std::vector<std::string>{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text}, "Paste Over retained stale native grid cell labels");
+			smoke::RequireSubtitleGridCellLabels(style, row, line, expected_cps.at(static_cast<std::size_t>(row)));
 			if (std::ranges::find(document.SelectedRows(), row) != document.SelectedRows().end())
 				painted.push_back(row);
 		}
@@ -743,7 +737,9 @@ void PasteOverSmoke::ApplyAndHistory() {
 	expected[0].text = BlueBody;
 	expected[1].text = UnicodeBody;
 	Require(Lines(document) == expected && clipboard->reads == reads + 1, "Text preset copied unchecked fields or reread clipboard");
-	Grid();
+	// The drawing contributes zero characters. UnicodeBody contributes ten over 1.5 seconds.
+	constexpr std::array<std::string_view, 5> text_cps{"0", "6", "8", "9", "8"};
+	Grid(text_cps);
 	auto blue = Capture();
 	Color(blue, true);
 	Require(blue != red, "Paste Over did not refresh rendered subtitle colors");
@@ -757,13 +753,13 @@ void PasteOverSmoke::ApplyAndHistory() {
 	before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::Undo);
 	WaitFrame(before, 25);
-	Grid();
+	Grid({"0", "10", "8", "9", "8"});
 	Require(Lines(document) == original && Capture() == red && document.IsModified() && !document.CanUndo(), "Undo did not restore exact native cells/media in one step");
 	Require(editor.GetTextEditor()->GetCaretBegin() == TextPos(0, 2) && editor.GetTextEditor()->GetCaretEnd() == TextPos(0, 7), "Paste Over Undo lost original caret");
 	before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::Redo);
 	WaitFrame(before, 25);
-	Grid();
+	Grid(text_cps);
 	Require(Lines(document) == expected && Capture() == blue && !document.IsModified() && clipboard->reads == reads + 1, "Redo did not restore accepted rows/pixels/checkpoint without clipboard reread");
 	auto revision = document.Revision();
 	auto accepted = workspace->Video().DebugAcceptedFrameCount();
@@ -808,7 +804,7 @@ void PasteOverSmoke::ApplyAndHistory() {
 	expected[1].effect = "source-b";
 	Require(Lines(document) == expected && clipboard->reads == reads + 1 && OPT_GET("Tool/Paste Lines Over/Fields")->GetListBool() == mixed,
 			"Mixed native fields changed unchecked content, unrelated rows or transport/persistence");
-	Grid();
+	Grid({"0", "9", "8", "9", "8"});
 	before = workspace->Video().DebugAcceptedFrameCount();
 	Click(EditorAction::Undo);
 	WaitFrame(before, 25);
@@ -822,7 +818,7 @@ void PasteOverSmoke::ApplyAndHistory() {
 	before = workspace->Video().DebugAcceptedFrameCount();
 	Close(PasteOverAction::Apply);
 	WaitFrame(before, 25);
-	Grid();
+	Grid({"0", "6", "8", "9", "8"});
 	expected = original;
 	ExpectedSource(expected[0], 0);
 	ExpectedSource(expected[1], 1);
@@ -870,7 +866,7 @@ void PasteOverSmoke::Mismatch() {
 	expected[0].text = BlueBody;
 	expected[2].text = UnicodeBody;
 	Require(Lines(document) == expected && document.SelectedRows() == std::vector<int>{0, 2, 4} && document.ActiveRow() == 0, "Confirmed sparse partial paste changed gaps, trailing target or selected identities");
-	Grid();
+	Grid({"0", "10", "6", "9", "8"});
 	Pass("PasteOverMismatchConfirmationUsesActualTargetCounts");
 }
 void PasteOverSmoke::Guards() {

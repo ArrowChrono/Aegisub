@@ -54,6 +54,7 @@
 #include <memory>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -116,14 +117,6 @@ std::vector<LineState> Lines(SubtitleDocument const& document) {
 	}
 	Require(result.size() == static_cast<std::size_t>(document.RowCount()), "Indexed row count disagrees with actual ASS events");
 	return result;
-}
-void RenderedLabels(GuiGraphicsComposition *composition, std::vector<std::string>& labels) {
-	if (!aegisub::gacui::smoke::IsSubtitleGridContentComposition(composition))
-		return;
-	if (auto *label = dynamic_cast<elements::GuiSolidLabelElement *>(composition->GetOwnedElement().Obj()))
-		labels.push_back(FromGac(label->GetText()));
-	for (auto *child : composition->Children())
-		RenderedLabels(child, labels);
 }
 void Bookmark(SubtitleDocument const& document, int active, std::vector<int> const& selection, SubtitleTextSelection caret = {}) {
 	auto actual = document.TextSelection();
@@ -594,13 +587,8 @@ class DocumentOpsSmoke {
 			auto const& line = lines.at(static_cast<std::size_t>(row));
 			auto *style = workspace->Editor().GetGrid()->GetArranger()->GetVisibleStyle(row);
 			Require(style && style->GetFont().bold == (row == active), "Realized native row lost its active style");
-			std::vector<std::string> actual;
-			RenderedLabels(style, actual);
-			std::vector<std::string> expected{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text};
-			Require(actual.size() == 8, "Actual native structural row does not expose exactly eight cells");
-			Require(std::vector<std::string>{actual[0], actual[1], actual[2], actual[3], actual[5], actual[6], actual[7]} == expected, "Actual native row cells retained stale text/timing/style after a structural edit");
-			if (!expected_cps.empty())
-				Require(actual[4] == expected_cps.at(static_cast<std::size_t>(row)), "Actual native CPS disagrees with independent literal structural row expectations");
+			auto const cps = expected_cps.empty() ? std::nullopt : std::optional<std::string_view>{expected_cps.at(static_cast<std::size_t>(row))};
+			smoke::RequireSubtitleGridCellLabels(style, row, line, cps);
 			if (std::ranges::find(selected, row) != selected.end())
 				visible_selected.push_back(row);
 		}

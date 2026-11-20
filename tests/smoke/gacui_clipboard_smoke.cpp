@@ -49,6 +49,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -86,10 +87,6 @@ std::string ReadBytes(agi::fs::path const& path) {
 	Require(static_cast<bool>(stream), "Could not read document-operations artifact");
 	return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
-std::string FromGac(vl::WString const& text) {
-	auto bytes = vl::wtou8(text);
-	return {reinterpret_cast<char const *>(bytes.Buffer()), static_cast<std::size_t>(bytes.Length())};
-}
 struct LineState {
 	int id, start, end, layer;
 	bool comment;
@@ -107,14 +104,6 @@ std::vector<LineState> Lines(SubtitleDocument const& document) {
 	}
 	Require(result.size() == static_cast<std::size_t>(document.RowCount()), "Indexed row count disagrees with actual ASS events");
 	return result;
-}
-void RenderedLabels(GuiGraphicsComposition *composition, std::vector<std::string>& labels) {
-	if (!aegisub::gacui::smoke::IsSubtitleGridContentComposition(composition))
-		return;
-	if (auto *label = dynamic_cast<elements::GuiSolidLabelElement *>(composition->GetOwnedElement().Obj()))
-		labels.push_back(FromGac(label->GetText()));
-	for (auto *child : composition->Children())
-		RenderedLabels(child, labels);
 }
 void Bookmark(SubtitleDocument const& document, int active, std::vector<int> const& selection, SubtitleTextSelection caret = {}) {
 	auto actual = document.TextSelection();
@@ -442,12 +431,8 @@ class ClipboardSmoke {
 			auto const& line = lines.at(static_cast<std::size_t>(row));
 			auto *style = grid->GetArranger()->GetVisibleStyle(row);
 			Require(style && style->GetFont().bold == (row == active), "Clipboard native row lost active style");
-			std::vector<std::string> labels;
-			RenderedLabels(style, labels);
-			Require(labels.size() == 8, "Clipboard native row does not expose exactly eight cells");
-			Require(std::vector<std::string>{labels[0], labels[1], labels[2], labels[3], labels[5], labels[6], labels[7]} == std::vector<std::string>{std::to_string(row + 1), std::to_string(line.layer), agi::Time(line.start).GetAssFormatted(), agi::Time(line.end).GetAssFormatted(), line.style, line.actor, line.text}, "Clipboard native cells retained stale text/timing/style");
-			if (!expected_cps.empty())
-				Require(labels[4] == expected_cps.at(static_cast<std::size_t>(row)), "Clipboard native CPS disagrees with independent literal row expectations");
+			auto const cps = expected_cps.empty() ? std::nullopt : std::optional<std::string_view>{expected_cps.at(static_cast<std::size_t>(row))};
+			smoke::RequireSubtitleGridCellLabels(style, row, line, cps);
 			if (std::ranges::find(selected, row) != selected.end())
 				painted.push_back(row);
 		}
