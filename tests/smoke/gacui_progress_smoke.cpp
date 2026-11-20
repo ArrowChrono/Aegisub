@@ -310,12 +310,20 @@ class ProgressSmoke {
 void ProgressSmoke::TooltipLifetime() {
 	auto *service = dynamic_cast<SharedAsyncService *>(windows::GetWindowsNativeController()->AsyncService());
 	Require(service != nullptr, "Tooltip regression requires the native framework scheduler");
-	auto shown = [](GuiControl *owner) -> GuiTooltip * {
+	auto hwnd = [](GuiControlHost *host) {
+		auto *native_window = host->GetNativeWindow();
+		Require(native_window != nullptr, "Expected a native tooltip or owner window");
+		return windows::GetWindowsForm(native_window)->GetWindowHandle();
+	};
+	auto shown = [&](GuiControl *owner) -> GuiTooltip * {
 		for (auto *candidate : GetApplication()->GetWindows()) {
 			auto *popup = dynamic_cast<GuiTooltip *>(candidate);
 			if (popup && popup->GetTemporaryContentControl() == owner->GetTooltipControl()) {
-				Require(popup->GetNativeWindow() && popup->GetOpening() && popup->GetNativeWindow()->GetParent() == owner->GetRelatedControlHost()->GetNativeWindow(),
-						"Tooltip logical content was not displayed in a live popup owned by the current host");
+				auto *host = owner->GetRelatedControlHost();
+				HWND handle = hwnd(popup);
+				Require(popup->GetOpening() && popup->GetNativeWindow()->GetParent() == host->GetNativeWindow() &&
+							IsWindow(handle) != FALSE && ::GetWindow(handle, GW_OWNER) == hwnd(host),
+						"Tooltip content was not displayed in a live popup owned by the current host");
 				return popup;
 			}
 		}
@@ -401,53 +409,73 @@ void ProgressSmoke::TooltipLifetime() {
 			service->ExecuteAsyncTasks();
 		}
 	}
-	// Reconstruct a native host at exactly the same C++ address: allocator
-	// coincidence must not decide whether the cached tooltip is recreated.
-	std::optional<TooltipTestWindow> recycled;
-	GuiWindow *address = nullptr;
-	vl::Ptr<GuiDisposedFlag> previous_popup;
-	for (int generation = 0; generation < 3; ++generation) {
-		recycled.emplace();
-		recycled->SetClientSize(Size(320, 180));
-		if (address)
-			Require(&*recycled == address, "Tooltip address-reuse fixture changed storage");
-		address = &*recycled;
+	auto add_owner = [](TooltipTestWindow& host) {
+		host.SetClientSize(Size(320, 180));
 		auto *button = new GuiButton(theme::ThemeName::Button);
 		button->GetBoundsComposition()->SetExpectedBounds(Rect(Point(12, 12), Size(180, 32)));
 		auto *tooltip = new GuiLabel(theme::ThemeName::Label);
 		tooltip->SetText(L"Reconstructed owner tooltip");
 		button->SetTooltipControl(tooltip);
-		recycled->AddChild(button);
-		recycled->ShowDeactivated();
-		recycled->ForceCalculateSizeImmediately();
-		Require(button->DisplayTooltip(Point(10, 10)), "Reconstructed owner refused its tooltip");
-		auto *popup = shown(button);
-		if (previous_popup) {
-			if (generation == 1)
-				Require(!previous_popup->IsDisposed() && popup->GetDisposedFlag() == previous_popup,
-						"Same-address owner replacement needlessly retired its still-live native tooltip");
-			else
-				Require(previous_popup->IsDisposed(), "Reused owner address retained the genuinely retired native tooltip host");
-		}
-		previous_popup = popup->GetDisposedFlag();
-		if (generation == 1) {
-			// Ordinary WindowsForm destruction reparents owned popup HWNDs.
-			// Explicitly retire this one to exercise the distinct dead-native
-			// cache branch rather than relying on incidental Win32 ownership.
-			auto handle = windows::GetWindowsForm(popup->GetNativeWindow())->GetWindowHandle();
-			GetCurrentController()->WindowService()->DestroyNativeWindow(popup->GetNativeWindow());
-			Require(!IsWindow(handle) && popup->GetNativeWindow() == nullptr && !previous_popup->IsDisposed(),
-					"Native tooltip retirement did not leave a live cached object without an HWND");
-		}
-		recycled.reset();
-		Require(!previous_popup->IsDisposed() && GetApplication()->GetTooltipOwner() == nullptr,
-				"Owner destruction retained its borrowed tooltip content or unexpectedly deleted the cached object");
-		if (generation == 1)
-			Require(popup->GetNativeWindow() == nullptr, "Owner destruction recreated a retired native tooltip");
-		else
-			Require(popup->GetNativeWindow() && popup->GetNativeWindow()->GetParent() == nullptr,
-					"Surviving tooltip kept a dangling native owner instead of being reparented");
-	}
+		host.AddChild(button);
+		host.ShowDeactivated();
+		host.ForceCalculateSizeImmediately();
+		return button;
+	};
+	auto show = [&](GuiButton *button) {
+		Require(button->DisplayTooltip(Point(10, 10)) && GetApplication()->GetTooltipOwner() == button,
+				"Owner did not display its tooltip");
+		return shown(button);
+	};
+
+	// Unregistering the window invalidates its tooltip template cache even if
+	// the popup HWND survives. Reconstruct the new owner in the same storage.
+	std::optional<TooltipTestWindow> recycled(std::in_place);
+	auto *const address = &*recycled;
+	auto *first_button = add_owner(*recycled);
+	auto *first_popup = show(first_button);
+	auto first_content_lifetime = first_button->GetTooltipControl()->GetDisposedFlag();
+	auto first_popup_lifetime = first_popup->GetDisposedFlag();
+	HWND first_owner_handle = hwnd(&*recycled);
+	HWND first_popup_handle = hwnd(first_popup);
+	recycled.reset();
+	Require(IsWindow(first_owner_handle) == FALSE && !first_popup_lifetime->IsDisposed() &&
+				IsWindow(first_popup_handle) != FALSE && hwnd(first_popup) == first_popup_handle && !first_popup->GetOpening() &&
+				first_popup->GetNativeWindow()->GetParent() == nullptr && ::GetWindow(first_popup_handle, GW_OWNER) == nullptr,
+			"Owner destruction did not leave a closed, unowned native tooltip in the cache");
+	Require(first_content_lifetime->IsDisposed() && first_popup->GetTemporaryContentControl() == nullptr && GetApplication()->GetTooltipOwner() == nullptr,
+			"Owner destruction left borrowed content or a logical owner in the cached tooltip");
+
+	recycled.emplace();
+	Require(&*recycled == address, "Tooltip address-reuse fixture changed storage");
+	auto *button = add_owner(*recycled);
+	auto *popup = show(button);
+	Require(first_popup_lifetime->IsDisposed(), "A new owner at the same address reused the previous window's cached tooltip");
+
+	auto popup_lifetime = popup->GetDisposedFlag();
+	HWND popup_handle = hwnd(popup);
+	auto *content = button->GetTooltipControl();
+	auto content_lifetime = content->GetDisposedFlag();
+	button->CloseTooltip();
+	Require(!popup_lifetime->IsDisposed() && IsWindow(popup_handle) != FALSE && !popup->GetOpening() &&
+				popup->GetNativeWindow()->GetParent() == nullptr && ::GetWindow(popup_handle, GW_OWNER) == nullptr,
+			"Closing a tooltip did not release its native owner while keeping the live popup cached");
+	Require(popup->GetTemporaryContentControl() == nullptr && GetApplication()->GetTooltipOwner() == nullptr &&
+				!content_lifetime->IsDisposed() && button->GetTooltipControl() == content && content->GetParent() == nullptr,
+			"Closing a tooltip did not return the borrowed content to its live control");
+	popup = show(button);
+	Require(popup->GetDisposedFlag() == popup_lifetime && hwnd(popup) == popup_handle,
+			"The same live owner did not reuse its closed tooltip and HWND");
+
+	// Retire the native tooltip while it is open and its owner stays alive.
+	// Only the missing native window can invalidate this cache entry.
+	GetCurrentController()->WindowService()->DestroyNativeWindow(popup->GetNativeWindow());
+	Require(IsWindow(popup_handle) == FALSE && !popup_lifetime->IsDisposed() && popup->GetNativeWindow() == nullptr && recycled->GetOpening(),
+			"Native tooltip retirement did not leave a cached popup object and live owner");
+	Require(popup->GetTemporaryContentControl() == nullptr && GetApplication()->GetTooltipOwner() == nullptr &&
+				!content_lifetime->IsDisposed() && button->GetTooltipControl() == content && content->GetParent() == nullptr,
+			"Native tooltip retirement retained borrowed content or its logical owner");
+	show(button);
+	Require(popup_lifetime->IsDisposed(), "The live owner reused its retired native tooltip");
 	Pass("ProgressTooltipDelaysRespectHostAndIndependentControlLifetimes");
 }
 

@@ -405,7 +405,28 @@ function(aegisub_prepare_gacui_async_delay source output)
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
-    # Native destruction can bypass Closed and leave owner traversal stale:
+    set(before [=[
+			void GuiApplication::RegisterPopupClosed(GuiPopup* popup)
+			{
+				openingPopups.Remove(popup);
+			}
+]=])
+    set(after [=[
+			void GuiApplication::RegisterPopupClosed(GuiPopup* popup)
+			{
+				openingPopups.Remove(popup);
+				if (popup == sharedTooltipControl)
+				{
+					sharedTooltipOwner = nullptr;
+					sharedTooltipHovering = false;
+					sharedTooltipClosing = false;
+				}
+			}
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    # Native destruction can bypass Closed. Retire popup registration and
+    # detach tooltip content while the logical controls are still alive.
     # https://github.com/vczh-libraries/GacUI/issues/119
     set(before [=[
 					if (auto nativeWindow = window->GetNativeWindow())
@@ -424,6 +445,10 @@ function(aegisub_prepare_gacui_async_delay source output)
 						popup->popupType = -1;
 						popup->hasPopupOwner = false;
 						popup->closingForOwner = false;
+						if (auto tooltip = dynamic_cast<GuiTooltip*>(popup))
+						{
+							tooltip->SetTemporaryContentControl(nullptr);
+						}
 					}
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
@@ -494,8 +519,8 @@ function(aegisub_prepare_gacui_async_delay source output)
 					delete sharedTooltipControl;
 ]=])
     set(after [=[
-				// A replacement owner can reuse the same C++ address, but must
-				// recreate a cached tooltip whose native window was retired.
+				// UnregisterWindow invalidates the owner-specific template cache.
+				// The same live owner also needs a new tooltip after native destruction.
 				if (sharedTooltipOwnerWindow != ownerWindow ||
 					(sharedTooltipControl && !sharedTooltipControl->GetNativeWindow()))
 				{
