@@ -2769,6 +2769,7 @@ function Run-LinkedMedia {
     $null=Linked-Form 0 $true; Click 'accept'; $s=Wait-State {param($s) !$s.open -and $s.options.linked_file_policy -eq 0 -and $s.options.video_open_audio}; Linked-Stable $s $baseline $events
     $null=Open-Preferences; $s=Linked-Form 1 $false
     $beforeRestore=Read-SharedText (Join-Path $outputPath 'profile/user/config.json')
+    [IO.File]::WriteAllText((Join-Path $outputPath 'linked-media-before-restore-config.json'),$beforeRestore)
     Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm -and $s.fields.apply_enabled}
     if ($s.options.linked_file_policy -ne 0 -or !$s.options.video_open_audio -or @($s.previews | Where-Object name -ceq 'linkedFilePolicy')[0].value -cne '1' -or
         @($s.previews | Where-Object name -ceq 'videoOpenAudio')[0].value -cne 'false' -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $beforeRestore) { throw 'Restore No changed pending or stored linked-media values.' }
@@ -2777,8 +2778,8 @@ function Run-LinkedMedia {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and !$s.fields.apply_enabled -and $s.options.linked_file_policy -eq 2 -and $s.options.video_open_audio}; Linked-Stable $s $baseline $events
     Linked-Labels $s 2
     $restored=Disk-Defaults
-    if ((Without-LiveOptions $restored) -cne (Without-LiveOptions $beforeRestore)) { throw 'Linked-media Restore exceeded exact33/34 scope.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'linked-media-restored-config.json'),$restored)
+    if ((Without-LiveOptions $restored -EditorPalette) -cne (Without-LiveOptions $beforeRestore -EditorPalette)) { throw 'Linked-media Restore changed persisted options outside the editable scope.' }
     $null=Capture-Layout $s; Click 'cancel'; $null=Wait-State {param($s) !$s.open}; $s=Open-Preferences
     Linked-Labels $s 2
     if ($s.options.linked_file_policy -ne 2 -or !$s.options.video_open_audio -or (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -cne $restored) { throw 'Cancel/reopen undid immediate Ask/true Restore.' }
@@ -2788,7 +2789,7 @@ function Run-LinkedMedia {
     if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'LinkedMedia fixture failed to exit normally.' }
     $actual=@(Get-Content (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($events -join "`n")) { throw 'LinkedMedia final ASS changed.' }
-    $result.assertions += 'LinkedMedia: native Never/Always/Ask and audio checkbox pending/Cancel/Apply/OK/reopen/Restore NoYes; only two persistent keys; exact33/34 Restore; complete metadata/timing/UTF16/source/history/Ids and current Dummy video unchanged. No real linked-file or embedded-audio consumer claim; real provider associated-media scene remains required.'
+    $result.assertions += 'LinkedMedia: native Never/Always/Ask and audio checkbox pending/Cancel/Apply/OK/reopen/Restore NoYes, exact two-key Apply persistence, and capability-gated Restore scope including editor palette defaults. Complete metadata/timing/UTF16/source/history/IDs and current Dummy video remain intact.'
     $result.status='passed'; $result.normal_exit=$true
 }
 function Run-TimeInput {
