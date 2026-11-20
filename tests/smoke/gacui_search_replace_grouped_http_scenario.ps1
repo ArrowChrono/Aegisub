@@ -14,11 +14,26 @@ function Save-GroupedReport($State,[string] $Checkpoint) {
 function Invoke-SearchReplaceGroupedReports {
     $first='{\i1}前😀 x ééé x'
     $second='次 café ééé x'
-    Click 'row6';$null=Wait-State {param($s) $s.active -eq 6}
-    Text 'body' $first
+    $tagged=@($events);$tagged[6]=$events[6].Replace(',aé🌏z',','+$first)
+    $prepared=@($tagged);$prepared[7]=$events[7].Replace(',Delta',','+$second)
+
+    # Use the dialog and the fixture clipboard to paste the whole tag and body as one edit.
+    Text 'replace' $first
+    Key 'replace' 'Ctrl+A';Key 'replace' 'Ctrl+C'
+    $null=Wait-State {param($s) $s.clipboard -ceq $first}
+    Click 'row6';$s=Wait-State {param($s) $s.active -eq 6}
+    $beforePaste=$s.revision
+    Click 'body';Key 'body' 'Ctrl+A';Key 'body' 'Ctrl+V'
+    $s=Wait-State {param($s) $s.revision -gt $beforePaste}
+    Assert-Events $s $tagged
+    if($s.revision -ne $beforePaste+1 -or !$s.modified -or !$s.can_undo -or $s.can_redo) {
+        throw 'Pasting the tagged body did not make one document edit.'
+    }
+
     Click 'row6';Key 'row6' 'Down';$null=Wait-State {param($s) $s.active -eq 7}
     Text 'body' $second
-    $prepared=@($events);$prepared[6]=$events[6].Replace(',aé🌏z',','+$first);$prepared[7]=$events[7].Replace(',Delta',','+$second)
+    $s=Wait-State {param($s) $s.events[7] -ceq $prepared[7]}
+    Assert-Events $s $prepared
     Query 'x|ééé' '界' 'textField' $true $true
     Click 'replaceAll';$s=Wait-State {param($s) $s.report_open -and $s.report_applied -and $s.fields.report_count -eq 2}
     $after=@($prepared);$after[6]=$prepared[6].Replace($first,'{\i1}前😀 界 界 界');$after[7]=$prepared[7].Replace($second,'次 café 界 界')
@@ -43,7 +58,7 @@ function Invoke-SearchReplaceGroupedReports {
     Click 'redo';$s=Wait-State {param($s) $s.report_stale};Assert-Events $s $after
     Click 'undo';$s=Wait-State {param($s) !$s.report_stale};Assert-Events $s $prepared
     Click 'resultsClose';$null=Wait-State {param($s) !$s.report_open}
-    Click 'undo';$null=Wait-State {param($s) $s.events[7] -ceq $events[7]}
+    Click 'undo';$s=Wait-State {param($s) $s.events[7] -ceq $events[7]};Assert-Events $s $tagged
     Click 'undo';$s=Wait-State {param($s) !$s.can_undo -and !$s.modified};Assert-Events $s $events
     $result.assertions+='GroupedUnicodeReplacementPreservesFiveFragmentsTwoLinesCompleteFieldsRangesCopyFirstJumpAndHistoricalUndoRedo'
 
