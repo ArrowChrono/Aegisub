@@ -177,9 +177,15 @@ class StartupPlugin final : public vl::Object, public vl::presentation::IGuiPlug
 };
 GUI_REGISTER_PLUGIN(StartupPlugin)
 
-void ReportStartupFailure(std::string const& error) {
+void ReportStartupFailure(std::string const& error, vl::presentation::INativeWindow *owner = nullptr) {
 	std::fprintf(stderr, "AegisubGac: %s\n", error.c_str());
 	aegisub::gacui::SetNativeEntryExitCode(2);
+	if (owner) {
+		using Dialog = vl::presentation::INativeDialogService;
+		auto message = agi::charset::ConvertW(error);
+		vl::presentation::GetCurrentController()->DialogService()->ShowMessageBox(owner,
+			message.c_str(), L"AegisubGac", Dialog::DisplayOK, Dialog::DefaultFirst, Dialog::IconError);
+	}
 }
 
 std::string DescribeException(std::exception_ptr const& error) {
@@ -556,9 +562,10 @@ void GuiMain() {
 #endif
 	}
 	catch (...) {
-		if (startup.automation_port)
-			ReportStartupFailure(DescribeException(std::current_exception()));
+		auto message = DescribeException(std::current_exception());
+		if (startup.automation_port || !workspace)
+			ReportStartupFailure(message, startup.automation_port ? nullptr : window->GetNativeWindow());
 		else
-			notifications->ShowError("AegisubGac", DescribeException(std::current_exception()));
+			notifications->ShowError("AegisubGac", message);
 	}
 }

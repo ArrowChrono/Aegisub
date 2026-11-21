@@ -8,17 +8,23 @@
 #undef GetMessage
 #endif
 
+#include "translation_service.h"
 #include "video_render_opengl_proc_loader.h"
 
 #include <libaegisub/scope_exit.h>
 #include <GL/gl.h>
 #include <GL/glext.h>
+#include <dxgi.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <format>
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace aegisub::gacui {
@@ -67,6 +73,45 @@ T Load(char const *name) {
 	if (!proc)
 		throw std::runtime_error(std::string("Composited GL requires ") + name);
 	return proc;
+}
+
+bool HasExtension(char const *extensions, std::string_view name) {
+	if (!extensions)
+		return false;
+	std::string_view list(extensions);
+	for (auto pos = list.find(name); pos != std::string_view::npos; pos = list.find(name, pos + name.size())) {
+		auto const end = pos + name.size();
+		if ((pos == 0 || list[pos - 1] == ' ') && (end == list.size() || list[end] == ' '))
+			return true;
+	}
+	return false;
+}
+
+void RequireInteropAdapter(ID3D11Device& device) {
+	ComPtr<IDXGIDevice> dxgi;
+	CheckHr(device.QueryInterface(IID_PPV_ARGS(dxgi.GetAddressOf())), "Query interop DXGI device");
+	ComPtr<IDXGIAdapter> adapter;
+	CheckHr(dxgi->GetAdapter(adapter.GetAddressOf()), "Get interop DXGI adapter");
+	ComPtr<IDXGIAdapter1> adapter1;
+	CheckHr(adapter.As(&adapter1), "Query interop DXGI adapter description");
+	DXGI_ADAPTER_DESC1 desc{};
+	CheckHr(adapter1->GetDesc1(&desc), "Read interop DXGI adapter description");
+	// The AMD WGL driver can open a WARP device and then fault during texture registration.
+	if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0)
+		throw std::runtime_error(_("Composited GL requires a hardware D3D11 adapter for WGL interop"));
+
+	// Older WGL interop drivers can leave the GL adapter identity unavailable.
+	auto const *extensions = reinterpret_cast<char const *>(glGetString(GL_EXTENSIONS));
+	if (!HasExtension(extensions, "GL_EXT_memory_object_win32") && !HasExtension(extensions, "GL_EXT_semaphore_win32"))
+		return;
+	std::array<GLubyte, GL_LUID_SIZE_EXT> bytes{};
+	Load<PFNGLGETUNSIGNEDBYTEVEXTPROC>("glGetUnsignedBytevEXT")(GL_DEVICE_LUID_EXT, bytes.data());
+	CheckGl("Read interop OpenGL adapter LUID");
+	auto const luid = std::bit_cast<LUID>(bytes);
+	if (luid.HighPart != desc.AdapterLuid.HighPart || luid.LowPart != desc.AdapterLuid.LowPart) {
+		throw std::runtime_error(_("Composited GL adapter mismatch") + std::format(" (OpenGL LUID {:08x}:{:08x}, D3D11 LUID {:08x}:{:08x})",
+			static_cast<ULONG>(luid.HighPart), luid.LowPart, static_cast<ULONG>(desc.AdapterLuid.HighPart), desc.AdapterLuid.LowPart));
+	}
 }
 
 struct Functions {
@@ -291,17 +336,17 @@ class CompositedGlSurface::Impl final {
 		CheckWindows(context != nullptr, "wglCreateContext");
 		CurrentContext current(dc, context);
 		auto extensions = Load<Functions::Extensions>("wglGetExtensionsStringARB")(dc);
-		std::string extension_list = " " + std::string(extensions ? extensions : "") + " ";
-		if (extension_list.find(" WGL_NV_DX_interop2 ") == std::string::npos)
+		if (!HasExtension(extensions, "WGL_NV_DX_interop2"))
 			throw std::runtime_error("Composited GL requires WGL_NV_DX_interop2; no CPU fallback is available");
 		auto version = glGetString(GL_VERSION);
 		if (!version)
 			throw std::runtime_error("Composited GL did not report its version");
 		snapshot.gl_version = reinterpret_cast<char const *>(version);
-		gl = std::make_unique<Functions>();
 		device = windows::GetD3D11Device();
 		if (!device)
 			throw std::runtime_error("Composited GL requires the GacUI Direct2D 1.1 D3D11 device");
+		RequireInteropAdapter(*device.Get());
+		gl = std::make_unique<Functions>();
 		interop_device = gl->open(device.Get());
 		CheckWindows(interop_device != nullptr, "wglDXOpenDeviceNV (compatible GL/D3D adapter required)");
 	}
@@ -319,6 +364,8 @@ class CompositedGlSurface::Impl final {
 		desc.SampleDesc.Count = 1;
 		desc.Usage = D3D11_USAGE_DEFAULT;
 		desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		// Explicit sharing lets AMD WGL release its texture reference on unregistration.
+		desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
 		CheckHr(device->CreateTexture2D(&desc, nullptr, texture.GetAddressOf()), "CreateTexture2D");
 		gl->gen_renderbuffers(1, &renderbuffer);
 		interop_object = gl->register_object(interop_device, texture.Get(), renderbuffer, GL_RENDERBUFFER, 0x0001 /* WGL_ACCESS_READ_WRITE_NV */);

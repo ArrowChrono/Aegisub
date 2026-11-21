@@ -66,8 +66,8 @@ struct CompositedGlSurfaceSnapshot {
 
 // UI-thread-only GL/D3D ownership adapter. GacUI alone presents the composed
 // parent target: no visible child HWND, independent swap or regular CPU copy.
-// Requires D2D 1.1, WGL_NV_DX_interop2 and compatible GL/D3D adapters. Failures
-// are terminal; there is no CPU fallback or device-loss recovery.
+// Requires D2D 1.1, WGL_NV_DX_interop2 and compatible hardware GL/D3D adapters.
+// Failures are terminal for the surface.
 // Window/composition and callback owners must outlive this object. Destroying
 // the native HWND first is safe, but further work then fails explicitly.
 class CompositedGlSurface final {

@@ -31,8 +31,9 @@ The hidden, fixed-size WGL window owns a context only.
 
 ## Ownership and timing rules
 
-- Allocate the shared texture from GacUI's D3D11 device. Do not share or retain
-  the parent's swap-chain backbuffer: its resize lifetime belongs to GacUI.
+- Allocate a dedicated texture with `D3D11_RESOURCE_MISC_SHARED` on GacUI's D3D11
+  device so AMD WGL releases its texture reference on unregistration. GacUI
+  owns the parent's swap-chain backbuffer and its resize lifetime.
 - GL accesses the shared texture only while interop ownership is locked. Unlock
   before Direct2D uses it; GL and Direct3D must not access it concurrently.
 - Submit the video bitmap inside the parent's drawing transaction. Do not add
@@ -121,9 +122,10 @@ including its separate missing-plugin and Chinese-locale runs.
 ## Current compatibility boundary
 
 The implemented adapter requires a native Windows GacUI host, Direct2D 1.1,
-`WGL_NV_DX_interop2`, and a compatible GL/D3D device combination. It checks the
-extension, entry points, device opening, resource registration, framebuffer
-completeness, and ownership transfer. A missing capability produces an error;
+`WGL_NV_DX_interop2`, and compatible hardware GL/D3D adapters. The surface
+checks the D3D11 adapter type and compares adapter LUIDs when OpenGL exposes
+its LUID. It also checks the interop entry points, device opening, resource
+registration, framebuffer completeness, and ownership transfer. A missing capability produces an error;
 there is currently **no automatic fallback or device-loss recovery**. A rendering
 failure or host device replacement is terminal for this probe.
 

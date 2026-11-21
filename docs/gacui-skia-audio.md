@@ -68,9 +68,10 @@ separate and reads the last completed output without causing another render.
 - A draw revision means a `DrawBitmap` submission, not successful parent
   Present, DWM display or physical scan-out.
 
-This first experiment retains the video adapter's Windows/D2D 1.1 and
-`WGL_NV_DX_interop2` requirements. It adds no CPU/WARP fallback or device-loss
-recovery. Skia's existing GL capability policy also remains unchanged.
+The shared surface requires Windows, Direct2D 1.1, `WGL_NV_DX_interop2`,
+and a hardware D3D11 device. When OpenGL exposes its adapter LUID, it must
+match the D3D11 device before the surface opens WGL interop. A failed
+capability check ends surface initialization.
 
 ## Build and validation entry
 
@@ -122,12 +123,18 @@ recovery and teardown. The observed host used an NVIDIA GeForce RTX 2080 Ti
 with driver 610.88.
 
 The offline Windows Sandbox loader reported a missing `VCRUNTIME140_1.dll`.
-A diagnostic copy loaded app-local VC++ runtimes, then the Skia smoke twice
-hit an access violation in AMD's OpenGL driver during `wglDXRegisterObjectNV`.
-The failure's triggering conditions remain under investigation. The
-[GacUI release installer](gacui-migration-ledger.md#acceptance-and-release-obligations),
-other physical GPU and driver combinations, and recovery after GPU device
-loss still require acceptance.
+With app-local VC++ runtimes, the private-desktop smoke paired AMD
+paravirtualized OpenGL with Microsoft Basic Render Driver (WARP). AMD's
+OpenGL driver raised an access violation in `wglDXRegisterObjectNV`. The
+surface now rejects that D3D11 device during initialization, and the
+application reports the startup error. The AMD vGPU driver retained a texture
+reference when the texture was created without `D3D11_RESOURCE_MISC_SHARED`.
+With explicit sharing, the matched AMD vGPU smoke drew the waveform and
+spectrum and released every tracked texture across resize and teardown. The
+same Skia smoke passed on both NVIDIA and AMD vGPU. The physical Radeon
+probe recorded adapter routing. GPU device-loss recovery and the
+[GacUI release installer](gacui-migration-ledger.md#acceptance-and-release-obligations)
+still require acceptance.
 
 ## Next integration boundary
 
