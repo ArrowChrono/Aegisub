@@ -402,8 +402,11 @@ void ResetPreferencesOptions(bool uses_skia_audio) {
 	OPT_SET("Subtitle/Highlight/Color Swatches Click to Edit")->Reset();
 	OPT_SET("App/Auto/Load Linked Files")->Reset();
 	OPT_SET("Video/Open Audio")->Reset();
-	for (auto const *option : {"App/Call Tips", "Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Edit Box/Display Height", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
+	for (auto const *option : {"App/Call Tips", "Subtitle/Edit Box/Font Face", "Subtitle/Edit Box/Font Size", "Subtitle/Edit Box/Margin Spin Step", "Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size", "Subtitle/Grid/Hide Overrides Char", "Subtitle/Grid/Focus Allow", "Subtitle/Grid/Highlight Subtitles in Frame", "Limits/Find Replace", "Limits/MRU", "Limits/Undo Levels", "App/Save UI State"})
 		OPT_SET(option)->Reset();
+	// Reset notifies the workspace and reapplies the height, replacing its live divider position.
+	if (auto *height = OPT_SET("Subtitle/Edit Box/Display Height"); !height->IsDefault())
+		height->Reset();
 	for (auto const *option : grid_color_options)
 		OPT_SET(option)->Reset();
 	for (auto const* option : editor_color_options) {

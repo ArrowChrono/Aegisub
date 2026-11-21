@@ -3510,7 +3510,8 @@ function Frame-Stable($State, $Baseline, [switch] $AllowLayoutChange) {
     Grid-Unchanged $State $Baseline
     Frame-Rows $State
     if (!$AllowLayoutChange -and ($State.grid.first -ne $Baseline.grid.first -or $State.grid.position -ne $Baseline.grid.position -or
-        $State.grid.total -ne $Baseline.grid.total -or $State.grid.page -ne $Baseline.grid.page)) { throw 'Frame-only refresh changed native grid viewport/scroll metrics.' }
+        $State.grid.total -ne $Baseline.grid.total -or $State.grid.page -ne $Baseline.grid.page -or
+        ($State.grid.viewport_bounds -join ',') -cne ($Baseline.grid.viewport_bounds -join ','))) { throw 'Frame-only refresh changed native grid viewport/scroll metrics.' }
 }
 function Frame-Jump([int] $Frame) {
     Frame-Menu 'videoJump'; $null=Wait-State {param($s) $s.video.jump_open -and $s.targets.jumpFrame -and $s.targets.jumpFrame.bounds.x2 -gt $s.targets.jumpFrame.bounds.x1}
@@ -3528,9 +3529,8 @@ function Frame-Pixel($State, [int] $Row) {
     if ($rowState.Count -ne 1) { throw 'Pixel contrast sample row is not actually realized.' }
     Use-PreferencesCaptureBitmap (Join-Path $outputPath "preferences-$($State.captureDone).bmp") {
         param($bitmap)
-        $x=[int]($rowState[0].sample[0]*$bitmap.Width/$State.capture_size[0]); $y=[int]($rowState[0].sample[1]*$bitmap.Height/$State.capture_size[1])
-        $color=$bitmap.GetPixel($x,$y)
-        return @([int]$color.R,[int]$color.G,[int]$color.B)
+        $scale=GridColor-CaptureScale $bitmap $State
+        return GridColor-Pixel $bitmap $scale $rowState[0].sample
     }
 }
 function Frame-Preferences {
@@ -3561,7 +3561,7 @@ function Run-GridFrame {
         $s=Frame-Jump $frame; Frame-Stable $s $baseline
         $s | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $outputPath "grid-frame-cfr-$frame.json") -Encoding utf8NoBOM
     }
-    $s=Frame-Jump 10; $tinted=Frame-Capture $s 'CFR frame10 enabled comment/selected suppression over default white palette'
+    $s=Frame-Jump 10; $tinted=Frame-Capture $s 'CFR frame10 enabled comment/selected suppression over default dark palette'
     $sample=@($tinted.grid.rows | Where-Object overlay | Select-Object -First 1)
     if ($sample.Count -ne 1) { throw 'At-start frame must contain an actual unselected highlighted row.' }
     $sampleRow=$sample[0].row; $tintPixel=Frame-Pixel $tinted $sampleRow
@@ -3571,10 +3571,12 @@ function Run-GridFrame {
     $s=Wait-State {param($s) !$s.options.grid_frame_highlight -and !$s.fields.apply_enabled -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; $plain=Frame-Capture $s 'CFR frame10 runtime Apply false retained after Cancel'
     Frame-Stable $plain $baseline; $plainPixel=Frame-Pixel $plain $sampleRow
-    $expectedPlain=@(37,37,38); $expectedTint=@(51,63,53)
+    $expectedPlain=GridColor-Background $sample[0] $script:gridColorDefaults
+    $expectedTint=GridColor-Background $sample[0] $script:gridColorDefaults -Composed
+    GridColor-PixelEqual $plainPixel $expectedPlain 'frame highlight disabled'
+    GridColor-PixelEqual $tintPixel $expectedTint 'frame highlight enabled'
     $pixelDelta=@(for ($channel=0; $channel -lt 3; $channel++) { $plainPixel[$channel]-$tintPixel[$channel] })
-    if (($plainPixel -join ',') -cne ($expectedPlain -join ',') -or ($tintPixel -join ',') -cne ($expectedTint -join ',') -or ($pixelDelta -join ',') -cne '-14,-26,-15') { throw 'Fresh composition pixels differ from default dark RGB373738 and alpha64 RGB91140101 blended to RGB516353 with delta-14,-26,-15.' }
-    [ordered]@{row=$sampleRow;frame=10;enabled_rgb=$tintPixel;disabled_rgb=$plainPixel;expected_enabled_rgb=$expectedTint;expected_disabled_rgb=$expectedPlain;disabled_minus_enabled_rgb=$pixelDelta;overlay_rgba=@(91,140,101,64)} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-frame-pixel-contrast.json') -Encoding utf8NoBOM
+    [ordered]@{row=$sampleRow;frame=10;enabled_rgb=$tintPixel;disabled_rgb=$plainPixel;expected_enabled_rgb=$expectedTint;expected_disabled_rgb=$expectedPlain;disabled_minus_enabled_rgb=$pixelDelta;overlay_rgba=@($script:gridColorDefaults[5])+@(64)} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'grid-frame-pixel-contrast.json') -Encoding utf8NoBOM
     $s=Frame-Preferences; Click 'gridFrameHighlight'; Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     if ($s.options.grid_frame_highlight) { throw 'Cancel applied pending frame-highlight checkbox.' }
     $s=Frame-Preferences
@@ -3596,13 +3598,13 @@ function Run-GridFrame {
     Grid-Scroll 8; $s=Wait-State {param($s) $s.grid.first -ge 10 -and (Frame-OverlaysReady $s)}; Grid-Unchanged $s $baseline; Frame-Rows $s
     $baseline=$s; $s=Frame-Capture $s 'New realized rows inherit actual frame tint, palette and literal collision foreground'
     $s=Frame-Preferences; Click 'gridFrameHighlight'; Click 'apply'; $s=Wait-State {param($s) !$s.options.grid_frame_highlight -and !$s.fields.apply_enabled -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline
-    $store=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')); $generation=$s.generation
+    $store=Without-LiveOptions (Read-SharedText (Join-Path $outputPath 'profile/user/config.json')) -EditorPalette; $generation=$s.generation
     Click 'gridFrameHighlight'; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmNo'; $s=Wait-State {param($s) !$s.confirm}
     if ($s.options.grid_frame_highlight -or $s.generation -ne $generation -or @($s.previews | Where-Object name -ceq 'gridFrameHighlight')[0].value -cne 'true') { throw 'Restore No changed disabled runtime or pending checkbox.' }
     Frame-Stable $s $baseline; Click 'restore'; $null=Wait-State {param($s) $s.confirm}; Click 'confirmYes'
-    $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}
-    Frame-Stable $s $baseline; Check-Readonly $s; $raw=Disk-Defaults
-    if ((Without-LiveOptions $raw) -cne $store) { throw 'Frame Restore wrote outside exactly the capability-gated editable effective keys.' }
+    $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.layout_ready -and $s.generation -eq ($generation+1) -and !$s.fields.apply_enabled -and $s.options.grid_frame_highlight -and (Frame-OverlaysReady $s)}
+    $raw=Disk-Defaults; Check-Readonly $s; Frame-Stable $s $baseline
+    if ((Without-LiveOptions $raw -EditorPalette) -cne $store) { throw 'Frame Restore wrote outside exactly the capability-gated editable effective keys.' }
     [IO.File]::WriteAllText((Join-Path $outputPath 'restore-immediate-config.json'),$raw); $s=Capture-Layout $s
     Click 'cancel'; $s=Wait-State {param($s) !$s.open}; Frame-Stable $s $baseline
     Frame-Menu 'videoClose'; $s=Wait-State {param($s) !$s.video.loaded -and !$s.video.opening -and (Frame-OverlaysReady $s)}; Frame-Stable $s $baseline -AllowLayoutChange
@@ -3612,7 +3614,7 @@ function Run-GridFrame {
     Click 'finish'; if ($session.WaitForExit(5000) -ne 0 -or !(Read-SharedText (Join-Path $outputPath 'fixture-result.txt')).StartsWith('STATUS passed')) { throw 'GridFrame did not finish with verified normal exit.' }
     $actual=@(Get-Content -LiteralPath (Join-Path $outputPath 'final.ass') | Where-Object {$_ -match '^(Dialogue|Comment):'})
     if (($actual -join "`n") -cne ($script:gridEvents -join "`n")) { throw 'GridFrame final complete ASS events differ from independent literal source.' }
-    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory selection/focus, literal committed-row collision foreground and RGB91140101alpha64 over dark with exact fresh-composition RGB516353 versus RGB373738; Apply/Cancel/OK/reopen/Restore NoYes exact capability-gated scope including all 13 Grid colors; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
+    $result.assertions += 'Production Dummy form, actual Jump/step/playback/Stop, stock irregular VFR open and Video Close drive real displayed-frame overlay; literal CFR/VFR before/START/lastEND/after and zero-duration intervals; actual selected/comment suppression, preserved native factory selection/focus, literal committed-row collision foreground and exact alpha-64 Inframe composition over the dark default palette; Apply/Cancel/OK/reopen/Restore NoYes exact capability-gated scope including all 13 Grid colors; complex invalid metadata/timing/UTF16 caret/IDs/source/history/events/columns/viewport preserved, new realized rows, explicit VideoClose layout allowance; fresh actual frames/paired states/final ASS retained'
     $result.status='passed'; $result.normal_exit=$true
 }
 function Srt-Picker([string] $Action, [string] $Name, [bool] $AllowEmpty = $false) {
