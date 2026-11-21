@@ -101,7 +101,7 @@
       ]
     },
     "skia": {
-      "description": "Install full Skia for opt-in GPU audio rendering.",
+      "description": "Install GL-enabled Skia for GPU audio rendering.",
       "dependencies": [
         "skia"
       ]

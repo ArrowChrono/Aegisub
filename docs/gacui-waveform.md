@@ -102,7 +102,9 @@ Both renderers use opaque RGB from these existing options:
 The window selects its renderer at construction. The workspace passes
 `AudioWindow::UsesSkiaAudio()` through the editor to Preferences. The build flag
 `AEGISUB_WITH_GACUI_SKIA_AUDIO` controls whether the user can choose a renderer
-for the next start. Applying that choice preserves the current view.
+for the next start. In a Skia build, GacUI defaults that choice to enabled
+when the key is absent from the user profile. Restore Defaults selects it for
+the next start. These preference changes preserve the current view.
 `IsSpectrum()` describes the current Skia view mode.
 
 | Build | Selection | Stored `Audio/Display/Skia/Enabled` | Effective renderer |

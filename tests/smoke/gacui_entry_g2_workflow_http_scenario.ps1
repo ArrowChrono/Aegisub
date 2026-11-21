@@ -130,7 +130,7 @@ function G2-Configuration {
     $stored=Entry-Config
     $bar=$stored.Subtitle.'Edit Box'.'Command Buttons'
     if($bar.Enabled -isnot [bool] -or !$bar.Enabled -or (@($bar.Commands|ForEach-Object {$_.string}) -join ',') -cne 'edit/line/duplicate|G2 Duplicate') {throw 'Persisted Commands Bar differs from its independent one-command oracle.'}
-    if($stored.Timing.'Default Duration' -ne 1230 -or $stored.Audio.Display.Skia.Enabled -ne $script:g2SkiaAvailable) {throw 'Applied audio timing or next-start renderer option differs from its independent oracle.'}
+    if($stored.Timing.'Default Duration' -ne 1230 -or $stored.Audio.Display.Skia.Enabled -ne $false) {throw 'Applied audio timing or next-start renderer option differs from its independent oracle.'}
     if($stored.Colour.Subtitle.Background -cne $script:g2EditorColor) {throw 'Editor background did not persist the exact RGB literal.'}
     Entry-GridBackgroundConfiguration $stored
     $keys=[IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/hotkey.json'))|ConvertFrom-Json
@@ -224,8 +224,9 @@ function Entry-Scenario {
     Grid-Content $initial $events 0 @(0)
     if($initial.state.document.modified -or $initial.state.document.can_undo -or $initial.state.document.can_redo -or $initial.state.grid.columns.Count -ne 12) {throw 'G2 fixture must begin with clean history and twelve native columns.'}
     $script:g2SkiaAvailable=$initial.state.audio.skia_available
-    if($script:g2SkiaAvailable -isnot [bool] -or $initial.state.audio.requested_skia -or $initial.state.audio.renderer -cne 'Direct2D') {throw 'G2 must start with the native renderer and a disabled next-start Skia preference.'}
-    $audio=G2-OpenAudio 'g2-initial-audio' 'Direct2D'
+    $renderer=if($script:g2SkiaAvailable){'Skia'}else{'Direct2D'}
+    if($script:g2SkiaAvailable -isnot [bool] -or $initial.state.audio.requested_skia -ne $script:g2SkiaAvailable -or $initial.state.audio.renderer -cne $renderer) {throw 'G2 must start with the default renderer for the build.'}
+    $audio=G2-OpenAudio 'g2-initial-audio' $renderer
     Grid-PreserveEditor $audio $initial
     G2-OpenPreferences
     G2-EditBar 'G2 Original' 'G2 Duplicate' 'edit/line/duplicate'
@@ -238,7 +239,7 @@ function Entry-Scenario {
     $null=Entry-Wait {param($tree) (Entry-Config).Colour.Subtitle.Background -ceq $g2EditorColor}
     G2-Configuration;$null=Entry-ClosePreferences
     $applied=G2-WaitBar 'g2-applied';Grid-PreserveEditor $applied $initial
-    if($applied.state.audio.renderer -cne 'Direct2D' -or !$applied.state.audio.waveform_drawn -or
+    if($applied.state.audio.renderer -cne $renderer -or !$applied.state.audio.waveform_drawn -or
         $applied.state.audio.source_generation -ne $audio.state.audio.source_generation -or
         $applied.state.audio.playback.id -ne $audio.state.audio.playback.id) {throw 'Apply did not retain the live audio renderer, source and player authority.'}
     G2-EditorDraw 'g2-applied-editor' $applied $g2EditorRgb
@@ -274,9 +275,8 @@ function Entry-Scenario {
     $script:gridIdentity=$null;$null=Entry-Start 'g2-restart';$session.Resize(1920,1000);Entry-Picker $path
     $restart=Grid-WaitDocumentBinding 'g2-restarted' $path 40;$script:gridIdentity=@{instance=$restart.state.grid.instance;hwnd=$restart.state.hwnd;window=$restart.state.window_id}
     G2-Check $restart $events 0 @(0) 0 $false $false $false;$restart=G2-WaitBar 'g2-restarted-bar';G2-Configuration
-    $renderer=if($script:g2SkiaAvailable){'Skia'}else{'Direct2D'}
-    $restart=G2-OpenAudio 'g2-restarted-audio' $renderer
-    if($restart.state.audio.requested_skia -ne $script:g2SkiaAvailable) {throw 'Fresh process did not read the applied next-start selection.'}
+    $restart=G2-OpenAudio 'g2-restarted-audio' 'Direct2D'
+    if($restart.state.audio.requested_skia -ne $false) {throw 'Fresh process did not read the explicitly disabled Skia preference.'}
     G2-EditorDraw 'g2-restarted-editor' $restart $g2EditorRgb
     G2-OpenPreferences;Entry-Page 'Audio';$null=Entry-FormReadback 'Default timing length (ms)' '1230';$null=Entry-GridBackground @(31,67,109) -Readback
     $null=Entry-PickPreferenceColor 'Background' $g2EditorRgb -Readback
@@ -307,8 +307,9 @@ function Entry-Scenario {
     Grid-PreserveEditor $restored $beforeGlobal;G2-Columns $restored
     $defaults=Entry-Config
     if($defaults.Colour.Subtitle.Background -cne 'rgb(30, 30, 30)' -or $defaults.Timing.'Default Duration' -ne 3000 -or
-        $defaults.Audio.Display.Skia.Enabled -ne $false -or $defaults.Subtitle.'Edit Box'.'Command Buttons'.Enabled -ne $false -or
-        $restored.state.audio.renderer -cne $renderer -or $restored.state.audio.source_generation -ne $beforeGlobal.state.audio.source_generation -or
+        $defaults.Audio.Display.Skia.Enabled -ne $script:g2SkiaAvailable -or $defaults.Subtitle.'Edit Box'.'Command Buttons'.Enabled -ne $false -or
+        $restored.state.audio.requested_skia -ne $script:g2SkiaAvailable -or $restored.state.audio.renderer -cne 'Direct2D' -or
+        $restored.state.audio.source_generation -ne $beforeGlobal.state.audio.source_generation -or
         $restored.state.audio.playback.id -ne $beforeGlobal.state.audio.playback.id -or (G2-BarButton (Entry-Window $restored.tree))) {throw 'Confirmed global Restore did not commit the supported scope and retain the live renderer and media.'}
     G2-EditorDraw 'g2-global-restore-editor' $restored @(30,30,30)
     Entry-Evidence $g2Cases[8] $restored.tree

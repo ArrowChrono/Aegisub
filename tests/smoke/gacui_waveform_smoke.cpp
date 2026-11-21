@@ -1721,7 +1721,7 @@ void WaveformSmoke::Run() {
 	std::filesystem::create_directories(profile / "local");
 	AppRuntimeInitOptions options;
 	options.shell_mode = RuntimeShellMode::Gui;
-	options.config_defaults = aegisub::gacui::GacColorDefaultsConfig();
+	options.config_defaults = aegisub::gacui::GacDefaultsConfig();
 	options.path_overrides.user_directory = std::make_shared<agi::fs::path>(profile / "user");
 	options.path_overrides.local_directory = std::make_shared<agi::fs::path>(profile / "local");
 	options.path_overrides.allow_portable_config = false;

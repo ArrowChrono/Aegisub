@@ -1810,7 +1810,7 @@ class Fixture final : public INativeControllerListener {
 		};
 		AppRuntimeInitOptions options;
 		options.shell_mode = RuntimeShellMode::Gui;
-		options.config_defaults = GacColorDefaultsConfig();
+		options.config_defaults = GacDefaultsConfig();
 		options.path_overrides.user_directory = std::make_shared<agi::fs::path>(std::filesystem::current_path() / "profile/user");
 		options.path_overrides.local_directory = std::make_shared<agi::fs::path>(std::filesystem::current_path() / "profile/local");
 		options.path_overrides.allow_portable_config = false;

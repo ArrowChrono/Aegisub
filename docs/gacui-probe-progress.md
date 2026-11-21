@@ -1483,8 +1483,9 @@ font copying/packaging, wider media/device/platform/recovery or release gates.
 This first bounded experiment extracts a behavior-preserving build target for
 the existing wx-free Skia audio backend, without moving or editing its source
 algorithms. The wx wrapper and its existing smoke link the same target.
-`WITH_GACUI_SKIA_AUDIO` is OFF by default and adds a separate GacUI surface and
-process smoke, not a switch of the main `AudioWindow`.
+At this stage, `WITH_GACUI_SKIA_AUDIO` defaulted to OFF and added a separate
+GacUI surface and process smoke. The [main audio panel](gacui-audio-panel.md)
+now includes and selects Skia by default.
 
 The accepted hidden-context video host now supplies `CompositedGlSurface` to
 both the existing video renderer and the original Skia audio `Presenter`.

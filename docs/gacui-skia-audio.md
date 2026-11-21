@@ -10,10 +10,10 @@ FFT implementations, analysis/cache algorithms and the shared audio clock are
 unchanged. Shared media defects belong on `exp`; this branch owns the GacUI
 integration and behavior-preserving build boundaries.
 
-`WITH_GACUI_SKIA_AUDIO` is an opt-in build option, off by default. It builds the
-audio surface and its process smoke without enabling the wx host or the old wx
-Skia widget option. The existing GL-enabled Skia package is reused. This is not
-an attempt to revive the separately deferred Skia video visual tools.
+A fresh Windows GacUI build includes the composited Skia audio display by
+default and selects the GL-enabled `skia` manifest feature. Set
+`WITH_GACUI_SKIA_AUDIO=OFF` for a Direct2D-only audio build. The wx audio
+build continues to use `WITH_SKIA_AUDIO_DISPLAY`.
 
 ## Reused backend and host boundary
 
@@ -74,19 +74,17 @@ recovery. Skia's existing GL capability policy also remains unchanged.
 
 ## Build and validation entry
 
-From the repository root, in an already configured dedicated GacUI build with
-wx disabled and a matching GL-enabled Skia dependency available:
+Configure the [GacUI build](gacui-host-probe.md#gacui-without-wxwidgets) with
+Skia audio and smoke tests enabled. From the repository root:
 
 ```powershell
-cmake -S . -B build-gacui -DWITH_GACUI_SKIA_AUDIO=ON -DVCPKG_MANIFEST_INSTALL=OFF
 cmake --build build-gacui --config RelWithDebInfo --target gacui-skia-audio-smoke gacui-video-smoke --parallel 4
 ctest --test-dir build-gacui -C RelWithDebInfo -R '^gacui_(skia_audio|video_default|video_compatibility)_smoke$' --output-on-failure --timeout 135
 ```
 
-Preserve the existing toolchain and dependency configuration. Do not change a
-shared install tree to enable Skia; use a separate install tree if another
-package feature set is required. `WITH_SKIA_AUDIO_DISPLAY` remains the wx
-widget option, not the switch for this GacUI experiment.
+Use a separate vcpkg install tree when changing the package feature set. For
+app-local deployment, keep the staged `skia.dll` and its transitive runtime
+dependencies beside `AegisubGac.exe`.
 
 The new smoke generates deterministic PCM fixtures inside its run artifacts,
 opens them through the existing PCM provider, waits for the original content

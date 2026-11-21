@@ -4224,7 +4224,7 @@ class Fixture final : public INativeControllerListener {
 		std::ifstream("ui-language.txt") >> requested_ui_language;
 		Require(!requested_ui_language.empty(), "Preferences fixture requires an explicit startup language");
 		std::string failure;
-		options.config_defaults = GacColorDefaultsConfig();
+		options.config_defaults = GacDefaultsConfig();
 		Require(runtime.Initialize(std::move(options), failure), failure.c_str());
 		InitializeGridColorDefaults();
 		startup_ui_language = OPT_GET("App/Language")->GetString();

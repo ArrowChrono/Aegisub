@@ -486,7 +486,7 @@ target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_motion_tr
 target_sources(aegisub_gacui_video_surface INTERFACE
     $<TARGET_OBJECTS:aegisub_gacui_motion_track_layout>)
 
-# Only the opt-in host uses the Skia view; OFF retains the mono waveform view.
+# The GacUI host includes the Skia view by default. OFF builds use Direct2D.
 # The low-level surfaces never link back to the host that owns AudioWindow.
 if(WITH_GACUI_SKIA_AUDIO)
     add_library(aegisub_gacui_audio_surface STATIC composited_audio_surface.cpp)

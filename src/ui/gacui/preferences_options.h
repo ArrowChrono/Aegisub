@@ -131,7 +131,7 @@ struct PreferencesOptions {
 };
 std::array<char const *, 13> const& GridColorKeys();
 std::array<char const *, 15> const& EditorColorKeys();
-std::string GacColorDefaultsConfig();
+std::string GacDefaultsConfig();
 void InitializeGridColorDefaults();
 PreferencesOptions ReadPreferencesOptions();
 void ResetPreferencesOptions(bool uses_skia_audio = false);

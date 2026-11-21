@@ -90,7 +90,7 @@ std::array<char const *, 13> const& GridColorKeys() {
 std::array<char const *, 15> const& EditorColorKeys() {
 	return editor_color_options;
 }
-std::string GacColorDefaultsConfig() {
+std::string GacDefaultsConfig() {
 	auto const& colors = DarkGridColors();
 	json::Object defaults;
 	for (std::size_t index = 0; index < colors.size(); ++index)
@@ -101,6 +101,9 @@ std::string GacColorDefaultsConfig() {
 	defaults[audio_color_options[1]] = DarkPalette().audio_boundary_start.GetRgbFormatted();
 	defaults[audio_color_options[2]] = DarkPalette().audio_boundary_end.GetRgbFormatted();
 	defaults["Colour/Style Editor/Background/Preview"] = DarkPalette().style_preview_background.GetRgbFormatted();
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	defaults["Audio/Display/Skia/Enabled"] = true;
+#endif
 	std::ostringstream stream;
 	agi::JsonWriter::Write(defaults, stream);
 	return stream.str();

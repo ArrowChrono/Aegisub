@@ -77,12 +77,18 @@ cmake --preset release-x64 -B build-gacui `
   -DWITH_TEST=OFF -DWITH_SMOKE=ON `
   -DWITH_PLUGIN_BRIDGE=OFF `
   -DWITH_SKIA_AUDIO_DISPLAY=OFF -DWITH_SKIA_SUBTITLE_GRID=OFF `
-  -DWITH_DRAWING_SKIA=OFF '-DVCPKG_MANIFEST_FEATURES=' `
+  -DWITH_DRAWING_SKIA=OFF `
   -DCMAKE_DISABLE_FIND_PACKAGE_wxWidgets=TRUE `
   '-DCMAKE_CXX_CLANG_TIDY='
 cmake --build build-gacui --config RelWithDebInfo --target AegisubGac gacui-runtime-smoke test-core-smoke test-core-link-audit --parallel
 ctest --test-dir build-gacui -C RelWithDebInfo -R '^gacui_runtime_smoke$' --output-on-failure
 ```
+
+A fresh GacUI configuration enables `WITH_GACUI_SKIA_AUDIO` and adds `skia`
+to the vcpkg manifest features. For a Direct2D-only configuration with the
+command above, also pass `-DWITH_GACUI_SKIA_AUDIO=OFF` and
+`'-DVCPKG_MANIFEST_FEATURES='` to clear the preset's Skia dependency.
+Existing CMake caches retain their explicit option values.
 
 The wx dependency is a default vcpkg feature (`wx-host`) for compatibility.
 Disabling the wx host disables default manifest features unless the caller

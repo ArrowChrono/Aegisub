@@ -6,7 +6,7 @@ if ($AudioBackend) {
     Invoke-Expression $generator
     $script:audioBackendEvents=@($script:audioParametersEvents)
     $config=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw | ConvertFrom-Json -AsHashtable
-    $config.Audio.Display.Skia=@{Enabled=$true}
+    $null=$config.Audio.Remove('Spectrum')
     $config.Audio['Lock Scroll on Cursor']=$false
     $config.Subtitle['Edit Box']['Command Buttons'].Enabled=$false
     $config | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
@@ -187,7 +187,9 @@ function AudioBackend-Apply([bool]$Enabled,[string]$Actual,[string]$Id) {
     AudioBackend-Option $s $Enabled -Disk;AudioBackend-Unchanged $s $owner
     AudioBackend-AssertControls $s $Actual $true
     $diff=Preferences-ConfigDiff $disk (Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw)
-    if($diff.Count -ne 1 -or $diff[0].path -cne '/Audio/Display/Skia/Enabled' -or $diff[0].after_value -ne $Enabled) {throw 'Audio backend Apply changed more than its single persisted boolean.'}
+    if($diff.Count -ne 1 -or $diff[0].path -cne '/Audio/Display/Skia/Enabled' -or $diff[0].after_value -ne $Enabled) {
+        throw ('Audio backend Apply should update only the Skia preference. Changed paths: '+($diff.path -join ', '))
+    }
     AudioBackend-Case $Id $s @($playing.audio_playback,$s.audio_playback,$diff)
     Click 'cancel';$null=Wait-State {param($s) !$s.open};Click 'audioStop';return Wait-State {param($s) !$s.audio_playback.playing -and !$s.audio_playback.stopping}
 }
@@ -195,10 +197,10 @@ function Run-AudioBackend {
     $result.screenshots=@();$result.processes=@();$script:audioBackendCases=@()
     $initial=Wait-State {param($s) !$s.open -and $s.geometry_ready -and $s.commands_ready}
     $result.skia_available=[bool]$initial.audio_backend.skia_available
-    AudioBackend-Option $initial $true -Disk
+    AudioBackend-Option $initial $result.skia_available
     $s=AudioBackend-Page
-    if($s.fields.audio_skia.enabled -ne $result.skia_available -or !$s.fields.audio_skia.selected) {throw 'Skia restart checkbox must reflect saved selection and actual build capability.'}
-    if($s.audio_backend.actual -cne $(if($result.skia_available){'Skia'}else{'Direct2D'})) {throw 'Constructed backend does not honor saved selection and build capability.'}
+    if($s.fields.audio_skia.enabled -ne $result.skia_available -or $s.fields.audio_skia.selected -ne $result.skia_available) {throw 'Skia restart checkbox must reflect the default selection and actual build capability.'}
+    if($s.audio_backend.actual -cne $(if($result.skia_available){'Skia'}else{'Direct2D'})) {throw 'Constructed backend does not honor the default selection and build capability.'}
     AudioBackend-AssertControls $s $(if($result.skia_available){'Skia'}else{'Direct2D'}) $result.skia_available
     $s=CommandsBar-Capture 'AudioBackendCapabilityBoundNativeCheckboxAndConfiguredStartup' 'audioSkiaEnabled'
     AudioBackend-Case 'AudioBackendCapabilityBoundNativeCheckboxAndConfiguredStartup' $s
@@ -208,10 +210,11 @@ function Run-AudioBackend {
         $null=AudioBackend-Pixels 'AudioBackendUnavailableBuildUsesNativeWaveformWithoutSkiaRequests' 'Direct2D'
         AudioBackend-Finish;$result.case_ids=@($script:audioBackendCases);$result.case_count=2;$result.expected_case_count=2;$result.status='passed';$result.normal_exit=$true;return
     }
-    $first=AudioBackend-Pixels 'AudioBackendConfiguredSkiaRendersRealWaveform' 'Skia'
-    Click 'audioSpectrum';$second=AudioBackend-Pixels 'AudioBackendConfiguredSkiaRendersRealSpectrum' 'Skia' 1
+    $first=AudioBackend-Pixels 'AudioBackendDefaultSkiaRendersRealSpectrum' 'Skia' 1
+    Click 'audioSpectrum';$second=AudioBackend-Pixels 'AudioBackendDefaultSkiaSwitchesToRealWaveform' 'Skia'
     if($first.raw_sha256 -ceq $second.raw_sha256) {throw 'Waveform and spectrum captured identical Skia output.'}
-    Click 'audioSpectrum';$null=AudioBackend-Ready 'Skia'
+    # Persist the mode change before comparing the renderer preference transaction.
+    $null=Open-Preferences;Click 'accept';$null=Wait-State {param($s) !$s.open}
     $s=AudioBackend-Stage;$owner=AudioBackend-Owner $s;$disk=Get-Content (Join-Path $outputPath 'profile/user/config.json') -Raw
     $null=AudioBackend-Page;$null=AudioBackend-Set $false
     $s=Wait-State {param($s) $s.fields.apply_enabled};AudioBackend-Option $s $true -Disk;AudioBackend-Unchanged $s $owner

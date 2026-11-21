@@ -707,7 +707,8 @@ if ($AudioDisplay -or $SpectrumCache -or $AudioParameters -or $AudioColors -or $
     $initialAudioConfig.Audio.Display | Add-Member -NotePropertyName Skia -NotePropertyValue ([pscustomobject]@{Enabled=$true}) -Force
 }
 if ($Scenario -ceq 'preferences') {
-    # This profile starts in Direct2D. Global Restore must preserve these disabled fields.
+    # Exercise Restore with Direct2D active and nondefault Skia-only settings.
+    $initialAudioConfig.Audio | Add-Member -NotePropertyName Display -NotePropertyValue ([pscustomobject]@{Skia=[pscustomobject]@{Enabled=$false}})
     $initialAudioConfig.Audio | Add-Member -NotePropertyName Renderer -NotePropertyValue ([pscustomobject]@{Spectrum=[pscustomobject]@{Quality=2;'Memory Max'=257}})
 }
 $initialAudioConfig | ConvertTo-Json -Depth 100 | Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
@@ -1084,7 +1085,7 @@ function Disk-Defaults {
         $config.Video.'Scroll Action' -ne 0 -or $config.Video.'Ctrl Scroll Action' -ne 2 -or $config.Video.'Shift Scroll Action' -ne 4 -or
         $config.Video.'Default Zoom' -ne 7 -or $config.Path.Screenshot -cne '?video') { throw 'Immediate persisted media defaults differ from all 14 independent literals.' }
     if ($config.Video.Slider.'Show Keyframes' -ne $true) { throw 'Restore must persist the independent true slider keyframes default.' }
-    if ($script:skiaAudioAvailable -and $config.Audio.Display.Skia.Enabled -cne $false) { throw 'Restore must persist the independent false Skia audio display default for the next window construction.' }
+    if ($config.Audio.Display.Skia.Enabled -cne $script:skiaAudioAvailable) { throw 'Restore must enable Skia for the next start when the build supports it.' }
     if ($config.Timing.'Default Duration' -ne 3000 -or $config.Audio.Lead.IN -ne 100 -or $config.Audio.Lead.OUT -ne 350 -or $config.Audio.Display.Draw.'Keyframes in Dialogue Mode' -ne $true) { throw 'Restore must persist all four literal timing and keyframe defaults.' }
     if ($script:skiaAudioActive -and ($config.Audio.Display.'Waveform Style' -ne 0 -or $config.Audio.Renderer.Spectrum.Quality -ne 1 -or $config.Audio.Renderer.Spectrum.'Input Format' -ne 0 -or $config.Audio.Renderer.Spectrum.'Computation Mode' -ne 0 -or $config.Audio.Renderer.Spectrum.'Mono Mix Mode' -ne 0 -or $config.Audio.Renderer.Spectrum.FreqCurve -ne 2)) { throw 'Restore must persist all six capability gated renderer defaults.' }
     if($config.Audio.'Plays When Stepping Video' -ne $false -or @($config.Audio.Play.Section.Before,$config.Audio.Play.Section.After,$config.Audio.Play.Section.Begin,$config.Audio.Play.Section.End) -join ',' -cne '500,500,500,500') {throw 'Restore must persist all five literal audio playback defaults.'}

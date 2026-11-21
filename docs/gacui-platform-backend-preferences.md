@@ -12,10 +12,10 @@ The implementation connects **Audio > Use Skia Audio Display (restart
 required)** to its existing shared `Audio/Display/Skia/Enabled` option.
 `AudioWindow` samples the option once at construction, in addition to the
 GacUI build capability and the explicit `AudioDisplayBackend::Legacy` test
-boundary. Apply/OK persist it, Cancel does not, and Restore resets it to the
-existing shared default (`false`). Apply does not destroy/recreate a display,
-provider, player or staged subtitle owner. Closing/reopening a media source
-in the same window does not apply a restart setting.
+boundary. Apply/OK save the selection for the next start. Cancel discards
+pending edits. Restore Defaults saves the GacUI default (`true` in a Skia
+build) for the next start. The current display, provider, player and staged
+subtitle state retain their owners, including across media reopen.
 
 The checkbox is enabled only in `WITH_GACUI_SKIA_AUDIO=ON` builds. In an OFF
 build it reflects but preserves the stored value and cannot be edited/reset
@@ -24,13 +24,9 @@ existing Direct2D mono-waveform consumer, not an automatic graphics-error
 fallback. An explicit Skia content/presentation error remains an error; it
 does not silently change the selected backend.
 
-Existing Skia-specific fixture profiles explicitly opt in. The shared default
-is not changed to keep historical experiments passing.
-
-The native alternative is mono waveform-only: Spectrum actions remain disabled,
-and its existing peak/average drawing and colors do not consume the Skia-specific
-waveform-style/color-scheme preferences. This topic does not claim those settings
-alter native waveform output.
+The native alternative displays a mono waveform using the shared waveform scheme
+and marker colors. Spectrum and Skia-specific waveform styles require the Skia
+view. See [renderer selection and appearance](gacui-waveform.md#paint-settings-and-effective-renderer).
 
 ## Capability matrix (Windows Gac target)
 

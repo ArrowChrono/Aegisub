@@ -107,12 +107,18 @@ EditorPalette const dark_editor_palette{
 
 void ExpectedEditorPalette(json::UnknownElement& tree, EditorPalette const& palette);
 
-void ExpectedAudioMarkerDefaults(json::UnknownElement& tree) {
-	auto& colour = static_cast<json::Object&>(static_cast<json::Object&>(tree)["Colour"]);
+void ExpectedAudioRestore(json::UnknownElement& tree) {
+	auto& root = static_cast<json::Object&>(tree);
+	auto& colour = static_cast<json::Object&>(root["Colour"]);
 	auto& audio = static_cast<json::Object&>(colour["Audio Display"]);
 	audio["Play Cursor"] = agi::Color(255, 255, 255).GetRgbFormatted();
 	audio["Line boundary Start"] = agi::Color(255, 127, 120).GetRgbFormatted();
 	audio["Line boundary End"] = agi::Color(110, 173, 255).GetRgbFormatted();
+#ifdef AEGISUB_WITH_GACUI_SKIA_AUDIO
+	auto& audio_options = static_cast<json::Object&>(root["Audio"]);
+	auto& display = static_cast<json::Object&>(audio_options["Display"]);
+	static_cast<json::Object&>(display["Skia"])["Enabled"] = true;
+#endif
 }
 
 void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::string const& phase) {
@@ -149,7 +155,7 @@ void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::stri
 		ExpectedGridPalette(expected_tree, expected, true);
 		if (phase == "GridColorLegacyResetReopen" || phase == "GridColorCustomResetReopen") {
 			ExpectedEditorPalette(expected_tree, dark_editor_palette);
-			ExpectedAudioMarkerDefaults(expected_tree);
+			ExpectedAudioRestore(expected_tree);
 		}
 		Require(Canonical(Read(config)) == Canonical(expected_tree), "Palette initialization or restart changed unrelated persisted options");
 		if (phase == "GridColorLegacyReopen") {
@@ -163,7 +169,7 @@ void GridColorPhase(fs::path const& artifacts, fs::path const& config, std::stri
 			GridPaletteState(dark_grid_palette, true, true);
 			ExpectedGridPalette(expected_tree, dark_grid_palette, true);
 			ExpectedEditorPalette(expected_tree, dark_editor_palette);
-			ExpectedAudioMarkerDefaults(expected_tree);
+			ExpectedAudioRestore(expected_tree);
 			Require(Canonical(Read(config)) == Canonical(expected_tree), "Restoring dark defaults changed unrelated persisted options");
 		}
 	}
@@ -308,7 +314,7 @@ void EditorColorPhase(fs::path const& artifacts, fs::path const& config, std::st
 			ExpectedEditorPalette(expected, dark_editor_palette);
 			ExpectedGridPalette(expected, dark_grid_palette, true);
 			auto& colour = static_cast<json::Object&>(static_cast<json::Object&>(expected)["Colour"]);
-			ExpectedAudioMarkerDefaults(expected);
+			ExpectedAudioRestore(expected);
 			auto& syntax = static_cast<json::Object&>(static_cast<json::Object&>(colour["Subtitle"])["Syntax"]);
 			static_cast<json::Object&>(syntax["Bold"])["Comment"] = true;
 			Require(Canonical(Read(config)) == Canonical(expected), "Global Restore omitted editor colors or changed outside its known editable color defaults");
@@ -674,7 +680,7 @@ void Phase(fs::path const& artifacts, std::string const& phase) {
 	options.initialize_commands = options.initialize_ui_locale = options.register_automation_script_factory = false;
 	options.warm_subtitles_provider_font_cache = options.register_export_filters = options.install_png_handler = false;
 	if (!phase.starts_with("GridColor") || !phase.ends_with("Seed"))
-		options.config_defaults = GacColorDefaultsConfig();
+		options.config_defaults = GacDefaultsConfig();
 	std::string error;
 	if (!runtime.Initialize(std::move(options), error))
 		throw std::runtime_error("Headless AppRuntime initialization failed: " + error);

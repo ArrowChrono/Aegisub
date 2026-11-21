@@ -8,12 +8,12 @@ video surface. This builds on the [surface experiment](gacui-skia-audio.md) and
 [AudioSession content integration](gacui-audio-content.md), rather than a second
 provider, FFT, cache or playback implementation.
 
-The build option remains OFF by default. OFF builds retain the previous mono
-Direct2D view. `AudioDisplayBackend::Legacy` explicitly selects that view for
-comparison and its existing acceptance scenarios even in an ON build. It is not
-an automatic fallback after a graphics failure. The two paths do not perform
-parallel waveform analysis: the Skia panel requests session content, not the
-older `RequestWaveform` summaries.
+A fresh GacUI build includes Skia audio. A profile without a saved renderer
+preference selects Skia on startup. A saved `Audio/Display/Skia/Enabled=false`,
+a build with `WITH_GACUI_SKIA_AUDIO=OFF`, or an explicit
+`AudioDisplayBackend::Legacy` selection uses the mono Direct2D view. The Skia
+panel requests session content. The Direct2D view requests `RequestWaveform`
+summaries.
 
 ## Input and presentation ownership
 
@@ -46,7 +46,7 @@ GL child, independent swap or normal-path GPU readback. Diagnostic capture reads
 the completed shared output and is not the presentation path.
 
 The common GL target depends on core/runtime graphics facilities, not the higher
-level host. Video explicitly links its host; the opt-in host can therefore link
+level host. Video explicitly links its host. The GacUI host can therefore link
 the audio surface without a static-library dependency cycle. The feature macro
 is public only on the GacUI host, so consumers agree on conditional class layout.
 It is not a core or CPU-content feature.

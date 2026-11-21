@@ -377,7 +377,7 @@ void GuiMain() {
 
 	AppRuntimeInitOptions options;
 	options.shell_mode = RuntimeShellMode::Gui;
-	options.config_defaults = aegisub::gacui::GacColorDefaultsConfig();
+	options.config_defaults = aegisub::gacui::GacDefaultsConfig();
 	options.locale_host = aegisub::gacui::BuildGacuiRuntimeLocaleHost();
 	if (profile)
 		options.path_overrides = profile->PathOverrides();
