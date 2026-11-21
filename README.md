@@ -39,7 +39,7 @@ The configure preset `release-x64` uses `build-dir`; the build preset
 `relwithdebinfo-x64` selects `RelWithDebInfo`.
 For a scripted MSVC build, see [build/build-win-vcpkg.ps1](build/build-win-vcpkg.ps1)
 (`-Configuration RelWithDebInfo` selects the same build configuration).
-For the experimental GacUI host, see the [Windows x64 installer](docs/gacui-windows-installer.md).
+For the experimental GacUI host, see the [Windows x64 portable package](docs/gacui-windows-portable.md).
 
 ### Clang, Linux
 

@@ -42,8 +42,6 @@ void InitializeRuntimePathsAndOptions(AppRuntimeInitOptions const& options) {
 		config::path->SetToken("?user", *options.path_overrides.user_directory);
 	if (options.path_overrides.local_directory)
 		config::path->SetToken("?local", *options.path_overrides.local_directory);
-	if (options.process_host.initialize_crash_writer)
-		options.process_host.initialize_crash_writer(config::path->Decode("?user"));
 
 	if (!agi::log::log) {
 		agi::log::log = new agi::log::LogSink;
@@ -54,22 +52,31 @@ void InitializeRuntimePathsAndOptions(AppRuntimeInitOptions const& options) {
 
 #ifdef _WIN32
 	if (options.path_overrides.allow_portable_config) {
-	try {
-		auto conf_local(config::path->Decode("?data/config.json"));
-		std::unique_ptr<std::istream> local_config(agi::io::Open(conf_local));
-		config::opt = new agi::Options(conf_local, {reinterpret_cast<char const *>(default_config), default_config_size});
-		config::path->SetToken("?user", config::path->Decode("?data"));
-		config::path->SetToken("?local", config::path->Decode("?data"));
-		if (options.process_host.initialize_crash_writer)
-			options.process_host.initialize_crash_writer(config::path->Decode("?user"));
-	}
-	catch (agi::fs::FileSystemError const&) {
-	}
+		auto const data = config::path->Decode("?data");
+		if (agi::fs::FileExists(data / "portable.txt")) {
+			// Keep mutable state outside the archive payload so extracting an update preserves it.
+			auto const profile = data / "profile";
+			auto const temp = profile / "temp";
+			agi::fs::CreateDirectory(temp);
+			config::path->SetToken("?user", profile);
+			config::path->SetToken("?local", profile);
+			config::path->SetToken("?temp", temp);
+		}
+		else {
+			try {
+				agi::io::Open(data / "config.json");
+				config::path->SetToken("?user", data);
+				config::path->SetToken("?local", data);
+			}
+			catch (agi::fs::FileSystemError const&) {
+			}
+		}
 	}
 #endif
 
-	if (!config::opt)
-		config::opt = new agi::Options(config::path->Decode("?user/config.json"), {reinterpret_cast<char const *>(default_config), default_config_size});
+	if (options.process_host.initialize_crash_writer)
+		options.process_host.initialize_crash_writer(config::path->Decode("?user"));
+	config::opt = new agi::Options(config::path->Decode("?user/config.json"), {reinterpret_cast<char const *>(default_config), default_config_size});
 
 	boost::interprocess::ibufferstream stream((const char *)default_config_platform, default_config_platform_size);
 	config::opt->ConfigNext(stream);

@@ -113,9 +113,9 @@ composition and runtime/PDB identities do not establish 1.5.2.0 runtime acceptan
 
 The remaining release obligations are distinct from those accepted workflows:
 
-- The [GacUI Windows x64 installer](gacui-windows-installer.md) owns the release
-  payload and VC++ prerequisite. Public distribution still requires review of
-  corresponding source, license terms and release signing.
+- The [GacUI Windows x64 portable package](gacui-windows-portable.md) defines the
+  release payload and app-local VC++ runtime. Public distribution still requires
+  review of corresponding source and license terms.
 - Physical audio/A-V synchronization, IME/system clipboard, supported GPU/device
   environments, accessibility, localization and equivalent-workflow performance
   still require their own acceptance. Genuine different-DPI migration was

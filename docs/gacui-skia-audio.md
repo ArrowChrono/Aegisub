@@ -132,9 +132,9 @@ reference when the texture was created without `D3D11_RESOURCE_MISC_SHARED`.
 With explicit sharing, the matched AMD vGPU smoke drew the waveform and
 spectrum and released every tracked texture across resize and teardown. The
 same Skia smoke passed on both NVIDIA and AMD vGPU. The physical Radeon
-probe recorded adapter routing. The [Windows x64 installer](gacui-windows-installer.md)
-records the separate installed-application verification and the hardware device
-creation retry. GPU device-loss recovery remains open.
+probe recorded adapter routing. The AMD vGPU startup path retries hardware D3D11
+creation with a temporary current WGL context after `E_OUTOFMEMORY`. GPU
+device-loss recovery remains open. [Windows x64 portable package](gacui-windows-portable.md)
 
 ## Next integration boundary
 

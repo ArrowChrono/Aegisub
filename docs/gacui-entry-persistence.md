@@ -7,10 +7,12 @@
 The GacUI process has two configuration modes. With no arguments it uses the
 existing C++ `agi::Path` services and the platform's normal configuration
 locations. On Windows, `?user` is `%APPDATA%/Aegisub`, `?local` is
-`%LOCALAPPDATA%/Aegisub`, and `?data` is resolved beside the executable. If a
-portable `config.json` exists in that data directory, the shared runtime's
-portable-config behavior selects `?data` for user and local configuration.
-Options and MRU are then loaded from the selected `?user` directory.
+`%LOCALAPPDATA%/Aegisub`, and `?data` is resolved beside the executable. The
+[portable package](gacui-windows-portable.md) ships `?data/portable.txt`, which
+selects `?data/profile` for `?user` and `?local`, with audio temporary files in
+`?data/profile/temp`. The legacy portable layout with a root `config.json`
+selects `?data` for `?user` and `?local`. Options and MRU are loaded from the
+selected `?user` directory.
 
 The root cause addressed here was that the Gac entry always created a temporary
 `AutomationRuntimeProfile` and injected its path overrides, so its normal

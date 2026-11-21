@@ -136,7 +136,7 @@ flowchart TD
    - 移除 [`cmake/Gacui.cmake`](../cmake/Gacui.cmake) 的 Windows/MSVC 专属限制，接入 Linux/Wayland 与 macOS/Cocoa 的 GacUI 平台后端及对应的 OpenGL/libplacebo/Skia 合成表面。
 3. **无障碍、发行打包与默认宿主切换（`RELEASE-01` ~ `RELEASE-03`）**
    - **`RELEASE-01`**：全应用 UIA 角色/名称/焦点/选区暴露、高对比度主题与全语种/RTL 布局检验；
-   - **`RELEASE-02`**：构建独立的 GacUI 安装包/便携包部署流水线（含运行时 DLL、语言包、字典、许可证文件）；
+   - **`RELEASE-02`**：交付 GacUI Windows x64 便携 ZIP，包含应用本地运行时 DLL、语言包、字典和许可证文件，用户配置随解压目录移动。
    - **`RELEASE-03`**：完成同等工作流下的耗时与内存基准对标，将 `AEGISUB_BUILD_GACUI_HOST` 设为默认开启，最终移除 wxWidgets 宿主代码与依赖。
 
 ---

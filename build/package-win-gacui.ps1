@@ -2,8 +2,7 @@
 param(
     [Parameter(Mandatory)] [string]$BuildDirectory,
     [Parameter(Mandatory)] [ValidatePattern('^\d{1,5}(\.\d{1,5}){2,3}$')] [string]$Version,
-    [Parameter(Mandatory)] [string]$InnoCompiler,
-    [Parameter(Mandatory)] [string]$VcRedist,
+    [Parameter(Mandatory)] [string]$VcRedistDirectory,
     [ValidateSet('Release', 'RelWithDebInfo')] [string]$Configuration = 'RelWithDebInfo',
     [string]$CacheDirectory = '.cache/package-win-portable'
 )
@@ -14,10 +13,9 @@ if (Get-Variable PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyCo
     $PSNativeCommandUseErrorActionPreference = $false
 }
 
-$repoRoot = (Resolve-Path "$PSScriptRoot/../..").Path
+$repoRoot = (Resolve-Path "$PSScriptRoot/..").Path
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
-$compiler = (Resolve-Path -LiteralPath $InnoCompiler).Path
-$redist = (Resolve-Path -LiteralPath $VcRedist).Path
+$redist = (Resolve-Path -LiteralPath $VcRedistDirectory).Path
 $cache = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CacheDirectory)
 
 $buildSettings = @{}
@@ -47,7 +45,7 @@ $requiredSettings = @{
 }
 foreach ($key in $requiredSettings.Keys) {
     if ($buildSettings[$key] -ne $requiredSettings[$key]) {
-        throw "GacUI installer requires $key=$($requiredSettings[$key]) in CMakeCache.txt."
+        throw "The GacUI portable package requires $key=$($requiredSettings[$key]) in CMakeCache.txt."
     }
 }
 $runtime = $build
@@ -57,23 +55,32 @@ if ($buildSettings.ContainsKey('CMAKE_CONFIGURATION_TYPES')) {
     throw "The build directory was configured for $($buildSettings['CMAKE_BUILD_TYPE']), expected $Configuration."
 }
 
-$redistInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($redist)
-$redistSignature = Get-AuthenticodeSignature -LiteralPath $redist
-if ($redistSignature.Status -ne 'Valid' -or
-    $redistSignature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Microsoft Corporation' -or
-    $redistInfo.OriginalFilename -ne 'VC_redist.x64.exe' -or $redistInfo.FileMajorPart -ne 14) {
-    throw 'Use a signed Microsoft Visual C++ v14 x64 Redistributable from the release toolchain.'
+$crtDir = @(Get-ChildItem -LiteralPath (Join-Path $redist 'x64') -Directory -Filter 'Microsoft.VC*.CRT')
+if ($crtDir.Count -ne 1) {
+    throw 'Point VcRedistDirectory to the Visual Studio redist directory containing one x64 Microsoft.VC*.CRT directory.'
+}
+$crtDlls = @(Get-ChildItem -LiteralPath $crtDir[0].FullName -File -Filter '*.dll')
+if (!$crtDlls.Count) {
+    throw 'The x64 Microsoft.VC CRT directory contains no DLLs.'
 }
 $msvc = [Diagnostics.FileVersionInfo]::GetVersionInfo($buildSettings['CMAKE_CXX_COMPILER'])
-if ($msvc.OriginalFilename -ne 'CL.EXE' -or $redistInfo.FileMinorPart -lt $msvc.FileMinorPart) {
-    throw 'The VC++ Redistributable must cover the MSVC toolset used for the release build.'
+if ($msvc.OriginalFilename -ne 'CL.EXE') {
+    throw 'The GacUI portable package requires an MSVC release build.'
 }
-$redistVersion = $redistInfo.FileVersionRaw.ToString()
+foreach ($dll in $crtDlls) {
+    $signature = Get-AuthenticodeSignature -LiteralPath $dll.FullName
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') {
+        throw "$($dll.Name) must be a signed Microsoft Visual C++ runtime DLL."
+    }
+    if ($dll.VersionInfo.FileMajorPart -ne 14 -or $dll.VersionInfo.FileMinorPart -lt $msvc.FileMinorPart) {
+        throw "$($dll.Name) is too old for the MSVC toolset used for the release build."
+    }
+}
 
-$packages = Join-Path $build 'gacui-installer'
+$packages = Join-Path $build 'gacui-portable'
 $destination = Join-Path $packages $Version
 if (Test-Path -LiteralPath $destination) {
-    throw "Installer $Version already exists at $destination. Use a new version for a new package."
+    throw "Portable package $Version already exists at $destination. Use a new version for a new package."
 }
 $output = Join-Path $packages (".$Version-" + [guid]::NewGuid().ToString('N'))
 $payload = Join-Path $output 'payload'
@@ -85,6 +92,9 @@ try {
 } finally {
     Pop-Location
 }
+
+$crtDlls | Copy-Item -Destination $payload
+$null = New-Item -ItemType File -Path (Join-Path $payload 'portable.txt')
 
 $languages = (Get-Content -LiteralPath (Join-Path $repoRoot 'po/LINGUAS') -Raw).Trim() -split '\s+'
 foreach ($language in $languages) {
@@ -112,15 +122,12 @@ foreach ($port in $ports) {
 # Check both PE imports and the dependencies of the providers loaded at runtime.
 $dumpbin = Join-Path (Split-Path $buildSettings['CMAKE_CXX_COMPILER']) 'dumpbin.exe'
 & $buildSettings['CMAKE_COMMAND'] "-DPAYLOAD=$payload" "-DCMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND=$dumpbin" `
-    -P (Join-Path $PSScriptRoot 'check-gacui-installer-imports.cmake')
-if ($LASTEXITCODE -ne 0) { throw 'The GacUI installer payload has unresolved DLL imports.' }
+    -P (Join-Path $repoRoot 'cmake/CheckGacuiPortableImports.cmake')
+if ($LASTEXITCODE -ne 0) { throw 'The GacUI portable payload failed the DLL import check.' }
 
-$setup = Join-Path $PSScriptRoot 'aegisub-gacui-x64.iss'
-& $compiler "/DPayloadDir=$payload" "/DPackageVersion=$Version" "/DVcRedist=$redist" `
-    "/DVcRedistVersion=$redistVersion" "/O$output" $setup
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
-
-$installer = Join-Path $output "AegisubGac-$Version-x64-Setup.exe"
+$archiveName = "AegisubGac-$Version-x64-portable.zip"
+$archive = Join-Path $output $archiveName
+[IO.Compression.ZipFile]::CreateFromDirectory($payload, $archive, [IO.Compression.CompressionLevel]::Optimal, $false)
 $hashes = foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse | Sort-Object FullName) {
     $relative = [IO.Path]::GetRelativePath($payload, $file.FullName).Replace('\', '/')
     "{0}  {1}" -f (Get-FileHash -LiteralPath $file.FullName).Hash, $relative
@@ -129,9 +136,8 @@ $hashes | Set-Content -LiteralPath (Join-Path $output 'payload.sha256') -Encodin
 [ordered]@{
     PackageVersion = $Version
     Configuration = $Configuration
-    VcRedistVersion = $redistVersion
-    VcRedistSha256 = (Get-FileHash -LiteralPath $redist).Hash
-    InstallerSha256 = (Get-FileHash -LiteralPath $installer).Hash
-} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'installer.json')
+    VcRuntimeVersion = (Get-Item -LiteralPath (Join-Path $payload 'vcruntime140.dll')).VersionInfo.FileVersionRaw.ToString()
+    ArchiveSha256 = (Get-FileHash -LiteralPath $archive).Hash
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'package.json')
 [IO.Directory]::Move($output, $destination)
-Get-Item -LiteralPath (Join-Path $destination (Split-Path $installer -Leaf))
+Get-Item -LiteralPath (Join-Path $destination $archiveName)
