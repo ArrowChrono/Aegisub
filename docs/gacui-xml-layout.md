@@ -276,9 +276,10 @@ XML 中的 `GacGenConfig/Cpp` 必须与 `name` 参数一致。例如：
 以获得 GacUI 头文件和 `VCZH_DEBUG_NO_REFLECTION` 使用要求。
 
 资源 `.cpp` 自带插件注册，并嵌入不包含 Workflow 程序的二进制资源。
-它必须进入最终可执行文件：不能仅把注册对象藏在静态库里，依赖链接器
-碰巧提取。共享布局应使用 OBJECT target，把其对象显式传播到宿主和
-相关 smoke 可执行文件；单个可执行文件也可以直接使用资源接口。
+共享布局使用 OBJECT target，并通过 `aegisub_link_gacui_layouts` 向静态库
+传递生成头文件和构建依赖。应用和相关 smoke 可执行文件直接链接布局对象，
+以保留插件注册。这样也能避免静态库重复收录布局对象，触发 MSVC Release
+IPO 的 4 GiB 归档上限。单个可执行文件也可以直接使用资源接口。
 
 ### 跨资源依赖
 

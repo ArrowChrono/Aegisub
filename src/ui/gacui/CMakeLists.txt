@@ -1,3 +1,19 @@
+# Forward the layouts' generated headers and usage requirements through an
+# interface library. Linking an OBJECT target directly would also archive its
+# objects in the consumer. Each executable needs them directly for the
+# registration-only resource translation units to survive static linking.
+function(aegisub_link_gacui_layouts target scope)
+    foreach(layout IN LISTS ARGN)
+        if(NOT TARGET ${layout}_usage)
+            add_library(${layout}_usage INTERFACE)
+            target_link_libraries(${layout}_usage INTERFACE ${layout})
+        endif()
+        target_link_libraries(${target} ${scope} ${layout}_usage)
+        target_sources(${target} INTERFACE
+            "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:$<TARGET_OBJECTS:${layout}>>")
+    endforeach()
+endfunction()
+
 add_library(aegisub_gacui_host STATIC
     runtime_host.cpp
     localization.cpp
@@ -106,8 +122,7 @@ aegisub_add_gacui_resource(aegisub_gacui_common_widgets_layout
 target_compile_options(aegisub_gacui_common_widgets_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_common_widgets_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_common_widgets_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_common_widgets_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_common_widgets_layout)
 
 add_library(aegisub_gacui_editor_panel_layout OBJECT)
 target_link_libraries(aegisub_gacui_editor_panel_layout PUBLIC aegisub_gacui_runtime)
@@ -116,8 +131,7 @@ aegisub_add_gacui_resource(aegisub_gacui_editor_panel_layout
 target_compile_options(aegisub_gacui_editor_panel_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_editor_panel_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_editor_panel_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_editor_panel_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_editor_panel_layout)
 
 add_library(aegisub_gacui_commands_bar_layout OBJECT)
 target_link_libraries(aegisub_gacui_commands_bar_layout PUBLIC aegisub_gacui_runtime)
@@ -126,8 +140,7 @@ aegisub_add_gacui_resource(aegisub_gacui_commands_bar_layout
 target_compile_options(aegisub_gacui_commands_bar_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_commands_bar_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_commands_bar_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_commands_bar_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_commands_bar_layout)
 
 add_library(aegisub_gacui_paste_over_layout OBJECT)
 target_link_libraries(aegisub_gacui_paste_over_layout PUBLIC aegisub_gacui_runtime)
@@ -139,8 +152,7 @@ target_compile_options(aegisub_gacui_paste_over_layout PRIVATE /W3 /bigobj /utf-
 set_target_properties(aegisub_gacui_paste_over_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_paste_over_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_paste_over_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_paste_over_layout)
 
 add_library(aegisub_gacui_progress_layout OBJECT)
 target_link_libraries(aegisub_gacui_progress_layout PUBLIC aegisub_gacui_runtime)
@@ -152,8 +164,7 @@ target_compile_options(aegisub_gacui_progress_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_progress_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_progress_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_progress_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_progress_layout)
 
 add_library(aegisub_gacui_grid_row_layout OBJECT)
 target_link_libraries(aegisub_gacui_grid_row_layout PUBLIC aegisub_gacui_runtime)
@@ -162,24 +173,21 @@ aegisub_add_gacui_resource(aegisub_gacui_grid_row_layout
 target_compile_options(aegisub_gacui_grid_row_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_grid_row_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PRIVATE aegisub_gacui_grid_row_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_grid_row_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PRIVATE aegisub_gacui_grid_row_layout)
 
 add_library(aegisub_gacui_collector_layout OBJECT)
 target_link_libraries(aegisub_gacui_collector_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_collector_layout resources/font_collector.xml AegisubFontCollector)
 target_compile_options(aegisub_gacui_collector_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_collector_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_collector_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_collector_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_collector_layout)
 
 add_library(aegisub_gacui_font_usage_inventory_layout OBJECT)
 target_link_libraries(aegisub_gacui_font_usage_inventory_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_font_usage_inventory_layout resources/font_usage_inventory.xml AegisubFontUsageInventory)
 target_compile_options(aegisub_gacui_font_usage_inventory_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_font_usage_inventory_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_font_usage_inventory_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_font_usage_inventory_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_font_usage_inventory_layout)
 
 add_library(aegisub_gacui_scenechange_progress_layout OBJECT)
 target_link_libraries(aegisub_gacui_scenechange_progress_layout PUBLIC aegisub_gacui_runtime)
@@ -188,9 +196,7 @@ aegisub_add_gacui_resource(aegisub_gacui_scenechange_progress_layout
 target_compile_options(aegisub_gacui_scenechange_progress_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_scenechange_progress_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_scenechange_progress_layout)
-target_sources(aegisub_gacui_host INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_scenechange_progress_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_scenechange_progress_layout)
 target_compile_features(aegisub_gacui_host PUBLIC cxx_std_20)
 target_compile_options(aegisub_gacui_host PRIVATE /W4 /utf-8)
 target_include_directories(aegisub_gacui_host PRIVATE "${PROJECT_BINARY_DIR}/src")
@@ -215,9 +221,7 @@ set_target_properties(aegisub_gacui_choice_layout PROPERTIES
     CXX_EXTENSIONS OFF
     UNITY_BUILD OFF
 )
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_choice_layout)
-target_sources(aegisub_gacui_host INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_choice_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_choice_layout)
 
 add_library(aegisub_gacui_autosave_recovery_layout OBJECT)
 target_link_libraries(aegisub_gacui_autosave_recovery_layout PUBLIC aegisub_gacui_runtime)
@@ -228,9 +232,7 @@ target_compile_options(aegisub_gacui_autosave_recovery_layout PRIVATE /W3 /bigob
 set_target_properties(aegisub_gacui_autosave_recovery_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_autosave_recovery_layout)
-target_sources(aegisub_gacui_host INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_autosave_recovery_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_autosave_recovery_layout)
 
 add_library(aegisub_gacui_properties_layout OBJECT)
 target_link_libraries(aegisub_gacui_properties_layout PUBLIC aegisub_gacui_runtime)
@@ -238,8 +240,7 @@ aegisub_add_gacui_resource(aegisub_gacui_properties_layout
     resources/subtitle_properties.xml AegisubSubtitleProperties)
 target_compile_options(aegisub_gacui_properties_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_properties_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_properties_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_properties_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_properties_layout)
 
 add_library(aegisub_gacui_color_layout OBJECT)
 target_link_libraries(aegisub_gacui_color_layout PUBLIC aegisub_gacui_runtime)
@@ -248,9 +249,7 @@ aegisub_add_gacui_resource(aegisub_gacui_color_layout
 target_compile_options(aegisub_gacui_color_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_color_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_color_layout)
-target_sources(aegisub_gacui_host INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_color_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_color_layout)
 
 if(WITH_TRANSLATION)
     find_package(Gettext REQUIRED)
@@ -337,8 +336,7 @@ aegisub_add_gacui_resource(aegisub_gacui_style_layout
 target_compile_options(aegisub_gacui_style_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_style_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_style_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_style_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_style_layout)
 
 
 add_library(aegisub_gacui_font_layout OBJECT)
@@ -346,8 +344,7 @@ target_link_libraries(aegisub_gacui_font_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_font_layout resources/font_picker.xml AegisubFontPicker DEPENDENCIES AegisubIntegerSpinner)
 target_compile_options(aegisub_gacui_font_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_font_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_font_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_font_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_font_layout)
 
 
 add_library(aegisub_gacui_audio_panel_layout OBJECT)
@@ -357,8 +354,7 @@ aegisub_add_gacui_resource(aegisub_gacui_audio_panel_layout
 target_compile_options(aegisub_gacui_audio_panel_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_audio_panel_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_audio_panel_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_audio_panel_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_audio_panel_layout)
 
 add_library(aegisub_gacui_video_panel_layout OBJECT)
 target_link_libraries(aegisub_gacui_video_panel_layout PUBLIC aegisub_gacui_runtime)
@@ -435,7 +431,8 @@ target_link_libraries(aegisub_gacui_video_surface PRIVATE windowscodecs)
 if(WITH_LIBPLACEBO AND HAVE_LIBPLACEBO)
     target_sources(aegisub_gacui_video_surface PRIVATE ../../video_renderer_placebo_gl.cpp)
 endif()
-target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_workspace_layout aegisub_gacui_video_panel_layout)
+aegisub_link_gacui_layouts(aegisub_gacui_video_surface PUBLIC
+    aegisub_gacui_workspace_layout aegisub_gacui_video_panel_layout)
 
 add_library(aegisub_gacui_details_layout OBJECT)
 target_link_libraries(aegisub_gacui_details_layout PUBLIC aegisub_gacui_runtime)
@@ -444,9 +441,7 @@ aegisub_add_gacui_resource(aegisub_gacui_details_layout
 target_compile_options(aegisub_gacui_details_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_details_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_details_layout)
-target_sources(aegisub_gacui_video_surface INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_details_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_video_surface PUBLIC aegisub_gacui_details_layout)
 add_library(aegisub_gacui_dummy_layout OBJECT)
 target_link_libraries(aegisub_gacui_dummy_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_dummy_layout
@@ -454,25 +449,15 @@ aegisub_add_gacui_resource(aegisub_gacui_dummy_layout
 target_compile_options(aegisub_gacui_dummy_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_dummy_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_dummy_layout)
-target_sources(aegisub_gacui_video_surface INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_dummy_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_video_surface PUBLIC aegisub_gacui_dummy_layout)
 add_library(aegisub_gacui_aspect_layout OBJECT)
 target_link_libraries(aegisub_gacui_aspect_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_aspect_layout resources/video_aspect.xml AegisubVideoAspect)
 target_compile_options(aegisub_gacui_aspect_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_aspect_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_aspect_layout)
-target_sources(aegisub_gacui_video_surface INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_aspect_layout>)
-target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_jump_layout)
-# The resource TU contains plugin registration only. Forward both generated
-# objects to final executables so static-library dead stripping cannot omit it.
-target_sources(aegisub_gacui_video_surface INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_workspace_layout>
-    $<TARGET_OBJECTS:aegisub_gacui_video_panel_layout>
-    $<TARGET_OBJECTS:aegisub_gacui_jump_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_video_surface PUBLIC aegisub_gacui_aspect_layout)
+aegisub_link_gacui_layouts(aegisub_gacui_video_surface PUBLIC aegisub_gacui_jump_layout)
 target_link_libraries(AegisubGac PRIVATE aegisub_gacui_video_surface)
 
 add_library(aegisub_gacui_motion_track_layout OBJECT)
@@ -482,9 +467,7 @@ aegisub_add_gacui_resource(aegisub_gacui_motion_track_layout
 target_compile_options(aegisub_gacui_motion_track_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_motion_track_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_video_surface PUBLIC aegisub_gacui_motion_track_layout)
-target_sources(aegisub_gacui_video_surface INTERFACE
-    $<TARGET_OBJECTS:aegisub_gacui_motion_track_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_video_surface PUBLIC aegisub_gacui_motion_track_layout)
 
 # The GacUI host includes the Skia view by default. OFF builds use Direct2D.
 # The low-level surfaces never link back to the host that owns AudioWindow.
@@ -519,8 +502,7 @@ target_link_libraries(aegisub_gacui_manager_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_manager_layout resources/style_manager.xml AegisubStyleManager)
 target_compile_options(aegisub_gacui_manager_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_manager_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_manager_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_manager_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_manager_layout)
 
 add_library(aegisub_gacui_text_import_layout OBJECT)
 target_link_libraries(aegisub_gacui_text_import_layout PUBLIC aegisub_gacui_runtime)
@@ -529,40 +511,35 @@ aegisub_add_gacui_resource(aegisub_gacui_text_import_layout
 target_compile_options(aegisub_gacui_text_import_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_text_import_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_text_import_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_text_import_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_text_import_layout)
 
 add_library(aegisub_gacui_resample_layout OBJECT)
 target_link_libraries(aegisub_gacui_resample_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_resample_layout resources/resample.xml AegisubResample DEPENDENCIES AegisubIntegerSpinner)
 target_compile_options(aegisub_gacui_resample_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_resample_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_resample_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_resample_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_resample_layout)
 
 add_library(aegisub_gacui_select_lines_layout OBJECT)
 target_link_libraries(aegisub_gacui_select_lines_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_select_lines_layout resources/select_lines.xml AegisubSelectLines)
 target_compile_options(aegisub_gacui_select_lines_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_select_lines_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_select_lines_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_select_lines_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_select_lines_layout)
 
 add_library(aegisub_gacui_shift_layout OBJECT)
 target_link_libraries(aegisub_gacui_shift_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_shift_layout resources/shift_times.xml AegisubShiftTimes)
 target_compile_options(aegisub_gacui_shift_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_shift_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_shift_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_shift_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_shift_layout)
 
 add_library(aegisub_gacui_translation_layout OBJECT)
 target_link_libraries(aegisub_gacui_translation_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_translation_layout resources/translation_assistant.xml AegisubTranslationAssistant)
 target_compile_options(aegisub_gacui_translation_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_translation_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_translation_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_translation_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_translation_layout)
 
 find_package(Hunspell)
 option(WITH_HUNSPELL "Enable Hunspell support" ${HUNSPELL_FOUND})
@@ -577,67 +554,58 @@ target_link_libraries(aegisub_gacui_spell_checker_layout PUBLIC aegisub_gacui_ru
 aegisub_add_gacui_resource(aegisub_gacui_spell_checker_layout resources/spell_checker.xml AegisubSpellChecker)
 target_compile_options(aegisub_gacui_spell_checker_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_spell_checker_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_spell_checker_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_spell_checker_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_spell_checker_layout)
 
 add_library(aegisub_gacui_timing_processor_layout OBJECT)
 target_link_libraries(aegisub_gacui_timing_processor_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_timing_processor_layout resources/timing_processor.xml AegisubTimingProcessor)
 target_compile_options(aegisub_gacui_timing_processor_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_timing_processor_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_timing_processor_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_timing_processor_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_timing_processor_layout)
 add_library(aegisub_gacui_styling_layout OBJECT)
 target_link_libraries(aegisub_gacui_styling_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_styling_layout resources/styling_assistant.xml AegisubStylingAssistant)
 target_compile_options(aegisub_gacui_styling_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_styling_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_styling_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_styling_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_styling_layout)
 add_library(aegisub_gacui_attachments_layout OBJECT)
 target_link_libraries(aegisub_gacui_attachments_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_attachments_layout resources/attachment_manager.xml AegisubAttachmentManager)
 target_compile_options(aegisub_gacui_attachments_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_attachments_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_attachments_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_attachments_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_attachments_layout)
 add_library(aegisub_gacui_search_replace_layout OBJECT)
 target_link_libraries(aegisub_gacui_search_replace_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_search_replace_layout resources/search_replace.xml AegisubSearchReplace)
 target_compile_options(aegisub_gacui_search_replace_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_search_replace_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_search_replace_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_search_replace_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_search_replace_layout)
 add_library(aegisub_gacui_search_results_layout OBJECT)
 target_link_libraries(aegisub_gacui_search_results_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_search_results_layout resources/search_results.xml AegisubSearchResults)
 target_compile_options(aegisub_gacui_search_results_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_search_results_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_search_results_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_search_results_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_search_results_layout)
 add_library(aegisub_gacui_export_layout OBJECT)
 target_link_libraries(aegisub_gacui_export_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_export_layout resources/export.xml AegisubExport)
 target_compile_options(aegisub_gacui_export_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_export_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_export_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_export_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_export_layout)
 
 add_library(aegisub_gacui_karaoke_copier_layout OBJECT)
 target_link_libraries(aegisub_gacui_karaoke_copier_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_karaoke_copier_layout resources/karaoke_copier.xml AegisubKaraokeCopier)
 target_compile_options(aegisub_gacui_karaoke_copier_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_karaoke_copier_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_karaoke_copier_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_karaoke_copier_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_karaoke_copier_layout)
 
 add_library(aegisub_gacui_preferences_layout OBJECT)
 target_link_libraries(aegisub_gacui_preferences_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_preferences_layout resources/preferences.xml AegisubPreferences DEPENDENCIES AegisubIntegerSpinner AegisubColorSwatch AegisubWrappingLabel)
 target_compile_options(aegisub_gacui_preferences_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_preferences_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_preferences_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_preferences_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_preferences_layout)
 
 add_library(aegisub_gacui_about_layout OBJECT)
 target_link_libraries(aegisub_gacui_about_layout PUBLIC aegisub_gacui_runtime)
@@ -645,8 +613,8 @@ aegisub_add_gacui_resource(aegisub_gacui_about_layout resources/about.xml Aegisu
 target_compile_options(aegisub_gacui_about_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_about_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
 target_sources(aegisub_gacui_host PRIVATE about_dialog.cpp about_content.cpp)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_about_layout PRIVATE aegisub_core_features)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_about_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_about_layout)
+target_link_libraries(aegisub_gacui_host PRIVATE aegisub_core_features)
 if(LUA_WITH_LUASOCKET)
     set_property(SOURCE about_content.cpp APPEND PROPERTY COMPILE_DEFINITIONS LUA_WITH_LUASOCKET)
 endif()
@@ -662,26 +630,23 @@ target_link_libraries(aegisub_gacui_log_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_log_layout resources/log_viewer.xml AegisubLogViewer)
 target_compile_options(aegisub_gacui_log_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_log_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_log_layout)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_log_layout)
 target_sources(aegisub_gacui_host PRIVATE log_viewer_dialog.cpp)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_log_layout>)
 
 add_library(aegisub_gacui_font_audit_layout OBJECT)
 target_link_libraries(aegisub_gacui_font_audit_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_font_audit_layout resources/font_portability_audit.xml AegisubFontPortabilityAudit)
 target_compile_options(aegisub_gacui_font_audit_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_font_audit_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_font_audit_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_font_audit_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_font_audit_layout)
 
 add_library(aegisub_gacui_ebu_options_layout OBJECT)
 target_link_libraries(aegisub_gacui_ebu_options_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_ebu_options_layout resources/ebu_export_options.xml AegisubEbuExportOptions DEPENDENCIES AegisubIntegerSpinner)
 target_compile_options(aegisub_gacui_ebu_options_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_ebu_options_layout PROPERTIES CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PUBLIC aegisub_gacui_ebu_options_layout)
+aegisub_link_gacui_layouts(aegisub_gacui_host PUBLIC aegisub_gacui_ebu_options_layout)
 target_sources(aegisub_gacui_host PRIVATE ebu_export_options_dialog.cpp)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_ebu_options_layout>)
 
 add_library(aegisub_gacui_align_layout OBJECT)
 target_link_libraries(aegisub_gacui_align_layout PUBLIC aegisub_gacui_runtime)
@@ -690,9 +655,8 @@ aegisub_add_gacui_resource(aegisub_gacui_align_layout
 target_compile_options(aegisub_gacui_align_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_align_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_video_surface PRIVATE aegisub_gacui_align_layout)
+aegisub_link_gacui_layouts(aegisub_gacui_video_surface PRIVATE aegisub_gacui_align_layout)
 target_sources(aegisub_gacui_video_surface PRIVATE align_to_video_dialog.cpp)
-target_sources(aegisub_gacui_video_surface INTERFACE $<TARGET_OBJECTS:aegisub_gacui_align_layout>)
 
 add_library(aegisub_gacui_automation_manager_layout OBJECT)
 target_link_libraries(aegisub_gacui_automation_manager_layout PUBLIC aegisub_gacui_runtime)
@@ -701,8 +665,7 @@ aegisub_add_gacui_resource(aegisub_gacui_automation_manager_layout
 target_compile_options(aegisub_gacui_automation_manager_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_automation_manager_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PRIVATE aegisub_gacui_automation_manager_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_automation_manager_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PRIVATE aegisub_gacui_automation_manager_layout)
 add_library(aegisub_gacui_automation_parameter_layout OBJECT)
 target_link_libraries(aegisub_gacui_automation_parameter_layout PUBLIC aegisub_gacui_runtime)
 aegisub_add_gacui_resource(aegisub_gacui_automation_parameter_layout
@@ -710,5 +673,4 @@ aegisub_add_gacui_resource(aegisub_gacui_automation_parameter_layout
 target_compile_options(aegisub_gacui_automation_parameter_layout PRIVATE /W3 /bigobj /utf-8)
 set_target_properties(aegisub_gacui_automation_parameter_layout PROPERTIES
     CXX_CLANG_TIDY "" CXX_EXTENSIONS OFF UNITY_BUILD OFF)
-target_link_libraries(aegisub_gacui_host PRIVATE aegisub_gacui_automation_parameter_layout)
-target_sources(aegisub_gacui_host INTERFACE $<TARGET_OBJECTS:aegisub_gacui_automation_parameter_layout>)
+aegisub_link_gacui_layouts(aegisub_gacui_host PRIVATE aegisub_gacui_automation_parameter_layout)
