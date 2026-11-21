@@ -452,6 +452,19 @@ class WorkspaceMediaCommands::Impl final {
 
 		BindItem(menu_view.media_items.at("app/toggle/toolbar"), "app/toggle/toolbar", [] { OPT_SET("App/Show Toolbar")->SetBool(!OPT_GET("App/Show Toolbar")->GetBool()); }, [] { return true; });
 
+		auto const can_control_window = [this] {
+			auto *native = this->window.GetNativeWindow();
+			return native && native->IsVisible() && native->GetSizeState() != INativeWindow::Minimized;
+		};
+		BindItem(nullptr, "app/minimize", [this] { this->window.ShowMinimized(); }, can_control_window, false, {}, Tr("Minimize"));
+		BindItem(nullptr, "app/maximize", [this] {
+			if (this->window.GetNativeWindow()->GetSizeState() == INativeWindow::Maximized)
+				this->window.ShowRestored();
+			else
+				this->window.ShowMaximized();
+		}, can_control_window, false, {}, Tr("Maximize"));
+		BindItem(nullptr, "app/bring_to_front", [this] { this->window.GetNativeWindow()->SetActivate(); }, can_control_window, false, {}, Tr("Bring All to Front"));
+
 		bool const can_detach = static_cast<bool>(toggle_detached);
 		BindItem(menu_view.media_items.at("video/detach"), "video/detach", std::move(toggle_detached), [this, can_detach] { return can_detach && this->video.Snapshot().loaded; }, false, is_detached);
 

@@ -90,7 +90,7 @@ function MainMaximized-NormalGeometry($Record,$Baseline=$null) {
 function Entry-Scenario {
     $config=@{App=@{Language='en_US';'First Start'=$false;Maximized=$false;Auto=@{Save=$false;'Save on Every Change'=$false;Backup=$false;'Load Linked Files'=0}};Discord=@{Enabled=$false};Subtitle=@{Grid=@{'Focus Allow'=$true;'Font Size'=10};'Default Resolution'=@{Auto=$false;Width=640;Height=480};'Edit Box'=@{'Display Height'=180;'Font Size'=10}}}
     $config|ConvertTo-Json -Depth 10|Set-Content (Join-Path $outputPath 'profile/user/config.json') -Encoding utf8NoBOM
-    @{Default=@{'app/options'=@('Alt-O');'subtitle/insert/after'=@('Ctrl-Shift-I');'edit/undo'=@('Ctrl-Z')}}|ConvertTo-Json -Depth 5|Set-Content (Join-Path $outputPath 'profile/user/hotkey.json') -Encoding utf8NoBOM
+    @{Default=@{'app/options'=@('Alt-O');'subtitle/insert/after'=@('Ctrl-Shift-I');'edit/undo'=@('Ctrl-Z');'app/maximize'=@('Ctrl-Shift-F8');'app/minimize'=@('Ctrl-Shift-F9')}}|ConvertTo-Json -Depth 5|Set-Content (Join-Path $outputPath 'profile/user/hotkey.json') -Encoding utf8NoBOM
     $document=Join-Path $outputPath 'main-maximized.ass'
     Copy-Item -LiteralPath (Join-Path $repo 'tests/smoke/fixtures/gacui/preferences.ass.in') -Destination $document
     $original=[Convert]::ToBase64String([IO.File]::ReadAllBytes($document))
@@ -98,13 +98,15 @@ function Entry-Scenario {
     $baseline=MainMaximized-Wait 'initial-normal' $false
     MainMaximized-NormalGeometry $baseline
     Entry-Evidence 'EntryMainNormalStartupUsesFixedCenteredGeometry' (Entry-Tree)
-    $null=MainMaximized-Change 'first-maximize' Maximize
+    Entry-Key 'Ctrl+Shift+F8'
+    $null=MainMaximized-Wait 'command-maximize' $true
     MainMaximized-Stop $true
     $arguments=@('--profile-dir',(Join-Path $outputPath 'profile'),'--automation-port',[string]$Port,$document)
     $null=Entry-Start 'main-maximized' -Arguments $arguments -ReadyTitle 'AegisubGac | main-maximized.ass' -ExpectedAutomationModals 3
     $null=MainMaximized-Wait 'restart-maximized' $true
     Entry-Evidence 'EntryMainNativeCloseRestoresMaximizedOnSameProfileRestart' (Entry-Tree)
-    $restored=MainMaximized-Change 'restore-before-cancel' Restore
+    Entry-Key 'Ctrl+Shift+F8'
+    $restored=MainMaximized-Wait 'command-restore-before-cancel' $false
     $session.Resize(1450,900)
     $null=Entry-Wait {param($t) $t.MainWindow.bounds.x2-$t.MainWindow.bounds.x1 -ne 1280}
     $rowBody='Preserve comment, punctuation & tags'
@@ -154,6 +156,10 @@ function Entry-Scenario {
     $null=MainMaximized-Wait 'cancel-retains-normal-owner' $false
     Entry-Key 'Alt+O'
     $null=Entry-WaitPreferences
+    Entry-Key 'Ctrl+Shift+F8' 'Preferences'
+    Entry-Key 'Ctrl+Shift+F9' 'Preferences'
+    $null=MainMaximized-Wait 'modal-keeps-main-restored' $false
+    $null=Entry-WaitPreferences
     Entry-Page 'Interface';Entry-Form 'Font Size (pt)' '11';Entry-Click 'Apply' 'Preferences'
     $null=Entry-ClosePreferences
     MainMaximized-Config 'cancel-followed-by-preferences-flush' $true
@@ -169,7 +175,8 @@ function Entry-Scenario {
     MainMaximized-NormalGeometry $normal $baseline
     Entry-Evidence 'EntryMainRestoredCloseClearsMaximizedWithoutPersistingGeometry' (Entry-Tree)
     $null=MainMaximized-Change 'maximize-before-minimize' Maximize
-    $null=MainMaximized-Change 'maximized-then-minimized' Minimize
+    Entry-Key 'Ctrl+Shift+F9'
+    $null=MainMaximized-Wait 'command-minimize-from-maximized' $false $true
     MainMaximized-Stop $true
     $null=Entry-Start 'main-minimized-maximized'
     $null=MainMaximized-Wait 'restart-from-minimized-maximized' $true

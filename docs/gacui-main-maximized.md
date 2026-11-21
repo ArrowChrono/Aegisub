@@ -16,6 +16,18 @@
 
 源码依据：`src/ui/gacui/main.cpp`、`src/frame_main.cpp`、`src/app_runtime_init.cpp`、`libaegisub/common/option.cpp`，以及 vendor 的 `Import/GacUI.cpp` 中 `GuiControlHost::BeforeClosing/AfterClosing`、`GuiWindow::Moved`、`GuiApplication::Run` 和 `Import/GacUI.Windows.cpp` 中 `GetSizeState`、`Run`。
 
+## P7 可配置窗口命令
+
+Windows GacUI 在 Preferences 的 Hotkeys 和 Commands Bar 中提供三个窗口命令。wx 在 Windows、Linux 和 macOS 的命令目录中提供相同 ID，可在 Hotkeys 中绑定。macOS 保留 Window 菜单的现有入口。
+
+| 命令 | 行为 |
+| --- | --- |
+| `app/minimize` | 最小化文档主窗口 |
+| `app/maximize` | 切换文档主窗口的最大化与还原状态。wx 在 macOS 上沿用 **Zoom** 标签。 |
+| `app/bring_to_front` | GacUI 激活当前文档的主窗口。wx 在 Windows 和 Linux 上前置可操作且未最小化的文档窗口，最后前置发起命令的窗口。macOS 沿用 **Bring All to Front**。 |
+
+这些命令沿用宿主的模态拦截。分离视频窗口触发快捷键时，目标仍是该文档的主窗口。窗口前置遵循系统和窗口管理器的焦点规则。用户可自行绑定快捷键。
+
 ## 专属真实入口验收
 
 新增 `tests/smoke/gacui_entry_main_maximized_http_scenario.ps1`，通过现有 entry runner 的独立 `-MainMaximizedWorkflow` 开关运行。场景使用同一个隔离 profile 和五个正常 native process lifetimes；不调用 fixture-only close，也不消费任何旧 Close/Exit 的运行额度。

@@ -4491,12 +4491,36 @@ void MediaSmoke::VideoContextShortcuts() {
 	detached_io.Run(L"!KeyPress:F3");
 	Require(local_clipboard->writes == second_detached_writes + 1, "Detached video copy key did not execute exactly once on correct host");
 	smoke::CaptureWindow(*detached, "video-context-shortcut-detached.bmp");
+	auto window_keys = hotkeys->GetHotkeyMap();
+	window_keys.emplace("app/bring_to_front", agi::hotkey::Combo("GacUI", "app/bring_to_front", "F8"));
+	window_keys.emplace("app/maximize", agi::hotkey::Combo("GacUI", "app/maximize", "F9"));
+	hotkeys->SetHotkeyMap(window_keys);
+	auto *main_native = window->GetNativeWindow();
+	auto *detached_native = detached->GetNativeWindow();
+	auto const main_size = main_native->GetSizeState();
+	auto const detached_size = detached_native->GetSizeState();
+	detached_native->SetActivate();
+	Require(detached_native->IsActivated() && !main_native->IsActivated(), "Could not activate the detached window for the window-command shortcuts");
+	detached_io.Run(L"!KeyPress:F8");
+	Require(main_native->IsActivated() && main_native->GetSizeState() == main_size && detached_native->GetSizeState() == detached_size,
+			"Bring All to Front did not activate the main window while preserving both sizes");
+	detached_native->SetActivate();
+	detached_io.Run(L"!KeyPress:F9");
+	Require(main_native->GetSizeState() == INativeWindow::Maximized && detached_native->GetSizeState() == detached_size,
+			"Maximize from detached video did not target the document window");
+	Key(L"!KeyPress:F9");
+	Require(main_native->GetSizeState() == main_size && detached_native->GetSizeState() == detached_size, "Maximize did not restore the document window");
 	invariant();
 	workspace->SetVideoDetached(false);
 	Focus(Editor().GetGrid());
 	Require(Editor().ExecuteCommand("edit/line/paste/over"), "Could not open context command modal guard fixture");
 	auto *dialog = Editor().GetPasteOverDialog();
 	Require(dialog && dialog->IsOpen() && Editor().CommandsBlocked(), "Context modal guard fixture did not acquire blocking authority");
+	for (auto const *name : {"app/minimize", "app/maximize", "app/bring_to_front"}) {
+		auto const state = Commands().QueryCommand(name);
+		Require(state.exists && !state.enabled && Commands().Execute(name), "An open modal did not block a known window command");
+	}
+	Require(main_native->GetSizeState() == main_size && !main_native->IsActivated(), "Blocked window commands changed the main window state or focus");
 	no_execution("modal-open");
 	smoke::OwnedKeyIo modal_io(*dialog->GetWindow());
 	dialog->GetWindow()->ForceCalculateSizeImmediately();
