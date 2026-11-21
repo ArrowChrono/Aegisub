@@ -597,14 +597,20 @@ class StyleSmoke {
 		observe_family_popup("escape before drain");
 		DrainPopup(family_combo);
 		observe_family_popup("escape after drain");
-		Require(Dialog().IsOpen() && !family_combo->GetSubMenuOpening() && Dialog().GetControl("family")->GetText() == L"New", "Escape committed the match, changed typed query or cancelled the style dialog instead of dismissing its font popup");
+		MSG pending_close{};
+		bool const dialog_close_pending = PeekMessageW(&pending_close, handle, WM_CLOSE, WM_CLOSE, PM_NOREMOVE) != FALSE;
+		trace << "escape pending dialog close=" << dialog_close_pending << '\n' << std::flush;
+		Require(!dialog_close_pending, "Escape queued a native close for the Style Editor after dismissing its font popup");
+		Require(IsWindowVisible(handle) && Dialog().IsOpen() && !family_combo->GetSubMenuOpening() && Dialog().GetControl("family")->GetText() == L"New", "Escape committed the match, changed typed query or cancelled the style dialog instead of dismissing its font popup");
 		OPT_SET("Subtitle/Font/Use Contains Matching")->SetBool(false);
 		Type("family", L"Roman");
 		observe_family_popup("contains-only while in prefix mode");
-		Require(!family_combo->GetSubMenuOpening(), "Prefix mode opened a popup for a contains-only match");
+		Require(!family_combo->GetSubMenuOpening() && family_items->GetSelectedItemIndex() == -1, "Prefix mode opened a popup or kept a highlight for a contains-only match");
 		Type("family", L"Times");
 		observe_family_popup("prefix", true);
-		Require(family_combo->GetSubMenuOpening() && family_items->GetSelectedItemIndex() == 1 && Dialog().GetControl("family")->GetText() == L"Times", "Prefix mode did not auto-expand without replacing the typed query");
+		Require(family_combo->GetSubMenuOpening() && family_items->GetSelectedItemIndex() == 1 && family_combo->GetSelectedIndex() == -1 &&
+					Dialog().GetControl("family")->GetText() == L"Times",
+				"Prefix mode did not auto-expand without replacing the typed query");
 		smoke::OwnedKeyIo(*Dialog().GetWindow()).Run(L"!KeyPress:Enter");
 		queue.Flush();
 		DrainPopup(family_combo);

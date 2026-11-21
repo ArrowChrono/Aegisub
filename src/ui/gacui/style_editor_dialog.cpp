@@ -315,6 +315,8 @@ StyleEditorDialog::StyleEditorDialog(AssStyle initial, FontFamilySelectionModel 
 	connections.Listen(dynamic_cast<GuiButton *>(GetControl("apply"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Apply(false); });
 	connections.Listen(dynamic_cast<GuiButton *>(GetControl("cancel"))->Clicked, [this](GuiGraphicsComposition *, GuiEventArgs&) { Close(); });
 	connections.Listen(dynamic_cast<GuiButton *>(GetControl("help"))->Clicked, [](GuiGraphicsComposition *, GuiEventArgs&) { ShellExecuteW(nullptr, L"open", L"https://aegisub.org/docs/latest/styles/", nullptr, nullptr, SW_SHOWNORMAL); });
+	// previewKey runs on press and release. Escape on release would close the
+	// dialog after the press has dismissed its font popup.
 	keyboard = std::make_unique<KeyboardShortcuts>(*window, [this](NativeWindowKeyInfo const& key) {
 		if (key.ctrl || key.alt || key.shift || key.osSuper || (key.code != VKEY::KEY_ESCAPE && key.code != VKEY::KEY_RETURN))
 			return false;
