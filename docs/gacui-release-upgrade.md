@@ -49,6 +49,7 @@ does not mean every related upstream issue is fixed.
 | `GacUI.cpp` | Give registered Alt shortcuts application priority before mnemonic handling, with disposal checks around dispatch. This is not a claim of physical AltGr/OEM-key acceptance. |
 | `GacUI.Windows.cpp` | Round nonnegative logical extents outward to the minimal device-pixel size. Point, Margin and reverse NativeSize-to-Size conversions are unchanged; this is not all-DPI migration acceptance. |
 | `GacUI.Windows.cpp` | Skip redundant native style updates on hidden menus when the style bits and applied custom frame mode match. A real style or frame-mode change still recalculates the native frame. |
+| `GacUI.Windows.cpp` | Retry hardware D3D11 creation once with a temporary current WGL context after `E_OUTOFMEMORY`. This addresses the initialization order observed on AMD vGPU. The interop adapter checks still apply. |
 | `VlppOS.Windows.cpp` | Size current-directory, full-path, short-name and long-name buffers from native API results instead of a fixed MAX_PATH buffer. This does not promise universal Windows filesystem or asynchronous-error recovery. |
 
 The two old tooltip-content detach substitutions are no longer duplicated:
@@ -112,9 +113,9 @@ composition and runtime/PDB identities do not establish 1.5.2.0 runtime acceptan
 
 The remaining release obligations are distinct from those accepted workflows:
 
-- Reproducible Gac packaging, resources/catalogs/providers/notices, clean-machine
-  installation, update and uninstall are not supplied by local runtime staging
-  or the existing wx-target installer.
+- The [GacUI Windows x64 installer](gacui-windows-installer.md) owns the release
+  payload and VC++ prerequisite. Public distribution still requires review of
+  corresponding source, license terms and release signing.
 - Physical audio/A-V synchronization, IME/system clipboard, supported GPU/device
   environments, accessibility, localization and equivalent-workflow performance
   still require their own acceptance. Genuine different-DPI migration was

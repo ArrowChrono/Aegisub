@@ -41,9 +41,12 @@ add_library(aegisub_gacui_runtime STATIC
     "${_gacui_import}/Skins/DarkSkin/DarkSkin.cpp"
     "${PROJECT_SOURCE_DIR}/src/ui/gacui/native_entry.cpp"
     "${PROJECT_SOURCE_DIR}/src/ui/gacui/native_main.cpp"
+    "${PROJECT_SOURCE_DIR}/src/ui/gacui/wgl_context.cpp"
 )
 target_compile_features(aegisub_gacui_runtime PUBLIC cxx_std_20)
 target_include_directories(aegisub_gacui_runtime SYSTEM PUBLIC "${_gacui_import}")
+target_include_directories(aegisub_gacui_runtime PRIVATE "${PROJECT_SOURCE_DIR}/src/ui/gacui")
+target_link_libraries(aegisub_gacui_runtime PRIVATE opengl32)
 # These usage requirements reach the GacUI host, never aegisub_core.
 target_compile_definitions(aegisub_gacui_runtime PUBLIC
     VCZH_DEBUG_NO_REFLECTION UNICODE _UNICODE

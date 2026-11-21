@@ -119,6 +119,41 @@ function(aegisub_prepare_gacui_windows source output)
 				}
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    # AMD vGPU can return E_OUTOFMEMORY for the first D3D11 hardware device
+    # until the WGL driver has a current context. Retry there before selecting WARP.
+    _aegisub_gacui_replace_once(_gacui_patched [[#include "GacUI.Windows.h"]] [=[
+#include "GacUI.Windows.h"
+#include "wgl_context.h"]=])
+    set(before [=[
+					HRESULT hr = D3D11CreateDevice(
+						nullptr,
+						driverType,
+						nullptr,
+						flags,
+						featureLevels,
+						sizeof(featureLevels) / sizeof(*featureLevels),
+						D3D11_SDK_VERSION,
+						&device,
+						nullptr,
+						nullptr);
+]=])
+    set(after [=[
+					auto createDevice = [&] {
+						return D3D11CreateDevice(nullptr, driverType, nullptr, flags, featureLevels,
+							sizeof(featureLevels) / sizeof(*featureLevels), D3D11_SDK_VERSION,
+							&device, nullptr, nullptr);
+					};
+					HRESULT hr = createDevice();
+					if (hr == E_OUTOFMEMORY && driverType == D3D_DRIVER_TYPE_HARDWARE && !device && !wglGetCurrentContext())
+					{
+						aegisub::gacui::WglContext context;
+						if (!context.Create() && wglMakeCurrent(context.Dc(), context.Handle()))
+							hr = createDevice();
+					}
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
     get_filename_component(output_directory "${output}" DIRECTORY)
     file(MAKE_DIRECTORY "${output_directory}")
     set(template "${output}.in")

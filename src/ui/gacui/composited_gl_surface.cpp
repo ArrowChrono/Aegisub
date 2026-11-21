@@ -10,6 +10,7 @@
 
 #include "translation_service.h"
 #include "video_render_opengl_proc_loader.h"
+#include "wgl_context.h"
 
 #include <libaegisub/scope_exit.h>
 #include <GL/gl.h>
@@ -146,9 +147,7 @@ class CompositedGlSurface::Impl final {
 	std::function<void(std::exception_ptr)> report_error;
 	vl::Ptr<elements::GuiDirect2DElement> element;
 	std::vector<std::function<void()>> disconnect;
-	HWND hidden = nullptr;
-	HDC dc = nullptr;
-	HGLRC context = nullptr;
+	WglContext graphics;
 	std::unique_ptr<Functions> gl;
 	CompositedGlCallbacks callbacks;
 	ComPtr<ID3D11Device> device;
@@ -273,10 +272,10 @@ class CompositedGlSurface::Impl final {
 
 	void Cleanup() noexcept {
 		bitmap.Reset();
-		if (context) {
+		if (auto context = graphics.Handle()) {
 			auto old_dc = wglGetCurrentDC();
 			auto old_context = wglGetCurrentContext();
-			if (wglMakeCurrent(dc, context)) {
+			if (wglMakeCurrent(graphics.Dc(), context)) {
 				try {
 					ReleaseOutput();
 				}
@@ -297,45 +296,15 @@ class CompositedGlSurface::Impl final {
 				ReleaseClientContext(false);
 			}
 			wglMakeCurrent(old_context == context ? nullptr : old_dc, old_context == context ? nullptr : old_context);
-			wglDeleteContext(context);
-			context = nullptr;
 		}
-		if (dc) {
-			ReleaseDC(hidden, dc);
-			dc = nullptr;
-		}
-		if (hidden) {
-			DestroyWindow(hidden);
-			hidden = nullptr;
-		}
+		graphics.Reset();
 	}
 
 	void InitializeGraphics() {
-		constexpr wchar_t class_name[] = L"AegisubGacCompositedGLContext";
-		WNDCLASSW cls{};
-		cls.style = CS_OWNDC;
-		cls.lpfnWndProc = DefWindowProcW;
-		cls.hInstance = GetModuleHandleW(nullptr);
-		cls.lpszClassName = class_name;
-		CheckWindows(RegisterClassW(&cls) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS, "RegisterClassW");
-		hidden = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class_name, L"", WS_POPUP,
-								 0, 0, 1, 1, nullptr, nullptr, cls.hInstance, nullptr);
-		CheckWindows(hidden != nullptr, "CreateWindowExW hidden context");
-		dc = GetDC(hidden);
-		CheckWindows(dc != nullptr, "GetDC");
-		PIXELFORMATDESCRIPTOR format{};
-		format.nSize = sizeof(format);
-		format.nVersion = 1;
-		format.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
-		format.iPixelType = PFD_TYPE_RGBA;
-		format.cColorBits = 32;
-		format.cAlphaBits = 8;
-		auto pixel_format = ChoosePixelFormat(dc, &format);
-		CheckWindows(pixel_format && SetPixelFormat(dc, pixel_format, &format), "SetPixelFormat");
-		context = wglCreateContext(dc);
-		CheckWindows(context != nullptr, "wglCreateContext");
-		CurrentContext current(dc, context);
-		auto extensions = Load<Functions::Extensions>("wglGetExtensionsStringARB")(dc);
+		if (auto operation = graphics.Create())
+			CheckWindows(false, operation);
+		CurrentContext current(graphics.Dc(), graphics.Handle());
+		auto extensions = Load<Functions::Extensions>("wglGetExtensionsStringARB")(graphics.Dc());
 		if (!HasExtension(extensions, "WGL_NV_DX_interop2"))
 			throw std::runtime_error("Composited GL requires WGL_NV_DX_interop2; no CPU fallback is available");
 		auto version = glGetString(GL_VERSION);
@@ -420,7 +389,7 @@ class CompositedGlSurface::Impl final {
 		glViewport(0, 0, snapshot.width, snapshot.height);
 		glClearColor(0, 0, 0, 1);
 		glClear(GL_COLOR_BUFFER_BIT);
-		callbacks.render({.context_identity = context,
+		callbacks.render({.context_identity = graphics.Handle(),
 						  .context_generation = 1,
 						  .framebuffer_id = framebuffer,
 						  .width = snapshot.width,
@@ -460,7 +429,7 @@ class CompositedGlSurface::Impl final {
 		if (callbacks.prepare)
 			callbacks.prepare(layout);
 		{
-			CurrentContext current(dc, context);
+			CurrentContext current(graphics.Dc(), graphics.Handle());
 			Resize(width, height);
 			if (dirty)
 				RenderTexture();
@@ -562,7 +531,7 @@ class CompositedGlSurface::Impl final {
 	void WithCurrentContext(std::function<void()> const& action) {
 		RequireUsable();
 		auto mark_failure = agi::make_scope_exit([&] { failed = true; });
-		CurrentContext current(dc, context);
+		CurrentContext current(graphics.Dc(), graphics.Handle());
 		action();
 		mark_failure.release();
 	}
@@ -602,7 +571,7 @@ class CompositedGlSurface::Impl final {
 		RequireUsable();
 		if (!complete || !texture)
 			return {};
-		CurrentContext current(dc, context);
+		CurrentContext current(graphics.Dc(), graphics.Handle());
 		auto unlock = agi::make_scope_exit([&] { UnlockOnFailure(); });
 		Lock();
 		auto pitch = static_cast<size_t>(snapshot.width) * 4;

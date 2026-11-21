@@ -132,9 +132,9 @@ reference when the texture was created without `D3D11_RESOURCE_MISC_SHARED`.
 With explicit sharing, the matched AMD vGPU smoke drew the waveform and
 spectrum and released every tracked texture across resize and teardown. The
 same Skia smoke passed on both NVIDIA and AMD vGPU. The physical Radeon
-probe recorded adapter routing. GPU device-loss recovery and the
-[GacUI release installer](gacui-migration-ledger.md#acceptance-and-release-obligations)
-still require acceptance.
+probe recorded adapter routing. The [Windows x64 installer](gacui-windows-installer.md)
+records the separate installed-application verification and the hardware device
+creation retry. GPU device-loss recovery remains open.
 
 ## Next integration boundary
 

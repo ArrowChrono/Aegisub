@@ -1,0 +1,217 @@
+{
+  "dependency": [],
+  "package": [
+    {
+      "sourceType": "build",
+      "path": [
+        {
+          "source": "AegisubGac.exe",
+          "target": "AegisubGac.exe",
+          "required": true
+        },
+        {
+          "source": "boost_locale-vc*-mt-x64-*.dll",
+          "target": "boost_locale-vc*-mt-x64-*.dll",
+          "required": true
+        },
+        {
+          "source": "hunspell-1.7-0.dll",
+          "target": "hunspell-1.7-0.dll",
+          "required": true
+        },
+        {
+          "source": "icudt??.dll",
+          "target": "icudt??.dll",
+          "required": true
+        },
+        {
+          "source": "icuin??.dll",
+          "target": "icuin??.dll",
+          "required": true
+        },
+        {
+          "source": "icuuc??.dll",
+          "target": "icuuc??.dll",
+          "required": true
+        },
+        {
+          "source": "lua51.dll",
+          "target": "lua51.dll",
+          "required": true
+        },
+        {
+          "source": "matroska.dll",
+          "target": "matroska.dll",
+          "required": true
+        },
+        {
+          "source": "skia.dll",
+          "target": "skia.dll",
+          "required": true
+        },
+        {
+          "source": "uchardet.dll",
+          "target": "uchardet.dll",
+          "required": true
+        }
+      ]
+    },
+    {
+      "sourceType": "repo",
+      "path": [
+        {
+          "source": "LICENCE",
+          "target": "licenses/Aegisub.txt",
+          "required": true
+        },
+        {
+          "source": "vendor/gacui/LICENSE.md",
+          "target": "licenses/GacUI/Upstream.md",
+          "required": true
+        },
+        {
+          "source": "vendor/csri/LICENSE",
+          "target": "licenses/CSRI.txt",
+          "required": true
+        },
+        {
+          "source": "vendor/luajit/COPYRIGHT",
+          "target": "licenses/LuaJIT.txt",
+          "required": true
+        },
+        {
+          "source": "vendor/luasocket/LICENSE",
+          "target": "licenses/LuaSocket.txt",
+          "required": true
+        },
+        {
+          "source": "vendor/luabins/COPYRIGHT",
+          "target": "licenses/LuaBins.txt",
+          "required": true
+        },
+        {
+          "source": "automation/include/*",
+          "target": "automation/include/*",
+          "required": true
+        },
+        {
+          "source": "automation/autoload/*",
+          "target": "automation/autoload/*",
+          "required": true
+        },
+        {
+          "source": "automation/demos/*",
+          "target": "automation/demos/*",
+          "required": true
+        }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "ffms2",
+      "url": "https://github.com/FFMS/ffms2/releases/download/5.0/ffms2-5.0-msvc.7z",
+      "path": [
+        {
+          "source": "ffms2-5.0-msvc/x64/ffms2.dll",
+          "target": "runtimes/ffms2.dll",
+          "required": true
+        },
+        {
+          "source": "ffms2-5.0-msvc/COPYING.GPLv3",
+          "target": "licenses/FFMS2/COPYING.GPLv3",
+          "required": true
+        }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "libass",
+      "url": "https://github.com/AmusementClub/assrender/releases/download/libass-0.17.5/libass-0.17.5-windows-x64-2e66df8-20260717T155846Z.zip",
+      "path": [
+        {
+          "source": "bin/ass.dll",
+          "target": "runtimes/ass.dll",
+          "required": true
+        },
+        {
+          "source": "LICENSES/*",
+          "target": "licenses/libass/*",
+          "required": true
+        },
+        {
+          "source": "VERSIONS.txt",
+          "target": "licenses/libass/VERSIONS.txt",
+          "required": true
+        }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "lsmasnative",
+      "url": "https://github.com/MIRIMIRIM/LsmasSharp/releases/download/202608/lsmasnative-win64-hoe_202608.zip",
+      "path": [
+        {
+          "source": "lsmasnative.dll",
+          "target": "runtimes/lsmasnative.dll",
+          "required": true
+        },
+        {
+          "source": "build-manifest.txt",
+          "target": "licenses/LsmasNative/build-manifest.txt",
+          "required": true
+        }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "lsmasnative-source-202608",
+      "url": "https://github.com/ArrowChrono/LsmasSharp/archive/4c85eb4c68e3a96c18c0936652d663a30724d145.zip",
+      "path": [
+        {
+          "source": "LsmasSharp-4c85eb4c68e3a96c18c0936652d663a30724d145/LICENSE",
+          "target": "licenses/LsmasNative/LICENSE",
+          "required": true
+        }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "dictionary-en-4.0.0",
+      "url": "https://registry.npmjs.org/dictionary-en/-/dictionary-en-4.0.0.tgz",
+      "path": [
+        {
+          "source": "package/index.aff",
+          "target": "dictionaries/en_US.aff",
+          "required": true
+        },
+        {
+          "source": "package/index.dic",
+          "target": "dictionaries/en_US.dic",
+          "required": true
+        },
+        {
+          "source": "package/license",
+          "target": "licenses/Dictionary-en_US.txt",
+          "required": true
+        }
+      ]
+    },
+    {
+      "sourceType": "archive",
+      "name": "gacui-license-0ba77c7",
+      "url": "https://github.com/vczh-libraries/License/archive/0ba77c7764bafb36d80dd1ab51096f048e90a19d.zip",
+      "path": [
+        {
+          "source": "License-0ba77c7764bafb36d80dd1ab51096f048e90a19d/README.md",
+          "target": "licenses/GacUI/Terms.md",
+          "required": true
+        },
+        {
+          "source": "License-0ba77c7764bafb36d80dd1ab51096f048e90a19d/LICENSE_Apache_v2",
+          "target": "licenses/GacUI/LICENSE_Apache_v2.txt",
+          "required": true
+        }
+      ]
+    }
+  ]
+}
