@@ -104,6 +104,31 @@ Executed results and any intermediate failures are recorded in
 [the progress tracker](gacui-probe-progress.md); compiling this target alone is
 not acceptance evidence.
 
+## Windows 5.1 acceptance
+
+The Windows x64 `RelWithDebInfo` build at `dc42a826e` used a 48 kHz float WAV
+with six channels. The front left and right channels were silent. FFmpegSource
+preserved all six channels on open and reopen. The Skia waveform and spectrum
+contained signal from the remaining channels. The Preferences runs verified
+16-bit mono input, three float spectrum mixing modes, playback and source
+replacement. The actual staged application drew the 5.1 waveform in Skia and
+again in Direct2D after saving the renderer setting and restarting with the
+same profile.
+
+The audio parameter and renderer workflows passed 66 and 12 cases. The
+staged entry passed nine cases across two normal exits. Three native smoke
+suites passed 22 cases covering rendering, resize, content-analysis error
+recovery and teardown. The observed host used an NVIDIA GeForce RTX 2080 Ti
+with driver 610.88.
+
+The offline Windows Sandbox loader reported a missing `VCRUNTIME140_1.dll`.
+A diagnostic copy loaded app-local VC++ runtimes, then the Skia smoke twice
+hit an access violation in AMD's OpenGL driver during `wglDXRegisterObjectNV`.
+The failure's triggering conditions remain under investigation. The
+[GacUI release installer](gacui-migration-ledger.md#acceptance-and-release-obligations),
+other physical GPU and driver combinations, and recovery after GPU device
+loss still require acceptance.
+
 ## Next integration boundary
 
 The following [AudioSession content increment](gacui-audio-content.md) binds the
