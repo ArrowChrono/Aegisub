@@ -38,6 +38,8 @@ struct DarkThemePalette {
 	NormalizedRgb video_keyframe;
 };
 
+inline constexpr unsigned char GridInframeOpacity = 64;
+
 DarkThemePalette const& DarkPalette();
 std::array<agi::Color, 13> const& DarkGridColors();
 std::array<agi::Color, 15> const& DarkEditorColors();

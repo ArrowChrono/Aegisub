@@ -22,12 +22,6 @@
           prop VisibleAtCurrentFrame : bool = false {}
           prop HighlightColor : Color = cast Color "#00000000" {}
 
-          func GetTintColor() : Color
-          {
-            return {r:HighlightColor.r g:HighlightColor.g b:HighlightColor.b a:(cast UInt8 64)};
-          }
-          prop TintColor : Color {GetTintColor : HighlightColorChanged}
-
           @cpp:Private
           var theme : GuiSelectableButtonTemplate* = null;
 
@@ -64,7 +58,7 @@
             </Bounds>
           </Bounds>
           <Bounds ref.Name="highlight" AlignmentToParent-bind="{left:self.LeftColumnWidth top:0 right:0 bottom:0}" TransparentToMouse="true" Visible-bind="not self.PaletteEnabled and not self.Selected and not self.Comment and self.VisibleAtCurrentFrame">
-            <SolidBackground Color-bind="self.TintColor" />
+            <SolidBackground Color-bind="self.HighlightColor" />
           </Bounds>
           <Bounds ref.Name="content" AlignmentToParent="left:0 top:0 right:0 bottom:0" MinSizeLimitation="LimitToElementAndChildren" />
           <Bounds ref.Name="border" Visible-bind="self.PaletteEnabled" AlignmentToParent="left:0 top:0 right:0 bottom:0" TransparentToMouse="true">

@@ -831,6 +831,7 @@ try {
         'PASS AsyncLoaderCancellationWinsBeforeAndAfterWorkerCompletion',
         'PASS AsyncLoaderFailureReturnsToIdleWithoutPublication',
         'PASS DestroyedAsyncLoaderSuppressesQueuedCompletion',
+        'PASS VirtualGridNativeThemeFrameTint',
         'PASS VirtualGridRendersOnlyVisibleRows',
         'PASS VirtualGridMouseUsesCoreSelection',
         'PASS VirtualGridKeyboardUsesCoreSelection',

@@ -65,11 +65,20 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	class Provider;
 	class Style;
 
+	struct RowStyleSettings {
+		std::optional<std::array<agi::Color, 13>> palette;
+		vl::presentation::Color frame_tint;
+		bool highlight_in_frame = true;
+		int cps_warning_threshold = 0;
+		int cps_error_threshold = 0;
+	};
+
 	SubtitleDocument& document;
 	Provider *provider;
 	std::function<void()> selection_changed;
 	std::function<bool(int)> fold_toggle_handler;
 	std::function<bool(int, int)> frame_visible;
+	RowStyleSettings row_style_settings;
 	std::function<std::optional<ContextCommand>(std::string_view)> query_context_command;
 	std::function<void(std::string const&)> execute_context_command;
 	std::unique_ptr<vl::presentation::controls::GuiToolstripMenu> context_menu;
@@ -113,6 +122,8 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	void ShowHeaderMenu(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiMouseEventArgs& args);
 	bool ShowContextMenu(int source_row, vl::presentation::Point anchor);
 	bool IsContextTargetCurrent(ContextTarget const& target);
+	static RowStyleSettings ReadRowStyleSettings();
+	void ApplyPalette();
 	void ApplyRowStyle(int row, ItemStyle *style);
 	int RealizedLineHeight() const;
 	void FocusOnMouseDown(vl::presentation::compositions::GuiGraphicsComposition *, vl::presentation::compositions::GuiMouseEventArgs& args);
@@ -149,7 +160,7 @@ class SubtitleGrid final : public vl::presentation::controls::GuiVirtualListView
 	void SetContextCommandCallbacks(std::function<std::optional<ContextCommand>(std::string_view)> query,
 		std::function<void(std::string const&)> execute);
 	void RefreshFrameHighlight();
-	void RefreshPalette();
+	void RefreshStyleOptions();
 	// Notify structural row-count changes before refreshing native properties.
 	// Same-count edits preserve native rows; neither path resets the viewport.
 	void RefreshRows(bool ensure_active_visible = false);

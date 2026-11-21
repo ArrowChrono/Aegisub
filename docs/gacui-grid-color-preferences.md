@@ -102,10 +102,12 @@ committed active dialogue, not pending timing edits. The active row uses Active
 Border, while other outlines and separators use Lines.
 
 Inframe retains the existing fixed alpha 64 and is suppressed for both selected
-and comment rows. The configured palette path computes the blended ordinary
-background once in C++ and passes that exact color to the XML row fill and CPS
-contrast calculation. The first visible column retains its Left Column fill. Displayed-frame/START/last-END/CFR/VFR semantics are unchanged. The native
-selection/focus/state template is still forwarded even though explicit palette
+and comment rows. The C++ theme palette owns the opacity. Configured rows use it
+to compute one background for both the XML row fill and CPS contrast. The native
+fallback receives its tint with the same opacity already applied. The first
+visible column retains its Left Column fill. Displayed-frame matching follows
+the START and last-END frame boundaries for both CFR and VFR. The native
+selection/focus/state template still receives the row state while palette
 fills now determine the visible colors. Neither the original implicit native
 dark fill nor the later white default is the current pixel oracle: the resolved
 palette values and the existing alpha-64 rule determine the expected pixels.
@@ -138,8 +140,10 @@ Apply and OK write only changed shared keys. Confirmed Restore immediately reset
 all 13 palette defaults through the existing Preferences reset/reopen flow;
 Restore No preserves the pending palette.
 
-Option subscriptions refresh the existing native header and realized row styles;
-newly realized rows receive the same palette. Palette Apply does not reload the
+Option subscriptions refresh the grid's snapshot of palette colors, Inframe
+enablement and CPS thresholds. Existing and newly realized rows use that
+snapshot when applying selection, row data and the current frame. Palette
+changes also refresh the native headers. Palette Apply does not reload the
 subtitle document, reconstruct its rows, change selection or active row, commit
 pending input, or rewrite script/history/source. Invalid metadata and timing
 drafts, UTF-16 caret selection, custom column widths and the viewport belong to

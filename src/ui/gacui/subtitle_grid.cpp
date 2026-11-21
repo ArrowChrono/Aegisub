@@ -38,6 +38,10 @@ vl::WString ToGac(std::string const& text) {
 	return vl::u8tow(vl::U8String::CopyFrom(reinterpret_cast<char8_t const *>(text.data()), static_cast<vint>(text.size())));
 }
 
+Color ToGacRgb(agi::Color value) {
+	return Color(value.r, value.g, value.b);
+}
+
 class ColumnArranger final : public list::ListViewColumnItemArranger {
 	public:
 	bool IsResizing() const { return splitterDragging; }
@@ -413,7 +417,8 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, std::function<void()> sel
 	: SubtitleGrid(document, new Provider(document), std::move(selection_changed)) {}
 
 SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::function<void()> selection_changed)
-	: GuiVirtualListView(theme::ThemeName::ListView, provider), document(document), provider(provider), selection_changed(std::move(selection_changed)) {
+	: GuiVirtualListView(theme::ThemeName::ListView, provider), document(document), provider(provider), selection_changed(std::move(selection_changed)),
+	  row_style_settings(ReadRowStyleSettings()) {
 	auto original = TypedControlTemplateObject(true)->GetBackgroundTemplate();
 	if (!original) {
 		auto factory = theme::GetCurrentTheme()->CreateStyle(theme::ThemeName::ListItemBackground);
@@ -430,17 +435,16 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 		background->SetRowColor(Color(colors[1].r, colors[1].g, colors[1].b));
 		background->SetLeftColumnColor(Color(colors[9].r, colors[9].g, colors[9].b));
 		background->SetBorderColor(Color(colors[11].r, colors[11].g, colors[11].b));
-		background->SetHighlightColor(DarkPalette().grid_unconfigured_highlight);
 		background->InstallTheme(theme_background);
 		return background;
 	});
-	if (config::opt)
+	if (row_style_settings.palette)
 		TypedControlTemplateObject(true)->SetColumnHeaderTemplate([this](auto const&) {
 			auto *header = new generated::SubtitleGridHeader;
-			auto const& colors = DarkGridColors();
-			header->SetBackgroundColor(Color(colors[8].r, colors[8].g, colors[8].b));
-			header->SetForegroundColor(Color(colors[0].r, colors[0].g, colors[0].b));
-			header->SetLineColor(Color(colors[11].r, colors[11].g, colors[11].b));
+			auto const& colors = *row_style_settings.palette;
+			header->SetBackgroundColor(ToGacRgb(colors[8]));
+			header->SetForegroundColor(ToGacRgb(colors[0]));
+			header->SetLineColor(ToGacRgb(colors[11]));
 			header->GetEventReceiver()->mouseUp.AttachMethod(this, &SubtitleGrid::ShowHeaderMenu);
 			return header;
 		});
@@ -493,7 +497,7 @@ SubtitleGrid::SubtitleGrid(SubtitleDocument& document, Provider *provider, std::
 		column_visibility_connection = OPT_SUB("Subtitle/Grid/Column", [this] { RefreshColumnVisibility(); });
 	}
 	RefreshFoldingColumn();
-	RefreshPalette();
+	ApplyPalette();
 }
 
 SubtitleGrid::~SubtitleGrid() {
@@ -769,6 +773,24 @@ void SubtitleGrid::OnRenderTargetChanged(elements::IGuiGraphicsRenderTarget *tar
 		UpdateColumnLayout(static_cast<int>(GetViewSize().x));
 }
 
+SubtitleGrid::RowStyleSettings SubtitleGrid::ReadRowStyleSettings() {
+	RowStyleSettings settings;
+	settings.frame_tint = DarkPalette().grid_unconfigured_highlight;
+	if (!config::opt)
+		return settings;
+
+	auto const& keys = GridColorKeys();
+	auto& colors = settings.palette.emplace();
+	for (std::size_t index = 0; index < keys.size(); ++index)
+		colors[index] = OPT_GET(keys[index])->GetColor();
+	auto const& highlight = colors[5];
+	settings.frame_tint = Color(highlight.r, highlight.g, highlight.b, GridInframeOpacity);
+	settings.highlight_in_frame = OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
+	settings.cps_warning_threshold = static_cast<int>(OPT_GET("Subtitle/Character Counter/CPS Warning Threshold")->GetInt());
+	settings.cps_error_threshold = static_cast<int>(OPT_GET("Subtitle/Character Counter/CPS Error Threshold")->GetInt());
+	return settings;
+}
+
 void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 	++row_style_refreshes;
 	auto const source_row = document.DisplayToSourceRow(row);
@@ -782,30 +804,30 @@ void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 	if (!background)
 		throw vl::Error(L"SubtitleGrid row background template is not installed.");
 	background->SetComment(item.comment);
-	background->SetPaletteEnabled(config::opt != nullptr);
-	bool const enabled = !config::opt || OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool();
-	background->SetVisibleAtCurrentFrame(enabled && frame_visible && frame_visible(item.start_ms, item.end_ms));
-	if (config::opt) {
-		auto color = [](int index) { return OPT_GET(GridColorKeys()[index])->GetColor(); };
-		auto native = [](agi::Color value) { return Color(value.r, value.g, value.b); };
+	auto const& settings = row_style_settings;
+	auto const tint = settings.frame_tint;
+	background->SetPaletteEnabled(settings.palette.has_value());
+	background->SetHighlightColor(tint);
+	background->SetVisibleAtCurrentFrame(settings.highlight_in_frame && frame_visible && frame_visible(item.start_ms, item.end_ms));
+	if (settings.palette) {
+		auto const& colors = *settings.palette;
 		bool const selected_row = style->GetSelected();
-		auto row_color = color(selected_row ? (item.comment ? 7 : 3) : (item.comment ? 6 : 1));
-		auto foreground = color(item.state.collides_with_active ? 4 : (selected_row ? 2 : 0));
-		auto const left_color = color(9);
-		background->SetLeftColumnColor(native(left_color));
+		auto row_color = colors[selected_row ? (item.comment ? 7 : 3) : (item.comment ? 6 : 1)];
+		auto const foreground = colors[item.state.collides_with_active ? 4 : (selected_row ? 2 : 0)];
+		auto const left_color = colors[9];
+		background->SetLeftColumnColor(ToGacRgb(left_color));
 		background->SetLeftColumnWidth(provider->GetColumnSize(0));
-		background->SetBorderColor(native(color(source_row == document.ActiveRow() ? 10 : 11)));
-		auto highlight = color(5);
-		background->SetHighlightColor(native(highlight));
+		background->SetBorderColor(ToGacRgb(colors[source_row == document.ActiveRow() ? 10 : 11]));
 		if (background->GetVisibleAtCurrentFrame() && !selected_row && !item.comment) {
-			auto blend = [](unsigned char bg, unsigned char fg) { return static_cast<unsigned char>((bg * 191 + fg * 64) / 255); };
-			row_color = agi::Color(blend(row_color.r, highlight.r), blend(row_color.g, highlight.g), blend(row_color.b, highlight.b));
+			auto blend = [alpha = tint.a](unsigned char bg, unsigned char fg) {
+				return static_cast<unsigned char>((bg * (255 - alpha) + fg * alpha) / 255);
+			};
+			row_color = agi::Color(blend(row_color.r, tint.r), blend(row_color.g, tint.g), blend(row_color.b, tint.b));
 		}
-		background->SetRowColor(native(row_color));
+		background->SetRowColor(ToGacRgb(row_color));
 		auto const cps_row_color = provider->DisplayedColumn(grid::SubtitleGridColumn::Cps) == 0 ? left_color : row_color;
-		auto cps = presentation::ResolveSubtitleGridCpsColors(provider->Cps(row),
-															  static_cast<int>(OPT_GET("Subtitle/Character Counter/CPS Warning Threshold")->GetInt()),
-															  static_cast<int>(OPT_GET("Subtitle/Character Counter/CPS Error Threshold")->GetInt()), color(12), cps_row_color, foreground);
+		auto cps = presentation::ResolveSubtitleGridCpsColors(
+			provider->Cps(row), settings.cps_warning_threshold, settings.cps_error_threshold, colors[12], cps_row_color, foreground);
 		if (cps.highlighted) {
 			auto linear = [](unsigned char channel) {
 				double const value = channel / 255.0;
@@ -814,7 +836,7 @@ void SubtitleGrid::ApplyRowStyle(int row, ItemStyle *style) {
 			double const luminance = 0.2126 * linear(cps.background.r) + 0.7152 * linear(cps.background.g) + 0.0722 * linear(cps.background.b);
 			cps.text = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? agi::Color(0, 0, 0) : agi::Color(255, 255, 255);
 		}
-		static_cast<Style *>(style)->ApplyColors(native(foreground), native(color(11)), cps);
+		static_cast<Style *>(style)->ApplyColors(ToGacRgb(foreground), ToGacRgb(colors[11]), cps);
 	}
 	display_font.bold = source_row == document.ActiveRow();
 	style->SetFont(display_font);
@@ -829,23 +851,29 @@ void SubtitleGrid::SetFoldToggleHandler(std::function<bool(int)> handler) {
 	fold_toggle_handler = std::move(handler);
 }
 
-void SubtitleGrid::RefreshPalette() {
-	if (config::opt) {
-		auto native = [](int index) {
-			auto value = OPT_GET(GridColorKeys()[index])->GetColor();
-			return Color(value.r, value.g, value.b);
-		};
-		auto background = vl::Ptr(elements::GuiSolidBackgroundElement::Create());
-		background->SetColor(native(1));
-		GetContainerComposition()->SetOwnedElement(background);
-		auto *arranger = dynamic_cast<list::ListViewColumnItemArranger *>(GetArranger());
-		for (auto *button : arranger->GetColumnButtons()) {
-			auto *header = static_cast<generated::SubtitleGridHeader *>(button->GetControlTemplateObject());
-			header->SetBackgroundColor(native(8));
-			header->SetForegroundColor(native(0));
-			header->SetLineColor(native(11));
-		}
+void SubtitleGrid::ApplyPalette() {
+	if (!row_style_settings.palette)
+		return;
+
+	auto const& colors = *row_style_settings.palette;
+	auto background = vl::Ptr(elements::GuiSolidBackgroundElement::Create());
+	background->SetColor(ToGacRgb(colors[1]));
+	GetContainerComposition()->SetOwnedElement(background);
+	auto *arranger = dynamic_cast<list::ListViewColumnItemArranger *>(GetArranger());
+	for (auto *button : arranger->GetColumnButtons()) {
+		auto *header = static_cast<generated::SubtitleGridHeader *>(button->GetControlTemplateObject());
+		header->SetBackgroundColor(ToGacRgb(colors[8]));
+		header->SetForegroundColor(ToGacRgb(colors[0]));
+		header->SetLineColor(ToGacRgb(colors[11]));
 	}
+}
+
+void SubtitleGrid::RefreshStyleOptions() {
+	auto const settings = ReadRowStyleSettings();
+	bool const palette_changed = settings.palette != row_style_settings.palette;
+	row_style_settings = settings;
+	if (palette_changed)
+		ApplyPalette();
 	RefreshFrameHighlight();
 }
 

@@ -560,8 +560,30 @@ class GridSmoke {
 		});
 	}
 
+	void NativeFrameTint() {
+		auto has_tint = [this](int row) {
+			auto *style = grid->GetArranger()->GetVisibleStyle(row);
+			Require(style && style->GetRelatedControl(), "Frame tint requires a realized native row");
+			auto *background = style->GetRelatedControl()->GetControlTemplateObject();
+			for (auto *child : background->Children()) {
+				auto *fill = dynamic_cast<elements::GuiSolidBackgroundElement *>(child->GetOwnedElement().Obj());
+				if (child->GetVisible() && fill && fill->GetColor() == Color(255, 253, 234, 64))
+					return true;
+			}
+			return false;
+		};
+		Require(!has_tint(1), "The unconfigured native row was tinted before a frame was presented");
+		grid->SetFrameVisibilityQuery([](int start, int end) { return start <= 1000 && 1000 < end; });
+		Require(has_tint(1), "The unconfigured native row did not show the expected frame tint");
+		Require(!has_tint(0), "The selected native row did not suppress the frame tint");
+		grid->SetFrameVisibilityQuery({});
+		Require(!has_tint(1), "Clearing the displayed frame did not remove the native tint");
+		Pass("VirtualGridNativeThemeFrameTint");
+	}
+
 	void GridInteractions() {
 		CheckVisibleState();
+		NativeFrameTint();
 		Require(grid->GetArranger()->GetVisibleStyle(0) != nullptr && grid->GetArranger()->GetVisibleStyle(9000) == nullptr,
 				"The native arranger did not virtualize offscreen rows");
 		Pass("VirtualGridRendersOnlyVisibleRows");
@@ -971,7 +993,7 @@ class GridSmoke {
 		Key(VKEY::KEY_HOME);
 		for (int row : {7000, 100, 9000, 4000, 0})
 			grid->GetVerticalScroll()->SetPosition(row * pitch);
-		grid->RefreshPalette();
+		grid->RefreshStyleOptions();
 		grid->RefreshFrameHighlight();
 		Require(document.ApplyText("Changed body only 字幕 🌏"), "Text-only adaptive fixture edit failed");
 		grid->RefreshRows();

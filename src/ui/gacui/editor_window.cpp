@@ -1104,13 +1104,12 @@ EditorWindow::EditorWindow(GuiWindow& window, SubtitleDocument& document, Subtit
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyEditorFont, this));
 		for (auto const *option : {"Subtitle/Grid/Font Face", "Subtitle/Grid/Font Size"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::ApplyGridFont, this));
-		option_connections.emplace_back(OPT_SUB("Subtitle/Grid/Highlight Subtitles in Frame", &EditorWindow::RefreshGridFrameHighlight, this));
 		for (auto const *option : GridColorKeys())
-			option_connections.emplace_back(OPT_SUB(option, [this] { grid->RefreshPalette(); }));
+			option_connections.emplace_back(OPT_SUB(option, &SubtitleGrid::RefreshStyleOptions, grid));
+		for (auto const *option : {"Subtitle/Grid/Highlight Subtitles in Frame", "Subtitle/Character Counter/CPS Warning Threshold", "Subtitle/Character Counter/CPS Error Threshold"})
+			option_connections.emplace_back(OPT_SUB(option, &SubtitleGrid::RefreshStyleOptions, grid));
 		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation", "Subtitle/Character Counter/Show Decimal CPS"})
 			option_connections.emplace_back(OPT_SUB(option, [this] { RefreshTimeModeControls(); }));
-		for (auto const *option : {"Subtitle/Character Counter/CPS Warning Threshold", "Subtitle/Character Counter/CPS Error Threshold"})
-			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshGridFrameHighlight, this));
 		for (auto const *option : {"Subtitle/Character Counter/Ignore Whitespace", "Subtitle/Character Counter/Ignore Punctuation", "Subtitle/Character Limit", "Colour/Subtitle/Syntax/Background/Error"})
 			option_connections.emplace_back(OPT_SUB(option, &EditorWindow::RefreshCharacterCount, this));
 		for (auto const *option : {"Subtitle/Edit Box/Command Buttons/Commands", "Subtitle/Edit Box/Command Buttons/Enabled"})

@@ -19,7 +19,7 @@ DarkThemePalette const& DarkPalette() {
 		.status_error = {255, 108, 108},
 		.status_warning = {230, 150, 60},
 		.translation_active = {100, 170, 255},
-		.grid_unconfigured_highlight = {255, 253, 234, 64},
+		.grid_unconfigured_highlight = {255, 253, 234, GridInframeOpacity},
 		.audio_boundary_start = {255, 127, 120},
 		.audio_boundary_end = {110, 173, 255},
 		.style_preview_background = {85, 91, 101},
