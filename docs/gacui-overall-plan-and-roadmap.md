@@ -69,6 +69,7 @@
 | 编号 / 专题 | 功能项 | 当前决定与边界说明 | 参考文档 |
 | :--- | :--- | :--- | :--- |
 | **`UI-08` / `PREF-07`** | **自动更新检查器（Update Checker）** | **用户明确推后（2026-10-26）**。`app/updates` 与启动自动检查预览保持只读/未接入；待后续明确可信更新源、版本比较契约、HTTPS 传输边界与用户授权策略后再启动。 | [更新检查器决策材料](gacui-update-checker-decision.md) |
+| **`UI-10`** | **多文档窗口（`app/new_window`）** | **用户明确推后**。有需求时作为独立功能立项，届时确定工作区所有权、单窗口关闭和应用退出策略。 | [新建窗口设计记录](gacui-new-window-decision.md) |
 | **`LUA-04`** | **Plugin Bridge / .NET 插件桥接** | **用户明确推后（2026-10-26）**。底层无宿主 ABI/loader 已存在，但 Gac 宏绑定、文档适配器与声明式 UI 暂不立项，不单删 CMake 守卫。 | [Plugin Bridge 调查](investigations/gac-2026-10-26-baseline-9a7c4b4/D-lua04-plugin-bridge.md) |
 | **`EDIT-13` (`GAC-EDITOR-MARKER-001`)** | **当前行特殊字符标记与错误提示** | **用户明确搁置（2026-10-25，不改上游 SDK）**。stock GacUI 按 shaping cluster 提供 caret 几何，无法在原文无损前提下为密集零宽序列提供独立可命中且不遮挡正文的标记。 | [技术限制](../.github/Memories/open-issues.md)、[SDK 已知问题](gacui-sdk-known-issues.md) |
 | **`EDIT-14`** | **正文自动补全** | **待独立设计**。同正文 Unicode 选区移动与复制已有验收记录。 | [正文编辑范围](gacui-editor-text-drag.md) |
@@ -90,8 +91,7 @@ flowchart TD
         A3["Color Alpha 持久化契约"]
     end
 
-    subgraph P2["第二阶段：需前置架构/产品决策的中型特性（按需择一立项）"]
-        B1["UI-10 多窗口/多文档生命周期 (app/new_window)"]
+    subgraph P2["第二阶段：需前置架构/产品决策的中型特性（按需立项）"]
         B2["LUA-03 内置 Lua Workspace 源码编辑与 LuaLS 生命周期"]
     end
 
@@ -119,14 +119,7 @@ flowchart TD
 
 ### 第二阶段：需前置架构/产品决策的中型特性（按需单独立项）
 
-下面两个功能块各自需要先明确所有权和生命周期。
-
-1. **`UI-10` 多文档窗口 / `app/new_window`（需先拍板生命周期策略）**
-   - **前置决策**（详见 [`docs/gacui-new-window-decision.md`](gacui-new-window-decision.md)）：
-     - 确认采用**同进程独立工作区（推荐，对齐 wx `NewProjectContext`）**而非多进程启动；
-     - 解决 Windows 下 `GuiApplication::Run(firstWindow)` 绑定首个主窗口 `HWND`、关闭首窗口即触发 `WM_QUIT` 的框架边界，设计应用级消息泵与窗口集合拥有者；
-     - 明确单窗口 `Close` 与全局 `Exit` 的取消策略（顺序关闭 vs 预检）、最后活动窗口几何/最大化写回策略。
-2. **`LUA-03` 内置 Lua Workspace 源码编辑与 LuaLS 集成（需先定义文档/进程所有权）**
+1. **`LUA-03` 内置 Lua Workspace 源码编辑与 LuaLS 集成（需先定义文档/进程所有权）**
    - **现状**：共享 `LuaLanguageServer` / `LuaLanguageServerProcess` 与 `LuaWorkspaceDocument` 已在核心中存在，但 GacUI 尚无源码编辑器窗口消费者，Preferences 中 5 项 Lua Workspace/LuaLS 选项保持只读（见 [`docs/gacui-service-preferences.md`](gacui-service-preferences.md#lua-workspace-not-implemented)）。
    - **推进路径**：若决定在 GacUI 提供内置脚本工作区，需先定义源码文档生命周期、dirty/关闭守卫、编辑器字体/换行绑定，以及 LuaLS 进程的启动/重连/错误呈现与随宿主退出的确定性回收，再解锁 `preview183..187` 首选项控件。
 

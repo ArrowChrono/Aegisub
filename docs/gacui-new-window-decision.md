@@ -1,5 +1,7 @@
 # UI-10: New Window ownership decision material
 
+UI-10 is deferred as a future feature. [GacUI roadmap](gacui-overall-plan-and-roadmap.md)
+
 Source baseline: `85e7208ca` (2026-10-25). This is source-only investigation and
 a recommendation, not a second-window implementation or GUI/native acceptance.
 The current single-workspace workflow is intentional, not classified as a bug.
@@ -175,4 +177,4 @@ remains responsive; then Save/Close it and continue the survivor. Cover explicit
 Exit cancellation and final successful Exit, last-window shutdown, shared option
 persistence and next-start language. Bind fresh Controls/native identities and
 normal process/worker receipts. Current single-window acceptance cannot stand in
-for those results. UI-10 remains an ownership decision and missing command.
+for those results.
