@@ -286,14 +286,20 @@ function Run-Discord {
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and $s.fields.discordApplicationName -ceq 'Restore pending'}
     Discord-Config $true '123456789012345679' 'Second client Ω😀' '' $scope
     $restoreClears=(Discord-PeerState).clears
-    $restoreScope=Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json')))
+    $restoreScope=Without-LiveOptions ([IO.File]::ReadAllText((Join-Path $outputPath 'profile/user/config.json'))) -EditorPalette
     Click 'restore';$null=Wait-State {param($s) $s.confirm};Click 'confirmYes'
     $s=Wait-State {param($s) !$s.confirm -and $s.open -and !$s.fields.apply_enabled -and !$s.fields.discordEnabled}
     $restoredPeer=Discord-WaitPeer {param($p) $p.clears -gt $restoreClears -and !$p.last.args.activity}
     $s=Wait-State {param($s) $s.options.discord.status -ceq 'Disconnected'}
     Discord-Evidence 'DiscordRestorePublishesNewClearAndDisconnectedStatus' $restoredPeer
     $raw=Disk-Defaults
-    if((Without-LiveOptions $raw) -cne $restoreScope -or (Discord-Document $s) -cne $draft) {throw 'Restore changed unrelated config or complex draft.'}
+    $restoredScope=Without-LiveOptions $raw -EditorPalette
+    if($restoredScope -cne $restoreScope) {
+        Preferences-ConfigDiff $restoreScope $restoredScope | ConvertTo-Json -Depth 40 |
+            Set-Content -LiteralPath (Join-Path $outputPath 'DiscordRestoreConfigScopeFailureDiff.json') -Encoding utf8NoBOM
+        throw 'Restore changed configuration outside the editable Preferences scope.'
+    }
+    if((Discord-Document $s) -cne $draft) {throw 'Restore changed the document or pending editor draft.'}
     $s=Discord-Capture 'DiscordPageRestoredDefaults' $s
     Click 'cancel';$s=Wait-State {param($s) !$s.open};$s=Discord-Page
     if($s.fields.discordApplicationId -cne '1546931732245123245' -or $s.fields.discordApplicationName -cne 'Aegisub' -or $s.fields.discordLargeImageKey -cne 'aegisub') {throw 'Immediate Restore defaults did not survive Cancel/reopen.'}
