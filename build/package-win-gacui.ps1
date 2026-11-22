@@ -55,6 +55,44 @@ if ($buildSettings.ContainsKey('CMAKE_CONFIGURATION_TYPES')) {
     throw "The build directory was configured for $($buildSettings['CMAKE_BUILD_TYPE']), expected $Configuration."
 }
 
+$compilerPath = $buildSettings['CMAKE_CXX_COMPILER']
+if ($buildSettings['CMAKE_GENERATOR'] -like 'Visual Studio *' -or [string]::IsNullOrWhiteSpace($compilerPath)) {
+    # Visual Studio records the compiler selected by MSBuild in its generated platform information.
+    $cmakeFiles = Join-Path $build 'CMakeFiles'
+    $cacheVersion = $buildSettings['CMAKE_CACHE_MAJOR_VERSION', 'CMAKE_CACHE_MINOR_VERSION', 'CMAKE_CACHE_PATCH_VERSION'] -join '.'
+    $compilerRecords = @(Get-ChildItem -LiteralPath $cmakeFiles -Directory -Filter "$cacheVersion*" |
+        Where-Object { $_.Name -eq $cacheVersion -or $_.Name -like "$cacheVersion-*" } |
+        ForEach-Object { "CMakeFiles/$($_.Name)/CMakeCXXCompiler.cmake" } |
+        Where-Object { Test-Path -LiteralPath (Join-Path $build $_) -PathType Leaf })
+    $generationInputs = Join-Path $cmakeFiles 'generate.stamp.depend'
+    if (Test-Path -LiteralPath $generationInputs -PathType Leaf) {
+        # The generation stamp identifies the active record, including version suffixes such as -msvc1.
+        $configuredBuild = $buildSettings['CMAKE_CACHEFILE_DIR'] ?? $build
+        $dependencies = Get-Content -LiteralPath $generationInputs
+        $compilerRecords = @($compilerRecords | Where-Object {
+            $dependencies -contains [IO.Path]::Combine($configuredBuild, $_).Replace('\', '/')
+        })
+    }
+    if ($compilerRecords.Count -ne 1) {
+        throw "Cannot identify the C++ compiler record for CMake $cacheVersion in $cmakeFiles. Reconfigure and rebuild the release build."
+    }
+    $entry = Select-String -LiteralPath (Join-Path $build $compilerRecords[0]) -CaseSensitive -List `
+        -Pattern '^set\(CMAKE_CXX_COMPILER "([^"]+)"\)$'
+    $compilerPath = if ($entry) { $entry.Matches[0].Groups[1].Value }
+}
+if ([string]::IsNullOrWhiteSpace($compilerPath) -or -not [IO.Path]::IsPathFullyQualified($compilerPath) -or
+    -not (Test-Path -LiteralPath $compilerPath -PathType Leaf)) {
+    throw 'Cannot locate the C++ compiler recorded by CMake. Reconfigure and rebuild the release build with MSVC.'
+}
+$msvc = [Diagnostics.FileVersionInfo]::GetVersionInfo($compilerPath)
+if ($msvc.OriginalFilename -ne 'CL.EXE') {
+    throw 'The GacUI portable package requires an MSVC release build.'
+}
+$dumpbin = Join-Path (Split-Path -LiteralPath $compilerPath) 'dumpbin.exe'
+if (-not (Test-Path -LiteralPath $dumpbin -PathType Leaf)) {
+    throw "Cannot locate dumpbin.exe beside the CMake C++ compiler at $compilerPath."
+}
+
 $crtDir = @(Get-ChildItem -LiteralPath (Join-Path $redist 'x64') -Directory -Filter 'Microsoft.VC*.CRT')
 if ($crtDir.Count -ne 1) {
     throw 'Point VcRedistDirectory to the Visual Studio redist directory containing one x64 Microsoft.VC*.CRT directory.'
@@ -62,10 +100,6 @@ if ($crtDir.Count -ne 1) {
 $crtDlls = @(Get-ChildItem -LiteralPath $crtDir[0].FullName -File -Filter '*.dll')
 if (!$crtDlls.Count) {
     throw 'The x64 Microsoft.VC CRT directory contains no DLLs.'
-}
-$msvc = [Diagnostics.FileVersionInfo]::GetVersionInfo($buildSettings['CMAKE_CXX_COMPILER'])
-if ($msvc.OriginalFilename -ne 'CL.EXE') {
-    throw 'The GacUI portable package requires an MSVC release build.'
 }
 foreach ($dll in $crtDlls) {
     $signature = Get-AuthenticodeSignature -LiteralPath $dll.FullName
@@ -120,7 +154,6 @@ foreach ($port in $ports) {
 }
 
 # Check both PE imports and the dependencies of the providers loaded at runtime.
-$dumpbin = Join-Path (Split-Path $buildSettings['CMAKE_CXX_COMPILER']) 'dumpbin.exe'
 & $buildSettings['CMAKE_COMMAND'] "-DPAYLOAD=$payload" "-DCMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND=$dumpbin" `
     -P (Join-Path $repoRoot 'cmake/CheckGacuiPortableImports.cmake')
 if ($LASTEXITCODE -ne 0) { throw 'The GacUI portable payload failed the DLL import check.' }
