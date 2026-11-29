@@ -1,17 +1,23 @@
 # GacUI SDK known issues
 
-Current dependency: **1.5.2.0**. The
-[current upgrade assessment](gacui-1.5.2.0-upgrade.md) records its source review
-and non-GUI verification. The sections below retain their original 1.5.0.0
+Current dependency: **1.5.2.1**. The
+[current upgrade assessment](gacui-1.5.2.1-upgrade.md) records its source review
+and bounded native regression verification. Item 7 of issue #119 now cancels
+both pending open and lifetime-close delays in the stock host destructor;
+the paired old/new reproduction and remaining local boundaries are recorded
+there. The sections below retain their original 1.5.0.0
 investigation context; the [1.5.1.2 measured issue matrix](gacui-1.5.1.2-upgrade.md#issue-119-shipped-behavior-and-local-adaptations)
 remains historical evidence. Its upstream item 8 fix, partial item 11 fix and
 local native-popup retirement adaptation are retained. The new picker
 `FileOperationsChanged` subscription is also retired locally.
 
-The 1.5.2.0 UIA dispatcher still interprets both queue-drain payloads without
+The 1.5.2.1 UIA dispatcher still interprets both queue-drain payloads without
 checking their message types, and the Direct2D background merger still lacks
 a horizontal-adjacency check. Neither is repaired by this release. Tooltip
-shrink also remains unresolved; no new GUI reproduction or acceptance is claimed.
+shrink also remains unresolved. The 1.5.2.1 stock refit probe still fails, and
+stock native-tooltip retirement/reuse still crashes in `CloseOwnedPopups`;
+the local retirement adaptation is not removed. Historical sections below
+are not rewritten as new-release acceptance.
 
 ## UI Automation shutdown misinterprets WM_QUIT
 

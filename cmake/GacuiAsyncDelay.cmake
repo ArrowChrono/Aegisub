@@ -1,6 +1,6 @@
 include_guard(GLOBAL)
 
-# Release 1.5.2.0 snapshots and removes due delays before invoking ordinary
+# Release 1.5.2.1 snapshots and removes due delays before invoking ordinary
 # callbacks. A callback entering the framework's own ShowModal/RunOneCycle loop
 # then strands those delays on its outer stack. Claim each delay immediately
 # before dispatch instead, just as the pinned runtime already does for tasks.
@@ -30,7 +30,7 @@ function(aegisub_prepare_gacui_windows source output)
     file(READ "${source}" _gacui_patched)
     string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
     string(SHA256 source_sha256 "${_gacui_patched}")
-    if(NOT source_sha256 STREQUAL "7dde8c85c2f1ce4c2fe804ae9c066ed840e9cc85f354daed56cb8e3d549fd87a")
+    if(NOT source_sha256 STREQUAL "7960cae2da1b303f95d4409ce54db0d0fe881264ee3b02fce868ec29c74ce8da")
         message(FATAL_ERROR
             "The pinned GacUI Windows source fingerprint changed; review the Windows adaptations before updating the runtime")
     endif()
@@ -283,7 +283,7 @@ function(aegisub_prepare_gacui_async_delay source output)
     # Git checkout line-ending policy must not change the pinned fingerprint.
     string(REPLACE "\r\n" "\n" _gacui_patched "${_gacui_patched}")
     string(SHA256 source_sha256 "${_gacui_patched}")
-    if(NOT source_sha256 STREQUAL "dc458f7f7ce698fa1566b31dab1d9e0d57e3b35678fc4067f6ddb2ed3e8105f9")
+    if(NOT source_sha256 STREQUAL "41bb7f62e0bcb573a7f58b4529af7a00a10a24373fec65f6255011e1ea8a3b28")
         message(FATAL_ERROR
             "The pinned GacUI source fingerprint changed; review GacuiAsyncDelay.cmake before updating the runtime")
     endif()
@@ -358,85 +358,15 @@ function(aegisub_prepare_gacui_async_delay source output)
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
 
-    # Tooltip delays borrow a host/control, but the pinned runtime neither
-    # cancels them on destruction nor retains its mouse-leave close delay.
-    # Preserve the framework's own disposal flags for independently removed
-    # controls and retire all host-owned timers before releasing its tree.
+    # Release 1.5.2.1 owns host-destructor cancellation and borrowed-control
+    # disposal checks, including mouse-leave close and tooltip-content teardown.
+    # Keep the mouse-leave handle owned by the host so it remains cancelable,
+    # rather than merely making the callback safe after destruction.
     set(before [=[
-							GetApplication()->DelayExecuteInMainThread([=]()
-							{
-								currentOwner->CloseTooltip();
-							}, TooltipDelayCloseTime);
+							DelayCloseTooltip(currentOwner, GetApplication()->sharedTooltipControl, TooltipDelayCloseTime);
 ]=])
     set(after [=[
-							auto flag = currentOwner->GetDisposedFlag();
-							tooltipCloseDelay = GetApplication()->DelayExecuteInMainThread([currentOwner, flag]()
-							{
-								if (!flag->IsDisposed()) currentOwner->CloseTooltip();
-							}, TooltipDelayCloseTime);
-]=])
-    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
-
-    set(before [=[
-						tooltipOpenDelay = GetApplication()->DelayExecuteInMainThread([this]()
-						{
-							GuiControl* owner = GetTooltipOwner(tooltipLocation);
-							if (owner)
-							{
-								Point offset = owner->GetBoundsComposition()->GetGlobalBounds().LeftTop();
-								Point p(tooltipLocation.x - offset.x, tooltipLocation.y - offset.y + 24);
-								owner->DisplayTooltip(p);
-								tooltipOpenDelay = 0;
-
-								tooltipCloseDelay = GetApplication()->DelayExecuteInMainThread([this, owner]()
-								{
-									owner->CloseTooltip();
-								}, TooltipDelayLifeTime);
-							}
-						}, TooltipDelayOpenTime);
-]=])
-    set(after [=[
-						tooltipOpenDelay = GetApplication()->DelayExecuteInMainThread([this, flag = GetDisposedFlag()]()
-						{
-							if (flag->IsDisposed()) return;
-							tooltipOpenDelay = 0;
-							GuiControl* owner = GetTooltipOwner(tooltipLocation);
-							if (owner)
-							{
-								auto ownerFlag = owner->GetDisposedFlag();
-								Point offset = owner->GetBoundsComposition()->GetGlobalBounds().LeftTop();
-								Point p(tooltipLocation.x - offset.x, tooltipLocation.y - offset.y + 24);
-								owner->DisplayTooltip(p);
-								if (flag->IsDisposed() || ownerFlag->IsDisposed()) return;
-
-								tooltipCloseDelay = GetApplication()->DelayExecuteInMainThread([owner, ownerFlag]()
-								{
-									if (!ownerFlag->IsDisposed()) owner->CloseTooltip();
-								}, TooltipDelayLifeTime);
-							}
-						}, TooltipDelayOpenTime);
-]=])
-    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
-
-    set(before [=[
-			GuiControlHost::~GuiControlHost()
-			{
-				FinalizeInstanceRecursively(this);
-]=])
-    set(after [=[
-			GuiControlHost::~GuiControlHost()
-			{
-				if (tooltipOpenDelay)
-				{
-					tooltipOpenDelay->Cancel();
-					tooltipOpenDelay = 0;
-				}
-				if (tooltipCloseDelay)
-				{
-					tooltipCloseDelay->Cancel();
-					tooltipCloseDelay = 0;
-				}
-				FinalizeInstanceRecursively(this);
+							tooltipCloseDelay = DelayCloseTooltip(currentOwner, GetApplication()->sharedTooltipControl, TooltipDelayCloseTime);
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
@@ -511,21 +441,6 @@ function(aegisub_prepare_gacui_async_delay source output)
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
-    set(before [=[
-			GuiTooltip::~GuiTooltip()
-			{
-				GetCurrentController()->CallbackService()->UninstallListener(this);
-]=])
-    set(after [=[
-			GuiTooltip::~GuiTooltip()
-			{
-				// The originating control owns this content even when another
-				// window replaces the application's shared native tooltip.
-				SetTemporaryContentControl(nullptr);
-				GetCurrentController()->CallbackService()->UninstallListener(this);
-]=])
-    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
-
     # The shared popup is reused by every tooltip of a window, but a window only
     # ever grows: the render pass keeps max(current bounds, content minimum).
     # Re-applying the current size therefore leaves a longer help text's box
@@ -549,17 +464,13 @@ function(aegisub_prepare_gacui_async_delay source output)
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
     set(before [=[
-				if (sharedTooltipOwnerWindow != ownerWindow)
-				{
-					delete sharedTooltipControl;
+				if (sharedTooltipControl && sharedTooltipOwnerWindow != ownerWindow)
 ]=])
     set(after [=[
 				// UnregisterWindow invalidates the owner-specific template cache.
 				// The same live owner also needs a new tooltip after native destruction.
-				if (sharedTooltipOwnerWindow != ownerWindow ||
-					(sharedTooltipControl && !sharedTooltipControl->GetNativeWindow()))
-				{
-					delete sharedTooltipControl;
+				if (sharedTooltipControl &&
+					(sharedTooltipOwnerWindow != ownerWindow || !sharedTooltipControl->GetNativeWindow()))
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 

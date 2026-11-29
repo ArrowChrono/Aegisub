@@ -4,7 +4,7 @@ if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "The experimental GacUI host currently requires Windows and an MSVC-compatible toolchain")
 endif()
 
-# The submodule pins Release 1.5.2.0. Wrap only its Lite runtime, rather than
+# The submodule pins Release 1.5.2.1. Wrap only its Lite runtime, rather than
 # importing the upstream INTERFACE source targets and unit-test components.
 set(_gacui_source "${PROJECT_SOURCE_DIR}/vendor/gacui")
 if(NOT EXISTS "${_gacui_source}/Import/GacUI.cpp")
@@ -14,7 +14,7 @@ endif()
 
 # Windows/DarkSkin subset of Tutorial/Lib/GacUILite/GacUILite.vcxproj.
 # A project-owned entry keeps Debug builds from starting the upstream launcher's
-# unauthenticated HTTP service: https://github.com/vczh-libraries/Release/releases/tag/1.5.2.0
+# unauthenticated HTTP service: https://github.com/vczh-libraries/Release/releases/tag/1.5.2.1
 set(_gacui_import "${_gacui_source}/Import")
 include("${CMAKE_CURRENT_LIST_DIR}/GacuiAsyncDelay.cmake")
 set(_gacui_runtime_source "${PROJECT_BINARY_DIR}/gacui-patched/GacUI.cpp")
@@ -24,7 +24,7 @@ aegisub_prepare_gacui_async_delay("${_gacui_import}/GacUI.cpp" "${_gacui_runtime
 aegisub_prepare_gacui_windows("${_gacui_import}/GacUI.Windows.cpp" "${_gacui_windows_source}")
 aegisub_prepare_gacui_windows_paths("${_gacui_import}/VlppOS.Windows.cpp" "${_gacui_windows_paths_source}")
 # The released UIA provider relies on SDK min/max macros despite our global
-# NOMINMAX: https://github.com/vczh-libraries/Release/releases/tag/1.5.2.0
+# NOMINMAX: https://github.com/vczh-libraries/Release/releases/tag/1.5.2.1
 set_source_files_properties("${_gacui_windows_source}" PROPERTIES
     COMPILE_OPTIONS /UNOMINMAX)
 add_library(aegisub_gacui_runtime STATIC

@@ -22,15 +22,17 @@ not the shared core or Presentation interfaces.
 
 ## Pinned dependency
 
-The current runtime uses the official `vczh-libraries/Release` **1.5.2.0** release:
+The current runtime uses the official `vczh-libraries/Release` **1.5.2.1** release:
 
-- Commit: `5216547295da106812809b3820039663bf0658ee`
-- Upstream: <https://github.com/vczh-libraries/Release/tree/5216547295da106812809b3820039663bf0658ee>
+- Commit: `95c674217fcf9767a96d522558ab86a61eae7ccf`
+- Upstream: <https://github.com/vczh-libraries/Release/tree/95c674217fcf9767a96d522558ab86a61eae7ccf>
 
 `vendor/gacui` is a Git submodule pinned to that commit. `cmake/Gacui.cmake`
-wraps the official Lite source set as `aegisub_gacui_runtime`. It does not build upstream tests,
-GacGen, or the Workflow compiler, and does not edit generated third-party code.
-Third-party warnings and clang-tidy are kept separate from application code.
+wraps the official Lite source set as `aegisub_gacui_runtime`. A separate
+`aegisub_gacgen` target compiles matching XML resources. Upstream tests are not
+built, and generated vendor sources are not edited in place; fingerprint-guarded
+[build-local adaptations](gacui-release-upgrade.md) remain explicit. Third-party
+warnings and clang-tidy are kept separate from application code.
 Initialize the subproject explicitly before enabling the host:
 
 ```powershell
@@ -45,9 +47,12 @@ than embedding a historical license. The [license text reviewed for this probe](
 states **Apache 2.0 with extra restrictions**, not plain Apache 2.0. In particular,
 source redistribution must include those restrictions, and modifying GacUI or
 implementing a native controller has an additional grant-back condition. Sample
-images are not covered by the same permission. This probe uses unmodified source
-and the code-only skin, no sample images, and adds no GacUI installation/package
-rules. Review applicable terms before distributing or modifying the framework.
+images are not covered by the same permission. The original probe used
+unmodified source and the code-only skin, without sample images or
+installation/package rules.
+The current host's build-local adaptations and
+[portable packaging](gacui-windows-portable.md) require their own source and
+license review before distribution.
 
 ## Build configurations
 

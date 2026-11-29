@@ -10,7 +10,7 @@ function(aegisub_prepare_gacui_compiler source output)
     file(READ "${source}" compiler)
     string(REPLACE "\r\n" "\n" compiler "${compiler}")
     string(SHA256 source_sha256 "${compiler}")
-    if(NOT source_sha256 STREQUAL "5c77aaba0f8c798bdb3aa582c27c83245478d29ac4d7d3c75b46aeefec5a8b7b")
+    if(NOT source_sha256 STREQUAL "73640378ba563af6acac57878caf8c4d8f3a133c75dca0798251b2248f33f110")
         message(FATAL_ERROR
             "The pinned GacUI compiler fingerprint changed; review the diagnostic mapping adaptation")
     endif()

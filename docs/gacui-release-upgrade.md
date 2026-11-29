@@ -2,16 +2,16 @@
 
 ## Current dependency and source identity
 
-The experimental Windows host pins **GacUI Release 1.5.2.0**, not upstream
+The experimental Windows host pins **GacUI Release 1.5.2.1**, not upstream
 `master`. The `vendor/gacui` gitlink and submodule checkout identify
-`5216547295da106812809b3820039663bf0658ee`. This was the latest official
-non-prerelease release when checked on 2026-11-17. The
-[dated upgrade assessment](gacui-1.5.2.0-upgrade.md) owns the source comparison,
+`95c674217fcf9767a96d522558ab86a61eae7ccf`. The official non-prerelease
+release was published on 2026-11-27 and checked on 2026-11-29. The
+[dated upgrade assessment](gacui-1.5.2.1-upgrade.md) owns the source comparison,
 compatibility checks and remaining limitations; this page describes the current
 build baseline.
 
-- [Official release](https://github.com/vczh-libraries/Release/releases/tag/1.5.2.0)
-- [Pinned source](https://github.com/vczh-libraries/Release/tree/5216547295da106812809b3820039663bf0658ee)
+- [Official release](https://github.com/vczh-libraries/Release/releases/tag/1.5.2.1)
+- [Pinned source](https://github.com/vczh-libraries/Release/tree/95c674217fcf9767a96d522558ab86a61eae7ccf)
 - [Runtime target and source selection](../cmake/Gacui.cmake)
 - [Runtime fingerprint guards and exact-once substitutions](../cmake/GacuiAsyncDelay.cmake)
 - [Compiler diagnostic-map preparation](../cmake/GacuiCompiler.cmake)
@@ -23,10 +23,10 @@ the BOM, or a raw CRLF file hash, is not the same identity.
 
 | Import source | LF-normalized SHA-256, BOM retained | Preparation helper | Build-directory output |
 | --- | --- | --- | --- |
-| `GacUI.cpp` | `dc458f7f7ce698fa1566b31dab1d9e0d57e3b35678fc4067f6ddb2ed3e8105f9` | `aegisub_prepare_gacui_async_delay` | `gacui-patched/GacUI.cpp` |
-| `GacUI.Windows.cpp` | `7dde8c85c2f1ce4c2fe804ae9c066ed840e9cc85f354daed56cb8e3d549fd87a` | `aegisub_prepare_gacui_windows` | `gacui-patched/GacUI.Windows.cpp` |
+| `GacUI.cpp` | `41bb7f62e0bcb573a7f58b4529af7a00a10a24373fec65f6255011e1ea8a3b28` | `aegisub_prepare_gacui_async_delay` | `gacui-patched/GacUI.cpp` |
+| `GacUI.Windows.cpp` | `7960cae2da1b303f95d4409ce54db0d0fe881264ee3b02fce868ec29c74ce8da` | `aegisub_prepare_gacui_windows` | `gacui-patched/GacUI.Windows.cpp` |
 | `VlppOS.Windows.cpp` | `22c3826fa4a09bee10827ac5195f0a347f60a53f106f8b9c80c7ece95383a56d` | `aegisub_prepare_gacui_windows_paths` | `gacui-patched/VlppOS.Windows.cpp` |
-| `GacUICompiler.cpp` | `5c77aaba0f8c798bdb3aa582c27c83245478d29ac4d7d3c75b46aeefec5a8b7b` | `aegisub_prepare_gacui_compiler` | `gacui-patched/GacUICompiler.cpp` |
+| `GacUICompiler.cpp` | `73640378ba563af6acac57878caf8c4d8f3a133c75dca0798251b2248f33f110` | `aegisub_prepare_gacui_compiler` | `gacui-patched/GacUICompiler.cpp` |
 
 Compare each source only with its corresponding guard. The helper rejects a
 changed fingerprint or a substitution that does not match exactly once; do not
@@ -41,7 +41,7 @@ does not mean every related upstream issue is fixed.
 | Owning source | Retained adaptation and boundary |
 | --- | --- |
 | `GacUI.cpp` | Claim due delays immediately before dispatch, so nested modal loops can execute pending delays rather than strand them on an outer callback stack. |
-| `GacUI.cpp` | Cancel host/window tooltip delays and guard borrowed controls with disposal flags; detach temporary tooltip content before its owner disappears. Recreate a cached tooltip after native retirement, even when a replacement owner reuses the C++ address. |
+| `GacUI.cpp` | Cancel tooltip delays before `GuiWindow` starts native teardown, earlier than the upstream base-host destructor. Recreate a cached tooltip after native retirement, including a still-live owner; retain the upstream reset and reentrancy checks. Host-destructor cancellation, borrowed-control guards and tooltip-destructor content detach now come from 1.5.2.1, not local substitutions. |
 | `GacUI.cpp` | Retire popup registration and placement/owner state when its native window disappears. This adapts the 1.5.1.2 native-popup retirement regression at its owning transition, rather than skipping stale entries during later teardown. |
 | `GacUI.cpp` | Request tooltip size from its content minimum. The retained refit adaptation does **not** close the measured long-to-short shrink failure. |
 | `GacUI.cpp` | Clear the combo-owned selection as well as the contained list, and preserve an unmatched text draft when Return has no highlighted item. |
@@ -52,9 +52,12 @@ does not mean every related upstream issue is fixed.
 | `GacUI.Windows.cpp` | Retry hardware D3D11 creation once with a temporary current WGL context after `E_OUTOFMEMORY`. This addresses the initialization order observed on AMD vGPU. The interop adapter checks still apply. |
 | `VlppOS.Windows.cpp` | Size current-directory, full-path, short-name and long-name buffers from native API results instead of a fixed MAX_PATH buffer. This does not promise universal Windows filesystem or asynchronous-error recovery. |
 
-The two old tooltip-content detach substitutions are no longer duplicated:
-1.5.1.2 provides those transitions upstream. The application still needs the
-separate delay, popup-retirement and cache-recreation adaptations above.
+The two content-detach transitions supplied in 1.5.1.2 remain upstream.
+Release 1.5.2.1 supplies the mouse-leave and open/lifetime callback guards,
+base-host cancellation and tooltip-destructor content detach. Their copied
+bodies are removed; the mouse-leave adaptation retains only assignment of the
+returned delay handle so the host can cancel it. The separate early-window
+cancellation, popup-retirement and cache-recreation adaptations remain.
 The [Issue 119 matrix](gacui-1.5.1.2-upgrade.md#issue-119-shipped-behavior-and-local-adaptations)
 distinguishes stock behavior, retained adaptations and measured outcomes.
 
@@ -100,16 +103,18 @@ measured hotspot, preserved failures and bounded verification.
 
 ## Verification and release boundary
 
-The [1.5.2.0 verification record](gacui-1.5.2.0-upgrade.md#verification-and-evidence)
-separates build-local preparation, runtime/entry/resource compilation and full
-C++ unit tests from GUI acceptance. The new host configuration retains FFMS2
-and Skia audio; its existing build directories and configurations are preserved.
-No GUI run is authorized for this upgrade: the combined budget remains exhausted.
+The [1.5.2.1 verification record](gacui-1.5.2.1-upgrade.md#verification-and-evidence)
+separates build-local preparation, runtime/entry/resource compilation, shared
+C++ unit tests and native SDK regressions. The new host configuration retains
+FFMS2 and Skia audio; existing build directories and configurations are preserved.
+The 2026-11-29 request authorizes a new bounded SDK regression run, including
+stock-versus-adapted tooltip lifecycle checks. It does not reopen deferred
+different-DPI migration or imply general GUI acceptance.
 
 The [1.5.1.2 upgrade experiments](gacui-1.5.1.2-upgrade.md#validation-and-retained-limits)
 and [later consumer evidence](gacui-1.5.1.2-upgrade.md#subsequent-consumer-evidence)
 remain historical, revision-bound records. Their successful media/editor/save/restart
-composition and runtime/PDB identities do not establish 1.5.2.0 runtime acceptance.
+composition and runtime/PDB identities do not establish 1.5.2.1 runtime acceptance.
 
 The remaining release obligations are distinct from those accepted workflows:
 
@@ -127,6 +132,10 @@ See [release obligations](gacui-migration-ledger.md#acceptance-and-release-oblig
 and [SDK known issues](gacui-sdk-known-issues.md) for their separate ownership.
 
 ## Historical baselines
+
+Release **1.5.2.0**, published on **2026-11-16 at 22:38:28 UTC**, was pinned to
+`5216547295da106812809b3820039663bf0658ee`. Its
+[upgrade record](gacui-1.5.2.0-upgrade.md) remains separate from this release.
 
 Release **1.5.1.2**, published on **2026-11-09 at 02:00 UTC**, was pinned to
 `b5a92dce2df6052bea0875776b4d90d3f318245f` by application commit
