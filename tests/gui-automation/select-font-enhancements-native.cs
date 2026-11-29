@@ -454,6 +454,17 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
         History("Redo set font", "Quick family sample");
         ExpectDocument("Redo restores the confirmed quick selection", (4, combined));
 
+        phase = "quick-vertical-history-setup";
+        // Put YaHei second so skipping the history write on vertical confirmation is observable.
+        SetRange("Quick family sample", 4, 4);
+        OpenFont();
+        ClickQuickItem(CustomFace);
+        ExpectFontAfterCallbacks(CustomFace, vertical: false);
+        CloseDialog("OK");
+        History("Undo set font", "Quick family sample");
+        ExpectDocument("Undo restores the horizontal YaHei subtitle", (4, combined));
+        ExpectStoredFonts([CustomFace, Face], ["Tahoma"]);
+
         phase = "quick-vertical-confirm";
         SetRange("Quick family sample", 4, 4);
         OpenFont();
