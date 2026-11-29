@@ -29,7 +29,7 @@ report this shutdown boundary as accepted.
 
 `vendor/gacui` is a Gac-only submodule of
 <https://github.com/vczh-libraries/Release>. The exp branch does not contain it.
-The pinned release is **1.5.0.0**, commit
+The original investigation used **1.5.0.0**, commit
 `1351fc7fba67c467a058023a58abff1d1f4f6a83`. It was imported by the Gac repository
 commit `5aac6279f` (`gacui: Upgrade the Windows host to release 1.5.0.0`).
 
@@ -119,11 +119,19 @@ Do not use a scope-order-only change to claim the dispatcher issue is repaired.
 
 ### Future upstream acceptance
 
+On 2026-11-29, GacUI issue #119 item 12 was open and `1.5.2.1` was the latest
+published SDK. The Windows import at Release `30d99176` and the dispatcher
+source at GacUI `4ceaaec2` each matched the corresponding file in that
+repository's `1.5.2.1` tag. Neither repository had an open pull request. The
+bounded `uia-quit` CDB retest awaits an upstream candidate.[^uia-upstream]
+
+[^uia-upstream]: [GacUI issue #119](https://github.com/vczh-libraries/GacUI/issues/119) · [Release comparison](https://github.com/vczh-libraries/Release/compare/95c674217fcf9767a96d522558ab86a61eae7ccf...30d99176d8bf9706a0d03f7fc739fec4045a6b47) · [GacUI source comparison](https://github.com/vczh-libraries/GacUI/compare/25c0794b70256dc067c40ba4461f6297767fce2d...4ceaaec249ece543049e29a2aea778d0bdf2b030)
+
 Review both queue drains in a newer upstream version. A correct repair must
-identify the message type before interpreting its payload, preserve quit and its
-exit code, and avoid immediately reposting quit inside the same PeekMessage
-loop, which would create an unbounded loop. Dispatcher cleanup must still finish
-and signal its actual pending requests.
+identify the message type before interpreting its payload and preserve quit for
+the owning loop, including the original exit code (37 in `uia-quit`). Reposting
+quit immediately inside the same `PeekMessage` loop would prevent termination.
+Dispatcher cleanup must still finish and signal its actual pending requests.
 
 After upgrading, repeat the actual capture-error teardown and parameter nested
 loop terminal-quit scenarios, require bounded normal termination, and verify
