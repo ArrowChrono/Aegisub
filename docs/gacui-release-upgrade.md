@@ -43,7 +43,7 @@ does not mean every related upstream issue is fixed.
 | `GacUI.cpp` | Claim due delays immediately before dispatch, so nested modal loops can execute pending delays rather than strand them on an outer callback stack. |
 | `GacUI.cpp` | Cancel tooltip delays before `GuiWindow` starts native teardown, earlier than the upstream base-host destructor. Recreate a cached tooltip after native retirement, including a still-live owner; retain the upstream reset and reentrancy checks. Host-destructor cancellation, borrowed-control guards and tooltip-destructor content detach now come from 1.5.2.1, not local substitutions. |
 | `GacUI.cpp` | Retire popup registration and placement/owner state when its native window disappears. This adapts the 1.5.1.2 native-popup retirement regression at its owning transition, rather than skipping stale entries during later teardown. |
-| `GacUI.cpp` | Request tooltip size from its content minimum. The retained refit adaptation does **not** close the measured long-to-short shrink failure. |
+| `GacUI.cpp` | Measure the window composition during synchronous host layout. Fit a visible tooltip to the complete root minimum and compare the client extents in device pixels. |
 | `GacUI.cpp` | Clear the combo-owned selection as well as the contained list, and preserve an unmatched text draft when Return has no highlighted item. |
 | `GacUI.cpp` | Compose selected picker paths with Windows filesystem semantics and detach all three picker view-model subscriptions with the owning component: `SelectedFolderChanged`, new `FileOperationsChanged`, and `IsLoadingFilesChanged`. Upstream canonical absolute-path support does not replace the stronger rooted/normalized-path handling. |
 | `GacUI.cpp` | Give registered Alt shortcuts application priority before mnemonic handling, with disposal checks around dispatch. This is not a claim of physical AltGr/OEM-key acceptance. |
@@ -64,9 +64,8 @@ distinguishes stock behavior, retained adaptations and measured outcomes.
 The released Windows UIA implementation uses Windows SDK `min`/`max` macros.
 Only the build-local `GacUI.Windows.cpp` compilation privately undefines the
 project-wide `NOMINMAX` setting; application sources retain their definitions.
-The recorded UI Automation `WM_QUIT` shutdown defect remains unrepaired, and
-tooltip shrink remains unresolved. Neither ordinary normal-exit acceptance nor
-the extent/popup adaptations close those independent boundaries.
+The UI Automation `WM_QUIT` shutdown defect remains open. The tooltip measurements
+and original failure receipts are in the [refit follow-up](gacui-1.5.2.1-upgrade.md#tooltip-refit-follow-up).
 
 ## Native startup boundary
 
@@ -125,8 +124,8 @@ The remaining release obligations are distinct from those accepted workflows:
   environments, accessibility, localization and equivalent-workflow performance
   still require their own acceptance. Genuine different-DPI migration was
   explicitly deferred by the user on 2026-11-17; it is unverified, not passed.
-- UIA terminal-quit and tooltip shrink retain their known limitations. Do not
-  switch the default host or retire wx on the strength of the selected workflows.
+- UIA terminal-quit remains open. The selected workflows cover only part of
+  the acceptance required to switch the default host or retire wx.
 
 See [release obligations](gacui-migration-ledger.md#acceptance-and-release-obligations)
 and [SDK known issues](gacui-sdk-known-issues.md) for their separate ownership.

@@ -765,6 +765,7 @@ try {
         'PASS RuntimeUsesIsolatedProfile',
         'PASS RuntimeRejectsDuplicateInitializationAndRestartsAfterShutdown',
         'PASS OwnedWindowTaskFlushReportsDeadlineAndQueueFailuresAfterDraining',
+        'PASS NativeTooltipRefitsReplacedContentAtFractionalDpi',
         'PASS NativeAsyncNestedDrainsExecuteDueTimersExactlyOnce',
         'PASS NativeAsyncPendingDelaysRespectCancellationRescheduleAndEntrySnapshot',
         'PASS MainQueueDispatchesAndContainsExceptions',

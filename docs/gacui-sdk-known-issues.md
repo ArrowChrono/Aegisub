@@ -13,11 +13,10 @@ local native-popup retirement adaptation are retained. The new picker
 
 The 1.5.2.1 UIA dispatcher still interprets both queue-drain payloads without
 checking their message types, and the Direct2D background merger still lacks
-a horizontal-adjacency check. Neither is repaired by this release. Tooltip
-shrink also remains unresolved. The 1.5.2.1 stock refit probe still fails, and
-stock native-tooltip retirement/reuse still crashes in `CloseOwnedPopups`;
-the local retirement adaptation is not removed. Historical sections below
-are not rewritten as new-release acceptance.
+a horizontal-adjacency check. Stock 1.5.2.1 also retains a long tooltip's width
+after its label shrinks and crashes in `CloseOwnedPopups` on native-tooltip reuse.
+The application retains the retirement adaptation and now passes the unchanged
+shrink reproduction. See the [tooltip refit measurements](gacui-1.5.2.1-upgrade.md#tooltip-refit-follow-up).
 
 ## UI Automation shutdown misinterprets WM_QUIT
 

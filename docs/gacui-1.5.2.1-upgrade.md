@@ -94,12 +94,12 @@ The following separate boundaries are retained:
 
 ## Other issue 119 boundaries
 
-The table reports one stock round and one final-adapted round of each
-unchanged reproduction. Intermediate candidate runs remain separately recorded.
+The first two result columns report one stock round and one adapted round of
+each unchanged reproduction at upgrade time. Intermediate runs remain recorded.
 These are contract results, not a general GUI suite. The default public runner accepts exit 2 as a
 collected unmet contract; its own successful exit is not a passing product test.
 
-| Contract / mode | Stock 1.5.2.1 | Adapted 1.5.2.1 | Disposition |
+| Contract / mode | Stock 1.5.2.1 | Adapted 1.5.2.1 at upgrade | Disposition |
 | --- | --- | --- | --- |
 | Nested due delay, `nested-delay` | Exit 2; order `132` | Exit 0; order `123` | Keep claim-at-dispatch adaptation. |
 | Combo deselection, `combo-clear` | Exit 2; index remains 0 | Exit 0; index -1 | Keep combo-owned selection reset. |
@@ -109,7 +109,7 @@ collected unmet contract; its own successful exit is not a passing product test.
 | Alt conflict, `alt-shortcut` | Exit 2; mnemonic wins | Exit 0; shortcut wins | Keep application priority policy. |
 | Canonical absolute picker path, `picker-absolute` | Exit 0 | Exit 0 | Already supported since 1.5.1.2; not a new fix. Stronger Windows path normalization remains local. |
 | Borrowed placement, `tooltip-detach` | Exit 0 | Exit 0 | Already supplied upstream since 1.5.1.2. |
-| Long-to-short tooltip, `tooltip-refit` | Exit 2; 612 x 21 unchanged | Exit 2; 613 x 22 unchanged | Existing unresolved shrink defect; local refit is not sufficient. |
+| Long-to-short tooltip, `tooltip-refit` | Exit 2 at 612 × 21 | Upgrade build exited 2 at 613 × 22 | After the local layout fix, exit 0. The client shrinks from 613 × 22 to its 22 × 22 minimum. |
 | Retired native tooltip, `tooltip-reuse` | CDB access violation | Exit 0; new live native popup | Keep native-retirement/cache adaptations. |
 
 The UIA `WM_QUIT` queue-drain defect is **not fixed**: both unchecked casts in
@@ -118,6 +118,42 @@ rerun that crash or patch it locally. The Direct2D nonadjacent-same-color
 background merge still lacks a horizontal adjacency check. File-picker event
 subscriptions still require the local owning component to detach all three
 handlers; no new picker post-destruction experiment is claimed here.
+
+### Tooltip refit follow-up
+
+At 120 DPI the unchanged public probe replaces the text of a visible label with
+`i`. Before the fix, the control reported a 22 × 22 logical minimum. CDB showed
+that the timer requested the inner container's 20 × 20, while
+`GuiGraphicsHost::Moving` still enforced the previous window minimum of 767 × 28
+device pixels. `GuiControlHost::ForceCalculateSizeImmediately` had measured the
+control subtree and reapplied the old client size. Its parent window composition,
+which supplies the resize constraint, still held the long label's minimum.
+
+The build-local adaptation starts synchronous host layout at the window
+composition. The tooltip timer uses that root's measured minimum, including the
+template insets, and compares the converted extent with the native client.
+On the same probe the short request and the enforced minimum both measured
+28 × 28 device pixels. The original stock and adapted failure receipts remain in
+`build-dir/artifacts/gacui-1.5.2.1-20261129/{stock-other,adapted-other,adapted-final}/`.
+The paired public runs and CDB traces are in `build-dir/artifacts/tooltip-refit-xs9t/`.
+
+The runtime smoke replaces two label controls in the same visible tooltip twice
+at each DPI. The long and short logical minima are 369 × 55 and 37 × 29.
+The test reads the HWND client rectangle and checks that each axis uses the
+smallest whole device extent that contains its logical minimum.
+
+| DPI sent to the test HWND | Long client, device pixels | Short client, device pixels |
+| --- | --- | --- |
+| 120 (125%) | 462 × 69 | 47 × 37 |
+| 144 (150%) | 554 × 83 | 56 × 44 |
+| 168 (175%) | 646 × 97 | 65 × 51 |
+
+Both passes produced the same sizes at each scale. The host display ran at
+120 DPI. The smoke exercised the other scales through `WM_DPICHANGED` on its own
+popup. Moving between physical monitors remains unverified. The workspace smoke
+also passed its existing wrapped edit-box and toolbar tooltip checks. The two
+smoke reports, the measured rectangles and the tested patch are identified in
+`build-dir/artifacts/tooltip-refit-xs9t/verification.json`.
 
 ## Related upstream improvements
 
@@ -196,7 +232,7 @@ contract; no duplicate application test or weakened assertion is added.
   fails without handle retention and passes with the final one-line assignment.
 - **Executed: detected**: altered source copies fail all four fingerprint guards.
 - **Executed: preserved**: the retained adaptations pass their listed existing
-  regressions, except the explicitly unresolved tooltip-refit contract.
+  regressions other than `tooltip-refit` at upgrade time. The [follow-up](#tooltip-refit-follow-up) records the paired results for that case.
 - **Static only**: theme-refresh/UIA performance, file-picker event lifetime,
   remote caret, rich-text and shelved marker capabilities.
 

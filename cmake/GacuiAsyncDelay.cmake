@@ -441,10 +441,19 @@ function(aegisub_prepare_gacui_async_delay source output)
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
 
-    # The shared popup is reused by every tooltip of a window, but a window only
-    # ever grows: the render pass keeps max(current bounds, content minimum).
-    # Re-applying the current size therefore leaves a longer help text's box
-    # around after a shorter one replaces it, so re-fit to the content instead.
+    # GuiGraphicsHost::Moving clamps native resizes to the window composition's
+    # cached minimum. Synchronous host layout must measure that root too.
+    set(before [=[
+				boundsComposition->ForceCalculateSizeImmediately();
+				SetClientSize(size);
+]=])
+    set(after [=[
+				GetMainComposition()->ForceCalculateSizeImmediately();
+				SetClientSize(size);
+]=])
+    _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")
+
+    # Fit the tooltip to the same measured root, including its template insets.
     set(before [=[
 			void GuiTooltip::GlobalTimer()
 			{
@@ -454,11 +463,10 @@ function(aegisub_prepare_gacui_async_delay source output)
     set(after [=[
 			void GuiTooltip::GlobalTimer()
 			{
-				auto size = containerComposition->GetCachedMinSize();
-				auto const preferred = containerComposition->GetPreferredMinSize();
-				if (size.x < preferred.x) size.x = preferred.x;
-				if (size.y < preferred.y) size.y = preferred.y;
-				if (size != GetClientSize()) SetClientSize(size);
+				auto window = GetNativeWindow();
+				if (!window || !window->IsVisible()) return;
+				auto size = GetMainComposition()->GetCachedMinSize();
+				if (window->GetClientSize() != window->Convert(size)) SetClientSize(size);
 			}
 ]=])
     _aegisub_gacui_replace_once(_gacui_patched "${before}" "${after}")

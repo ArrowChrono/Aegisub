@@ -632,6 +632,60 @@ class RuntimeSmoke {
 		Pass("OwnedWindowTaskFlushReportsDeadlineAndQueueFailuresAfterDraining");
 	}
 
+	void CheckTooltipRefit() {
+		using namespace vl::presentation;
+		using namespace vl::presentation::controls;
+		struct TestTooltip : GuiTooltip {
+			using GuiTooltip::GuiTooltip;
+			using GuiTooltip::GlobalTimer;
+		};
+		GuiLabel long_label(theme::ThemeName::Label);
+		GuiLabel short_label(theme::ThemeName::Label);
+		long_label.SetText(L"WWWWWWWWWWWWWWWWWWWWWWWW");
+		long_label.GetBoundsComposition()->SetPreferredMinSize(Size(0, 53));
+		short_label.SetText(L"i");
+		short_label.GetBoundsComposition()->SetPreferredMinSize(Size(0, 27));
+		TestTooltip popup(theme::ThemeName::Tooltip);
+		popup.SetPreferredContentWidth(35);
+		popup.SetTemporaryContentControl(&long_label);
+		popup.ShowPopup(NativePoint{});
+		auto *native = popup.GetNativeWindow();
+		HWND hwnd = windows::GetWindowsForm(native)->GetWindowHandle();
+		Require(popup.GetOpening(), "Tooltip refit requires a visible native popup");
+		std::ofstream measurements("tooltip-refit.tsv");
+		measurements << "dpi\tmin_width\tmin_height\tclient_px_width\tclient_px_height\n";
+		for (int dpi : {120, 144, 168}) {
+			RECT bounds{};
+			Require(GetWindowRect(hwnd, &bounds) != FALSE, "Could not read the tooltip bounds for the DPI change");
+			SendMessageW(hwnd, WM_DPICHANGED, MAKELONG(dpi, dpi), reinterpret_cast<LPARAM>(&bounds));
+			Require(native->Convert(Size(96, 96)) == NativeSize(dpi, dpi), "Tooltip did not adopt the requested DPI");
+			auto fit = [&](GuiLabel& label) {
+				popup.SetTemporaryContentControl(&label);
+				popup.ForceCalculateSizeImmediately();
+				popup.GlobalTimer();
+				auto minimum = popup.GetBoundsComposition()->GetCachedMinSize();
+				RECT client{};
+				Require(GetClientRect(hwnd, &client) != FALSE, "Could not measure the native tooltip client");
+				Size pixels(client.right - client.left, client.bottom - client.top);
+				measurements << dpi << '\t' << minimum.x << '\t' << minimum.y << '\t' << pixels.x << '\t' << pixels.y << '\n';
+				auto fits = [dpi](vl::vint device, vl::vint logical) {
+					return (device - 1) * 96 < logical * dpi && logical * dpi <= device * 96;
+				};
+				Require(minimum.x >= popup.GetPreferredContentWidth() && minimum.y >= label.GetBoundsComposition()->GetPreferredMinSize().y,
+						"Tooltip minimum lost its preferred width or the label's minimum height");
+				Require(fits(pixels.x, minimum.x) && fits(pixels.y, minimum.y), "Native tooltip client did not fit its complete logical minimum");
+				return pixels;
+			};
+			auto long_size = fit(long_label);
+			auto short_size = fit(short_label);
+			Require(short_size.x < long_size.x && short_size.y < long_size.y, "Replacing tooltip content did not shrink both axes");
+			Require(fit(long_label) == long_size && fit(short_label) == short_size, "Repeated tooltip replacement drifted at fractional DPI");
+		}
+		measurements.close();
+		Require(static_cast<bool>(measurements), "Could not write the tooltip measurements");
+		Pass("NativeTooltipRefitsReplacedContentAtFractionalDpi");
+	}
+
 	void CheckNativeAsyncNestedDrains() {
 		using vl::presentation::INativeDelay;
 		using vl::presentation::SharedAsyncService;
@@ -1751,6 +1805,7 @@ class RuntimeSmoke {
 		window->SetClientSize(vl::presentation::Size(480, 320));
 		InitializeRuntime();
 		CheckOwnedWindowTaskFlushDeadlines();
+		CheckTooltipRefit();
 		CheckNativeAsyncNestedDrains();
 		CheckNativeAsyncPendingDelays();
 		QueueCallbacks();

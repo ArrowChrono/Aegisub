@@ -2539,9 +2539,6 @@ void WorkflowSmoke::ColorPick() {
 	}
 	Require(document.ActiveText() == baseline && document.ActiveRow() == 0 && document.SelectedRows() == std::vector<int>{0}, "Undo did not retire the four video picks");
 	Require(Draw(0, true) == initial, "Undo did not restore the overlay the picks were written into");
-	// wx's colour tooltip carries a second line telling the user the button also picks
-	// from the video. The host's tooltip popups do not size to their text yet, so what
-	// is verified here is that the hint reached the button's tooltip control.
 	auto const hint = vl::wtou8(Editor().GetButton(EditorAction::ColorPrimary)->GetTooltipControl()->GetText());
 	Require(std::string_view(reinterpret_cast<char const *>(hint.Buffer()), static_cast<std::size_t>(hint.Length())).find("Double-click to pick this color straight from the video.") != std::string_view::npos,
 			"The colour tooltip lost wx's double-click hint");
