@@ -8,6 +8,7 @@
 #ifdef WITH_SCENECHANGE
 #include "scenechange_native_api.h"
 #endif
+#include "simd/bgra_transform.h"
 #include "source_frame.h"
 #include "video_frame.h"
 
@@ -810,6 +811,7 @@ void LsmasVideoProvider::GetFrame(int n, VideoFrame &frame) {
         throw VideoDecodeError(error.Message("failed to decode BGRA frame"));
     if (static_cast<uint64_t>(required) > static_cast<uint64_t>(frame.data.size()))
         throw VideoDecodeError("BGRA frame grew during decode");
+    aegisub::bgra::RotateForDisplay(frame, NormalizeSourceFrameRotationDegrees(geometry.rotation));
 }
 
 bool LsmasVideoProvider::GetNativeFrame(int n, SourceFrame& out, std::shared_ptr<void>& owner) {

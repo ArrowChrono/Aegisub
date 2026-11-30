@@ -1,7 +1,10 @@
 #pragma once
 
+#include "../video_frame.h"
+
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace aegisub::bgra {
@@ -69,6 +72,28 @@ inline std::vector<unsigned char> RotateQuarterCounterClockwise(
 				out[4 * (height * x + y) + ch] =
 					data[src_stride * (height - 1 - y) + 4 * x + ch];
 	return out;
+}
+
+/// Apply a normalized container rotation to the BGRA pixels. Rotated buffers are tightly packed.
+inline void RotateForDisplay(VideoFrame& frame, int degrees) {
+	auto const width = static_cast<int>(frame.width);
+	auto const height = static_cast<int>(frame.height);
+	switch (degrees) {
+		case 90:
+			frame.data = RotateQuarterClockwise(std::move(frame.data), width, height, frame.pitch);
+			std::swap(frame.width, frame.height);
+			break;
+		case 180:
+			frame.data = RotateHalfTurn(std::move(frame.data), width, height, frame.pitch);
+			break;
+		case 270:
+			frame.data = RotateQuarterCounterClockwise(std::move(frame.data), width, height, frame.pitch);
+			std::swap(frame.width, frame.height);
+			break;
+		default:
+			return;
+	}
+	frame.pitch = frame.width * 4;
 }
 
 }  // namespace aegisub::bgra
