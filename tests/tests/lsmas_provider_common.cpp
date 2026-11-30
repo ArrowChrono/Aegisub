@@ -1,6 +1,7 @@
 #include <main.h>
 
 #include "../../src/lsmas_provider_common.h"
+#include "../../src/cache_cleanup.h"
 #include "../../src/audio_display_source.h"
 #include "../../src/audio_provider_factory.h"
 #include "../../src/options.h"
@@ -14,6 +15,8 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <future>
+#include <memory>
 #include <random>
 #include <thread>
 #include <vector>
@@ -234,6 +237,32 @@ TEST(lsmas_provider_common, audio_retry_recovers_on_last_attempt_after_no_progre
 	EXPECT_EQ(lsmas_provider::kAudioShortReadMaxAttempts, calls);
 	EXPECT_EQ(42, buffer[0]);
 	EXPECT_EQ(-42, buffer[1]);
+}
+
+TEST(lsmas_provider_common, dolby_vision_companion_shares_the_index_file_and_size_limits) {
+	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-lwi-cache-%%%%%%%%");
+	agi::fs::CreateDirectory(root);
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code ec;
+		std::filesystem::remove_all(root, ec);
+	});
+	for (auto name : {"old.lwi", "old.lwi.dovi", "new.lwi", "new.lwi.dovi"})
+		agi::fs::Touch(root / name);
+	std::filesystem::last_write_time(root / "old.lwi", std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+	auto clean = [&] {
+		auto done = std::make_shared<std::promise<void>>();
+		auto result = done->get_future();
+		CleanCache(root, "*.lwi", 1, 2, 0, [done] { done->set_value(); }, ".dovi");
+		return result.wait_for(std::chrono::seconds(5));
+	};
+	ASSERT_EQ(std::future_status::ready, clean());
+	ASSERT_TRUE(agi::fs::FileExists(root / "old.lwi.dovi"));
+	std::filesystem::resize_file(root / "old.lwi.dovi", 2 * 1024 * 1024);
+	ASSERT_EQ(std::future_status::ready, clean());
+	EXPECT_FALSE(agi::fs::Exists(root / "old.lwi"));
+	EXPECT_FALSE(agi::fs::Exists(root / "old.lwi.dovi"));
+	EXPECT_TRUE(agi::fs::FileExists(root / "new.lwi"));
+	EXPECT_TRUE(agi::fs::FileExists(root / "new.lwi.dovi"));
 }
 
 TEST(lsmas_provider_common, audio_provider_exposes_entire_shifted_timeline_as_ready) {
