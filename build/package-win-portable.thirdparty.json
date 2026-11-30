@@ -215,7 +215,7 @@
     {
       "sourceType": "archive",
       "name": "lsmasnative",
-      "url": "https://github.com/MIRIMIRIM/LsmasSharp/releases/download/202608/lsmasnative-win64-hoe_202608.zip",
+      "url": "https://github.com/MIRIMIRIM/LsmasSharp/releases/download/202611/lsmasnative-win64-akarinvs_202611.zip",
       "path": [
         {
           "source": "lsmasnative.dll",
