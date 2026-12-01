@@ -1,4 +1,4 @@
-"""Exercise the Windows portable packager's archive cache through its CLI."""
+"""Exercise the Windows portable packager through its CLI."""
 
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -11,12 +11,42 @@ import unittest
 from zipfile import ZipFile
 
 
-class ArchiveCacheTest(unittest.TestCase):
+class PackageCliTestCase(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.cache = self.root / "cache"
+
+    def run_package(self, spec, *, refresh=False):
+        manifest = self.root / "spec.json"
+        manifest.write_text(json.dumps(spec), encoding="utf-8")
+        output = self.root / "out"
+        command = [
+            "dotnet", "build/package-win-portable.cs", "--", "--mode", "package",
+            "--build-dir", str(self.root), "--spec", str(manifest),
+            "--cache-dir", str(self.cache), "--output-dir", str(output),
+        ]
+        if refresh:
+            command.append("--refresh")
+        run = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return output / "aegisub-portable.zip"
+
+
+class ManifestTest(PackageCliTestCase):
+    def test_omitted_dependency_defaults_to_empty(self):
+        with ZipFile(self.run_package({"package": []})) as package:
+            self.assertEqual(package.namelist(), [])
+
+    def test_omitted_package_defaults_to_empty(self):
+        with ZipFile(self.run_package({"dependency": []})) as package:
+            self.assertEqual(package.namelist(), [])
+
+
+class ArchiveCacheTest(PackageCliTestCase):
+    def setUp(self):
+        super().setUp()
         self.assets = self.root / "assets"
         self.assets.mkdir()
         handler = partial(SimpleHTTPRequestHandler, directory=self.assets)
@@ -38,24 +68,12 @@ class ArchiveCacheTest(unittest.TestCase):
     def package(self, url, *, dependency=False, refresh=False):
         rule = {"source": "runtime.dll", "target": "runtimes/runtime.dll", "required": True}
         item = {"sourceType": "archive", "name": "runtime", "path": [rule]}
-        spec = {"dependency": [], "package": [item]}
+        spec = {"package": [item]}
         if dependency:
-            spec["dependency"].append({"sourceType": "archive", "name": "runtime", "url": url})
+            spec["dependency"] = [{"sourceType": "archive", "name": "runtime", "url": url}]
         else:
             item["url"] = url
-        manifest = self.root / "spec.json"
-        manifest.write_text(json.dumps(spec), encoding="utf-8")
-        output = self.root / "out"
-        command = [
-            "dotnet", "build/package-win-portable.cs", "--", "--mode", "package",
-            "--build-dir", str(self.root), "--spec", str(manifest),
-            "--cache-dir", str(self.cache), "--output-dir", str(output),
-        ]
-        if refresh:
-            command.append("--refresh")
-        run = subprocess.run(command, capture_output=True, text=True, timeout=120)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        with ZipFile(output / "aegisub-portable.zip") as package:
+        with ZipFile(self.run_package(spec, refresh=refresh)) as package:
             return package.read("runtimes/runtime.dll")
 
     def test_legacy_extraction_without_download(self):

@@ -495,11 +495,12 @@ sealed class PackageTool(
 
 sealed class Spec
 {
+    // Setters let the source-generated deserializer preserve defaults for omitted sections.
     [JsonPropertyName("dependency")]
-    public SourceItem[] Dependency { get; init; } = [];
+    public SourceItem[] Dependency { get; set; } = [];
 
     [JsonPropertyName("package")]
-    public SourceItem[] Package { get; init; } = [];
+    public SourceItem[] Package { get; set; } = [];
 }
 
 sealed class SourceItem
