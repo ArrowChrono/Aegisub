@@ -7,6 +7,7 @@ dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/Rel
 dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-atomic atomic
 dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-zero zero
 dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-grouped grouped
+dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-dense dense
 ```
 
 Use a new artifact directory for each run. The driver launches the real GUI on
@@ -46,12 +47,18 @@ orange and green highlights, the actual five-replacement status, complete saved
 lines, double-click navigation to the first replacement on each line, and
 original UTF-8 selection coordinates after Undo. A manual edit must disable
 only that historical result while the other line remains navigable. Find All
-must still produce one result per match. Additional launches check grouped
-deletions (adjacent zero-length green markers may form one continuous region),
-separated deletions with three/two individually visible green markers, zero-width
-insertions, style/comment filtering, and zero-width navigation after Undo.
+shows the same two rows and five original highlights. Editing a reported line
+updates its highlights, the match count, and the first-match jump. Undo restores
+the group even after every match on the line disappeared. Additional launches
+check grouped deletions (adjacent zero-length green markers may form one
+continuous region), separated deletions with three/two individually visible
+green markers, zero-width insertions, style/comment filtering, and zero-width
+navigation after Undo.
 Independent `$` and `(?=x)|$` Find All queries require visible orange markers at
 nonempty line ends, including the final marker alongside an interior match.
+A case-insensitive regex finds a composed letter and a combining mark whose
+original UTF-8 ranges overlap. A separate search for the final literal on that
+line supplies the expected screen position of its highlight.
 
 Grouped result dialogs request a 1320×520 size and are captured with PrintWindow
 on the private desktop (DPI rounding may change the captured size by a pixel).
@@ -66,6 +73,12 @@ review: line numbers, ordered Match/Replacement fragments, complete Context and
 Replaced line text. Pixel counts alone do not establish glyph semantics, and
 `result.json` passing means the automated checks passed, not that this manual
 review was performed. No Copy Selected Lines action or clipboard is used.
+
+The `dense` scenario compares one highlight with 8,192 highlights in the same
+long subtitle. It checks the clipped result row and records three warmed window
+captures per query in `repaint-ms.json`. The dense median has a one-second
+allowance or eight times the single-match median on the same machine, whichever
+is larger.
 
 ## Matcher continuation boundary
 

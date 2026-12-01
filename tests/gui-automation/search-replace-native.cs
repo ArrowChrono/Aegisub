@@ -18,7 +18,7 @@ using System.Windows.Automation;
 
 if (args.Length != 3)
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[1]), isolation => new Scenario(args, isolation).Run()); }
@@ -52,15 +52,21 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             else if (args[2] == "atomic") Atomic();
             else if (args[2] == "zero") ZeroWidth();
             else if (args[2] == "grouped") Grouped();
+            else if (args[2] == "dense") DenseFind();
             else throw new ArgumentException("Unknown scenario");
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { passed = true, checks }, Json));
             return 0;
         }
         catch (Exception error)
         {
-            if (app is not null && !app.HasExited) Dump("failure");
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { passed = false, checks, error = error.ToString() }, Json));
-            Console.Error.WriteLine(error); return 1;
+            Console.Error.WriteLine(error);
+            if (app is not null && !app.HasExited)
+            {
+                try { Dump("failure"); }
+                catch (Exception dumpError) { Console.Error.WriteLine(dumpError); }
+            }
+            return 1;
         }
         finally { Stop(); }
     }
@@ -83,7 +89,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         }
         throw new TimeoutException(description);
     }
-    string Text(nint window) => isolation.ReadText(window, app!);
+    // The dense scenario times repaints even on builds where they stall the window thread.
+    string Text(nint window) => isolation.ReadText(window, app!, args[2] == "dense" ? 10_000 : 1000);
     nint[] Children(nint window) => Native.Children(window).Where(Native.IsWindowVisible).ToArray();
     nint[] Windows() => isolation.Windows(app!).Where(Native.IsWindowVisible).ToArray();
     nint Control(nint parent, string label) => Children(parent).Single(h => Text(h).Replace("&", "") == label);
@@ -296,7 +303,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     }
     void ResultLines(ResultView view, params string[] expected)
     {
-        Require(view.Lines.SequenceEqual(expected), "Accessible result subtitle line numbers: " + string.Join(",", expected));
+        Require(view.Lines.SequenceEqual(expected), $"Accessible result subtitle line numbers: {string.Join(",", expected)} (observed {string.Join(",", view.Lines)})");
     }
     void ActivateResult(ResultView view, int index)
     {
@@ -322,7 +329,20 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         const string first = "{\\i1}前😀 x ééé x", second = "次 café ééé x";
         Start("grouped-unicode", firstText: first, secondText: second);
         var before = SaveAs("original");
-        Query("x|ééé", "界", true); Check("Skip Comments", true); Click("Replace all");
+        Query("x|ééé", "界", true); Check("Skip Comments", true); Click("Find all");
+        var found = ObserveResults("find", false);
+        ResultLines(found, "1", "2"); HighlightCounts(found, [3, 2], []); ResultStatus(found.Window, "5 matches found.");
+        ActivateResult(found, 1); Require(Text(editor) == second, "Find All opens the second subtitle"); Selected(10, 16);
+        ActivateResult(found, 0); Require(Text(editor) == first, "Find All opens the first subtitle"); Selected(13, 14);
+        Send(editor, 0xB1, 0, -1); Native.ReplaceSelection(editor, "😀 ééé");
+        found = ObserveResults("find-partial", false);
+        ResultLines(found, "1", "2"); HighlightCounts(found, [1, 2], []); ResultStatus(found.Window, "3 matches found.  (2 no longer match)");
+        ActivateResult(found, 0); Selected(5, 11);
+        Command("Undo");
+        found = ObserveResults("find-undo", false);
+        ResultLines(found, "1", "2"); HighlightCounts(found, [3, 2], []); ResultStatus(found.Window, "5 matches found.");
+        ActivateResult(found, 0); Selected(13, 14); CloseResults(found.Window);
+        Click("Replace all");
         var view = ObserveResults("replaced");
         HighlightCounts(view, [3, 2], [3, 2]); ResultLines(view, "1", "2"); ResultStatus(view.Window, "5 matches were replaced.");
         var after = Save("replaced");
@@ -341,7 +361,13 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         ActivateResult(view, 0); Require(Text(editor) == second, "Re-edited grouped result cannot navigate using stale coordinates"); Selected(10, 16);
         CloseResults(view.Window);
         Query("x|ééé", "", true); Click("Find all");
-        var found = ObserveResults("find-remains-per-match", false); HighlightCounts(found, [1, 1], []); ResultLines(found, "2", "2"); ResultStatus(found.Window, "2 matches found.");
+        found = ObserveResults("find-after-edit", false); ResultLines(found, "2"); HighlightCounts(found, [2], []); ResultStatus(found.Window, "2 matches found.");
+        ActivateResult(found, 0); Selected(10, 16);
+        Send(editor, 0xB1, 0, -1); Native.ReplaceSelection(editor, "no matches");
+        found = ObserveResults("find-no-matches-left", false); ResultLines(found, "2"); HighlightCounts(found, [], []); ResultStatus(found.Window, "0 matches found.  (2 no longer match)");
+        Command("Undo");
+        found = ObserveResults("find-recovered", false); ResultLines(found, "2"); HighlightCounts(found, [2], []); ResultStatus(found.Window, "2 matches found.");
+        ActivateResult(found, 0); Selected(10, 16);
 
         Start("grouped-deletion", firstText: first, secondText: second);
         Query("x|ééé", "", true); Check("Skip Comments", true); Click("Replace all");
@@ -361,13 +387,21 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         found = ObserveResults("find-line-end", false); HighlightCounts(found, [1], []); ResultLines(found, "2"); ResultStatus(found.Window, "One match found.");
         ActivateResult(found, 0); Require(Text(editor) == "次 é x", "End-of-line Find All navigates to its filtered subtitle"); Selected(8, 8); CloseResults(found.Window);
         Query("(?=x)|$", "", true); Click("Find all");
-        found = ObserveResults("find-interior-and-line-end", false); HighlightCounts(found, [1, 1], []); ResultLines(found, "2", "2"); ResultStatus(found.Window, "2 matches found.");
-        ActivateResult(found, 0); Selected(7, 7); ActivateResult(found, 1); Selected(8, 8); CloseResults(found.Window);
+        found = ObserveResults("find-interior-and-line-end", false); HighlightCounts(found, [2], []); ResultLines(found, "2"); ResultStatus(found.Window, "2 matches found.");
+        ActivateResult(found, 0); Selected(7, 7); CloseResults(found.Window);
         Query("(?=x)|$", "界", true); Click("Replace all");
         view = ObserveResults("replaced"); HighlightCounts(view, [2], [2]); ResultLines(view, "2"); ResultStatus(view.Window, "2 matches were replaced.");
         after = Save("replaced"); Require(after[0].EndsWith("前😀 x x") && after[1].EndsWith("次 é 界x界") && after[2].EndsWith("needle sentinel") && after[3].EndsWith("unchanged sentinel"), "Zero-width insertions honor style and comment filters and preserve every insertion");
         ActivateResult(view, 0); Require(Text(editor) == "次 é 界x界", "Zero-width grouped result navigates to its filtered subtitle"); Selected(7, 10);
         Command("Undo"); view = ObserveResults("undo"); ActivateResult(view, 0); Require(Text(editor) == "次 é x", "Undo restores zero-width original line"); Selected(7, 7);
+        Start("grouped-normalized", firstText: "a\u0327\u0301   x");
+        Query("x", ""); Click("Find all");
+        var lastOnly = ObserveResults("find-last-only", false); ResultLines(lastOnly, "1"); HighlightCounts(lastOnly, [1], []); CloseResults(lastOnly.Window);
+        Query("á|\u0327|x", "", true); Check("Match case", false); Click("Find all");
+        found = ObserveResults("find-overlapping-ranges", false); ResultLines(found, "1"); HighlightCounts(found, [2], []); ResultStatus(found.Window, "3 matches found.");
+        Require(found.Original[0].Starts[^1] == lastOnly.Original[0].Starts[0] && found.Original[0].Ends[^1] == lastOnly.Original[0].Ends[0],
+            "Overlapping original ranges for the composed letter and cedilla keep the final x highlight in place");
+        ActivateResult(found, 0); Selected(0, 5);
         File.WriteAllText(Path.Combine(artifacts, "visual-review.json"), JsonSerializer.Serialize(new {
             required_review = "Review every grouped PNG: line numbers, full Context/Replaced line, and ordered Match/Replacement fragments. Pixel assertions verify visible row/segment counts, not glyph semantics.",
             unicode_columns = new[] {
@@ -375,6 +409,34 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 new { line = 2, match = "ééé | x", replacement = "界 | 界", context = second, replaced_line = "次 café 界 界" }
             }
         }, Json));
+    }
+    void DenseFind()
+    {
+        const int count = 8192;
+        Start("dense", firstText: string.Join(" ", Enumerable.Repeat("x", count)));
+        long[] CaptureTimes(ResultView view, string label)
+        {
+            var times = new long[3];
+            for (int i = 0; i < times.Length; ++i)
+            {
+                var timer = Stopwatch.StartNew();
+                ScreenCapture.SaveWindowPng(view.Window, Path.Combine(artifacts, $"{label}-{i}.png"));
+                times[i] = timer.ElapsedMilliseconds;
+            }
+            return times;
+        }
+
+        Query("^x", "", true); Click("Find all");
+        var sparse = ObserveResults("one", false); ResultLines(sparse, "1"); HighlightCounts(sparse, [1], []);
+        var one = CaptureTimes(sparse, "one"); CloseResults(sparse.Window);
+        Query("x", ""); Click("Find all");
+        var dense = ObserveResults("many", false); ResultLines(dense, "1"); ResultStatus(dense.Window, $"{count} matches found.");
+        Require(dense.Original.Length == 1 && dense.Original[0].Starts.Length > 1 && dense.Original[0].Starts.Length < count,
+            "The clipped row shows multiple highlights within the visible part of the subtitle");
+        var many = CaptureTimes(dense, "many");
+        File.WriteAllText(Path.Combine(artifacts, "repaint-ms.json"), JsonSerializer.Serialize(new { one, many }, Json));
+        long budget = Math.Max(1000, 8 * one.Order().ElementAt(1));
+        Require(many.Order().ElementAt(1) <= budget, $"Dense repaint median fits {budget} ms (one match: {string.Join(",", one)} ms, {count} matches: {string.Join(",", many)} ms)");
     }
     void ZeroWidth()
     {

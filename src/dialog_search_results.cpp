@@ -70,8 +70,8 @@ wxVariant highlighted_value(std::string const& text,
 			auto const length = to_wx(text.substr(start, end - start)).length();
 			value.Append(wxULongLong(char_pos));
 			value.Append(wxULongLong(length));
-			byte_pos = end;
-			char_pos += length;
+			// NFC matches can map to overlapping byte ranges in the original field.
+			byte_pos = start;
 		}
 	}
 	return value;
@@ -106,22 +106,33 @@ class HighlightedTextRenderer final : public wxDataViewCustomRenderer {
 	}
 
 	bool Render(wxRect rect, wxDC *dc, int state) override {
-		for (auto const& [highlight_start, highlight_length] : highlights) {
-			int const prefix_width = GetTextExtent(text.Left(highlight_start)).x;
-			int marked_width = GetTextExtent(text.Mid(highlight_start, highlight_length)).x;
-			if (marked_width == 0) {
-				auto const view = GetView();
-				marked_width = view ? view->FromDIP(3) : 3;
-			}
-
-			wxRect marker(rect.x + prefix_width, rect.y + 1,
-			              marked_width, std::max(1, rect.height - 2));
-			marker.Intersect(rect);
-			if (!marker.IsEmpty()) {
-				wxBrush const brush(highlight_colour);
-				wxDCBrushChanger const set_brush(*dc, brush);
-				wxDCPenChanger const set_pen(*dc, *wxTRANSPARENT_PEN);
-				dc->DrawRectangle(marker);
+		wxRect visible = rect;
+		wxRect clip;
+		if (dc->GetClippingBox(clip))
+			visible.Intersect(clip);
+		if (!highlights.empty() && !visible.IsEmpty()) {
+			// Measure cumulative advances once so overlapping matches share the same coordinates.
+			wxArrayInt widths;
+			bool const measured = dc->GetPartialTextExtents(text, widths);
+			auto prefix_width = [&](std::size_t pos) {
+				if (pos == 0)
+					return 0;
+				return measured ? widths[pos - 1] : dc->GetTextExtent(text.Left(pos)).x;
+			};
+			auto const view = GetView();
+			int const marker_width = view ? view->FromDIP(3) : 3;
+			wxDCBrushChanger const set_brush(*dc, wxBrush(highlight_colour));
+			wxDCPenChanger const set_pen(*dc, *wxTRANSPARENT_PEN);
+			for (auto const& [start, length] : highlights) {
+				int const left = prefix_width(start);
+				if (rect.x + left > visible.GetRight())
+					break;
+				int const width = prefix_width(start + length) - left;
+				wxRect marker(rect.x + left, rect.y + 1, width > 0 ? width : marker_width,
+				              std::max(1, rect.height - 2));
+				marker.Intersect(visible);
+				if (!marker.IsEmpty())
+					dc->DrawRectangle(marker);
 			}
 		}
 
@@ -153,64 +164,58 @@ class DialogSearchResults::ResultsModel final : public wxDataViewVirtualListMode
 
 public:
 	explicit ResultsModel(DialogSearchResults *owner)
-	: wxDataViewVirtualListModel(static_cast<unsigned int>(owner->hits.size()))
+	: wxDataViewVirtualListModel(static_cast<unsigned int>(owner->rows.size()))
 	, owner(owner)
 	{
 	}
 
 	void GetValueByRow(wxVariant& value, unsigned row, unsigned col) const override {
-		if (row >= owner->hits.size()) {
+		if (row >= owner->rows.size()) {
 			value = wxEmptyString;
 			return;
 		}
 
-		auto const& hit = owner->hits[row];
+		auto const& result = owner->rows[row];
 		switch (col) {
-			case 0: value = fmt_wx("%d", hit.row + 1); return;
-			case 1: value = to_wx(hit.start_time); return;
-			case 2: value = to_wx(hit.style); return;
-			case 3: value = to_wx(hit.matched); return;
+			case 0: value = fmt_wx("%d", result.subtitle_row + 1); return;
+			case 1: value = to_wx(result.start_time); return;
+			case 2: value = to_wx(result.style); return;
+			case 3: value = to_wx(result.matched); return;
 			case 4:
-				if (owner->has_replacement) {
-					value = to_wx(hit.replacement);
+				if (owner->is_replace_report) {
+					value = to_wx(result.replacement);
 					return;
 				}
 				break;
 			case 5:
-				if (owner->has_replacement)
+				if (owner->is_replace_report)
 					break;
 				value = wxEmptyString;
 				return;
 			case 6:
-				value = highlighted_value(hit.replaced_line, hit.replacement_ranges, !hit.per_hit_stale);
+				value = highlighted_value(result.replaced_line, result.replacement_ranges, !result.stale);
 				return;
 			default: value = wxEmptyString; return;
 		}
 
-		std::pair const range(hit.match_start, hit.match_end);
-		value = highlighted_value(hit.line_text ? *hit.line_text : std::string(),
-								  owner->has_replacement ? std::span(hit.original_ranges) : std::span(&range, 1),
-								  !hit.per_hit_stale);
+		value = highlighted_value(*result.line_text, result.match_ranges, !result.stale);
 	}
 
 	bool SetValueByRow(wxVariant const&, unsigned, unsigned) override { return false; }
 
 	bool GetAttrByRow(unsigned row, unsigned, wxDataViewItemAttr& attr) const override {
-		if (row >= owner->hits.size() || !owner->hits[row].per_hit_stale)
+		if (row >= owner->rows.size() || !owner->rows[row].stale)
 			return false;
 		attr.SetColour(stale_colour);
 		return true;
 	}
 };
 
-void DialogSearchResults::InitCommon(bool replace_mode) {
-	has_replacement = replace_mode;
-	replacements_applied = replace_mode;
-
-	hit_indices_by_line.clear();
-	hit_indices_by_line.reserve(hits.size());
-	for (std::size_t i = 0; i < hits.size(); ++i)
-		hit_indices_by_line[hits[i].line_id].push_back(i);
+void DialogSearchResults::InitCommon() {
+	replacements_applied = is_replace_report;
+	row_index_by_line.reserve(rows.size());
+	for (std::size_t i = 0; i < rows.size(); ++i)
+		row_index_by_line.emplace(rows[i].line_id, i);
 
 	list = new wxDataViewCtrl(this, -1, wxDefaultPosition, FromDIP(wxSize(980, 320)),
 	                          wxDV_MULTIPLE | wxDV_ROW_LINES | wxDV_VERT_RULES);
@@ -230,13 +235,13 @@ void DialogSearchResults::InitCommon(bool replace_mode) {
 	                       FromDIP(100), wxALIGN_LEFT, column_flags);
 	list->AppendTextColumn(_("Match"), 3, wxDATAVIEW_CELL_INERT,
 	                       FromDIP(120), wxALIGN_LEFT, column_flags);
-	if (has_replacement)
+	if (is_replace_report)
 		list->AppendTextColumn(_("Replacement"), 4, wxDATAVIEW_CELL_INERT,
 		                       FromDIP(120), wxALIGN_LEFT, column_flags);
 	list->AppendColumn(new wxDataViewColumn(_("Context"),
-		new HighlightedTextRenderer(HighlightKind::Original), has_replacement ? 5 : 4,
+		new HighlightedTextRenderer(HighlightKind::Original), is_replace_report ? 5 : 4,
 		FromDIP(300), wxALIGN_LEFT, column_flags));
-	if (has_replacement) {
+	if (is_replace_report) {
 		list->AppendColumn(new wxDataViewColumn(_("Replaced line"),
 			new HighlightedTextRenderer(HighlightKind::Replacement), 6,
 			FromDIP(300), wxALIGN_LEFT, column_flags));
@@ -309,83 +314,65 @@ void DialogSearchResults::RebuildEnumerator() {
 	}
 }
 
+void DialogSearchResults::ResultRow::AppendMatch(aegisub::subtitle_match_report::MatchHit const& hit) {
+	if (!match_ranges.empty())
+		matched += " | ";
+	matched += hit.matched;
+	match_ranges.emplace_back(hit.start, hit.end);
+}
+
+DialogSearchResults::ResultRow& DialogSearchResults::RowForMatch(aegisub::subtitle_match_report::MatchHit const& hit) {
+	// Both reports enumerate a subtitle's hits together, in source order.
+	if (rows.empty() || rows.back().line_id != hit.line_id) {
+		auto& row = rows.emplace_back();
+		row.line_id = hit.line_id;
+		row.subtitle_row = hit.row;
+		row.start_time = hit.start_time;
+		row.style = hit.style;
+		row.line_text = hit.line_text;
+	}
+	return rows.back();
+}
+
 DialogSearchResults::DialogSearchResults(agi::Context *context, SearchReplaceSettings settings,
-                                         std::vector<aegisub::subtitle_match_report::MatchHit> matches)
+                                         std::vector<aegisub::subtitle_match_report::MatchHit> const& matches)
 : wxDialog(context->GetUI().parent, -1, _("Search results"),
            wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
 , c(context)
 , settings(std::move(settings))
 {
-	hits.reserve(matches.size());
-	for (auto& hit : matches) {
-		DisplayHit d;
-		d.line_id = hit.line_id;
-		d.row = hit.row;
-		d.start_time = std::move(hit.start_time);
-		d.style = std::move(hit.style);
-		d.matched = std::move(hit.matched);
-		d.line_text = hit.line_text;
-		// Freeze the report-time text so an undo that restores it is detectable
-		// after edits re-pointed line_text (see TryReconcileAfterDocumentRebuild).
-		d.original_line_text = hit.line_text;
-		d.field = hit.field;
-		d.match_start = hit.start;
-		d.match_end = hit.end;
-		// Freeze report-time offsets: RecomputeChangedLine rewrites match_start
-		// to the edited match's offsets, but reconcile must restore from the
-		// originals (which index into original_line_text, also frozen).
-		d.original_match_start = hit.start;
-		d.original_match_end = hit.end;
-		d.jump_start = hit.start;
-		d.jump_end = hit.end;
-		hits.push_back(std::move(d));
+	for (auto const& hit : matches) {
+		auto& row = RowForMatch(hit);
+		row.AppendMatch(hit);
+		row.find_hits.push_back(hit);
 	}
-	InitCommon(false);
+	InitCommon();
 }
 
 DialogSearchResults::DialogSearchResults(agi::Context *context, SearchReplaceSettings settings,
-                                         std::vector<aegisub::subtitle_match_report::ReplacementHit> replacements)
+                                         std::vector<aegisub::subtitle_match_report::ReplacementHit> const& replacements)
 : wxDialog(context->GetUI().parent, -1, _("Replace results"),
            wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
 , c(context)
 , is_replace_report(true)
 , settings(std::move(settings))
 {
-	for (auto& hit : replacements) {
-		if (hits.empty() || hits.back().line_id != hit.line_id) {
-			DisplayHit d;
-			d.line_id = hit.line_id;
-			d.row = hit.row;
-			d.start_time = std::move(hit.start_time);
-			d.style = std::move(hit.style);
-			d.line_text = hit.line_text;
-			d.original_line_text = hit.line_text;
-			d.field = hit.field;
-			d.match_start = hit.start;
-			d.match_end = hit.end;
-			d.original_match_start = hit.start;
-			d.original_match_end = hit.end;
-			d.jump_start = hit.new_start;
-			d.jump_end = hit.new_end;
-			hits.push_back(std::move(d));
-		}
-
-		auto& d = hits.back();
-		std::size_t const last = d.original_ranges.empty() ? 0 : d.original_ranges.back().second;
-		d.replaced_line.append(*hit.line_text, last, hit.start - last);
-		d.replaced_line.append(hit.replacement);
-		if (!d.original_ranges.empty()) {
-			d.matched += " | ";
-			d.replacement += " | ";
-		}
-		d.matched += hit.matched;
-		d.replacement += hit.replacement;
-		d.original_ranges.emplace_back(hit.start, hit.end);
-		d.replacement_ranges.emplace_back(hit.new_start, hit.new_end);
+	for (auto const& hit : replacements) {
+		auto& row = RowForMatch(hit);
+		std::size_t const last = row.match_ranges.empty() ? 0 : row.match_ranges.back().second;
+		row.replaced_line.append(*hit.line_text, last, hit.start - last);
+		row.replaced_line.append(hit.replacement);
+		if (!row.replacement_ranges.empty())
+			row.replacement += " | ";
+		row.replacement += hit.replacement;
+		row.replacement_ranges.emplace_back(hit.new_start, hit.new_end);
+		row.AppendMatch(hit);
 	}
-	for (auto& hit : hits)
-		hit.replaced_line.append(*hit.line_text, hit.original_ranges.back().second, std::string::npos);
-	InitCommon(true);
+	for (auto& row : rows) {
+		row.original_line_text = row.line_text;
+		row.replaced_line.append(*row.line_text, row.match_ranges.back().second, std::string::npos);
+	}
+	InitCommon();
 }
 
 DialogSearchResults::~DialogSearchResults() {
@@ -395,59 +382,27 @@ DialogSearchResults::~DialogSearchResults() {
 }
 
 void DialogSearchResults::PopulateList() {
-	model->Reset(static_cast<unsigned int>(hits.size()));
+	model->Reset(static_cast<unsigned int>(rows.size()));
 	UpdateStatusBar();
 }
 
-void DialogSearchResults::UpdateListRow(std::size_t hit_index) {
-	// In-place refresh of one row's text + colour, preserving selection and
-	// scroll position. The virtual model maps hit indices directly to rows, so
-	// this is O(1) even for large reports.
-	if (hit_index >= hits.size())
-		return;
-	model->RowChanged(static_cast<unsigned int>(hit_index));
-}
-
 void DialogSearchResults::UpdateStatusBar() {
-	if (stale) {
-		// MarkStale owns the stale message; do not overwrite it here.
+	if (stale)
 		return;
-	}
 
-	// Count usable vs greyed rows so Find reports do not claim matches that no
-	// longer resolve, and both report shapes surface greyed historical rows.
-	int usable = 0;
+	int matches = 0;
 	int greyed = 0;
-	int total = 0;
-	for (auto const& hit : hits) {
-		if (hit.per_hit_stale)
-			++greyed;
-		else
-			++usable;
-		total += is_replace_report ? static_cast<int>(hit.original_ranges.size()) : 1;
+	for (auto const& row : rows) {
+		// Find ranges are live. Replace ranges retain the historical count, even after edits.
+		matches += static_cast<int>(row.match_ranges.size());
+		greyed += is_replace_report ? static_cast<int>(row.stale)
+		                           : static_cast<int>(row.find_hits.size() - row.match_ranges.size());
 	}
-
-	// The two report shapes state different things:
-	//  - Find: "N matches found" describes the currently-valid matches, so it
-	//    uses `usable` (greyed rows no longer match).
-	//  - Replace: "N matches were replaced" states a historical fact — the
-	//    replacements happened and have not been undone (replacements_applied
-	//    is still true). It must not shrink to 0 when the user later edits a
-	//    replaced row; that would read as "the replacement was rolled back",
-	//    which it was not. So it uses the total hit count.
-	// Replace reports never re-match a row after it is edited, so per-hit stale
-	// means only that the historical replacement row was re-edited. Do not use
-	// that flag to reduce a purported live-match count after Replace All is
-	// undone; the panel has no evidence that those matches disappeared.
-	int const found_count = is_replace_report ? total : usable;
 	wxString base = replacements_applied
-		? fmt_plural(total, "One match was replaced.", "%d matches were replaced.", total)
-		: fmt_plural(found_count, "One match found.", "%d matches found.", found_count);
+		? fmt_plural(matches, "One match was replaced.", "%d matches were replaced.", matches)
+		: fmt_plural(matches, "One match found.", "%d matches found.", matches);
 
 	if (greyed > 0) {
-		// The suffix meaning differs by report shape too: a greyed Find row no
-		// longer matches; a greyed Replace row was on a line edited again after
-		// the replacement, so the per-hit replacement view is no longer live.
 		base += is_replace_report
 			? fmt_plural(greyed, "  (one row re-edited)", "  (%d rows re-edited)", greyed)
 			: fmt_plural(greyed, "  (one no longer matches)", "  (%d no longer match)", greyed);
@@ -460,7 +415,7 @@ void DialogSearchResults::MarkStale() {
 		return;
 	stale = true;
 	// Keep the list enabled so the user can still scroll through a large
-	// outdated report; JumpToHit refuses navigation while stale.
+	// outdated report; navigation is disabled while stale.
 	copy_button->Enable(false);
 	// ASCII only inside _(): Aegisub is built with wxNO_IMPLICIT_WXSTRING_ENCODING,
 	// so non-ASCII bytes in _("...") go through FromAscii and assert in debug.
@@ -470,209 +425,86 @@ void DialogSearchResults::MarkStale() {
 bool DialogSearchResults::TryReconcileAfterDocumentRebuild() {
 	auto core = c->GetCore();
 
-	// This runs inside the commit listener. dialogue_field_text can in principle
-	// throw agi::InternalError on a bad field enum; that is unreachable (fields
-	// come from a fixed enum), but wrapping the whole reconcile keeps "the
-	// listener never escapes" as a uniform invariant rather than relying on
-	// per-call reasoning. On any throw, bail to MarkStale via the caller.
 	try {
-		// Resolve each report line before mutating any hit. New-file/load commits
-		// remint IDs and therefore fail cleanly; undo/redo preserve them.
-		std::vector<AssDialogue *> resolved_lines;
-		resolved_lines.reserve(hit_indices_by_line.size());
-		for (auto const& entry : hit_indices_by_line) {
-			int const line_id = entry.first;
-			AssDialogue *line = core.selectionController->GetDialogueById(line_id);
-			if (!line)
-				return false;
-			resolved_lines.push_back(line);
-		}
-
-		if (!is_replace_report) {
-			// A Find report can reconcile any undo/redo snapshot by applying the
-			// same per-line rematch used for ordinary edits. This keeps redo and a
-			// partial undo of several edited lines usable rather than requiring the
-			// entire document to equal the original report snapshot.
-			if (!enumerator)
-				RebuildEnumerator();
+		if (!is_replace_report && !enumerator) {
+			RebuildEnumerator();
 			if (!enumerator)
 				return false;
-
-			std::vector<std::size_t> touched;
-			for (AssDialogue const *line : resolved_lines) {
-				if (!RecomputeChangedLine(*line, touched))
-					return false;
-			}
-
-			replacements_applied = false;
-			stale = false;
-			copy_button->Enable(true);
-			PopulateList();
-			return true;
 		}
 
-		// Replace reports retain historical before/after data and deliberately do
-		// not re-run substitution. They can only become fully usable again when
-		// undo restores every captured pre-replacement field exactly.
+		// Resolve every row before updating any of them. A replacement report
+		// also needs its pre-replacement field text back for the ranges to apply.
 		std::vector<AssDialogue *> resolved;
-		resolved.reserve(hits.size());
-		for (auto const& hit : hits) {
-			AssDialogue *line = core.selectionController->GetDialogueById(hit.line_id);
-			if (!line || dialogue_field_text(*line, hit.field) != *hit.original_line_text)
+		resolved.reserve(rows.size());
+		for (auto const& row : rows) {
+			auto *line = core.selectionController->GetDialogueById(row.line_id);
+			if (!line || (is_replace_report && dialogue_field_text(*line, settings.field) != *row.original_line_text))
 				return false;
 			resolved.push_back(line);
 		}
 
-		// Second pass: original text is back on every line — restore each hit to
-		// its report-time state so rows greyed by a recompute become jumpable
-		// again. Use the frozen original offsets (which index into
-		// original_line_text); a recompute moved match_start to the edited text's
-		// offsets, which would be out of range for original_line_text.
-		for (std::size_t i = 0; i < hits.size(); ++i) {
-			auto& hit = hits[i];
-			AssDialogue const *line = resolved[i]; // guaranteed non-null by pass 1
-			hit.row = line->Row;
-			hit.start_time = line->Start.GetAssFormatted();
-			hit.style = line->Style.get();
-			hit.line_text = hit.original_line_text;
-			hit.match_start = hit.original_match_start;
-			hit.match_end = hit.original_match_end;
-			hit.jump_start = hit.original_match_start;
-			hit.jump_end = hit.original_match_end;
-			hit.per_hit_stale = false;
+		for (std::size_t i = 0; i < rows.size(); ++i) {
+			auto& row = rows[i];
+			auto const& line = *resolved[i];
+			if (is_replace_report) {
+				row.subtitle_row = line.Row;
+				row.start_time = line.Start.GetAssFormatted();
+				row.style = line.Style.get();
+				row.line_text = row.original_line_text;
+				row.stale = false;
+			}
+			else if (!RecomputeChangedLine(row, line))
+				return false;
 		}
 
-		// Successful replace-report reconcile: the captured pre-replacement text
-		// is back, so the historical match coordinates are valid again.
 		replacements_applied = false;
 		stale = false;
 		copy_button->Enable(true);
 		PopulateList();
 		return true;
-
-	} // end try
+	}
 	catch (...) {
-		// Listener-must-not-escape fallback. The caller (OnCommit COMMIT_NEW
-		// branch) treats false as "reconcile failed" and calls MarkStale.
+		// Let OnCommit mark the report stale without interrupting other listeners.
 		return false;
 	}
 }
 
-bool DialogSearchResults::RecomputeChangedLine(AssDialogue const& line,
-                                                std::vector<std::size_t>& touched) {
-	// Append this line's hit indices (in report order) to the caller's vector;
-	// remember where our slice begins so the mirror write-back below addresses
-	// only this call's entries.
-	auto const line_hits = hit_indices_by_line.find(line.Id);
-	if (line_hits == hit_indices_by_line.end())
-		return true;
-	std::size_t const begin = touched.size();
-	touched.insert(touched.end(), line_hits->second.begin(), line_hits->second.end());
-	std::size_t const count = line_hits->second.size();
-
-	// Replace reports, and Find reports whose matcher failed to build, cannot
-	// re-match precisely: grey the changed line's rows outright. (Replace All
-	// followed by a manual edit on the same row is rare, and rebuilding the
-	// per-hit replacement text would mean re-running the substitution flow.)
-	// Still refresh display metadata (row/start_time/style/line_text) from the
-	// live line so a greyed row's Context column matches its still-usable
-	// siblings on the same line, instead of showing the pre-edit text.
+bool DialogSearchResults::RecomputeChangedLine(ResultRow& row, AssDialogue const& line) {
 	if (is_replace_report || !enumerator) {
-		auto live_text = std::make_shared<std::string const>(
-			dialogue_field_text(line, hits[touched[begin]].field));
-		for (std::size_t k = 0; k < count; ++k) {
-			auto& d = hits[touched[begin + k]];
-			d.row = line.Row;
-			d.start_time = line.Start.GetAssFormatted();
-			d.style = line.Style.get();
-			d.line_text = live_text;
-			d.per_hit_stale = true;
-		}
+		row.subtitle_row = line.Row;
+		row.start_time = line.Start.GetAssFormatted();
+		row.style = line.Style.get();
+		row.line_text = std::make_shared<std::string const>(dialogue_field_text(line, settings.field));
+		row.stale = true;
+		if (!is_replace_report)
+			row.match_ranges.clear();
 		return true;
 	}
 
-	// RecomputeLineHits operates on MatchHit, so project the touched hits into a
-	// throwaway MatchHit buffer (preserving order), run the pure-logic align,
-	// then copy refreshed fields back. Only the changed line's hits go through
-	// this; unrelated hits are untouched.
-	std::vector<aegisub::subtitle_match_report::MatchHit> mirror;
-	mirror.reserve(count);
-	for (std::size_t k = 0; k < count; ++k) {
-		auto const& d = hits[touched[begin + k]];
-		aegisub::subtitle_match_report::MatchHit m;
-		m.line_id = d.line_id;
-		m.row = d.row;
-		m.start_time = d.start_time;
-		m.style = d.style;
-		m.matched = d.matched;
-		m.line_text = d.line_text;
-		m.field = d.field;
-		m.start = d.match_start;
-		m.end = d.match_end;
-		mirror.push_back(std::move(m));
-	}
-
-	// RecomputeLineHits runs the compiled enumerator, which for a regex
-	// pattern goes through boost::regex_search — and that can throw
-	// boost::regex_error (complexity/recursion limits, e.g. a catastrophic
-	// backtracking pattern that only fails after the line is edited). This
-	// call is inside the AssFile commit listener: an exception here escapes
-	// AnnounceCommitDetails before AnnounceCommit fires, so the edit that
-	// triggered the recompute would silently never reach grid/video/edit-box.
-	// Same failure shape as the substr-out-of-range crash in reconcile.
-	// Degrade to all-grey on this line and fuse the matcher (drop it so the
-	// next keystroke does not repeat the throw), mirroring InitCommon's
-	// catch-around of MakeSubtitleMatchEnumerator.
-	aegisub::subtitle_match_report::RecomputeResult res;
+	aegisub::subtitle_match_report::RecomputeResult result;
 	try {
-		res = aegisub::subtitle_match_report::RecomputeLineHits(
-			line, settings, enumerator, mirror.begin(), mirror.end());
+		result = aegisub::subtitle_match_report::RecomputeLineHits(
+			line, settings, enumerator, row.find_hits.begin(), row.find_hits.end());
 	}
 	catch (...) {
-		// Fuse the matcher so the next keystroke does not repeat the throw, then
-		// mark the whole report stale. Stale is the honest state here: the panel
-		// can no longer re-match edited rows, and its per-hit "no longer match"
-		// wording would be a lie (the rows were never re-checked). Stale also
-		// blocks jump/copy so the user is not misled by stale-but-usable rows.
-		//
-		// Recoverability is preserved: COMMIT_NEW (undo/redo) is handled before
-		// the `if (stale) return` guard in OnCommit, so reconciliation can rebuild
-		// the matcher and retry against the restored snapshot. A future Find All
-		// also builds a fresh matcher. We accept losing live recompute until one
-		// of those recovery paths succeeds rather than letting the throw escape
-		// the commit listener.
+		// A regex can exceed its complexity limit on the edited text. Disarm it
+		// until undo/redo can rebuild the matcher against a different snapshot.
 		enumerator = nullptr;
 		MarkStale();
 		return false;
 	}
 
-	// First `res.refreshed` mirror entries realign, in order, to our slice of
-	// `touched`; the rest (res.orphaned) keep refreshed line_text but their old
-	// matched fragment, and are marked per-hit stale.
-	for (std::size_t k = 0; k < count; ++k) {
-		auto& d = hits[touched[begin + k]];
-		auto const& m = mirror[k];
-		// line_text/row/start_time/style are refreshed for every hit by
-		// RecomputeLineHits (so the Context column stays consistent across a
-		// line whose match count shrank); copy them back unconditionally.
-		d.row = m.row;
-		d.start_time = m.start_time;
-		d.style = m.style;
-		d.line_text = m.line_text;
-		if (k < res.refreshed) {
-			d.matched = m.matched;
-			d.match_start = m.start;
-			d.match_end = m.end;
-			// Find reports jump to the match itself; no replacement applies.
-			d.jump_start = m.start;
-			d.jump_end = m.end;
-			d.per_hit_stale = false;
-		}
-		else {
-			// Keep the old matched fragment (offsets would be meaningless);
-			// only the live line_text/metadata moved.
-			d.per_hit_stale = true;
-		}
+	auto const& first = row.find_hits.front();
+	row.subtitle_row = first.row;
+	row.start_time = first.start_time;
+	row.style = first.style;
+	row.line_text = first.line_text;
+	row.match_ranges.clear();
+	row.stale = result.refreshed == 0;
+	if (!row.stale) {
+		row.matched.clear();
+		for (std::size_t i = 0; i < result.refreshed; ++i)
+			row.AppendMatch(row.find_hits[i]);
 	}
 	return true;
 }
@@ -719,68 +551,47 @@ void DialogSearchResults::OnCommit(AssFileCommitDetails commit) {
 	if (stale)
 		return;
 
-	// A content edit on a reported line may have shifted or removed its match.
-	// Re-match that line in place instead of greying the whole report: rows
-	// that still match keep working, rows that don't grey out individually,
-	// and unrelated rows are untouched.
-	//
-	// We do NOT MarkStale when every touched row goes grey: the amend text
-	// commits from keystroke editing are COMMIT_DIAG_TEXT, not COMMIT_NEW, so
-	// they never reach the reconcile path that could clear `stale`. Marking
-	// stale on all-grey would make a 1-hit report unrecoverable (type a char
-	// that breaks the match → stale → backspace → blocked by the guard above),
-	// while a 2-hit report under the same sequence recovers via recompute.
-	// UpdateStatusBar already renders "0 matches found.  (1 no longer match)",
-	// which is clear enough; keeping the panel on the recompute path preserves
-	// recoverability regardless of hit count.
-	std::vector<std::size_t> touched;
+	// Keep listening even if the last match disappears. A subsequent keystroke
+	// can restore it without a document rebuild.
+	bool updated = false;
 	for (AssDialogue const *line : commit.changed_lines) {
-		if (!line || !hit_indices_by_line.count(line->Id))
+		if (!line)
 			continue;
-		if (!RecomputeChangedLine(*line, touched))
+		auto it = row_index_by_line.find(line->Id);
+		if (it == row_index_by_line.end())
+			continue;
+		if (!RecomputeChangedLine(rows[it->second], *line))
 			return;
+		model->RowChanged(static_cast<unsigned int>(it->second));
+		updated = true;
 	}
-
-	if (touched.empty())
-		return;
-
-	// Re-render only the rows RecomputeChangedLine actually modified (it never
-	// touches hits on other line ids), avoiding a full-rebuild per keystroke.
-	for (auto i : touched)
-		UpdateListRow(i);
-	UpdateStatusBar();
+	if (updated)
+		UpdateStatusBar();
 }
 
 void DialogSearchResults::OnActivate(wxDataViewEvent& evt) {
 	if (evt.GetItem().IsOk())
-		JumpToHit(model->GetRow(evt.GetItem()));
+		JumpToRow(model->GetRow(evt.GetItem()));
 }
 
-void DialogSearchResults::JumpToHit(std::size_t hit_index) {
-	if (stale || hit_index >= hits.size())
+void DialogSearchResults::JumpToRow(std::size_t row_index) {
+	if (stale || row_index >= rows.size())
 		return;
 
-	auto const& hit = hits[hit_index];
-	// A row whose match no longer exists on the live line: refuse silently.
-	// Other rows remain jumpable; the row itself is greyed by UpdateListRow
-	// (and by PopulateList on a full rebuild). Signal the refusal rather than
-	// being silent, so a double-click that does nothing is not mistaken for a
-	// bug (consistent with OnCopySelected's all-grey feedback).
-	if (hit.per_hit_stale) {
+	auto const& row = rows[row_index];
+	if (row.stale) {
 		wxBell();
 		return;
 	}
 	auto core = c->GetCore();
-	AssDialogue *line = core.selectionController->GetDialogueById(hit.line_id);
+	AssDialogue *line = core.selectionController->GetDialogueById(row.line_id);
 	if (!line)
 		return;
 
 	core.selectionController->SetSelectionAndActive({ line }, line);
-	// Offsets are only meaningful in the subtitle text edit box for TEXT
-	// searches (same rule as SearchReplaceEngine::FindReplace).
-	if (hit.field == SearchReplaceSettings::Field::TEXT) {
-		core.textSelectionController->SetSelection(static_cast<long>(hit.jump_start),
-		                                            static_cast<long>(hit.jump_end));
+	if (settings.field == SearchReplaceSettings::Field::TEXT) {
+		auto const& [start, end] = replacements_applied ? row.replacement_ranges.front() : row.match_ranges.front();
+		core.textSelectionController->SetSelection(static_cast<long>(start), static_cast<long>(end));
 	}
 }
 
@@ -794,16 +605,14 @@ void DialogSearchResults::OnCopySelected(wxCommandEvent&) {
 	list->GetSelections(selections);
 	for (auto const& item : selections) {
 		auto const idx = static_cast<std::size_t>(model->GetRow(item));
-		if (idx >= hits.size())
+		if (idx >= rows.size())
 			continue;
 		++selected;
-		// Skip per-hit-stale rows: their match no longer exists and the row is
-		// only kept for context, so copying would export stale content.
-		if (hits[idx].per_hit_stale)
+		if (rows[idx].stale)
 			continue;
 		if (!out.empty())
 			out.push_back('\n');
-		out += *hits[idx].line_text;
+		out += *rows[idx].line_text;
 	}
 
 	if (out.empty()) {
@@ -826,22 +635,22 @@ void DialogSearchResults::CloseAndReturnFocus() {
 }
 
 void DialogSearchResults::Show(agi::Context *context, SearchReplaceSettings settings,
-                               std::vector<aegisub::subtitle_match_report::MatchHit> matches) {
+                               std::vector<aegisub::subtitle_match_report::MatchHit> const& matches) {
 	if (matches.empty())
 		return;
 	close_existing_results_dialog(context);
-	auto *dialog = new DialogSearchResults(context, std::move(settings), std::move(matches));
+	auto *dialog = new DialogSearchResults(context, std::move(settings), matches);
 	search_results_dialogs[context] = dialog;
 	dialog->wxDialog::Show();
 	dialog->Raise();
 }
 
 void DialogSearchResults::Show(agi::Context *context, SearchReplaceSettings settings,
-                               std::vector<aegisub::subtitle_match_report::ReplacementHit> replacements) {
+                               std::vector<aegisub::subtitle_match_report::ReplacementHit> const& replacements) {
 	if (replacements.empty())
 		return;
 	close_existing_results_dialog(context);
-	auto *dialog = new DialogSearchResults(context, std::move(settings), std::move(replacements));
+	auto *dialog = new DialogSearchResults(context, std::move(settings), replacements);
 	search_results_dialogs[context] = dialog;
 	dialog->wxDialog::Show();
 	dialog->Raise();
