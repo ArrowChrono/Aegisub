@@ -11,6 +11,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 void CleanCache(
@@ -19,7 +20,8 @@ void CleanCache(
 	uint64_t max_size,
 	uint64_t max_files,
 	uint64_t preserve_recent_seconds,
-	std::function<void()> after_clean) {
+	std::function<void()> after_clean,
+	std::string const& companion_extension) {
 	static std::unique_ptr<agi::dispatch::Queue> queue;
 	if (!queue)
 		queue = agi::dispatch::Create();
@@ -54,18 +56,32 @@ void CleanCache(
 		struct cache_item {
 			int64_t modified_time = 0;
 			agi::fs::path path;
+			agi::fs::path companion;
+			uint64_t size = 0;
 			bool preserve_recent = false;
 		};
 		std::vector<cache_item> cachefiles;
 		for (auto const& file : agi::fs::DirectoryIterator(directory, file_type)) {
 			agi::fs::path path = directory / agi::fs::PathFromString(file);
 			auto const modified_time = agi::fs::ModifiedTime(path);
+			agi::fs::path companion;
+			uint64_t size = agi::fs::Size(path);
+			if (!companion_extension.empty()) {
+				auto candidate = path;
+				candidate += companion_extension;
+				if (agi::fs::FileExists(candidate)) {
+					size += agi::fs::Size(candidate);
+					companion = std::move(candidate);
+				}
+			}
 			cachefiles.push_back({
-				modified_time,
-				path,
-				preserve_recent_cutoff != 0 && modified_time >= preserve_recent_cutoff
+				.modified_time = modified_time,
+				.path = std::move(path),
+				.companion = std::move(companion),
+				.size = size,
+				.preserve_recent = preserve_recent_cutoff != 0 && modified_time >= preserve_recent_cutoff
 			});
-			total_size += agi::fs::Size(path);
+			total_size += size;
 		}
 
 		if (cachefiles.size() <= max_files && total_size <= max_size) {
@@ -90,8 +106,10 @@ void CleanCache(
 			if (i.preserve_recent)
 				continue;
 
-			uint64_t size = agi::fs::Size(i.path);
 			try {
+				if (!i.companion.empty()) {
+					agi::fs::Remove(i.companion);
+				}
 				agi::fs::Remove(i.path);
 				LOG_D("utils/clean_cache") << "deleted " << agi::fs::PathToString(i.path);
 			}
@@ -100,7 +118,7 @@ void CleanCache(
 				continue;
 			}
 
-			total_size -= size;
+			total_size -= i.size;
 			++deleted;
 		}
 

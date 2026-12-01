@@ -88,11 +88,6 @@ typedef enum AGI_ColorSpaces {
 	AGI_CS_ICTCP = 14
 } AGI_ColorSpaces;
 
-bool IsQuarterTurn(int rotation);
-bool IsHalfTurn(int rotation);
-bool IsClockwiseQuarterTurn(int rotation);
-bool IsCounterClockwiseQuarterTurn(int rotation);
-
 /// @class FFmpegSourceVideoProvider
 /// @brief Implements video loading through the FFMS library.
 class FFmpegSourceVideoProvider final : public VideoProvider, FFmpegSourceProvider {
@@ -243,22 +238,6 @@ FFMSNativeFormatIds ResolveFFMSNativeFormatIds() {
 FFMSNativeFormatIds const& GetFFMSNativeFormatIds() {
 	static FFMSNativeFormatIds const ids = ResolveFFMSNativeFormatIds();
 	return ids;
-}
-
-bool IsQuarterTurn(int rotation) {
-	return rotation % 180 == 90 || rotation % 180 == -90;
-}
-
-bool IsHalfTurn(int rotation) {
-	return rotation % 360 == 180 || rotation % 360 == -180;
-}
-
-bool IsClockwiseQuarterTurn(int rotation) {
-	return rotation % 360 == 90 || rotation % 360 == -270;
-}
-
-bool IsCounterClockwiseQuarterTurn(int rotation) {
-	return rotation % 360 == 270 || rotation % 360 == -90;
 }
 
 FFmpegSourceVideoProvider::FFmpegSourceVideoProvider(agi::fs::path const& filename, std::string const& colormatrix, agi::BackgroundRunner *br, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) try
@@ -517,9 +496,7 @@ void FFmpegSourceVideoProvider::GetFrame(int n, VideoFrame &out) {
 	out.width = Width;
 	out.height = Height;
 	out.pitch = frame->Linesize[0];
-	// Handle flip / rotation via the extracted pure functions in simd/bgra_transform.h
-	// (kept byte-for-byte equivalent to the former inline loops). FFMS2's linesize may
-	// include row padding, so pass it through as the source stride.
+	// FFMS2 lines can include padding.
 	const ptrdiff_t src_stride = frame->Linesize[0];
 	if (Flip > 0) {
 #ifdef AEGISUB_WITH_HIGHWAY
@@ -535,22 +512,7 @@ void FFmpegSourceVideoProvider::GetFrame(int n, VideoFrame &out) {
 	else if (Flip < 0)
 		aegisub::bgra::FlipVertical(out.data, Width, Height, src_stride);
 
-	if (IsHalfTurn(Rotation)) {
-		out.data = aegisub::bgra::RotateHalfTurn(std::move(out.data), Width, Height, src_stride);
-		out.pitch = 4 * Width;
-	}
-	else if (IsClockwiseQuarterTurn(Rotation)) {
-		out.data = aegisub::bgra::RotateQuarterClockwise(std::move(out.data), Width, Height, src_stride);
-		out.width = Height;
-		out.height = Width;
-		out.pitch = 4 * Height;
-	}
-	else if (IsCounterClockwiseQuarterTurn(Rotation)) {
-		out.data = aegisub::bgra::RotateQuarterCounterClockwise(std::move(out.data), Width, Height, src_stride);
-		out.width = Height;
-		out.height = Width;
-		out.pitch = 4 * Height;
-	}
+	aegisub::bgra::RotateForDisplay(out, NormalizeSourceFrameRotationDegrees(Rotation));
 
 	if (restore_output_mode && !ConfigureOutputMode(previous_mode))
 		throw VideoDecodeError(std::string("Failed to restore FFmpegSource output mode after BGRA readback: ") + ErrInfo.Buffer);

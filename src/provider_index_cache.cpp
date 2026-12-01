@@ -91,14 +91,15 @@ void Clean(std::string const& cache_directory_token,
            std::string const& file_pattern,
            char const *size_option,
            char const *files_option,
-           std::function<void()> after_clean) {
+           std::function<void()> after_clean,
+           std::string const& companion_extension) {
 	auto directory = CacheDirectory(cache_directory_token);
 	::CleanCache(directory,
 		file_pattern,
 		GetCacheOptionInt(size_option, DefaultCacheOptionValue(size_option)),
 		GetCacheOptionInt(files_option, DefaultCacheOptionValue(files_option)),
 		0,
-		std::move(after_clean));
+		std::move(after_clean), companion_extension);
 }
 
 }

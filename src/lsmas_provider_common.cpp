@@ -274,7 +274,7 @@ void CleanIndexCache() {
     aegisub::provider_index_cache::Clean("?local/lsmasnativecache/",
         "*.lwi",
         "Provider/LsmasNative/Cache/Size",
-        "Provider/LsmasNative/Cache/Files");
+        "Provider/LsmasNative/Cache/Files", {}, ".dovi");
 }
 
 lsmas_video_open_options_t MakeVideoOpenOptions(int stream_index) {

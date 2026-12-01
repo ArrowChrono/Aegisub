@@ -21,6 +21,7 @@ void Clean(std::string const& cache_directory_token,
            std::string const& file_pattern,
            char const *size_option,
            char const *files_option,
-           std::function<void()> after_clean = {});
+           std::function<void()> after_clean = {},
+           std::string const& companion_extension = {});
 
 }
