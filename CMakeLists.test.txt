@@ -454,6 +454,13 @@ if(GTEST_FOUND)
     if(WIN32)
         target_sources(gtest-run PRIVATE src/watched_file_win.cpp)
     endif()
+    if(WITH_HUNSPELL AND NOT APPLE)
+        target_sources(gtest-run PRIVATE
+            src/spellchecker.cpp
+            src/spellchecker_hunspell.cpp
+            tests/tests/hunspell_loader.cpp
+        )
+    endif()
     if(WITH_DISCORD_PRESENCE)
         target_sources(gtest-run PRIVATE tests/tests/discord_presence.cpp)
         target_link_libraries(gtest-run PRIVATE aegisub_discord_presence)

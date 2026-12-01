@@ -469,19 +469,9 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	Bind(wxEVT_STC_START_DRAG, &SubsStyledTextEditCtrl::OnStartDrag, this);
 	Bind(wxEVT_STC_DRAG_OVER, &SubsStyledTextEditCtrl::OnDragOver, this);
 	Bind(wxEVT_STC_DO_DROP, &SubsStyledTextEditCtrl::OnDoDrop, this);
-	Bind(wxEVT_STC_STYLENEEDED, [=](wxStyledTextEvent&) {
-		if (code_mode)
-			return;
-		{
-			std::string text = GetTextRaw().data();
-			if (text == line_text)
-				return;
-			repeat_tag_name_bounds = {-1, 0};
-			line_text = move(text);
-		}
-
-		UpdateStyle();
-	});
+	Bind(wxEVT_STC_STYLENEEDED, [this](wxStyledTextEvent&) { StyleCurrentText(false); });
+	if (spellchecker)
+		spellchecker->AddDictionaryChangedListener([this] { StyleCurrentText(true); });
 
 	OPT_SUB("Subtitle/Edit Box/Font Face", &SubsStyledTextEditCtrl::SetStyles, this);
 	OPT_SUB("Subtitle/Edit Box/Font Size", &SubsStyledTextEditCtrl::SetStyles, this);
@@ -1175,6 +1165,17 @@ void SubsStyledTextEditCtrl::SetStyles() {
 	IndicatorSetOutlineAlpha(COLOR_SWATCH_BOX_INDICATOR, 220);
 }
 
+void SubsStyledTextEditCtrl::StyleCurrentText(bool force) {
+	if (code_mode) return;
+	std::string text = GetTextRaw().data();
+	if (text != line_text) {
+		repeat_tag_name_bounds = {-1, 0};
+		line_text = std::move(text);
+	}
+	else if (!force) return;
+	UpdateStyle();
+}
+
 void SubsStyledTextEditCtrl::UpdateStyle() {
 	if (code_mode) {
 		style_context_valid = true;
@@ -1213,6 +1214,8 @@ void SubsStyledTextEditCtrl::UpdateStyle() {
 		{
 			perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.plain", text_bytes);
 			SetStyling(line_text.size(), 0);
+			SetIndicatorCurrent(0);
+			IndicatorClearRange(0, line_text.size());
 		}
 		// Character markers are independent of syntax highlighting.
 		{
@@ -1243,7 +1246,8 @@ void SubsStyledTextEditCtrl::UpdateStyle() {
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.syntax", text_bytes, template_line ? 1 : 0);
 		SetIndicatorCurrent(0);
 		size_t pos = 0;
-		for (auto const& style_range : agi::ass::SyntaxHighlight(line_text, tokenized_line, spellchecker.get())) {
+		auto *checker = spellchecker && spellchecker->GetState() == agi::SpellChecker::State::Ready ? spellchecker.get() : nullptr;
+		for (auto const& style_range : agi::ass::SyntaxHighlight(line_text, tokenized_line, checker)) {
 			if (style_range.type == agi::ass::SyntaxStyle::SPELLING) {
 				SetStyling(style_range.length, agi::ass::SyntaxStyle::NORMAL);
 				IndicatorFillRange(pos, style_range.length);
@@ -1516,7 +1520,8 @@ void SubsStyledTextEditCtrl::OnContextMenu(wxContextMenuEvent &event) {
 
 	wxMenu menu;
 	if (!code_mode && spellchecker) {
-		AddSpellCheckerEntries(menu);
+		if (spellchecker->GetState() == agi::SpellChecker::State::Ready)
+			AddSpellCheckerEntries(menu);
 
 		// Append language list
 		menu.Append(-1, _("Spell checker language"), GetLanguagesMenu(
@@ -1714,8 +1719,6 @@ void SubsStyledTextEditCtrl::OnSetDicLanguage(wxCommandEvent &event) {
 		lang = langs[index];
 
 	OPT_SET("Tool/Spell Checker/Language")->SetString(lang);
-
-	UpdateStyle();
 }
 
 void SubsStyledTextEditCtrl::OnSetThesLanguage(wxCommandEvent &event) {

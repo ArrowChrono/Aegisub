@@ -22,53 +22,30 @@
 #ifdef WITH_HUNSPELL
 #include <libaegisub/spellchecker.h>
 
-#include <libaegisub/fs_fwd.h>
-#include <libaegisub/signal.h>
+#include "ui_dispatch.h"
 
-#include <filesystem>
 #include <memory>
-#include <set>
-
-namespace agi { namespace charset { class IconvWrapper; } }
-class Hunspell;
 
 /// @brief Hunspell-based spell checker implementation
 class HunspellSpellChecker final : public agi::SpellChecker {
-	/// Hunspell instance
-	std::unique_ptr<Hunspell> hunspell;
-
-	/// Conversions between the dictionary charset and utf-8
-	std::unique_ptr<agi::charset::IconvWrapper> conv;
-	std::unique_ptr<agi::charset::IconvWrapper> rconv;
-
-	/// Languages which we have dictionaries for
+	struct Dictionary;
+	std::unique_ptr<Dictionary> dictionary;
+	State state = State::Disabled;
 	std::vector<std::string> languages;
 
-	/// Path to user-local dictionary.
-	agi::fs::path userDicPath;
-
-	/// Words in the custom user dictionary
-	std::set<std::string> customWords;
-
-	/// Dictionary language change connection
+	// Only the current request may publish, and only while this checker exists.
+	agi::ui::Lifetime load_lifetime;
 	agi::signal::Connection lang_listener;
-	/// Dictionary language change handler
-	void OnLanguageChanged();
-
-	/// Dictionary path change connection
 	agi::signal::Connection dict_path_listener;
-	/// Dictionary path change handler
+	void OnLanguageChanged();
 	void OnPathChanged();
-
-	/// Load words from custom dictionary
-	void ReadUserDictionary();
-	/// Save words to custom dictionary
-	void WriteUserDictionary();
+	void UpdateWord(std::string const& word, bool add);
 
 public:
 	HunspellSpellChecker();
-	~HunspellSpellChecker();
+	~HunspellSpellChecker() override;
 
+	State GetState() const override { return state; }
 	void AddWord(std::string const& word) override;
 	void RemoveWord(std::string const& word) override;
 	bool CanAddWord(std::string const& word) override;

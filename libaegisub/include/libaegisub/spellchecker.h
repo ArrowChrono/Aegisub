@@ -16,13 +16,24 @@
 
 #pragma once
 
+#include <libaegisub/signal.h>
+
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace agi {
 class SpellChecker {
+protected:
+	agi::signal::Signal<> dictionary_changed;
+
 public:
+	enum class State : std::uint8_t { Disabled, Loading, Ready, Failed };
+
 	virtual ~SpellChecker() { }
+	[[nodiscard]] virtual State GetState() const { return State::Ready; }
+	/// Delivered on the UI thread when the selected dictionary changes availability.
+	DEFINE_SIGNAL_ADDERS(dictionary_changed, AddDictionaryChangedListener)
 
 	/// Add word to the dictionary
 	/// @param word Word to add

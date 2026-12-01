@@ -42,6 +42,7 @@
 #include <wx/dialog.h>
 #include <wx/intl.h>
 #include <wx/listbox.h>
+#include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
@@ -50,6 +51,7 @@ namespace {
 class DialogSpellChecker final : public wxDialog {
 	agi::Context *context; ///< The project context
 	std::unique_ptr<agi::SpellChecker> spellchecker; ///< The spellchecking engine
+	agi::signal::Connection dictionary_listener;
 	aegisub::SubtitleCommandSession command_session;
 
 	/// Words which the user has indicated should always be corrected
@@ -68,6 +70,8 @@ class DialogSpellChecker final : public wxDialog {
 	wxTextCtrl *replace_word; ///< The replacement that will be used if "Replace" is clicked
 	wxListBox *suggest_list;  ///< The list of suggested replacements
 
+	wxStaticText *dictionary_status;
+	wxPanel *word_actions;
 	wxComboBox *language;      ///< The list of available languages
 	wxButton *add_button;      ///< Add word to currently active dictionary
 	wxButton *remove_button;   ///< Remove word from currently active dictionary
@@ -92,6 +96,8 @@ class DialogSpellChecker final : public wxDialog {
 	/// Correct the currently selected word
 	void Replace();
 
+	bool UpdateDictionaryControls();
+	bool Destroy() override;
 	void OnChangeLanguage(wxCommandEvent&);
 	void OnChangeSuggestion(wxCommandEvent&);
 
@@ -110,6 +116,8 @@ DialogSpellChecker::DialogSpellChecker(agi::Context *context)
 	SetIcon(GETICON(spellcheck_toolbutton_16));
 
 	wxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
+	dictionary_status = new wxStaticText(this, -1, wxEmptyString);
+	main_sizer->Add(dictionary_status, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, 5));
 
 	auto current_word_sizer = new wxFlexGridSizer(2, 5, 5);
 	main_sizer->Add(current_word_sizer, wxSizerFlags().Expand().Border(wxALL, 5));
@@ -147,25 +155,11 @@ DialogSpellChecker::DialogSpellChecker(agi::Context *context)
 			throw agi::UserCancelException("No spellchecker available");
 		}
 
-		dictionary_lang_codes = to_wx(spellchecker->GetLanguageList());
-		if (dictionary_lang_codes.empty()) {
-			context->ShowError("No spellchecker dictionaries available.");
+		if (spellchecker->GetLanguageList().empty()) {
+			context->ShowError(from_wx(_("No spellchecker dictionaries available.")));
 			throw agi::UserCancelException("No spellchecker dictionaries available");
 		}
-
-		wxArrayString language_names(dictionary_lang_codes);
-		for (size_t i = 0; i < dictionary_lang_codes.size(); ++i) {
-			if (const wxLanguageInfo *info = wxLocale::FindLanguageInfo(dictionary_lang_codes[i]))
-				language_names[i] = info->Description;
-		}
-
-		language = new wxComboBox(this, -1, wxEmptyString, wxDefaultPosition, wxDefaultSize, language_names, wxCB_DROPDOWN | wxCB_READONLY);
-		wxString cur_lang = to_wx(OPT_GET("Tool/Spell Checker/Language")->GetString());
-		int cur_lang_index = dictionary_lang_codes.Index(cur_lang);
-		if (cur_lang_index == wxNOT_FOUND) cur_lang_index = dictionary_lang_codes.Index(wxS("en"));
-		if (cur_lang_index == wxNOT_FOUND) cur_lang_index = dictionary_lang_codes.Index(wxS("en_US"));
-		if (cur_lang_index == wxNOT_FOUND) cur_lang_index = 0;
-		language->SetSelection(cur_lang_index);
+		language = new wxComboBox(this, -1, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, wxCB_DROPDOWN | wxCB_READONLY);
 		language->Bind(wxEVT_COMBOBOX, &DialogSpellChecker::OnChangeLanguage, this);
 
 		bottom_left_sizer->Add(language, wxSizerFlags().Expand().Border(wxTOP, 5));
@@ -185,34 +179,38 @@ DialogSpellChecker::DialogSpellChecker(agi::Context *context)
 		make_checkbox(_("&Skip Comments"), "Tool/Spell Checker/Skip Comments");
 		make_checkbox(_("Ignore &UPPERCASE words"), "Tool/Spell Checker/Skip Uppercase");
 
+		word_actions = new wxPanel(this);
+		auto word_sizer = new wxBoxSizer(wxVERTICAL);
+		word_actions->SetSizer(word_sizer);
+		actions_sizer->Add(word_actions, wxSizerFlags().Expand());
 		wxButton *button;
 
-		actions_sizer->Add(button = new wxButton(this, -1, _("&Replace")), button_flags);
+		word_sizer->Add(button = new wxButton(word_actions, -1, _("&Replace")), button_flags);
 		button->Bind(wxEVT_BUTTON, &DialogSpellChecker::OnReplace, this);
 
-		actions_sizer->Add(button = new wxButton(this, -1, _("Replace &all")), button_flags);
+		word_sizer->Add(button = new wxButton(word_actions, -1, _("Replace &all")), button_flags);
 		button->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) {
 			auto_replace[from_wx(orig_word->GetValue())] = from_wx(replace_word->GetValue());
 			Replace();
 			FindNext();
 		});
 
-		actions_sizer->Add(button = new wxButton(this, -1, _("&Ignore")), button_flags);
+		word_sizer->Add(button = new wxButton(word_actions, -1, _("&Ignore")), button_flags);
 		button->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) { FindNext(); });
 
-		actions_sizer->Add(button = new wxButton(this, -1, _("Ignore a&ll")), button_flags);
+		word_sizer->Add(button = new wxButton(word_actions, -1, _("Ignore a&ll")), button_flags);
 		button->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) {
 			auto_ignore.insert(from_wx(orig_word->GetValue()));
 			FindNext();
 		});
 
-		actions_sizer->Add(add_button = new wxButton(this, -1, _("Add to &dictionary")), button_flags);
+		word_sizer->Add(add_button = new wxButton(word_actions, -1, _("Add to &dictionary")), button_flags);
 		add_button->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) {
 			spellchecker->AddWord(from_wx(orig_word->GetValue()));
 			FindNext();
 		});
 
-		actions_sizer->Add(remove_button = new wxButton(this, -1, _("Remove fro&m dictionary")), button_flags);
+		word_sizer->Add(remove_button = new wxButton(word_actions, -1, _("Remove fro&m dictionary")), button_flags);
 		remove_button->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) {
 			spellchecker->RemoveWord(from_wx(replace_word->GetValue()));
 			SetWord(from_wx(orig_word->GetValue()));
@@ -223,11 +221,51 @@ DialogSpellChecker::DialogSpellChecker(agi::Context *context)
 		actions_sizer->Add(new wxButton(this, wxID_CANCEL), button_flags.Border(0));
 	}
 
-	SetSizerAndFit(main_sizer);
+	SetSizer(main_sizer);
+	dictionary_listener = spellchecker->AddDictionaryChangedListener([this] {
+		if (UpdateDictionaryControls()) FindNext();
+	});
+	if (UpdateDictionaryControls() && !FindNext())
+		throw agi::UserCancelException("No spelling mistakes");
 	CenterOnParent();
+}
 
-	if (FindNext())
-		Show();
+bool DialogSpellChecker::Destroy() {
+	// wx defers deletion until idle, but a pending dictionary can publish before then.
+	dictionary_listener.Block();
+	return wxDialog::Destroy();
+}
+
+bool DialogSpellChecker::UpdateDictionaryControls() {
+	auto codes = to_wx(spellchecker->GetLanguageList());
+	if (codes != dictionary_lang_codes) {
+		dictionary_lang_codes = codes;
+		for (auto& code : codes) {
+			if (auto info = wxLocale::FindLanguageInfo(code)) code = info->Description;
+		}
+		language->Set(codes);
+	}
+	language->SetSelection(dictionary_lang_codes.Index(to_wx(OPT_GET("Tool/Spell Checker/Language")->GetString())));
+
+	using State = agi::SpellChecker::State;
+	auto state = spellchecker->GetState();
+	bool ready = state == State::Ready;
+	word_actions->Enable(ready);
+	replace_word->Enable(ready);
+	suggest_list->Enable(ready);
+	orig_word->Clear();
+	replace_word->Clear();
+	suggest_list->Clear();
+	active_line = nullptr;
+	switch (state) {
+		case State::Loading: dictionary_status->SetLabel(_("Loading dictionary...")); break;
+		case State::Failed: dictionary_status->SetLabel(_("Could not load the selected dictionary.")); break;
+		case State::Disabled: dictionary_status->SetLabel(_("Choose a dictionary to check spelling.")); break;
+		case State::Ready: break;
+	}
+	dictionary_status->Show(!ready);
+	GetSizer()->Fit(this);
+	return ready;
 }
 
 void DialogSpellChecker::OnReplace(wxCommandEvent&) {
@@ -238,8 +276,6 @@ void DialogSpellChecker::OnReplace(wxCommandEvent&) {
 void DialogSpellChecker::OnChangeLanguage(wxCommandEvent&) {
 	wxString code = dictionary_lang_codes[language->GetSelection()];
 	OPT_SET("Tool/Spell Checker/Language")->SetString(from_wx(code));
-
-	FindNext();
 }
 
 void DialogSpellChecker::OnChangeSuggestion(wxCommandEvent&) {
@@ -247,6 +283,7 @@ void DialogSpellChecker::OnChangeSuggestion(wxCommandEvent&) {
 }
 
 bool DialogSpellChecker::FindNext() {
+	if (spellchecker->GetState() != agi::SpellChecker::State::Ready) return false;
 	auto core = context->GetCore();
 	AssDialogue *real_active_line = core.selectionController->GetActiveLine();
 	// User has changed the active line; restart search from this position
@@ -279,18 +316,11 @@ bool DialogSpellChecker::FindNext() {
 			return true;
 	}
 
-	if (IsShown()) {
-		context->ShowInfo(
-			from_wx(_("Aegisub has finished checking spelling of this script.")),
-			from_wx(_("Spell checking complete.")));
-		Close();
-	}
-	else {
-		context->ShowInfo(
-			from_wx(_("Aegisub has found no spelling mistakes in this script.")),
-			from_wx(_("Spell checking complete.")));
-		throw agi::UserCancelException("No spelling mistakes");
-	}
+	context->ShowInfo(from_wx(orig_word->IsEmpty()
+		? _("Aegisub has found no spelling mistakes in this script.")
+		: _("Aegisub has finished checking spelling of this script.")),
+		from_wx(_("Spell checking complete.")));
+	if (IsShown()) Close();
 
 	return false;
 }

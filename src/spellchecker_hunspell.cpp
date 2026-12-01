@@ -19,15 +19,137 @@
 #include "options.h"
 
 #include <libaegisub/charset_conv.h>
-#include <libaegisub/format.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/io.h>
 #include <libaegisub/line_iterator.h>
 #include <libaegisub/log.h>
 #include <libaegisub/path.h>
-#include <libaegisub/make_unique.h>
+#include <libaegisub/scope_exit.h>
+#include <libaegisub/string_utils.h>
 
 #include <hunspell.hxx>
+
+#include <limits>
+#include <optional>
+#include <set>
+#include <sstream>
+
+namespace {
+std::string hunspell_path(agi::fs::path const& path) {
+#ifdef _WIN32
+	// Hunspell selects its wide-character file API only for extended UTF-8 paths.
+	auto name = agi::fs::PathToString(std::filesystem::absolute(path).lexically_normal().make_preferred());
+	if (name.starts_with(R"(\\?\)")) return name;
+	if (name.starts_with(R"(\\)")) return R"(\\?\UNC\)" + name.substr(2);
+	return R"(\\?\)" + name;
+#else
+	return agi::fs::PathToString(path);
+#endif
+}
+
+bool has_dictionary(agi::fs::path const& dir, std::string const& language) {
+	return agi::fs::FileExists(dir / agi::fs::PathFromString(language + ".aff")) &&
+	       agi::fs::FileExists(dir / agi::fs::PathFromString(language + ".dic"));
+}
+
+// Hunspell stores the byte length of a dictionary word in an unsigned char.
+// An oversized word discards the whole native table without failing the constructor.
+constexpr size_t max_dictionary_word_bytes = std::numeric_limits<unsigned char>::max();
+
+std::string dictionary_word(std::string line) {
+	// Tabs and morphology fields (e.g. " st:root") may follow a word and its flags.
+	line.resize(std::min(line.size(), line.find_first_of("\t\r")));
+	for (size_t colon = line.find(':', 4); colon != std::string::npos; colon = line.find(':', colon + 1)) {
+		if (line[colon - 3] == ' ') {
+			line.resize(line.find_last_not_of(' ', colon - 3) + 1);
+			break;
+		}
+	}
+	for (size_t slash = line.find('/', 1); slash != std::string::npos; slash = line.find('/', slash)) {
+		if (line[slash - 1] != '\\') {
+			line.resize(slash);
+			break;
+		}
+		line.erase(slash - 1, 1); // Escaped slash belongs to the word.
+	}
+	return line;
+}
+
+std::vector<std::string> ignored_characters(std::istream& aff) {
+	std::vector<std::string> ignored;
+	bool utf8 = false;
+	for (std::string line; std::getline(aff, line); ) {
+		if (line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
+		if (!line.starts_with("SET") && !line.starts_with("IGNORE")) continue;
+		std::string directive, value;
+		std::istringstream(line) >> directive >> value;
+		if (directive == "SET") utf8 = value == "UTF-8";
+		if (directive != "IGNORE") continue;
+		for (size_t i = 0; i < value.size(); ) {
+			auto start = i++;
+			while (utf8 && i < value.size() && (static_cast<unsigned char>(value[i]) & 0xc0) == 0x80) ++i;
+			ignored.emplace_back(value.substr(start, i - start));
+		}
+	}
+	return ignored;
+}
+
+void check_dictionary_files(agi::fs::path const& aff, agi::fs::path const& dic) {
+	auto affix = agi::io::Open(aff);
+	auto input = agi::io::Open(dic);
+	std::string line;
+	std::getline(*input, line);
+	if (line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
+	int count = 0;
+	if (!(std::istringstream(line) >> count) || count <= 0 || input->peek() == std::istream::traits_type::eof())
+		throw agi::fs::FileSystemError("Invalid Hunspell dictionary: " + agi::fs::PathToString(dic));
+
+	std::optional<std::vector<std::string>> ignored;
+	while (std::getline(*input, line)) {
+		if (line.size() <= max_dictionary_word_bytes) continue;
+		auto word = dictionary_word(line);
+		if (word.size() <= max_dictionary_word_bytes) continue;
+		if (!ignored) ignored = ignored_characters(*affix);
+		for (auto const& ch : *ignored) agi::util::strings::replace_all_inplace(word, ch, "");
+		if (word.size() > max_dictionary_word_bytes)
+			throw agi::fs::FileSystemError("Hunspell word exceeds its byte limit in " + agi::fs::PathToString(dic));
+	}
+	if (input->bad()) throw agi::fs::ReadDenied(dic);
+	if (affix->bad()) throw agi::fs::ReadDenied(aff);
+}
+}
+
+struct HunspellSpellChecker::Dictionary {
+	Hunspell hunspell;
+	agi::charset::IconvWrapper to_dict, from_dict;
+	agi::fs::path user_path;
+	std::set<std::string> custom_words;
+
+	Dictionary(agi::fs::path const& aff, agi::fs::path const& dic, agi::fs::path user_path)
+	: hunspell(hunspell_path(aff).c_str(), hunspell_path(dic).c_str())
+	, to_dict("utf-8", hunspell.get_dic_encoding())
+	, from_dict(hunspell.get_dic_encoding(), "utf-8")
+	, user_path(std::move(user_path))
+	{
+		try {
+			auto stream = agi::io::Open(this->user_path);
+			std::copy_if(++agi::line_iterator<std::string>(*stream), agi::line_iterator<std::string>(),
+				std::inserter(custom_words, custom_words.end()), [](auto const& word) { return !word.empty(); });
+			if (stream->bad()) throw agi::fs::ReadDenied(this->user_path);
+		}
+		catch (agi::fs::FileNotFound const&) {
+			// The user has not added any words for this language yet.
+		}
+		for (auto const& word : custom_words) {
+			try {
+				hunspell.add(to_dict.Convert(word).c_str());
+			}
+			catch (agi::charset::ConvError const&) {
+				// Older versions sometimes saved custom words in the wrong charset.
+			}
+		}
+	}
+};
 
 HunspellSpellChecker::HunspellSpellChecker()
 : lang_listener(OPT_SUB("Tool/Spell Checker/Language", &HunspellSpellChecker::OnLanguageChanged, this))
@@ -36,13 +158,12 @@ HunspellSpellChecker::HunspellSpellChecker()
 	OnLanguageChanged();
 }
 
-HunspellSpellChecker::~HunspellSpellChecker() {
-}
+HunspellSpellChecker::~HunspellSpellChecker() = default;
 
 bool HunspellSpellChecker::CanAddWord(std::string const& word) {
-	if (!hunspell) return false;
+	if (!dictionary) return false;
 	try {
-		conv->Convert(word);
+		dictionary->to_dict.Convert(word);
 		return true;
 	}
 	catch (agi::charset::ConvError const&) {
@@ -51,83 +172,51 @@ bool HunspellSpellChecker::CanAddWord(std::string const& word) {
 }
 
 bool HunspellSpellChecker::CanRemoveWord(std::string const& word) {
-	return customWords.count(word) != 0;
+	return dictionary && dictionary->custom_words.contains(word);
 }
 
 void HunspellSpellChecker::AddWord(std::string const& word) {
-	if (!hunspell) return;
-
-	// Add it to the in-memory dictionary
-#ifdef HUNSPELL_HAS_STRING_API
-	hunspell->add(conv->Convert(word));
-#else
-	hunspell->add(conv->Convert(word).c_str());
-#endif
-
-	// Add the word
-	if (customWords.insert(word).second)
-		WriteUserDictionary();
+	UpdateWord(word, true);
 }
 
 void HunspellSpellChecker::RemoveWord(std::string const& word) {
-	if (!hunspell) return;
-
-	// Remove it from the in-memory dictionary
-#ifdef HUNSPELL_HAS_STRING_API
-	hunspell->remove(conv->Convert(word));
-#else
-	hunspell->remove(conv->Convert(word).c_str());
-#endif
-
-	auto word_iter = customWords.find(word);
-	if (word_iter != customWords.end()) {
-		customWords.erase(word_iter);
-
-		WriteUserDictionary();
-	}
+	UpdateWord(word, false);
 }
 
-void HunspellSpellChecker::ReadUserDictionary() {
-	customWords.clear();
-
-	// Read the old contents of the user's dictionary
-	try {
-		auto stream = agi::io::Open(userDicPath);
-		copy_if(
-			++agi::line_iterator<std::string>(*stream), agi::line_iterator<std::string>(),
-			inserter(customWords, customWords.end()),
-			[](std::string const& str) { return !str.empty(); });
+void HunspellSpellChecker::UpdateWord(std::string const& word, bool add) {
+	if (!dictionary) return;
+	auto& dict = *dictionary;
+	auto encoded = dict.to_dict.Convert(word);
+	auto words = dict.custom_words;
+	bool changed = add ? words.insert(word).second : words.erase(word) != 0;
+	if (changed) {
+		agi::fs::CreateDirectory(dict.user_path.parent_path());
+		agi::io::Save writer(dict.user_path);
+		writer.Get() << words.size() << '\n';
+		std::ranges::copy(words, std::ostream_iterator<std::string>(writer.Get(), "\n"));
+		writer.Close();
 	}
-	catch (agi::fs::FileNotFound const&) {
-		// Not an error; user dictionary just doesn't exist
-	}
-}
+	if (add)
+		dict.hunspell.add(encoded.c_str());
+	else
+		dict.hunspell.remove(encoded.c_str());
+	if (!changed) return;
+	dict.custom_words.swap(words);
 
-void HunspellSpellChecker::WriteUserDictionary() {
-	// Ensure that the path exists
-	agi::fs::CreateDirectory(userDicPath.parent_path());
-
-	// Write the new dictionary
-	{
-		agi::io::Save writer(userDicPath);
-		writer.Get() << customWords.size() << "\n";
-		copy(customWords.begin(), customWords.end(), std::ostream_iterator<std::string>(writer.Get(), "\n"));
-	}
-
-	// Announce a language change so that any other spellcheckers reload the
-	// current dictionary to get the addition/removal
+	// Invalidate other checkers, including a pending snapshot of the old file.
 	lang_listener.Block();
-	OPT_SET("Tool/Spell Checker/Language")->SetString(OPT_GET("Tool/Spell Checker/Language")->GetString());
-	lang_listener.Unblock();
+	auto unblock = agi::make_scope_exit([this] { lang_listener.Unblock(); });
+	auto *language = OPT_SET("Tool/Spell Checker/Language");
+	language->SetString(language->GetString());
 }
 
 bool HunspellSpellChecker::CheckWord(std::string const& word) {
-	if (!hunspell) return true;
+	if (!dictionary) return true;
 	try {
 #ifdef HUNSPELL_HAS_STRING_API
-		return hunspell->spell(conv->Convert(word));
+		return dictionary->hunspell.spell(dictionary->to_dict.Convert(word));
 #else
-		return hunspell->spell(conv->Convert(word).c_str()) != 0;
+		return dictionary->hunspell.spell(dictionary->to_dict.Convert(word).c_str()) != 0;
 #endif
 	}
 	catch (agi::charset::ConvError const&) {
@@ -137,22 +226,22 @@ bool HunspellSpellChecker::CheckWord(std::string const& word) {
 
 std::vector<std::string> HunspellSpellChecker::GetSuggestions(std::string const& word) {
 	std::vector<std::string> suggestions;
-	if (!hunspell) return suggestions;
+	if (!dictionary) return suggestions;
 
 #ifdef HUNSPELL_HAS_STRING_API
-	std::vector<std::string> suggestions_dic_encoding = hunspell->suggest(conv->Convert(word));
+	std::vector<std::string> suggestions_dic_encoding = dictionary->hunspell.suggest(dictionary->to_dict.Convert(word));
 	suggestions.reserve(suggestions_dic_encoding.size());
 	for (std::string& result : suggestions_dic_encoding)
-		suggestions.push_back(rconv->Convert(result));
+		suggestions.push_back(dictionary->from_dict.Convert(result));
 #else
 	char **results;
-	int n = hunspell->suggest(&results, conv->Convert(word).c_str());
+	int n = dictionary->hunspell.suggest(&results, dictionary->to_dict.Convert(word).c_str());
 
 	suggestions.reserve(n);
 	// Convert suggestions to UTF-8
 	for (int i = 0; i < n; ++i) {
 		try {
-			suggestions.push_back(rconv->Convert(results[i]));
+			suggestions.push_back(dictionary->from_dict.Convert(results[i]));
 		}
 		catch (agi::charset::ConvError const&) {
 			// Shouldn't ever actually happen...
@@ -166,88 +255,66 @@ std::vector<std::string> HunspellSpellChecker::GetSuggestions(std::string const&
 	return suggestions;
 }
 
-static std::vector<std::string> langs(const char *filter) {
-	std::vector<std::string> paths;
-	auto data_path = config::path->Decode("?dictionary/");
-	auto user_path = config::path->Decode(OPT_GET("Path/Dictionary")->GetString());
-
-	agi::fs::DirectoryIterator(data_path, filter).GetAll(paths);
-	agi::fs::DirectoryIterator(user_path, filter).GetAll(paths);
-
-	// Drop extensions
-	for (auto& fn : paths) fn.resize(fn.size() - 4);
-
-	std::sort(paths.begin(), paths.end());
-	paths.erase(unique(begin(paths), end(paths)), end(paths));
-
-	return paths;
-}
-
 std::vector<std::string> HunspellSpellChecker::GetLanguageList() {
 	if (languages.empty()) {
-		auto dic_langs = langs("*.dic");
-		auto aff_langs = langs("*.aff");
-		std::set_intersection(dic_langs.begin(), dic_langs.end(), aff_langs.begin(), aff_langs.end(), back_inserter(languages));
+		for (auto const& dir : {config::path->Decode("?dictionary/"), config::path->Decode(OPT_GET("Path/Dictionary")->GetString())}) {
+			for (auto const& file : agi::fs::DirectoryIterator(dir, "*.dic")) {
+				auto lang = file.substr(0, file.size() - 4);
+				if (has_dictionary(dir, lang)) languages.push_back(std::move(lang));
+			}
+		}
+		std::ranges::sort(languages);
+		languages.erase(std::ranges::unique(languages).begin(), languages.end());
 	}
 	return languages;
 }
 
-static bool check_path(agi::fs::path const& path, std::string const& language, agi::fs::path& aff, agi::fs::path& dic) {
-	aff = path/agi::format("%s.aff", language);
-	dic = path/agi::format("%s.dic", language);
-	return agi::fs::FileExists(aff) && agi::fs::FileExists(dic);
-}
-
 void HunspellSpellChecker::OnLanguageChanged() {
-	hunspell.reset();
-
+	load_lifetime.reset();
+	dictionary.reset();
 	auto language = OPT_GET("Tool/Spell Checker/Language")->GetString();
-	if (language.empty()) return;
-
-	agi::fs::path aff, dic;
-	auto path = config::path->Decode(OPT_GET("Path/Dictionary")->GetString() + "/");
-	if (!check_path(path, language, aff, dic)) {
-		path = config::path->Decode("?dictionary/");
-		if (!check_path(path, language, aff, dic))
-			return;
+	if (language.empty()) {
+		state = State::Disabled;
+		dictionary_changed();
+		return;
 	}
 
-	LOG_I("dictionary/file") << agi::fs::PathToString(dic);
-
-	auto const aff_utf8 = agi::fs::PathToString(aff);
-	auto const dic_utf8 = agi::fs::PathToString(dic);
-
-#ifdef _WIN32
-	// The prefix makes hunspell assume the paths are UTF-8 and use _wfopen
-	hunspell = agi::make_unique<Hunspell>(("\\\\?\\" + aff_utf8).c_str(), ("\\\\?\\" + dic_utf8).c_str());
-#else
-	hunspell = agi::make_unique<Hunspell>(aff_utf8.c_str(), dic_utf8.c_str());
-#endif
-	if (!hunspell) return;
-
-	conv = agi::make_unique<agi::charset::IconvWrapper>("utf-8", hunspell->get_dic_encoding());
-	rconv = agi::make_unique<agi::charset::IconvWrapper>(hunspell->get_dic_encoding(), "utf-8");
-
-	userDicPath = config::path->Decode("?user/dictionaries")/agi::format("user_%s.dic", language);
-	ReadUserDictionary();
-
-	for (auto const& word : customWords) {
+	state = State::Loading;
+	load_lifetime = agi::ui::MakeLifetime();
+	agi::ui::WeakLifetime request = load_lifetime;
+	auto preferred = config::path->Decode(OPT_GET("Path/Dictionary")->GetString() + "/");
+	auto packaged = config::path->Decode("?dictionary/");
+	auto user_path = config::path->Decode("?user/dictionaries") / agi::fs::PathFromString("user_" + language + ".dic");
+	agi::dispatch::Background().Async([this, request, language, preferred, packaged, user_path] {
+		if (request.expired()) return;
+		std::unique_ptr<Dictionary> result;
+		std::string diagnostic;
 		try {
-#ifdef HUNSPELL_HAS_STRING_API
-			hunspell->add(conv->Convert(word));
-#else
-			hunspell->add(conv->Convert(word).c_str());
-#endif
+			auto const& dir = has_dictionary(preferred, language) ? preferred : packaged;
+			auto aff = dir / agi::fs::PathFromString(language + ".aff");
+			auto dic = dir / agi::fs::PathFromString(language + ".dic");
+			check_dictionary_files(aff, dic);
+			diagnostic = agi::fs::PathToString(dic);
+			result = std::make_unique<Dictionary>(aff, dic, user_path);
 		}
-		catch (agi::charset::ConvError const&) {
-			// Normally this shouldn't happen, but some versions of Aegisub
-			// wrote words in the wrong charset
-		}
-	}
+		catch (agi::Exception const& e) { diagnostic = e.GetMessage(); }
+		catch (std::exception const& e) { diagnostic = e.what(); }
+
+		if (request.expired()) return;
+		agi::ui::MainAsyncIfAlive(request, [this, result = std::move(result), diagnostic = std::move(diagnostic)]() mutable {
+			dictionary = std::move(result);
+			state = dictionary ? State::Ready : State::Failed;
+			if (dictionary) LOG_I("dictionary/file") << diagnostic;
+			else LOG_E("dictionary/load") << diagnostic;
+			dictionary_changed();
+		});
+	});
+	dictionary_changed();
 }
 
 void HunspellSpellChecker::OnPathChanged() {
 	languages.clear();
+	OnLanguageChanged();
 }
 
 #endif // WITH_HUNSPELL

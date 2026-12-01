@@ -34,7 +34,7 @@ namespace agi {
 	namespace charset {
 
 std::wstring ConvertW(std::string const& source) {
-	static IconvWrapper w32Conv("utf-8", "utf-16le", false);
+	thread_local IconvWrapper w32Conv("utf-8", "utf-16le", false);
 
 	std::wstring dest;
 	size_t len = w32Conv.RequiredBufferSize(source);
@@ -44,12 +44,12 @@ std::wstring ConvertW(std::string const& source) {
 }
 
 std::string ConvertW(std::wstring const& source) {
-	static IconvWrapper w32Conv("utf-16le", "utf-8", false);
+	thread_local IconvWrapper w32Conv("utf-16le", "utf-8", false);
 	return from_w(w32Conv, source);
 }
 
 std::string ConvertLocal(std::wstring const& source) {
-	static IconvWrapper w32Conv("utf-16le", "char", false);
+	thread_local IconvWrapper w32Conv("utf-16le", "char", false);
 	return from_w(w32Conv, source);
 }
 

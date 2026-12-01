@@ -20,6 +20,7 @@
 #include <cstdint>
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <libaegisub/charset_conv.h>
 #include <iconv.h>
@@ -43,19 +44,17 @@ namespace {
 /// @brief Map a user-friendly encoding name to the real encoding name
 	const char *get_real_encoding_name(const char *name) {
 		struct pair { const char *pretty; const char *real; };
-		static pair pretty_names[] = {
+		static const auto pretty_names = [] {
+			auto names = std::to_array<pair>({
 #			define ADD(pretty, real) pair{pretty, real},
 #			include <libaegisub/charsets.def>
 #			undef ADD
-		};
-
-		static bool init = false;
-		if (!init) {
-			init = true;
-			std::sort(std::begin(pretty_names), std::end(pretty_names), [](pair a, pair b) {
+			});
+			std::ranges::sort(names, [](pair a, pair b) {
 				return strcmp(a.pretty, b.pretty) < 0;
 			});
-		}
+			return names;
+		}();
 
 		auto enc = std::lower_bound(std::begin(pretty_names), std::end(pretty_names), name, [](pair a, const char *b) {
 			return strcmp(a.pretty, b) < 0;

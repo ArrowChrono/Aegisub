@@ -168,6 +168,7 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 #endif
 
 	void UpdateStyle();
+	void StyleCurrentText(bool force);
 
 	/// Cached colour-swatch spans for the current line_text
 	std::vector<aegisub::subtitle_edit_ops::ColorSpan> color_swatch_spans;

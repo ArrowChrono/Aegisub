@@ -39,11 +39,19 @@ using objc_ptr = std::unique_ptr<T, releaser>;
 
 class CocoaSpellChecker final : public agi::SpellChecker {
     objc_ptr<NSString> language;
+    State state = State::Disabled;
     agi::signal::Connection lang_listener;
 
     void OnLanguageChanged(agi::OptionValue const& opt) {
         language.reset([[NSString alloc] initWithCString:opt.GetString().c_str()
                                                 encoding:NSUTF8StringEncoding]);
+        if (opt.GetString().empty())
+            state = State::Disabled;
+        else if (language && [NSSpellChecker.sharedSpellChecker.availableLanguages containsObject:language.get()])
+            state = State::Ready;
+        else
+            state = State::Failed;
+        dictionary_changed();
     }
 
 public:
@@ -51,6 +59,10 @@ public:
     : lang_listener(opt->Subscribe(&CocoaSpellChecker::OnLanguageChanged, this))
     {
         OnLanguageChanged(*opt);
+    }
+
+    State GetState() const override {
+        return state;
     }
 
     std::vector<std::string> GetLanguageList() override {
