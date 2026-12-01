@@ -39,7 +39,7 @@ class DialogSearchResults final : public wxDialog {
 		/// Pre-replacement text used to recognize an undo of Replace All.
 		std::shared_ptr<std::string const> original_line_text;
 		std::string replacement;
-		std::string replaced_line;
+		std::shared_ptr<std::string const> replaced_line;
 		std::vector<std::pair<std::size_t, std::size_t>> match_ranges;
 		std::vector<std::pair<std::size_t, std::size_t>> replacement_ranges;
 		/// Keep the reported hits in order so edits can realign them and undo can restore them.

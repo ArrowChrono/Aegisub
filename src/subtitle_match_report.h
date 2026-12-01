@@ -56,6 +56,8 @@ struct ReplacementHit : MatchHit {
 	std::string replacement;
 	std::size_t new_start = 0;
 	std::size_t new_end = 0;
+	/// Final field text containing all replacements on this line, shared by its hits.
+	std::shared_ptr<std::string const> replaced_line;
 };
 
 /// A whole-line enumerator built once and reused across lines. For a regex
@@ -115,8 +117,10 @@ std::vector<MatchHit> FindAll(EntryList<AssDialogue> const& events,
                               std::vector<AssDialogue const *> const& selection);
 
 /// Replace every match in `line`, writing the field back, and report each
-/// replacement. `enumerate` must have been built from `settings`. Returns the
-/// number of replacements appended to `out`.
+/// replacement in source order. If NFC matches map to overlapping byte ranges,
+/// each emits its replacement and their union consumes the source text once.
+/// `enumerate` must have been built from `settings`. Returns the number of
+/// replacements appended to `out`.
 std::size_t ReplaceInLine(AssDialogue& line, SearchReplaceSettings const& settings,
 	                      MatchEnumerator& enumerate, std::vector<ReplacementHit>& out);
 

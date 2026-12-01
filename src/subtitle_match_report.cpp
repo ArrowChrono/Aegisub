@@ -55,11 +55,8 @@ std::size_t AdvancePastEmptyMatch(std::string const& text, std::size_t pos) {
 	return next;
 }
 
-// Enumerate this line's matches in stable original-order (NFC reordering and
-// Boost empty-match retries resolved by the enumerator). Shared by FindInLine
-// and RecomputeLineHits so both agree on what counts as a match and in what
-// order alignment by index is meaningful. `static` for internal linkage: no
-// external symbol, no header declaration.
+// NFC can reorder original byte ranges. Keep find and replacement reports in
+// source order, with an empty match before a consuming match at the same start.
 static std::vector<MatchState> CollectLineMatches(AssDialogue const& line,
                                                   MatchEnumerator& enumerate) {
 	auto matches = enumerate(line);
@@ -179,24 +176,18 @@ std::vector<MatchHit> FindAll(EntryList<AssDialogue> const& events,
 std::size_t ReplaceInLine(AssDialogue& line, SearchReplaceSettings const& settings,
 	                      MatchEnumerator& enumerate, std::vector<ReplacementHit>& out) {
 	auto field = get_dialogue_field(settings.field);
-	auto matches = enumerate(line);
+	auto matches = CollectLineMatches(line, enumerate);
 	if (matches.empty())
 		return 0;
 	auto const original = std::make_shared<std::string const>((line.*field).get());
-	std::stable_sort(matches.begin(), matches.end(), [](MatchState const& a, MatchState const& b) {
-		return a.start < b.start || (a.start == b.start && a.end < b.end);
-	});
 
-	// Enumerate every hit against the immutable original field so lookaround
-	// and other context-sensitive regexes see the pre-edit text for each match
-	// (same contract as a whole-field replace-all over non-overlapping finds).
+	auto const result = std::make_shared<std::string>();
+	result->reserve(original->size());
+	std::size_t consumed = 0;
 	std::vector<ReplacementHit> pending;
 	pending.reserve(matches.size());
 	for (auto const& ms : matches) {
-		auto const replacement = ExpandSubtitleMatchReplacement(
-			ms, settings, SubtitleMatchReplacementScope::SEARCH_CONTEXT);
-
-		ReplacementHit hit;
+		auto& hit = pending.emplace_back();
 		hit.line_id = line.Id;
 		hit.row = line.Row;
 		hit.start_time = line.Start.GetAssFormatted();
@@ -206,24 +197,19 @@ std::size_t ReplaceInLine(AssDialogue& line, SearchReplaceSettings const& settin
 		hit.end = ms.end;
 		hit.matched = original->substr(hit.start, hit.end - hit.start);
 		hit.line_text = original;
-		hit.replacement = replacement;
-		pending.push_back(std::move(hit));
-	}
+		hit.replacement = ExpandSubtitleMatchReplacement(
+			ms, settings, SubtitleMatchReplacementScope::SEARCH_CONTEXT);
 
-	// Splice replacements into a new string left-to-right; earlier original
-	// offsets stay valid because we never mutate before reading the next hit.
-	std::string result;
-	result.reserve(original->size());
-	std::size_t last = 0;
-	for (auto& hit : pending) {
-		result.append(*original, last, hit.start - last);
-		hit.new_start = result.size();
-		result.append(hit.replacement);
-		hit.new_end = result.size();
-		last = hit.end;
+		if (consumed < hit.start)
+			result->append(*original, consumed, hit.start - consumed);
+		hit.new_start = result->size();
+		result->append(hit.replacement);
+		hit.new_end = result->size();
+		hit.replaced_line = result;
+		consumed = std::max(consumed, hit.end);
 	}
-	result.append(*original, last, std::string::npos);
-	line.*field = std::move(result);
+	result->append(*original, consumed, std::string::npos);
+	line.*field = *result;
 
 	std::size_t const count = pending.size();
 	out.insert(out.end(),

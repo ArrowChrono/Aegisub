@@ -193,8 +193,11 @@ public:
 				value = wxEmptyString;
 				return;
 			case 6:
-				value = highlighted_value(result.replaced_line, result.replacement_ranges, !result.stale);
-				return;
+				if (owner->is_replace_report) {
+					value = highlighted_value(*result.replaced_line, result.replacement_ranges, !result.stale);
+					return;
+				}
+				[[fallthrough]];
 			default: value = wxEmptyString; return;
 		}
 
@@ -359,18 +362,15 @@ DialogSearchResults::DialogSearchResults(agi::Context *context, SearchReplaceSet
 {
 	for (auto const& hit : replacements) {
 		auto& row = RowForMatch(hit);
-		std::size_t const last = row.match_ranges.empty() ? 0 : row.match_ranges.back().second;
-		row.replaced_line.append(*hit.line_text, last, hit.start - last);
-		row.replaced_line.append(hit.replacement);
-		if (!row.replacement_ranges.empty())
+		if (row.replacement_ranges.empty()) {
+			row.original_line_text = hit.line_text;
+			row.replaced_line = hit.replaced_line;
+		}
+		else
 			row.replacement += " | ";
 		row.replacement += hit.replacement;
 		row.replacement_ranges.emplace_back(hit.new_start, hit.new_end);
 		row.AppendMatch(hit);
-	}
-	for (auto& row : rows) {
-		row.original_line_text = row.line_text;
-		row.replaced_line.append(*row.line_text, row.match_ranges.back().second, std::string::npos);
 	}
 	InitCommon();
 }

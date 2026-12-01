@@ -540,6 +540,30 @@ TEST(subtitle_match_report, icase_regex_enumerates_reordered_codepoints_once) {
 	EXPECT_EQ("XXX", replaced.Text.get());
 }
 
+TEST(subtitle_match_report, replace_all_consumes_overlapping_nfc_ranges_once) {
+	auto s = base_settings("\u00E1|\u0327|x");
+	s.match_case = false;
+	s.use_regex = true;
+	s.replace_with = "Z";
+	auto matcher = MakeSubtitleMatchEnumerator(s);
+	AssDialogue line = make_line("a\u0327\u0301 SAFE x");
+
+	std::vector<aegisub::subtitle_match_report::ReplacementHit> hits;
+	EXPECT_EQ(3u, aegisub::subtitle_match_report::ReplaceInLine(line, s, matcher, hits));
+	ASSERT_EQ(3u, hits.size());
+	EXPECT_EQ("ZZ SAFE Z", line.Text.get());
+	for (auto const& hit : hits) {
+		ASSERT_TRUE(hit.replaced_line);
+		EXPECT_EQ("ZZ SAFE Z", *hit.replaced_line);
+	}
+	EXPECT_EQ(0u, hits[0].new_start);
+	EXPECT_EQ(1u, hits[0].new_end);
+	EXPECT_EQ(1u, hits[1].new_start);
+	EXPECT_EQ(2u, hits[1].new_end);
+	EXPECT_EQ(8u, hits[2].new_start);
+	EXPECT_EQ(9u, hits[2].new_end);
+}
+
 // Skip-tags: expand $1 from the tagless match context, not the tagged field.
 TEST(subtitle_match_report, skip_tags_regex_backref_uses_match_captures) {
 	auto s = base_settings("(ab)");

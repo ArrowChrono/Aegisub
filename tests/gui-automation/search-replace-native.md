@@ -58,7 +58,9 @@ Independent `$` and `(?=x)|$` Find All queries require visible orange markers at
 nonempty line ends, including the final marker alongside an interior match.
 A case-insensitive regex finds a composed letter and a combining mark whose
 original UTF-8 ranges overlap. A separate search for the final literal on that
-line supplies the expected screen position of its highlight.
+line supplies the expected screen position of its highlight. Replacing all three
+matches with `Z` must save `ZZ SAFE Z`. Replacing the literal `Z` characters
+in that saved line provides reference positions for the green highlights.
 
 Grouped result dialogs request a 1320×520 size and are captured with PrintWindow
 on the private desktop (DPI rounding may change the captured size by a pixel).

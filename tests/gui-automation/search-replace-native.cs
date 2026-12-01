@@ -394,14 +394,25 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         after = Save("replaced"); Require(after[0].EndsWith("前😀 x x") && after[1].EndsWith("次 é 界x界") && after[2].EndsWith("needle sentinel") && after[3].EndsWith("unchanged sentinel"), "Zero-width insertions honor style and comment filters and preserve every insertion");
         ActivateResult(view, 0); Require(Text(editor) == "次 é 界x界", "Zero-width grouped result navigates to its filtered subtitle"); Selected(7, 10);
         Command("Undo"); view = ObserveResults("undo"); ActivateResult(view, 0); Require(Text(editor) == "次 é x", "Undo restores zero-width original line"); Selected(7, 7);
-        Start("grouped-normalized", firstText: "a\u0327\u0301   x");
+        Start("grouped-normalized", firstText: "a\u0327\u0301 SAFE x");
         Query("x", ""); Click("Find all");
         var lastOnly = ObserveResults("find-last-only", false); ResultLines(lastOnly, "1"); HighlightCounts(lastOnly, [1], []); CloseResults(lastOnly.Window);
-        Query("á|\u0327|x", "", true); Check("Match case", false); Click("Find all");
+        Query("á|\u0327|x", "Z", true); Check("Match case", false); Click("Find all");
         found = ObserveResults("find-overlapping-ranges", false); ResultLines(found, "1"); HighlightCounts(found, [2], []); ResultStatus(found.Window, "3 matches found.");
         Require(found.Original[0].Starts[^1] == lastOnly.Original[0].Starts[0] && found.Original[0].Ends[^1] == lastOnly.Original[0].Ends[0],
             "Overlapping original ranges for the composed letter and cedilla keep the final x highlight in place");
-        ActivateResult(found, 0); Selected(0, 5);
+        ActivateResult(found, 0); Selected(0, 5); CloseResults(found.Window);
+        Click("Replace all");
+        after = Save("replaced");
+        Require(after[0].Split(',', 10)[9] == "ZZ SAFE Z", "Overlapping source ranges each produce one Z and preserve the intervening text once");
+        view = ObserveResults("replaced");
+        ResultLines(view, "1"); HighlightCounts(view, [2], [2]); ResultStatus(view.Window, "3 matches were replaced.");
+        ActivateResult(view, 0); Require(Text(editor) == "ZZ SAFE Z", "The result opens the saved replacement text"); Selected(0, 1); CloseResults(view.Window);
+        Query("Z", "Z"); Click("Replace all");
+        var literal = ObserveResults("literal-z");
+        Require(view.Replacement[0].Starts.SequenceEqual(literal.Replacement.Single().Starts) &&
+                view.Replacement[0].Ends.SequenceEqual(literal.Replacement.Single().Ends),
+            "The replacement highlights cover the same pixels as the literal Zs in the saved line");
         File.WriteAllText(Path.Combine(artifacts, "visual-review.json"), JsonSerializer.Serialize(new {
             required_review = "Review every grouped PNG: line numbers, full Context/Replaced line, and ordered Match/Replacement fragments. Pixel assertions verify visible row/segment counts, not glyph semantics.",
             unicode_columns = new[] {
