@@ -8,6 +8,8 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SharpCompress.Archives;
@@ -120,7 +122,7 @@ sealed class PackageTool(
 {
     static readonly HttpClient Http = new();
 
-    readonly string downloadsRoot = Path.Combine(cacheRoot, "downloads");
+    readonly string archivesRoot = Path.Combine(cacheRoot, "archives");
     readonly string sourcesRoot = Path.Combine(cacheRoot, "sources");
     readonly List<string> warnings = [];
 
@@ -135,9 +137,6 @@ sealed class PackageTool(
 
     public async Task RunAsync(string mode)
     {
-        Directory.CreateDirectory(downloadsRoot);
-        Directory.CreateDirectory(sourcesRoot);
-
         if (mode == "prepare-dependency")
         {
             Log("mode", "prepare-dependency", "green");
@@ -176,19 +175,16 @@ sealed class PackageTool(
 
     async Task PrepareExternalSourcesAsync(IEnumerable<SourceItem> items)
     {
-        foreach (var item in items.Where(NeedsPrepare).DistinctBy(item => $"{item.SourceType}:{item.Name}"))
+        foreach (var item in items.Where(NeedsPrepare).DistinctBy(ResolveSourceRoot))
             await PrepareExternalSourceAsync(item);
     }
 
     async Task PrepareExternalSourceAsync(SourceItem item)
     {
         var name = Need(item.Name, $"Missing name for {item.SourceType} item.");
-        var sourceDir = Path.Combine(sourcesRoot, name);
+        var sourceDir = ResolveSourceRoot(item);
 
-        if (refresh && Directory.Exists(sourceDir))
-            Directory.Delete(sourceDir, true);
-
-        if (Directory.Exists(sourceDir))
+        if (!refresh && Directory.Exists(sourceDir))
         {
             Log("cache", name, "grey");
             return;
@@ -199,11 +195,13 @@ sealed class PackageTool(
         switch (item.SourceType)
         {
             case "archive":
-                var archivePath = await DownloadAsync(name, Need(item.Url, $"Missing url for archive '{name}'."));
+                var archivePath = await DownloadAsync(name, ResolveArchiveUrl(item));
                 await ExtractArchiveAsync(name, archivePath, sourceDir);
                 break;
 
             case "git":
+                if (refresh && Directory.Exists(sourceDir))
+                    Directory.Delete(sourceDir, true);
                 CloneGit(Need(item.Url, $"Missing url for git '{name}'."), sourceDir);
                 break;
         }
@@ -215,12 +213,11 @@ sealed class PackageTool(
         if (string.IsNullOrWhiteSpace(fileName))
             fileName = name;
 
-        var archivePath = Path.Combine(downloadsRoot, fileName);
+        var downloadDir = Path.Combine(ArchiveCacheDirectory(url), "download");
+        Directory.CreateDirectory(downloadDir);
+        var archivePath = Path.Combine(downloadDir, fileName);
 
-        if (refresh && File.Exists(archivePath))
-            File.Delete(archivePath);
-
-        if (File.Exists(archivePath))
+        if (!refresh && File.Exists(archivePath))
         {
             Log("download", $"{name} -> {archivePath}", "grey");
             return archivePath;
@@ -283,9 +280,32 @@ sealed class PackageTool(
     {
         "repo" => repoRoot,
         "build" => buildRoot ?? throw new InvalidOperationException("--build-dir is required in package mode."),
-        "archive" or "git" => Path.Combine(sourcesRoot, Need(item.Name, $"Missing name for {item.SourceType} item.")),
+        "archive" => Path.Combine(ArchiveCacheDirectory(ResolveArchiveUrl(item)), "source"),
+        "git" => Path.Combine(sourcesRoot, Need(item.Name, "Missing name for git item.")),
         _ => throw new InvalidOperationException($"Unsupported sourceType: {item.SourceType}")
     };
+
+    string ResolveArchiveUrl(SourceItem item)
+    {
+        var name = Need(item.Name, "Missing name for archive item.");
+        if (!string.IsNullOrWhiteSpace(item.Url))
+            return item.Url;
+
+        var urls = spec.Dependency.Concat(spec.Package)
+            .Where(source => source.SourceType == "archive" && source.Name == name && NeedsPrepare(source))
+            .Select(source => source.Url)
+            .Distinct()
+            .ToArray();
+        return urls.Length switch
+        {
+            0 => throw new InvalidOperationException($"Missing url for archive '{name}'."),
+            1 => urls[0]!,
+            _ => throw new InvalidOperationException($"Multiple URLs declared for archive '{name}'. Specify the URL on this item.")
+        };
+    }
+
+    string ArchiveCacheDirectory(string url) =>
+        Path.Combine(archivesRoot, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url))));
 
     void CopyRule(SourceItem item, string sourceRoot, string targetRoot, PathRule rule)
     {

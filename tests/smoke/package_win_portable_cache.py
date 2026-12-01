@@ -1,0 +1,80 @@
+"""Exercise the Windows portable packager's archive cache through its CLI."""
+
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import unittest
+from zipfile import ZipFile
+
+
+class ArchiveCacheTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.cache = self.root / "cache"
+        self.assets = self.root / "assets"
+        self.assets.mkdir()
+        handler = partial(SimpleHTTPRequestHandler, directory=self.assets)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.origin = f"http://127.0.0.1:{server.server_port}"
+
+    def archive(self, release, payload):
+        directory = self.assets / release
+        directory.mkdir(exist_ok=True)
+        with ZipFile(directory / "runtime.zip", "w") as archive:
+            archive.writestr("runtime.dll", payload)
+        return f"{self.origin}/{release}/runtime.zip"
+
+    def package(self, url, *, dependency=False, refresh=False):
+        rule = {"source": "runtime.dll", "target": "runtimes/runtime.dll", "required": True}
+        item = {"sourceType": "archive", "name": "runtime", "path": [rule]}
+        spec = {"dependency": [], "package": [item]}
+        if dependency:
+            spec["dependency"].append({"sourceType": "archive", "name": "runtime", "url": url})
+        else:
+            item["url"] = url
+        manifest = self.root / "spec.json"
+        manifest.write_text(json.dumps(spec), encoding="utf-8")
+        output = self.root / "out"
+        command = [
+            "dotnet", "build/package-win-portable.cs", "--", "--mode", "package",
+            "--build-dir", str(self.root), "--spec", str(manifest),
+            "--cache-dir", str(self.cache), "--output-dir", str(output),
+        ]
+        if refresh:
+            command.append("--refresh")
+        run = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        with ZipFile(output / "aegisub-portable.zip") as package:
+            return package.read("runtimes/runtime.dll")
+
+    def test_legacy_extraction_without_download(self):
+        old = self.cache / "sources" / "runtime"
+        old.mkdir(parents=True)
+        (old / "runtime.dll").write_bytes(b"legacy")
+        url = self.archive("current", b"current release")
+        self.assertEqual(self.package(url), b"current release")
+
+    def test_change_url_with_same_name_and_filename(self):
+        first = self.archive("v1", b"first release")
+        second = self.archive("v2", b"second release")
+        self.assertEqual(self.package(first, dependency=True), b"first release")
+        self.assertEqual(self.package(second, dependency=True), b"second release")
+
+        self.archive("v2", b"updated in place")
+        self.assertEqual(self.package(second, dependency=True), b"second release")
+        self.assertEqual(self.package(second, dependency=True, refresh=True), b"updated in place")
+
+
+if __name__ == "__main__":
+    unittest.main()
