@@ -180,16 +180,28 @@ sealed class Scenario(string[] args, PrivateDesktop desktop)
     {
         SelectLines("scale-", 0, 1);
         var edit = Children(main).Single(h => Class(h).StartsWith("wxWindow", StringComparison.Ordinal) && Text(h) == "stcwindow");
-        ClickPoint(edit, Native.Point(4, 6));
-        Key(edit, 0x24); // Home
-        Wait(() => ReadStyledRange() == (0, 0), "The styled editor caret moves to the start of the first subtitle");
-        var width = Native.ClientBounds(edit).Width;
-        var end = Native.Point(width - 6, 6);
-        Send(edit, Native.LeftDown, 1, Native.Point(4, 6));
-        Send(edit, Native.MouseMove, 1, end);
-        Send(edit, Native.LeftUp, 0, end);
-        Wait(() => ReadStyledRange() == (0, ScaleA.Length), "The native drag selects the full first subtitle in the styled editor");
+        var bounds = Native.ClientBounds(edit);
+        var end = Native.Point(bounds.Width / 2, bounds.Height / 2);
+        // Click below the text so the caret starts at the end and the next press is a single click.
+        Post(edit, Native.LeftDown, 1, end);
+        Post(edit, Native.LeftUp, 0, end);
+        Wait(() => Native.FocusedWindow(edit) == edit && ReadStyledRange() == (ScaleA.Length, ScaleA.Length),
+            "The focused styled editor has a collapsed caret at the end of the first subtitle");
+
+        // Queue the drag so a Scintilla repaint can finish between mouse messages.
+        Post(edit, Native.LeftDown, 1, Native.Point(4, 6));
+        try
+        {
+            Wait(() => ReadStyledRange() == (0, 0), "The styled editor caret moves to the start of the first subtitle");
+            Post(edit, Native.MouseMove, 1, end);
+            Wait(() => ReadStyledRange() == (0, ScaleA.Length), "The native drag selects the full first subtitle in the styled editor");
+        }
+        finally
+        {
+            Post(edit, Native.LeftUp, 0, end);
+        }
         var before = ReadStyledRange();
+        Require(before == (0, ScaleA.Length), "Releasing the mouse preserves the full styled-editor selection");
         OpenFont();
         TypeText(spacing, LocalNumber("3.5"));
         Wait(() => Document().GetProperty("rows")[0].GetProperty("text").GetString() != ScaleA,
