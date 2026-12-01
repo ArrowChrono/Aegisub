@@ -789,6 +789,19 @@ if(BUILD_TESTING)
         )
         aegisub_set_smoke_test_properties(
             aegisub_gui_test_command_smoke 300 "smoke;gui;automation;process;windows")
+
+        foreach(extension IN ITEMS webm wmv)
+            add_test(
+                NAME aegisub_startup_video_${extension}
+                COMMAND powershell -NoProfile -NonInteractive -File
+                    "${PROJECT_SOURCE_DIR}/tests/smoke/startup_video_extension.ps1"
+                    -AegisubExe "$<TARGET_FILE:Aegisub>"
+                    -WorkDir "${PROJECT_BINARY_DIR}/startup-video/$<CONFIG>"
+                    -Extension "${extension}"
+            )
+            aegisub_set_smoke_test_properties(
+                aegisub_startup_video_${extension} 45 "smoke;gui;video;process;windows")
+        endforeach()
     endif()
 
     if(WITH_PLUGIN_BRIDGE AND TARGET aegisub-plugin-bridge-smoke)
