@@ -119,19 +119,32 @@ Do not use a scope-order-only change to claim the dispatcher issue is repaired.
 
 ### Future upstream acceptance
 
-On 2026-11-29, GacUI issue #119 item 12 was open and `1.5.2.1` was the latest
-published SDK. The Windows import at Release `30d99176` and the dispatcher
-source at GacUI `4ceaaec2` each matched the corresponding file in that
-repository's `1.5.2.1` tag. Neither repository had an open pull request. The
-bounded `uia-quit` CDB retest awaits an upstream candidate.[^uia-upstream]
+Rechecked on 2026-12-02: GacUI issue #119 remains open, including item 12,
+and `1.5.2.1` is still the latest published SDK. Neither GacUI nor Release has
+an open pull request. Release `f7ca1a4a` changes the Windows import relative to
+the tag but leaves both `WindowsUIAutomationDispatcher::Stop` drains unchanged.
+At GacUI `93541ef8`, `WindowsUIAutomation.Windows.cpp` still has the same Git
+blob (`1209e4cd6e36ae556b271bde2fcc3aea546fa6f9`) as in `1.5.2.1`.[^uia-upstream]
 
-[^uia-upstream]: [GacUI issue #119](https://github.com/vczh-libraries/GacUI/issues/119) · [Release comparison](https://github.com/vczh-libraries/Release/compare/95c674217fcf9767a96d522558ab86a61eae7ccf...30d99176d8bf9706a0d03f7fc739fec4045a6b47) · [GacUI source comparison](https://github.com/vczh-libraries/GacUI/compare/25c0794b70256dc067c40ba4461f6297767fce2d...4ceaaec249ece543049e29a2aea778d0bdf2b030)
+**Blocked pending an upstream candidate.** This check reviewed source and
+GitHub metadata only; no candidate was found in those revisions or open pull
+requests, so the bounded `uia-quit` CDB retest was not run. The SDK, quit
+handling and historical failure evidence remain unchanged. The check receipt is
+`build-dir/artifacts/uia-quit-wckp-20261202/upstream-check.json`.
+
+[^uia-upstream]: [GacUI issue #119](https://github.com/vczh-libraries/GacUI/issues/119) · [Latest published SDK at the check date](https://github.com/vczh-libraries/Release/releases/tag/1.5.2.1) · [Release comparison](https://github.com/vczh-libraries/Release/compare/95c674217fcf9767a96d522558ab86a61eae7ccf...f7ca1a4afd207c1043237981e15c4ace981e6c09) · [GacUI dispatcher source](https://github.com/vczh-libraries/GacUI/blob/93541ef829f10dc9b8de7624ea033438469ac68a/Source/PlatformProviders/Windows/UIAutomation/WindowsUIAutomation.Windows.cpp)
 
 Review both queue drains in a newer upstream version. A correct repair must
 identify the message type before interpreting its payload and preserve quit for
 the owning loop, including the original exit code (37 in `uia-quit`). Reposting
 quit immediately inside the same `PeekMessage` loop would prevent termination.
 Dispatcher cleanup must still finish and signal its actual pending requests.
+The pinned `uia-quit` probe checks the pending quit only after `Stop` returns;
+it must report `stop_returned quit_preserved=1` and exit 0. Here 37 is the
+preserved `WM_QUIT.wParam`, not the probe's success exit status. A debugger exit
+code alone is not acceptance.[^uia-repro]
+
+[^uia-repro]: [Pinned `uia-quit` probe](https://github.com/MIRIMIRIM/gacui_issues/blob/8dc3f451414ee51a21bdcafb7ebb179c17dea36b/main.cpp#L195-L205)
 
 After upgrading, repeat the actual capture-error teardown and parameter nested
 loop terminal-quit scenarios, require bounded normal termination, and verify
