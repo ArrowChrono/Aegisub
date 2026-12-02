@@ -832,7 +832,7 @@ public:
 	}
 };
 
-class MainThreadDeliveryFixture : public ::testing::Test {
+class MainThreadDeliveryFixture : public TestWithCustomDispatch {
 protected:
 	std::mutex mutex;
 	std::condition_variable cv;
@@ -850,15 +850,6 @@ protected:
 			return std::this_thread::get_id() == main_thread_id;
 		}, [this] {
 			return PumpMainTasks();
-		});
-	}
-
-	void TearDown() override {
-		PumpMainTasks();
-		agi::dispatch::Init([](agi::dispatch::Thunk) { }, [] {
-			return false;
-		}, [] {
-			return std::size_t{ 0 };
 		});
 	}
 

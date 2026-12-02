@@ -15,7 +15,7 @@
 #include <thread>
 
 namespace {
-class HunspellLoaderTest : public ::testing::Test {
+class HunspellLoaderTest : public TestWithCustomDispatch {
 	agi::Options options{"", R"({"Path":{"Dictionary":"?user/dictionaries"},"Tool":{"Spell Checker":{"Language":"en_US"}}})", agi::Options::FLUSH_SKIP};
 	agi::Path paths;
 	agi::Options *previous_options = config::opt;
@@ -59,12 +59,6 @@ class HunspellLoaderTest : public ::testing::Test {
 		config::opt = previous_options;
 		config::path = previous_path;
 		std::filesystem::remove_all(root);
-	}
-
-	static void TearDownTestSuite() {
-		EXPECT_TRUE(agi::dispatch::IsMainThread());
-		agi::dispatch::Main().Async([] { EXPECT_TRUE(agi::dispatch::IsMainThread()); });
-		EXPECT_GT(agi::dispatch::RunMainJobsForTests(), 0U);
 	}
 
 	void SetLanguage(std::string const& language) {

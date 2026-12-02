@@ -20,9 +20,11 @@
 #include <libaegisub/make_unique.h>
 
 #include <boost/locale/generator.hpp>
+#include <atomic>
 #include <cstdlib>
 #include <ctime>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -56,6 +58,28 @@ void InitTestDispatch() {
 	}, [main_thread = std::this_thread::get_id()] {
 		return std::this_thread::get_id() == main_thread;
 	}, FlushMainQueue);
+}
+
+void TestWithCustomDispatch::TearDown() {
+	EXPECT_NO_THROW(agi::dispatch::RunMainJobsForTests());
+	InitTestDispatch();
+}
+
+void TestWithCustomDispatch::TearDownTestSuite() {
+	EXPECT_TRUE(agi::dispatch::IsMainThread());
+	auto const main_thread = std::this_thread::get_id();
+	auto calls = std::make_shared<std::atomic<int>>(0);
+	agi::dispatch::Background().Sync([main_thread, calls] {
+		EXPECT_FALSE(agi::dispatch::IsMainThread());
+		agi::dispatch::Main().Async([main_thread, calls] {
+			EXPECT_EQ(main_thread, std::this_thread::get_id());
+			++*calls;
+		});
+	});
+	EXPECT_EQ(0, calls->load());
+	EXPECT_GT(agi::dispatch::RunMainJobsForTests(), 0U);
+	EXPECT_EQ(1, calls->load());
+	EXPECT_EQ(0U, agi::dispatch::RunMainJobsForTests());
 }
 
 int main(int argc, char **argv) {

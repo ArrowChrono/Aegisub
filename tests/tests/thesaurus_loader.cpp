@@ -17,7 +17,7 @@
 #include <vector>
 
 namespace {
-class ThesaurusLoaderTest : public ::testing::Test {
+class ThesaurusLoaderTest : public TestWithCustomDispatch {
 	agi::Options options{"", R"({"Path":{"Dictionary":"?user/dictionaries"},"Tool":{"Thesaurus":{"Language":""}}})", agi::Options::FLUSH_SKIP};
 	agi::Path paths;
 	agi::Options *previous_options = config::opt;
@@ -66,8 +66,10 @@ class ThesaurusLoaderTest : public ::testing::Test {
 		thesaurus.reset();
 		for (auto& publication : publications->Close())
 			EXPECT_NO_THROW(publication());
-		if (dispatch_initialized)
+		if (dispatch_initialized) {
 			agi::dispatch::Shutdown();
+			InitTestDispatch();
+		}
 		config::opt = previous_options;
 		config::path = previous_path;
 		if (!root.empty())

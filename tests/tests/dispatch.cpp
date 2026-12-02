@@ -5,12 +5,13 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
 
 namespace {
-class DispatchFixture : public ::testing::Test {
+class DispatchFixture : public TestWithCustomDispatch {
 protected:
 	std::mutex mutex;
 	std::condition_variable cv;
@@ -19,23 +20,13 @@ protected:
 
 	void SetUp() override {
 		agi::dispatch::Init([this](agi::dispatch::Thunk thunk) {
-			{
-				std::lock_guard<std::mutex> lock(mutex);
-				main_queue.emplace_back(std::move(thunk));
-			}
+			std::scoped_lock lock(mutex);
+			main_queue.emplace_back(std::move(thunk));
 			cv.notify_all();
 		}, [this] {
 			return std::this_thread::get_id() == main_thread_id;
 		}, [this] {
 			return PumpMainTasks();
-		});
-	}
-
-	void TearDown() override {
-		agi::dispatch::Init([](agi::dispatch::Thunk) { }, [] {
-			return false;
-		}, [] {
-			return std::size_t{0};
 		});
 	}
 
@@ -69,10 +60,8 @@ TEST_F(DispatchFixture, background_executor_runs_tasks) {
 	bool done = false;
 
 	agi::dispatch::BackgroundExecutor().Post([&] {
-		{
-			std::lock_guard<std::mutex> lock(done_mutex);
-			done = true;
-		}
+		std::scoped_lock lock(done_mutex);
+		done = true;
 		done_cv.notify_one();
 	});
 
@@ -88,6 +77,7 @@ TEST_F(DispatchFixture, serial_queue_preserves_order) {
 
 	for (int i = 0; i < 6; ++i) {
 		queue->Async([&, i] {
+			std::scoped_lock lock(done_mutex);
 			values.push_back(i);
 			if (i == 5)
 				done_cv.notify_one();
@@ -130,14 +120,14 @@ TEST_F(DispatchFixture, async_exception_is_bridged_to_main_executor) {
 }
 
 TEST_F(DispatchFixture, run_main_jobs_for_tests_drains_pending_queue) {
-	std::vector<int> values;
+	auto values = std::make_shared<std::vector<int>>();
 
-	agi::dispatch::Main().Async([&] { values.push_back(1); });
-	agi::dispatch::Main().Async([&] { values.push_back(2); });
+	agi::dispatch::Main().Async([values] { values->push_back(1); });
+	agi::dispatch::Main().Async([values] { values->push_back(2); });
 
 	ASSERT_TRUE(WaitForMainTasks(2));
 	EXPECT_EQ(2u, agi::dispatch::RunMainJobsForTests());
-	EXPECT_EQ((std::vector<int>{1, 2}), values);
+	EXPECT_EQ((std::vector<int>{1, 2}), *values);
 	EXPECT_EQ(0u, agi::dispatch::RunMainJobsForTests());
 }
 
@@ -150,11 +140,9 @@ TEST_F(DispatchFixture, is_main_thread_uses_registered_checker) {
 	bool done = false;
 
 	agi::dispatch::Background().Async([&] {
-		{
-			std::lock_guard<std::mutex> lock(done_mutex);
-			is_main = agi::dispatch::IsMainThread();
-			done = true;
-		}
+		std::scoped_lock lock(done_mutex);
+		is_main = agi::dispatch::IsMainThread();
+		done = true;
 		done_cv.notify_one();
 	});
 

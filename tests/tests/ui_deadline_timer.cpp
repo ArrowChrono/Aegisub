@@ -22,7 +22,7 @@ class UiDeadlineTimerTestPeer {
 };
 
 namespace {
-class UiDeadlineTimerTest : public ::testing::TestWithParam<bool> {
+class UiDeadlineTimerTest : public TestWithCustomDispatch, public ::testing::WithParamInterface<bool> {
 	protected:
 	std::mutex mutex;
 	std::condition_variable cv;
@@ -37,11 +37,14 @@ class UiDeadlineTimerTest : public ::testing::TestWithParam<bool> {
 				last_enqueued_at = UiDeadlineTimer::Clock::now();
 				main_queue.emplace_back(std::move(thunk));
 			}
-			cv.notify_one(); }, [this] { return std::this_thread::get_id() == main_thread_id; });
-	}
-
-	void TearDown() override {
-		agi::dispatch::Init([](agi::dispatch::Thunk const&) {}, [] { return false; });
+			cv.notify_one();
+		}, [this] { return std::this_thread::get_id() == main_thread_id; }, [this] {
+			std::size_t count = 0;
+			while (PumpOneMainTask()) {
+				++count;
+			}
+			return count;
+		});
 	}
 
 	std::unique_ptr<UiDeadlineTimer> CreateTimer(std::function<void()> callback) {

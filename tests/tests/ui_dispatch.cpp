@@ -9,7 +9,7 @@
 #include <thread>
 
 namespace {
-class UiDispatchFixture : public ::testing::Test {
+class UiDispatchFixture : public TestWithCustomDispatch {
 protected:
 	std::mutex mutex;
 	std::deque<agi::dispatch::Thunk> main_queue;
@@ -23,14 +23,6 @@ protected:
 			return std::this_thread::get_id() == main_thread_id;
 		}, [this] {
 			return PumpMainJobs();
-		});
-	}
-
-	void TearDown() override {
-		agi::dispatch::Init([](agi::dispatch::Thunk) { }, [] {
-			return false;
-		}, [] {
-			return std::size_t{0};
 		});
 	}
 

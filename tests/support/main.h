@@ -16,6 +16,14 @@
 
 void InitTestDispatch();
 
+class TestWithCustomDispatch : public ::testing::Test {
+protected:
+	void TearDown() override;
+
+public:
+	static void TearDownTestSuite();
+};
+
 namespace {
 class libagi : public ::testing::Test { };
 }
