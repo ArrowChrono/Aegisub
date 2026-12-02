@@ -12,7 +12,7 @@
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-#include <gtest/gtest.h>
+#include "main.h"
 
 #include <libaegisub/dispatch.h>
 #include <libaegisub/fs.h>
@@ -29,7 +29,6 @@
 namespace {
 std::mutex main_queue_mutex;
 std::deque<agi::dispatch::Thunk> main_queue;
-std::thread::id main_thread_id;
 
 std::size_t FlushMainQueue() {
 	std::size_t executed = 0;
@@ -50,16 +49,17 @@ std::size_t FlushMainQueue() {
 }
 }
 
-int main(int argc, char **argv) {
-	main_thread_id = std::this_thread::get_id();
+void InitTestDispatch() {
 	agi::dispatch::Init([](agi::dispatch::Thunk f) {
-		std::lock_guard<std::mutex> lock(main_queue_mutex);
+		std::scoped_lock lock(main_queue_mutex);
 		main_queue.emplace_back(std::move(f));
-	}, [] {
-		return std::this_thread::get_id() == main_thread_id;
-	}, [] {
-		return FlushMainQueue();
-	});
+	}, [main_thread = std::this_thread::get_id()] {
+		return std::this_thread::get_id() == main_thread;
+	}, FlushMainQueue);
+}
+
+int main(int argc, char **argv) {
+	InitTestDispatch();
 	std::locale::global(boost::locale::generator().generate(""));
 
 	int retval;

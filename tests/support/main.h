@@ -14,6 +14,8 @@
 
 #include <gtest/gtest.h>
 
+void InitTestDispatch();
+
 namespace {
 class libagi : public ::testing::Test { };
 }

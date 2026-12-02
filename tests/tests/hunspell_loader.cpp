@@ -51,12 +51,20 @@ class HunspellLoaderTest : public ::testing::Test {
 
 	void TearDown() override {
 		checker.reset();
-		for (auto& publish : publications.Close())
-			publish();
+		for (auto& publish : publications.Close()) {
+			EXPECT_NO_THROW(publish());
+		}
 		agi::dispatch::Shutdown();
+		InitTestDispatch();
 		config::opt = previous_options;
 		config::path = previous_path;
 		std::filesystem::remove_all(root);
+	}
+
+	static void TearDownTestSuite() {
+		EXPECT_TRUE(agi::dispatch::IsMainThread());
+		agi::dispatch::Main().Async([] { EXPECT_TRUE(agi::dispatch::IsMainThread()); });
+		EXPECT_GT(agi::dispatch::RunMainJobsForTests(), 0U);
 	}
 
 	void SetLanguage(std::string const& language) {

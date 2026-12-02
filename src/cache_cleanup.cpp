@@ -10,7 +10,6 @@
 #include <exception>
 #include <functional>
 #include <limits>
-#include <memory>
 #include <utility>
 #include <vector>
 
@@ -22,9 +21,7 @@ void CleanCache(
 	uint64_t preserve_recent_seconds,
 	std::function<void()> after_clean,
 	std::string const& companion_extension) {
-	static std::unique_ptr<agi::dispatch::Queue> queue;
-	if (!queue)
-		queue = agi::dispatch::Create();
+	static auto const queue = agi::dispatch::Create();
 
 	max_size <<= 20;
 	if (max_files == 0)
@@ -62,26 +59,31 @@ void CleanCache(
 		};
 		std::vector<cache_item> cachefiles;
 		for (auto const& file : agi::fs::DirectoryIterator(directory, file_type)) {
-			agi::fs::path path = directory / agi::fs::PathFromString(file);
-			auto const modified_time = agi::fs::ModifiedTime(path);
-			agi::fs::path companion;
-			uint64_t size = agi::fs::Size(path);
+			cache_item item;
+			item.path = directory / agi::fs::PathFromString(file);
+			try {
+				item.modified_time = agi::fs::ModifiedTime(item.path);
+				item.size = agi::fs::Size(item.path);
+			}
+			catch (agi::fs::FileNotFound const&) {
+				continue;
+			}
 			if (!companion_extension.empty()) {
-				auto candidate = path;
+				auto candidate = item.path;
 				candidate += companion_extension;
 				if (agi::fs::FileExists(candidate)) {
-					size += agi::fs::Size(candidate);
-					companion = std::move(candidate);
+					try {
+						item.size += agi::fs::Size(candidate);
+						item.companion = std::move(candidate);
+					}
+					catch (agi::fs::FileNotFound const&) {
+						// The companion disappeared during the scan. The index still counts.
+					}
 				}
 			}
-			cachefiles.push_back({
-				.modified_time = modified_time,
-				.path = std::move(path),
-				.companion = std::move(companion),
-				.size = size,
-				.preserve_recent = preserve_recent_cutoff != 0 && modified_time >= preserve_recent_cutoff
-			});
-			total_size += size;
+			item.preserve_recent = preserve_recent_cutoff != 0 && item.modified_time >= preserve_recent_cutoff;
+			total_size += item.size;
+			cachefiles.push_back(std::move(item));
 		}
 
 		if (cachefiles.size() <= max_files && total_size <= max_size) {

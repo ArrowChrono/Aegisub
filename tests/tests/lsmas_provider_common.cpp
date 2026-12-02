@@ -265,6 +265,26 @@ TEST(lsmas_provider_common, dolby_vision_companion_shares_the_index_file_and_siz
 	EXPECT_TRUE(agi::fs::FileExists(root / "new.lwi.dovi"));
 }
 
+TEST(lsmas_provider_common, cache_cleanup_completes_when_its_directory_is_removed) {
+	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-cache-removal-%%%%%%%%");
+	agi::fs::CreateDirectory(root);
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code ec;
+		std::filesystem::remove_all(root, ec);
+	});
+	for (int i = 0; i < 128; ++i) {
+		auto index = std::to_string(i) + ".lwi";
+		agi::fs::Touch(root / index);
+		agi::fs::Touch(root / (index + ".dovi"));
+	}
+
+	auto done = std::make_shared<std::promise<void>>();
+	auto result = done->get_future();
+	CleanCache(root, "*.lwi", 1, 0, 0, [done] { done->set_value(); }, ".dovi");
+	std::filesystem::remove_all(root);
+	EXPECT_EQ(std::future_status::ready, result.wait_for(std::chrono::seconds(5)));
+}
+
 TEST(lsmas_provider_common, audio_provider_exposes_entire_shifted_timeline_as_ready) {
 	if (!lsmas::IsAvailable())
 		GTEST_SKIP() << "LsmasNative runtime unavailable: " << lsmas::GetLoadError();
