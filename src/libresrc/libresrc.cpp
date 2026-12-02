@@ -14,24 +14,117 @@
 
 #include "libresrc.h"
 
+#include <unordered_map>
+#include <vector>
+
 #include <wx/bitmap.h>
 #include <wx/bmpbndl.h>
 #include <wx/icon.h>
 #include <wx/image.h>
 #include <wx/intl.h>
+#include <wx/module.h>
 #include <wx/mstream.h>
 
 namespace {
-wxBitmap libresrc_getimage_directional(const unsigned char *buff, size_t size, int dir) {
-	wxMemoryInputStream mem(buff, size);
-	if (dir != wxLayout_RightToLeft)
-		return wxBitmap(wxImage(mem));
-	return wxBitmap(wxImage(mem).Mirror());
+wxBitmap decode_png(std::span<const unsigned char> png, bool mirror) {
+	wxMemoryInputStream stream(png.data(), png.size());
+	wxImage image(stream);
+	return wxBitmap(mirror ? image.Mirror() : image);
 }
+
+class EmbeddedIconBundle final : public wxBitmapBundleImpl {
+	static constexpr std::array widths{16, 24, 32, 48, 64};
+	struct Entry {
+		wxSize size;
+		std::span<const unsigned char> png; // Empty for a rescaled bitmap.
+		wxBitmap bitmap;
+	};
+	std::vector<Entry> entries;
+	bool const mirror;
+
+	wxBitmap BitmapAt(size_t index) {
+		auto& entry = entries[index];
+		if (!entry.bitmap.IsOk()) {
+			entry.bitmap = decode_png(entry.png, mirror);
+		}
+		return entry.bitmap;
+	}
+
+	double GetNextAvailableScale(size_t& index) const override {
+		while (index < entries.size()) {
+			auto const& entry = entries[index++];
+			if (!entry.png.empty()) {
+				return static_cast<double>(entry.size.y) / widths.front();
+			}
+		}
+		return 0.0;
+	}
+
+	static auto SizeKey(wxSize size) {
+#if wxCHECK_VERSION(3, 2, 5)
+		return std::pair{size.y, size.x};
+#else
+		// Older wx bitmap sets consider any bitmap of the same height a match.
+		return size.y;
+#endif
+	}
+
+public:
+	EmbeddedIconBundle(EmbeddedIcon::Pngs const& pngs, bool mirror) : mirror(mirror) {
+		entries.reserve(widths.size());
+		for (size_t i = 0; i < widths.size(); ++i) {
+			entries.push_back({.size = {widths[i], widths[i]}, .png = pngs[i], .bitmap = {}});
+		}
+	}
+
+	[[nodiscard]] wxSize GetDefaultSize() const override { return {widths.front(), widths.front()}; }
+	[[nodiscard]] wxSize GetPreferredBitmapSizeAtScale(double scale) const override { return DoGetPreferredSize(scale); }
+
+	wxBitmap GetBitmap(wxSize const& size) override {
+		// Before wx 3.2.6, even the smallest generated size went after the first
+		// original. GetIndexToUpscale() uses positions in this same sequence.
+		size_t insert_at = wxCHECK_VERSION(3, 2, 6) ? 0 : 1;
+		size_t source = 0;
+		auto const requested = SizeKey(size);
+		for (; source < entries.size(); ++source) {
+			auto const& entry = entries[source];
+			auto const key = SizeKey(entry.size);
+			if (key == requested) {
+				return BitmapAt(source);
+			}
+			if (key < requested) {
+				insert_at = source + 1;
+			}
+			else if (!entry.png.empty()) {
+				break;
+			}
+		}
+		if (source == entries.size()) {
+			insert_at = entries.size();
+			source = GetIndexToUpscale(size);
+		}
+
+		auto bitmap = BitmapAt(source);
+		wxBitmap::Rescale(bitmap, size);
+		entries.insert(entries.begin() + insert_at, {.size = size, .png = {}, .bitmap = bitmap});
+		return bitmap;
+	}
+};
+
+class EmbeddedIconModule final : public wxModule {
+	wxDECLARE_DYNAMIC_CLASS(EmbeddedIconModule);
+	bool OnInit() override { return true; }
+	void OnExit() override { bundles.clear(); }
+
+public:
+	// Only the GUI thread requests bundles or releases their native bitmaps.
+	static inline std::unordered_map<EmbeddedIcon::Pngs const*, std::array<wxBitmapBundle, 2>> bundles;
+};
+wxIMPLEMENT_DYNAMIC_CLASS(EmbeddedIconModule, wxModule);
 }
 
 wxBitmap libresrc_getimage(const unsigned char *buff, size_t size) {
-	return libresrc_getimage_directional(buff, size, wxLayout_LeftToRight);
+	return decode_png({buff, size}, false);
 }
 
 wxBitmap libresrc_getimage_resized(const unsigned char* buff, size_t size, int dir, int resize) {
@@ -41,21 +134,13 @@ wxBitmap libresrc_getimage_resized(const unsigned char* buff, size_t size, int d
 	return wxBitmap(wxImage(mem).Scale(resize, resize, wxIMAGE_QUALITY_HIGH).Mirror());
 }
 
-wxBitmapBundle libresrc_getimage_bundle(
-	const unsigned char *image16, size_t size16,
-	const unsigned char *image24, size_t size24,
-	const unsigned char *image32, size_t size32,
-	const unsigned char *image48, size_t size48,
-	const unsigned char *image64, size_t size64,
-	int dir)
-{
-	wxVector<wxBitmap> bitmaps;
-	bitmaps.push_back(libresrc_getimage_directional(image16, size16, dir));
-	bitmaps.push_back(libresrc_getimage_directional(image24, size24, dir));
-	bitmaps.push_back(libresrc_getimage_directional(image32, size32, dir));
-	bitmaps.push_back(libresrc_getimage_directional(image48, size48, dir));
-	bitmaps.push_back(libresrc_getimage_directional(image64, size64, dir));
-	return wxBitmapBundle::FromBitmaps(bitmaps);
+wxBitmapBundle EmbeddedIcon::GetBundle(Pngs const& pngs, int direction) {
+	bool const mirror = direction == wxLayout_RightToLeft;
+	auto& bundle = EmbeddedIconModule::bundles[&pngs][static_cast<size_t>(mirror)];
+	if (!bundle.IsOk()) {
+		bundle = wxBitmapBundle::FromImpl(new EmbeddedIconBundle(pngs, mirror));
+	}
+	return bundle;
 }
 
 wxIcon libresrc_geticon(const unsigned char *buff, size_t size) {

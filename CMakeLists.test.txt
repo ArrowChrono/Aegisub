@@ -555,6 +555,11 @@ if(GTEST_FOUND)
         target_include_directories(gtest-run PRIVATE "${AviSynth_INCLUDE_DIR}")
         target_link_libraries(gtest-run PRIVATE aegisub_core)
     endif()
+    target_sources(gtest-run PRIVATE
+        src/libresrc/libresrc.cpp
+        "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/bitmap.cpp"
+        tests/tests/command_icon_bundle.cpp
+    )
     if(WIN32)
         # Exercise the production bitmap renderer without requiring a window
         # server for the console test suite on other platforms.

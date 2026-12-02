@@ -12,7 +12,11 @@
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+#pragma once
+
+#include <array>
 #include <cstdlib>
+#include <span>
 #include <utility>
 
 #include <wx/bmpbndl.h>
@@ -26,18 +30,26 @@ class wxIcon;
 
 wxBitmap libresrc_getimage(const unsigned char *image, size_t size);
 wxBitmap libresrc_getimage_resized(const unsigned char* image, size_t size, int dir, int resize);
-wxBitmapBundle libresrc_getimage_bundle(
-    const unsigned char *image16, size_t size16,
-    const unsigned char *image24, size_t size24,
-    const unsigned char *image32, size_t size32,
-    const unsigned char *image48, size_t size48,
-    const unsigned char *image64, size_t size64,
-    int dir);
+class EmbeddedIcon {
+public:
+	using Pngs = std::array<std::span<const unsigned char>, 5>;
+
+	template<auto& png16, auto& png24, auto& png32, auto& png48, auto& png64>
+	static wxBitmapBundle GetBundle(int direction) {
+		// The same embedded resource has one address across all callers.
+		static constexpr Pngs pngs{png16, png24, png32, png48, png64};
+		return GetBundle(pngs, direction);
+	}
+
+private:
+	static wxBitmapBundle GetBundle(Pngs const& pngs, int direction);
+};
+
 wxIcon libresrc_geticon(const unsigned char *image, size_t size);
 std::pair<const char *, size_t> libresrc_getconfig(const unsigned char *data, size_t size);
 #define GETIMAGE(a) libresrc_getimage(a, sizeof(a))
 #define GETIMAGEDIR(a, d, s) libresrc_getimage_resized(a, sizeof(a), d, s)
-#define GETIMAGEBUNDLE(a, d) libresrc_getimage_bundle(a##_16, sizeof(a##_16), a##_24, sizeof(a##_24), a##_32, sizeof(a##_32), a##_48, sizeof(a##_48), a##_64, sizeof(a##_64), d)
+#define GETIMAGEBUNDLE(a, d) EmbeddedIcon::GetBundle<a##_16, a##_24, a##_32, a##_48, a##_64>(d)
 #if defined(__WXMSW__) && wxCHECK_VERSION(3, 1, 5)
 #define AEGI_BITMAP_ICON_SIZE(window, size) (size)
 #elif defined(__WXMSW__)
