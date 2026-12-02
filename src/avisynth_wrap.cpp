@@ -211,6 +211,18 @@ namespace {
 			throw AvisynthError(err.GetMessage().c_str());
 		}
 	}
+
+	void ReleaseAvisynthRuntimeLocked() {
+		if (env) {
+			env->DeleteScriptEnvironment();
+			env = nullptr;
+		}
+		AVS_linkage = nullptr;
+		if (runtime_library)
+			runtime_library->Reset();
+		plugin_autoload_dirs_configured = false;
+		CreateScriptEnv = nullptr;
+	}
 }
 
 namespace avisynth {
@@ -234,34 +246,36 @@ AviSynthWrapper::AviSynthWrapper() {
 	std::lock_guard<std::mutex> lock(AviSynthMutex);
 	EnsureAvisynthRuntimeLoaded();
 
-	if (!avs_refcount++) {
-		// Require Avisynth 2.5.6+?
-		if (GetAllowAncientRuntimeOption())
-			env = CreateScriptEnv(AVISYNTH_INTERFACE_VERSION-1);
-		else
-			env = CreateScriptEnv(AVISYNTH_INTERFACE_VERSION);
+	if (avs_refcount == 0) {
+		try {
+			// Require Avisynth 2.5.6+?
+			if (GetAllowAncientRuntimeOption())
+				env = CreateScriptEnv(AVISYNTH_INTERFACE_VERSION - 1);
+			else
+				env = CreateScriptEnv(AVISYNTH_INTERFACE_VERSION);
 
-		if (!env)
-			throw AvisynthError("Failed to create a new avisynth script environment. Avisynth is too old?");
-		AVS_linkage = env->GetAVSLinkage();
-		ConfigurePluginAutoloadDirectories();
+			if (!env)
+				throw AvisynthError("Failed to create a new avisynth script environment. Avisynth is too old?");
+			AVS_linkage = env->GetAVSLinkage();
+			ConfigurePluginAutoloadDirectories();
 
-		// Set memory limit
-		const int memoryMax = GetMemoryMaxOption();
-		if (memoryMax)
-			env->SetMemoryMax(memoryMax);
+			// Set memory limit
+			const int memoryMax = GetMemoryMaxOption();
+			if (memoryMax)
+				env->SetMemoryMax(memoryMax);
+		}
+		catch (...) {
+			ReleaseAvisynthRuntimeLocked();
+			throw;
+		}
 	}
+	++avs_refcount;
 }
 
 AviSynthWrapper::~AviSynthWrapper() {
 	std::lock_guard<std::mutex> lock(AviSynthMutex);
 	if (!--avs_refcount) {
-		delete env;
-		env = nullptr;
-		if (runtime_library)
-			runtime_library->Reset();
-		plugin_autoload_dirs_configured = false;
-		CreateScriptEnv = nullptr;
+		ReleaseAvisynthRuntimeLocked();
 	}
 }
 

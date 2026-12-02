@@ -50,6 +50,10 @@ AVSValue __cdecl CreateFailingAudioClip(AVSValue args, void *user_data, IScriptE
 	return new FailingAudioClip(args[0].AsClip(), *static_cast<ReadState *>(user_data));
 }
 
+void __cdecl RecordEnvironmentShutdown(void *user_data, IScriptEnvironment *) {
+	++*static_cast<int *>(user_data);
+}
+
 class AvisynthAudioProviderTest : public ::testing::Test {
 	agi::Options options{"", "{}", agi::Options::FLUSH_SKIP};
 	agi::Path paths;
@@ -142,5 +146,46 @@ TEST_F(AvisynthAudioProviderTest, display_stops_after_two_failed_reads_and_can_r
 	EXPECT_EQ(3u, state.requests.size());
 	for (auto sample : samples)
 		EXPECT_FLOAT_EQ(0.5f, sample);
+}
+
+TEST(AvisynthWrapperTest, repeated_teardown_destroys_script_environment) {
+	agi::Options options{"", "{}", agi::Options::FLUSH_SKIP};
+	agi::Path paths;
+	auto const root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-avs-wrap-%%%%%%%%");
+	agi::fs::CreateDirectory(root);
+	paths.SetToken("?user", root);
+	paths.SetToken("?data", root);
+	auto *previous_options = config::opt;
+	auto *previous_path = config::path;
+	config::opt = &options;
+	config::path = &paths;
+	struct Cleanup {
+		agi::Options *previous_options;
+		agi::Path *previous_path;
+		agi::fs::path const& root;
+		~Cleanup() {
+			config::opt = previous_options;
+			config::path = previous_path;
+			std::error_code error;
+			std::filesystem::remove_all(root, error);
+		}
+	} cleanup{
+		.previous_options = previous_options,
+		.previous_path = previous_path,
+		.root = root,
+	};
+
+	if (!avisynth::IsAvailable()) {
+		GTEST_SKIP() << "AviSynth runtime unavailable: " << avisynth::GetLoadError();
+	}
+
+	int shutdown_callbacks = 0;
+	constexpr int kCycles = 16;
+	for (int i = 0; i < kCycles; ++i) {
+		AviSynthWrapper wrapper;
+		ASSERT_NE(nullptr, wrapper.GetEnv());
+		wrapper.GetEnv()->AtExit(RecordEnvironmentShutdown, &shutdown_callbacks);
+	}
+	EXPECT_EQ(kCycles, shutdown_callbacks);
 }
 }
