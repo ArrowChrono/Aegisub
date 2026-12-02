@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -29,6 +30,20 @@ public static class ScreenCapture
     [DllImport("user32.dll")]
     private static extern bool PrintWindow(nint window, nint dc, uint flags);
 
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+    private static extern int GetWindowLong(nint window, int index);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern uint SetLayout(nint dc, uint layout);
+
+    public static bool IsMirrored(nint window)
+    {
+        var style = GetWindowLong(window, -20 /* GWL_EXSTYLE */);
+        if (style == 0 && Marshal.GetLastPInvokeError() != 0)
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+        return (style & 0x00400000 /* WS_EX_LAYOUTRTL */) != 0;
+    }
+
     public static WindowCaptureEvidence SaveWindowPng(AutomationElement element, string path)
         => SaveWindowPng(new nint(element.Current.NativeWindowHandle), path);
 
@@ -47,6 +62,9 @@ public static class ScreenCapture
         var dc = graphics.GetHdc();
         try
         {
+            // PrintWindow draws mirrored HWNDs in logical coordinates. Match the destination DC to the window.
+            if (IsMirrored(handle) && SetLayout(dc, 1 /* LAYOUT_RTL */) == uint.MaxValue)
+                throw new Win32Exception(Marshal.GetLastPInvokeError());
             if (!PrintWindow(handle, dc, 0))
                 throw new InvalidOperationException("PrintWindow could not capture the UIA window");
         }

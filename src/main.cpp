@@ -92,6 +92,7 @@
 #include <wx/msgdlg.h>
 #include <wx/stackwalk.h>
 #include <wx/thread.h>
+#include <wx/uilocale.h>
 #include <wx/utils.h>
 
 wxIMPLEMENT_APP_NO_MAIN(AegisubApp);
@@ -129,6 +130,12 @@ AegisubApp::AegisubApp() {
 }
 
 AegisubApp::~AegisubApp() = default;
+
+#ifdef __WXMSW__
+wxLayoutDirection AegisubApp::GetLayoutDirection() const {
+	return layout_direction == wxLayout_Default ? wxApp::GetLayoutDirection() : layout_direction;
+}
+#endif
 
 namespace {
 
@@ -252,6 +259,12 @@ bool AegisubApp::OnInit() {
 		ShowGuiWxBootstrapUiError("Fatal error while initializing", runtime_error);
 		return false;
 	}
+#ifdef __WXMSW__
+	// wxMSW asks the app for the layout when creating a parentless window.
+	auto const locale_id = wxLocaleIdent::FromTag(to_wx(GetLocale().GetActiveLanguage()));
+	auto const *info = wxUILocale::FindLanguageInfo(locale_id);
+	layout_direction = info != nullptr ? info->LayoutDirection : wxLayout_Default;
+#endif
 	RegisterAvisynthProviderFactories();
 	if (automation_profile) {
 		OPT_SET("App/First Start")->SetBool(false);

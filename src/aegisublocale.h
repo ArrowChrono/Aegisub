@@ -43,6 +43,7 @@ class AegisubLocale {
 public:
 	void SetHost(RuntimeLocaleHost host_hooks);
 	void Init(std::string const& language);
+	std::string const& GetActiveLanguage() const { return active_language; }
 	bool HasLanguage(std::string const& language);
 	std::string PickLanguage(std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink = {});
 };

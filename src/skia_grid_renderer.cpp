@@ -129,12 +129,23 @@ SkColor ToSkColor(agi::Color const& color) noexcept {
 	return SkColorSetARGB(255 - color.a, color.r, color.g, color.b);
 }
 
-SkIRect ToSkRect(wxRect const& rect, int width, int height) noexcept {
-	auto const left = std::clamp(rect.x, 0, width);
+// wxMSW supplies right-origin coordinates for mirrored windows. The raster
+// surface always stores pixels from the left, with glyphs in reading order.
+struct GridRasterLayout {
+	int width = 0;
+	bool right_to_left = false;
+
+	[[nodiscard]] int RasterX(int x, int extent) const noexcept {
+		return right_to_left ? width - x - extent : x;
+	}
+};
+
+SkIRect ToSkRect(wxRect const& rect, GridRasterLayout layout, int height) noexcept {
+	auto const left = std::clamp(rect.x, 0, layout.width);
 	auto const top = std::clamp(rect.y, 0, height);
-	auto const right = std::clamp(rect.x + std::max(rect.width, 0), 0, width);
+	auto const right = std::clamp(rect.x + std::max(rect.width, 0), 0, layout.width);
 	auto const bottom = std::clamp(rect.y + std::max(rect.height, 0), 0, height);
-	return SkIRect::MakeLTRB(left, top, right, bottom);
+	return SkIRect::MakeXYWH(layout.RasterX(left, right - left), top, right - left, bottom - top);
 }
 
 class SkiaGridColumnPainter final : public GridColumnPainter {
@@ -142,6 +153,7 @@ class SkiaGridColumnPainter final : public GridColumnPainter {
 	SkCanvas *canvas_ = nullptr;
 	SkRegion const *clip_ = nullptr;
 	SkiaGridTextBackend& text_;
+	GridRasterLayout layout_;
 	agi::Color text_color_;
 	agi::Color row_background_;
 	std::string error_;
@@ -155,8 +167,9 @@ public:
 	SkiaGridColumnPainter(
 		SkSurface *surface,
 		SkRegion const *clip,
-		SkiaGridTextBackend& text)
-	: surface_(surface), canvas_(surface ? surface->getCanvas() : nullptr), clip_(clip), text_(text) {
+		SkiaGridTextBackend& text,
+		GridRasterLayout layout = {})
+	: surface_(surface), canvas_(surface ? surface->getCanvas() : nullptr), clip_(clip), text_(text), layout_(layout) {
 	}
 
 	void SetFont(wxFont const& font) override {
@@ -190,6 +203,12 @@ public:
 	void DrawText(std::wstring const& text, int x, int y) override {
 		if (text.empty() || !surface_ || !clip_) return;
 		error_.clear();
+		if (layout_.right_to_left) {
+			int width = 0;
+			int height = 0;
+			MeasureText(text, width, height);
+			x = layout_.RasterX(x, width);
+		}
 		ThrowIfFailed(text_.Draw(*surface_, *clip_, text, x, y, text_color_, error_));
 	}
 
@@ -199,7 +218,7 @@ public:
 		paint.setAntiAlias(false);
 		paint.setColor(ToSkColor(color));
 		canvas_->drawRect(SkRect::MakeXYWH(
-			static_cast<float>(x), static_cast<float>(y),
+			static_cast<float>(layout_.RasterX(x, width)), static_cast<float>(y),
 			static_cast<float>(width), static_cast<float>(height)), paint);
 	}
 
@@ -218,8 +237,8 @@ public:
 		paint.setStyle(SkPaint::kStroke_Style);
 		paint.setStrokeWidth(1.f);
 		paint.setColor(ToSkColor(color));
-		canvas_->drawLine(static_cast<float>(x0), static_cast<float>(y0),
-			static_cast<float>(x1), static_cast<float>(y1), paint);
+		canvas_->drawLine(static_cast<float>(layout_.RasterX(x0, 1)), static_cast<float>(y0),
+			static_cast<float>(layout_.RasterX(x1, 1)), static_cast<float>(y1), paint);
 	}
 
 	void StrokeRectangle(int x, int y, int width, int height, agi::Color const& color) override {
@@ -369,6 +388,7 @@ struct SkiaGridRenderer::Impl {
 	bool CopyAndPresent(
 		wxDC& target,
 		wxRegion const& update_region,
+		GridRasterLayout layout,
 		SkiaGridFrameTrace& trace,
 		std::string& error) {
 #ifndef _WIN32
@@ -386,7 +406,7 @@ struct SkiaGridRenderer::Impl {
 
 		std::vector<wxRect> rects;
 		for (wxRegionIterator it(update_region); it; ++it) {
-			auto rect = it.GetRect().Intersect(wxRect(0, 0, width, height));
+			auto rect = it.GetRect().Intersect(wxRect(0, 0, layout.width, height));
 			if (rect.width > 0 && rect.height > 0)
 				rects.push_back(rect);
 		}
@@ -446,8 +466,10 @@ struct SkiaGridRenderer::Impl {
 		auto const present_started = std::chrono::steady_clock::now();
 #ifdef _WIN32
 		for (auto const& rect : rects) {
-			if (!BitBlt(destination_dc, rect.x, rect.y, rect.width, rect.height,
-				source_dc, rect.x, rect.y, SRCCOPY | NOMIRRORBITMAP)) {
+			// BitBlt takes an exclusive right edge on a mirrored DC. Logical x=0 maps to the last pixel.
+			int const dest_x = layout.right_to_left ? rect.x - 1 : rect.x;
+			if (BitBlt(destination_dc, dest_x, rect.y, rect.width, rect.height,
+				source_dc, layout.RasterX(rect.x, rect.width), rect.y, SRCCOPY | NOMIRRORBITMAP) == FALSE) {
 				error = "subtitle grid native bitmap blit failed";
 				return false;
 			}
@@ -516,9 +538,13 @@ bool SkiaGridRenderer::Paint(
 	}
 	auto const text_before = impl_->text->Stats();
 
+	GridRasterLayout layout{.width = impl_->width};
+#ifdef _WIN32
+	layout.right_to_left = target.GetLayoutDirection() == wxLayout_RightToLeft;
+#endif
 	SkRegion clip;
 	for (wxRegionIterator it(update_region); it; ++it) {
-		auto const rect = ToSkRect(it.GetRect(), impl_->width, impl_->height);
+		auto const rect = ToSkRect(it.GetRect(), layout, impl_->height);
 		if (!rect.isEmpty()) {
 			clip.op(rect, SkRegion::kUnion_Op);
 		}
@@ -544,7 +570,7 @@ bool SkiaGridRenderer::Paint(
 			throw std::runtime_error(error.empty()
 				? "DirectWrite grid clip setup failed" : error);
 #endif
-		SkiaGridColumnPainter painter(impl_->surface.get(), &clip, *impl_->text);
+		SkiaGridColumnPainter painter(impl_->surface.get(), &clip, *impl_->text, layout);
 		painter.SetFont(font);
 		paint(painter);
 	}
@@ -575,7 +601,7 @@ bool SkiaGridRenderer::Paint(
 		0.0, trace.paint_ms - trace.text_layout_ms - trace.text_raster_ms);
 	trace.text_cache = text_after;
 
-	if (!impl_->CopyAndPresent(target, update_region, trace, error)) {
+	if (!impl_->CopyAndPresent(target, update_region, layout, trace, error)) {
 		++impl_->stats.fallback_count;
 		trace.total_ms = trace.plan_ms + ElapsedMilliseconds(frame_started);
 		impl_->stats.last_frame = trace;

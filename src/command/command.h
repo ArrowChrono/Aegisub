@@ -37,9 +37,11 @@ namespace agi { struct Context; }
 #define CMD_TYPE(a) int Type() const override { using namespace cmd; return a; }
 #define CMD_HEADLESS_SAFE \
 	cmd::CommandExecutionScope AutomationScope() const noexcept override { return cmd::CommandExecutionScope::HeadlessSafe; }
-#define CMD_ICON(icon) \
-	wxBitmap Icon(int size, wxLayoutDirection dir = wxLayout_LeftToRight) const override { return CMD_ICON_GET(icon, dir, size); } \
-	wxBitmapBundle IconBundle(wxLayoutDirection dir = wxLayout_LeftToRight) const override { return CMD_ICON_BUNDLE_GET(icon, dir); }
+#define CMD_ICON_WITH_DIRECTION(icon, direction) \
+	wxBitmap Icon(int size, [[maybe_unused]] wxLayoutDirection dir = wxLayout_LeftToRight) const override { return CMD_ICON_GET(icon, direction, size); } \
+	wxBitmapBundle IconBundle([[maybe_unused]] wxLayoutDirection dir = wxLayout_LeftToRight) const override { return CMD_ICON_BUNDLE_GET(icon, direction); }
+#define CMD_ICON(icon) CMD_ICON_WITH_DIRECTION(icon, dir)
+#define CMD_ICON_FIXED(icon) CMD_ICON_WITH_DIRECTION(icon, wxLayout_LeftToRight)
 
 #define COMMAND_GROUP(cname, cmdname, menu, disp, help) \
 struct cname final : public Command {                   \

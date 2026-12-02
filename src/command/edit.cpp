@@ -633,7 +633,7 @@ void show_color_picker(agi::Context *c, agi::Color(AssStyle::*field), const char
 
 struct edit_color_primary final : public Command {
 	CMD_NAME("edit/color/primary")
-	CMD_ICON(button_color_one)
+	CMD_ICON_FIXED(button_color_one)
 	STR_MENU("Primary Color...")
 	STR_DISP("Primary Color")
 	STR_HELP("Set the primary fill color (\\c) at the cursor position")
@@ -645,7 +645,7 @@ struct edit_color_primary final : public Command {
 
 struct edit_color_secondary final : public Command {
 	CMD_NAME("edit/color/secondary")
-	CMD_ICON(button_color_two)
+	CMD_ICON_FIXED(button_color_two)
 	STR_MENU("Secondary Color...")
 	STR_DISP("Secondary Color")
 	STR_HELP("Set the secondary (karaoke) fill color (\\2c) at the cursor position")
@@ -657,7 +657,7 @@ struct edit_color_secondary final : public Command {
 
 struct edit_color_outline final : public Command {
 	CMD_NAME("edit/color/outline")
-	CMD_ICON(button_color_three)
+	CMD_ICON_FIXED(button_color_three)
 	STR_MENU("Outline Color...")
 	STR_DISP("Outline Color")
 	STR_HELP("Set the outline color (\\3c) at the cursor position")
@@ -669,7 +669,7 @@ struct edit_color_outline final : public Command {
 
 struct edit_color_shadow final : public Command {
 	CMD_NAME("edit/color/shadow")
-	CMD_ICON(button_color_four)
+	CMD_ICON_FIXED(button_color_four)
 	STR_MENU("Shadow Color...")
 	STR_DISP("Shadow Color")
 	STR_HELP("Set the shadow color (\\4c) at the cursor position")
@@ -871,7 +871,7 @@ struct edit_color_quick_pick_video_base : public Command {
 
 struct edit_color_primary_pick_video final : public edit_color_quick_pick_video_base {
 	CMD_NAME("edit/color/primary/pick/video")
-	CMD_ICON(button_color_one)
+	CMD_ICON_FIXED(button_color_one)
 	STR_MENU("Primary Color from Video...")
 	STR_DISP("Primary Color from Video")
 	STR_HELP("Pick the primary fill color (\\c) from a raw video frame")
@@ -882,7 +882,7 @@ struct edit_color_primary_pick_video final : public edit_color_quick_pick_video_
 
 struct edit_color_secondary_pick_video final : public edit_color_quick_pick_video_base {
 	CMD_NAME("edit/color/secondary/pick/video")
-	CMD_ICON(button_color_two)
+	CMD_ICON_FIXED(button_color_two)
 	STR_MENU("Secondary Color from Video...")
 	STR_DISP("Secondary Color from Video")
 	STR_HELP("Pick the secondary (karaoke) fill color (\\2c) from a raw video frame")
@@ -893,7 +893,7 @@ struct edit_color_secondary_pick_video final : public edit_color_quick_pick_vide
 
 struct edit_color_outline_pick_video final : public edit_color_quick_pick_video_base {
 	CMD_NAME("edit/color/outline/pick/video")
-	CMD_ICON(button_color_three)
+	CMD_ICON_FIXED(button_color_three)
 	STR_MENU("Outline Color from Video...")
 	STR_DISP("Outline Color from Video")
 	STR_HELP("Pick the outline color (\\3c) from a raw video frame")
@@ -904,7 +904,7 @@ struct edit_color_outline_pick_video final : public edit_color_quick_pick_video_
 
 struct edit_color_shadow_pick_video final : public edit_color_quick_pick_video_base {
 	CMD_NAME("edit/color/shadow/pick/video")
-	CMD_ICON(button_color_four)
+	CMD_ICON_FIXED(button_color_four)
 	STR_MENU("Shadow Color from Video...")
 	STR_DISP("Shadow Color from Video")
 	STR_HELP("Pick the shadow color (\\4c) from a raw video frame")
@@ -915,7 +915,7 @@ struct edit_color_shadow_pick_video final : public edit_color_quick_pick_video_b
 
 struct edit_style_bold final : public Command {
 	CMD_NAME("edit/style/bold")
-	CMD_ICON(button_bold)
+	CMD_ICON_FIXED(button_bold)
 	STR_MENU("Toggle Bold")
 	STR_DISP("Toggle Bold")
 	STR_HELP("Toggle bold (\\b) for the current selection or at the current cursor position")
@@ -927,7 +927,7 @@ struct edit_style_bold final : public Command {
 
 struct edit_style_italic final : public Command {
 	CMD_NAME("edit/style/italic")
-	CMD_ICON(button_italics)
+	CMD_ICON_FIXED(button_italics)
 	STR_MENU("Toggle Italics")
 	STR_DISP("Toggle Italics")
 	STR_HELP("Toggle italics (\\i) for the current selection or at the current cursor position")
@@ -939,7 +939,7 @@ struct edit_style_italic final : public Command {
 
 struct edit_style_underline final : public Command {
 	CMD_NAME("edit/style/underline")
-	CMD_ICON(button_underline)
+	CMD_ICON_FIXED(button_underline)
 	STR_MENU("Toggle Underline")
 	STR_DISP("Toggle Underline")
 	STR_HELP("Toggle underline (\\u) for the current selection or at the current cursor position")
@@ -951,7 +951,7 @@ struct edit_style_underline final : public Command {
 
 struct edit_style_strikeout final : public Command {
 	CMD_NAME("edit/style/strikeout")
-	CMD_ICON(button_strikeout)
+	CMD_ICON_FIXED(button_strikeout)
 	STR_MENU("Toggle Strikeout")
 	STR_DISP("Toggle Strikeout")
 	STR_HELP("Toggle strikeout (\\s) for the current selection or at the current cursor position")
@@ -963,7 +963,7 @@ struct edit_style_strikeout final : public Command {
 
 struct edit_font final : public Command {
 	CMD_NAME("edit/font")
-	CMD_ICON(button_fontname)
+	CMD_ICON_FIXED(button_fontname)
 	STR_MENU("Font Face...")
 	STR_DISP("Font Face")
 	STR_HELP("Select a font face and size")

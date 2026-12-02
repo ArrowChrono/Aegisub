@@ -68,11 +68,17 @@ class AegisubApp : public wxApp {
 
 	void OpenFiles(wxArrayStringsAdapter filenames);
 
+#ifdef __WXMSW__
+	wxLayoutDirection layout_direction = wxLayout_Default;
+#endif
 	std::vector<FrameMain *> frames;
 	agi::ui::UiActivationScope ui_activation;
 public:
 	AegisubApp();
 	~AegisubApp() override;
+#ifdef __WXMSW__
+	wxLayoutDirection GetLayoutDirection() const override;
+#endif
 #ifdef WITH_DISCORD_PRESENCE
 	[[nodiscard]] DiscordPresence* GetDiscordPresence() const { return discord_presence.get(); }
 #endif

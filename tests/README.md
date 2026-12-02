@@ -17,6 +17,21 @@
 Generated runtime data belongs under `build-dir/tests-runtime`; the source
 tree should contain only test sources and reusable fixtures.
 
+## Windows UI language layout
+
+On an LTR Windows desktop, run the native check against a build with the Arabic
+catalog at `locale/ar/LC_MESSAGES/aegisub.mo` beside the executable. Use a new
+artifact directory under `build-dir/artifacts` for each run.
+
+```powershell
+dotnet run --file tests/gui-automation/language-layout-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/language-layout
+```
+
+The check opens Aegisub in Arabic on a private desktop, selects US English
+in the language dialog, then relaunches the same profile. Each launch records
+the native frame and toolbar direction, the positions of File, Edit and the
+first two tool buttons, and a screenshot.
+
 ## Font usage inventory
 
 After building Aegisub, run the real-process inventory contract suite from the

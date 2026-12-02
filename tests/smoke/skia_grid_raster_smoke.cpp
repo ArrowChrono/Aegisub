@@ -11,6 +11,7 @@
 #include <wx/rawbmp.h>
 #include <wx/region.h>
 
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -269,6 +270,50 @@ int main() {
 			"DirectWrite layout cache instrumentation reported no retained entries");
 		Require(stats.last_frame.text_cache.layout_misses > misses_before_font_change,
 			"font invalidation reused a stale DirectWrite layout");
+
+#ifdef _WIN32
+		// The native window measures x from the right. The retained DIB stores
+		// physical pixels, including the normally oriented glyphs in each cell.
+		wxBitmap ltr(width, height, 32);
+		wxBitmap rtl(width, height, 32);
+		int text_width = 0;
+		int text_height = 0;
+		auto paint_marker = [&](GridColumnPainter& painter) {
+			painter.Clear(agi::Color(255, 255, 255));
+			painter.FillRectangle(4, 4, 20, 10, agi::Color(220, 30, 40));
+			painter.SetTextColor(agi::Color(0, 0, 0));
+			painter.MeasureText(L"Fold", text_width, text_height);
+			painter.DrawText(L"Fold", 4, 34);
+		};
+		for (auto direction : {wxLayout_LeftToRight, wxLayout_RightToLeft}) {
+			target.SelectObject(direction == wxLayout_LeftToRight ? ltr : rtl);
+			target.SetLayoutDirection(direction);
+			painted = renderer.Paint(target, wxSize(width, height), full, presentation, font, paint_marker, 0.0, error);
+			Require(painted, error.c_str());
+			target.SelectObject(wxNullBitmap);
+		}
+		constexpr Rgb marker{.red = 220, .green = 30, .blue = 40};
+		constexpr Rgb background{.red = 255, .green = 255, .blue = 255};
+		Require(Near(ReadPixel(rtl, width - 9, 8), marker) && Near(ReadPixel(rtl, 8, 8), background),
+			"RTL grid marker is not at its right-origin hit target");
+		wxRect const ltr_text(4, 34, text_width, text_height);
+		wxRect const rtl_text(width - 4 - text_width, 34, text_width, text_height);
+		Require(CountNonWhitePixels(ltr, ltr_text) > 0, "missing reference glyphs");
+		auto const reference = ltr.ConvertToImage().GetSubImage(ltr_text);
+		auto const actual = rtl.ConvertToImage().GetSubImage(rtl_text);
+		Require(std::memcmp(reference.GetData(), actual.GetData(), text_width * text_height * 3) == 0,
+			"RTL grid glyph pixels differ from the unmirrored LTR text");
+		rtl.ResetAlpha();
+		target.SelectObject(rtl);
+		target.SetLayoutDirection(wxLayout_RightToLeft);
+		painted = renderer.Paint(target, wxSize(width, height), wxRegion(6, 6, 3, 3), presentation, font,
+			[](GridColumnPainter& painter) { painter.Clear(agi::Color(20, 180, 120)); }, 0.0, error);
+		target.SelectObject(wxNullBitmap);
+		Require(painted, error.c_str());
+		constexpr Rgb updated{.red = 20, .green = 180, .blue = 120};
+		Require(Near(ReadPixel(rtl, width - 8, 7), updated) && Near(ReadPixel(rtl, width - 6, 7), marker),
+			"partial RTL repaint did not update exactly the dirty area on the right");
+#endif
 
 		std::cout << "skia grid raster smoke passed\n";
 		return 0;
