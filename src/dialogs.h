@@ -14,15 +14,19 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#pragma once
+
 #include <libaegisub/color.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 
 class AssFile;
 class AsyncVideoProvider;
 class wxArrayInt;
 class wxArrayString;
+class wxString;
 class wxWindow;
 namespace agi { struct Context; }
 struct ResampleSettings;
@@ -66,7 +70,8 @@ void ShowFontPortabilityAuditDialog(agi::Context *c);
 void ShowFontNameNormalizationDialog(agi::Context *c);
 void ShowFontVariantAuditDialog(agi::Context *c);
 void ShowFontsCollectorDialog(agi::Context *c);
-void ShowJumpToDialog(agi::Context *c);
+enum class JumpToTarget { Video, SubtitleLine };
+std::optional<JumpToTarget> ShowJumpToDialog(agi::Context *c, JumpToTarget preferred);
 void ShowKanjiTimerDialog(agi::Context *c);
 void ShowLogWindow(agi::Context *c);
 void ShowMotionTrackDialog(agi::Context *c);

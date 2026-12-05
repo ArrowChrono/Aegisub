@@ -197,7 +197,6 @@ class BaseGrid final : public wxWindow {
 	int SourceRow(int display_row) const;
 	int DisplayRow(int source_row) const;
 	int FoldColumnWidth() const;
-	void MakeRowVisible(int row);
 	void ScrollToRow(int y);
 
 	/// @brief Get dialogue by index
@@ -213,6 +212,7 @@ public:
 
 	void SetDisplayMode(SubtitleTimeDisplayMode mode);
 	void SetByFrame(bool state);
+	void MakeRowVisible(int row);
 	void ScrollTo(int y);
 	void RestoreScrollPosition(int source_row);
 	void NextVisibleLine(int direction);

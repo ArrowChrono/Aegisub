@@ -3079,8 +3079,8 @@ msgstr ""
 msgid "Jump to"
 msgstr ""
 
-#: ../src/command/video.cpp:614
-msgid "Jump to frame or time"
+#: ../src/command/video.cpp:617
+msgid "Jump to a video frame, time, or subtitle line"
 msgstr ""
 
 #: ../src/command/video.cpp:628
@@ -5233,12 +5233,34 @@ msgid ""
 "folder is entered, a default name will be used."
 msgstr ""
 
-#: ../src/dialog_jumpto.cpp:75
+#: ../src/dialog_jumpto.cpp:86
 msgid "Frame: "
 msgstr ""
 
-#: ../src/dialog_jumpto.cpp:76
+#: ../src/dialog_jumpto.cpp:88
 msgid "Time: "
+msgstr ""
+
+#: ../src/dialog_jumpto.cpp:101 ../src/dialog_jumpto.cpp:183
+#, c-format
+msgid "Enter a whole number from 1 to %d."
+msgstr ""
+
+#: ../src/dialog_jumpto.cpp:103
+msgid "Subtitle &line:"
+msgstr ""
+
+#: ../src/dialog_jumpto.cpp:126 ../src/dialog_jumpto.cpp:189
+msgid "Jump to video position"
+msgstr ""
+
+#: ../src/dialog_jumpto.cpp:128 ../src/dialog_jumpto.cpp:189
+msgid "Jump to subtitle line"
+msgstr ""
+
+#: ../src/dialog_jumpto.cpp:183
+#, c-format
+msgid "Total lines: %d"
 msgstr ""
 
 #: ../src/dialog_kara_timing_copy.cpp:59

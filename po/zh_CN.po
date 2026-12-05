@@ -3211,9 +3211,9 @@ msgstr "跳至(&J)…"
 msgid "Jump to"
 msgstr "跳至"
 
-#: ../src/command/video.cpp:614
-msgid "Jump to frame or time"
-msgstr "跳至指定帧或时间"
+#: ../src/command/video.cpp:617
+msgid "Jump to a video frame, time, or subtitle line"
+msgstr "跳至指定视频帧、时间或字幕行"
 
 #: ../src/command/video.cpp:628
 msgid "Jump Video to &End"
@@ -5471,13 +5471,35 @@ msgid ""
 "folder is entered, a default name will be used."
 msgstr "输入目标压缩文件名。若输入为文件夹，则会使用一个默认名称。"
 
-#: ../src/dialog_jumpto.cpp:75
+#: ../src/dialog_jumpto.cpp:86
 msgid "Frame: "
 msgstr "帧："
 
-#: ../src/dialog_jumpto.cpp:76
+#: ../src/dialog_jumpto.cpp:88
 msgid "Time: "
 msgstr "时间："
+
+#: ../src/dialog_jumpto.cpp:101 ../src/dialog_jumpto.cpp:183
+#, c-format
+msgid "Enter a whole number from 1 to %d."
+msgstr "请输入 1 到 %d 之间的整数"
+
+#: ../src/dialog_jumpto.cpp:103
+msgid "Subtitle &line:"
+msgstr "字幕行(&L)："
+
+#: ../src/dialog_jumpto.cpp:126 ../src/dialog_jumpto.cpp:189
+msgid "Jump to video position"
+msgstr "跳到视频位置"
+
+#: ../src/dialog_jumpto.cpp:128 ../src/dialog_jumpto.cpp:189
+msgid "Jump to subtitle line"
+msgstr "跳到字幕行"
+
+#: ../src/dialog_jumpto.cpp:183
+#, c-format
+msgid "Total lines: %d"
+msgstr "共 %d 行"
 
 #: ../src/dialog_kara_timing_copy.cpp:59
 msgid "Dest: "

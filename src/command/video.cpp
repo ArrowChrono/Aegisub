@@ -34,6 +34,7 @@
 #include "../ass_dialogue.h"
 #include "../ass_file.h"
 #include "../async_video_provider.h"
+#include "../base_grid.h"
 #include "../compat.h"
 #include "../dialog_detached_video.h"
 #include "../dialog_manager.h"
@@ -606,19 +607,34 @@ struct video_frame_save_raw final : public validator_video_loaded {
 	}
 };
 
-struct video_jump final : public validator_video_loaded {
+struct video_jump final : public Command {
+	JumpToTarget last_target = JumpToTarget::Video;
+
 	CMD_NAME("video/jump")
 	CMD_ICON(jumpto_button)
 	STR_MENU("&Jump to...")
 	STR_DISP("Jump to")
-	STR_HELP("Jump to frame or time")
+	STR_HELP("Jump to a video frame, time, or subtitle line")
+	CMD_TYPE(COMMAND_VALIDATE)
+
+	bool Validate(const agi::Context *c) override {
+		auto core = c->GetCore();
+		return core.project->VideoProvider() || !core.ass->Events.empty();
+	}
 
 	void operator()(agi::Context *c) override {
+		if (!Validate(c)) return;
 		auto core = c->GetCore();
-		auto ui = c->GetUI();
-		core.videoController->Stop();
-		ShowJumpToDialog(c);
-		ui.videoSlider->SetFocus();
+		if (core.project->VideoProvider())
+			core.videoController->Stop();
+		if (auto target = ShowJumpToDialog(c, last_target)) {
+			last_target = *target;
+			auto ui = c->GetUI();
+			if (*target == JumpToTarget::SubtitleLine)
+				ui.subsGrid->SetFocus();
+			else
+				ui.videoSlider->SetFocus();
+		}
 	}
 };
 
