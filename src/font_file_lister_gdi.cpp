@@ -319,7 +319,9 @@ CollectionResult GdiFontFileLister::GetFontPathsImpl(
 			auto selected_face_full = SelectedFaceNameFull(selected.dc);
 			if (!selected_face_full.empty())
 				ret.matched_facename_full = agi::charset::ConvertW(selected_face_full);
+			PreferredFontName english("en-US");
 			for (auto const& name : selected.probe->win32_family_names) {
+				english.Consider(name.value, name.locale);
 				if (!name.value.empty() &&
 				    std::find(ret.matched_names.begin(), ret.matched_names.end(), name.value) == ret.matched_names.end())
 					ret.matched_names.push_back(name.value);
@@ -394,8 +396,13 @@ CollectionResult GdiFontFileLister::GetFontPathsImpl(
 					ret.memory_fonts.push_back(std::move(memory_font));
 				}
 			}
-			if (!ret.paths.empty())
+			auto style = FontSourceName::Style(selected.physical_bold, selected.physical_italic);
+			if (!ret.paths.empty()) {
 				ret.memory_fonts.clear();
+				ret.source_names.push_back({.source = ret.paths.front(), .family = english.Get(), .style = std::move(style)});
+			}
+			else if (!ret.memory_fonts.empty())
+				ret.source_names.push_back({.source = ret.memory_fonts.front().data, .family = english.Get(), .style = std::move(style)});
 
 			std::wstring utf16characters;
 			utf16characters.reserve(characters.size());

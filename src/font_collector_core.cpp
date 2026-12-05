@@ -20,17 +20,29 @@
 #include "font_matching_libass.h"
 
 #include <libaegisub/exception.h>
-#include <libaegisub/fs.h>
 #include <libaegisub/io.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/fs_native.h>
+#include <libaegisub/scope_exit.h>
+#include <libaegisub/string_utils.h>
+
+#include <unicode/unistr.h>
 
 #include <algorithm>
-#include <array>
+#include <cerrno>
+#include <cstdio>
 #include <cstdint>
 #include <map>
 #include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 namespace {
 enum class FileCollectionResult {
@@ -79,29 +91,6 @@ std::unique_ptr<IFontFileLister> CreateFontFileLister(FontCollectorMatcher match
 	return std::make_unique<FontFileLister>(event_sink);
 }
 
-FileCollectionResult CopyFontToFolder(agi::fs::path const& source,
-                                      agi::fs::path const& destination,
-                                      FontCollectionMode mode) {
-	auto dest = destination / source.filename();
-
-	if (agi::fs::FileExists(dest))
-		return FileCollectionResult::AlreadyExists;
-
-	try {
-		agi::fs::Copy(source, dest);
-		return FileCollectionResult::Copied;
-	}
-	catch (...) {
-		return FileCollectionResult::Failed;
-	}
-}
-
-FileCollectionResult CopyFontToArchive(FontCollectionArchiveWriter& archive, agi::fs::path const& source) {
-	return archive.AddFile(source, source.filename())
-		? FileCollectionResult::Copied
-		: FileCollectionResult::Failed;
-}
-
 std::string_view FontDataExtension(std::span<char const> data) {
 	if (data.size() < 4)
 		return ".ttf";
@@ -139,149 +128,372 @@ std::string SanitizeFontFileStem(std::string_view facename) {
 	return result.empty() ? "memory-font" : result;
 }
 
-agi::fs::path MemoryFontFileName(FontMemoryFont const& font, size_t suffix = 1) {
-	auto const& bytes = *font.data;
-	auto name = SanitizeFontFileStem(font.facename);
-	if (suffix > 1) {
-		name += '-';
-		name += std::to_string(suffix);
-	}
-	name += FontDataExtension(bytes);
-	return agi::fs::PathFromString(name);
-}
+// A collection (or a variable font) can supply several selected faces from
+// the same bytes. Only the parts of the name common to all of them survive.
+struct FontCopy {
+	CollectedFontSource source;
+	agi::fs::path original_name;
+	std::optional<std::string> family;
+	std::string style;
 
-bool FileMatchesFontData(agi::fs::path const& path, std::span<char const> data) {
-	try {
-		if (agi::fs::Size(path) != data.size())
-			return false;
-		auto stream = agi::io::Open(path, true);
-		std::array<char, 64 * 1024> buffer;
-		size_t offset = 0;
-		while (offset < data.size()) {
-			auto count = std::min(buffer.size(), data.size() - offset);
-			stream->read(buffer.data(), static_cast<std::streamsize>(count));
-			if (static_cast<size_t>(stream->gcount()) != count ||
-			    !std::equal(buffer.begin(), buffer.begin() + count, data.begin() + offset))
-				return false;
-			offset += count;
+	void Observe(CollectedFontSource const& selected, std::vector<FontSourceName> const& names) {
+		bool found = false;
+		for (auto const& name : names) {
+			if (name.source != selected) continue;
+			found = true;
+			if (!family) {
+				family = name.family;
+				style = name.style;
+			}
+			else if (*family != name.family) family->clear();
+			else if (style != name.style) style.clear();
 		}
-		return true;
+		if (!found) family = "";
 	}
-	catch (...) {
-		return false;
+
+	[[nodiscard]] agi::fs::path Name() const {
+		if (!family || family->empty()) return original_name;
+		auto stem = *family;
+		auto words = agi::util::strings::split_any(stem, " -_");
+		agi::util::strings::for_each_split_any(style, " ", [&](std::string_view word) {
+			if (!word.empty() && std::ranges::none_of(words, [&](auto const& existing) {
+				return agi::util::strings::iequals(existing, word);
+			})) {
+				stem += ' ';
+				stem += word;
+				words.emplace_back(word);
+			}
+		});
+		stem = SanitizeFontFileStem(stem);
+		auto device = agi::util::strings::to_lower_copy(std::string_view(stem).substr(0, stem.find('.')));
+		bool numbered = device.size() == 4 && (device.starts_with("com") || device.starts_with("lpt")) &&
+		                device[3] >= '1' && device[3] <= '9';
+		if (numbered || device == "con" || device == "prn" || device == "aux" || device == "nul")
+			stem.insert(0, "_");
+		auto name = agi::fs::PathFromString(stem);
+		name += original_name.extension();
+		return name;
 	}
-}
-
-bool SameFontData(FontMemoryFont const& left, FontMemoryFont const& right) {
-	if (left.data == right.data)
-		return true;
-	if (!left.data || !right.data || left.data->size() != right.data->size())
-		return false;
-	return std::equal(left.data->begin(), left.data->end(), right.data->begin());
-}
-
-std::vector<FontMemoryFont> CollectMemoryFonts(FontCollectorDetails const *details) {
-	std::vector<FontMemoryFont> fonts;
-	if (!details)
-		return fonts;
-	for (auto const& usage : details->fonts) {
-		for (auto const& font : usage.matched.memory_fonts) {
-			if (!font.data || font.data->empty())
-				continue;
-			if (std::none_of(fonts.begin(), fonts.end(), [&](FontMemoryFont const& existing) {
-				return SameFontData(existing, font);
-			}))
-				fonts.push_back(font);
-		}
-	}
-	return fonts;
-}
-
-struct FontCopyCache {
-	std::map<agi::fs::path, bool> existing_targets;
 };
 
-FileCollectionResult CopyMemoryFontToFolder(FontMemoryFont const& font,
-	                                         agi::fs::path const& destination,
-	                                         FontCopyCache *cache,
-	                                         agi::fs::path& target) {
-	for (size_t suffix = 1; ; ++suffix) {
-		target = destination / MemoryFontFileName(font, suffix);
-		auto reserved = cache && cache->existing_targets.find(target) != cache->existing_targets.end();
-		if (!reserved && !agi::fs::FileExists(target))
-			break;
-		if (agi::fs::FileExists(target) && FileMatchesFontData(target, *font.data))
-			return FileCollectionResult::AlreadyExists;
+std::vector<FontCopy> FontsToCopy(std::vector<agi::fs::path> const& paths, FontCollectorDetails const *details, bool english) {
+	std::vector<FontCopy> files;
+	std::map<agi::fs::path, size_t> by_path;
+	for (auto const& path : paths) {
+		if (english) by_path.emplace(path, files.size());
+		files.push_back({.source = path, .original_name = path.filename()});
 	}
+	if (!details) return files;
+	for (auto const& usage : details->fonts) {
+		auto const& match = usage.matched;
+		if (english) {
+			for (auto const& path : match.paths) {
+				auto it = by_path.find(path);
+				if (it != by_path.end()) files[it->second].Observe(path, match.source_names);
+			}
+		}
+		for (auto const& font : match.memory_fonts) {
+			if (!font.data || font.data->empty()) continue;
+			auto it = std::find_if(files.begin() + paths.size(), files.end(), [&](FontCopy const& copy) {
+				auto const& data = std::get<FontDataRef>(copy.source);
+				return data == font.data || *data == *font.data;
+			});
+			if (it == files.end()) {
+				auto name = SanitizeFontFileStem(font.facename);
+				name += FontDataExtension(*font.data);
+				files.push_back({.source = font.data, .original_name = agi::fs::PathFromString(name)});
+				it = std::prev(files.end());
+			}
+			if (english) it->Observe(font.data, match.source_names);
+		}
+	}
+	return files;
+}
 
-	try {
-		agi::io::Save output(target, true);
-		output.Get().write(font.data->data(), static_cast<std::streamsize>(font.data->size()));
-		output.Close();
-		if (cache)
-			cache->existing_targets.emplace(target, true);
+// A disk source may be changed while collecting. A short read must fail the
+// copy before publication, and reading through a stream tolerates truncation.
+class FontBytes {
+	std::ifstream file;
+	agi::fs::path path;
+	std::vector<char> buffer;
+	std::span<char const> memory;
+	uint64_t size = 0;
+	uint64_t offset = 0;
+public:
+	explicit FontBytes(CollectedFontSource const& source) {
+		if (auto data = std::get_if<FontDataRef>(&source)) {
+			memory = **data;
+			size = memory.size();
+		}
+		else {
+			path = std::get<agi::fs::path>(source);
+			file = agi::io::OpenInputFileStream(path, std::ios::binary | std::ios::ate);
+			auto end = file.tellg();
+			if (end < 0 || !file.seekg(0)) throw agi::fs::ReadDenied(path);
+			size = static_cast<uint64_t>(end);
+			buffer.resize(static_cast<size_t>(std::min<uint64_t>(64 * 1024, size)));
+		}
+	}
+	[[nodiscard]] uint64_t Size() const { return size; }
+	std::span<char const> Next() {
+		auto count = static_cast<size_t>(std::min<uint64_t>(64 * 1024, size - offset));
+		if (!count) return {};
+		offset += count;
+		if (!file.is_open()) return memory.subspan(static_cast<size_t>(offset - count), count);
+		if (!file.read(buffer.data(), static_cast<std::streamsize>(count))) throw agi::fs::ReadDenied(path);
+		return {buffer.data(), count};
+	}
+};
+
+bool SameContents(CollectedFontSource const& a, CollectedFontSource const& b) {
+	if (a == b) return true;
+	FontBytes left(a), right(b);
+	if (left.Size() != right.Size()) return false;
+	for (auto bytes = left.Next(); !bytes.empty(); bytes = left.Next())
+		if (!std::ranges::equal(bytes, right.Next())) return false;
+	return true;
+}
+
+// Publish complete bytes exclusively. Another collector can compare a winning
+// file immediately, even when both picked the same destination concurrently.
+std::error_code PublishFont(agi::fs::path const& temporary, agi::fs::path const& target) {
+#ifdef _WIN32
+	if (MoveFileExW(temporary.c_str(), target.c_str(), 0)) return {};
+	return {static_cast<int>(GetLastError()), std::system_category()};
+#elif defined(__linux__) && defined(RENAME_NOREPLACE)
+	if (renameat2(AT_FDCWD, temporary.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) == 0) return {};
+	return {errno, std::generic_category()};
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+	if (renamex_np(temporary.c_str(), target.c_str(), RENAME_EXCL) == 0) return {};
+	return {errno, std::generic_category()};
+#else
+	std::error_code error;
+	std::filesystem::create_hard_link(temporary, target, error);
+	return error;
+#endif
+}
+
+FileCollectionResult WriteNewFile(CollectedFontSource const& source, agi::fs::path target) {
+	FontBytes input(source);
+	auto temporary = target.parent_path() / agi::fs::UniquePath(".aegisub-font-%%%%%%%%%%%%%%%%.tmp");
+#ifdef _WIN32
+	std::error_code error;
+	target = agi::fs::detail::NativePath(target, error);
+	if (error) return FileCollectionResult::Failed;
+	temporary = agi::fs::detail::NativePath(temporary, error);
+	if (error) return FileCollectionResult::Failed;
+	auto *output = _wfopen(temporary.c_str(), L"wbx");
+#else
+	auto *output = std::fopen(temporary.c_str(), "wbx");
+#endif
+	if (!output) return FileCollectionResult::Failed;
+	auto cleanup = agi::make_scope_exit([&] {
+		if (output) std::fclose(output);
+		std::error_code ignored;
+		std::filesystem::remove(temporary, ignored);
+	});
+	for (auto bytes = input.Next(); !bytes.empty(); bytes = input.Next())
+		if (std::fwrite(bytes.data(), 1, bytes.size(), output) != bytes.size()) return FileCollectionResult::Failed;
+	if (std::fclose(std::exchange(output, nullptr)) != 0) return FileCollectionResult::Failed;
+	auto status = PublishFont(temporary, target);
+	if (status == std::errc::file_exists) return FileCollectionResult::AlreadyExists;
+	return status ? FileCollectionResult::Failed : FileCollectionResult::Copied;
+}
+
+struct OccupiedName {
+	agi::fs::path name;
+	CollectedFontSource source;
+};
+using ArchiveNames = std::map<std::string, OccupiedName>;
+using DirectoryNames = std::multimap<std::string, agi::fs::path>;
+
+std::string NameKey(agi::fs::path const& name, bool english) {
+	auto text = agi::fs::PathToString(name);
+	if (!english) return text;
+	std::string key;
+	icu::UnicodeString::fromUTF8(text).foldCase().toUTF8String(key);
+	return key;
+}
+
+agi::fs::path NumberedName(agi::fs::path const& base, size_t suffix) {
+	if (suffix == 1) return base;
+	auto name = base.stem();
+	name += "-" + std::to_string(suffix);
+	name += base.extension();
+	return name;
+}
+
+// Reserving names as if every source were distinct covers every name which
+// could collide after deduplication. Only these ZIP entries need a snapshot.
+std::set<std::string> ArchiveCollisions(std::vector<FontCopy> const& files) {
+	std::set<std::string> reserved, collisions;
+	for (auto const& font : files) {
+		auto base = font.Name();
+		for (size_t suffix = 1; ; ++suffix) {
+			auto key = NameKey(NumberedName(base, suffix), true);
+			if (reserved.insert(key).second) break;
+			collisions.insert(std::move(key));
+		}
+	}
+	return collisions;
+}
+
+FontDataRef Snapshot(agi::fs::path const& path) {
+	FontBytes input(path);
+	auto data = std::make_shared<std::vector<char>>();
+	if (input.Size() > data->max_size()) throw agi::fs::ReadDenied(path);
+	data->reserve(static_cast<size_t>(input.Size()));
+	for (auto bytes = input.Next(); !bytes.empty(); bytes = input.Next())
+		data->insert(data->end(), bytes.begin(), bytes.end());
+	return data;
+}
+
+FileCollectionResult CopyToArchive(FontCopy const& font, FontCollectionArchiveWriter& archive, bool english,
+                                   ArchiveNames& occupied, std::set<std::string> const& collisions, agi::fs::path& name) {
+	auto base = font.Name();
+	auto disk = std::get_if<agi::fs::path>(&font.source);
+	for (size_t suffix = 1; ; ++suffix) {
+		name = NumberedName(base, suffix);
+		auto key = NameKey(name, english);
+		auto it = occupied.find(key);
+		if (it != occupied.end() && (english || !disk)) {
+			if (english && SameContents(font.source, it->second.source)) {
+				name = it->second.name;
+				return FileCollectionResult::AlreadyExists;
+			}
+			continue;
+		}
+		auto written = font.source;
+		if (disk && collisions.contains(key)) written = Snapshot(*disk);
+		auto data = std::get_if<FontDataRef>(&written);
+		bool added = data ? archive.AddMemory(name, **data) : archive.AddFile(*disk, name);
+		if (!added) return FileCollectionResult::Failed;
+		occupied.emplace(std::move(key), OccupiedName{.name = name, .source = std::move(written)});
 		return FileCollectionResult::Copied;
 	}
-	catch (...) {
-		return FileCollectionResult::Failed;
+}
+
+bool SameAsExistingFile(CollectedFontSource const& source, agi::fs::path const& target) {
+	auto disk = std::get_if<agi::fs::path>(&source);
+	auto size = disk ? agi::fs::Size(*disk) : std::get<FontDataRef>(source)->size();
+	try {
+		return size == agi::fs::Size(target) && SameContents(source, target);
+	}
+	catch (agi::fs::FileSystemError const&) {
+		// An unreadable destination reserves its name. The next suffix can still be used.
+		return false;
 	}
 }
 
-FileCollectionResult CopyFontToFolderCached(agi::fs::path const& source,
-                                            agi::fs::path const& destination,
-                                            FontCollectionMode mode,
-                                            FontCopyCache *cache) {
-	if (!cache)
-		return CopyFontToFolder(source, destination, mode);
-
-	auto target = destination / source.filename();
-	if (cache->existing_targets.find(target) != cache->existing_targets.end())
-		return FileCollectionResult::AlreadyExists;
-
-	auto result = CopyFontToFolder(source, destination, mode);
-	if (result == FileCollectionResult::Copied ||
-	    result == FileCollectionResult::AlreadyExists)
-		cache->existing_targets.emplace(std::move(target), true);
-
-	return result;
+FileCollectionResult CopyToFolder(FontCopy const& font, agi::fs::path const& destination, bool english,
+                                  DirectoryNames& occupied, agi::fs::path& target) {
+	auto base = font.Name();
+	bool const legacy_disk = !english && std::holds_alternative<agi::fs::path>(font.source);
+	for (size_t suffix = 1; ;) {
+		auto name = NumberedName(base, suffix);
+		target = destination / name;
+		auto key = NameKey(name, english);
+		auto [first, last] = occupied.equal_range(key);
+		if (first == last && agi::fs::Exists(target))
+			first = occupied.emplace_hint(last, key, target);
+		if (first != last) {
+			for (auto it = first; it != last; ++it) {
+				auto const& prior = it->second;
+				if (!agi::fs::FileExists(prior)) {
+					if (legacy_disk) return FileCollectionResult::Failed;
+					continue;
+				}
+				if (legacy_disk || SameAsExistingFile(font.source, prior)) {
+					target = prior;
+					return FileCollectionResult::AlreadyExists;
+				}
+			}
+			++suffix;
+			continue;
+		}
+		auto result = WriteNewFile(font.source, target);
+		if (result == FileCollectionResult::Failed) return result;
+		occupied.emplace(std::move(key), target);
+		if (result == FileCollectionResult::Copied) return result;
+	}
 }
 
-void CollectResolvedFonts(std::vector<agi::fs::path> paths,
-                          std::vector<FontMemoryFont> memory_fonts,
+// The filesystem can create two case variants exclusively. Serialize the
+// directory scan and publication across collectors, including other processes.
+auto LockFontDirectory(agi::fs::path const& directory) {
+#ifdef _WIN32
+	std::error_code error;
+	auto native = agi::fs::detail::NativePath(directory, error);
+	if (error) throw agi::fs::ReadDenied(directory);
+	auto dir = CreateFileW(native.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+	                       nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+	if (dir == INVALID_HANDLE_VALUE) throw agi::fs::ReadDenied(directory);
+	auto close_dir = agi::make_scope_exit([dir] { CloseHandle(dir); });
+	BY_HANDLE_FILE_INFORMATION info{};
+	if (!GetFileInformationByHandle(dir, &info)) throw agi::fs::ReadDenied(directory);
+	auto name = L"Local\\Aegisub.FontCollector." + std::to_wstring(info.dwVolumeSerialNumber) + L"." +
+	            std::to_wstring(info.nFileIndexHigh) + L"." + std::to_wstring(info.nFileIndexLow);
+	auto mutex = CreateMutexW(nullptr, FALSE, name.c_str());
+	if (!mutex) throw agi::fs::WriteDenied(directory);
+	auto wait = WaitForSingleObject(mutex, INFINITE);
+	if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+		CloseHandle(mutex);
+		throw agi::fs::WriteDenied(directory);
+	}
+	return agi::make_scope_exit([mutex] { ReleaseMutex(mutex); CloseHandle(mutex); });
+#else
+	int fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) throw agi::fs::ReadDenied(directory);
+	auto close_dir = agi::make_scope_exit([fd] { close(fd); });
+	while (flock(fd, LOCK_EX) < 0)
+		if (errno != EINTR) throw agi::fs::WriteDenied(directory);
+	return close_dir;
+#endif
+}
+
+FileCollectionResult CopyToEnglishNamedFolder(FontCopy const& font, agi::fs::path const& destination, agi::fs::path& target) {
+	target = destination / font.Name();
+	auto lock = LockFontDirectory(destination);
+	DirectoryNames occupied;
+	std::error_code error;
+	for (std::filesystem::directory_iterator it(destination, error), end; !error && it != end; it.increment(error)) {
+		auto name = it->path().filename();
+		occupied.emplace(NameKey(name, true), it->path());
+	}
+	if (error) return FileCollectionResult::Failed;
+	return CopyToFolder(font, destination, true, occupied, target);
+}
+
+void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
+                          FontCollectorDetails const *details,
                           agi::fs::path const& destination,
                           FontCollectionMode mode,
                           FontCollectorEventSink const& font_event_sink,
                           FontCollectionArchiveFactory const& archive_factory,
-                          FontCopyCache *copy_cache = nullptr) {
-	if (paths.empty() && memory_fonts.empty())
+                          bool use_english_filenames, DirectoryNames *folder_names = nullptr) {
+	if (mode == FontCollectionMode::CheckFontsOnly) return;
+	auto files = FontsToCopy(paths, details, use_english_filenames);
+	if (files.empty())
 		return;
 
-	switch (mode) {
-		case FontCollectionMode::CheckFontsOnly:
-			return;
-		case FontCollectionMode::CopyToScriptFolder:
-		case FontCollectionMode::CopyToFolder:
-			Emit(font_event_sink, FontCollectorEventType::CollectionCopyingFontsToFolder);
-			break;
-		case FontCollectionMode::CopyToZip:
-			Emit(font_event_sink, FontCollectorEventType::CollectionCopyingFontsToArchive);
-			break;
+	bool const zipped = mode == FontCollectionMode::CopyToZip;
+	Emit(font_event_sink, zipped ? FontCollectorEventType::CollectionCopyingFontsToArchive
+	                             : FontCollectorEventType::CollectionCopyingFontsToFolder);
+	auto directory = zipped ? destination.parent_path() : destination;
+	try {
+		agi::fs::CreateDirectory(directory);
+	}
+	catch (agi::fs::FileSystemError const& e) {
+		FontCollectorEvent event;
+		event.type = FontCollectorEventType::CollectionFailedCreateDirectory;
+		event.path = directory;
+		event.message = e.GetMessage();
+		Emit(font_event_sink, std::move(event));
+		return;
 	}
 
 	std::unique_ptr<FontCollectionArchiveWriter> archive;
-	if (mode == FontCollectionMode::CopyToZip) {
-		try {
-			agi::fs::CreateDirectory(destination.parent_path());
-		}
-		catch (agi::fs::FileSystemError const& e) {
-			FontCollectorEvent event;
-			event.type = FontCollectorEventType::CollectionFailedCreateDirectory;
-			event.path = destination.parent_path();
-			event.message = e.GetMessage();
-			Emit(font_event_sink, std::move(event));
-			return;
-		}
-
+	if (zipped) {
 		if (archive_factory)
 			archive = archive_factory(destination);
 
@@ -313,36 +525,22 @@ void CollectResolvedFonts(std::vector<agi::fs::path> paths,
 		Emit(font_event_sink, std::move(event));
 	};
 
-	std::set<agi::fs::path> archive_names;
-	for (auto path : paths) {
-		path.make_preferred();
-
-		auto result = mode == FontCollectionMode::CopyToZip
-			? CopyFontToArchive(*archive, path)
-			: CopyFontToFolderCached(path, destination, mode, copy_cache);
-
-		report_result(result, path);
-		if (mode == FontCollectionMode::CopyToZip)
-			archive_names.insert(path.filename());
-	}
-
-	for (auto const& font : memory_fonts) {
-		agi::fs::path output_path;
-		FileCollectionResult result;
-		if (mode == FontCollectionMode::CopyToZip) {
-			for (size_t suffix = 1; ; ++suffix) {
-				output_path = MemoryFontFileName(font, suffix);
-				if (archive_names.insert(output_path).second)
-					break;
-			}
-			result = archive->AddMemory(output_path, *font.data)
-				? FileCollectionResult::Copied
-				: FileCollectionResult::Failed;
+	ArchiveNames archive_names;
+	DirectoryNames local_names;
+	auto& occupied = folder_names ? *folder_names : local_names;
+	auto collisions = archive && use_english_filenames ? ArchiveCollisions(files) : std::set<std::string>{};
+	for (auto const& font : files) {
+		agi::fs::path target;
+		try {
+			FileCollectionResult result;
+			if (archive) result = CopyToArchive(font, *archive, use_english_filenames, archive_names, collisions, target);
+			else if (use_english_filenames) result = CopyToEnglishNamedFolder(font, destination, target);
+			else result = CopyToFolder(font, destination, false, occupied, target);
+			report_result(result, target);
 		}
-		else {
-			result = CopyMemoryFontToFolder(font, destination, copy_cache, output_path);
+		catch (agi::Exception const&) {
+			report_result(FileCollectionResult::Failed, target);
 		}
-		report_result(result, output_path);
 	}
 
 	if (all_ok)
@@ -388,6 +586,11 @@ FontCollectorSession::FontCollectorSession(FontCollectorEventSink font_event_sin
 {
 }
 
+FontCollectorSession::FontCollectorSession(FontCollectorMatcher matcher, std::unique_ptr<IFontFileLister> lister)
+: matcher(matcher), lister(std::move(lister)) {
+	if (!this->lister) throw std::invalid_argument("font collector requires a font lister");
+}
+
 FontCollectorSession::~FontCollectorSession() = default;
 
 std::vector<agi::fs::path> FontCollectorSession::GetFontPaths(AssFile const *subs,
@@ -418,10 +621,10 @@ void CollectFonts(AssFile const *subs,
                   FontCollectionMode mode,
                   FontCollectorEventSink font_event_sink,
                   FontCollectorDetails *details,
-                  FontCollectionArchiveFactory archive_factory,
-                  FontCollectorMatcher matcher) {
+                  FontCollectionArchiveFactory const& archive_factory,
+                  FontCollectorMatcher matcher, bool use_english_filenames) {
 	FontCollectorSession session(font_event_sink, matcher);
-	CollectFonts(session, subs, destination, mode, std::move(font_event_sink), details, std::move(archive_factory));
+	CollectFonts(session, subs, destination, mode, std::move(font_event_sink), details, archive_factory, use_english_filenames);
 }
 
 void CollectFonts(FontCollectorSession& session,
@@ -430,15 +633,16 @@ void CollectFonts(FontCollectorSession& session,
                   FontCollectionMode mode,
                   FontCollectorEventSink font_event_sink,
                   FontCollectorDetails *details,
-                  FontCollectionArchiveFactory archive_factory) {
+                  FontCollectionArchiveFactory const& archive_factory,
+                  bool use_english_filenames) {
 	FontCollectorDetails local_details;
 	auto *effective_details = details;
 	if (!effective_details && mode != FontCollectionMode::CheckFontsOnly)
 		effective_details = &local_details;
 	auto paths = session.GetFontPaths(subs, font_event_sink, effective_details);
 	CollectResolvedFonts(
-		std::move(paths), CollectMemoryFonts(effective_details), destination,
-		mode, font_event_sink, archive_factory);
+		paths, effective_details, destination,
+		mode, font_event_sink, archive_factory, use_english_filenames);
 }
 
 void CollectFonts(FontCollectorSession& session,
@@ -453,18 +657,14 @@ void CollectFonts(FontCollectorSession& session,
 				effective_sources[i].details = &local_details[i];
 	}
 	auto paths_by_source = session.GetFontPaths(effective_sources);
-	FontCopyCache copy_cache;
-	auto *copy_cache_ptr = mode == FontCollectionMode::CopyToFolder ||
-	                       mode == FontCollectionMode::CopyToScriptFolder
-		? &copy_cache
-		: nullptr;
+	std::map<agi::fs::path, DirectoryNames> folder_names;
 	for (size_t i = 0; i < effective_sources.size() && i < paths_by_source.size(); ++i)
 		CollectResolvedFonts(
-			std::move(paths_by_source[i]),
-			CollectMemoryFonts(effective_sources[i].details),
+			paths_by_source[i],
+			effective_sources[i].details,
 			effective_sources[i].destination,
 			mode,
 			effective_sources[i].font_event_sink,
 			archive_factory,
-			copy_cache_ptr);
+			false, mode == FontCollectionMode::CopyToZip ? nullptr : &folder_names[effective_sources[i].destination]);
 }

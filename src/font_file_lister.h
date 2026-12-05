@@ -42,6 +42,7 @@ class ILibassFontProvider;
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <variant>
 #include <vector>
 #include <unordered_map>
 
@@ -77,6 +78,20 @@ struct FontCollectorMatchCandidate {
 struct FontMemoryFont {
 	std::string facename;
 	std::shared_ptr<std::vector<char> const> data;
+};
+
+using FontDataRef = std::shared_ptr<std::vector<char> const>;
+using CollectedFontSource = std::variant<agi::fs::path, FontDataRef>;
+
+struct FontSourceName {
+	CollectedFontSource source;
+	std::string family;
+	std::string style;
+
+	static std::string Style(bool bold, bool italic) {
+		if (bold) return italic ? "Bold Italic" : "Bold";
+		return italic ? "Italic" : "";
+	}
 };
 
 struct CollectionResult {
@@ -121,6 +136,8 @@ struct CollectionResult {
 	std::vector<FontCollectorMatchCandidate> match_candidates;
 	bool match_ambiguous = false;
 	std::shared_ptr<CollectionResult const> glyphless_family;
+	/// One record per selected face, including members which share source bytes.
+	std::vector<FontSourceName> source_names;
 };
 
 struct FontCollectorMatchedFont {
@@ -150,6 +167,7 @@ struct FontCollectorMatchedFont {
 	std::vector<FontCollectorMatchCandidate> match_candidates;
 	bool match_ambiguous = false;
 	std::shared_ptr<FontCollectorMatchedFont const> glyphless_family;
+	std::vector<FontSourceName> source_names;
 };
 
 struct FontCollectorAssFontUsage {

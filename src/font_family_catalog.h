@@ -34,6 +34,22 @@ struct FontFamilyName {
 	FontVariantRole variant_role = FontVariantRole::Unknown;
 };
 
+/// Select a name from language-tagged records, preferring the exact locale,
+/// then its primary language. Use provider order when records are ranked aliases.
+class PreferredFontName {
+public:
+	enum class TieBreak { Alphabetical, ProviderOrder };
+private:
+	TieBreak tie_break;
+	std::string locale;
+	std::string value;
+	int rank = 2;
+public:
+	explicit PreferredFontName(std::string locale, TieBreak tie_break = TieBreak::Alphabetical);
+	void Consider(std::string_view name, std::string language);
+	[[nodiscard]] std::string const& Get() const { return value; }
+};
+
 using FontFamilyId = std::uint32_t;
 
 /// Confidence/safety classification for a backend selection outcome.

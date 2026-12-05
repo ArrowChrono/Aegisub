@@ -5154,6 +5154,10 @@ msgstr ""
 msgid "Copy fonts to folder"
 msgstr ""
 
+#: ../src/dialog_fonts_collector.cpp:325
+msgid "Use English family names for filenames"
+msgstr ""
+
 #: ../src/dialog_fonts_collector.cpp:295
 msgid "Copy fonts to subtitle file's folder"
 msgstr ""

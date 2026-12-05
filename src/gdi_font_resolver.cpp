@@ -576,8 +576,14 @@ GdiFontProbeResult GdiFontResolver::ProbeWithSelection(
 	}
 
 	if (callback) {
+		// The OS/2 bits describe the physical face even for a synthetic request.
+		// GDI also reports valid CFF outlines as DEVICE_FONTTYPE.
+		bool const physical_style = metadata.has_selection && !metadata.malformed &&
+			!metadata.variable && !metadata_conflict && (!gdi_style.enumerated || gdi_style.matching_role);
 		callback(GdiFontSelectionView{
-			impl_->dc, face.get(), impl_->dwrite.get(), &result, path, face_index});
+			impl_->dc, face.get(), impl_->dwrite.get(), &result, path, face_index,
+			physical_style && metadata.has_weight && metadata.weight == 700 && metadata.bold_bit,
+			physical_style && (metadata.italic || metadata.oblique_bit)});
 	}
 	// This entry point always performs a physical selection, but the fresh
 	// result is authoritative for subsequent memoized requests on this private

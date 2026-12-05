@@ -118,38 +118,13 @@ void SortUnique(std::vector<T>& values) {
 	values.erase(std::ranges::unique(values).begin(), values.end());
 }
 
-std::string NormalizeLocale(std::string value) {
-	std::ranges::replace(value, '_', '-');
-	return Fold(std::move(value));
-}
-
-std::string PrimaryLanguage(std::string const& value) {
-	return value.substr(0, value.find('-'));
-}
-
-std::optional<std::string> PickName(std::vector<FontFamilyName> const& names,
-									std::string const& locale, bool english) {
-	std::vector<std::pair<int, std::string>> candidates;
-	for (auto const& name : names) {
-		if (name.kind != FontFamilyNameKind::Win32Family || name.value.empty())
-			continue;
-		auto const language = NormalizeLocale(name.locale);
-		int rank = 3;
-		if (english) {
-			if (PrimaryLanguage(language) != "en") continue;
-			rank = language == "en-us" ? 0 : 1;
-		}
-		else if (language == NormalizeLocale(locale))
-			rank = 0;
-		else if (!language.empty() && PrimaryLanguage(language) == PrimaryLanguage(NormalizeLocale(locale)))
-			rank = 1;
-		else
-			continue;
-		candidates.emplace_back(rank, name.value);
-	}
-	if (candidates.empty()) return {};
-	std::ranges::sort(candidates);
-	return candidates.front().second;
+std::optional<std::string> PickName(std::vector<FontFamilyName> const& names, std::string const& locale) {
+	PreferredFontName preferred(locale);
+	for (auto const& name : names)
+		if (name.kind == FontFamilyNameKind::Win32Family)
+			preferred.Consider(name.value, name.locale);
+	if (preferred.Get().empty()) return {};
+	return preferred.Get();
 }
 
 std::string ProviderName(FontCollectorMatcher matcher) {
@@ -382,8 +357,8 @@ class IdentityResolver {
 					auto found = installed.find(profile_key);
 					if (found == installed.end()) {
 						Identity profile;
-						profile.localized = PickName(family->names, locale, false);
-						profile.english = PickName(family->names, locale, true);
+						profile.localized = PickName(family->names, locale);
+						profile.english = PickName(family->names, "en-US");
 						if (!profile.english && !family->english_win32_family_name.empty()) profile.english = family->english_win32_family_name;
 						profile.fallback = family->localized_family_name;
 						std::vector<std::string> names;
@@ -431,8 +406,8 @@ class IdentityResolver {
 				std::vector<FontFamilyName> names;
 				for (auto const& name : bridge->GetWin32FamilyNamesFromFace(dwrite_faces[*selected]))
 					names.push_back({.value = name.value, .locale = name.locale});
-				result.localized = PickName(names, locale, false);
-				result.english = PickName(names, locale, true);
+				result.localized = PickName(names, locale);
+				result.english = PickName(names, "en-US");
 				std::vector<std::string> aliases = face.families;
 				SortUnique(aliases);
 				result.key = "family:";

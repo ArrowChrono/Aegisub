@@ -105,10 +105,14 @@ void SetPrimaryMatch(CollectionResult& result, LibassFontFace const& face,
 void AddFontSource(CollectionResult& result, ILibassFontProvider const& provider,
 				   size_t index, bool primary, std::string const& requested_name) {
 	auto const& face = provider.GetLibassFaces()[index];
+	auto style = face.english_style.empty()
+		? FontSourceName::Style(face.weight == aegisub::ass::BoldFontWeight && face.bold, face.italic)
+		: face.english_style;
 	if (face.path.empty()) {
 		auto data = provider.GetLibassFontData(index);
 		if (data && !data->empty()) {
 			if (primary) result.primary_memory_data = data;
+			result.source_names.push_back({.source = data, .family = face.english_family, .style = std::move(style)});
 			FontMemoryFont memory_font;
 			memory_font.facename = !face.fullnames.empty() ? face.fullnames.front() : !face.families.empty() ? face.families.front()
 																											 : requested_name;
@@ -118,6 +122,7 @@ void AddFontSource(CollectionResult& result, ILibassFontProvider const& provider
 		return;
 	}
 	auto path = agi::fs::PathFromString(face.path);
+	result.source_names.push_back({.source = path, .family = face.english_family, .style = std::move(style)});
 	if (std::ranges::find(result.paths, path) == result.paths.end())
 		result.paths.push_back(std::move(path));
 }

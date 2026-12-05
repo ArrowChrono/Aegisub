@@ -48,6 +48,8 @@ struct GdiFontSelectionView {
 	/// GdiFontProbeResult and therefore cannot enter catalog/UI snapshots.
 	std::string_view local_file_path;
 	int face_index = -1;
+	bool physical_bold = false;
+	bool physical_italic = false;
 };
 
 using GdiFontSelectionCallback =

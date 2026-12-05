@@ -40,6 +40,7 @@
 #include <unicode/utf8.h>
 
 #include <wx/button.h>
+#include <wx/checkbox.h>
 #include <wx/dialog.h>
 #include <wx/dirdlg.h>
 #include <wx/filedlg.h>
@@ -71,6 +72,7 @@ class DialogFontsCollector final : public wxDialog {
 	wxRadioBox *font_matcher;
 	wxStaticText *dest_label;
 	wxTextCtrl *dest_ctrl;
+	wxCheckBox *english_filenames;
 
 	bool goto_end_on_idle = false;
 
@@ -249,7 +251,7 @@ public:
 			return false;
 
 		zip->Write(in);
-		return zip->IsOk();
+		return zip->IsOk() && in.GetLastError() != wxSTREAM_READ_ERROR;
 	}
 
 	bool AddMemory(agi::fs::path const& name, std::span<char const> data) override {
@@ -261,7 +263,7 @@ public:
 };
 
 void FontsCollectorThread(AssFile *subs, agi::fs::path const& destination, FontCollectionMode oper,
-                          FontCollectorMatcher matcher, wxEvtHandler *collector,
+                          FontCollectorMatcher matcher, bool use_english_filenames, wxEvtHandler *collector,
                           agi::ui::WeakLifetime lifetime) {
 	agi::dispatch::BackgroundExecutor().Post([=]{
 		auto AppendFontEvent = [&](FontCollectorEvent const& event) {
@@ -272,7 +274,7 @@ void FontsCollectorThread(AssFile *subs, agi::fs::path const& destination, FontC
 
 		CollectFonts(subs, destination, oper, AppendFontEvent, nullptr, [](agi::fs::path const& archive) {
 			return agi::make_unique<WxZipArchiveWriter>(archive);
-		}, matcher);
+		}, matcher, use_english_filenames);
 
 		agi::ui::MainAsyncIfAlive(lifetime, [collector] {
 			collector->AddPendingEvent(wxThreadEvent(EVT_COLLECTION_DONE));
@@ -320,6 +322,9 @@ DialogFontsCollector::DialogFontsCollector(agi::Context *c)
 
 	destination_box->Add(dest_label, wxSizerFlags().Border(wxBOTTOM));
 	destination_box->Add(dest_browse_sizer, wxSizerFlags().Expand());
+	english_filenames = new wxCheckBox(this, -1, _("Use English family names for filenames"));
+	english_filenames->SetValue(OPT_GET("Tool/Fonts Collector/Use English Filenames")->GetBool());
+	destination_box->Add(english_filenames, wxSizerFlags().Border(wxTOP));
 
 	wxStaticBoxSizer *log_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Log"));
 	collection_log = new wxStyledTextCtrl(this, -1, wxDefaultPosition, FromDIP(wxSize(600, 300)));
@@ -353,6 +358,9 @@ DialogFontsCollector::DialogFontsCollector(agi::Context *c)
 
 	start_btn->Bind(wxEVT_BUTTON, &DialogFontsCollector::OnStart, this);
 	dest_browse_button->Bind(wxEVT_BUTTON, &DialogFontsCollector::OnBrowse, this);
+	english_filenames->Bind(wxEVT_CHECKBOX, [](wxCommandEvent& event) {
+		OPT_SET("Tool/Fonts Collector/Use English Filenames")->SetBool(event.IsChecked());
+	});
 	collection_mode->Bind(wxEVT_RADIOBOX, &DialogFontsCollector::OnRadio, this);
 	font_matcher->Bind(wxEVT_RADIOBOX, [this](wxCommandEvent& event) {
 		matcher = static_cast<FontCollectorMatcher>(event.GetInt());
@@ -400,14 +408,12 @@ void DialogFontsCollector::OnStart(wxCommandEvent &) {
 	// Disable the UI while it runs as we don't support canceling
 	EnableCloseButton(false);
 	start_btn->Enable(false);
-	dest_browse_button->Enable(false);
-	dest_ctrl->Enable(false);
 	close_btn->Enable(false);
 	collection_mode->Enable(false);
 	font_matcher->Enable(false);
-	dest_label->Enable(false);
+	UpdateControls();
 
-	FontsCollectorThread(subs, dest, mode, matcher, GetEventHandler(), GetAsyncUiLifetime());
+	FontsCollectorThread(subs, dest, mode, matcher, english_filenames->GetValue(), GetEventHandler(), GetAsyncUiLifetime());
 }
 
 void DialogFontsCollector::OnBrowse(wxCommandEvent &) {
@@ -441,6 +447,8 @@ void DialogFontsCollector::OnRadio(wxCommandEvent &evt) {
 }
 
 void DialogFontsCollector::UpdateControls() {
+	bool const idle = start_btn->IsEnabled();
+	english_filenames->Enable(idle && mode != FontCollectionMode::CheckFontsOnly);
 	wxString dst = dest_ctrl->GetValue();
 
 	if (mode == FontCollectionMode::CheckFontsOnly || mode == FontCollectionMode::CopyToScriptFolder) {
@@ -450,9 +458,9 @@ void DialogFontsCollector::UpdateControls() {
 		dest_label->SetLabel(_("N/A"));
 	}
 	else {
-		dest_ctrl->Enable(true);
-		dest_browse_button->Enable(true);
-		dest_label->Enable(true);
+		dest_ctrl->Enable(idle);
+		dest_browse_button->Enable(idle);
+		dest_label->Enable(idle);
 
 		if (mode == FontCollectionMode::CopyToFolder) {
 			dest_label->SetLabel(_("Choose the folder where the fonts will be collected to. It will be created if it doesn't exist."));

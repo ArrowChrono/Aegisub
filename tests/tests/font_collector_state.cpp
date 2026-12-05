@@ -1,13 +1,18 @@
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/ass_style.h"
+#include "../../src/font_collector_core.h"
 #include "../../src/font_file_lister.h"
 #include "../../src/font_matching_libass.h"
 
 #include <gtest/gtest.h>
+#include <libaegisub/fs.h>
+#include <libaegisub/io.h>
+#include <libaegisub/scope_exit.h>
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -91,7 +96,7 @@ class RecordingFontListerProxy final : public IFontFileLister {
 	}
 };
 
-class TestLibassProvider final : public ILibassFontProvider {
+class TestLibassProvider : public ILibassFontProvider {
 public:
 	std::vector<LibassFontFace> faces;
 
@@ -146,7 +151,359 @@ void AddLine(AssFile& file, std::string style, std::string text) {
 	file.Events.push_back(*line);
 }
 
+class FixedLister final : public IFontFileLister {
+public:
+	CollectionResult result;
+	CollectionResult GetFontPaths(std::string const&, int, bool, std::vector<uint32_t> const&) override { return result; }
+};
+
+struct ExportDirectory {
+	agi::fs::path path = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-font-export-%%%%%%%%");
+	ExportDirectory() { agi::fs::CreateDirectory(path); }
+	~ExportDirectory() { std::error_code error; std::filesystem::remove_all(path, error); }
+};
+
+using ArchiveEntries = std::map<std::string, std::string>;
+
+std::string ReadBytes(agi::fs::path const& path) {
+	auto input = agi::io::Open(path, true);
+	return {std::istreambuf_iterator<char>(*input), {}};
+}
+
+class RecordingArchive final : public FontCollectionArchiveWriter {
+	ArchiveEntries& entries;
+public:
+	explicit RecordingArchive(ArchiveEntries& entries) : entries(entries) {}
+	[[nodiscard]] bool IsOk() const override { return true; }
+	bool AddFile(agi::fs::path const& source, agi::fs::path const& name) override {
+		return entries.emplace(agi::fs::PathToString(name), ReadBytes(source)).second;
+	}
+	bool AddMemory(agi::fs::path const& name, std::span<char const> bytes) override {
+		return entries.emplace(agi::fs::PathToString(name), std::string(bytes.begin(), bytes.end())).second;
+	}
+};
+
+class FallbackMemoryProvider final : public TestLibassProvider {
+public:
+	std::array<std::string, 2> bytes{"b", "a"};
+	FallbackMemoryProvider() {
+		faces[1].families = {"主字体", "Main"};
+		faces[1].fullnames = {"主字体粗体"};
+		faces[1].english_family = "Main";
+		faces[0].families = {"补字", "Fallback"};
+		faces[0].fullnames = {"补字常规"};
+		faces[0].english_family = "Fallback";
+	}
+	[[nodiscard]] bool HasLibassGlyph(size_t index, uint32_t cp) const override { return cp == (index ? 'A' : 'B'); }
+	std::optional<std::string> GetLibassFallback(std::string_view, uint32_t) override { return "补字"; }
+	[[nodiscard]] std::shared_ptr<std::vector<char> const> GetLibassFontData(size_t index) const override {
+		return std::make_shared<std::vector<char> const>(bytes[index].begin(), bytes[index].end());
+	}
+};
+
 } // namespace
+
+TEST(font_collector_state, english_filenames_use_each_selected_face_without_rematching) {
+	AssFile file;
+	AddStyle(file, "Default", "主字体", true, false, 1, 20.0);
+	AddLine(file, "Default", "AB");
+	FontCollectorEventSink sink;
+	LibassFontFileLister backend(sink, std::make_unique<FallbackMemoryProvider>());
+	auto proxy = std::make_unique<RecordingFontListerProxy>(backend);
+	auto& calls = proxy->character_requests;
+	FontCollectorSession session(FontCollectorMatcher::Libass, std::move(proxy));
+	for (bool english : {false, true}) {
+		ArchiveEntries entries;
+		calls.clear();
+		CollectFonts(session, &file, std::filesystem::temp_directory_path() / "fonts.zip", FontCollectionMode::CopyToZip,
+			sink, nullptr, [&](auto const&) { return std::make_unique<RecordingArchive>(entries); }, english);
+		EXPECT_EQ((std::vector<std::vector<uint32_t>>{{'A', 'B'}}), calls);
+		ArchiveEntries expected = english ? ArchiveEntries{{"Main Bold.ttf", "a"}, {"Fallback.ttf", "b"}}
+		                                  : ArchiveEntries{{"主字体粗体.ttf", "a"}, {"补字常规.ttf", "b"}};
+		EXPECT_EQ(expected, entries);
+	}
+}
+
+TEST(font_collector_state, device_names_are_escaped_only_for_generated_english_names) {
+	AssFile file;
+	AddStyle(file, "Default", "Family", false, false, 1, 20.0);
+	AddLine(file, "Default", "A");
+	auto lister = std::make_unique<FixedLister>();
+	auto named = std::make_shared<std::vector<char> const>(1, 'a');
+	auto unnamed = std::make_shared<std::vector<char> const>(1, 'b');
+	lister->result.memory_fonts = {{.facename = "NUL", .data = named}, {.facename = "LPT1", .data = unnamed}};
+	lister->result.source_names.push_back({.source = named, .family = "CON"});
+	FontCollectorSession session(FontCollectorMatcher::Platform, std::move(lister));
+	for (bool english : {false, true}) {
+		ArchiveEntries entries;
+		CollectFonts(session, &file, std::filesystem::temp_directory_path() / "fonts.zip", FontCollectionMode::CopyToZip,
+			{}, nullptr, [&](auto const&) { return std::make_unique<RecordingArchive>(entries); }, english);
+		ArchiveEntries expected{{english ? "_CON.ttf" : "NUL.ttf", "a"}, {"LPT1.ttf", "b"}};
+		EXPECT_EQ(expected, entries);
+	}
+}
+
+TEST(font_collector_state, prefers_us_english_then_other_english_family_records) {
+	PreferredFontName name("en-US");
+	name.Consider("Local", "zh-CN");
+	name.Consider("No language", "");
+	EXPECT_TRUE(name.Get().empty());
+	name.Consider("British", "EN-gb");
+	EXPECT_EQ("British", name.Get());
+	name.Consider("US family", "en_US");
+	name.Consider("Other English", "en");
+	EXPECT_EQ("US family", name.Get());
+}
+
+#if defined(_WIN32) || !defined(__APPLE__) || defined(AEGISUB_FONTCOLLECTOR_ENABLE_FONTCONFIG)
+TEST(font_collector_state, english_filenames_preserve_all_four_fixture_faces_and_bytes) {
+	ExportDirectory temp;
+	auto fixtures = std::filesystem::path(AEGISUB_PROJECT_SOURCE_DIR) / "tests/fixtures/gdi-fonts";
+	std::string const family = "Aegisub GDI Variant Fixture";
+	AssFile file;
+	FontProviderOptions options;
+	options.include_system_fonts = false;
+	ArchiveEntries expected;
+	struct Variant { char const *file; char const *suffix; bool bold, italic; };
+	for (auto const& variant : std::array{
+		Variant{.file = "regular.ttf", .suffix = "", .bold = false, .italic = false},
+		Variant{.file = "bold.ttf", .suffix = " Bold", .bold = true, .italic = false},
+		Variant{.file = "italic.ttf", .suffix = " Italic", .bold = false, .italic = true},
+		Variant{.file = "bold-italic.ttf", .suffix = " Bold Italic", .bold = true, .italic = true}}) {
+		auto source = fixtures / variant.file;
+		options.additional_font_files.push_back(agi::fs::PathToString(source));
+		AddStyle(file, variant.file, family, variant.bold, variant.italic, 1, 20.0);
+		AddLine(file, variant.file, "A");
+		expected.emplace(family + variant.suffix + ".ttf", ReadBytes(source));
+	}
+	FontCollectorSession session({}, FontCollectorMatcher::Libass, options);
+	ArchiveEntries archive;
+	CollectFonts(session, &file, temp.path / "fonts.zip", FontCollectionMode::CopyToZip, {}, nullptr,
+		[&](auto const&) { return std::make_unique<RecordingArchive>(archive); }, true);
+	EXPECT_EQ(expected, archive);
+	CollectFonts(session, &file, temp.path, FontCollectionMode::CopyToFolder, {}, nullptr, {}, true);
+	ArchiveEntries copied;
+	for (auto const& item : std::filesystem::directory_iterator(temp.path))
+		copied.emplace(agi::fs::PathToString(item.path().filename()), ReadBytes(item.path()));
+	EXPECT_EQ(expected, copied);
+
+	// A synthetic bold request still exports the intrinsic regular file.
+	AssFile synthetic;
+	AddStyle(synthetic, "Default", family, true, false, 1, 20.0);
+	AddLine(synthetic, "Default", "A");
+	options.additional_font_files.resize(1);
+	FontCollectorSession regular_only({}, FontCollectorMatcher::Libass, options);
+	archive.clear();
+	CollectFonts(regular_only, &synthetic, temp.path / "fonts.zip", FontCollectionMode::CopyToZip, {}, nullptr,
+		[&](auto const&) { return std::make_unique<RecordingArchive>(archive); }, true);
+	EXPECT_EQ((ArchiveEntries{{family + ".ttf", ReadBytes(fixtures / "regular.ttf")}}), archive);
+}
+#endif
+
+#ifndef __APPLE__
+TEST(font_collector_state, english_filenames_keep_typographic_weight_and_width) {
+	FontProviderOptions options;
+	options.include_system_fonts = false;
+	ExportDirectory temp;
+	AssFile file;
+	ArchiveEntries expected;
+	auto dir = std::filesystem::path(AEGISUB_PROJECT_SOURCE_DIR) / "tests/fixtures/font-collector-variants";
+	for (auto const& [filename, style] : std::array<std::pair<char const *, char const *>, 3>{{
+		{"semibold.ttf", "Semibold"}, {"condensed.ttf", "Condensed"}, {"condensed-bold.ttf", "Condensed Bold"}}}) {
+		auto path = dir / filename;
+		options.additional_font_files.push_back(agi::fs::PathToString(path));
+		auto family = std::string("Aegisub Export ") + (std::string_view(style) == "Semibold" ? "Semibold" : "Condensed");
+		AddStyle(file, filename, family, std::string_view(style).ends_with("Bold"), false, 1, 20.0);
+		AddLine(file, filename, "A");
+		expected.emplace(std::string("Aegisub Export ") + style + ".ttf", ReadBytes(path));
+	}
+	auto check = [&](FontCollectorSession& session) {
+		ArchiveEntries entries;
+		CollectFonts(session, &file, temp.path / "fonts.zip", FontCollectionMode::CopyToZip, {}, nullptr,
+			[&](auto const&) { return std::make_unique<RecordingArchive>(entries); }, true);
+		EXPECT_EQ(expected, entries);
+	};
+	FontCollectorSession libass({}, FontCollectorMatcher::Libass, options);
+	check(libass);
+#ifndef _WIN32
+	FontCollectorEventSink sink;
+	FontCollectorSession platform(FontCollectorMatcher::Platform, std::make_unique<FontConfigFontFileLister>(sink, false, options));
+	check(platform);
+#endif
+}
+#endif
+
+TEST(font_collector_state, english_filenames_aggregate_only_selected_collection_members) {
+	ExportDirectory temp;
+	auto collection = temp.path / "original.ttc";
+	agi::io::OpenOutputFileStream(collection, std::ios::binary) << "ttcf-data";
+	AssFile file;
+	AddStyle(file, "Default", "主字体", true, false, 1, 20.0);
+	AddLine(file, "Default", "AB");
+	FontCollectorEventSink sink;
+	for (bool memory : {false, true}) {
+		for (auto const& fallback_family : {"Example Condensed", "Another", ""}) {
+			auto provider = std::make_unique<FallbackMemoryProvider>();
+			provider->faces[1].english_family = "Example Condensed";
+			provider->faces[0].english_family = fallback_family;
+			for (auto& face : provider->faces)
+				if (!memory) face.path = agi::fs::PathToString(collection);
+			provider->bytes.fill("ttcf-data");
+			auto lister = std::make_unique<LibassFontFileLister>(sink, std::move(provider));
+			FontCollectorSession session(FontCollectorMatcher::Libass, std::move(lister));
+			ArchiveEntries archive;
+			CollectFonts(session, &file, temp.path / "fonts.zip", FontCollectionMode::CopyToZip, {}, nullptr,
+				[&](auto const&) { return std::make_unique<RecordingArchive>(archive); }, true);
+			auto expected = std::string_view(fallback_family) == "Example Condensed" ? "Example Condensed.ttc"
+			              : memory ? "主字体粗体.ttc" : "original.ttc";
+			EXPECT_EQ((ArchiveEntries{{expected, "ttcf-data"}}), archive);
+		}
+	}
+}
+
+TEST(font_collector_state, english_filenames_handle_existing_names_content_collisions_and_repeats) {
+
+	ExportDirectory temp;
+	AssFile file;
+	AddStyle(file, "Default", "Some Alias", false, false, 1, 20.0);
+	AddLine(file, "Default", "A");
+	auto lister = std::make_unique<FixedLister>();
+	auto& result = lister->result;
+	auto add_file = [&](char const *filename, char const *data, char const *family) {
+		auto path = temp.path / filename;
+		agi::io::OpenOutputFileStream(path, std::ios::binary) << data;
+		result.paths.push_back(path);
+		result.source_names.push_back({.source = path, .family = family, .style = "Bold"});
+	};
+	add_file("source-1.ttf", "first", "Case Bold");
+	add_file("source-2.ttf", "second", "case bold");
+	add_file("unchanged.otf", "original", "");
+	for (std::string bytes : {"first", "third"}) {
+		auto data = std::make_shared<std::vector<char> const>(bytes.begin(), bytes.end());
+		result.memory_fonts.push_back({.facename = "Memory", .data = data});
+		result.source_names.push_back({.source = data, .family = "Case", .style = "Bold"});
+	}
+	FontCollectorSession session(FontCollectorMatcher::Platform, std::move(lister));
+	ArchiveEntries archive;
+	CollectFonts(session, &file, temp.path / "fonts.zip", FontCollectionMode::CopyToZip, {}, nullptr,
+		[&](auto const&) { return std::make_unique<RecordingArchive>(archive); }, true);
+	ArchiveEntries expected{{"Case Bold.ttf", "first"}, {"case bold-2.ttf", "second"}, {"Case Bold-3.ttf", "third"}, {"unchanged.otf", "original"}};
+	EXPECT_EQ(expected, archive);
+	auto folder = temp.path / "100% collected";
+	agi::fs::CreateDirectory(folder);
+	agi::io::OpenOutputFileStream(folder / "CASE BOLD.ttf", std::ios::binary) << "first";
+	expected.erase("Case Bold.ttf");
+	expected.emplace("CASE BOLD.ttf", "first");
+	for (int run = 0; run < 2; ++run) {
+		std::vector<std::string> copied, skipped;
+		CollectFonts(session, &file, folder, FontCollectionMode::CopyToScriptFolder, [&](auto const& event) {
+			if (event.type == FontCollectorEventType::CollectionCopied) copied.push_back(agi::fs::PathToString(event.path.filename()));
+			if (event.type == FontCollectorEventType::CollectionAlreadyExists) skipped.push_back(agi::fs::PathToString(event.path.filename()));
+		}, nullptr, {}, true);
+		EXPECT_EQ(run ? 0u : 3u, copied.size());
+		EXPECT_EQ(2, std::ranges::count(skipped, "CASE BOLD.ttf"));
+		ArchiveEntries contents;
+		for (auto const& entry : std::filesystem::directory_iterator(folder))
+			contents.emplace(agi::fs::PathToString(entry.path().filename()), ReadBytes(entry.path()));
+		EXPECT_EQ(expected, contents);
+	}
+}
+
+TEST(font_collector_state, archive_collisions_compare_the_bytes_already_written) {
+	ExportDirectory temp;
+	AssFile file;
+	AddStyle(file, "Default", "Family", false, false, 1, 20.0);
+	AddLine(file, "Default", "A");
+	auto lister = std::make_unique<FixedLister>();
+	auto first = temp.path / "a.ttf";
+	auto second = temp.path / "b.ttf";
+	agi::io::OpenOutputFileStream(first) << "old";
+	agi::io::OpenOutputFileStream(second) << "new";
+	lister->result.paths = {first, second};
+	for (auto const& path : lister->result.paths)
+		lister->result.source_names.push_back({.source = path, .family = "Family"});
+	FontCollectorSession session(FontCollectorMatcher::Platform, std::move(lister));
+	ArchiveEntries entries;
+	CollectFonts(session, &file, temp.path / "fonts.zip", FontCollectionMode::CopyToZip, [&](auto const& event) {
+		if (event.type == FontCollectorEventType::CollectionCopied && event.path == "Family.ttf")
+			agi::io::OpenOutputFileStream(first) << "new";
+	}, nullptr, [&](auto const&) { return std::make_unique<RecordingArchive>(entries); }, true);
+	EXPECT_EQ((ArchiveEntries{{"Family.ttf", "old"}, {"Family-2.ttf", "new"}}), entries);
+}
+
+TEST(font_collector_state, invalid_source_cannot_publish_a_successful_empty_copy) {
+	ExportDirectory temp;
+	auto parent = temp.path / "ordinary-file";
+	agi::io::OpenOutputFileStream(parent) << "not a directory";
+	AssFile file;
+	AddStyle(file, "Default", "Family", false, false, 1, 20.0);
+	AddLine(file, "Default", "A");
+	auto lister = std::make_unique<FixedLister>();
+	lister->result.paths.push_back(parent / "missing.ttf");
+	FontCollectorSession session(FontCollectorMatcher::Platform, std::move(lister));
+	auto folder = temp.path / "out";
+	for (bool english : {false, true}) {
+		int failures = 0;
+		CollectFonts(session, &file, folder, FontCollectionMode::CopyToFolder, [&](auto const& event) {
+			if (event.type == FontCollectorEventType::CollectionFailedCopy) ++failures;
+		}, nullptr, {}, english);
+		EXPECT_EQ(1, failures);
+		EXPECT_TRUE(std::filesystem::is_empty(folder));
+	}
+}
+
+TEST(font_collector_state, directory_collisions_include_interleaved_collectors) {
+	ExportDirectory temp;
+	AssFile file;
+	AddStyle(file, "Default", "Family", false, false, 1, 20.0);
+	AddLine(file, "Default", "A");
+	auto add = [&](FixedLister& lister, std::string name, char byte) {
+		auto data = std::make_shared<std::vector<char> const>(1, byte);
+		lister.result.memory_fonts.push_back({.facename = name, .data = data});
+		lister.result.source_names.push_back({.source = data, .family = std::move(name)});
+	};
+	auto first = std::make_unique<FixedLister>();
+	add(*first, "Prelude", 'p');
+	add(*first, "Case", 'a');
+	auto other = std::make_unique<FixedLister>();
+	add(*other, "case", 'b');
+	FontCollectorSession outer(FontCollectorMatcher::Platform, std::move(first));
+	FontCollectorSession nested(FontCollectorMatcher::Platform, std::move(other));
+	CollectFonts(outer, &file, temp.path, FontCollectionMode::CopyToFolder, [&](auto const& event) {
+		if (event.type == FontCollectorEventType::CollectionCopied && event.path.filename() == "Prelude.ttf")
+			CollectFonts(nested, &file, temp.path, FontCollectionMode::CopyToFolder, {}, nullptr, {}, true);
+	}, nullptr, {}, true);
+	ArchiveEntries entries;
+	for (auto const& item : std::filesystem::directory_iterator(temp.path))
+		entries.emplace(agi::fs::PathToString(item.path().filename()), ReadBytes(item.path()));
+	EXPECT_EQ((ArchiveEntries{{"Prelude.ttf", "p"}, {"case.ttf", "b"}, {"Case-2.ttf", "a"}}), entries);
+}
+
+#ifdef _WIN32
+TEST(font_collector_state, locked_destination_leaves_a_free_suffix_available) {
+	ExportDirectory temp;
+	AssFile file;
+	AddStyle(file, "Default", "Family", false, false, 1, 20.0);
+	AddLine(file, "Default", "A");
+	auto lister = std::make_unique<FixedLister>();
+	auto data = std::make_shared<std::vector<char> const>(3, 'x');
+	lister->result.memory_fonts.push_back({.facename = "Chosen", .data = data});
+	lister->result.source_names.push_back({.source = data, .family = "Chosen"});
+	FontCollectorSession session(FontCollectorMatcher::Platform, std::move(lister));
+	for (bool english : {false, true}) {
+		auto folder = temp.path / (english ? "english" : "original");
+		agi::fs::CreateDirectory(folder);
+		auto occupied = folder / "Chosen.ttf";
+		agi::io::OpenOutputFileStream(occupied) << "locked";
+		auto lock = CreateFileW(occupied.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+		ASSERT_NE(INVALID_HANDLE_VALUE, lock);
+		auto close = agi::make_scope_exit([&] { CloseHandle(lock); });
+		CollectFonts(session, &file, folder, FontCollectionMode::CopyToFolder, {}, nullptr, {}, english);
+		ASSERT_TRUE(agi::fs::FileExists(folder / "Chosen-2.ttf"));
+		EXPECT_EQ("xxx", ReadBytes(folder / "Chosen-2.ttf"));
+	}
+}
+#endif
 
 TEST(font_collector_state, rich_request_preserves_vsfilter_state_and_event_baseline) {
 	AssFile file;

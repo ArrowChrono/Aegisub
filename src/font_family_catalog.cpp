@@ -67,7 +67,33 @@ std::string fold_key(std::string_view s) {
 
 #endif
 
+std::string normalize_locale(std::string locale) {
+	for (auto& ch : locale) {
+		if (ch == '_') ch = '-';
+		else if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+	}
+	return locale;
+}
+
+std::string_view primary_language(std::string_view locale) {
+	return locale.substr(0, locale.find('-'));
+}
+
 } // namespace
+
+PreferredFontName::PreferredFontName(std::string locale, TieBreak tie_break)
+: tie_break(tie_break), locale(normalize_locale(std::move(locale))) {}
+
+void PreferredFontName::Consider(std::string_view name, std::string language) {
+	if (name.empty()) return;
+	language = normalize_locale(std::move(language));
+	int priority = language == locale ? 0 : 1;
+	if (priority && (language.empty() || primary_language(language) != primary_language(locale))) return;
+	if (priority < rank || (priority == rank && tie_break == TieBreak::Alphabetical && name < value)) {
+		value = name;
+		rank = priority;
+	}
+}
 
 FontVariantOutcome const& FontFamilyVariantProfile::For(bool bold, bool italic) const noexcept {
 	return outcomes[(italic ? 2u : 0u) + (bold ? 1u : 0u)];

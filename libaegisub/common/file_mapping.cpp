@@ -124,14 +124,16 @@ file_mapping::file_mapping(fs::path const& filename, bool temporary)
 }())
 {
 	if (handle == ipcdetail::invalid_file()) {
-		auto const filename_text = fs::PathToString(filename);
-		switch (errno) {
+		auto const error = errno;
+		switch (error) {
+		case ENOTDIR:
 		case ENOENT:
 			throw fs::FileNotFound(filename);
 		case EACCES:
 			throw fs::ReadDenied(filename);
-		case EIO:
-			throw fs::FileSystemUnknownError("Fatal I/O opening path: " + filename_text);
+		default:
+			throw fs::FileSystemUnknownError(fs::PathToString(filename) + ": " +
+				std::error_code(error, std::generic_category()).message());
 		}
 	}
 #endif
@@ -147,7 +149,8 @@ read_file_mapping::read_file_mapping(fs::path const& filename)
 : file(filename, false)
 {
 	offset_t size = 0;
-	ipcdetail::get_file_size(file.get_mapping_handle().handle, size);
+	if (!ipcdetail::get_file_size(file.get_mapping_handle().handle, size) || size < 0)
+		throw fs::FileSystemUnknownError("Could not determine file size: " + fs::PathToString(filename));
 	file_size = static_cast<uint64_t>(size);
 }
 

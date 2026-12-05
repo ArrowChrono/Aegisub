@@ -176,6 +176,26 @@ void find_font(FcFontSet *src, FcFontSet *dst, std::string const& family) {
 	}
 }
 
+std::string EnglishPatternName(FcPattern *pattern, char const *field, char const *language_field) {
+	// Fontconfig puts the preferred typographic names before Win32 aliases.
+	PreferredFontName english("en-US", PreferredFontName::TieBreak::ProviderOrder);
+	FcChar8 *name, *language;
+	for (int i = 0; FcPatternGetString(pattern, field, i, &name) == FcResultMatch; ++i) {
+		if (FcPatternGetString(pattern, language_field, i, &language) == FcResultMatch)
+			english.Consider(reinterpret_cast<char const *>(name), reinterpret_cast<char const *>(language));
+	}
+	return english.Get();
+}
+
+std::string FontconfigFileStyle(FcPattern *pattern, int weight, bool italic) {
+	auto style = EnglishPatternName(pattern, FC_STYLE, FC_STYLELANG);
+	using agi::util::strings::iequals;
+	if (!style.empty() && !iequals(style, "Regular") && !iequals(style, "Normal") &&
+	    !iequals(style, "Roman") && !(weight == 400 && iequals(style, "Book")))
+		return style;
+	return FontSourceName::Style(weight == 700, italic);
+}
+
 int FontconfigWeightFromOpenType(int weight) {
 #if FC_VERSION >= 21292
 	return static_cast<int>(std::lround(FcWeightFromOpenTypeDouble(weight)));
@@ -302,6 +322,8 @@ void FontConfigFontFileLister::BuildLibassCatalog() {
 		// bold is intentionally inferred later from the OpenType weight.
 		face.bold = false;
 		face.italic = slant >= FC_SLANT_ITALIC;
+		face.english_family = EnglishPatternName(pattern, FC_FAMILY, FC_FAMILYLANG);
+		face.english_style = FontconfigFileStyle(pattern, face.weight, face.italic);
 		FcChar8 *format = nullptr;
 		if (FcPatternGetString(pattern, FC_FONTFORMAT, 0, &format) == FcResultMatch) {
 			std::string format_name(reinterpret_cast<char const *>(format));
@@ -486,6 +508,8 @@ CollectionResult FontConfigFontFileLister::GetFontPaths(std::string const& facen
 		ret.fake_italic = italic && !actual_slant;
 
 	ret.paths.emplace_back((const char *)file);
+	ret.source_names.push_back({.source = ret.paths.back(), .family = EnglishPatternName(match, FC_FAMILY, FC_FAMILYLANG),
+	                            .style = FontconfigFileStyle(match, ret.matched_weight, ret.matched_italic)});
 	ret.path_source = "fontconfig";
 	return ret;
 }

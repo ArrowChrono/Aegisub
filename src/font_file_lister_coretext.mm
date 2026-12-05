@@ -33,6 +33,8 @@ struct FontMatch {
 	NSURL *url = nil;
 	NSString *facename = nil;
 	NSCharacterSet *codepoints = nil;
+	NSFontDescriptor *descriptor = nil;
+	std::string english_family;
 	int weight = 400;
 	int width = 5;
 	bool bold = false;
@@ -50,6 +52,7 @@ FontMatch process_descriptor(NSFontDescriptor *desc, NSString *name) {
 
 	NSFont *font = [NSFont fontWithDescriptor:desc size:10];
 	ret.facename = font.familyName;
+	ret.descriptor = desc;
 
 	// Ask CoreText if the font is italic, but if it says no double-check
 	// by reading the macStyle field of the 'head' table as CT doesn't honor
@@ -88,38 +91,47 @@ FontMatch process_descriptor(NSFontDescriptor *desc, NSString *name) {
 	// the styles in a single family on OS X, but only bold/italic variants in
 	// the main family with different families for the other variants on Windows.
 	// For VSFilter compatiblity we want to match based on the Windows name.
-	if (ret.family_match) {
-		auto data = (__bridge_transfer NSData *)CTFontCopyTable((__bridge CTFontRef)font, kCTFontTableName, 0);
-		auto bytes = static_cast<const uint8_t *>(data.bytes);
-		uint16_t count = get_16(bytes, 2);
-		auto strings = bytes + get_16(bytes, 4);
+	auto name_data = (__bridge_transfer NSData *)CTFontCopyTable((__bridge CTFontRef)font, kCTFontTableName, 0);
+	auto bytes = static_cast<const uint8_t *>(name_data.bytes);
+	if (name_data.length < 6) return ret;
+	uint16_t count = get_16(bytes, 2);
+	auto string_offset = get_16(bytes, 4);
+	if (6u + 12u * count > name_data.length || string_offset > name_data.length) return ret;
+	auto strings = bytes + string_offset;
+	bool check_family = ret.family_match;
+	PreferredFontName english("en-US");
 
-		for (uint16_t i = 0; i < count; ++i) {
-			auto name_record = bytes + 6 + i * 12;
-			auto platform_id = get_16(name_record, 0);
-			auto encoding_id = get_16(name_record, 2);
-			auto name_id = get_16(name_record, 6);
-			auto length = get_16(name_record, 8);
-			auto offset = get_16(name_record, 10);
+	for (uint16_t i = 0; i < count; ++i) {
+		auto name_record = bytes + 6 + i * 12;
+		auto platform_id = get_16(name_record, 0);
+		auto encoding_id = get_16(name_record, 2);
+		auto name_id = get_16(name_record, 6);
+		auto length = get_16(name_record, 8);
+		auto offset = get_16(name_record, 10);
 
-			if (name_id != 1) // font family
-				continue;
-			if (platform_id != 3 || encoding_id != 1) // only look at MS Unicode
-				continue;
+		if (name_id != 1) // font family
+			continue;
+		if (platform_id != 3 || (encoding_id != 1 && encoding_id != 10) || string_offset + offset + length > name_data.length)
+			continue;
 
-			NSString *msFamily = [[NSString alloc] initWithBytesNoCopy:(void *)(strings + offset)
-			                                                    length:length
-			                                                  encoding:NSUTF16BigEndianStringEncoding
-			                                              freeWhenDone:NO];
-			auto range = [msFamily rangeOfString:font.familyName];
-			// If it's not even a prefix then it's probably for a different language
-			if (range.location != 0)
-				continue;
+		NSString *msFamily = [[NSString alloc] initWithBytesNoCopy:(void *)(strings + offset)
+		                                                    length:length
+		                                                  encoding:NSUTF16BigEndianStringEncoding
+		                                              freeWhenDone:NO];
+		if (!msFamily) continue;
+		auto language = get_16(name_record, 4);
+		if (language < 0x8000 && (language & 0x3ff) == 0x09)
+			english.Consider(msFamily.UTF8String, language == 0x0409 ? "en-US" : "en");
+		if (!check_family || encoding_id != 1) continue;
+		auto range = [msFamily rangeOfString:font.familyName];
+		// If it's not even a prefix then it's probably for a different language
+		if (range.location != 0)
+			continue;
 
-			ret.family_match = range.length == msFamily.length;
-			break;
-		}
+		ret.family_match = range.length == msFamily.length;
+		check_family = false;
 	}
+	ret.english_family = english.Get();
 
 	return ret;
 }
@@ -215,6 +227,17 @@ CollectionResult CoreTextFontFileLister::GetFontPaths(std::string const& facenam
 		ret.path_source = "coretext";
 
 		ret.paths.push_back(best.url.fileSystemRepresentation);
+		if (best.english_family.empty()) {
+			CFStringRef language = nullptr;
+			NSString *family = CFBridgingRelease(CTFontDescriptorCopyLocalizedAttribute(
+				(__bridge CTFontDescriptorRef)best.descriptor, kCTFontFamilyNameAttribute, &language));
+			NSString *locale = CFBridgingRelease(language);
+			PreferredFontName english("en-US");
+			if (family && locale) english.Consider(family.UTF8String, locale.UTF8String);
+			best.english_family = english.Get();
+		}
+		ret.source_names.push_back({.source = ret.paths.back(), .family = std::move(best.english_family),
+		                            .style = FontSourceName::Style(best.bold && best.weight == 700, best.italic)});
 		for (auto chr : characters) {
 			if (![best.codepoints longCharacterIsMember:static_cast<long>(chr)])
 				font_collector::unicode::AppendRuneToUtf8(ret.missing, chr);

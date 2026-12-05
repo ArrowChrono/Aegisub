@@ -221,6 +221,7 @@ FontCollectorMatchedFont MatchedFont(CollectionResult const& result,
 	matched.italic = result.matched_italic;
 	matched.paths = result.paths;
 	matched.memory_fonts = result.memory_fonts;
+	matched.source_names = result.source_names;
 	matched.path_source = result.path_source;
 	matched.fake_bold = result.fake_bold;
 	matched.fake_italic = result.fake_italic;

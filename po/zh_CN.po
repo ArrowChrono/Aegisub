@@ -5392,6 +5392,10 @@ msgstr "检查字体可用性"
 msgid "Copy fonts to folder"
 msgstr "复制字体至文件夹"
 
+#: ../src/dialog_fonts_collector.cpp:325
+msgid "Use English family names for filenames"
+msgstr "按英文家族名命名文件"
+
 #: ../src/dialog_fonts_collector.cpp:295
 msgid "Copy fonts to subtitle file's folder"
 msgstr "复制字体至字幕文件所在文件夹"

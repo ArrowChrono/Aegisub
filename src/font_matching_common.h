@@ -26,6 +26,8 @@ struct FontMatchCandidate {
 	bool bold = false;
 	bool italic = false;
 	bool postscript_outlines = false;
+	std::string english_family;
+	std::string english_style;
 };
 
 struct FontMatchRequest {

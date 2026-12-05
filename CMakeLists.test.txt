@@ -775,7 +775,9 @@ if(GTEST_FOUND)
         tests/tests/font_collector_state.cpp
     )
     target_compile_features(font-collector-state-test PRIVATE cxx_std_20)
-    target_compile_definitions(font-collector-state-test PRIVATE CMAKE_BUILD)
+    target_compile_definitions(font-collector-state-test PRIVATE CMAKE_BUILD
+        "AEGISUB_PROJECT_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\""
+    )
     target_link_libraries(font-collector-state-test PRIVATE
         aegisub_core
         libaegisub

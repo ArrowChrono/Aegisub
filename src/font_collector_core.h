@@ -78,6 +78,7 @@ public:
 	FontCollectorSession(FontCollectorEventSink font_event_sink,
 	                     FontCollectorMatcher matcher = FontCollectorMatcher::Platform,
 	                     FontProviderOptions provider_options = {});
+	FontCollectorSession(FontCollectorMatcher matcher, std::unique_ptr<IFontFileLister> lister);
 	~FontCollectorSession();
 
 	FontCollectorSession(FontCollectorSession const&) = delete;
@@ -96,8 +97,9 @@ void CollectFonts(AssFile const *subs,
                   FontCollectionMode mode,
                   FontCollectorEventSink font_event_sink,
                   FontCollectorDetails *details = nullptr,
-                  FontCollectionArchiveFactory archive_factory = {},
-                  FontCollectorMatcher matcher = FontCollectorMatcher::Platform);
+                  FontCollectionArchiveFactory const& archive_factory = {},
+                  FontCollectorMatcher matcher = FontCollectorMatcher::Platform,
+                  bool use_english_filenames = false);
 
 void CollectFonts(FontCollectorSession& session,
                   AssFile const *subs,
@@ -105,7 +107,8 @@ void CollectFonts(FontCollectorSession& session,
                   FontCollectionMode mode,
                   FontCollectorEventSink font_event_sink,
                   FontCollectorDetails *details = nullptr,
-                  FontCollectionArchiveFactory archive_factory = {});
+                  FontCollectionArchiveFactory const& archive_factory = {},
+                  bool use_english_filenames = false);
 
 void CollectFonts(FontCollectorSession& session,
                   std::vector<FontCollectionBatchSource> const& sources,

@@ -587,7 +587,8 @@
 		},
 		"Fonts Collector" : {
 			"Action" : 0,
-			"Matcher" : 0
+			"Matcher" : 0,
+			"Use English Filenames" : false
 		},
 		"Font Usage Inventory" : {
 			"Recursive" : false,

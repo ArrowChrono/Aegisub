@@ -388,8 +388,12 @@ bool DWriteBridge::BuildFontCatalog(
 			}
 
 			FontMatchCandidate metadata;
-			for (auto const& name : GetWin32FamilyNamesFromFont(font))
+			PreferredFontName english("en-US");
+			for (auto const& name : GetWin32FamilyNamesFromFont(font)) {
 				add_unique(metadata.families, name.value);
+				english.Consider(name.value, name.locale);
+			}
+			metadata.english_family = english.Get();
 			metadata.fullnames = GetFullNamesFromFont(font);
 			metadata.postscript_name = GetPostScriptNameFromFont(font);
 			if (!metadata.families.empty())

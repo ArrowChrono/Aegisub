@@ -117,6 +117,13 @@ struct SaveTestDirectory {
 };
 }
 
+TEST(lagi_io, mapping_rejects_a_path_below_a_regular_file) {
+	SaveTestDirectory directory;
+	auto const file = directory.path / "file";
+	std::ofstream(file) << "data";
+	EXPECT_THROW({ agi::read_file_mapping mapping(file / "child"); }, agi::fs::FileSystemError);
+}
+
 TEST(lagi_io, save_cancel_preserves_existing_target_and_is_idempotent) {
 	SaveTestDirectory directory;
 	auto const target = directory.path / "target.txt";
