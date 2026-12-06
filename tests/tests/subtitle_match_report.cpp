@@ -541,12 +541,12 @@ TEST(subtitle_match_report, icase_regex_enumerates_reordered_codepoints_once) {
 }
 
 TEST(subtitle_match_report, replace_all_consumes_overlapping_nfc_ranges_once) {
-	auto s = base_settings("\u00E1|\u0327|x");
+	auto s = base_settings("\xC3\xA1|\xCC\xA7|x");
 	s.match_case = false;
 	s.use_regex = true;
 	s.replace_with = "Z";
 	auto matcher = MakeSubtitleMatchEnumerator(s);
-	AssDialogue line = make_line("a\u0327\u0301 SAFE x");
+	AssDialogue line = make_line("a\xCC\xA7\xCC\x81 SAFE x");
 
 	std::vector<aegisub::subtitle_match_report::ReplacementHit> hits;
 	EXPECT_EQ(3u, aegisub::subtitle_match_report::ReplaceInLine(line, s, matcher, hits));
