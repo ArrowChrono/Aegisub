@@ -18,7 +18,6 @@
 #include <vector>
 
 struct OpenGLVideoRendererTile {
-	int data_offset = 0;
 	int source_x = 0;
 	int source_y = 0;
 	int source_w = 0;
@@ -44,5 +43,5 @@ struct OpenGLVideoRendererTileLayout {
 	std::vector<OpenGLVideoRendererTile> tiles;
 };
 
-OpenGLVideoRendererTileLayout BuildOpenGLVideoRendererTileLayout(int frame_width, int frame_height, int bytes_per_pixel, int max_texture_size, bool supports_rectangular_textures, bool flipped);
+OpenGLVideoRendererTileLayout BuildOpenGLVideoRendererTileLayout(int frame_width, int frame_height, int max_texture_size, bool supports_rectangular_textures, bool flipped);
 std::array<float, 16> BuildOpenGLVideoRendererOrthoMatrix(int width, int height, bool flipped);

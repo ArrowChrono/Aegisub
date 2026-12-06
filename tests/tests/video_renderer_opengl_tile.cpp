@@ -3,7 +3,7 @@
 #include "../../src/video_renderer_opengl_tile.h"
 
 TEST(video_renderer_opengl_tile, splits_large_frame_into_expected_tiles) {
-	auto layout = BuildOpenGLVideoRendererTileLayout(100, 70, 4, 64, true, false);
+	auto layout = BuildOpenGLVideoRendererTileLayout(100, 70, 64, true, false);
 
 	ASSERT_EQ(2, layout.texture_rows);
 	ASSERT_EQ(2, layout.texture_cols);
@@ -20,7 +20,6 @@ TEST(video_renderer_opengl_tile, splits_large_frame_into_expected_tiles) {
 	EXPECT_FLOAT_EQ(0.0f, top_left.v1);
 	EXPECT_FLOAT_EQ(63.0f / 64.0f, top_left.u2);
 	EXPECT_FLOAT_EQ(63.0f / 64.0f, top_left.v2);
-	EXPECT_EQ(0, top_left.data_offset);
 
 	auto const& bottom_right = layout.tiles[3];
 	EXPECT_EQ(62, bottom_right.source_x);
@@ -35,11 +34,10 @@ TEST(video_renderer_opengl_tile, splits_large_frame_into_expected_tiles) {
 	EXPECT_FLOAT_EQ(70.0f, bottom_right.y2);
 	EXPECT_FLOAT_EQ(38.0f / 64.0f, bottom_right.u2);
 	EXPECT_FLOAT_EQ(1.0f, bottom_right.v2);
-	EXPECT_EQ((62 * 100 + 62) * 4, bottom_right.data_offset);
 }
 
 TEST(video_renderer_opengl_tile, falls_back_to_square_textures_when_needed) {
-	auto layout = BuildOpenGLVideoRendererTileLayout(80, 20, 4, 64, false, false);
+	auto layout = BuildOpenGLVideoRendererTileLayout(80, 20, 64, false, false);
 
 	ASSERT_EQ(2u, layout.tiles.size());
 	EXPECT_EQ(64, layout.tiles[0].texture_w);
@@ -53,7 +51,7 @@ TEST(video_renderer_opengl_tile, falls_back_to_square_textures_when_needed) {
 }
 
 TEST(video_renderer_opengl_tile, tiny_last_tile_uses_source_extent_not_texture_padding) {
-	auto layout = BuildOpenGLVideoRendererTileLayout(65, 65, 4, 64, true, false);
+	auto layout = BuildOpenGLVideoRendererTileLayout(65, 65, 64, true, false);
 
 	ASSERT_EQ(4u, layout.tiles.size());
 	auto const& last = layout.tiles[3];

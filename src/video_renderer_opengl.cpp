@@ -108,6 +108,10 @@ AGI_NOINLINE void throw_shader_message(char const *label, std::string const& log
 	throw Exception(label);
 }
 
+unsigned char const* BgraPixelAt(unsigned char const* data, ptrdiff_t pitch, int x, int y) {
+	return data + (y * pitch) + (static_cast<ptrdiff_t>(x) * 4);
+}
+
 bool TestTexture(int width, int height, GLint format) {
 	glTexImage2D(GL_PROXY_TEXTURE_2D, 0, format, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 	glGetTexLevelParameteriv(GL_PROXY_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &format);
@@ -509,7 +513,6 @@ void OpenGLVideoRenderer::UploadBgraLayer(LayerResources& layer, unsigned char c
 		layer.layout = BuildOpenGLVideoRendererTileLayout(
 			width,
 			height,
-			4,
 			max_texture_size,
 			supports_rectangular_textures,
 			flipped);
@@ -532,7 +535,7 @@ void OpenGLVideoRenderer::UploadBgraLayer(LayerResources& layer, unsigned char c
 			tile.source_h,
 			GL_BGRA_EXT,
 			GL_UNSIGNED_BYTE,
-			data + tile.data_offset));
+			BgraPixelAt(data, pitch, tile.source_x, tile.source_y)));
 	}
 	CHECK_RENDER_ERROR(glBindTexture(GL_TEXTURE_2D, 0));
 	CHECK_RENDER_ERROR(glPixelStorei(GL_UNPACK_ROW_LENGTH, 0));
@@ -570,7 +573,7 @@ void OpenGLVideoRenderer::UploadDirtyRects(LayerResources& layer, unsigned char 
 				overlap_y1 - overlap_y0,
 				GL_BGRA_EXT,
 				GL_UNSIGNED_BYTE,
-				data + static_cast<ptrdiff_t>(overlap_y0) * pitch + static_cast<ptrdiff_t>(overlap_x0) * 4));
+				BgraPixelAt(data, pitch, overlap_x0, overlap_y0)));
 		}
 	}
 	CHECK_RENDER_ERROR(glBindTexture(GL_TEXTURE_2D, 0));

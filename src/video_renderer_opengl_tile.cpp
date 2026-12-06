@@ -31,13 +31,13 @@ int SmallestPowerOf2Local(int x) {
 }
 }
 
-OpenGLVideoRendererTileLayout BuildOpenGLVideoRendererTileLayout(int frame_width, int frame_height, int bytes_per_pixel, int max_texture_size, bool supports_rectangular_textures, bool flipped) {
+OpenGLVideoRendererTileLayout BuildOpenGLVideoRendererTileLayout(int frame_width, int frame_height, int max_texture_size, bool supports_rectangular_textures, bool flipped) {
 	OpenGLVideoRendererTileLayout layout;
 	layout.frame_width = frame_width;
 	layout.frame_height = frame_height;
 	layout.flipped = flipped;
 
-	if (frame_width <= 0 || frame_height <= 0 || bytes_per_pixel <= 0 || max_texture_size <= 0)
+	if (frame_width <= 0 || frame_height <= 0 || max_texture_size <= 0)
 		return layout;
 
 	int texture_area = std::max(max_texture_size - 2, 1);
@@ -54,7 +54,6 @@ OpenGLVideoRendererTileLayout BuildOpenGLVideoRendererTileLayout(int frame_width
 			tile.source_y = row * texture_area;
 			tile.source_w = std::min(frame_width - tile.source_x, max_texture_size);
 			tile.source_h = std::min(frame_height - tile.source_y, max_texture_size);
-			tile.data_offset = tile.source_y * frame_width * bytes_per_pixel + tile.source_x * bytes_per_pixel;
 
 			int texture_height = SmallestPowerOf2Local(tile.source_h);
 			int texture_width = SmallestPowerOf2Local(tile.source_w);

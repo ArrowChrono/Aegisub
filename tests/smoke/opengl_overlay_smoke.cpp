@@ -659,6 +659,40 @@ bool ValidateExpectedOverlayRectangle(
 	return comparison.max_abs_error == 0 && bounds.valid && bounds.x0 == expected_rect.x && bounds.y0 == expected_rect.y && bounds.x1 == expected_rect.x + expected_rect.width && bounds.y1 == expected_rect.y + expected_rect.height && bounds.non_zero_alpha_pixels == expected_rect.width * expected_rect.height;
 }
 
+bool ValidateVerticallyTiledOverlayPitch() {
+	constexpr int width = 8;
+	constexpr int output_height = 3;
+	HiddenGLWindow window(width, output_height);
+	OpenGLVideoRenderer renderer(false, true, true);
+	GLint max_texture_size = 0;
+	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
+
+	// The bottom third lies in a later tile and covers one whole output row.
+	SubtitleOverlayStorage storage;
+	storage.width = width;
+	storage.height = max_texture_size + (max_texture_size / 2);
+	storage.has_visible_content = true;
+	auto validate = [&](std::size_t pitch, unsigned char value) {
+		storage.pitch = pitch;
+		storage.pixels.assign(pitch * storage.height, 0);
+		for (int y = max_texture_size; y < storage.height; ++y) {
+			std::fill_n(storage.pixels.data() + (y * pitch), width * 4, value);
+		}
+
+		auto overlay = storage.MakeView(true);
+		overlay.force_full_upload = true;
+		renderer.UploadOverlay(&overlay);
+		renderer.Render({.x = 0, .y = 0, .width = width, .height = output_height}, width, output_height);
+		return ValidateExpectedOverlayRectangle(
+			"vertical_tiles/pitch_" + std::to_string(pitch), window.ReadBackRgbaTopLeft(), width, output_height,
+			{.x = 0, .y = output_height - 1, .width = width, .height = 1},
+			{.r = value, .g = value, .b = value, .a = value});
+	};
+
+	bool const packed = validate(width * 4, 128);
+	return validate((width + 3) * 4, 255) && packed;
+}
+
 bool ValidateOverlayLayoutRefresh(
 	std::string const& name,
 	int rotation,
@@ -799,6 +833,7 @@ int main() try {
 
 	bool passed = true;
 	passed = RunSecondaryOverlayTransformValidation() && passed;
+	passed = ValidateVerticallyTiledOverlayPitch() && passed;
 	delete agi::log::log;
 	agi::log::log = nullptr;
 	return passed ? 0 : 3;
