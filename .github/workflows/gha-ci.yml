@@ -18,7 +18,31 @@ permissions:
   packages: write
 
 jobs:
+  # Push exp and its release tag atomically so the branch sees the tag before building.
+  check-release-tag:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tagged: ${{ steps.tags.outputs.tagged }}
+    steps:
+    - name: Check for a release tag on the branch commit
+      id: tags
+      if: github.event_name == 'push' && github.ref_type == 'branch'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        tag_commits=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" \
+          --jq '.[] | select(.name | startswith("exp-")) | .commit.sha')
+        if grep -Fxq "$GITHUB_SHA" <<< "$tag_commits"; then
+          echo "The release tag builds $GITHUB_SHA."
+          echo 'tagged=true' >> "$GITHUB_OUTPUT"
+        fi
+
   build-win:
+    needs: check-release-tag
+    if: needs.check-release-tag.outputs.tagged != 'true'
     runs-on: windows-2025-vs2026
     env:
       NUGET_PACKAGES: ${{ github.workspace }}\.nuget\packages
