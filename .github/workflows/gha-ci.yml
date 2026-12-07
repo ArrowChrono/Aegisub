@@ -43,7 +43,7 @@ jobs:
   build-win:
     needs: check-release-tag
     if: needs.check-release-tag.outputs.tagged != 'true'
-    runs-on: windows-2025-vs2026
+    runs-on: windows-2025
     env:
       NUGET_PACKAGES: ${{ github.workspace }}\.nuget\packages
       NUGET_HTTP_CACHE_PATH: ${{ github.workspace }}\.nuget\http-cache
