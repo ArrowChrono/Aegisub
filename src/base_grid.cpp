@@ -142,7 +142,7 @@ BaseGrid::BaseGrid(wxWindow* parent, agi::Context *context)
 
 	auto core = context->GetCore();
 	connections = agi::signal::make_vector({
-		core.ass->AddCommitListener(&BaseGrid::OnSubtitlesCommit, this),
+		core.ass->AddCommitDetailsListener(&BaseGrid::OnSubtitlesCommit, this),
 
 		core.selectionController->AddActiveLineListener(&BaseGrid::OnActiveLineChanged, this),
 		core.selectionController->AddSelectionListener([&] {
@@ -243,7 +243,9 @@ BEGIN_EVENT_TABLE(BaseGrid,wxWindow)
 	EVT_IDLE(BaseGrid::OnIdle)
 END_EVENT_TABLE()
 
-void BaseGrid::OnSubtitlesCommit(int type, const AssDialogue *single_line) {
+void BaseGrid::OnSubtitlesCommit(AssFileCommitDetails commit) {
+	auto const type = commit.type;
+	auto const *single_line = commit.single_line;
 	if (!row_borrows_ready) {
 		UpdateMaps(true, false);
 		auto const *active = context->GetCore().selectionController->GetActiveLine();
@@ -270,15 +272,13 @@ void BaseGrid::OnSubtitlesCommit(int type, const AssDialogue *single_line) {
 			aegisub::presentation::SubtitleGridColumnIdEnd,
 			aegisub::presentation::SubtitleGridColumnIdCps,
 		};
-	else if (type & AssFile::COMMIT_DIAG_TEXT)
-		diff_column_ids = {aegisub::presentation::SubtitleGridColumnIdText};
 
 	auto const diff = aegisub::presentation::BuildSubtitleGridDiffFromCommit(
 		type,
 		before_revision,
 		grid_revision,
-		single_line,
-		single_line ? SnapshotRow(*single_line).state : aegisub::presentation::SubtitleGridRowState{},
+		diff_column_ids.empty() ? nullptr : single_line,
+		single_line && !diff_column_ids.empty() ? SnapshotRow(*single_line).state : aegisub::presentation::SubtitleGridRowState{},
 		diff_column_ids);
 
 	if (diff.kind == aegisub::presentation::SubtitleGridDiffKind::Reset) {
@@ -323,14 +323,17 @@ void BaseGrid::OnSubtitlesCommit(int type, const AssDialogue *single_line) {
 		}
 	}
 	else if (diff.kind == aegisub::presentation::SubtitleGridDiffKind::RowsChanged && (type & AssFile::COMMIT_DIAG_TEXT)) {
-		if (!diff.upserted_rows.empty()) {
-			RefreshSubtitleGridRow(diff.upserted_rows.front().row_index);
-			row_borrows_ready = true;
-			return;
+		// Keep the borrowed change set local to this callback. Project text and
+		// CPS only when painting, after filtering folded and off-screen rows.
+		if (type == AssFile::COMMIT_DIAG_TEXT && !commit.changed_lines.empty() &&
+			std::ranges::all_of(commit.changed_lines, [this](auto const *line) { return line && GetDialogue(line->Row) == line; })) {
+			for (auto const *line : commit.changed_lines)
+				RefreshSubtitleGridRow(line->Row);
 		}
-
-		for (auto const& rect : text_refresh_rects)
-			RefreshRect(rect, false);
+		else {
+			for (auto const& rect : text_refresh_rects)
+				RefreshRect(rect, false);
+		}
 	}
 	row_borrows_ready = true;
 }

@@ -7,7 +7,8 @@ Run one Aegisub probe on an inactive Windows desktop, using an empty artifact di
 Resize keeps the original resize scenarios. Down, Click, Type and TimeDrag run
 60 inputs by default. Bands uses six fixed blocks of ten invalidations. Pixels
 and VideoPixels compare each grid surface against a forced full repaint.
-MultiEdit checks a two-row edit, undo and redo against saved ASS data.
+MultiEdit checks a two-row edit, undo and redo against saved ASS data. Use
+-MultiEditSelection for nonadjacent, folded or scrolled selections.
 Use -VerifyGridSurface for the same check on other inputs, including undo and
 redo after TimeDrag. Keep pixel checks separate from performance measurements.
 .EXAMPLE
@@ -47,6 +48,7 @@ param(
     [ValidateRange(650, 1800)] [int] $BaseHeight = 1000,
     [ValidateRange(0, 2)] [int] $HideOverrides = 1,
     [ValidateRange(1, 100)] [int] $ClickGap = 12,
+    [ValidateSet('Adjacent', 'Separated', 'Folded', 'Scrolled')] [string] $MultiEditSelection = 'Adjacent',
     [string] $Dictionary = 'en_US',
     [string] $BuildConfig
 )
@@ -67,6 +69,7 @@ if ($gridProbe) {
     if (!$PSBoundParameters.ContainsKey('Steps')) { $Steps = 60 }
     if ($RowCount -lt 3) { throw 'Grid scenarios need at least three rows.' }
     if ($Scenario -eq 'Down' -and $RowCount -le $Steps) { throw 'Down requires more rows than steps.' }
+    $foldFixture = $Scenario -eq 'Pixels' -or ($Scenario -eq 'MultiEdit' -and $MultiEditSelection -eq 'Folded')
     if ($Scenario -eq 'TimeDrag') { $Mode = 'Waveform' }
     if ($Scenario -eq 'VideoPixels') { $Mode = 'Video' }
     if ($Scenario -in @('Pixels', 'VideoPixels')) { $VerifyGridSurface = $true }

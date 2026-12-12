@@ -79,6 +79,7 @@
 #include <functional>
 #include <limits>
 #include <unordered_set>
+#include <vector>
 
 #include <wx/bmpbuttn.h>
 #include <wx/button.h>
@@ -1313,9 +1314,22 @@ void SubsEditBox::SetSelectedRows(setter set, wxString const& desc, int type, bo
 	if (!row_borrows_ready) return;
 	auto const& sel = c->GetCore().selectionController->GetSelectedSet();
 	int const amend_id = amend && desc == last_commit_type ? command_session.GetCommitId() : -1;
-	command_session.Run(from_wx(desc), type, amend_id, sel.size() == 1 ? *sel.begin() : nullptr, [&] {
-		for_each(sel.begin(), sel.end(), set);
-	});
+	if (type == AssFile::COMMIT_DIAG_TEXT && sel.size() > 1) {
+		std::vector<AssDialogue const *> changed;
+		changed.reserve(sel.size());
+		for (auto *dialogue : sel) {
+			auto const previous = dialogue->Text;
+			set(dialogue);
+			if (previous != dialogue->Text)
+				changed.push_back(dialogue);
+		}
+		command_session.Commit(from_wx(desc), type, amend_id, nullptr, changed);
+	}
+	else {
+		command_session.Run(from_wx(desc), type, amend_id, sel.size() == 1 ? *sel.begin() : nullptr, [&] {
+			for_each(sel.begin(), sel.end(), set);
+		});
+	}
 	last_commit_type = desc;
 	last_time_commit_type = -1;
 	initial_times.clear();

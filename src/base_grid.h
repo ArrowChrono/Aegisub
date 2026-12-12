@@ -45,6 +45,7 @@ namespace agi {
 	class OptionValue;
 }
 class AssDialogue;
+struct AssFileCommitDetails;
 class GridColumn;
 class WidthHelper;
 class wxScrollBar;
@@ -154,7 +155,7 @@ class BaseGrid final : public wxWindow {
 	void OnScroll(wxScrollEvent &event);
 	void OnShowColMenu(wxCommandEvent &event);
 	void OnSize(wxSizeEvent &event);
-	void OnSubtitlesCommit(int type, const AssDialogue *single_line);
+	void OnSubtitlesCommit(AssFileCommitDetails commit);
 	void OnActiveLineChanged(AssDialogue *);
 	void OnCurrentFrameChanged(int frame_number);
 	void OnVideoProviderChanged();

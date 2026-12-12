@@ -33,19 +33,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     $end = @(3000, 4000, 8000, 9000)[$row]
                 }
                 if ($row -eq 5) { $kind = 'Comment' }
-                if ($row -eq 7) { $prefix = '{=0}' }
-                if ($row -eq 10) { $prefix = '{=1}' }
             } elseif ($Scenario -eq 'VideoPixels' -and $row -lt 2) {
                 # The Y4M fixture is one second long. Seek across a row boundary.
                 $start = $row * 500
                 $end = $start + 500
             }
+            if ($foldFixture -and $row -eq 7) { $prefix = '{=0}' }
+            if ($foldFixture -and $row -eq 10) { $prefix = '{=1}' }
             $from = [TimeSpan]::FromMilliseconds($start).ToString('h\:mm\:ss\.ff')
             $to = [TimeSpan]::FromMilliseconds($end).ToString('h\:mm\:ss\.ff')
             $text = if ($TextCase -eq 'Ass') { "{\bord2\c&H44CCFF&}字幕行 $row {\b1}bold{\b0}\N" * 64 } else { "字幕行 $row 中文测试 with Latin and مرحبا" }
             $writer.WriteLine("${kind}: 0,$from,$to,Default,,0,0,0,,$prefix$text")
         }
-        if ($Scenario -eq 'Pixels') {
+        if ($foldFixture) {
             $writer.WriteLine("[Aegisub Extradata]`nData: 0,_aegi_folddata,e0;1;101`nData: 1,_aegi_folddata,e1;1;101")
         }
     } finally { $writer.Dispose() }
@@ -154,9 +154,20 @@ function Get-GridDialogueLines($path, $count) {
 }
 
 function Test-MultiEdit {
-    $inputLines = Get-GridDialogueLines (Join-Path $outputPath 'input.ass') 3
+    $result.multi_edit_selection = $MultiEditSelection
+    if ($MultiEditSelection -eq 'Scrolled') {
+        Measure-GridAction 'scroll-page' { $null = $session.ScrollGridPageDown() }
+    }
+    $offset = switch ($MultiEditSelection) { 'Adjacent' { 1 } 'Folded' { 8 } default { 4 } }
+    $target = $session.Scroll($scrollbar).Position + $offset
+    if ($foldFixture) { $target += 3 } # Rows 8 through 10 are hidden.
+    if ($target + 1 -ge $RowCount -or ($offset + 2) * $lineHeight -gt $height) { throw 'MultiEdit needs room for the target and a neighbor.' }
+    $count = $target + 2
+    $inputLines = Get-GridDialogueLines (Join-Path $outputPath 'input.ass') $count
     $texts = @($inputLines | ForEach-Object { $_.Split(',', 10)[9] })
-    Measure-GridAction 'ctrl-click' { $session.Click($grid, ($contentWidth / 2), (2.5 * $lineHeight), 8) } @{ expected_row = 1; expected_selection = 2 }
+    Measure-GridAction 'ctrl-click' {
+        $session.Click($grid, ($contentWidth / 2), (($offset + 1.5) * $lineHeight), 8)
+    } @{ expected_row = $target; expected_selection = 2 }
     $session.Click($editor, 3, 8, 0)
     $session.Key($editor, 0x24)
     $session.WaitForPaint($grid, $editor, $IntervalMs)
@@ -169,9 +180,9 @@ function Test-MultiEdit {
         }
         $session.MenuCommand('Save Subtitles')
         $session.WaitForPaint($grid, $editor, 50)
-        $lines = Get-GridDialogueLines $fixturePath 3
-        foreach ($row in 0..2) {
-            $expected = if ($row -eq 2 -or $action -eq 'undo') { $texts[$row] } else { 'abc' + $texts[1] }
+        $lines = Get-GridDialogueLines $fixturePath $count
+        foreach ($row in 0..($count - 1)) {
+            $expected = if ($action -ne 'undo' -and $row -in 0, $target) { 'abc' + $texts[$target] } else { $texts[$row] }
             if ($lines[$row].Split(',', 10)[9] -cne $expected) { throw "Unexpected saved row $row after $action." }
         }
     }
@@ -213,7 +224,7 @@ function Invoke-GridScenario {
     $result.dpi = [ResizeProbeDesktop]::GetDpiForWindow($session.MainWindow)
     $result.window = @{ width = $BaseWidth; height = $BaseHeight; client = $session.Client($session.MainWindow); editor = $session.Client($editor) }
     $result.grid = @{ width = $width; height = $height; content_width = $contentWidth; line_height = $lineHeight;
-        columns = @('line', 'start', 'end', 'cps', 'style', 'text'); fold = ($Scenario -eq 'Pixels'); hide_overrides = $HideOverrides;
+        columns = @('line', 'start', 'end', 'cps', 'style', 'text'); fold = $foldFixture; hide_overrides = $HideOverrides;
         grid_font = $config.Subtitle.Grid['Font Face']; grid_pt = $config.Subtitle.Grid['Font Size'];
         editor_font = 'wxSYS_DEFAULT_GUI_FONT'; editor_pt = $config.Subtitle['Edit Box']['Font Size'] }
     $result.dictionary_requested = $Dictionary
