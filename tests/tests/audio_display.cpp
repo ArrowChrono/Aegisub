@@ -2084,20 +2084,30 @@ TEST(lagi_audio_display, spectrum_analysis_cache_provider_detach_drops_inflight_
 	EXPECT_GE(cache.GetMetricsSnapshot().stale_drops, 1u);
 }
 
-TEST(lagi_audio_display, load_refresh_requires_new_visible_columns) {
+TEST(lagi_audio_display, load_refresh_clips_new_columns_at_both_edges_and_at_eof) {
 	using Planner = AudioDisplayInvalidationPlanner;
+	EXPECT_EQ((Planner::Rect{ .x = 0, .y = 8, .width = 28, .height = 64 }), Planner::LoadDirtyRect(96, 128, 100, 100, 8, 64));
+	EXPECT_EQ((Planner::Rect{ .x = 92, .y = 8, .width = 8, .height = 64 }), Planner::LoadDirtyRect(192, 224, 100, 100, 8, 64));
+	EXPECT_EQ((Planner::Rect{ .x = 32, .y = 8, .width = 1, .height = 64 }), Planner::LoadDirtyRect(32, 33, 0, 100, 8, 64));
+	EXPECT_TRUE(Planner::LoadDirtyRect(32, 33, 0, 100, 8, 0).IsEmpty());
+}
 
-	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(3000, 3100, 0, 1000));
-	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(0, 32, 64, 96));
-	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(32, 64, 64, 96));
-	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(160, 192, 64, 96));
-	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(96, 96, 64, 96));
-	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(128, 96, 64, 96));
-	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(32, 96, 64, 0));
+TEST(lagi_audio_display, load_refresh_requires_new_visible_columns) {
+	auto visible = [](int before, int after, int left, int width) {
+		return !AudioDisplayInvalidationPlanner::LoadDirtyRect(before, after, left, width, 0, 1).IsEmpty();
+	};
 
-	EXPECT_TRUE(Planner::ShouldRefreshOnLoad(32, 65, 64, 96));
-	EXPECT_TRUE(Planner::ShouldRefreshOnLoad(159, 192, 64, 96));
-	EXPECT_TRUE(Planner::ShouldRefreshOnLoad(32, 192, 64, 96));
+	EXPECT_FALSE(visible(3000, 3100, 0, 1000));
+	EXPECT_FALSE(visible(0, 32, 64, 96));
+	EXPECT_FALSE(visible(32, 64, 64, 96));
+	EXPECT_FALSE(visible(160, 192, 64, 96));
+	EXPECT_FALSE(visible(96, 96, 64, 96));
+	EXPECT_FALSE(visible(128, 96, 64, 96));
+	EXPECT_FALSE(visible(32, 96, 64, 0));
+
+	EXPECT_TRUE(visible(32, 65, 64, 96));
+	EXPECT_TRUE(visible(159, 192, 64, 96));
+	EXPECT_TRUE(visible(32, 192, 64, 96));
 }
 
 TEST(lagi_audio_display, load_refresh_uses_current_zoom_and_waits_for_spectrum_and_tail) {
@@ -2129,7 +2139,7 @@ TEST(lagi_audio_display, load_refresh_uses_current_zoom_and_waits_for_spectrum_a
 		};
 		int const previous = ready();
 		provider.Publish(stage.decoded);
-		EXPECT_EQ(stage.refresh, AudioDisplayInvalidationPlanner::ShouldRefreshOnLoad(previous, ready(), stage.scroll_left, 8));
+		EXPECT_EQ(stage.refresh, !AudioDisplayInvalidationPlanner::LoadDirtyRect(previous, ready(), stage.scroll_left, 8, 0, 1).IsEmpty());
 	}
 }
 

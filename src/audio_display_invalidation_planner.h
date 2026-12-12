@@ -47,9 +47,12 @@ public:
 		return result;
 	}
 
-	static constexpr bool ShouldRefreshOnLoad(int previous_ready, int ready, int scroll_left, int client_width) {
-		// Intersect [previous_ready, ready) with the viewport in client coordinates.
-		return std::max(0, previous_ready - scroll_left) < std::min(client_width, ready - scroll_left);
+	static constexpr Rect LoadDirtyRect(int previous_ready, int ready, int scroll_left, int client_width, int top, int height) {
+		int const left = std::max(0, previous_ready - scroll_left);
+		int const right = std::min(client_width, ready - scroll_left);
+		if (right <= left || height <= 0)
+			return {};
+		return { .x = left, .y = top, .width = right - left, .height = height };
 	}
 
 	static constexpr bool ShouldRefreshTrackCursor(int old_pos, int new_pos) {

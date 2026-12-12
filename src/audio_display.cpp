@@ -885,12 +885,14 @@ void AudioDisplay::OnLoadTimer(wxTimerEvent&)
 	}
 
 	// Both endpoints must use the current zoom and renderer, even after an offscreen update.
-	if (decoded > last_sample_decoded && AudioDisplayInvalidationPlanner::ShouldRefreshOnLoad(
-		audio_renderer->GetRenderReadyColumns(last_sample_decoded), audio_renderer->GetRenderReadyColumns(decoded),
-		scroll_left, GetClientSize().GetWidth())) {
-		Refresh();
+	if (decoded > last_sample_decoded) {
+		auto const dirty = AudioDisplayInvalidationPlanner::LoadDirtyRect(
+			audio_renderer->GetRenderReadyColumns(last_sample_decoded), audio_renderer->GetRenderReadyColumns(decoded),
+			scroll_left, GetClientSize().GetWidth(), audio_top, audio_height);
+		if (!dirty.IsEmpty())
+			RefreshRect(wxRect(dirty.x, dirty.y, dirty.width, dirty.height), false);
 	}
-	else if (old_marker != scrollbar->GetLoadMarkerX(audio_load_progress)) {
+	if (old_marker != scrollbar->GetLoadMarkerX(audio_load_progress)) {
 		RefreshRect(scrollbar->GetBounds(), false);
 	}
 	last_sample_decoded = decoded;
