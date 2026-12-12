@@ -371,14 +371,15 @@ public sealed class ResizeProbeDesktop : IDisposable {
             if (source != IntPtr.Zero) ReleaseDC(window, source);
         }
     }
-    public long GridWindow() {
-        var windows = Windows();
+    static WindowInfo FindGrid(WindowInfo[] windows) {
         var splitter = Array.Find(windows, window => window.Text == "splitter" && window.Visible);
         var editor = Array.Find(windows, window => window.Text == "SubsEditBox");
-        if (splitter == null || editor == null) throw new InvalidOperationException("Main splitter/editor unavailable");
+        if (splitter == null || editor == null) return null;
         var grids = Array.FindAll(windows, window => window.Parent == splitter.Handle && window.Handle != editor.Parent && window.Visible);
-        if (grids.Length != 1) throw new InvalidOperationException("Expected exactly one subtitle grid");
-        return grids[0].Handle;
+        return grids.Length == 1 ? grids[0] : null;
+    }
+    public long GridWindow() {
+        return FindGrid(Windows())?.Handle ?? throw new InvalidOperationException("Expected exactly one subtitle grid");
     }
     public int CaptureGrid(string path) { return CaptureWindow(path, new IntPtr(GridWindow())); }
     public Rect Client(long window) {
@@ -412,6 +413,33 @@ public sealed class ResizeProbeDesktop : IDisposable {
             if (InvalidateRgn(new IntPtr(grid), region, 0) == 0) throw new InvalidOperationException("InvalidateRgn failed");
             InputEnd = ClockNs();
         } finally { DeleteObject(region); }
+    }
+    // SetWindowPos is asynchronous. Startup can still be painting the original
+    // size, so use the scenario deadline even for the first UI round trip.
+    public WindowInfo[] WaitForGridStartup(int width, int height, Stopwatch watch, int timeoutSeconds) {
+        long deadline = timeoutSeconds * 1000L;
+        int quiet = 0;
+        while (true) {
+            if (Process.HasExited) throw new InvalidOperationException("Aegisub exited during grid startup");
+            if (GetWindowRect(MainWindow, out var bounds) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetWindowRect failed");
+            long remaining = deadline - watch.ElapsedMilliseconds;
+            if (remaining <= 0)
+                throw new TimeoutException($"Grid startup timed out after {watch.ElapsedMilliseconds} ms: expected {width}x{height}, actual {bounds.Right-bounds.Left}x{bounds.Bottom-bounds.Top}, quiet checks {quiet}/2");
+            if (bounds.Right - bounds.Left == width && bounds.Bottom - bounds.Top == height &&
+                SendMessageTimeoutW(MainWindow, 0, UIntPtr.Zero, IntPtr.Zero, 0x22, (uint)remaining, out _) != IntPtr.Zero) {
+                var windows = Windows();
+                var current = windows[0].Bounds;
+                var grid = FindGrid(windows);
+                var box = Array.Find(windows, w => w.Visible && w.Text == "SubsEditBox");
+                var editor = Array.Find(windows, w => w.Visible && w.Text == "stcwindow" && w.Parent == box?.Handle);
+                bool ready = current.Right - current.Left == width && current.Bottom - current.Top == height &&
+                    grid != null && editor != null && grid.PendingPaint.Right == 0 && editor.PendingPaint.Right == 0;
+                quiet = ready ? quiet + 1 : 0;
+                if (quiet == 2 && watch.ElapsedMilliseconds < deadline) return windows;
+            } else quiet = 0;
+            long delay = Math.Min(quiet == 0 ? 50 : 5, deadline - watch.ElapsedMilliseconds);
+            if (delay > 0) Thread.Sleep((int)delay);
+        }
     }
     public void WaitForPaint(long grid, long editor, int interval) {
         var watch = Stopwatch.StartNew();

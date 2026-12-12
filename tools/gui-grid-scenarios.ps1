@@ -179,20 +179,13 @@ function Test-MultiEdit {
 
 function Invoke-GridScenario {
     $session.Resize($BaseWidth, $BaseHeight)
-    Start-Sleep -Milliseconds 1000
-    $null = $session.Ping()
-    $windows = $session.Windows()
+    $windows = $session.WaitForGridStartup($BaseWidth, $BaseHeight, $watch, $TimeoutSeconds)
     $windows | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outputPath 'windows.json')
     $visible = @($windows | Where-Object Visible)
     $grid = $session.GridWindow()
-    $scrollbar = (Get-ProbeControl @($visible | Where-Object { $_.Parent -eq $grid -and $_.Class -eq 'ScrollBar' }) 'grid scrollbar').Handle
     $box = Get-ProbeControl @($visible | Where-Object Text -eq 'SubsEditBox') 'edit box'
     $editor = (Get-ProbeControl @($visible | Where-Object { $_.Parent -eq $box.Handle -and $_.Text -eq 'stcwindow' }) 'STC').Handle
-    $session.WaitForPaint($grid, $editor, 50)
-    $bounds = $windows[0].Bounds
-    if ($bounds.Right - $bounds.Left -ne $BaseWidth -or $bounds.Bottom - $bounds.Top -ne $BaseHeight) {
-        throw 'The requested physical window dimensions were not reached.'
-    }
+    $scrollbar = (Get-ProbeControl @($visible | Where-Object { $_.Parent -eq $grid -and $_.Class -eq 'ScrollBar' }) 'grid scrollbar').Handle
     $client = $session.Client($grid)
     $width = $client.Right
     $height = $client.Bottom
