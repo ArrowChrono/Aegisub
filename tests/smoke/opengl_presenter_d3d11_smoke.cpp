@@ -6,8 +6,10 @@
 #include <GL/glext.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -20,6 +22,30 @@ using Clock = std::chrono::steady_clock;
 
 void Require(bool condition, char const *message) {
 	if (!condition) throw std::runtime_error(message);
+}
+
+struct Sample {
+	char const *name;
+	int x;
+	int y;
+	std::array<int, 3> rgb;
+	int tolerance = 11;
+	char const *failure = "mismatches";
+};
+
+using Samples = std::array<Sample, 6>;
+
+Samples FrameSamples(int width, int height, int frame) {
+	int const stamp = (frame * 7 % 240) + 8;
+	return {{
+		{.name = "top-left red quadrant", .x = width / 4, .y = height / 4, .rgb = {255, 0, 0}},
+		{.name = "top-right green quadrant", .x = width * 3 / 4, .y = height / 4, .rgb = {0, 255, 0}},
+		{.name = "bottom-left blue quadrant", .x = width / 4, .y = height * 3 / 4, .rgb = {0, 0, 255}},
+		{.name = "bottom-right yellow quadrant", .x = width * 3 / 4, .y = height * 3 / 4, .rgb = {255, 255, 0}},
+		{.name = "animated overlay", .x = (width / 3) + (frame % 30) + 10, .y = height - (height / 3) - 10, .rgb = {255, 255, 255}},
+		{.name = "frame stamp", .x = width / 2, .y = height / 2, .rgb = {stamp, stamp, stamp},
+		 .tolerance = 2, .failure = "is stale or its gray value mismatches"},
+	}};
 }
 
 class Window {
@@ -80,6 +106,27 @@ class Window {
 		Require(ClientToScreen(canvas, &point) != FALSE, "Client origin query failed");
 		return point;
 	}
+	[[nodiscard]] std::string VisibilityError(POINT origin, Samples const& samples) const {
+		if (IsWindowVisible(canvas) == FALSE || IsIconic(parent) != FALSE) {
+			return "Desktop capture unavailable: canvas hidden or minimized";
+		}
+		for (auto const& sample : samples) {
+			POINT const point{.x = origin.x + sample.x, .y = origin.y + sample.y};
+			if (MonitorFromPoint(point, MONITOR_DEFAULTTONULL) == nullptr) {
+				return std::format("Desktop capture off-screen at {} ({}, {})", sample.name, point.x, point.y);
+			}
+			HWND const hit = WindowFromPoint(point);
+			if (hit != canvas) {
+				DWORD pid = 0;
+				if (hit == nullptr || GetWindowThreadProcessId(hit, &pid) == 0) {
+					return std::format("Desktop capture has no identifiable window at {} ({}, {})", sample.name, point.x, point.y);
+				}
+				return std::format("Desktop capture occluded at {} ({}, {}): hit hwnd={} pid={}, expected canvas={}",
+						sample.name, point.x, point.y, static_cast<void *>(hit), pid, static_cast<void *>(canvas));
+			}
+		}
+		return {};
+	}
 };
 
 void Pump() {
@@ -113,8 +160,7 @@ void Draw(int width, int height, int frame) {
 	glDisable(GL_SCISSOR_TEST);
 }
 
-std::vector<unsigned char> Capture(Window const& window, int width, int height) {
-	auto origin = window.Origin();
+std::vector<unsigned char> Capture(POINT origin, int width, int height) {
 	HDC screen = GetDC(nullptr);
 	Require(screen != nullptr, "Desktop capture DC failed");
 	HDC memory = CreateCompatibleDC(screen);
@@ -138,20 +184,16 @@ std::vector<unsigned char> Capture(Window const& window, int width, int height) 
 	return pixels;
 }
 
-void CheckColors(std::vector<unsigned char> const& pixels, int width, int height, int frame) {
-	auto matches = [&](int x, int y, int r, int g, int b) {
-		auto pos = static_cast<std::size_t>(y * width + x) * 4;
-		return std::abs(static_cast<int>(pixels[pos]) - b) < 12 && std::abs(static_cast<int>(pixels[pos + 1]) - g) < 12 && std::abs(static_cast<int>(pixels[pos + 2]) - r) < 12;
-	};
-	Require(matches(width / 4, height / 4, 255, 0, 0), "Displayed top-left red quadrant mismatches");
-	Require(matches(width * 3 / 4, height / 4, 0, 255, 0), "Displayed top-right green quadrant mismatches");
-	Require(matches(width / 4, height * 3 / 4, 0, 0, 255), "Displayed bottom-left blue quadrant mismatches");
-	Require(matches(width * 3 / 4, height * 3 / 4, 255, 255, 0), "Displayed bottom-right yellow quadrant mismatches");
-	Require(matches(width / 3 + frame % 30 + 10, height - height / 3 - 10, 255, 255, 255), "Displayed animated overlay mismatches");
-	auto const center = static_cast<std::size_t>((height / 2) * width + width / 2) * 4;
-	int const stamp = frame * 7 % 240 + 8;
-	Require(std::abs(static_cast<int>(pixels[center]) - stamp) <= 2 && std::abs(static_cast<int>(pixels[center + 1]) - stamp) <= 2 && std::abs(static_cast<int>(pixels[center + 2]) - stamp) <= 2,
-			"Displayed frame stamp is stale or its gray value mismatches");
+void CheckColors(std::vector<unsigned char> const& pixels, int width, Samples const& samples) {
+	for (auto const& sample : samples) {
+		auto const pos = static_cast<std::size_t>((sample.y * width) + sample.x) * 4;
+		auto const& [red, green, blue] = sample.rgb;
+		if (std::abs(pixels[pos + 2] - red) > sample.tolerance || std::abs(pixels[pos + 1] - green) > sample.tolerance ||
+			std::abs(pixels[pos] - blue) > sample.tolerance) {
+			throw std::runtime_error(std::format("Displayed {} {}: expected RGB ({}, {}, {}), got ({}, {}, {})",
+					sample.name, sample.failure, red, green, blue, pixels[pos + 2], pixels[pos + 1], pixels[pos]));
+		}
+	}
 }
 
 void Save(std::filesystem::path const& path, std::vector<unsigned char> const& pixels, int width, int height) {
@@ -163,6 +205,22 @@ void Save(std::filesystem::path const& path, std::vector<unsigned char> const& p
 		stream.write(rgb, 3);
 	}
 	Require(stream.good(), "Presentation image artifact write failed");
+}
+
+void CheckFrame(Window const& window, int width, int height, int frame, std::filesystem::path const& path) {
+	auto const samples = FrameSamples(width, height, frame);
+	auto const origin = window.Origin();
+	// The foreground request cannot guarantee that the canvas stays uncovered during the desktop copy.
+	auto error = window.VisibilityError(origin, samples);
+	auto const pixels = Capture(origin, width, height);
+	if (error.empty()) {
+		error = window.VisibilityError(origin, samples);
+	}
+	Save(path, pixels, width, height);
+	if (!error.empty()) {
+		throw std::runtime_error(error);
+	}
+	CheckColors(pixels, width, samples);
 }
 }
 
@@ -233,9 +291,7 @@ int main(int argc, char **argv) try {
 				Sleep(35);
 			}
 			if (capture) {
-				auto pixels = Capture(window, width, height);
-				Save(directory / ("cycle-" + std::to_string(cycle) + "-frame-" + std::to_string(frame) + ".ppm"), pixels, width, height);
-				CheckColors(pixels, width, height, frame);
+				CheckFrame(window, width, height, frame, directory / std::format("cycle-{}-frame-{}.ppm", cycle, frame));
 				++assertions;
 			}
 		}

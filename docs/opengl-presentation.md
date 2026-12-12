@@ -36,9 +36,17 @@ From the repository root, using the existing configured build directory:
 cmake --build build-dir --config RelWithDebInfo --target Aegisub video-presenter-d3d11-smoke skia-audio-display-smoke test-aegisub --parallel
 build-dir/RelWithDebInfo/video-presenter-d3d11-smoke.exe dxgi build-dir/artifacts/presenter-dxgi
 build-dir/RelWithDebInfo/video-presenter-d3d11-smoke.exe dxgi-immediate build-dir/artifacts/presenter-dxgi-immediate
+build-dir/RelWithDebInfo/video-presenter-d3d11-smoke.exe native build-dir/artifacts/presenter-native
+pwsh -File tests/smoke/opengl_presenter_d3d11_occlusion.ps1 -PresenterExe build-dir/RelWithDebInfo/video-presenter-d3d11-smoke.exe -Artifacts build-dir/artifacts/presenter-occlusion
 pwsh -File tools/video-presentation-probe.ps1 -Executable build-dir/RelWithDebInfo/Aegisub.exe -Artifacts build-dir/artifacts/playback-dxgi -Ffmpeg <ffmpeg-executable> -Presentation Dxgi -WithAudio
 ```
 
-Use a new empty artifacts directory. The presenter smoke has a 25-second internal deadline and checks displayed colors, orientation, animated content, resize, hide/show, context recreation and GL state. The `dxgi-immediate` mode submits bursts with sync interval 0 and checks that the copy completes before reusing the texture. The GUI probe has a 45-second fixture preparation timeout and a 40-second GUI deadline, creates an isolated profile, and exercises attached playback, pause, detached playback/resize, reattach and playback with subtitles. It closes only its own test process. Inspect its three screenshots in addition to the backend/frame assertions. Use -Presentation Native for the comparison. Optional -SourceVideo and -StartSeconds remux an eight-second excerpt into the artifacts directory without modifying the source media.
+Use a new empty artifacts directory. The presenter smoke has a 25-second internal deadline and checks displayed colors, orientation, animated content, resize, hide/show, context recreation and GL state. The `dxgi-immediate` mode submits bursts with sync interval 0 and checks that the copy completes before reusing the texture.
+
+Keep the canvas visible on the interactive desktop. The smoke checks that all six sample points hit the canvas immediately before and after copying the desktop. A covered point fails the run with its name, screen coordinates and the covering window's handle and process ID. The cycle/frame PPM is saved before reporting either occlusion or a color or frame stamp mismatch.
+
+The occlusion script runs the native smoke six times. A small white window covers one sample per run across the four quadrants, white overlay and frame stamp. Each run must report the covered point and retain its failure image, even when the covering color matches.
+
+The GUI probe has a 45-second fixture preparation timeout and a 40-second GUI deadline, creates an isolated profile, and exercises attached playback, pause, detached playback/resize, reattach and playback with subtitles. It closes only its own test process. Inspect its three screenshots in addition to the backend/frame assertions. Use -Presentation Native for the comparison. Optional -SourceVideo and -StartSeconds remux an eight-second excerpt into the artifacts directory without modifying the source media.
 
 These tests establish candidate rendering and lifecycle behavior on the tested hardware. They do not replace a same-project comparison on an affected system or a fresh DWM trace proving disappearance of the original event-lookup hotspot. A short synthetic native test may work even when the original project stutters.
