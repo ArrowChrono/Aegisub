@@ -46,15 +46,15 @@
 
 AudioController::AudioController(agi::Context *context)
 : context(context)
+, levels(*config::opt)
 , playback_timer(CreateAudioControllerTimer([this] { OnPlaybackTimer(); }))
 , provider_connection(context->GetCore().project->AddAudioProviderListener(&AudioController::OnAudioProvider, this))
+, player_connection(OPT_SUB("Audio/Player", &AudioController::OnAudioPlayerChanged, this))
 {
 #ifdef wxHAS_POWER_EVENTS
 	Bind(wxEVT_POWER_SUSPENDED, &AudioController::OnComputerSuspending, this);
 	Bind(wxEVT_POWER_RESUME, &AudioController::OnComputerResuming, this);
 #endif
-
-	OPT_SUB("Audio/Player", &AudioController::OnAudioPlayerChanged, this);
 }
 
 AudioController::~AudioController()
@@ -127,7 +127,7 @@ void AudioController::OnAudioPlayerChanged()
 		core.project->CloseAudio();
 		return;
 	}
-	AnnounceAudioPlayerOpened();
+	levels.OnPlayerOpened(*player);
 }
 
 void AudioController::OnAudioProvider(agi::AudioProvider *new_provider)
@@ -275,12 +275,6 @@ TimeRange AudioController::GetPrimaryPlaybackRange() const
 		return timing_controller->GetPrimaryPlaybackRange();
 	else
 		return TimeRange{0, 0};
-}
-
-void AudioController::SetVolume(double volume)
-{
-	if (!player) return;
-	player->SetVolume(volume);
 }
 
 int64_t AudioController::SamplesFromMilliseconds(int64_t ms) const

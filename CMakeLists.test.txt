@@ -97,6 +97,7 @@ if(GTEST_FOUND)
         tests/tests/ass_style_parse.cpp
         tests/tests/audio.cpp
         tests/tests/audio_timeline.cpp
+        tests/tests/audio_levels.cpp
         tests/tests/audio_playback_section.cpp
         tests/tests/audio_player_xaudio2_buffer_slots.cpp
         tests/tests/audio_player_xaudio2_playback.cpp
@@ -185,6 +186,7 @@ if(GTEST_FOUND)
         src/async_video_provider_host.cpp
         src/async_video_trace.cpp
         src/audio_controller_timer.cpp
+        src/audio_levels.cpp
         src/avisynth_legacy_path.cpp
         src/charset_choice.cpp
         src/compat.cpp

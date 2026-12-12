@@ -114,6 +114,11 @@ msgstr ""
 msgid "Vertical zoom"
 msgstr ""
 
+#: ../src/audio_box.cpp:245
+#, c-format
+msgid "Spectrum display gain %+.1f dB"
+msgstr ""
+
 #: ../src/audio_box.cpp:91
 msgid "Audio Volume"
 msgstr ""
@@ -138,6 +143,15 @@ msgstr ""
 msgid "Input format"
 msgstr ""
 
+#: ../src/audio_box.cpp:296
+msgid "float32 mono"
+msgstr ""
+
+#: ../src/audio_box.cpp:297
+#, c-format
+msgid "float32, %d channels"
+msgstr ""
+
 #: ../src/audio_box.cpp:313 ../src/preferences.cpp:640
 msgid "Time-domain downmix"
 msgstr ""
@@ -148,6 +162,12 @@ msgstr ""
 
 #: ../src/audio_box.cpp:317 ../src/preferences.cpp:642
 msgid "Average channel energy per frequency bin"
+msgstr ""
+
+#: ../src/audio_box.cpp:309
+msgid ""
+"Average linear power across all channels, including silent channels, before "
+"applying the display curve."
 msgstr ""
 
 #: ../src/audio_box.cpp:320
@@ -188,6 +208,31 @@ msgstr ""
 
 #: ../src/audio_box.cpp:333
 msgid "Spectrum frequency mapping"
+msgstr ""
+
+#: ../src/audio_box.cpp:330
+msgid "Legacy curve"
+msgstr ""
+
+#: ../src/audio_box.cpp:331
+msgid "dBFS"
+msgstr ""
+
+#: ../src/audio_box.cpp:333
+msgid "Spectrum level"
+msgstr ""
+
+#: ../src/audio_box.cpp:333
+msgid "Spectrum level (Skia supports the legacy curve only)"
+msgstr ""
+
+#: ../src/audio_box.cpp:341
+#, c-format
+msgid "%d dB"
+msgstr ""
+
+#: ../src/audio_box.cpp:346
+msgid "Dynamic range"
 msgstr ""
 
 #: ../src/audio_display.cpp:770

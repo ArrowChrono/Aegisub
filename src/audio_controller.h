@@ -27,6 +27,8 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include "audio_levels.h"
+
 #include <libaegisub/exception.h>
 #include <libaegisub/signal.h>
 
@@ -63,8 +65,7 @@ class AudioController final : public wxEvtHandler {
 	/// The timing controller was replaced
 	agi::signal::Signal<> AnnounceTimingControllerChanged;
 
-	/// A new audio player was created
-	agi::signal::Signal<> AnnounceAudioPlayerOpened;
+	AudioLevels levels;
 
 	/// The audio output object
 	std::unique_ptr<AudioPlayer> player;
@@ -88,6 +89,7 @@ class AudioController final : public wxEvtHandler {
 	/// The audio provider
 	agi::AudioProvider *provider = nullptr;
 	agi::signal::Connection provider_connection;
+	agi::signal::Connection player_connection;
 
 	void OnAudioProvider(agi::AudioProvider *new_provider);
 
@@ -180,9 +182,10 @@ public:
 	/// @return An immutable TimeRange object
 	TimeRange GetPrimaryPlaybackRange() const;
 
-	/// @brief Set the playback audio volume
-	/// @param volume The new amplification factor for the audio
-	void SetVolume(double volume);
+	AudioLevels& Levels() { return levels; }
+	void SetVerticalPosition(int position) { levels.SetVerticalPosition(position, player.get()); }
+	void StepVertical(int steps) { levels.StepVertical(steps, player.get()); }
+	void SetVolumePosition(int position) { levels.SetVolumePosition(position, player.get()); }
 
 	/// @brief Return the current timing controller
 	/// @return The current timing controller or 0
@@ -195,5 +198,4 @@ public:
 	DEFINE_SIGNAL_ADDERS(AnnouncePlaybackPosition,        AddPlaybackPositionListener)
 	DEFINE_SIGNAL_ADDERS(AnnouncePlaybackStop,            AddPlaybackStopListener)
 	DEFINE_SIGNAL_ADDERS(AnnounceTimingControllerChanged, AddTimingControllerListener)
-	DEFINE_SIGNAL_ADDERS(AnnounceAudioPlayerOpened,       AddAudioPlayerOpenListener)
 };

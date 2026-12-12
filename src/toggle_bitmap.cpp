@@ -69,18 +69,20 @@ void ToggleBitmap::OnMouseEvent(wxMouseEvent &) {
 void ToggleBitmap::OnPaint(wxPaintEvent &) {
 	wxBufferedPaintDC dc(this);
 
-	// Get background color
-	wxColour bgColor = command.IsActive(context) ? wxColour(0,255,0) : wxColour(255,0,0);
-	wxColor sysCol = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNHIGHLIGHT);
-	bgColor.Set(
-		(sysCol.Red() + bgColor.Red()) / 2,
-		(sysCol.Green() + bgColor.Green()) / 2,
-		(sysCol.Blue() + bgColor.Blue()) / 2);
+	wxColour bgColor = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
+	if (IsEnabled()) {
+		auto const active = command.IsActive(context);
+		auto const sysCol = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNHIGHLIGHT);
+		bgColor.Set(
+			(sysCol.Red() + (active ? 0 : 255)) / 2,
+			(sysCol.Green() + (active ? 255 : 0)) / 2,
+			sysCol.Blue() / 2);
+	}
 
 	dc.SetPen(*wxTRANSPARENT_PEN);
 	dc.SetBrush(wxBrush(bgColor));
 	dc.DrawRectangle(wxPoint(0, 0), GetClientSize());
 
 	wxSize excess = (GetClientSize() - img.GetSize()) / 2;
-	dc.DrawBitmap(img, excess.GetX(), excess.GetY(), true);
+	dc.DrawBitmap(IsEnabled() ? img : img.ConvertToDisabled(), excess.GetX(), excess.GetY(), true);
 }

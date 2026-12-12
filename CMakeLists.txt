@@ -1296,6 +1296,7 @@ add_executable(Aegisub WIN32
     src/font_family_catalog_ui.cpp
     src/audio_box.cpp
     src/audio_controller.cpp
+    src/audio_levels.cpp
     src/wx_audio_controller_power_host.cpp
     src/audio_controller_timer.cpp
     src/audio_display.cpp

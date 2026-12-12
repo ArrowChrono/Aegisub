@@ -36,14 +36,11 @@
 #include <memory>
 #endif
 
-namespace agi {
-	struct Context;
-	class OptionValue;
-}
+namespace agi { struct Context; }
 
 class AudioController;
 class AudioDisplay;
-class wxBitmapToggleButton;
+class ToggleBitmap;
 class wxButton;
 class wxCommandEvent;
 class wxPanel;
@@ -65,10 +62,6 @@ class AudioBox final : public wxSashWindow {
 	/// Project context this operates on
 	agi::Context *context;
 
-	agi::signal::Connection audio_open_connection;
-	agi::signal::Connection spectrum_mode_connection;
-
-
 	/// Panel containing the children
 	wxPanel *panel;
 
@@ -82,20 +75,19 @@ class AudioBox final : public wxSashWindow {
 	wxSlider *HorizontalZoom;
 	wxSlider *VerticalZoom;
 	wxSlider *VolumeBar;
-	wxButton *spectrum_options_btn = nullptr;
+	ToggleBitmap *link_btn;
+	wxButton *spectrum_options_btn;
+	agi::signal::Connection levels_connection;
 
 	// Mouse wheel zoom accumulator
 	int mouse_zoom_accum = 0;
 
 	void SetHorizontalZoom(int new_zoom);
-	void SetVerticalZoom(int new_zoom);
-	void OnAudioOpen();
+	void SyncLevelControls();
 	void OnHorizontalZoom(wxScrollEvent &event);
 	void OnMouseWheel(wxMouseEvent &evt);
 	void OnSashDrag(wxSashEvent &event);
-	void OnSpectrumModeChange(agi::OptionValue const& opt);
 	void OnSpectrumOptionsBtn(wxCommandEvent &event);
-	void OnVerticalLink(agi::OptionValue const& opt);
 	void OnVerticalZoom(wxScrollEvent &event);
 	void OnVolume(wxScrollEvent &event);
 

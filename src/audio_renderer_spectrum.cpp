@@ -62,6 +62,7 @@ void RenderSpectrumColumnsToBitmap(
 	const float *band_frac,
 	bool interpolated,
 	float amplitude_scale,
+	std::optional<AudioSpectrumDbfs> dbfs,
 	AudioColorScheme const& palette)
 {
 	assert(bmp.IsOk());
@@ -70,6 +71,12 @@ void RenderSpectrumColumnsToBitmap(
 	unsigned char *imgdata = img.GetData();
 	ptrdiff_t stride = img.GetWidth() * 3;
 	int imgheight = img.GetHeight();
+	auto intensity = [amplitude_scale, dbfs](float level) {
+		if (!dbfs) return level * amplitude_scale;
+		if (level == 0.f) return 0.f;
+		float const db = 10.f * std::log10(level);
+		return std::clamp((db + dbfs->gain_db + dbfs->range_db) / dbfs->range_db, 0.f, 1.f);
+	};
 
 	for (int x = 0; x < bmp.GetWidth(); ++x) {
 		const float *power = columns[static_cast<size_t>(x)];
@@ -82,7 +89,7 @@ void RenderSpectrumColumnsToBitmap(
 					float const frac = band_frac[y];
 					val = (1.f - frac) * power[band_a[y]] + frac * power[band_b[y]];
 				}
-				palette.map(val * amplitude_scale, px);
+				palette.map(intensity(val), px);
 				px -= stride;
 			}
 		}
@@ -91,7 +98,7 @@ void RenderSpectrumColumnsToBitmap(
 				float val = 0.f;
 				if (power)
 					val = *std::max_element(&power[band_a[y]], &power[band_b[y] + 1]);
-				palette.map(val * amplitude_scale, px);
+				palette.map(intensity(val), px);
 				px -= stride;
 			}
 		}
@@ -389,7 +396,7 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 				return false;
 			std::copy_n(block.get(), bin_count, dst);
 		}
-		CompressSpectrumPowerBins(dst, bin_count);
+		PrepareLevels(dst, bin_count);
 		level_columns[column] = dst;
 	}
 
@@ -411,17 +418,31 @@ void AudioSpectrumRenderer::RenderAnalysis(wxBitmap& bmp, AudioAnalysisBlock con
 		}
 		auto *levels = display_levels.data() + i * bins;
 		std::copy_n(block.power[i].get(), bins, levels);
-		CompressSpectrumPowerBins(levels, bins);
+		PrepareLevels(levels, bins);
 		level_columns[i] = levels;
 	}
 	PaintLevels(bmp, style);
+}
+
+void AudioSpectrumRenderer::PrepareLevels(float *power, size_t bins) const {
+	if (!dbfs) {
+		CompressSpectrumPowerBins(power, bins);
+		return;
+	}
+	// The rectangular transform has 2*bins samples. A full-scale sine has
+	// magnitude bins, while DC has twice that magnitude. Interpolate these
+	// squared amplitudes before taking the logarithm in the pixel mapper.
+	float const scale = 1.f / static_cast<float>(bins * bins);
+	power[0] *= scale * 0.25f;
+	for (size_t i = 1; i < bins; ++i)
+		power[i] *= scale;
 }
 
 void AudioSpectrumRenderer::PaintLevels(wxBitmap& bmp, AudioRenderingStyle style) {
 	EnsureRenderScaleCache(bmp.GetHeight());
 	bool const interpolated = bmp.GetHeight() > (1 << derivation_size);
 	RenderSpectrumColumnsToBitmap(bmp, level_columns, render_band_a.data(), render_band_b.data(),
-		interpolated ? render_band_frac.data() : nullptr, interpolated, amplitude_scale, colors[style]);
+		interpolated ? render_band_frac.data() : nullptr, interpolated, amplitude_scale, dbfs, colors[style]);
 }
 
 void AudioSpectrumRenderer::RenderBlank(wxDC &dc, const wxRect &rect, AudioRenderingStyle style) {
