@@ -2045,6 +2045,119 @@ TEST(lagi_audio_display, session_rejects_unrepresentable_column_boundaries) {
 	EXPECT_EQ(0, provider.fill_calls);
 }
 
+TEST(lagi_audio_display, q1_waits_for_the_last_full_window_and_reuses_exact_centers) {
+	ProgressiveMonoProvider provider(4000);
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 7);
+	// [0, 1920) splits into two 960-frame segments. Ties go left to 448 and 1408.
+	AudioAnalysisRequest view{.count = 1, .pixel_ms = 1920, .spectrum = true, .continuous_spectrum = true};
+	session.Submit(view, events.Callback());
+	provider.Publish(1919);
+	session.UpdateDecoded(7, 1919);
+	EXPECT_EQ(AudioAnalysisStatus::WaitingForDecode, session.TryAcquire(0, 1).status);
+	provider.Publish(1920);
+	session.UpdateDecoded(7, 1920);
+	ASSERT_TRUE(events.Wait(1));
+	auto const wide = session.TryAcquire(0, 1);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, wide.status);
+	EXPECT_EQ(2u, session.Snapshot().transforms);
+	auto const usage = session.Snapshot();
+	EXPECT_GE(usage.peak_bytes, usage.resident_bytes + usage.index_bytes + usage.scratch_bytes);
+	view.pixel_ms = 960;
+	view.count = 2;
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(3));
+	auto const halves = session.TryAcquire(0, 2);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, halves.status);
+	for (int i = 0; i < 512; ++i)
+		ASSERT_EQ(std::max(halves.power[0][i], halves.power[1][i]), wide.power[0][i]) << i;
+	EXPECT_EQ(2u, session.Snapshot().transforms);
+	EXPECT_EQ(0, provider.unread_requests.load());
+}
+
+TEST(lagi_audio_display, q1_preserves_unaligned_viewport_edges_and_clipped_tail) {
+	// Exactly one window starting at 1025 must use center 1537, not 1536.
+	PatternMonoProvider provider(2049);
+	auto source = CreateInt16MonoAudioDisplaySource(&provider);
+	AudioSpectrumAnalysisCache reference;
+	reference.SetSource(source.get());
+	reference.SetResolution(9, 0);
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	session.Submit({.first = 1, .count = 2, .pixel_ms = 1025, .spectrum = true, .continuous_spectrum = true}, events.Callback());
+	ASSERT_TRUE(events.Wait(1));
+	auto const last = session.TryAcquire(1, 1);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, last.status);
+	auto const expected = reference.Get(1537);
+	ASSERT_TRUE(expected);
+	EXPECT_TRUE(std::equal(expected.get(), expected.get() + 512, last.power[0].get()));
+	EXPECT_EQ(AudioAnalysisStatus::Outside, session.TryAcquire(2, 1).status);
+	EXPECT_EQ(1u, session.Snapshot().transforms);
+}
+
+TEST(lagi_audio_display, q1_reuses_subsample_columns_and_pads_a_one_frame_file) {
+	PatternMonoProvider provider(1);
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	session.Submit({.count = 5, .pixel_ms = 0.25, .spectrum = true, .continuous_spectrum = true}, events.Callback());
+	ASSERT_TRUE(events.Wait(4));
+	auto const file = session.TryAcquire(0, 4);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, file.status);
+	ASSERT_GT(file.power[3][0], 0.f);
+	for (int i = 0; i < 3; ++i) EXPECT_EQ(file.power[3], file.power[i]);
+	EXPECT_EQ(AudioAnalysisStatus::Outside, session.TryAcquire(4, 1).status);
+	EXPECT_EQ(1u, session.Snapshot().transforms);
+}
+
+TEST(lagi_audio_display, q1_uses_full_window_lookahead_beyond_the_segment_edge) {
+	ProgressiveMonoProvider provider(4000);
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	// The last midpoint of [0, 1800) rounds to 1344. Its full window ends at 1856.
+	session.Submit({.count = 1, .pixel_ms = 1800, .spectrum = true, .continuous_spectrum = true}, events.Callback());
+	provider.Publish(1855);
+	session.UpdateDecoded(1, 1855);
+	EXPECT_EQ(AudioAnalysisStatus::WaitingForDecode, session.TryAcquire(0, 1).status);
+	provider.Publish(1856);
+	session.UpdateDecoded(1, 1856);
+	ASSERT_TRUE(events.Wait(1));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(0, 1).status);
+	EXPECT_EQ(0, provider.unread_requests.load());
+}
+
+TEST(lagi_audio_display, q1_keeps_silent_channels_in_each_window_before_taking_the_peak) {
+	struct AlternatingChannels final : agi::AudioProvider {
+		AlternatingChannels() {
+			channels = 2;
+			num_samples = 65536;
+			decoded_samples = num_samples;
+			sample_rate = 1000;
+			bytes_per_sample = sizeof(float);
+			float_samples = true;
+		}
+		void FillBuffer(void *buf, int64_t start, int64_t count) const override {
+			auto *out = static_cast<float *>(buf);
+			for (int64_t i = 0; i < count; ++i) {
+				bool const left = ((start + i) / 1024) % 2 == 0;
+				*out++ = left ? 0.5f : 0.f;
+				*out++ = left ? 0.f : 0.5f;
+			}
+		}
+	} provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	session.SetBudget(1);
+	session.Submit({.count = 32, .pixel_ms = 2048, .spectrum = true, .format = AudioSpectrumInputFormat::Float32,
+		.mix = AudioSpectrumMonoMixMode::PerBinAveragePower, .continuous_spectrum = true}, events.Callback());
+	ASSERT_TRUE(events.Wait(32));
+	auto const bitmap = session.TryAcquire(0, 32);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, bitmap.status);
+	for (auto const& column : bitmap.power)
+		EXPECT_FLOAT_EQ(131072.f, column[0]);
+	EXPECT_EQ(128u, session.Snapshot().transforms);
+	EXPECT_LE(session.Snapshot().peak_bytes, session.Snapshot().effective_budget);
+}
+
 TEST(lagi_audio_display, session_matches_q0_at_fractional_hops_and_split_viewports) {
 	RecoverableReadProvider provider;
 	auto source = CreateInt16MonoAudioDisplaySource(&provider);

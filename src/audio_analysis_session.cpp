@@ -75,6 +75,7 @@ struct Key {
 	int channel;
 	double pixel_ms = 0;
 	int zoom = 0;
+	unsigned distance = 0;
 	auto operator<=>(Key const&) const = default;
 };
 
@@ -111,6 +112,43 @@ struct Entry {
 };
 constexpr size_t index_cost = sizeof(std::pair<Key const, Entry>) + sizeof(Key) + 6 * sizeof(void *);
 
+// A column can be wider than a transform. Keep the partition implicit so even
+// an extreme zoom has bounded working storage and can be cancelled per window.
+struct SpectrumSegments {
+	int64_t first, last, samples;
+	int64_t window, hop;
+
+	[[nodiscard]] int64_t Count() const {
+		auto const length = last - first;
+		return length / window + (length % window != 0);
+	}
+
+	[[nodiscard]] int64_t Boundary(int64_t i) const {
+		// Work backwards from the last edge. The unused tail is less than
+		// one window, so neither unsigned product can exceed length + window.
+		auto const count = static_cast<uint64_t>(Count());
+		if (!count) throw std::logic_error("No segments in an empty audio column");
+		auto const remaining = count - i;
+		auto const padding = count * window - (last - first);
+		auto const unused = remaining * padding / count;
+		return last - static_cast<int64_t>((remaining * window) - unused);
+	}
+
+	[[nodiscard]] int64_t Center(int64_t i) const {
+		auto const u = Boundary(i);
+		auto const v = Boundary(i + 1);
+		auto const radius = window / 2;
+		auto const lo = std::max<int64_t>(0, v - radius);
+		auto const hi = u + std::min(radius, samples - 1 - u);
+		auto const middle = u + (v - u) / 2;
+		auto const left = middle - middle % hop;
+		bool const has_right = hi - left >= hop;
+		if (left < lo) return has_right ? left + hop : middle;
+		// Include the half sample of an odd segment. Exact ties go left.
+		return has_right && 2 * (middle - left) + (v - u) % 2 > hop ? left + hop : left;
+	}
+};
+
 struct Layout {
 	AudioAnalysisRequest view;
 	int rate;
@@ -130,33 +168,79 @@ struct Layout {
 		if (!range) throw std::overflow_error("Audio column overflow");
 		return range->begin;
 	}
+	[[nodiscard]] SpectrumSegments Segments(int column) const {
+		return {
+			.first = Boundary(column),
+			.last = Boundary(column + 1),
+			.samples = samples,
+			.window = int64_t{2} << view.size,
+			.hop = int64_t{1} << view.distance,
+		};
+	}
+	[[nodiscard]] Key SpectrumKey(int64_t center) const {
+		return {.position = center, .size = view.size, .format = view.format, .channel = -1 - static_cast<int>(view.mix)};
+	}
 	[[nodiscard]] Key For(int column) const {
 		if (!view.spectrum)
 			return {.position = column / width, .size = 0, .format = AudioSpectrumInputFormat::Int16Mono, .channel = -1, .pixel_ms = view.pixel_ms, .zoom = view.zoom_factor};
-		// Q0 uses the legacy left-edge operation order, including floating-point rounding.
+		if (view.continuous_spectrum) {
+			auto const segments = Segments(column);
+			if (segments.Count() == 1) return SpectrumKey(segments.Center(0));
+			if (segments.Count() > 1) {
+				// Only a reduced column depends on the display grid and alignment.
+				auto key = SpectrumKey(column);
+				key.pixel_ms = view.pixel_ms;
+				key.zoom = view.zoom_factor;
+				key.distance = view.distance;
+				return key;
+			}
+		}
+		// Q0 and in-file sub-sample columns use the legacy left edge.
 		auto const start = static_cast<int64_t>(column * (view.pixel_ms * rate / 1000.0));
-		auto const center = (start >> view.distance) << view.distance;
-		return {.position = center, .size = view.size, .format = view.format, .channel = -1 - static_cast<int>(view.mix)};
+		return SpectrumKey((start >> view.distance) << view.distance);
+	}
+	[[nodiscard]] int64_t LastCenter(int column) const {
+		if (view.continuous_spectrum) {
+			auto const segments = Segments(column);
+			if (segments.Count()) return segments.Center(segments.Count() - 1);
+		}
+		return For(column).position;
 	}
 	[[nodiscard]] bool Needs(Key const& key) const {
 		int lo = view.first;
 		int hi = std::min(end, view.first + view.count);
+		if (view.spectrum && key.pixel_ms > 0)
+			return key.position >= lo && key.position < hi && For(static_cast<int>(key.position)) == key;
 		while (lo < hi) {
 			auto const mid = lo + (hi - lo) / 2;
-			if (For(mid).position < key.position)
+			if (LastCenter(mid) < key.position)
 				lo = mid + 1;
 			else
 				hi = mid;
 		}
 		if (lo >= end || lo >= view.first + view.count) return false;
 		auto wanted = For(lo);
+		if (view.spectrum && wanted.pixel_ms > 0) {
+			// Locate an in-flight raw frame without enumerating a wide column.
+			auto const segments = Segments(lo);
+			int64_t first = 0, last = segments.Count() - 1;
+			while (first < last) {
+				auto const mid = first + (last - first) / 2;
+				if (segments.Center(mid) < key.position) first = mid + 1;
+				else last = mid;
+			}
+			wanted = SpectrumKey(segments.Center(first));
+		}
 		if (wanted.channel < -1 && key.channel >= 0) wanted.channel = key.channel;
 		return wanted == key;
 	}
 	[[nodiscard]] int64_t Required(int first, int count) const {
 		if (!view.spectrum)
 			return Boundary(first - first % width + width);
-		auto const center = For(first + count - 1).position;
+		auto center = LastCenter(first + count - 1);
+		// A zero-width column may fall back to an earlier Q0 center.
+		if (view.continuous_spectrum && view.pixel_ms * rate < 1000)
+			for (int x = first; x < first + count - 1; ++x) center = std::max(center, LastCenter(x));
 		return center + std::min<int64_t>(samples - center, int64_t{1} << view.size);
 	}
 	[[nodiscard]] size_t PayloadBytes() const {
@@ -189,6 +273,7 @@ struct AudioAnalysisSession::Impl {
 	std::shared_ptr<Storage> storage = std::make_shared<Storage>();
 	std::list<Key> lru;
 	std::map<Key, Entry> entries;
+	size_t pending_entries = 0;
 	// All transforms and scratch are worker-confined. The session is the only cache owner.
 	std::unique_ptr<AudioDisplaySource> source;
 	std::vector<std::unique_ptr<AudioDisplaySource>> channels;
@@ -206,21 +291,28 @@ struct AudioAnalysisSession::Impl {
 
 	void BudgetLocked() {
 		size_t minimum = 0;
-		size_t viewport = 0;
+		double viewport = 0;
 		if (current) {
 			auto const& spec = current->view;
 			auto const count = spec.mix == AudioSpectrumMonoMixMode::MonoAverage ? 1 : current->channels;
 			// One complete bitmap plus one channel reduction must always be possible.
 			auto const slot = current->PayloadBytes() + index_cost;
-			minimum = (spec.spectrum ? width + count : 1) * slot;
+			minimum = (spec.spectrum ? width + count + spec.continuous_spectrum : 1) * slot;
 			auto const columns = static_cast<size_t>(spec.count);
 			auto const blocks = (spec.first % width + columns + width - 1) / width;
-			viewport = slot * (spec.spectrum ? columns * (count + (count > 1)) : blocks);
+			viewport = static_cast<double>(slot) * (spec.spectrum ? columns * (count + (count > 1)) : blocks);
+			if (spec.continuous_spectrum) {
+				// Under pressure, deliver each bitmap before later windows evict
+				// it. Include both the per-center frames and the reduced column.
+				auto const windows = std::ceil(spec.pixel_ms * current->rate / (1000.0 * (2u << spec.size)));
+				if (windows > 1) viewport = viewport * windows + slot * columns;
+			}
 		}
 		stats.effective_budget = std::max(stats.budget, minimum + stats.scratch_bytes);
 		stream_bitmaps = viewport > stats.effective_budget - stats.scratch_bytes;
 	}
-	[[nodiscard]] size_t UsedLocked() const { return storage->allocated.load() + entries.size() * index_cost + stats.scratch_bytes; }
+	[[nodiscard]] size_t IndexBytesLocked() const { return (entries.size() + pending_entries) * index_cost; }
+	[[nodiscard]] size_t UsedLocked() const { return storage->allocated.load() + IndexBytesLocked() + stats.scratch_bytes; }
 	void TrimLocked(size_t reserve) {
 		while (!lru.empty() && UsedLocked() + reserve > stats.effective_budget) {
 			// Under pressure the channel inputs are expendable once reduced, but
@@ -266,18 +358,19 @@ struct AudioAnalysisSession::Impl {
 		}
 	}
 
-	Handle Build(Layout const& plan, Key key, uint64_t id, bool prefetch) {
+	Handle Build(Layout const& plan, Key key, uint64_t id, bool prefetch, bool output = true) {
 		std::unique_lock lock(mutex);
 		if (id != serial) return {};
 		if (auto it = entries.find(key); it != entries.end()) {
 			if (!prefetch) {
 				TouchLocked(it->second);
-				if (key.channel < 0) it->second.batch = batch;
+				if (output && key.channel < 0) it->second.batch = batch;
 			}
 			return it->second.frame;
 		}
 		std::vector<Handle> inputs;
-		if (key.channel < -1) {
+		bool const reduced = plan.view.spectrum && key.pixel_ms > 0;
+		if (!reduced && key.channel < -1) {
 			lock.unlock();
 			inputs.reserve(plan.channels);
 			for (int ch = 0; ch < plan.channels; ++ch) {
@@ -302,8 +395,16 @@ struct AudioAnalysisSession::Impl {
 		}
 		if (id != serial) return {};
 		auto frame = std::make_shared<Frame>(storage, bytes);
-		stats.inflight_bytes = bytes;
-		stats.peak_bytes = std::max(stats.peak_bytes, UsedLocked() + index_cost);
+		// A temporal reduction keeps its output reservation while fetching each
+		// center. Release both charges on cancellation and read errors too.
+		++pending_entries;
+		stats.inflight_bytes += bytes;
+		auto release = agi::make_scope_exit([&] {
+			if (!lock.owns_lock()) lock.lock();
+			--pending_entries;
+			stats.inflight_bytes -= bytes;
+		});
+		stats.peak_bytes = std::max(stats.peak_bytes, UsedLocked());
 		lock.unlock();
 		uint64_t reads = 0, samples = 0;
 		if (!plan.view.spectrum) {
@@ -326,6 +427,18 @@ struct AudioAnalysisSession::Impl {
 			reads = progress.reads;
 			samples = progress.frames;
 		}
+		else if (reduced) {
+			auto const segments = plan.Segments(static_cast<int>(key.position));
+			auto const bins = size_t{1} << key.size;
+			auto peak = std::make_shared<float[]>(bins);
+			for (int64_t i = 0; i < segments.Count(); ++i) {
+				auto input = Build(plan, plan.SpectrumKey(segments.Center(i)), id, prefetch, false);
+				if (!input) return {};
+				for (size_t bin = 0; bin < bins; ++bin)
+					peak[bin] = std::max(peak[bin], input->power[bin]);
+			}
+			frame->power = std::move(peak);
+		}
 		else if (inputs.empty()) {
 			size_t loaded = 0;
 			frame->power = fft.at(std::max(0, key.channel))->ComputeFrame(static_cast<size_t>(key.position), loaded);
@@ -347,10 +460,9 @@ struct AudioAnalysisSession::Impl {
 			frame->power = std::move(combined);
 		}
 		lock.lock();
-		stats.inflight_bytes = 0;
 		stats.reads += reads;
 		stats.frames_read += samples;
-		if (plan.view.spectrum && inputs.empty()) {
+		if (plan.view.spectrum && !reduced && inputs.empty()) {
 			++stats.transforms;
 			stats.prefetch_transforms += prefetch;
 		}
@@ -363,7 +475,7 @@ struct AudioAnalysisSession::Impl {
 		if (!frame->waveform && !frame->power) throw agi::AudioDecodeError("Audio analysis returned no data");
 		lru.push_front(key);
 		auto rollback = agi::make_scope_exit([this] { lru.pop_front(); });
-		if (!entries.emplace(key, Entry{.frame = frame, .position = lru.begin(), .prefetched = prefetch, .batch = !prefetch && id == serial && key.channel < 0 ? batch : 0}).second)
+		if (!entries.emplace(key, Entry{.frame = frame, .position = lru.begin(), .prefetched = prefetch, .batch = output && !prefetch && id == serial && key.channel < 0 ? batch : 0}).second)
 			throw std::logic_error("Duplicate analysis frame");
 		rollback.release();
 		stats.resident_bytes += bytes;
@@ -416,7 +528,6 @@ struct AudioAnalysisSession::Impl {
 				failure = std::current_exception();
 			}
 			lock.lock();
-			stats.inflight_bytes = 0;
 			if (id != serial) return;
 			if (failure) {
 				++stats.failures;
@@ -459,7 +570,10 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready) {
 		throw std::invalid_argument("Invalid audio analysis geometry");
 	if (view.zoom_factor && view.pixel_ms != 2000.0 / view.zoom_factor)
 		throw std::invalid_argument("Inconsistent audio column width and zoom factor");
-	if (!view.spectrum) view.format = AudioSpectrumInputFormat::Int16Mono;
+	if (!view.spectrum) {
+		view.format = AudioSpectrumInputFormat::Int16Mono;
+		view.continuous_spectrum = false;
+	}
 	auto const input = ResolveSpectrumInput(s.provider.GetChannels(), view.format, view.mix);
 	if (input.channels <= 0) throw std::invalid_argument("Invalid audio channel count");
 	view.mix = input.mix_mode;
@@ -559,7 +673,7 @@ AudioAnalysisMetrics AudioAnalysisSession::Snapshot() const {
 	std::scoped_lock lock(impl->mutex);
 	auto metrics = impl->stats;
 	metrics.entries = impl->entries.size();
-	metrics.index_bytes = metrics.entries * index_cost;
+	metrics.index_bytes = impl->IndexBytesLocked();
 	auto const owned = metrics.resident_bytes + metrics.inflight_bytes;
 	auto const live = impl->storage->allocated.load();
 	metrics.borrowed_bytes = live > owned ? live - owned : 0;

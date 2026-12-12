@@ -29,6 +29,8 @@ struct AudioAnalysisRequest {
 	int zoom_factor = 0;
 	int direction = 1;
 	bool prefetch = false;
+	/// Experimental contiguous rectangular windows. No user preference selects this.
+	bool continuous_spectrum = false;
 	bool operator==(AudioAnalysisRequest const&) const = default;
 };
 
