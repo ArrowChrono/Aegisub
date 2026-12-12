@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <initializer_list>
 
 class AudioDisplayInvalidationPlanner {
@@ -44,6 +45,11 @@ public:
 		for (auto const& rect : rects)
 			result = Union(result, rect);
 		return result;
+	}
+
+	static constexpr bool ShouldRefreshOnLoad(int previous_ready, int ready, int scroll_left, int client_width) {
+		// Intersect [previous_ready, ready) with the viewport in client coordinates.
+		return std::max(0, previous_ready - scroll_left) < std::min(client_width, ready - scroll_left);
 	}
 
 	static constexpr bool ShouldRefreshTrackCursor(int old_pos, int new_pos) {

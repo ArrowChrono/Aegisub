@@ -106,8 +106,8 @@ class AudioDisplay: public wxWindow {
 	std::chrono::steady_clock::time_point audio_load_start_time;
 	/// Estimated speed of audio decoding in samples per ms
 	double audio_load_speed = 0.0;
-	/// Current position of the audio loading progress in absolute pixels
-	int audio_load_position = 0;
+	/// Estimated load progress as a fraction, independent of the current zoom level
+	double audio_load_progress = 0.0;
 
 	/// Leftmost pixel in the virtual audio image being displayed
 	int scroll_left = 0;

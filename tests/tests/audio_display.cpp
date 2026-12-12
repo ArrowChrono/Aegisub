@@ -2043,6 +2043,55 @@ TEST(lagi_audio_display, spectrum_analysis_cache_provider_detach_drops_inflight_
 	EXPECT_GE(cache.GetMetricsSnapshot().stale_drops, 1u);
 }
 
+TEST(lagi_audio_display, load_refresh_requires_new_visible_columns) {
+	using Planner = AudioDisplayInvalidationPlanner;
+
+	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(3000, 3100, 0, 1000));
+	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(0, 32, 64, 96));
+	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(32, 64, 64, 96));
+	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(160, 192, 64, 96));
+	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(96, 96, 64, 96));
+	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(128, 96, 64, 96));
+	EXPECT_FALSE(Planner::ShouldRefreshOnLoad(32, 96, 64, 0));
+
+	EXPECT_TRUE(Planner::ShouldRefreshOnLoad(32, 65, 64, 96));
+	EXPECT_TRUE(Planner::ShouldRefreshOnLoad(159, 192, 64, 96));
+	EXPECT_TRUE(Planner::ShouldRefreshOnLoad(32, 192, 64, 96));
+}
+
+TEST(lagi_audio_display, load_refresh_uses_current_zoom_and_waits_for_spectrum_and_tail) {
+	struct Stage {
+		int64_t decoded;
+		double pixel_ms;
+		int scroll_left;
+		bool refresh;
+	};
+	constexpr Stage stages[] = {
+		// Column 31 needs the FFT centered at sample 512 plus its right half-window.
+		{.decoded = 1023, .pixel_ms = 20.0, .scroll_left = 0, .refresh = false},
+		{.decoded = 1024, .pixel_ms = 20.0, .scroll_left = 0, .refresh = true},
+		{.decoded = 1024, .pixel_ms = 20.0, .scroll_left = 32, .refresh = false},
+		// At twice the zoom the same samples already cover two tiles.
+		{.decoded = 1025, .pixel_ms = 10.0, .scroll_left = 32, .refresh = false},
+		{.decoded = 1663, .pixel_ms = 10.0, .scroll_left = 96, .refresh = false},
+		{.decoded = 1664, .pixel_ms = 10.0, .scroll_left = 96, .refresh = true},
+		// Only the final eight columns are in view.
+		{.decoded = 1999, .pixel_ms = 10.0, .scroll_left = 192, .refresh = false},
+		{.decoded = 2000, .pixel_ms = 10.0, .scroll_left = 192, .refresh = true},
+	};
+	ProgressiveMonoProvider provider(2000);
+	for (auto const& stage : stages) {
+		SCOPED_TRACE(stage.decoded);
+		auto ready = [&] {
+			return GetAudioDisplayRenderLength(0, 256, provider.GetNumSamples(), provider.GetDecodedSamples(),
+				provider.GetSampleRate(), stage.pixel_ms, 32, 512, 128);
+		};
+		int const previous = ready();
+		provider.Publish(stage.decoded);
+		EXPECT_EQ(stage.refresh, AudioDisplayInvalidationPlanner::ShouldRefreshOnLoad(previous, ready(), stage.scroll_left, 8));
+	}
+}
+
 TEST(lagi_audio_display, track_cursor_overlay_refresh_policy_handles_same_pixel_updates) {
 	EXPECT_FALSE(AudioDisplayInvalidationPlanner::ShouldRefreshTrackCursor(-1, -1));
 	EXPECT_TRUE(AudioDisplayInvalidationPlanner::ShouldRefreshTrackCursor(-1, 120));

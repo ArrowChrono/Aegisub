@@ -32,6 +32,7 @@
 
 #include "audio_controller.h"
 #include "audio_display_analysis.h"
+#include "audio_display_invalidation_planner.h"
 #include "audio_marker_drag_dead_zone.h"
 #include "audio_marker_pixel_aggregation.h"
 #include "audio_renderer.h"
@@ -243,7 +244,12 @@ public:
 		return dragging;
 	}
 
-	void Paint(wxDC &dc, bool has_focus, int load_progress)
+	[[nodiscard]] int GetLoadMarkerX(double progress) const
+	{
+		return progress > 0 && progress < 1 ? static_cast<int>(bounds.width * progress) : 0;
+	}
+
+	void Paint(wxDC &dc, bool has_focus, double load_progress)
 	{
 		colours.SetFocused(has_focus);
 
@@ -262,11 +268,9 @@ public:
 		dc.SetBrush(*wxTRANSPARENT_BRUSH);
 		dc.DrawRectangle(bounds);
 
-		if (load_progress > 0 && load_progress < data_length)
+		if (int const x = GetLoadMarkerX(load_progress))
 		{
-			wxRect marker(
-				(int64_t)bounds.width * load_progress / data_length - 25, bounds.y + 1,
-				25, bounds.height - 2);
+			wxRect marker(x - 25, bounds.y + 1, 25, bounds.height - 2);
 			dc.GradientFillLinear(marker, colours.Dark(), colours.Light());
 		}
 
@@ -867,35 +871,38 @@ void AudioDisplay::ReloadSpectrumRenderingSettings()
 void AudioDisplay::OnLoadTimer(wxTimerEvent&)
 {
 	using namespace std::chrono;
-	if (provider)
-	{
-		const auto now = steady_clock::now();
-		const auto elapsed = duration_cast<milliseconds>(now - audio_load_start_time).count();
-		if (elapsed == 0) return;
-
-		const int64_t new_decoded_count = provider->GetDecodedSamples();
-		if (new_decoded_count != last_sample_decoded)
-			audio_load_speed = (audio_load_speed + (double)new_decoded_count / elapsed) / 2;
-		if (audio_load_speed == 0) return;
-
-		int new_pos = AbsoluteXFromTime(elapsed * audio_load_speed * 1000.0 / provider->GetSampleRate());
-		if (new_pos > audio_load_position)
-			audio_load_position = new_pos;
-
-		const int left = audio_renderer->GetRenderReadyColumns(last_sample_decoded);
-		const int right = audio_renderer->GetRenderReadyColumns(new_decoded_count);
-
-		if (left < scroll_left + GetClientSize().GetWidth() && right >= scroll_left)
-			Refresh();
-		else
-			RefreshRect(scrollbar->GetBounds());
-		last_sample_decoded = new_decoded_count;
+	if (provider == nullptr) {
+		return;
 	}
 
-	if (!provider || last_sample_decoded == provider->GetNumSamples()) {
+	const auto decoded = provider->GetDecodedSamples();
+	const auto total = provider->GetNumSamples();
+	const int old_marker = scrollbar->GetLoadMarkerX(audio_load_progress);
+	if (decoded >= total) {
 		load_timer.Stop();
-		audio_load_position = -1;
+		audio_load_progress = 0.0;
 	}
+	else {
+		const auto elapsed = duration_cast<milliseconds>(steady_clock::now() - audio_load_start_time).count();
+		if (elapsed > 0 && decoded != last_sample_decoded) {
+			const double speed = static_cast<double>(decoded) / elapsed;
+			audio_load_speed = (audio_load_speed + speed) / 2;
+		}
+		// During a stall the estimate can catch up to the decoder, but must not pass it.
+		const double estimated = std::min<double>(decoded, elapsed * audio_load_speed);
+		audio_load_progress = std::max(audio_load_progress, estimated / total);
+	}
+
+	// Both endpoints must use the current zoom and renderer, even after an offscreen update.
+	if (decoded > last_sample_decoded && AudioDisplayInvalidationPlanner::ShouldRefreshOnLoad(
+		audio_renderer->GetRenderReadyColumns(last_sample_decoded), audio_renderer->GetRenderReadyColumns(decoded),
+		scroll_left, GetClientSize().GetWidth())) {
+		Refresh();
+	}
+	else if (old_marker != scrollbar->GetLoadMarkerX(audio_load_progress)) {
+		RefreshRect(scrollbar->GetBounds(), false);
+	}
+	last_sample_decoded = decoded;
 }
 
 void AudioDisplay::OnPaint(wxPaintEvent&)
@@ -950,7 +957,7 @@ void AudioDisplay::OnPaint(wxPaintEvent&)
 			PaintTrackCursor(dc);
 
 		if (redraw_scrollbar)
-			scrollbar->Paint(dc, HasFocus(), audio_load_position);
+			scrollbar->Paint(dc, HasFocus(), audio_load_progress);
 		if (redraw_timeline)
 			timeline->Paint(dc);
 		if (has_prefetch_range && prefetch_last > prefetch_first)
@@ -1719,6 +1726,8 @@ int AudioDisplay::GetDuration() const
 
 void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 {
+	load_timer.Stop();
+	audio_load_progress = 0.0;
 	this->provider = provider;
 
 	if (!audio_renderer_provider)
@@ -1756,11 +1765,11 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 		}
 
 		last_sample_decoded = provider->GetDecodedSamples();
-		audio_load_position = -1;
 		audio_load_speed = 0;
 		audio_load_start_time = std::chrono::steady_clock::now();
-		if (last_sample_decoded != provider->GetNumSamples())
+		if (last_sample_decoded < provider->GetNumSamples()) {
 			load_timer.Start(100);
+		}
 	}
 	else
 	{
