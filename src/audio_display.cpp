@@ -910,7 +910,7 @@ void AudioDisplay::RequestAnalysis() {
 
 void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
 	if (serial != analysis_serial || !analysis) return;
-	bool const streaming = analysis->NeedsPresentation(serial, first);
+	auto const pending = analysis->PendingPresentation(serial, first, count);
 	auto const end = first + count;
 	int dirty_start = -1;
 	auto flush = [&](int right) {
@@ -927,9 +927,9 @@ void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
 		else if (dirty_start < 0) dirty_start = x;
 	}
 	flush(end);
-	if (streaming) {
+	if (pending) {
 		Update();
-		if (analysis && serial == analysis_serial) analysis->Presented(serial, first);
+		if (analysis && serial == analysis_serial) analysis->Presented(serial, *pending);
 	}
 }
 

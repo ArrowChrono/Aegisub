@@ -1784,7 +1784,7 @@ TEST(lagi_audio_display, session_streams_both_blocks_of_an_unaligned_waveform_vi
 	session.SetBudget(1);
 	auto const serial = session.Submit({.first = 31, .count = 2, .pixel_ms = 20}, events.Callback());
 	ASSERT_TRUE(events.Wait(1));
-	ASSERT_TRUE(session.NeedsPresentation(serial, 31));
+	ASSERT_EQ(31, session.PendingPresentation(serial, 31, 1));
 	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(31, 1).status);
 	// One waveform handle cannot represent columns from two different bitmaps.
 	EXPECT_EQ(AudioAnalysisStatus::Outside, session.TryAcquire(31, 2).status);
@@ -1841,13 +1841,43 @@ TEST(lagi_audio_display, session_streams_a_view_larger_than_the_budget_without_l
 	auto const serial = session.Submit({.count = 96, .pixel_ms = 20, .spectrum = true}, events.Callback());
 	for (int first = 0; first < 96; first += 32) {
 		ASSERT_TRUE(events.Wait(first + 32));
-		EXPECT_EQ(first < 64, session.NeedsPresentation(serial, first));
+		EXPECT_EQ(first < 64, session.PendingPresentation(serial, first, 32).has_value());
 		EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(first, 32).status);
 		session.Presented(serial, first);
 	}
 	auto const metrics = session.Snapshot();
 	EXPECT_EQ(96u, metrics.transforms);
 	EXPECT_LE(metrics.peak_bytes, metrics.effective_budget);
+}
+
+TEST(lagi_audio_display, session_revisits_evicted_columns_after_a_mid_read_budget_cut) {
+	ScopedTestDeadline deadline("resuming an evicted bitmap after a budget cut");
+	SequencedBlockingMonoProvider provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	provider.ReleaseThrough(1);
+	auto const serial = session.Submit({.count = 96, .pixel_ms = 10}, events.Callback());
+	bool const started = provider.WaitForCalls(2);
+	session.SetBudget(1);
+	provider.ReleaseAll();
+	ASSERT_TRUE(started);
+	ASSERT_TRUE(events.Wait(64));
+	// The first two completions reach the UI together. Only the second is
+	// still resident and the worker must wait for it to be painted.
+	EXPECT_FALSE(session.PendingPresentation(serial, 0, 32));
+	EXPECT_FALSE(session.PendingPresentation(serial - 1, 0, 64));
+	ASSERT_EQ(32, session.PendingPresentation(serial, 0, 64));
+	EXPECT_EQ(AudioAnalysisStatus::Pending, session.TryAcquire(0, 32).status);
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(32, 32).status);
+	session.Presented(serial, 32);
+	ASSERT_TRUE(events.Wait(96));
+	ASSERT_EQ(0, session.PendingPresentation(serial, 0, 32));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(0, 32).status);
+	session.Presented(serial, 0);
+	ASSERT_TRUE(events.Wait(128));
+	session.Presented(serial, 32);
+	ASSERT_TRUE(events.Wait(160));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(64, 32).status);
 }
 
 TEST(lagi_audio_display, session_prefetch_promotes_only_the_neighboring_centers) {

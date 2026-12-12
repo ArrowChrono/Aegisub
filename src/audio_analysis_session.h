@@ -9,6 +9,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace agi {
 class AudioProvider;
@@ -68,8 +69,8 @@ class AudioAnalysisSession {
 	uint64_t Submit(AudioAnalysisRequest request, Ready ready);
 	void UpdateDecoded(uint64_t epoch, int64_t frames);
 	void SetBudget(size_t bytes);
-	/// When the whole viewport cannot fit, resume after the UI has handled this bitmap.
-	[[nodiscard]] bool NeedsPresentation(uint64_t serial, int first) const;
+	/// A budget cut can make one bitmap in a coalesced ready range block further work.
+	[[nodiscard]] std::optional<int> PendingPresentation(uint64_t serial, int first, int count) const;
 	void Presented(uint64_t serial, int first);
 	void Detach();
 	void Stop();

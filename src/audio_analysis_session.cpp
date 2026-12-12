@@ -516,9 +516,11 @@ void AudioAnalysisSession::SetBudget(size_t bytes) {
 	impl->storage->Wake();
 }
 
-bool AudioAnalysisSession::NeedsPresentation(uint64_t serial, int first) const {
+std::optional<int> AudioAnalysisSession::PendingPresentation(uint64_t serial, int first, int count) const {
 	std::scoped_lock lock(impl->mutex);
-	return serial == impl->serial && first == impl->awaiting_presentation;
+	auto const pending = impl->awaiting_presentation;
+	if (serial != impl->serial || first < 0 || pending < first || pending - first >= count) return std::nullopt;
+	return pending;
 }
 
 void AudioAnalysisSession::Presented(uint64_t serial, int first) {
@@ -595,9 +597,11 @@ AudioAnalysisBlock AudioAnalysisSession::TryAcquire(int first, int count, bool c
 		auto entry = s.entries.find(plan.For(first + x));
 		if (entry == s.entries.end()) {
 			result.status = AudioAnalysisStatus::Pending;
-			if (consume && s.awaiting_presentation < 0 && first < s.cursor && first >= plan.view.first && first < plan.view.first + plan.view.count) {
+			if (consume && first < s.cursor && first >= plan.view.first && first < plan.view.first + plan.view.count) {
+				// An earlier completion may already have been evicted. Remember
+				// the gap even when Presented() owns the next worker wakeup.
 				s.cursor = first;
-				s.ScheduleLocked();
+				if (s.awaiting_presentation < 0) s.ScheduleLocked();
 			}
 			return result;
 		}
