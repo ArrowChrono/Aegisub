@@ -307,7 +307,8 @@ public:
 	///
 	/// If `supersede_in_flight` is true, supersedes any in-flight request and
 	/// may drop a frame which finishes after a newer request arrives (latest-only).
-	void RequestFrame(int frame, double time, bool supersede_in_flight = true) throw();
+	void RequestFrame(int frame, double time, bool supersede_in_flight = true,
+		std::int64_t playback_callback_ns = 0) noexcept;
 
 	/// Cancel any pending preview frame request and supersede in-flight work.
 	void CancelPendingFrameRequests() noexcept;

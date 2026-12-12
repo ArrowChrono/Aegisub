@@ -189,8 +189,7 @@ class VideoController final {
 	void OnActiveLineChanged(AssDialogue *line);
 	void OnTimecodesChanged(agi::vfr::Framerate const&);
 
-	void RequestFrame();
-	void RequestFrame(bool supersede_in_flight);
+	void RequestFrame(bool supersede_in_flight = true, std::int64_t playback_callback_ns = 0);
 	void RequestFrameImmediate();
 	void RequestFramePreview(int target_frame, bool trace, bool supersede_in_flight);
 	void ClearLatePreviewFrameAcceptance();

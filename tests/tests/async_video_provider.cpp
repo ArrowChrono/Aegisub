@@ -33,6 +33,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -832,6 +833,23 @@ public:
 	}
 };
 
+class PipelineRecorder final : public aegisub::async_video_trace::Sink {
+	std::mutex mutex;
+	std::vector<aegisub::async_video_trace::PipelineEvent> events;
+
+public:
+	void ObserveFrameResult(int, double, bool, bool) override {}
+	void ObserveVideoFrameRenderDuration(int, double, bool, bool, double) override {}
+	void ObservePipelineEvent(aegisub::async_video_trace::PipelineEvent const& event) override {
+		std::scoped_lock lock(mutex);
+		events.push_back(event);
+	}
+	std::vector<aegisub::async_video_trace::PipelineEvent> Snapshot() {
+		std::scoped_lock lock(mutex);
+		return events;
+	}
+};
+
 class MainThreadDeliveryFixture : public TestWithCustomDispatch {
 protected:
 	std::mutex mutex;
@@ -1056,37 +1074,48 @@ TEST(ass_file_transient_fonts, explicit_reset_clears_transient_fonts) {
 }
 
 TEST(async_video_provider, request_frame_keeps_only_latest_pending_render) {
+	using aegisub::async_video_trace::PipelineEvent;
+	PipelineRecorder pipeline;
+	aegisub::async_video_trace::SetSink(&pipeline);
+	auto disconnect = agi::make_scope_exit([] { aegisub::async_video_trace::SetSink(nullptr); });
 	auto state = std::make_shared<VideoProviderState>();
-	state->block_next = true;
-	auto *subs = new FakeSubtitlesProvider;
 	EventRecorder recorder;
-
-	AsyncVideoProvider provider(
-		agi::make_unique<FakeVideoProvider>(state),
-		std::unique_ptr<SubtitlesProvider>(subs),
-		recorder);
-
-	provider.RequestFrame(1, 1000);
-
 	{
-		std::unique_lock<std::mutex> lock(state->mutex);
-		ASSERT_TRUE(state->cv.wait_for(lock, std::chrono::seconds(2), [&] { return state->entered; }));
+		AsyncVideoProvider provider(
+			agi::make_unique<FakeVideoProvider>(state),
+			agi::make_unique<FakeSubtitlesProvider>(), recorder);
+		ScopedVideoProviderBlock block(state);
+		provider.RequestFrame(1, 1000);
+		ASSERT_TRUE(block.WaitUntilBlocked());
+		provider.RequestFrame(2, 2000, true, 20000000);
+		provider.RequestFrame(3, 3000, true, 30000000);
+		provider.RequestFrame(4, 4000, true, 40000000);
+		block.Release();
+		ASSERT_TRUE(recorder.WaitForCount(1));
 	}
 
-	provider.RequestFrame(2, 2000);
-	provider.RequestFrame(3, 3000);
-	provider.RequestFrame(4, 4000);
-
-	{
-		std::lock_guard<std::mutex> lock(state->mutex);
-		state->released = true;
-	}
-	state->cv.notify_all();
-
-	ASSERT_TRUE(recorder.WaitForCount(1));
-	auto frames = recorder.Snapshot();
+	auto const frames = recorder.Snapshot();
 	ASSERT_EQ(1u, frames.size());
 	EXPECT_EQ(4, frames.back().frame_number);
+	std::vector<PipelineEvent> submissions;
+	std::vector<int> taken_frames;
+	for (auto const& event : pipeline.Snapshot()) {
+		if (std::string_view(event.stage) == "submit_request")
+			submissions.push_back(event);
+		if (std::string_view(event.stage) == "worker_take")
+			taken_frames.push_back(event.frame);
+	}
+	ASSERT_EQ(3u, submissions.size());
+	EXPECT_EQ(2, submissions[0].frame);
+	EXPECT_EQ(20000000, submissions[0].playback_callback_ns);
+	EXPECT_EQ(3, submissions[1].frame);
+	EXPECT_EQ(30000000, submissions[1].playback_callback_ns);
+	EXPECT_EQ(4, submissions[2].frame);
+	EXPECT_EQ(40000000, submissions[2].playback_callback_ns);
+	EXPECT_EQ(frames.back().delivery_version, submissions[2].version);
+	EXPECT_LT(submissions[0].version.request, submissions[1].version.request);
+	EXPECT_LT(submissions[1].version.request, submissions[2].version.request);
+	EXPECT_EQ((std::vector<int>{1, 4}), taken_frames);
 
 	std::lock_guard<std::mutex> lock(state->mutex);
 	EXPECT_EQ((std::vector<int>{1, 4}), state->requested_frames);
@@ -1369,23 +1398,7 @@ TEST(async_video_provider, load_subtitles_invalidates_stale_render_result) {
 }
 
 TEST(async_video_provider, pipeline_events_correlate_superseded_render_and_latest_delivery) {
-	using aegisub::async_video_trace::PipelineEvent;
-	class PipelineRecorder final : public aegisub::async_video_trace::Sink {
-		std::mutex mutex;
-		std::vector<PipelineEvent> events;
-
-		public:
-		void ObserveFrameResult(int, double, bool, bool) override {}
-		void ObserveVideoFrameRenderDuration(int, double, bool, bool, double) override {}
-		void ObservePipelineEvent(PipelineEvent const& event) override {
-			std::scoped_lock lock(mutex);
-			events.push_back(event);
-		}
-		std::vector<PipelineEvent> Snapshot() {
-			std::scoped_lock lock(mutex);
-			return events;
-		}
-	} pipeline;
+	PipelineRecorder pipeline;
 	// The provider's inner scope drains its worker before this disconnects the
 	// sink, including when an ASSERT returns early from the test.
 	auto disconnect = agi::make_scope_exit([] { aegisub::async_video_trace::SetSink(nullptr); });

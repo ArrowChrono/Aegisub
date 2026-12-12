@@ -1944,6 +1944,22 @@ void VideoDisplay::DoRender() try {
 	bool swapped = false;
 	{
 		perf_trace::VideoUiDurationScope swap_trace("video_display.swap");
+		auto const capture_present_timestamp = [&] {
+			return swap_trace.IsActive() && displayed_packet.frame_number >= 0
+				? aegisub::async_video_trace::CaptureTimestamp() : 0;
+		};
+		auto const record_present_call = [&](char const* stage, std::int64_t begin_ns, std::int64_t end_ns) {
+			if (begin_ns && end_ns) {
+				aegisub::async_video_trace::ObservePipelineEvent({
+					.stage = stage,
+					.version = displayed_packet.delivery_version,
+					.delivery_class = displayed_packet.delivery_class,
+					.visual_interaction_id = displayed_packet.visual_interaction_id,
+					.frame = displayed_packet.frame_number,
+					.timestamp_ns = begin_ns,
+					.duration_ms = static_cast<double>(end_ns - begin_ns) / 1'000'000.0});
+			}
+		};
 #ifdef _WIN32
 		bool const initialize_presentation = !dxgi_presentation_attempted;
 		bool record_presentation_backend = initialize_presentation;
@@ -1959,21 +1975,33 @@ void VideoDisplay::DoRender() try {
 			}
 		}
 		if (dxgi_presenter) {
+			auto const begin_ns = capture_present_timestamp();
+			std::int64_t return_ns = 0;
 			try {
 				dxgi_presenter->Present(canvas_width, canvas_height);
+				return_ns = capture_present_timestamp();
 				swapped = true;
 				if (initialize_presentation)
 					LOG_I("video/display/presentation") << "Using D3D11/DXGI flip presentation";
 			}
 			catch (std::exception const& error) {
+				auto const failure_ns = capture_present_timestamp();
 				LOG_W("video/display/presentation") << "DXGI presentation failed; reverting to native OpenGL: " << error.what();
 				dxgi_presenter.reset();
 				record_presentation_backend = true;
+				record_present_call("display_dxgi_present_error", begin_ns, failure_ns);
 			}
+			if (swapped)
+				record_present_call("display_dxgi_present_call", begin_ns, return_ns);
 		}
 		if (!swapped)
 #endif
+		{
+			auto const begin_ns = capture_present_timestamp();
 			swapped = SwapBuffers();
+			record_present_call(swapped ? "display_swap_buffers" : "display_swap_buffers_error",
+				begin_ns, capture_present_timestamp());
+		}
 #ifdef _WIN32
 		if (record_presentation_backend)
 			perf_trace::ObserveVideoUiDuration("video_display.presentation_backend", 0.0, dxgi_presenter ? 1 : 0);

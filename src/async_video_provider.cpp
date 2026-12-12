@@ -1107,7 +1107,9 @@ void AsyncVideoProvider::UpdateSubtitles(
 	ScheduleProcessing();
 }
 
-void AsyncVideoProvider::RequestFrame(int new_frame, double new_time, bool supersede_in_flight) throw() {
+void AsyncVideoProvider::RequestFrame(int new_frame, double new_time, bool supersede_in_flight,
+	std::int64_t playback_callback_ns) noexcept {
+	aegisub::async_video_trace::PipelineEvent submitted;
 	{
 		std::lock_guard<std::mutex> lock(pending_mutex);
 		pending_time = new_time;
@@ -1116,8 +1118,19 @@ void AsyncVideoProvider::RequestFrame(int new_frame, double new_time, bool super
 		pending_check_updated = false;
 		if (supersede_in_flight)
 			++request_version;
+		if (playback_callback_ns != 0) {
+			submitted = {
+				.stage = "submit_request",
+				.version = {.provider = provider_version, .content = content_version.load(std::memory_order_relaxed),
+					.request = request_version.load(std::memory_order_relaxed)},
+				.frame = new_frame,
+				.timestamp_ns = aegisub::async_video_trace::CaptureTimestamp(),
+				.playback_callback_ns = playback_callback_ns};
+		}
 	}
 	ScheduleProcessing();
+	if (playback_callback_ns != 0)
+		aegisub::async_video_trace::ObservePipelineEvent(submitted);
 }
 
 void AsyncVideoProvider::CancelPendingFrameRequests() noexcept {

@@ -52,6 +52,8 @@
 #include <libaegisub/ass/time.h>
 #include <libaegisub/log.h>
 
+#include <wx/intl.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -340,11 +342,7 @@ void VideoController::OnActiveLineChanged(AssDialogue *line) {
 	}
 }
 
-void VideoController::RequestFrame() {
-	RequestFrame(true);
-}
-
-void VideoController::RequestFrame(bool supersede_in_flight) {
+void VideoController::RequestFrame(bool supersede_in_flight, std::int64_t playback_callback_ns) {
 	FlushDueVisualSubtitleUpdateBeforeFrameRequest();
 	auto core = context->GetCore();
 	core.ass->Properties.video_position = frame_n;
@@ -352,7 +350,7 @@ void VideoController::RequestFrame(bool supersede_in_flight) {
 		ClearLatePreviewFrameAcceptance();
 	auto const frame_time = TimeAtFrame(frame_n);
 	perf_trace::ObserveFrameRequest(frame_n, frame_time, false);
-	provider->RequestFrame(frame_n, frame_time, supersede_in_flight);
+	provider->RequestFrame(frame_n, frame_time, supersede_in_flight, playback_callback_ns);
 }
 
 void VideoController::RequestFrameImmediate() {
@@ -913,6 +911,12 @@ bool VideoController::IsPlaying() const {
 
 void VideoController::OnPlayTimer() {
 	using namespace std::chrono;
+	auto const schedule = playback_timer->GetRepeatingSchedule();
+	perf_trace::VideoPlaybackTimerTick tick{
+		.callback_ns = schedule.nominal_first_due_ns ? aegisub::async_video_trace::CaptureTimestamp() : 0,
+		.nominal_first_due_ns = schedule.nominal_first_due_ns,
+		.interval_ms = schedule.interval_ms,
+		.previous_frame = frame_n};
 	auto core = context->GetCore();
 	if (playback_start_pending) {
 		auto const waited = duration_cast<milliseconds>(
@@ -922,12 +926,15 @@ void VideoController::OnPlayTimer() {
 			ShowPlaybackStartWaitNotice();
 		if (waited >= PlaybackStartFallbackMs)
 			ResolvePendingPlaybackStart();
+		perf_trace::ObserveVideoPlaybackTimerTick(tick);
 		return;
 	}
 
 	int authority_time_ms = start_ms + duration_cast<milliseconds>(steady_clock::now() - playback_start_time).count();
 	if (playback_uses_audio_authority) {
 		if (StopIfAudioEnded()) {
+			tick.phase = "audio_ended";
+			perf_trace::ObserveVideoPlaybackTimerTick(tick);
 			return;
 		}
 		authority_time_ms = core.audioController->GetPlaybackPosition();
@@ -935,6 +942,10 @@ void VideoController::OnPlayTimer() {
 
 	int next_frame = FrameAtTime(authority_time_ms);
 	perf_trace::ObserveVideoPlaybackTick(next_frame);
+	tick.phase = "clock";
+	tick.clock = playback_uses_audio_authority ? "audio" : "steady";
+	tick.authority_time_ms = authority_time_ms;
+	tick.selected_frame = next_frame;
 
 	bool const reached_end = next_frame >= end_frame;
 	if (reached_end)
@@ -942,10 +953,12 @@ void VideoController::OnPlayTimer() {
 
 	if (next_frame != frame_n) {
 		frame_n = next_frame;
-		RequestFrame();
+		RequestFrame(true, tick.callback_ns);
+		tick.requested_frame = next_frame;
 		Seek(frame_n);
 		PlaybackFrameAdvanced(frame_n);
 	}
+	perf_trace::ObserveVideoPlaybackTimerTick(tick);
 
 	if (reached_end)
 		StopPlayback(false);

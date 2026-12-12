@@ -1454,6 +1454,8 @@ void ObserveVideoPipelineEvent(aegisub::async_video_trace::PipelineEvent const& 
 	payload.AddInt("delivery_class", static_cast<int>(event.delivery_class));
 	payload.AddUInt("interaction_id", event.visual_interaction_id);
 	payload.AddInt("frame", event.frame);
+	if (event.playback_callback_ns)
+		payload.AddInt("playback_callback_ns", event.playback_callback_ns);
 	if (event.duration_ms >= 0.0)
 		payload.AddDouble("duration_ms", event.duration_ms);
 	AppendEntryLocked(session, "metric", "video_preview_pipeline", payload.Finish(), false, timestamp_ns);
@@ -1839,6 +1841,25 @@ void ObserveVideoPlaybackTick(int frame) {
 	payload.AddInt("frame", frame);
 	payload.AddDouble("delta_ms", interval_ms);
 	AppendEntryLocked(session, "metric", "video_playback_tick_interval", payload.Finish(), false, timestamp_ns);
+}
+
+void ObserveVideoPlaybackTimerTick(VideoPlaybackTimerTick const& tick) {
+	if (!tick.callback_ns)
+		return;
+
+	RecordEntry(TraceCategory::Video, "metric", "video_playback_timer_tick", false, [&](JsonObjectBuilder& payload) {
+		payload.AddInt("nominal_first_due_ns", tick.nominal_first_due_ns);
+		payload.AddInt("interval_ms", tick.interval_ms);
+		payload.AddInt("previous_frame", tick.previous_frame);
+		payload.AddString("phase", tick.phase);
+		if (tick.clock) {
+			payload.AddString("clock", tick.clock);
+			payload.AddInt("authority_time_ms", tick.authority_time_ms);
+			payload.AddInt("selected_frame", tick.selected_frame);
+		}
+		if (tick.requested_frame >= 0)
+			payload.AddInt("requested_frame", tick.requested_frame);
+	}, tick.callback_ns);
 }
 
 void TraceWindowOpenBegin(char const* window_kind) {

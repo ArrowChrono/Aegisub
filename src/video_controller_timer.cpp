@@ -15,9 +15,12 @@
 
 #include "video_controller_timer.h"
 
+#include "async_video_trace.h"
+#include "perf_trace.h"
 #include "threaded_ui_timer.h"
 #include "ui_timer.h"
 
+#include <chrono>
 #include <utility>
 
 namespace {
@@ -30,6 +33,7 @@ std::shared_ptr<UiTimerHost> ResolveUiTimerHost() {
 
 class DispatchVideoControllerTimer final : public VideoControllerTimer {
 	std::unique_ptr<UiTimer> playback_timer;
+	VideoPlaybackTimerSchedule schedule;
 
 public:
 	explicit DispatchVideoControllerTimer(std::function<void()> on_play_timer)
@@ -37,19 +41,36 @@ public:
 	}
 
 	void StartOnce(int delay_ms) override {
+		schedule = {};
 		playback_timer->StartOnce(delay_ms);
 	}
 
 	void Start(int interval_ms) override {
+		schedule = {};
+		if (perf_trace::IsCategoryEnabled(perf_trace::Category::Video)) {
+			// The UI timer exposes the requested cadence. Its native delivery
+			// deadlines can drift or coalesce independently of this schedule.
+			auto const armed_ns = aegisub::async_video_trace::CaptureTimestamp();
+			if (armed_ns) {
+				auto const interval_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+					std::chrono::milliseconds(interval_ms)).count();
+				schedule = {.nominal_first_due_ns = armed_ns + interval_ns, .interval_ms = interval_ms};
+			}
+		}
 		playback_timer->StartRepeating(interval_ms);
 	}
 
 	void Stop() override {
+		schedule = {};
 		playback_timer->Stop();
 	}
 
 	bool IsRunning() const override {
 		return playback_timer->IsRunning();
+	}
+
+	[[nodiscard]] VideoPlaybackTimerSchedule GetRepeatingSchedule() const override {
+		return schedule;
 	}
 };
 

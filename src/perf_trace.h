@@ -59,6 +59,18 @@ public:
 	void Cancel() noexcept { started_ns = 0; }
 };
 
+struct VideoPlaybackTimerTick {
+	std::int64_t callback_ns = 0;
+	std::int64_t nominal_first_due_ns = 0;
+	int interval_ms = 0;
+	int previous_frame = -1;
+	char const* phase = "start_pending";
+	char const* clock = nullptr;
+	int authority_time_ms = 0;
+	int selected_frame = -1;
+	int requested_frame = -1;
+};
+
 struct AudioOutputSnapshot {
 	std::string backend_name;
 	std::string reason;
@@ -241,6 +253,7 @@ void ObserveAudioOutputSnapshot(AudioOutputSnapshot const& snapshot);
 void ObserveAudioDisplaySnapshot(AudioDisplaySnapshot const& snapshot);
 void ObserveAudioContentTileEvent(AudioContentTileEvent const& event) noexcept;
 void ObserveVideoPlaybackTick(int frame);
+void ObserveVideoPlaybackTimerTick(VideoPlaybackTimerTick const& tick);
 
 void TraceWindowOpenBegin(char const* window_kind);
 void ObserveWindowOpenPhase(char const* window_kind, char const* phase, double duration_ms);

@@ -73,16 +73,67 @@ TEST(PerfTrace, VideoPipelinePreservesVersionsAndCaptureTime) {
 									 "\"interaction_id\":23,\"frame\":41}"));
 }
 
+TEST(PerfTrace, VideoPlaybackTimerCorrelatesCallbackAndSubmit) {
+	agi::Path path_helper;
+	auto const directory = agi::fs::UniquePath(path_helper.Decode("?temp/video_playback_timer_%%%%%%%%"));
+	perf_trace::InitializeAt(directory, "test-build", "video");
+	auto shutdown = agi::make_scope_exit([] { perf_trace::Shutdown(); });
+
+	perf_trace::VideoPlaybackTimerTick tick{
+		.callback_ns = 11000000,
+		.nominal_first_due_ns = 10000000,
+		.interval_ms = 10,
+		.previous_frame = 40};
+	perf_trace::ObserveVideoPlaybackTimerTick(tick);
+	tick.callback_ns = 21000000;
+	tick.phase = "clock";
+	tick.clock = "steady";
+	tick.authority_time_ms = 666;
+	tick.selected_frame = 40;
+	perf_trace::ObserveVideoPlaybackTimerTick(tick);
+	tick.callback_ns = 44000000;
+	tick.clock = "audio";
+	tick.authority_time_ms = 700;
+	tick.selected_frame = 42;
+	tick.requested_frame = 41;
+	aegisub::async_video_trace::ObservePipelineEvent({
+		.stage = "submit_request",
+		.version = {.provider = 3, .content = 6, .request = 8},
+		.frame = 41,
+		.timestamp_ns = 44100000,
+		.playback_callback_ns = 44000000});
+	perf_trace::ObserveVideoPlaybackTimerTick(tick);
+	perf_trace::Shutdown();
+
+	std::istringstream lines(ReadAll(directory / "trace.ndjson"));
+	std::string pending, unchanged, submitted, requested, extra;
+	ASSERT_TRUE(static_cast<bool>(std::getline(lines, pending)));
+	ASSERT_TRUE(static_cast<bool>(std::getline(lines, unchanged)));
+	ASSERT_TRUE(static_cast<bool>(std::getline(lines, submitted)));
+	ASSERT_TRUE(static_cast<bool>(std::getline(lines, requested)));
+	EXPECT_FALSE(static_cast<bool>(std::getline(lines, extra)));
+	EXPECT_NE(std::string::npos, pending.find("\"t_monotonic_ns\":11000000,"));
+	EXPECT_NE(std::string::npos, pending.find("\"phase\":\"start_pending\"}"));
+	EXPECT_NE(std::string::npos, unchanged.find("\"clock\":\"steady\",\"authority_time_ms\":666,\"selected_frame\":40}"));
+	EXPECT_NE(std::string::npos, submitted.find("\"request_version\":8,\"delivery_class\":0,\"interaction_id\":0,\"frame\":41,\"playback_callback_ns\":44000000}"));
+	EXPECT_NE(std::string::npos, requested.find("\"t_monotonic_ns\":44000000,"));
+	EXPECT_NE(std::string::npos, requested.find("\"name\":\"video_playback_timer_tick\",\"payload\":{\"nominal_first_due_ns\":10000000,"
+		"\"interval_ms\":10,\"previous_frame\":40,\"phase\":\"clock\",\"clock\":\"audio\","
+		"\"authority_time_ms\":700,\"selected_frame\":42,\"requested_frame\":41}"));
+}
+
 TEST(PerfTrace, VideoPipelineHonorsCategorySelection) {
 	agi::Path path_helper;
 	auto const directory = agi::fs::UniquePath(path_helper.Decode("?temp/video_pipeline_selection_%%%%%%%%"));
 	perf_trace::InitializeAt(directory, "test-build", "audio");
 	auto shutdown = agi::make_scope_exit([] { perf_trace::Shutdown(); });
 	aegisub::async_video_trace::ObservePipelineEvent({.stage = "worker_take", .version = {.provider = 1, .content = 2, .request = 3}});
+	perf_trace::ObserveVideoPlaybackTimerTick({.callback_ns = 20000000, .nominal_first_due_ns = 10000000, .interval_ms = 10});
 	perf_trace::ObserveAudioUiDuration("audio_test", 1.25);
 	perf_trace::Shutdown();
 	auto const trace = ReadAll(directory / "trace.ndjson");
 	EXPECT_EQ(std::string::npos, trace.find("video_preview_pipeline"));
+	EXPECT_EQ(std::string::npos, trace.find("video_playback_timer_tick"));
 	EXPECT_NE(std::string::npos, trace.find("\"phase\":\"audio_test\",\"duration_ms\":1.25"));
 }
 

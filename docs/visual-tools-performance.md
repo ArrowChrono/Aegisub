@@ -54,6 +54,32 @@ An absent final stage is not automatically a renderer failure. These events do
 not assign a new revision to each mouse motion or undo commit, so they must not
 be described as per-motion input-to-photon measurements.
 
+## Normal playback timer and presentation
+
+`video_playback_timer_tick` records callback entry as `t_monotonic_ns`. Within an
+arm, `nominal_first_due_ns` and `interval_ms` define the requested repeating
+cadence. Native timer deadlines and the number of coalesced messages are
+unavailable. The `clock` phase records the audio or steady-clock authority, its
+position in milliseconds, and the frame selected by the timecodes.
+`start_pending` and `audio_ended` identify callbacks without a clock selection.
+When a callback requests a frame, `requested_frame` records the frame after
+end-of-range clamping.
+
+Join `submit_request.playback_callback_ns` in the pipeline payload to the
+callback's `t_monotonic_ns`. The submit event captures the queued playback
+request version. Follow the provider and request versions with the frame number
+if a concurrent subtitle update changes the content version before the worker
+takes the request. From the worker onward, use the full delivery tuple. A
+submission with no matching worker take in a complete trace can indicate that a
+new request or a cancellation displaced it before it started.
+
+`display_swap_buffers` and `display_dxgi_present_call` carry the displayed
+packet's version, CPU call entry timestamp and elapsed time to return. Failed
+attempts use the corresponding `_error` stages. Redraws can repeat a packet's
+version, so use `display_present` to count new packets. These spans measure
+CPU time in presentation calls. GPU completion and desktop appearance require
+separate observations.
+
 ## Pacing and input markers
 
 Existing `video_ui_duration` entries include:

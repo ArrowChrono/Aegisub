@@ -12,6 +12,7 @@ struct PipelineEvent {
 	int frame = -1;
 	std::int64_t timestamp_ns = 0;
 	double duration_ms = -1.0;
+	std::int64_t playback_callback_ns = 0;
 };
 
 class Sink {
