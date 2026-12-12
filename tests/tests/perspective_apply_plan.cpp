@@ -13,11 +13,19 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 namespace {
 using namespace perspective;
@@ -151,6 +159,23 @@ void ExpectStaleAfterLineMutation(
 		Translate(CurrentQuad(capture), 1.0, 0.0));
 	EXPECT_EQ(PerspectivePlanError::StaleSource, planned.error);
 	EXPECT_FALSE(planned.plan);
+}
+
+std::optional<double> CurrentThreadCpuMs() {
+#ifdef _WIN32
+	FILETIME created, exited, kernel, user;
+	if (GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+		auto ticks = [](FILETIME time) {
+			return (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+		};
+		return (ticks(kernel) + ticks(user)) / 10000.0;
+	}
+#elif defined(CLOCK_THREAD_CPUTIME_ID)
+	timespec time{};
+	if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) == 0)
+		return time.tv_sec * 1000.0 + time.tv_nsec / 1000000.0;
+#endif
+	return std::nullopt;
 }
 
 void ExpectStaleAfterFixtureMutation(
@@ -564,6 +589,8 @@ TEST(perspective_apply_plan, costed_preview_stays_inside_mouse_move_budget) {
 	ASSERT_TRUE(SolvePerspectiveTags(warmup));
 
 	constexpr int iterations = 100;
+	// Sample CPU outside the wall interval to diagnose scheduling delays without changing the budget.
+	auto const cpu_start_ms = CurrentThreadCpuMs();
 	auto const start = std::chrono::steady_clock::now();
 	for (int iteration = 0; iteration < iterations; ++iteration) {
 		auto nudged = input;
@@ -581,8 +608,13 @@ TEST(perspective_apply_plan, costed_preview_stays_inside_mouse_move_budget) {
 									std::chrono::steady_clock::now() - start)
 									.count() /
 								iterations;
+	auto const cpu_end_ms = CurrentThreadCpuMs();
+	std::string cpu_per_solve_ms = "unavailable";
+	if (cpu_start_ms && cpu_end_ms)
+		cpu_per_solve_ms = std::to_string((*cpu_end_ms - *cpu_start_ms) / iterations);
 	RecordProperty("costed_preview_ms", std::to_string(per_solve_ms));
-	EXPECT_LT(per_solve_ms, 8.0) << per_solve_ms << " ms per costed preview";
+	RecordProperty("costed_preview_thread_cpu_ms", cpu_per_solve_ms);
+	EXPECT_LT(per_solve_ms, 8.0) << per_solve_ms << " ms per costed preview (wall), thread CPU (ms) = " << cpu_per_solve_ms;
 }
 
 TEST(perspective_apply_plan, fax_frz_only_writes_and_verifies_affine_geometry) {

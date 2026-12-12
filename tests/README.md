@@ -51,6 +51,48 @@ for GUI capabilities, repeatable commands, session-font authorization and known
 unproved acceptance partitions. wxStyledTextCtrl is not a native Scintilla HWND;
 the unsupported SCI-message proposal is not a passing GUI test.
 
+## Perspective preview budget
+
+Run `test-aegisub` as a standalone target on an idle runner after other builds
+finish. It runs GoogleTest cases sequentially in one process. With parallel
+CTest, `RUN_SERIAL` keeps this case from overlapping other tests in the same
+invocation. Separate builds, test jobs and other processes can still contend
+for CPU time.
+
+To collect timings for just this case on Windows with `BUILD_TESTING=ON`,
+run these commands from the repository root on the idle runner. Keep the
+GoogleTest XML from each run before repeating the experiment.
+
+```powershell
+cmake --build build-dir --config RelWithDebInfo --target gtest-run --parallel
+cmake -E env GTEST_OUTPUT=xml:preview-budget.xml ctest --test-dir build-dir `
+  -C RelWithDebInfo --no-tests=error --output-on-failure `
+  -R '^perspective_apply_plan[.]costed_preview_stays_inside_mouse_move_budget$'
+```
+
+In `build-dir/tests-runtime/preview-budget.xml`, `costed_preview_ms` is the
+mean wall time per solve over 100 iterations after warmup. It must stay
+strictly below 8 ms. `costed_preview_thread_cpu_ms` measures CPU time on the
+calling thread over the same loop, averaged per solve. It is diagnostic only
+and can be coarse or `unavailable`. Preserve any overrun along with its load
+conditions. A large wall-time increase with little CPU-time change suggests
+time off CPU. If both rise, investigate the work per solve and the host's
+CPU speed as well.
+
+A Windows x64 RelWithDebInfo experiment pinned the same `gtest-run.exe` to
+logical CPU 2 for four runs. Each loaded run started six CPU-bound worker
+processes on the indicated logical CPU before launching the filtered test.
+
+| Load in run order | Wall ms/solve | Thread CPU ms/solve | Result |
+| --- | ---: | ---: | --- |
+| Idle | 4.18 | 3.28 | Pass |
+| Six workers on CPU 2 | 24.34 | 3.44 | Fail |
+| Six workers on CPU 13 | 3.47 | 3.13 | Pass |
+| Idle again | 3.70 | 2.66 | Pass |
+
+Contention alone can exhaust the budget. The earlier 22.33 ms observation
+under concurrent builds lacked thread timing, so its exact cause is unknown.
+
 ## Perspective renderers
 
 Perspective's Windows renderer checks use xy-VSFilter through its CSRI DLL.

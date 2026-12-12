@@ -769,6 +769,9 @@ if(GTEST_FOUND)
                 FIXTURES_REQUIRED aegisub_test_data
                 LABELS "gtest"
         )
+        # Per-test properties can only be applied after CTest has loaded the discovered cases.
+        set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES
+            "${PROJECT_SOURCE_DIR}/tests/gtest-properties.cmake")
     endif()
 
     add_executable(font-collector-state-test EXCLUDE_FROM_ALL
