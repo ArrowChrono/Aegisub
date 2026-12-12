@@ -110,6 +110,7 @@ public:
 	void LoadAudio(agi::fs::path path);
 	void CloseAudio();
 	agi::AudioProvider *AudioProvider() const { return audio_source.Get(); }
+	AudioAnalysisSession *AudioAnalysis() const { return audio_source.Analysis(); }
 	agi::fs::path const& AudioName() const { return audio_file; }
 
 	void LoadVideo(agi::fs::path path);

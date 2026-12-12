@@ -2,6 +2,7 @@
 
 #include <main.h>
 
+#include "../../src/audio_analysis_session.h"
 #include "../../src/audio_display_analysis.h"
 #include "../../src/audio_display_invalidation_planner.h"
 #include "../../src/audio_latest_range_scheduler.h"
@@ -304,6 +305,8 @@ struct RecoverableReadProvider final : agi::AudioProvider {
 	mutable std::atomic<int> failures_remaining{0};
 	mutable std::atomic<int64_t> last_read_count{0};
 	bool silent = false;
+
+	void SetLengthForZoomTest(int64_t length) { num_samples = length; decoded_samples = length; }
 
 	explicit RecoverableReadProvider(int failures = 0, bool silent = false)
 		: failures_remaining(failures), silent(silent) {
@@ -1595,6 +1598,415 @@ TEST(lagi_audio_display, latest_range_scheduler_invalidate_bumps_generation) {
 	EXPECT_GT(after_invalidate, after_request);
 	EXPECT_TRUE(scheduler.IsCurrent(after_invalidate));
 	EXPECT_FALSE(scheduler.IsCurrent(after_request));
+}
+
+namespace {
+struct AnalysisEvents {
+	std::mutex mutex;
+	std::condition_variable ready;
+	int columns = 0;
+	uint64_t serial = 0;
+	auto Callback() {
+		return [this](uint64_t generation, int, int count) {
+			std::scoped_lock lock(mutex);
+			serial = generation;
+			columns += count;
+			ready.notify_all();
+		};
+	}
+	bool Wait(int count) {
+		std::unique_lock lock(mutex);
+		return ready.wait_for(lock, std::chrono::seconds(4), [&] { return columns >= count; });
+	}
+};
+}
+
+TEST(lagi_audio_display, session_wakes_at_exact_decode_edge_without_another_paint) {
+	ProgressiveMonoProvider provider(2000);
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 7);
+	AudioAnalysisRequest view{.first = 1, .count = 1, .pixel_ms = 128, .spectrum = true, .size = 9, .distance = 6};
+	auto const id = session.Submit(view, events.Callback());
+	EXPECT_EQ(id, session.Submit(view, events.Callback()));
+	provider.Publish(639);
+	session.UpdateDecoded(7, 639);
+	session.UpdateDecoded(6, 2000);
+	EXPECT_EQ(AudioAnalysisStatus::WaitingForDecode, session.TryAcquire(1, 1).status);
+	EXPECT_EQ(0u, session.Snapshot().transforms);
+	provider.Publish(640);
+	session.UpdateDecoded(7, 640);
+	session.UpdateDecoded(7, 640);
+	ASSERT_TRUE(events.Wait(1));
+	auto const result = session.TryAcquire(1, 1);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, result.status);
+	ASSERT_TRUE(result.power[0]);
+	EXPECT_GT(result.power[0][1], 0.f);
+	EXPECT_EQ(1u, session.Snapshot().transforms);
+	EXPECT_EQ(0, provider.unread_requests.load());
+}
+
+TEST(lagi_audio_display, session_reuses_absolute_centers_across_zoom_and_mode_changes) {
+	RecoverableReadProvider provider;
+	provider.SetLengthForZoomTest(6000000);
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	int total = 0;
+	uint64_t previous = 0;
+	for (auto [ms, expected] : std::vector<std::pair<int, int>>{{20,1152}, {40,576}, {100,805}, {40,0}, {20,0}}) {
+		// Keep the 60-second anchor at column 576, as in the paired zoom probe.
+		AudioAnalysisRequest view{.first = 60000 / ms - 576, .count = 1152, .pixel_ms = static_cast<double>(ms), .spectrum = true, .size = 9, .distance = 6};
+		session.Submit(view, events.Callback());
+		total += view.count;
+		ASSERT_TRUE(events.Wait(total));
+		auto const metrics = session.Snapshot();
+		EXPECT_EQ(expected, metrics.transforms - previous) << ms;
+		previous = metrics.transforms;
+		EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(view.first, 32).status);
+	}
+	auto first = session.TryAcquire(2424, 1).power[0];
+	ASSERT_TRUE(first);
+	session.Submit({.count = 32, .pixel_ms = 20}, events.Callback());
+	ASSERT_TRUE(events.Wait(total + 32));
+	auto wave = session.TryAcquire(0, 32).waveform;
+	ASSERT_TRUE(wave);
+	EXPECT_TRUE(wave->has_exact_pcm16);
+	EXPECT_GT(wave->summaries.front().peak_max, 0.f);
+	session.SetBudget(1);
+	auto const metrics = session.Snapshot();
+	EXPECT_LE(metrics.resident_bytes + metrics.index_bytes, metrics.effective_budget);
+	EXPECT_GE(metrics.borrowed_bytes, 512 * sizeof(float));
+	EXPECT_GT(first[1], 0.f);
+	first.reset();
+	EXPECT_LT(session.Snapshot().borrowed_bytes, metrics.borrowed_bytes);
+}
+
+TEST(lagi_audio_display, session_detach_drops_inflight_results_and_joins_before_source_release) {
+	ScopedTestDeadline deadline("retiring an analysis source");
+	AnalysisEvents events;
+	AudioSourceSession owner([](auto *, auto const&) {});
+	auto provider = std::make_unique<BlockingSpectrumProvider>();
+	auto *gate = provider.get();
+	ASSERT_TRUE(owner.Open(std::move(provider), "a.wav"));
+	auto *session = owner.Analysis();
+	ASSERT_NE(nullptr, session);
+	EXPECT_EQ(0, gate->fill_calls.load());
+	session->Submit({.count = 32, .pixel_ms = 20, .spectrum = true}, events.Callback());
+	bool const entered = gate->WaitUntilEntered();
+	if (!entered) gate->Release();
+	ASSERT_TRUE(entered);
+	EXPECT_EQ(AudioAnalysisStatus::Pending, session->TryAcquire(0, 32).status);
+	session->Detach();
+	gate->Release();
+	ASSERT_TRUE(owner.Open(std::make_unique<RecoverableReadProvider>(), "a.wav"));
+	EXPECT_EQ(0, events.columns);
+	EXPECT_EQ(2u, owner.Epoch());
+	EXPECT_EQ(0u, owner.Analysis()->Snapshot().transforms);
+}
+
+TEST(lagi_audio_display, session_retains_the_same_inflight_frame_on_viewport_change) {
+	ScopedTestDeadline deadline("overlapping analysis requests");
+	BlockingSpectrumProvider provider;
+	AnalysisEvents old_view, current;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisRequest view{.count = 1, .pixel_ms = 20, .spectrum = true};
+	session.Submit(view, old_view.Callback());
+	bool const started = provider.WaitUntilEntered();
+	view.count = 4;
+	auto const serial = session.Submit(view, current.Callback());
+	provider.Release();
+	ASSERT_TRUE(started);
+	ASSERT_TRUE(current.Wait(4));
+	EXPECT_EQ(0, old_view.columns);
+	EXPECT_EQ(serial, current.serial);
+	EXPECT_EQ(4u, session.Snapshot().transforms);
+	EXPECT_EQ(4, provider.fill_calls.load());
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(0, 4).status);
+}
+
+TEST(lagi_audio_display, session_reuses_channels_when_only_aggregation_changes) {
+	Int16StereoProvider provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisRequest view{.count = 1, .pixel_ms = 1, .spectrum = true, .size = 5, .distance = 5,
+		.format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinMaxPower};
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(1));
+	auto maximum = session.TryAcquire(0, 1);
+	ASSERT_TRUE(maximum.power[0]);
+	view.mix = AudioSpectrumMonoMixMode::PerBinAveragePower;
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(2));
+	auto average = session.TryAcquire(0, 1);
+	ASSERT_TRUE(average.power[0]);
+	EXPECT_EQ(2u, session.Snapshot().transforms);
+	EXPECT_GT(maximum.power[0][0], average.power[0][0]);
+}
+
+TEST(lagi_audio_display, session_minimum_budget_can_deliver_a_complete_multichannel_bitmap) {
+	BlockingSpectrumProvider provider;
+	provider.Release();
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	session.SetBudget(1);
+	AudioAnalysisRequest view{.count = 32, .pixel_ms = 20, .spectrum = true,
+		.format = AudioSpectrumInputFormat::Float32, .mix = AudioSpectrumMonoMixMode::PerBinAveragePower};
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(32));
+	auto block = session.TryAcquire(0, 32, false);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, block.status);
+	EXPECT_TRUE(block.power.front());
+	EXPECT_TRUE(block.power.back());
+	auto const metrics = session.Snapshot();
+	EXPECT_EQ(64u, metrics.transforms);
+	EXPECT_LE(metrics.peak_bytes, metrics.effective_budget);
+	EXPECT_GT(metrics.evictions, 0u);
+}
+
+TEST(lagi_audio_display, session_streams_a_view_larger_than_the_budget_without_losing_ready_blocks) {
+	RecoverableReadProvider provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	session.SetBudget(1);
+	auto const serial = session.Submit({.count = 96, .pixel_ms = 20, .spectrum = true}, events.Callback());
+	for (int first = 0; first < 96; first += 32) {
+		ASSERT_TRUE(events.Wait(first + 32));
+		EXPECT_EQ(first < 64, session.NeedsPresentation(serial, first));
+		EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(first, 32).status);
+		session.Presented(serial, first);
+	}
+	auto const metrics = session.Snapshot();
+	EXPECT_EQ(96u, metrics.transforms);
+	EXPECT_LE(metrics.peak_bytes, metrics.effective_budget);
+}
+
+TEST(lagi_audio_display, session_prefetch_promotes_only_the_neighboring_centers) {
+	ScopedTestDeadline deadline("promoting a pending spectrum neighbor");
+	SequencedBlockingMonoProvider provider;
+	AnalysisEvents first, next;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisRequest view{.count = 32, .pixel_ms = 10, .spectrum = true, .prefetch = true};
+	provider.ReleaseThrough(33);
+	session.Submit(view, first.Callback());
+	bool const promoted = provider.WaitForCalls(34);
+	view.first = 32;
+	view.prefetch = false;
+	session.Submit(view, next.Callback());
+	provider.ReleaseAll();
+	ASSERT_TRUE(promoted);
+	ASSERT_TRUE(next.Wait(32));
+	EXPECT_EQ(32, first.columns);
+	auto const starts = provider.ReadStarts();
+	ASSERT_EQ(64u, starts.size());
+	// A 960-frame advance reuses the 64 overlapping frames, including on promotion.
+	EXPECT_EQ(0, starts[0]);
+	for (int i = 1; i < 64; ++i) EXPECT_EQ((i - 1) * 960 + 512, starts[i]);
+	EXPECT_EQ(64u, session.Snapshot().transforms);
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(32, 32).status);
+	EXPECT_EQ(2u, session.Snapshot().consumed_prefetch);
+}
+
+TEST(lagi_audio_display, session_prefetch_orders_both_neighbors_after_visible_columns) {
+	ScopedTestDeadline deadline("prefetching in the requested scroll direction");
+	for (int direction : {-1, 1}) {
+		SequencedBlockingMonoProvider provider;
+		AnalysisEvents visible;
+		AudioAnalysisSession session(provider, 1);
+		provider.ReleaseThrough(95);
+		session.Submit({.first = 32, .count = 32, .pixel_ms = 20, .spectrum = true,
+			.direction = direction, .prefetch = true}, visible.Callback());
+		bool const reached_last = provider.WaitForCalls(96);
+		provider.ReleaseAll();
+		ASSERT_TRUE(reached_last) << direction;
+		auto const starts = provider.ReadStarts();
+		ASSERT_EQ(96u, starts.size());
+		for (int i = 0; i < 96; ++i) {
+			int const column = (i < 32 ? 32 : 32 + (i < 64 ? direction : -direction) * 32) + i % 32;
+			EXPECT_EQ(std::max(0, column * 1920 - 512), starts[i]) << i;
+		}
+		session.Stop();
+		EXPECT_EQ(32, visible.columns);
+		EXPECT_EQ(2u, session.Snapshot().prefetch_requests);
+	}
+}
+
+TEST(lagi_audio_display, session_does_not_charge_an_incomplete_probe_as_a_hit) {
+	ScopedTestDeadline deadline("acquiring a partially ready bitmap");
+	SequencedBlockingMonoProvider provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	provider.ReleaseThrough(2);
+	session.Submit({.count = 32, .pixel_ms = 20, .spectrum = true}, events.Callback());
+	bool const started = provider.WaitForCalls(3);
+	auto const before = session.Snapshot().hits;
+	auto const pending = session.TryAcquire(0, 32);
+	auto const after = session.Snapshot().hits;
+	provider.ReleaseAll();
+	ASSERT_TRUE(started);
+	EXPECT_EQ(AudioAnalysisStatus::Pending, pending.status);
+	EXPECT_EQ(before, after);
+	ASSERT_TRUE(events.Wait(32));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(0, 32).status);
+	EXPECT_EQ(after + 32, session.Snapshot().hits);
+}
+
+TEST(lagi_audio_display, session_keeps_hot_results_on_cancel_and_isolates_same_path_reopens) {
+	AnalysisEvents events;
+	std::vector<agi::AudioProvider *> changes;
+	AudioSourceSession owner([&](auto *provider, auto const&) { changes.push_back(provider); });
+	ASSERT_TRUE(owner.Open(std::make_unique<RecoverableReadProvider>(), "same.wav"));
+	AudioAnalysisRequest view{.count = 1, .pixel_ms = 1, .spectrum = true};
+	auto *session = owner.Analysis();
+	session->Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(1));
+	auto const first = session->TryAcquire(0, 1).power[0];
+	ASSERT_TRUE(first);
+	EXPECT_GT(first[1], 0.f);
+	EXPECT_FALSE(owner.Open(nullptr, "other.wav"));
+	ASSERT_EQ(session, owner.Analysis());
+	EXPECT_EQ(first, session->TryAcquire(0, 1).power[0]);
+	ASSERT_EQ(1u, changes.size());
+	int16_t sample = 0;
+	owner.Get()->GetInt16MonoAudioChecked(&sample, 0, 1);
+	EXPECT_EQ(PatternMonoProvider::SampleAt(0), sample);
+	owner.Close();
+	ASSERT_TRUE(owner.Open(std::make_unique<RecoverableReadProvider>(0, true), "same.wav"));
+	EXPECT_EQ(2u, owner.Analysis()->Epoch());
+	owner.Analysis()->Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(2));
+	auto const second = owner.Analysis()->TryAcquire(0, 1).power[0];
+	ASSERT_TRUE(second);
+	EXPECT_EQ(0.f, second[1]);
+	owner.Close();
+	EXPECT_GT(first[1], 0.f);
+	EXPECT_EQ(4u, changes.size());
+}
+
+TEST(lagi_audio_display, session_switches_waiting_views_and_releases_only_the_final_short_block_at_eof) {
+	ProgressiveMonoProvider provider(33);
+	AnalysisEvents cancelled, events;
+	AudioAnalysisSession session(provider, 3);
+	session.Submit({.first = 32, .count = 1, .pixel_ms = 1}, cancelled.Callback());
+	session.Submit({.count = 33, .pixel_ms = 1}, events.Callback());
+	provider.Publish(32);
+	session.UpdateDecoded(3, 32);
+	ASSERT_TRUE(events.Wait(32));
+	EXPECT_EQ(AudioAnalysisStatus::WaitingForDecode, session.TryAcquire(32, 32).status);
+	provider.Publish(33);
+	session.UpdateDecoded(3, 33);
+	ASSERT_TRUE(events.Wait(33));
+	auto tail = session.TryAcquire(32, 32);
+	ASSERT_TRUE(tail.waveform);
+	EXPECT_EQ(PatternMonoProvider::SampleAt(32), tail.waveform->pcm16_summaries.front().peak_min + tail.waveform->pcm16_summaries.front().peak_max);
+	EXPECT_EQ(33u, session.Snapshot().frames_read);
+	EXPECT_EQ(0, cancelled.columns);
+	EXPECT_EQ(0, provider.unread_requests.load());
+}
+
+TEST(lagi_audio_display, session_reuses_the_latest_requested_center_after_a_rapid_return) {
+	ScopedTestDeadline deadline("returning to an in-flight analysis center");
+	BlockingSpectrumProvider provider;
+	AnalysisEvents initial, skipped, latest;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisRequest view{.count = 32, .pixel_ms = 0.25, .spectrum = true};
+	session.Submit(view, initial.Callback());
+	bool const entered = provider.WaitUntilEntered();
+	view.first = 1600;
+	session.Submit(view, skipped.Callback());
+	view.first = 0;
+	auto const serial = session.Submit(view, latest.Callback());
+	provider.Release();
+	ASSERT_TRUE(entered);
+	ASSERT_TRUE(latest.Wait(32));
+	EXPECT_EQ(serial, latest.serial);
+	EXPECT_EQ(0, initial.columns + skipped.columns);
+	// 32 columns from 0 through 372 in steps of 12 select six 64-frame hops.
+	EXPECT_EQ(6u, session.Snapshot().transforms);
+	auto const before = session.Snapshot().hits;
+	auto const block = session.TryAcquire(0, 32, false);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, block.status);
+	EXPECT_EQ(before, session.Snapshot().hits);
+	for (int x = 0; x < 32; ++x) {
+		ASSERT_TRUE(block.power[x]);
+		if (x) EXPECT_EQ(x * 12 / 64 == (x - 1) * 12 / 64, block.power[x] == block.power[x - 1]);
+	}
+}
+
+TEST(lagi_audio_display, session_rejects_unrepresentable_column_boundaries) {
+	RecoverableReadProvider provider;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisRequest view{.count = 32, .pixel_ms = std::numeric_limits<double>::max(), .spectrum = true};
+	EXPECT_THROW(session.Submit(view, {}), std::invalid_argument);
+	view.pixel_ms = std::numeric_limits<double>::denorm_min();
+	EXPECT_THROW(session.Submit(view, {}), std::invalid_argument);
+	view.pixel_ms = 1e20;
+	view.zoom_factor = 100;
+	EXPECT_THROW(session.Submit(view, {}), std::invalid_argument);
+	EXPECT_EQ(0, provider.fill_calls);
+}
+
+TEST(lagi_audio_display, session_matches_q0_at_fractional_hops_and_split_viewports) {
+	RecoverableReadProvider provider;
+	auto source = CreateInt16MonoAudioDisplaySource(&provider);
+	AudioSpectrumAnalysisCache reference;
+	reference.SetSource(source.get());
+	reference.SetResolution(9, 6);
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	constexpr double pixel_ms = 2000.0 / 275;
+	constexpr double step = pixel_ms * 48000 / 1000;
+	// Q0 truncated the legacy floating point product at column 11. The
+	// rational waveform boundary is 3840, a different 64-sample FFT hop.
+	ASSERT_EQ(3839, static_cast<int>(11 * step));
+	AudioAnalysisRequest view{.first = 7, .count = 48, .pixel_ms = pixel_ms, .spectrum = true, .zoom_factor = 275};
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(48));
+	auto check = [&](int first, int count) {
+		auto const columns = session.TryAcquire(first, count);
+		ASSERT_EQ(AudioAnalysisStatus::Ready, columns.status);
+		for (int x = 0; x < count; ++x) {
+			auto const hop = static_cast<size_t>((first + x) * step) / 64;
+			auto const expected = reference.Get(hop);
+			ASSERT_TRUE(expected);
+			ASSERT_TRUE(columns.power[x]);
+			EXPECT_TRUE(std::equal(expected.get(), expected.get() + 512, columns.power[x].get())) << first + x;
+		}
+	};
+	check(7, 25);
+	check(32, 23);
+	view.first = 11;
+	view.count = 32;
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(80));
+	check(11, 32);
+	EXPECT_EQ(48u, session.Snapshot().transforms);
+}
+
+TEST(lagi_audio_display, session_grid_is_exact_for_long_fractional_and_zero_width_columns) {
+	AudioColumnGrid grid{.numerator = 88200, .denominator = 125};
+	EXPECT_EQ(1411, grid.Boundary(2));
+	EXPECT_EQ(22579, grid.Boundary(32));
+	EXPECT_EQ(7056000000000LL, grid.Boundary(10000000000ULL));
+	EXPECT_FALSE(grid.Boundary(std::numeric_limits<uint64_t>::max()));
+	EXPECT_EQ(0, (AudioColumnGrid{1, 2}).Boundary(1));
+	EXPECT_FALSE((AudioColumnGrid{1, 0}).Boundary(0));
+}
+
+TEST(lagi_audio_display, session_reports_failed_reads_and_retries_only_on_demand) {
+	RecoverableReadProvider provider(2);
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisRequest view{.count = 1, .pixel_ms = 20, .spectrum = true};
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(1));
+	auto failed = session.TryAcquire(0, 1);
+	ASSERT_EQ(AudioAnalysisStatus::Failed, failed.status);
+	ASSERT_TRUE(failed.error);
+	EXPECT_THROW(std::rethrow_exception(failed.error), agi::AudioDecodeError);
+	EXPECT_EQ(2, provider.fill_calls.load());
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(2));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(0, 1).status);
+	EXPECT_EQ(3, provider.fill_calls.load());
 }
 
 TEST(lagi_audio_display, spectrum_analysis_cache_reuses_hot_block) {

@@ -188,21 +188,29 @@ void AudioSpectrumAnalysisCache::SetResolution(size_t new_derivation_size, size_
 	RecreateCache();
 }
 
-std::optional<size_t> AudioSpectrumAnalysisCache::BlockForColumn(uint64_t column) const {
+std::optional<AudioSpectrumWindows> AudioSpectrumAnalysisCache::WindowsForColumn(uint64_t column, double samples_per_column) const {
 	if (!source || !block_count)
 		return {};
-	auto const range = GetAudioColumnSamples(column, 1, samples_per_pixel, source->GetNumSamples());
+	auto const range = GetAudioColumnSamples(column, 1, samples_per_column, source->GetNumSamples());
 	if (!range || range->begin >= source->GetNumSamples())
 		return {};
-	auto index = IsOverview() ? column : static_cast<uint64_t>(range->begin) >> derivation_dist;
-	// With a hop of half a window, a final partial column can straddle
-	// a hop. There is no following column to cover its last samples.
-	if (!IsOverview() && range->end == source->GetNumSamples()
+	auto index = static_cast<size_t>(range->begin >> derivation_dist);
+	if (samples_per_column > HopSampleCount()) {
+		auto const last = static_cast<size_t>((range->end - 1) >> derivation_dist);
+		return AudioSpectrumWindows{.first = index, .last = last, .stride = BinCount() / HopSampleCount()};
+	}
+	// There is no following column to cover the last samples at a partial hop.
+	if (range->end == source->GetNumSamples()
 		&& range->end - static_cast<int64_t>(index * HopSampleCount()) > static_cast<int64_t>(BinCount()))
-		index = static_cast<uint64_t>(range->end - 1) >> derivation_dist;
-	if (index >= block_count)
-		return {};
-	return static_cast<size_t>(index);
+		index = static_cast<size_t>((range->end - 1) >> derivation_dist);
+	return AudioSpectrumWindows{.first = index, .last = index, .stride = 1};
+}
+
+std::optional<size_t> AudioSpectrumAnalysisCache::BlockForColumn(uint64_t column) const {
+	if (IsOverview())
+		return column < block_count ? std::optional<size_t>(static_cast<size_t>(column)) : std::nullopt;
+	auto const windows = WindowsForColumn(column, samples_per_pixel);
+	return windows ? std::optional<size_t>(windows->first) : std::nullopt;
 }
 
 void AudioSpectrumAnalysisCache::Age(size_t max_size) {
@@ -225,43 +233,52 @@ bool AudioSpectrumAnalysisCache::IsReady() const {
 std::pair<size_t, size_t> AudioSpectrumAnalysisCache::FrameRange(size_t block_index) const {
 	if (!IsOverview())
 		return {block_index, block_index};
-	auto const range = GetAudioColumnSamples(block_index, 1, samples_per_pixel, source->GetNumSamples());
-	if (!range || range->begin >= range->end)
+	auto const windows = WindowsForColumn(block_index, samples_per_pixel);
+	if (!windows)
 		throw std::out_of_range("Invalid spectrum column");
-	return {static_cast<size_t>(range->begin >> derivation_dist), static_cast<size_t>((range->end - 1) >> derivation_dist)};
+	return {windows->first, windows->last};
 }
 
-AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(size_t block_index, uint64_t generation) {
+bool AudioSpectrumOverview::Reduce(AudioSpectrumWindows windows, size_t bins, float *output,
+	std::function<bool(size_t, float *)> const& load) {
+	if (!load(windows.first, output)) return false;
+	if (windows.first == windows.last) return true;
+	peak_power.assign(output, output + bins);
+	frame_power.resize(bins);
+	size_t frames = 1;
+	// Include the last hop even in a short, partially filled EOF column.
+	for (size_t frame = windows.first; frame < windows.last;) {
+		frame += std::min(windows.stride, windows.last - frame);
+		if (!load(frame, frame_power.data())) return false;
+		++frames;
+		for (size_t bin = 0; bin < bins; ++bin) {
+			output[bin] += frame_power[bin];
+			peak_power[bin] = std::max(peak_power[bin], frame_power[bin]);
+		}
+	}
+	// Keep the existing overview's 3 dB transient floor above the mean.
+	float const scale = 1.f / static_cast<float>(frames);
+	for (size_t bin = 0; bin < bins; ++bin)
+		output[bin] = std::max(output[bin] * scale, peak_power[bin] * 0.5f);
+	return true;
+}
+
+AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(size_t block_index, uint64_t generation, size_t *samples_read) {
 	auto const [first, last] = FrameRange(block_index);
 	auto const bins = BinCount();
 	auto block = std::make_shared_for_overwrite<float[]>(bins);
-	LoadWindow(first);
-	TransformPower(block.get());
-	if (last != first) {
-		// Use the configured FFT grid, with at least 50% window overlap. Always
-		// include the last hop, even in a short, partially filled EOF column.
-		auto const stride = bins / HopSampleCount();
-		peak_power.assign(block.get(), block.get() + bins);
-		frame_power.resize(bins);
-		size_t frames = 1;
-		for (size_t frame = first; frame < last;) {
-			if (generation && !IsCurrentPrefetchGeneration(generation))
-				return {};
-			frame += std::min(stride, last - frame);
-			LoadWindow(frame);
-			TransformPower(frame_power.data());
-			++frames;
-			for (size_t bin = 0; bin < bins; ++bin) {
-				block[bin] += frame_power[bin];
-				peak_power[bin] = std::max(peak_power[bin], frame_power[bin]);
-			}
-		}
-		// Limit transient loss to 3 dB without raising steady noise as much
-		// as a pure max hold. Both reductions operate on linear power.
-		float const scale = 1.f / static_cast<float>(frames);
-		for (size_t bin = 0; bin < bins; ++bin)
-			block[bin] = std::max(block[bin] * scale, peak_power[bin] * 0.5f);
+	if (first == last) {
+		auto const loaded = LoadWindow(first);
+		if (samples_read) *samples_read = loaded;
+		TransformPower(block.get());
 	}
+	else if (!overview.Reduce({.first = first, .last = last, .stride = bins / HopSampleCount()}, bins, block.get(), [&](size_t frame, float *power) {
+		if (generation && !IsCurrentPrefetchGeneration(generation)) return false;
+		LoadWindow(frame);
+		TransformPower(power);
+		return true;
+	}))
+		return {};
 	if (!std::all_of(block.get(), block.get() + bins, [](float power) { return power >= 0.f && std::isfinite(power); })) {
 		rolling_window_valid = false;
 		throw agi::AudioDecodeError("Invalid spectrum power");
@@ -269,15 +286,22 @@ AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(
 	return block;
 }
 
-void AudioSpectrumAnalysisCache::LoadWindow(size_t block_index) {
+AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::ComputeFrame(size_t center, size_t& samples_read) {
+	if (derivation_dist || IsOverview() || center >= block_count)
+		throw std::out_of_range("Invalid absolute FFT center");
+	return BuildBlock(center, 0, &samples_read);
+}
+
+size_t AudioSpectrumAnalysisCache::LoadWindow(size_t block_index) {
 	const int channels = std::max(1, source->GetChannels());
 	const size_t sample_count = WindowSampleCount();
-	const size_t hop_samples = HopSampleCount();
+	const size_t hop_samples = block_index > rolling_window_block_index
+		? (block_index - rolling_window_block_index) * HopSampleCount() : 0;
 
 	int64_t first_sample = (static_cast<int64_t>(block_index) << derivation_dist) - (static_cast<int64_t>(1) << derivation_size);
 	bool reused_window = rolling_window_valid
-		&& block_index == rolling_window_block_index + 1
-		&& hop_samples <= sample_count
+		&& hop_samples > 0 && hop_samples < sample_count
+		&& (derivation_dist == 0 || block_index == rolling_window_block_index + 1)
 		&& mono_scratch.size() == sample_count;
 	// Moving the overlap or reading the tail can fail. Only a complete read
 	// below makes this scratch window reusable by another block.
@@ -306,6 +330,7 @@ void AudioSpectrumAnalysisCache::LoadWindow(size_t block_index) {
 
 	rolling_window_valid = true;
 	rolling_window_block_index = block_index;
+	return reused_window ? hop_samples : sample_count;
 }
 
 void AudioSpectrumAnalysisCache::TransformPower(float *block) {

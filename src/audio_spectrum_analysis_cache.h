@@ -51,6 +51,21 @@ enum class SpectrumCacheFormat {
 	HalfFloat,
 };
 
+/// A window range on the existing overlapping overview grid. Aggregation of
+/// simultaneous channels must finish before the time reduction for a column.
+struct AudioSpectrumWindows {
+	size_t first, last, stride;
+};
+
+class AudioSpectrumOverview {
+	std::vector<float> frame_power;
+	std::vector<float> peak_power;
+
+public:
+	bool Reduce(AudioSpectrumWindows windows, size_t bins, float *output,
+		std::function<bool(size_t, float *)> const& load);
+};
+
 class AudioSpectrumAnalysisCache {
 public:
 	/// Squared magnitudes of the unnormalized forward DFT, from DC up to but excluding Nyquist.
@@ -109,8 +124,7 @@ private:
 	float *pffft_work = nullptr;
 #endif
 	std::vector<float> fft_scratch;
-	std::vector<float> frame_power;
-	std::vector<float> peak_power;
+	AudioSpectrumOverview overview;
 
 	uint64_t metrics_generation = 0;
 	uint64_t metrics_cache_hits = 0;
@@ -147,8 +161,8 @@ private:
 	void DestroyFftResources();
 	void TransformPower(float *block);
 	std::pair<size_t, size_t> FrameRange(size_t block_index) const;
-	void LoadWindow(size_t block_index);
-	MutableBlock BuildBlock(size_t block_index, uint64_t generation = 0);
+	size_t LoadWindow(size_t block_index);
+	MutableBlock BuildBlock(size_t block_index, uint64_t generation = 0, size_t *samples_read = nullptr);
 	void ProcessPrefetch(size_t first_block, size_t last_block, uint64_t generation);
 	bool IsCurrentPrefetchGeneration(uint64_t generation) const;
 	void NotifyReady(std::optional<VisibleRange> const& visible) const;
@@ -168,9 +182,12 @@ public:
 	void SetResolution(size_t new_derivation_size, size_t new_derivation_dist, double new_pixel_ms = 0.0);
 	bool IsOverview() const { return samples_per_pixel > HopSampleCount(); }
 	std::optional<size_t> BlockForColumn(uint64_t column) const;
+	std::optional<AudioSpectrumWindows> WindowsForColumn(uint64_t column, double samples_per_column) const;
 	void Age(size_t max_size);
 	bool IsReady() const;
 	BlockHandle Get(size_t block_index, bool build_if_missing = true);
+	/// Worker-only transform at an absolute center. The session owns admission and eviction.
+	BlockHandle ComputeFrame(size_t center, size_t& samples_read);
 	BlockHandle GetIfReady(size_t block_index);
 	bool AreBlocksReady(size_t first_block, size_t last_block);
 	void Prefetch(size_t first_block, size_t last_block, std::optional<VisibleRange> visible = {});

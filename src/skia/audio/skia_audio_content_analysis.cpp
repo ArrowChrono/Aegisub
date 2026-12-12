@@ -105,7 +105,7 @@ struct ContentAnalyzer::Impl {
 			return;
 		}
 
-		if (spectrum_channel_mode != request.channel_mode
+		if (spectrum_channel_mode == SpectrumChannelMode::MixedMono
 			|| spectrum_derivation_size != request.derivation_size
 			|| spectrum_derivation_distance != request.derivation_distance
 			|| per_channel_caches.size() != static_cast<std::size_t>(source.GetChannels())) {
@@ -122,8 +122,9 @@ struct ContentAnalyzer::Impl {
 				per_channel_caches.push_back(std::move(cache));
 			}
 		}
+		// Cache individual hops, independently of the channel reduction and zoom.
 		for (auto const& cache : per_channel_caches)
-			cache->SetResolution(request.derivation_size, request.derivation_distance, request.milliseconds_per_pixel);
+			cache->SetResolution(request.derivation_size, request.derivation_distance);
 		ApplySpectrumCacheBudget();
 	}
 };
@@ -262,11 +263,10 @@ ContentBuildResult ContentAnalyzer::BuildSpectrum(
 	tile->spectrum_power.resize(static_cast<std::size_t>(request.key.column_count) * bin_count);
 	std::size_t previous_block = std::numeric_limits<std::size_t>::max();
 	AudioSpectrumAnalysisCache::BlockHandle previous_power;
-	std::vector<float> merged_power;
+	AudioSpectrumOverview overview;
 	std::vector<const float *> channel_power_inputs;
 	std::vector<AudioSpectrumAnalysisCache::BlockHandle> channel_power_blocks;
 	if (!cache) {
-		merged_power.resize(bin_count);
 		channel_power_inputs.resize(impl->per_channel_caches.size());
 		channel_power_blocks.resize(impl->per_channel_caches.size());
 	}
@@ -274,33 +274,35 @@ ContentBuildResult ContentAnalyzer::BuildSpectrum(
 		if (!Current(request.key.generation, is_current))
 			return { ContentBuildStatus::Cancelled, {} };
 		auto const absolute = request.key.tile_index * request.key.column_count + column;
-		auto const block = (cache ? cache : impl->per_channel_caches.front().get())->BlockForColumn(absolute);
-		if (!block)
-			break; // Remaining columns are already zero-filled beyond EOF.
-		auto const block_index = *block;
-		if (block_index != previous_block) {
-			if (cache) {
-				previous_power = cache->Get(block_index);
-			}
-			else {
+		if (!cache) {
+			auto const windows = impl->per_channel_caches.front()->WindowsForColumn(absolute, samples_per_pixel);
+			if (!windows) break;
+			auto *destination = tile->spectrum_power.data() + static_cast<std::size_t>(column) * bin_count;
+			auto const complete = overview.Reduce(*windows, bin_count, destination, [&](size_t hop, float *power) {
+				if (!Current(request.key.generation, is_current)) return false;
 				for (std::size_t channel = 0; channel < impl->per_channel_caches.size(); ++channel) {
-					channel_power_blocks[channel] = impl->per_channel_caches[channel]->Get(block_index);
-					if (!channel_power_blocks[channel])
-						return {};
+					channel_power_blocks[channel] = impl->per_channel_caches[channel]->Get(hop);
+					if (!channel_power_blocks[channel]) return false;
 					channel_power_inputs[channel] = channel_power_blocks[channel].get();
 				}
 				if (request.channel_mode == SpectrumChannelMode::PerBinMaxPower)
-					MergeSpectrumPowerBinsMax(channel_power_inputs, bin_count, merged_power.data());
+					MergeSpectrumPowerBinsMax(channel_power_inputs, bin_count, power);
 				else
-					MergeSpectrumPowerBinsAverage(channel_power_inputs, bin_count, merged_power.data());
-			}
-			previous_block = block_index;
+					MergeSpectrumPowerBinsAverage(channel_power_inputs, bin_count, power);
+				return true;
+			});
+			if (!complete)
+				return {.status = Current(request.key.generation, is_current) ? ContentBuildStatus::InvalidRequest : ContentBuildStatus::Cancelled, .tile = {}};
+			continue;
 		}
-		if (cache && !previous_power)
-			return {};
-		if (!cache && merged_power.empty())
-			return {};
-		auto const *power = cache ? previous_power.get() : merged_power.data();
+		auto const block = cache->BlockForColumn(absolute);
+		if (!block) break; // Remaining columns are already zero-filled beyond EOF.
+		if (*block != previous_block) {
+			previous_power = cache->Get(*block);
+			if (!previous_power) return {};
+			previous_block = *block;
+		}
+		auto const *power = previous_power.get();
 		std::copy(power, power + bin_count,
 			tile->spectrum_power.begin() + static_cast<std::size_t>(column) * bin_count);
 	}

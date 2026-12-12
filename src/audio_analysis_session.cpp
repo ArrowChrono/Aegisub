@@ -1,9 +1,22 @@
 #include "audio_analysis_session.h"
 
+#include "audio_latest_range_scheduler.h"
+#include "audio_spectrum_analysis_cache.h"
+#include "audio_waveform_summary_cache.h"
+
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/scope_exit.h>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <list>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -19,7 +32,11 @@ bool AudioSourceSession::Open(std::unique_ptr<agi::AudioProvider> candidate, agi
 	{
 		// The old player's and displays' borrowed pointers remain valid until all
 		// listeners have synchronously stopped reading and switched providers.
+		auto next = std::make_unique<AudioAnalysisSession>(*candidate, epoch + 1);
+		if (analysis)
+			analysis->Stop();
 		auto previous = std::exchange(provider, std::move(candidate));
+		auto previous_analysis = std::exchange(analysis, std::move(next));
 		++epoch;
 		notifying = true;
 		auto finish = agi::make_scope_exit([this] { notifying = false; });
@@ -38,8 +55,549 @@ void AudioSourceSession::Close() {
 		close_requested = true;
 		return;
 	}
+	analysis->Stop();
 	auto previous = std::move(provider);
+	auto previous_analysis = std::move(analysis);
 	notifying = true;
 	auto finish = agi::make_scope_exit([this] { notifying = false; });
 	changed(nullptr, {});
+}
+
+namespace {
+constexpr int width = AudioAnalysisBlock::width;
+static_assert(width == AudioWaveformSummaryBlock::width);
+
+struct Key {
+	int64_t position;
+	unsigned size;
+	AudioSpectrumInputFormat format;
+	int channel;
+	double pixel_ms = 0;
+	int zoom = 0;
+	auto operator<=>(Key const&) const = default;
+};
+
+// A frame can outlive both its LRU node and the entire source. A lease owns
+// only the payload and this counter, never the worker, a provider or a window.
+struct Storage {
+	std::atomic<size_t> allocated{0};
+	std::atomic<uint64_t> change{0};
+	void Wake() {
+		++change;
+		change.notify_all();
+	}
+};
+
+struct Frame {
+	std::shared_ptr<Storage> storage;
+	size_t bytes;
+	AudioSpectrumAnalysisCache::BlockHandle power;
+	AudioWaveformSummaryCache::BlockHandle waveform;
+	Frame(std::shared_ptr<Storage> storage, size_t bytes) : storage(std::move(storage)), bytes(bytes) {
+		this->storage->allocated += bytes;
+	}
+	~Frame() {
+		storage->allocated -= bytes;
+		storage->Wake();
+	}
+};
+using Handle = std::shared_ptr<Frame const>;
+struct Entry {
+	Handle frame;
+	std::list<Key>::iterator position;
+	bool prefetched;
+	uint64_t batch = 0;
+};
+constexpr size_t index_cost = sizeof(std::pair<Key const, Entry>) + sizeof(Key) + 6 * sizeof(void *);
+
+struct Layout {
+	AudioAnalysisRequest view;
+	int rate;
+	int64_t samples;
+	int channels;
+	int end;
+	[[nodiscard]] AudioColumnGrid Grid() const {
+		return {.numerator = 2ULL * rate, .denominator = static_cast<uint32_t>(view.zoom_factor)};
+	}
+	[[nodiscard]] int64_t Boundary(int column) const {
+		if (view.zoom_factor) {
+			auto const boundary = Grid().Boundary(column);
+			if (!boundary) throw std::overflow_error("Audio column overflow");
+			return std::min(samples, *boundary);
+		}
+		auto const range = GetAudioColumnSamples(column, 0, view.pixel_ms * rate / 1000.0, samples);
+		if (!range) throw std::overflow_error("Audio column overflow");
+		return range->begin;
+	}
+	[[nodiscard]] Key For(int column) const {
+		if (!view.spectrum)
+			return {.position = column / width, .size = 0, .format = AudioSpectrumInputFormat::Int16Mono, .channel = -1, .pixel_ms = view.pixel_ms, .zoom = view.zoom_factor};
+		// Q0 uses the legacy left-edge operation order, including floating-point rounding.
+		auto const start = static_cast<int64_t>(column * (view.pixel_ms * rate / 1000.0));
+		auto const center = (start >> view.distance) << view.distance;
+		return {.position = center, .size = view.size, .format = view.format, .channel = -1 - static_cast<int>(view.mix)};
+	}
+	[[nodiscard]] bool Needs(Key const& key) const {
+		int lo = view.first;
+		int hi = std::min(end, view.first + view.count);
+		while (lo < hi) {
+			auto const mid = lo + (hi - lo) / 2;
+			if (For(mid).position < key.position)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+		if (lo >= end || lo >= view.first + view.count) return false;
+		auto wanted = For(lo);
+		if (wanted.channel < -1 && key.channel >= 0) wanted.channel = key.channel;
+		return wanted == key;
+	}
+	[[nodiscard]] int64_t Required(int first, int count) const {
+		if (!view.spectrum)
+			return Boundary(first - first % width + width);
+		auto const center = For(first + count - 1).position;
+		return center + std::min<int64_t>(samples - center, int64_t{1} << view.size);
+	}
+	[[nodiscard]] size_t PayloadBytes() const {
+		return sizeof(Frame) + (view.spectrum ? (sizeof(float) << view.size) : sizeof(AudioWaveformSummaryBlock));
+	}
+};
+}
+
+struct AudioAnalysisSession::Impl {
+	agi::AudioProvider& provider;
+	uint64_t epoch;
+	std::mutex mutex;
+	uint64_t serial = 0;
+	int64_t decoded;
+	std::optional<Layout> current;
+	int cursor = 0;
+	uint64_t batch = 1;
+	int awaiting_presentation = -1;
+	bool stream_bitmaps = false;
+	int64_t waiting_for = 0;
+	bool stopped = false;
+	Ready ready;
+	AudioAnalysisMetrics stats;
+	struct Failure {
+		std::exception_ptr error;
+		bool delivered = false;
+	};
+	std::map<int, Failure> errors;
+	std::chrono::steady_clock::time_point queued_at;
+	std::shared_ptr<Storage> storage = std::make_shared<Storage>();
+	std::list<Key> lru;
+	std::map<Key, Entry> entries;
+	// All transforms and scratch are worker-confined. The session is the only cache owner.
+	std::unique_ptr<AudioDisplaySource> source;
+	std::vector<std::unique_ptr<AudioDisplaySource>> channels;
+	std::vector<std::unique_ptr<AudioSpectrumAnalysisCache>> fft;
+	std::unique_ptr<AudioWaveformSummaryCache> waveform;
+	std::optional<AudioAnalysisRequest> active;
+	std::unique_ptr<AudioLatestRangeScheduler> worker;
+
+	Impl(agi::AudioProvider& provider, uint64_t epoch) : provider(provider), epoch(epoch), decoded(provider.GetDecodedSamples()) {}
+
+	void ScheduleLocked() {
+		queued_at = std::chrono::steady_clock::now();
+		worker->Request(serial, serial);
+	}
+
+	void BudgetLocked() {
+		size_t minimum = 0;
+		size_t viewport = 0;
+		if (current) {
+			auto const& spec = current->view;
+			auto const count = spec.mix == AudioSpectrumMonoMixMode::MonoAverage ? 1 : current->channels;
+			// One complete bitmap plus one channel reduction must always be possible.
+			auto const slot = current->PayloadBytes() + index_cost;
+			minimum = (spec.spectrum ? width + count : 1) * slot;
+			auto const columns = static_cast<size_t>(spec.count);
+			viewport = slot * (spec.spectrum ? columns * (count + (count > 1)) : (columns + width - 1) / width);
+		}
+		stats.effective_budget = std::max(stats.budget, minimum + stats.scratch_bytes);
+		stream_bitmaps = viewport > stats.effective_budget - stats.scratch_bytes;
+	}
+	[[nodiscard]] size_t UsedLocked() const { return storage->allocated.load() + entries.size() * index_cost + stats.scratch_bytes; }
+	void TrimLocked(size_t reserve) {
+		while (!lru.empty() && UsedLocked() + reserve > stats.effective_budget) {
+			// Under pressure the channel inputs are expendable once reduced, but
+			// evicting an earlier output column would publish an incomplete bitmap.
+			auto victim = lru.rbegin();
+			while (victim != lru.rend() && entries.at(*victim).batch == batch) ++victim;
+			if (victim == lru.rend()) break;
+			auto it = entries.find(*victim);
+			stats.resident_bytes -= it->second.frame->bytes;
+			stats.unused_prefetch += it->second.prefetched;
+			++stats.evictions;
+			lru.erase(it->second.position);
+			entries.erase(it);
+		}
+	}
+	void TouchLocked(Entry& entry) {
+		++stats.hits;
+		stats.consumed_prefetch += std::exchange(entry.prefetched, false);
+		lru.splice(lru.begin(), lru, entry.position);
+	}
+	bool Cancelled(uint64_t id) {
+		std::scoped_lock lock(mutex);
+		return id != serial;
+	}
+	void Configure(Layout const& plan) {
+		auto const& v = plan.view;
+		bool const mixed = v.mix == AudioSpectrumMonoMixMode::MonoAverage;
+		if (!active || active->spectrum != v.spectrum || active->format != v.format || active->size != v.size || (active->mix == AudioSpectrumMonoMixMode::MonoAverage) != mixed) {
+			active.reset();
+			fft.clear();
+			channels.clear();
+			waveform.reset();
+			source = v.format == AudioSpectrumInputFormat::Float32 ? CreateAudioDisplaySource(&provider) : CreateInt16MonoAudioDisplaySource(&provider);
+			if (v.spectrum) {
+				for (int i = 0; i < (mixed ? 1 : plan.channels); ++i) {
+					if (!mixed) channels.push_back(CreateSingleChannelAudioDisplaySource(source.get(), i));
+					auto transform = std::make_unique<AudioSpectrumAnalysisCache>();
+					transform->SetSource(mixed ? source.get() : channels.back().get());
+					transform->SetResolution(v.size, 0);
+					fft.push_back(std::move(transform));
+				}
+			}
+			else {
+				waveform = std::make_unique<AudioWaveformSummaryCache>();
+				waveform->SetSource(source.get());
+			}
+			active = v;
+		}
+		if (waveform) waveform->SetMillisecondsPerPixel(v.pixel_ms);
+	}
+
+	Handle Build(Layout const& plan, Key key, uint64_t id, bool prefetch) {
+		std::unique_lock lock(mutex);
+		if (id != serial) return {};
+		if (auto it = entries.find(key); it != entries.end()) {
+			if (!prefetch) {
+				TouchLocked(it->second);
+				if (key.channel < 0) it->second.batch = batch;
+			}
+			return it->second.frame;
+		}
+		std::vector<Handle> inputs;
+		if (key.channel < -1) {
+			lock.unlock();
+			inputs.reserve(plan.channels);
+			for (int ch = 0; ch < plan.channels; ++ch) {
+				auto input = key;
+				input.channel = ch;
+				auto frame = Build(plan, input, id, prefetch);
+				if (!frame) return {};
+				inputs.push_back(std::move(frame));
+			}
+			lock.lock();
+		}
+		auto const bytes = plan.PayloadBytes();
+		while (id == serial) {
+			auto const ticket = storage->change.load();
+			if (prefetch && UsedLocked() + bytes + index_cost > stats.effective_budget) return {};
+			TrimLocked(bytes + index_cost);
+			if (UsedLocked() + bytes + index_cost <= stats.effective_budget) break;
+			// Only borrowed arrays remain. Wait without blocking the UI or a source change.
+			lock.unlock();
+			storage->change.wait(ticket);
+			lock.lock();
+		}
+		if (id != serial) return {};
+		auto frame = std::make_shared<Frame>(storage, bytes);
+		stats.inflight_bytes = bytes;
+		stats.peak_bytes = std::max(stats.peak_bytes, UsedLocked() + index_cost);
+		lock.unlock();
+		size_t reads = 0, samples = 0;
+		if (!plan.view.spectrum) {
+			auto const grid = plan.Grid();
+			frame->waveform = waveform->ComputeBlock(static_cast<size_t>(key.position), plan.view.zoom_factor ? &grid : nullptr, [this, id] { return Cancelled(id); }, reads);
+			auto const first = static_cast<int>(key.position) * width;
+			samples = plan.Boundary(first + width) - plan.Boundary(first);
+		}
+		else if (inputs.empty()) {
+			frame->power = fft.at(std::max(0, key.channel))->ComputeFrame(static_cast<size_t>(key.position), samples);
+			reads = 1;
+		}
+		else {
+			auto const bins = size_t{1} << key.size;
+			auto combined = std::make_shared_for_overwrite<float[]>(bins);
+			std::vector<float const *> data;
+			data.reserve(inputs.size());
+			for (auto const& input : inputs) data.push_back(input->power.get());
+			if (plan.view.mix == AudioSpectrumMonoMixMode::PerBinMaxPower)
+				MergeSpectrumPowerBinsMax(data, bins, combined.get());
+			else
+				MergeSpectrumPowerBinsAverage(data, bins, combined.get());
+			if (!std::all_of(combined.get(), combined.get() + bins, [](float p) { return p >= 0 && std::isfinite(p); }))
+				throw agi::AudioDecodeError("Invalid combined spectrum power");
+			frame->power = std::move(combined);
+		}
+		lock.lock();
+		stats.inflight_bytes = 0;
+		stats.reads += reads;
+		stats.frames_read += samples;
+		if (plan.view.spectrum && inputs.empty()) {
+			++stats.transforms;
+			stats.prefetch_transforms += prefetch;
+		}
+		// A viewport can change during a read. Transfer only an exact key still
+		// required by the new viewport. Its own pass will deliver the notification.
+		if (id != serial && (!current || !current->Needs(key) || !key.size)) {
+			++stats.cancellations;
+			return {};
+		}
+		if (!frame->waveform && !frame->power) throw agi::AudioDecodeError("Audio analysis returned no data");
+		lru.push_front(key);
+		auto rollback = agi::make_scope_exit([this] { lru.pop_front(); });
+		if (!entries.emplace(key, Entry{.frame = frame, .position = lru.begin(), .prefetched = prefetch, .batch = !prefetch && id == serial && key.channel < 0 ? batch : 0}).second)
+			throw std::logic_error("Duplicate analysis frame");
+		rollback.release();
+		stats.resident_bytes += bytes;
+		stats.prefetched += prefetch;
+		return frame;
+	}
+
+	void Run(uint64_t id) {
+		std::unique_lock lock(mutex);
+		if (!current || serial != id || awaiting_presentation >= 0) return;
+		stats.queued_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - queued_at).count();
+		++stats.dispatches;
+		auto const plan = *current;
+		auto const& v = plan.view;
+		auto const end = std::min(v.first + v.count, plan.end);
+		int first = cursor;
+		int neighbor = 0;
+		while (serial == id) {
+			bool const prefetch = cursor >= end;
+			int limit = end;
+			if (prefetch) {
+				if (!v.prefetch || !errors.empty() || v.first >= end || neighbor == 2) return;
+				// Visit at most one adjacent bitmap on either side, leading edge first.
+				bool const left = neighbor == 0 ? v.direction < 0 : v.direction >= 0;
+				++neighbor;
+				first = left ? std::max(0, v.first - width) : end;
+				limit = left ? v.first : plan.end;
+				if (first >= limit) continue;
+				++stats.prefetch_requests;
+			}
+			int const count = std::min(width - first % width, limit - first);
+			auto const required = plan.Required(first, count);
+			if (decoded < required) {
+				waiting_for = required;
+				++stats.waiting;
+				if (prefetch) continue;
+				return;
+			}
+			if (!prefetch) waiting_for = 0;
+			lock.unlock();
+			std::exception_ptr failure;
+			try {
+				Configure(plan);
+				for (int col = first; col < first + count; ++col) {
+					if (!Build(plan, plan.For(col), id, prefetch)) return;
+					if (!v.spectrum) break;
+				}
+			}
+			catch (...) {
+				failure = std::current_exception();
+			}
+			lock.lock();
+			stats.inflight_bytes = 0;
+			if (id != serial) return;
+			if (failure) {
+				++stats.failures;
+				if (!prefetch) errors[first / width] = {.error = failure};
+			}
+			// A paint may have requested an earlier missing block while this read
+			// ran. The queued pass owns that cursor and will reuse our frames.
+			if (prefetch) {
+				if (cursor < end) return;
+				continue;
+			}
+			if (cursor != first) return;
+			cursor = first + count;
+			bool const yield = stream_bitmaps && ready && !failure && cursor < end;
+			if (yield)
+				awaiting_presentation = first;
+			else
+				++batch;
+			auto notify = ready;
+			lock.unlock();
+			if (notify) notify(id, first, count);
+			if (yield) return;
+			lock.lock();
+			first += count;
+		}
+	}
+};
+
+AudioAnalysisSession::AudioAnalysisSession(agi::AudioProvider& provider, uint64_t epoch) : impl(std::make_unique<Impl>(provider, epoch)) {}
+AudioAnalysisSession::~AudioAnalysisSession() { Stop(); }
+uint64_t AudioAnalysisSession::Epoch() const { return impl->epoch; }
+
+uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready) {
+	auto& s = *impl;
+	std::scoped_lock lock(s.mutex);
+	if (s.stopped) throw std::logic_error("Audio source already stopped");
+	int const rate = s.provider.GetSampleRate();
+	auto const samples = s.provider.GetNumSamples();
+	if (rate <= 0 || samples < 0 || view.first < 0 || view.count <= 0 || view.first > std::numeric_limits<int>::max() - width - view.count || !(view.pixel_ms > 0) || !std::isfinite(view.pixel_ms) || view.zoom_factor < 0 || view.size < 4 || view.size > 11 || view.distance > view.size)
+		throw std::invalid_argument("Invalid audio analysis geometry");
+	if (view.zoom_factor && view.pixel_ms != 2000.0 / view.zoom_factor)
+		throw std::invalid_argument("Inconsistent audio column width and zoom factor");
+	if (!view.spectrum) view.format = AudioSpectrumInputFormat::Int16Mono;
+	auto const input = ResolveSpectrumInput(s.provider.GetChannels(), view.format, view.mix);
+	if (input.channels <= 0) throw std::invalid_argument("Invalid audio channel count");
+	view.mix = input.mix_mode;
+	if (s.current && s.current->view == view && s.errors.empty()) {
+		s.ready = std::move(ready);
+		++s.stats.coalesced;
+		return s.serial;
+	}
+	auto const end = static_cast<int>(std::min<size_t>(std::numeric_limits<int>::max() - width,
+													   GetAudioDisplayBlockCount(samples, rate, view.pixel_ms, 1)));
+	if (!end && samples) throw std::invalid_argument("Unrepresentable audio column width");
+	Layout plan{.view = view, .rate = rate, .samples = samples, .channels = input.channels, .end = end};
+	// Validate the final boundary before the worker can observe this view.
+	if (end > 0) static_cast<void>(plan.Boundary(end));
+	s.ready = std::move(ready);
+	s.stats.prefetch_enabled = view.prefetch;
+	s.current = plan;
+	++s.batch;
+	s.awaiting_presentation = -1;
+	s.cursor = view.first;
+	s.waiting_for = 0;
+	s.errors.clear();
+	++s.serial;
+	// Reserve the upper bound of the active read, transform and conversion buffers.
+	auto const channels = static_cast<size_t>(input.channels);
+	s.stats.scratch_bytes = view.spectrum ? (size_t{2} << view.size) * (sizeof(float) * (6 * channels + 1) + channels * sizeof(double)) : 32768 * sizeof(int16_t);
+	s.BudgetLocked();
+	s.TrimLocked(0);
+	s.storage->Wake();
+	if (!s.worker) {
+		s.worker = std::make_unique<AudioLatestRangeScheduler>([&s](size_t id, size_t, uint64_t) { s.Run(id); });
+	}
+	s.ScheduleLocked();
+	return s.serial;
+}
+
+void AudioAnalysisSession::UpdateDecoded(uint64_t epoch, int64_t frames) {
+	auto& s = *impl;
+	std::scoped_lock lock(s.mutex);
+	if (epoch != s.epoch || s.stopped || frames == s.decoded) return;
+	if (frames < s.decoded || frames > s.provider.GetNumSamples()) throw std::logic_error("Invalid decoded audio prefix");
+	s.decoded = frames;
+	if (s.current && s.waiting_for && frames >= s.waiting_for) {
+		s.waiting_for = 0;
+		s.ScheduleLocked();
+	}
+}
+
+void AudioAnalysisSession::SetBudget(size_t bytes) {
+	std::scoped_lock lock(impl->mutex);
+	impl->stats.budget = bytes;
+	impl->BudgetLocked();
+	impl->TrimLocked(0);
+	impl->storage->Wake();
+}
+
+bool AudioAnalysisSession::NeedsPresentation(uint64_t serial, int first) const {
+	std::scoped_lock lock(impl->mutex);
+	return serial == impl->serial && first == impl->awaiting_presentation;
+}
+
+void AudioAnalysisSession::Presented(uint64_t serial, int first) {
+	auto& s = *impl;
+	std::scoped_lock lock(s.mutex);
+	if (serial != s.serial || first != s.awaiting_presentation || first < 0) return;
+	++s.batch;
+	s.awaiting_presentation = -1;
+	s.ScheduleLocked();
+}
+
+void AudioAnalysisSession::Detach() {
+	std::scoped_lock lock(impl->mutex);
+	++impl->serial;
+	++impl->batch;
+	impl->awaiting_presentation = -1;
+	impl->current.reset();
+	impl->ready = {};
+	impl->errors.clear();
+	impl->storage->Wake();
+}
+
+void AudioAnalysisSession::Stop() {
+	Detach();
+	std::unique_ptr<AudioLatestRangeScheduler> retired;
+	{
+		std::scoped_lock lock(impl->mutex);
+		impl->stopped = true;
+		retired = std::move(impl->worker);
+	}
+	// A provider may be inside its final bounded read. Join without holding the index lock.
+	retired.reset();
+}
+
+AudioAnalysisMetrics AudioAnalysisSession::Snapshot() const {
+	std::scoped_lock lock(impl->mutex);
+	auto metrics = impl->stats;
+	metrics.entries = impl->entries.size();
+	metrics.index_bytes = metrics.entries * index_cost;
+	auto const owned = metrics.resident_bytes + metrics.inflight_bytes;
+	auto const live = impl->storage->allocated.load();
+	metrics.borrowed_bytes = live > owned ? live - owned : 0;
+	return metrics;
+}
+
+AudioAnalysisBlock AudioAnalysisSession::TryAcquire(int first, int count, bool consume) {
+	auto& s = *impl;
+	std::scoped_lock lock(s.mutex);
+	AudioAnalysisBlock result;
+	if (!s.current || first < 0 || count <= 0 || count > width || first >= s.current->end) return result;
+	auto const& plan = *s.current;
+	count = std::min(count, plan.end - first);
+	if (s.decoded < plan.Required(first, count)) {
+		result.status = AudioAnalysisStatus::WaitingForDecode;
+		return result;
+	}
+	// Do not promote a partial hit or consume speculative entries until the
+	// whole requested bitmap is ready. Entries stay stable under the index lock.
+	std::array<Entry *, width> found;
+	int const keys = plan.view.spectrum ? count : 1;
+	for (int x = 0; x < keys; ++x) {
+		auto it = s.errors.find((first + x) / width);
+		if (it != s.errors.end()) {
+			// Deliver the error once. Only a later real paint can ask for a
+			// retry, so an idle window cannot loop on a persistent read error.
+			if (!consume || !std::exchange(it->second.delivered, true)) {
+				result.status = AudioAnalysisStatus::Failed;
+				result.error = it->second.error;
+				return result;
+			}
+			s.errors.erase(it);
+		}
+		auto entry = s.entries.find(plan.For(first + x));
+		if (entry == s.entries.end()) {
+			result.status = AudioAnalysisStatus::Pending;
+			if (consume && s.awaiting_presentation < 0 && first < s.cursor && first >= plan.view.first && first < plan.view.first + plan.view.count) {
+				s.cursor = first;
+				s.ScheduleLocked();
+			}
+			return result;
+		}
+		found[x] = &entry->second;
+	}
+	for (int x = 0; x < keys; ++x) {
+		if (consume && (x == 0 || found[x] != found[x - 1])) s.TouchLocked(*found[x]);
+		auto const& frame = found[x]->frame;
+		if (plan.view.spectrum)
+			result.power[x] = std::shared_ptr<float const[]>(frame, frame->power.get());
+		else
+			result.waveform = std::shared_ptr<AudioWaveformSummaryBlock const>(frame, frame->waveform.get());
+	}
+	result.status = AudioAnalysisStatus::Ready;
+	return result;
 }

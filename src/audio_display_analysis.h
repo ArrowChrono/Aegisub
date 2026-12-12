@@ -49,6 +49,13 @@ struct AudioSampleRange {
 	int64_t end;
 };
 
+/// Rational samples per column. Zoom and scale are applied once, at the display boundary.
+struct AudioColumnGrid {
+	uint64_t numerator;
+	uint32_t denominator;
+	[[nodiscard]] std::optional<int64_t> Boundary(uint64_t column) const;
+};
+
 // Absolute, half-open column boundaries, clipped to the actual file.
 std::optional<AudioSampleRange> GetAudioColumnSamples(uint64_t first_column, uint64_t count,
 													 double samples_per_pixel, int64_t samples);

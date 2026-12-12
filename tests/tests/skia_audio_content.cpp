@@ -5,11 +5,13 @@
 #include "../../src/skia/audio/skia_audio_content_analysis.h"
 #include "../../src/skia/audio/skia_audio_upload_payload.h"
 
+#include "../../src/audio_analysis_session.h"
 #include "../../src/audio_display_source.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <numbers>
 #include <thread>
@@ -800,6 +802,94 @@ TEST(skia_audio_content, spectrum_levels_match_channel_power_and_phase) {
 	}
 }
 
+TEST(skia_audio_content, spectrum_levels_match_six_channel_tones_in_both_consumers) {
+	// At 96 kHz a third of a millisecond places column 1 at sample 32.
+	// Two isolated tones, a very quiet third tone and three silent channels.
+	class Surround final : public agi::AudioProvider {
+		bool reverse;
+		void FillBuffer(void *buffer, int64_t start, int64_t count) const override {
+			auto *samples = static_cast<float *>(buffer);
+			std::fill_n(samples, count * channels, 0.f);
+			for (int64_t i = 0; i < count; ++i) {
+				double const t = 2 * std::numbers::pi * (start + i) / 64;
+				samples[6 * i + (reverse ? 1 : 0)] = static_cast<float>(0.25 * std::sin(3 * t));
+				samples[6 * i + (reverse ? 0 : 1)] = static_cast<float>(0.125 * std::sin(7 * t));
+				samples[6 * i + 5] = static_cast<float>(0.000125 * std::sin(11 * t));
+			}
+		}
+	public:
+		explicit Surround(bool reverse) : reverse(reverse) {
+			channels = 6;
+			num_samples = 64;
+			decoded_samples = num_samples;
+			sample_rate = 96000;
+			float_samples = true;
+			bytes_per_sample = sizeof(float);
+		}
+	};
+	using Mode = AudioSpectrumMonoMixMode;
+	for (bool reverse : {false, true}) {
+		Surround provider(reverse);
+		auto source = CreateAudioDisplaySource(&provider);
+		audio::ContentAnalyzer analyzer(*source);
+		AudioAnalysisSession session(provider, 1);
+		for (auto mode : {Mode::PerBinMaxPower, Mode::PerBinAveragePower, Mode::MonoAverage}) {
+			SCOPED_TRACE(static_cast<int>(mode));
+			audio::SpectrumBuildRequest request;
+			request.key = {.generation = {.provider = 1, .analysis = 1}, .kind = audio::ContentKind::Spectrum,
+				.tile_index = 1, .column_count = 1, .spectrum_bin_count = 32};
+			request.milliseconds_per_pixel = 1.0 / 3;
+			request.derivation_size = request.derivation_distance = 5;
+			request.channel_mode = mode == Mode::MonoAverage ? audio::SpectrumChannelMode::MixedMono
+				: mode == Mode::PerBinMaxPower ? audio::SpectrumChannelMode::PerBinMaxPower : audio::SpectrumChannelMode::PerBinAveragePower;
+			auto const result = analyzer.BuildSpectrum(request);
+			ASSERT_TRUE(result.tile);
+			auto ready = std::make_shared<std::promise<void>>();
+			session.Submit({.first = 1, .count = 1, .pixel_ms = 1.0 / 3, .spectrum = true, .size = 5, .distance = 5,
+				.format = AudioSpectrumInputFormat::Float32, .mix = mode}, [ready](auto, int, int) { ready->set_value(); });
+			ASSERT_EQ(std::future_status::ready, ready->get_future().wait_for(std::chrono::seconds(4)));
+			auto const block = session.TryAcquire(1, 1);
+			ASSERT_TRUE(block.power[0]);
+			// A complete bin-centered sine has power (32 * peak)^2. Mixing
+			// divides amplitude by six, while mean power divides power by six.
+			double const divisor = mode == Mode::MonoAverage ? 36 : mode == Mode::PerBinAveragePower ? 6 : 1;
+			for (int bin = 0; bin < 32; ++bin) {
+				double const expected = (bin == 3 ? 64.0 : bin == 7 ? 16.0 : bin == 11 ? 0.000016 : 0.0) / divisor;
+				EXPECT_NEAR(expected, block.power[0][bin], 1e-9 + 5e-6 * expected) << bin;
+				EXPECT_EQ(block.power[0][bin], result.tile->spectrum_power[bin]) << bin;
+			}
+			EXPECT_EQ(mode == Mode::MonoAverage ? 7u : 6u, session.Snapshot().transforms);
+		}
+	}
+}
+
+TEST(skia_audio_content, spectrum_overview_combines_channels_before_reducing_over_time) {
+	// Eight windows at hops of 16 samples. Each impulse has unit power in
+	// two windows. Their peaks never coincide, even though both are in column 0.
+	std::vector<float> samples(128 * 2);
+	samples[0] = samples[64 * 2 + 1] = 1.f;
+	TestAudioSource source(std::move(samples), 128, 2, 1000);
+	audio::ContentAnalyzer analyzer(source);
+	audio::SpectrumBuildRequest request;
+	request.key = {.generation = {.provider = 1, .analysis = 1}, .kind = audio::ContentKind::Spectrum,
+		.tile_index = 0, .column_count = 1, .spectrum_bin_count = 16};
+	request.milliseconds_per_pixel = 128;
+	request.derivation_size = request.derivation_distance = 4;
+	request.channel_mode = audio::SpectrumChannelMode::PerBinAveragePower;
+	auto const average = analyzer.BuildSpectrum(request);
+	ASSERT_TRUE(average.tile);
+	// Four of eight windows have mean channel power 0.5. The existing
+	// overview's mean and half-peak therefore both give 0.25.
+	for (float power : average.tile->spectrum_power) EXPECT_NEAR(0.25f, power, 1e-6f);
+	auto const reads = source.request_count;
+	++request.key.generation.analysis;
+	request.channel_mode = audio::SpectrumChannelMode::PerBinMaxPower;
+	auto const strongest = analyzer.BuildSpectrum(request);
+	ASSERT_TRUE(strongest.tile);
+	for (float power : strongest.tile->spectrum_power) EXPECT_NEAR(0.5f, power, 1e-6f);
+	EXPECT_EQ(reads, source.request_count);
+}
+
 TEST(skia_audio_content, spectrum_builder_supports_per_channel_power_aggregation) {
 	std::vector<float> samples(64 * 2, 0.f);
 	for (std::size_t frame = 0; frame < 64; ++frame)
@@ -832,7 +922,8 @@ TEST(skia_audio_content, spectrum_builder_supports_per_channel_power_aggregation
 	EXPECT_EQ(2, metrics.spectrum_cache_count);
 	EXPECT_LE(metrics.spectrum_cache_budget_bytes, initial_budget);
 	EXPECT_LE(metrics.spectrum_cache_bytes, metrics.spectrum_cache_budget_bytes);
-	EXPECT_EQ(0, metrics.spectrum_cache_hits);
+	// The second reduction must reuse both per-channel transforms.
+	EXPECT_EQ(2, metrics.spectrum_cache_hits);
 	EXPECT_EQ(2, metrics.spectrum_cache_misses);
 	EXPECT_EQ(2, metrics.spectrum_visible_builds);
 

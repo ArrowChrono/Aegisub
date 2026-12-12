@@ -25,6 +25,21 @@ AudioSpectrumInput ResolveSpectrumInput(int channels, AudioSpectrumInputFormat f
 	};
 }
 
+std::optional<int64_t> AudioColumnGrid::Boundary(uint64_t column) const {
+	if (!numerator || !denominator)
+		return {};
+	// Split both factors so even a long timeline needs no 128-bit product.
+	constexpr auto limit = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+	auto const whole = numerator / denominator;
+	auto const remainder = numerator % denominator;
+	if (whole && column > limit / whole)
+		return {};
+	auto const fraction = (column / denominator) * remainder + (column % denominator) * remainder / denominator;
+	if (fraction > limit - column * whole)
+		return {};
+	return static_cast<int64_t>(column * whole + fraction);
+}
+
 std::optional<AudioSampleRange> GetAudioColumnSamples(uint64_t first_column, uint64_t count,
 													 double samples_per_pixel, int64_t samples) {
 	if (samples < 0 || !std::isfinite(samples_per_pixel) || samples_per_pixel <= 0.0

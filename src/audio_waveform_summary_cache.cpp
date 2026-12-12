@@ -80,7 +80,8 @@ void AudioWaveformSummaryCache::RecreateCache() {
 	++metrics_generation;
 }
 
-AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::BuildBlock(size_t block_index, uint64_t generation) {
+AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::BuildBlock(size_t block_index, uint64_t generation,
+	AudioColumnGrid const *grid, std::function<bool()> const& cancelled, size_t *reads) {
 	constexpr auto width = AudioWaveformSummaryBlock::width;
 	if (block_index >= block_count || block_index > std::numeric_limits<size_t>::max() / width)
 		return {};
@@ -89,10 +90,19 @@ AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::BuildBlock(siz
 	auto const channels = source->GetChannels();
 	if (channels <= 0 || std::cmp_greater(channels, kWaveformBuildChunkTargetBytes / sizeof(float)))
 		return {};
-	int64_t const max_frames = std::min<int64_t>(static_cast<int64_t>(rate) * kWaveformBuildProviderChunkMaxMilliseconds / 1000,
+	int64_t max_frames = std::min<int64_t>(static_cast<int64_t>(rate) * kWaveformBuildProviderChunkMaxMilliseconds / 1000,
 		kWaveformBuildChunkTargetBytes / (sizeof(float) * channels));
+	if (reads)
+		max_frames = std::min<int64_t>(max_frames, 32768);
 	std::array<int64_t, width + 1> boundaries;
 	for (size_t i = 0; i <= width; ++i) {
+		if (grid) {
+			auto const boundary = grid->Boundary(block_index * width + i);
+			if (!boundary)
+				return {};
+			boundaries[i] = std::min(*boundary, source->GetNumSamples());
+			continue;
+		}
 		auto const range = GetAudioColumnSamples(block_index * width, i, pixel_ms * rate / 1000.0, source->GetNumSamples());
 		if (!range || (i && range->end - boundaries[i - 1] > std::numeric_limits<int64_t>::max() / 32768))
 			return {};
@@ -107,6 +117,10 @@ AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::BuildBlock(siz
 	for (auto start = boundaries.front(); start < boundaries.back();) {
 		if (generation && (!IsCurrentPrefetchGeneration(generation) || visible_waiters.load(std::memory_order_acquire)))
 			return {};
+		if (cancelled && cancelled())
+			return {};
+		if (reads)
+			++*reads;
 		auto const count = std::min(max_frames, boundaries.back() - start);
 		bool exact = false;
 		if (channels == 1) {
