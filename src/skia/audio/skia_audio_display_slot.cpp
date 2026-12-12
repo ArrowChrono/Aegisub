@@ -110,15 +110,13 @@ void AudioDisplaySlot::RequestWxFallback(std::string message) {
 		return;
 	fallback_pending = true;
 	LOG_W("audio/display/skia") << message;
-	auto const disposition = PlanRuntimeFallback(
-		skia_display && skia_display->HasPresentedContentFrame());
-	CallAfter([this, message = std::move(message), disposition] {
+	auto const content_frame_presented = skia_display != nullptr && skia_display->HasPresentedContentFrame();
+	CallAfter([this, message = std::move(message), content_frame_presented] {
 		if (!display && skia_display) {
 			auto *failed_display = skia_display;
 			if (failed_display->HasCapture())
 				failed_display->ReleaseMouse();
-			if (disposition == RuntimeFallbackDisposition::Confirm
-				&& !ConfirmRuntimeFallback(message)) {
+			if (!ShouldSwitchToWx(content_frame_presented, [&] { return ConfirmRuntimeFallback(message); })) {
 				LOG_W("audio/display/skia") << "User kept the failed Skia Audio Display instead of switching to wx";
 				return;
 			}
@@ -134,7 +132,6 @@ void AudioDisplaySlot::RequestWxFallback(std::string message) {
 			CreateWxDisplay(failed_display);
 		}
 	});
-
 }
 
 bool AudioDisplaySlot::ConfirmRuntimeFallback(std::string const& message) {

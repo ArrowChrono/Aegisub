@@ -1059,6 +1059,16 @@ void ValidateTileDiagnosticCapture(
 	std::cout << "tile_diagnostic_capture.identity_readback_pack_state_readonly_lru_failure_isolation=passed\n";
 }
 
+bool ValidatePresenterFailure(aegisub::skia::audio::Presenter& presenter, SkiaGlDeviceFailure expected) {
+	auto const message = presenter.TakeFailureLogMessage();
+	if (presenter.LastFailure() != expected || presenter.Health() != SkiaGlDeviceHealth::Unhealthy
+		|| message.find(ToString(expected)) == std::string::npos || !presenter.TakeFailureLogMessage().empty()) {
+		std::cerr << "expected a single fallback diagnostic for " << ToString(expected) << ", got: " << message << '\n';
+		return false;
+	}
+	return true;
+}
+
 bool ValidateDeferredContentSubmitFailure(
 	aegisub::skia::audio::FrameTarget const& target,
 	SkiaGlContextToken context) {
@@ -1084,7 +1094,7 @@ bool ValidateDeferredContentSubmitFailure(
 		return false;
 	}
 	auto const failed = presenter.Metrics();
-	if (presenter.LastFailure() != SkiaGlDeviceFailure::FlushInjected
+	if (!ValidatePresenterFailure(presenter, SkiaGlDeviceFailure::FlushInjected)
 		|| failed.submits != baseline.submits
 		|| failed.last_frame_trace.valid) {
 		std::cerr << "deferred content failure did not preserve the successful baseline contract\n";
@@ -1103,13 +1113,11 @@ bool ValidateInjectedFailure(
 		std::cerr << "failure injection unexpectedly rendered a frame\n";
 		return false;
 	}
-	if (presenter.LastFailure() != expected) {
-		std::cerr
-			<< "failure injection reported " << ToString(presenter.LastFailure())
-			<< ", expected " << ToString(expected) << '\n';
+	if (presenter.Metrics().submits != 0) {
+		std::cerr << "failure injection submitted a frame before fallback\n";
 		return false;
 	}
-	return true;
+	return ValidatePresenterFailure(presenter, expected);
 }
 
 }
@@ -1130,14 +1138,21 @@ int main() try {
 	target.framebuffer_id = 0;
 	target.bottom_left_origin = true;
 
+	auto const gl_string = [](GLenum name) {
+		auto const *value = glGetString(name);
+		return value ? reinterpret_cast<char const *>(value) : "";
+	};
+	auto const expected = ValidateGlRenderer(gl_string(GL_VERSION), gl_string(GL_VENDOR), gl_string(GL_RENDERER));
 	Presenter presenter(FailureInjection::None);
-	if (!presenter.RenderDiagnosticFrame(context, target)) {
-		if (presenter.LastFailure() == SkiaGlDeviceFailure::GlVersionUnsupported
-			|| presenter.LastFailure() == SkiaGlDeviceFailure::SoftwareRendererUnsupported) {
-			std::cout << "Skia Audio Display correctly selected fallback: "
-				<< presenter.TakeFailureLogMessage() << '\n';
-			return 0;
+	auto const rendered = presenter.RenderDiagnosticFrame(context, target);
+	if (expected.failure != SkiaGlDeviceFailure::None) {
+		if (rendered || presenter.Metrics().submits != 0 || !ValidatePresenterFailure(presenter, expected.failure)) {
+			throw std::runtime_error("the unsupported GL context did not trigger the expected fallback");
 		}
+		std::cout << "Skia Audio Display correctly selected fallback: " << expected.detail << '\n';
+		return 0;
+	}
+	if (!rendered) {
 		throw std::runtime_error(presenter.TakeFailureLogMessage());
 	}
 

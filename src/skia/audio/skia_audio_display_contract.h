@@ -1,47 +1,23 @@
 #pragma once
 
+#include "../skia_gl_contract.h"
+
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 
 namespace aegisub::skia::audio {
 
-enum class Backend {
-	Wx,
-	Skia,
-};
-
-enum class SelectionReason {
-	RuntimeDisabled,
-	ContextUnavailable,
-	DesktopGlTooOld,
-	SoftwareLikeRenderer,
-	SkiaAvailable,
-};
-
-struct Capabilities {
-	bool context_available = false;
-	int gl_major = 0;
-	int gl_minor = 0;
-	bool software_like_renderer = false;
-};
-
-struct Selection {
-	Backend backend = Backend::Wx;
-	SelectionReason reason = SelectionReason::RuntimeDisabled;
-};
-
 bool ShouldCreateSkiaWidget(bool runtime_requested, bool presenter_available);
-bool IsDesktopGlAtLeast(int major, int minor, int required_major, int required_minor);
-bool IsSoftwareLikeGlRenderer(std::string_view vendor, std::string_view renderer);
-Selection SelectBackend(bool runtime_requested, Capabilities const& capabilities);
 
-enum class RuntimeFallbackDisposition {
-	Automatic,
-	Confirm,
+struct GlRendererValidation {
+	SkiaGlDeviceFailure failure = SkiaGlDeviceFailure::None;
+	std::string detail;
 };
 
-RuntimeFallbackDisposition PlanRuntimeFallback(bool content_frame_presented) noexcept;
+GlRendererValidation ValidateGlRenderer(std::string_view version, std::string_view vendor, std::string_view renderer);
+bool ShouldSwitchToWx(bool content_frame_presented, std::function<bool()> const& confirm);
 bool ShouldRetainLastCompleteContentFrame(
 	bool content_viewport_complete,
 	bool scrollbar_dragging) noexcept;
@@ -159,24 +135,5 @@ struct TransitionPlan {
 };
 
 TransitionPlan PlanTransition(Revisions const& current, Change change);
-
-enum class Failure {
-	None,
-	ContextInitialization,
-	FrameBegin,
-	Allocation,
-	FlushSubmit,
-	ContextLost,
-};
-
-class FailureState {
-	Failure first_failure = Failure::None;
-
-public:
-	bool IsHealthy() const { return first_failure == Failure::None; }
-	bool CanUseSkia() const { return IsHealthy(); }
-	Failure FirstFailure() const { return first_failure; }
-	bool MarkFailed(Failure failure);
-};
 
 }

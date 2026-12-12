@@ -27,18 +27,27 @@ TEST(skia_audio_display_contract, widget_creation_requires_runtime_opt_in_and_pr
 	EXPECT_TRUE(audio::ShouldCreateSkiaWidget(true, true));
 }
 
-TEST(skia_audio_display_contract, desktop_gl_floor_is_explicit) {
-	EXPECT_FALSE(audio::IsDesktopGlAtLeast(1, 1, 2, 0));
-	EXPECT_TRUE(audio::IsDesktopGlAtLeast(2, 0, 2, 0));
-	EXPECT_TRUE(audio::IsDesktopGlAtLeast(4, 6, 2, 0));
+TEST(skia_audio_display_contract, unsupported_desktop_gl_takes_precedence_over_renderer) {
+	EXPECT_EQ(SkiaGlDeviceFailure::GlVersionUnsupported,
+		audio::ValidateGlRenderer("1.1.0", "Microsoft Corporation", "GDI Generic").failure);
+	EXPECT_EQ(SkiaGlDeviceFailure::GlVersionUnsupported,
+		audio::ValidateGlRenderer("OpenGL ES 3.0", "Intel", "Intel(R) UHD Graphics").failure);
 }
 
 TEST(skia_audio_display_contract, software_and_remote_gl_renderers_are_rejected) {
-	EXPECT_TRUE(audio::IsSoftwareLikeGlRenderer("Microsoft Corporation", "GDI Generic"));
-	EXPECT_TRUE(audio::IsSoftwareLikeGlRenderer("Mesa", "llvmpipe (LLVM 20.1.0, 256 bits)"));
-	EXPECT_TRUE(audio::IsSoftwareLikeGlRenderer("Google Inc.", "ANGLE (Microsoft Basic Render Driver)"));
-	EXPECT_FALSE(audio::IsSoftwareLikeGlRenderer("NVIDIA Corporation", "NVIDIA GeForce RTX 2080 Ti"));
-	EXPECT_FALSE(audio::IsSoftwareLikeGlRenderer("Intel", "Intel(R) UHD Graphics"));
+	EXPECT_EQ(SkiaGlDeviceFailure::SoftwareRendererUnsupported,
+		audio::ValidateGlRenderer("4.6", "Microsoft Corporation", "GDI Generic").failure);
+	EXPECT_EQ(SkiaGlDeviceFailure::SoftwareRendererUnsupported,
+		audio::ValidateGlRenderer("4.6 Mesa", "Mesa", "llvmpipe (LLVM 20.1.0, 256 bits)").failure);
+	EXPECT_EQ(SkiaGlDeviceFailure::SoftwareRendererUnsupported,
+		audio::ValidateGlRenderer("4.6", "Google Inc.", "ANGLE (Microsoft Basic Render Driver)").failure);
+}
+
+TEST(skia_audio_display_contract, desktop_gl_hardware_is_accepted_from_2_0) {
+	EXPECT_EQ(SkiaGlDeviceFailure::None,
+		audio::ValidateGlRenderer("2.0", "Intel", "Intel(R) UHD Graphics").failure);
+	EXPECT_EQ(SkiaGlDeviceFailure::None,
+		audio::ValidateGlRenderer("4.6.0 NVIDIA 591.86", "NVIDIA Corporation", "NVIDIA GeForce RTX 2080 Ti").failure);
 }
 
 TEST(skia_audio_display_contract, audio_failure_injection_parser_is_exact) {
@@ -77,32 +86,22 @@ TEST(skia_audio_display_contract, frame_target_and_surface_key_require_exact_gen
 	EXPECT_NE(first, audio::MakeSurfaceKey(target));
 }
 
-TEST(skia_audio_display_contract, selection_requires_runtime_context_gl_and_hardware_renderer) {
-	audio::Capabilities capabilities { true, 4, 6, false };
-	EXPECT_EQ(audio::Backend::Wx, audio::SelectBackend(false, capabilities).backend);
-
-	capabilities.context_available = false;
-	EXPECT_EQ(audio::SelectionReason::ContextUnavailable, audio::SelectBackend(true, capabilities).reason);
-
-	capabilities = { true, 1, 1, false };
-	EXPECT_EQ(audio::SelectionReason::DesktopGlTooOld, audio::SelectBackend(true, capabilities).reason);
-
-	capabilities = { true, 4, 6, true };
-	EXPECT_EQ(audio::SelectionReason::SoftwareLikeRenderer, audio::SelectBackend(true, capabilities).reason);
-
-	capabilities.software_like_renderer = false;
-	auto const selected = audio::SelectBackend(true, capabilities);
-	EXPECT_EQ(audio::Backend::Skia, selected.backend);
-	EXPECT_EQ(audio::SelectionReason::SkiaAvailable, selected.reason);
+TEST(skia_audio_display_contract, startup_failure_switches_to_wx_without_prompting) {
+	EXPECT_TRUE(audio::ShouldSwitchToWx(false, [] {
+		ADD_FAILURE() << "A failure before the first content frame must not prompt";
+		return false;
+	}));
 }
 
-TEST(skia_audio_display_contract, runtime_failure_prompts_only_after_content_was_presented) {
-	EXPECT_EQ(
-		audio::RuntimeFallbackDisposition::Automatic,
-		audio::PlanRuntimeFallback(false));
-	EXPECT_EQ(
-		audio::RuntimeFallbackDisposition::Confirm,
-		audio::PlanRuntimeFallback(true));
+TEST(skia_audio_display_contract, runtime_failure_respects_the_users_choice) {
+	for (bool const accept : { false, true }) {
+		int prompts = 0;
+		EXPECT_EQ(accept, audio::ShouldSwitchToWx(true, [&] {
+			++prompts;
+			return accept;
+		}));
+		EXPECT_EQ(1, prompts);
+	}
 }
 
 TEST(skia_audio_display_contract, full_frame_retention_is_limited_to_active_scrollbar_drag) {
@@ -231,14 +230,4 @@ TEST(skia_audio_display_contract, dpi_change_rebuilds_scale_dependent_analysis_a
 	EXPECT_TRUE(plan.invalidate_text_cache);
 	EXPECT_TRUE(plan.request_visible_tiles);
 	EXPECT_TRUE(plan.recreate_surface);
-}
-
-TEST(skia_audio_display_contract, failure_is_sticky_and_preserves_first_reason) {
-	audio::FailureState state;
-	EXPECT_TRUE(state.CanUseSkia());
-	EXPECT_FALSE(state.MarkFailed(audio::Failure::None));
-	EXPECT_TRUE(state.MarkFailed(audio::Failure::FrameBegin));
-	EXPECT_FALSE(state.CanUseSkia());
-	EXPECT_FALSE(state.MarkFailed(audio::Failure::FlushSubmit));
-	EXPECT_EQ(audio::Failure::FrameBegin, state.FirstFailure());
 }

@@ -16,12 +16,6 @@ void Bump(uint64_t& revision) {
 	revision = NextRevision(revision);
 }
 
-}
-
-bool ShouldCreateSkiaWidget(bool runtime_requested, bool presenter_available) {
-	return runtime_requested && presenter_available;
-}
-
 bool IsSoftwareLikeGlRenderer(std::string_view vendor, std::string_view renderer) {
 	std::string value;
 	value.reserve(vendor.size() + renderer.size() + 1);
@@ -45,10 +39,30 @@ bool IsSoftwareLikeGlRenderer(std::string_view vendor, std::string_view renderer
 	return false;
 }
 
-bool IsDesktopGlAtLeast(int major, int minor, int required_major, int required_minor) {
-	if (major != required_major)
-		return major > required_major;
-	return minor >= required_minor;
+}
+
+bool ShouldCreateSkiaWidget(bool runtime_requested, bool presenter_available) {
+	return runtime_requested && presenter_available;
+}
+
+GlRendererValidation ValidateGlRenderer(std::string_view version, std::string_view vendor, std::string_view renderer) {
+	if (!SupportsSkiaGaneshDesktopGl(version)) {
+		return {
+			.failure = SkiaGlDeviceFailure::GlVersionUnsupported,
+			.detail = "Skia Audio Display requires desktop OpenGL 2.0 or newer; GL_VERSION=" + std::string(version),
+		};
+	}
+	if (IsSoftwareLikeGlRenderer(vendor, renderer)) {
+		return {
+			.failure = SkiaGlDeviceFailure::SoftwareRendererUnsupported,
+			.detail = "software-like OpenGL renderer is not enabled for Audio Display; GL_RENDERER=" + std::string(renderer),
+		};
+	}
+	return {};
+}
+
+bool ShouldSwitchToWx(bool content_frame_presented, std::function<bool()> const& confirm) {
+	return !content_frame_presented || confirm();
 }
 
 FailureInjection ParseFailureInjection(std::string_view value) noexcept {
@@ -97,24 +111,6 @@ SurfaceKey MakeSurfaceKey(FrameTarget const& target) {
 		target.framebuffer_id,
 		target.bottom_left_origin,
 	};
-}
-
-Selection SelectBackend(bool runtime_requested, Capabilities const& capabilities) {
-	if (!runtime_requested)
-		return { Backend::Wx, SelectionReason::RuntimeDisabled };
-	if (!capabilities.context_available)
-		return { Backend::Wx, SelectionReason::ContextUnavailable };
-	if (!IsDesktopGlAtLeast(capabilities.gl_major, capabilities.gl_minor, 2, 0))
-		return { Backend::Wx, SelectionReason::DesktopGlTooOld };
-	if (capabilities.software_like_renderer)
-		return { Backend::Wx, SelectionReason::SoftwareLikeRenderer };
-	return { Backend::Skia, SelectionReason::SkiaAvailable };
-}
-
-RuntimeFallbackDisposition PlanRuntimeFallback(bool content_frame_presented) noexcept {
-	return content_frame_presented
-		? RuntimeFallbackDisposition::Confirm
-		: RuntimeFallbackDisposition::Automatic;
 }
 
 bool ShouldRetainLastCompleteContentFrame(
@@ -235,13 +231,6 @@ TransitionPlan PlanTransition(Revisions const& current, Change change) {
 	}
 
 	return plan;
-}
-
-bool FailureState::MarkFailed(Failure failure) {
-	if (failure == Failure::None || first_failure != Failure::None)
-		return false;
-	first_failure = failure;
-	return true;
 }
 
 }

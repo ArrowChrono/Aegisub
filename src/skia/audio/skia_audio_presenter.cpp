@@ -1112,18 +1112,9 @@ struct Presenter::Impl {
 			gl_version = ReadGlString(GL_VERSION);
 			gl_probed = true;
 		}
-		if (!SupportsSkiaGaneshDesktopGl(gl_version)) {
-			Fail(
-				context,
-				SkiaGlDeviceFailure::GlVersionUnsupported,
-				"Skia Audio Display requires desktop OpenGL 2.0 or newer; GL_VERSION=" + gl_version);
-			return false;
-		}
-		if (IsSoftwareLikeGlRenderer(gl_vendor, gl_renderer)) {
-			Fail(
-				context,
-				SkiaGlDeviceFailure::SoftwareRendererUnsupported,
-				"software-like OpenGL renderer is not enabled for Audio Display; GL_RENDERER=" + gl_renderer);
+		auto renderer_validation = ValidateGlRenderer(gl_version, gl_vendor, gl_renderer);
+		if (renderer_validation.failure != SkiaGlDeviceFailure::None) {
+			Fail(context, renderer_validation.failure, std::move(renderer_validation.detail));
 			return false;
 		}
 		if (failure_injection == FailureInjection::FrameBegin) {
