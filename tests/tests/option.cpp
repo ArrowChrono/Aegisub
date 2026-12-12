@@ -13,6 +13,7 @@
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 #include <libaegisub/fs.h>
+#include <libaegisub/json.h>
 #include <libaegisub/option.h>
 #include <libaegisub/option_value.h>
 
@@ -169,6 +170,44 @@ TEST_F(lagi_option, flush_roundtrip) {
 		EXPECT_STREQ("rgb(255, 255, 255)", opt.Get("Array/Color")->GetListColor().front().GetRgbFormatted().c_str());
 		EXPECT_EQ(true, opt.Get("Array/Boolean")->GetListBool().front());
 	}
+}
+
+TEST_F(lagi_option, scalar_colors_preserve_alpha_and_opaque_rgb_on_disk) {
+	const char path[] = "data/options/color-round-trip.json";
+	const char defaults[] = R"({"Color":"#000"})";
+	struct ColorCase {
+		const char *input;
+		agi::Color expected;
+		const char *saved;
+	};
+	const ColorCase cases[] = {
+		{.input = "&H80D03010", .expected = {16, 48, 208, 128}, .saved = "&H80D03010"},
+		{.input = "&HFFD03010", .expected = {16, 48, 208, 255}, .saved = "&HFFD03010"},
+		{.input = "&H00D03010", .expected = {16, 48, 208}, .saved = "rgb(16, 48, 208)"},
+		{.input = "rgb(16,48,208)", .expected = {16, 48, 208}, .saved = "rgb(16, 48, 208)"},
+	};
+	for (auto const& [input, expected, saved] : cases) {
+		SCOPED_TRACE(input);
+		{
+			std::ofstream out(path);
+			ASSERT_TRUE(out);
+			out << R"({"Color":")" << input << R"("})";
+		}
+		agi::Options opt(path, defaults, agi::Options::FLUSH_SKIP);
+		opt.ConfigUser();
+		EXPECT_EQ(expected, opt.Get("Color")->GetColor());
+		opt.Flush();
+
+		std::ifstream in(path);
+		auto const config = agi::json_util::parse(in);
+		json::Object const& colors = config;
+		EXPECT_EQ(saved, static_cast<json::String const&>(colors.at("Color")));
+
+		agi::Options reloaded(path, defaults, agi::Options::FLUSH_SKIP);
+		reloaded.ConfigUser();
+		EXPECT_EQ(expected, reloaded.Get("Color")->GetColor());
+	}
+	agi::fs::Remove(path);
 }
 
 TEST_F(lagi_option, mixed_valid_and_invalid_in_user_conf_loads_all_valid) {
