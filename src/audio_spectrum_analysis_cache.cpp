@@ -16,8 +16,6 @@
 #include <stdexcept>
 
 namespace {
-constexpr size_t kSpectrumPrefetchHardMaxBlocks = 64;
-
 void FillBlockWithBuiltinFft(
 	std::vector<float> &fft_scratch,
 	std::vector<float> const& mono_scratch,
@@ -54,6 +52,7 @@ void AudioSpectrumAnalysisCache::StopScheduler() {
 		std::lock_guard<std::mutex> lock(scheduler_mutex);
 		active_prefetch_generation.store(0, std::memory_order_release);
 		has_active_prefetch_range = false;
+		active_visible_range.reset();
 		if (scheduler)
 			scheduler->Invalidate();
 		old_scheduler = std::move(scheduler);
@@ -86,6 +85,7 @@ void AudioSpectrumAnalysisCache::DestroyFftResources() {
 void AudioSpectrumAnalysisCache::ClearLocked() {
 	cache_blocks.clear();
 	lru.clear();
+	deferred_error = nullptr;
 	rolling_window_valid = false;
 }
 
@@ -103,9 +103,9 @@ void AudioSpectrumAnalysisCache::RecreateCache() {
 		return;
 	}
 
-	block_count = static_cast<size_t>((source->GetNumSamples() + HopSampleCount() - 1) >> derivation_dist);
-	if (block_count == 0)
-		block_count = 1;
+	samples_per_pixel = pixel_ms * source->GetSampleRate() / 1000.0;
+	block_count = IsOverview() ? GetAudioDisplayBlockCount(source->GetNumSamples(), source->GetSampleRate(), pixel_ms, 1)
+		: static_cast<size_t>((source->GetNumSamples() - 1) >> derivation_dist) + 1;
 	max_cache_bytes = std::max(max_cache_bytes, cache_block_bytes);
 
 #ifdef WITH_FFTW3
@@ -176,15 +176,33 @@ void AudioSpectrumAnalysisCache::SetCacheFormat(SpectrumCacheFormat) {
 	cache_format = SpectrumCacheFormat::Float32;
 }
 
-void AudioSpectrumAnalysisCache::SetResolution(size_t new_derivation_size, size_t new_derivation_dist) {
-	StopScheduler();
-	std::lock_guard<std::mutex> build_lock(build_mutex);
+void AudioSpectrumAnalysisCache::SetResolution(size_t new_derivation_size, size_t new_derivation_dist, double new_pixel_ms) {
 	new_derivation_dist = std::min(new_derivation_dist, new_derivation_size);
-	if (derivation_size == new_derivation_size && derivation_dist == new_derivation_dist)
+	if (derivation_size == new_derivation_size && derivation_dist == new_derivation_dist && pixel_ms == new_pixel_ms)
 		return;
+	StopScheduler();
+	std::scoped_lock build_lock(build_mutex);
 	derivation_size = new_derivation_size;
 	derivation_dist = new_derivation_dist;
+	pixel_ms = new_pixel_ms;
 	RecreateCache();
+}
+
+std::optional<size_t> AudioSpectrumAnalysisCache::BlockForColumn(uint64_t column) const {
+	if (!source || !block_count)
+		return {};
+	auto const range = GetAudioColumnSamples(column, 1, samples_per_pixel, source->GetNumSamples());
+	if (!range || range->begin >= source->GetNumSamples())
+		return {};
+	auto index = IsOverview() ? column : static_cast<uint64_t>(range->begin) >> derivation_dist;
+	// With a hop of half a window, a final partial column can straddle
+	// a hop. There is no following column to cover its last samples.
+	if (!IsOverview() && range->end == source->GetNumSamples()
+		&& range->end - static_cast<int64_t>(index * HopSampleCount()) > static_cast<int64_t>(BinCount()))
+		index = static_cast<uint64_t>(range->end - 1) >> derivation_dist;
+	if (index >= block_count)
+		return {};
+	return static_cast<size_t>(index);
 }
 
 void AudioSpectrumAnalysisCache::Age(size_t max_size) {
@@ -204,12 +222,55 @@ bool AudioSpectrumAnalysisCache::IsReady() const {
 	return source && block_count > 0 && derivation_size > 0;
 }
 
-AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(size_t block_index) {
+std::pair<size_t, size_t> AudioSpectrumAnalysisCache::FrameRange(size_t block_index) const {
+	if (!IsOverview())
+		return {block_index, block_index};
+	auto const range = GetAudioColumnSamples(block_index, 1, samples_per_pixel, source->GetNumSamples());
+	if (!range || range->begin >= range->end)
+		throw std::out_of_range("Invalid spectrum column");
+	return {static_cast<size_t>(range->begin >> derivation_dist), static_cast<size_t>((range->end - 1) >> derivation_dist)};
+}
+
+AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(size_t block_index, uint64_t generation) {
+	auto const [first, last] = FrameRange(block_index);
+	auto const bins = BinCount();
+	auto block = std::make_shared_for_overwrite<float[]>(bins);
+	LoadWindow(first);
+	TransformPower(block.get());
+	if (last != first) {
+		// Use the configured FFT grid, with at least 50% window overlap. Always
+		// include the last hop, even in a short, partially filled EOF column.
+		auto const stride = bins / HopSampleCount();
+		peak_power.assign(block.get(), block.get() + bins);
+		frame_power.resize(bins);
+		size_t frames = 1;
+		for (size_t frame = first; frame < last;) {
+			if (generation && !IsCurrentPrefetchGeneration(generation))
+				return {};
+			frame += std::min(stride, last - frame);
+			LoadWindow(frame);
+			TransformPower(frame_power.data());
+			++frames;
+			for (size_t bin = 0; bin < bins; ++bin) {
+				block[bin] += frame_power[bin];
+				peak_power[bin] = std::max(peak_power[bin], frame_power[bin]);
+			}
+		}
+		// Limit transient loss to 3 dB without raising steady noise as much
+		// as a pure max hold. Both reductions operate on linear power.
+		float const scale = 1.f / static_cast<float>(frames);
+		for (size_t bin = 0; bin < bins; ++bin)
+			block[bin] = std::max(block[bin] * scale, peak_power[bin] * 0.5f);
+	}
+	if (output == Output::Display)
+		CompressSpectrumPowerBins(block.get(), bins);
+	return block;
+}
+
+void AudioSpectrumAnalysisCache::LoadWindow(size_t block_index) {
 	const int channels = std::max(1, source->GetChannels());
 	const size_t sample_count = WindowSampleCount();
 	const size_t hop_samples = HopSampleCount();
-	const size_t bin_count = BinCount();
-	auto block = MutableBlock(new float[bin_count], std::default_delete<float[]>());
 
 	int64_t first_sample = (static_cast<int64_t>(block_index) << derivation_dist) - (static_cast<int64_t>(1) << derivation_size);
 	bool reused_window = rolling_window_valid
@@ -243,11 +304,6 @@ AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(
 
 	rolling_window_valid = true;
 	rolling_window_block_index = block_index;
-
-	TransformPower(block.get());
-	if (output == Output::Display)
-		CompressSpectrumPowerBins(block.get(), bin_count);
-	return block;
 }
 
 void AudioSpectrumAnalysisCache::TransformPower(float *block) {
@@ -295,6 +351,8 @@ AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::FindAndTouch
 }
 
 void AudioSpectrumAnalysisCache::PublishLocked(size_t block_index, BlockHandle block) {
+	if (deferred_error_index == block_index)
+		deferred_error = nullptr;
 	// Both builders recheck for a hit under build_mutex before building.
 	lru.push_front(block_index);
 	auto rollback = agi::make_scope_exit([this] { lru.pop_front(); });
@@ -313,14 +371,18 @@ void AudioSpectrumAnalysisCache::TrimLocked() {
 	}
 }
 
-AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::Get(size_t block_index) {
+AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::Get(size_t block_index, bool build_if_missing) {
 	{
 		std::lock_guard<std::mutex> lock(cache_mutex);
-		if (block_count == 0)
+		if (block_index >= block_count)
 			return {};
-		block_index = std::min(block_index, block_count - 1);
 		if (auto block = FindAndTouchLocked(block_index))
 			return block;
+		if (!build_if_missing) {
+			if (deferred_error && deferred_error_index == block_index)
+				std::rethrow_exception(std::exchange(deferred_error, nullptr));
+			return {};
+		}
 	}
 
 	{
@@ -385,7 +447,7 @@ bool AudioSpectrumAnalysisCache::AreBlocksReady(size_t first_block, size_t last_
 	return true;
 }
 
-void AudioSpectrumAnalysisCache::Prefetch(size_t first_block, size_t last_block) {
+void AudioSpectrumAnalysisCache::Prefetch(size_t first_block, size_t last_block, std::optional<VisibleRange> visible) {
 	if (!prefetch_enabled.load(std::memory_order_relaxed) || last_block < first_block)
 		return;
 	{
@@ -396,12 +458,18 @@ void AudioSpectrumAnalysisCache::Prefetch(size_t first_block, size_t last_block)
 		++metrics_prefetch_requests;
 	}
 
-	std::lock_guard<std::mutex> lock(scheduler_mutex);
-	if (has_active_prefetch_range
-		&& active_prefetch_first == first_block
-		&& active_prefetch_last == last_block) {
-		return;
+	std::scoped_lock lock(scheduler_mutex);
+	// A partial scroll copies earlier placeholders to their new position.
+	// Replace stale work but keep its repaint span until the UI is notified.
+	if (active_visible_range) {
+		if (!visible)
+			return;
+		visible->first = std::min(visible->first, active_visible_range->first);
+		visible->last = std::max(visible->last, active_visible_range->last);
 	}
+	active_visible_range = std::move(visible);
+	if (has_active_prefetch_range && active_prefetch_first == first_block && active_prefetch_last == last_block)
+		return;
 	if (!scheduler) {
 		scheduler = std::make_unique<AudioLatestRangeScheduler>(
 			[this](size_t first, size_t last, uint64_t generation) {
@@ -424,7 +492,7 @@ void AudioSpectrumAnalysisCache::SetPrefetchEnabled(bool enabled) {
 
 void AudioSpectrumAnalysisCache::SetPrefetchBuildMaxBlocks(size_t max_blocks) {
 	prefetch_build_max_blocks.store(
-		std::max<size_t>(1, std::min(kSpectrumPrefetchHardMaxBlocks, max_blocks)),
+		std::max<size_t>(1, std::min(max_prefetch_blocks, max_blocks)),
 		std::memory_order_relaxed);
 }
 
@@ -438,16 +506,17 @@ bool AudioSpectrumAnalysisCache::IsCurrentPrefetchGeneration(uint64_t generation
 		&& generation == active_prefetch_generation.load(std::memory_order_acquire);
 }
 
-void AudioSpectrumAnalysisCache::NotifyReady() const {
+void AudioSpectrumAnalysisCache::NotifyReady(std::optional<VisibleRange> const& visible) const {
 	std::function<void()> callback;
-	{
-		std::lock_guard<std::mutex> lock(ready_callback_mutex);
+	if (!visible) {
+		std::scoped_lock lock(ready_callback_mutex);
 		callback = ready_callback;
 	}
-	if (!callback)
-		return;
 	try {
-		callback();
+		if (visible)
+			visible->ready(visible->first, visible->last);
+		else if (callback)
+			callback();
 	}
 	catch (...) {
 		LOG_W("audio/spectrum/prefetch") << "Spectrum prefetch ready callback failed";
@@ -459,6 +528,9 @@ void AudioSpectrumAnalysisCache::ProcessPrefetch(
 	size_t last_block,
 	uint64_t generation) {
 	bool built_any = false;
+	bool completed = false;
+	std::exception_ptr failure;
+	size_t failed_index = first_block;
 	bool stale_recorded = false;
 	auto record_stale = [&] {
 		if (stale_recorded)
@@ -505,10 +577,12 @@ void AudioSpectrumAnalysisCache::ProcessPrefetch(
 
 		MutableBlock built;
 		try {
-			built = BuildBlock(block_index);
+			built = BuildBlock(block_index, generation);
 		}
 		catch (...) {
 			rolling_window_valid = false;
+			failure = std::current_exception();
+			failed_index = block_index;
 			record_busy();
 			return false;
 		}
@@ -533,16 +607,15 @@ void AudioSpectrumAnalysisCache::ProcessPrefetch(
 			auto const half_window = static_cast<int64_t>(BinCount());
 			auto const start_sample = std::max<int64_t>(
 				0,
-				(static_cast<int64_t>(range_first) << derivation_dist) - half_window);
-			auto const end_sample = std::min<int64_t>(
-				source->GetNumSamples(),
-				(static_cast<int64_t>(range_last) << derivation_dist) + half_window);
+				(static_cast<int64_t>(FrameRange(range_first).first) << derivation_dist) - half_window);
+			auto const last_center = static_cast<int64_t>(FrameRange(range_last).second) << derivation_dist;
+			auto const end_sample = last_center + std::min(half_window, source->GetNumSamples() - last_center);
 			if (end_sample > start_sample)
 				source->HintFloatAudio(start_sample, end_sample - start_sample);
 		}
 		catch (...) {
-			record_busy();
-			return false;
+			// A failed provider hint must not strand a deferred visible paint.
+			LOG_W("audio/spectrum/prefetch") << "Spectrum provider range hint failed";
 		}
 		for (size_t block_index = range_first; block_index <= range_last; ++block_index) {
 			if (!build_one(block_index))
@@ -555,7 +628,7 @@ void AudioSpectrumAnalysisCache::ProcessPrefetch(
 		auto const max_blocks = prefetch_build_max_blocks.load(std::memory_order_relaxed);
 		auto const span_minus_one = last_block - first_block;
 		if (span_minus_one < max_blocks) {
-			hint_and_build(first_block, last_block);
+			completed = hint_and_build(first_block, last_block);
 		}
 		else {
 			auto const lower_count = (max_blocks + 1) / 2;
@@ -568,15 +641,25 @@ void AudioSpectrumAnalysisCache::ProcessPrefetch(
 		}
 	}
 
+	std::optional<VisibleRange> visible;
 	{
-		std::lock_guard<std::mutex> lock(scheduler_mutex);
+		std::scoped_lock lock(scheduler_mutex);
 		if (IsCurrentPrefetchGeneration(generation)) {
+			visible = std::exchange(active_visible_range, {});
+			if (failure && visible) {
+				std::scoped_lock cache_lock(cache_mutex);
+				deferred_error = failure;
+				deferred_error_index = failed_index;
+				completed = true;
+			}
 			active_prefetch_generation.store(0, std::memory_order_release);
 			has_active_prefetch_range = false;
 		}
 	}
-	if (built_any)
-		NotifyReady();
+	// A speculative request may have finished between a paint miss and
+	// this request. The waiting bitmap still needs a repaint on that hit.
+	if (built_any || (completed && visible))
+		NotifyReady(visible);
 }
 
 AudioSpectrumAnalysisCacheMetrics AudioSpectrumAnalysisCache::GetMetricsSnapshot() const {

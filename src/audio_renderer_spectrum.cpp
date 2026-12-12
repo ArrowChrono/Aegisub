@@ -46,6 +46,7 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 #include <wx/dcmemory.h>
 #include <wx/image.h>
@@ -100,7 +101,8 @@ void RenderSpectrumColumnsToBitmap(
 }
 }
 
-AudioSpectrumRenderer::AudioSpectrumRenderer(std::string const& color_scheme_name) {
+AudioSpectrumRenderer::AudioSpectrumRenderer(std::string const& color_scheme_name, std::function<void(int, int)> ready_callback)
+: ready_callback(std::move(ready_callback)) {
 	colors.reserve(AudioStyle_MAX);
 	for (int i = 0; i < AudioStyle_MAX; ++i)
 		colors.emplace_back(12, color_scheme_name, i);
@@ -226,7 +228,7 @@ void AudioSpectrumRenderer::EnsurePerChannelCaches() {
 		per_channel_sources.push_back(CreateSingleChannelAudioDisplaySource(display_source.get(), ch));
 		auto cache = std::make_unique<AudioSpectrumAnalysisCache>(AudioSpectrumAnalysisCache::Output::LinearPower);
 		cache->SetSource(per_channel_sources.back().get());
-		cache->SetResolution(derivation_size, derivation_dist);
+		cache->SetResolution(derivation_size, derivation_dist, pixel_ms);
 		per_channel_caches.push_back(std::move(cache));
 	}
 }
@@ -244,12 +246,13 @@ void AudioSpectrumRenderer::RecreateDisplaySource() {
 }
 
 void AudioSpectrumRenderer::RecreateCache() {
+	first_pending.reset();
 	if (UsesPerChannelMonoAggregation()) {
 		if (analysis_cache)
 			analysis_cache->Age(0);
 	} else if (analysis_cache) {
 		analysis_cache->SetSource(display_source.get());
-		analysis_cache->SetResolution(derivation_size, derivation_dist);
+		analysis_cache->SetResolution(derivation_size, derivation_dist, pixel_ms);
 	}
 	EnsurePerChannelCaches();
 }
@@ -258,6 +261,16 @@ void AudioSpectrumRenderer::OnSetProvider() {
 	RecreateDisplaySource();
 	RecreateCache();
 	render_scale_cache_height = 0;
+}
+
+void AudioSpectrumRenderer::OnSetMillisecondsPerPixel() {
+	first_pending.reset();
+	if (UsesPerChannelMonoAggregation()) {
+		for (auto &cache : per_channel_caches)
+			cache->SetResolution(derivation_size, derivation_dist, pixel_ms);
+	}
+	else
+		analysis_cache->SetResolution(derivation_size, derivation_dist, pixel_ms);
 }
 
 void AudioSpectrumRenderer::SetResolution(size_t new_derivation_size, size_t new_derivation_dist) {
@@ -304,101 +317,87 @@ void AudioSpectrumRenderer::SetInputFormat(AudioSpectrumInputFormat path) {
 }
 
 void AudioSpectrumRenderer::Render(wxBitmap &bmp, int start, AudioRenderingStyle style) {
-	if (!display_source)
-		return;
+	RenderColumns(bmp, start, style, true);
+}
 
+bool AudioSpectrumRenderer::TryRender(wxBitmap &bmp, int start, AudioRenderingStyle style) {
+	auto const& layout = UsesPerChannelMonoAggregation() ? *per_channel_caches.front() : *analysis_cache;
+	if (!ready_callback || !layout.IsOverview())
+		return RenderColumns(bmp, start, style, true);
+	if (RenderColumns(bmp, start, style, false))
+		return true;
+
+	// Several style ranges can miss in one paint. Request one contiguous
+	// batch after painting, before spending work on speculative margins.
+	auto const first = static_cast<size_t>(start);
+	auto const last = first + bmp.GetWidth() - 1;
+	last_pending = first_pending ? std::max(last_pending, last) : last;
+	first_pending = first_pending ? std::min(*first_pending, first) : first;
+	return false;
+}
+
+bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderingStyle style, bool build_if_missing) {
+	if (!display_source)
+		return false;
 	assert(bmp.IsOk());
 	assert(start >= 0);
 
-	int const width = bmp.GetWidth();
-	int const end = start + width;
-	const double samples_per_pixel = pixel_ms * display_source->GetSampleRate() / 1000.0;
-	const AudioColorScheme *pal = &colors[style];
-	EnsureRenderScaleCache(bmp.GetHeight());
-	const bool interpolated = bmp.GetHeight() > (1 << derivation_size);
+	bool const per_channel = UsesPerChannelMonoAggregation();
+	auto &cache = per_channel ? *per_channel_caches.front() : *analysis_cache;
+	if (!cache.IsReady())
+		return false;
 
-	if (UsesPerChannelMonoAggregation()) {
-		if (per_channel_caches.empty())
-			EnsurePerChannelCaches();
-		if (per_channel_caches.empty())
-			return;
-
-		const size_t bin_count = static_cast<size_t>(1) << derivation_size;
-		combined_power_scratch.resize(static_cast<size_t>(width) * bin_count);
-		combined_power_columns.resize(width);
+	auto const width = static_cast<size_t>(bmp.GetWidth());
+	auto const bin_count = size_t{1} << derivation_size;
+	power_columns.assign(width, nullptr);
+	power_blocks.clear();
+	if (per_channel) {
+		combined_power_scratch.resize(width * bin_count);
 		channel_power_inputs.resize(per_channel_caches.size());
 		channel_power_blocks.resize(per_channel_caches.size());
+	}
 
-		size_t last_block_index = static_cast<size_t>(-1);
-		const float *last_power = nullptr;
-		for (int ax = start; ax < end; ++ax) {
-			size_t block_index = static_cast<size_t>(ax * samples_per_pixel) >> derivation_dist;
-			size_t column = static_cast<size_t>(ax - start);
-			if (block_index == last_block_index) {
-				combined_power_columns[column] = last_power;
-				continue;
-			}
-
+	std::optional<size_t> previous;
+	for (size_t column = 0; column < width; ++column) {
+		auto const index = cache.BlockForColumn(start + column);
+		if (!index)
+			break;
+		if (index == previous) {
+			power_columns[column] = power_columns[column - 1];
+			continue;
+		}
+		previous = index;
+		if (per_channel) {
 			for (size_t ch = 0; ch < per_channel_caches.size(); ++ch) {
-				channel_power_blocks[ch] = per_channel_caches[ch]
-					? per_channel_caches[ch]->Get(block_index)
-					: AudioSpectrumAnalysisCache::BlockHandle {};
+				channel_power_blocks[ch] = per_channel_caches[ch]->Get(*index, build_if_missing);
+				if (!channel_power_blocks[ch])
+					return false;
 				channel_power_inputs[ch] = channel_power_blocks[ch].get();
 			}
-
 			float *dst = combined_power_scratch.data() + column * bin_count;
 			if (mono_mix_mode == AudioSpectrumMonoMixMode::PerBinMaxPower)
 				MergeSpectrumPowerBinsMax(channel_power_inputs, bin_count, dst);
 			else
 				MergeSpectrumPowerBinsAverage(channel_power_inputs, bin_count, dst);
 			CompressSpectrumPowerBins(dst, bin_count);
-
-			combined_power_columns[column] = dst;
-			last_block_index = block_index;
-			last_power = dst;
+			power_columns[column] = dst;
 		}
-
-		RenderSpectrumColumnsToBitmap(
-			bmp,
-			combined_power_columns,
-			render_band_a.data(),
-			render_band_b.data(),
-			interpolated ? render_band_frac.data() : nullptr,
-			interpolated,
-			amplitude_scale,
-			*pal);
-		channel_power_blocks.clear();
-		return;
+		else {
+			auto block = cache.Get(*index, build_if_missing);
+			if (!block)
+				return false;
+			power_columns[column] = block.get();
+			power_blocks.push_back(std::move(block));
+		}
 	}
 
-	if (!analysis_cache || !analysis_cache->IsReady())
-		return;
-
-	power_columns.resize(width);
-	power_blocks.resize(width);
-	size_t last_block_index = static_cast<size_t>(-1);
-	AudioSpectrumAnalysisCache::BlockHandle last_power;
-	for (int ax = start; ax < end; ++ax) {
-		size_t block_index = static_cast<size_t>(ax * samples_per_pixel) >> derivation_dist;
-		if (block_index != last_block_index) {
-			last_power = analysis_cache->Get(block_index);
-			last_block_index = block_index;
-		}
-		auto const column = static_cast<size_t>(ax - start);
-		power_blocks[column] = last_power;
-		power_columns[column] = last_power.get();
-	}
-
-	RenderSpectrumColumnsToBitmap(
-		bmp,
-		power_columns,
-		render_band_a.data(),
-		render_band_b.data(),
-		interpolated ? render_band_frac.data() : nullptr,
-		interpolated,
-		amplitude_scale,
-		*pal);
+	EnsureRenderScaleCache(bmp.GetHeight());
+	bool const interpolated = bmp.GetHeight() > (1 << derivation_size);
+	RenderSpectrumColumnsToBitmap(bmp, power_columns, render_band_a.data(), render_band_b.data(),
+		interpolated ? render_band_frac.data() : nullptr, interpolated, amplitude_scale, colors[style]);
 	power_blocks.clear();
+	channel_power_blocks.clear();
+	return true;
 }
 
 void AudioSpectrumRenderer::RenderBlank(wxDC &dc, const wxRect &rect, AudioRenderingStyle style) {
@@ -409,23 +408,19 @@ void AudioSpectrumRenderer::RenderBlank(wxDC &dc, const wxRect &rect, AudioRende
 }
 
 void AudioSpectrumRenderer::AgeCache(size_t max_size) {
-	if (UsesPerChannelMonoAggregation()) {
-		if (analysis_cache)
-			analysis_cache->Age(0);
-		const size_t cache_count = per_channel_caches.size();
-		const size_t per_cache_max = cache_count > 0 ? max_size / cache_count : max_size;
-		for (auto &cache : per_channel_caches) {
-			if (cache)
-				cache->Age(per_cache_max);
-		}
-	}
+	auto const count = std::max<size_t>(1, per_channel_caches.size());
+	auto age = [&](AudioSpectrumAnalysisCache &cache) {
+		auto budget = max_size / count;
+		// A deferred bitmap cannot be painted unless all its columns coexist.
+		if (max_size && ready_callback && cache.IsOverview())
+			budget = std::max(budget, AudioRenderer::cache_bitmap_width * sizeof(float) * (size_t{1} << derivation_size));
+		cache.Age(budget);
+	};
+	if (per_channel_caches.empty())
+		age(*analysis_cache);
 	else {
-		if (analysis_cache)
-			analysis_cache->Age(max_size);
-		for (auto &cache : per_channel_caches) {
-			if (cache)
-				cache->Age(0);
-		}
+		for (auto &cache : per_channel_caches)
+			age(*cache);
 	}
 }
 
@@ -437,42 +432,66 @@ void AudioSpectrumRenderer::Prefetch(int start, int length) {
 	if (!display_source || !provider || pixel_ms <= 0.0 || start < 0 || length <= 0)
 		return;
 
-	auto const samples_per_pixel = static_cast<long double>(pixel_ms)
-		* display_source->GetSampleRate() / 1000.0L;
-	auto const last_column = static_cast<int64_t>(start) + length - 1;
-	auto const first_sample = static_cast<long double>(start) * samples_per_pixel;
-	auto const last_sample = static_cast<long double>(last_column) * samples_per_pixel;
-	if (!std::isfinite(samples_per_pixel)
-		|| samples_per_pixel <= 0.0L
-		|| first_sample < 0.0L
-		|| last_sample < first_sample
-		|| last_sample > static_cast<long double>(std::numeric_limits<size_t>::max())) {
+	auto const ready_columns = GetAudioDisplayRenderLength(0, std::numeric_limits<int>::max(),
+		display_source->GetNumSamples(), provider->GetDecodedSamples(), display_source->GetSampleRate(),
+		pixel_ms, 1, GetSampleLookahead(), GetSampleHop());
+	if (ready_columns <= 0)
 		return;
+
+	auto const &layout = UsesPerChannelMonoAggregation() ? *per_channel_caches.front() : *analysis_cache;
+	auto const limit = layout.BlockForColumn(ready_columns - 1);
+	if (!limit)
+		return;
+	auto const pending = first_pending;
+	first_pending.reset();
+	// Prepare four whole bitmaps on either side, enough for a wheel step.
+	// Fine zoom still prefetches the shared FFT hops, not duplicate columns.
+	constexpr size_t bitmap_width = AudioRenderer::cache_bitmap_width;
+	auto const margin = layout.IsOverview() ? 4 * bitmap_width : bitmap_width;
+	size_t first_block, last_block;
+	if (pending) {
+		first_block = *pending;
+		auto const bitmap_bytes = bitmap_width * sizeof(float) * (size_t{1} << derivation_size);
+		auto const capacity = layout.GetMetricsSnapshot().cache_budget_bytes / bitmap_bytes;
+		auto const batch = std::clamp<size_t>(capacity, 1, 2 * margin / bitmap_width) * bitmap_width;
+		last_block = std::min({last_pending, first_block + batch - 1, *limit});
+	}
+	else {
+		auto const first = layout.BlockForColumn(start);
+		if (!first)
+			return;
+		auto const last = layout.BlockForColumn(static_cast<uint64_t>(start) + length - 1).value_or(*limit);
+		first_block = *first > margin ? *first - margin : 0;
+		last_block = std::min(last + margin, *limit);
 	}
 
-	auto first_block = static_cast<size_t>(first_sample) >> derivation_dist;
-	auto last_block = static_cast<size_t>(last_sample) >> derivation_dist;
-	constexpr size_t margin_blocks = 32;
-	first_block = first_block > margin_blocks ? first_block - margin_blocks : 0;
-	last_block = last_block <= std::numeric_limits<size_t>::max() - margin_blocks
-		? last_block + margin_blocks
-		: std::numeric_limits<size_t>::max();
-	const size_t ready_blocks = GetAudioSpectrumReadyBlockCount(
-		display_source->GetNumSamples(), provider->GetDecodedSamples(),
-		GetSampleLookahead(), int64_t{1} << derivation_dist);
-	if (first_block >= ready_blocks)
-		return;
-	last_block = std::min(last_block, ready_blocks - 1);
-
+	std::optional<AudioSpectrumAnalysisCache::VisibleRange> repaint;
+	if (pending) {
+		repaint = AudioSpectrumAnalysisCache::VisibleRange{
+			.first = *pending,
+			.last = last_pending,
+			.ready = [callback = ready_callback](size_t first, size_t last) {
+				auto const count = std::min<size_t>(last - first + 1, std::numeric_limits<int>::max());
+				callback(static_cast<int>(first), static_cast<int>(count));
+			},
+		};
+	}
+	bool queued = false;
+	auto queue = [&](AudioSpectrumAnalysisCache &cache) {
+		if (pending && cache.AreBlocksReady(first_block, last_block))
+			return;
+		queued = true;
+		cache.SetPrefetchBuildMaxBlocks(2 * margin);
+		cache.Prefetch(first_block, last_block, repaint);
+	};
 	if (UsesPerChannelMonoAggregation()) {
-		for (auto &cache : per_channel_caches) {
-			if (cache)
-				cache->Prefetch(first_block, last_block);
-		}
+		for (auto &cache : per_channel_caches)
+			queue(*cache);
 	}
-	else if (analysis_cache) {
-		analysis_cache->Prefetch(first_block, last_block);
-	}
+	else
+		queue(*analysis_cache);
+	if (repaint && !queued)
+		repaint->ready(repaint->first, repaint->last);
 }
 
 bool AudioSpectrumRenderer::GetCacheMetrics(AudioRendererCacheMetrics &metrics) const {

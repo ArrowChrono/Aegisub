@@ -44,7 +44,8 @@ TEST(skia_audio_frame_model, viewport_preserves_fractional_dpi_scroll_alignment)
 	request.timeline_height = 18;
 	request.scrollbar_height = 15;
 	request.scroll_left = 3;
-	request.duration_ms = 60000;
+	request.sample_rate = 1000;
+	request.sample_count = 60000;
 	request.milliseconds_per_logical_pixel = 20.0;
 
 	auto const viewport = audio::BuildFrameViewport(request);
@@ -69,7 +70,8 @@ TEST(skia_audio_frame_model, mouse_position_uses_only_the_logical_audio_content_
 	request.timeline_height = 18;
 	request.scrollbar_height = 15;
 	request.scroll_left = 3;
-	request.duration_ms = 60000;
+	request.sample_rate = 1000;
+	request.sample_count = 60000;
 	request.milliseconds_per_logical_pixel = 20.0;
 	auto const viewport = audio::BuildFrameViewport(request);
 	ASSERT_TRUE(viewport.IsValid());
@@ -90,7 +92,8 @@ TEST(skia_audio_frame_model, cursor_placement_prefers_playback_and_uses_device_v
 	request.timeline_height = 18;
 	request.scrollbar_height = 15;
 	request.scroll_left = 3;
-	request.duration_ms = 60000;
+	request.sample_rate = 1000;
+	request.sample_count = 60000;
 	request.milliseconds_per_logical_pixel = 20.0;
 	auto const viewport = audio::BuildFrameViewport(request);
 	ASSERT_TRUE(viewport.IsValid());
@@ -115,7 +118,8 @@ TEST(skia_audio_frame_model, cursor_placement_hides_when_no_live_source_or_viewp
 	request.content_scale = 1.0;
 	request.timeline_height = 10;
 	request.scrollbar_height = 10;
-	request.duration_ms = 3000;
+	request.sample_rate = 1000;
+	request.sample_count = 3000;
 	request.milliseconds_per_logical_pixel = 20.0;
 	auto const viewport = audio::BuildFrameViewport(request);
 	ASSERT_TRUE(viewport.IsValid());
@@ -135,7 +139,8 @@ TEST(skia_audio_frame_model, legacy_device_projection_truncates_before_hidpi_sca
 	request.timeline_height = 10;
 	request.scrollbar_height = 10;
 	request.scroll_left = 3;
-	request.duration_ms = 6000;
+	request.sample_rate = 1000;
+	request.sample_count = 6000;
 	request.milliseconds_per_logical_pixel = 20.0;
 	auto const viewport = audio::BuildFrameViewport(request);
 	ASSERT_TRUE(viewport.IsValid());
@@ -152,7 +157,8 @@ TEST(skia_audio_frame_model, viewport_clamps_scroll_to_audio_extent) {
 	request.content_scale = 1.5;
 	request.timeline_height = 16;
 	request.scroll_left = 100000;
-	request.duration_ms = 10000;
+	request.sample_rate = 1000;
+	request.sample_count = 10000;
 	request.milliseconds_per_logical_pixel = 10.0;
 
 	auto const viewport = audio::BuildFrameViewport(request);
@@ -160,6 +166,20 @@ TEST(skia_audio_frame_model, viewport_clamps_scroll_to_audio_extent) {
 	EXPECT_EQ(viewport.logical_audio_width, 1000);
 	EXPECT_EQ(viewport.scroll_left, 500);
 	EXPECT_EQ(viewport.first_column, 750u);
+
+	request.sample_count = 10001;
+	auto const tail = audio::BuildFrameViewport(request);
+	EXPECT_EQ(1001, tail.logical_audio_width);
+	EXPECT_EQ(501, tail.scroll_left);
+
+	// A file that ends less than a sample before column 326 at 325% zoom
+	// must not gain a blank column by first rounding to whole milliseconds.
+	request.milliseconds_per_logical_pixel = 2000.0 / 325;
+	request.sample_rate = 44100;
+	request.sample_count = 88471;
+	EXPECT_EQ(326, audio::BuildFrameViewport(request).logical_audio_width);
+	request.sample_count = 88472;
+	EXPECT_EQ(327, audio::BuildFrameViewport(request).logical_audio_width);
 }
 
 TEST(skia_audio_frame_model, invalid_or_collapsed_viewports_are_rejected) {
@@ -169,7 +189,8 @@ TEST(skia_audio_frame_model, invalid_or_collapsed_viewports_are_rejected) {
 	request.content_scale = 1.0;
 	request.timeline_height = 10;
 	request.scrollbar_height = 10;
-	request.duration_ms = 1000;
+	request.sample_rate = 1000;
+	request.sample_count = 1000;
 	request.milliseconds_per_logical_pixel = 20.0;
 	EXPECT_FALSE(audio::BuildFrameViewport(request).IsValid());
 
@@ -217,7 +238,8 @@ TEST(skia_audio_frame_model, style_spans_clip_merge_and_apply_priority_in_device
 	request.timeline_height = 10;
 	request.scrollbar_height = 10;
 	request.scroll_left = 3;
-	request.duration_ms = 3000;
+	request.sample_rate = 1000;
+	request.sample_count = 3000;
 	request.milliseconds_per_logical_pixel = 20.0;
 	auto const viewport = audio::BuildFrameViewport(request);
 	ASSERT_TRUE(viewport.IsValid());
@@ -248,7 +270,8 @@ TEST(skia_audio_frame_model, empty_style_ranges_cover_the_visible_content_as_nor
 	request.content_scale = 1.5;
 	request.timeline_height = 10;
 	request.scrollbar_height = 10;
-	request.duration_ms = 3000;
+	request.sample_rate = 1000;
+	request.sample_count = 3000;
 	request.milliseconds_per_logical_pixel = 20.0;
 	auto const viewport = audio::BuildFrameViewport(request);
 	ASSERT_TRUE(viewport.IsValid());
@@ -266,7 +289,8 @@ TEST(skia_audio_frame_model, style_span_sweep_preserves_overlaps_and_shared_boun
 	request.content_scale = 1.0;
 	request.timeline_height = 10;
 	request.scrollbar_height = 10;
-	request.duration_ms = 4000;
+	request.sample_rate = 1000;
+	request.sample_count = 4000;
 	request.milliseconds_per_logical_pixel = 10.0;
 	auto const viewport = audio::BuildFrameViewport(request);
 	ASSERT_TRUE(viewport.IsValid());

@@ -445,16 +445,19 @@ TEST(skia_audio_content_worker, waveform_waits_for_complete_decoded_tile_before_
 	ContentWorker worker([&](ContentGeneration generation) { ready.Notify(generation); });
 
 	worker.SetProvider(&provider);
-	auto const generation = worker.SetAnalysis(WaveformAnalysis());
+	auto analysis = WaveformAnalysis();
+	analysis.milliseconds_per_pixel = 1.0125; // 64 columns cover 3110 frames, including frame 3109.
+	auto const generation = worker.SetAnalysis(analysis);
 	auto const viewport = WaveformViewport(generation, 0, 64);
 	auto const key = FirstKey(viewport);
+	provider.AdvanceDecodedTo(3109);
 	worker.Request(viewport);
 	ASSERT_TRUE(WaitForDecodeDeferrals(worker, 1));
 	EXPECT_EQ(0u, provider.FillCount());
 	EXPECT_EQ(nullptr, worker.Find(key));
 	EXPECT_EQ(0u, worker.Metrics().builds_started);
 
-	provider.AdvanceDecodedTo(4096);
+	provider.AdvanceDecodedTo(3110);
 	worker.Request(viewport);
 	ASSERT_TRUE(ready.WaitFor(1));
 	ASSERT_TRUE(WaitForBuilds(worker, 1));
@@ -469,6 +472,31 @@ TEST(skia_audio_content_worker, waveform_waits_for_complete_decoded_tile_before_
 	worker.SetProvider(nullptr);
 }
 
+TEST(skia_audio_content_worker, spectrum_prefetch_stops_at_the_last_partial_tile) {
+	IncrementalAudioProvider provider;
+	provider.AdvanceDecodedTo(provider.GetNumSamples());
+	ContentWorker worker;
+	worker.SetProvider(&provider);
+	auto analysis = SpectrumAnalysis();
+	analysis.milliseconds_per_pixel = 7;
+	auto const generation = worker.SetAnalysis(analysis);
+	// 60 seconds contains 8572 columns. Tile index 1428 has four real columns.
+	auto viewport = SpectrumViewport(generation, 8568, 4);
+	viewport.tile_column_count = 6;
+	viewport.prefetch_tile_count = 1;
+	worker.Request(viewport, SpectrumPlan());
+	ASSERT_TRUE(WaitForBuilds(worker, 2));
+	auto key = FirstKey(viewport);
+	auto tile = worker.Find(key);
+	ASSERT_NE(nullptr, tile);
+	EXPECT_GT(tile->spectrum_power[3 * 16], 0.f);
+	EXPECT_EQ(0.f, tile->spectrum_power[4 * 16]);
+	++key.tile_index;
+	EXPECT_EQ(nullptr, worker.Find(key));
+	key.tile_index -= 2;
+	EXPECT_NE(nullptr, worker.Find(key));
+}
+
 TEST(skia_audio_content_worker, spectrum_waits_for_complete_fft_windows_before_publishing) {
 	IncrementalAudioProvider provider;
 	ReadyLatch ready;
@@ -479,6 +507,8 @@ TEST(skia_audio_content_worker, spectrum_waits_for_complete_fft_windows_before_p
 	auto const viewport = SpectrumViewport(generation, 0, 4);
 	auto const key = FirstKey(viewport);
 	auto const band_plan = SpectrumPlan();
+	// Four columns of 48 samples, with 32-point windows and a hop of 16.
+	provider.AdvanceDecodedTo(191);
 	worker.Request(viewport, band_plan);
 	ASSERT_TRUE(WaitForDecodeDeferrals(worker, 1));
 	EXPECT_EQ(0u, provider.FillCount());
@@ -486,7 +516,7 @@ TEST(skia_audio_content_worker, spectrum_waits_for_complete_fft_windows_before_p
 	EXPECT_EQ(0u, worker.Metrics().builds_started);
 	EXPECT_EQ(0u, worker.AnalysisMetrics().spectrum_cache_misses);
 
-	provider.AdvanceDecodedTo(4096);
+	provider.AdvanceDecodedTo(192);
 	worker.Request(viewport, band_plan);
 	ASSERT_TRUE(ready.WaitFor(1));
 	ASSERT_TRUE(WaitForBuilds(worker, 1));

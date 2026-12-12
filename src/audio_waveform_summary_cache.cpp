@@ -1,11 +1,10 @@
 #include "audio_waveform_summary_cache.h"
 
 #include "audio_latest_range_scheduler.h"
-#include "audio_waveform_column_ref.h"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
+#include <utility>
 
 namespace {
 constexpr size_t block_bytes = sizeof(AudioWaveformSummaryBlock);
@@ -125,13 +124,7 @@ AudioWaveformSummaryCache::BuiltBlocks AudioWaveformSummaryCache::BuildBlocks(
 
 	last_block = std::min(last_block, block_count - 1);
 	const double samples_per_pixel = pixel_ms * source->GetSampleRate() / 1000.0;
-	const double int64_exclusive_upper
-		= -static_cast<double>(std::numeric_limits<int64_t>::min());
-	if (!std::isfinite(samples_per_pixel) || samples_per_pixel <= 0.0
-		|| samples_per_pixel >= int64_exclusive_upper) {
-		return result;
-	}
-	const int64_t samples_per_column = static_cast<int64_t>(samples_per_pixel);
+	const auto samples = source->GetNumSamples();
 	const size_t channels = static_cast<size_t>(std::max(1, source->GetChannels()));
 	const size_t scratch_bytes_per_frame = std::max(sizeof(int16_t), channels * sizeof(float));
 	const uint64_t provider_chunk_frames_exact = static_cast<uint64_t>(source->GetSampleRate())
@@ -152,25 +145,18 @@ AudioWaveformSummaryCache::BuiltBlocks AudioWaveformSummaryCache::BuildBlocks(
 			break;
 
 		auto block = std::make_shared<AudioWaveformSummaryBlock>();
-		if (samples_per_column == 0) {
-			result.emplace_back(block_index, std::move(block));
-			continue;
-		}
 		const size_t block_first_pixel = block_index * AudioWaveformSummaryBlock::width;
-		std::array<int64_t, AudioWaveformSummaryBlock::width> column_starts;
-		for (size_t column = 0; column < column_starts.size(); ++column) {
-			if (!GetWaveformColumnSampleStart(
-				block_first_pixel + column,
-				samples_per_pixel,
-				column_starts[column])
-				|| column_starts[column] > std::numeric_limits<int64_t>::max() - samples_per_column) {
+		std::array<int64_t, AudioWaveformSummaryBlock::width + 1> boundaries;
+		for (size_t count = 0; count < boundaries.size(); ++count) {
+			auto const boundary = GetAudioColumnSamples(block_first_pixel, count, samples_per_pixel, samples);
+			if (!boundary)
 				return {};
-			}
+			boundaries[count] = boundary->end;
 		}
 
 		bool exact_mode_known = false;
 		bool exact_pcm16 = false;
-		for (size_t chunk_first = 0; chunk_first < column_starts.size();) {
+		for (size_t chunk_first = 0; chunk_first < AudioWaveformSummaryBlock::width && boundaries[chunk_first] < samples;) {
 			if (generation != 0) {
 				if (!IsCurrentPrefetchGeneration(generation)
 					|| visible_waiters.load(std::memory_order_acquire) != 0) {
@@ -179,20 +165,12 @@ AudioWaveformSummaryCache::BuiltBlocks AudioWaveformSummaryCache::BuildBlocks(
 			}
 
 			size_t chunk_last = chunk_first;
-			const int64_t chunk_start = column_starts[chunk_first];
-			int64_t chunk_end = chunk_start + samples_per_column;
-			while (chunk_last + 1 < column_starts.size()) {
-				const int64_t candidate_end = column_starts[chunk_last + 1] + samples_per_column;
-				if (candidate_end < chunk_start)
-					return {};
-				const uint64_t candidate_frames = static_cast<uint64_t>(candidate_end - chunk_start);
-				if (candidate_frames > max_chunk_frames)
-					break;
+			const int64_t chunk_start = boundaries[chunk_first];
+			while (chunk_last + 1 < AudioWaveformSummaryBlock::width
+				&& std::cmp_less_equal(boundaries[chunk_last + 2] - chunk_start, max_chunk_frames)) {
 				++chunk_last;
-				chunk_end = candidate_end;
 			}
-
-			const int64_t chunk_frames = chunk_end - chunk_start;
+			const int64_t chunk_frames = boundaries[chunk_last + 1] - chunk_start;
 			if (chunk_frames < 0
 				|| static_cast<uint64_t>(chunk_frames) > std::numeric_limits<size_t>::max() / channels) {
 				return {};
@@ -219,11 +197,8 @@ AudioWaveformSummaryCache::BuiltBlocks AudioWaveformSummaryCache::BuildBlocks(
 			}
 
 			for (size_t column = chunk_first; column <= chunk_last; ++column) {
-				const int64_t offset_frames = column_starts[column] - chunk_start;
-				if (offset_frames < 0 || offset_frames > chunk_frames
-					|| samples_per_column > chunk_frames - offset_frames) {
-					return {};
-				}
+				const int64_t offset_frames = boundaries[column] - chunk_start;
+				const int64_t samples_per_column = boundaries[column + 1] - boundaries[column];
 				if (chunk_exact_pcm16) {
 					AnalyzePcm16Mono(
 						scratch.pcm16_samples.data() + static_cast<size_t>(offset_frames),
@@ -575,19 +550,11 @@ void AudioWaveformSummaryCache::ProcessPrefetch(
 		if (range_last < range_first || !IsCurrentPrefetchGeneration(generation))
 			return false;
 		try {
-			const long double samples_per_pixel = static_cast<long double>(pixel_ms)
-				* source->GetSampleRate() / 1000.0L;
-			const long double first_sample = static_cast<long double>(range_first)
-				* AudioWaveformSummaryBlock::width * samples_per_pixel;
-			const long double last_sample = ((static_cast<long double>(range_last) + 1.0L)
-				* AudioWaveformSummaryBlock::width * samples_per_pixel);
-			if (std::isfinite(samples_per_pixel) && samples_per_pixel > 0.0L
-				&& first_sample >= 0.0L && last_sample > first_sample
-				&& last_sample <= static_cast<long double>(std::numeric_limits<int64_t>::max())) {
-				source->HintFloatAudio(
-					static_cast<int64_t>(first_sample),
-					static_cast<int64_t>(last_sample - first_sample));
-			}
+			auto const range = GetAudioColumnSamples(range_first * AudioWaveformSummaryBlock::width,
+				(range_last - range_first + 1) * AudioWaveformSummaryBlock::width,
+				pixel_ms * source->GetSampleRate() / 1000.0, source->GetNumSamples());
+			if (range && range->end > range->begin)
+				source->HintFloatAudio(range->begin, range->end - range->begin);
 		}
 		catch (...) {
 			record_busy();

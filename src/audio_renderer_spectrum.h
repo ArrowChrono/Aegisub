@@ -36,7 +36,9 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -70,6 +72,10 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 
 	/// Per-channel FFT caches, created only for per-bin aggregation paths
 	std::vector<std::unique_ptr<AudioSpectrumAnalysisCache>> per_channel_caches;
+
+	std::function<void(int, int)> ready_callback;
+	std::optional<size_t> first_pending;
+	size_t last_pending = 0;
 
 	/// Colour tables used for rendering
 	std::vector<AudioColorScheme> colors;
@@ -122,9 +128,6 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 	std::vector<const float *> channel_power_inputs;
 	std::vector<std::shared_ptr<float const[]>> channel_power_blocks;
 
-	/// Pointers to merged per-bin power data per pixel column (per-bin aggregation path)
-	std::vector<const float *> combined_power_columns;
-
 	/// Pre-allocated buffer for merged per-bin power data
 	std::vector<float> combined_power_scratch;
 
@@ -133,6 +136,8 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 	/// Overrides the OnSetProvider event handler in the base class, to reset things
 	/// when the audio provider is changed.
 	void OnSetProvider() override;
+	void OnSetMillisecondsPerPixel() override;
+	bool RenderColumns(wxBitmap &bmp, int start, AudioRenderingStyle style, bool build_if_missing);
 
 	/// Recreate the display source from the current provider and input format
 	void RecreateDisplaySource();
@@ -156,7 +161,8 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 public:
 	/// @brief Constructor
 	/// @param color_scheme_name Name of the color scheme to use
-	AudioSpectrumRenderer(std::string const& color_scheme_name);
+	/// @param ready_callback Thread-safe repaint request for an absolute column span
+	AudioSpectrumRenderer(std::string const& color_scheme_name, std::function<void(int, int)> ready_callback = {});
 
 	~AudioSpectrumRenderer();
 
@@ -165,6 +171,7 @@ public:
 	/// @param start First column of pixel data in display to render
 	/// @param style Style to render audio in
 	void Render(wxBitmap &bmp, int start, AudioRenderingStyle style) override;
+	bool TryRender(wxBitmap &bmp, int start, AudioRenderingStyle style) override;
 
 	/// @brief Render blank area
 	void RenderBlank(wxDC &dc, const wxRect &rect, AudioRenderingStyle style) override;
@@ -198,5 +205,6 @@ public:
 
 	void Prefetch(int start, int length) override;
 	int64_t GetSampleLookahead() const override;
+	[[nodiscard]] int64_t GetSampleHop() const override { return int64_t{1} << derivation_dist; }
 	bool GetCacheMetrics(AudioRendererCacheMetrics &metrics) const override;
 };

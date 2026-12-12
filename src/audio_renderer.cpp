@@ -39,6 +39,7 @@
 #include <libaegisub/make_unique.h>
 
 #include <algorithm>
+#include <limits>
 #include <wx/dc.h>
 
 namespace {
@@ -161,7 +162,7 @@ size_t AudioRenderer::NumBlocks(const int64_t samples) const
 	return GetAudioDisplayBlockCount(samples, provider->GetSampleRate(), pixel_ms, cache_bitmap_width);
 }
 
-wxBitmap const& AudioRenderer::GetCachedBitmap(const int i, const AudioRenderingStyle style)
+wxBitmap const *AudioRenderer::GetCachedBitmap(const int i, const AudioRenderingStyle style)
 {
 	assert(provider);
 	assert(renderer);
@@ -172,12 +173,15 @@ wxBitmap const& AudioRenderer::GetCachedBitmap(const int i, const AudioRendering
 	{
 		++bitmap_cache_misses;
 		try {
-			renderer->Render(bmp, i * cache_bitmap_width, style);
+			if (!renderer->TryRender(bmp, i * cache_bitmap_width, style)) {
+				bitmaps[style].Discard(i);
+				needs_prefetch = true;
+				return nullptr;
+			}
 		}
 		catch (...) {
-			// Get already inserted the bitmap; a failed render must not turn
-			// into a cache hit with an incomplete image on the next paint.
-			Invalidate();
+			// Keep other bitmaps and their pending preparation intact.
+			bitmaps[style].Discard(i);
 			throw;
 		}
 		needs_age = true;
@@ -187,13 +191,14 @@ wxBitmap const& AudioRenderer::GetCachedBitmap(const int i, const AudioRendering
 		++bitmap_cache_hits;
 
 	assert(bmp.IsOk());
-	return bmp;
+	return &bmp;
 }
 
-int64_t AudioRenderer::GetRenderReadySamples(int64_t decoded_samples) const {
+int AudioRenderer::GetRenderReadyColumns(int64_t decoded_samples) const {
 	if (!provider || !renderer)
 		return 0;
-	return GetAudioDisplayReadySamples(provider->GetNumSamples(), decoded_samples, renderer->GetSampleLookahead());
+	return GetAudioDisplayRenderLength(0, std::numeric_limits<int>::max(), provider->GetNumSamples(), decoded_samples,
+		provider->GetSampleRate(), pixel_ms, cache_bitmap_width, renderer->GetSampleLookahead(), renderer->GetSampleHop());
 }
 
 void AudioRenderer::Render(wxDC &dc, wxPoint origin, const int start, const int length, const AudioRenderingStyle style)
@@ -204,21 +209,21 @@ void AudioRenderer::Render(wxDC &dc, wxPoint origin, const int start, const int 
 	if (!renderer) return;
 	if (length <= 0) return;
 
-	const int render_length = GetAudioDisplayRenderLength(start, length,
-														  provider->GetNumSamples(), GetRenderReadySamples(provider->GetDecodedSamples()),
-														  provider->GetSampleRate(), pixel_ms, cache_bitmap_width);
+	const int render_length = std::clamp(GetRenderReadyColumns(provider->GetDecodedSamples()) - start, 0, length);
 	const wxDCClipper clipper(dc, wxRect(origin, wxSize(length, pixel_height)));
 	if (render_length > 0) {
 		const int firstbitmap = start / cache_bitmap_width;
 		const int lastbitmap = static_cast<int>((static_cast<int64_t>(start) + render_length - 1) / cache_bitmap_width);
 		// Clip the final bitmap at the audio endpoint as well as the viewport.
-		// Spectrum caches may otherwise repeat their last FFT beyond the file.
 		const wxDCClipper audio_clipper(dc, wxRect(origin, wxSize(render_length, pixel_height)));
 		wxPoint bitmap_origin = origin;
 		bitmap_origin.x -= start % cache_bitmap_width;
 		for (int i = firstbitmap; i <= lastbitmap; ++i) {
 			try {
-				dc.DrawBitmap(GetCachedBitmap(i, style), bitmap_origin);
+				if (auto const *bitmap = GetCachedBitmap(i, style))
+					dc.DrawBitmap(*bitmap, bitmap_origin);
+				else
+					renderer->RenderBlank(dc, wxRect(bitmap_origin, wxSize(cache_bitmap_width, pixel_height)), style);
 			}
 			catch (agi::AudioDecodeError const& error) {
 				// Keep a failed tile out of the bitmap cache, but finish painting
@@ -250,7 +255,12 @@ void AudioRenderer::Prefetch(int start, int length)
 	if (!needs_prefetch || !provider || !renderer || start < 0 || length <= 0)
 		return;
 	needs_prefetch = false;
-	renderer->Prefetch(start, length);
+	// A partial paint still fills complete cache bitmaps. Start the margins
+	// outside those bitmaps so the next scroll can consume whole blocks.
+	int const first = start - start % cache_bitmap_width;
+	int64_t const end = static_cast<int64_t>(start) + length + cache_bitmap_width - 1;
+	int64_t const aligned_length = end - end % cache_bitmap_width - first;
+	renderer->Prefetch(first, static_cast<int>(std::min<int64_t>(aligned_length, std::numeric_limits<int>::max())));
 }
 
 bool AudioRenderer::GetCacheMetrics(AudioRendererCacheMetrics &metrics) const

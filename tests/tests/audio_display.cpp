@@ -533,21 +533,14 @@ bool WaitForVisibleLockContention(
 	return false;
 }
 
-int64_t LegacyWaveformColumnStart(size_t pixel_index, double samples_per_pixel) {
-	const size_t block_first_pixel = pixel_index
-		- pixel_index % AudioWaveformSummaryBlock::width;
-	double current_sample = block_first_pixel * samples_per_pixel;
-	for (size_t pixel = block_first_pixel; pixel < pixel_index; ++pixel)
-		current_sample += samples_per_pixel;
-	return static_cast<int64_t>(current_sample);
-}
-
-AudioWaveformPcm16Summary AnalyzeLegacyWaveformColumn(
+AudioWaveformPcm16Summary AnalyzeWaveformColumn(
 	agi::AudioProvider &provider,
-	size_t pixel_index,
-	double samples_per_pixel) {
-	const int64_t sample_count = static_cast<int64_t>(samples_per_pixel);
-	const int64_t sample_start = LegacyWaveformColumnStart(pixel_index, samples_per_pixel);
+	int64_t pixel_index,
+	int64_t numerator,
+	int64_t denominator = 1) {
+	const int64_t sample_start = pixel_index * numerator / denominator;
+	const int64_t sample_end = std::min(provider.GetNumSamples(), (pixel_index + 1) * numerator / denominator);
+	const int64_t sample_count = sample_end - sample_start;
 	std::vector<int16_t> samples(static_cast<size_t>(std::max<int64_t>(0, sample_count)));
 	if (!samples.empty())
 		provider.GetInt16MonoAudio(samples.data(), sample_start, sample_count);
@@ -828,7 +821,7 @@ TEST(lagi_audio_display, waveform_summary_cache_get_if_ready_does_not_mutate_met
 	EXPECT_EQ(before.cache_misses, after.cache_misses);
 }
 
-TEST(lagi_audio_display, waveform_summary_cache_matches_legacy_non_integer_column_ranges) {
+TEST(lagi_audio_display, waveform_summary_cache_covers_fractional_columns_across_blocks) {
 	PatternMonoProvider provider;
 	auto source = CreateInt16MonoAudioDisplaySource(&provider);
 	AudioWaveformSummaryCache cache;
@@ -843,11 +836,8 @@ TEST(lagi_audio_display, waveform_summary_cache_matches_legacy_non_integer_colum
 	ASSERT_TRUE(first->has_exact_pcm16);
 	ASSERT_TRUE(second->has_exact_pcm16);
 
-	EXPECT_NE(
-		static_cast<int64_t>(30 * samples_per_pixel),
-		LegacyWaveformColumnStart(30, samples_per_pixel));
-	for (size_t pixel : { size_t { 0 }, size_t { 1 }, size_t { 2 }, size_t { 25 }, size_t { 30 }, size_t { 31 }, size_t { 32 }, size_t { 33 } }) {
-		auto const expected = AnalyzeLegacyWaveformColumn(provider, pixel, samples_per_pixel);
+	for (size_t pixel = 0; pixel < 64; ++pixel) {
+		auto const expected = AnalyzeWaveformColumn(provider, pixel, 13, 10);
 		auto const& block = pixel < AudioWaveformSummaryBlock::width ? *first : *second;
 		auto const& actual = block.pcm16_summaries[pixel % AudioWaveformSummaryBlock::width];
 		EXPECT_EQ(expected.peak_min, actual.peak_min) << "pixel=" << pixel;
@@ -857,7 +847,45 @@ TEST(lagi_audio_display, waveform_summary_cache_matches_legacy_non_integer_colum
 	}
 }
 
-TEST(lagi_audio_display, waveform_summary_cache_matches_legacy_short_file_and_eof_silence) {
+TEST(lagi_audio_display, waveform_impulses_on_both_sides_of_a_block_boundary_are_counted_once) {
+	struct ImpulseProvider final : agi::AudioProvider {
+		explicit ImpulseProvider(int rate) {
+			channels = 1;
+			sample_rate = rate;
+			num_samples = rate * 32 * 16 / 1000 + 1;
+			decoded_samples = num_samples;
+			bytes_per_sample = sizeof(int16_t);
+			float_samples = false;
+		}
+		void FillBuffer(void *buf, int64_t start, int64_t count) const override {
+			auto *out = static_cast<int16_t *>(buf);
+			for (int64_t i = 0; i < count; ++i) {
+				auto const index = start + i;
+				out[i] = index == sample_rate * 32 / 1000 - 1 ? 16384 :
+					index == num_samples - 2 ? -32768 : index == num_samples - 1 ? 8192 : 0;
+			}
+		}
+	};
+	for (int rate : {8000, 44100, 48000, 96000}) {
+		SCOPED_TRACE(rate);
+		ImpulseProvider provider(rate);
+		auto source = CreateInt16MonoAudioDisplaySource(&provider);
+		AudioWaveformSummaryCache cache;
+		cache.SetSource(source.get());
+		cache.SetMillisecondsPerPixel(16);
+		auto first = cache.Get(0);
+		auto last = cache.Get(1);
+		ASSERT_TRUE(first && last);
+		EXPECT_FLOAT_EQ(0.5f, first->summaries[1].peak_max);
+		EXPECT_FLOAT_EQ(0.5f / (rate * 32 / 1000 - rate * 16 / 1000), first->summaries[1].avg_max);
+		EXPECT_FLOAT_EQ(0.f, first->summaries[2].peak_max);
+		EXPECT_FLOAT_EQ(-1.f, first->summaries[31].peak_min);
+		EXPECT_FLOAT_EQ(0.25f, last->summaries[0].avg_max);
+		EXPECT_FLOAT_EQ(0.f, last->summaries[1].peak_max);
+	}
+}
+
+TEST(lagi_audio_display, waveform_summary_cache_averages_only_actual_samples_at_eof) {
 	PatternMonoProvider provider(63);
 	auto source = CreateInt16MonoAudioDisplaySource(&provider);
 	AudioWaveformSummaryCache cache;
@@ -869,7 +897,7 @@ TEST(lagi_audio_display, waveform_summary_cache_matches_legacy_short_file_and_eo
 	ASSERT_TRUE(block);
 	ASSERT_TRUE(block->has_exact_pcm16);
 	for (size_t pixel : { size_t { 0 }, size_t { 24 }, size_t { 25 }, size_t { 26 }, size_t { 31 } }) {
-		auto const expected = AnalyzeLegacyWaveformColumn(provider, pixel, samples_per_pixel);
+		auto const expected = AnalyzeWaveformColumn(provider, pixel, 5, 2);
 		auto const& actual = block->pcm16_summaries[pixel];
 		EXPECT_EQ(expected.peak_min, actual.peak_min) << "pixel=" << pixel;
 		EXPECT_EQ(expected.peak_max, actual.peak_max) << "pixel=" << pixel;
@@ -879,6 +907,7 @@ TEST(lagi_audio_display, waveform_summary_cache_matches_legacy_short_file_and_eo
 
 	auto const& partial = block->pcm16_summaries[25];
 	ASSERT_LT(PatternMonoProvider::SampleAt(62), 0);
+	EXPECT_FLOAT_EQ(PatternMonoProvider::SampleAt(62) / 32768.f, block->summaries[25].avg_min);
 	EXPECT_EQ(PatternMonoProvider::SampleAt(62), partial.peak_min);
 	EXPECT_EQ(PatternMonoProvider::SampleAt(62), partial.avg_min_accum);
 	auto const& silence = block->pcm16_summaries[26];
@@ -916,13 +945,28 @@ TEST(lagi_audio_display, waveform_summary_cache_preserves_final_block_at_file_bo
 		ASSERT_TRUE(tail->has_exact_pcm16);
 		for (size_t column = 0; column < AudioWaveformSummaryBlock::width; ++column) {
 			const size_t pixel = (test.blocks - 1) * AudioWaveformSummaryBlock::width + column;
-			auto const expected = AnalyzeLegacyWaveformColumn(provider, pixel, test.pixel_ms);
+			auto const expected = AnalyzeWaveformColumn(provider, pixel, static_cast<int64_t>(test.pixel_ms));
 			auto const& actual = tail->pcm16_summaries[column];
 			EXPECT_EQ(expected.peak_min, actual.peak_min) << "pixel=" << pixel;
 			EXPECT_EQ(expected.peak_max, actual.peak_max) << "pixel=" << pixel;
 			EXPECT_EQ(expected.avg_min_accum, actual.avg_min_accum) << "pixel=" << pixel;
 			EXPECT_EQ(expected.avg_max_accum, actual.avg_max_accum) << "pixel=" << pixel;
 		}
+	}
+}
+
+TEST(lagi_audio_display, fractional_zoom_does_not_round_an_exact_file_end_into_another_column) {
+	// At 325% zoom, 13 columns at 44.1 kHz span exactly 3528 samples.
+	constexpr double pixel_ms = 2000.0 / 325;
+	for (int periods : {11, 19}) {
+		int const columns = 13 * periods;
+		int const samples = 3528 * periods;
+		auto const last = GetAudioColumnSamples(columns - 1, 1, pixel_ms * 44100 / 1000.0, samples);
+		ASSERT_TRUE(last);
+		EXPECT_EQ(samples, last->end);
+		EXPECT_EQ(columns, GetAudioDisplayBlockCount(samples, 44100, pixel_ms, 1));
+		EXPECT_EQ(columns, GetAudioDisplayRenderLength(0, columns + 2, samples, samples, 44100, pixel_ms, 32));
+		EXPECT_EQ(columns + 1, GetAudioDisplayRenderLength(0, columns + 2, samples + 1, samples + 1, 44100, pixel_ms, 32));
 	}
 }
 
@@ -963,6 +1007,11 @@ TEST(lagi_audio_display, spectrum_ready_ranges_require_window_lookahead_until_co
 	EXPECT_EQ(1487, GetAudioDisplayReadySamples(2000, 1999, 512));
 	EXPECT_EQ(2000, GetAudioDisplayReadySamples(2000, 2000, 512));
 	EXPECT_EQ(1000, GetAudioDisplayReadySamples(2000, 1000, 0));
+
+	// The last column starts in the hop centered at 464, but the tail at
+	// sample 484 requires the next FFT. Only EOF permits its right padding.
+	EXPECT_EQ(0, GetAudioDisplayRenderLength(0, 32, 485, 480, 1000, 15.25, 32, 16, 16));
+	EXPECT_EQ(32, GetAudioDisplayRenderLength(0, 32, 485, 485, 1000, 15.25, 32, 16, 16));
 
 	EXPECT_EQ(0u, GetAudioSpectrumReadyBlockCount(2000, 511, 512, 128));
 	EXPECT_EQ(1u, GetAudioSpectrumReadyBlockCount(2000, 512, 512, 128));
@@ -1040,21 +1089,19 @@ TEST(lagi_audio_display, waveform_summary_cache_chunks_extreme_zoom_reads) {
 	}
 }
 
-TEST(lagi_audio_display, waveform_summary_cache_sub_sample_columns_do_not_read_provider) {
-	CountingStereoProvider provider;
-	auto source = CreateAudioDisplaySource(&provider);
+TEST(lagi_audio_display, waveform_summary_cache_sub_sample_columns_account_for_every_frame_once) {
+	PatternMonoProvider provider;
+	auto source = CreateInt16MonoAudioDisplaySource(&provider);
 	AudioWaveformSummaryCache cache;
 	cache.SetSource(source.get());
-	cache.SetMillisecondsPerPixel(0.01);
+	cache.SetMillisecondsPerPixel(0.5);
 
 	auto block = cache.Get(0);
 	ASSERT_TRUE(block);
-	EXPECT_EQ(0, provider.fill_calls);
-	for (auto const& summary : block->summaries) {
-		EXPECT_EQ(0.0f, summary.peak_min);
-		EXPECT_EQ(0.0f, summary.peak_max);
-		EXPECT_EQ(0.0f, summary.avg_min);
-		EXPECT_EQ(0.0f, summary.avg_max);
+	for (size_t i = 0; i < block->summaries.size(); ++i) {
+		auto const& summary = block->summaries[i];
+		float const expected = i % 2 ? PatternMonoProvider::SampleAt(i / 2) / 32768.f : 0.f;
+		EXPECT_FLOAT_EQ(expected, summary.avg_min + summary.avg_max) << i;
 	}
 }
 
@@ -1081,7 +1128,7 @@ TEST(lagi_audio_display, waveform_summary_cache_preserves_provider_int16_mono_do
 	auto block = cache.Get(0);
 	ASSERT_TRUE(block);
 	ASSERT_TRUE(block->has_exact_pcm16);
-	auto const expected = AnalyzeLegacyWaveformColumn(provider, 0, 4.0);
+	auto const expected = AnalyzeWaveformColumn(provider, 0, 4);
 	auto const& actual = block->pcm16_summaries[0];
 	EXPECT_EQ(expected.peak_min, actual.peak_min);
 	EXPECT_EQ(expected.peak_max, actual.peak_max);
@@ -1411,19 +1458,21 @@ TEST(lagi_audio_display, waveform_prefetch_blocks_exclude_incomplete_decoded_tai
 		0));
 }
 
-TEST(lagi_audio_display, waveform_prefetch_blocks_use_exact_legacy_column_end) {
+TEST(lagi_audio_display, waveform_prefetch_blocks_require_the_next_absolute_boundary) {
 	constexpr double pixel_ms = 16.0;
 	constexpr int sample_rate = 44100;
 	const double samples_per_pixel = pixel_ms * sample_rate / 1000.0;
-	auto const sample_end = GetWaveformSummaryBlockSampleEnd(0, samples_per_pixel);
-	ASSERT_TRUE(sample_end);
-	EXPECT_EQ(22578, *sample_end);
+	auto const range = GetAudioColumnSamples(0, AudioWaveformSummaryBlock::width, samples_per_pixel, 50000);
+	ASSERT_TRUE(range);
+	EXPECT_EQ(22579, range->end);
+	EXPECT_EQ(0, GetAudioDisplayRenderLength(0, 32, 50000, 22578, sample_rate, pixel_ms, 32));
+	EXPECT_EQ(32, GetAudioDisplayRenderLength(0, 32, 50000, 22579, sample_rate, pixel_ms, 32));
 
 	auto const exact = PlanWaveformPrefetchBlocks(
 		0,
 		static_cast<int>(AudioWaveformSummaryBlock::width),
-		*sample_end,
-		*sample_end + 1,
+		range->end,
+		range->end + 1,
 		sample_rate,
 		pixel_ms,
 		0);
@@ -1433,8 +1482,8 @@ TEST(lagi_audio_display, waveform_prefetch_blocks_use_exact_legacy_column_end) {
 	EXPECT_FALSE(PlanWaveformPrefetchBlocks(
 		0,
 		static_cast<int>(AudioWaveformSummaryBlock::width),
-		*sample_end - 1,
-		*sample_end + 1,
+		range->end - 1,
+		range->end + 1,
 		sample_rate,
 		pixel_ms,
 		0));

@@ -31,6 +31,7 @@
 #include "audio_display.h"
 
 #include "audio_controller.h"
+#include "audio_display_analysis.h"
 #include "audio_marker_drag_dead_zone.h"
 #include "audio_marker_pixel_aggregation.h"
 #include "audio_renderer.h"
@@ -53,6 +54,7 @@
 #include <libaegisub/make_unique.h>
 
 #include <algorithm>
+#include <limits>
 
 #include <chrono>
 
@@ -749,7 +751,8 @@ void AudioDisplay::SetZoomLevel(int new_zoom_level)
 	double cursor_time = (scroll_left + cursor_pos) * ms_per_pixel;
 
 	ms_per_pixel = new_ms_per_pixel;
-	pixel_audio_width = std::max(1, int(GetDuration() / ms_per_pixel));
+	pixel_audio_width = provider ? static_cast<int>(std::clamp<size_t>(GetAudioDisplayBlockCount(
+		provider->GetNumSamples(), provider->GetSampleRate(), ms_per_pixel, 1), 1, std::numeric_limits<int>::max())) : 1;
 
 	audio_renderer->SetMillisecondsPerPixel(ms_per_pixel);
 	scrollbar->ChangeLengths(pixel_audio_width, client_width);
@@ -806,7 +809,14 @@ void AudioDisplay::ReloadRenderingSettings()
 	if (OPT_GET("Audio/Spectrum")->GetBool())
 	{
 		colour_scheme_name = OPT_GET("Colour/Audio Display/Spectrum")->GetString();
-		auto audio_spectrum_renderer = agi::make_unique<AudioSpectrumRenderer>(colour_scheme_name);
+		auto audio_spectrum_renderer = agi::make_unique<AudioSpectrumRenderer>(colour_scheme_name, [this](int first, int count) {
+			CallAfter([this, first, count] {
+				wxRect dirty(first - scroll_left, audio_top, count, audio_height);
+				dirty.Intersect(GetClientRect());
+				if (!dirty.IsEmpty())
+					RefreshRect(dirty, false);
+			});
+		});
 
 		int64_t spectrum_quality = OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt();
 #if defined(WITH_PFFFT) || defined(WITH_FFTW3)
@@ -872,10 +882,10 @@ void AudioDisplay::OnLoadTimer(wxTimerEvent&)
 		if (new_pos > audio_load_position)
 			audio_load_position = new_pos;
 
-		const double left = audio_renderer->GetRenderReadySamples(last_sample_decoded) * 1000.0 / provider->GetSampleRate() / ms_per_pixel;
-		const double right = audio_renderer->GetRenderReadySamples(new_decoded_count) * 1000.0 / provider->GetSampleRate() / ms_per_pixel;
+		const int left = audio_renderer->GetRenderReadyColumns(last_sample_decoded);
+		const int right = audio_renderer->GetRenderReadyColumns(new_decoded_count);
 
-		if (left < scroll_left + pixel_audio_width && right >= scroll_left)
+		if (left < scroll_left + GetClientSize().GetWidth() && right >= scroll_left)
 			Refresh();
 		else
 			RefreshRect(scrollbar->GetBounds());

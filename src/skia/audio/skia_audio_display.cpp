@@ -551,7 +551,10 @@ void SkiaAudioDisplay::RebuildViewport() {
 	request.timeline_height = text_height + 4;
 	request.scrollbar_height = 15;
 	request.scroll_left = impl->content_scroll_left;
-	request.duration_ms = ProviderDurationMs(impl->provider);
+	if (impl->provider) {
+		request.sample_count = impl->provider->GetNumSamples();
+		request.sample_rate = impl->provider->GetSampleRate();
+	}
 	request.milliseconds_per_logical_pixel =
 		AudioMillisecondsPerLogicalPixel(impl->zoom_level);
 	impl->viewport = BuildFrameViewport(request);

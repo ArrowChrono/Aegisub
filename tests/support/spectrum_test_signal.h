@@ -26,6 +26,33 @@ inline constexpr Signal signals[] = {
 	{"identical", 2, 1.f, full_level, full_level},
 };
 
+// Three columns per placement isolate successive 5 ms bursts from each other.
+// The burst starts one millisecond later within each group's middle column.
+class BurstProvider final : public agi::AudioProvider {
+	int column_ms;
+
+	void FillBuffer(void *buffer, int64_t start, int64_t count) const override {
+		auto *out = static_cast<float *>(buffer);
+		const int width = column_ms * 48;
+		for (int64_t i = 0; i < count; ++i) {
+			auto const frame = start + i;
+			auto const offset = frame / (3 * width);
+			auto const j = frame % (3 * width) - width - offset * 48;
+			out[i] = j >= 0 && j < 240 ? static_cast<float>(0.5 * std::sin(2 * std::numbers::pi * (j + 0.25) / 12)) : 0.f;
+		}
+	}
+
+	public:
+	explicit BurstProvider(int ms) : column_ms(ms) {
+		channels = 1;
+		sample_rate = 48000;
+		num_samples = 3 * ms * ms * 48;
+		decoded_samples = num_samples;
+		bytes_per_sample = sizeof(float);
+		float_samples = true;
+	}
+};
+
 class ToneProvider final : public agi::AudioProvider {
 	float right_gain;
 

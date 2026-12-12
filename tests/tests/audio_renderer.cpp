@@ -10,14 +10,19 @@
 
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/log.h>
-#include <libaegisub/scope_exit.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <future>
 #include <memory>
+#include <semaphore>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <wx/dcmemory.h>
@@ -155,17 +160,238 @@ class AudioRendererFailureTest : public testing::Test {
 };
 }
 
-TEST(audio_renderer, spectrum_levels_follow_channels_across_provider_changes) {
+namespace {
+class SpectrumRendererTest : public testing::Test {
 	wxInitializer wx;
-	ASSERT_TRUE(wx.IsOk());
 	std::string const gray = R"({"Hue Offset":0.0,"Hue Scale":0.0,"Saturation Offset":0.0,
 		"Saturation Scale":0.0,"Lightness Offset":0.0,"Lightness Scale":255.0})";
-	auto const defaults = R"({"Colour":{"Schemes":{"Gray":{"Normal":)" + gray
+	std::string const defaults = R"({"Colour":{"Schemes":{"Gray":{"Normal":)" + gray
 		+ R"(,"Inactive":)" + gray + R"(,"Selection":)" + gray + R"(,"Primary":)" + gray + "}}}}";
-	agi::Options options("", {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP);
-	auto *previous = config::opt;
-	auto restore_options = agi::make_scope_exit([&] { config::opt = previous; });
-	config::opt = &options;
+	agi::Options options{"", {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP};
+	agi::Options *previous = config::opt;
+
+	void SetUp() override {
+		ASSERT_TRUE(wx.IsOk());
+		config::opt = &options;
+	}
+	void TearDown() override { config::opt = previous; }
+};
+}
+
+TEST_F(SpectrumRendererTest, overview_preserves_every_burst_placement) {
+	for (int ms : {40, 100}) {
+		spectrum_test::BurstProvider provider(ms);
+		AudioSpectrumRenderer renderer("Gray");
+		renderer.SetResolution(9, 6);
+		renderer.SetMillisecondsPerPixel(ms);
+		renderer.SetAmplitudeScale(1.f);
+		renderer.SetProvider(&provider);
+		wxBitmap bitmap(3 * ms + 1, 512, 24);
+		renderer.Render(bitmap, 0, AudioStyle_Normal);
+		auto image = bitmap.ConvertToImage();
+		ASSERT_TRUE(image.IsOk());
+		int silent = 0;
+		for (int x = 0; x < 3 * ms; x += 3) {
+			if (!image.GetRed(x, 511 - 85) && !image.GetRed(x + 1, 511 - 85) && !image.GetRed(x + 2, 511 - 85))
+				++silent;
+		}
+		EXPECT_EQ(0, silent) << ms;
+		EXPECT_EQ(0, image.GetRed(3 * ms, 511 - 85));
+	}
+}
+
+TEST_F(SpectrumRendererTest, spectrum_bitmap_waits_for_last_window_and_reuses_prefetched_columns) {
+	struct Progressive final : agi::AudioProvider {
+		mutable std::atomic<int> premature{0};
+		Progressive() {
+			channels = 1;
+			sample_rate = 48000;
+			num_samples = 48000 * 5;
+			bytes_per_sample = sizeof(int16_t);
+			float_samples = false;
+		}
+		void Publish(int64_t count) { decoded_samples = count; }
+		void FillBuffer(void *buffer, int64_t start, int64_t count) const override {
+			if (start + count > GetDecodedSamples())
+				++premature;
+			auto *out = static_cast<int16_t *>(buffer);
+			std::fill_n(out, count, int16_t{0});
+			if (start <= 61439 && start + count > 61439)
+				out[61439 - start] = 32767;
+		}
+	} source;
+	AudioSpectrumRenderer spectrum("Gray");
+	spectrum.SetResolution(9, 6);
+	AudioRenderer renderer;
+	renderer.SetRenderer(&spectrum);
+	renderer.SetAudioProvider(&source);
+	renderer.SetHeight(32);
+	renderer.SetAmplitudeScale(1.f);
+	renderer.SetCacheMaxSize(4 * 1024 * 1024);
+	renderer.SetMillisecondsPerPixel(40.0);
+	auto paint = [&](int start) {
+		wxBitmap bitmap(32, 32, 24);
+		{
+			wxMemoryDC dc(bitmap);
+			renderer.Render(dc, wxPoint(0, 0), start, 32, AudioStyle_Normal);
+		}
+		return bitmap.ConvertToImage();
+	};
+	// Last included sample 61439, last FFT center 61376, half-window 512.
+	source.Publish(61887);
+	EXPECT_EQ(0, paint(0).GetRed(31, 0));
+	source.Publish(61888);
+	EXPECT_GT(paint(0).GetRed(31, 0), 0);
+	source.Publish(123328);
+	renderer.Prefetch(0, 32);
+	AudioRendererCacheMetrics metrics;
+	auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	do {
+		metrics = {};
+		ASSERT_TRUE(renderer.GetCacheMetrics(metrics));
+		if (metrics.prefetch_builds >= 32)
+			break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	} while (std::chrono::steady_clock::now() < deadline);
+	ASSERT_GE(metrics.prefetch_builds, 32u);
+	auto const hits = metrics.source_cache_hits;
+	paint(32);
+	metrics = {};
+	ASSERT_TRUE(renderer.GetCacheMetrics(metrics));
+	EXPECT_EQ(hits + 32, metrics.source_cache_hits);
+	EXPECT_EQ(0, source.premature.load());
+}
+
+TEST_F(SpectrumRendererTest, overview_paint_defers_cold_columns_and_prepares_the_next_scroll) {
+	spectrum_test::BurstProvider provider(100);
+	std::promise<std::pair<int, int>> ready;
+	AudioSpectrumRenderer spectrum("Gray", [&](int first, int count) { ready.set_value({first, count}); });
+	spectrum.SetResolution(9, 6);
+	AudioRenderer renderer;
+	renderer.SetRenderer(&spectrum);
+	renderer.SetAudioProvider(&provider);
+	renderer.SetHeight(32);
+	renderer.SetAmplitudeScale(1.f);
+	renderer.SetCacheMaxSize(4 * 1024 * 1024);
+	renderer.SetMillisecondsPerPixel(100.0);
+	auto paint = [&](int start, int length) {
+		wxBitmap bitmap(length, 32, 24);
+		{
+			wxMemoryDC dc(bitmap);
+			renderer.Render(dc, wxPoint(0, 0), start, length, AudioStyle_Normal);
+		}
+		return bitmap.ConvertToImage();
+	};
+	// A partial paint still needs the complete first bitmap. Do not cache
+	// the placeholder, or count a synchronous build as a prefetch hit.
+	EXPECT_EQ(0, paint(0, 19).GetRed(1, 26));
+	AudioRendererCacheMetrics cold;
+	ASSERT_TRUE(renderer.GetCacheMetrics(cold));
+	EXPECT_EQ(0u, cold.visible_builds);
+	EXPECT_EQ(0u, cold.prefetch_builds);
+	renderer.Prefetch(0, 19);
+	auto repaint = ready.get_future();
+	ASSERT_EQ(std::future_status::ready, repaint.wait_for(std::chrono::seconds(2)));
+	EXPECT_EQ(std::make_pair(0, 32), repaint.get());
+	EXPECT_GT(paint(0, 19).GetRed(1, 26), 0);
+	renderer.Prefetch(0, 19);
+	auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	AudioRendererCacheMetrics warm;
+	do {
+		warm = {};
+		ASSERT_TRUE(renderer.GetCacheMetrics(warm));
+		if (warm.prefetch_builds >= 160)
+			break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	} while (std::chrono::steady_clock::now() < deadline);
+	auto const next = paint(32, 120);
+	EXPECT_GT(next.GetRed(148 - 32, 26), 0);
+	AudioRendererCacheMetrics after;
+	ASSERT_TRUE(renderer.GetCacheMetrics(after));
+	EXPECT_EQ(0u, after.visible_builds);
+	EXPECT_EQ(128u, after.source_cache_hits - warm.source_cache_hits);
+}
+
+TEST_F(SpectrumRendererTest, partial_scroll_during_a_cold_read_repaints_both_missing_ranges) {
+	struct GatedProvider final : agi::AudioProvider {
+		mutable std::binary_semaphore reading{0};
+		mutable std::binary_semaphore resume{0};
+		mutable bool first_read = true;
+		GatedProvider() {
+			channels = 1;
+			sample_rate = 48000;
+			num_samples = 48000 * 5;
+			decoded_samples = num_samples;
+			bytes_per_sample = sizeof(int16_t);
+			float_samples = false;
+		}
+		void FillBuffer(void *buffer, int64_t, int64_t count) const override {
+			if (std::exchange(first_read, false)) {
+				reading.release();
+				if (!resume.try_acquire_for(std::chrono::seconds(3)))
+					throw std::runtime_error("Timed out waiting for the second paint");
+			}
+			std::fill_n(static_cast<int16_t *>(buffer), count, int16_t{8192});
+		}
+	} source;
+	std::promise<std::pair<int, int>> ready;
+	auto repaint = ready.get_future();
+	AudioSpectrumRenderer spectrum("Gray", [&](int first, int count) { ready.set_value({first, count}); });
+	spectrum.SetResolution(9, 6);
+	spectrum.SetMillisecondsPerPixel(40.0);
+	spectrum.SetProvider(&source);
+	wxBitmap bitmap(32, 32, 24);
+	ASSERT_FALSE(spectrum.TryRender(bitmap, 0, AudioStyle_Normal));
+	spectrum.Prefetch(0, 32);
+	ASSERT_TRUE(source.reading.try_acquire_for(std::chrono::seconds(2)));
+	// ScrollWindow keeps the previous blank pixels. Only the newly exposed
+	// strip is painted while the first worker request is still running.
+	EXPECT_FALSE(spectrum.TryRender(bitmap, 32, AudioStyle_Normal));
+	spectrum.Prefetch(32, 32);
+	source.resume.release();
+	ASSERT_EQ(std::future_status::ready, repaint.wait_for(std::chrono::seconds(2)));
+	EXPECT_EQ(std::make_pair(0, 64), repaint.get());
+}
+
+TEST_F(SpectrumRendererTest, small_overview_budget_preserves_the_first_pending_bitmap) {
+	spectrum_test::BurstProvider provider(100);
+	std::binary_semaphore ready{0};
+	AudioSpectrumRenderer spectrum("Gray", [&](int, int) { ready.release(); });
+	spectrum.SetResolution(9, 6);
+	spectrum.SetMillisecondsPerPixel(100.0);
+	spectrum.SetAmplitudeScale(1.f);
+	spectrum.SetProvider(&provider);
+	spectrum.AgeCache(32 * 512 * sizeof(float));
+	wxBitmap bitmap(32, 32, 24);
+	ASSERT_FALSE(spectrum.TryRender(bitmap, 0, AudioStyle_Normal));
+	ASSERT_FALSE(spectrum.TryRender(bitmap, 96, AudioStyle_Normal));
+	spectrum.Prefetch(0, 128);
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	ASSERT_TRUE(spectrum.TryRender(bitmap, 0, AudioStyle_Normal));
+	EXPECT_GT(bitmap.ConvertToImage().GetRed(1, 26), 0);
+}
+
+TEST_F(SpectrumRendererTest, failed_deferred_overview_read_is_reported_and_retryable) {
+	PartiallyFailingAudioProvider source;
+	std::binary_semaphore ready{0};
+	AudioSpectrumRenderer spectrum("Gray", [&](int, int) { ready.release(); });
+	spectrum.SetResolution(4, 4);
+	spectrum.SetMillisecondsPerPixel(48.0);
+	spectrum.SetAmplitudeScale(1.f);
+	spectrum.SetProvider(&source);
+	wxBitmap bitmap(32, 32, 24);
+	ASSERT_FALSE(spectrum.TryRender(bitmap, 0, AudioStyle_Normal));
+	spectrum.Prefetch(0, 32);
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	EXPECT_THROW(spectrum.TryRender(bitmap, 0, AudioStyle_Normal), agi::AudioDecodeError);
+	source.fail_middle = false;
+	ASSERT_FALSE(spectrum.TryRender(bitmap, 0, AudioStyle_Normal));
+	spectrum.Prefetch(0, 32);
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	EXPECT_TRUE(spectrum.TryRender(bitmap, 0, AudioStyle_Normal));
+}
+
+TEST_F(SpectrumRendererTest, spectrum_levels_follow_channels_across_provider_changes) {
 	AudioColorScheme const palette(12, "Gray", AudioStyle_Normal);
 	AudioSpectrumRenderer renderer("Gray");
 	renderer.SetInputFormat(AudioSpectrumInputFormat::Float32);

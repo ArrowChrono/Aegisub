@@ -479,6 +479,38 @@ TEST(skia_audio_content, waveform_builder_matches_min_max_and_signed_average_sem
 	EXPECT_FLOAT_EQ(0.75f, result.tile->waveform[1].peak_max);
 }
 
+TEST(skia_audio_content, waveform_includes_boundary_impulses_and_normalizes_partial_columns) {
+	for (int rate : {8000, 44100, 48000, 96000}) {
+		SCOPED_TRACE(rate);
+		int const second = rate * 32 / 1000;
+		int const edge = rate * 32 * 16 / 1000;
+		std::vector<float> samples(edge + 1);
+		samples[second - 1] = 0.5f;
+		samples[edge - 1] = -1.f;
+		samples[edge] = 0.75f;
+		TestAudioSource source(std::move(samples), edge + 1, 1, rate);
+		audio::ContentAnalyzer analyzer(source);
+		audio::WaveformBuildRequest request;
+		request.key = {
+			.generation = {.provider = 1, .analysis = 2},
+			.kind = audio::ContentKind::Waveform,
+			.column_count = 32,
+			.spectrum_bin_count = 0,
+		};
+		request.milliseconds_per_pixel = 16;
+		auto first = analyzer.BuildWaveform(request);
+		ASSERT_NE(nullptr, first.tile);
+		EXPECT_FLOAT_EQ(0.5f, first.tile->waveform[1].peak_max);
+		EXPECT_FLOAT_EQ(0.5f / (second - rate * 16 / 1000), first.tile->waveform[1].average_max);
+		EXPECT_FLOAT_EQ(-1.f, first.tile->waveform[31].peak_min);
+		request.key.tile_index = 1;
+		auto last = analyzer.BuildWaveform(request);
+		ASSERT_NE(nullptr, last.tile);
+		EXPECT_FLOAT_EQ(0.75f, last.tile->waveform[0].average_max);
+		EXPECT_FLOAT_EQ(0.f, last.tile->waveform[1].peak_max);
+	}
+}
+
 TEST(skia_audio_content, waveform_builder_bounds_temporary_audio_reads) {
 	TestAudioSource source({}, 2000000);
 	audio::WaveformBuildRequest request;
@@ -534,6 +566,113 @@ TEST(skia_audio_content, spectrum_builder_copies_raw_fft_power_without_palette_o
 	auto const repeated = analyzer.BuildSpectrum(request);
 	EXPECT_EQ(audio::ContentBuildStatus::Ready, repeated.status);
 	EXPECT_EQ(requests_after_first, source.request_count);
+}
+
+TEST(skia_audio_content, spectrum_overview_preserves_every_burst_placement) {
+	for (int ms : {40, 100}) {
+		spectrum_test::BurstProvider provider(ms);
+		auto source = CreateAudioDisplaySource(&provider);
+		audio::ContentAnalyzer analyzer(*source);
+		audio::SpectrumBuildRequest request;
+		request.key = {
+			.generation = {.provider = 1, .analysis = 2},
+			.kind = audio::ContentKind::Spectrum,
+			.column_count = static_cast<uint32_t>(3 * ms + 1),
+			.spectrum_bin_count = 512,
+		};
+		request.milliseconds_per_pixel = ms;
+		request.derivation_size = 9;
+		request.derivation_distance = 6;
+		auto result = analyzer.BuildSpectrum(request);
+		ASSERT_NE(nullptr, result.tile);
+		auto const& power = result.tile->spectrum_power;
+		int silent = 0;
+		for (int x = 0; x < 3 * ms; x += 3) {
+			if (power[x * 512 + 85] == 0.f && power[(x + 1) * 512 + 85] == 0.f && power[(x + 2) * 512 + 85] == 0.f)
+				++silent;
+		}
+		EXPECT_EQ(0, silent) << ms;
+		EXPECT_EQ(0.f, power[3 * ms * 512 + 85]);
+	}
+}
+
+TEST(skia_audio_content, spectrum_fine_zoom_preserves_hop_timing_and_stops_at_eof) {
+	std::vector<float> samples(33);
+	samples[32] = 1.f;
+	TestAudioSource source(std::move(samples), 33);
+	audio::ContentAnalyzer analyzer(source);
+	audio::SpectrumBuildRequest request;
+	request.key = {
+		.generation = {.provider = 1, .analysis = 2},
+		.kind = audio::ContentKind::Spectrum,
+		.column_count = 10,
+		.spectrum_bin_count = 16,
+	};
+	request.milliseconds_per_pixel = 4;
+	request.derivation_size = 4;
+	request.derivation_distance = 3;
+	auto result = analyzer.BuildSpectrum(request);
+	ASSERT_NE(nullptr, result.tile);
+	auto const& power = result.tile->spectrum_power;
+	for (int x = 0; x < 10; ++x) {
+		if (x >= 6 && x <= 8)
+			EXPECT_GT(power[x * 16], 0.f) << x;
+		else
+			EXPECT_EQ(0.f, power[x * 16]) << x;
+	}
+}
+
+TEST(skia_audio_content, spectrum_covers_the_tail_between_hops_at_fine_zoom) {
+	std::vector<float> samples(33);
+	samples.back() = 1.f;
+	TestAudioSource source(std::move(samples), 33);
+	audio::ContentAnalyzer analyzer(source);
+	audio::SpectrumBuildRequest request;
+	request.key = {
+		.generation = {.provider = 1, .analysis = 2},
+		.kind = audio::ContentKind::Spectrum,
+		.column_count = 4,
+		.spectrum_bin_count = 16,
+	};
+	request.milliseconds_per_pixel = 15;
+	request.derivation_size = 4;
+	request.derivation_distance = 4;
+	auto result = analyzer.BuildSpectrum(request);
+	ASSERT_NE(nullptr, result.tile);
+	EXPECT_GT(result.tile->spectrum_power[2 * 16], 0.f);
+	EXPECT_EQ(0.f, result.tile->spectrum_power[3 * 16]);
+}
+
+TEST(skia_audio_content, spectrum_overview_keeps_silence_and_a_short_peak_across_zoom_changes) {
+	// A single impulse has unit linear power at every bin of each FFT
+	// covering it. A long overview must retain at least half of that power.
+	for (int rate : {8000, 44100, 48000, 96000}) {
+		SCOPED_TRACE(rate);
+		std::vector<float> samples(rate * 2);
+		samples[rate + rate / 2] = 1.f;
+		TestAudioSource source(std::move(samples), 2 * rate, 1, rate);
+		audio::ContentAnalyzer analyzer(source);
+		audio::SpectrumBuildRequest request;
+		request.key = {
+			.generation = {.provider = 1, .analysis = 2},
+			.kind = audio::ContentKind::Spectrum,
+			.column_count = 2,
+			.spectrum_bin_count = 512,
+		};
+		request.milliseconds_per_pixel = 1000;
+		request.derivation_size = 9;
+		request.derivation_distance = 6;
+		auto result = analyzer.BuildSpectrum(request);
+		ASSERT_NE(nullptr, result.tile);
+		auto const& values = result.tile->spectrum_power;
+		EXPECT_TRUE(std::all_of(values.begin(), values.begin() + 512, [](float x) { return x == 0.f; }));
+		EXPECT_NEAR(std::log10(1.f + 9.f / 64.f), values[512 + 12], 1e-5f);
+		request.milliseconds_per_pixel = 100;
+		++request.key.generation.analysis;
+		auto zoomed = analyzer.BuildSpectrum(request);
+		ASSERT_NE(nullptr, zoomed.tile);
+		EXPECT_TRUE(std::all_of(zoomed.tile->spectrum_power.begin(), zoomed.tile->spectrum_power.end(), [](float x) { return x == 0.f; }));
+	}
 }
 
 TEST(skia_audio_content, spectrum_builder_observes_generation_cancellation) {

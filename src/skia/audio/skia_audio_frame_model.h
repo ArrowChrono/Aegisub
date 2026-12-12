@@ -24,7 +24,8 @@ struct FrameViewportRequest {
 	int timeline_height = 0;
 	int scrollbar_height = 15;
 	int scroll_left = 0;
-	int duration_ms = 0;
+	std::int64_t sample_count = 0;
+	int sample_rate = 0;
 	double milliseconds_per_logical_pixel = 0.0;
 };
 

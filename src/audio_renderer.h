@@ -106,15 +106,16 @@ struct AudioRendererCacheMetrics {
 class AudioRenderer {
 	friend struct AudioRendererBitmapCacheBitmapFactory;
 
+public:
+	static constexpr int cache_bitmap_width = 32;
+
+private:
 	/// Horizontal zoom level, milliseconds per pixel
 	double pixel_ms = 0.f;
 	/// Rendering height in pixels
 	int pixel_height = 0;
 	/// Vertical zoom level/amplitude scale
 	float amplitude_scale = 0.f;
-
-	/// Width of bitmaps to store in cache
-	const int cache_bitmap_width = 32; // Completely arbitrary value
 
 	/// Cached bitmaps for audio ranges
 	std::vector<AudioRendererBitmapCache> bitmaps;
@@ -124,7 +125,7 @@ class AudioRenderer {
 	size_t cache_renderer_maxsize = 0;
 	/// Do the caches need to be aged?
 	bool needs_age = false;
-	/// Did the current paint synchronously create at least one bitmap block?
+	/// Did the current paint encounter a bitmap miss?
 	bool needs_prefetch = false;
 	std::uint64_t bitmap_cache_hits = 0;
 	std::uint64_t bitmap_cache_misses = 0;
@@ -140,11 +141,11 @@ class AudioRenderer {
 	/// @brief Make sure bitmap index i is in cache
 	/// @param i     Index of bitmap to get into cache
 	/// @param style Rendering style required for bitmap
-	/// @return The requested bitmap
+	/// @return The requested bitmap, or nullptr while its analysis is pending
 	///
 	/// Will attempt retrieving the requested bitmap from the cache, creating it
 	/// if the cache doesn't have it.
-	wxBitmap const& GetCachedBitmap(int i, AudioRenderingStyle style);
+	wxBitmap const *GetCachedBitmap(int i, AudioRenderingStyle style);
 
 	/// @brief Update the block count in the bitmap caches
 	///
@@ -237,8 +238,8 @@ public:
 	/// of audio samples rendered is length*pixel_samples.
 	void Render(wxDC &dc, wxPoint origin, int start, int length, AudioRenderingStyle style);
 
-	/// Convert decoding progress to the sample range whose analysis is ready.
-	int64_t GetRenderReadySamples(int64_t decoded_samples) const;
+	/// Number of columns whose bitmap can be drawn without reading undecoded audio.
+	[[nodiscard]] int GetRenderReadyColumns(int64_t decoded_samples) const;
 
 	/// Queue bounded background preparation after the current paint is complete.
 	void Prefetch(int start, int length);
@@ -302,6 +303,12 @@ public:
 	/// the width and height to render.
 	virtual void Render(wxBitmap &bmp, int start, AudioRenderingStyle style) = 0;
 
+	/// Return false to defer caching until background analysis is ready.
+	virtual bool TryRender(wxBitmap &bmp, int start, AudioRenderingStyle style) {
+		Render(bmp, start, style);
+		return true;
+	}
+
 	/// @brief Blank audio rendering function
 	/// @param dc    The device context to render to
 	/// @param rect  The rectangle to fill with the image of blank audio
@@ -336,6 +343,7 @@ public:
 
 	/// Samples needed after a displayed sample to complete its analysis.
 	virtual int64_t GetSampleLookahead() const { return 0; }
+	[[nodiscard]] virtual int64_t GetSampleHop() const { return 0; }
 
 	virtual bool GetCacheMetrics(AudioRendererCacheMetrics &metrics) const { return false; }
 };

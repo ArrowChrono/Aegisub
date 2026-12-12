@@ -509,6 +509,7 @@ if(WIN32)
             "${PROJECT_SOURCE_DIR}/libaegisub/include"
         )
         target_link_libraries(skia-audio-display-smoke PRIVATE
+            aegisub_core
             libaegisub
             unofficial::skia::skia
             OpenGL::GL

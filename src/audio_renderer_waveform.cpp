@@ -119,8 +119,6 @@ void AudioWaveformRenderer::Render(wxBitmap &bmp, int start, AudioRenderingStyle
 
 	const AudioColorScheme *pal = &colors[style];
 
-	double pixel_samples = pixel_ms * provider->GetSampleRate() / 1000.0;
-
 	// Fill the background
 	dc.SetBrush(wxBrush(pal->get(0.0f)));
 	dc.SetPen(*wxTRANSPARENT_PEN);
@@ -141,25 +139,11 @@ void AudioWaveformRenderer::Render(wxBitmap &bmp, int start, AudioRenderingStyle
 		if (!active_block)
 			continue;
 
-		// midpoint is half height
-		int peak_min = 0;
-		int peak_max = 0;
-		int avg_min = 0;
-		int avg_max = 0;
-		if (active_block->has_exact_pcm16) {
-			const auto &summary = active_block->pcm16_summaries[column_ref.summary_index];
-			peak_min = std::max((int)(summary.peak_min * amplitude_scale * midpoint) / 0x8000, -midpoint);
-			peak_max = std::min((int)(summary.peak_max * amplitude_scale * midpoint) / 0x8000, midpoint);
-			avg_min = std::max((int)(summary.avg_min_accum * amplitude_scale * midpoint / pixel_samples) / 0x8000, -midpoint);
-			avg_max = std::min((int)(summary.avg_max_accum * amplitude_scale * midpoint / pixel_samples) / 0x8000, midpoint);
-		}
-		else {
-			const auto &summary = active_block->summaries[column_ref.summary_index];
-			peak_min = std::max(static_cast<int>(summary.peak_min * amplitude_scale * midpoint), -midpoint);
-			peak_max = std::min(static_cast<int>(summary.peak_max * amplitude_scale * midpoint), midpoint);
-			avg_min = std::max(static_cast<int>(summary.avg_min * amplitude_scale * midpoint), -midpoint);
-			avg_max = std::min(static_cast<int>(summary.avg_max * amplitude_scale * midpoint), midpoint);
-		}
+		auto const& summary = active_block->summaries[column_ref.summary_index];
+		int const peak_min = std::max(static_cast<int>(summary.peak_min * amplitude_scale * midpoint), -midpoint);
+		int const peak_max = std::min(static_cast<int>(summary.peak_max * amplitude_scale * midpoint), midpoint);
+		int const avg_min = std::max(static_cast<int>(summary.avg_min * amplitude_scale * midpoint), -midpoint);
+		int const avg_max = std::min(static_cast<int>(summary.avg_max * amplitude_scale * midpoint), midpoint);
 
 		dc.SetPen(pen_peaks);
 		dc.DrawLine(x, midpoint - peak_max, x, midpoint - peak_min);

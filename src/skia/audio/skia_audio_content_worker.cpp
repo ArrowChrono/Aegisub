@@ -2,6 +2,7 @@
 
 #include "skia_audio_tile_diagnostics.h"
 
+#include "../../audio_display_analysis.h"
 #include "../../audio_display_source.h"
 #include "../../perf_trace.h"
 
@@ -11,7 +12,6 @@
 #include <cmath>
 #include <condition_variable>
 #include <exception>
-#include <limits>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -108,111 +108,24 @@ struct WorkPlan {
 	std::vector<ContentTileKey> tiles;
 };
 
-std::optional<std::uint64_t> LastAbsoluteColumn(ContentTileKey const& key) noexcept {
-	if (key.column_count == 0
-		|| key.tile_index > std::numeric_limits<std::uint64_t>::max() / key.column_count) {
-		return {};
-	}
-	auto const first_column = key.tile_index * key.column_count;
-	auto const column_offset = static_cast<std::uint64_t>(key.column_count - 1);
-	if (first_column > std::numeric_limits<std::uint64_t>::max() - column_offset)
-		return {};
-	return first_column + column_offset;
-}
-
-std::optional<std::int64_t> ColumnSampleStart(
-	std::uint64_t column,
-	long double samples_per_pixel) noexcept {
-	auto const value = static_cast<long double>(column) * samples_per_pixel;
-	if (!std::isfinite(value)
-		|| value < 0.0L
-		|| value > static_cast<long double>(std::numeric_limits<std::int64_t>::max())) {
-		return {};
-	}
-	return static_cast<std::int64_t>(value);
-}
-
-std::optional<std::int64_t> RequiredWaveformDecodedSamples(
-	ContentTileKey const& key,
-	ContentAnalysisConfig const& analysis,
-	agi::AudioProvider const& provider) noexcept {
-	auto const last_column = LastAbsoluteColumn(key);
-	if (!last_column || provider.GetSampleRate() <= 0 || provider.GetNumSamples() <= 0)
-		return {};
-	auto const samples_per_pixel_exact = static_cast<long double>(analysis.milliseconds_per_pixel)
-		* provider.GetSampleRate() / 1000.0L;
-	if (!std::isfinite(samples_per_pixel_exact)
-		|| samples_per_pixel_exact <= 0.0L
-		|| samples_per_pixel_exact
-			> static_cast<long double>(std::numeric_limits<std::int64_t>::max())) {
-		return {};
-	}
-	auto const first_column = key.tile_index * key.column_count;
-	auto const first_sample = ColumnSampleStart(first_column, samples_per_pixel_exact);
-	auto const last_sample = ColumnSampleStart(*last_column, samples_per_pixel_exact);
-	if (!first_sample || !last_sample)
-		return {};
-	if (*first_sample >= provider.GetNumSamples())
-		return 0;
-	auto const samples_per_pixel = std::max<std::int64_t>(
-		1,
-		static_cast<std::int64_t>(samples_per_pixel_exact));
-	if (*last_sample > std::numeric_limits<std::int64_t>::max() - samples_per_pixel)
-		return {};
-	return std::min(provider.GetNumSamples(), *last_sample + samples_per_pixel);
-}
-
-std::optional<std::int64_t> RequiredSpectrumDecodedSamples(
-	ContentTileKey const& key,
-	ContentAnalysisConfig const& analysis,
-	agi::AudioProvider const& provider) noexcept {
-	auto const last_column = LastAbsoluteColumn(key);
-	if (!last_column || provider.GetSampleRate() <= 0 || provider.GetNumSamples() <= 0)
-		return {};
-	auto const samples_per_pixel = static_cast<long double>(analysis.milliseconds_per_pixel)
-		* provider.GetSampleRate() / 1000.0L;
-	if (!std::isfinite(samples_per_pixel) || samples_per_pixel <= 0.0L)
-		return {};
-	auto const last_sample = ColumnSampleStart(*last_column, samples_per_pixel);
-	if (!last_sample)
-		return {};
-	auto block_index = static_cast<std::uint64_t>(*last_sample)
-		>> analysis.spectrum_derivation_distance;
-	auto const total_samples = static_cast<std::uint64_t>(provider.GetNumSamples());
-	auto const hop_samples = std::uint64_t { 1 }
-		<< analysis.spectrum_derivation_distance;
-	auto const half_window = std::uint64_t { 1 }
-		<< analysis.spectrum_derivation_size;
-	auto const block_count = (total_samples - 1) / hop_samples + 1;
-	block_index = std::min(block_index, block_count - 1);
-	auto const center_sample = block_index * hop_samples;
-	auto const remaining_samples = total_samples - center_sample;
-	auto const required_samples = half_window >= remaining_samples
-		? total_samples : center_sample + half_window;
-	return static_cast<std::int64_t>(required_samples);
-}
-
 bool TileWaitsForDecodedSamples(
 	ContentTileKey const& key,
 	ContentAnalysisConfig const& analysis,
 	agi::AudioProvider const& provider) noexcept {
-	auto const total_samples = provider.GetNumSamples();
-	if (total_samples <= 0)
+	auto const samples = provider.GetNumSamples();
+	auto const decoded = provider.GetDecodedSamples();
+	if (decoded >= samples)
 		return false;
-	auto const decoded_samples = std::clamp<std::int64_t>(
-		provider.GetDecodedSamples(),
-		0,
-		total_samples);
-	if (decoded_samples >= total_samples)
-		return false;
-	auto const required_samples = analysis.kind == ContentKind::Waveform
-		? RequiredWaveformDecodedSamples(key, analysis, provider)
-		: RequiredSpectrumDecodedSamples(key, analysis, provider);
-	return required_samples && decoded_samples < *required_samples;
+	bool const spectrum = analysis.kind == ContentKind::Spectrum;
+	return key.tile_index >= GetAudioDisplayReadyBlockCount(samples, decoded, provider.GetSampleRate(),
+		analysis.milliseconds_per_pixel, key.column_count,
+		spectrum ? int64_t{1} << analysis.spectrum_derivation_size : 0,
+		spectrum ? int64_t{1} << analysis.spectrum_derivation_distance : 0);
 }
 
 void AppendPrefetchTiles(
 	ContentViewportRequest const& request,
+	std::size_t audio_tile_count,
 	std::size_t content_budget_bytes,
 	std::size_t payload_budget_bytes,
 	std::uint32_t spectrum_output_height,
@@ -245,12 +158,12 @@ void AppendPrefetchTiles(
 	auto const last_tile = tiles.back().tile_index;
 	for (std::uint64_t distance = 1; distance <= count; ++distance) {
 		if (tiles.size() < maximum_complete_tiles
-			&& last_tile <= std::numeric_limits<std::uint64_t>::max() - distance) {
+			&& distance < audio_tile_count && last_tile < audio_tile_count - distance) {
 			auto key = tiles.front();
 			key.tile_index = last_tile + distance;
 			tiles.push_back(key);
 		}
-		if (tiles.size() < maximum_complete_tiles && first_tile >= distance) {
+		if (tiles.size() < maximum_complete_tiles && first_tile >= distance && first_tile - distance < audio_tile_count) {
 			auto key = tiles.front();
 			key.tile_index = first_tile - distance;
 			tiles.push_back(key);
@@ -834,6 +747,8 @@ void ContentWorker::Request(
 		}
 		AppendPrefetchTiles(
 			request,
+			GetAudioDisplayBlockCount(impl->provider->GetNumSamples(), impl->provider->GetSampleRate(),
+				impl->analysis.milliseconds_per_pixel, request.tile_column_count),
 			impl->content_budget_bytes,
 			impl->payload_budget_bytes,
 			spectrum_band_plan

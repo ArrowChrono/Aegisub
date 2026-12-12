@@ -3,11 +3,14 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "audio_display_source.h"
@@ -51,6 +54,12 @@ enum class SpectrumCacheFormat {
 class AudioSpectrumAnalysisCache {
 public:
 	using BlockHandle = std::shared_ptr<float const[]>;
+	static constexpr size_t max_prefetch_blocks = 256;
+	struct VisibleRange {
+		size_t first;
+		size_t last;
+		std::function<void(size_t, size_t)> ready;
+	};
 	// Per-channel blocks must stay linear until the channels have been combined.
 	enum class Output : std::uint8_t { Display, LinearPower };
 
@@ -68,6 +77,10 @@ private:
 	SpectrumCacheFormat cache_format = SpectrumCacheFormat::Float32;
 	size_t derivation_size = 0;
 	size_t derivation_dist = 0;
+	// Fine zoom shares a single transform across adjacent columns. In an
+	// overview the cache key is the absolute column, including for prefetch.
+	double pixel_ms = 0.0;
+	double samples_per_pixel = 0.0;
 	size_t block_count = 0;
 	size_t cache_block_bytes = sizeof(float);
 	size_t max_cache_bytes = 64 * 1024 * 1024;
@@ -77,6 +90,10 @@ private:
 	// One node per cached block, most recently used first. Splicing preserves position iterators.
 	std::list<size_t> lru;
 	std::unordered_map<size_t, CacheEntry> cache_blocks;
+	// Deliver a failed deferred read once to the same paint error handler
+	// as a synchronous miss. Never publish a partial power block.
+	std::exception_ptr deferred_error;
+	size_t deferred_error_index = 0;
 
 	std::vector<float> audio_scratch;
 	std::vector<float> mono_scratch;
@@ -94,6 +111,8 @@ private:
 	float *pffft_work = nullptr;
 #endif
 	std::vector<float> fft_scratch;
+	std::vector<float> frame_power;
+	std::vector<float> peak_power;
 
 	uint64_t metrics_generation = 0;
 	uint64_t metrics_cache_hits = 0;
@@ -113,6 +132,7 @@ private:
 	std::unique_ptr<AudioLatestRangeScheduler> scheduler;
 	std::atomic<uint64_t> active_prefetch_generation { 0 };
 	bool has_active_prefetch_range = false;
+	std::optional<VisibleRange> active_visible_range;
 	size_t active_prefetch_first = 0;
 	size_t active_prefetch_last = 0;
 
@@ -128,10 +148,12 @@ private:
 	void StopScheduler();
 	void DestroyFftResources();
 	void TransformPower(float *block);
-	MutableBlock BuildBlock(size_t block_index);
+	std::pair<size_t, size_t> FrameRange(size_t block_index) const;
+	void LoadWindow(size_t block_index);
+	MutableBlock BuildBlock(size_t block_index, uint64_t generation = 0);
 	void ProcessPrefetch(size_t first_block, size_t last_block, uint64_t generation);
 	bool IsCurrentPrefetchGeneration(uint64_t generation) const;
-	void NotifyReady() const;
+	void NotifyReady(std::optional<VisibleRange> const& visible) const;
 	BlockHandle FindAndTouchLocked(size_t block_index);
 	void PublishLocked(size_t block_index, BlockHandle block);
 	void TrimLocked();
@@ -145,13 +167,15 @@ public:
 	void SetMixPolicy(AudioMixPolicy new_policy);
 	void SetCacheFormat(SpectrumCacheFormat format);
 	SpectrumCacheFormat GetCacheFormat() const { return cache_format; }
-	void SetResolution(size_t new_derivation_size, size_t new_derivation_dist);
+	void SetResolution(size_t new_derivation_size, size_t new_derivation_dist, double new_pixel_ms = 0.0);
+	bool IsOverview() const { return samples_per_pixel > HopSampleCount(); }
+	std::optional<size_t> BlockForColumn(uint64_t column) const;
 	void Age(size_t max_size);
 	bool IsReady() const;
-	BlockHandle Get(size_t block_index);
+	BlockHandle Get(size_t block_index, bool build_if_missing = true);
 	BlockHandle GetIfReady(size_t block_index);
 	bool AreBlocksReady(size_t first_block, size_t last_block);
-	void Prefetch(size_t first_block, size_t last_block);
+	void Prefetch(size_t first_block, size_t last_block, std::optional<VisibleRange> visible = {});
 	void SetPrefetchEnabled(bool enabled);
 	void SetPrefetchBuildMaxBlocks(size_t max_blocks);
 	void SetReadyCallback(std::function<void()> callback);

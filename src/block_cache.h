@@ -157,6 +157,17 @@ public:
 		}
 	}
 
+	/// Discard a block whose producer could not finish filling it.
+	void Discard(size_t i) {
+		auto &mb = data.at(i >> MacroblockExponent);
+		if (mb.blocks.empty()) return;
+		auto &block = mb.blocks[i & macroblock_index_mask];
+		if (block) {
+			block.reset();
+			size -= factory.GetBlockSize();
+		}
+	}
+
 	/// @brief Obtain a data block from the cache
 	/// @param      i       Index of the block to retrieve
 	/// @param[out] created On return, tells whether the returned block was created during the operation

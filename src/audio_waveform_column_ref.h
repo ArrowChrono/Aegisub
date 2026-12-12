@@ -3,7 +3,6 @@
 #include "audio_waveform_summary_cache.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -19,54 +18,6 @@ struct AudioWaveformPrefetchBlockRange {
 	size_t first = 0;
 	size_t last = 0;
 };
-
-inline bool GetWaveformColumnSampleStart(
-	size_t pixel_index,
-	double samples_per_pixel,
-	int64_t &start) {
-	const size_t block_first_pixel = pixel_index
-		- pixel_index % AudioWaveformSummaryBlock::width;
-	double value = static_cast<double>(block_first_pixel) * samples_per_pixel;
-	for (size_t pixel = block_first_pixel; pixel < pixel_index; ++pixel)
-		value += samples_per_pixel;
-
-	const double int64_exclusive_upper
-		= -static_cast<double>(std::numeric_limits<int64_t>::min());
-	if (!std::isfinite(value) || value < 0.0 || value >= int64_exclusive_upper)
-		return false;
-
-	start = static_cast<int64_t>(value);
-	return true;
-}
-
-inline std::optional<int64_t> GetWaveformSummaryBlockSampleEnd(
-	size_t block_index,
-	double samples_per_pixel) {
-	const double int64_exclusive_upper
-		= -static_cast<double>(std::numeric_limits<int64_t>::min());
-	if (!std::isfinite(samples_per_pixel) || samples_per_pixel <= 0.0
-		|| samples_per_pixel >= int64_exclusive_upper
-		|| block_index > std::numeric_limits<size_t>::max() / AudioWaveformSummaryBlock::width) {
-		return std::nullopt;
-	}
-
-	const int64_t samples_per_column = static_cast<int64_t>(samples_per_pixel);
-	const size_t block_first_pixel = block_index * AudioWaveformSummaryBlock::width;
-	if (block_first_pixel > std::numeric_limits<size_t>::max()
-		- (AudioWaveformSummaryBlock::width - 1)) {
-		return std::nullopt;
-	}
-
-	int64_t last_column_start = 0;
-	if (!GetWaveformColumnSampleStart(
-		block_first_pixel + AudioWaveformSummaryBlock::width - 1,
-		samples_per_pixel,
-		last_column_start)
-		|| last_column_start > std::numeric_limits<int64_t>::max() - samples_per_column) {
-		return std::nullopt;
-	}
-	return last_column_start + samples_per_column;
-}
 
 inline AudioWaveformSummaryColumnRef GetWaveformSummaryColumnRef(int pixel_index) {
 	auto const absolute_pixel = pixel_index < 0 ? 0 : pixel_index;
@@ -111,16 +62,12 @@ inline std::optional<AudioWaveformPrefetchBlockRange> PlanWaveformPrefetchBlocks
 		: std::numeric_limits<size_t>::max();
 
 	const double samples_per_pixel = pixel_ms * sample_rate / 1000.0;
-	const double total_pixels = num_samples * 1000.0 / sample_rate / pixel_ms;
-	if (!std::isfinite(total_pixels) || total_pixels <= 0.0)
-		return std::nullopt;
 	auto is_fully_decoded = [&](size_t block_index) {
-		if (static_cast<double>(block_index) * AudioWaveformSummaryBlock::width >= total_pixels)
+		if (block_index > std::numeric_limits<size_t>::max() / AudioWaveformSummaryBlock::width)
 			return false;
-		if (decoded_samples >= num_samples)
-			return true;
-		auto const sample_end = GetWaveformSummaryBlockSampleEnd(block_index, samples_per_pixel);
-		return sample_end && *sample_end <= decoded_samples;
+		auto const range = GetAudioColumnSamples(block_index * AudioWaveformSummaryBlock::width,
+			AudioWaveformSummaryBlock::width, samples_per_pixel, num_samples);
+		return range && range->begin < num_samples && range->end <= decoded_samples;
 	};
 	if (!is_fully_decoded(first_block))
 		return std::nullopt;

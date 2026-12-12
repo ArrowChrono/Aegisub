@@ -1,5 +1,7 @@
 #include "skia_audio_frame_model.h"
 
+#include "../../audio_display_analysis.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -186,7 +188,8 @@ FrameViewport BuildFrameViewport(FrameViewportRequest const& request) noexcept {
 		|| request.content_scale > 8.0
 		|| request.timeline_height < 0
 		|| request.scrollbar_height < 0
-		|| request.duration_ms < 0
+		|| request.sample_count < 0
+		|| (request.sample_count > 0 && request.sample_rate <= 0)
 		|| !std::isfinite(request.milliseconds_per_logical_pixel)
 		|| request.milliseconds_per_logical_pixel <= 0.0) {
 		return viewport;
@@ -214,12 +217,14 @@ FrameViewport BuildFrameViewport(FrameViewportRequest const& request) noexcept {
 	};
 	viewport.scrollbar = { 0, scrollbar_top, viewport.target_width, scrollbar_height };
 
-	auto const audio_width_exact = request.duration_ms / request.milliseconds_per_logical_pixel;
-	if (!std::isfinite(audio_width_exact)
-		|| audio_width_exact > static_cast<double>(std::numeric_limits<int>::max())) {
+	// Rounding the duration to milliseconds first can add an empty column at fine zoom.
+	auto const columns_in_file = GetAudioDisplayBlockCount(request.sample_count, request.sample_rate,
+		request.milliseconds_per_logical_pixel, 1);
+	if ((request.sample_count > 0 && columns_in_file == 0)
+		|| columns_in_file > static_cast<size_t>(std::numeric_limits<int>::max())) {
 		return {};
 	}
-	viewport.logical_audio_width = std::max(1, static_cast<int>(audio_width_exact));
+	viewport.logical_audio_width = std::max(1, static_cast<int>(columns_in_file));
 	auto const maximum_scroll = std::max(0, viewport.logical_audio_width - request.logical_width);
 	viewport.scroll_left = std::clamp(request.scroll_left, 0, maximum_scroll);
 

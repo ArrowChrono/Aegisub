@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 /// The numeric values correspond to the stored spectrum preferences.
@@ -32,11 +33,23 @@ struct AudioWaveformSummary {
 	float avg_max = 0.f;
 };
 
+struct AudioSampleRange {
+	int64_t begin;
+	int64_t end;
+};
+
+// Absolute, half-open column boundaries, clipped to the actual file.
+std::optional<AudioSampleRange> GetAudioColumnSamples(uint64_t first_column, uint64_t count,
+													 double samples_per_pixel, int64_t samples);
+
 // Completed audio retains a final partial cache block. In-progress audio only
 // exposes complete blocks so that unread samples cannot be cached as silence.
 size_t GetAudioDisplayBlockCount(int64_t samples, int sample_rate, double pixel_ms, size_t block_width);
+size_t GetAudioDisplayReadyBlockCount(int64_t samples, int64_t decoded_samples, int sample_rate,
+	double pixel_ms, size_t block_width, int64_t half_window = 0, int64_t hop = 0);
 int GetAudioDisplayRenderLength(int start, int length, int64_t samples, int64_t decoded_samples,
-								int sample_rate, double pixel_ms, int block_width);
+								int sample_rate, double pixel_ms, int block_width,
+								int64_t half_window = 0, int64_t hop = 0);
 int64_t GetAudioDisplayReadySamples(int64_t samples, int64_t decoded_samples, int64_t lookahead);
 // An FFT whose window ends exactly at decoded_samples is ready. Once decoding
 // finishes, every in-file FFT center may use the provider's normal EOF padding.
