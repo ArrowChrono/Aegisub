@@ -329,9 +329,12 @@ void AssDialogue::UpdateText(std::vector<std::unique_ptr<AssDialogueBlock>>& blo
 	Text = std::move(joined);
 }
 
+bool DialogueCollidesWith(int start, int end, AssDialogue const *target) {
+	return target && (start < target->Start ? target->Start < end : start < target->End);
+}
+
 bool AssDialogue::CollidesWith(const AssDialogue *target) const {
-	if (!target) return false;
-	return ((Start < target->Start) ? (target->Start < End) : (Start < target->End));
+	return DialogueCollidesWith(Start, End, target);
 }
 
 std::string AssDialogue::GetStrippedText() const {

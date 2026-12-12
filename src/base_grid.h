@@ -37,7 +37,7 @@
 #include <wx/brush.h>
 #include <wx/window.h>
 
-#include "presentation/presentation_contract.h"
+#include "presentation/subtitle_grid_diff.h"
 #include "time_display_mode.h"
 
 namespace agi {
@@ -107,9 +107,7 @@ class BaseGrid final : public wxWindow {
 	bool CanUseSkiaRenderer() const noexcept;
 #endif
 
-	/// Rows which are visible on the current video frame
-	std::vector<int> visible_rows;
-	std::vector<int> selected_rows;
+	std::vector<aegisub::presentation::SubtitleGridRowSnapshot> row_snapshot;
 	aegisub::presentation::Revision grid_revision = 0;
 	std::uint64_t next_click_timing_id = 0;
 	PendingClickPaintTiming pending_click_paint_timing;
@@ -165,13 +163,9 @@ class BaseGrid final : public wxWindow {
 	void ApplyDragSelectionPreview(int active_row, int anchor_row, bool add_base);
 	void CommitDragSelectionPreview();
 	void ClearDragSelectionPreview(bool cancel_drag = false);
-	std::vector<int> GetRowsDisplayedAtCurrentFrame() const;
-	std::vector<int> GetSelectedRowsInWindow() const;
+	void RefreshRowStates(AssDialogue const *time_change = nullptr);
 	wxRect GetScrollableRect() const;
-	void RefreshChangedVisibleRows(std::vector<int> const& old_visible_rows, std::vector<int> const& new_visible_rows);
-	void QueueChangedVisibleRowsRefresh(std::vector<int> const& old_visible_rows, std::vector<int> const& new_visible_rows);
 	void QueueSubtitleGridRowRefresh(int row_index);
-	void QueueVisibleWindowRefresh();
 	void FlushQueuedSubtitleGridRowRefreshes();
 	void RefreshAfterScroll(int old_y_pos);
 	void RefreshSubtitleGridRow(int row_index);
@@ -180,8 +174,8 @@ class BaseGrid final : public wxWindow {
 	aegisub::presentation::SubtitleGridWindow QueryGridWindow(int first_row, int row_count, std::vector<std::string> column_ids = {}) const;
 	std::vector<std::string> ProjectionColumnIdsForPaint(std::vector<char> const& paint_columns) const;
 	std::vector<std::string> ProjectionColumnIdsForWidths() const;
-	aegisub::presentation::SubtitleGridRowState ResolveGridRowState(AssDialogue const& line) const;
-	bool IsDisplayed(const AssDialogue *line) const;
+	aegisub::presentation::SubtitleGridRowSnapshot SnapshotRow(AssDialogue const& line) const;
+	aegisub::presentation::SubtitleGridRowState ResolveGridRowState(aegisub::presentation::SubtitleGridRowSnapshot const& row) const;
 
 	/// Rebuild the row maps after a structural change.
 	/// @param remeasure_columns Recompute column widths. Every column derives its

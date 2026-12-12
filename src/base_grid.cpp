@@ -154,12 +154,7 @@ BaseGrid::BaseGrid(wxWindow* parent, agi::Context *context)
 			if (cancelled_preview)
 				ClearDragSelectionPreview(true);
 			++grid_revision;
-			auto new_selected_rows = GetSelectedRowsInWindow();
-			if (cancelled_preview)
-				Refresh(false);
-			else
-				RefreshChangedVisibleRows(selected_rows, new_selected_rows);
-			selected_rows = std::move(new_selected_rows);
+			RefreshRowStates();
 		}),
 		core.project->AddVideoProviderListener(&BaseGrid::OnVideoProviderChanged, this),
 		core.videoController->AddFramePresentedListener(&BaseGrid::OnCurrentFrameChanged, this),
@@ -205,8 +200,7 @@ void BaseGrid::RetireSubtitleRowBorrows() noexcept {
 	index_line_map.clear();
 	projection_line_map.clear();
 	display_line_ids.clear();
-	visible_rows.clear();
-	selected_rows.clear();
+	row_snapshot.clear();
 	text_refresh_rects.clear();
 	subtitle_rows_refresh_on_idle.clear();
 	refresh_on_idle = false;
@@ -284,7 +278,7 @@ void BaseGrid::OnSubtitlesCommit(int type, const AssDialogue *single_line) {
 		before_revision,
 		grid_revision,
 		single_line,
-		single_line ? ResolveGridRowState(*single_line) : aegisub::presentation::SubtitleGridRowState{},
+		single_line ? SnapshotRow(*single_line).state : aegisub::presentation::SubtitleGridRowState{},
 		diff_column_ids);
 
 	if (diff.kind == aegisub::presentation::SubtitleGridDiffKind::Reset) {
@@ -317,17 +311,10 @@ void BaseGrid::OnSubtitlesCommit(int type, const AssDialogue *single_line) {
 		return;
 	}
 	if (diff.kind == aegisub::presentation::SubtitleGridDiffKind::RowsChanged && (type & AssFile::COMMIT_DIAG_TIME)) {
-		// Dragging start / end time in audio display can generate lots of commit in a short period of time.
-		// On the other hand, GDI painting time depends on area, and BaseGrid typically is very large. Therefore repainting BaseGrid can be expensive.
-		// To prevent GUI lag / FPS drop caused by frequent repaint of BaseGrid, collect row invalidations and repaint them when idle.
+		// Merge repeated audio timing drags until idle, including changes to collision colors.
 		if (single_line) {
 			QueueSubtitleGridRowRefresh(single_line->Row);
-			auto new_visible_rows = GetRowsDisplayedAtCurrentFrame();
-			QueueChangedVisibleRowsRefresh(visible_rows, new_visible_rows);
-			visible_rows = std::move(new_visible_rows);
-
-			if (context->GetCore().selectionController->GetActiveLine() == single_line)
-				QueueVisibleWindowRefresh();
+			RefreshRowStates(single_line);
 		}
 		else {
 			refresh_on_idle = true;
@@ -478,8 +465,7 @@ void BaseGrid::UpdateDisplayMap(bool preserve_anchor) {
 	++grid_revision;
 	subtitle_rows_refresh_on_idle.clear();
 	AdjustScrollbar();
-	visible_rows = GetRowsDisplayedAtCurrentFrame();
-	selected_rows = GetSelectedRowsInWindow();
+	row_snapshot.clear();
 	Refresh(false);
 }
 
@@ -491,10 +477,8 @@ void BaseGrid::OnActiveLineChanged(AssDialogue *new_active) {
 	bool const cancelled_preview = drag_selection_preview_active
 		&& !committing_drag_selection_preview
 		&& !handling_mouse_selection;
-	if (cancelled_preview) {
+	if (cancelled_preview)
 		ClearDragSelectionPreview(true);
-		selected_rows = GetSelectedRowsInWindow();
-	}
 	++grid_revision;
 
 	if (new_active) {
@@ -503,13 +487,9 @@ void BaseGrid::OnActiveLineChanged(AssDialogue *new_active) {
 		else
 			reveal_active_after_commit = true;
 		extendRow = active_row = new_active->Row;
-		Refresh(false);
 	}
-	else {
-		active_row = -1;
-		if (cancelled_preview)
-			Refresh(false);
-	}
+	else active_row = -1;
+	RefreshRowStates();
 	row_borrows_ready = true;
 }
 
@@ -542,12 +522,7 @@ void BaseGrid::OnCurrentFrameChanged(int frame_number) {
 	if (!row_borrows_ready) return;
 	current_frame = frame_number;
 	++grid_revision;
-	auto new_visible_rows = GetRowsDisplayedAtCurrentFrame();
-	if (new_visible_rows == visible_rows)
-		return;
-
-	RefreshChangedVisibleRows(visible_rows, new_visible_rows);
-	visible_rows = std::move(new_visible_rows);
+	RefreshRowStates();
 }
 
 void BaseGrid::OnVideoProviderChanged() {
@@ -573,7 +548,7 @@ void BaseGrid::OnIdle(wxIdleEvent&) {
 }
 
 void BaseGrid::OnPaint(wxPaintEvent &) {
-	if (!row_borrows_ready) {
+	if (!row_borrows_ready || reveal_active_after_commit) {
 		wxPaintDC dc(this);
 		return;
 	}
@@ -625,37 +600,16 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 	const int nDraw = layout.rows_to_draw;
 	int const fold_column_width = FoldColumnWidth();
 
-	// Find which columns and visible rows need to be repainted
-	std::vector<char> paint_columns;
-	paint_columns.resize(columns.size(), false);
-	bool any = false;
-	bool paint_header = false;
-	int first_dirty_row = nDraw;
-	int last_dirty_row = -1;
+	std::vector<int> widths;
+	widths.reserve(columns.size());
+	for (auto const& column : columns) widths.push_back(column->Width());
+	std::vector<aegisub::grid::GridUpdateRect> updates;
 	for (wxRegionIterator region(GetUpdateRegion()); region; ++region) {
-		wxRect updrect = region.GetRect();
-		if (updrect.x < w && updrect.x + updrect.width > 0)
-			any = true;
-		if (updrect.y <= lineHeight && updrect.y + updrect.height > 0)
-			paint_header = true;
-		if (nDraw && updrect.y + updrect.height > lineHeight) {
-			int first = updrect.y <= lineHeight ? 0 : (updrect.y - lineHeight) / lineHeight;
-			int last = (updrect.y + updrect.height - 1 - lineHeight) / lineHeight;
-			first_dirty_row = std::min(first_dirty_row, mid(0, first, nDraw - 1));
-			last_dirty_row = std::max(last_dirty_row, mid(0, last, nDraw - 1));
-		}
-
-		int x = fold_column_width;
-		for (size_t i : agi::util::range(columns.size())) {
-			int width = columns[i]->Width();
-			if (width && updrect.x < x + width && updrect.x + updrect.width > x) {
-				paint_columns[i] = true;
-			}
-			x += width;
-		}
+		auto const rect = region.GetRect();
+		updates.push_back({.x = rect.x, .y = rect.y, .width = rect.width, .height = rect.height});
 	}
-
-	if (!any) {
+	auto const plan = aegisub::grid::CalculateGridPaintPlan(layout, fold_column_width, widths, updates);
+	if (!plan.any) {
 		if (perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
 			auto const update_box = GetUpdateRegion().GetBox();
 			LOG_I("subtitle/grid/paint_skip")
@@ -681,13 +635,10 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 	painter->SetFont(font);
 	painter->Clear(from_wx(row_colors.Default.GetColour()));
 
-	// Draw labels
-	bool const has_dirty_rows = first_dirty_row <= last_dirty_row;
-	if (has_dirty_rows) {
-		int const top = (first_dirty_row + 1) * lineHeight;
-		int const height = (last_dirty_row - first_dirty_row + 1) * lineHeight + 1;
-		painter->FillRectangle(0, top, fold_column_width + columns[0]->Width(), height,
-							   from_wx(row_colors.LeftCol.GetColour()));
+	int const grid_x = fold_column_width + columns[0]->Width();
+	for (auto const& band : plan.bands) {
+		painter->FillRectangle(0, (band.first + 1) * lineHeight, grid_x, (band.end - band.first) * lineHeight + 1,
+			from_wx(row_colors.LeftCol.GetColour()));
 	}
 
 	// Row colors
@@ -695,10 +646,6 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 	auto const text_selection = OPT_GET("Colour/Subtitle Grid/Selection")->GetColor();
 	auto const text_collision = OPT_GET("Colour/Subtitle Grid/Collision")->GetColor();
 	auto const grid_line_color = OPT_GET("Colour/Subtitle Grid/Lines")->GetColor();
-
-	// First grid row
-	if (paint_header)
-		painter->DrawLine(0, 0, w, 0, grid_line_color);
 
 	auto paint_text = [&](wxString const& str, int x, int y, int col) {
 		int left = x + 4;
@@ -712,127 +659,100 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 	};
 
 	// Paint header
-	if (paint_header) {
+	if (plan.header) {
 		painter->SetTextColor(text_standard);
 		painter->FillRectangle(0, 0, w, lineHeight,
 			from_wx(row_colors.Header.GetColour()));
 
 		int x = fold_column_width;
 		for (size_t i : agi::util::range(columns.size())) {
-			if (paint_columns[i])
+			if (plan.header_columns[i])
 				paint_text(columns[i]->Header(), x, 0, i);
 			x += columns[i]->Width();
 		}
-
-		painter->DrawLine(0, lineHeight, w, lineHeight, grid_line_color);
 	}
 
-	// Paint the rows
-	const int grid_x = fold_column_width + columns[0]->Width();
-
-	int const projected_lines = nDraw;
-	auto projected_window = QueryGridWindow(
-		yPos,
-		projected_lines,
-		has_dirty_rows
-			? ProjectionColumnIdsForPaint(paint_columns)
-			: std::vector<std::string>{aegisub::presentation::SubtitleGridColumnIdLineNumber});
-	visible_rows.clear();
-	selected_rows.clear();
-	projected_rows += static_cast<int>(projected_window.rows.size());
-	visible_rows.reserve(projected_window.rows.size());
-	selected_rows.reserve(projected_window.rows.size());
-	std::vector<aegisub::presentation::SubtitleGridRow const*> projected_rows_by_screen_row(
-		static_cast<size_t>(projected_lines),
-		nullptr);
-	for (auto const& row : projected_window.rows) {
-		if (row.state.visible_at_current_frame)
-			visible_rows.push_back(row.row_index);
-		if (row.state.selected)
-			selected_rows.push_back(row.row_index);
-		int const screen_row = DisplayRow(row.row_index) - yPos;
-		if (screen_row >= 0 && screen_row < projected_lines)
-			projected_rows_by_screen_row[static_cast<size_t>(screen_row)] = &row;
-	}
+	// Keep the complete visible state even when only a header or a rule was
+	// exposed. The folded window is already ordered by display position.
+	row_snapshot.clear();
+	row_snapshot.reserve(nDraw);
 	int active_screen_row = -1;
+	for (int i = 0; i < nDraw && (i + 1) * lineHeight < h; ++i) {
+		auto const& line = *GetDialogue(SourceRow(yPos + i));
+		row_snapshot.push_back(SnapshotRow(line));
+		if (row_snapshot.back().state.active) active_screen_row = i;
+	}
+	for (auto const& band : plan.bands) {
+		auto const window = QueryGridWindow(yPos + band.first, band.end - band.first, ProjectionColumnIdsForPaint(band.columns));
+		projected_rows += static_cast<int>(window.rows.size());
+		int i = band.first;
+		for (auto const& projected_row : window.rows) {
+			wxBrush color = row_colors.Default;
+			auto const& row_state = projected_row.state;
+			bool const is_comment = projected_row.comment;
+			bool inSel = row_state.selected;
+			if (inSel && is_comment)
+				color = row_colors.SelectedComment;
+			else if (inSel)
+				color = row_colors.Selection;
+			else if (is_comment)
+				color = row_colors.Comment;
 
-	for (int i = first_dirty_row; i <= last_dirty_row; ++i) {
-		wxBrush color = row_colors.Default;
-		auto const* projected_row = projected_rows_by_screen_row[static_cast<size_t>(i)];
-		auto const row_state = projected_row
-			? projected_row->state
-			: aegisub::presentation::SubtitleGridRowState{};
-		bool const is_comment = projected_row && projected_row->comment;
-		if (row_state.active)
-			active_screen_row = i;
-
-		bool inSel = row_state.selected;
-		if (inSel && is_comment)
-			color = row_colors.SelectedComment;
-		else if (inSel)
-			color = row_colors.Selection;
-		else if (is_comment)
-			color = row_colors.Comment;
-
-		if (row_state.visible_at_current_frame) {
-			if (color == row_colors.Default)
-				color = row_colors.Visible;
-		}
-		auto const row_bg = from_wx(color.GetColour());
-		painter->SetRowBackground(row_bg);
-
-		// Draw row background color
-		if (color != row_colors.Default)
-			painter->FillRectangle(grid_x, (i + 1) * lineHeight + 1, w, lineHeight, row_bg);
-
-		if (row_state.collides_with_active)
-			painter->SetTextColor(text_collision);
-		else if (inSel)
-			painter->SetTextColor(text_selection);
-		else
-			painter->SetTextColor(text_standard);
-
-		// Draw text
-		++text_rows;
-		int x = fold_column_width;
-		int y = (i + 1) * lineHeight;
-		if (projected_row && fold_column_width) {
-			auto const& folding = context->GetCore().ass->Folding();
-			auto const *group = folding.GroupAt(projected_row->row_index);
-			if (group && group->start == projected_row->row_index) {
-				painter->SetTextColor(text_standard);
-				painter->DrawText(folding.IsCollapsed(*group) ? std::wstring(L">") : std::wstring(L"v"), FromDIP(5), y + 2);
-				painter->SetTextColor(row_state.collides_with_active ? text_collision : inSel ? text_selection
-																							  : text_standard);
+			if (row_state.visible_at_current_frame) {
+				if (color == row_colors.Default)
+					color = row_colors.Visible;
 			}
-		}
-		for (size_t j : agi::util::range(columns.size())) {
-			if (paint_columns[j] && projected_row)
-				columns[j]->Paint(*painter, x, y, *projected_row, context);
-			x += columns[j]->Width();
-		}
+			auto const row_bg = from_wx(color.GetColour());
+			painter->SetRowBackground(row_bg);
 
-		// Draw grid
+			// Draw row background color
+			if (color != row_colors.Default)
+				painter->FillRectangle(grid_x, (i + 1) * lineHeight + 1, w, lineHeight, row_bg);
+
+			if (row_state.collides_with_active)
+				painter->SetTextColor(text_collision);
+			else if (inSel)
+				painter->SetTextColor(text_selection);
+			else
+				painter->SetTextColor(text_standard);
+
+			// Draw text
+			++text_rows;
+			int x = fold_column_width;
+			int y = (i + 1) * lineHeight;
+			if (band.fold) {
+				auto const& folding = context->GetCore().ass->Folding();
+				auto const *group = folding.GroupAt(projected_row.row_index);
+				if (group && group->start == projected_row.row_index) {
+					painter->SetTextColor(text_standard);
+					painter->DrawText(folding.IsCollapsed(*group) ? std::wstring(L">") : std::wstring(L"v"), FromDIP(5), y + 2);
+					painter->SetTextColor(row_state.collides_with_active ? text_collision : inSel ? text_selection
+																								  : text_standard);
+				}
+			}
+			for (size_t j : agi::util::range(columns.size())) {
+				if (band.columns[j])
+					columns[j]->Paint(*painter, x, y, projected_row, context);
+				x += columns[j]->Width();
+			}
+			++i;
+		}
+	}
+
+	for (int y : plan.horizontal_lines)
 		painter->DrawLine(0, y, w, y, grid_line_color);
-		painter->DrawLine(0, y + lineHeight, w , y + lineHeight, grid_line_color);
-	}
 
-	// Draw grid columns
-	if (paint_header || has_dirty_rows) {
-		int minH = paint_header ? 0 : (first_dirty_row + 1) * lineHeight;
-		int maxH = has_dirty_rows ? (last_dirty_row + 2) * lineHeight : lineHeight;
-		int x = fold_column_width;
-		painter->DrawLine(x, minH, x, maxH, grid_line_color);
-		for (auto const& column : columns) {
-			x += column->Width();
-			if (x < w)
-				painter->DrawLine(x, minH, x, maxH, grid_line_color);
-		}
-		painter->DrawLine(0, minH, 0, maxH, grid_line_color);
-		painter->DrawLine(w, minH, w, maxH, grid_line_color);
+	// Both backends clip the vertical rules and the active outline to the
+	// update region, including exposures which touch only a shared edge.
+	int const bottom = std::min(h, (nDraw + 1) * lineHeight);
+	int x = fold_column_width;
+	painter->DrawLine(0, 0, 0, bottom, grid_line_color);
+	if (x) painter->DrawLine(x, 0, x, bottom, grid_line_color);
+	for (int width : widths) {
+		x += width;
+		if (width && x < w) painter->DrawLine(x, 0, x, bottom, grid_line_color);
 	}
-
-	if (active_screen_row >= first_dirty_row && active_screen_row <= last_dirty_row) {
+	if (active_screen_row >= 0 && active_screen_row < nDraw) {
 		painter->StrokeRectangle(0, (active_screen_row + 1) * lineHeight, w, lineHeight + 1,
 			OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor());
 	}
@@ -843,8 +763,8 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		auto const elapsed = DurationMs(grid_paint_started);
 		std::string rects;
 		int64_t pixels = 0;
-		for (wxRegionIterator region(GetUpdateRegion()); region; ++region) {
-			auto rect = region.GetRect().Intersect(wxRect(0, 0, w, h));
+		for (auto const& update : updates) {
+			auto rect = wxRect(update.x, update.y, update.width, update.height).Intersect(wxRect(0, 0, w, h));
 			if (rect.IsEmpty()) continue;
 			if (!rects.empty()) rects += ';';
 			rects += std::to_string(rect.x) + "," + std::to_string(rect.y) + ","
@@ -948,8 +868,6 @@ void BaseGrid::OnScroll(wxScrollEvent &event) {
 		int old_y_pos = yPos;
 		yPos = newPos;
 		context->GetCore().ass->Properties.scroll_position = std::max(0, SourceRow(yPos));
-		visible_rows = GetRowsDisplayedAtCurrentFrame();
-		selected_rows = GetSelectedRowsInWindow();
 		RefreshAfterScroll(old_y_pos);
 	}
 }
@@ -1236,10 +1154,6 @@ void BaseGrid::ApplyDragSelectionPreview(int active_row, int anchor_row, bool ad
 		preview_first_row = std::min(preview_first_row, drag_selection_preview_first_row);
 		preview_last_row = std::max(preview_last_row, drag_selection_preview_last_row);
 	}
-	int const old_active_row = drag_selection_preview_active
-		? drag_selection_preview_active_row
-		: this->active_row;
-
 	drag_selection_preview_active = true;
 	drag_selection_preview_active_row = active_row;
 	drag_selection_preview_first_row = preview_first_row;
@@ -1247,13 +1161,7 @@ void BaseGrid::ApplyDragSelectionPreview(int active_row, int anchor_row, bool ad
 	drag_selection_preview_add_base = add_base;
 	++grid_revision;
 
-	auto new_selected_rows = GetSelectedRowsInWindow();
-	RefreshChangedVisibleRows(selected_rows, new_selected_rows);
-	selected_rows = std::move(new_selected_rows);
-	if (old_active_row != active_row) {
-		RefreshSubtitleGridRow(old_active_row);
-		RefreshSubtitleGridRow(active_row);
-	}
+	RefreshRowStates();
 }
 
 void BaseGrid::CommitDragSelectionPreview() {
@@ -1295,6 +1203,7 @@ void BaseGrid::CommitDragSelectionPreview() {
 		if (auto *line = GetDialogue(selected_row))
 			new_selection.insert(line);
 	core.selectionController->SetSelectedSet(std::move(new_selection));
+	RefreshRowStates();
 }
 
 void BaseGrid::ClearDragSelectionPreview(bool cancel_drag) {
@@ -1360,69 +1269,39 @@ void BaseGrid::ScrollToRow(int y) {
 		yPos = nextY;
 		context->GetCore().ass->Properties.scroll_position = std::max(0, SourceRow(yPos));
 		scrollBar->SetThumbPosition(yPos);
-		visible_rows = GetRowsDisplayedAtCurrentFrame();
-		selected_rows = GetSelectedRowsInWindow();
 		RefreshAfterScroll(old_y_pos);
 	}
 }
 
-std::vector<int> BaseGrid::GetRowsDisplayedAtCurrentFrame() const {
-	std::vector<int> rows;
-	if (!OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool())
-		return rows;
-
-	auto core = context->GetCore();
-	if (!core.project->VideoProvider() || current_frame < 0)
-		return rows;
-
-	int lines = GetClientSize().GetHeight() / lineHeight + 1;
-	lines = mid(0, lines, GetDisplayRows() - yPos);
-	rows.reserve(lines);
-
-	auto window = QueryGridWindow(
-		yPos,
-		lines,
-		std::vector<std::string>{aegisub::presentation::SubtitleGridColumnIdLineNumber});
-	for (auto const& row : window.rows)
-		if (row.state.visible_at_current_frame)
-			rows.push_back(row.row_index);
-
-	return rows;
-}
-
-std::vector<int> BaseGrid::GetSelectedRowsInWindow() const {
-	std::vector<int> rows;
-
-	int lines = GetClientSize().GetHeight() / lineHeight + 1;
-	lines = mid(0, lines, GetDisplayRows() - yPos);
-	rows.reserve(lines);
-
-	// Selection repaint only needs row indices. Avoid building projection rows and
-	// column values on every mouse motion while a drag preview is active.
-	auto const& selection = context->GetCore().selectionController->GetSelectedSet();
-	for (int display_row = yPos; display_row < yPos + lines; ++display_row) {
-		int const row = SourceRow(display_row);
-		auto const *line = context->GetCore().ass->Folding().DisplayRows()[display_row].dialogue;
-		if (!line)
-			continue;
-
-		bool selected = false;
-		if (drag_selection_preview_active) {
-			selected = row >= drag_selection_preview_first_row
-				&& row <= drag_selection_preview_last_row;
-			if (!selected && drag_selection_preview_add_base)
-				selected = std::binary_search(
-					drag_selection_base_rows.begin(), drag_selection_base_rows.end(), row);
-		}
-		else {
-			selected = selection.count(const_cast<AssDialogue *>(line)) != 0;
-		}
-
-		if (selected)
-			rows.push_back(row);
+void BaseGrid::RefreshRowStates(AssDialogue const *time_change) {
+	// Compare against the last paint, even if several notifications arrive
+	// before the next one. wx accumulates the invalidated rectangles.
+	auto const *active = context->GetCore().selectionController->GetActiveLine();
+	if (active && GetDialogue(active->Row) != active) {
+		reveal_active_after_commit = true;
+		row_snapshot.clear();
+		return;
 	}
-
-	return rows;
+	if (row_snapshot.empty()) {
+		if (time_change) full_refresh_on_idle = true;
+		else Refresh(false);
+		return;
+	}
+	for (auto& row : row_snapshot) {
+		if (SourceRow(row.display_row) != row.source_row || display_line_ids.at(row.display_row) != row.line_id) {
+			row_snapshot.clear();
+			Refresh(false);
+			return;
+		}
+		if (row.display_row < yPos) continue;
+		if (time_change && row.source_row == time_change->Row) {
+			row.start_ms = time_change->Start;
+			row.end_ms = time_change->End;
+		}
+		if (ResolveGridRowState(row) == row.state) continue;
+		if (time_change) QueueSubtitleGridRowRefresh(row.source_row);
+		else RefreshSubtitleGridRow(row.source_row);
+	}
 }
 
 wxRect BaseGrid::GetScrollableRect() const {
@@ -1435,67 +1314,12 @@ wxRect BaseGrid::GetScrollableRect() const {
 	return wxRect(0, top, std::max(0, width), std::max(0, height - top));
 }
 
-void BaseGrid::RefreshChangedVisibleRows(std::vector<int> const& old_visible_rows, std::vector<int> const& new_visible_rows) {
-	auto old_it = begin(old_visible_rows);
-	auto new_it = begin(new_visible_rows);
-
-	while (old_it != end(old_visible_rows) || new_it != end(new_visible_rows)) {
-		int row = -1;
-		if (old_it == end(old_visible_rows))
-			row = *new_it++;
-		else if (new_it == end(new_visible_rows))
-			row = *old_it++;
-		else if (*old_it < *new_it)
-			row = *old_it++;
-		else if (*new_it < *old_it)
-			row = *new_it++;
-		else {
-			++old_it;
-			++new_it;
-			continue;
-		}
-
-		RefreshSubtitleGridRow(row);
-	}
-}
-
-void BaseGrid::QueueChangedVisibleRowsRefresh(std::vector<int> const& old_visible_rows, std::vector<int> const& new_visible_rows) {
-	auto old_it = begin(old_visible_rows);
-	auto new_it = begin(new_visible_rows);
-
-	while (old_it != end(old_visible_rows) || new_it != end(new_visible_rows)) {
-		int row = -1;
-		if (old_it == end(old_visible_rows))
-			row = *new_it++;
-		else if (new_it == end(new_visible_rows))
-			row = *old_it++;
-		else if (*old_it < *new_it)
-			row = *old_it++;
-		else if (*new_it < *old_it)
-			row = *new_it++;
-		else {
-			++old_it;
-			++new_it;
-			continue;
-		}
-
-		QueueSubtitleGridRowRefresh(row);
-	}
-}
-
 void BaseGrid::QueueSubtitleGridRowRefresh(int row_index) {
 	if (full_refresh_on_idle)
 		return;
 
 	refresh_on_idle = true;
 	subtitle_rows_refresh_on_idle.push_back(row_index);
-}
-
-void BaseGrid::QueueVisibleWindowRefresh() {
-	int lines = GetClientSize().GetHeight() / lineHeight + 1;
-	lines = mid(0, lines, GetDisplayRows() - yPos);
-	for (int i = 0; i < lines; ++i)
-		QueueSubtitleGridRowRefresh(SourceRow(yPos + i));
 }
 
 void BaseGrid::FlushQueuedSubtitleGridRowRefreshes() {
@@ -1512,13 +1336,22 @@ void BaseGrid::FlushQueuedSubtitleGridRowRefreshes() {
 
 void BaseGrid::RefreshAfterScroll(int old_y_pos) {
 	wxRect rect = GetScrollableRect();
-	int delta_rows = yPos - old_y_pos;
-	int delta_pixels = -delta_rows * lineHeight;
-
-	if (rect.GetWidth() > 0 && rect.GetHeight() > 0 && delta_pixels > -rect.GetHeight() && delta_pixels < rect.GetHeight())
-		ScrollWindow(0, delta_pixels, &rect);
-	else
+	int64_t const shift = int64_t{old_y_pos - yPos} * lineHeight;
+	if (rect.IsEmpty() || row_snapshot.empty() || std::abs(shift) >= rect.height) {
+		row_snapshot.clear();
 		Refresh(false);
+		return;
+	}
+
+	// The viewport moves in whole rows. Snapshot positions are absolute display
+	// rows, so the overlapping rows keep their identities after ScrollWindow.
+	int const dy = static_cast<int>(shift);
+	ScrollWindow(0, dy, &rect);
+	int const exposed = dy < 0 ? rect.y + rect.height + dy : rect.y;
+	RefreshRect(wxRect(0, exposed, rect.width, std::abs(dy)), false);
+	// The header shares a pixel with the first row outside the scrolled area.
+	RefreshRect(wxRect(0, lineHeight, rect.width, 1), false);
+	RefreshRowStates();
 }
 
 void BaseGrid::AdjustScrollbar() {
@@ -1636,7 +1469,7 @@ aegisub::presentation::SubtitleGridWindow BaseGrid::QueryGridWindow(int first_ro
 		request,
 		grid_revision,
 		[&](AssDialogue const& line) {
-			return ResolveGridRowState(line);
+			return row_snapshot.at(DisplayRow(line.Row) - yPos).state;
 		});
 }
 
@@ -1681,40 +1514,29 @@ std::vector<std::string> BaseGrid::ProjectionColumnIdsForWidths() const {
 	return column_ids;
 }
 
-aegisub::presentation::SubtitleGridRowState BaseGrid::ResolveGridRowState(AssDialogue const& line) const {
-	auto core = context->GetCore();
-	auto const& selection = core.selectionController->GetSelectedSet();
-
-	aegisub::presentation::SubtitleGridRowState state;
-	auto const* committed_active_line = core.selectionController->GetActiveLine();
-	auto const* displayed_active_line = drag_selection_preview_active
-		? GetDialogue(drag_selection_preview_active_row)
-		: committed_active_line;
-	if (drag_selection_preview_active) {
-		state.selected =
-			(line.Row >= drag_selection_preview_first_row && line.Row <= drag_selection_preview_last_row)
-			|| (drag_selection_preview_add_base
-				&& std::binary_search(drag_selection_base_rows.begin(), drag_selection_base_rows.end(), line.Row));
-	}
-	else {
-		state.selected = selection.count(const_cast<AssDialogue*>(&line)) != 0;
-	}
-	state.active = displayed_active_line == &line;
-	state.visible_at_current_frame =
-		OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool() &&
-		IsDisplayed(&line);
-	state.collides_with_active = committed_active_line
-		&& committed_active_line != &line
-		&& line.CollidesWith(committed_active_line);
-	return state;
+aegisub::presentation::SubtitleGridRowSnapshot BaseGrid::SnapshotRow(AssDialogue const& line) const {
+	aegisub::presentation::SubtitleGridRowSnapshot row{
+		.line_id = line.Id, .source_row = line.Row, .display_row = DisplayRow(line.Row),
+		.comment = line.Comment, .start_ms = line.Start, .end_ms = line.End,
+	};
+	row.state = ResolveGridRowState(row);
+	return row;
 }
 
-bool BaseGrid::IsDisplayed(const AssDialogue *line) const {
+aegisub::presentation::SubtitleGridRowState BaseGrid::ResolveGridRowState(
+	aegisub::presentation::SubtitleGridRowSnapshot const& row) const {
 	auto core = context->GetCore();
-	if (!core.project->VideoProvider() || current_frame < 0)
-		return false;
-	return core.project->Timecodes().FrameAtTime(line->Start, agi::vfr::START) <= current_frame
-		&& core.project->Timecodes().FrameAtTime(line->End, agi::vfr::END) >= current_frame;
+	auto const *active = core.selectionController->GetActiveLine();
+	int const border = drag_selection_preview_active ? drag_selection_preview_active_row : active ? active->Row : -1;
+	bool const selected = drag_selection_preview_active
+		? (row.source_row >= drag_selection_preview_first_row && row.source_row <= drag_selection_preview_last_row)
+			|| (drag_selection_preview_add_base && std::ranges::binary_search(drag_selection_base_rows, row.source_row))
+		: core.selectionController->GetSelectedSet().contains(GetDialogue(row.source_row));
+	bool const visible = current_frame >= 0 && core.project->VideoProvider()
+		&& OPT_GET("Subtitle/Grid/Highlight Subtitles in Frame")->GetBool()
+		&& core.project->Timecodes().FrameAtTime(row.start_ms, agi::vfr::START) <= current_frame
+		&& core.project->Timecodes().FrameAtTime(row.end_ms, agi::vfr::END) >= current_frame;
+	return row.ResolveState(active, border, selected, visible);
 }
 
 void BaseGrid::OnCharHook(wxKeyEvent &event) {

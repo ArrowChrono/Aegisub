@@ -94,6 +94,7 @@ struct SubtitleGridRowState {
 	bool active = false;
 	bool visible_at_current_frame = false;
 	bool collides_with_active = false;
+	bool operator==(SubtitleGridRowState const&) const = default;
 };
 
 struct SubtitleGridRow {

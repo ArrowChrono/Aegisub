@@ -11,6 +11,44 @@
 
 using namespace aegisub::presentation;
 
+TEST(presentation_contract, visible_grid_snapshot_tracks_conflicts_and_preview_separately) {
+	AssDialogue first, third;
+	first.Row = 0;
+	first.Start = 0;
+	first.End = 3000;
+	third.Row = 2;
+	third.Start = 5000;
+	third.End = 8000;
+	SubtitleGridRowSnapshot rows[] = {
+		{.line_id = 11, .source_row = 0, .display_row = 0, .comment = false, .start_ms = 0, .end_ms = 3000},
+		{.line_id = 12, .source_row = 1, .display_row = 1, .comment = true, .start_ms = 2000, .end_ms = 4000},
+		{.line_id = 13, .source_row = 2, .display_row = 2, .comment = false, .start_ms = 5000, .end_ms = 8000},
+		{.line_id = 14, .source_row = 3, .display_row = 3, .comment = false, .start_ms = 7000, .end_ms = 9000},
+		{.line_id = 16, .source_row = 5, .display_row = 4, .comment = false, .start_ms = 9000, .end_ms = 10000}};
+	for (auto& row : rows)
+		row.state = row.ResolveState(&first, 0, row.source_row == 0, false);
+	EXPECT_TRUE(rows[1].state.collides_with_active);
+	EXPECT_FALSE(rows[3].state.collides_with_active);
+	std::vector<int> dirty;
+	for (auto& row : rows) {
+		auto next = row.ResolveState(&third, 2, row.source_row == 2, false);
+		if (row.state != next) dirty.push_back(row.source_row);
+		row.state = next;
+	}
+	EXPECT_EQ((std::vector<int>{0, 1, 2, 3}), dirty);
+	EXPECT_FALSE(rows[1].state.collides_with_active);
+	EXPECT_TRUE(rows[3].state.collides_with_active);
+	EXPECT_FALSE(rows[2].state.collides_with_active);
+	auto preview = rows[3].ResolveState(&third, 3, true, true);
+	EXPECT_TRUE(preview.active && preview.selected && preview.visible_at_current_frame);
+	EXPECT_TRUE(preview.collides_with_active);
+	EXPECT_FALSE(rows[2].ResolveState(&third, 3, true, false).active);
+	EXPECT_EQ(SubtitleGridRowState{}, rows[3].ResolveState(nullptr, -1, false, false));
+	EXPECT_TRUE(rows[4].ResolveState(&third, 5, false, false).active);
+	third.End = 7000;
+	EXPECT_FALSE(rows[3].ResolveState(&third, 2, false, false).collides_with_active);
+}
+
 TEST(presentation_contract, command_flags_are_framework_neutral_bitmasks) {
 	std::uint32_t flags = CommandFlag::Validate | CommandFlag::Toggle;
 	flags = flags | CommandFlag::DynamicName;

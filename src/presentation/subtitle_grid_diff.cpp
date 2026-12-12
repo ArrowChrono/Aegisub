@@ -7,6 +7,16 @@
 
 namespace aegisub::presentation {
 
+SubtitleGridRowState SubtitleGridRowSnapshot::ResolveState(
+	AssDialogue const *active, int border_row, bool selected, bool visible) const {
+	return {
+		.selected = selected,
+		.active = source_row == border_row,
+		.visible_at_current_frame = visible,
+		.collides_with_active = active && active->Row != source_row && DialogueCollidesWith(start_ms, end_ms, active),
+	};
+}
+
 SubtitleGridDiff BuildSubtitleGridDiffFromCommit(
 	int commit_type,
 	Revision before_revision,

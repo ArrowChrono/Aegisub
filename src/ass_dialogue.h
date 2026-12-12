@@ -195,3 +195,6 @@ public:
 	~AssDialogue();
 };
 
+/// Compare a captured time range with a live dialogue using ASS time precision.
+bool DialogueCollidesWith(int start, int end, AssDialogue const *target);
+

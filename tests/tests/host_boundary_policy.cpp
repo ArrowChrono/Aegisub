@@ -454,11 +454,11 @@ TEST(host_boundary_policy, live_base_grid_consumes_presentation_projection_windo
 	auto width_column_ids_hits = FindLiteralHits(base_grid_cpp, "BaseGrid::ProjectionColumnIdsForWidths(");
 	auto width_window_hits = FindLiteralHits(base_grid_cpp, "column->UpdateWidth(context, *width_helper, width_window)");
 	auto timing_local_queue_hits = FindLiteralHits(base_grid_cpp, "QueueSubtitleGridRowRefresh(single_line->Row)");
-	auto timing_visible_diff_hits = FindLiteralHits(base_grid_cpp, "QueueChangedVisibleRowsRefresh(visible_rows, new_visible_rows)");
-	auto timing_active_window_hits = FindLiteralHits(base_grid_cpp, "QueueVisibleWindowRefresh()");
+	auto timing_visible_diff_hits = FindLiteralHits(base_grid_cpp, "RefreshRowStates(single_line)");
+	auto timing_state_queue_hits = FindLiteralHits(base_grid_cpp, "QueueSubtitleGridRowRefresh(row.source_row)");
 	auto collision_state_hits = FindLiteralHits(base_grid_cpp, "row_state.collides_with_active");
-	auto projected_row_map_hits = FindLiteralHits(base_grid_cpp, "projected_rows_by_screen_row");
-	auto projected_row_paint_hits = FindLiteralHits(base_grid_cpp, "columns[j]->Paint(*painter, x, y, *projected_row, context)");
+	auto projected_band_hits = FindLiteralHits(base_grid_cpp, "QueryGridWindow(yPos + band.first, band.end - band.first");
+	auto projected_row_paint_hits = FindLiteralHits(base_grid_cpp, "columns[j]->Paint(*painter, x, y, projected_row, context)");
 	auto string_width_cache_hits = FindLiteralHits(grid_column_cpp, "return (*this)(boost::flyweight<std::string>(str));");
 	auto grid_column_formatter_hits = FindLiteralHits(grid_column_cpp, "FormatSubtitleGridCell(row, ProjectionColumnId()");
 	auto grid_column_ass_scan_hits = FindLiteralHits(grid_column_cpp, "core.ass->Events");
@@ -476,9 +476,9 @@ TEST(host_boundary_policy, live_base_grid_consumes_presentation_projection_windo
 	EXPECT_FALSE(width_window_hits.empty());
 	EXPECT_FALSE(timing_local_queue_hits.empty());
 	EXPECT_FALSE(timing_visible_diff_hits.empty());
-	EXPECT_FALSE(timing_active_window_hits.empty());
+	EXPECT_FALSE(timing_state_queue_hits.empty());
 	EXPECT_FALSE(collision_state_hits.empty());
-	EXPECT_FALSE(projected_row_map_hits.empty());
+	EXPECT_FALSE(projected_band_hits.empty());
 	EXPECT_FALSE(projected_row_paint_hits.empty());
 	EXPECT_FALSE(string_width_cache_hits.empty());
 	EXPECT_FALSE(grid_column_formatter_hits.empty());
