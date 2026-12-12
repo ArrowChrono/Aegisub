@@ -326,6 +326,7 @@ sealed class AegisubSession : IDisposable
         Environment.GetEnvironmentVariable("AEGISUB_ENABLE_SKIA_AUDIO_DISPLAY"));
     private bool scenarioSucceeded;
     private bool cleanShutdown;
+    private string? scrollTraceKind;
     private double? dpiTransitionInitialScale;
     private double? dpiTransitionTargetScale;
     private int runtimeFallbackRequiredSkiaFrames;
@@ -597,6 +598,12 @@ sealed class AegisubSession : IDisposable
         if (!options.KeepOpen)
         {
             Close();
+            if (scrollTraceKind is not null)
+            {
+                var profile = automationProfileDirectory
+                    ?? throw new InvalidOperationException("Scroll profile directory was not initialized");
+                ValidateScrollTrace(Path.Combine(profile, "user", "perf-sessions"), scrollTraceKind, options.ScrollDelta);
+            }
             if (cursorStateMatrixRan)
                 ValidateCursorStateMatrixTrace();
             if (playbackMarkerDragRan)
@@ -630,13 +637,27 @@ sealed class AegisubSession : IDisposable
 
     private async Task RunScrollAsync(bool spectrum)
     {
+        // Playback and the combined scenario can move the viewport independently of the wheel.
+        if (!options.KeepOpen
+            && options.Scenario is "audio-waveform-scroll" or "audio-spectrum-scroll"
+            && IsAudioTraceEnabled(Environment.GetEnvironmentVariable("AEGISUB_PERF_TRACE"))
+            && GetClassName(audioCanvas).Equals("wxGLCanvas", StringComparison.OrdinalIgnoreCase))
+        {
+            scrollTraceKind = spectrum ? "spectrum" : "waveform";
+            // ForwardMouseWheelEvent consults the real pointer even for background messages.
+            if (GetCursorPos(out var pointer))
+                Console.WriteLine($"uia.scroll.initial_pointer_target=0x{WindowFromPoint(pointer):X} canvas=0x{audioCanvas:X}");
+        }
+
         var center = audioCanvasRect.Center;
         var end = Stopwatch.GetTimestamp() + Stopwatch.Frequency * options.DurationSeconds;
         var direction = 1;
+        var sent = 0;
         var nextFlip = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
         while (Stopwatch.GetTimestamp() < end)
         {
             SendMouseWheelToWindow(audioCanvas, center, direction * -options.ScrollDelta);
+            ++sent;
             await Task.Delay(options.ScrollIntervalMilliseconds);
             if (Stopwatch.GetTimestamp() >= nextFlip)
             {
@@ -645,6 +666,8 @@ sealed class AegisubSession : IDisposable
             }
         }
         Console.WriteLine($"uia.scroll.spectrum={spectrum} delta={options.ScrollDelta} interval_ms={options.ScrollIntervalMilliseconds}");
+        if (scrollTraceKind is not null)
+            Console.WriteLine($"uia.scroll.messages_sent={sent}");
     }
 
     private async Task RunScrollbarDragAsync()
@@ -2168,6 +2191,82 @@ sealed class AegisubSession : IDisposable
         {
             Console.WriteLine($"uia.project_cleanup=deferred:{error.Message}");
         }
+    }
+
+    private static bool IsAudioTraceEnabled(string? selection)
+    {
+        // Match ParseTraceSelection in src/perf_trace.cpp. A custom tag alone selects all
+        // categories, but a tag alongside an explicit category does not expand it.
+        var tokens = (selection ?? string.Empty).ToLowerInvariant()
+            .Split([',', ';', '|', '+', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Where(token => token is not ("0" or "false" or "off" or "no"))
+            .ToArray();
+        if (tokens.Any(token => token is "audio" or "all" or "default" or "1" or "true" or "on" or "yes"))
+            return true;
+        return tokens.Length > 0 && !tokens.Any(token => token is "video" or "memory" or "mem" or "video-memory"
+            or "ui-window" or "ui_window" or "window" or "window-open" or "lua-dialog" or "lua_dialog" or "lua"
+            or "log" or "logs" or "ops" or "op" or "playback");
+    }
+
+    private static void ValidateScrollTrace(string sessionRoot, string kind, int delta)
+    {
+        var traces = Directory.Exists(sessionRoot)
+            ? Directory.EnumerateFiles(sessionRoot, "trace.ndjson", SearchOption.AllDirectories).ToArray()
+            : Array.Empty<string>();
+        if (traces.Length != 1)
+            throw new InvalidDataException($"Audio scroll expected exactly one perf trace, found {traces.Length}");
+
+        var scrolls = 0;
+        var matches = 0;
+        var snapshots = 0;
+        var comparisons = 0;
+        var changes = 0;
+        long? previousColumn = null;
+        foreach (var line in File.ReadLines(traces[0]))
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("name", out var name) || !root.TryGetProperty("payload", out var payload))
+                continue;
+
+            if (name.ValueEquals("audio_ui_duration") && payload.GetProperty("phase").ValueEquals("audio_display.scroll"))
+            {
+                ++scrolls;
+                if (payload.GetProperty("detail_a").GetInt32() == delta)
+                    ++matches;
+            }
+            else if (name.ValueEquals("audio_display_snapshot")
+                && payload.GetProperty("renderer").ValueEquals("skia")
+                && payload.GetProperty("content_kind").ValueEquals(kind)
+                && payload.GetProperty("swapped").GetBoolean())
+            {
+                ++snapshots;
+                // Ignore startup movement and allow a direction reversal to return to the original column.
+                var column = payload.GetProperty("viewport_first_column").GetInt64();
+                if (matches > 0 && previousColumn is long previous)
+                {
+                    ++comparisons;
+                    if (previous != column)
+                        ++changes;
+                }
+                previousColumn = column;
+            }
+        }
+
+        Console.WriteLine($"uia.scroll.events={scrolls} delta={delta} matches={matches} snapshots={snapshots} viewport_changes={changes}");
+        if (snapshots == 0)
+            throw new InvalidDataException($"Audio scroll trace has no presented Skia {kind} snapshots");
+        if (scrolls == 0)
+            throw new InvalidDataException($"Audio scroll trace has no audio_display.scroll events for the requested delta={delta}");
+        if (matches == 0)
+            throw new InvalidDataException($"None of the {scrolls} audio_display.scroll events matched delta={delta}");
+        if (comparisons == 0)
+            throw new InvalidDataException($"Audio scroll trace has no comparable Skia {kind} snapshots across or after the scroll");
+        if (changes == 0)
+            throw new InvalidDataException($"The Skia {kind} viewport did not move after audio_display.scroll with delta={delta}");
+        Console.WriteLine("uia.scroll.trace_validation=ok");
     }
 
     private void ValidateCursorStateMatrixTrace()
