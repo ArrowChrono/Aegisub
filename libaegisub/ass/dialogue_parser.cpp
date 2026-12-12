@@ -276,6 +276,10 @@ void MarkDrawings(std::string const& str, std::vector<DialogueToken> &tokens) {
 
 void SplitWords(std::string const& str, std::vector<DialogueToken> &tokens) {
 	MarkDrawings(str, tokens);
+	SplitWordsInMarkedText(str, tokens);
+}
+
+void SplitWordsInMarkedText(std::string const& str, std::vector<DialogueToken> &tokens) {
 	WordSplitter(str, tokens).SplitWords();
 }
 

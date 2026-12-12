@@ -2,7 +2,6 @@
 
 #include "ass_compat.h"
 
-#include <libaegisub/ass/dialogue_parser.h>
 #include <libaegisub/character_count.h>
 #include <libaegisub/string_utils.h>
 
@@ -10,7 +9,9 @@
 #include <unicode/utf8.h>
 
 #include <algorithm>
+#include <limits>
 #include <ranges>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -291,6 +292,64 @@ int color_tag_slot(std::string_view name) {
 }
 
 namespace aegisub::subtitle_edit_ops {
+
+StylePlan BuildStylePlan(size_t text_bytes, std::vector<agi::ass::DialogueToken> const& ranges) {
+	if (text_bytes > static_cast<size_t>(std::numeric_limits<int>::max()))
+		throw std::length_error("Subtitle exceeds the editor byte range");
+	StylePlan result;
+	if (ranges.size() > 1) result.bytes.reserve(text_bytes);
+	size_t pos = 0;
+	for (auto [style, length] : ranges) {
+		if (length > text_bytes - pos || !std::in_range<unsigned char>(style))
+			throw std::invalid_argument("Invalid subtitle style range");
+		if (style == agi::ass::SyntaxStyle::SPELLING) {
+			result.spelling.emplace_back(static_cast<int>(pos), static_cast<int>(length));
+			style = agi::ass::SyntaxStyle::NORMAL;
+		}
+		if (ranges.size() == 1) result.uniform_style = style;
+		else result.bytes.insert(result.bytes.end(), length, static_cast<char>(style));
+		pos += length;
+	}
+	if (pos != text_bytes) throw std::invalid_argument("Incomplete subtitle style coverage");
+	return result;
+}
+
+std::vector<agi::ass::DialogueToken> const& DialogueAnalysis::Words() {
+	if (!words) {
+		auto split = tokens;
+		agi::ass::SplitWordsInMarkedText(text, split);
+		words = std::move(split);
+	}
+	return *words;
+}
+
+size_t DialogueAnalysis::MaxLineLength(int ignore_mask) const {
+	// Template variables are editor syntax but the counter treats them as dialogue.
+	if (template_line) return agi::MaxLineLength(text, ignore_mask);
+	return agi::MaxLineLengthFromTokens(text, ignore_mask, tokens);
+}
+
+DialogueAnalysis AnalyzeDialogue(std::string text, bool template_line) {
+	if (!std::in_range<int>(text.size())) throw std::length_error("Subtitle exceeds the editor byte range");
+	DialogueAnalysis result;
+	result.text = std::move(text);
+	result.template_line = template_line;
+	result.tokens = agi::ass::TokenizeDialogueBody(result.text, template_line);
+	agi::ass::MarkDrawings(result.text, result.tokens);
+	return result;
+}
+
+void DialogueAnalysis::PrepareStyles(DialogueStyleOptions options) {
+	if (options.syntax) {
+		auto const& input = options.checker ? Words() : tokens;
+		styles = BuildStylePlan(text.size(), agi::ass::SyntaxHighlight(text, input, options.checker));
+	}
+	else styles = {};
+	if (options.markers) markers = ScanCharacterMarkers(text);
+	else markers.clear();
+	if (options.swatches) colors = FindColorSpans(text, tokens);
+	else colors.clear();
+}
 
 TextChangeRange FindMinimalTextChange(std::string_view old_text, std::string_view new_text) {
 	std::size_t prefix = 0;

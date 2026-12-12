@@ -52,6 +52,7 @@
 #include <libaegisub/character_count.h>
 #include <libaegisub/make_unique.h>
 #include <libaegisub/log.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/spellchecker.h>
 #include <libaegisub/string_utils.h>
 
@@ -59,6 +60,7 @@
 #include <chrono>
 #include <functional>
 #include <limits>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -71,10 +73,12 @@
 #include <wx/msgdlg.h>
 #include <wx/settings.h>
 #include <wx/utils.h>
+#include <wx/wupdlock.h>
 
 #ifdef __WXMSW__
 #include <windows.h>
 #include "font_file_lister_dwrite.h"
+#undef ERROR // agi::ass::SyntaxStyle::ERROR
 #endif
 
 // Maximum number of languages (locales)
@@ -530,8 +534,8 @@ void SubsStyledTextEditCtrl::SetCodeMode(bool enabled) {
 		return;
 	CancelTextDragPreview();
 	code_mode = enabled;
-	style_context_valid = false;
-	tokenized_line.clear();
+	styles_applied = false;
+	analysis = {};
 	repeat_tag_name_bounds = {-1, 0};
 	CallTipCancel();
 	calltip_text.clear();
@@ -541,15 +545,13 @@ void SubsStyledTextEditCtrl::SetCodeMode(bool enabled) {
 	SetIndicatorCurrent(0);
 	IndicatorClearRange(0, GetTextLength());
 	ClearCharacterMarkerIndicators();
-	character_marker_spans.clear();
+	marker_indicators_active = false;
 	ApplyCharacterMarkerSettings();
 	ClearColorSwatchIndicators();
-	color_swatch_spans.clear();
 	BraceHighlight(wxSTC_INVALID_POSITION, wxSTC_INVALID_POSITION);
 	SetLexer(code_mode ? wxSTC_LEX_LUA : wxSTC_LEX_CONTAINER);
 	SetKeyWords(0, to_wx(code_mode ? "and break do else elseif end false for function goto if in local nil not or repeat return then true until while" : ""));
 	SetStyles();
-	line_text = GetTextRaw().data();
 	UpdateStyle();
 	UpdateBraceHighlight();
 }
@@ -691,7 +693,8 @@ void SubsStyledTextEditCtrl::OnKeyDown(wxKeyEvent &event) {
 		bool shift = event.ShiftDown();
 		int anchor = GetAnchor();
 		int pos = GetCurrentPos();
-		int target = aegisub::subtitle_edit_ops::GetPreviousBlockStart(tokenized_line, pos);
+		StyleCurrentText(false);
+		int target = aegisub::subtitle_edit_ops::GetPreviousBlockStart(analysis.tokens, pos);
 
 		// Use CallAfter to set selection after all CHAR_HOOK handlers have run,
 		// since the parent SubsEditBox::OnKeyDown re-skips the event via hotkey::check.
@@ -712,7 +715,8 @@ void SubsStyledTextEditCtrl::OnKeyDown(wxKeyEvent &event) {
 		bool shift = event.ShiftDown();
 		int anchor = GetAnchor();
 		int pos = GetCurrentPos();
-		int target = aegisub::subtitle_edit_ops::GetNextBlockEnd(tokenized_line, pos);
+		StyleCurrentText(false);
+		int target = aegisub::subtitle_edit_ops::GetNextBlockEnd(analysis.tokens, pos);
 
 		// Use CallAfter to set selection after all CHAR_HOOK handlers have run,
 		// since the parent SubsEditBox::OnKeyDown re-skips the event via hotkey::check.
@@ -776,7 +780,7 @@ void SubsStyledTextEditCtrl::OnKeyDown(wxKeyEvent &event) {
 }
 
 bool SubsStyledTextEditCtrl::MoveBlockUnderCaret(aegisub::subtitle_edit_ops::BlockMoveDirection direction) {
-	// Tokenize the live text rather than reusing tokenized_line: that pair is
+	// Tokenize the live text rather than reusing analysis.tokens: that pair is
 	// refreshed from STYLENEEDED at paint time, and an edit spliced at byte
 	// offsets from tokens a keystroke older would cut the wrong bytes.
 	wxCharBuffer const buffer = GetTextRaw();
@@ -859,8 +863,9 @@ void SubsStyledTextEditCtrl::SetTextDragPreview(std::string const& text, int sel
 	SetEvtHandlerEnabled(event_handler_enabled);
 	SetModEventMask(mod_event_mask);
 
-	line_text = text;
-	UpdateStyle();
+	analysis = AnalyzeText(text);
+	PrepareStyles(analysis);
+	ApplyStyles();
 	UpdateBraceHighlight();
 	Refresh(false);
 }
@@ -1167,99 +1172,86 @@ void SubsStyledTextEditCtrl::SetStyles() {
 	IndicatorSetOutlineAlpha(COLOR_SWATCH_BOX_INDICATOR, 220);
 }
 
+aegisub::subtitle_edit_ops::DialogueAnalysis SubsStyledTextEditCtrl::AnalyzeText(std::string text) const {
+	if (!std::in_range<int>(text.size())) throw std::length_error("Subtitle exceeds the editor byte range");
+	if (code_mode) return {.text = std::move(text)};
+	perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.parse", static_cast<int>(text.size()));
+	return aegisub::subtitle_edit_ops::AnalyzeDialogue(std::move(text), IsTemplateLine(context));
+}
+
+void SubsStyledTextEditCtrl::PrepareStyles(aegisub::subtitle_edit_ops::DialogueAnalysis& line) const {
+	if (code_mode) return;
+	auto *checker = spellchecker && spellchecker->GetState() == agi::SpellChecker::State::Ready ? spellchecker.get() : nullptr;
+	perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.analysis", static_cast<int>(line.text.size()), checker ? 1 : 0);
+	line.PrepareStyles({
+		.syntax = OPT_GET("Subtitle/Highlight/Syntax")->GetBool(),
+		.markers = aegisub::CharacterMarkersEnabled(ReadCharacterMarkerShowConfig(), ReadCharacterMarkerErrorConfig()),
+		.swatches = OPT_GET("Subtitle/Highlight/Color Swatches")->GetBool(),
+		.checker = checker,
+	});
+}
+
+size_t SubsStyledTextEditCtrl::MaxLineLength(std::string const& text, int ignore_mask) {
+	if (code_mode) return agi::MaxLineLength(text, ignore_mask);
+	// A user edit reaches the character counter before STYLENEEDED. Keep its
+	// owned bytes as the version key, without writing styles during MODIFIED.
+	if (text != analysis.text || analysis.template_line != IsTemplateLine(context)) {
+		analysis = AnalyzeText(text);
+		styles_applied = false;
+		repeat_tag_name_bounds = {-1, 0};
+	}
+	return analysis.MaxLineLength(ignore_mask);
+}
+
+void SubsStyledTextEditCtrl::RefreshTemplateMode() {
+	if (!code_mode && analysis.template_line != IsTemplateLine(context))
+		StyleCurrentText(true);
+}
+
 void SubsStyledTextEditCtrl::StyleCurrentText(bool force) {
 	if (code_mode) return;
-	std::string text = GetTextRaw().data();
-	if (text != line_text) {
-		repeat_tag_name_bounds = {-1, 0};
-		line_text = std::move(text);
+	auto const buffer = GetTextRaw();
+	std::string_view const text(buffer.data(), buffer.length());
+	if (text != analysis.text || analysis.template_line != IsTemplateLine(context)) {
+		if (text != analysis.text) repeat_tag_name_bounds = {-1, 0};
+		analysis = AnalyzeText(std::string(text));
+		styles_applied = false;
 	}
-	else if (!force) return;
-	UpdateStyle();
+	if (force || !styles_applied) PrepareStyles(analysis);
+	else if (GetEndStyled() == GetTextLength()) return;
+	ApplyStyles();
 }
 
 void SubsStyledTextEditCtrl::UpdateStyle() {
+	if (code_mode) Colourise(0, -1);
+	else StyleCurrentText(true);
+}
+
+void SubsStyledTextEditCtrl::ApplyStyles() {
+	styles_applied = true;
 	if (code_mode) {
-		style_context_valid = true;
-		last_template_line = IsTemplateLine(context);
 		Colourise(0, -1);
 		return;
 	}
-	auto const text_bytes = static_cast<int>(std::min(
-		line_text.size(),
-		static_cast<size_t>(std::numeric_limits<int>::max())));
-	bool const template_line = IsTemplateLine(context);
-	last_template_line = template_line;
-	style_context_valid = true;
-	{
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.tokenize", text_bytes);
-		tokenized_line = agi::ass::TokenizeDialogueBody(line_text, template_line);
-		agi::ass::SplitWords(line_text, tokenized_line);
-	}
-
-	cursor_pos = -1;
-	{
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.calltip", text_bytes);
-		UpdateCallTip();
-	}
-
-	{
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.begin", text_bytes);
-#if wxCHECK_VERSION (3, 1, 0)
+	auto const text_bytes = static_cast<int>(analysis.text.size());
+	auto& styles = analysis.styles;
+	if (text_bytes) {
+		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.write", text_bytes, 1);
+#if wxCHECK_VERSION(3, 1, 0)
 		StartStyling(0);
 #else
-		StartStyling(0,255);
+		StartStyling(0, 255);
 #endif
+		if (styles.bytes.empty()) SetStyling(text_bytes, styles.uniform_style);
+		else SetStyleBytes(text_bytes, styles.bytes.data());
 	}
-
-	if (!OPT_GET("Subtitle/Highlight/Syntax")->GetBool()) {
-		{
-			perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.plain", text_bytes);
-			SetStyling(line_text.size(), 0);
-			SetIndicatorCurrent(0);
-			IndicatorClearRange(0, line_text.size());
-		}
-		// Character markers are independent of syntax highlighting.
-		{
-			perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.markers", text_bytes);
-			UpdateCharacterMarkers();
-		}
-		// Colour swatches are independent of syntax highlighting too.
-		{
-			perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.swatches", text_bytes);
-			UpdateColorSwatches();
-		}
-		return;
-	}
-
-	if (line_text.empty()) {
-		{
-			perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.markers", text_bytes);
-			UpdateCharacterMarkers();
-		}
-		{
-			perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.swatches", text_bytes);
-			UpdateColorSwatches();
-		}
-		return;
-	}
-
 	{
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.syntax", text_bytes, template_line ? 1 : 0);
+		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.spelling", text_bytes,
+			static_cast<int>(styles.spelling.size()) + 1);
 		SetIndicatorCurrent(0);
-		size_t pos = 0;
-		auto *checker = spellchecker && spellchecker->GetState() == agi::SpellChecker::State::Ready ? spellchecker.get() : nullptr;
-		for (auto const& style_range : agi::ass::SyntaxHighlight(line_text, tokenized_line, checker)) {
-			if (style_range.type == agi::ass::SyntaxStyle::SPELLING) {
-				SetStyling(style_range.length, agi::ass::SyntaxStyle::NORMAL);
-				IndicatorFillRange(pos, style_range.length);
-			}
-			else {
-				SetStyling(style_range.length, style_range.type);
-				IndicatorClearRange(pos, style_range.length);
-			}
-			pos += style_range.length;
-		}
+		IndicatorClearRange(0, text_bytes);
+		for (auto [start, length] : styles.spelling)
+			IndicatorFillRange(start, length);
 	}
 
 	{
@@ -1271,6 +1263,8 @@ void SubsStyledTextEditCtrl::UpdateStyle() {
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.swatches", text_bytes);
 		UpdateColorSwatches();
 	}
+	cursor_pos = -1;
+	UpdateCallTip();
 }
 
 void SubsStyledTextEditCtrl::UpdateBraceHighlight() {
@@ -1322,7 +1316,7 @@ void SubsStyledTextEditCtrl::UpdateCallTip() {
 	if (pos == cursor_pos) return;
 	cursor_pos = pos;
 
-	agi::Calltip new_calltip = agi::GetCalltip(tokenized_line, line_text, pos);
+	agi::Calltip new_calltip = agi::GetCalltip(analysis.tokens, analysis.text, pos);
 
 	if (!new_calltip.text) {
 		CallTipCancel();
@@ -1342,94 +1336,86 @@ void SubsStyledTextEditCtrl::SetTextTo(std::string const& text) {
 	wxCharBuffer const buffer = GetTextRaw();
 	std::string const current_text(buffer.data(), buffer.length());
 	bool const template_line = IsTemplateLine(context);
-	if (text == current_text && text == line_text && style_context_valid && template_line == last_template_line)
+	if (text == current_text && text == analysis.text && styles_applied && (code_mode || template_line == analysis.template_line)
+		&& GetEndStyled() == GetTextLength())
 		return;
 
 	repeat_tag_name_bounds = {-1, 0};
-	bool const event_handler_enabled = GetEvtHandlerEnabled();
-	auto const text_bytes = static_cast<int>(std::min(
-		text.size(),
-		static_cast<size_t>(std::numeric_limits<int>::max())));
-
-	{
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.freeze", text_bytes);
-		SetEvtHandlerEnabled(false);
-		Freeze();
-	}
+	auto prepared = AnalyzeText(text);
+	PrepareStyles(prepared);
+	auto const text_bytes = static_cast<int>(text.size());
 
 	size_t old_pos = 0;
 	aegisub::subtitle_edit_ops::TextChangeRange text_change;
 	{
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.caret_capture", text_bytes);
 		auto insertion_point = GetInsertionPoint();
-		// Styling is deferred, so line_text can still describe the previous edit.
+		// A deferred style request can leave the cached analysis behind the control.
 		old_pos = agi::CharacterCount(current_text.begin(), current_text.begin() + insertion_point, 0);
 		text_change = aegisub::subtitle_edit_ops::FindMinimalTextChange(current_text, text);
 	}
 
-	if (text_change.changed) {
-		auto const removed_bytes = text_change.old_end - text_change.old_begin;
-		auto const inserted_bytes = text_change.new_end - text_change.new_begin;
-		perf_trace::VideoUiDurationScope trace(
-			"grid_select.editbox.stc.replace_text_range",
-			static_cast<int>(std::min(removed_bytes, static_cast<size_t>(std::numeric_limits<int>::max()))),
-			static_cast<int>(std::min(inserted_bytes, static_cast<size_t>(std::numeric_limits<int>::max()))));
-
-		int const mod_event_mask = GetModEventMask();
-		bool const collecting_undo = GetUndoCollection();
-		SetModEventMask(0);
-		if (collecting_undo)
-			SetUndoCollection(false);
-
-		SetTargetRange(
-			static_cast<int>(text_change.old_begin),
-			static_cast<int>(text_change.old_end));
-		auto const replacement = std::string_view(text).substr(
-			text_change.new_begin,
-			inserted_bytes);
-		ReplaceTargetRaw(replacement.data(), static_cast<int>(replacement.size()));
-
-		if (collecting_undo)
-			SetUndoCollection(true);
-		SetModEventMask(mod_event_mask);
-	}
-	line_text = text;
-
+#ifndef __WXMSW__
+	// On MSW Scintilla invalidates the changed range and paints it after this
+	// synchronous update. Leave any caller-owned redraw lock untouched.
+	wxWindowUpdateLocker freeze(this);
+#endif
 	{
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.selection_restore", text_bytes);
-		auto pos = agi::IndexOfCharacter(text, old_pos);
-		// Range replacement moves the native selection even when the controller's
-		// cached selection already equals the position we want to restore.
-		SetSelection(pos, pos);
-		if (context)
-			context->GetCore().textSelectionController->SetSelection(pos, pos);
-	}
+		bool const enabled = GetEvtHandlerEnabled();
+		SetEvtHandlerEnabled(false);
+		auto restore_handlers = agi::make_scope_exit([&] { SetEvtHandlerEnabled(enabled); });
+		if (text_change.changed) {
+			auto const removed_bytes = text_change.old_end - text_change.old_begin;
+			auto const inserted_bytes = text_change.new_end - text_change.new_begin;
+			perf_trace::VideoUiDurationScope trace(
+				"grid_select.editbox.stc.replace_text_range",
+				static_cast<int>(std::min(removed_bytes, static_cast<size_t>(std::numeric_limits<int>::max()))),
+				static_cast<int>(std::min(inserted_bytes, static_cast<size_t>(std::numeric_limits<int>::max()))));
 
-	{
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.sync", text_bytes);
-		SetEvtHandlerEnabled(event_handler_enabled);
-		// Events were disabled during the range replacement, so force a style refresh.
+			int const mod_event_mask = GetModEventMask();
+			bool const collecting_undo = GetUndoCollection();
+			SetModEventMask(0);
+			if (collecting_undo) SetUndoCollection(false);
+			auto restore_mask = agi::make_scope_exit([&] {
+				if (collecting_undo) SetUndoCollection(true);
+				SetModEventMask(mod_event_mask);
+			});
+
+			SetTargetRange(
+				static_cast<int>(text_change.old_begin),
+				static_cast<int>(text_change.old_end));
+			auto const replacement = std::string_view(text).substr(
+				text_change.new_begin,
+				inserted_bytes);
+			ReplaceTargetRaw(replacement.data(), static_cast<int>(replacement.size()));
+		}
+		analysis = std::move(prepared);
+
+		{
+			perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.selection_restore", text_bytes);
+			auto pos = agi::IndexOfCharacter(text, old_pos);
+			// Range replacement moves the native selection even when the controller's
+			// cached selection already equals the position we want to restore.
+			SetSelection(pos, pos);
+			if (context)
+				context->GetCore().textSelectionController->SetSelection(pos, pos);
+		}
 	}
 	{
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style", text_bytes);
-		UpdateStyle();
+		ApplyStyles();
 	}
 	{
 		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.brace", text_bytes);
 		UpdateBraceHighlight();
 	}
-	{
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.thaw", text_bytes);
-		Thaw();
-	}
 
 #ifdef __WXMSW__
 	if (perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
 		pending_paint_timing = {
-			true,
-			++next_paint_timing_id,
-			text_bytes,
-			PaintTimingNowNs(),
+			.pending = true,
+			.update_id = ++next_paint_timing_id,
+			.requested_ns = PaintTimingNowNs(),
 		};
 	}
 	else {
@@ -1459,7 +1445,6 @@ bool SubsStyledTextEditCtrl::InsertCodeText(std::string const& text) {
 		EndUndoAction();
 	}
 	SetSelection(caret, caret);
-	line_text = candidate;
 	UpdateStyle();
 	return true;
 }
@@ -1482,7 +1467,10 @@ void SubsStyledTextEditCtrl::Paste() {
 			wxMessageBox(_("Could not read text from the clipboard. The code line was not changed."), _("Cannot paste Lua code"), wxOK | wxICON_ERROR, this);
 		return;
 	}
-	std::string data = from_wx(text.GetText());
+	PasteText(from_wx(text.GetText()));
+}
+
+void SubsStyledTextEditCtrl::PasteText(std::string data) {
 	if (code_mode) {
 		InsertCodeText(data);
 		return;
@@ -1502,7 +1490,6 @@ void SubsStyledTextEditCtrl::Paste() {
 	SetSelectionStart(sel_start);
 	SetSelectionEnd(sel_start);
 
-	line_text = GetTextRaw().data();
 	UpdateStyle();
 }
 
@@ -1517,7 +1504,7 @@ void SubsStyledTextEditCtrl::OnContextMenu(wxContextMenuEvent &event) {
 
 	if (!code_mode) {
 		currentWordPos = GetBoundsOfWordAtPosition(activePos);
-		currentWord = line_text.substr(currentWordPos.first, currentWordPos.second);
+		currentWord = analysis.text.substr(currentWordPos.first, currentWordPos.second);
 	}
 
 	wxMenu menu;
@@ -1560,17 +1547,18 @@ void SubsStyledTextEditCtrl::OnDoubleClick(wxStyledTextEvent &evt) {
 		evt.Skip();
 		return;
 	}
+	StyleCurrentText(false);
 	int pos = evt.GetPosition();
 	auto const previous_tag_name_bounds = repeat_tag_name_bounds;
 	repeat_tag_name_bounds = {-1, 0};
-	if (pos == -1 && !tokenized_line.empty()) {
-		auto tok = tokenized_line.back();
-		SetSelection(line_text.size() - tok.length, line_text.size());
+	if (pos == -1 && !analysis.tokens.empty()) {
+		auto tok = analysis.Words().back();
+		SetSelection(analysis.text.size() - tok.length, analysis.text.size());
 	}
 	else {
 		// ASS text escapes are one editing unit even though Scintilla's word
 		// selection treats the backslash as punctuation.
-		auto escape_bounds = aegisub::subtitle_edit_ops::GetBoundsOfEscapeAtPosition(tokenized_line, pos);
+		auto escape_bounds = aegisub::subtitle_edit_ops::GetBoundsOfEscapeAtPosition(analysis.tokens, pos);
 		if (escape_bounds.second != 0) {
 			SetSelection(escape_bounds.first, escape_bounds.first + escape_bounds.second);
 			return;
@@ -1578,7 +1566,7 @@ void SubsStyledTextEditCtrl::OnDoubleClick(wxStyledTextEvent &evt) {
 		// Position tags use two-stage selection: name first, then the whole tag
 		// when the same name is double-clicked again.
 		auto const tag_plan = aegisub::subtitle_edit_ops::PlanTagDoubleClick(
-			line_text, tokenized_line, pos, previous_tag_name_bounds);
+			analysis.text, analysis.tokens, pos, previous_tag_name_bounds);
 		if (tag_plan.selection.second != 0) {
 			SetSelection(tag_plan.selection.first, tag_plan.selection.first + tag_plan.selection.second);
 			repeat_tag_name_bounds = tag_plan.repeat_tag_name_bounds;
@@ -1703,9 +1691,7 @@ void SubsStyledTextEditCtrl::OnUseSuggestion(wxCommandEvent &event) {
 		suggestion.resize(pos - 1);
 	}
 
-	// line_text needs to get cleared before SetTextRaw to ensure it gets reparsed
-	std::string new_text;
-	std::swap(line_text, new_text);
+	std::string new_text = analysis.text;
 	SetTextRaw(new_text.replace(currentWordPos.first, currentWordPos.second, suggestion).c_str());
 
 	SetSelection(currentWordPos.first, currentWordPos.first + suggestion.size());
@@ -1737,8 +1723,10 @@ void SubsStyledTextEditCtrl::OnSetThesLanguage(wxCommandEvent &event) {
 }
 
 std::pair<int, int> SubsStyledTextEditCtrl::GetBoundsOfWordAtPosition(int pos) {
+	if (code_mode) return {0, 0};
+	StyleCurrentText(false);
 	int len = 0;
-	for (auto const& tok : tokenized_line) {
+	for (auto const& tok : analysis.Words()) {
 		if (len + (int)tok.length > pos) {
 			if (tok.type == agi::ass::DialogueTokenType::WORD)
 				return {len, tok.length};
@@ -1818,7 +1806,7 @@ void SubsStyledTextEditCtrl::QueueCharacterMarkerRefresh() {
 		// Re-apply indicator colours/styles and representations, then rescan.
 		SetStyles();
 		ApplyCharacterMarkerSettings();
-		UpdateCharacterMarkers();
+		StyleCurrentText(true);
 	});
 }
 
@@ -1854,13 +1842,13 @@ void SubsStyledTextEditCtrl::UpdateCharacterMarkers() {
 	auto const show = ReadCharacterMarkerShowConfig();
 	auto const error = ReadCharacterMarkerErrorConfig();
 	if (!aegisub::CharacterMarkersEnabled(show, error)) {
-		if (!character_marker_spans.empty() || !installed_character_representations.empty()) {
+		if (marker_indicators_active || !installed_character_representations.empty()) {
 			for (auto const& encoded : installed_character_representations)
 				ClearRepresentation(wxString::FromUTF8(encoded));
 			installed_character_representations.clear();
 			ClearCharacterMarkerIndicators();
 		}
-		character_marker_spans.clear();
+		marker_indicators_active = false;
 		if (marker_calltip_active) {
 			CallTipCancel();
 			marker_calltip_active = false;
@@ -1871,14 +1859,8 @@ void SubsStyledTextEditCtrl::UpdateCharacterMarkers() {
 		return;
 	}
 
-	{
-		auto const text_bytes = static_cast<int>(std::min(
-			line_text.size(),
-			static_cast<size_t>(std::numeric_limits<int>::max())));
-		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.markers.scan", text_bytes);
-		character_marker_spans = aegisub::ScanCharacterMarkers(line_text);
-	}
-	auto const render_plan = aegisub::BuildCharacterMarkerRenderPlan(character_marker_spans, show, error);
+	auto const render_plan = aegisub::BuildCharacterMarkerRenderPlan(analysis.markers, show, error);
+	marker_indicators_active = !render_plan.indicators.empty();
 
 	// Rebuild representations exactly from current-line spans with real context.
 	// Error-only zero-width characters get a compact blob so the error indicator
@@ -1966,7 +1948,7 @@ void SubsStyledTextEditCtrl::OnCharacterMarkerDwellStart(wxStyledTextEvent& even
 		return;
 	}
 
-	auto const* span = aegisub::FindCharacterMarkerAtByte(character_marker_spans, static_cast<std::size_t>(pos));
+	auto const* span = aegisub::FindCharacterMarkerAtByte(analysis.markers, static_cast<std::size_t>(pos));
 	if (!span) {
 		event.Skip();
 		return;
@@ -2007,14 +1989,7 @@ void SubsStyledTextEditCtrl::ClearColorSwatchIndicators() {
 
 void SubsStyledTextEditCtrl::UpdateColorSwatches() {
 	ClearColorSwatchIndicators();
-	color_swatch_spans.clear();
-
-	if (code_mode || !OPT_GET("Subtitle/Highlight/Color Swatches")->GetBool())
-		return;
-
-	color_swatch_spans = aegisub::subtitle_edit_ops::FindColorSpans(line_text, tokenized_line);
-
-	for (auto const& span : color_swatch_spans) {
+	for (auto const& span : analysis.colors) {
 		// Alpha swatches wait for an alpha write path; \t-nested tags have no
 		// set_tag target either, and a swatch that cannot be clicked would
 		// misrepresent the tag as editable here.
@@ -2023,7 +1998,7 @@ void SubsStyledTextEditCtrl::UpdateColorSwatches() {
 
 		// The swatch covers only the hex digits, so the &H prefix and trailing
 		// & keep their syntax colour and stay free for caret placement.
-		auto const value_bounds = aegisub::subtitle_edit_ops::GetColorValueBounds(line_text, span);
+		auto const value_bounds = aegisub::subtitle_edit_ops::GetColorValueBounds(analysis.text, span);
 		if (value_bounds.second <= 0)
 			continue;
 
@@ -2051,10 +2026,10 @@ void SubsStyledTextEditCtrl::OnIndicatorRelease(wxStyledTextEvent& event) {
 		return;
 
 	aegisub::subtitle_edit_ops::ColorSpan const *clicked = nullptr;
-	for (auto const& span : color_swatch_spans) {
+	for (auto const& span : analysis.colors) {
 		if (span.is_alpha || span.nested)
 			continue;
-		auto const value_bounds = aegisub::subtitle_edit_ops::GetColorValueBounds(line_text, span);
+		auto const value_bounds = aegisub::subtitle_edit_ops::GetColorValueBounds(analysis.text, span);
 		if (pos >= value_bounds.first && pos < value_bounds.first + value_bounds.second) {
 			clicked = &span;
 			break;
@@ -2115,7 +2090,7 @@ void SubsStyledTextEditCtrl::OnIndicatorRelease(wxStyledTextEvent& event) {
 		// old text had between the tag name and its value — so this cannot
 		// require an exact start. Leave the caret alone if nothing matches
 		// rather than guess.
-		for (auto const& span : color_swatch_spans) {
+		for (auto const& span : analysis.colors) {
 			if (span.is_alpha || span.nested || span.slot != arg_slot)
 				continue;
 			if (arg_start < span.byte_start || arg_start > span.byte_start + span.byte_length)

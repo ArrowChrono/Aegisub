@@ -12,7 +12,10 @@
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+#include "../../src/subtitle_edit_ops.h"
+
 #include <libaegisub/ass/dialogue_parser.h>
+#include <libaegisub/character_count.h>
 #include <libaegisub/spellchecker.h>
 
 #include <main.h>
@@ -24,7 +27,12 @@ class MockSpellChecker : public agi::SpellChecker {
 	bool CanRemoveWord(std::string const&) override { return false; }
 	std::vector<std::string> GetSuggestions(std::string const&) override { return std::vector<std::string>(); }
 	std::vector<std::string> GetLanguageList() override { return std::vector<std::string>(); }
-	bool CheckWord(std::string const& word) override { return word != "incorrect"; }
+	bool CheckWord(std::string const& word) override {
+		++checks;
+		return word != "incorrect";
+	}
+public:
+	int checks = 0;
 };
 
 using namespace agi::ass;
@@ -32,6 +40,66 @@ namespace dt = DialogueTokenType;
 namespace ss = SyntaxStyle;
 
 class lagi_syntax : public libagi { };
+
+TEST(lagi_syntax, edit_analysis_preserves_byte_ranges_and_defers_words) {
+	using aegisub::subtitle_edit_ops::AnalyzeDialogue;
+	std::string const text = R"(correct incorrect {\t(\c&H332211&)}{\p1}m 1 2{\p0}\NHi)";
+	auto plain = AnalyzeDialogue(text);
+	plain.PrepareStyles({.markers = true, .swatches = true});
+	EXPECT_FALSE(plain.words.has_value());
+	EXPECT_TRUE(plain.styles.spelling.empty());
+	ASSERT_FALSE(plain.markers.empty());
+	EXPECT_EQ(7u, plain.markers.front().byte_start);
+	ASSERT_EQ(1u, plain.colors.size());
+	EXPECT_TRUE(plain.colors.front().nested);
+	ASSERT_EQ(text.size(), plain.styles.bytes.size());
+	EXPECT_EQ(ss::DRAWING_CMD, plain.styles.bytes[text.find("m 1")]);
+	EXPECT_EQ(ss::LINE_BREAK, plain.styles.bytes[text.find("\\N")]);
+	EXPECT_EQ(dt::WORD, plain.Words().front().type);
+	EXPECT_EQ(dt::TEXT, plain.tokens.front().type);
+	MockSpellChecker checker;
+	auto checked = AnalyzeDialogue(text);
+	checked.PrepareStyles({.checker = &checker});
+	EXPECT_EQ(plain.styles.bytes, checked.styles.bytes);
+	EXPECT_EQ((std::vector<std::pair<int, int>>{{8, 9}}), checked.styles.spelling);
+	EXPECT_TRUE(checked.colors.empty());
+	EXPECT_TRUE(checked.markers.empty());
+	auto disabled = AnalyzeDialogue(text);
+	disabled.PrepareStyles({.syntax = false, .checker = &checker});
+	EXPECT_FALSE(disabled.words.has_value());
+	EXPECT_TRUE(disabled.styles.spelling.empty());
+	EXPECT_EQ(ss::NORMAL, disabled.styles.uniform_style);
+}
+
+TEST(lagi_syntax, counting_a_live_edit_defers_spelling_until_styling) {
+	MockSpellChecker checker;
+	auto line = aegisub::subtitle_edit_ops::AnalyzeDialogue("correct incorrect");
+	EXPECT_EQ(17u, line.MaxLineLength(agi::IGNORE_NONE));
+	EXPECT_EQ(0, checker.checks);
+	EXPECT_FALSE(line.words.has_value());
+
+	line.PrepareStyles({.checker = &checker});
+	EXPECT_EQ((std::vector<std::pair<int, int>>{{8, 9}}), line.styles.spelling);
+	EXPECT_EQ(16u, line.MaxLineLength(agi::IGNORE_WHITESPACE));
+	EXPECT_EQ(2, checker.checks);
+}
+
+TEST(lagi_syntax, edit_analysis_counts_only_compatible_dialogue_tokens) {
+	using aegisub::subtitle_edit_ops::AnalyzeDialogue;
+	auto dialogue = AnalyzeDialogue(R"(a\hb!\Nxyz{\p1}m 1 2)");
+	EXPECT_EQ(4u, dialogue.MaxLineLength(agi::IGNORE_NONE));
+	EXPECT_EQ(3u, dialogue.MaxLineLength(agi::IGNORE_WHITESPACE | agi::IGNORE_PUNCTUATION));
+	EXPECT_EQ(7u, agi::RenderedTextCharacterCount(dialogue.text, agi::IGNORE_NONE));
+	dialogue.Words();
+	EXPECT_EQ(4u, dialogue.MaxLineLength(agi::IGNORE_NONE));
+	auto normal = AnalyzeDialogue("$a");
+	auto templated = AnalyzeDialogue("$a", true);
+	normal.PrepareStyles({});
+	templated.PrepareStyles({});
+	EXPECT_EQ(ss::NORMAL, normal.styles.uniform_style);
+	EXPECT_EQ(ss::KARAOKE_VARIABLE, templated.styles.uniform_style);
+	EXPECT_EQ(2u, templated.MaxLineLength(agi::IGNORE_NONE));
+}
 
 TEST(lagi_syntax, empty) {
 	std::string text;

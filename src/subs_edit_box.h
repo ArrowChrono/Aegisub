@@ -133,8 +133,8 @@ class SubsEditBox final : public wxPanel {
 	/// @param field Field which changed
 	void CommitTimes(TimeField field);
 	/// @brief Commits the current edit box contents
-	/// @param desc Undo description to use
-	void CommitText(wxString const& desc);
+	/// @param text UTF-8 text captured by the change handler
+	void CommitText(std::string const& text);
 
 	/// Last used commit message to avoid coalescing different types of changes
 	wxString last_commit_type;
@@ -227,7 +227,7 @@ class SubsEditBox final : public wxPanel {
 	void OnCommit(int type, AssDialogue const* changed);
 
 	void UpdateFields(int type, bool repopulate_lists);
-	void UpdateCodeMode();
+	void UpdateCodeMode(bool text_follows = false);
 
 	/// Regenerate a dropdown list with the unique values of a dialogue field
 	void PopulateList(wxComboBox *combo, boost::flyweight<std::string> AssDialogue::*field);

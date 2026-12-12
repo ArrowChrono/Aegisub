@@ -55,7 +55,6 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	struct PendingPaintTiming {
 		bool pending = false;
 		std::uint64_t update_id = 0;
-		int text_bytes = 0;
 		std::int64_t requested_ns = 0;
 	};
 
@@ -98,15 +97,8 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	/// Cursor position which the current calltip is for
 	int cursor_pos;
 
-	/// The last seen line text, used to avoid reparsing the line for syntax
-	/// highlighting when possible
-	std::string line_text;
-
-	/// Tokenized version of line_text
-	std::vector<agi::ass::DialogueToken> tokenized_line;
-	/// Styling context cached with line_text so same text can be reused safely.
-	bool style_context_valid = false;
-	bool last_template_line = false;
+	aegisub::subtitle_edit_ops::DialogueAnalysis analysis;
+	bool styles_applied = false;
 
 	/// Tag name armed for whole-tag selection on the next double-click.
 	std::pair<int, int> repeat_tag_name_bounds{-1, 0};
@@ -167,18 +159,17 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	std::unique_ptr<class DWriteBridge> dwrite_face_bridge;
 #endif
 
+	aegisub::subtitle_edit_ops::DialogueAnalysis AnalyzeText(std::string text) const;
+	void PrepareStyles(aegisub::subtitle_edit_ops::DialogueAnalysis& line) const;
+	void ApplyStyles();
 	void UpdateStyle();
 	void StyleCurrentText(bool force);
-
-	/// Cached colour-swatch spans for the current line_text
-	std::vector<aegisub::subtitle_edit_ops::ColorSpan> color_swatch_spans;
 
 	void UpdateColorSwatches();
 	void ClearColorSwatchIndicators();
 	void OnIndicatorRelease(wxStyledTextEvent& event);
 
-	/// Cached character-marker spans for the current line_text
-	std::vector<aegisub::CharacterMarkerSpan> character_marker_spans;
+	bool marker_indicators_active = false;
 	/// Encoded characters currently installed via SetRepresentation for this feature
 	std::set<std::string> installed_character_representations;
 	/// True while a character-marker calltip owns the calltip UI
@@ -214,8 +205,12 @@ public:
 	~SubsStyledTextEditCtrl();
 
 	void SetTextTo(std::string const& text);
+	size_t MaxLineLength(std::string const& text, int ignore_mask);
+	void RefreshTemplateMode();
 	void SetCodeMode(bool enabled);
 	void Paste() override;
+	/// Apply a UTF-8 clipboard payload to the live selection.
+	void PasteText(std::string data);
 
 	std::pair<int, int> GetBoundsOfWordAtPosition(int pos);
 

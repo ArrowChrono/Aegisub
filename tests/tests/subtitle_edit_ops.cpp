@@ -4,9 +4,30 @@
 
 #include <libaegisub/ass/dialogue_parser.h>
 
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 #include <vector>
+
+TEST(subtitle_edit_ops, styles_cover_utf8_bytes_and_separate_spelling) {
+	using aegisub::subtitle_edit_ops::BuildStylePlan;
+	namespace ss = agi::ass::SyntaxStyle;
+	auto plan = BuildStylePlan(12, {
+		{.type = ss::TAG, .length = 1}, {.type = ss::SPELLING, .length = 3},
+		{.type = ss::NORMAL, .length = 4}, {.type = ss::SPELLING, .length = 4}});
+	EXPECT_EQ((std::vector<char>{ss::TAG, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}), plan.bytes);
+	EXPECT_EQ((std::vector<std::pair<int, int>>{{1, 3}, {8, 4}}), plan.spelling);
+	auto single = BuildStylePlan(3, {{.type = ss::SPELLING, .length = 3}});
+	EXPECT_TRUE(single.bytes.empty());
+	EXPECT_EQ(ss::NORMAL, single.uniform_style);
+	EXPECT_EQ((std::vector<std::pair<int, int>>{{0, 3}}), single.spelling);
+	EXPECT_TRUE(BuildStylePlan(0, {}).bytes.empty());
+	EXPECT_THROW(BuildStylePlan(3, {{.type = ss::NORMAL, .length = 2}}), std::invalid_argument);
+	EXPECT_THROW(BuildStylePlan(3, {{.type = ss::NORMAL, .length = 1}, {.type = ss::TAG, .length = 3}}), std::invalid_argument);
+	EXPECT_THROW(BuildStylePlan(3, {{.type = 256, .length = 3}}), std::invalid_argument);
+	EXPECT_THROW(BuildStylePlan(static_cast<size_t>(std::numeric_limits<int>::max()) + 1, {}), std::length_error);
+}
 
 TEST(subtitle_edit_ops, character_position_ignores_complete_blocks_at_interior_carets) {
 	using aegisub::subtitle_edit_ops::CharacterPos;

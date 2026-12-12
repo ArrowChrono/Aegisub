@@ -14,6 +14,7 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#include <span>
 #include <string>
 
 namespace agi {
@@ -26,6 +27,9 @@ namespace agi {
 
 	/// Get the length in characters of the longest line in the given text
 	size_t MaxLineLength(std::string const& text, int ignore_mask);
+	namespace ass { struct DialogueToken; }
+	/// Reuse the matching, drawing-marked dialogue parse before word splitting.
+	size_t MaxLineLengthFromTokens(std::string const& text, int ignore_mask, std::span<ass::DialogueToken const> tokens);
 	/// Get the character count of ASS dialogue text as rendered
 	size_t RenderedTextCharacterCount(std::string const& text, int ignore_mask);
 	/// Get the total number of characters in the string

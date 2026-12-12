@@ -14,6 +14,8 @@
 //
 // Aegisub Project http://www.aegisub.org/
 
+#pragma once
+
 #include <string>
 #include <vector>
 
@@ -78,6 +80,9 @@ namespace agi {
 
 		/// Convert the body of drawings to DRAWING tokens
 		void MarkDrawings(std::string const& str, std::vector<DialogueToken> &tokens);
+
+		/// Split only TEXT tokens after MarkDrawings has classified the line.
+		void SplitWordsInMarkedText(std::string const& str, std::vector<DialogueToken> &tokens);
 
 		/// Split the words in the TEXT tokens of the lexed line into their
 		/// own tokens and convert the body of drawings to DRAWING tokens

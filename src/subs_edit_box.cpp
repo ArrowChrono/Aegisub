@@ -956,7 +956,7 @@ void SubsEditBox::OnCommit(int type, AssDialogue const* changed) {
 }
 
 void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
-	UpdateCodeMode();
+	UpdateCodeMode((type & AssFile::COMMIT_DIAG_TEXT) != 0);
 	if (!line) return;
 
 	if (type & AssFile::COMMIT_DIAG_TIME) {
@@ -1014,13 +1014,17 @@ void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
 		auto core = c->GetCore();
 		{
 			perf_trace::VideoUiDurationScope meta_trace("grid_select.editbox.meta.layer_margin");
-			layer->SetValue(line->Layer);
+			// A cleared spin field can still report its previous numeric value.
+			auto sync_spin = [](wxSpinCtrl *ctrl, int value) {
+				if (ctrl->GetTextValue() != std::to_wstring(value)) ctrl->SetValue(value);
+			};
+			sync_spin(layer, line->Layer);
 			for (size_t i = 0; i < margin.size(); ++i)
-				margin[i]->SetValue(line->Margin[i]);
+				sync_spin(margin[i], line->Margin[i]);
 		}
 		{
 			perf_trace::VideoUiDurationScope meta_trace("grid_select.editbox.meta.comment");
-			comment_box->SetValue(line->Comment);
+			if (comment_box->GetValue() != line->Comment) comment_box->SetValue(line->Comment);
 		}
 		{
 			perf_trace::VideoUiDurationScope style_trace(
@@ -1056,10 +1060,16 @@ void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
 				perf_trace::VideoUiDurationScope button_trace(
 					"grid_select.editbox.meta.style.button",
 					active_style != nullptr ? 1 : 0);
-				style_edit_button->Enable(active_style != nullptr);
+				if (style_edit_button->IsThisEnabled() != (active_style != nullptr))
+					style_edit_button->Enable(active_style != nullptr);
 			}
 		}
 
+		auto sync_combo = [](Placeholder<wxComboBox> *ctrl, wxString const& value) {
+			// ChangeValue also restores the placeholder when the raw field is empty.
+			ctrl->ChangeValue(value);
+			if (!value.empty() && ctrl->GetStringSelection() != value) ctrl->SetStringSelection(value);
+		};
 		if (repopulate_lists) {
 			perf_trace::VideoUiDurationScope populate_trace(
 				"grid_select.editbox.meta.populate.effect",
@@ -1068,8 +1078,7 @@ void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
 		}
 		{
 			perf_trace::VideoUiDurationScope meta_trace("grid_select.editbox.meta.effect", effect_box->GetCount());
-			effect_box->ChangeValue(to_wx(line->Effect));
-			effect_box->SetStringSelection(to_wx(line->Effect));
+			sync_combo(effect_box, to_wx(line->Effect));
 		}
 
 		if (repopulate_lists) {
@@ -1080,15 +1089,17 @@ void SubsEditBox::UpdateFields(int type, bool repopulate_lists) {
 		}
 		{
 			perf_trace::VideoUiDurationScope meta_trace("grid_select.editbox.meta.actor", actor_box->GetCount());
-			actor_box->ChangeValue(to_wx(line->Actor));
-			actor_box->SetStringSelection(to_wx(line->Actor));
+			sync_combo(actor_box, to_wx(line->Actor));
 		}
 	}
 }
 
-void SubsEditBox::UpdateCodeMode() {
+void SubsEditBox::UpdateCodeMode(bool text_follows) {
 	bool const enabled = line != nullptr && Automation4::IsKaraokeCodeLine(line->Comment, line->Effect.get());
 	if (code_mode == enabled) {
+#ifdef WITH_WXSTC
+		if (use_stc && !text_follows) edit_ctrl_stc->RefreshTemplateMode();
+#endif
 		return;
 	}
 	code_mode = enabled;
@@ -1272,22 +1283,20 @@ void SubsEditBox::OnMouse(wxMouseEvent &event) {
 #ifdef WITH_WXSTC
 void SubsEditBox::OnChangeStc(wxStyledTextEvent &event) {
 	perf_trace::VideoUiDurationScope trace("subs_edit_box.change");
-	if (!row_borrows_ready) return;
-	if (line && edit_ctrl_stc->GetTextRaw().data() != line->Text.get()) {
-		if (event.GetModificationType() & wxSTC_STARTACTION)
-			command_session.ResetCommitId();
-		CommitText(_("modify text"));
-		UpdateCharacterCount(line->Text);
-	}
+	if (!row_borrows_ready || !line) return;
+	auto const buffer = edit_ctrl_stc->GetTextRaw();
+	std::string const text(buffer.data(), buffer.length());
+	if (text == line->Text.get()) return;
+	if (event.GetModificationType() & wxSTC_STARTACTION)
+		command_session.ResetCommitId();
+	CommitText(text);
 }
 #endif
 
 void SubsEditBox::OnChangeTc(wxCommandEvent& event) {
-	if (!row_borrows_ready) return;
-	if (line && from_wx(edit_ctrl_tc->GetValue()) != line->Text.get()) {
-		CommitText(_("modify text"));
-		UpdateCharacterCount(line->Text);
-	}
+	if (!row_borrows_ready || !line) return;
+	auto const text = from_wx(edit_ctrl_tc->GetValue());
+	if (text != line->Text.get()) CommitText(text);
 }
 
 template<class setter>
@@ -1315,19 +1324,9 @@ void SubsEditBox::SetSelectedRows(T AssDialogueBase::*field, wxString const& val
 	SetSelectedRows([&](AssDialogue *d) { d->*field = conv_value; }, desc, type, amend);
 }
 
-void SubsEditBox::CommitText(wxString const& desc) {
-	if (!row_borrows_ready) return;
-#ifdef WITH_WXSTC
-	if (use_stc) {
-		auto data = edit_ctrl_stc->GetTextRaw();
-		SetSelectedRows(&AssDialogue::Text, boost::flyweight<std::string>(data.data(), data.length()), desc, AssFile::COMMIT_DIAG_TEXT, true);
-	}
-	else {
-#endif
-		SetSelectedRows(&AssDialogue::Text, boost::flyweight<std::string>(edit_ctrl_tc->GetValue().utf8_str()), desc, AssFile::COMMIT_DIAG_TEXT, true);
-#ifdef WITH_WXSTC
-	}
-#endif
+void SubsEditBox::CommitText(std::string const& text) {
+	SetSelectedRows(&AssDialogue::Text, boost::flyweight<std::string>(text), _("modify text"), AssFile::COMMIT_DIAG_TEXT, true);
+	UpdateCharacterCount(line->Text);
 }
 
 void SubsEditBox::CommitTimes(TimeField field) {
@@ -1547,11 +1546,17 @@ void SubsEditBox::UpdateCharacterCount(std::string const& text) {
 		ignore |= agi::IGNORE_WHITESPACE;
 	if (OPT_GET("Subtitle/Character Counter/Ignore Punctuation")->GetBool())
 		ignore |= agi::IGNORE_PUNCTUATION;
-	size_t length = agi::MaxLineLength(text, ignore);
-	char_count->SetValue(std::to_wstring(length));
-	size_t limit = (size_t)OPT_GET("Subtitle/Character Limit")->GetInt();
-	if (limit && length > limit)
-		char_count->SetBackgroundColour(to_wx(OPT_GET("Colour/Subtitle/Syntax/Background/Error")->GetColor()));
+	size_t length;
+#ifdef WITH_WXSTC
+	if (use_stc) length = edit_ctrl_stc->MaxLineLength(text, ignore);
 	else
-		char_count->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
+#endif
+		length = agi::MaxLineLength(text, ignore);
+	wxString const value = std::to_wstring(length);
+	if (char_count->GetValue() != value) char_count->ChangeValue(value);
+	auto const limit = static_cast<size_t>(OPT_GET("Subtitle/Character Limit")->GetInt());
+	auto const color = limit && length > limit
+		? to_wx(OPT_GET("Colour/Subtitle/Syntax/Background/Error")->GetColor())
+		: wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
+	if (char_count->GetBackgroundColour() != color) char_count->SetBackgroundColour(color);
 }

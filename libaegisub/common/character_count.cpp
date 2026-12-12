@@ -157,9 +157,13 @@ size_t RenderedTextCharacterCount(std::string const& text, int mask) {
 }
 
 size_t MaxLineLength(std::string const& text, int mask) {
-	mask = ignore_mask_to_icu_mask(mask);
 	auto tokens = agi::ass::TokenizeDialogueBody(text);
 	agi::ass::MarkDrawings(text, tokens);
+	return MaxLineLengthFromTokens(text, mask, tokens);
+}
+
+size_t MaxLineLengthFromTokens(std::string const& text, int mask, std::span<ass::DialogueToken const> tokens) {
+	mask = ignore_mask_to_icu_mask(mask);
 
 	size_t pos = 0;
 	size_t max_line_length = 0;

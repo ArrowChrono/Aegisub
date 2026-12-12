@@ -5,15 +5,19 @@
 #include <libaegisub/ass/dialogue_parser.h>
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
+#include <libaegisub/fs.h>
 #include <libaegisub/log.h>
 #include <libaegisub/path.h>
+#include <libaegisub/scope_exit.h>
 
 #include <boost/locale/generator.hpp>
 
 #include <wx/app.h>
 #include <wx/frame.h>
 #include <wx/init.h>
+#include <wx/utils.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -73,6 +77,7 @@ class Runtime final {
 		paths.SetToken("?data", std::filesystem::current_path());
 		paths.SetToken("?user", std::filesystem::temp_directory_path());
 		OPT_SET("Tool/Thesaurus/Language")->SetString("");
+		OPT_SET("Tool/Spell Checker/Language")->SetString("");
 		OPT_SET("App/Call Tips")->SetBool(false);
 		OPT_SET("Subtitle/Edit Box/Use DirectWrite")->SetBool(false);
 		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
@@ -246,6 +251,102 @@ void NumericAndStructuralStyles() {
 	Require(fixture.text_modifications == 0, "styling exposed a text-edit notification");
 }
 
+void Utf8StylesAndIndependentIndicators() {
+	namespace style = agi::ass::SyntaxStyle;
+	Fixture fixture;
+	auto& control = *fixture.control;
+	std::string const sample = "A\xe4\xb8\xad" "e\xcc\x81\xf0\x9f\x98\x80";
+	control.SetTextTo(sample + "\\N{\\b1");
+	RequireStyles(control, {{.text = sample, .style = style::NORMAL}, {.text = "\\N", .style = style::LINE_BREAK}, {.text = "{\\b1", .style = style::NORMAL}});
+	control.SetIndicatorCurrent(15);
+	control.IndicatorFillRange(1, 3);
+	control.SetIndicatorCurrent(0);
+	control.IndicatorFillRange(0, control.GetTextLength());
+	OPT_SET("Subtitle/Highlight/Syntax")->SetBool(false);
+	OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
+	for (int byte = 0; byte < control.GetTextLength(); ++byte) {
+		Require(control.IndicatorValueAt(0, byte) == 0, "stale spelling indicator");
+		Require((control.IndicatorValueAt(15, byte) != 0) == (byte >= 1 && byte < 4), "unrelated indicator changed");
+	}
+	control.SetTextTo("");
+	RequireStyles(control, {});
+}
+
+#ifdef WITH_HUNSPELL
+void DictionarySwitchRestylesCurrentText() {
+	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-stc-%%%%%%%%");
+	std::filesystem::create_directory(root);
+	auto cleanup = agi::make_scope_exit([&] { std::filesystem::remove_all(root); });
+	config::path->SetToken("?user", root);
+	OPT_SET("Path/Dictionary")->SetString("?user");
+	for (auto const& word : {"color", "colour"}) {
+		std::ofstream(root / (std::string(word) + ".aff")) << "SET UTF-8\n";
+		std::ofstream(root / (std::string(word) + ".dic")) << "1\n" << word << '\n';
+	}
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.SetTextTo("color colour");
+	control.SetSelection(1, 4);
+	auto check = [&](std::string const& language, int error_begin, int error_end) {
+		OPT_SET("Tool/Spell Checker/Language")->SetString(language);
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+		while (error_begin >= 0 && !control.IndicatorValueAt(0, error_begin)) {
+			Require(std::chrono::steady_clock::now() < deadline, "dictionary not applied: " + language);
+			wxTheApp->ProcessPendingEvents();
+			wxMilliSleep(1);
+		}
+		for (int i = 0; i < control.GetTextLength(); ++i) {
+			Require((control.IndicatorValueAt(0, i) != 0) == (i >= error_begin && i < error_end), "incorrect spelling range");
+			Require(control.GetStyleAt(i) == agi::ass::SyntaxStyle::NORMAL, "spelling changed syntax style");
+		}
+		Require(control.GetSelectionStart() == 1 && control.GetSelectionEnd() == 4, "dictionary moved selection");
+	};
+	check("color", 6, 12);
+	check("colour", 0, 5);
+	check("", -1, -1);
+	Require(fixture.text_modifications == 0, "dictionary change edited text");
+}
+#endif
+
+void PasteAndImmediateLineSwitch() {
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.SetTextTo("A old B");
+	control.SetSelection(2, 5);
+	control.PasteText("\xe4\xb8\xad\r\n{\\b1}hi");
+	Require(Text(control) == "A \xe4\xb8\xad\\N{\\b1}hi B", "paste corrupted UTF-8 or newline conversion");
+	RequireCaret(control, 14);
+	Require(control.GetStyleAt(5) == agi::ass::SyntaxStyle::LINE_BREAK, "pasted line break lost styling");
+	Require(control.GetStyleAt(9) == agi::ass::SyntaxStyle::TAG, "pasted tag lost styling");
+	control.AddText(wxS("a"));
+	control.AddText(wxS("b"));
+	control.SetTextTo("{\\i1}new");
+	fixture.DrainPaintWithoutRefresh();
+	Require(Text(control) == "{\\i1}new", "queued paste or typing crossed a line switch");
+	Require(control.GetStyleAt(2) == agi::ass::SyntaxStyle::TAG, "line switch retained the previous style");
+}
+
+void DeferredStylingAndWordSelection() {
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.SetTextTo("one two");
+	Require(control.GetBoundsOfWordAtPosition(5) == std::pair{4, 3}, "initial word boundaries");
+	control.SetSelection(0, 3);
+	control.ReplaceSelection(wxS("longer"));
+	Require(control.GetBoundsOfWordAtPosition(8) == std::pair{7, 3}, "word selection used pre-edit offsets");
+	control.SetTextTo("{\\b1}next");
+	fixture.DrainPaintWithoutRefresh();
+	Require(Text(control) == "{\\b1}next", "late notification replaced the new line");
+	Require(control.GetStyleAt(2) == agi::ass::SyntaxStyle::TAG, "late notification applied stale styles");
+	control.SetCodeMode(true);
+	Require(control.GetLexer() == wxSTC_LEX_LUA, "code mode lost the Lua lexer");
+	control.SetCodeMode(false);
+	Require(control.GetStyleAt(2) == agi::ass::SyntaxStyle::TAG, "same text did not regain ASS styling");
+	control.SetTextTo("{\\p1}m 1 2{\\p0}word");
+	Require(control.GetBoundsOfWordAtPosition(5).second == 0, "drawing command was treated as a word");
+	Require(control.GetBoundsOfWordAtPosition(16) == std::pair{15, 4}, "text after a drawing was not selectable");
+}
+
 void EventAndUndoState() {
 	Fixture fixture;
 	auto& control = *fixture.control;
@@ -352,6 +453,12 @@ int main(int argc, char **argv) {
 		std::locale::global(boost::locale::generator().generate(""));
 		for (auto const& test : {std::pair{"Utf8CaretAndNoopSelection", Utf8CaretAndNoopSelection},
 								 std::pair{"NumericAndStructuralStyles", NumericAndStructuralStyles},
+								 std::pair{"Utf8StylesAndIndependentIndicators", Utf8StylesAndIndependentIndicators},
+#ifdef WITH_HUNSPELL
+								 std::pair{"DictionarySwitchRestylesCurrentText", DictionarySwitchRestylesCurrentText},
+#endif
+								 std::pair{"PasteAndImmediateLineSwitch", PasteAndImmediateLineSwitch},
+								 std::pair{"DeferredStylingAndWordSelection", DeferredStylingAndWordSelection},
 								 std::pair{"EventAndUndoState", EventAndUndoState},
 								 std::pair{"OuterFreezeAndFinalPaint", OuterFreezeAndFinalPaint},
 								 std::pair{"UnfrozenNaturalPaint", UnfrozenNaturalPaint},

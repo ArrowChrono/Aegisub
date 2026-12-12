@@ -2,7 +2,9 @@
 
 #include "ass_dialogue.h"
 #include "ass_style.h"
+#include "subtitle_character_markers.h"
 
+#include <libaegisub/ass/dialogue_parser.h>
 #include <libaegisub/color.h>
 
 #include <cstddef>
@@ -14,11 +16,17 @@
 #include <utility>
 #include <vector>
 
-namespace agi::ass {
-	struct DialogueToken;
-}
-
 namespace aegisub::subtitle_edit_ops {
+
+/// A uniform line needs only one style number. Mixed styles are indexed by
+/// UTF-8 byte offset. Spelling decorations do not occupy a syntax style.
+struct StylePlan {
+	int uniform_style = 0;
+	std::vector<char> bytes;
+	std::vector<std::pair<int, int>> spelling;
+};
+
+StylePlan BuildStylePlan(size_t text_bytes, std::vector<agi::ass::DialogueToken> const& ranges);
 
 enum class JoinMode {
 	Karaoke,
@@ -204,6 +212,30 @@ struct ColorSpan {
 	/// Renderable colour of a \c-family span. Meaningless on an \alpha span.
 	agi::Color rgb() const { return agi::Color(color.r, color.g, color.b); }
 };
+
+struct DialogueStyleOptions {
+	bool syntax = true;
+	bool markers = false;
+	bool swatches = false;
+	agi::SpellChecker *checker = nullptr; ///< Ready dictionary borrowed only for analysis.
+};
+
+struct DialogueAnalysis {
+	std::string text;
+	bool template_line = false;
+	std::vector<agi::ass::DialogueToken> tokens;
+	std::optional<std::vector<agi::ass::DialogueToken>> words;
+	StylePlan styles;
+	std::vector<CharacterMarkerSpan> markers;
+	std::vector<ColorSpan> colors;
+
+	std::vector<agi::ass::DialogueToken> const& Words();
+	[[nodiscard]] size_t MaxLineLength(int ignore_mask) const;
+	void PrepareStyles(DialogueStyleOptions options);
+};
+
+/// Parse once for counting and navigation. Styling may follow on STYLENEEDED.
+DialogueAnalysis AnalyzeDialogue(std::string text, bool template_line = false);
 
 /// Enumerate the colour/alpha override parameters of a tokenized dialogue
 /// body in document order. A tag yields a span only when its parameter token
