@@ -1539,6 +1539,64 @@ TEST(lagi_audio_display, spectrum_analysis_cache_metrics_count_hits_and_misses) 
 	EXPECT_EQ(1u, metrics.visible_builds);
 }
 
+TEST(lagi_audio_display, spectrum_analysis_cache_bounds_repeated_lru_touches) {
+	CountingStereoProvider provider;
+	auto source = CreateAudioDisplaySource(&provider);
+	AudioSpectrumAnalysisCache cache;
+	cache.SetSource(source.get());
+	cache.SetResolution(9, 7);
+
+	auto const first = cache.Get(0);
+	ASSERT_TRUE(first);
+	for (size_t i = 0; i < 4096; ++i)
+		ASSERT_EQ(first, cache.Get(0));
+
+	auto const metrics = cache.GetMetricsSnapshot();
+	EXPECT_EQ(4096u, metrics.cache_hits);
+	EXPECT_EQ(1u, metrics.cache_entries);
+	EXPECT_EQ(1u, metrics.cache_touch_entries);
+	EXPECT_EQ(0u, metrics.evictions);
+}
+
+TEST(lagi_audio_display, spectrum_analysis_cache_preserves_lru_across_evictions) {
+	CountingStereoProvider provider;
+	auto source = CreateAudioDisplaySource(&provider);
+	AudioSpectrumAnalysisCache cache;
+	cache.SetSource(source.get());
+	cache.SetResolution(9, 7);
+	constexpr size_t block_bytes = 512 * sizeof(float);
+	cache.Age(3 * block_bytes);
+	cache.Prefetch(0, 2);
+	ASSERT_TRUE(WaitForSpectrumPrefetchBuilds(cache, 3));
+
+	for (size_t i = 0; i < 4096; ++i)
+		ASSERT_TRUE(cache.Get(0));
+	// A read-only lookup must leave block 1 as the oldest.
+	auto const borrowed = cache.GetIfReady(1);
+	ASSERT_TRUE(borrowed);
+	auto const first_bin = borrowed[0];
+	ASSERT_TRUE(cache.Get(3));
+	EXPECT_FALSE(cache.GetIfReady(1));
+	EXPECT_TRUE(cache.GetIfReady(0));
+	EXPECT_EQ(3u, cache.GetMetricsSnapshot().cache_touch_entries);
+
+	ASSERT_TRUE(cache.Get(2));
+	ASSERT_TRUE(cache.Get(1));
+	EXPECT_FALSE(cache.GetIfReady(0));
+	EXPECT_TRUE(cache.AreBlocksReady(1, 3));
+	auto const metrics = cache.GetMetricsSnapshot();
+	EXPECT_EQ(2u, metrics.evictions);
+	EXPECT_EQ(3u, metrics.cache_entries);
+	EXPECT_EQ(3u, metrics.cache_touch_entries);
+
+	cache.Age(block_bytes);
+	EXPECT_TRUE(cache.GetIfReady(1));
+	EXPECT_EQ(1u, cache.GetMetricsSnapshot().cache_touch_entries);
+	cache.Age(0);
+	EXPECT_EQ(0u, cache.GetMetricsSnapshot().cache_touch_entries);
+	EXPECT_EQ(first_bin, borrowed[0]);
+}
+
 TEST(lagi_audio_display, spectrum_analysis_cache_resolution_change_still_keeps_one_block) {
 	CountingStereoProvider provider;
 	auto source = CreateAudioDisplaySource(&provider);

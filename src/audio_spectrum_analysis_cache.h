@@ -4,9 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <memory>
 #include <mutex>
-#include <queue>
 #include <unordered_map>
 #include <vector>
 
@@ -40,6 +40,7 @@ struct AudioSpectrumAnalysisCacheMetrics {
 	size_t cache_entries = 0;
 	size_t cache_bytes = 0;
 	size_t cache_budget_bytes = 0;
+	size_t cache_touch_entries = 0;
 };
 
 enum class SpectrumCacheFormat {
@@ -54,10 +55,9 @@ public:
 private:
 	using MutableBlock = std::shared_ptr<float[]>;
 
-	struct TouchEntry {
-		uint64_t touch = 0;
-		size_t index = 0;
-		bool operator>(const TouchEntry &other) const { return touch > other.touch; }
+	struct CacheEntry {
+		BlockHandle block;
+		std::list<size_t>::iterator position;
 	};
 
 	AudioDisplaySource *source = nullptr;
@@ -68,15 +68,12 @@ private:
 	size_t block_count = 0;
 	size_t cache_block_bytes = sizeof(float);
 	size_t max_cache_bytes = 64 * 1024 * 1024;
-	size_t current_cache_bytes = 0;
-	size_t current_cache_entries = 0;
-	uint64_t touch_counter = 0;
 
 	mutable std::mutex cache_mutex;
 	std::mutex build_mutex;
-	std::unordered_map<size_t, BlockHandle> cache_blocks;
-	std::unordered_map<size_t, uint64_t> cache_touch;
-	std::priority_queue<TouchEntry, std::vector<TouchEntry>, std::greater<TouchEntry>> touch_heap;
+	// One node per cached block, most recently used first. Splicing preserves position iterators.
+	std::list<size_t> lru;
+	std::unordered_map<size_t, CacheEntry> cache_blocks;
 
 	std::vector<float> audio_scratch;
 	std::vector<float> mono_scratch;
@@ -122,7 +119,7 @@ private:
 	size_t BinCount() const { return static_cast<size_t>(1) << derivation_size; }
 	size_t WindowSampleCount() const { return static_cast<size_t>(2) << derivation_size; }
 	size_t HopSampleCount() const { return static_cast<size_t>(1) << derivation_dist; }
-	size_t BlockBytes() const { return cache_block_bytes; }
+	size_t CacheBytesLocked() const { return cache_blocks.size() * cache_block_bytes; }
 
 	void RecreateCache();
 	void StopScheduler();
@@ -131,7 +128,8 @@ private:
 	void ProcessPrefetch(size_t first_block, size_t last_block, uint64_t generation);
 	bool IsCurrentPrefetchGeneration(uint64_t generation) const;
 	void NotifyReady() const;
-	void TouchLocked(size_t block_index);
+	BlockHandle FindAndTouchLocked(size_t block_index);
+	void PublishLocked(size_t block_index, BlockHandle block);
 	void TrimLocked();
 	void ClearLocked();
 

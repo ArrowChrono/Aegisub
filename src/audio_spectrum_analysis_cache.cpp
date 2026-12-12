@@ -9,9 +9,11 @@
 #include "fft.h"
 
 #include <libaegisub/log.h>
+#include <libaegisub/scope_exit.h>
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace {
 constexpr size_t kSpectrumPrefetchHardMaxBlocks = 64;
@@ -85,11 +87,7 @@ void AudioSpectrumAnalysisCache::DestroyFftResources() {
 
 void AudioSpectrumAnalysisCache::ClearLocked() {
 	cache_blocks.clear();
-	cache_touch.clear();
-	touch_heap = {};
-	current_cache_bytes = 0;
-	current_cache_entries = 0;
-	touch_counter = 0;
+	lru.clear();
 	rolling_window_valid = false;
 }
 
@@ -110,7 +108,7 @@ void AudioSpectrumAnalysisCache::RecreateCache() {
 	block_count = static_cast<size_t>((source->GetNumSamples() + HopSampleCount() - 1) >> derivation_dist);
 	if (block_count == 0)
 		block_count = 1;
-	max_cache_bytes = std::max(max_cache_bytes, BlockBytes());
+	max_cache_bytes = std::max(max_cache_bytes, cache_block_bytes);
 
 #ifdef WITH_FFTW3
 	fftw3_transform = audio::spectrum::TryCreateFftw3SpectrumTransform(WindowSampleCount());
@@ -199,7 +197,7 @@ void AudioSpectrumAnalysisCache::Age(size_t max_size) {
 		return;
 	}
 	std::scoped_lock lock(cache_mutex);
-	max_cache_bytes = std::max(BlockBytes(), max_size);
+	max_cache_bytes = std::max(cache_block_bytes, max_size);
 	TrimLocked();
 }
 
@@ -284,54 +282,42 @@ AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(
 	return block;
 }
 
-void AudioSpectrumAnalysisCache::TouchLocked(size_t block_index) {
-	const uint64_t touch = ++touch_counter;
-	cache_touch[block_index] = touch;
-	touch_heap.push(TouchEntry{ touch, block_index });
+AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::FindAndTouchLocked(size_t block_index) {
+	auto const it = cache_blocks.find(block_index);
+	if (it == cache_blocks.end())
+		return {};
+	lru.splice(lru.begin(), lru, it->second.position);
+	++metrics_cache_hits;
+	return it->second.block;
+}
+
+void AudioSpectrumAnalysisCache::PublishLocked(size_t block_index, BlockHandle block) {
+	// Both builders recheck for a hit under build_mutex before building.
+	lru.push_front(block_index);
+	auto rollback = agi::make_scope_exit([this] { lru.pop_front(); });
+	if (!cache_blocks.emplace(block_index, CacheEntry{.block = std::move(block), .position = lru.begin()}).second) {
+		throw std::logic_error("Duplicate spectrum cache block");
+	}
+	rollback.release();
+	TrimLocked();
 }
 
 void AudioSpectrumAnalysisCache::TrimLocked() {
-	const size_t block_bytes = BlockBytes();
-	while (current_cache_bytes > max_cache_bytes && current_cache_entries > 0) {
-		size_t victim = block_count;
-		while (!touch_heap.empty()) {
-			const auto candidate = touch_heap.top();
-			touch_heap.pop();
-			auto block_it = cache_blocks.find(candidate.index);
-			if (block_it == cache_blocks.end() || !block_it->second)
-				continue;
-			auto touch_it = cache_touch.find(candidate.index);
-			if (touch_it == cache_touch.end())
-				continue;
-			if (touch_it->second != candidate.touch)
-				continue;
-			victim = candidate.index;
-			break;
-		}
-		if (victim == block_count)
-			break;
-
-		cache_blocks.erase(victim);
-		cache_touch.erase(victim);
-		current_cache_bytes -= block_bytes;
-		--current_cache_entries;
+	while (CacheBytesLocked() > max_cache_bytes) {
+		cache_blocks.erase(lru.back());
+		lru.pop_back();
 		++metrics_evictions;
 	}
 }
 
 AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::Get(size_t block_index) {
-	MutableBlock built;
 	{
 		std::lock_guard<std::mutex> lock(cache_mutex);
 		if (block_count == 0)
 			return {};
 		block_index = std::min(block_index, block_count - 1);
-		auto block_it = cache_blocks.find(block_index);
-		if (block_it != cache_blocks.end() && block_it->second) {
-			TouchLocked(block_index);
-			++metrics_cache_hits;
-			return block_it->second;
-		}
+		if (auto block = FindAndTouchLocked(block_index))
+			return block;
 	}
 
 	{
@@ -355,42 +341,29 @@ AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::Get(size_t b
 			std::lock_guard<std::mutex> lock(cache_mutex);
 			if (block_index >= block_count)
 				return {};
-			auto block_it = cache_blocks.find(block_index);
-			if (block_it != cache_blocks.end() && block_it->second) {
-				TouchLocked(block_index);
-				++metrics_cache_hits;
-				return block_it->second;
-			}
+			if (auto block = FindAndTouchLocked(block_index))
+				return block;
 		}
-		built = BuildBlock(block_index);
+		BlockHandle built = BuildBlock(block_index);
 
 		std::lock_guard<std::mutex> lock(cache_mutex);
 		if (block_index >= block_count)
 			return {};
+		PublishLocked(block_index, built);
 		++metrics_cache_misses;
 		++metrics_visible_builds;
-		auto block_it = cache_blocks.find(block_index);
-		if (block_it == cache_blocks.end() || !block_it->second) {
-			BlockHandle published = std::move(built);
-			block_it = cache_blocks.emplace(block_index, std::move(published)).first;
-			current_cache_bytes += BlockBytes();
-			++current_cache_entries;
-		}
-		TouchLocked(block_index);
-		TrimLocked();
-		return block_it->second;
+		return built;
 	}
-	return {};
 }
 
 AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::GetIfReady(size_t block_index) {
 	std::lock_guard<std::mutex> lock(cache_mutex);
 	if (block_count == 0 || block_index >= block_count)
 		return {};
-	auto block_it = cache_blocks.find(block_index);
-	if (block_it == cache_blocks.end() || !block_it->second)
+	auto const it = cache_blocks.find(block_index);
+	if (it == cache_blocks.end())
 		return {};
-	return block_it->second;
+	return it->second.block;
 }
 
 bool AudioSpectrumAnalysisCache::AreBlocksReady(size_t first_block, size_t last_block) {
@@ -403,8 +376,7 @@ bool AudioSpectrumAnalysisCache::AreBlocksReady(size_t first_block, size_t last_
 
 	last_block = std::min(last_block, block_count - 1);
 	for (size_t block_index = first_block; block_index <= last_block; ++block_index) {
-		auto block_it = cache_blocks.find(block_index);
-		if (block_it == cache_blocks.end() || !block_it->second)
+		if (!cache_blocks.contains(block_index))
 			return false;
 	}
 	return true;
@@ -505,8 +477,7 @@ void AudioSpectrumAnalysisCache::ProcessPrefetch(
 			std::lock_guard<std::mutex> lock(cache_mutex);
 			if (block_index >= block_count)
 				return false;
-			auto const found = cache_blocks.find(block_index);
-			if (found != cache_blocks.end() && found->second)
+			if (cache_blocks.contains(block_index))
 				return true;
 		}
 		if (visible_waiters.load(std::memory_order_acquire) != 0) {
@@ -525,8 +496,7 @@ void AudioSpectrumAnalysisCache::ProcessPrefetch(
 		}
 		{
 			std::lock_guard<std::mutex> lock(cache_mutex);
-			auto const found = cache_blocks.find(block_index);
-			if (found != cache_blocks.end() && found->second)
+			if (cache_blocks.contains(block_index))
 				return true;
 		}
 
@@ -547,17 +517,9 @@ void AudioSpectrumAnalysisCache::ProcessPrefetch(
 		std::lock_guard<std::mutex> lock(cache_mutex);
 		if (block_index >= block_count)
 			return false;
-		auto found = cache_blocks.find(block_index);
-		if (found == cache_blocks.end() || !found->second) {
-			++metrics_prefetch_builds;
-			BlockHandle published = std::move(built);
-			found = cache_blocks.emplace(block_index, std::move(published)).first;
-			current_cache_bytes += BlockBytes();
-			++current_cache_entries;
-			built_any = true;
-		}
-		TouchLocked(block_index);
-		TrimLocked();
+		PublishLocked(block_index, std::move(built));
+		++metrics_prefetch_builds;
+		built_any = true;
 		return true;
 	};
 
@@ -628,8 +590,9 @@ AudioSpectrumAnalysisCacheMetrics AudioSpectrumAnalysisCache::GetMetricsSnapshot
 	m.prefetch_enabled = prefetch_enabled.load(std::memory_order_relaxed);
 	m.stale_drops = metrics_stale_drops;
 	m.evictions = metrics_evictions;
-	m.cache_entries = current_cache_entries;
-	m.cache_bytes = current_cache_bytes;
+	m.cache_entries = cache_blocks.size();
+	m.cache_bytes = CacheBytesLocked();
 	m.cache_budget_bytes = max_cache_bytes;
+	m.cache_touch_entries = lru.size();
 	return m;
 }
