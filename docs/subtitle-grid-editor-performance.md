@@ -26,6 +26,7 @@ The probe launches a private GUI test host on an inactive desktop with a disposa
 | `Bands` | Warm all three shapes, then run full, contiguous, sparse, sparse, contiguous and full in blocks of ten. |
 | `Pixels`, `VideoPixels` | Compare each stable grid with a forced full repaint on the same backend. Keep the BMP pairs for diagnosis. |
 | `MultiEdit` | Use `-MultiEditSelection Adjacent`, `Separated`, `Folded` or `Scrolled`. Ctrl-select two lines and type three keys. Check the saved range through the following neighbor after editing, undo and redo. |
+| `Metadata` | Enable all columns and edit the actor, effect and comment controls. `-Steps` counts stable actor replacements. Eleven more edits exercise tied maxima, growth and other fields. `-VerifyGridSurface` adds undo, redo and a two-row edit. |
 
 Use `-VerifyGridSurface` separately from timing runs. The probe copies the existing window surface before requesting a full repaint. The summary checks the actual backend of both paints. Run `Resize` without a grid scenario to exercise the original resize probe, including `-PlainTextEditor`.
 
@@ -695,7 +696,7 @@ All 960 measured inputs had one handler, one grid frame and one editor paint, wi
 
 ### Verification and limits
 
-Run `python -B -m unittest discover -s tests/smoke -p test_grid_probe.py` for the 16 synthetic pairing checks. They cover stale requests, paints crossing handler boundaries, missing events, bursts, legacy traces, grid paints crossing the last handler and missing, stale or ambiguous renderer events.
+Run `python -B -m unittest discover -s tests/smoke -p test_grid_probe.py` for the synthetic pairing checks. They cover stale requests, paints crossing handler boundaries, missing events, bursts, legacy traces, grid paints crossing the last handler and missing, stale or ambiguous renderer events.
 
 We replayed 682 distinct traces through the summarizer from `fb4687e7a` and the updated version with `--samples`. All previous sample and group fields matched across 38,041 windows. In 37,747 windows the two outer gaps were nonnegative and summed to `wait_other_ms`. In 21,038 windows a nested Skia record gave a delay within the host duration. Only 28 of these delays exceeded 1 ms, with a maximum of 73.81 ms in a discarded line-buffering run. The replay includes separate diagnostic and control runs, so these counts verify the parser and cannot estimate the frequency of stalls in ordinary use.
 
@@ -716,3 +717,71 @@ Compare `build-dir/perf/m46b/{before,after,verify}-*` on Windows at 120 DPI, 150
 The inactive desktop probe checked the spelling correction from `orbyt` to `orbit` with en_US and the synonym `trajectory` for `orbit` using a small test thesaurus. A combined popup script could not reliably move to the next word after closing a menu, so each menu was checked in a separate host. A swatch click opened Select Color, which was cancelled. The plain editor passed the resize paint policy and its grid matched a full repaint.
 
 The Windows host reported a GE278URX and a PHL 245E1. The probes did not exercise either physical display with a real input method. Composition, confirmation, cancellation, candidate-window placement and visible flicker during rapid line changes still need observation on the visible desktop, with the active dictionary and display recorded. No other platform was tested.
+
+## G5 column widths and metadata edits
+
+[BaseGrid](../src/base_grid.cpp) now projects the visible metadata fields of a known single source row once. Each [metadata column](../src/grid_column.cpp) stores the maximum and up to two line IDs. The [maximum tracker](../src/grid_core/grid_layout.cpp) survives reordering and includes folded and off-screen rows. Losing the last known source triggers one scan of that column, even when a third, untracked tie exists. A short-lived measuring helper keeps intermediate keystrokes out of the full-scan cache. The grid repaints the edited row and any changed visible states if the final widths, folding gutter and viewport are unchanged. A layout change repaints the window.
+
+Multi-row and mixed edits, map resets and invalid measurements keep the full path. A time edit in frame mode marks the start and end widths dirty. The next metadata edit checks both columns once, preserving idle coalescing during a drag. The projection count includes a single-row check even if measurement later falls back to a complete scan. The full scan visits each enabled metadata column, including one that currently occupies zero pixels.
+
+### Reproduction and checks
+
+Use Windows x64 RelWithDebInfo, 120 DPI, Tahoma 8 pt, default wxSTC, no ready dictionary, Short text and override mode 1. The 1500 × 1000 window had a 1457 × 708 drawable grid and 20 px rows. A was the full scan at `8c572723b` with the same frame delivery, commit timing, width counters and column logging as the candidate. Its executable hash starts with `1366DC86`. The final incremental build E starts with `679577B0`. The baseline instrumentation patch, matched executables, raw traces and replay checks are local to `build-dir/perf/g5`. Apply `instrumentation.patch` to the baseline sources and use the current probe for both builds.
+
+```powershell
+$root = 'build-dir/perf/g5-example'
+$exe = 'build-dir/RelWithDebInfo/Aegisub.exe'
+$common = @('-Executable', $exe, '-BuildConfig', 'RelWithDebInfo', '-Backend', 'wx', '-RowCount', 10000, '-Dictionary', 'absent', '-TextCase', 'Short')
+pwsh -File tools/gui-resize-probe.ps1 @common -Scenario Metadata -Steps 30 -Artifacts "$root/edits"
+pwsh -File tools/gui-resize-probe.ps1 @common -Scenario Down -Steps 60 -Artifacts "$root/keys"
+pwsh -File tools/gui-resize-probe.ps1 @common -Scenario Metadata -Steps 6 -VerifyGridSurface -Artifacts "$root/check"
+python tools/summarize-grid-probe.py "$root/edits" "$root/keys" "$root/check" --samples -o "$root/summary.json"
+```
+
+Run each backend and row count separately. For each pair, compare the same edit indices in A and E, grouping both sides by E's branch. A always rebuilt the layout. `width_ms` measures the column calculation within the synchronous `SetSelectedRows` scope (`commit_ms`). It includes measurement and any full projection or rescan. The initial single-row diff is part of the commit outside this timer. `input_to_grid_ms` runs from native dispatch to the first grid paint that started after the commit. The intervals overlap. The editor can also spend time updating controls and recording history.
+
+In the separate surface runs, the probe switched from ASS time to exact time and back to force a full width calculation, then invalidated the grid. All 80 operations across the four groups matched their full repaints, including undo, redo and multi-selection. Every metadata width vector, visibility mask and folding gutter matched the reference. Saved actor, effect, event type and unchanged text were checked against the inputs. The multi-row edits took the full path.
+
+A private build (`edge/trial4`) also injected 26 operations per backend into a 100-row document and forced a full scan after each capture. All 52 operation receipts, final geometries and pixel comparisons passed. Cases included a folded maximum, hidden and off-screen comments without repaint, signed margins, style and layer changes, hidden columns, a mixed commit, sorting and then shrinking a maximum, deleting it, undo and redo, timecodes, font size, borrow invalidation, reload and backend changes. A simulated 96-to-120 DPI event exercised invalidation at fixed physical DPI. A renderer replacement and a forced Skia measurement failure tested both directions. These hooks are absent from the shipped application. Earlier trials with missing key receipts or incorrect sort and reload assumptions remain in the same directory. Pixel matches alone could not verify those operations.
+
+### Edit measurements
+
+After two warm-up launches per group, `final1` through `final3` ran E/A, A/E and E/A. Each of 24 processes made 41 edits. All 984 inputs had one commit, one width pass and one matching grid frame, with no fallback or extra paint. Replay checked every saved row, selection size, column mask and width vector. Timing runs took no screenshots. Values are pooled nearest-rank P50/P95 in ms, A → E. Each group has 105 local edits, 15 width changes without a rescan and three last-maximum rescans per build. For a rescan the P95 is the maximum of just three observations.
+
+| Backend and rows | E path | Width | Commit | Input to grid |
+|---|---|---|---|---|
+| wx 2,000 | Local | 0.55/0.77 → 0.17/0.30 | 0.74/1.04 → 0.37/0.59 | 11.46/14.60 → 3.67/4.66 |
+| wx 2,000 | Resize | 0.54/0.66 → 0.18/0.31 | 0.71/0.84 → 0.37/0.56 | 11.24/13.51 → 11.08/13.48 |
+| wx 2,000 | Rescan | 0.48/0.50 → 0.36/0.41 | 0.71/0.72 → 0.62/0.86 | 11.55/24.86 → 10.82/11.19 |
+| wx 10,000 | Local | 2.34/2.97 → 0.19/0.33 | 3.06/3.90 → 0.90/1.26 | 14.53/19.48 → 4.61/6.20 |
+| wx 10,000 | Resize | 2.43/3.37 → 0.22/0.32 | 3.05/4.17 → 0.90/1.46 | 14.49/19.24 → 12.15/14.06 |
+| wx 10,000 | Rescan | 2.24/2.42 → 1.06/1.18 | 3.56/3.68 → 2.00/2.08 | 14.69/18.34 → 12.51/12.80 |
+| Skia 2,000 | Local | 0.42/0.61 → 0.06/0.16 | 0.63/0.90 → 0.29/0.59 | 6.54/8.49 → 3.25/4.35 |
+| Skia 2,000 | Resize | 0.43/0.72 → 0.09/0.21 | 0.62/1.06 → 0.28/0.43 | 6.57/7.90 → 6.37/7.75 |
+| Skia 2,000 | Rescan | 0.42/0.45 → 0.27/0.31 | 0.62/0.75 → 0.56/0.58 | 6.74/7.16 → 6.24/6.24 |
+| Skia 10,000 | Local | 2.14/2.69 → 0.07/0.15 | 2.82/3.42 → 0.76/1.23 | 8.68/10.67 → 4.01/5.06 |
+| Skia 10,000 | Resize | 2.14/2.69 → 0.10/0.16 | 2.89/3.36 → 0.80/0.98 | 8.87/10.36 → 7.15/8.29 |
+| Skia 10,000 | Rescan | 2.04/2.11 → 1.01/1.02 | 2.89/3.00 → 1.80/1.85 | 8.92/9.26 → 7.67/7.89 |
+
+A projected the entire document for width, made 13 measurements and painted 35 rows (1,031,556 pixels). All 420 local E edits projected one row for width, made 3/4 measurements at P50/P95 and painted one row including its bottom edge (30,597 pixels). The first tied actor shrink stayed local. The last source required a single extra actor scan and six measurements. Growth that changed the geometry required four measurements and no scan. Both geometry-changing branches still painted 35 rows. Local width, commit and input-to-grid P95 improved in all three pairs in each group by more than the baseline range when pooled. The remaining commit cost grew with document size. See `final-Metadata.txt` for individual rounds and `replay.py` for the raw-event and ASS checks.
+
+### Navigation controls
+
+The first candidate B (`B186342F`) used A/B, B/A and A/B. At 2,000 rows its stationary time to both paints rose at P95 on wx (4.08 → 6.08 ms) and Skia (2.90 → 4.48 ms). Neither path calculated column widths during navigation. We retained those samples separately in `run-Down.txt`. E added document and measurement guards. Its first three pairs used the reverse order. A separate four-pair check used A/E, E/A, E/A and A/E. Each process sent 60 Down keys after separate warm-ups. The first 32 keys kept the viewport stationary and the next 28 scrolled. All 3,360 windows in the two E comparisons had one grid and one matching editor paint, with no fallback, extra frames or width work. The rectangles, rows, text bytes and query counts matched per input. The editor always finished last.
+
+| Backend and rows | Movement | First three pairs, both paints P50/P95 in ms | Four balanced pairs, both paints P50/P95 in ms |
+|---|---|---|---|
+| wx 2,000 | Stationary | 3.20/5.73 → 3.05/6.92 | 2.67/3.39 → 2.64/3.51 |
+| wx 2,000 | Scrolling | 3.74/5.79 → 4.90/7.17 | 3.52/4.38 → 3.52/5.26 |
+| wx 10,000 | Stationary | 2.77/3.67 → 2.72/3.59 | 2.75/4.04 → 2.72/3.64 |
+| wx 10,000 | Scrolling | 3.56/4.22 → 3.50/4.48 | 3.61/5.08 → 3.56/4.42 |
+| Skia 2,000 | Stationary | 2.11/2.58 → 2.18/3.22 | 2.23/3.13 → 2.24/2.99 |
+| Skia 2,000 | Scrolling | 2.65/4.11 → 2.76/3.62 | 2.78/3.93 → 2.84/3.78 |
+| Skia 10,000 | Stationary | 2.15/2.91 → 2.28/4.11 | 2.22/3.12 → 2.19/3.01 |
+| Skia 10,000 | Scrolling | 2.69/4.15 → 2.69/3.58 | 2.83/4.59 → 2.80/3.91 |
+
+The balanced check did not reproduce the stationary Skia increase. At 2,000 rows wx scrolling P95 increased in three of four pairs. The pooled increase of 0.88 ms exceeded the baseline range of 0.34 ms. The grid paint P95 moved from 2.12 to 2.24 ms and the gap between grid completion and editor paint from 0.70 to 1.13 ms. These are separate distributions. The slowest E scroll spent 6.16 of 11.39 ms in that gap. See `final-Down.txt`, `nav-Down.txt` and their respective `-tails.txt` files.
+
+The last three wx pairs at 2,000 rows used A/E, E/A and A/E with 360 keys per launch. All 2,160 inputs matched both paints. The first 28 scrolling keys improved at P95 in each pair (pooled 5.50 → 4.77 ms). Over all 328 scrolling keys per launch, the grid paint was 1.62/2.21 → 1.65/2.22 ms and both paints took 3.58/4.84 → 3.60/4.87 ms. The latter P95 change was within the 0.30 ms baseline range. Across all ten A/E pairs the first 28 scrolls regressed at P95 in five pairs, with a pooled change of +0.80 ms against a 3.12 ms baseline range. The rolling and stationary tails varied by batch. No repeatable navigation regression was established. The cause of the isolated increases remains unknown. `long-wx.txt` includes all ten pairs and separates the later 300 scrolls.
+
+The RelWithDebInfo suite passed 3,113 tests with 37 configuration skips. The focused checks included the STC smoke test and a fixed-seed 1,600-step comparison against independent full scans. The Python suite passed 19 tests. The seven changed translation units had nine changed-line readability findings and no new modernize or performance diagnostics. These results cover Windows only.

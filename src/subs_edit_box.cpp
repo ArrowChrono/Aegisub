@@ -78,6 +78,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 
@@ -1313,6 +1314,10 @@ template<class setter>
 void SubsEditBox::SetSelectedRows(setter set, wxString const& desc, int type, bool amend) {
 	if (!row_borrows_ready) return;
 	auto const& sel = c->GetCore().selectionController->GetSelectedSet();
+	std::optional<perf_trace::VideoUiDurationScope> metadata_commit;
+	if (type == AssFile::COMMIT_DIAG_META) {
+		metadata_commit.emplace("subs_edit_box.metadata.commit", static_cast<int>(sel.size()));
+	}
 	int const amend_id = amend && desc == last_commit_type ? command_session.GetCommitId() : -1;
 	if (type == AssFile::COMMIT_DIAG_TEXT && sel.size() > 1) {
 		std::vector<AssDialogue const *> changed;

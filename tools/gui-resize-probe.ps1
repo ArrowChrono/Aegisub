@@ -9,6 +9,8 @@ Resize keeps the original resize scenarios. Down, Click, Type and TimeDrag run
 and VideoPixels compare each grid surface against a forced full repaint.
 MultiEdit checks a two-row edit, undo and redo against saved ASS data. Use
 -MultiEditSelection for nonadjacent, folded or scrolled selections.
+Metadata edits actor, effect and comment controls. Steps counts the stable
+actor replacements in addition to fixed maximum-width transitions.
 Use -VerifyGridSurface for the same check on other inputs, including undo and
 redo after TimeDrag. Keep pixel checks separate from performance measurements.
 .EXAMPLE
@@ -43,7 +45,7 @@ param(
     [switch] $AssertEditorPaintPolicy,
     [switch] $VerifyVideoRepaint,
     [switch] $AssertNoRedundantVideoRender,
-    [ValidateSet('Resize', 'Down', 'Click', 'Type', 'MultiEdit', 'TimeDrag', 'Bands', 'Pixels', 'VideoPixels')] [string] $Scenario = 'Resize',
+    [ValidateSet('Resize', 'Down', 'Click', 'Type', 'MultiEdit', 'Metadata', 'TimeDrag', 'Bands', 'Pixels', 'VideoPixels')] [string] $Scenario = 'Resize',
     [ValidateSet('wx', 'skia')] [string] $Backend = 'wx',
     [ValidateRange(650, 1800)] [int] $BaseHeight = 1000,
     [ValidateRange(0, 2)] [int] $HideOverrides = 1,
@@ -462,6 +464,8 @@ public sealed class ResizeProbeDesktop : IDisposable {
             throw new TimeoutException($"Window message 0x{message:x} failed ({Marshal.GetLastWin32Error()})");
         InputEnd = ClockNs();
     }
+    public void SelectAll(long edit) { Send(edit, 0x00B1, 0, -1); } // EM_SETSEL
+    public void PressButton(long button) { Send(button, 0x00F5, 0, 0); } // BM_CLICK
     public void Key(long window, uint key) {
         // wx translates queued key messages before dispatch. A sent WM_CHAR
         // would bypass that path and cannot test normal text entry.
@@ -640,6 +644,9 @@ if ($DetachedVideo) { $config.Video.Detached = @{ Enabled = $true } }
 $config.Subtitle.Grid.Skia.Enabled = $Backend -eq 'skia'
 if ($gridProbe) {
     $config.App.Language = 'en_US'
+    if ($Scenario -eq 'Metadata') {
+        $config.Subtitle.Grid.Column = @(1..12 | ForEach-Object { @{ bool = $true } })
+    }
     $config.Subtitle.Grid['Hide Overrides'] = $HideOverrides
     $config.Subtitle.Grid['Font Face'] = 'Tahoma'
     $config.Subtitle.Grid['Font Size'] = 8
@@ -671,7 +678,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 $fixturePath = Join-Path $outputPath 'fixture.ass'
 if ($gridProbe) {
     New-GridFixture $fixturePath $fixture
-    if ($Scenario -in @('Type', 'MultiEdit', 'TimeDrag', 'Pixels')) {
+    if ($Scenario -in @('Type', 'MultiEdit', 'Metadata', 'TimeDrag', 'Pixels')) {
         Copy-Item -LiteralPath $fixturePath -Destination (Join-Path $outputPath 'input.ass')
     }
 } else {

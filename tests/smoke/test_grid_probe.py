@@ -35,6 +35,46 @@ def pair(*events, action='char', inputs=1):
     return probe.pair(step, sorted(events, key=lambda e: e['t_monotonic_ns']), [], 'wx')
 
 
+class MetadataFrames(unittest.TestCase):
+    def test_matches_completed_commit_and_reports_column_work(self):
+        width = dict(name='subtitle/grid/widths', t_monotonic_ns=13 * MS,
+                     payload=dict(message='path=rescan reason=maximum projected=101 measures=3 scans=actor:100,style:0 widths=actor:51,style:48'))
+        sample = pair(grid(12), width, phase('subtitle_grid.column_widths', 14, 2),
+                      phase('subs_edit_box.metadata.commit', 16, 5), grid(19), action='metadata')
+        self.assertEqual(1, sample['grid_frames'])
+        self.assertEqual('metadata/rescan', sample['group'])
+        self.assertEqual(5, sample['metrics']['commit_ms'])
+        self.assertEqual(2, sample['metrics']['width_ms'])
+        self.assertEqual(9, sample['metrics']['input_to_grid_ms'])
+        self.assertEqual(101, sample['metrics']['width_projected'])
+        self.assertEqual(3, sample['metrics']['width_measures'])
+        self.assertEqual({'actor': 100, 'style': 0}, sample['width_scans'])
+        self.assertEqual({'actor': 51, 'style': 48}, sample['widths'])
+        self.assertEqual('maximum', sample['width_reason'])
+
+    def test_compares_actual_visible_columns_and_final_forced_layout(self):
+        def record(width, visible='10'):
+            return dict(name='subtitle/grid/widths', t_monotonic_ns=12 * MS,
+                        payload=dict(message=f'path=full reason=rebuild projected=2 measures=1 fold=0 '
+                                             f'scans=actor:2,style:0 widths=actor:{width},style:0 visible={visible}'))
+
+        step = dict(start_ns=10 * MS, end_ns=30 * MS, action='metadata', surface={})
+        events = [record(50), phase('subs_edit_box.metadata.commit', 15, 4), grid(19)]
+        result = probe.pair(step, events, [record(52), record(50), grid(40)], 'wx')
+        self.assertEqual(['actor'], result['visible_columns'])
+        self.assertTrue(result['reference_widths_match'])
+        for ref in [[], [record(51)], [record(50, '11')]]:
+            with self.subTest(ref=ref):
+                result = probe.pair(step, events, [*ref, grid(40)], 'wx')
+                self.assertFalse(result['reference_widths_match'])
+
+    def test_unknown_width_work_is_not_a_zero_cost_local_edit(self):
+        sample = pair(phase('subs_edit_box.metadata.commit', 16, 5), action='metadata')
+        self.assertEqual('metadata/unknown', sample['group'])
+        self.assertNotIn('width_projected', sample['metrics'])
+        self.assertNotIn('input_to_grid_ms', sample['metrics'])
+
+
 class EditorFrames(unittest.TestCase):
     def test_only_matching_request_owns_first_paint(self):
         sample = pair(phase('subs_edit_box.change', 13, 2), grid(16),

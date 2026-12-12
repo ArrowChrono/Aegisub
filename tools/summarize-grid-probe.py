@@ -22,6 +22,7 @@ STC = 'subtitle/editbox/stc_paint_timing'
 SYNC = {'down': 'grid_select.key.total', 'click': 'grid_select.mouse.total',
         'char': 'subs_edit_box.change', 'type-burst': 'subs_edit_box.change', 'rapid': 'grid_select.key.total'}
 EDITOR_ACTIONS = set(SYNC)
+SYNC['metadata'] = 'subs_edit_box.metadata.commit'
 STYLE = 'grid_select.editbox.stc.style.'
 EDITOR_METRICS = ('input_to_handler_ms', 'commit_ms', 'count_ms', 'sync_to_paint_ms', 'wait_grid_ms',
                   'wait_other_ms', 'wait_before_grid_ms', 'wait_after_grid_ms', 'dirty_pixels', 'wrap_lines',
@@ -163,6 +164,10 @@ def pair(step, events, reference, requested, timed=False):
     group = action
     if action == 'down':
         group += '/stationary' if step['y_before'] == step['y_after'] else '/scrolling'
+    if action == 'metadata':
+        records = [fields(e) for e in events if e['name'] == 'subtitle/grid/widths']
+        work = records[0] if len(records) == 1 else None
+        group += '/' + (work['path'] if work else 'unknown')
     if first and first['backend'] != requested:
         group += '/fallback-' + first['backend']
     sample = dict(step, group=group, inputs=inputs, grid_frames=len(grids),
@@ -170,6 +175,24 @@ def pair(step, events, reference, requested, timed=False):
                   fallback_frames=sum(e['frame']['backend'] != requested for e in grids))
     sample['frames'] = [dict(e['frame'], complete_ns=e['t_monotonic_ns']) for e in grids]
     sample['metrics'] = metrics = dict(first)
+    if action == 'metadata':
+        if len(sync) == 1:
+            metrics['commit_ms'] = sync[0]['payload']['duration_ms']
+        if sample['column_widths'] == 1:
+            metrics['width_ms'] = phases['subtitle_grid.column_widths'][0]['payload']['duration_ms']
+        if work:
+            sample['width_reason'] = work['reason']
+            for key, field in [('width_scans', 'scans'), ('widths', 'widths')]:
+                sample[key] = {k: int(v) for k, v in (item.split(':') for item in work[field].split(','))}
+            metrics['width_projected'] = int(work['projected'])
+            metrics['width_measures'] = int(work['measures'])
+            if 'visible' in work:
+                sample['visible_columns'] = [name for name, flag in zip(sample['widths'], work['visible'], strict=True)
+                                             if flag == '1']
+        if 'surface' in step:
+            full_widths = [fields(e) for e in reference if e['name'] == 'subtitle/grid/widths']
+            sample['reference_widths_match'] = bool(work and full_widths and full_widths[-1]['path'] == 'full' and
+                                                    all(work[k] == full_widths[-1][k] for k in ('widths', 'visible', 'fold')))
     for suffix, key in (('write', 'style_write_calls'), ('spelling', 'spelling_indicator_calls')):
         records = phases.get('grid_select.editbox.stc.style.' + suffix, [])
         if records and all('detail_b' in e['payload'] for e in records):
@@ -279,6 +302,11 @@ def summarize_group(rows):
     keys = ['host_ms', 'input_to_grid_ms', 'layout_queries', 'projected_rows', 'text_rows', 'pixels']
     if action in SYNC:
         keys += ['sync_ms', 'input_to_sync_ms']
+    if action == 'metadata':
+        keys += ['commit_ms', 'width_ms', 'width_projected', 'width_measures']
+        summary['width_reasons'] = dict(Counter(s.get('width_reason', 'unknown') for s in rows))
+        columns = sorted({name for s in rows for name in s.get('width_scans', {})})
+        summary['width_scans'] = {name: distribution(s.get('width_scans', {}).get(name) for s in rows) for name in columns}
     if action in EDITOR_ACTIONS:
         keys += ['input_to_editor_ms', 'input_to_both_ms', 'editor_paint_ms', 'editbox_ms']
         summary['merged_updates'] = sum(s['metrics'].get('merged_updates', 0) for s in rows)
@@ -341,6 +369,8 @@ def summarize(directory, include_samples):
            'groups': {key: summarize_group(rows) for key, rows in groups.items()}}
     if result.get('error'):
         run['probe_error'] = result['error']
+    if result['scenario'].lower() == 'metadata':
+        run['input']['columns'] = result['grid']['columns']
     if result['scenario'].lower() == 'click':
         run['input']['click_gap'] = steps[0]['expected_row']
     if result['scenario'].lower() == 'type':
@@ -351,6 +381,11 @@ def summarize(directory, include_samples):
     if not any(s['grid_frames'] for s in samples):
         errors.append('No grid paints in any input window')
     for s in samples:
+        if s['action'] == 'metadata':
+            if s.get('visible_columns') != run['input']['columns']:
+                errors.append(f"Step {s['step']}: missing or unexpected visible columns")
+            if s.get('reference_widths_match') is False:
+                errors.append(f"Step {s['step']}: missing or mismatched full width reference")
         if s.get('row_match') is False:
             errors.append(f"Step {s['step']} {s['action']}: expected active row {s['expected_row']}, got {s['metrics']['active_row']}")
         if s.get('selection_match') is False:

@@ -158,6 +158,11 @@ BaseGrid::BaseGrid(wxWindow* parent, agi::Context *context)
 			RefreshRowStates();
 		}),
 		core.project->AddVideoProviderListener(&BaseGrid::OnVideoProviderChanged, this),
+		core.project->AddTimecodesListener([this] {
+			if (display_mode == SubtitleTimeDisplayMode::Frame) {
+				frame_widths_dirty = true;
+			}
+		}),
 		core.videoController->AddFramePresentedListener(&BaseGrid::OnCurrentFrameChanged, this),
 
 		OPT_SUB("Subtitle/Grid/Font Face", &BaseGrid::UpdateStyle, this),
@@ -200,6 +205,7 @@ void BaseGrid::RetireSubtitleRowBorrows() noexcept {
 	row_borrows_ready = false;
 	index_line_map.clear();
 	projection_line_map.clear();
+	width_helper.reset();
 	display_line_ids.clear();
 	row_snapshot.clear();
 	text_refresh_rects.clear();
@@ -245,7 +251,9 @@ BEGIN_EVENT_TABLE(BaseGrid,wxWindow)
 END_EVENT_TABLE()
 
 void BaseGrid::OnSubtitlesCommit(AssFileCommitDetails commit) {
-	auto const type = commit.type;
+	// Row pointers and maxima are only valid within their original document.
+	bool const same_document = mapped_document_generation == context->GetCore().subsController->GetDocumentGeneration();
+	int const type = same_document ? commit.type : AssFile::COMMIT_NEW;
 	auto const *single_line = commit.single_line;
 	if (!row_borrows_ready) {
 		UpdateMaps(true, false);
@@ -267,19 +275,35 @@ void BaseGrid::OnSubtitlesCommit(AssFileCommitDetails commit) {
 	auto const before_revision = grid_revision;
 	++grid_revision;
 	std::vector<std::string> diff_column_ids;
-	if (type & AssFile::COMMIT_DIAG_TIME)
+	aegisub::presentation::SubtitleGridRowState diff_state;
+	if ((type & AssFile::COMMIT_DIAG_META) != 0) {
+		if (type != AssFile::COMMIT_DIAG_META || single_line == nullptr || GetDialogue(single_line->Row) != single_line || reveal_active_after_commit) {
+			single_line = nullptr;
+		}
+		else {
+			diff_column_ids = ProjectionColumnIdsForWidths(true);
+		}
+	}
+	else if ((type & AssFile::COMMIT_DIAG_TIME) != 0) {
 		diff_column_ids = {
 			aegisub::presentation::SubtitleGridColumnIdStart,
 			aegisub::presentation::SubtitleGridColumnIdEnd,
 			aegisub::presentation::SubtitleGridColumnIdCps,
 		};
+		if (single_line != nullptr) {
+			diff_state = SnapshotRow(*single_line).state;
+		}
+	}
+	else {
+		single_line = nullptr;
+	}
 
 	auto const diff = aegisub::presentation::BuildSubtitleGridDiffFromCommit(
 		type,
 		before_revision,
 		grid_revision,
-		diff_column_ids.empty() ? nullptr : single_line,
-		single_line && !diff_column_ids.empty() ? SnapshotRow(*single_line).state : aegisub::presentation::SubtitleGridRowState{},
+		single_line,
+		diff_state,
 		diff_column_ids);
 
 	if (diff.kind == aegisub::presentation::SubtitleGridDiffKind::Reset) {
@@ -305,13 +329,22 @@ void BaseGrid::OnSubtitlesCommit(AssFileCommitDetails commit) {
 		return;
 	}
 
-	if (diff.requires_full_refresh && (type & AssFile::COMMIT_DIAG_META)) {
-		SetColumnWidths();
-		Refresh(false);
+	if ((type & AssFile::COMMIT_DIAG_META) != 0) {
+		bool const full_repaint = SetColumnWidths(&diff);
+		if (single_line != nullptr && !full_repaint) {
+			RefreshSubtitleGridRow(single_line->Row);
+			RefreshRowStates();
+		}
+		else {
+			Refresh(false);
+		}
 		row_borrows_ready = true;
 		return;
 	}
 	if (diff.kind == aegisub::presentation::SubtitleGridDiffKind::RowsChanged && (type & AssFile::COMMIT_DIAG_TIME)) {
+		if (display_mode == SubtitleTimeDisplayMode::Frame) {
+			frame_widths_dirty = true;
+		}
 		// Merge repeated audio timing drags until idle, including changes to collision colors.
 		if (single_line) {
 			QueueSubtitleGridRowRefresh(single_line->Row);
@@ -364,8 +397,7 @@ void BaseGrid::UpdateStyle() {
 	font.SetFaceName(fontname);
 	font.SetPointSize(OPT_GET("Subtitle/Grid/Font Size")->GetInt());
 	font.SetWeight(wxFONTWEIGHT_NORMAL);
-	if (width_helper)
-		width_helper->Reset();
+	width_helper.reset();
 
 	wxClientDC dc(this);
 	dc.SetFont(font);
@@ -415,6 +447,7 @@ void BaseGrid::UpdateMaps(bool remeasure_columns, bool preserve_anchor) {
 	projection_line_map.reserve(previous_rows);
 
 	auto core = context->GetCore();
+	mapped_document_generation = core.subsController->GetDocumentGeneration();
 	for (auto& curdiag : core.ass->Events) {
 		index_line_map.push_back(&curdiag);
 		projection_line_map.push_back(&curdiag);
@@ -823,8 +856,6 @@ void BaseGrid::NotifySystemFontsChanged() {
 	if (!renderer_slot)
 		return;
 	renderer_slot->InvalidateSystemFonts();
-	if (width_helper)
-		width_helper->Reset();
 	UpdateStyle();
 	Refresh(false);
 #endif
@@ -847,6 +878,7 @@ void BaseGrid::OnSize(wxSizeEvent &) {
 	AdjustScrollbar();
 	if (previous == size)
 		return;
+	UpdateTextRefreshRects();
 #ifdef _WIN32
 #ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
 	if (CanUseSkiaRenderer()) {
@@ -1409,53 +1441,151 @@ void BaseGrid::RefreshSubtitleGridRow(int row_index) {
 	RefreshRect(wxRect(0, top, width, lineHeight + 1), false);
 }
 
-void BaseGrid::SetColumnWidths() {
-	perf_trace::VideoUiDurationScope trace("subtitle_grid.column_widths", GetRows());
-	int w, h;
-	GetClientSize(&w, &h);
+void BaseGrid::UpdateTextRefreshRects() {
+	measured_grid_size = GetClientSize();
+	text_refresh_rects.clear();
+	int x = measured_fold_column_width;
+	for (auto const& column : columns) {
+		if (column->Width() > 0 && column->RefreshOnTextChange()) {
+			text_refresh_rects.emplace_back(x, 0, column->Width(), measured_grid_size.y);
+		}
+		x += column->Width();
+	}
+}
 
+bool BaseGrid::SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata) {
+	perf_trace::VideoUiDurationScope trace("subtitle_grid.column_widths", GetRows());
+	std::unique_ptr<wxClientDC> dc;
 	std::unique_ptr<GridColumnPainter> painter;
 #ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	if (CanUseSkiaRenderer())
+	if (CanUseSkiaRenderer()) {
 		painter = renderer_slot->CreateMeasurementPainter(font);
+	}
+	// Creating a measurement painter can itself trigger the wx fallback.
+	if (renderer_slot && (width_renderer_generation != renderer_slot->Generation() || measured_with_skia != (painter != nullptr))) {
+		width_helper.reset();
+		width_renderer_generation = renderer_slot->Generation();
+		measured_with_skia = painter != nullptr;
+	}
 #endif
-	std::unique_ptr<wxClientDC> dc;
 	if (!painter) {
 		dc = std::make_unique<wxClientDC>(this);
 		painter = MakeWxDcGridColumnPainter(*dc);
 		painter->SetFont(font);
 	}
 
-	text_refresh_rects.clear();
-	measured_fold_column_width = FoldColumnWidth();
-	int x = measured_fold_column_width;
-
-	if (!width_helper)
-		width_helper = agi::make_unique<WidthHelper>();
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	if (renderer_slot && width_renderer_generation != renderer_slot->Generation()) {
-		width_helper->Reset();
-		width_renderer_generation = renderer_slot->Generation();
+	for (auto const& column : columns) {
+		column->ResetScanCount();
 	}
-#endif
+	if (metadata != nullptr && !metadata->requires_full_refresh && width_helper) {
+		// Do not age the document-wide string cache or retain intermediate keystrokes.
+		WidthHelper helper;
+		helper.SetPainter(painter.get());
+		return UpdateMetadataWidths(*metadata, helper);
+	}
+
+	if (!width_helper) {
+		width_helper = agi::make_unique<WidthHelper>();
+	}
 	width_helper->SetPainter(painter.get());
-
-	aegisub::presentation::VisibleSubtitleRowsRequest request;
-	request.first_row = 0;
-	request.row_count = GetRows();
-	request.column_ids = ProjectionColumnIdsForWidths();
-	auto width_window = aegisub::presentation::BuildSubtitleGridWindow(
-		projection_line_map,
-		request,
-		grid_revision);
-
+	auto detach = agi::make_scope_exit([&] { width_helper->SetPainter(nullptr); });
+	auto const width_window = ProjectRowsForWidths(ProjectionColumnIdsForWidths());
 	for (auto const& column : columns) {
 		column->UpdateWidth(context, *width_helper, width_window);
-		if (column->Width() && column->RefreshOnTextChange())
-			text_refresh_rects.emplace_back(x, 0, column->Width(), h);
-		x += column->Width();
 	}
 	width_helper->Age();
+	frame_widths_dirty = false;
+	measured_fold_column_width = FoldColumnWidth();
+	UpdateTextRefreshRects();
+	char const *reason = "rebuild";
+	int projected = static_cast<int>(width_window.rows.size());
+	if (metadata != nullptr) {
+		reason = metadata->requires_full_refresh ? "scope" : "measurement";
+		projected += static_cast<int>(metadata->upserted_rows.size());
+	}
+	TraceColumnWidths("full", reason, projected, width_helper->Measurements());
+	return true;
+}
+
+aegisub::presentation::SubtitleGridWindow BaseGrid::ProjectRowsForWidths(std::vector<std::string> ids) const {
+	// An empty column list requests every field. Fixed-width columns only need the row count.
+	if (ids.empty()) {
+		aegisub::presentation::SubtitleGridWindow window;
+		window.total_rows = GetRows();
+		return window;
+	}
+	aegisub::presentation::VisibleSubtitleRowsRequest request;
+	request.row_count = GetRows();
+	request.column_ids = std::move(ids);
+	return aegisub::presentation::BuildSubtitleGridWindow(projection_line_map, request, grid_revision);
+}
+
+bool BaseGrid::UpdateMetadataWidths(aegisub::presentation::SubtitleGridDiff const& metadata, WidthHelper& helper) {
+	bool changed = measured_fold_column_width != FoldColumnWidth() || measured_grid_size != GetClientSize();
+	std::vector<GridColumn *> rescan;
+	std::vector<std::string> ids;
+	for (auto const& column : columns) {
+		if (!column->Visible() || column->ProjectionWidthColumnId() == nullptr) {
+			continue;
+		}
+		int const previous = column->Width();
+		bool const valid = column->HasMetadataWidth()
+							   ? column->UpdateMetadataWidth(helper, metadata.upserted_rows.at(0))
+							   : !frame_widths_dirty;
+		if (!valid) {
+			rescan.push_back(column.get());
+			ids.emplace_back(column->ProjectionWidthColumnId());
+		}
+		changed |= previous != column->Width();
+	}
+	int projected = static_cast<int>(metadata.upserted_rows.size());
+	if (!rescan.empty()) {
+		auto const rows = ProjectRowsForWidths(std::move(ids));
+		projected += static_cast<int>(rows.rows.size());
+		for (auto *column : rescan) {
+			int const previous = column->Width();
+			column->UpdateWidth(context, helper, rows);
+			changed |= previous != column->Width();
+		}
+	}
+	if (changed) {
+		measured_fold_column_width = FoldColumnWidth();
+		UpdateTextRefreshRects();
+	}
+	char const *path = changed ? "resize" : "local";
+	char const *reason = "none";
+	if (!rescan.empty()) {
+		path = "rescan";
+		reason = frame_widths_dirty ? "time" : "maximum";
+	}
+	frame_widths_dirty = false;
+	TraceColumnWidths(path, reason, projected, helper.Measurements());
+	return changed;
+}
+
+void BaseGrid::TraceColumnWidths(char const *path, char const *reason, int projected, int measures) const {
+	if (!perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
+		return;
+	}
+	perf_trace::FrameLog record("subtitle/grid/widths");
+	auto& output = record.stream();
+	output << "path=" << path << " reason=" << reason << " projected=" << projected << " measures=" << measures
+		   << " fold=" << measured_fold_column_width << " scans=";
+	char const *separator = "";
+	for (auto const& column : columns) {
+		output << separator << column->ProjectionColumnId() << ':' << column->ScannedRows();
+		separator = ",";
+	}
+	output << " widths=";
+	separator = "";
+	for (auto const& column : columns) {
+		output << separator << column->ProjectionColumnId() << ':' << column->Width();
+		separator = ",";
+	}
+	output << " visible=";
+	for (auto const& column : columns) {
+		output << column->Visible();
+	}
 }
 
 AssDialogue *BaseGrid::GetDialogue(int n) const {
@@ -1496,12 +1626,12 @@ std::vector<std::string> BaseGrid::ProjectionColumnIdsForPaint(std::vector<char>
 	return column_ids;
 }
 
-std::vector<std::string> BaseGrid::ProjectionColumnIdsForWidths() const {
+std::vector<std::string> BaseGrid::ProjectionColumnIdsForWidths(bool metadata_only) const {
 	std::vector<std::string> column_ids;
 	column_ids.reserve(columns.size());
 
 	for (auto const& column : columns) {
-		if (!column->Visible())
+		if (!column->Visible() || (metadata_only && !column->HasMetadataWidth()))
 			continue;
 
 		auto const* column_id = column->ProjectionWidthColumnId();
@@ -1511,9 +1641,6 @@ std::vector<std::string> BaseGrid::ProjectionColumnIdsForWidths() const {
 		if (std::find(column_ids.begin(), column_ids.end(), column_id) == column_ids.end())
 			column_ids.emplace_back(column_id);
 	}
-
-	if (column_ids.empty())
-		column_ids.emplace_back(aegisub::presentation::SubtitleGridColumnIdLineNumber);
 
 	return column_ids;
 }
