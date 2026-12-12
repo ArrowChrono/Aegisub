@@ -1204,6 +1204,10 @@ int main() try {
 	perf_trace::SetAudioCategoryEnabledForSmoke(false);
 
 	bool passed = true;
+	passed = ValidateInjectedFailure(target, context, ParseFailureInjection("gl-1.1"),
+		SkiaGlDeviceFailure::GlVersionUnsupported) && passed;
+	passed = ValidateInjectedFailure(target, context, ParseFailureInjection("llvmpipe"),
+		SkiaGlDeviceFailure::SoftwareRendererUnsupported) && passed;
 	passed = ValidateInjectedFailure(
 		target,
 		context,

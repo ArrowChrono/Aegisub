@@ -251,7 +251,7 @@ sealed record DriverOptions(
     {
         Console.WriteLine("Aegisub background UIA driver");
         Console.WriteLine("  --exe PATH                         Aegisub.exe");
-        Console.WriteLine("  --scenario NAME                    audio-waveform-scroll, audio-scrollbar-drag, video-crosshair-sweep, video-playback-audio-scroll, video-playback-audio-scrollbar-drag, audio-spectrum-scroll, audio-spectrum-scrollbar-drag, audio-cursor-marker, audio-spectrum-cursor-marker, audio-playback-cursor, audio-spectrum-playback-cursor, audio-playback-marker-drag, audio-spectrum-playback-marker-drag, audio-middle-seek-cursor, audio-spectrum-middle-seek-cursor, audio-spectrum-playback-middle-seek, audio-cursor-state-matrix, audio-waveform-focus-colour, audio-spectrum-focus-colour, audio-waveform-dpi-transition, audio-spectrum-dpi-transition, audio-waveform-runtime-fallback, audio-spectrum-runtime-fallback, audio-waveform-playback-scroll, audio-spectrum-playback-scroll, all");
+        Console.WriteLine("  --scenario NAME                    audio-waveform-scroll, audio-scrollbar-drag, video-crosshair-sweep, video-playback-audio-scroll, video-playback-audio-scrollbar-drag, audio-spectrum-scroll, audio-spectrum-scrollbar-drag, audio-cursor-marker, audio-spectrum-cursor-marker, audio-playback-cursor, audio-spectrum-playback-cursor, audio-playback-marker-drag, audio-spectrum-playback-marker-drag, audio-middle-seek-cursor, audio-spectrum-middle-seek-cursor, audio-spectrum-playback-middle-seek, audio-cursor-state-matrix, audio-waveform-focus-colour, audio-spectrum-focus-colour, audio-waveform-dpi-transition, audio-spectrum-dpi-transition, audio-startup-fallback, audio-waveform-runtime-fallback, audio-spectrum-runtime-fallback, audio-waveform-runtime-reject, audio-spectrum-runtime-reject, audio-waveform-playback-scroll, audio-spectrum-playback-scroll, all");
         Console.WriteLine("  --duration-seconds N               active scenario duration (default 30)");
         Console.WriteLine("  --warmup-seconds N                 warmup before input (default 5)");
         Console.WriteLine("  --scroll-delta N                   wheel delta magnitude for scroll scenarios (default 120)");
@@ -330,6 +330,7 @@ sealed class AegisubSession : IDisposable
     private double? dpiTransitionInitialScale;
     private double? dpiTransitionTargetScale;
     private int runtimeFallbackRequiredSkiaFrames;
+    private bool RejectFallback => options.Scenario.EndsWith("-runtime-reject", StringComparison.Ordinal);
 
     public AegisubSession(DriverOptions options) => this.options = options;
 
@@ -408,6 +409,16 @@ sealed class AegisubSession : IDisposable
         if (mainWindow is null)
             throw new InvalidOperationException("Main window was not discovered");
 
+        if (options.Scenario == "audio-startup-fallback")
+        {
+            if (!preferSkiaCanvas)
+                throw new InvalidOperationException("Startup fallback requires the Skia renderer");
+            audioCanvas = WaitForLegacyAudioCanvas(TimeSpan.FromSeconds(15));
+            if (FindRuntimeFallbackDialog() is not null || FindAudioCanvas(mainWindow, true) != 0)
+                throw new InvalidOperationException("Startup fallback must automatically replace the Skia window");
+            Console.WriteLine($"uia.startup_fallback.canvas={GetClassName(audioCanvas)}");
+            return;
+        }
         Console.WriteLine($"uia.prefer_skia_canvas={preferSkiaCanvas}");
 
         var root = mainWindow ?? throw new InvalidOperationException("Main window was not discovered");
@@ -572,10 +583,14 @@ sealed class AegisubSession : IDisposable
                     await EnableSpectrumAsync();
                     dpiTransitionRan = await RunDpiTransitionAsync(true);
                     break;
+                case "audio-startup-fallback":
+                    break;
+                case "audio-waveform-runtime-reject":
                 case "audio-waveform-runtime-fallback":
                     await RunRuntimeFallbackAsync(false);
                     runtimeFallbackRan = true;
                     break;
+                case "audio-spectrum-runtime-reject":
                 case "audio-spectrum-runtime-fallback":
                     await EnableSpectrumAsync();
                     await RunRuntimeFallbackAsync(true);
@@ -614,7 +629,7 @@ sealed class AegisubSession : IDisposable
                 ValidateFocusColourTrace(focusColourSpectrum);
             if (dpiTransitionRan)
                 ValidateDpiTransitionTrace();
-            if (runtimeFallbackRan)
+            if (runtimeFallbackRan || options.Scenario == "audio-startup-fallback")
                 ValidateRuntimeFallbackTrace(runtimeFallbackSpectrum);
         }
         scenarioSucceeded = true;
@@ -1244,6 +1259,26 @@ sealed class AegisubSession : IDisposable
         dialog ??= WaitForRuntimeFallbackDialog(TimeSpan.FromSeconds(10));
         Console.WriteLine($"uia.runtime_fallback.dialog={dialog.Current.Name}");
 
+        if (RejectFallback)
+        {
+            var keepButton = UiaDriver.FindEnabledInvokableButton(dialog, "Keep Skia stopped")
+                ?? throw new InvalidOperationException("Missing action to keep Skia stopped");
+            UiaDriver.Invoke(keepButton);
+            var dismissDeadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 5;
+            while (FindRuntimeFallbackDialog() is not null && Stopwatch.GetTimestamp() < dismissDeadline)
+                await Task.Delay(50);
+            for (var move = 0; move < 8; ++move)
+            {
+                if (FindRuntimeFallbackDialog() is not null || !IsWindowVisible(audioCanvas)
+                    || mainWindow is null || FindAudioCanvas(mainWindow, false) != audioCanvas)
+                    throw new InvalidOperationException("Rejected fallback prompted again or replaced the failed canvas");
+                SendMouseToWindow(audioCanvas, WindowMessage.MouseMove, move % 2 == 0 ? left : right, centerY, 0);
+                await Task.Delay(50);
+            }
+            Console.WriteLine("uia.runtime_fallback.confirm=keep-skia-stopped");
+            return;
+        }
+
         var switchButton = UiaDriver.FindEnabledInvokableButton(
             dialog,
             "Switch to wx", "切换到 wx", "切換到 wx");
@@ -1308,7 +1343,7 @@ sealed class AegisubSession : IDisposable
                 var mainHandle = new nint(mainWindow.Current.NativeWindowHandle);
                 var candidate = FindAudioCanvas(mainWindow, false);
                 if (candidate != 0
-                    && !GetClassName(candidate).Equals("wxGLCanvas", StringComparison.OrdinalIgnoreCase)
+                    && GetClassName(candidate).Equals("wxWindow", StringComparison.OrdinalIgnoreCase)
                     && mainHandle != 0
                     && IsWindowEnabled(mainHandle))
                 {
@@ -2918,8 +2953,9 @@ sealed class AegisubSession : IDisposable
             Console.WriteLine("uia.runtime_fallback.trace_validation=skipped:not-enabled");
             return;
         }
+        var startup = options.Scenario == "audio-startup-fallback";
         if (string.IsNullOrWhiteSpace(automationProfileDirectory)
-            || runtimeFallbackRequiredSkiaFrames <= 0)
+            || (!startup && runtimeFallbackRequiredSkiaFrames <= 0))
         {
             throw new InvalidOperationException("Runtime fallback trace state was not initialized");
         }
@@ -2931,6 +2967,7 @@ sealed class AegisubSession : IDisposable
         if (traces.Length != 1)
             throw new InvalidDataException($"Runtime fallback expected exactly one perf trace, found {traces.Length}");
 
+        var failures = new List<string>();
         var snapshots = new List<RuntimeFallbackTraceSnapshot>();
         foreach (var line in File.ReadLines(traces[0]))
         {
@@ -2938,12 +2975,13 @@ sealed class AegisubSession : IDisposable
                 continue;
             using var document = JsonDocument.Parse(line);
             var root = document.RootElement;
-            if (!root.TryGetProperty("name", out var name)
-                || !name.ValueEquals("audio_display_snapshot")
-                || !root.TryGetProperty("payload", out var payload))
-            {
+            if (!root.TryGetProperty("name", out var name) || !root.TryGetProperty("payload", out var payload))
                 continue;
-            }
+            if (name.ValueEquals("audio/display/skia") && payload.TryGetProperty("message", out var message)
+                && message.GetString() is string reason && reason.Contains("failure=", StringComparison.Ordinal))
+                failures.Add(reason);
+            if (!name.ValueEquals("audio_display_snapshot"))
+                continue;
             var renderer = payload.GetProperty("renderer").GetString() ?? string.Empty;
             if (renderer is not ("skia" or "wx"))
                 continue;
@@ -2962,6 +3000,34 @@ sealed class AegisubSession : IDisposable
         }
 
         var firstWxIndex = snapshots.FindIndex(snapshot => snapshot.Renderer == "wx");
+        if (startup)
+        {
+            var expected = Environment.GetEnvironmentVariable("AEGISUB_SKIA_AUDIO_FAILURE_INJECTION") switch
+            {
+                "context-activation" => "context-activation-failed",
+                "context-init" => "context-initialization-injected",
+                "gl-1.1" => "gl-version-unsupported",
+                "llvmpipe" => "software-renderer-unsupported",
+                _ => throw new InvalidOperationException("Startup fallback requires a supported startup probe")
+            };
+            if (failures.Count != 1 || !failures[0].Contains($"failure={expected},", StringComparison.Ordinal)
+                || firstWxIndex != 0 || snapshots.Any(snapshot => snapshot.Renderer != "wx")
+                || snapshots[0].FrameId != 1 || snapshots[0].BitmapCacheHits + snapshots[0].BitmapCacheMisses <= 0)
+                throw new InvalidDataException($"Expected one {expected} failure followed by wx content only");
+            Console.WriteLine($"uia.startup_fallback.failure={expected}");
+            Console.WriteLine("uia.startup_fallback.trace_validation=ok");
+            return;
+        }
+        if (RejectFallback)
+        {
+            var kind = spectrum ? "spectrum" : "waveform";
+            if (firstWxIndex != -1 || snapshots.Count != runtimeFallbackRequiredSkiaFrames
+                || !snapshots.Any(snapshot => snapshot.Kind == kind && snapshot.CompleteContentViewport))
+                throw new InvalidDataException($"Expected exactly {runtimeFallbackRequiredSkiaFrames} successful Skia frames, no wx frame and a complete {kind} viewport, got {snapshots.Count} frames");
+            Console.WriteLine($"uia.runtime_fallback.skia_successful_snapshots={snapshots.Count}");
+            Console.WriteLine("uia.runtime_fallback.trace_validation=ok");
+            return;
+        }
         if (firstWxIndex <= 0)
             throw new InvalidDataException("Runtime fallback trace did not contain a Skia -> wx renderer transition");
         var skiaSnapshots = snapshots.Take(firstWxIndex)

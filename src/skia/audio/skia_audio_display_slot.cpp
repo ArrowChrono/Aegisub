@@ -106,12 +106,15 @@ void AudioDisplaySlot::CreateWxDisplay(wxWindow *replaced_window) {
 }
 
 void AudioDisplaySlot::RequestWxFallback(std::string message) {
-	if (fallback_pending || display)
+	if (fallback_pending || display || !skia_display)
 		return;
 	fallback_pending = true;
 	LOG_W("audio/display/skia") << message;
-	auto const content_frame_presented = skia_display != nullptr && skia_display->HasPresentedContentFrame();
-	CallAfter([this, message = std::move(message), content_frame_presented] {
+	auto const content_frame_presented = skia_display->HasPresentedContentFrame();
+	// The failed canvas has detached its provider. A resize during the modal
+	// confirmation can already clamp its now empty viewport to column zero.
+	auto const view_state = skia_display->GetViewState();
+	CallAfter([this, message = std::move(message), content_frame_presented, view_state] {
 		if (!display && skia_display) {
 			auto *failed_display = skia_display;
 			if (failed_display->HasCapture())
@@ -120,7 +123,6 @@ void AudioDisplaySlot::RequestWxFallback(std::string message) {
 				LOG_W("audio/display/skia") << "User kept the failed Skia Audio Display instead of switching to wx";
 				return;
 			}
-			auto const view_state = failed_display->GetViewState();
 			zoom_set = true;
 			zoom_level = view_state.zoom_level;
 			amplitude_set = true;

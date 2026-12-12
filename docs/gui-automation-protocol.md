@@ -164,8 +164,17 @@ frame `1`, rejects any later Skia snapshot, and requires that first wx frame to
 render the same waveform/spectrum mode with real bitmap-cache activity and the
 same logical left viewport after normalizing the Skia device-column value by
 `content_scale`. This is
-the post-startup fallback contract; the existing immediate injection remains
-the startup automatic-fallback seam.
+the post-startup fallback contract. The corresponding `audio-waveform-runtime-reject`
+and `audio-spectrum-runtime-reject` scenarios choose `Keep Skia stopped`, send more
+cursor input, and require the original window, exactly the configured number of
+successful Skia frames and no wx frames. Enable `AEGISUB_PERF_TRACE=audio,log` to
+check both the frame sequence and the diagnostic.
+
+For `audio-startup-fallback`, enable Skia and set the immediate injection to
+`context-activation`, `context-init`, `gl-1.1` or `llvmpipe`. These simulate a failed
+context activation, a device initialization failure, an old version string and
+a software renderer string respectively. Check for a single matching failure in
+the log and an automatic switch to the wx canvas before any Skia content frame.
 The playback-scroll scenarios keep real audio output active
 while sending background wheel input to the Audio Display. Headless playback
 uses a fake audio clock and therefore cannot replace this GUI seam for

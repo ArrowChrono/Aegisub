@@ -24,6 +24,9 @@ bool ShouldRetainLastCompleteContentFrame(
 
 enum class FailureInjection {
 	None,
+	ContextActivation,
+	LegacyGl,
+	SoftwareGl,
 	ContextInitialization,
 	FrameBegin,
 	FlushSubmit,

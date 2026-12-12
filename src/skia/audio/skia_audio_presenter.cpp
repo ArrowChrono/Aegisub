@@ -245,6 +245,9 @@ SkiaGlFailureInjection DeviceFailureInjection(FailureInjection injection) noexce
 		case FailureInjection::FlushSubmit:
 			return SkiaGlFailureInjection::FlushSubmit;
 		case FailureInjection::None:
+		case FailureInjection::ContextActivation:
+		case FailureInjection::LegacyGl:
+		case FailureInjection::SoftwareGl:
 		case FailureInjection::FrameBegin:
 		case FailureInjection::Unsupported:
 			return SkiaGlFailureInjection::None;
@@ -1108,8 +1111,8 @@ struct Presenter::Impl {
 
 		if (!gl_probed) {
 			gl_vendor = ReadGlString(GL_VENDOR);
-			gl_renderer = ReadGlString(GL_RENDERER);
-			gl_version = ReadGlString(GL_VERSION);
+			gl_renderer = failure_injection == FailureInjection::SoftwareGl ? "llvmpipe" : ReadGlString(GL_RENDERER);
+			gl_version = failure_injection == FailureInjection::LegacyGl ? "1.1" : ReadGlString(GL_VERSION);
 			gl_probed = true;
 		}
 		auto renderer_validation = ValidateGlRenderer(gl_version, gl_vendor, gl_renderer);

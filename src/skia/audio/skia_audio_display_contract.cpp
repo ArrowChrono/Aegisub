@@ -68,6 +68,12 @@ bool ShouldSwitchToWx(bool content_frame_presented, std::function<bool()> const&
 FailureInjection ParseFailureInjection(std::string_view value) noexcept {
 	if (value.empty() || value == "none")
 		return FailureInjection::None;
+	if (value == "context-activation")
+		return FailureInjection::ContextActivation;
+	if (value == "gl-1.1")
+		return FailureInjection::LegacyGl;
+	if (value == "llvmpipe")
+		return FailureInjection::SoftwareGl;
 	if (value == "context-init")
 		return FailureInjection::ContextInitialization;
 	if (value == "frame-begin")

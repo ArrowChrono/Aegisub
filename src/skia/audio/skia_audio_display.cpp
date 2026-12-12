@@ -300,6 +300,7 @@ struct SkiaAudioDisplay::Impl {
 	, failure_callback(std::move(failure_callback)) {
 		this->audio_controller = audio_controller;
 		this->project_context = project_context;
+		fail_context_activation = failure_injection == FailureInjection::ContextActivation;
 		presentation_timer.SetOwner(owner);
 		load_timer.SetOwner(owner);
 		middle_seek_timer.SetOwner(owner);
@@ -369,6 +370,7 @@ struct SkiaAudioDisplay::Impl {
 	std::int64_t last_decoded_samples = 0;
 	std::uint64_t context_generation = 0;
 	std::uint64_t trace_frame_sequence = 0;
+	bool fail_context_activation = false;
 	bool fallback_requested = false;
 	bool content_frame_presented = false;
 	FailureInjection deferred_failure_injection = FailureInjection::None;
@@ -819,7 +821,7 @@ void SkiaAudioDisplay::OnPaint(wxPaintEvent&) try {
 	bool context_active = false;
 	{
 		perf_trace::AudioUiDurationScope context_trace("audio_display.context_activate");
-		context_active = impl->context->IsOK() && SetCurrent(*impl->context);
+		context_active = impl->context->IsOK() && !impl->fail_context_activation && SetCurrent(*impl->context);
 		context_trace.SetDetails(context_active ? 1 : 0, impl->swap_interval_configured ? 1 : 0);
 	}
 	if (!context_active) {
@@ -2265,6 +2267,8 @@ catch (...) {
 }
 
 void SkiaAudioDisplay::OnAudioOpen(agi::AudioProvider *provider) {
+	if (impl->fallback_requested)
+		return;
 	try {
 		Invalidate(Change::Provider);
 		impl->provider = provider;
@@ -2295,6 +2299,13 @@ void SkiaAudioDisplay::RequestFallback(std::string message) {
 		return;
 	CancelMiddleSeek();
 	impl->fallback_requested = true;
+	// The slot may defer destruction or leave the failed window in place.
+	// Neither outcome should keep a reader alive or restart it on the next open.
+	impl->audio_open_connection.Block();
+	impl->load_timer.Stop();
+	impl->presentation_timer.Stop();
+	impl->content_worker.SetProvider(nullptr);
+	impl->provider = nullptr;
 	if (message.empty())
 		message = "Skia Audio Display failed without a device diagnostic";
 	if (impl->failure_callback)
