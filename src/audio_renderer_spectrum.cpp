@@ -34,6 +34,7 @@
 
 #include "audio_renderer_spectrum.h"
 
+#include "audio_analysis_session.h"
 #include "audio_colorscheme.h"
 #include "audio_display_analysis.h"
 #include "audio_display_source.h"
@@ -46,6 +47,7 @@
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 
 #include <wx/dcmemory.h>
@@ -124,7 +126,7 @@ void AudioSpectrumRenderer::SetFrequencyReferencePosition(float position) {
 }
 
 void AudioSpectrumRenderer::EnsureRenderScaleCache(int imgheight) {
-	const int sample_rate = display_source ? display_source->GetSampleRate() : 0;
+	const int sample_rate = provider ? provider->GetSampleRate() : 0;
 	bool interpolated = imgheight > (1 << derivation_size);
 	if (render_scale_cache_height == imgheight
 		&& render_scale_cache_derivation_size == derivation_size
@@ -145,7 +147,7 @@ void AudioSpectrumRenderer::EnsureRenderScaleCache(int imgheight) {
 	render_band_b.resize(imgheight);
 	render_band_frac.resize(interpolated ? imgheight : 0);
 
-	if (computation_mode == AudioSpectrumComputationMode::LegacyLinear || !display_source || sample_rate <= 0) {
+	if (computation_mode == AudioSpectrumComputationMode::LegacyLinear || sample_rate <= 0) {
 		const int maxband = 1 << derivation_size;
 		if (interpolated) {
 			for (int y = 0; y < imgheight; ++y) {
@@ -239,7 +241,9 @@ void AudioSpectrumRenderer::RecreateDisplaySource() {
 	per_channel_caches.clear();
 	per_channel_sources.clear();
 
-	if (input_format == AudioSpectrumInputFormat::Float32)
+	if (shared_analysis)
+		display_source.reset();
+	else if (input_format == AudioSpectrumInputFormat::Float32)
 		display_source = CreateAudioDisplaySource(provider);
 	else
 		display_source = CreateInt16MonoAudioDisplaySource(provider);
@@ -389,12 +393,35 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 		level_columns[column] = dst;
 	}
 
+	PaintLevels(bmp, style);
+	channel_power_blocks.clear();
+	return true;
+}
+
+void AudioSpectrumRenderer::RenderAnalysis(wxBitmap& bmp, AudioAnalysisBlock const& block, AudioRenderingStyle style) {
+	if (!block.power.front() || bmp.GetWidth() != AudioAnalysisBlock::width)
+		throw std::logic_error("Invalid spectrum bitmap block");
+	auto const bins = size_t{1} << derivation_size;
+	level_columns.assign(bmp.GetWidth(), nullptr);
+	display_levels.resize(level_columns.size() * bins);
+	for (size_t i = 0; i < level_columns.size() && block.power[i]; ++i) {
+		if (i && block.power[i] == block.power[i - 1]) {
+			level_columns[i] = level_columns[i - 1];
+			continue;
+		}
+		auto *levels = display_levels.data() + i * bins;
+		std::copy_n(block.power[i].get(), bins, levels);
+		CompressSpectrumPowerBins(levels, bins);
+		level_columns[i] = levels;
+	}
+	PaintLevels(bmp, style);
+}
+
+void AudioSpectrumRenderer::PaintLevels(wxBitmap& bmp, AudioRenderingStyle style) {
 	EnsureRenderScaleCache(bmp.GetHeight());
 	bool const interpolated = bmp.GetHeight() > (1 << derivation_size);
 	RenderSpectrumColumnsToBitmap(bmp, level_columns, render_band_a.data(), render_band_b.data(),
 		interpolated ? render_band_frac.data() : nullptr, interpolated, amplitude_scale, colors[style]);
-	channel_power_blocks.clear();
-	return true;
 }
 
 void AudioSpectrumRenderer::RenderBlank(wxDC &dc, const wxRect &rect, AudioRenderingStyle style) {

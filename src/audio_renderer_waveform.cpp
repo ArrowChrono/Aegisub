@@ -29,6 +29,7 @@
 
 #include "audio_renderer_waveform.h"
 
+#include "audio_analysis_session.h"
 #include "audio_colorscheme.h"
 #include "audio_display_source.h"
 #include "audio_waveform_column_ref.h"
@@ -39,6 +40,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 #include <wx/dcmemory.h>
 
 enum {
@@ -62,7 +64,7 @@ AudioWaveformRenderer::~AudioWaveformRenderer() { }
 
 void AudioWaveformRenderer::OnSetProvider() {
 	summary_cache->SetSource(nullptr);
-	display_source = CreateInt16MonoAudioDisplaySource(provider);
+	display_source = shared_analysis ? nullptr : CreateInt16MonoAudioDisplaySource(provider);
 	summary_cache->SetSource(display_source.get());
 }
 
@@ -113,6 +115,16 @@ bool AudioWaveformRenderer::GetCacheMetrics(AudioRendererCacheMetrics &metrics) 
 
 void AudioWaveformRenderer::Render(wxBitmap &bmp, int start, AudioRenderingStyle style)
 {
+	PaintSummaries(bmp, start, style, nullptr);
+}
+
+void AudioWaveformRenderer::RenderAnalysis(wxBitmap& bmp, AudioAnalysisBlock const& block, AudioRenderingStyle style) {
+	if (!block.waveform || bmp.GetWidth() != AudioAnalysisBlock::width)
+		throw std::logic_error("Invalid waveform bitmap block");
+	PaintSummaries(bmp, 0, style, block.waveform.get());
+}
+
+void AudioWaveformRenderer::PaintSummaries(wxBitmap& bmp, int start, AudioRenderingStyle style, AudioWaveformSummaryBlock const *ready) {
 	wxMemoryDC dc(bmp);
 	wxRect rect(wxPoint(0, 0), bmp.GetSize());
 	int midpoint = rect.height / 2;
@@ -132,14 +144,15 @@ void AudioWaveformRenderer::Render(wxBitmap &bmp, int start, AudioRenderingStyle
 	for (int x = 0; x < rect.width; ++x)
 	{
 		const auto column_ref = GetWaveformSummaryColumnRef(start + x);
-		if (column_ref.block_index != active_block_index) {
+		if (!ready && column_ref.block_index != active_block_index) {
 			active_block_index = column_ref.block_index;
 			active_block = summary_cache->Get(active_block_index);
 		}
-		if (!active_block)
+		auto const *block = ready ? ready : active_block.get();
+		if (!block)
 			continue;
 
-		auto const& summary = active_block->summaries[column_ref.summary_index];
+		auto const& summary = block->summaries[column_ref.summary_index];
 		int const peak_min = std::max(static_cast<int>(summary.peak_min * amplitude_scale * midpoint), -midpoint);
 		int const peak_max = std::min(static_cast<int>(summary.peak_max * amplitude_scale * midpoint), midpoint);
 		int const avg_min = std::max(static_cast<int>(summary.avg_min * amplitude_scale * midpoint), -midpoint);

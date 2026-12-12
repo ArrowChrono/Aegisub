@@ -1,10 +1,12 @@
 #include <main.h>
 #include <spectrum_test_signal.h>
 
+#include "../../src/audio_analysis_session.h"
 #include "../../src/audio_colorscheme.h"
 #include "../../src/audio_display_source.h"
 #include "../../src/audio_renderer.h"
 #include "../../src/audio_renderer_spectrum.h"
+#include "../../src/audio_renderer_waveform.h"
 #include "../../src/audio_waveform_summary_cache.h"
 #include "../../src/options.h"
 
@@ -165,7 +167,7 @@ class SpectrumRendererTest : public testing::Test {
 	wxInitializer wx;
 	std::string const gray = R"({"Hue Offset":0.0,"Hue Scale":0.0,"Saturation Offset":0.0,
 		"Saturation Scale":0.0,"Lightness Offset":0.0,"Lightness Scale":255.0})";
-	std::string const defaults = R"({"Colour":{"Schemes":{"Gray":{"Normal":)" + gray
+	std::string const defaults = R"({"Audio":{"Display":{"Waveform Style":1}},"Colour":{"Schemes":{"Gray":{"Normal":)" + gray
 		+ R"(,"Inactive":)" + gray + R"(,"Selection":)" + gray + R"(,"Primary":)" + gray + "}}}}";
 	agi::Options options{"", {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP};
 	agi::Options *previous = config::opt;
@@ -176,6 +178,159 @@ class SpectrumRendererTest : public testing::Test {
 	}
 	void TearDown() override { config::opt = previous; }
 };
+}
+
+TEST_F(SpectrumRendererTest, pending_analysis_never_populates_a_bitmap_or_reads_on_the_paint_thread) {
+	struct GatedProvider final : agi::AudioProvider {
+		std::thread::id ui = std::this_thread::get_id();
+		mutable std::binary_semaphore reading{0}, resume{0};
+		mutable std::atomic<int> reads{0}, ui_reads{0};
+		GatedProvider() {
+			channels = 1;
+			sample_rate = 48000;
+			num_samples = 48000;
+			decoded_samples = num_samples;
+			bytes_per_sample = sizeof(int16_t);
+			float_samples = false;
+		}
+		void FillBuffer(void *buffer, int64_t, int64_t count) const override {
+			if (std::this_thread::get_id() == ui) ++ui_reads;
+			if (++reads == 1) {
+				reading.release();
+				if (!resume.try_acquire_for(std::chrono::seconds(3))) throw std::runtime_error("paint blocked on read");
+			}
+			std::fill_n(static_cast<int16_t *>(buffer), count, int16_t{8192});
+		}
+	} source;
+	std::binary_semaphore ready{0};
+	AudioAnalysisSession session(source, 1);
+	AudioSpectrumRenderer spectrum("Gray");
+	spectrum.SetResolution(9, 6);
+	AudioRenderer renderer;
+	renderer.SetAudioProvider(&source);
+	renderer.SetRenderer(&spectrum);
+	renderer.SetHeight(32);
+	renderer.SetAmplitudeScale(1.f);
+	renderer.SetCacheMaxSize(4 * 1024 * 1024);
+	renderer.SetMillisecondsPerPixel(1.0);
+	auto paint = [&](AudioRenderingStyle style) {
+		wxBitmap bitmap(32, 32, 24);
+		{
+			wxMemoryDC dc(bitmap);
+			renderer.Render(dc, wxPoint(0, 0), 0, 32, style);
+		}
+		return bitmap.ConvertToImage().GetRed(0, 31);
+	};
+	session.Submit({.count = 32, .pixel_ms = 1, .spectrum = true}, [&](auto, int, int) { ready.release(); });
+	bool const started = source.reading.try_acquire_for(std::chrono::seconds(2));
+	renderer.SetAnalysisSession(&session);
+	auto const cold = paint(AudioStyle_Normal);
+	source.resume.release();
+	ASSERT_TRUE(started);
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	EXPECT_EQ(0, cold);
+	auto const reads = source.reads.load();
+	EXPECT_GT(paint(AudioStyle_Normal), 0);
+	EXPECT_GT(paint(AudioStyle_Selected), 0);
+	EXPECT_EQ(reads, source.reads.load());
+	EXPECT_EQ(0, source.ui_reads.load());
+}
+
+TEST_F(SpectrumRendererTest, ready_spectrum_matches_fractional_zoom_and_all_styles_through_eof) {
+	spectrum_test::ToneProvider source(spectrum_test::signals[0]);
+	std::binary_semaphore ready{0};
+	AudioAnalysisSession session(source, 1);
+	// A 60-sample column stays within a single 64-sample hop. Column 17
+	// contains the four remaining samples. The rest of the bitmap is blank.
+	session.Submit({.count = 32, .pixel_ms = 1.25, .spectrum = true, .format = AudioSpectrumInputFormat::Float32,
+		.mix = AudioSpectrumMonoMixMode::PerBinAveragePower, .zoom_factor = 1600}, [&](auto, int, int) { ready.release(); });
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	auto const columns = session.TryAcquire(0, 32);
+	ASSERT_TRUE(columns.power[17]);
+	ASSERT_FALSE(columns.power[18]);
+	AudioSpectrumRenderer previous("Ember"), shared("Ember");
+	for (auto *renderer : {&previous, &shared}) {
+		renderer->SetInputFormat(AudioSpectrumInputFormat::Float32);
+		renderer->SetMonoMixMode(AudioSpectrumMonoMixMode::PerBinAveragePower);
+		renderer->SetResolution(9, 6);
+		renderer->SetProvider(&source, renderer == &shared);
+		renderer->SetMillisecondsPerPixel(1.25);
+		renderer->SetAmplitudeScale(1.f);
+	}
+	for (int height : {117, 551}) {
+		for (auto style : {AudioStyle_Normal, AudioStyle_Selected, AudioStyle_Inactive, AudioStyle_Primary}) {
+			wxBitmap baseline(32, height, 24), actual(32, height, 24);
+			previous.Render(baseline, 0, style);
+			shared.RenderAnalysis(actual, columns, style);
+			auto const expected = baseline.ConvertToImage();
+			auto const result = actual.ConvertToImage();
+			ASSERT_TRUE(expected.IsOk() && result.IsOk());
+			EXPECT_TRUE(std::equal(expected.GetData(), expected.GetData() + 32 * height * 3, result.GetData())) << height << ' ' << style;
+		}
+	}
+	wxBitmap oversized(33, 32, 24);
+	EXPECT_THROW(shared.RenderAnalysis(oversized, columns, AudioStyle_Normal), std::logic_error);
+}
+
+TEST_F(SpectrumRendererTest, waveform_paints_exact_ready_samples_without_rereading_after_restyle) {
+	PartiallyFailingAudioProvider source;
+	source.fail_middle = false;
+	std::binary_semaphore ready{0};
+	AudioAnalysisSession session(source, 1);
+	AudioWaveformRenderer wave("Gray");
+	AudioRenderer renderer;
+	renderer.SetAnalysisSession(&session);
+	renderer.SetAudioProvider(&source);
+	renderer.SetRenderer(&wave);
+	renderer.SetAmplitudeScale(1.f);
+	renderer.SetHeight(32);
+	renderer.SetCacheMaxSize(1024 * 1024);
+	session.Submit({.count = 32, .pixel_ms = 1}, [&](auto, int, int) { ready.release(); });
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	auto const reads = source.reads;
+	for (auto style : {AudioStyle_Normal, AudioStyle_Selected}) {
+		wxBitmap bitmap(32, 32, 24);
+		{
+			wxMemoryDC dc(bitmap);
+			renderer.Render(dc, wxPoint(0, 0), 0, 32, style);
+		}
+		auto pixels = bitmap.ConvertToImage();
+		EXPECT_GT(pixels.GetRed(12, 13), pixels.GetRed(12, 10));
+		EXPECT_EQ(reads, source.reads);
+	}
+}
+
+TEST_F(SpectrumRendererTest, failed_session_bitmap_retries_on_a_later_paint_without_scrolling) {
+	PartiallyFailingAudioProvider source;
+	std::binary_semaphore ready{0};
+	AudioAnalysisSession session(source, 1);
+	AudioWaveformRenderer wave("Gray");
+	AudioRenderer renderer;
+	renderer.SetAnalysisSession(&session);
+	renderer.SetAudioProvider(&source);
+	renderer.SetRenderer(&wave);
+	renderer.SetAmplitudeScale(1.f);
+	renderer.SetHeight(32);
+	renderer.SetCacheMaxSize(1024 * 1024);
+	auto paint = [&] {
+		wxBitmap bitmap(32, 32, 24);
+		{
+			wxMemoryDC dc(bitmap);
+			renderer.Render(dc, wxPoint(0, 0), 32, 32, AudioStyle_Normal);
+		}
+		return bitmap.ConvertToImage().GetRed(12, 10);
+	};
+	session.Submit({.first = 32, .count = 32, .pixel_ms = 1}, [&](auto, int, int) { ready.release(); });
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	EXPECT_EQ(AudioAnalysisStatus::Failed, session.TryAcquire(32, 32, false).status);
+	EXPECT_EQ(0, paint());
+	EXPECT_EQ(2, source.reads[1]);
+	source.fail_middle = false;
+	EXPECT_EQ(0, paint());
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	EXPECT_TRUE(renderer.ConsumePending(32));
+	EXPECT_GT(paint(), 0);
+	EXPECT_EQ(3, source.reads[1]);
 }
 
 TEST_F(SpectrumRendererTest, overview_preserves_every_burst_placement) {

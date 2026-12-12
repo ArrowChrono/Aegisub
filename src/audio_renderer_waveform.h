@@ -35,6 +35,7 @@
 class AudioColorScheme;
 class AudioDisplaySource;
 class AudioWaveformSummaryCache;
+struct AudioWaveformSummaryBlock;
 class wxArrayString;
 
 /// Render a waveform display of PCM audio data
@@ -48,6 +49,7 @@ class AudioWaveformRenderer final : public AudioRendererBitmapProvider {
 	/// Whether to render max+avg or just max
 	bool render_averages;
 
+	void PaintSummaries(wxBitmap& bmp, int start, AudioRenderingStyle style, AudioWaveformSummaryBlock const *ready);
 	void OnSetProvider() override;
 	void OnSetMillisecondsPerPixel() override;
 
@@ -64,6 +66,7 @@ public:
 	/// @param start First column of pixel data in display to render
 	/// @param style Style to render audio in
 	void Render(wxBitmap &bmp, int start, AudioRenderingStyle style) override;
+	void RenderAnalysis(wxBitmap& bmp, AudioAnalysisBlock const& block, AudioRenderingStyle style) override;
 
 	/// @brief Render blank area
 	void RenderBlank(wxDC &dc, const wxRect &rect, AudioRenderingStyle style) override;

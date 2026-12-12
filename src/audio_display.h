@@ -30,6 +30,7 @@
 //
 #include <libaegisub/signal.h>
 
+#include "audio_analysis_session.h"
 #include "navigation_preview_policy.h"
 
 #include <chrono>
@@ -70,6 +71,15 @@ class AudioDisplay: public wxWindow {
 
 	/// The current audio renderer
 	std::unique_ptr<AudioRendererBitmapProvider> audio_renderer_provider;
+
+	AudioAnalysisSession *analysis = nullptr;
+	AudioAnalysisRequest request;
+	uint64_t analysis_serial = 0;
+	std::shared_ptr<AudioAnalysisSession::Ready> analysis_ready;
+	std::function<void()> reveal;
+	void RequestAnalysis();
+	void UpdateAnalysisBudget();
+	void OnAnalysisReady(uint64_t serial, int first, int count);
 
 	/// The controller managing us
 	AudioController *controller = nullptr;
@@ -240,6 +250,7 @@ public:
 	~AudioDisplay();
 
 	void SyncToCurrentAudioProvider();
+	void RevealWhenReady(std::function<void()> callback);
 
 	/// @brief Scroll the audio display
 	/// @param pixel_amount Number of pixels to scroll the view

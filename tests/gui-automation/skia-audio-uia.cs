@@ -330,6 +330,7 @@ sealed class AegisubSession : IDisposable
     private double? dpiTransitionInitialScale;
     private double? dpiTransitionTargetScale;
     private int runtimeFallbackRequiredSkiaFrames;
+    private long fallbackActionNs;
     private bool RejectFallback => options.Scenario.EndsWith("-runtime-reject", StringComparison.Ordinal);
 
     public AegisubSession(DriverOptions options) => this.options = options;
@@ -1284,6 +1285,8 @@ sealed class AegisubSession : IDisposable
             "Switch to wx", "切换到 wx", "切換到 wx");
         if (switchButton is null)
             throw new InvalidOperationException("Runtime fallback dialog did not expose the Switch to wx action");
+        // Windows Stopwatch and the MSVC steady clock in the trace both use QPC.
+        fallbackActionNs = (long)(Stopwatch.GetTimestamp() * (1e9 / Stopwatch.Frequency));
         UiaDriver.Invoke(switchButton);
         Console.WriteLine("uia.runtime_fallback.confirm=switch-to-wx");
 
@@ -2976,6 +2979,7 @@ sealed class AegisubSession : IDisposable
 
         var failures = new List<string>();
         var snapshots = new List<RuntimeFallbackTraceSnapshot>();
+        long? firstWxNs = null;
         foreach (var line in File.ReadLines(traces[0]))
         {
             if (string.IsNullOrWhiteSpace(line))
@@ -2992,6 +2996,8 @@ sealed class AegisubSession : IDisposable
             var renderer = payload.GetProperty("renderer").GetString() ?? string.Empty;
             if (renderer is not ("skia" or "wx"))
                 continue;
+            if (renderer == "wx")
+                firstWxNs ??= root.GetProperty("t_monotonic_ns").GetInt64();
             snapshots.Add(new RuntimeFallbackTraceSnapshot(
                 renderer,
                 payload.GetProperty("content_kind").GetString() ?? string.Empty,
@@ -3077,6 +3083,9 @@ sealed class AegisubSession : IDisposable
         }
 
         Console.WriteLine($"uia.runtime_fallback.skia_successful_snapshots={skiaSnapshots.Length}");
+        if (fallbackActionNs == 0 || firstWxNs is null || firstWxNs < fallbackActionNs)
+            throw new InvalidDataException("First wx paint did not follow the switch action");
+        Console.WriteLine($"uia.runtime_fallback.confirm_to_paint_ms={(firstWxNs.Value - fallbackActionNs) / 1e6:F3}");
         Console.WriteLine($"uia.runtime_fallback.last_skia_frame={lastSkia.FrameId}");
         Console.WriteLine($"uia.runtime_fallback.first_wx_frame={firstWx.FrameId}");
         Console.WriteLine($"uia.runtime_fallback.first_wx_bitmap_cache={firstWx.BitmapCacheHits}/{firstWx.BitmapCacheMisses}");

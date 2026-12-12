@@ -164,8 +164,10 @@ at least the configured number of successful Skia snapshots followed by wx
 frame `1`, rejects any later Skia snapshot, and requires that first wx frame to
 render the same waveform/spectrum mode with real bitmap-cache activity and the
 same logical left viewport after normalizing the Skia device-column value by
-`content_scale`. This is
-the post-startup fallback contract. The corresponding `audio-waveform-runtime-reject`
+`content_scale`. On Windows, `confirm_to_paint_ms` measures from invoking the
+switch action to the first wx paint snapshot on the shared performance counter.
+It includes preparing visible audio and excludes physical scanout.
+The corresponding `audio-waveform-runtime-reject`
 and `audio-spectrum-runtime-reject` scenarios choose `Keep Skia stopped`, send more
 cursor input, and require the original window, exactly the configured number of
 successful Skia frames and no wx frames. Enable `AEGISUB_PERF_TRACE=audio,log` to

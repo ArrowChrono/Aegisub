@@ -19,6 +19,7 @@
 #include <wx/sizer.h>
 #include <wx/msgdlg.h>
 #include <wx/window.h>
+#include <wx/weakref.h>
 
 namespace aegisub::skia::audio {
 
@@ -82,27 +83,38 @@ void AudioDisplaySlot::CreateWxDisplay(wxWindow *replaced_window) {
 
 	auto *new_display = new AudioDisplay(parent, controller, context);
 	display = new_display;
-	active_window = new_display;
 	create_skia_widget = false;
 
 	if (!replaced_window) {
+		active_window = new_display;
 		ApplyStateToWxDisplay();
 		return;
 	}
 
-	replaced_window->Hide();
-	bool replaced = false;
-	if (auto *sizer = parent->GetSizer())
-		replaced = sizer->Replace(replaced_window, new_display, true);
-	if (!replaced)
-		new_display->SetSize(replaced_window->GetRect());
-	parent->Layout();
+	// The stopped canvas stays in the sizer until wx can paint the saved viewport.
+	new_display->Hide();
+	new_display->SetSize(replaced_window->GetRect());
 	ApplyStateToWxDisplay();
-	if (replacement_callback)
-		replacement_callback(new_display);
-	replaced_window->Destroy();
-	skia_display = nullptr;
-	fallback_pending = false;
+	auto replace = [slot = wxWeakRef<AudioDisplaySlot>(this)] {
+		if (!slot) return;
+		auto *previous = slot->skia_display;
+		auto *next = slot->display;
+		previous->Hide();
+		if (auto *sizer = slot->parent->GetSizer())
+			sizer->Replace(previous, next, true);
+		slot->active_window = next;
+		slot->skia_display = nullptr;
+		slot->fallback_pending = false;
+		next->Show();
+		slot->parent->Layout();
+		if (slot->replacement_callback)
+			slot->replacement_callback(next);
+		previous->Destroy();
+	};
+	if (skia_display->HasPresentedContentFrame())
+		new_display->RevealWhenReady(std::move(replace));
+	else
+		replace();
 }
 
 void AudioDisplaySlot::RequestWxFallback(std::string message) {

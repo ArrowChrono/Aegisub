@@ -56,9 +56,12 @@
 
 #include <algorithm>
 #include <limits>
+#include <mutex>
+#include <utility>
 
 #include <chrono>
 
+#include <wx/app.h>
 #include <wx/dcbuffer.h>
 #include <wx/mousestate.h>
 
@@ -632,6 +635,8 @@ AudioDisplay::AudioDisplay(wxWindow *parent, AudioController *controller, agi::C
 
 AudioDisplay::~AudioDisplay()
 {
+	analysis_ready.reset();
+	if (analysis) analysis->Detach();
 	CancelMiddleSeekPreview();
 }
 
@@ -663,6 +668,8 @@ void AudioDisplay::ScrollPixelToLeft(int pixel_position)
 	timeline->SetPosition(scroll_left);
 
 	const int scroll_delta = scroll_left - old_scroll_left;
+	if (scroll_delta) request.direction = scroll_delta < 0 ? -1 : 1;
+	RequestAnalysis();
 	visible_marker_rects_precise = UpdateVisibleMarkerRectsForScroll(old_scroll_left, scroll_delta, client_width);
 
 	const wxRect audio_bounds(0, audio_top, client_width, audio_height);
@@ -801,17 +808,11 @@ void AudioDisplay::ReloadRenderingSettings()
 {
 	std::string colour_scheme_name;
 
-	if (OPT_GET("Audio/Spectrum")->GetBool())
+	request.spectrum = OPT_GET("Audio/Spectrum")->GetBool();
+	if (request.spectrum)
 	{
 		colour_scheme_name = OPT_GET("Colour/Audio Display/Spectrum")->GetString();
-		auto audio_spectrum_renderer = agi::make_unique<AudioSpectrumRenderer>(colour_scheme_name, [this](int first, int count) {
-			CallAfter([this, first, count] {
-				wxRect dirty(first - scroll_left, audio_top, count, audio_height);
-				dirty.Intersect(GetClientRect());
-				if (!dirty.IsEmpty())
-					RefreshRect(dirty, false);
-			});
-		});
+		auto audio_spectrum_renderer = agi::make_unique<AudioSpectrumRenderer>(colour_scheme_name);
 
 		int64_t spectrum_quality = OPT_GET("Audio/Renderer/Spectrum/Quality")->GetInt();
 #if defined(WITH_PFFFT) || defined(WITH_FFTW3)
@@ -824,17 +825,17 @@ void AudioDisplay::ReloadRenderingSettings()
 		int spectrum_width[]    = {8, 9, 9, 9, 10, 11};
 		int spectrum_distance[] = {8, 8, 7, 6,  6,  5};
 
-		audio_spectrum_renderer->SetResolution(
-			spectrum_width[spectrum_quality],
-			spectrum_distance[spectrum_quality]);
-		audio_spectrum_renderer->SetInputFormat(static_cast<AudioSpectrumInputFormat>(
-			mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt(), 1)));
+		request.size = spectrum_width[spectrum_quality];
+		request.distance = spectrum_distance[spectrum_quality];
+		request.format = static_cast<AudioSpectrumInputFormat>(mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt(), 1));
+		request.mix = static_cast<AudioSpectrumMonoMixMode>(mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Mono Mix Mode")->GetInt(), 2));
+		audio_spectrum_renderer->SetResolution(request.size, request.distance);
+		audio_spectrum_renderer->SetInputFormat(request.format);
 		audio_spectrum_renderer->SetComputationMode(static_cast<AudioSpectrumComputationMode>(
 			mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Computation Mode")->GetInt(), 1)));
 		audio_spectrum_renderer->SetFrequencyCurvePreset(
 			OPT_GET("Audio/Renderer/Spectrum/FreqCurve")->GetInt());
-		audio_spectrum_renderer->SetMonoMixMode(static_cast<AudioSpectrumMonoMixMode>(
-			mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Mono Mix Mode")->GetInt(), 2)));
+		audio_spectrum_renderer->SetMonoMixMode(request.mix);
 
 		audio_renderer_provider = std::move(audio_spectrum_renderer);
 	}
@@ -847,6 +848,7 @@ void AudioDisplay::ReloadRenderingSettings()
 	audio_renderer->SetRenderer(audio_renderer_provider.get());
 	scrollbar->SetColourScheme(colour_scheme_name);
 	timeline->SetColourScheme(colour_scheme_name);
+	RequestAnalysis();
 
 	Refresh();
 }
@@ -859,6 +861,87 @@ void AudioDisplay::ReloadSpectrumRenderingSettings()
 	ReloadRenderingSettings();
 }
 
+void AudioDisplay::UpdateAnalysisBudget() {
+	auto const mib = std::max<int64_t>(0, OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt());
+	audio_renderer->SetCacheMaxSize(static_cast<size_t>(mib) * 1024 * 1024);
+}
+
+void AudioDisplay::RequestAnalysis() {
+	if (!analysis || !analysis_ready || !provider || ms_per_pixel <= 0) return;
+	int const visible = GetClientSize().GetWidth();
+	if (visible <= 0) return;
+	constexpr int width = AudioRenderer::cache_bitmap_width;
+	request.first = scroll_left - scroll_left % width;
+	auto const end = static_cast<int64_t>(scroll_left) + visible + width - 1;
+	request.count = static_cast<int>(std::min<int64_t>(pixel_audio_width, end - end % width) - request.first);
+	if (request.count <= 0) return;
+	audio_renderer->SetAnalysisViewport(request.first, request.count);
+	request.pixel_ms = ms_per_pixel;
+	request.zoom_factor = GetZoomLevelFactor(zoom_level);
+	// One posted event per outstanding batch. The worker never owns the window,
+	// and a new request cannot append its completions to a previous serial.
+	struct Completions {
+		std::mutex mutex;
+		std::vector<std::pair<int, int>> ranges;
+	};
+	std::weak_ptr<AudioAnalysisSession::Ready> weak = analysis_ready;
+	analysis_serial = analysis->Submit(request, [weak, batch = std::make_shared<Completions>()](uint64_t serial, int first, int count) {
+		{
+			std::scoped_lock lock(batch->mutex);
+			auto& ranges = batch->ranges;
+			bool const post = ranges.empty();
+			if (!post && ranges.back().first + ranges.back().second == first)
+				ranges.back().second += count;
+			else
+				ranges.emplace_back(first, count);
+			if (!post) return;
+		}
+		wxTheApp->CallAfter([weak, batch, serial] {
+			decltype(batch->ranges) ranges;
+			{
+				std::scoped_lock lock(batch->mutex);
+				ranges.swap(batch->ranges);
+			}
+			for (auto const& [begin, length] : ranges)
+				if (auto callback = weak.lock()) (*callback)(serial, begin, length);
+		});
+	});
+}
+
+void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
+	if (serial != analysis_serial || !analysis) return;
+	bool const streaming = analysis->NeedsPresentation(serial, first);
+	auto const end = first + count;
+	int dirty_start = -1;
+	auto flush = [&](int right) {
+		if (dirty_start < 0) return;
+		auto const dirty = AudioDisplayInvalidationPlanner::LoadDirtyRect(dirty_start, right,
+			scroll_left, GetClientSize().GetWidth(), audio_top, audio_height);
+		if (!dirty.IsEmpty()) RefreshRect(wxRect(dirty.x, dirty.y, dirty.width, dirty.height), false);
+		dirty_start = -1;
+	};
+	for (int x = first; x < end; x += AudioAnalysisBlock::width) {
+		if (reveal && audio_renderer->PinFirstBitmap(x))
+			std::exchange(reveal, {})();
+		if (!audio_renderer->ConsumePending(x)) flush(x);
+		else if (dirty_start < 0) dirty_start = x;
+	}
+	flush(end);
+	if (streaming) {
+		Update();
+		if (analysis && serial == analysis_serial) analysis->Presented(serial, first);
+	}
+}
+
+void AudioDisplay::RevealWhenReady(std::function<void()> callback) {
+	if (!analysis || !request.count || !provider || provider->GetNumSamples() == 0) {
+		callback();
+		return;
+	}
+	reveal = std::move(callback);
+	OnAnalysisReady(analysis_serial, request.first, std::min(request.count, AudioAnalysisBlock::width));
+}
+
 void AudioDisplay::OnLoadTimer(wxTimerEvent&)
 {
 	using namespace std::chrono;
@@ -869,6 +952,7 @@ void AudioDisplay::OnLoadTimer(wxTimerEvent&)
 	const auto decoded = provider->GetDecodedSamples();
 	const auto total = provider->GetNumSamples();
 	const int old_marker = scrollbar->GetLoadMarkerX(audio_load_progress);
+	if (analysis) analysis->UpdateDecoded(analysis->Epoch(), decoded);
 	if (decoded >= total) {
 		load_timer.Stop();
 		audio_load_progress = 0.0;
@@ -885,7 +969,7 @@ void AudioDisplay::OnLoadTimer(wxTimerEvent&)
 	}
 
 	// Both endpoints must use the current zoom and renderer, even after an offscreen update.
-	if (decoded > last_sample_decoded) {
+	if (!analysis && decoded > last_sample_decoded) {
 		auto const dirty = AudioDisplayInvalidationPlanner::LoadDirtyRect(
 			audio_renderer->GetRenderReadyColumns(last_sample_decoded), audio_renderer->GetRenderReadyColumns(decoded),
 			scroll_left, GetClientSize().GetWidth(), audio_top, audio_height);
@@ -956,6 +1040,7 @@ void AudioDisplay::OnPaint(wxPaintEvent&)
 		if (has_prefetch_range && prefetch_last > prefetch_first)
 			audio_renderer->Prefetch(prefetch_first + scroll_left, prefetch_last - prefetch_first);
 
+		if (audio_region_count) audio_renderer->ReleaseFirstBitmap();
 		trace.SetDetails(region_count, audio_region_count);
 	}
 
@@ -1700,6 +1785,7 @@ void AudioDisplay::OnSize(wxSizeEvent &)
 	audio_renderer->SetHeight(audio_height);
 
 	audio_top = timeline->GetHeight();
+	RequestAnalysis();
 	visible_marker_rects_precise = CaptureVisibleMarkerRects(visible_marker_rects);
 
 	Refresh();
@@ -1721,14 +1807,23 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 {
 	load_timer.Stop();
 	audio_load_progress = 0.0;
+	analysis_ready.reset();
+	if (analysis) analysis->Detach();
 	this->provider = provider;
-
+	analysis = provider ? context->GetCore().project->AudioAnalysis() : nullptr;
+	if (!provider) audio_renderer->SetAudioProvider(nullptr);
+	audio_renderer->SetAnalysisSession(analysis);
 	if (!audio_renderer_provider)
 		ReloadRenderingSettings();
 
 	audio_renderer->SetAudioProvider(provider);
-	audio_renderer->SetCacheMaxSize(OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt() * 1024 * 1024);
+	UpdateAnalysisBudget();
 
+	if (analysis) {
+		analysis_ready = std::make_shared<AudioAnalysisSession::Ready>([this](auto serial, int first, int count) {
+			OnAnalysisReady(serial, first, count);
+		});
+	}
 	timeline->ChangeAudio(GetDuration());
 
 	ms_per_pixel = 0;
@@ -1748,6 +1843,7 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 				OPT_SUB("Audio/Display/Waveform Style", &AudioDisplay::ReloadRenderingSettings, this),
 				OPT_SUB("Colour/Audio Display/Spectrum", &AudioDisplay::ReloadRenderingSettings, this),
 				OPT_SUB("Colour/Audio Display/Waveform", &AudioDisplay::ReloadRenderingSettings, this),
+				OPT_SUB("Audio/Renderer/Spectrum/Memory Max", &AudioDisplay::UpdateAnalysisBudget, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Quality", &AudioDisplay::ReloadSpectrumRenderingSettings, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Input Format", &AudioDisplay::ReloadSpectrumRenderingSettings, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Computation Mode", &AudioDisplay::ReloadSpectrumRenderingSettings, this),
@@ -1758,6 +1854,7 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 		}
 
 		last_sample_decoded = provider->GetDecodedSamples();
+		if (analysis) analysis->UpdateDecoded(analysis->Epoch(), last_sample_decoded);
 		audio_load_speed = 0;
 		audio_load_start_time = std::chrono::steady_clock::now();
 		if (last_sample_decoded < provider->GetNumSamples()) {
@@ -1767,6 +1864,7 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 	else
 	{
 		connections.clear();
+		if (reveal) std::exchange(reveal, {})();
 	}
 }
 

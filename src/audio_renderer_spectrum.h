@@ -139,6 +139,7 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 
 	/// Recreate the display source from the current provider and input format
 	void RecreateDisplaySource();
+	void PaintLevels(wxBitmap& bmp, AudioRenderingStyle style);
 
 	/// Recreate the primary and per-channel FFT caches
 	void RecreateCache();
@@ -170,6 +171,7 @@ public:
 	/// @param style Style to render audio in
 	void Render(wxBitmap &bmp, int start, AudioRenderingStyle style) override;
 	bool TryRender(wxBitmap &bmp, int start, AudioRenderingStyle style) override;
+	void RenderAnalysis(wxBitmap& bmp, AudioAnalysisBlock const& block, AudioRenderingStyle style) override;
 
 	/// @brief Render blank area
 	void RenderBlank(wxDC &dc, const wxRect &rect, AudioRenderingStyle style) override;

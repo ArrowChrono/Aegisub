@@ -33,6 +33,7 @@
 
 #include "audio_renderer.h"
 #include "audio_display_analysis.h"
+#include "audio_analysis_session.h"
 
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/log.h>
@@ -40,6 +41,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 #include <wx/dc.h>
 
 namespace {
@@ -119,7 +121,7 @@ void AudioRenderer::SetRenderer(AudioRendererBitmapProvider *const _renderer)
 
 		if (renderer)
 		{
-			renderer->SetProvider(provider);
+			renderer->SetProvider(provider, analysis != nullptr);
 			renderer->SetAmplitudeScale(amplitude_scale);
 			renderer->SetMillisecondsPerPixel(pixel_ms);
 		}
@@ -132,7 +134,7 @@ void AudioRenderer::SetAudioProvider(agi::AudioProvider *const _provider) {
 		Invalidate();
 
 		if (renderer)
-			renderer->SetProvider(provider);
+			renderer->SetProvider(provider, analysis != nullptr);
 
 		ResetBlockCount();
 	}
@@ -146,6 +148,35 @@ void AudioRenderer::SetCacheMaxSize(const size_t max_size)
 	cache_bitmap_maxsize = std::min<size_t>(max_size/8, 0x1000000);
 	// The renderer gets whatever is left.
 	cache_renderer_maxsize = max_size - 4*cache_bitmap_maxsize;
+	if (analysis)
+		analysis->SetBudget(cache_renderer_maxsize);
+}
+
+void AudioRenderer::SetAnalysisSession(AudioAnalysisSession *session) {
+	if (analysis == session) return;
+	analysis = session;
+	if (renderer) renderer->SetProvider(provider, analysis != nullptr);
+	Invalidate();
+	if (analysis) analysis->SetBudget(cache_renderer_maxsize);
+}
+
+void AudioRenderer::SetAnalysisViewport(int first, int count) {
+	pending_bitmaps.erase(pending_bitmaps.begin(), pending_bitmaps.lower_bound(first / cache_bitmap_width));
+	pending_bitmaps.erase(pending_bitmaps.upper_bound((first + count - 1) / cache_bitmap_width), pending_bitmaps.end());
+}
+
+bool AudioRenderer::PinFirstBitmap(int first) {
+	auto block = analysis->TryAcquire(first, cache_bitmap_width, false);
+	if (block.status != AudioAnalysisStatus::Ready)
+		return block.status == AudioAnalysisStatus::Failed;
+	pinned_first = first;
+	pinned = std::move(block);
+	return true;
+}
+
+void AudioRenderer::ReleaseFirstBitmap() {
+	pinned_first = -1;
+	pinned = {};
 }
 
 void AudioRenderer::ResetBlockCount()
@@ -167,13 +198,30 @@ wxBitmap const *AudioRenderer::GetCachedBitmap(const int i, const AudioRendering
 	assert(provider);
 	assert(renderer);
 
+	AudioAnalysisBlock block;
+	if (analysis && !bitmaps[style].Contains(i)) {
+		int const first = i * cache_bitmap_width;
+		block = first == pinned_first ? pinned : analysis->TryAcquire(first, cache_bitmap_width);
+		if (block.error) std::rethrow_exception(block.error);
+		if (block.status != AudioAnalysisStatus::Ready) {
+			pending_bitmaps.insert(i);
+			return nullptr;
+		}
+		pending_bitmaps.erase(i);
+	}
 	bool created = false;
 	auto& bmp = bitmaps[style].Get(i, &created);
 	if (created)
 	{
 		++bitmap_cache_misses;
 		try {
-			if (!renderer->TryRender(bmp, i * cache_bitmap_width, style)) {
+			if (!bmp.IsOk()) {
+				bitmaps[style].Discard(i);
+				return nullptr;
+			}
+			if (analysis)
+				renderer->RenderAnalysis(bmp, block, style);
+			else if (!renderer->TryRender(bmp, i * cache_bitmap_width, style)) {
 				bitmaps[style].Discard(i);
 				needs_prefetch = true;
 				return nullptr;
@@ -197,6 +245,8 @@ wxBitmap const *AudioRenderer::GetCachedBitmap(const int i, const AudioRendering
 int AudioRenderer::GetRenderReadyColumns(int64_t decoded_samples) const {
 	if (!provider || !renderer)
 		return 0;
+	// The session checks the exact column dependencies, including FFT lookahead.
+	if (analysis) decoded_samples = provider->GetNumSamples();
 	return GetAudioDisplayRenderLength(0, std::numeric_limits<int>::max(), provider->GetNumSamples(), decoded_samples,
 		provider->GetSampleRate(), pixel_ms, cache_bitmap_width, renderer->GetSampleLookahead(), renderer->GetSampleHop());
 }
@@ -244,7 +294,7 @@ void AudioRenderer::Render(wxDC &dc, wxPoint origin, const int start, const int 
 	if (needs_age)
 	{
 		bitmaps[style].Age(cache_bitmap_maxsize);
-		renderer->AgeCache(cache_renderer_maxsize);
+		if (!analysis) renderer->AgeCache(cache_renderer_maxsize);
 		needs_age = false;
 	}
 
@@ -252,7 +302,7 @@ void AudioRenderer::Render(wxDC &dc, wxPoint origin, const int start, const int 
 
 void AudioRenderer::Prefetch(int start, int length)
 {
-	if (!needs_prefetch || !provider || !renderer || start < 0 || length <= 0)
+	if (analysis || !needs_prefetch || !provider || !renderer || start < 0 || length <= 0)
 		return;
 	needs_prefetch = false;
 	// A partial paint still fills complete cache bitmaps. Start the margins
@@ -265,8 +315,24 @@ void AudioRenderer::Prefetch(int start, int length)
 
 bool AudioRenderer::GetCacheMetrics(AudioRendererCacheMetrics &metrics) const
 {
-	if (!renderer || !renderer->GetCacheMetrics(metrics))
-		return false;
+	if (!renderer) return false;
+	if (analysis) {
+		auto const s = analysis->Snapshot();
+		metrics.content_kind = renderer->GetSampleLookahead() ? AudioRendererContentKind::Spectrum : AudioRendererContentKind::Waveform;
+		metrics.generation = analysis->Epoch();
+		metrics.source_cache_hits = s.hits;
+		metrics.source_cache_misses = s.reads;
+		metrics.visible_builds = s.transforms - s.prefetch_transforms;
+		metrics.prefetch_builds = s.prefetch_transforms;
+		metrics.prefetch_requests = s.prefetch_requests;
+		metrics.prefetch_enabled = s.prefetch_enabled;
+		metrics.stale_drops = s.cancellations;
+		metrics.evictions = s.evictions;
+		metrics.cache_entries = s.entries;
+		metrics.cache_bytes = s.resident_bytes + s.index_bytes + s.scratch_bytes + s.borrowed_bytes + s.inflight_bytes;
+		metrics.cache_budget_bytes = s.effective_budget;
+	}
+	else if (!renderer->GetCacheMetrics(metrics)) return false;
 	metrics.bitmap_cache_hits = bitmap_cache_hits;
 	metrics.bitmap_cache_misses = bitmap_cache_misses;
 	return true;
@@ -277,14 +343,22 @@ void AudioRenderer::Invalidate()
 	for (auto& bmp : bitmaps) bmp.Age(0);
 	needs_age = false;
 	needs_prefetch = false;
+	pending_bitmaps.clear();
+	ReleaseFirstBitmap();
 	bitmap_cache_hits = 0;
 	bitmap_cache_misses = 0;
 }
 
-void AudioRendererBitmapProvider::SetProvider(agi::AudioProvider *const _provider)
+void AudioRendererBitmapProvider::RenderAnalysis(wxBitmap&, AudioAnalysisBlock const&, AudioRenderingStyle) {
+	throw std::logic_error("Renderer cannot consume analysis blocks");
+}
+
+void AudioRendererBitmapProvider::SetProvider(agi::AudioProvider *const _provider, bool shared)
 {
-	if (compare_and_set(provider, _provider))
-		OnSetProvider();
+	if (provider == _provider && shared_analysis == shared) return;
+	provider = _provider;
+	shared_analysis = shared;
+	OnSetProvider();
 }
 
 void AudioRendererBitmapProvider::SetMillisecondsPerPixel(const double new_pixel_ms)

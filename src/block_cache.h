@@ -157,6 +157,12 @@ public:
 		}
 	}
 
+	/// Inspect residency without creating a block or changing its age.
+	[[nodiscard]] bool Contains(size_t i) const {
+		auto const& mb = data.at(i >> MacroblockExponent);
+		return !mb.blocks.empty() && mb.blocks[i & macroblock_index_mask] != nullptr;
+	}
+
 	/// Discard a block whose producer could not finish filling it.
 	void Discard(size_t i) {
 		auto &mb = data.at(i >> MacroblockExponent);

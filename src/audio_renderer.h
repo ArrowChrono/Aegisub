@@ -31,10 +31,12 @@
 
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include <wx/gdicmn.h>
 
+#include "audio_analysis_session.h"
 #include "audio_rendering_style.h"
 #include "block_cache.h"
 
@@ -135,6 +137,11 @@ private:
 	/// Actual renderer for bitmaps
 	AudioRendererBitmapProvider *renderer = nullptr;
 
+	AudioAnalysisSession *analysis = nullptr;
+	std::set<int> pending_bitmaps;
+	int pinned_first = -1;
+	AudioAnalysisBlock pinned;
+
 	/// Audio provider to use as source
 	agi::AudioProvider *provider = nullptr;
 
@@ -226,6 +233,11 @@ public:
 	///
 	/// If a renderer is set, this will also set the audio provider for the renderer.
 	void SetAudioProvider(agi::AudioProvider *provider);
+	void SetAnalysisSession(AudioAnalysisSession *session);
+	void SetAnalysisViewport(int first, int count);
+	bool ConsumePending(int first) { return pending_bitmaps.erase(first / cache_bitmap_width) != 0; }
+	bool PinFirstBitmap(int first);
+	void ReleaseFirstBitmap();
 
 	/// @brief Render audio to a device context
 	/// @param dc       The device context to draw to
@@ -267,6 +279,7 @@ class AudioRendererBitmapProvider {
 protected:
 	/// Audio provider to use for rendering
 	agi::AudioProvider *provider;
+	bool shared_analysis = false;
 	/// Horizontal zoom in milliseconds per pixel
 	double pixel_ms;
 	/// Vertical zoom/amplitude scale factor
@@ -309,6 +322,9 @@ public:
 		return true;
 	}
 
+	/// Render an entire bitmap from pinned immutable session data on the UI thread.
+	virtual void RenderAnalysis(wxBitmap& bmp, AudioAnalysisBlock const& block, AudioRenderingStyle style);
+
 	/// @brief Blank audio rendering function
 	/// @param dc    The device context to render to
 	/// @param rect  The rectangle to fill with the image of blank audio
@@ -320,7 +336,7 @@ public:
 
 	/// @brief Change audio provider
 	/// @param provider Audio provider to change to
-	void SetProvider(agi::AudioProvider *provider);
+	void SetProvider(agi::AudioProvider *provider, bool shared = false);
 
 	/// @brief Change horizontal zoom
 	/// @param pixel_ms Milliseconds per pixel to zoom to
