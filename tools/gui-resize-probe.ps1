@@ -1,4 +1,19 @@
 #requires -Version 7.0
+
+<#
+.SYNOPSIS
+Run one Aegisub probe on an inactive Windows desktop, using an empty artifact directory.
+.DESCRIPTION
+Resize keeps the original resize scenarios. Down, Click, Type and TimeDrag run
+60 inputs by default. Bands uses six fixed blocks of ten invalidations. Pixels
+and VideoPixels compare each grid surface against a forced full repaint.
+MultiEdit checks a two-row edit, undo and redo against saved ASS data.
+Use -VerifyGridSurface for the same check on other inputs, including undo and
+redo after TimeDrag. Keep pixel checks separate from performance measurements.
+.EXAMPLE
+pwsh -File tools/gui-resize-probe.ps1 -Scenario Bands -Backend skia -TextCase Ass -Artifacts build-dir/perf/region
+python tools/summarize-grid-probe.py build-dir/perf/region --samples -o build-dir/perf/region/summary.json
+#>
 [CmdletBinding()]
 param(
     [string] $Executable = 'build-dir/RelWithDebInfo/Aegisub.exe',
@@ -7,7 +22,7 @@ param(
     [ValidateSet('Width', 'Height', 'Both')] [string] $Axis = 'Width',
     [ValidateSet('Short', 'Long', 'Ass')] [string] $TextCase = 'Short',
     [ValidateRange(800, 2400)] [int] $BaseWidth = 1280,
-    [ValidateRange(1, 1000)] [int] $RowCount = 100,
+    [ValidateRange(1, 10000)] [int] $RowCount = 100,
     [switch] $ScrollGridPage,
     [switch] $ShowOriginal,
     [switch] $PlainTextEditor,
@@ -26,10 +41,36 @@ param(
     [switch] $AssertContainerPaintPolicy,
     [switch] $AssertEditorPaintPolicy,
     [switch] $VerifyVideoRepaint,
-    [switch] $AssertNoRedundantVideoRender
+    [switch] $AssertNoRedundantVideoRender,
+    [ValidateSet('Resize', 'Down', 'Click', 'Type', 'MultiEdit', 'TimeDrag', 'Bands', 'Pixels', 'VideoPixels')] [string] $Scenario = 'Resize',
+    [ValidateSet('wx', 'skia')] [string] $Backend = 'wx',
+    [ValidateRange(650, 1800)] [int] $BaseHeight = 1000,
+    [ValidateRange(0, 2)] [int] $HideOverrides = 1,
+    [ValidateRange(1, 100)] [int] $ClickGap = 12,
+    [string] $Dictionary = 'en_US',
+    [string] $BuildConfig
 )
 
 $ErrorActionPreference = 'Stop'
+$gridProbe = $Scenario -ne 'Resize'
+if ($gridProbe) {
+    . (Join-Path $PSScriptRoot 'gui-grid-scenarios.ps1')
+    if ($WithoutTrace -or $PlainTextEditor -or $Mode -ne 'Empty' -or $DetachedVideo -or $ScrollGridPage -or $TextCase -eq 'Long') {
+        throw 'Grid scenarios select their own media and require traced STC with Short or Ass text.'
+    }
+    if ($AssertContainerPaintPolicy -or $AssertEditorPaintPolicy -or $VerifyLayoutTransition -or $VerifyVideoRepaint -or
+        $AssertNoRedundantVideoRender -or $DisableSystemCompositing -or $CaptureSurface) {
+        throw 'Resize-only checks require -Scenario Resize. For a grid comparison use -VerifyGridSurface.'
+    }
+    if (!$PSBoundParameters.ContainsKey('BaseWidth')) { $BaseWidth = 1500 }
+    if (!$PSBoundParameters.ContainsKey('RowCount')) { $RowCount = 2000 }
+    if (!$PSBoundParameters.ContainsKey('Steps')) { $Steps = 60 }
+    if ($RowCount -lt 3) { throw 'Grid scenarios need at least three rows.' }
+    if ($Scenario -eq 'Down' -and $RowCount -le $Steps) { throw 'Down requires more rows than steps.' }
+    if ($Scenario -eq 'TimeDrag') { $Mode = 'Waveform' }
+    if ($Scenario -eq 'VideoPixels') { $Mode = 'Video' }
+    if ($Scenario -in @('Pixels', 'VideoPixels')) { $VerifyGridSurface = $true }
+}
 if ($AssertNoRedundantVideoRender -and ($Mode -ne 'Video' -or $WithoutTrace)) {
     throw 'The redundant-render assertion requires Video mode with tracing.'
 }
@@ -86,7 +127,7 @@ public sealed class ResizeProbeDesktop : IDisposable {
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)]
-    struct ScrollInfo {
+    public struct ScrollInfo {
         public uint Size, Mask;
         public int Min, Max;
         public uint Page;
@@ -137,7 +178,21 @@ public sealed class ResizeProbeDesktop : IDisposable {
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)] static extern int InvalidateRect(IntPtr window, IntPtr rect, int erase);
     [DllImport("user32.dll", ExactSpelling = true)] static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll", ExactSpelling = true)] static extern int ReleaseDC(IntPtr window, IntPtr dc);
-    [DllImport("user32.dll", ExactSpelling = true)] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll", ExactSpelling = true)] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll", ExactSpelling = true)] public static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern uint MapVirtualKeyW(uint code, uint type);
+    [DllImport("kernel32.dll", ExactSpelling = true)] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)] static extern int AttachThreadInput(uint from, uint to, int attach);
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)] static extern int GetKeyboardState([Out] byte[] state);
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)] static extern int SetKeyboardState(byte[] state);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern IntPtr GetMenu(IntPtr window);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern IntPtr GetSubMenu(IntPtr menu, int position);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern uint GetMenuItemID(IntPtr menu, int position);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] static extern int GetMenuStringW(IntPtr menu, uint item, [Out] char[] text, int count, uint flags);
+    [DllImport("user32.dll", ExactSpelling = true)] static extern int InvalidateRgn(IntPtr window, IntPtr region, int erase);
+    [DllImport("gdi32.dll", ExactSpelling = true)] static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll", ExactSpelling = true)] static extern int CombineRgn(IntPtr result, IntPtr first, IntPtr second, int mode);
     [DllImport("gdi32.dll", ExactSpelling = true)] static extern IntPtr CreateCompatibleDC(IntPtr dc);
     [DllImport("gdi32.dll", ExactSpelling = true)] static extern int DeleteDC(IntPtr dc);
     [DllImport("gdi32.dll", ExactSpelling = true)] static extern int DeleteObject(IntPtr value);
@@ -252,22 +307,29 @@ public sealed class ResizeProbeDesktop : IDisposable {
     }
     int CaptureWindow(string path, IntPtr window) {
         int colors = 0;
+        OnDesktop(() => colors = CaptureOnDesktop(path, window));
+        return colors;
+    }
+    void OnDesktop(Action action) {
         Exception failure = null;
         var worker = new Thread(() => {
             try {
                 if (SetThreadDesktop(desktop) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "SetThreadDesktop failed");
-                colors = CaptureOnDesktop(path, window);
+                // The worker does not inherit the caller's DPI context. Both
+                // captures and mouse messages must use physical client pixels.
+                var previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
+                if (previousDpi == IntPtr.Zero) throw new InvalidOperationException("Cannot set private desktop DPI awareness");
+                try { action(); }
+                finally { SetThreadDpiAwarenessContext(previousDpi); }
             } catch (Exception error) { failure = error; }
         }) { IsBackground = true };
         worker.Start();
-        if (!worker.Join(5000)) throw new TimeoutException("Surface capture exceeded five seconds");
+        if (!worker.Join(5000)) throw new TimeoutException("Private desktop operation exceeded five seconds");
         if (failure != null) throw new InvalidOperationException(failure.Message, failure);
-        return colors;
     }
     int CaptureOnDesktop(string path, IntPtr window) {
         // Copy only this private-desktop window's existing surface. Printing a
         // window would repaint it and could conceal the stale pixels under test.
-        IntPtr previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
         IntPtr source = IntPtr.Zero, destination = IntPtr.Zero, bitmap = IntPtr.Zero, previousBitmap = IntPtr.Zero;
         try {
             Rect bounds;
@@ -307,7 +369,6 @@ public sealed class ResizeProbeDesktop : IDisposable {
             if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
             if (destination != IntPtr.Zero) DeleteDC(destination);
             if (source != IntPtr.Zero) ReleaseDC(window, source);
-            if (previousDpi != IntPtr.Zero) SetThreadDpiAwarenessContext(previousDpi);
         }
     }
     public long GridWindow() {
@@ -320,6 +381,116 @@ public sealed class ResizeProbeDesktop : IDisposable {
         return grids[0].Handle;
     }
     public int CaptureGrid(string path) { return CaptureWindow(path, new IntPtr(GridWindow())); }
+    public Rect Client(long window) {
+        if (GetClientRect(new IntPtr(window), out var bounds) == 0) throw new InvalidOperationException("GetClientRect failed");
+        return bounds;
+    }
+    public ScrollInfo Scroll(long scrollbar) {
+        var info = new ScrollInfo { Size = (uint)Marshal.SizeOf<ScrollInfo>(), Mask = 7 };
+        if (GetScrollInfo(new IntPtr(scrollbar), 2, ref info) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetScrollInfo failed");
+        return info;
+    }
+    // Timestamp the native dispatch itself, excluding PowerShell binding,
+    // region construction and the readiness check between measurements.
+    public long InputStart { get; private set; }
+    public long InputEnd { get; private set; }
+    public void BeginInput() { InputStart = InputEnd = 0; }
+    void MarkInput() { if (InputStart == 0) InputStart = ClockNs(); }
+    // Use a single update region, so the UI thread cannot paint between bands.
+    public void InvalidateBands(long grid, int width, int[] intervals) {
+        IntPtr region = CreateRectRgn(0, 0, 0, 0);
+        if (region == IntPtr.Zero) throw new InvalidOperationException("CreateRectRgn failed");
+        try {
+            for (int i = 0; i < intervals.Length; i += 2) {
+                var part = CreateRectRgn(0, intervals[i], width, intervals[i+1]);
+                if (part == IntPtr.Zero) throw new InvalidOperationException("CreateRectRgn failed");
+                try {
+                    if (CombineRgn(region, region, part, 2) == 0) throw new InvalidOperationException("CombineRgn failed");
+                } finally { DeleteObject(part); }
+            }
+            MarkInput();
+            if (InvalidateRgn(new IntPtr(grid), region, 0) == 0) throw new InvalidOperationException("InvalidateRgn failed");
+            InputEnd = ClockNs();
+        } finally { DeleteObject(region); }
+    }
+    public void WaitForPaint(long grid, long editor, int interval) {
+        var watch = Stopwatch.StartNew();
+        int quiet = 0;
+        while (quiet < 2) {
+            Thread.Sleep(quiet == 0 ? interval : 5);
+            Ping();
+            quiet = GetUpdateRect(new IntPtr(grid), out _, 0) == 0 && GetUpdateRect(new IntPtr(editor), out _, 0) == 0 ? quiet + 1 : 0;
+            if (watch.ElapsedMilliseconds > 5000) throw new TimeoutException("Grid/editor paint did not settle");
+        }
+    }
+    // Deliver only to windows enumerated under this private host. Do not
+    // inject global input, activate the desktop or replace the editor's text.
+    void Send(long window, uint message, uint data, int param) {
+        MarkInput();
+        if (SendMessageTimeoutW(new IntPtr(window), message, new UIntPtr(data), new IntPtr(param), 0x22, 5000, out _) == IntPtr.Zero)
+            throw new TimeoutException($"Window message 0x{message:x} failed ({Marshal.GetLastWin32Error()})");
+        InputEnd = ClockNs();
+    }
+    public void Key(long window, uint key) {
+        // wx translates queued key messages before dispatch. A sent WM_CHAR
+        // would bypass that path and cannot test normal text entry.
+        uint data = 1 | MapVirtualKeyW(key, 0) << 16;
+        if (key >= 0x21 && key <= 0x28) data |= 1 << 24;
+        MarkInput();
+        if (PostMessageW(new IntPtr(window), 0x100, new UIntPtr(key), new IntPtr(data)) == 0 ||
+            PostMessageW(new IntPtr(window), 0x101, new UIntPtr(key), new IntPtr(data | 0xc0000000)) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Key delivery failed");
+        InputEnd = ClockNs();
+    }
+    public void Mouse(long window, uint message, int x, int y, uint flags) {
+        var size = Client(window);
+        if (x < 0 || x >= size.Right || y < 0 || y >= size.Bottom) throw new ArgumentOutOfRangeException("Mouse outside client");
+        Send(window, message, flags, x | y << 16);
+    }
+    public void Click(long window, int x, int y, uint modifiers) {
+        Mouse(window, 0x201, x, y, 1 | modifiers);
+        Mouse(window, 0x202, x, y, modifiers);
+    }
+    public void AltClick(long grid, int x, int y) {
+        // WM_LBUTTONDOWN carries Ctrl and Shift, but wx reads Alt from its
+        // thread's keyboard state. Only join the private host's input queue.
+        OnDesktop(() => {
+            uint target = GetWindowThreadProcessId(new IntPtr(grid), out var owner);
+            if (target == 0 || owner != Process.Id) throw new InvalidOperationException("Grid owner changed");
+            uint current = GetCurrentThreadId();
+            if (AttachThreadInput(current, target, 1) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Private input attach failed");
+            try {
+                var state = new byte[256];
+                if (GetKeyboardState(state) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Read Alt state failed");
+                var alt = (byte[])state.Clone();
+                alt[0x12] = alt[0xa4] = 0x80;
+                if (SetKeyboardState(alt) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Set Alt failed");
+                try { Click(grid, x, y, 0); }
+                finally {
+                    if (SetKeyboardState(state) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Restore Alt failed");
+                }
+            } finally {
+                if (AttachThreadInput(current, target, 0) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Private input detach failed");
+            }
+        });
+    }
+    public void MenuCommand(string command) {
+        var bar = GetMenu(MainWindow);
+        for (int i = 0; i < GetMenuItemCount(bar); ++i) {
+            var menu = GetSubMenu(bar, i);
+            for (int item = 0; item < GetMenuItemCount(menu); ++item) {
+                var text = new char[256];
+                var label = new string(text, 0, GetMenuStringW(menu, (uint)item, text, text.Length, 0x400)).Split('\t')[0].Replace("&", "");
+                if (label != command && !((command == "Undo" || command == "Redo") &&
+                    (label.StartsWith(command + " ") || label == "Nothing to " + command.ToLowerInvariant()))) continue;
+                var id = GetMenuItemID(menu, item);
+                if (id == uint.MaxValue) throw new InvalidOperationException("No command ID for " + command);
+                Send(MainWindow.ToInt64(), 0x111, id, 0);
+                return;
+            }
+        }
+        throw new InvalidOperationException("Menu command not found: " + command);
+    }
     public int ScrollGridPageDown() {
         long grid = GridWindow();
         var scrollbars = Array.FindAll(Windows(), window => window.Parent == grid && window.Class == "ScrollBar");
@@ -329,8 +500,10 @@ public sealed class ResizeProbeDesktop : IDisposable {
         if (GetScrollInfo(scrollbar, 2, ref info) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetScrollInfo failed");
         int before = info.Position;
         UIntPtr result;
+        MarkInput();
         if (SendMessageTimeoutW(new IntPtr(grid), 0x115, new UIntPtr(3), scrollbar, 0x22, 2000, out result) == IntPtr.Zero)
             throw new TimeoutException("Grid page scroll exceeded two seconds");
+        InputEnd = ClockNs();
         if (GetScrollInfo(scrollbar, 2, ref info) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetScrollInfo failed");
         if (info.Position <= before) throw new InvalidOperationException("The grid did not scroll down");
         return info.Position;
@@ -433,6 +606,19 @@ $config = @{
     Video = @{ 'Open Audio' = $false; 'Default Zoom' = 7; 'Scale with DPI' = $false; Renderer = @{ Backend = 'opengl' } }
 }
 if ($DetachedVideo) { $config.Video.Detached = @{ Enabled = $true } }
+$config.Subtitle.Grid.Skia.Enabled = $Backend -eq 'skia'
+if ($gridProbe) {
+    $config.App.Language = 'en_US'
+    $config.Subtitle.Grid['Hide Overrides'] = $HideOverrides
+    $config.Subtitle.Grid['Font Face'] = 'Tahoma'
+    $config.Subtitle.Grid['Font Size'] = 8
+    $config.Subtitle['Edit Box'] = @{ 'Font Face' = ''; 'Font Size' = 10 }
+    $config.Tool = @{ 'Spell Checker' = @{ Language = $Dictionary } }
+    $config.Audio.Auto = @{ Commit = $true; Scroll = $false }
+    $config.Audio.Snap = @{ Enable = $false }
+    $config.Audio.Zoom = @{ Horizontal = 0 }
+    $config.Video['Subtitle Sync'] = $false
+}
 $config | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $profile 'user/config.json') -Encoding utf8NoBOM
 $fixture = @'
 [Script Info]
@@ -452,12 +638,19 @@ Style: Default,Arial,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 '@
 $fixturePath = Join-Path $outputPath 'fixture.ass'
-$lines = @(1..$RowCount | ForEach-Object { "Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,Resize row $_" })
-if ($TextCase -ne 'Short') {
-    $text = if ($TextCase -eq 'Long') { 'A longer subtitle with repeated words for wrapping, punctuation, and selection. ' * 96 } else { '{\bord2\c&H44CCFF&}Tagged subtitle {\b1}bold{\b0}\N' * 96 }
-    $lines[0] = 'Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,' + $text
+if ($gridProbe) {
+    New-GridFixture $fixturePath $fixture
+    if ($Scenario -in @('Type', 'MultiEdit', 'TimeDrag', 'Pixels')) {
+        Copy-Item -LiteralPath $fixturePath -Destination (Join-Path $outputPath 'input.ass')
+    }
+} else {
+    $lines = @(1..$RowCount | ForEach-Object { "Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,Resize row $_" })
+    if ($TextCase -ne 'Short') {
+        $text = if ($TextCase -eq 'Long') { 'A longer subtitle with repeated words for wrapping, punctuation, and selection. ' * 96 } else { '{\bord2\c&H44CCFF&}Tagged subtitle {\b1}bold{\b0}\N' * 96 }
+        $lines[0] = 'Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,' + $text
+    }
+    [IO.File]::WriteAllText($fixturePath, $fixture + "`n" + ($lines -join "`n") + "`n")
 }
-[IO.File]::WriteAllText($fixturePath, $fixture + "`n" + ($lines -join "`n") + "`n")
 $arguments = [Collections.Generic.List[string]]::new()
 $arguments.AddRange([string[]]@('--gui-test', 'host', '--profile-dir', $profile, '--artifacts', $hostOutput, '--open', $fixturePath))
 if ($Mode -eq 'Video') {
@@ -488,7 +681,7 @@ $result = [ordered]@{
 }
 $stepResults = [Collections.Generic.List[object]]::new()
 try {
-    $env:AEGISUB_PERF_TRACE = if ($WithoutTrace) { '' } else { 'video,audio,log' }
+    $env:AEGISUB_PERF_TRACE = if ($WithoutTrace) { '' } elseif ($gridProbe) { 'video,log' } else { 'video,audio,log' }
     $env:AEGISUB_ENABLE_VIDEO_SCENE_CACHE = if ($DisableSceneCache) { '0' } else { '1' }
     $env:AEGISUB_ENABLE_SKIA_AUDIO_DISPLAY = '0'
     $env:wx_msw_window_no_composited = if ($DisableCompositingAtCreation) { '1' } else { '0' }
@@ -498,6 +691,16 @@ try {
         if ($session.Process.HasExited) { throw 'Aegisub exited before becoming ready.' }
         if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw 'Startup timed out.' }
         Start-Sleep -Milliseconds 100
+    }
+    if ($gridProbe) {
+        $previousDpi = [ResizeProbeDesktop]::SetThreadDpiAwarenessContext([IntPtr](-4))
+        if (!$previousDpi) { throw 'Could not enable physical coordinates for the probe.' }
+        try { Invoke-GridScenario } finally { $null = [ResizeProbeDesktop]::SetThreadDpiAwarenessContext($previousDpi) }
+        $session.Close()
+        if ($result.verification_error) { throw $result.verification_error }
+        $result.status = 'passed'
+        $result | ConvertTo-Json -Depth 8
+        return
     }
     if ($DetachedVideo) { $session.SelectDetachedVideo() }
     $session.Resize($BaseWidth, 900)
@@ -696,5 +899,6 @@ try {
     if ($session) { $session.Dispose() }
     foreach ($name in $environmentNames) { [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name]) }
     $result | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outputPath 'result.json') -Encoding utf8NoBOM
-    if ($Diagnostics) { $stepResults | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outputPath 'steps.json') -Encoding utf8NoBOM }
+    if ($gridProbe) { ConvertTo-Json -InputObject $stepResults -Depth 8 | Set-Content -LiteralPath (Join-Path $outputPath 'steps.json') -Encoding utf8NoBOM }
+    elseif ($Diagnostics) { $stepResults | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $outputPath 'steps.json') -Encoding utf8NoBOM }
 }

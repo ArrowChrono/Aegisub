@@ -566,20 +566,22 @@ WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam,
 	perf_trace::VideoUiDurationScope trace("subs_edit_stc.paint");
 	auto const timing = pending_paint_timing;
 	pending_paint_timing.pending = false;
-	auto const paint_started_ns = timing.pending ? PaintTimingNowNs() : 0;
+	bool const log_paint = timing.pending || perf_trace::IsCategoryEnabled(perf_trace::Category::Log);
+	auto const paint_started_ns = log_paint ? PaintTimingNowNs() : 0;
 	auto const result = wxStyledTextCtrl::MSWWindowProc(message, wParam, lParam);
-	if (!timing.pending)
+	if (!log_paint)
 		return result;
 
 	auto const paint_finished_ns = PaintTimingNowNs();
 	auto const technology = GetTechnology();
 	LOG_I("subtitle/editbox/stc_paint_timing")
 		<< "update_id=" << timing.update_id
-		<< " phase=first_paint_complete"
-		<< " text_bytes=" << timing.text_bytes
+		<< (timing.pending ? " phase=first_paint_complete" : " phase=paint")
+		<< " text_bytes=" << GetTextLength()
+		<< " spell_ready=" << (spellchecker && spellchecker->GetState() == agi::SpellChecker::State::Ready ? 1 : 0)
 		<< " technology=" << (technology == wxSTC_TECHNOLOGY_DIRECTWRITE ? "directwrite" : "default")
 		<< " technology_code=" << technology
-		<< " paint_queue_wait_ms=" << PaintTimingDurationMs(timing.requested_ns, paint_started_ns)
+		<< " paint_queue_wait_ms=" << (timing.pending ? PaintTimingDurationMs(timing.requested_ns, paint_started_ns) : 0.0)
 		<< " paint_ms=" << PaintTimingDurationMs(paint_started_ns, paint_finished_ns);
 	return result;
 }

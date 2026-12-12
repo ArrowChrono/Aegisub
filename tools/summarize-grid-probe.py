@@ -1,0 +1,284 @@
+"""Pair isolated-desktop input windows with Aegisub's trace.ndjson.
+
+    pwsh -File tools/gui-resize-probe.ps1 -Scenario Down -Backend wx -TextCase Short -Artifacts build-dir/perf/before
+    python tools/summarize-grid-probe.py build-dir/perf/before --samples
+
+Pass additional directories in execution order for interleaved comparisons.
+Each run is reported separately, without mixing builds, backends or inputs.
+"""
+
+import argparse
+from bisect import bisect_left
+from collections import Counter, defaultdict
+import json
+from math import ceil
+from pathlib import Path
+import sys
+
+
+HOST = 'subtitle/grid/host_frame'
+SKIA = 'subtitle/grid/skia_frame'
+STC = 'subtitle/editbox/stc_paint_timing'
+SYNC = {'down': 'grid_select.key.total', 'click': 'grid_select.mouse.total',
+        'char': 'subs_edit_box.change', 'type-burst': 'subs_edit_box.change', 'rapid': 'grid_select.key.total'}
+EDITOR_ACTIONS = set(SYNC)
+SKIA_TIMINGS = ('text_layout_ms', 'text_raster_ms', 'geometry_raster_ms', 'present_ms')
+
+
+def distribution(values):
+    """Nearest-rank percentiles, matching the resize probe. Keep missing data null."""
+    values = sorted(v for v in values if v is not None)
+    return {'n': len(values), **{f'p{q}': values[ceil(q * len(values) / 100) - 1] if values else None
+                                for q in (50, 95)}}
+
+
+def fields(event):
+    return dict(pair.split('=', 1) for pair in event['payload']['message'].split() if '=' in pair)
+
+
+def read_trace(directory):
+    paths = list((directory / 'profile/user/perf-sessions').glob('*/trace.ndjson'))
+    if len(paths) != 1:
+        raise ValueError(f'{directory}: expected one performance trace, found {len(paths)}')
+    with paths[0].open(encoding='utf-8-sig') as log:
+        events = sorted((json.loads(line) for line in log), key=lambda e: e['t_monotonic_ns'])
+    # Renderer counters are cumulative. Include warm-up and reference paints in
+    # the sequence, even though they are excluded from the measured windows.
+    previous = None
+    skia = None
+    for e in events:
+        if e['name'] == SKIA:
+            skia = fields(e)
+            current = (int(skia['layout_hits']), int(skia['layout_misses']))
+            if previous and all(a >= b for a, b in zip(current, previous)):
+                skia['queries'] = sum(current) - sum(previous)
+            previous = current
+        if e['name'] == HOST:
+            data = fields(e)
+            frame = {'backend': data['backend'], 'host_ms': float(data['total_ms'])}
+            for name in ('active_row', 'line_height', 'y_pos', 'text_rows', 'projected_rows', 'pixels', 'wx_measures'):
+                if name in data:
+                    frame[name] = int(data[name])
+            if 'rects' in data:
+                frame['rects'] = data['rects']
+            if data['backend'] == 'skia' and skia is not None:
+                frame.update(layout_queries=skia.get('queries'), skia_pixels=int(skia['dirty_pixels']),
+                             skia_rectangles=int(skia['dirty_rectangles']))
+                for name in SKIA_TIMINGS:
+                    if name in skia:
+                        frame[name] = float(skia[name])
+            elif data['backend'] == 'wx':
+                frame['layout_queries'] = frame.get('wx_measures')
+            e['frame'] = frame
+            skia = None
+    return events
+
+
+def pair(step, events, reference, requested):
+    start = step['start_ns']
+    action = step['action']
+    inputs = step.get('inputs', 1)
+    phases = defaultdict(list)
+    for e in events:
+        if e['name'] == 'video_ui_duration':
+            phases[e['payload']['phase']].append(e)
+    sync = phases.get(SYNC.get(action), [])
+    # Use the actual completion timestamps. A WM_PAINT unrelated to this key
+    # (e.g. a blinking caret before the synchronous handler) is not its frame.
+    cutoff = sync[0]['t_monotonic_ns'] if sync else start
+    grids = [e for e in events if e['name'] == HOST and e['t_monotonic_ns'] >= cutoff]
+    editors = [e for e in phases.get('subs_edit_stc.paint', []) if e['t_monotonic_ns'] >= cutoff]
+    first = grids[0]['frame'] if grids else {}
+    requested = requested.lower()
+    group = action
+    if action == 'down':
+        group += '/stationary' if step['y_before'] == step['y_after'] else '/scrolling'
+    if first and first['backend'] != requested:
+        group += '/fallback-' + first['backend']
+    sample = dict(step, group=group, inputs=inputs, grid_frames=len(grids),
+                  editor_frames=len(editors), column_widths=len(phases.get('subtitle_grid.column_widths', [])),
+                  fallback_frames=sum(e['frame']['backend'] != requested for e in grids))
+    sample['frames'] = [dict(e['frame'], complete_ns=e['t_monotonic_ns']) for e in grids]
+    sample['metrics'] = metrics = dict(first)
+    for suffix, key in (('write', 'style_write_calls'), ('spelling', 'spelling_indicator_calls')):
+        records = phases.get('grid_select.editbox.stc.style.' + suffix, [])
+        if records and all('detail_b' in e['payload'] for e in records):
+            metrics[key] = sum(e['payload']['detail_b'] for e in records)
+    if action in SYNC:
+        sample['sync_events'] = len(sync)
+    if sync:
+        metrics['sync_ms'] = sync[0]['payload']['duration_ms']
+        metrics['input_to_sync_ms'] = (cutoff - start) / 1e6
+    if action == 'time-drag':
+        metrics['message_roundtrip_ms'] = (step['return_ns'] - start) / 1e6
+    if grids:
+        metrics['input_to_grid_ms'] = (grids[0]['t_monotonic_ns'] - start) / 1e6
+    if editors and action in EDITOR_ACTIONS:
+        end = editors[0]['t_monotonic_ns']
+        metrics['input_to_editor_ms'] = (end - start) / 1e6
+        metrics['editor_paint_ms'] = editors[0]['payload']['duration_ms']
+        # stc_paint_timing is emitted inside subs_edit_stc.paint. It is the
+        # same paint, not a second frame. Older builds omit it for typing.
+        natural = next((fields(e) for e in events if e['name'] == STC and cutoff <= e['t_monotonic_ns'] <= end), None)
+        if natural:
+            sample['editor'] = natural
+            metrics['stc_native_paint_ms'] = float(natural['paint_ms'])
+            metrics['text_bytes'] = int(natural['text_bytes'])
+        if grids:
+            metrics['input_to_both_ms'] = max(metrics['input_to_grid_ms'], metrics['input_to_editor_ms'])
+    if phases.get('grid_select.editbox'):
+        metrics['editbox_ms'] = phases['grid_select.editbox'][0]['payload']['duration_ms']
+    sample['phases'] = {p: [e['payload']['duration_ms'] for e in records] for p, records in phases.items()
+                        if p.startswith(('grid_select.editbox.stc.style', 'grid_select.editbox.stc.freeze',
+                                         'grid_select.editbox.stc.thaw', 'grid_select.editbox.time'))}
+    if 'expected_row' in step and 'active_row' in first:
+        sample['row_match'] = first['active_row'] == step['expected_row']
+    if 'expected_selection' in step:
+        # The mouse scope records the size requested by PlanMouseSelection.
+        # Alt changes only the active row, so its plan has zero selected rows.
+        sample['selection_sizes'] = [e['payload'].get('detail_a') for e in phases['grid_select.mouse.total']]
+        sample['selection_match'] = sample['selection_sizes'] == [step['expected_selection']]
+    if 'requested_pixels' in step:
+        # Windows may clip the child scrollbar out of a full-width request.
+        sample['actual_rects'] = first.get('rects')
+    if 'surface' in step:
+        full = [e['frame'] for e in reference if e['name'] == HOST]
+        sample['reference'] = full
+        sample['reference_backend_match'] = bool(grids and full and grids[-1]['frame']['backend'] == full[-1]['backend'])
+    if action.startswith('video-'):
+        sample['delivered'] = [e['payload']['frame'] for e in events if e['name'] == 'video_frame_delivered']
+    return sample
+
+
+def summarize_group(rows):
+    action = rows[0]['action']
+    # No artificial zero latency for a missing frame. A burst of four inputs
+    # and one paint is a coalesced batch, not four independent latency samples.
+    summary = {'windows': len(rows), 'inputs': sum(s['inputs'] for s in rows),
+               'actual_backends': dict(Counter(f['backend'] for s in rows for f in s['frames'])),
+               'fallback_frames': sum(s['fallback_frames'] for s in rows),
+               'column_widths': sum(s['column_widths'] for s in rows),
+               'wrong_row': sum(s.get('row_match') is False for s in rows)}
+    if 'expected_selection' in rows[0]:
+        summary['wrong_selection'] = sum(not s['selection_match'] for s in rows)
+    if action in SYNC:
+        summary['missing_sync'] = sum(s['sync_events'] == 0 for s in rows)
+        summary['multiple_sync'] = sum(s['sync_events'] > 1 for s in rows)
+    for kind in ('grid', 'editor') if action in EDITOR_ACTIONS else ('grid',):
+        key = kind + '_frames'
+        summary[kind] = {'missing': sum(s[key] == 0 for s in rows),
+                         'coalesced': sum(0 < s[key] < s['inputs'] for s in rows),
+                         'extra': sum(max(0, s[key] - s['inputs']) for s in rows)}
+    keys = ['host_ms', 'input_to_grid_ms', 'layout_queries', 'projected_rows', 'text_rows', 'pixels']
+    if action in SYNC:
+        keys += ['sync_ms', 'input_to_sync_ms']
+    if action in EDITOR_ACTIONS:
+        keys += ['input_to_editor_ms', 'input_to_both_ms', 'editor_paint_ms', 'editbox_ms']
+    for name in ('message_roundtrip_ms', 'skia_pixels', 'skia_rectangles', 'wx_measures', 'stc_native_paint_ms',
+                 'text_bytes', 'style_write_calls', 'spelling_indicator_calls', *SKIA_TIMINGS):
+        if any(name in s['metrics'] for s in rows):
+            keys.append(name)
+    summary['metrics'] = {name: distribution(s['metrics'].get(name) for s in rows) for name in keys}
+    phases = sorted({phase for s in rows for phase in s['phases']})
+    if phases:
+        summary['phases_ms'] = {p: distribution(t for s in rows for t in s['phases'].get(p, [])) for p in phases}
+    ready = Counter(s['editor']['spell_ready'] for s in rows if 'spell_ready' in s.get('editor', {}))
+    if ready:
+        summary['first_paint_spell_ready'] = dict(ready)
+    if 'requested_rects' in rows[0]:
+        summary['requested_rects'] = rows[0]['requested_rects']
+        summary['requested_pixels'] = rows[0]['requested_pixels']
+        summary['actual_rects'] = dict(Counter(s['actual_rects'] for s in rows if s['actual_rects'] is not None))
+    if action == 'video-seek':
+        summary['delivered'] = [s['delivered'] for s in rows]
+    return summary
+
+
+def summarize(directory, include_samples):
+    result = json.loads((directory / 'result.json').read_text(encoding='utf-8-sig'))
+    steps = json.loads((directory / 'steps.json').read_text(encoding='utf-8-sig'))
+    if not result.get('scenario') or not steps or len(steps) != result['steps']:
+        raise ValueError(f'{directory}: missing or incomplete grid scenario; inspect result.json')
+    events = read_trace(directory)
+    times = [e['t_monotonic_ns'] for e in events]
+
+    def window(start, end):
+        return events[bisect_left(times, start):bisect_left(times, end)]
+
+    samples = []
+    groups = defaultdict(list)
+    last = 0
+    for step in steps:
+        start, end = step['start_ns'], step['end_ns']
+        if not last <= start < end:
+            raise ValueError(f"{directory}: overlapping or reversed step {step['step']}")
+        surface = step.get('surface')
+        reference = window(surface['full_start_ns'], surface['full_end_ns']) if surface else []
+        last = surface['full_end_ns'] if surface else end
+        sample = pair(step, window(start, end), reference, result['backend_requested'])
+        groups[sample['group']].append(sample)
+        samples.append(sample)
+    if not any(e['name'] == HOST for e in events):
+        raise ValueError(f'{directory}: no grid frame logs in this trace')
+    run = {'directory': str(directory), 'probe_status': result['status'],
+           'environment': {k: result[k] for k in ('checkout', 'executable', 'executable_version', 'executable_sha256',
+                                                 'trace_categories', 'dpi', 'window', 'grid', 'dictionary_requested')},
+           'input': {k: result[k] for k in ('scenario', 'backend_requested', 'text_case', 'fixture_sha256', 'row_count',
+                                           'steps', 'interval_ms')},
+           'groups': {key: summarize_group(rows) for key, rows in groups.items()}}
+    if result.get('error'):
+        run['probe_error'] = result['error']
+    if result['scenario'].lower() == 'click':
+        run['input']['click_gap'] = steps[0]['expected_row']
+    if result['scenario'].lower() == 'type':
+        run['input']['keys'] = ''.join(s['char'] for s in steps)
+    # Preserve incomplete windows in the report. A trace with only startup
+    # paints must never look like an accepted measurement.
+    errors = run['validation_errors'] = []
+    if not any(s['grid_frames'] for s in samples):
+        errors.append('No grid paints in any input window')
+    for s in samples:
+        if s.get('row_match') is False:
+            errors.append(f"Step {s['step']} {s['action']}: expected active row {s['expected_row']}, got {s['metrics']['active_row']}")
+        if s.get('selection_match') is False:
+            errors.append(f"Step {s['step']} {s['action']}: expected selection size {s['expected_selection']}, got {s['selection_sizes']}")
+        if s['action'] == 'video-seek' and not s['delivered']:
+            errors.append(f"No video frame delivered for step {s['step']}")
+    env = run['environment']
+    env['build_config'] = result.get('build_config')
+    env['build_config_source'] = result.get('build_config_source')
+    env['renderer'] = [e['payload']['message'] for e in events if e['name'] == 'subtitle/grid/renderer']
+    env['editor_technology'] = [fields(e) for e in events if e['name'] == 'subtitle/editbox/stc_technology']
+    env['dictionary_log'] = [e['payload']['message'] for e in events if e['name'] == 'dictionary/load']
+    env['spell_ready'] = sorted({int(data['spell_ready']) for e in events if e['name'] == STC
+                                 for data in [fields(e)] if 'spell_ready' in data}) or None
+    checks = [s for s in samples if 'surface' in s]
+    if checks:
+        run['pixels'] = {'checks': len(checks), 'different_pixels': sum(s['surface']['different_pixels'] for s in checks),
+                         'mismatches': [s['surface']['label'] for s in checks if s['surface']['different_pixels']],
+                         'unchanged': [s['surface']['label'] for s in checks if s['surface'].get('changed_pixels') == 0],
+                         'unconfirmed_backend': [s['surface']['label'] for s in checks if not s['reference_backend_match']]}
+        if run['pixels']['unconfirmed_backend']:
+            errors.append('Unconfirmed same-backend comparison: ' + ', '.join(run['pixels']['unconfirmed_backend']))
+    if include_samples:
+        run['samples'] = samples
+    return run
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('directories', type=Path, nargs='+')
+    parser.add_argument('--samples', action='store_true', help='Include input windows and matched frame details')
+    parser.add_argument('-o', '--output', type=Path, help='Write JSON to this file instead of stdout')
+    args = parser.parse_args()
+    runs = [summarize(path, args.samples) for path in args.directories]
+    text = json.dumps({'percentiles': 'nearest-rank', 'runs': runs}, indent=2, allow_nan=False) + '\n'
+    if args.output:
+        args.output.write_text(text, encoding='utf-8')
+    else:
+        sys.stdout.write(text)
+    return int(any(r['probe_status'] != 'passed' or r['validation_errors'] for r in runs))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

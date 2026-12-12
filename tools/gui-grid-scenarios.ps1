@@ -1,0 +1,306 @@
+# Loaded by gui-resize-probe.ps1. Keep all actions inside its private host and
+# use its stopwatch (the same Windows QPC epoch as trace.ndjson).
+function New-GridFixture($path, $header) {
+    # Match the historical paired grid benchmark. Keep the matching 640x360
+    # header for the one-second video fixture to avoid a resolution prompt.
+    if ($Scenario -ne 'VideoPixels') {
+        $header = @'
+[Script Info]
+Title: Subtitle grid paired performance fixture
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+'@
+    }
+    $writer = [IO.StreamWriter]::new($path)
+    try {
+        $writer.WriteLine($header)
+        for ($row = 0; $row -lt $RowCount; ++$row) {
+            $start = $row * 2000
+            $end = $start + 1700
+            $kind = 'Dialogue'
+            $prefix = ''
+            if ($Scenario -eq 'Pixels') {
+                if ($row -lt 4) {
+                    $start = @(0, 2000, 5000, 7000)[$row]
+                    $end = @(3000, 4000, 8000, 9000)[$row]
+                }
+                if ($row -eq 5) { $kind = 'Comment' }
+                if ($row -eq 7) { $prefix = '{=0}' }
+                if ($row -eq 10) { $prefix = '{=1}' }
+            } elseif ($Scenario -eq 'VideoPixels' -and $row -lt 2) {
+                # The Y4M fixture is one second long. Seek across a row boundary.
+                $start = $row * 500
+                $end = $start + 500
+            }
+            $from = [TimeSpan]::FromMilliseconds($start).ToString('h\:mm\:ss\.ff')
+            $to = [TimeSpan]::FromMilliseconds($end).ToString('h\:mm\:ss\.ff')
+            $text = if ($TextCase -eq 'Ass') { "{\bord2\c&H44CCFF&}字幕行 $row {\b1}bold{\b0}\N" * 64 } else { "字幕行 $row 中文测试 with Latin and مرحبا" }
+            $writer.WriteLine("${kind}: 0,$from,$to,Default,,0,0,0,,$prefix$text")
+        }
+        if ($Scenario -eq 'Pixels') {
+            $writer.WriteLine("[Aegisub Extradata]`nData: 0,_aegi_folddata,e0;1;101`nData: 1,_aegi_folddata,e1;1;101")
+        }
+    } finally { $writer.Dispose() }
+}
+
+function Get-ProbeControl($controls, $name) {
+    if ($controls.Count -ne 1) { throw "Expected exactly one visible $name, found $($controls.Count)." }
+    return $controls[0]
+}
+
+function Test-GridSurface($label) {
+    $before = Join-Path $outputPath "$label-before.bmp"
+    $after = Join-Path $outputPath "$label-full.bmp"
+    $colors = $session.CaptureGrid($before)
+    if ($colors -le 16) { throw "Blank or unavailable grid surface at $label." }
+    $changed = [ResizeProbeDesktop]::CompareSurfaces($previousSurface.path, $before)
+    $start = [ResizeProbeDesktop]::ClockNs()
+    $session.InvalidateGrid()
+    $session.WaitForPaint($grid, $editor, 50)
+    $end = [ResizeProbeDesktop]::ClockNs()
+    if ($session.CaptureGrid($after) -le 16) { throw "Blank full repaint at $label." }
+    $different = [ResizeProbeDesktop]::CompareSurfaces($before, $after)
+    $previousSurface.path = $after
+    return [ordered]@{ label = $label; different_pixels = $different; changed_pixels = $changed; unique_colors = $colors; full_start_ns = $start; full_end_ns = $end }
+}
+
+function Measure-GridAction($action, [scriptblock] $send, [hashtable] $details = @{}) {
+    if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw "Grid scenario timed out at $action." }
+    $step = [ordered]@{ step = $stepResults.Count; action = $action; y_before = $session.Scroll($scrollbar).Position }
+    foreach ($name in $details.Keys) { $step[$name] = $details[$name] }
+    $session.BeginInput()
+    & $send
+    $step.start_ns = $session.InputStart
+    $step.return_ns = $session.InputEnd
+    if (!$step.start_ns -or !$step.return_ns) { throw "No native input dispatched at $action." }
+    $session.WaitForPaint($grid, $editor, $IntervalMs)
+    $step.end_ns = [ResizeProbeDesktop]::ClockNs()
+    $step.y_after = $session.Scroll($scrollbar).Position
+    $stepResults.Add($step)
+    if ($VerifyGridSurface) {
+        $step.surface = Test-GridSurface ('{0:D3}-{1}' -f $step.step, $action)
+    }
+}
+
+function Invoke-GridBands {
+    if ($height -lt 504) { throw 'Bands needs a grid at least 504 physical pixels high. Increase -BaseHeight.' }
+    $bands = @{ full = @(0, $height); contiguous = @(80, 128); sparse = @(80, 104, 480, 504) }
+    foreach ($band in 'full', 'contiguous', 'sparse') {
+        $session.InvalidateBands($grid, $width, $bands[$band])
+        $session.WaitForPaint($grid, $editor, $IntervalMs)
+    }
+    $block = 0
+    foreach ($band in 'full', 'contiguous', 'sparse', 'sparse', 'contiguous', 'full') {
+        $pairs = $bands[$band]
+        $pixels = 0
+        $rects = for ($i = 0; $i -lt $pairs.Count; $i += 2) {
+            $h = $pairs[$i+1] - $pairs[$i]
+            $pixels += $width * $h
+            "0,$($pairs[$i]),$width,$h"
+        }
+        ++$block
+        for ($sample = 0; $sample -lt 10; ++$sample) {
+            Measure-GridAction $band { $session.InvalidateBands($grid, $width, $pairs) } @{
+                block = $block; requested_rects = $rects -join ';'; requested_pixels = $pixels
+            }
+        }
+    }
+}
+
+function Invoke-GridPixels {
+    if ($RowCount -lt 16 -or $height -lt 12 * $lineHeight) { throw 'Pixels needs 16 rows and room to show 11.' }
+    $x = [int]($contentWidth / 2)
+    Measure-GridAction 'conflict' { $session.Click($grid, $x, (3.5 * $lineHeight), 0) } @{ expected_row = 2 }
+    Measure-GridAction 'comment' { $session.Click($grid, $x, (6.5 * $lineHeight), 0) } @{ expected_row = 5 }
+    $y = [int](2.5 * $lineHeight)
+    Measure-GridAction 'alt-click' { $session.AltClick($grid, $x, $y) } @{ x = $x; y = $y; expected_row = 1; expected_selection = 0 }
+    $y = [int](4.5 * $lineHeight)
+    Measure-GridAction 'ctrl-click' { $session.Click($grid, $x, $y, 8) } @{ x = $x; y = $y; expected_row = 3; expected_selection = 2 }
+    $y = [int](7.5 * $lineHeight)
+    Measure-GridAction 'shift-click' { $session.Click($grid, $x, $y, 4) } @{ x = $x; y = $y; expected_row = 6; expected_selection = 4 }
+    Measure-GridAction 'drag-preview' {
+        $session.Mouse($grid, 0x201, $x, (2.5 * $lineHeight), 1)
+        $session.Mouse($grid, 0x200, $x, (7.5 * $lineHeight), 1)
+    }
+    Measure-GridAction 'drag-reverse' { $session.Mouse($grid, 0x200, $x, (4.5 * $lineHeight), 1) }
+    Measure-GridAction 'drag-release' { $session.Mouse($grid, 0x202, $x, (4.5 * $lineHeight), 0) }
+    Measure-GridAction 'fold-start' { $session.Click($grid, $x, (8.5 * $lineHeight), 0) } @{ expected_row = 7 }
+    Measure-GridAction 'skip-fold' { $session.Key($grid, 0x28) } @{ expected_row = 11 }
+    Measure-GridAction 'expand' { $session.Click($grid, 4, (8.5 * $lineHeight), 0) }
+    Measure-GridAction 'collapse' { $session.Click($grid, 4, (8.5 * $lineHeight), 0) }
+    Measure-GridAction 'rapid' { 1..4 | ForEach-Object { $session.Key($grid, 0x28) } } @{ inputs = 4 }
+    Measure-GridAction 'page-down' { $session.Key($grid, 0x22) }
+    Measure-GridAction 'end' { $session.Key($grid, 0x23) } @{ expected_row = $RowCount - 1 }
+    Measure-GridAction 'home' { $session.Key($grid, 0x24) } @{ expected_row = 0 }
+    Measure-GridAction 'scroll-page' { $null = $session.ScrollGridPageDown() }
+    Measure-GridAction 'edge' { $session.InvalidateBands($grid, $width, @(0, 1, $lineHeight, ($lineHeight + 1))) }
+    if ($height -ge 504) {
+        Measure-GridAction 'sparse' { $session.InvalidateBands($grid, $width, @(80, 104, 480, 504)) }
+    }
+}
+
+function Test-MultiEdit {
+    $inputLines = [IO.File]::ReadLines((Join-Path $outputPath 'input.ass')) | Where-Object { $_.StartsWith('Dialogue:') } | Select-Object -First 3
+    $texts = @($inputLines | ForEach-Object { $_.Split(',', 10)[9] })
+    Measure-GridAction 'ctrl-click' { $session.Click($grid, ($contentWidth / 2), (2.5 * $lineHeight), 8) } @{ expected_row = 1; expected_selection = 2 }
+    $session.Click($editor, 3, 8, 0)
+    $session.Key($editor, 0x24)
+    $session.WaitForPaint($grid, $editor, $IntervalMs)
+    foreach ($action in 'type-burst', 'undo', 'redo') {
+        if ($action -eq 'type-burst') {
+            Measure-GridAction $action { foreach ($key in 65..67) { $session.Key($editor, $key) } } @{ inputs = 3 }
+        } else {
+            $command = if ($action -eq 'undo') { 'Undo' } else { 'Redo' }
+            Measure-GridAction $action { $session.MenuCommand($command) }
+        }
+        $session.MenuCommand('Save Subtitles')
+        $session.WaitForPaint($grid, $editor, 50)
+        $lines = [IO.File]::ReadLines($fixturePath) | Where-Object { $_.StartsWith('Dialogue:') } | Select-Object -First 3
+        foreach ($row in 0..2) {
+            $expected = if ($row -eq 2 -or $action -eq 'undo') { $texts[$row] } else { 'abc' + $texts[1] }
+            if ($lines[$row].Split(',', 10)[9] -cne $expected) { throw "Unexpected saved row $row after $action." }
+        }
+    }
+}
+
+function Invoke-GridScenario {
+    $session.Resize($BaseWidth, $BaseHeight)
+    Start-Sleep -Milliseconds 1000
+    $null = $session.Ping()
+    $windows = $session.Windows()
+    $windows | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $outputPath 'windows.json')
+    $visible = @($windows | Where-Object Visible)
+    $grid = $session.GridWindow()
+    $scrollbar = (Get-ProbeControl @($visible | Where-Object { $_.Parent -eq $grid -and $_.Class -eq 'ScrollBar' }) 'grid scrollbar').Handle
+    $box = Get-ProbeControl @($visible | Where-Object Text -eq 'SubsEditBox') 'edit box'
+    $editor = (Get-ProbeControl @($visible | Where-Object { $_.Parent -eq $box.Handle -and $_.Text -eq 'stcwindow' }) 'STC').Handle
+    $session.WaitForPaint($grid, $editor, 50)
+    $bounds = $windows[0].Bounds
+    if ($bounds.Right - $bounds.Left -ne $BaseWidth -or $bounds.Bottom - $bounds.Top -ne $BaseHeight) {
+        throw 'The requested physical window dimensions were not reached.'
+    }
+    $client = $session.Client($grid)
+    $width = $client.Right
+    $height = $client.Bottom
+    $contentWidth = $width - $session.Client($scrollbar).Right
+    # BaseGrid::AdjustScrollbar sets nPage to floor(client height / line height).
+    $page = $session.Scroll($scrollbar).Page
+    if ($page -le 1) { throw 'Grid scrollbar has no visible page.' }
+    $lineHeight = [int][Math]::Floor($height / $page)
+    if ($lineHeight - 1 -gt $height / ($page + 1)) {
+        throw 'Ambiguous line height from scrollbar. Use a taller -BaseHeight.'
+    }
+    $result.scenario = $Scenario
+    $result.backend_requested = $Backend
+    $result.trace_categories = $env:AEGISUB_PERF_TRACE
+    $result.checkout = (git rev-parse HEAD)
+    $result.build_config = $BuildConfig
+    $result.build_config_source = if ($BuildConfig) { 'parameter' } else { 'unknown' }
+    if (!$BuildConfig -and (Split-Path (Split-Path $executablePath) -Leaf) -in 'Debug', 'Release', 'RelWithDebInfo', 'MinSizeRel') {
+        $result.build_config = Split-Path (Split-Path $executablePath) -Leaf
+        $result.build_config_source = 'directory'
+    }
+    $result.executable_version = [Diagnostics.FileVersionInfo]::GetVersionInfo($executablePath).ProductVersion
+    $result.executable = $executablePath
+    $result.fixture_sha256 = (Get-FileHash -LiteralPath $fixturePath).Hash
+    $result.dpi = [ResizeProbeDesktop]::GetDpiForWindow($session.MainWindow)
+    $result.window = @{ width = $BaseWidth; height = $BaseHeight; client = $session.Client($session.MainWindow); editor = $session.Client($editor) }
+    $result.grid = @{ width = $width; height = $height; content_width = $contentWidth; line_height = $lineHeight;
+        columns = @('line', 'start', 'end', 'cps', 'style', 'text'); fold = ($Scenario -eq 'Pixels'); hide_overrides = $HideOverrides;
+        grid_font = $config.Subtitle.Grid['Font Face']; grid_pt = $config.Subtitle.Grid['Font Size'];
+        editor_font = 'wxSYS_DEFAULT_GUI_FONT'; editor_pt = $config.Subtitle['Edit Box']['Font Size'] }
+    $result.dictionary_requested = $Dictionary
+    if ($VerifyGridSurface) {
+        $previousSurface = @{ path = Join-Path $outputPath 'initial.bmp' }
+        if ($session.CaptureGrid($previousSurface.path) -le 16) { throw 'Initial grid surface is blank or unavailable.' }
+    }
+    switch ($Scenario) {
+        'Down' {
+            $session.Click($grid, ($contentWidth / 2), (1.5 * $lineHeight), 0)
+            $session.WaitForPaint($grid, $editor, $IntervalMs)
+            for ($i = 1; $i -le $Steps; ++$i) {
+                Measure-GridAction 'down' { $session.Key($grid, 0x28) } @{ expected_row = $i }
+            }
+        }
+        'Click' {
+            if ($ClickGap -ge $RowCount -or ($ClickGap + 2) * $lineHeight -gt $height) { throw 'ClickGap exceeds visible rows.' }
+            for ($i = 0; $i -lt $Steps; ++$i) {
+                $row = if ($i % 2) { 0 } else { $ClickGap }
+                $x = [int]($contentWidth / 2)
+                $y = [int](($row + 1.5) * $lineHeight)
+                Measure-GridAction 'click' { $session.Click($grid, $x, $y, 0) } @{ x = $x; y = $y; expected_row = $row }
+            }
+        }
+        'MultiEdit' { Test-MultiEdit }
+        'Type' {
+            $session.Click($editor, 3, 8, 0)
+            $session.Key($editor, 0x24)
+            $session.WaitForPaint($grid, $editor, $IntervalMs)
+            $typed = ''
+            for ($i = 0; $i -lt $Steps; ++$i) {
+                $ch = 'abcdefg'[$i % 7]
+                $typed += $ch
+                Measure-GridAction 'char' { $session.Key($editor, [int][char]::ToUpperInvariant($ch)) } @{ char = [string]$ch }
+            }
+        }
+        'TimeDrag' {
+            $sash = Get-ProbeControl @($visible | Where-Object Text -eq 'sashWindow') 'audio sash'
+            $panel = Get-ProbeControl @($visible | Where-Object { $_.Parent -eq $sash.Handle -and $_.Text -eq 'panel' }) 'audio panel'
+            $audio = (Get-ProbeControl @($visible | Where-Object { $_.Parent -eq $panel.Handle -and $_.Text -eq 'panel' }) 'waveform').Handle
+            # Horizontal zoom 0 is 50 px/s. Grab the end of the active line at 1.70 s.
+            $y = [int]($session.Client($audio).Bottom / 2)
+            $session.Mouse($audio, 0x201, 85, $y, 1)
+            for ($i = 0; $i -lt $Steps; ++$i) {
+                $x = 91 + [Math]::Abs(10 - ($i % 20))
+                Measure-GridAction 'time-drag' { $session.Mouse($audio, 0x200, $x, $y, 1) } @{ x = $x; y = $y; end_ms = $x * 20 }
+            }
+            $session.Mouse($audio, 0x202, $x, $y, 0)
+            if ($VerifyGridSurface) {
+                Measure-GridAction 'undo' { $session.MenuCommand('Undo') }
+                Measure-GridAction 'redo' { $session.MenuCommand('Redo') }
+            }
+        }
+        'Bands' { Invoke-GridBands }
+        'Pixels' { Invoke-GridPixels }
+        'VideoPixels' {
+            $canvas = Get-ProbeControl @($visible | Where-Object Class -eq 'wxGLCanvas') 'video canvas'
+            $slider = Get-ProbeControl @($visible | Where-Object { $_.Parent -eq $canvas.Parent -and $_.Text -eq 'panel' -and $_.Bounds.Top -ge $canvas.Bounds.Bottom }) 'video slider'
+            $size = $session.Client($slider.Handle)
+            Measure-GridAction 'video-select' { $session.Click($grid, ($contentWidth / 2), (3.5 * $lineHeight), 0) }
+            foreach ($fraction in 0.8, 0.2) {
+                Measure-GridAction 'video-seek' { $session.Click($slider.Handle, ($size.Right * $fraction), ($size.Bottom / 2), 0) } @{ fraction = $fraction }
+            }
+        }
+    }
+    $result.start_ns = $stepResults[0].start_ns
+    $result.end_ns = $stepResults[-1].end_ns
+    $result.steps = $stepResults.Count
+    if ($Scenario -in @('Type', 'TimeDrag', 'Pixels')) {
+        # Save only this run's disposable ASS after measurement. Verify that input
+        # went through Scintilla/audio timing and reached the subtitle model.
+        $session.MenuCommand('Save Subtitles')
+        $session.WaitForPaint($grid, $editor, 50)
+        $first = [IO.File]::ReadLines($fixturePath) | Where-Object { $_.StartsWith('Dialogue:') } | Select-Object -First 1
+        $fields = $first.Split(',', 10)
+        if ($Scenario -eq 'Type') {
+            $original = [IO.File]::ReadLines((Join-Path $outputPath 'input.ass')) | Where-Object { $_.StartsWith('Dialogue:') } | Select-Object -First 1
+            if ($fields[9] -cne ($typed + $original.Split(',', 10)[9])) { $result.verification_error = 'Typed characters did not reach the saved subtitle intact.' }
+        }
+        if ($Scenario -eq 'TimeDrag') {
+            $result.saved_end = $fields[2]
+            if ($fields[2] -ne [TimeSpan]::FromMilliseconds($x * 20).ToString('h\:mm\:ss\.ff')) { $result.verification_error = "Unexpected saved end time $($fields[2])." }
+        }
+    }
+    if ($VerifyGridSurface) {
+        $result.different_pixels = ($stepResults.surface.different_pixels | Measure-Object -Sum).Sum
+        if ($result.different_pixels) { $result.verification_error = 'Grid surface differs from full repaint. See steps.json and the corresponding BMP files.' }
+    }
+}

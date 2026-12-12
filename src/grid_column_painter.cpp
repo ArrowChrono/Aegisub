@@ -19,11 +19,12 @@ namespace {
 /// the GDI path and the D2D fallback path.
 class WxDcGridColumnPainter final : public GridColumnPainter {
 	wxDC& dc;
+	int *measurements;
 	agi::Color text_color;
 	agi::Color row_background;
 
 public:
-	explicit WxDcGridColumnPainter(wxDC& dc) : dc(dc) { }
+	WxDcGridColumnPainter(wxDC& dc, int *measurements) : dc(dc), measurements(measurements) { }
 
 	void SetFont(wxFont const& font) override { dc.SetFont(font); }
 	void Clear(agi::Color const& color) override {
@@ -34,6 +35,7 @@ public:
 	void MeasureText(std::string const& utf8, int& out_width, int& out_height) override {
 		// wxString::FromUTF8 matches the historical non-Windows measure path;
 		// the flyweight hot path uses the std::wstring overload instead.
+		if (measurements) ++*measurements;
 		wxSize ext = dc.GetTextExtent(wxString::FromUTF8(utf8));
 		out_width = ext.GetWidth();
 		out_height = ext.GetHeight();
@@ -42,6 +44,7 @@ public:
 	void MeasureText(std::wstring const& text, int& out_width, int& out_height) override {
 		// wxString construction from wstring is a view on wchar_t platforms
 		// (no allocation), which matters for the WidthHelper flyweight path.
+		if (measurements) ++*measurements;
 		wxSize ext = dc.GetTextExtent(wxString(text));
 		out_width = ext.GetWidth();
 		out_height = ext.GetHeight();
@@ -92,6 +95,6 @@ public:
 
 } // namespace
 
-std::unique_ptr<GridColumnPainter> MakeWxDcGridColumnPainter(wxDC& dc) {
-	return std::make_unique<WxDcGridColumnPainter>(dc);
+std::unique_ptr<GridColumnPainter> MakeWxDcGridColumnPainter(wxDC& dc, int *measurements) {
+	return std::make_unique<WxDcGridColumnPainter>(dc, measurements);
 }

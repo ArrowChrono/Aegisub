@@ -1271,6 +1271,7 @@ void SubsEditBox::OnMouse(wxMouseEvent &event) {
 
 #ifdef WITH_WXSTC
 void SubsEditBox::OnChangeStc(wxStyledTextEvent &event) {
+	perf_trace::VideoUiDurationScope trace("subs_edit_box.change");
 	if (!row_borrows_ready) return;
 	if (line && edit_ctrl_stc->GetTextRaw().data() != line->Text.get()) {
 		if (event.GetModificationType() & wxSTC_STARTACTION)

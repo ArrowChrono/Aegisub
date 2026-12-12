@@ -673,6 +673,9 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		return;
 	}
 
+	int projected_rows = 0;
+	int text_rows = 0;
+	int wx_measures = 0;
 	auto paint_grid = [&](GridColumnPainter& backend_painter) {
 	auto *painter = &backend_painter;
 	painter->SetFont(font);
@@ -736,6 +739,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 			: std::vector<std::string>{aegisub::presentation::SubtitleGridColumnIdLineNumber});
 	visible_rows.clear();
 	selected_rows.clear();
+	projected_rows += static_cast<int>(projected_window.rows.size());
 	visible_rows.reserve(projected_window.rows.size());
 	selected_rows.reserve(projected_window.rows.size());
 	std::vector<aegisub::presentation::SubtitleGridRow const*> projected_rows_by_screen_row(
@@ -789,6 +793,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 			painter->SetTextColor(text_standard);
 
 		// Draw text
+		++text_rows;
 		int x = fold_column_width;
 		int y = (i + 1) * lineHeight;
 		if (projected_row && fold_column_width) {
@@ -835,9 +840,22 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 	auto log_host_frame = [&](char const *backend) {
 		if (!perf_trace::IsCategoryEnabled(perf_trace::Category::Log))
 			return;
+		auto const elapsed = DurationMs(grid_paint_started);
+		std::string rects;
+		int64_t pixels = 0;
+		for (wxRegionIterator region(GetUpdateRegion()); region; ++region) {
+			auto rect = region.GetRect().Intersect(wxRect(0, 0, w, h));
+			if (rect.IsEmpty()) continue;
+			if (!rects.empty()) rects += ';';
+			rects += std::to_string(rect.x) + "," + std::to_string(rect.y) + ","
+				+ std::to_string(rect.width) + "," + std::to_string(rect.height);
+			pixels += static_cast<int64_t>(rect.width) * rect.height;
+		}
 		LOG_I("subtitle/grid/host_frame")
-			<< "backend=" << backend
-			<< " total_ms=" << DurationMs(grid_paint_started);
+			<< "backend=" << backend << " total_ms=" << elapsed
+			<< " y_pos=" << yPos << " active_row=" << active_row << " line_height=" << lineHeight
+			<< " projected_rows=" << projected_rows << " text_rows=" << text_rows
+			<< " wx_measures=" << wx_measures << " pixels=" << pixels << " rects=" << rects;
 	};
 
 #ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
@@ -860,7 +878,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 #endif
 	{
 		wxBufferedPaintDC dc(this);
-		auto painter = MakeWxDcGridColumnPainter(dc);
+		auto painter = MakeWxDcGridColumnPainter(dc, &wx_measures);
 		paint_grid(*painter);
 	}
 	log_host_frame("wx");
@@ -1555,6 +1573,7 @@ void BaseGrid::RefreshSubtitleGridRow(int row_index) {
 }
 
 void BaseGrid::SetColumnWidths() {
+	perf_trace::VideoUiDurationScope trace("subtitle_grid.column_widths", GetRows());
 	int w, h;
 	GetClientSize(&w, &h);
 

@@ -75,6 +75,6 @@ public:
 };
 
 /// Construct the wxDC-backed painter used by the current wx host.
-std::unique_ptr<GridColumnPainter> MakeWxDcGridColumnPainter(wxDC& dc);
+std::unique_ptr<GridColumnPainter> MakeWxDcGridColumnPainter(wxDC& dc, int *measurements = nullptr);
 
 #endif // AEGISUB_GRID_COLUMN_PAINTER_H
