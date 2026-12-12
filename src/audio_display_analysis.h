@@ -33,6 +33,17 @@ struct AudioWaveformSummary {
 	float avg_max = 0.f;
 };
 
+struct AudioWaveformAccumulator {
+	float peak_min = 0.f;
+	float peak_max = 0.f;
+	double sum_min = 0.0;
+	double sum_max = 0.0;
+	int64_t frames = 0;
+
+	void Add(float const *samples, int64_t count, int channels, AudioMixPolicy policy);
+	[[nodiscard]] AudioWaveformSummary Finish() const;
+};
+
 struct AudioSampleRange {
 	int64_t begin;
 	int64_t end;

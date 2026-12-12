@@ -1089,6 +1089,47 @@ TEST(lagi_audio_display, waveform_summary_cache_chunks_extreme_zoom_reads) {
 	}
 }
 
+TEST(lagi_audio_display, waveform_splits_a_single_wide_column_without_losing_its_tail) {
+	ChunkTrackingMonoProvider provider;
+	auto source = CreateInt16MonoAudioDisplaySource(&provider);
+	AudioWaveformSummaryCache cache;
+	cache.SetSource(source.get());
+	cache.SetMillisecondsPerPixel(5000.0);
+
+	auto const block = cache.Get(0);
+	ASSERT_TRUE(block && block->has_exact_pcm16);
+	EXPECT_LE(provider.max_frames_requested.load(), 2 * provider.GetSampleRate());
+	EXPECT_EQ(1234LL * 480000, block->pcm16_summaries[0].avg_max_accum);
+	EXPECT_EQ(1234LL * 384000, block->pcm16_summaries[12].avg_max_accum);
+	EXPECT_FLOAT_EQ(1234.f / 32768, block->summaries[12].avg_max);
+	EXPECT_FLOAT_EQ(0.f, block->summaries[13].avg_max);
+}
+
+TEST(lagi_audio_display, waveform_index_grows_with_resident_blocks_only) {
+	constexpr size_t blocks = 1 << 20;
+	PatternMonoProvider provider(blocks * AudioWaveformSummaryBlock::width);
+	auto source = CreateInt16MonoAudioDisplaySource(&provider);
+	AudioWaveformSummaryCache cache;
+	cache.SetSource(source.get());
+	cache.SetMillisecondsPerPixel(1.0);
+	cache.Age(2 * sizeof(AudioWaveformSummaryBlock));
+	EXPECT_LT(cache.GetMetricsSnapshot().index_slots, 128u);
+	auto const first = cache.Get(0);
+	ASSERT_TRUE(first);
+	ASSERT_TRUE(cache.Get(blocks - 1));
+	EXPECT_EQ(first, cache.Get(0));
+	ASSERT_TRUE(cache.GetIfReady(blocks - 1));
+	ASSERT_TRUE(cache.Get(1));
+	EXPECT_FALSE(cache.GetIfReady(blocks - 1));
+	EXPECT_TRUE(cache.AreBlocksReady(0, 1));
+	EXPECT_FALSE(cache.Get(blocks));
+	EXPECT_LT(cache.GetMetricsSnapshot().index_slots, 128u);
+	cache.Age(0);
+	EXPECT_LT(cache.GetMetricsSnapshot().index_slots, 128u);
+	EXPECT_FALSE(cache.GetIfReady(0));
+	EXPECT_TRUE(cache.Get(blocks - 1));
+}
+
 TEST(lagi_audio_display, waveform_summary_cache_sub_sample_columns_account_for_every_frame_once) {
 	PatternMonoProvider provider;
 	auto source = CreateInt16MonoAudioDisplaySource(&provider);

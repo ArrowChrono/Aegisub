@@ -47,44 +47,6 @@ std::optional<AudioSampleRange> TileSamples(ContentTileKey const& key, double sa
 	return GetAudioColumnSamples(key.tile_index * key.column_count, key.column_count, samples_per_pixel, samples);
 }
 
-struct WaveformAccumulator {
-	float peak_min = 0.f;
-	float peak_max = 0.f;
-	double average_min_sum = 0.0;
-	double average_max_sum = 0.0;
-	std::int64_t frames = 0;
-
-	void Add(float const *samples, std::int64_t frame_count, int channels, AudioMixPolicy policy) {
-		for (std::int64_t frame = 0; frame < frame_count; ++frame) {
-			auto const mixed = MixAudioFrameToMono(
-				policy,
-				samples + static_cast<std::size_t>(frame) * channels,
-				channels);
-			if (mixed > 0.f) {
-				peak_max = std::max(peak_max, mixed);
-				average_max_sum += mixed;
-			}
-			else {
-				peak_min = std::min(peak_min, mixed);
-				average_min_sum += mixed;
-			}
-		}
-		frames += frame_count;
-	}
-
-	WaveformColumn Finish() const noexcept {
-		if (frames <= 0)
-			return {};
-		auto const divisor = static_cast<double>(frames);
-		return {
-			peak_min,
-			peak_max,
-			static_cast<float>(average_min_sum / divisor),
-			static_cast<float>(average_max_sum / divisor),
-		};
-	}
-};
-
 }
 
 struct ContentAnalyzer::Impl {
@@ -239,7 +201,7 @@ ContentBuildResult ContentAnalyzer::BuildWaveform(
 		if (!range)
 			return {};
 
-		WaveformAccumulator accumulator;
+		AudioWaveformAccumulator accumulator;
 		for (auto frame = range->begin; frame < range->end;) {
 			if (!Current(request.key.generation, is_current))
 				return { ContentBuildStatus::Cancelled, {} };
@@ -248,7 +210,9 @@ ContentBuildResult ContentAnalyzer::BuildWaveform(
 			accumulator.Add(scratch.data(), count, channels, request.mix_policy);
 			frame += count;
 		}
-		tile->waveform.push_back(accumulator.Finish());
+		auto const summary = accumulator.Finish();
+		tile->waveform.push_back({ .peak_min = summary.peak_min, .peak_max = summary.peak_max,
+			.average_min = summary.avg_min, .average_max = summary.avg_max });
 	}
 	if (!tile->IsValid())
 		return {};

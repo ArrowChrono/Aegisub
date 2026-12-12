@@ -118,105 +118,34 @@ size_t GetAudioSpectrumReadyBlockCount(int64_t samples, int64_t decoded_samples,
 	return static_cast<size_t>(std::min(total_blocks, GetAudioDisplayReadySamples(samples, decoded_samples, half_window) / hop_samples + 1));
 }
 
-AudioWaveformSummary AnalyzeWaveformInterleaved(const float *samples, int frames, int channels, AudioMixPolicy policy) {
-	AudioWaveformSummary summary;
-	if (!samples || frames <= 0 || channels <= 0)
-		return summary;
-
-	float peak_min = 0.f;
-	float peak_max = 0.f;
-	double avg_min_accum = 0.0;
-	double avg_max_accum = 0.0;
-
-	if (channels == 1) {
-		for (int i = 0; i < frames; ++i) {
-			float mixed = samples[i];
-			if (mixed > 0.f) {
-				if (mixed > peak_max)
-					peak_max = mixed;
-				avg_max_accum += mixed;
-			}
-			else {
-				if (mixed < peak_min)
-					peak_min = mixed;
-				avg_min_accum += mixed;
-			}
-		}
-
-		summary.peak_min = peak_min;
-		summary.peak_max = peak_max;
-		summary.avg_min = static_cast<float>(avg_min_accum / frames);
-		summary.avg_max = static_cast<float>(avg_max_accum / frames);
-		return summary;
-	}
-
-	if (channels == 2) {
-		if (policy == AudioMixPolicy::MonoAverage) {
-			for (int i = 0; i < frames; ++i) {
-				float mixed = (samples[i * 2] + samples[i * 2 + 1]) * 0.5f;
-				if (mixed > 0.f) {
-					if (mixed > peak_max)
-						peak_max = mixed;
-					avg_max_accum += mixed;
-				}
-				else {
-					if (mixed < peak_min)
-						peak_min = mixed;
-					avg_min_accum += mixed;
-				}
-			}
-
-			summary.peak_min = peak_min;
-			summary.peak_max = peak_max;
-			summary.avg_min = static_cast<float>(avg_min_accum / frames);
-			summary.avg_max = static_cast<float>(avg_max_accum / frames);
-			return summary;
-		}
-		if (policy == AudioMixPolicy::MonoMaxAbs) {
-			for (int i = 0; i < frames; ++i) {
-				const float a = samples[i * 2];
-				const float b = samples[i * 2 + 1];
-				float mixed = std::fabs(a) >= std::fabs(b) ? a : b;
-				if (mixed > 0.f) {
-					if (mixed > peak_max)
-						peak_max = mixed;
-					avg_max_accum += mixed;
-				}
-				else {
-					if (mixed < peak_min)
-						peak_min = mixed;
-					avg_min_accum += mixed;
-				}
-			}
-
-			summary.peak_min = peak_min;
-			summary.peak_max = peak_max;
-			summary.avg_min = static_cast<float>(avg_min_accum / frames);
-			summary.avg_max = static_cast<float>(avg_max_accum / frames);
-			return summary;
-		}
-	}
-
-	const float *cur = samples;
-	for (int i = 0; i < frames; ++i, cur += channels) {
-		float mixed = MixAudioFrameToMono(policy, cur, channels);
+void AudioWaveformAccumulator::Add(float const *samples, int64_t count, int channels, AudioMixPolicy policy) {
+	for (int64_t i = 0; i < count; ++i, samples += channels) {
+		float const mixed = channels == 1 ? *samples : MixAudioFrameToMono(policy, samples, channels);
 		if (mixed > 0.f) {
-			if (mixed > peak_max)
-				peak_max = mixed;
-			avg_max_accum += mixed;
+			peak_max = std::max(peak_max, mixed);
+			sum_max += mixed;
 		}
 		else {
-			if (mixed < peak_min)
-				peak_min = mixed;
-			avg_min_accum += mixed;
+			peak_min = std::min(peak_min, mixed);
+			sum_min += mixed;
 		}
 	}
+	frames += count;
+}
 
-	summary.peak_min = peak_min;
-	summary.peak_max = peak_max;
-	summary.avg_min = static_cast<float>(avg_min_accum / frames);
-	summary.avg_max = static_cast<float>(avg_max_accum / frames);
-	return summary;
+AudioWaveformSummary AudioWaveformAccumulator::Finish() const {
+	if (frames == 0)
+		return {};
+	return { .peak_min = peak_min, .peak_max = peak_max,
+		.avg_min = static_cast<float>(sum_min / frames), .avg_max = static_cast<float>(sum_max / frames) };
+}
+
+AudioWaveformSummary AnalyzeWaveformInterleaved(const float *samples, int frames, int channels, AudioMixPolicy policy) {
+	if (!samples || frames <= 0 || channels <= 0)
+		return {};
+	AudioWaveformAccumulator accumulator;
+	accumulator.Add(samples, frames, channels, policy);
+	return accumulator.Finish();
 }
 
 void CompressSpectrumPowerBins(float *bins, size_t bin_count) {

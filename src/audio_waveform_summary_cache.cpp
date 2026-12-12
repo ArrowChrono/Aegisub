@@ -2,7 +2,10 @@
 
 #include "audio_latest_range_scheduler.h"
 
+#include <libaegisub/scope_exit.h>
+
 #include <algorithm>
+#include <stdexcept>
 #include <limits>
 #include <utility>
 
@@ -12,41 +15,18 @@ constexpr size_t kWaveformBuildChunkTargetBytes = 8 * 1024 * 1024;
 constexpr size_t kWaveformBuildProviderChunkMaxMilliseconds = 2000;
 constexpr size_t kWaveformPrefetchHardMaxBlocks = 64;
 
-struct WaveformSummaryScratch {
-	std::vector<float> float_samples;
-	std::vector<int16_t> pcm16_samples;
-};
-
-WaveformSummaryScratch& GetWaveformSummaryScratch() {
-	thread_local WaveformSummaryScratch scratch;
-	return scratch;
-}
-
-void AnalyzePcm16Mono(
-	int16_t const* samples,
-	int64_t sample_count,
-	AudioWaveformSummary &summary,
-	AudioWaveformPcm16Summary &pcm16_summary) {
-	if (!samples || sample_count <= 0)
-		return;
-
-	for (int64_t i = 0; i < sample_count; ++i) {
-		const int sample = samples[i];
+void AccumulatePcm16(int16_t const *samples, int64_t count, AudioWaveformPcm16Summary &summary) {
+	for (int64_t i = 0; i < count; ++i) {
+		int const sample = samples[i];
 		if (sample > 0) {
-			pcm16_summary.peak_max = std::max(pcm16_summary.peak_max, sample);
-			pcm16_summary.avg_max_accum += sample;
+			summary.peak_max = std::max(summary.peak_max, sample);
+			summary.avg_max_accum += sample;
 		}
 		else {
-			pcm16_summary.peak_min = std::min(pcm16_summary.peak_min, sample);
-			pcm16_summary.avg_min_accum += sample;
+			summary.peak_min = std::min(summary.peak_min, sample);
+			summary.avg_min_accum += sample;
 		}
 	}
-
-	constexpr double pcm_scale = 1.0 / 32768.0;
-	summary.peak_min = static_cast<float>(pcm16_summary.peak_min * pcm_scale);
-	summary.peak_max = static_cast<float>(pcm16_summary.peak_max * pcm_scale);
-	summary.avg_min = static_cast<float>(pcm16_summary.avg_min_accum * pcm_scale / sample_count);
-	summary.avg_max = static_cast<float>(pcm16_summary.avg_max_accum * pcm_scale / sample_count);
 }
 }
 
@@ -90,185 +70,109 @@ void AudioWaveformSummaryCache::NotifyReady() const {
 
 void AudioWaveformSummaryCache::ClearLocked() {
 	cache_blocks.clear();
-	cache_touch.clear();
-	touch_heap = {};
-	current_cache_bytes = 0;
-	current_cache_entries = 0;
-	touch_counter = 0;
+	lru.clear();
 }
 
 void AudioWaveformSummaryCache::RecreateCache() {
 	ClearLocked();
-	block_count = 0;
-	if (source && pixel_ms > 0.0 && source->GetSampleRate() > 0 && source->GetNumSamples() > 0) {
-		const size_t new_block_count = GetAudioDisplayBlockCount(
-			source->GetNumSamples(), source->GetSampleRate(), pixel_ms, AudioWaveformSummaryBlock::width);
-		if (new_block_count <= cache_blocks.max_size() && new_block_count <= cache_touch.max_size()) {
-			block_count = new_block_count;
-			cache_blocks.resize(block_count);
-			cache_touch.resize(block_count);
-		}
-	}
+	block_count = source ? GetAudioDisplayBlockCount(source->GetNumSamples(), source->GetSampleRate(),
+		pixel_ms, AudioWaveformSummaryBlock::width) : 0;
 	++metrics_generation;
 }
 
-AudioWaveformSummaryCache::BuiltBlocks AudioWaveformSummaryCache::BuildBlocks(
-	size_t first_block,
-	size_t last_block,
-	uint64_t generation) const {
-	BuiltBlocks result;
-	if (first_block > last_block || !source || pixel_ms <= 0.0
-		|| source->GetSampleRate() <= 0 || block_count == 0 || first_block >= block_count) {
-		return result;
+AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::BuildBlock(size_t block_index, uint64_t generation) {
+	constexpr auto width = AudioWaveformSummaryBlock::width;
+	if (block_index >= block_count || block_index > std::numeric_limits<size_t>::max() / width)
+		return {};
+
+	auto const rate = source->GetSampleRate();
+	auto const channels = source->GetChannels();
+	if (channels <= 0 || std::cmp_greater(channels, kWaveformBuildChunkTargetBytes / sizeof(float)))
+		return {};
+	int64_t const max_frames = std::min<int64_t>(static_cast<int64_t>(rate) * kWaveformBuildProviderChunkMaxMilliseconds / 1000,
+		kWaveformBuildChunkTargetBytes / (sizeof(float) * channels));
+	std::array<int64_t, width + 1> boundaries;
+	for (size_t i = 0; i <= width; ++i) {
+		auto const range = GetAudioColumnSamples(block_index * width, i, pixel_ms * rate / 1000.0, source->GetNumSamples());
+		if (!range || (i && range->end - boundaries[i - 1] > std::numeric_limits<int64_t>::max() / 32768))
+			return {};
+		boundaries[i] = range->end;
 	}
 
-	last_block = std::min(last_block, block_count - 1);
-	const double samples_per_pixel = pixel_ms * source->GetSampleRate() / 1000.0;
-	const auto samples = source->GetNumSamples();
-	const size_t channels = static_cast<size_t>(std::max(1, source->GetChannels()));
-	const size_t scratch_bytes_per_frame = std::max(sizeof(int16_t), channels * sizeof(float));
-	const uint64_t provider_chunk_frames_exact = static_cast<uint64_t>(source->GetSampleRate())
-		* kWaveformBuildProviderChunkMaxMilliseconds / 1000;
-	const size_t provider_chunk_frames = static_cast<size_t>(std::min<uint64_t>(
-		provider_chunk_frames_exact,
-		std::numeric_limits<size_t>::max()));
-	const size_t max_chunk_frames = std::max<size_t>(1, std::min(
-		provider_chunk_frames,
-		kWaveformBuildChunkTargetBytes / scratch_bytes_per_frame));
-	if (last_block > std::numeric_limits<size_t>::max() / AudioWaveformSummaryBlock::width)
-		return result;
-
-	auto &scratch = GetWaveformSummaryScratch();
-	result.reserve(last_block - first_block + 1);
-	for (size_t block_index = first_block; block_index <= last_block; ++block_index) {
-		if (generation != 0 && !IsCurrentPrefetchGeneration(generation))
-			break;
-
-		auto block = std::make_shared<AudioWaveformSummaryBlock>();
-		const size_t block_first_pixel = block_index * AudioWaveformSummaryBlock::width;
-		std::array<int64_t, AudioWaveformSummaryBlock::width + 1> boundaries;
-		for (size_t count = 0; count < boundaries.size(); ++count) {
-			auto const boundary = GetAudioColumnSamples(block_first_pixel, count, samples_per_pixel, samples);
-			if (!boundary)
-				return {};
-			boundaries[count] = boundary->end;
+	auto block = std::make_shared<AudioWaveformSummaryBlock>();
+	AudioWaveformAccumulator accumulator;
+	size_t column = 0;
+	// A read can cover many narrow columns or just part of one wide column.
+	// Finalize a column exactly once, after its last real sample.
+	for (auto start = boundaries.front(); start < boundaries.back();) {
+		if (generation && (!IsCurrentPrefetchGeneration(generation) || visible_waiters.load(std::memory_order_acquire)))
+			return {};
+		auto const count = std::min(max_frames, boundaries.back() - start);
+		bool exact = false;
+		if (channels == 1) {
+			pcm16_samples.resize(static_cast<size_t>(count));
+			exact = source->GetInt16MonoAudio(pcm16_samples.data(), start, count);
 		}
-
-		bool exact_mode_known = false;
-		bool exact_pcm16 = false;
-		for (size_t chunk_first = 0; chunk_first < AudioWaveformSummaryBlock::width && boundaries[chunk_first] < samples;) {
-			if (generation != 0) {
-				if (!IsCurrentPrefetchGeneration(generation)
-					|| visible_waiters.load(std::memory_order_acquire) != 0) {
-					return result;
-				}
-			}
-
-			size_t chunk_last = chunk_first;
-			const int64_t chunk_start = boundaries[chunk_first];
-			while (chunk_last + 1 < AudioWaveformSummaryBlock::width
-				&& std::cmp_less_equal(boundaries[chunk_last + 2] - chunk_start, max_chunk_frames)) {
-				++chunk_last;
-			}
-			const int64_t chunk_frames = boundaries[chunk_last + 1] - chunk_start;
-			if (chunk_frames < 0
-				|| static_cast<uint64_t>(chunk_frames) > std::numeric_limits<size_t>::max() / channels) {
-				return {};
-			}
-
-			bool chunk_exact_pcm16 = false;
-			if (chunk_frames > 0 && channels == 1) {
-				scratch.pcm16_samples.resize(static_cast<size_t>(chunk_frames));
-				chunk_exact_pcm16 = source->GetInt16MonoAudio(
-					scratch.pcm16_samples.data(), chunk_start, chunk_frames);
-			}
-			if (!exact_mode_known) {
-				exact_pcm16 = chunk_exact_pcm16;
-				exact_mode_known = true;
-			}
-			else if (exact_pcm16 != chunk_exact_pcm16) {
-				return {};
-			}
-
-			if (!chunk_exact_pcm16 && chunk_frames > 0) {
-				const size_t interleaved_count = static_cast<size_t>(chunk_frames) * channels;
-				scratch.float_samples.resize(interleaved_count);
-				source->GetFloatAudio(scratch.float_samples.data(), chunk_start, chunk_frames);
-			}
-
-			for (size_t column = chunk_first; column <= chunk_last; ++column) {
-				const int64_t offset_frames = boundaries[column] - chunk_start;
-				const int64_t samples_per_column = boundaries[column + 1] - boundaries[column];
-				if (chunk_exact_pcm16) {
-					AnalyzePcm16Mono(
-						scratch.pcm16_samples.data() + static_cast<size_t>(offset_frames),
-						samples_per_column,
-						block->summaries[column],
-						block->pcm16_summaries[column]);
-				}
-				else if (samples_per_column > 0) {
-					const float *samples = scratch.float_samples.data()
-						+ static_cast<size_t>(offset_frames) * channels;
-					block->summaries[column] = AnalyzeWaveformInterleaved(
-						samples,
-						static_cast<int>(std::min<int64_t>(
-							samples_per_column,
-							std::numeric_limits<int>::max())),
-						static_cast<int>(channels),
-						mix_policy);
-				}
-			}
-
-			chunk_first = chunk_last + 1;
+		if (start != boundaries.front() && exact != block->has_exact_pcm16)
+			throw std::logic_error("Waveform input format changed within a block");
+		block->has_exact_pcm16 = exact;
+		if (!exact) {
+			float_samples.resize(static_cast<size_t>(count) * channels);
+			source->GetFloatAudio(float_samples.data(), start, count);
 		}
-		block->has_exact_pcm16 = exact_mode_known && exact_pcm16;
-		result.emplace_back(block_index, std::move(block));
+		auto const end = start + count;
+		while (column < width && boundaries[column] < end) {
+			auto const first = std::max(boundaries[column], start);
+			auto const last = std::min(boundaries[column + 1], end);
+			auto const offset = static_cast<size_t>(first - start);
+			auto &pcm = block->pcm16_summaries[column];
+			if (exact)
+				AccumulatePcm16(pcm16_samples.data() + offset, last - first, pcm);
+			else
+				accumulator.Add(float_samples.data() + offset * channels, last - first, channels, mix_policy);
+			if (last < boundaries[column + 1])
+				break;
+			auto const frames = last - boundaries[column];
+			if (exact && frames > 0) {
+				constexpr double scale = 1.0 / 32768.0;
+				block->summaries[column] = {
+					.peak_min = static_cast<float>(pcm.peak_min * scale), .peak_max = static_cast<float>(pcm.peak_max * scale),
+					.avg_min = static_cast<float>(pcm.avg_min_accum * scale / frames), .avg_max = static_cast<float>(pcm.avg_max_accum * scale / frames)
+				};
+			}
+			else {
+				block->summaries[column] = accumulator.Finish();
+				accumulator = {};
+			}
+			++column;
+		}
+		start = end;
 	}
-
-	return result;
+	return block;
 }
 
-void AudioWaveformSummaryCache::TouchLocked(size_t block_index) {
-	const uint64_t touch = ++touch_counter;
-	cache_touch[block_index] = touch;
-	touch_heap.push(TouchEntry { touch, block_index });
-	if (touch_heap.size() > 1024 && current_cache_entries < touch_heap.size() / 4)
-		CompactTouchHeapLocked();
+AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::FindAndTouchLocked(size_t block_index) {
+	auto const it = cache_blocks.find(block_index);
+	if (it == cache_blocks.end())
+		return {};
+	lru.splice(lru.begin(), lru, it->second.position);
+	++metrics_cache_hits;
+	return it->second.block;
 }
 
-void AudioWaveformSummaryCache::CompactTouchHeapLocked() {
-	decltype(touch_heap) compacted;
-	while (!touch_heap.empty()) {
-		const auto candidate = touch_heap.top();
-		touch_heap.pop();
-		if (candidate.index < cache_blocks.size()
-			&& cache_blocks[candidate.index]
-			&& cache_touch[candidate.index] == candidate.touch) {
-			compacted.push(candidate);
-		}
-	}
-	touch_heap = std::move(compacted);
+void AudioWaveformSummaryCache::PublishLocked(size_t block_index, BlockHandle block) {
+	lru.push_front(block_index);
+	auto rollback = agi::make_scope_exit([this] { lru.pop_front(); });
+	if (!cache_blocks.emplace(block_index, CacheEntry{.block = std::move(block), .position = lru.begin()}).second)
+		throw std::logic_error("Duplicate waveform cache block");
+	rollback.release();
+	TrimLocked();
 }
 
 void AudioWaveformSummaryCache::TrimLocked() {
-	while (current_cache_bytes > max_cache_bytes && current_cache_entries > 0) {
-		size_t victim = block_count;
-		while (!touch_heap.empty()) {
-			const auto candidate = touch_heap.top();
-			touch_heap.pop();
-			if (candidate.index >= cache_blocks.size() || !cache_blocks[candidate.index])
-				continue;
-			if (cache_touch[candidate.index] != candidate.touch)
-				continue;
-			victim = candidate.index;
-			break;
-		}
-		if (victim == block_count)
-			break;
-		cache_blocks[victim].reset();
-		cache_touch[victim] = 0;
-		current_cache_bytes -= block_bytes;
-		--current_cache_entries;
+	while (cache_blocks.size() > max_cache_bytes / block_bytes) {
+		cache_blocks.erase(lru.back());
+		lru.pop_back();
 		++metrics_evictions;
 	}
 }
@@ -309,8 +213,8 @@ void AudioWaveformSummaryCache::Age(size_t max_size) {
 		std::lock_guard<std::mutex> build_lock(build_mutex);
 		std::lock_guard<std::mutex> lock(cache_mutex);
 		ClearLocked();
-		cache_blocks.resize(block_count);
-		cache_touch.resize(block_count);
+		std::vector<float>().swap(float_samples);
+		std::vector<int16_t>().swap(pcm16_samples);
 		return;
 	}
 
@@ -329,11 +233,8 @@ AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::Get(size_t blo
 		std::lock_guard<std::mutex> lock(cache_mutex);
 		if (block_index >= block_count)
 			return {};
-		if (cache_blocks[block_index]) {
-			TouchLocked(block_index);
-			++metrics_cache_hits;
-			return cache_blocks[block_index];
-		}
+		if (auto block = FindAndTouchLocked(block_index))
+			return block;
 	}
 
 	std::unique_lock<std::mutex> build_lock(build_mutex, std::try_to_lock);
@@ -357,40 +258,24 @@ AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::Get(size_t blo
 		std::lock_guard<std::mutex> lock(cache_mutex);
 		if (block_index >= block_count)
 			return {};
-		if (cache_blocks[block_index]) {
-			TouchLocked(block_index);
-			++metrics_cache_hits;
-			return cache_blocks[block_index];
-		}
+		if (auto block = FindAndTouchLocked(block_index))
+			return block;
 	}
 
-	auto built_blocks = BuildBlocks(block_index, block_index);
+	auto built = BuildBlock(block_index);
 	std::lock_guard<std::mutex> lock(cache_mutex);
-	if (block_index >= block_count)
-		return {};
 	++metrics_cache_misses;
-	if (!built_blocks.empty())
+	if (built) {
+		PublishLocked(block_index, built);
 		++metrics_visible_builds;
-	for (auto &pair : built_blocks) {
-		const size_t index = pair.first;
-		if (index >= cache_blocks.size())
-			continue;
-		if (!cache_blocks[index]) {
-			cache_blocks[index] = std::move(pair.second);
-			current_cache_bytes += block_bytes;
-			++current_cache_entries;
-		}
-		TouchLocked(index);
 	}
-	TrimLocked();
-	return cache_blocks[block_index];
+	return built;
 }
 
 AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::GetIfReady(size_t block_index) {
 	std::lock_guard<std::mutex> lock(cache_mutex);
-	if (block_index >= cache_blocks.size() || !cache_blocks[block_index])
-		return {};
-	return cache_blocks[block_index];
+	auto const it = cache_blocks.find(block_index);
+	return it == cache_blocks.end() ? BlockHandle{} : it->second.block;
 }
 
 bool AudioWaveformSummaryCache::AreBlocksReady(size_t first_block, size_t last_block) {
@@ -401,7 +286,7 @@ bool AudioWaveformSummaryCache::AreBlocksReady(size_t first_block, size_t last_b
 		return false;
 	last_block = std::min(last_block, block_count - 1);
 	for (size_t block_index = first_block; block_index <= last_block; ++block_index) {
-		if (!cache_blocks[block_index])
+		if (!cache_blocks.contains(block_index))
 			return false;
 	}
 	return true;
@@ -482,7 +367,7 @@ void AudioWaveformSummaryCache::ProcessPrefetch(
 			std::lock_guard<std::mutex> lock(cache_mutex);
 			if (block_index >= block_count)
 				return false;
-			if (cache_blocks[block_index])
+			if (cache_blocks.contains(block_index))
 				return true;
 		}
 		if (visible_waiters.load(std::memory_order_acquire) != 0) {
@@ -503,19 +388,19 @@ void AudioWaveformSummaryCache::ProcessPrefetch(
 			std::lock_guard<std::mutex> lock(cache_mutex);
 			if (block_index >= block_count)
 				return false;
-			if (cache_blocks[block_index])
+			if (cache_blocks.contains(block_index))
 				return true;
 		}
 
-		BuiltBlocks built_blocks;
+		BlockHandle built;
 		try {
-			built_blocks = BuildBlocks(block_index, block_index, generation);
+			built = BuildBlock(block_index, generation);
 		}
 		catch (...) {
 			record_busy();
 			return false;
 		}
-		if (built_blocks.empty()) {
+		if (!built) {
 			if (!IsCurrentPrefetchGeneration(generation))
 				record_stale();
 			else if (visible_waiters.load(std::memory_order_acquire) != 0)
@@ -533,15 +418,9 @@ void AudioWaveformSummaryCache::ProcessPrefetch(
 			std::lock_guard<std::mutex> lock(cache_mutex);
 			if (block_index >= block_count)
 				return false;
-			if (!cache_blocks[block_index]) {
-				cache_blocks[block_index] = std::move(built_blocks.front().second);
-				current_cache_bytes += block_bytes;
-				++current_cache_entries;
-				++metrics_prefetch_builds;
-				built_any = true;
-			}
-			TouchLocked(block_index);
-			TrimLocked();
+			PublishLocked(block_index, std::move(built));
+			++metrics_prefetch_builds;
+			built_any = true;
 		}
 		return true;
 	};
@@ -607,9 +486,10 @@ AudioWaveformSummaryCacheMetrics AudioWaveformSummaryCache::GetMetricsSnapshot()
 	metrics.prefetch_enabled = prefetch_enabled.load(std::memory_order_relaxed);
 	metrics.stale_drops = metrics_stale_drops;
 	metrics.evictions = metrics_evictions;
-	metrics.cache_entries = current_cache_entries;
-	metrics.cache_bytes = current_cache_bytes;
+	metrics.cache_entries = cache_blocks.size();
+	metrics.cache_bytes = cache_blocks.size() * block_bytes;
 	metrics.cache_budget_bytes = max_cache_bytes;
-	metrics.cache_touch_entries = touch_heap.size();
+	metrics.cache_touch_entries = lru.size();
+	metrics.index_slots = cache_blocks.size();
 	return metrics;
 }

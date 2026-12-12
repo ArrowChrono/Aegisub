@@ -5,9 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <list>
+#include <map>
 #include <memory>
 #include <mutex>
-#include <queue>
 #include <vector>
 
 #include "audio_display_analysis.h"
@@ -46,6 +47,7 @@ struct AudioWaveformSummaryCacheMetrics {
 	size_t cache_bytes = 0;
 	size_t cache_budget_bytes = 0;
 	size_t cache_touch_entries = 0;
+	size_t index_slots = 0;
 };
 
 class AudioWaveformSummaryCache {
@@ -53,13 +55,9 @@ public:
 	using BlockHandle = std::shared_ptr<AudioWaveformSummaryBlock const>;
 
 private:
-	using MutableBlock = std::shared_ptr<AudioWaveformSummaryBlock>;
-	using BuiltBlocks = std::vector<std::pair<size_t, MutableBlock>>;
-
-	struct TouchEntry {
-		uint64_t touch = 0;
-		size_t index = 0;
-		bool operator>(TouchEntry const& other) const { return touch > other.touch; }
+	struct CacheEntry {
+		BlockHandle block;
+		std::list<size_t>::iterator position;
 	};
 
 	AudioDisplaySource *source = nullptr;
@@ -67,15 +65,13 @@ private:
 	AudioMixPolicy mix_policy = AudioMixPolicy::MonoMaxAbs;
 	size_t block_count = 0;
 	size_t max_cache_bytes = 4 * 1024 * 1024;
-	size_t current_cache_bytes = 0;
-	size_t current_cache_entries = 0;
-	uint64_t touch_counter = 0;
 
 	mutable std::mutex cache_mutex;
 	std::mutex build_mutex;
-	std::vector<BlockHandle> cache_blocks;
-	std::vector<uint64_t> cache_touch;
-	std::priority_queue<TouchEntry, std::vector<TouchEntry>, std::greater<TouchEntry>> touch_heap;
+	std::list<size_t> lru;
+	std::map<size_t, CacheEntry> cache_blocks;
+	std::vector<float> float_samples;
+	std::vector<int16_t> pcm16_samples;
 
 	std::mutex scheduler_mutex;
 	std::unique_ptr<AudioLatestRangeScheduler> scheduler;
@@ -106,9 +102,9 @@ private:
 	bool IsCurrentPrefetchGeneration(uint64_t generation) const;
 	void NotifyReady() const;
 	void RecreateCache();
-	BuiltBlocks BuildBlocks(size_t first_block, size_t last_block, uint64_t generation = 0) const;
-	void TouchLocked(size_t block_index);
-	void CompactTouchHeapLocked();
+	BlockHandle BuildBlock(size_t block_index, uint64_t generation = 0);
+	BlockHandle FindAndTouchLocked(size_t block_index);
+	void PublishLocked(size_t block_index, BlockHandle block);
 	void TrimLocked();
 	void ClearLocked();
 	void ProcessPrefetch(size_t first_block, size_t last_block, uint64_t generation);
