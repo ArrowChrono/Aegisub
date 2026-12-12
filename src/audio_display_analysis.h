@@ -31,6 +31,9 @@ struct AudioWaveformSummary {
 	float peak_max = 0.f;
 	float avg_min = 0.f;
 	float avg_max = 0.f;
+	double sum_min = 0.0;
+	double sum_max = 0.0;
+	int64_t frames = 0;
 };
 
 struct AudioWaveformAccumulator {

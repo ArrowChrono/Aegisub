@@ -65,6 +65,7 @@ void AudioSourceSession::Close() {
 
 namespace {
 constexpr int width = AudioAnalysisBlock::width;
+constexpr size_t waveform_read_frames = 32768;
 static_assert(width == AudioWaveformSummaryBlock::width);
 
 struct Key {
@@ -192,7 +193,7 @@ struct AudioAnalysisSession::Impl {
 	std::unique_ptr<AudioDisplaySource> source;
 	std::vector<std::unique_ptr<AudioDisplaySource>> channels;
 	std::vector<std::unique_ptr<AudioSpectrumAnalysisCache>> fft;
-	std::unique_ptr<AudioWaveformSummaryCache> waveform;
+	AudioWaveformBlockReader waveform;
 	std::optional<AudioAnalysisRequest> active;
 	std::unique_ptr<AudioLatestRangeScheduler> worker;
 
@@ -213,7 +214,8 @@ struct AudioAnalysisSession::Impl {
 			auto const slot = current->PayloadBytes() + index_cost;
 			minimum = (spec.spectrum ? width + count : 1) * slot;
 			auto const columns = static_cast<size_t>(spec.count);
-			viewport = slot * (spec.spectrum ? columns * (count + (count > 1)) : (columns + width - 1) / width);
+			auto const blocks = (spec.first % width + columns + width - 1) / width;
+			viewport = slot * (spec.spectrum ? columns * (count + (count > 1)) : blocks);
 		}
 		stats.effective_budget = std::max(stats.budget, minimum + stats.scratch_bytes);
 		stream_bitmaps = viewport > stats.effective_budget - stats.scratch_bytes;
@@ -239,9 +241,8 @@ struct AudioAnalysisSession::Impl {
 		stats.consumed_prefetch += std::exchange(entry.prefetched, false);
 		lru.splice(lru.begin(), lru, entry.position);
 	}
-	bool Cancelled(uint64_t id) {
-		std::scoped_lock lock(mutex);
-		return id != serial;
+	[[nodiscard]] bool ObsoleteLocked(uint64_t id, Key const& key) const {
+		return id != serial && (!current || !current->Needs(key));
 	}
 	void Configure(Layout const& plan) {
 		auto const& v = plan.view;
@@ -250,7 +251,7 @@ struct AudioAnalysisSession::Impl {
 			active.reset();
 			fft.clear();
 			channels.clear();
-			waveform.reset();
+			waveform = {};
 			source = v.format == AudioSpectrumInputFormat::Float32 ? CreateAudioDisplaySource(&provider) : CreateInt16MonoAudioDisplaySource(&provider);
 			if (v.spectrum) {
 				for (int i = 0; i < (mixed ? 1 : plan.channels); ++i) {
@@ -261,13 +262,8 @@ struct AudioAnalysisSession::Impl {
 					fft.push_back(std::move(transform));
 				}
 			}
-			else {
-				waveform = std::make_unique<AudioWaveformSummaryCache>();
-				waveform->SetSource(source.get());
-			}
 			active = v;
 		}
-		if (waveform) waveform->SetMillisecondsPerPixel(v.pixel_ms);
 	}
 
 	Handle Build(Layout const& plan, Key key, uint64_t id, bool prefetch) {
@@ -309,15 +305,31 @@ struct AudioAnalysisSession::Impl {
 		stats.inflight_bytes = bytes;
 		stats.peak_bytes = std::max(stats.peak_bytes, UsedLocked() + index_cost);
 		lock.unlock();
-		size_t reads = 0, samples = 0;
+		uint64_t reads = 0, samples = 0;
 		if (!plan.view.spectrum) {
+			AudioWaveformBlockReader::Progress progress;
 			auto const grid = plan.Grid();
-			frame->waveform = waveform->ComputeBlock(static_cast<size_t>(key.position), plan.view.zoom_factor ? &grid : nullptr, [this, id] { return Cancelled(id); }, reads);
 			auto const first = static_cast<int>(key.position) * width;
-			samples = plan.Boundary(first + width) - plan.Boundary(first);
+			AudioWaveformBlockReader::Request const request{
+				.first_column = static_cast<uint64_t>(first),
+				.columns = width,
+				.samples_per_pixel = plan.view.pixel_ms * plan.rate / 1000.0,
+				.mix_policy = AudioMixPolicy::MonoMaxAbs,
+				.max_frames_per_read = waveform_read_frames,
+				.grid = plan.view.zoom_factor ? &grid : nullptr,
+			};
+			auto const cancelled = [this, id, &key] {
+				std::scoped_lock guard(mutex);
+				return ObsoleteLocked(id, key);
+			};
+			frame->waveform = waveform.Read(*source, request, cancelled, &progress);
+			reads = progress.reads;
+			samples = progress.frames;
 		}
 		else if (inputs.empty()) {
-			frame->power = fft.at(std::max(0, key.channel))->ComputeFrame(static_cast<size_t>(key.position), samples);
+			size_t loaded = 0;
+			frame->power = fft.at(std::max(0, key.channel))->ComputeFrame(static_cast<size_t>(key.position), loaded);
+			samples = loaded;
 			reads = 1;
 		}
 		else {
@@ -344,7 +356,7 @@ struct AudioAnalysisSession::Impl {
 		}
 		// A viewport can change during a read. Transfer only an exact key still
 		// required by the new viewport. Its own pass will deliver the notification.
-		if (id != serial && (!current || !current->Needs(key) || !key.size)) {
+		if (ObsoleteLocked(id, key) || (id != serial && !frame->waveform && !frame->power)) {
 			++stats.cancellations;
 			return {};
 		}
@@ -473,7 +485,7 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready) {
 	++s.serial;
 	// Reserve the upper bound of the active read, transform and conversion buffers.
 	auto const channels = static_cast<size_t>(input.channels);
-	s.stats.scratch_bytes = view.spectrum ? (size_t{2} << view.size) * (sizeof(float) * (6 * channels + 1) + channels * sizeof(double)) : 32768 * sizeof(int16_t);
+	s.stats.scratch_bytes = view.spectrum ? (size_t{2} << view.size) * (sizeof(float) * (6 * channels + 1) + channels * sizeof(double)) : waveform_read_frames * sizeof(int16_t);
 	s.BudgetLocked();
 	s.TrimLocked(0);
 	s.storage->Wake();
@@ -559,6 +571,7 @@ AudioAnalysisBlock AudioAnalysisSession::TryAcquire(int first, int count, bool c
 	if (!s.current || first < 0 || count <= 0 || count > width || first >= s.current->end) return result;
 	auto const& plan = *s.current;
 	count = std::min(count, plan.end - first);
+	if (!plan.view.spectrum && count > width - first % width) return result;
 	if (s.decoded < plan.Required(first, count)) {
 		result.status = AudioAnalysisStatus::WaitingForDecode;
 		return result;

@@ -152,7 +152,8 @@ AudioWaveformSummary AudioWaveformAccumulator::Finish() const {
 	if (frames == 0)
 		return {};
 	return { .peak_min = peak_min, .peak_max = peak_max,
-		.avg_min = static_cast<float>(sum_min / frames), .avg_max = static_cast<float>(sum_max / frames) };
+		.avg_min = static_cast<float>(sum_min / frames), .avg_max = static_cast<float>(sum_max / frames),
+		.sum_min = sum_min, .sum_max = sum_max, .frames = frames };
 }
 
 AudioWaveformSummary AnalyzeWaveformInterleaved(const float *samples, int frames, int channels, AudioMixPolicy policy) {

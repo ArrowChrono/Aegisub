@@ -31,6 +31,29 @@ struct AudioWaveformSummaryBlock {
 	bool has_exact_pcm16 = false;
 };
 
+/// Scratch belongs to a single reader. A short batch never reads beyond the
+/// requested columns, including tiles that are not aligned to the wx grid.
+class AudioWaveformBlockReader {
+	std::vector<float> float_samples;
+	std::vector<int16_t> pcm16_samples;
+
+public:
+	struct Request {
+		uint64_t first_column;
+		size_t columns;
+		double samples_per_pixel;
+		AudioMixPolicy mix_policy;
+		size_t max_frames_per_read;
+		AudioColumnGrid const *grid = nullptr;
+	};
+	struct Progress {
+		size_t reads = 0;
+		uint64_t frames = 0;
+	};
+	std::shared_ptr<AudioWaveformSummaryBlock const> Read(AudioDisplaySource& source, Request const& request,
+		std::function<bool()> const& cancelled, Progress *progress = nullptr);
+};
+
 struct AudioWaveformSummaryCacheMetrics {
 	uint64_t generation = 0;
 	uint64_t cache_hits = 0;
@@ -70,8 +93,7 @@ private:
 	std::mutex build_mutex;
 	std::list<size_t> lru;
 	std::map<size_t, CacheEntry> cache_blocks;
-	std::vector<float> float_samples;
-	std::vector<int16_t> pcm16_samples;
+	AudioWaveformBlockReader reader;
 
 	std::mutex scheduler_mutex;
 	std::unique_ptr<AudioLatestRangeScheduler> scheduler;
@@ -102,8 +124,7 @@ private:
 	bool IsCurrentPrefetchGeneration(uint64_t generation) const;
 	void NotifyReady() const;
 	void RecreateCache();
-	BlockHandle BuildBlock(size_t block_index, uint64_t generation = 0, AudioColumnGrid const *grid = nullptr,
-		std::function<bool()> const& cancelled = {}, size_t *reads = nullptr);
+	BlockHandle BuildBlock(size_t block_index, uint64_t generation = 0);
 	BlockHandle FindAndTouchLocked(size_t block_index);
 	void PublishLocked(size_t block_index, BlockHandle block);
 	void TrimLocked();
@@ -119,10 +140,6 @@ public:
 	void SetMixPolicy(AudioMixPolicy new_policy);
 	void Age(size_t max_size);
 	bool IsReady() const;
-	/// Bypass the local store when the source session owns the shared byte budget.
-	BlockHandle ComputeBlock(size_t index, AudioColumnGrid const *grid, std::function<bool()> const& cancelled, size_t& reads) {
-		return BuildBlock(index, 0, grid, cancelled, &reads);
-	}
 	BlockHandle Get(size_t block_index);
 	BlockHandle GetIfReady(size_t block_index);
 	bool AreBlocksReady(size_t first_block, size_t last_block);

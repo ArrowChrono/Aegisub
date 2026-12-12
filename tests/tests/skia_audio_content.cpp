@@ -29,6 +29,7 @@ class TestAudioSource final : public AudioDisplaySource {
 public:
 	mutable std::int64_t maximum_request = 0;
 	mutable int request_count = 0;
+	mutable std::int64_t requested_frames = 0;
 
 	TestAudioSource(
 		std::vector<float> samples,
@@ -46,6 +47,7 @@ public:
 	int GetSampleRate() const override { return sample_rate; }
 	void GetFloatAudio(float *buffer, std::int64_t start, std::int64_t count) const override {
 		++request_count;
+		requested_frames += count;
 		maximum_request = std::max(maximum_request, count);
 		for (std::int64_t frame = 0; frame < count; ++frame) {
 			for (int channel = 0; channel < channels; ++channel) {
@@ -539,6 +541,48 @@ TEST(skia_audio_content, waveform_includes_boundary_impulses_and_normalizes_part
 		EXPECT_FLOAT_EQ(0.75f, last.tile->waveform[0].average_max);
 		EXPECT_FLOAT_EQ(0.f, last.tile->waveform[1].peak_max);
 	}
+}
+
+TEST(skia_audio_content, waveform_batches_fractional_tiles_without_crossing_their_edges) {
+	// Odd tile width makes both the tile and the 32-column read boundaries
+	// move relative to the absolute 705.6-sample grid.
+	constexpr int width = 67;
+	constexpr auto boundary = [](int column) { return column * 44100 * 16 / 1000; };
+	std::vector<float> samples(boundary(2 * width) - 43);
+	for (size_t j = 0; j < samples.size(); ++j)
+		samples[j] = static_cast<float>(static_cast<int>(j % 97) - 48) / 64.f;
+	samples[1409] = 0.875f;
+	samples[1410] = -1.f;
+	samples[1411] = 1.f;
+	TestAudioSource source(samples, samples.size(), 1, 44100);
+	audio::ContentAnalyzer analyzer(source);
+	audio::WaveformBuildRequest request;
+	request.key = { .generation = { .provider = 1, .analysis = 1 }, .kind = audio::ContentKind::Waveform, .column_count = width };
+	request.milliseconds_per_pixel = 16;
+	for (int tile = 0; tile < 2; ++tile) {
+		request.key.tile_index = tile;
+		auto const result = analyzer.BuildWaveform(request);
+		ASSERT_TRUE(result.tile);
+		ASSERT_EQ(width, result.tile->waveform.size());
+		for (int col = 0; col < width; ++col) {
+			int const x = tile * width + col;
+			SCOPED_TRACE(x);
+			int const first = boundary(x);
+			int const last = std::min(boundary(x + 1), static_cast<int>(samples.size()));
+			double negative = 0, positive = 0;
+			for (int i = first; i < last; ++i) {
+				negative += std::min(0.f, samples[i]);
+				positive += std::max(0.f, samples[i]);
+			}
+			auto const& column = result.tile->waveform[col];
+			EXPECT_FLOAT_EQ(*std::min_element(samples.begin() + first, samples.begin() + last), column.peak_min);
+			EXPECT_FLOAT_EQ(*std::max_element(samples.begin() + first, samples.begin() + last), column.peak_max);
+			EXPECT_FLOAT_EQ(static_cast<float>(negative / (last - first)), column.average_min);
+			EXPECT_FLOAT_EQ(static_cast<float>(positive / (last - first)), column.average_max);
+		}
+	}
+	EXPECT_EQ(samples.size(), source.requested_frames);
+	EXPECT_LE(source.request_count, 6);
 }
 
 TEST(skia_audio_content, waveform_builder_bounds_temporary_audio_reads) {

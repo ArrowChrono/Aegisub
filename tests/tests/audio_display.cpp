@@ -647,6 +647,9 @@ TEST(lagi_audio_display, waveform_analysis_uses_requested_mix_policy) {
 	auto average = AnalyzeWaveformInterleaved(interleaved, 4, 2, AudioMixPolicy::MonoAverage);
 	auto maxabs = AnalyzeWaveformInterleaved(interleaved, 4, 2, AudioMixPolicy::MonoMaxAbs);
 
+	EXPECT_EQ(4, maxabs.frames);
+	EXPECT_DOUBLE_EQ(0.5, maxabs.sum_max);
+	EXPECT_DOUBLE_EQ(-1.25 + static_cast<double>(-0.9f), maxabs.sum_min);
 	EXPECT_LT(average.peak_max, maxabs.peak_max);
 	EXPECT_GT(average.peak_min, maxabs.peak_min);
 	EXPECT_NEAR(-0.9f, maxabs.peak_min, 1e-6f);
@@ -1104,6 +1107,9 @@ TEST(lagi_audio_display, waveform_splits_a_single_wide_column_without_losing_its
 	EXPECT_LE(provider.max_frames_requested.load(), 2 * provider.GetSampleRate());
 	EXPECT_EQ(1234LL * 480000, block->pcm16_summaries[0].avg_max_accum);
 	EXPECT_EQ(1234LL * 384000, block->pcm16_summaries[12].avg_max_accum);
+	EXPECT_EQ(480000, block->summaries[0].frames);
+	EXPECT_EQ(384000, block->summaries[12].frames);
+	EXPECT_EQ(0, block->summaries[13].frames);
 	EXPECT_FLOAT_EQ(1234.f / 32768, block->summaries[12].avg_max);
 	EXPECT_FLOAT_EQ(0.f, block->summaries[13].avg_max);
 }
@@ -1145,6 +1151,7 @@ TEST(lagi_audio_display, waveform_summary_cache_sub_sample_columns_account_for_e
 	for (size_t i = 0; i < block->summaries.size(); ++i) {
 		auto const& summary = block->summaries[i];
 		float const expected = i % 2 ? PatternMonoProvider::SampleAt(i / 2) / 32768.f : 0.f;
+		EXPECT_EQ(i % 2, summary.frames) << i;
 		EXPECT_FLOAT_EQ(expected, summary.avg_min + summary.avg_max) << i;
 	}
 }
@@ -1721,6 +1728,70 @@ TEST(lagi_audio_display, session_retains_the_same_inflight_frame_on_viewport_cha
 	EXPECT_EQ(4u, session.Snapshot().transforms);
 	EXPECT_EQ(4, provider.fill_calls.load());
 	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(0, 4).status);
+}
+
+TEST(lagi_audio_display, session_keeps_inflight_waveform_reads_needed_by_the_new_view) {
+	ScopedTestDeadline deadline("sharing a waveform block across views");
+	SequencedBlockingMonoProvider provider;
+	AnalysisEvents old_view, current;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisRequest view{.count = 32, .pixel_ms = 20};
+	session.Submit(view, old_view.Callback());
+	bool const started = provider.WaitForCalls(1);
+	view.count = 64;
+	auto const serial = session.Submit(view, current.Callback());
+	provider.ReleaseAll();
+	ASSERT_TRUE(started);
+	ASSERT_TRUE(current.Wait(64));
+	EXPECT_EQ(0, old_view.columns);
+	EXPECT_EQ(serial, current.serial);
+	// Each 61440-frame block spans two reads. Expanding the viewport
+	// must neither restart the first read nor skip the second half.
+	EXPECT_EQ((std::vector<int64_t>{0, 32768, 61440, 94208}), provider.ReadStarts());
+	EXPECT_EQ(64u * 1920, session.Snapshot().frames_read);
+	for (int first : {0, 32}) {
+		auto const block = session.TryAcquire(first, 32);
+		ASSERT_TRUE(block.waveform);
+		EXPECT_EQ(1920, block.waveform->summaries.back().frames);
+		EXPECT_EQ(1234 * 1920, block.waveform->pcm16_summaries.back().avg_max_accum);
+	}
+}
+
+TEST(lagi_audio_display, session_counts_only_completed_waveform_reads_on_cancellation) {
+	ScopedTestDeadline deadline("cancelling a multi-read waveform block");
+	SequencedBlockingMonoProvider provider;
+	AnalysisEvents old_view, current;
+	AudioAnalysisSession session(provider, 1);
+	session.Submit({.count = 32, .pixel_ms = 100}, old_view.Callback());
+	bool const started = provider.WaitForCalls(1);
+	session.Submit({.first = 32, .count = 32, .pixel_ms = 10}, current.Callback());
+	provider.ReleaseAll();
+	ASSERT_TRUE(started);
+	ASSERT_TRUE(current.Wait(32));
+	EXPECT_EQ(0, old_view.columns);
+	EXPECT_EQ((std::vector<int64_t>{0, 30720}), provider.ReadStarts());
+	auto const metrics = session.Snapshot();
+	EXPECT_EQ(1u, metrics.cancellations);
+	EXPECT_EQ(2u, metrics.reads);
+	EXPECT_EQ(32768u + 30720u, metrics.frames_read);
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(32, 32).status);
+}
+
+TEST(lagi_audio_display, session_streams_both_blocks_of_an_unaligned_waveform_view) {
+	RecoverableReadProvider provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	session.SetBudget(1);
+	auto const serial = session.Submit({.first = 31, .count = 2, .pixel_ms = 20}, events.Callback());
+	ASSERT_TRUE(events.Wait(1));
+	ASSERT_TRUE(session.NeedsPresentation(serial, 31));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(31, 1).status);
+	// One waveform handle cannot represent columns from two different bitmaps.
+	EXPECT_EQ(AudioAnalysisStatus::Outside, session.TryAcquire(31, 2).status);
+	session.Presented(serial, 31);
+	ASSERT_TRUE(events.Wait(2));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(32, 1).status);
+	EXPECT_EQ(2u, session.Snapshot().reads);
 }
 
 TEST(lagi_audio_display, session_reuses_channels_when_only_aggregation_changes) {

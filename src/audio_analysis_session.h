@@ -40,11 +40,13 @@ struct AudioAnalysisMetrics {
 	size_t budget = 64u << 20, effective_budget = 64u << 20, peak_bytes = 0;
 };
 
-enum class AudioAnalysisStatus { Outside,
-								 WaitingForDecode,
-								 Pending,
-								 Ready,
-								 Failed };
+enum class AudioAnalysisStatus : std::uint8_t {
+	Outside,
+	WaitingForDecode,
+	Pending,
+	Ready,
+	Failed
+};
 struct AudioAnalysisBlock {
 	static constexpr int width = 32;
 	AudioAnalysisStatus status = AudioAnalysisStatus::Outside;

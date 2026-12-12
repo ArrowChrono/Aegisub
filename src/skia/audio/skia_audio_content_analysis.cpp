@@ -3,6 +3,7 @@
 #include "../../audio_display_source.h"
 #include "../../audio_display_analysis.h"
 #include "../../audio_spectrum_analysis_cache.h"
+#include "../../audio_waveform_summary_cache.h"
 
 #include <algorithm>
 #include <cmath>
@@ -186,34 +187,28 @@ ContentBuildResult ContentAnalyzer::BuildWaveform(
 	auto const span = TileSamples(request.key, samples_per_pixel, samples);
 	if (!span)
 		return {};
-	auto const channels = source.GetChannels();
-	auto const scratch_frames = std::min(static_cast<int64_t>(std::ceil(samples_per_pixel)),
-		static_cast<int64_t>(kWaveformScratchBudget / (static_cast<std::size_t>(channels) * sizeof(float))));
-	std::vector<float> scratch(static_cast<std::size_t>(scratch_frames) * channels);
+	AudioWaveformBlockReader reader;
+	// A mono adapter can decline the integer read, leaving both buffers live.
+	auto const frame_bytes = sizeof(float) * source.GetChannels() + (source.GetChannels() == 1 ? sizeof(int16_t) : 0);
+	auto const cancelled = [&] { return !Current(request.key.generation, is_current); };
 
 	auto tile = std::make_shared<ContentTile>();
 	tile->key = request.key;
 	tile->waveform.reserve(request.key.column_count);
-	for (std::uint32_t column = 0; column < request.key.column_count; ++column) {
-		if (!Current(request.key.generation, is_current))
-			return { ContentBuildStatus::Cancelled, {} };
-		auto const range = GetAudioColumnSamples(request.key.tile_index * request.key.column_count + column,
-			1, samples_per_pixel, samples);
-		if (!range)
-			return {};
-
-		AudioWaveformAccumulator accumulator;
-		for (auto frame = range->begin; frame < range->end;) {
-			if (!Current(request.key.generation, is_current))
-				return { ContentBuildStatus::Cancelled, {} };
-			auto const count = std::min(range->end - frame, scratch_frames);
-			source.GetFloatAudio(scratch.data(), frame, count);
-			accumulator.Add(scratch.data(), count, channels, request.mix_policy);
-			frame += count;
+	constexpr auto width = AudioWaveformSummaryBlock::width;
+	for (size_t first = 0; first < request.key.column_count; first += width) {
+		auto const count = std::min(width, request.key.column_count - first);
+		auto block = reader.Read(source, {
+			.first_column = request.key.tile_index * request.key.column_count + first, .columns = count,
+			.samples_per_pixel = samples_per_pixel, .mix_policy = request.mix_policy, .max_frames_per_read = kWaveformScratchBudget / frame_bytes
+		}, cancelled);
+		if (cancelled()) return { .status = ContentBuildStatus::Cancelled, .tile = {} };
+		if (!block) return {};
+		for (size_t i = 0; i < count; ++i) {
+			auto const& summary = block->summaries[i];
+			tile->waveform.push_back({ .peak_min = summary.peak_min, .peak_max = summary.peak_max,
+				.average_min = summary.avg_min, .average_max = summary.avg_max });
 		}
-		auto const summary = accumulator.Finish();
-		tile->waveform.push_back({ .peak_min = summary.peak_min, .peak_max = summary.peak_max,
-			.average_min = summary.avg_min, .average_max = summary.avg_max });
 	}
 	if (!tile->IsValid())
 		return {};

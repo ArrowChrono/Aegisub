@@ -80,33 +80,49 @@ void AudioWaveformSummaryCache::RecreateCache() {
 	++metrics_generation;
 }
 
-AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::BuildBlock(size_t block_index, uint64_t generation,
-	AudioColumnGrid const *grid, std::function<bool()> const& cancelled, size_t *reads) {
+AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::BuildBlock(size_t block_index, uint64_t generation) {
 	constexpr auto width = AudioWaveformSummaryBlock::width;
 	if (block_index >= block_count || block_index > std::numeric_limits<size_t>::max() / width)
 		return {};
 
-	auto const rate = source->GetSampleRate();
 	auto const channels = source->GetChannels();
-	if (channels <= 0 || std::cmp_greater(channels, kWaveformBuildChunkTargetBytes / sizeof(float)))
+	if (channels <= 0) return {};
+	return reader.Read(*source, {
+		.first_column = block_index * width, .columns = width,
+		.samples_per_pixel = pixel_ms * source->GetSampleRate() / 1000.0, .mix_policy = mix_policy,
+		.max_frames_per_read = kWaveformBuildChunkTargetBytes / sizeof(float) / channels
+	}, [this, generation] {
+		return generation && (!IsCurrentPrefetchGeneration(generation) || visible_waiters.load(std::memory_order_acquire));
+	});
+}
+
+std::shared_ptr<AudioWaveformSummaryBlock const> AudioWaveformBlockReader::Read(AudioDisplaySource& source,
+	Request const& request, std::function<bool()> const& cancelled, Progress *progress) {
+	auto const width = request.columns;
+	auto const channels = source.GetChannels();
+	auto const rate = source.GetSampleRate();
+	if (!width || width > AudioWaveformSummaryBlock::width || request.first_column > std::numeric_limits<uint64_t>::max() - width
+		|| rate <= 0 || channels <= 0 || !request.max_frames_per_read
+		|| request.max_frames_per_read > std::numeric_limits<size_t>::max() / sizeof(float) / channels)
 		return {};
-	int64_t max_frames = std::min<int64_t>(static_cast<int64_t>(rate) * kWaveformBuildProviderChunkMaxMilliseconds / 1000,
-		kWaveformBuildChunkTargetBytes / (sizeof(float) * channels));
-	if (reads)
-		max_frames = std::min<int64_t>(max_frames, 32768);
-	std::array<int64_t, width + 1> boundaries;
+	auto const max_frames = std::min<int64_t>(static_cast<int64_t>(rate) * kWaveformBuildProviderChunkMaxMilliseconds / 1000,
+		request.max_frames_per_read);
+	std::array<int64_t, AudioWaveformSummaryBlock::width + 1> boundaries;
+	auto const samples = source.GetNumSamples();
+	if (samples < 0) return {};
 	for (size_t i = 0; i <= width; ++i) {
-		if (grid) {
-			auto const boundary = grid->Boundary(block_index * width + i);
-			if (!boundary)
-				return {};
-			boundaries[i] = std::min(*boundary, source->GetNumSamples());
-			continue;
+		if (request.grid) {
+			auto const boundary = request.grid->Boundary(request.first_column + i);
+			if (!boundary) return {};
+			boundaries[i] = std::min(*boundary, samples);
 		}
-		auto const range = GetAudioColumnSamples(block_index * width, i, pixel_ms * rate / 1000.0, source->GetNumSamples());
-		if (!range || (i && range->end - boundaries[i - 1] > std::numeric_limits<int64_t>::max() / 32768))
+		else {
+			auto const range = GetAudioColumnSamples(request.first_column, i, request.samples_per_pixel, samples);
+			if (!range) return {};
+			boundaries[i] = range->end;
+		}
+		if (i && boundaries[i] - boundaries[i - 1] > std::numeric_limits<int64_t>::max() / 32768)
 			return {};
-		boundaries[i] = range->end;
 	}
 
 	auto block = std::make_shared<AudioWaveformSummaryBlock>();
@@ -114,25 +130,29 @@ AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::BuildBlock(siz
 	size_t column = 0;
 	// A read can cover many narrow columns or just part of one wide column.
 	// Finalize a column exactly once, after its last real sample.
-	for (auto start = boundaries.front(); start < boundaries.back();) {
-		if (generation && (!IsCurrentPrefetchGeneration(generation) || visible_waiters.load(std::memory_order_acquire)))
-			return {};
+	for (auto start = boundaries.front(); start < boundaries[width];) {
 		if (cancelled && cancelled())
 			return {};
-		if (reads)
-			++*reads;
-		auto const count = std::min(max_frames, boundaries.back() - start);
+		auto const count = std::min(max_frames, boundaries[width] - start);
 		bool exact = false;
 		if (channels == 1) {
+			// Reserve the bounded read size once. Geometric growth across zooms
+			// could otherwise exceed the worker's scratch allowance.
+			pcm16_samples.reserve(static_cast<size_t>(max_frames));
 			pcm16_samples.resize(static_cast<size_t>(count));
-			exact = source->GetInt16MonoAudio(pcm16_samples.data(), start, count);
+			exact = source.GetInt16MonoAudio(pcm16_samples.data(), start, count);
 		}
 		if (start != boundaries.front() && exact != block->has_exact_pcm16)
 			throw std::logic_error("Waveform input format changed within a block");
 		block->has_exact_pcm16 = exact;
 		if (!exact) {
+			float_samples.reserve(static_cast<size_t>(max_frames) * channels);
 			float_samples.resize(static_cast<size_t>(count) * channels);
-			source->GetFloatAudio(float_samples.data(), start, count);
+			source.GetFloatAudio(float_samples.data(), start, count);
+		}
+		if (progress) {
+			++progress->reads;
+			progress->frames += count;
 		}
 		auto const end = start + count;
 		while (column < width && boundaries[column] < end) {
@@ -143,21 +163,19 @@ AudioWaveformSummaryCache::BlockHandle AudioWaveformSummaryCache::BuildBlock(siz
 			if (exact)
 				AccumulatePcm16(pcm16_samples.data() + offset, last - first, pcm);
 			else
-				accumulator.Add(float_samples.data() + offset * channels, last - first, channels, mix_policy);
+				accumulator.Add(float_samples.data() + offset * channels, last - first, channels, request.mix_policy);
 			if (last < boundaries[column + 1])
 				break;
 			auto const frames = last - boundaries[column];
 			if (exact && frames > 0) {
 				constexpr double scale = 1.0 / 32768.0;
-				block->summaries[column] = {
+				accumulator = {
 					.peak_min = static_cast<float>(pcm.peak_min * scale), .peak_max = static_cast<float>(pcm.peak_max * scale),
-					.avg_min = static_cast<float>(pcm.avg_min_accum * scale / frames), .avg_max = static_cast<float>(pcm.avg_max_accum * scale / frames)
+					.sum_min = pcm.avg_min_accum * scale, .sum_max = pcm.avg_max_accum * scale, .frames = frames
 				};
 			}
-			else {
-				block->summaries[column] = accumulator.Finish();
-				accumulator = {};
-			}
+			block->summaries[column] = accumulator.Finish();
+			accumulator = {};
 			++column;
 		}
 		start = end;
@@ -227,8 +245,7 @@ void AudioWaveformSummaryCache::Age(size_t max_size) {
 		std::lock_guard<std::mutex> build_lock(build_mutex);
 		std::lock_guard<std::mutex> lock(cache_mutex);
 		ClearLocked();
-		std::vector<float>().swap(float_samples);
-		std::vector<int16_t>().swap(pcm16_samples);
+		reader = {};
 		return;
 	}
 
