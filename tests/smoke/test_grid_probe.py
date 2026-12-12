@@ -35,6 +35,17 @@ def pair(*events, action='char', inputs=1):
     return probe.pair(step, sorted(events, key=lambda e: e['t_monotonic_ns']), [], 'wx')
 
 
+class DragFrames(unittest.TestCase):
+    def test_preview_cannot_commit_before_release_even_if_a_frame_arrives(self):
+        step = dict(start_ns=10 * MS, end_ns=30 * MS, action='drag-preview', expected_drag='preview:6')
+        preview = phase('grid_select.mouse.preview', 12, detail_a=6)
+        commit = phase('grid_select.mouse.commit', 14, detail_a=6)
+        for events, expected in [([preview], True), ([preview, commit], False), ([commit], False), ([], False)]:
+            with self.subTest(events=events):
+                result = probe.pair(step, [*events, grid(19)], [], 'wx')
+                self.assertEqual(expected, result['drag_match'])
+
+
 class MetadataFrames(unittest.TestCase):
     def test_matches_completed_commit_and_reports_column_work(self):
         width = dict(name='subtitle/grid/widths', t_monotonic_ns=13 * MS,

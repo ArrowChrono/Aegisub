@@ -139,9 +139,13 @@ function Invoke-GridPixels {
     Measure-GridAction 'drag-preview' {
         $session.Mouse($grid, 0x201, $x, (2.5 * $lineHeight), 1)
         $session.Mouse($grid, 0x200, $x, (7.5 * $lineHeight), 1)
-    }
-    Measure-GridAction 'drag-reverse' { $session.Mouse($grid, 0x200, $x, (4.5 * $lineHeight), 1) }
-    Measure-GridAction 'drag-release' { $session.Mouse($grid, 0x202, $x, (4.5 * $lineHeight), 0) }
+    } @{ expected_drag = 'preview:6'; expected_row = 1 }
+    Measure-GridAction 'drag-reverse' {
+        $session.Mouse($grid, 0x200, $x, (4.5 * $lineHeight), 1)
+    } @{ expected_drag = 'preview:3'; expected_row = 1 }
+    Measure-GridAction 'drag-release' {
+        $session.Mouse($grid, 0x202, $x, (4.5 * $lineHeight), 0)
+    } @{ expected_drag = 'commit:3'; expected_row = 3 }
     Measure-GridAction 'fold-start' { $session.Click($grid, $x, (8.5 * $lineHeight), 0) } @{ expected_row = 7 }
     Measure-GridAction 'skip-fold' { $session.Key($grid, 0x28) } @{ expected_row = 11 }
     Measure-GridAction 'expand' { $session.Click($grid, 4, (8.5 * $lineHeight), 0) }

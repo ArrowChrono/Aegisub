@@ -268,6 +268,11 @@ def pair(step, events, reference, requested, timed=False):
         # Alt changes only the active row, so its plan has zero selected rows.
         sample['selection_sizes'] = [e['payload'].get('detail_a') for e in phases['grid_select.mouse.total']]
         sample['selection_match'] = sample['selection_sizes'] == [step['expected_selection']]
+    if 'expected_drag' in step:
+        sample['drag_events'] = [f"{e['payload']['phase'].split('.')[-1]}:{e['payload'].get('detail_a')}"
+                                 for e in events if e['name'] == 'video_ui_duration' and
+                                 e['payload']['phase'] in ('grid_select.mouse.preview', 'grid_select.mouse.commit')]
+        sample['drag_match'] = sample['drag_events'] == [step['expected_drag']]
     if 'requested_pixels' in step:
         # Windows may clip the child scrollbar out of a full-width request.
         sample['actual_rects'] = first.get('rects')
@@ -388,6 +393,8 @@ def summarize(directory, include_samples):
                 errors.append(f"Step {s['step']}: missing or mismatched full width reference")
         if s.get('row_match') is False:
             errors.append(f"Step {s['step']} {s['action']}: expected active row {s['expected_row']}, got {s['metrics']['active_row']}")
+        if s.get('drag_match') is False:
+            errors.append(f"Step {s['step']} {s['action']}: expected {s['expected_drag']}, got {s['drag_events']}")
         if s.get('selection_match') is False:
             errors.append(f"Step {s['step']} {s['action']}: expected selection size {s['expected_selection']}, got {s['selection_sizes']}")
         if s['action'] == 'video-seek' and not s['delivered']:

@@ -914,6 +914,11 @@ void BaseGrid::OnMouseEvent(wxMouseEvent &event) {
 		return;
 	}
 	if (!row_borrows_ready) return;
+	// wx can synthesize a leave with the current cursor and button state,
+	// independent of the captured motion. Wait for release or capture loss.
+	if (holding && event.Leaving() && HasCapture()) {
+		return;
+	}
 	auto const trace_left_click =
 		perf_trace::IsCategoryEnabled(perf_trace::Category::Log)
 		&& (event.LeftDown() || event.LeftDClick());
