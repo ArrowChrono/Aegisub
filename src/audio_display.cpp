@@ -768,15 +768,6 @@ void AudioDisplay::SetZoomLevel(int new_zoom_level)
 	Refresh();
 }
 
-wxString AudioDisplay::GetZoomLevelDescription(int level) const
-{
-	const int factor = GetZoomLevelFactor(level);
-	const int base_pixels_per_second = 50; /// @todo Make this customisable along with the above
-	const int second_pixels = 100 * base_pixels_per_second / factor;
-
-	return fmt_tl("%d%%, %d pixel/second", factor, second_pixels);
-}
-
 int AudioDisplay::GetZoomLevelFactor(int level)
 {
 	int factor = 100;

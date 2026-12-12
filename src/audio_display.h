@@ -296,14 +296,6 @@ public:
 	/// See SetZoomLevel for a description of zoom levels.
 	int GetZoomLevel() const { return zoom_level; }
 
-	/// @brief Get a textual description of a zoom level
-	/// @param level The zoom level to describe
-	/// @return A translated string describing a zoom level
-	///
-	/// The zoom level description can tell the user details about how much audio is
-	/// actually displayed.
-	wxString GetZoomLevelDescription(int level) const;
-
 	/// @brief Get the zoom factor in percent for a zoom level
 	/// @param level The zoom level to get the factor of
 	/// @return The zoom factor in percent
