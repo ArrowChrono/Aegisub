@@ -43,6 +43,7 @@
 #include "grid_column_painter.h"
 #include "options.h"
 #include "perf_trace.h"
+#include "perf_trace_log.h"
 #include "presentation/subtitle_grid_diff.h"
 #include "presentation/subtitle_grid_projection.h"
 #include "project.h"
@@ -615,7 +616,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 	if (!plan.any) {
 		if (perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
 			auto const update_box = GetUpdateRegion().GetBox();
-			LOG_I("subtitle/grid/paint_skip")
+			perf_trace::FrameLog("subtitle/grid/paint_skip").stream()
 				<< "reason=empty-content-update"
 				<< " client_width=" << w
 				<< " client_height=" << h
@@ -774,7 +775,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 				+ std::to_string(rect.width) + "," + std::to_string(rect.height);
 			pixels += static_cast<int64_t>(rect.width) * rect.height;
 		}
-		LOG_I("subtitle/grid/host_frame")
+		perf_trace::FrameLog("subtitle/grid/host_frame").stream()
 			<< "backend=" << backend << " total_ms=" << elapsed
 			<< " y_pos=" << yPos << " active_row=" << active_row << " line_height=" << lineHeight
 			<< " projected_rows=" << projected_rows << " text_rows=" << text_rows

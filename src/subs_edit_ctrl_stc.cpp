@@ -38,6 +38,7 @@
 #include "include/aegisub/context_ui.h"
 #include "include/aegisub/spellchecker.h"
 #include "perf_trace.h"
+#include "perf_trace_log.h"
 #include "selection_controller.h"
 #include "automation/lua_source_tools.h"
 #include "stc_compat.h"
@@ -604,7 +605,7 @@ WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam,
 	auto const technology = GetTechnology();
 	bool const requested = timing.updates != 0;
 	char const *const source = timing.from_change ? "change" : "set_text";
-	LOG_I("subtitle/editbox/stc_paint_timing")
+	perf_trace::FrameLog("subtitle/editbox/stc_paint_timing").stream()
 		<< "update_id=" << timing.update_id
 		<< " updates=" << timing.updates
 		<< (requested ? " phase=first_paint_complete" : " phase=paint")

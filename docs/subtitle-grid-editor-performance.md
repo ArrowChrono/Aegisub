@@ -258,7 +258,7 @@ On the same host, sample the private test process's UI thread and align its Wind
 
 In four earlier runs without last-call queries, one of the middle ten and nine of the slowest ten inputs showed the same wait. In the second set, 56 of 240 inputs showed `WrResource` in the gaps. Last-call snapshots included `NtUserEndPaint` on 15 inputs and `NtGdiCreateCompatibleDC` on 14. Of 156 resource-wait samples, 12 call queries failed and three raced a state change. A snapshot can miss short waits, and a longer gap offers more chances to observe one. These counts give neither the total wait time nor the lock owner. Kernel ETW was unavailable with the current permissions. The UI thread was running in 155 of 175 samples inside the slowest ten native paints.
 
-One 47.77 ms input spent 27.37 ms between the Skia and host records. The UI thread was in `NtWaitForAlertByThreadId` in 30 samples spanning 24.83 ms with no change to its switch counter. The [Skia record](../src/subtitle_grid_renderer_slot.cpp) goes through [synchronous info log delivery](../libaegisub/common/log.cpp) before the paint DC is released. To check interference, use the same instrumented wxSTC and UI-thread message hooks for four pairs with `AEGISUB_PERF_TRACE=video,log` and `video`. Measure from the last change handler to STC paint entry, including the grid. `WrAlertByThreadId` appeared on 38/240 inputs with log tracing and 0/240 without it. Resource waits persisted on 39/240 without log tracing, including nine of the slowest ten inputs ranked by time to STC window procedure return. These controls implicate logging in some outliers. They cannot assign that entire 27.37 ms gap to logging.
+One 47.77 ms input spent 27.37 ms between the Skia and host records. The UI thread was in `NtWaitForAlertByThreadId` in 30 samples spanning 24.83 ms with no change to its switch counter. In that build the [Skia record](../src/subtitle_grid_renderer_slot.cpp) went through [synchronous info log delivery](../libaegisub/common/log.cpp) before the paint DC is released. To check interference, use the same instrumented wxSTC and UI-thread message hooks for four pairs with `AEGISUB_PERF_TRACE=video,log` and `video`. Measure from the last change handler to STC paint entry, including the grid. `WrAlertByThreadId` appeared on 38/240 inputs with log tracing and 0/240 without it. Resource waits persisted on 39/240 without log tracing, including nine of the slowest ten inputs ranked by time to STC window procedure return. These controls implicate logging in some outliers. They cannot assign that entire 27.37 ms gap to logging.
 
 For each of the ten slowest inputs without log tracing, take the median at the same key position in the other three runs. The fixtures, text drawing calls, line counts, translucent rectangles, swatches and spelling drawing counts matched by position. The median time from handler completion to STC paint entry was 5.34 ms in the slow sample and 3.17 ms in these controls. From STC paint entry to return the medians were 8.00 and 6.42 ms. The UI thread was running in 131 of 138 samples during these ten paints.
 
@@ -674,6 +674,24 @@ On every dense line change the preceding syntax style write had already invalida
 | wx Ass | probe | 20.94 → 18.79 | 2/4 | 3.23 | 30.73 → 29.46 | 2/4 | 11.19 |
 
 For dense navigation with either working dictionary and either grid, combined spelling and swatch writes exceeded 1 ms on 27 of 960 baseline inputs and zero of 960 candidate inputs. To see why this reduction was insufficient, take the seven stationary Skia Ass inputs with `en_US` at or above each build's P95. Median writes fell from 4.01 to 0.05 ms. Median wait outside the grid rose from 1.59 to 3.69 ms and editor paint rose from 4.80 to 5.13 ms. These are independently ranked tails. They do not show that a wait moved from one phase to another.
+
+### Frame trace delivery
+
+[FrameLog](../src/perf_trace_log.h) captures the steady-clock timestamp before formatting and sends grid host, Skia, skipped paint and STC paint records straight to the existing trace buffer. Their section, severity and payload remain available in `trace.ndjson` when `log` is enabled. They no longer appear in the ordinary log file or its recent-message list. Ordinary Info and more severe messages still wait for the log sink. The [trace buffer](visual-tools-performance.md) still takes its mutex and can flush on the UI thread. Normal shutdown drains it. Abrupt termination can lose buffered performance events.
+
+On Windows at 120 DPI use `-Scenario Type -Steps 60 -Backend skia -TextCase Ass -Dictionary en_US` with `video,log` and default wxSTC. Compare the same full-scan build with only the frame call sites switched between ordinary Info and direct tracing. After a separate eight-key warm-up, run AB, BA, BA, AB. The diagnostic builds (`99F039AB` and `02F061D1`) timed the call to `queue->Sync(deliver)`, recorded UI thread waits and used the same external WM_PAINT hooks. The stock-runtime pair (`7588C09C` and `1366DC86`) used the regular probe without these diagnostics. Local evidence is under `build-dir/perf/nhs5/matched`. Earlier runs at its parent used different width instrumentation on the two sides and are excluded from this comparison.
+
+| Endpoint, pooled P50 / P95 in ms | Info | Direct |
+|---|---:|---:|
+| Skia record, synchronous queue call | 0.074 / 0.101 | no call |
+| Host record, synchronous queue call | 0.033 / 0.060 | no call |
+| Both grid calls per key | 0.110 / 0.149 | no call |
+| STC record, synchronous queue call | 0.066 / 0.142 | no call |
+| Last change to STC paint entry | 2.618 / 4.529 | 2.484 / 4.158 |
+| Input to external STC window procedure return | 9.318 / 14.110 | 9.284 / 14.616 |
+| Input to both trace timestamps, stock runtimes | 8.291 / 12.134 | 8.009 / 10.806 |
+
+All 960 measured inputs had one handler, one grid frame and one editor paint, with one Skia record per grid frame and no fallbacks. External hooks agreed on all 480 diagnostic inputs. Session entry counts matched parsed NDJSON through shutdown. Including startup and teardown, the diagnostic runs had 752 frame records with 752 matching queue calls vs 753 records with none. Between the last change and STC paint entry the number of inputs sampled in `WrAlertByThreadId` fell from 44/240 to 0/240. `WrResource` remained on 47/240 and 43/240. The external P95 favored direct tracing in one pair, with a 3.25 ms baseline range. The stock P95 also favored it in one pair, with a 3.94 ms range. Keep the change to eliminate synchronous frame delivery from the measurement. Neither endpoint establishes a repeatable typing latency change.
 
 ### Verification and limits
 

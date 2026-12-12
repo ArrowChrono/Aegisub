@@ -1,17 +1,21 @@
 #include <main.h>
 
 #include "../../src/perf_trace.h"
+#include "../../src/perf_trace_log.h"
 #include "../../src/async_video_trace.h"
 
 #include <libaegisub/fs.h>
+#include <libaegisub/json.h>
 #include <libaegisub/log.h>
 #include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
 
+#include <algorithm>
 #include <fstream>
 #include <chrono>
 #include <locale>
 #include <sstream>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -31,6 +35,45 @@ std::string ReadAll(agi::fs::path const& path) {
 std::string Utf8PathSegment() {
 	return "\xE8\xB7\xAF\xE5\xBE\x84";
 }
+}
+
+TEST(PerfTrace, FrameEventsBypassOrdinaryLogAndFlushAtShutdown) {
+	agi::Path path_helper;
+	auto const directory = agi::fs::UniquePath(path_helper.Decode("?temp/frame_log_%%%%%%%%"));
+	perf_trace::InitializeAt(directory, "test-build", "log");
+	auto shutdown = agi::make_scope_exit([] { perf_trace::Shutdown(); });
+	auto const before = std::chrono::steady_clock::now();
+	for (int i = 0; i < 70; ++i) {
+		perf_trace::FrameLog("tests/perf/frame").stream() << "index=" << i << " time=" << 0.25;
+	}
+	auto const after = std::chrono::steady_clock::now();
+	LOG_I("tests/perf/ordinary") << "info";
+	auto const messages = agi::log::log->GetMessages();
+	EXPECT_FALSE(std::ranges::any_of(messages, [](auto const& msg) { return std::string_view(msg.section) == "tests/perf/frame"; }));
+	EXPECT_TRUE(std::ranges::any_of(messages, [](auto const& msg) { return std::string_view(msg.section) == "tests/perf/ordinary"; }));
+	perf_trace::Shutdown();
+	perf_trace::FrameLog("tests/perf/frame").stream() << "after shutdown";
+
+	std::istringstream lines(ReadAll(directory / "trace.ndjson"));
+	std::string line;
+	int count = 0;
+	auto previous = std::chrono::duration_cast<std::chrono::nanoseconds>(before.time_since_epoch()).count();
+	while (std::getline(lines, line)) {
+		std::istringstream input(line);
+		auto const event = agi::json_util::parse(input);
+		json::Object const& record = event;
+		if (static_cast<json::String const&>(record.at("name")) != "tests/perf/frame") {
+			continue;
+		}
+		json::Object const& payload = record.at("payload");
+		EXPECT_EQ("index=" + std::to_string(count) + " time=0.25", static_cast<json::String const&>(payload.at("message")));
+		++count;
+		auto const stamp = static_cast<json::Integer const&>(record.at("t_monotonic_ns"));
+		EXPECT_GE(stamp, previous);
+		previous = stamp;
+	}
+	EXPECT_EQ(70, count);
+	EXPECT_LE(previous, std::chrono::duration_cast<std::chrono::nanoseconds>(after.time_since_epoch()).count());
 }
 
 TEST(PerfTrace, VideoPipelinePreservesVersionsAndCaptureTime) {
@@ -592,6 +635,7 @@ TEST(PerfTrace, SupportsNamedTraceSelection) {
 	output_snapshot.recovered = true;
 	perf_trace::ObserveAudioUiDuration("audio_display.scroll", 1.25, 128, 1, false);
 	perf_trace::ObserveAudioOutputSnapshot(output_snapshot);
+	perf_trace::FrameLog("tests/perf/frame").stream() << "log disabled";
 	LOG_W("perf_trace/test") << "warning event";
 	perf_trace::Shutdown();
 
