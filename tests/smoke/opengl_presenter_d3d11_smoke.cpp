@@ -168,9 +168,11 @@ void Save(std::filesystem::path const& path, std::vector<unsigned char> const& p
 
 int main(int argc, char **argv) try {
 	Require(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != FALSE, "Per-monitor DPI awareness setup failed");
-	Require(argc == 3, "Usage: video-presenter-d3d11-smoke <dxgi|native> <artifact-directory>");
-	bool const native = std::string(argv[1]) == "native";
-	Require(native || std::string(argv[1]) == "dxgi", "Unknown presentation mode");
+	Require(argc == 3, "Usage: video-presenter-d3d11-smoke <dxgi|dxgi-immediate|native> <artifact-directory>");
+	std::string const mode(argv[1]);
+	bool const native = mode == "native";
+	bool const immediate = mode == "dxgi-immediate";
+	Require(native || immediate || mode == "dxgi", "Unknown presentation mode");
 	std::filesystem::path directory(argv[2]);
 	std::filesystem::create_directories(directory);
 	auto started = Clock::now();
@@ -184,6 +186,7 @@ int main(int argc, char **argv) try {
 		if (!native) {
 			Require(OpenGLPresenterD3D11::IsSupportedForCurrentContext(), "DXGI OpenGL interoperability is unavailable");
 			presenter = std::make_unique<OpenGLPresenterD3D11>(window.Handle());
+			Require(!presenter->IsCopyPending(), "New presenter has a pending copy");
 		}
 		for (int frame = 0; frame < 72; ++frame) {
 			Require(Clock::now() - started < std::chrono::seconds(25), "Presentation smoke exceeded total timeout");
@@ -210,7 +213,7 @@ int main(int argc, char **argv) try {
 			if (native)
 				window.NativePresent();
 			else
-				presenter->Present(width, height);
+				presenter->Present(width, height, immediate ? 0 : 1);
 			if (!native) Require(glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE, "Presentation changed framebuffer sRGB state");
 			durations.push_back(std::chrono::duration<double, std::milli>(Clock::now() - begin).count());
 			GLint restored_read = 0, restored_draw = 0;
@@ -218,8 +221,18 @@ int main(int argc, char **argv) try {
 			glGetIntegerv(GL_DRAW_BUFFER, &restored_draw);
 			Require(read_buffer == restored_read && draw_buffer == restored_draw, "Presentation changed GL read/draw buffer state");
 			Require(glGetError() == GL_NO_ERROR, "Presentation left an OpenGL error");
-			Sleep(35);
-			if (frame == 20 || frame == 44 || frame == 68) {
+			if (immediate) {
+				while (presenter->IsCopyPending()) {
+					Require(Clock::now() - started < std::chrono::seconds(25), "Interop copy never completed");
+					Pump();
+					Sleep(1);
+				}
+			}
+			bool const capture = frame == 20 || frame == 44 || frame == 68;
+			if (!immediate || capture) {
+				Sleep(35);
+			}
+			if (capture) {
 				auto pixels = Capture(window, width, height);
 				Save(directory / ("cycle-" + std::to_string(cycle) + "-frame-" + std::to_string(frame) + ".ppm"), pixels, width, height);
 				CheckColors(pixels, width, height, frame);

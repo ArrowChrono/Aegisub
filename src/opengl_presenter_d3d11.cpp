@@ -167,6 +167,7 @@ struct OpenGLPresenterD3D11::Impl {
 	ComPtr<IDXGIFactory2> factory;
 	ComPtr<IDXGISwapChain1> swap_chain;
 	ComPtr<ID3D11Texture2D> texture;
+	ComPtr<ID3D11Query> copy_complete;
 	HANDLE interop_device = nullptr;
 	HANDLE interop_object = nullptr;
 	GLuint framebuffer = 0;
@@ -313,6 +314,10 @@ struct OpenGLPresenterD3D11::Impl {
 		CheckGL("Save framebuffer state");
 		if (width != client_width || height != client_height)
 			Resize(client_width, client_height);
+		if (sync_interval == 0 && copy_complete.Get() == nullptr) {
+			D3D11_QUERY_DESC const desc{.Query = D3D11_QUERY_EVENT, .MiscFlags = 0};
+			CheckResult(device->CreateQuery(&desc, &copy_complete), "CreateQuery");
+		}
 		CheckInterop(functions.LockObjects(interop_device, 1, &interop_object), "wglDXLockObjectsNV");
 		locked = true;
 		try {
@@ -338,6 +343,11 @@ struct OpenGLPresenterD3D11::Impl {
 		ComPtr<ID3D11Texture2D> backbuffer;
 		CheckResult(swap_chain->GetBuffer(0, IID_PPV_ARGS(&backbuffer)), "GetBuffer");
 		context->CopyResource(backbuffer.Get(), texture.Get());
+		// The next WGL lock needs this texture back from D3D. Mark its last
+		// read before Present so the UI can check for reuse without spinning.
+		if (copy_complete.Get() != nullptr) {
+			context->End(copy_complete.Get());
+		}
 		CheckResult(device->GetDeviceRemovedReason(), "CopyResource device status");
 		CheckResult(swap_chain->Present(sync_interval, 0), "Present");
 	}
@@ -352,6 +362,12 @@ OpenGLPresenterD3D11::~OpenGLPresenterD3D11() = default;
 
 bool OpenGLPresenterD3D11::IsSupportedForCurrentContext() {
 	return Functions().Supported();
+}
+
+bool OpenGLPresenterD3D11::IsCopyPending() const noexcept {
+	// Only S_FALSE warrants a retry. Device errors must reach the normal
+	// Present failure path with the owning GL context current.
+	return impl->copy_complete.Get() != nullptr && impl->context->GetData(impl->copy_complete.Get(), nullptr, 0, 0) == S_FALSE;
 }
 
 void OpenGLPresenterD3D11::Present(int width, int height, unsigned sync_interval) {

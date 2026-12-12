@@ -8,6 +8,16 @@ The presenter selects a hardware D3D11 adapter compatible with the current OpenG
 
 Set AEGISUB_ENABLE_DXGI_PRESENTATION=0 before starting the process to compare the native backend. The default is enabled on supported Windows contexts; other platforms retain their existing path. Performance traces record video_display.presentation_backend and audio_display.presentation_backend (1 = DXGI, 0 = native), including runtime fallback. Audio tile diagnostics read GL_BACK with DXGI and GL_FRONT with native presentation.
 
+## Skia audio scroll latency
+
+With sync interval 0, the audio canvas checks a D3D11 event after the previous copy from the shared texture. If the copy is pending, it leaves the dirty layers intact and arms the existing one-shot presentation timer. New input can request a repaint sooner. This keeps the UI thread out of a potentially long `wglDXLockObjectsNV` call and lets the next paint use the latest viewport. The last input also gets a retry when scrolling stops. Timer resolution affects retry latency.
+
+In an audio trace, `audio_display.check_copy` measures this check before painting. Its `detail_a` is 1 for a deferred repaint and 0 when continuing, and `detail_b` is the requested scroll position. Deferred attempts have no swap or frame snapshot. Count them separately and measure the time from scroll to the next successful swap as well as completed paints. The latter alone can hide a delayed retry.
+
+To compare the two paths, run `tests/gui-automation/skia-audio-uia.cs` with `AEGISUB_PERF_TRACE=audio`, `AEGISUB_ENABLE_SKIA_AUDIO_DISPLAY=1` and `AEGISUB_SKIA_AUDIO_SWAP_INTERVAL=0`. Run `audio-spectrum-scroll` and `audio-waveform-scroll` with the matching `--audio-view`, the same long audio file and separate artifact directories. Repeat with `AEGISUB_ENABLE_DXGI_PRESENTATION` set to 1 and 0. Check the recorded backend, actual `audio_display.scroll` events, changing viewport columns and successful swaps. Measure the input spacing from the trace because the requested delay can differ from the delivered interval.
+
+On a 60 Hz AMD Radeon Windows host, a 24.158 ms spectrum paint spent 21.451 ms locking the texture and 0.276 ms in DXGI `Present`. The previous copy spanned 29.841 ms on the GPU timeline, which can include waiting for a writable back buffer. In a separate waveform frame, `wglDXUnlockObjectsNV` took 30.503 ms with little CPU activity. Checking the previous copy addresses the lock delay. The current frame can still wait when handing the texture back to D3D.
+
 ## Repeatable validation
 
 From the repository root, using the existing configured build directory:
@@ -15,9 +25,10 @@ From the repository root, using the existing configured build directory:
 ```powershell
 cmake --build build-dir --config RelWithDebInfo --target Aegisub video-presenter-d3d11-smoke skia-audio-display-smoke test-aegisub --parallel
 build-dir/RelWithDebInfo/video-presenter-d3d11-smoke.exe dxgi build-dir/artifacts/presenter-dxgi
+build-dir/RelWithDebInfo/video-presenter-d3d11-smoke.exe dxgi-immediate build-dir/artifacts/presenter-dxgi-immediate
 pwsh -File tools/video-presentation-probe.ps1 -Executable build-dir/RelWithDebInfo/Aegisub.exe -Artifacts build-dir/artifacts/playback-dxgi -Ffmpeg <ffmpeg-executable> -Presentation Dxgi -WithAudio
 ```
 
-Use a new empty artifacts directory. The presenter smoke has a 25-second internal deadline and checks displayed colors, orientation, animated content, resize, hide/show, context recreation and GL state. The GUI probe has a 45-second fixture preparation timeout and a 40-second GUI deadline, creates an isolated profile, and exercises attached playback, pause, detached playback/resize, reattach and playback with subtitles. It closes only its own test process. Inspect its three screenshots in addition to the backend/frame assertions. Use -Presentation Native for the comparison. Optional -SourceVideo and -StartSeconds remux an eight-second excerpt into the artifacts directory without modifying the source media.
+Use a new empty artifacts directory. The presenter smoke has a 25-second internal deadline and checks displayed colors, orientation, animated content, resize, hide/show, context recreation and GL state. The `dxgi-immediate` mode submits bursts with sync interval 0 and checks that the copy completes before reusing the texture. The GUI probe has a 45-second fixture preparation timeout and a 40-second GUI deadline, creates an isolated profile, and exercises attached playback, pause, detached playback/resize, reattach and playback with subtitles. It closes only its own test process. Inspect its three screenshots in addition to the backend/frame assertions. Use -Presentation Native for the comparison. Optional -SourceVideo and -StartSeconds remux an eight-second excerpt into the artifacts directory without modifying the source media.
 
 These tests establish candidate rendering and lifecycle behavior on the tested hardware. They do not replace a same-project comparison on an affected system or a fresh DWM trace proving disappearance of the original event-lookup hotspot. A short synthetic native test may work even when the original project stutters.

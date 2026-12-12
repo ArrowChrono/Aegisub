@@ -756,6 +756,19 @@ void SkiaAudioDisplay::OnPaint(wxPaintEvent&) try {
 		return;
 	if (impl->presentation_display == wxNOT_FOUND)
 		UpdatePresentationTiming();
+#ifdef _WIN32
+	if (impl->dxgi_presenter && impl->swap_interval == 0) {
+		// Leave the dirty layers intact and coalesce input while D3D owns
+		// the texture. The timer also delivers the last scroll without new input.
+		perf_trace::AudioUiDurationScope check_trace("audio_display.check_copy");
+		if (impl->dxgi_presenter->IsCopyPending() && impl->presentation_timer.StartOnce(1)) {
+			impl->repaint_pending = true;
+			check_trace.SetDetails(1, impl->scroll_left);
+			return;
+		}
+		check_trace.SetDetails(0, impl->scroll_left);
+	}
+#endif
 	DeferredAudioUiDuration paint_trace("audio_display.paint", 1, impl->provider ? 1 : 0);
 	if (!impl->retained_overlay_pending)
 		RebuildViewport();
