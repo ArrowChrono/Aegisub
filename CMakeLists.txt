@@ -939,6 +939,7 @@ set(AEGISUB_CORE_SOURCES
     # rendering cluster is coupled through these roots and stays in the exe
     # until the rendering surface is abstracted (mirrors grid_column_painter).
     # The wx-free analysis/source/player pieces below are kept in core.
+    src/audio_analysis_session.cpp
     src/audio_display_analysis.cpp
     src/audio_display_source.cpp
     src/audio_latest_range_scheduler.cpp

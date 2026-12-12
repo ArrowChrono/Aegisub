@@ -119,8 +119,8 @@ void AudioController::OnAudioPlayerChanged()
 	catch (...)
 	{
 		LOG_W("audio/controller") << "OnAudioPlayerChanged caught exception from CreateAudioPlayer";
-		/// @todo This really shouldn't be just swallowing all audio player open errors
 		core.project->CloseAudio();
+		return;
 	}
 	if (!player) {
 		LOG_W("audio/controller") << "OnAudioPlayerChanged no player; closing audio";

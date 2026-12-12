@@ -155,6 +155,7 @@ if(GTEST_FOUND)
         src/automation/automation_lua_runtime.cpp
         src/automation/automation_runtime_journal.cpp
         src/automation/local_script_references.cpp
+        src/audio_analysis_session.cpp
         src/audio_display_analysis.cpp
         src/audio_latest_range_scheduler.cpp
         src/audio_display_source.cpp

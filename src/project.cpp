@@ -345,7 +345,12 @@ void RemoveSceneChangeKeyframeCacheFile(agi::fs::path const& path) {
 #endif
 }
 
-Project::Project(agi::Context *c) : context(c) {
+Project::Project(agi::Context *c)
+: audio_source([this](agi::AudioProvider *provider, agi::fs::path const& path) {
+	SetPath(audio_file, "?audio", provider ? "Audio" : "", path);
+	AnnounceAudioProviderModified(provider);
+})
+, context(c) {
 	option_connections = agi::signal::make_vector({
 		OPT_SUB("Audio/Cache/Type", &Project::ReloadAudio, this),
 		OPT_SUB("Audio/Provider", &Project::ReloadAudio, this),
@@ -399,7 +404,7 @@ void Project::UpdateRelativePaths() {
 }
 
 void Project::ReloadAudio() {
-	if (audio_provider)
+	if (AudioProvider())
 		LoadAudio(audio_file);
 }
 
@@ -665,7 +670,7 @@ void Project::DoLoadAudio(agi::fs::path const& path, bool quiet) {
 		return;
 	}
 
-	audio_provider = aegisub::project_session_ops::CreateAudioProviderWithErrorHandling(
+	auto candidate = aegisub::project_session_ops::CreateAudioProviderWithErrorHandling(
 		path,
 		quiet,
 		[&]() {
@@ -677,8 +682,7 @@ void Project::DoLoadAudio(agi::fs::path const& path, bool quiet) {
 			LOG_D("video/open/audio") << "File " << agi::fs::PathToString(video_file) << " has no audio data: " << error;
 		},
 		remove_mru);
-	if (!audio_provider)
-	{
+	if (!audio_source.Open(std::move(candidate), path)) {
 		auto const report = GetLastAudioProviderSelectionReport();
 		LOG_W("project/audio") << "failed to open audio path=" << agi::fs::PathToString(path)
 			<< " preferred_provider=" << report.preferred_provider
@@ -687,17 +691,15 @@ void Project::DoLoadAudio(agi::fs::path const& path, bool quiet) {
 		return;
 	}
 
-	SetPath(audio_file, "?audio", "Audio", path);
-	if (perf_trace::ShouldSampleVideoMemory(true)) {
+	if (AudioProvider() && perf_trace::ShouldSampleVideoMemory(true)) {
 		VideoMemorySnapshot snapshot;
 		if (video_provider)
 			snapshot.async = video_provider->CollectMemoryStats();
 		if (auto video_display = context->GetUI().videoDisplay)
 			snapshot.display = video_display->CollectMemoryStats();
-		snapshot.audio = audio_provider->GetMemoryStats();
+		snapshot.audio = AudioProvider()->GetMemoryStats();
 		perf_trace::ObserveVideoMemorySnapshot("audio_open", snapshot, true);
 	}
-	AnnounceAudioProviderModified(audio_provider.get());
 }
 
 void Project::LoadAudio(agi::fs::path path) {
@@ -705,9 +707,7 @@ void Project::LoadAudio(agi::fs::path path) {
 }
 
 void Project::CloseAudio() {
-	AnnounceAudioProviderModified(nullptr);
-	audio_provider.reset();
-	SetPath(audio_file, "?audio", "", "");
+	audio_source.Close();
 }
 
 bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops::OpenedVideoSummary* summary) {
@@ -751,8 +751,8 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 	if (perf_trace::ShouldSampleVideoMemory(true)) {
 		VideoMemorySnapshot snapshot;
 		snapshot.async = candidate->CollectMemoryStats();
-		if (audio_provider)
-			snapshot.audio = audio_provider->GetMemoryStats();
+		if (AudioProvider())
+			snapshot.audio = AudioProvider()->GetMemoryStats();
 		perf_trace::ObserveVideoMemorySnapshot("video_provider_ready", snapshot, true);
 	}
 
@@ -793,8 +793,8 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 	if (perf_trace::ShouldSampleVideoMemory(true)) {
 		VideoMemorySnapshot snapshot;
 		snapshot.async = video_provider->CollectMemoryStats();
-		if (audio_provider)
-			snapshot.audio = audio_provider->GetMemoryStats();
+		if (AudioProvider())
+			snapshot.audio = AudioProvider()->GetMemoryStats();
 		perf_trace::ObserveVideoMemorySnapshot("video_subtitles_bound", snapshot, true);
 	}
 
@@ -827,8 +827,8 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 	if (perf_trace::ShouldSampleVideoMemory(true)) {
 		VideoMemorySnapshot snapshot;
 		snapshot.async = video_provider->CollectMemoryStats();
-		if (audio_provider)
-			snapshot.audio = audio_provider->GetMemoryStats();
+		if (AudioProvider())
+			snapshot.audio = AudioProvider()->GetMemoryStats();
 		perf_trace::ObserveVideoMemorySnapshot("video_open", snapshot, true);
 	}
 	return true;

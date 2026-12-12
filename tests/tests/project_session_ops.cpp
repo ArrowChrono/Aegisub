@@ -1,5 +1,6 @@
 #include <main.h>
 
+#include "../../src/audio_analysis_session.h"
 #include "../../src/project_session_ops.h"
 
 #include <libaegisub/audio/provider.h>
@@ -294,6 +295,72 @@ TEST(project_session_ops, create_audio_provider_with_error_handling_returns_prov
 	EXPECT_FALSE(cancelled);
 	EXPECT_TRUE(sink.errors.empty());
 	EXPECT_TRUE(removed.empty());
+}
+
+TEST(project_session_ops, failed_and_cancelled_audio_replacements_keep_the_original_source) {
+	capture_notification_sink sink;
+	std::vector<agi::fs::path> notifications;
+	AudioSourceSession source([&](agi::AudioProvider *, agi::fs::path const& path) {
+		notifications.push_back(path);
+	});
+	ASSERT_TRUE(source.Open(std::make_unique<FakeAudioProvider>(), "original.wav"));
+	auto *original = source.Get();
+	auto const epoch = source.Epoch();
+	ASSERT_NE(nullptr, original);
+	for (bool linked : { false, true }) {
+		for (bool cancel : { false, true }) {
+			auto candidate = aegisub::project_session_ops::CreateAudioProviderWithErrorHandling(
+				"other.mkv", linked, [cancel]() -> std::unique_ptr<agi::AudioProvider> {
+					if (cancel)
+						throw agi::UserCancelException("cancelled");
+					throw agi::AudioDataNotFound("no audio");
+				}, sink);
+			EXPECT_FALSE(source.Open(std::move(candidate), "other.mkv"));
+			EXPECT_EQ(original, source.Get());
+			EXPECT_EQ(epoch, source.Epoch());
+			ASSERT_EQ(1u, notifications.size());
+			EXPECT_EQ(agi::fs::path("original.wav"), notifications.back());
+		}
+	}
+	source.Close();
+	EXPECT_EQ(nullptr, source.Get());
+	ASSERT_EQ(2u, notifications.size());
+	EXPECT_TRUE(notifications.back().empty());
+}
+
+TEST(project_session_ops, audio_replacement_retires_readers_before_release_and_defers_reentrant_close) {
+	struct TrackedProvider final : agi::AudioProvider {
+		int &destroyed;
+		explicit TrackedProvider(int &destroyed) : destroyed(destroyed) { }
+		~TrackedProvider() override { ++destroyed; }
+		void FillBuffer(void *, int64_t, int64_t) const override { }
+	};
+	int destroyed = 0;
+	int notifications = 0;
+	AudioSourceSession *owner = nullptr;
+	AudioSourceSession source([&](agi::AudioProvider *provider, agi::fs::path const&) {
+		++notifications;
+		EXPECT_EQ(provider, owner->Get());
+		if (notifications == 2) {
+			EXPECT_EQ(0, destroyed);
+			owner->Close();
+			owner->Close();
+			// A later listener must still receive a live provider from this dispatch.
+			EXPECT_EQ(2, notifications);
+			EXPECT_EQ(0, destroyed);
+			EXPECT_EQ(provider, owner->Get());
+		}
+		if (!provider)
+			EXPECT_LT(destroyed, 2);
+	});
+	owner = &source;
+	source.Open(std::make_unique<TrackedProvider>(destroyed), "a.wav");
+	auto const epoch = source.Epoch();
+	source.Open(std::make_unique<TrackedProvider>(destroyed), "a.wav");
+	EXPECT_GT(source.Epoch(), epoch);
+	EXPECT_EQ(3, notifications);
+	EXPECT_EQ(2, destroyed);
+	EXPECT_EQ(nullptr, source.Get());
 }
 
 TEST(project_session_ops, open_audio_provider_returns_typed_success_result) {

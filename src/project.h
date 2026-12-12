@@ -18,6 +18,7 @@
 #include <libaegisub/signal.h>
 #include <libaegisub/vfr.h>
 
+#include "audio_analysis_session.h"
 #include "motion_track/video_provider_lease.h"
 
 #include <filesystem>
@@ -38,7 +39,7 @@ enum class MkvBitmapSubtitleCodec;
 struct ProjectProperties;
 
 class Project {
-	std::unique_ptr<agi::AudioProvider> audio_provider;
+	AudioSourceSession audio_source;
 	std::unique_ptr<AsyncVideoProvider> video_provider;
 	std::shared_ptr<aegisub::motion_track::VideoProviderLeaseState> video_lease
 	    = aegisub::motion_track::VideoProviderLeaseState::Create();
@@ -108,7 +109,7 @@ public:
 
 	void LoadAudio(agi::fs::path path);
 	void CloseAudio();
-	agi::AudioProvider *AudioProvider() const { return audio_provider.get(); }
+	agi::AudioProvider *AudioProvider() const { return audio_source.Get(); }
 	agi::fs::path const& AudioName() const { return audio_file; }
 
 	void LoadVideo(agi::fs::path path);
