@@ -307,7 +307,106 @@ A diagnostic switch skipped just the default font assignment inside `AlphaRectan
 
 All 36 grid and 32 post-key editor RGB comparisons matched. Two of four initial editor screenshots differed in a 1 × 24 px strip at the caret. The same two states occurred among the four normal launches. Two additional pairs captured the 1185 × 75 client area from the paint buffer before `DoPaint` returned. All four first frames matched exactly and none was abandoned. These capture runs are excluded from the timings.
 
-This isolates a first-use cost in the tested process. Skipping the assignment can defer that cost to a later user of GDI+ fonts. The measurements do not establish a gain for total startup or warmed typing. No modified dependency or font switch ships with the application.
+### A wxSTC-only first-paint experiment
+
+**Keep the stock dependency.** The following experimental patch avoids initializing a GDI+ font when drawing a translucent rectangle. This consistently shortened the first paint containing color swatches. The next operation that needs a GDI+ font can still incur the cost. Subsequent typing and navigation failed the E5 acceptance criteria.
+
+#### Reproducing the candidate
+
+Use two private copies of the same wxWidgets 3.3.1 source. Save the diff with LF endings as `alpha.patch`. From the second copy only, run `git -c core.autocrlf=false apply --check alpha.patch` and then `git -c core.autocrlf=false apply alpha.patch`.
+
+In `src/common/dcgraph.cpp`, the constructor taking a graphics context adopts it and calls `DoInitContext` directly. Both paths use the same memory DC factory and transform setup. The adopted context skips the default font, pen and brush. `AlphaRectangle` immediately sets its own pen and brush and still uses `wxGCDC::DrawRoundedRectangle`, including its size adjustments. `wxGCDCImpl` deletes the adopted context on destruction. A null context leaves the DC invalid in either constructor. DirectWrite, gradient drawing and other platforms retain their original code paths.
+
+```diff
+--- a/src/stc/PlatWX.cpp
++++ b/src/stc/PlatWX.cpp
+@@ -402,9 +402,15 @@
+                                  ColourDesired fill, int alphaFill,
+                                  ColourDesired outline, int alphaOutline,
+                                  int /*flags*/) {
+ #if wxUSE_GRAPHICS_CONTEXT
++#ifdef __WXMSW__
++    // This only draws a shape. Adopting the context avoids resolving the
++    // default GDI+ font family during the first indicator paint.
++    wxGCDC dc(wxGraphicsContext::Create(*static_cast<wxMemoryDC*>(hdc)));
++#else
+     wxGCDC dc(*(wxMemoryDC*)hdc);
++#endif
+     wxColour penColour(wxColourFromCDandAlpha(outline, alphaOutline));
+     wxColour brushColour(wxColourFromCDandAlpha(fill, alphaFill));
+     dc.SetPen(wxPen(penColour));
+     dc.SetBrush(wxBrush(brushColour));
+```
+
+For each side, recompile `PlatWX.cpp` with the same MSVC release settings (`/MD /O2 /Oi /Gy /DNDEBUG`) and relink wxSTC with the same remaining objects. Use separate application directories. With LF endings, the original and patched source hashes began with `E789CCD0` and `3DBD794C`. This comparison used rebuilt, uninstrumented wxSTC DLLs A (`A6E97C23`) and B (`1E2F6390`), the restored Aegisub executable (`BCB45295`) and stock wxCore (`D092CA40`). Verify the loaded DLL paths and hashes in each process. Both passed all ten native STC smoke checks.
+
+The [manifest](../vcpkg.json) requests wxWidgets, the [Windows release triplet](../cmake/x64-windows-release.cmake) links it dynamically, and [CMake](../CMakeLists.txt) finds its STC component. The [portable package](../build/package-win-portable.thirdparty.json) includes DLLs from the build output. A release would need an upstream fix or a versioned vcpkg port change and a rebuilt, tested package. The shared installation, normal build directory and packaging rules still use stock wxWidgets.
+
+#### First paint and readiness
+
+Use the E5 fixtures and fonts. Warm each side with a separate eight-input launch, then start a fresh process per run in AB, BA, BA, AB order. The launch and first-switch tables give medians in ms over four launches per side, averaging the middle two. System caches can be warm. Measure launch before resizing to 1500 × 1000 for the input runs.
+
+In a private copy of the [probe](../tools/gui-resize-probe.ps1), sample `ClockNs()` just before `CreateProcessW`. Poll every 10 ms for [ready.json](../src/main.cpp) and a visible main window. Record **ready** at entry to the grid scenario. Identify the first `set_text` completion before any input. **Paint** is its native duration. **Both** measures from launch to the later of that completion and the first grid host frame with text and active row zero. **Settled** measures from launch through `WaitForPaint(grid, editor, 15)` before resizing. It includes probe overhead, UI thread pings and two checks for empty update regions. These measurements stop short of confirming that the compositor displayed the frame.
+
+| Grid, fixture and action, dictionary | Ready A → B | Paint A → B | Both A → B | Settled A → B |
+|---|---:|---:|---:|---:|
+| Skia Ass Type, en_US | 280.67 → 294.98 | 355.50 → 6.64 | 650.05 → 315.33 | 693.41 → 342.40 |
+| wx Ass Type, en_US | 534.06 → 620.56 | 840.75 → 13.17 | 1556.06 → 749.03 | 1593.24 → 799.27 |
+| Skia Ass Type, probe | 301.24 → 275.49 | 599.99 → 6.59 | 918.14 → 293.20 | 968.56 → 323.55 |
+| Skia Ass Type, absent | 322.27 → 304.57 | 391.81 → 7.16 | 738.94 → 339.21 | 778.63 → 377.92 |
+| Skia Ass Down, en_US | 271.81 → 277.40 | 452.52 → 6.15 | 798.41 → 298.44 | 838.97 → 324.20 |
+| wx Ass Down, en_US | 269.17 → 288.17 | 349.10 → 8.81 | 692.86 → 369.99 | 735.22 → 420.88 |
+| Skia Short Type, en_US | 260.33 → 263.08 | 2.28 → 2.14 | 263.34 → 245.27 | 316.20 → 320.11 |
+| Skia Ass Type, en_US, tracing off | 301.74 → 355.31 | — | — | 742.30 → 423.31 |
+
+In all 24 traced pairs starting on Ass text, B finished the first editor paint and reached the two-control endpoint sooner. Native paint ranged from 339.09 to 1,003.23 ms in A and 5.97 to 20.15 ms in B. The probe observed readiness before both controls completed in all 48 launches. The ready signal does not establish a startup gain. Type and Down label separate batches. Neither action had started at these endpoints. The variation between batches rules out comparing grid backends by these timings.
+
+The separate trace-off control allowed Type with an empty `AEGISUB_PERF_TRACE` in the private probe. Each launch saved eight typed characters. All four pairs settled sooner, but without traces the backend, spelling state and native endpoints cannot be confirmed.
+
+#### First navigation to a swatch
+
+In [New-GridFixture](../tools/gui-grid-scenarios.ps1), use Short for row zero and Ass for all subsequent rows (fixture `2B9477F9EB`). The first Down switches from 50 to 3,008 UTF-8 bytes. Every first switch had two editor paints with the same update ID. Only the first carried the `set_text` request. The second had `source=none updates=0` as the client width changed from 1456 to 1435 pixels. Count it separately and keep the first switch out of the warmed distribution.
+
+| Grid, dictionary | First Down to both, ms | First Down through second paint, ms |
+|---|---:|---:|
+| Skia, en_US | 361.99 → 12.42 | 366.69 → 17.38 |
+| Skia, en_US, independent repeat | 752.29 → 10.97 | 756.81 → 15.00 |
+| Skia, en_US, pause after first switch | 567.59 → 11.32 | 572.39 → 15.47 |
+| wx, en_US | 816.27 → 36.16 | 832.38 → 49.25 |
+| Skia, probe | 378.02 → 10.63 | 382.96 → 14.74 |
+| Skia, absent | 364.56 → 10.94 | 370.14 → 15.19 |
+
+All 24 pairs improved at both endpoints. The pause batch adds a single `WaitForPaint(grid, editor, 500)` between the first and second Down to check sensitivity to input timing. Both builds use it after the measured first switch.
+
+#### Subsequent input latency
+
+The 13 traced batches yielded 6,240 inputs in 104 measured processes. All had one matching handler, one grid frame, the expected backend, dictionary state and default editor technology. There were no missing, merged, wrong-row or fallback frames. The editor finished last throughout. The 48 first switches above account for all 48 extra editor paints. After separating those switches, 6,192 inputs remain. Typed characters were checked in the saved ASS files.
+
+Each cell gives pooled **P50/P95 in ms** for A → B, followed by B's P95 wins out of four and the range of A's four P95s in ms. Ass starts dense. Mixed starts on the short row. Each side contributed 240 keys per Type case, 128 stationary and 112 scrolling samples per Ass Down case, or 124 stationary and 112 scrolling samples per Mixed case.
+
+| Grid, fixture, dictionary | Type | Stationary Down | Scrolling Down |
+|---|---|---|---|
+| Skia Ass, en_US | 8.82/12.96 → 8.74/11.96 (3, 3.03) | 7.94/12.64 → 7.75/10.73 (3, 6.99) | 9.08/13.24 → 9.31/13.41 (1, 8.26) |
+| wx Ass, en_US | 22.46/31.58 → 21.89/31.92 (2, 11.13) | 16.11/20.72 → 16.01/19.65 (3, 5.23) | 22.02/28.95 → 21.70/28.06 (2, 4.92) |
+| Skia Ass, probe | 8.64/12.83 → 8.17/11.73 (3, 3.76) | — | — |
+| Skia Ass, absent | 8.33/11.75 → 8.10/12.42 (1, 2.51) | — | — |
+| Skia Short, en_US | 3.98/5.93 → 3.75/6.00 (2, 1.52) | — | — |
+| Skia Mixed, en_US | — | 7.65/10.66 → 7.95/13.24 (0, 1.88) | 8.76/12.18 → 9.45/15.14 (0, 1.91) |
+| Skia Mixed, en_US, independent repeat | — | 7.52/11.57 → 7.44/11.03 (3, 6.20) | 8.54/12.08 → 9.08/12.40 (1, 2.85) |
+| Skia Mixed, en_US, pause | — | 8.02/13.52 → 7.26/9.07 (4, 7.22) | 8.62/13.12 → 8.45/11.09 (3, 4.25) |
+| wx Mixed, en_US | — | 31.03/53.26 → 26.51/54.06 (1, 44.18) | 34.83/62.59 → 35.57/58.50 (1, 30.73) |
+| Skia Mixed, probe | — | 7.44/9.84 → 7.21/9.73 (2, 2.37) | 8.62/11.92 → 8.57/11.78 (2, 2.12) |
+| Skia Mixed, absent | — | 6.62/9.38 → 6.27/8.56 (3, 1.48) | 7.80/10.47 → 8.11/10.94 (1, 1.70) |
+
+**None of the 21 groups cleared the E5 improvement threshold.** In the first Skia Mixed en_US batch, both groups were slower in all four pairs. Both pooled P95 increases exceeded their baseline ranges. On scrolling, P95 rose in input-to-sync (3.06 → 3.58 ms), grid host (2.81 → 3.36 ms), post-grid wait (1.15 → 1.82 ms) and native paint (5.59 → 7.09 ms). These component percentiles can come from different inputs and cannot be added. One independent four-pair repeat with identical settings did not reproduce either threshold crossing. The cause remains unknown. The pause and dictionary controls changed the conditions, so they cannot rule out a regression in the original case.
+
+#### Drawing equivalence and deferred work
+
+With the uninstrumented DLLs, 186 editor and 186 grid RGB pairs matched across both grids, including line wrapping and scrolling. Another 18 editor pairs matched during selection, resizing, scrolling and partial invalidation under wx/GDI, Skia/GDI and wx/DirectWrite. B passed MultiEdit save, undo and redo on both grids, the spelling and synonym menus, the color picker and the plain editor check. These isolated desktop checks do not cover visible flicker or real IME composition.
+
+Relink the same two `PlatWX.cpp` objects with a separate capture build of `ScintillaWX.cpp` and stock wxCore. Copy the client RGB pixels before `DoPaint` returns and match the capture timestamp to the enclosing native paint. On both grids, all four initial pairs, 16 input pairs and both additional first-switch paints matched exactly. All matched paints completed without abandonment. Each dense initial buffer (1185 × 75) contained 7,932 swatch fill pixels, 1,566 outline pixels and 459 pure red pixels. Six additional test images matched for 24- and 32-bit bitmaps with ordinary, clipped and translated/scaled drawing. Each exercised 35 rectangles with varying corner radii, fill and outline opacity, including one-pixel dimensions.
+
+After copying the dense initial frame, explicitly construct an ordinary `wxGCDC` on a separate 32 × 32, 24-bit memory DC twice. The first construction took 0.19 and 0.04 ms in A, **729.95 and 811.89 ms** in B. The second took under 0.07 ms in all four processes. This deliberately exercises another font user. It does not show that a particular Aegisub command will pay that cost. All capture and forced-construction runs are excluded from the performance tables.
 
 ### Scintilla line buffering
 
