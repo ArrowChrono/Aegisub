@@ -10,18 +10,35 @@
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 int main(int argc, char **argv) {
-	if (argc != 2) {
-		std::cerr << "usage: lsmas-provider-smoke <video-with-audio>\n";
+	bool const check_bgr24 = argc == 3 && std::string_view(argv[1]) == "--bgr24";
+	if (argc != 2 && !check_bgr24) {
+		std::cerr << "usage: lsmas-provider-smoke <video-with-audio> | --bgr24 <untagged-bgr24-video>\n";
 		return 2;
 	}
 	try {
-		auto path = agi::fs::PathFromString(argv[1]);
+		auto path = agi::fs::PathFromString(argv[check_bgr24 ? 2 : 1]);
 		auto video = VideoProviderFactory::GetProviderWithPreferred(path, {}, "LsmasNative", nullptr, {}, size_t{0});
 		if (!video || video->GetDecoderName() != "LsmasNative" || video->GetFrameCount() < 2)
 			throw std::runtime_error("LsmasNative video was not selected or has no frames");
+		if (check_bgr24) {
+			SourceFrame native;
+			std::shared_ptr<void> owner;
+			if (!video->GetNativeFrame(0, native, owner) || !native.IsValid()
+				|| native.native_format.format_namespace != SourceFrameNativeFormatNamespace::FFmpegAVPixelFormat
+				|| native.native_format.format_id != 3) { // AV_PIX_FMT_BGR24
+				throw std::runtime_error("expected a native BGR24 frame");
+			}
+			if (video->GetColorMetadata().range != SourceFrameColorRange::Full
+				|| native.color.range != SourceFrameColorRange::Full) {
+				throw std::runtime_error("untagged BGR24 must report full range in stream and frame metadata");
+			}
+			std::cout << "native BGR24 range=full\n";
+			return 0;
+		}
 		VideoFrame first, last, again;
 		video->GetFrame(0, first);
 		video->GetFrame(video->GetFrameCount() - 1, last);

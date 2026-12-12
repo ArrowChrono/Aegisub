@@ -218,12 +218,15 @@ std::string TransferName(int transfer) {
     }
 }
 
-SourceFrameColorMetadata ColorMetadata(lsmas_video_frame_props_t const& props) {
+SourceFrameColorMetadata ColorMetadata(lsmas_video_frame_props_t const& props, SourceFrameColorFamily color_family) {
+    // Untagged RGB sources such as raw BGR24 AVI use the full sample range.
+    int const range = props.color_range == AVCOL_RANGE_UNSPECIFIED && color_family == SourceFrameColorFamily::Rgb
+        ? AVCOL_RANGE_JPEG : props.color_range;
     SourceFrameColorMetadata color;
-    color.matrix = MatrixName(props.colorspace, props.color_range, props.width, props.height);
+    color.matrix = MatrixName(props.colorspace, range, props.width, props.height);
     color.primaries = PrimariesName(props.color_primaries, props.colorspace);
     color.transfer = TransferName(props.color_trc);
-    color.range = props.color_range == AVCOL_RANGE_JPEG ? SourceFrameColorRange::Full : SourceFrameColorRange::Limited;
+    color.range = range == AVCOL_RANGE_JPEG ? SourceFrameColorRange::Full : SourceFrameColorRange::Limited;
     if (props.colorspace == AVCOL_SPC_RGB)
         color.matrix = "None";
     return color;
@@ -445,7 +448,7 @@ LsmasVideoProvider::LsmasVideoProvider(agi::fs::path const& filename, std::strin
 
     auto format_info = ConvertFormatInfo(fmt);
 
-    color = ColorMetadata(first_props);
+    color = ColorMetadata(first_props, format_info.color_family);
     geometry = BuildGeometry(first_props);
     native_format_info = format_info;
     native_pix_fmt = first_props.pix_fmt;
@@ -843,7 +846,7 @@ bool LsmasVideoProvider::GetNativeFrame(int n, SourceFrame& out, std::shared_ptr
     out.flipped = false;
     out.plane_count = format_info.plane_count;
     out.geometry = BuildGeometry(props);
-    out.color = ColorMetadata(props);
+    out.color = ColorMetadata(props, format_info.color_family);
     out.dolby_vision = BuildDolbyVisionMetadata(api, native);
     out.chroma_location = ChromaLocation(props.chroma_location);
 

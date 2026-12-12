@@ -26,7 +26,10 @@
 #include <GL/glext.h>
 #endif
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -386,6 +389,80 @@ bool PixelMatchesColor(
 		&& sample_b >= min_b && sample_b <= max_b;
 }
 
+bool ValidateNativeBgr24Upload() {
+	constexpr int width = 17;
+	constexpr int height = 12;
+	constexpr int pitch = 52;
+	constexpr std::array<std::array<unsigned char, 3>, 4> colors = {{
+		{{ 13, 87, 221 }}, {{ 255, 191, 3 }}, {{ 178, 42, 0 }}, {{ 61, 207, 129 }}
+	}};
+	auto color_at = [&](int x, int y) -> auto const& {
+		return colors[(y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0)];
+	};
+	auto channel_matches = [](int want, int got) { return std::abs(got - want) <= 1; };
+	std::array<unsigned char, pitch * height> bgr = {};
+	for (int y = 0; y < height; ++y) {
+		auto* pixel = bgr.data() + (y * pitch);
+		for (int x = 0; x < width; ++x, pixel += 3) {
+			auto const& rgb = color_at(x, y);
+			pixel[0] = rgb[2];
+			pixel[1] = rgb[1];
+			pixel[2] = rgb[0];
+		}
+	}
+
+	SourceFrame frame;
+	frame.output_mode = SourceFrameOutputMode::Native;
+	frame.native_format = {
+		.format_namespace = SourceFrameNativeFormatNamespace::FFmpegAVPixelFormat,
+		.format_id = 3 // AV_PIX_FMT_BGR24
+	};
+	frame.format_info.color_family = SourceFrameColorFamily::Rgb;
+	frame.format_info.plane_count = 1;
+	frame.format_info.planes[0] = {
+		.components_per_sample = 3,
+		.bytes_per_sample = 3,
+		.bits_per_component = 8,
+		.component_shift = { 16, 8, 0, 0 }
+	};
+	frame.width = width;
+	frame.height = height;
+	frame.plane_count = 1;
+	frame.color.range = SourceFrameColorRange::Full;
+	frame.geometry = MakeDefaultSourceFrameGeometry(width, height);
+
+	HiddenGLWindow window(width, height);
+	PlaceboRendererGL renderer;
+	for (bool negative_stride : { false, true }) {
+		int const first_row = negative_stride ? height - 1 : 0;
+		frame.planes[0] = {
+			.data = bgr.data() + (first_row * pitch),
+			.stride = negative_stride ? -pitch : pitch,
+			.width = width,
+			.height = height
+		};
+		std::cout << "native_bgr24 stride=" << frame.planes[0].stride << '\n';
+		renderer.UploadFrame(frame);
+		renderer.Render({ .width = width, .height = height }, width, height);
+		auto const pixels = window.ReadBackRgbaTopLeft();
+
+		for (int y = 0; y < height; ++y) {
+			int const source_y = negative_stride ? height - 1 - y : y;
+			auto const* actual = pixels.data() + (y * width * 4);
+			for (int x = 0; x < width; ++x, actual += 4) {
+				auto const& expected = color_at(x, source_y);
+				if (!std::equal(expected.begin(), expected.end(), actual, channel_matches)) {
+					std::cerr << "native_bgr24 pixel (" << x << ',' << y << ") expected RGB "
+						<< +expected[0] << ',' << +expected[1] << ',' << +expected[2] << ", got "
+						<< +actual[0] << ',' << +actual[1] << ',' << +actual[2] << '\n';
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
 Point2 TriangleCentroid(LegacyPrimitiveLayout const& layout) {
 	return {
 		(layout.triangle_a.x + layout.triangle_b.x + layout.triangle_c.x) / 3.0f,
@@ -684,7 +761,7 @@ int main() try {
 	_set_se_translator(SehTranslator);
 	agi::log::log = new agi::log::LogSink;
 
-	bool const passed = ValidateLegacyClientArraysDuringPlaybackLikeSequence();
+	bool const passed = ValidateLegacyClientArraysDuringPlaybackLikeSequence() && ValidateNativeBgr24Upload();
 	delete agi::log::log;
 	agi::log::log = nullptr;
 	return passed ? 0 : 3;

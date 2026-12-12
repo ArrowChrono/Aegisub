@@ -106,13 +106,25 @@ inline enum pl_color_system InferPlaceboColorSystem(SourceFrame const& frame) {
 	return PL_COLOR_SYSTEM_BT_709;
 }
 
+inline bool PlaceboSourceFrameIsNativeBgr24(SourceFrame const& frame) {
+	return frame.output_mode == SourceFrameOutputMode::Native
+		&& frame.format_info.color_family == SourceFrameColorFamily::Rgb
+		&& frame.format_info.plane_count == 1
+		&& SourceFramePlaneFormatInfoEquals(frame.format_info.planes[0], {
+			.components_per_sample = 3,
+			.bytes_per_sample = 3,
+			.bits_per_component = 8,
+			.component_shift = { 16, 8, 0, 0 }
+		});
+}
+
 inline struct pl_color_repr BuildPlaceboSourceFrameRepr(SourceFrame const& frame) {
 	struct pl_color_repr repr = {};
 	repr.sys = InferPlaceboColorSystem(frame);
 	repr.levels = InferPlaceboLevels(frame.color);
 	repr.alpha = PL_ALPHA_NONE;
 
-	if (frame.output_mode == SourceFrameOutputMode::Bgra8) {
+	if (frame.output_mode == SourceFrameOutputMode::Bgra8 || PlaceboSourceFrameIsNativeBgr24(frame)) {
 		repr.bits = { 8, 8, 0 };
 		return repr;
 	}
@@ -274,6 +286,17 @@ inline bool BuildPlaceboNativePlaneData(SourceFrame const& frame, int plane_inde
 	data.pixel_stride = plane_info.bytes_per_sample;
 	data.row_stride = row_stride;
 	data.pixels = pixels;
+
+	if (PlaceboSourceFrameIsNativeBgr24(frame)) {
+		// BGR24 shifts locate the color bytes within a pixel. libplacebo
+		// describes them in memory order with zero padding between them.
+		std::fill_n(data.component_size, 3, 8);
+		data.component_map[0] = PL_CHANNEL_B;
+		data.component_map[1] = PL_CHANNEL_G;
+		data.component_map[2] = PL_CHANNEL_R;
+		return true;
+	}
+
 	for (int i = 0; i < plane_info.components_per_sample; ++i) {
 		data.component_size[i] = plane_info.bits_per_component;
 		data.component_pad[i] = plane_info.component_shift[static_cast<size_t>(i)];

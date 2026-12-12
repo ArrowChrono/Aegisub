@@ -88,6 +88,50 @@ TEST(video_renderer_placebo_source_frame, source_rotation_maps_to_placebo_rotati
 	EXPECT_EQ(PL_ROTATION_90, BuildPlaceboSourceFrameRotation(source));
 }
 
+TEST(video_renderer_placebo_source_frame, native_bgr24_uses_bgr_byte_order_and_unshifted_samples) {
+	unsigned char bgr[16] = { };
+
+	SourceFrame source;
+	source.output_mode = SourceFrameOutputMode::Native;
+	source.native_format = {
+		.format_namespace = SourceFrameNativeFormatNamespace::FFmpegAVPixelFormat,
+		.format_id = 3 // AV_PIX_FMT_BGR24
+	};
+	source.format_info.color_family = SourceFrameColorFamily::Rgb;
+	source.format_info.plane_count = 1;
+	source.format_info.planes[0] = {
+		.components_per_sample = 3,
+		.bytes_per_sample = 3,
+		.bits_per_component = 8,
+		.component_shift = { 16, 8, 0, 0 }
+	};
+	source.width = 2;
+	source.height = 2;
+	source.plane_count = 1;
+	source.planes[0] = { .data = bgr, .stride = 8, .width = 2, .height = 2 };
+	source.color.range = SourceFrameColorRange::Full;
+
+	auto repr = BuildPlaceboSourceFrameRepr(source);
+	EXPECT_EQ(PL_COLOR_SYSTEM_RGB, repr.sys);
+	EXPECT_EQ(PL_COLOR_LEVELS_FULL, repr.levels);
+	EXPECT_EQ(8, repr.bits.sample_depth);
+	EXPECT_EQ(8, repr.bits.color_depth);
+	EXPECT_EQ(0, repr.bits.bit_shift);
+
+	struct pl_plane_data plane = {};
+	ASSERT_TRUE(BuildPlaceboNativePlaneData(source, 0, plane));
+	EXPECT_EQ(3u, plane.pixel_stride);
+	EXPECT_EQ(8u, plane.row_stride);
+	EXPECT_EQ(PL_CHANNEL_B, plane.component_map[0]);
+	EXPECT_EQ(PL_CHANNEL_G, plane.component_map[1]);
+	EXPECT_EQ(PL_CHANNEL_R, plane.component_map[2]);
+	for (int component = 0; component < 3; ++component) {
+		EXPECT_EQ(8, plane.component_size[component]);
+		EXPECT_EQ(0, plane.component_pad[component]);
+	}
+	EXPECT_EQ(0, plane.component_size[3]);
+}
+
 TEST(video_renderer_placebo_source_frame, native_p010_repr_and_plane_data_preserve_bit_shift) {
 	unsigned char y[8] = { };
 	unsigned char uv[8] = { };
