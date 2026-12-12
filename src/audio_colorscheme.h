@@ -63,6 +63,8 @@ class AudioColorScheme {
 	}
 
 public:
+	static constexpr char EmberName[] = "Ember";
+
 	/// @brief Constructor
 	/// @param prec Bit precision to create the colour map with
 	/// @param scheme_name Name of the colour scheme to use

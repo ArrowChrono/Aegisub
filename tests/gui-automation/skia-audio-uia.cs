@@ -1426,9 +1426,9 @@ sealed class AegisubSession : IDisposable
                 continue;
 
             var editorHwnd = new nint(editor.Current.NativeWindowHandle);
-            SendKeyToWindow(editorHwnd, spectrum ? VirtualKeyUp : VirtualKeyDown);
+            SendKeyToWindow(editorHwnd, VirtualKeyDown);
             return spectrum
-                ? new ColourSchemeSelection("Icy Blue", "Green")
+                ? new ColourSchemeSelection("Icy Blue", "Ember")
                 : new ColourSchemeSelection("Green", "Icy Blue");
         }
 
@@ -2684,6 +2684,13 @@ sealed class AegisubSession : IDisposable
         if (traces.Length != 1)
             throw new InvalidDataException($"Focus/colour expected exactly one perf trace, found {traces.Length}");
 
+        using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(automationProfileDirectory, "user", "config.json")));
+        var saved = config.RootElement.GetProperty("Colour").GetProperty("Audio Display");
+        var selected = saved.GetProperty(spectrum ? "Spectrum" : "Waveform").GetString();
+        if (selected != (spectrum ? "Ember" : "Icy Blue"))
+            throw new InvalidDataException($"Unexpected stored audio colour scheme {selected}");
+        Console.WriteLine($"uia.focus_colour.saved={selected}");
+
         var snapshots = new List<FocusColourTraceSnapshot>();
         foreach (var line in File.ReadLines(traces[0]))
         {
@@ -3407,7 +3414,6 @@ sealed class AegisubSession : IDisposable
     private const uint InputKeyboard = 1;
     private const uint MonitorDefaultToNearest = 2;
     private const ushort VirtualKeyHome = 0x24;
-    private const ushort VirtualKeyUp = 0x26;
     private const ushort VirtualKeyDown = 0x28;
 
     [Flags]
