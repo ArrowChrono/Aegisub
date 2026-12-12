@@ -182,7 +182,7 @@ Keep analysis on the UI thread. Moving it to a worker would require isolated ICU
 
 ## E5 editor tail latency
 
-**Keep the diagnostics and the existing drawing behavior.** In the original problem case, Skia Ass typing with the small dictionary, reducing median spelling writes from 130 to one per key raised P95 from 12.72 to 15.04 ms in the pooled sample. All four pairs were slower. Trials targeting the scrollbar, bitmap size and repeated redraw requests also failed the acceptance criteria. The traces distinguish three delays that need separate measurements. They occur during the first use of GDI+ fonts, while waiting for the editor to paint, and inside the paint itself.
+**Keep the diagnostics and the existing drawing behavior.** In the original problem case, Skia Ass typing with the small dictionary, reducing median spelling writes from 130 to one per key raised P95 from 12.72 to 15.04 ms in the pooled sample. All four pairs were slower. Trials targeting the scrollbar, bitmap size and repeated redraw requests also failed the acceptance criteria. The traces distinguish [first use of GDI+ fonts](#first-paint-in-a-new-process), waits before painting and the remaining native paint time. The [existing DirectWrite option](#the-existing-directwrite-editor-on-windows) avoids the editor’s GDI+ font calls in the tested workflows but has a separate Direct2D setup cost.
 
 ### Controls and repeatability
 
@@ -406,7 +406,180 @@ With the uninstrumented DLLs, 186 editor and 186 grid RGB pairs matched across b
 
 Relink the same two `PlatWX.cpp` objects with a separate capture build of `ScintillaWX.cpp` and stock wxCore. Copy the client RGB pixels before `DoPaint` returns and match the capture timestamp to the enclosing native paint. On both grids, all four initial pairs, 16 input pairs and both additional first-switch paints matched exactly. All matched paints completed without abandonment. Each dense initial buffer (1185 × 75) contained 7,932 swatch fill pixels, 1,566 outline pixels and 459 pure red pixels. Six additional test images matched for 24- and 32-bit bitmaps with ordinary, clipped and translated/scaled drawing. Each exercised 35 rectangles with varying corner radii, fill and outline opacity, including one-pixel dimensions.
 
-After copying the dense initial frame, explicitly construct an ordinary `wxGCDC` on a separate 32 × 32, 24-bit memory DC twice. The first construction took 0.19 and 0.04 ms in A, **729.95 and 811.89 ms** in B. The second took under 0.07 ms in all four processes. This deliberately exercises another font user. It does not show that a particular Aegisub command will pay that cost. All capture and forced-construction runs are excluded from the performance tables.
+After copying the dense initial frame, explicitly construct an ordinary `wxGCDC` on a separate 32 × 32, 24-bit memory DC twice. The first construction took 0.19 and 0.04 ms in A, **729.95 and 811.89 ms** in B. The second took under 0.07 ms in all four processes. This deliberately exercises another font user. A [separate test of the Colors page](#a-separate-gdi-font-user-in-the-colors-page) identifies one reachable caller. All capture and forced-construction runs are excluded from the performance tables.
+
+### The existing DirectWrite editor on Windows
+
+**DirectWrite bypassed GDI+ font creation in the tested editor workflows.** For the default editor, the smaller [wxSTC rectangle change](#a-wxstc-only-first-paint-experiment) also avoided those calls and preserved the GDI layout. Keep DirectWrite opt-in. Switching text engines changes wrapping, introduces a separate Direct2D startup cost and did not consistently improve warmed input latency.
+
+Open [View → Options](../src/libresrc/default_menu.json#L220) (default [Alt+O](../src/libresrc/default_hotkey.json#L113)). In [Interface → Edit Box](../src/preferences.cpp#L802), check **Use DirectWrite for styled edit box (experimental)**. It affects only the [styled editor](../src/subs_edit_box.cpp#L210), which is [enabled by default](../src/libresrc/default_config.json#L529). The grid renderer is independent. The earlier default-on change was reverted over Windows 10 compatibility concerns (`fac78e6a9`). `ac609fe81` added the [default-off option](../src/libresrc/default_config.json#L501) to address slow first use of large CFF/OTF faces. The measurements here use the default editor font and target a different cost.
+
+The [option listener](../src/subs_edit_ctrl_stc.cpp#L485) reapplies the technology and styles on the existing control. In wxWidgets 3.3.1, `SCI_SETTECHNOLOGY` in `src/stc/ScintillaWX.cpp` leaves the previous technology in place if the Direct2D or DirectWrite factory is unavailable. This check precedes render target creation. Verify `requested=directwrite actual=directwrite` in [`subtitle/editbox/stc_technology`](../src/subs_edit_ctrl_stc.cpp#L627) with log tracing enabled, then check `first_paint_technology`. [Resolving a configured font family](../src/subs_edit_ctrl_stc.cpp#L1028) is a separate operation. The configured family alone cannot identify the active renderer.
+
+In a [native smoke fixture](../tests/smoke/subs_edit_stc_smoke.cpp#L103), select `orbit` in `orbit {\c&H44CCFF&}word` and set `Subtitle/Edit Box/Use DirectWrite` on, off, on, off. After each change the same window repainted once with the requested technology, unchanged text, selection, byte styles, indicators and swatch values, and no new text modification. The stock, rectangle and software-target builds all passed. With the styled editor already active, applying the DirectWrite option requires no restart. This check covers a short selection outside IME composition.
+
+#### Which operations use GDI+ fonts
+
+With the default engine, [matched braces, character errors and color swatches](../src/subs_edit_ctrl_stc.cpp#L1170) use round or straight boxes. Scintilla's `Indicator::Draw` routes both styles to `AlphaRectangle`. The DirectWrite implementation in `src/stc/PlatWX.cpp` draws these with Direct2D. The spelling underline uses a squiggle. **Turning off swatches alone still allows brace highlighting and any enabled error boxes to trigger this path.**
+
+Run each diagnostic in a new process under CDB. Set breakpoints before continuing from the initial stop and check that each resolves to an address both there and at `RtlExitUserProcess`. Count `GdiplusStartup`, `GdipCreateFontFamilyFromName`, `GdipCreateFont`, the DC and both LOGFONT constructors, `GdipGetFamily`, installed collection creation and family count, the three generic family getters and `GdipDrawString`. Verify actual paint technology, grid, dictionary, saved edits and normal exit. Debugger timings are excluded throughout.
+
+| Editor and wxSTC | Completed runs | Runs calling `GdiplusStartup` | Runs creating a GDI+ font |
+|---|---:|---:|---:|
+| Default, stock | 10 | 7 | 7 |
+| DirectWrite, stock | 12 | 0 | 0 |
+| Default, rectangle change | 9 | 7 | 0 |
+
+These are diagnostic runs with different controls and repeats. In the stock GDI count-only batch, four keys on Ass text made 202 family queries with swatches enabled and 24 with them disabled. With swatches off, `{orbit}` made 20 queries and `orb it` with normal spaces marked as errors made 10. `orbit` alone made none. Each positive run had one matching font construction per query. Counts include redraws until exit. In the dense stock GDI trace the first query was for Microsoft YaHei UI. The stack reached `wxGraphicsContext::SetFont` through `wxGCDCImpl::SetGraphicsContext`.
+
+The DirectWrite and patched GDI checks included dense typing, Short → Ass navigation, the brace and error cases, opening and closing the color picker, spelling suggestions, a fixture thesaurus and two-row edit/save/undo/redo. DirectWrite also resolved an explicitly requested Microsoft YaHei UI to weight 400, upright. For MultiEdit, verify technology on the typed burst and selection and saved rows across all four steps. Click, undo and redo have no required STC input endpoint. An initial debugger driver lost the process handle at exit and an early checker incorrectly required that endpoint on every step. One swatches-off run exceeded the two-second UI ping while debugging. A separate count-only run completed. Retain the failed attempts separately.
+
+This bounds the result to the observed workflows and APIs. `SurfaceImpl::GradientRectangle` still constructs an ordinary `wxGCDC`, but the subtitle editor does not configure gradient indicators. A later caller that actually needs a GDI+ font can still pay the cost. Loading the DLL or starting GDI+ alone does not establish that it has happened.
+
+#### Changing the GDI+ constructor
+
+In a standalone x64 probe, start GDI+, select Microsoft YaHei UI into a memory DC and fill a bitmap before the font operation. Rotate the order of four modes across four fresh processes per mode. Check the selected face, returned family and draw status. With GDI+ 1.1.26100.9974, median first construction took **367.77 ms by name, 361.63 ms via LOGFONT and 364.36 ms from the selected DC**. The requested height was 16 pixels by name and `lfHeight=-16` through GDI. The returned units differ. This compares initialization costs only.
+
+Calling `InstalledFontCollection::GetFamilyCount` first returned 636 families. Collection construction and enumeration took 372.74 ms, followed by 0.048 ms for the named font. GDI+ startup took at most 3.43 ms and the bitmap and shape work took under 0.34 ms. Pre-enumeration moved the delay to an earlier call. These results do not identify the internal algorithm.
+
+#### Stock GDI versus stock DirectWrite
+
+Use the same launch endpoints, warm-ups and AB, BA, BA, AB order as the [rectangle experiment](#first-paint-and-readiness). In the private [probe configuration](../tools/gui-resize-probe.ps1#L615), set `$config.Subtitle['Edit Box']['Use DirectWrite']` to `$false` for A and `$true` for B. Both used the same executable (`BCB45295`), stock wxSTC (`1EC446B6`), stock wxCore (`D092CA40`) and `en_US`. The tables give milliseconds. Mixed opens on Short and navigates to Ass. The two Skia repeats were independent batches with identical settings.
+
+| Grid and fixture | First editor paint | Launch to both | First Down to both | First Down through repaint |
+|---|---:|---:|---:|---:|
+| Skia Ass | 545.81 → 124.71 | 852.86 → 423.24 | — | — |
+| Skia Ass repeat | 452.76 → 118.33 | 822.12 → 498.71 | — | — |
+| wx Ass | 529.57 → 122.15 | 886.45 → 490.19 | — | — |
+| Skia Short | 2.24 → 140.09 | 269.65 → 396.83 | — | — |
+| Skia Mixed | 2.45 → 115.37 | 291.71 → 408.34 | 777.95 → 11.49 | 782.55 → 15.38 |
+| Skia Mixed repeat | 3.47 → 140.14 | 509.10 → 540.04 | 758.84 → 16.99 | 766.75 → 22.61 |
+| wx Mixed | 1.56 → 131.30 | 408.58 → 639.07 | 589.96 → 25.08 | 599.39 → 32.12 |
+
+DirectWrite finished the first dense paint and reached both controls earlier in 12/12 pairs. It also shortened the first switch in 12/12 pairs, after paying its own setup cost on the short row. Short first paint was slower in 16/16 pairs. The probe saw `ready` before both controls finished in 54 of 56 launches.
+
+All 3,360 inputs ended on the editor. There were 24 extra paints on the first switches and 12 more on the tenth DirectWrite Down, where the wrap count changed from 18 to 19. The latter stayed in the warmed set, using the first matching paint as usual. Dense GDI typing had 19 wraps throughout. DirectWrite had 18 for the first 34 keys and 19 thereafter. The same input need not give the same line breaks.
+
+The 3,336 warmed samples use the [same P50/P95, wins and baseline range convention](#subsequent-input-latency).
+
+| Grid and fixture | Type | Stationary Down | Scrolling Down |
+|---|---|---|---|
+| Skia Ass | 8.81/11.17 → 8.64/14.27 (0, 1.53) | — | — |
+| Skia Ass repeat | 10.53/15.99 → 10.24/15.32 (1, 8.01) | — | — |
+| wx Ass | 15.37/22.17 → 11.86/16.76 (4, 7.85) | — | — |
+| Skia Short | 3.62/7.75 → 5.61/11.57 (1, 8.51) | — | — |
+| Skia Mixed | — | 7.95/9.84 → 6.90/9.63 (3, 2.30) | 9.62/11.77 → 10.29/17.09 (0, 2.79) |
+| Skia Mixed repeat | — | 10.55/17.42 → 10.90/24.84 (2, 15.19) | 12.77/18.25 → 13.56/24.76 (0, 15.76) |
+| wx Mixed | — | 20.28/33.15 → 18.78/25.51 (4, 12.38) | 29.85/41.93 → 27.28/46.15 (1, 7.95) |
+
+No group met the E5 improvement criterion. The first Skia Ass typing and Mixed scrolling batches crossed the regression threshold. Native paint P95 rose from 6.62 to 10.31 ms and from 5.63 to 11.56 ms respectively. Neither repeat crossed the threshold, but scrolling P95 was worse in all eight pairs. The cause of the variation remains open.
+
+#### Where DirectWrite spends its first frame
+
+In wxSTC, `SurfaceDataD2D::CreateGraphicsResources` lazily creates a Direct2D DC render target. The editor exposes no choice of target type. To isolate it, time `ID2D1Factory::CreateDCRenderTarget` in a private `PlatWX.cpp` and enclose surface creation, painting and release in a timer in `ScintillaWX::DoPaint`. Stop before copying the client image or writing diagnostic events. Match each capture timestamp to the enclosing STC paint. Check return values, abandonment and the number of target creations.
+
+In 12 new processes with the default target, that one call took 97.39–246.41 ms, **90.18–97.25% of the first `DoPaint`**. Both text format creations and both initial font metric queries had already completed. In the same diagnostic binary, requesting `D2D1_RENDER_TARGET_TYPE_SOFTWARE` instead of `D2D1_RENDER_TARGET_TYPE_DEFAULT` at that one site reduced median target creation from 107.93 to 2.00 ms. Each arm covered Short, Ass and Mixed twice on each grid with `en_US`. There was one target creation per process. This locates the cost at the API boundary. It does not identify which device or driver work the default target performed.
+
+The 12 initial, 48 input and four additional first-switch buffer pairs matched in geometry, wrap count, text length and swatch fill and outline counts. **All 64 pairs differed in RGB**, by up to 23 levels per channel. Short initial buffers differed in 302 pixels along the spelling squiggle. Dense initial buffers differed in 926 pixels. In a separate no-dictionary control on both grids, all ten Short pairs matched exactly. All ten dense pairs still differed in 26–30 pixels at the corners of the two matched brace highlights. A renderer change does not preserve pixel identity.
+
+#### DirectWrite with a software render target
+
+Keep DirectWrite on for both arms. Rebuild uninstrumented wxSTC as in the [rectangle experiment](#reproducing-the-candidate), starting from the original source in each case. A uses the default target (`C641F7E7`). For B (`CFAB4A7B`), change only `D2D1_RENDER_TARGET_TYPE_DEFAULT` to `D2D1_RENDER_TARGET_TYPE_SOFTWARE` in `SurfaceDataD2D::CreateGraphicsResources` in `src/stc/PlatWX.cpp`. Leave the pixel format and alpha mode alone. This affects all DirectWrite surfaces in that DLL. The stock comparison and this one ran in separate batches. Compare A with B within each batch.
+
+| Grid and fixture | First editor paint | Launch to both | First Down to both | First Down through repaint |
+|---|---:|---:|---:|---:|
+| Skia Ass | 142.56 → 9.34 | 659.25 → 339.92 | — | — |
+| Skia Ass repeat | 107.69 → 8.41 | 416.76 → 301.70 | — | — |
+| wx Ass | 132.63 → 13.36 | 618.93 → 624.77 | — | — |
+| Skia Short | 169.87 → 23.48 | 512.60 → 446.59 | — | — |
+| Skia Mixed | 172.37 → 6.80 | 631.81 → 530.59 | 14.09 → 14.56 | 18.20 → 18.47 |
+| wx Mixed | 136.83 → 9.82 | 760.36 → 669.73 | 23.64 → 23.03 | 30.11 → 31.44 |
+| wx Mixed repeat | 113.83 → 7.03 | 507.77 → 441.44 | 17.62 → 14.83 | 22.54 → 18.94 |
+
+B shortened the first editor paint in 28/28 pairs and the time to both controls in 24/28. The probe observed `ready` before both controls finished in all 56 launches. It came earlier in B in only 17/28 pairs. Both arms had the same per-input wrap counts and dirty areas. All 3,360 inputs ended on the editor. The first and tenth Down each produced 24 additional paints across the two arms. Excluding just the first switches again leaves 3,336 warmed samples.
+
+| Grid and fixture | Type | Stationary Down | Scrolling Down |
+|---|---|---|---|
+| Skia Ass | 11.38/13.49 → 8.05/11.76 (4, 1.33) | — | — |
+| Skia Ass repeat | 7.57/9.68 → 6.65/8.56 (4, 1.03) | — | — |
+| wx Ass | 12.20/18.11 → 12.89/19.96 (1, 6.79) | — | — |
+| Skia Short | 6.49/9.00 → 5.69/8.08 (3, 1.76) | — | — |
+| Skia Mixed | — | 8.43/12.25 → 7.83/11.72 (2, 5.01) | 11.29/14.41 → 10.19/13.24 (4, 3.04) |
+| wx Mixed | — | 21.33/24.87 → 21.64/25.94 (1, 3.82) | 31.68/35.68 → 29.38/39.54 (1, 3.49) |
+| wx Mixed repeat | — | 15.44/23.00 → 13.79/20.81 (3, 9.32) | 25.75/36.74 → 20.90/29.71 (3, 12.93) |
+
+Only Skia Ass typing passed the improvement criterion, in both batches. Native paint P95 fell from 7.95 to 6.52 ms and from 5.75 to 4.49 ms. The first wx Mixed scrolling batch crossed the regression threshold. Its independent repeat crossed neither threshold. The cause of the variation is unknown.
+
+All ten native checks passed with stock GDI, stock DirectWrite and both rebuilt DirectWrite targets. For the DirectWrite runs, enable the option in a private copy of the fixture and assert `GetTechnology()` after control creation. Early private smoke launches timed out in a modal `wxApp::Initialize` warning before creating the editor. Relinking the harness with `/MANIFEST:EMBED` and checking its Common Controls v6 dependency resolved that setup problem.
+
+With both grids and targets, compare each client capture to a full repaint after typing, dragging a selection, shrinking, growing, scrolling and invalidating narrow bands. The first run failed both Skia grow checks by a 1 × 22 strip at the caret. A separate run reproduced both exact images on each target while idle as the caret blinked. All 24 repaint checks in that run matched. Across targets, the 12 comparisons still differed by 556–1,182 RGB pixels each. Together with the in-paint captures, these results rule out pixel equivalence even when line breaks agree.
+
+### A separate GDI+ font user in the Colors page
+
+A fresh process with stock DirectWrite and Short text reached `GdipCreateFontFamilyFromName` and `GdipCreateFont` once each on opening [Options → Interface → Colors](../src/preferences.cpp#L923) with a translucent **Play cursor**. The same happened after a dense first paint with the GDI rectangle change. Neither the default white nor the opaque control triggered a font lookup. Aegisub registers a [wxColourProperty](../src/preferences.cpp#L344). Its `wxSystemColourProperty::OnCustomPaint` called the ordinary `wxGCDC` constructor. This path is independent of the editor.
+
+Use a fresh isolated profile for **every** run. In the tested build, set `Tool/Preferences/Page` to 7 and `Colour/Audio Display/Play Cursor` to `&H80D03010`. Use `&H00D03010` for opaque and omit the key for the [default](../src/libresrc/default_config.json#L152). The [option reader](../libaegisub/common/option.cpp#L141) accepts ASS alpha, but [writing the profile](../libaegisub/common/option.cpp#L318) saved both explicit values as `rgb(16, 48, 208)`. Reusing the output would lose the test condition.
+
+Rebuild only `src/propgrid/advprops.cpp` and relink wxPropertyGrid in two private copies of wxWidgets 3.3.1. Both use the rectangle build of wxSTC (`1E2F6390`) and stock wxCore. A (`AD7403C4`) keeps the original preview. B (`FCAAD615`) adopts the graphics context and sets the black outline explicitly. The original `wxGCDCImpl::Init` supplied that pen. The stack in A returned to `OnCustomPaint+0x1d5`, just after the memory DC constructor call. The paint DC and metafile branches compiled but were not exercised. The window DC overload also normally sets the owning window. This experiment does not establish equivalent behavior for those branches.
+
+<details>
+<summary>Experimental Windows preview patch, with LF line endings</summary>
+
+```diff
+--- a/src/propgrid/advprops.cpp
++++ b/src/propgrid/advprops.cpp
+@@ -1378,14 +1378,26 @@
+             if ( wxPaintDC *paintdc = wxDynamicCast(&dc, wxPaintDC) )
+             {
++#ifdef __WXMSW__
++                gdc = new wxGCDC(wxGraphicsContext::Create(*paintdc));
++#else
+                 gdc = new wxGCDC(*paintdc);
++#endif
+             }
+             else if ( wxMemoryDC *memdc = wxDynamicCast(&dc, wxMemoryDC) )
+             {
++#ifdef __WXMSW__
++                gdc = new wxGCDC(wxGraphicsContext::Create(*memdc));
++#else
+                 gdc = new wxGCDC(*memdc);
++#endif
+             }
+ #if wxUSE_METAFILE && defined(wxMETAFILE_IS_ENH)
+             else if ( wxMetafileDC *metadc = wxDynamicCast(&dc, wxMetafileDC) )
+             {
++#ifdef __WXMSW__
++                gdc = new wxGCDC(wxGraphicsContext::Create(*metadc));
++#else
+                 gdc = new wxGCDC(*metadc);
++#endif
+             }
+ #endif
+@@ -1398,4 +1410,8 @@
+         if ( gdc )
+         {
++#ifdef __WXMSW__
++            // Keep the outline supplied by wxGCDCImpl::Init without resolving a font.
++            gdc->SetPen(*wxBLACK_PEN);
++#endif
+             gdc->SetBrush(col);
+             gdc->DrawRectangle(rect);
+```
+
+</details>
+
+Under CDB, both translucent cases went from one family lookup and one font creation to zero. `GdiplusStartup` still ran once in each. The opaque and default controls remained free of font calls. All 13 debugger captures matched for a given configuration. Comparing translucent and opaque settings changed only the 20 × 30 preview area. It retained a black border and 504 interior pixels, RGB (136, 152, 232) with alpha and (16, 48, 208) when opaque.
+
+Without a debugger, open Options after the initial paints on Skia with `en_US`. Time from posting the menu command to the second consecutive client capture with more than 32 colors and an empty dialog update region. Checks include a UI ping, a bitmap copy and file write, with 30 ms between checks. This measures dialog opening and probe overhead. It cannot isolate native paint or display latency. Warm up each arm once, then run four fresh-process pairs in AB, BA, BA, AB order.
+
+| Editor and starting row | Median ms, A → B | A range, ms | B range, ms | Earlier in B |
+|---|---:|---:|---:|---:|
+| GDI with rectangle change, Ass | 514.65 → 165.56 | 492.41–555.65 | 160.24–170.83 | 4/4 |
+| DirectWrite, Short | 516.26 → 154.33 | 493.48–1,080.63 | 140.94–159.42 | 4/4 |
+
+All 20 final dialog captures including warm-ups matched the translucent reference across the entire 856 × 853 client area. After closing Options, all runs saved the expected four inserted characters. These results cover a deliberately configured translucent preview. There is no evidence of this delay with the default cursor color.
+
+**Recommendation.** To preserve GDI layout, skip default font setup where wxSTC draws rectangles. Handle translucent property previews separately if needed. Together these changes avoided the monitored GDI+ font calls on both tested paths. DirectWrite alone covered the editor paths and left the preview unchanged. Any later GDI+ text consumer can still incur first use. Keep the stock DLLs and existing defaults pending broader compatibility, visible IME and flicker checks.
 
 ### Scintilla line buffering
 
