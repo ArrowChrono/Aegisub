@@ -27,7 +27,14 @@ STYLE = 'grid_select.editbox.stc.style.'
 EDITOR_METRICS = ('input_to_handler_ms', 'commit_ms', 'count_ms', 'sync_to_paint_ms', 'wait_grid_ms',
                   'wait_other_ms', 'wait_before_grid_ms', 'wait_after_grid_ms', 'dirty_pixels', 'wrap_lines',
                   'lookup_calls', 'merged_updates')
-SKIA_TIMINGS = ('text_layout_ms', 'text_raster_ms', 'geometry_raster_ms', 'present_ms')
+SKIA_TIMINGS = ('plan_ms', 'paint_ms', 'text_layout_ms', 'text_raster_ms', 'geometry_raster_ms',
+                'copy_ms', 'present_ms')
+PAINT_STAGES = ('format', 'cps', 'numeric', 'label', 'utf8', 'wide', 'truncate', 'wx_string', 'wx_measure',
+                'wx_draw', 'wx_buffer', 'wx_submit', 'layout_lookup', 'background', 'rules', 'clip')
+PAINT_TIMINGS = tuple(name + '_ms' for name in PAINT_STAGES)
+PAINT_COUNTS = tuple(name + '_calls' for name in PAINT_STAGES) + ('cps_rejected',)
+CACHE_COUNTERS = ('layout_hits', 'layout_misses', 'layout_evictions')
+CACHE_GAUGES = ('layout_entries', 'layout_bytes', 'copied_bytes')
 
 
 def distribution(values):
@@ -51,41 +58,60 @@ def read_trace(directory):
         raise ValueError(f'{directory}: expected one performance trace, found {len(paths)}')
     with paths[0].open(encoding='utf-8-sig') as log:
         events = sorted((json.loads(line) for line in log), key=lambda e: e['t_monotonic_ns'])
-    # Renderer counters are cumulative. Include warm-up and reference paints in
-    # the sequence, even though they are excluded from the measured windows.
+    # Legacy traces only have cumulative counters. A missing or ambiguous
+    # renderer breaks that chain. New traces bracket the paint itself so a
+    # width pass between frames cannot contribute queries, even on first use.
     previous = None
     pending_skia = []
     for e in events:
         if e['name'] == SKIA:
             skia = fields(e)
-            current = (int(skia['layout_hits']), int(skia['layout_misses']))
-            if previous and all(a >= b for a, b in zip(current, previous)):
-                skia['queries'] = sum(current) - sum(previous)
+            current = {k: int(skia[k]) for k in CACHE_COUNTERS if k in skia}
+            before = {k: int(skia[key]) for k in CACHE_COUNTERS
+                      if (key := k.replace('layout_', 'before_')) in skia} or previous
+            deltas = {}
+            if before:
+                keys = current.keys() & before.keys()
+                if all(current[k] >= before[k] for k in keys):
+                    deltas = {k: current[k] - before[k] for k in keys}
+            # A lost host event does not erase the renderer's snapshot.
             previous = current
-            pending_skia.append((e['t_monotonic_ns'], skia))
+            pending_skia.append((e['t_monotonic_ns'], skia, deltas))
         elif e['name'] == HOST:
             data = fields(e)
             frame = {'backend': data['backend'], 'host_ms': float(data['total_ms'])}
-            for name in ('active_row', 'line_height', 'y_pos', 'text_rows', 'projected_rows', 'pixels', 'wx_measures'):
+            for name in ('active_row', 'line_height', 'y_pos', 'text_rows', 'projected_rows', 'pixels',
+                         'wx_measures', *PAINT_COUNTS):
                 if name in data:
                     frame[name] = int(data[name])
+            for name in PAINT_TIMINGS:
+                if name in data:
+                    frame[name] = float(data[name])
             if 'rects' in data:
                 frame['rects'] = data['rects']
             e['frame'] = frame
             start = grid_start_ns(e)
-            nested = [(end, renderer) for end, renderer in pending_skia if end >= start]
+            nested = [record for record in pending_skia if record[0] >= start]
             pending_skia.clear()
             if frame['backend'] == 'skia' and len(nested) == 1:
-                # Both log timestamps precede delivery. The host still has to finish its paint DC.
-                skia_end, skia = nested[0]
+                skia_end, skia, deltas = nested[0]
                 frame['skia_to_host_ms'] = (e['t_monotonic_ns'] - skia_end) / 1e6
-                frame.update(layout_queries=skia.get('queries'), skia_pixels=int(skia['dirty_pixels']),
-                             skia_rectangles=int(skia['dirty_rectangles']))
-                for name in SKIA_TIMINGS:
-                    if name in skia:
-                        frame[name] = float(skia[name])
-            elif frame['backend'] == 'wx':
-                frame['layout_queries'] = frame.get('wx_measures')
+                frame.update(skia_pixels=int(skia['dirty_pixels']), skia_rectangles=int(skia['dirty_rectangles']))
+                frame.update(deltas)
+                frame['layout_queries'] = (frame['layout_hits'] + frame['layout_misses']
+                                           if 'layout_hits' in frame and 'layout_misses' in frame else None)
+                frame.update({k: int(skia[k]) for k in CACHE_GAUGES if k in skia})
+                frame.update({k: float(skia[k]) for k in SKIA_TIMINGS if k in skia})
+                if 'text_antialias' in skia:
+                    frame['text_antialias'] = skia['text_antialias']
+            else:
+                previous = None
+                if frame['backend'] == 'wx':
+                    frame['layout_queries'] = frame.get('wx_measures')
+            # Never subtract inclusive paint_ms or the old geometry residual.
+            if any(k in data for k in PAINT_TIMINGS) and (frame['backend'] == 'wx' or 'skia_pixels' in frame):
+                leaves = (*PAINT_TIMINGS, 'text_layout_ms', 'text_raster_ms', 'copy_ms', 'present_ms')
+                frame['unattributed_ms'] = frame['host_ms'] - sum(frame[k] for k in leaves if k in frame)
     return events
 
 
@@ -155,9 +181,11 @@ def pair(step, events, reference, requested, timed=False):
     # Use the actual completion timestamps. A WM_PAINT unrelated to this key
     # (e.g. a blinking caret before the synchronous handler) is not its frame.
     cutoff = sync[0]['t_monotonic_ns'] if sync else start
-    grids = [e for e in events if e['name'] == HOST]
+    attempts = [e for e in events if e['name'] == HOST]
     if action in SYNC:
-        grids = [e for e in grids if sync and grid_start_ns(e) >= cutoff]
+        attempts = [e for e in attempts if sync and grid_start_ns(e) >= cutoff]
+    # A failed retained frame consumes UI time but only the queued wx repaint presents it.
+    grids = [e for e in attempts if e['frame']['backend'] != 'failed']
     editors = editor_frames(step, events, phases, sync, timed) if action in EDITOR_ACTIONS else []
     first = grids[0]['frame'] if grids else {}
     requested = requested.lower()
@@ -174,6 +202,9 @@ def pair(step, events, reference, requested, timed=False):
                   editor_frames=len(editors), column_widths=len(phases.get('subtitle_grid.column_widths', [])),
                   fallback_frames=sum(e['frame']['backend'] != requested for e in grids))
     sample['frames'] = [dict(e['frame'], complete_ns=e['t_monotonic_ns']) for e in grids]
+    if len(grids) != len(attempts):
+        sample['failed_attempts'] = [dict(e['frame'], complete_ns=e['t_monotonic_ns'])
+                                     for e in attempts if e['frame']['backend'] == 'failed']
     sample['metrics'] = metrics = dict(first)
     if action == 'metadata':
         if len(sync) == 1:
@@ -232,7 +263,7 @@ def pair(step, events, reference, requested, timed=False):
             last_sync = max(e['t_monotonic_ns'] for e in sync if e['t_monotonic_ns'] <= begin)
             metrics['sync_to_paint_ms'] = (begin - last_sync) / 1e6
             metrics['paint_queue_wait_ms'] = (begin - int(natural['requested_ns'])) / 1e6
-            wait_grids = [e for e in grids if last_sync <= grid_start_ns(e) and e['t_monotonic_ns'] <= begin]
+            wait_grids = [e for e in attempts if last_sync <= grid_start_ns(e) and e['t_monotonic_ns'] <= begin]
             metrics['wait_grid_ms'] = sum(e['frame']['host_ms'] for e in wait_grids)
             metrics['wait_other_ms'] = metrics['sync_to_paint_ms'] - metrics['wait_grid_ms']
             # With multiple paints there may also be gaps between them.
@@ -292,8 +323,13 @@ def summarize_group(rows):
     summary = {'windows': len(rows), 'inputs': sum(s['inputs'] for s in rows),
                'actual_backends': dict(Counter(f['backend'] for s in rows for f in s['frames'])),
                'fallback_frames': sum(s['fallback_frames'] for s in rows),
+               'missing_renderer': sum(f['backend'] == 'skia' and 'skia_pixels' not in f
+                                       for s in rows for f in s['frames']),
                'column_widths': sum(s['column_widths'] for s in rows),
                'wrong_row': sum(s.get('row_match') is False for s in rows)}
+    failed = sum(len(s.get('failed_attempts', ())) for s in rows)
+    if failed:
+        summary['failed_attempts'] = failed
     if 'expected_selection' in rows[0]:
         summary['wrong_selection'] = sum(not s['selection_match'] for s in rows)
     if action in SYNC:
@@ -320,7 +356,8 @@ def summarize_group(rows):
                                                        if 'technology' in s.get('editor', {})))
         keys.extend(sorted({k for s in rows for k in s['metrics'] if k.startswith('paint_') or k in EDITOR_METRICS}))
     for name in ('message_roundtrip_ms', 'skia_pixels', 'skia_rectangles', 'wx_measures', 'stc_native_paint_ms',
-                 'text_bytes', 'style_write_calls', 'spelling_indicator_calls', 'skia_to_host_ms', *SKIA_TIMINGS):
+                 'text_bytes', 'style_write_calls', 'spelling_indicator_calls', 'skia_to_host_ms', 'unattributed_ms',
+                 *SKIA_TIMINGS, *PAINT_TIMINGS, *PAINT_COUNTS, *CACHE_COUNTERS, *CACHE_GAUGES):
         if any(name in s['metrics'] for s in rows):
             keys.append(name)
     summary['metrics'] = {name: distribution(s['metrics'].get(name) for s in rows) for name in keys}
@@ -372,6 +409,8 @@ def summarize(directory, include_samples):
            'input': {k: result[k] for k in ('scenario', 'backend_requested', 'text_case', 'fixture_sha256', 'row_count',
                                            'steps', 'interval_ms')},
            'groups': {key: summarize_group(rows) for key, rows in groups.items()}}
+    if 'repeat_grid_text' in result:
+        run['input']['repeat_grid_text'] = result['repeat_grid_text']
     if result.get('error'):
         run['probe_error'] = result['error']
     if result['scenario'].lower() == 'metadata':
@@ -403,6 +442,9 @@ def summarize(directory, include_samples):
     env['build_config'] = result.get('build_config')
     env['build_config_source'] = result.get('build_config_source')
     env['renderer'] = [e['payload']['message'] for e in events if e['name'] == 'subtitle/grid/renderer']
+    env['dwrite'] = [e['payload']['message'] for e in events
+                     if e['name'] in ('subtitle/grid/dwrite', 'subtitle/grid/dwrite_font')]
+    env['detailed_grid_paint'] = any('format_calls' in e.get('frame', {}) for e in events)
     env['editor_technology'] = [fields(e) for e in events if e['name'] == 'subtitle/editbox/stc_technology']
     env['dictionary_log'] = [e['payload']['message'] for e in events if e['name'] == 'dictionary/load']
     env['spell_ready'] = sorted({int(data['spell_ready']) for e in events if e['name'] == STC
@@ -417,6 +459,12 @@ def summarize(directory, include_samples):
             errors.append('Unconfirmed same-backend comparison: ' + ', '.join(run['pixels']['unconfirmed_backend']))
     if include_samples:
         run['samples'] = samples
+        warmup = result.get('warmup_start_ns')
+        run['pre_input_frames'] = [dict(e['frame'], complete_ns=e['t_monotonic_ns'],
+                                        warmup=e['t_monotonic_ns'] >= warmup if warmup else None)
+                                   for e in window(0, steps[0]['start_ns']) if e['name'] == HOST]
+        run['width_passes'] = [dict(fields(e), complete_ns=e['t_monotonic_ns']) for e in events
+                               if e['name'] == 'subtitle/grid/widths']
     return run
 
 

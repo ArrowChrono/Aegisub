@@ -42,7 +42,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             if ($foldFixture -and $row -eq 10) { $prefix = '{=1}' }
             $from = [TimeSpan]::FromMilliseconds($start).ToString('h\:mm\:ss\.ff')
             $to = [TimeSpan]::FromMilliseconds($end).ToString('h\:mm\:ss\.ff')
-            $text = if ($TextCase -eq 'Ass') { "{\bord2\c&H44CCFF&}字幕行 $row {\b1}bold{\b0}\N" * 64 } else { "字幕行 $row 中文测试 with Latin and مرحبا" }
+            $index = if ($RepeatGridText) { 0 } else { $row }
+            $text = if ($TextCase -eq 'Ass') { "{\bord2\c&H44CCFF&}字幕行 $index {\b1}bold{\b0}\N" * 64 } else { "字幕行 $index 中文测试 with Latin and مرحبا" }
             $fields = ',0,0,0,'
             if ($Scenario -eq 'Metadata') {
                 $actor = if ($row -lt 2) { 'WWWWWWWW' } else { 'ii' }
@@ -103,6 +104,7 @@ function Measure-GridAction($action, [scriptblock] $send, [hashtable] $details =
 function Invoke-GridBands {
     if ($height -lt 504) { throw 'Bands needs a grid at least 504 physical pixels high. Increase -BaseHeight.' }
     $bands = @{ full = @(0, $height); contiguous = @(80, 128); sparse = @(80, 104, 480, 504) }
+    $result.warmup_start_ns = [ResizeProbeDesktop]::ClockNs()
     foreach ($band in 'full', 'contiguous', 'sparse') {
         $session.InvalidateBands($grid, $width, $bands[$band])
         $session.WaitForPaint($grid, $editor, $IntervalMs)
@@ -292,6 +294,7 @@ function Invoke-GridScenario {
     }
     $result.executable_version = [Diagnostics.FileVersionInfo]::GetVersionInfo($executablePath).ProductVersion
     $result.executable = $executablePath
+    $result.repeat_grid_text = [bool]$RepeatGridText
     $result.fixture_sha256 = (Get-FileHash -LiteralPath $fixturePath).Hash
     $result.dpi = [ResizeProbeDesktop]::GetDpiForWindow($session.MainWindow)
     $result.window = @{ width = $BaseWidth; height = $BaseHeight; client = $session.Client($session.MainWindow); editor = $session.Client($editor) }

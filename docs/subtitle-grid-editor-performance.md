@@ -785,3 +785,217 @@ The balanced check did not reproduce the stationary Skia increase. At 2,000 rows
 The last three wx pairs at 2,000 rows used A/E, E/A and A/E with 360 keys per launch. All 2,160 inputs matched both paints. The first 28 scrolling keys improved at P95 in each pair (pooled 5.50 → 4.77 ms). Over all 328 scrolling keys per launch, the grid paint was 1.62/2.21 → 1.65/2.22 ms and both paints took 3.58/4.84 → 3.60/4.87 ms. The latter P95 change was within the 0.30 ms baseline range. Across all ten A/E pairs the first 28 scrolls regressed at P95 in five pairs, with a pooled change of +0.80 ms against a 3.12 ms baseline range. The rolling and stationary tails varied by batch. No repeatable navigation regression was established. The cause of the isolated increases remains unknown. `long-wx.txt` includes all ten pairs and separates the later 300 scrolls.
 
 The RelWithDebInfo suite passed 3,113 tests with 37 configuration skips. The focused checks included the STC smoke test and a fixed-seed 1,600-step comparison against independent full scans. The Python suite passed 19 tests. The seven changed translation units had nine changed-line readability findings and no new modernize or performance diagnostics. These results cover Windows only.
+
+## G6 subtitle grid text rendering on 2026-12-13
+
+**Defer the text and CPS caches. Keep wx as the default and the existing hybrid renderer as an option.** During navigation the potential saving from either calculation was too small to separate from the cost of measurement and normal variation. On dense text the native Windows prototype retained much of the hybrid renderer’s advantage over wx. A mixed-script pixel discrepancy, variable interaction latency and limited gains over the hybrid path leave the case for a third renderer unproven.
+
+### Reproduction and evidence
+
+The timing experiment used `d11dccf2f` and the instrumented RelWithDebInfo x64 executable `6F2C85C6` (SHA-256 prefix). It predates incremental column widths, direct delivery of frame records and the drag fix. Both controls used the same column-width code. The [integration checks](#g6-integration-checks) below cover the combined changes separately. All GUI hosts used inactive desktops and fresh profiles. The startup check from `919923df64` waited for the physical window size and settled paints. Builds and timed runs shared one Windows mutex. The 1,500 × 1,000 window at 120 DPI gave a 1,478 × 708 grid with 20 px rows, 1,457 drawable pixels across and Tahoma 8 pt. Columns were line number, start, end, CPS, style and text. We requested the absent dictionary and confirmed no ready dictionary. STC and its paint technology stayed unchanged. DirectWrite used system Tahoma at 13 px with grayscale antialiasing. wx used its normal DC settings.
+
+From the repository root, use a different directory per launch. Run the same command for `wx` and `skia` with `Short` and `Ass`, for `Bands`, `Down` and `Type`. Add `-RepeatGridText` to hold the dialogue constant while keeping distinct row numbers and timestamps. Alternate the order within each of three pairs. Run `Pixels` and `VideoPixels` separately. For image comparisons also run `Down -Steps 42` and `Type -Steps 6` with `-VerifyGridSurface`. Add `-HideOverrides 0` or `-HideOverrides 2` in place of mode 1 for the supplemental timings. Unset `AEGISUB_TRACE_GRID_PAINT` for the light control.
+
+```powershell
+cmake --build build-dir --config RelWithDebInfo --target Aegisub subs-edit-stc-smoke test-aegisub --parallel 6
+$env:AEGISUB_TRACE_GRID_PAINT = '1'
+$path = 'build-dir/perf/g6-new/on-skia-Ass-Bands-1-1'
+pwsh -NoProfile -File tools/gui-resize-probe.ps1 -Scenario Bands -Backend skia -TextCase Ass -HideOverrides 1 -Dictionary absent -Artifacts $path
+python -B tools/summarize-grid-probe.py $path --samples -o "$path/summary.json"
+Remove-Item Env:AEGISUB_TRACE_GRID_PAINT
+```
+
+The local evidence directory is `build-dir/perf/g6/`. The integrated checkout keeps the original run directories in `runs.zip`, including each fixture, `result.json`, `steps.json`, `profile/user/perf-sessions/*/trace.ndjson` and `summary.json`. `sequence.log` gives the order and `locks.log` records lock ownership. `dependencies.json` records CMake inputs, linker checks and hashes. The wx core, wx STC and libass DLL prefixes were `D092CA40`, `1EC446B6` and `ABC3A89E` across builds. `rollup.py` writes `frames.csv`, `startup.csv`, `metrics.csv`, `slow.csv` and `issues.json`. `decisions.py` writes `cache-budget.csv` and `pair-deltas.csv`. `rounds.md` lists each round and the pooled P50/P95. `metrics.csv` includes all stages, call counts and cache gauges, with separate sample counts per field. Percentiles use nearest ranks over original samples. Times below are milliseconds. The raw traces, BMPs, analysis scripts and experiment are local build artifacts. See `evidence.md` there for the build and replay commands.
+
+The `detail-*` pilot used `2E8B6C14`. Its 2,160 inputs supported the decision to test native drawing. The first full suite caught a source-boundary regression when a helper hid the presentation column ID. The final build passes the ID directly and shares the start/end formatting implementation. The pilot is retained separately and excluded from the final estimates. In particular its first wx Ass full-window median was 176.10 ms.
+
+### Where the time goes
+
+Set `AEGISUB_TRACE_GRID_PAINT=1` before launching the process. The grid reads this setting once and checks the `log` category on each pass. The [collector](../src/grid_paint_trace.h) records totals and calls separately for each paint and width pass. With `--samples`, `pre_input_frames` keeps first paints and labels the `Bands` warm-up, while `width_passes` keeps the independent column measurements. The [summarizer](../tools/summarize-grid-probe.py) uses snapshots taken immediately before and after painting. This includes the first frame and excludes layout work between frames. For legacy counters it leaves the first delta and reset intervals unknown. A host record without a unique matching Skia event has no renderer metrics and increments `missing_renderer`. A failed attempt stays in `failed_attempts` and contributes to UI work during the editor wait. Only a completed paint can supply the grid latency or confirm a surface comparison.
+
+`host_ms` includes planning, painting, presentation and release of the paint DC. The wx submission interval includes destruction of the painter and buffered DC. The DirectWrite service interval includes key creation, lookup and LRU promotion, miss handling including insertions and evictions, and drawing the layouts. wx service includes centered extents and DrawText. We sum those disjoint stages **within each frame** before ranking. The remaining host time after all measured leaves is `unattributed_ms`. It includes projection, setup, tracing and unmeasured work. The enclosing `paint_ms`, old `geometry_raster_ms` residual and log-to-host gap are diagnostic only.
+
+The main `on-*` runs used override mode 1 and alternated the timing switch within each backend. The [direct comparison](#direct-comparison-with-production) separately alternated the renderer order. The 2,160 detailed windows and 2,160 matching `light-*` controls each had one expected grid frame, with no missing renderer, fallback, row mismatch or column-width pass. Both counts and update rectangles matched across the three rounds. Full, contiguous and sparse covered 1,031,556, 69,936 and 69,936 pixels with 35, 3 and 4 projected text rows. The bands used the same coordinates as [the earlier run](#forced-redraws). Still Down repainted two rows, scrolling Down four and Type one. On Short each text row took four wx extents or ten DirectWrite lookups. Ass took three or eight. A full header added four or ten respectively.
+
+| Case | Frames per backend | wx host | Hybrid host | wx service | Hybrid service | wx format / CPS P50 | Hybrid format / CPS P50 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Short Full | 60 | 8.14/10.30 | 3.20/4.00 | 6.91/8.96 | 1.95/2.46 | 0.0061 / 0.1087 | 0.0036 / 0.0879 |
+| Short Contiguous | 60 | 1.31/2.38 | 0.67/0.92 | 0.74/1.35 | 0.21/0.34 | 0.0022 / 0.0301 | 0.0014 / 0.0250 |
+| Short Sparse | 60 | 1.79/2.63 | 0.80/1.00 | 0.99/1.61 | 0.28/0.39 | 0.0026 / 0.0331 | 0.0017 / 0.0285 |
+| Short Down still | 96 | 1.08/1.66 | 0.52/0.70 | 0.59/0.95 | 0.15/0.20 | 0.0019 / 0.0170 | 0.0012 / 0.0118 |
+| Short Down scroll | 84 | 1.75/2.54 | 0.81/1.23 | 1.01/1.52 | 0.39/0.55 | 0.0025 / 0.0274 | 0.0016 / 0.0206 |
+| Short Type | 180 | 0.81/1.26 | 0.61/0.86 | 0.39/0.58 | 0.26/0.37 | 0.0014 / 0.0149 | 0.0012 / 0.0136 |
+| Ass Full | 60 | 105.58/117.70 | 8.81/11.61 | 103.53/115.67 | 7.31/9.68 | 0.1104 / 0.0065 | 0.0646 / 0.0022 |
+| Ass Contiguous | 60 | 10.10/12.93 | 1.25/1.69 | 9.20/11.99 | 0.72/1.11 | 0.0101 / 0.0013 | 0.0070 / 0.0006 |
+| Ass Sparse | 60 | 12.86/16.06 | 1.50/2.03 | 11.69/15.01 | 0.94/1.31 | 0.0127 / 0.0016 | 0.0087 / 0.0007 |
+| Ass Down still | 96 | 6.83/8.60 | 0.86/1.15 | 6.13/7.81 | 0.47/0.66 | 0.0061 / 0.0009 | 0.0046 / 0.0005 |
+| Ass Down scroll | 84 | 12.80/16.00 | 2.00/2.67 | 11.72/14.83 | 1.57/2.08 | 0.0119 / 0.0016 | 0.0080 / 0.0006 |
+| Ass Type | 180 | 3.58/4.74 | 1.41/2.03 | 3.03/3.98 | 1.04/1.40 | 0.0032 / 0.0005 | 0.0031 / 0.0005 |
+
+The full Ass wx frame spent a median 103.12 ms in drawing, 0.38 in measurement, 0.11 in buffer setup and 0.43 in submission. Hybrid medians were 7.23 for raster, 0.089 for lookup, 0.031 for clip setup, 0.191 for backgrounds, 0.065 for rules and 0.346 for presentation. No pixel copy preceded the dirty-region blits. The respective unassigned medians were 0.285 and 0.393. These are independent distributions. The slowest wx Ass edit in round 3, step 42, spent 10.50 of 11.31 ms on text service. The slowest hybrid Short edit in round 2, step 24, left 0.98 of 1.40 ms unattributed. Text work cannot explain that entire tail.
+
+### First paint, reuse and the cache decision
+
+Each detailed Bands process initially painted 29 rows at its original size. Each had three separate width passes with 7, 11 and 10 lookups or extents. Across the three fresh Bands processes per case, first-frame host P50/P95 was 16.36/19.10 on wx and 6.32/9.72 on hybrid Short, 97.17/106.81 and 28.38/28.96 on Ass. The sample is small and the initial viewport differs from the resized one. These are first grid paints after column sizing. Process startup and a completely empty layout cache would have different costs.
+
+The six detailed hybrid Bands launches each had 114 misses on that first paint, 24 on resize and zero at the first full warm-up. The warm full frame had 360 hits on Short and 290 on Ass. Stationary Down had no misses, scrolling introduced four, and editing introduced one per character. On Ass, scrolling and typing spent median 0.766 and 0.777 ms on new layouts. Peak recorded occupancy was 262 entries and 279,532 estimated bytes in the main runs. The 512-entry and 8 MiB limits caused no eviction. The byte estimate excludes precise native layout internals.
+
+**Defer both display caches.** An ideal cache retaining all previously painted rows could reuse 64 of 64 row values during stationary Down and 84 of 112 while scrolling in each distinct-text run. Each of the 60 typed prefixes changed the complete key. A row number alone would give incorrect hits. The dense input exceeded the 1,700 ms duration in UTF-8 bytes, so CPS rejected it before character counting even though the display stopped at 512 wxString units plus an ellipsis. Short exercises full counting. A CPS cache would also have to follow times, duration and counting settings. Warning colors still depend on the current row.
+
+The switch comparison used off/on, on/off, off/on on the same executable. Count the median absolute change in paired host medians as observed switch sensitivity, including run noise. The range of the three off medians measures baseline variation. The table gives an optimistic body budget including **all** UTF-8 and wide conversions and truncation with formatting, even those for other columns. Actual savings would also pay for lookup, validation, copies, memory and invalidation.
+
+| Down case | Body budget P50 | CPS P50 | Switch sensitivity | Off range |
+|---|---:|---:|---:|---:|
+| wx Short still | 0.0086 | 0.0170 | 0.0102 | 0.0393 |
+| Hybrid Short still | 0.0068 | 0.0118 | 0.0270 | 0.0601 |
+| wx Short scroll | 0.0151 | 0.0274 | 0.1046 | 0.2716 |
+| Hybrid Short scroll | 0.0112 | 0.0206 | 0.0226 | 0.0147 |
+| wx Ass still | 0.0281 | 0.0009 | 0.2627 | 0.1216 |
+| Hybrid Ass still | 0.0202 | 0.0005 | 0.0190 | 0.0224 |
+| wx Ass scroll | 0.0523 | 0.0016 | 0.1511 | 1.3947 |
+| Hybrid Ass scroll | 0.0368 | 0.0006 | 0.0488 | 0.1746 |
+
+Neither calculation cleared both thresholds during repeatable navigation. Even the entire Short scrolling CPS interval on the hybrid path falls below the paired change before accounting for the new row. The full Ass host shifted from 103.85/122.80 to 105.58/117.70 on wx and from 8.60/10.81 to 8.81/11.61 on hybrid. The controls quantify the additional timing and logging on the instrumented binary. The common instrumentation cost relative to the original executable remains unknown. We did not subtract a fixed overhead or implement a cache. Cache correctness, eviction and invalidation experiments therefore did not run.
+
+### Override display and repeated dialogue
+
+The supplemental `extra-*` runs used one process per case. Mode 0 shows overrides. Mode 2 hides them. Each cell is host P50/P95. The two modes used the same 2,000-row fixtures as mode 1, but a different part of each dense string survived truncation. These samples describe the workloads and do not establish a preference change.
+
+| Backend | Input | Mode | Full | Contiguous | Sparse | Down still | Down scroll | Type |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| wx | Short | 0 | 8.02/10.41 | 1.29/1.67 | 1.67/2.03 | 1.03/1.46 | 1.65/2.91 | 0.78/1.11 |
+| wx | Short | 2 | 7.92/8.97 | 1.30/1.65 | 1.71/2.21 | 1.02/1.41 | 1.70/1.96 | 0.83/1.00 |
+| wx | Ass | 0 | 25.67/37.75 | 3.00/3.77 | 3.87/5.19 | 2.13/2.36 | 3.76/5.09 | 1.28/1.58 |
+| wx | Ass | 2 | 70.73/75.93 | 6.78/7.54 | 8.64/11.17 | 4.43/4.90 | 8.21/9.91 | 2.53/3.08 |
+| Hybrid | Short | 0 | 3.12/3.59 | 0.66/0.76 | 0.73/1.15 | 0.49/0.68 | 0.76/0.94 | 0.59/0.76 |
+| Hybrid | Short | 2 | 3.15/4.12 | 0.63/0.80 | 0.73/0.98 | 0.51/0.64 | 0.75/0.96 | 0.59/0.73 |
+| Hybrid | Ass | 0 | 7.99/8.63 | 1.08/1.24 | 1.34/1.70 | 0.79/1.04 | 1.37/1.78 | 0.81/1.11 |
+| Hybrid | Ass | 2 | 8.90/11.40 | 1.12/1.48 | 1.39/1.83 | 0.79/1.14 | 1.55/1.95 | 1.01/1.30 |
+
+The `repeat-*` group repeated row zero's text with the original times, one run per Bands or Down case. First-paint hybrid misses fell from 114 to 86, full warm-up misses stayed at zero and scrolling misses fell from four to three. The dense scrolling layout median was 0.031 ms. The remaining labels still change. These are separate process samples. Repeated Short and Ass scrolling host P50/P95 was 1.58/2.00 and 12.34/13.15 on wx, 0.67/0.92 and 1.19/1.60 on hybrid. All 240 repeated Down inputs had a handler and a grid frame but no matching editor paint. [SetTextTo](../src/subs_edit_ctrl_stc.cpp#L1380) can return on identical styled text. There is no measured time to both controls in that group.
+
+### Windows bitmap experiment
+
+The dense stationary gap in the first two pilot rounds was 6.47 and 5.56 ms. The corresponding gaps in per-frame text service were 5.97 and 5.26 ms. Scrolling and typing also put most of the gap in text work. This justified testing whether DirectWrite could keep the local repaint advantage without Skia. It did not identify Skia itself as the source of the advantage.
+
+The build-only experiment in the evidence directory removed SkSurface and SkRegion parameters from the Windows text interface. Only the Skia adapter installed a surface mutation callback. Both variants used the same bitmap allocation, font selection, system DirectWrite, layout LRU, raster policy, native DC clip, single paint callback and dirty BitBlt path. The native adapter filled opaque, axis-aligned rectangles in the shared 32-bit DIB after intersection with the dirty rectangles. At this viewport the 1,457 × 708 pixels alone need 4,126,224 bytes. The experiment added no second frame buffer. A supported implementation would also need to handle translucent geometry, mirrored coordinates and more device configurations.
+
+| Executable | CMake settings and runtime |
+|---|---|
+| `6F2C85C6` | Production wx and optional hybrid controls. Drawing, audio and grid Skia enabled at build time. |
+| `1EC57F44` | Experimental Skia adapter with the same features. The installed GL-enabled package prevented a grid-only build at CMake configuration. Skia audio was disabled at runtime throughout. |
+| `B5FAD06A` | wx and native prototype in `build-g6`. Drawing, audio, subtitle-grid and software-video Skia options all off. A private CMake overlay reused the existing grid slot guard and supplied its Windows implementation. |
+
+The first two executables linked `skia.dll.lib` and imported `skia.dll`. The third had neither dependency in its linker command or PE imports. Process module snapshots also showed no Skia load in the third executable. The DirectWrite DLL was the system provider. No production selection switch, cache, experimental renderer or build requirement was added. The Skia comparison spans different compile-time features, so the same-executable wx versus native comparison gives the cleaner estimate of switching renderers.
+
+#### Shared text adapter and native rectangles
+
+Each of three rounds used six fresh processes per backend with detailed timing. Run wx from the no-Skia build, the adapted hybrid and the native prototype in that order, reverse it for the second round and restore it for the third. The 3,240 input windows each had one expected grid frame. The two DirectWrite variants also matched on every lookup, hit, miss, eviction, cache occupancy, dirty rectangle count, area and copied byte count. The following table gives pooled P50/P95 for the grid host and for time from the input to the later of the two first paints. Bands has no editor input.
+
+| Case | wx host | Adapted host | Native host | wx both | Adapted both | Native both |
+|---|---:|---:|---:|---:|---:|---:|
+| Short Full | 8.26/19.62 | 3.16/4.51 | 3.17/4.06 | — | — | — |
+| Short Contiguous | 1.38/2.25 | 0.69/1.00 | 0.63/0.89 | — | — | — |
+| Short Sparse | 1.68/3.17 | 0.79/1.19 | 0.73/1.02 | — | — | — |
+| Short Down still | 1.06/1.41 | 0.54/0.91 | 0.47/0.63 | 2.96/4.00 | 2.54/5.87 | 2.35/6.27 |
+| Short Down scroll | 2.00/3.90 | 0.81/1.18 | 0.72/0.96 | 4.55/9.43 | 3.16/6.13 | 2.96/4.19 |
+| Short Type | 0.82/2.00 | 0.62/0.88 | 0.56/0.76 | 3.41/7.08 | 3.32/7.59 | 3.00/4.35 |
+| Ass Full | 107.47/137.66 | 8.77/11.79 | 8.67/12.42 | — | — | — |
+| Ass Contiguous | 9.82/15.28 | 1.20/1.54 | 1.15/1.52 | — | — | — |
+| Ass Sparse | 13.85/24.70 | 1.40/2.16 | 1.39/1.92 | — | — | — |
+| Ass Down still | 6.56/8.85 | 0.86/1.47 | 0.81/1.20 | 16.71/25.68 | 6.68/9.96 | 6.48/12.70 |
+| Ass Down scroll | 12.18/16.51 | 2.04/2.89 | 2.00/2.91 | 23.17/30.79 | 8.17/14.10 | 7.99/13.62 |
+| Ass Type | 3.51/4.86 | 1.38/1.80 | 1.38/1.81 | 13.18/20.84 | 7.46/10.19 | 7.41/9.94 |
+
+For each endpoint and percentile, use the range of the baseline’s three round values as the noise estimate. Count an improvement or regression only if the pooled change and at least two paired changes exceed that range in the same direction. This is a screening rule for these runs. It supplies no statistical equivalence bound.
+
+Compared with wx in the same binary, native improved host P50 in 12 of 12 cases and P95 in seven. Compared with the adapted hybrid, only Short scrolling and Short typing cleared the P50 threshold, by 0.086 and 0.057 ms against ranges of 0.051 and 0.051 ms. Only Short sparse cleared it at P95. None cleared both. No time to both controls cleared either threshold against the adapted hybrid.
+
+Short stationary Down had a **regression signal** against wx from the same binary. P95 to both paints rose from 3.64, 4.21 and 4.70 to 6.27, 5.08 and 6.73 ms. The pooled increase was 2.27 ms against a 1.06 ms baseline range. In all 96 native samples the editor finished last. The slowest input took 11.32 ms, including a 0.58 ms grid frame and a 5.52 ms wait between the grid and editor paints. See `stationary-tail.csv` for the individual steps and durations.
+
+An independent three-round repeat of the same Short Down triples gave pooled P95 of 14.13 ms for wx, 5.74 for adapted hybrid and 3.50 for native. Five wx inputs in that repeat had grid frames of 6.01–10.87 ms. The earlier signal did not repeat. Its cause remains unknown. Keep the repeat separate from the first batch.
+
+#### Direct comparison with production
+
+A separate series replaced the two controls with the production executable running wx or the existing hybrid. The native executable stayed the same. The mutex admitted the first two batches in the same order. A fourth batch completed three consecutive alternating rounds. The table follows execution order. The alternating column pools the last three rounds (3, 2, 4) and the final column pools all four. Each row reports grid host P50/P95. Per round there were 20 frames per band shape, 32 stationary steps, 28 scrolling steps and 60 edits per case and backend.
+
+<details>
+<summary>Grid frame times by run and across the original samples</summary>
+
+| Case | Renderer | Run 1 | Run 3 | Run 2, reverse | Run 4 | Alternating | All four |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Short Full | wx | 8.64/12.73 | 9.49/13.48 | 8.65/10.72 | 8.21/10.90 | 8.70/12.91 | 8.70/12.91 |
+| Short Full | Hybrid | 3.26/4.40 | 3.44/4.33 | 3.35/4.85 | 3.23/4.07 | 3.35/4.55 | 3.32/4.41 |
+| Short Full | Native | 3.47/4.06 | 3.38/4.35 | 3.14/3.86 | 3.16/4.00 | 3.22/4.18 | 3.23/4.18 |
+| Short Contiguous | wx | 1.37/1.67 | 1.38/2.61 | 1.31/1.78 | 1.28/1.69 | 1.35/1.98 | 1.36/1.98 |
+| Short Contiguous | Hybrid | 0.73/0.91 | 0.63/0.82 | 0.69/1.00 | 0.66/0.81 | 0.66/0.91 | 0.69/0.91 |
+| Short Contiguous | Native | 0.66/0.86 | 0.63/0.80 | 0.66/0.90 | 0.71/0.98 | 0.67/0.95 | 0.67/0.90 |
+| Short Sparse | wx | 1.66/2.17 | 1.71/2.09 | 1.80/2.43 | 1.69/2.05 | 1.73/2.35 | 1.73/2.35 |
+| Short Sparse | Hybrid | 0.75/0.91 | 0.80/0.89 | 0.74/1.02 | 0.73/0.93 | 0.77/0.98 | 0.76/0.98 |
+| Short Sparse | Native | 0.74/0.94 | 0.74/1.16 | 0.75/0.99 | 0.77/1.26 | 0.76/1.16 | 0.75/1.03 |
+| Short Down still | wx | 1.08/1.39 | 1.14/1.83 | 1.09/1.66 | 1.77/2.21 | 1.25/2.15 | 1.18/2.13 |
+| Short Down still | Hybrid | 0.51/0.66 | 0.52/0.65 | 0.51/0.67 | 0.50/0.60 | 0.51/0.67 | 0.51/0.66 |
+| Short Down still | Native | 0.50/0.65 | 0.48/0.65 | 0.49/0.66 | 0.47/0.71 | 0.48/0.67 | 0.49/0.66 |
+| Short Down scroll | wx | 1.72/2.79 | 1.79/2.54 | 1.72/2.06 | 2.02/4.37 | 1.75/3.82 | 1.75/3.82 |
+| Short Down scroll | Hybrid | 0.79/0.98 | 0.82/1.00 | 0.76/0.98 | 0.74/1.07 | 0.76/1.00 | 0.77/1.00 |
+| Short Down scroll | Native | 0.74/1.30 | 0.77/1.04 | 0.75/0.97 | 0.78/1.01 | 0.76/1.01 | 0.75/1.04 |
+| Short Type | wx | 0.86/1.25 | 0.78/0.97 | 0.82/1.22 | 0.77/1.01 | 0.79/1.10 | 0.81/1.13 |
+| Short Type | Hybrid | 0.63/0.79 | 0.61/0.79 | 0.61/0.80 | 0.59/0.80 | 0.61/0.80 | 0.61/0.80 |
+| Short Type | Native | 0.57/0.80 | 0.56/0.83 | 0.57/0.75 | 0.55/0.72 | 0.56/0.75 | 0.56/0.77 |
+| Ass Full | wx | 106.84/118.11 | 115.84/134.43 | 111.50/118.53 | 106.89/123.60 | 111.38/133.01 | 110.37/126.70 |
+| Ass Full | Hybrid | 8.72/9.74 | 9.86/13.52 | 9.25/10.32 | 9.32/10.93 | 9.40/12.03 | 9.19/11.78 |
+| Ass Full | Native | 9.01/11.60 | 9.51/11.53 | 9.20/9.96 | 8.83/10.87 | 9.28/11.53 | 9.20/11.60 |
+| Ass Contiguous | wx | 10.85/13.10 | 12.18/13.16 | 10.61/12.68 | 10.15/12.73 | 10.64/12.99 | 10.66/13.10 |
+| Ass Contiguous | Hybrid | 1.14/1.44 | 1.34/1.68 | 1.34/1.56 | 1.24/1.52 | 1.32/1.64 | 1.25/1.64 |
+| Ass Contiguous | Native | 1.13/1.63 | 1.19/1.83 | 1.21/1.49 | 1.27/1.63 | 1.25/1.69 | 1.24/1.67 |
+| Ass Sparse | wx | 16.35/17.37 | 12.58/16.36 | 13.49/15.41 | 14.32/17.08 | 13.65/16.99 | 14.41/17.36 |
+| Ass Sparse | Hybrid | 1.53/1.88 | 1.63/1.93 | 1.46/1.87 | 1.42/2.04 | 1.50/2.04 | 1.53/2.03 |
+| Ass Sparse | Native | 1.43/1.88 | 1.40/1.80 | 1.40/1.74 | 1.45/1.88 | 1.45/1.88 | 1.44/1.88 |
+| Ass Down still | wx | 6.72/9.47 | 6.38/7.17 | 6.45/8.25 | 6.48/9.53 | 6.44/7.99 | 6.51/8.86 |
+| Ass Down still | Hybrid | 0.87/1.20 | 0.86/1.06 | 0.83/1.09 | 0.83/1.44 | 0.85/1.11 | 0.85/1.14 |
+| Ass Down still | Native | 0.81/1.14 | 0.79/1.06 | 0.79/1.12 | 0.79/1.13 | 0.79/1.12 | 0.80/1.13 |
+| Ass Down scroll | wx | 12.14/16.00 | 13.16/15.61 | 12.70/15.08 | 13.75/20.62 | 13.16/17.76 | 12.85/17.20 |
+| Ass Down scroll | Hybrid | 2.08/2.80 | 2.12/2.60 | 2.13/2.71 | 2.07/2.77 | 2.13/2.74 | 2.10/2.74 |
+| Ass Down scroll | Native | 2.16/2.81 | 2.11/3.01 | 2.04/2.44 | 2.01/2.85 | 2.06/2.82 | 2.09/2.82 |
+| Ass Type | wx | 4.04/5.20 | 3.59/4.06 | 3.56/4.54 | 5.06/14.40 | 3.69/10.75 | 3.77/9.39 |
+| Ass Type | Hybrid | 1.47/2.04 | 1.45/1.84 | 1.41/1.89 | 1.44/1.86 | 1.44/1.88 | 1.44/1.93 |
+| Ass Type | Native | 1.43/2.19 | 1.40/1.85 | 1.78/2.43 | 1.34/2.21 | 1.44/2.30 | 1.44/2.30 |
+
+</details>
+
+Against the production hybrid, only Short typing cleared both host percentiles in the alternating series. No interaction cleared the improvement threshold at either percentile for time to both first paints. P95 regressions crossed the screening threshold for Short sparse grid frames (0.98 to 1.16 ms), Ass typing grid frames (1.88 to 2.30 ms) and time to both paints on stationary Short Down (3.08 to 3.84 ms). The corresponding baseline ranges were 0.13, 0.04 and 0.48 ms. The stationary Down result here compares with the production hybrid. The earlier repeat compared with wx from the native build.
+
+Including all four rounds and requiring a majority of three, no P95 change against the production hybrid cleared the threshold in either direction. The Ass typing grid P95 still rose from 1.93 to 2.30 ms. In dense scrolling the four-round host P50/P95 was 12.85/17.20 on wx, 2.10/2.74 on hybrid and 2.09/2.82 on native. Time to both paints was 23.34/31.93, 8.46/11.67 and 8.38/10.44 respectively. See `breakdown.md` and `pair-deltas.csv` for both series. This sensitivity to the run set and the visual failure below rule out recommending a new renderer.
+
+Across all batches, 275 timed launches supplied 16,500 inputs with exactly one matching grid frame each. The replay of 314 traces covered those inputs plus 407 separate image windows. It reproduced all saved summaries, including the failures. The public parser read 256 traces and the experimental parser read 58 native traces. The `direct-*`, `trial-*` and `confirm-*` batches used a copy of the probe with LF in the first 11 ASS header lines. This changed the raw hashes (Short `1271D51E52` to `2484721CAF`, Ass `16537BF1F6` to `DCC06C2A0C`). All arms within each comparison used byte-identical inputs. The audit checked the original hashes and reproduced precisely those header differences against independently generated fixtures. Every dialogue byte matched.
+
+### Pixel checks, failure paths and limits
+
+- The two production paths, wx without Skia, adapted hybrid and native each produced 19 Pixels, three VideoPixels, 42 Down and six Ass Type checks. Every stored RGB pair matched its forced full repaint. **Only 68 of 70 pairs per configuration had a matching backend on both paints.** Video seeks delivered frames 18 and 4. All image runs were separate from the timings.
+- In all five Pixels runs the drag preview had two paints. The trace shows a preview and commit for row 6 within the same action. Reverse and release had no new grid paint. The batches failed validation. The first capture diagnostic called `GetGUIThreadInfo` from the wrong desktop and failed. On the private desktop, wx, hybrid and native all had capture after press and lost it by the end of the first move. A new reverse gesture reached row 3. These runs could not verify a continuous reverse drag and release. See `pixels-audit.json` and `drag-*` for the original failures and the [integration checks](#g6-integration-checks) for the fix.
+- In `script-rows.png` the repeated column rules were at x = 0, 27, 111, 184, 217 and 267 for wx and 0, 27, 112, 185, 218 and 270 for DirectWrite. All five rendered mixed Latin, Chinese, Arabic, Hebrew, kana and Korean text. The truncated row with 512 units before its tail matched a literal ellipsis control. Precomposed and combining accents matched within each backend. These images check visible fallback and RTL text. They do not identify every fallback face or test a mirrored UI. The three DirectWrite paths recorded grayscale in the main runs and ClearType in the separate requested cases. Each ClearType run had three matching full references.
+- Cross-build initial and post-action images in `cross.csv` matched 78/78 for wx and 82/82 for hybrid versus its adapter. Adapter versus native matched 79/82. All three differences were in the first mixed-script native run. wx and hybrid differed in 78/78 images, including the column positions above. A common cross-engine RGB tolerance would hide geometry changes.
+- **One native comparison failed.** In `scripts-native-Short-Down-1-1/001-down` the forced full repaint changed 81 grayscale pixels across 17 rows, all outside the 41 px damage band. The largest channel change was 22. Every changed coordinate in the local image still matched the preceding full repaint. The next full repaint changed glyph edges, including Å and RTL text, with no layout miss or eviction in either frame. The initial image and first forced full repaint already differed by 90 pixels from the hybrid reference. Two further independent mixed-script runs per DirectWrite variant and six full-versus-full checks per variant had no self-differences. The cause is unresolved. The original failure, `drift.json`, `mixed-script-repeats.csv` and `unicode-delta.png` remain in the evidence directory. No tolerance was applied.
+- Three native processes each resized 12 times and exited normally. GDI object counts settled at 195. Handle counts within each process stayed at 489, 495 and 489 respectively. At the larger size private bytes changed by at most 65,536 between the first and last visits. This bounded check does not establish leak freedom. Only one 120 DPI monitor was visible on the private desktop. A real transition between different DPI values remains untested.
+- Separate fault injections interrupted a centered text measurement during painting and presentation before the first blit. In each process the first host frame reported failure, no native frame was presented, exactly one wx full repaint was queued and the next frame covered all 29 initial rows. All later host frames used wx. Three subsequent surface checks per fault matched. These tests cover pre-blit failure. A failure partway through multiple blits and failure while creating a column-width painter were not injected. See `lifecycle.json`.
+
+### Experiment build and verification scope
+
+With the production Skia options, `test-aegisub` passed 3,109 tests with 37 skips. With all four switches off it passed 2,994 with 47 skips. Both included the presentation, layout, renderer and Windows raster policy contracts. The overlay affected only the two experimental GUI builds. It defined the grid slot guard even with the four CMake switches off. The tests used the ordinary targets in each configuration. Both wx and native ran in that no-Skia executable. No other platform was run. The 19 Python smoke tests passed, including first-paint deltas, resets, missing renderer or host events, and wx fallback. The three added tests failed on their respective earlier parsers. Changed-line formatting and the new header passed clang-format. The separate clang-tidy database needed a forced include of `agi_pre.h` after two setup failures. All six changed translation units then passed analysis with five readability findings on changed lines and no new modernize or performance findings.
+
+### G6 integration checks
+
+The Windows x64 RelWithDebInfo builds below combine the measurements with G5, direct frame logging and the drag fix at `3e391a6a2`. Both used the production renderer choices. The final integration runs are under `build-dir/perf/g56/` with the `verified-` prefix. Keep these checks separate from the timed experiments above.
+
+| Build directory | Executable SHA-256 prefix | Skia options | Runtime grid | Full suite passed / skipped |
+|---|---|---|---|---:|
+| `build-dir` | `3259EA76FAA7` | Drawing, audio and grid enabled, software video off | wx and hybrid | 3,113 / 37 |
+| `build-noskia-g56` | `934DD4E575CF` | All four off | wx | 2,998 / 47 |
+
+The second build had no Skia library in its link command, PE dependencies or loaded modules. Build the separate `subs-edit-stc-smoke` target before CTest on a fresh tree. Both builds passed all 35 focused checks including that smoke test. The 24 Python checks passed. The six C++ translation units had no clang-tidy findings on changed lines. The new header and changed lines passed clang-format.
+
+- Each of the three build and renderer combinations ran Metadata, Pixels, VideoPixels, Down, Type, distinct and repeated Ass Bands, and a light Down control. Across 648 windows the traces contained 651 grid paints. Each first drag preview painted twice. The 162 navigation and typing windows each had one matching editor paint. All 270 surface pairs had confirmed backends and zero different pixels. The 243 detailed width records kept measurement calls separate from text paint. Hybrid first, resize and warm full misses were 114, 24 and 0 for distinct Ass and 86, 18 and 0 for repeated Ass. See `verified-audit.log`.
+- The [drag fix](../src/base_grid.cpp#L944) keeps mouse capture through a synthetic leave event. On the earlier build the first move logged both `preview:6` and `commit:6`. The integrated traces showed `preview:6`, `preview:3` and `commit:3` in separate steps. Both production backends also passed an independent capture-loss check. The historical prototype traces still lack the reverse and release paints.
+- All 15 additional mixed-script pairs matched full repaints. The 35 initial, local and full captures also matched their respective earlier production images exactly, including the requested ClearType and grayscale cases. See `verified-mixed-comparison.log`. The prototype's 81-pixel discrepancy remains unexplained. Windows reported one active 2,560 × 1,440 display at 120 DPI in `verified-displays.log`. The G5 synthetic DPI event cannot establish rendering across a physical monitor change, so the image and DPI check remains open.
+- A translucent standard foreground (`&H80D03010`) triggered a single DirectWrite failure on startup in both Down and Metadata. The next wx paint covered the initial target. All 26 actions matched full repaints, widths matched on metadata edits and the saved alpha survived. Using the same color only for overlapping lines triggered failure during the second Down key. The failed attempt ended at 1.80 ms. The first completed grid paint was the full wx repaint at 12.01 ms, followed by the editor at 13.54 ms. All six comparisons matched. See `verified-alpha-*` and `verified-interaction-Down`.
+- The final parser reproduced the saved fields for 90 G5 traces and 256 G6 traces. The experiment's parser reproduced the remaining 58 native traces. The five historical drag validation failures remain visible in the replay. See `verified-parser-replay.json`.

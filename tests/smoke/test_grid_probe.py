@@ -86,6 +86,85 @@ class MetadataFrames(unittest.TestCase):
         self.assertNotIn('input_to_grid_ms', sample['metrics'])
 
 
+class GridFrames(unittest.TestCase):
+    def read_frames(self, messages):
+        events = [dict(name=name, t_monotonic_ns=i * MS, payload=dict(message=message))
+                  for i, (name, message) in enumerate(messages, 10)]
+        with TemporaryDirectory() as tmp:
+            session = Path(tmp) / 'profile/user/perf-sessions/run'
+            session.mkdir(parents=True)
+            (session / 'trace.ndjson').write_text('\n'.join(map(json.dumps, events)), encoding='utf-8')
+            return [e for e in probe.read_trace(Path(tmp)) if e['name'] == probe.HOST]
+
+    def test_paint_deltas_exclude_width_queries_and_keep_first_cold_frame(self):
+        host = (probe.HOST, 'backend=skia total_ms=2 format_ms=0.25 format_calls=3 layout_lookup_ms=0.1 layout_lookup_calls=5')
+        common = 'dirty_pixels=40 dirty_rectangles=2 layout_entries=6 layout_bytes=2400 text_antialias=grayscale '
+        events = self.read_frames([
+            (probe.SKIA, common + 'before_hits=1 before_misses=2 before_evictions=0 '
+             'layout_hits=2 layout_misses=6 layout_evictions=1 text_layout_ms=0.5 text_raster_ms=0.4 '
+             'paint_ms=1.8 geometry_raster_ms=0.9 copy_ms=0 present_ms=0.2 copied_bytes=0'), host,
+            (probe.SKIA, common + 'before_hits=7 before_misses=7 before_evictions=2 '
+             'layout_hits=12 layout_misses=7 layout_evictions=2'), host])
+        frames = [e['frame'] for e in events]
+        self.assertEqual([(1, 4, 1, 5), (5, 0, 0, 5)],
+                         [(f.get('layout_hits'), f.get('layout_misses'), f.get('layout_evictions'),
+                           f.get('layout_queries')) for f in frames])
+        self.assertEqual((6, 2400, 'grayscale'), tuple(frames[0][k] for k in
+                         ('layout_entries', 'layout_bytes', 'text_antialias')))
+        self.assertAlmostEqual(0.55, frames[0]['unattributed_ms'])
+        samples = [probe.pair(dict(start_ns=0, action='full'), [e], [], 'skia') for e in events]
+        metrics = probe.summarize_group(samples)['metrics']
+        self.assertEqual({'n': 2, 'p50': 0, 'p95': 4}, metrics['layout_misses'])
+        self.assertEqual(3, metrics['format_calls']['p50'])
+        self.assertEqual(0.1, metrics['layout_lookup_ms']['p95'])
+
+    def test_legacy_missing_host_does_not_merge_two_renderer_intervals(self):
+        host = (probe.HOST, 'backend=skia total_ms=1.5')
+        common = 'dirty_pixels=20 dirty_rectangles=1 layout_misses=1 '
+        events = self.read_frames([(probe.SKIA, common + 'layout_hits=3'), host,
+                                   (probe.SKIA, common + 'layout_hits=8'),
+                                   (probe.SKIA, common + 'layout_hits=10'), host])
+        self.assertEqual(2, events[-1]['frame'].get('layout_queries'))
+
+    def test_failed_attempt_is_not_the_presented_frame(self):
+        failed, wx = self.read_frames([(probe.HOST, 'backend=failed total_ms=1.5'),
+                                       (probe.HOST, 'backend=wx total_ms=0.5 wx_measures=4')])
+        step = dict(start_ns=8 * MS, action='full', surface={})
+        sample = probe.pair(step, [failed, wx], [wx], 'skia')
+        self.assertEqual('full/fallback-wx', sample['group'])
+        self.assertEqual((1, 1), (sample['grid_frames'], sample['fallback_frames']))
+        self.assertEqual(3, sample['metrics']['input_to_grid_ms'])
+        self.assertEqual(0.5, sample['metrics']['host_ms'])
+        self.assertTrue(sample['reference_backend_match'])
+        missing = probe.pair(step, [failed], [failed], 'skia')
+        self.assertFalse(missing['reference_backend_match'])
+        self.assertNotIn('input_to_grid_ms', missing['metrics'])
+        summary = probe.summarize_group([sample, missing])
+        self.assertEqual((2, 1, 0), (summary['failed_attempts'], summary['grid']['missing'], summary['grid']['extra']))
+        self.assertEqual({'wx': 1}, summary['actual_backends'])
+
+    def test_reset_missing_renderer_and_wx_fallback_do_not_inherit_counts(self):
+        def renderer(hits, misses):
+            return (probe.SKIA, f'dirty_pixels=20 dirty_rectangles=1 layout_hits={hits} layout_misses={misses}')
+
+        host = (probe.HOST, 'backend=skia total_ms=1.5')
+        wx = (probe.HOST, 'backend=wx total_ms=2 wx_measures=2 wx_draw_ms=1 wx_submit_ms=0.6')
+        events = self.read_frames([renderer(10, 8), host, renderer(13, 9), host, renderer(1, 2), host,
+                                   host, renderer(4, 3), host, renderer(5, 4), wx])
+        samples = [probe.pair(dict(start_ns=0, action='full'), [e], [], 'skia') for e in events]
+        samples.append(probe.pair(dict(start_ns=0, action='full'), [], [], 'skia'))
+        self.assertEqual([None, 4, None, None, None, 2, None],
+                         [s['metrics'].get('layout_queries') for s in samples])
+        self.assertEqual('full/fallback-wx', samples[-2]['group'])
+        self.assertNotIn('layout_hits', samples[-2]['metrics'])
+        self.assertAlmostEqual(0.4, samples[-2]['metrics']['unattributed_ms'])
+        summary = probe.summarize_group(samples)
+        self.assertEqual((1, 1, 1), (summary['fallback_frames'], summary['grid']['missing'],
+                                     summary['missing_renderer']))
+        self.assertEqual(1, summary['metrics']['layout_hits']['n'])
+        self.assertEqual(6, summary['metrics']['host_ms']['n'])
+
+
 class EditorFrames(unittest.TestCase):
     def test_only_matching_request_owns_first_paint(self):
         sample = pair(phase('subs_edit_box.change', 13, 2), grid(16),

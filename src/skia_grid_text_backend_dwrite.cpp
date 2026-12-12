@@ -4,6 +4,7 @@
 
 #include "font_file_lister_dwrite.h"
 #include "grid_core/windows_text_raster_policy.h"
+#include "grid_paint_trace.h"
 #include "perf_trace.h"
 #include "skia_runtime/dwrite_runtime.h"
 
@@ -339,12 +340,14 @@ class WindowsDWriteGridTextBackend final : public SkiaGridTextBackend {
 	}
 
 	LayoutEntry *GetLayout(std::wstring_view text, std::string& error) {
+		PaintTrace::Timer lookup(PaintStage::LayoutLookup);
 		std::wstring key(text);
 		if (auto found = layouts_.find(key); found != layouts_.end()) {
 			lru_.splice(lru_.begin(), lru_, found->second.lru);
 			++stats_.layout_hits;
 			return &found->second;
 		}
+		lookup.Stop();
 		++stats_.layout_misses;
 		AccumulateDuration layout_timing(stats_.layout_ms);
 		if (!format_) {

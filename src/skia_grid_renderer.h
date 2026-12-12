@@ -27,6 +27,7 @@ struct SkiaGridFrameTrace {
 	unsigned long long dirty_rectangles = 0;
 	unsigned long long dirty_pixels = 0;
 	unsigned long long copied_bytes = 0;
+	GridTextBackendStats text_before;
 	GridTextBackendStats text_cache;
 };
 

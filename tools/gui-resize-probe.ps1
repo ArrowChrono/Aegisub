@@ -5,7 +5,9 @@
 Run one Aegisub probe on an inactive Windows desktop, using an empty artifact directory.
 .DESCRIPTION
 Resize keeps the original resize scenarios. Down, Click, Type and TimeDrag run
-60 inputs by default. Bands uses six fixed blocks of ten invalidations. Pixels
+60 inputs by default. RepeatGridText keeps the dialogue text identical across
+rows while preserving distinct line numbers and timestamps. Bands uses six
+fixed blocks of ten invalidations. Pixels
 and VideoPixels compare each grid surface against a forced full repaint.
 MultiEdit checks a two-row edit, undo and redo against saved ASS data. Use
 -MultiEditSelection for nonadjacent, folded or scrolled selections.
@@ -49,6 +51,7 @@ param(
     [ValidateSet('wx', 'skia')] [string] $Backend = 'wx',
     [ValidateRange(650, 1800)] [int] $BaseHeight = 1000,
     [ValidateRange(0, 2)] [int] $HideOverrides = 1,
+    [switch] $RepeatGridText,
     [ValidateRange(1, 100)] [int] $ClickGap = 12,
     [ValidateSet('Adjacent', 'Separated', 'Folded', 'Scrolled')] [string] $MultiEditSelection = 'Adjacent',
     [string] $Dictionary = 'en_US',
@@ -57,6 +60,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $gridProbe = $Scenario -ne 'Resize'
+if ($RepeatGridText -and !$gridProbe) { throw 'RepeatGridText requires a grid scenario.' }
 if ($gridProbe) {
     . (Join-Path $PSScriptRoot 'gui-grid-scenarios.ps1')
     if ($WithoutTrace -or $PlainTextEditor -or $Mode -ne 'Empty' -or $DetachedVideo -or $ScrollGridPage -or $TextCase -eq 'Long') {

@@ -41,6 +41,7 @@
 #include "grid_core/grid_layout.h"
 #include "grid_column.h"
 #include "grid_column_painter.h"
+#include "grid_paint_trace.h"
 #include "options.h"
 #include "perf_trace.h"
 #include "perf_trace_log.h"
@@ -64,6 +65,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
 #include <utility>
 
 #ifdef _WIN32
@@ -80,6 +82,7 @@
 #include <wx/menu.h>
 #include <wx/scrolbar.h>
 #include <wx/sizer.h>
+#include <wx/utils.h>
 
 // Check menu.h for id range allocation before editing this enum
 enum {
@@ -88,6 +91,18 @@ enum {
 };
 
 namespace {
+using aegisub::grid::PaintStage;
+using aegisub::grid::PaintTrace;
+using aegisub::grid::TimedPaint;
+
+bool DetailedGridTrace() {
+	static bool const requested = [] {
+		wxString value;
+		return wxGetEnv(wxS("AEGISUB_TRACE_GRID_PAINT"), &value) && value == wxS("1");
+	}();
+	return requested && perf_trace::IsCategoryEnabled(perf_trace::Category::Log);
+}
+
 	constexpr double GridTimingLogThresholdMs = 16.0;
 
 	double DurationMs(
@@ -664,12 +679,14 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		return;
 	}
 
+	PaintTrace details(DetailedGridTrace());
 	int projected_rows = 0;
 	int text_rows = 0;
 	int wx_measures = 0;
 	auto paint_grid = [&](GridColumnPainter& backend_painter) {
 	auto *painter = &backend_painter;
 	painter->SetFont(font);
+	PaintTrace::Timer background(PaintStage::Background);
 	painter->Clear(from_wx(row_colors.Default.GetColour()));
 
 	int const grid_x = fold_column_width + columns[0]->Width();
@@ -677,6 +694,8 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		painter->FillRectangle(0, (band.first + 1) * lineHeight, grid_x, (band.end - band.first) * lineHeight + 1,
 			from_wx(row_colors.LeftCol.GetColour()));
 	}
+
+	background.Stop();
 
 	// Row colors
 	auto const text_standard = OPT_GET("Colour/Subtitle Grid/Standard")->GetColor();
@@ -688,18 +707,17 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		int left = x + 4;
 		if (columns[col]->Centered()) {
 			int tw = 0, th = 0;
-			painter->MeasureText(std::wstring(str.wx_str()), tw, th);
+			painter->MeasureText(TimedPaint(PaintStage::Wide, [&] { return std::wstring(str.wx_str()); }), tw, th);
 			left += (columns[col]->Width() - 6 - tw) / 2;
 		}
 
-		painter->DrawText(std::wstring(str.wx_str()), left, y + 2);
+		painter->DrawText(TimedPaint(PaintStage::Wide, [&] { return std::wstring(str.wx_str()); }), left, y + 2);
 	};
 
 	// Paint header
 	if (plan.header) {
 		painter->SetTextColor(text_standard);
-		painter->FillRectangle(0, 0, w, lineHeight,
-			from_wx(row_colors.Header.GetColour()));
+		TimedPaint(PaintStage::Background, [&] { painter->FillRectangle(0, 0, w, lineHeight, from_wx(row_colors.Header.GetColour())); });
 
 		int x = fold_column_width;
 		for (size_t i : agi::util::range(columns.size())) {
@@ -744,7 +762,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 
 			// Draw row background color
 			if (color != row_colors.Default)
-				painter->FillRectangle(grid_x, (i + 1) * lineHeight + 1, w, lineHeight, row_bg);
+				TimedPaint(PaintStage::Background, [&] { painter->FillRectangle(grid_x, ((i + 1) * lineHeight) + 1, w, lineHeight, row_bg); });
 
 			if (row_state.collides_with_active)
 				painter->SetTextColor(text_collision);
@@ -776,6 +794,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		}
 	}
 
+	PaintTrace::Timer rules(PaintStage::Rules);
 	for (int y : plan.horizontal_lines)
 		painter->DrawLine(0, y, w, y, grid_line_color);
 
@@ -812,7 +831,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 			<< "backend=" << backend << " total_ms=" << elapsed
 			<< " y_pos=" << yPos << " active_row=" << active_row << " line_height=" << lineHeight
 			<< " projected_rows=" << projected_rows << " text_rows=" << text_rows
-			<< " wx_measures=" << wx_measures << " pixels=" << pixels << " rects=" << rects;
+			<< " wx_measures=" << wx_measures << " pixels=" << pixels << " rects=" << rects << details;
 	};
 
 #ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
@@ -828,16 +847,22 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 				DurationMs(grid_paint_started));
 		}
 		if (handled) {
-			log_host_frame("skia");
+			log_host_frame(renderer_slot->UsesSkia() ? "skia" : "failed");
 			return;
 		}
 	}
 #endif
+	PaintTrace::Timer buffer(PaintStage::WxBuffer);
+	std::optional<PaintTrace::Timer> submit;
 	{
 		wxBufferedPaintDC dc(this);
 		auto painter = MakeWxDcGridColumnPainter(dc, &wx_measures);
+		buffer.Stop();
 		paint_grid(*painter);
+		// wxBufferedPaintDC submits the buffer in its destructor.
+		submit.emplace(PaintStage::WxSubmit);
 	}
+	submit->Stop();
 	log_host_frame("wx");
 }
 
@@ -1460,6 +1485,7 @@ void BaseGrid::UpdateTextRefreshRects() {
 
 bool BaseGrid::SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata) {
 	perf_trace::VideoUiDurationScope trace("subtitle_grid.column_widths", GetRows());
+	PaintTrace details(DetailedGridTrace());
 	std::unique_ptr<wxClientDC> dc;
 	std::unique_ptr<GridColumnPainter> painter;
 #ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
@@ -1590,6 +1616,15 @@ void BaseGrid::TraceColumnWidths(char const *path, char const *reason, int proje
 	output << " visible=";
 	for (auto const& column : columns) {
 		output << column->Visible();
+	}
+	if (auto const *details = PaintTrace::Current()) {
+		char const *backend = "wx";
+#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+		if (measured_with_skia) {
+			backend = "skia";
+		}
+#endif
+		output << " backend=" << backend << *details;
 	}
 }
 
