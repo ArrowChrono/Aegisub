@@ -44,8 +44,8 @@ struct WaveformColumn {
 	friend bool operator==(WaveformColumn const&, WaveformColumn const&) = default;
 };
 
-// Immutable worker output. Spectrum bins have already been combined and
-// compressed for display. Each column occupies spectrum_bin_count values.
+// Immutable worker output. Each spectrum column holds spectrum_bin_count
+// linear powers. The upload step maps them to display levels.
 struct ContentTile {
 	ContentTileKey key;
 	std::vector<WaveformColumn> waveform;

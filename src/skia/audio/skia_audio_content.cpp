@@ -89,7 +89,7 @@ bool ContentTile::IsValid() const noexcept {
 	if (key.kind == ContentKind::Waveform)
 		return std::all_of(waveform.begin(), waveform.end(), FiniteWaveform);
 	return std::all_of(spectrum_power.begin(), spectrum_power.end(), [](float value) {
-		return std::isfinite(value);
+		return value >= 0.f && std::isfinite(value);
 	});
 }
 

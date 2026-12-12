@@ -117,7 +117,7 @@ struct ContentAnalyzer::Impl {
 			spectrum_derivation_distance = request.derivation_distance;
 			for (int channel = 0; channel < source.GetChannels(); ++channel) {
 				per_channel_sources.push_back(CreateSingleChannelAudioDisplaySource(&source, channel));
-				auto cache = std::make_unique<AudioSpectrumAnalysisCache>(AudioSpectrumAnalysisCache::Output::LinearPower);
+				auto cache = std::make_unique<AudioSpectrumAnalysisCache>();
 				cache->SetSource(per_channel_sources.back().get());
 				per_channel_caches.push_back(std::move(cache));
 			}
@@ -285,13 +285,14 @@ ContentBuildResult ContentAnalyzer::BuildSpectrum(
 			else {
 				for (std::size_t channel = 0; channel < impl->per_channel_caches.size(); ++channel) {
 					channel_power_blocks[channel] = impl->per_channel_caches[channel]->Get(block_index);
+					if (!channel_power_blocks[channel])
+						return {};
 					channel_power_inputs[channel] = channel_power_blocks[channel].get();
 				}
 				if (request.channel_mode == SpectrumChannelMode::PerBinMaxPower)
 					MergeSpectrumPowerBinsMax(channel_power_inputs, bin_count, merged_power.data());
 				else
 					MergeSpectrumPowerBinsAverage(channel_power_inputs, bin_count, merged_power.data());
-				CompressSpectrumPowerBins(merged_power.data(), bin_count);
 			}
 			previous_block = block_index;
 		}

@@ -246,7 +246,8 @@ std::shared_ptr<aegisub::skia::audio::ContentTile const> MakeSpectrumTile(
 	tile->key = { generation, ContentKind::Spectrum, tile_index, columns, bins };
 	tile->spectrum_power.resize(static_cast<std::size_t>(columns) * bins);
 	for (std::uint32_t x = 0; x < columns; ++x) {
-		auto const power = x < columns / 2 ? 0.f : 1.f;
+		// Linear power that maps to a unit level under the legacy display curve.
+		auto const power = x < columns / 2 ? 0.f : 4.f * bins;
 		for (std::uint32_t bin = 0; bin < bins; ++bin)
 			tile->spectrum_power[static_cast<std::size_t>(x) * bins + bin] = power;
 	}

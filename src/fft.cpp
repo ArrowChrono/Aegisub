@@ -39,13 +39,14 @@
 #include <libaegisub/exception.h>
 
 #include <cmath>
+#include <numbers>
 
 void FFT::DoTransform (size_t n_samples,float *input,float *output_r,float *output_i,bool inverse) {
 	if (!IsPowerOfTwo(n_samples))
 		throw agi::InternalError("FFT requires power of two input.");
 
 	// Inverse transform
-	float angle_num = 2.0f * 3.1415926535897932384626433832795f;
+	double angle_num = 2.0 * std::numbers::pi;
 	if (inverse) angle_num = -angle_num;
 
 	// Variables
@@ -66,14 +67,15 @@ void FFT::DoTransform (size_t n_samples,float *input,float *output_r,float *outp
 	unsigned int BlockEnd = 1;
 	unsigned int BlockSize;
 	for (BlockSize = 2;BlockSize<=n_samples;BlockSize<<=1) {
-		// Calculate variables for this iteration
-		float delta_angle = angle_num / (float)BlockSize;
-		float sm2 = sin (-2 * delta_angle);
-		float sm1 = sin (-delta_angle);
-		float cm2 = cos (-2 * delta_angle);
-		float cm1 = cos (-delta_angle);
-		float w = 2 * cm1;
-		float ar0, ar1, ar2, ai0, ai1, ai2;
+		// Rounding the recurrence to float at each step accumulates phase and
+		// magnitude errors over long windows, amplified by squaring the bins.
+		double const delta_angle = angle_num / BlockSize;
+		double const sm2 = std::sin(-2 * delta_angle);
+		double const sm1 = std::sin(-delta_angle);
+		double const cm2 = std::cos(-2 * delta_angle);
+		double const cm1 = std::cos(-delta_angle);
+		double const w = 2 * cm1;
+		double ar0, ar1, ar2, ai0, ai1, ai2;
 
 		// Apply for every sample
 		for(i=0;i<n_samples;i+=BlockSize) {
@@ -92,8 +94,8 @@ void FFT::DoTransform (size_t n_samples,float *input,float *output_r,float *outp
 				ar1 = ar0;
 				ai1 = ai0;
 
-				tr = ar0*output_r[k] - ai0*output_i[k];
-				ti = ar0*output_i[k] + ai0*output_r[k];
+				tr = static_cast<float>(ar0 * output_r[k] - ai0 * output_i[k]);
+				ti = static_cast<float>(ar0 * output_i[k] + ai0 * output_r[k]);
 
 				output_r[k] = output_r[j] - tr;
 				output_i[k] = output_i[j] - ti;

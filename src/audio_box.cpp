@@ -330,7 +330,8 @@ void AudioBox::OnSpectrumOptionsBtn(wxCommandEvent &) {
 		->Check(input.mix_mode == AudioSpectrumMonoMixMode::MonoAverage);
 	mono_menu->AppendRadioItem(ID_MONO_BIN_MAX, _("Strongest channel per frequency bin"))
 		->Check(input.mix_mode == AudioSpectrumMonoMixMode::PerBinMaxPower);
-	mono_menu->AppendRadioItem(ID_MONO_BIN_AVG, _("Average channel energy per frequency bin"))
+	mono_menu->AppendRadioItem(ID_MONO_BIN_AVG, _("Average channel energy per frequency bin"),
+		_("Average linear power across all channels, including silent channels, before applying the display curve."))
 		->Check(input.mix_mode == AudioSpectrumMonoMixMode::PerBinAveragePower);
 	menu.AppendSubMenu(mono_menu, _("Mono mix method"))->Enable(input.channels > 1);
 

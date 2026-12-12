@@ -1,5 +1,7 @@
 #include "skia_audio_upload_payload.h"
 
+#include "../../audio_display_analysis.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -176,24 +178,24 @@ ContentUploadPayloadBuildResult BuildSpectrumUploadPayload(
 	payload->height = static_cast<std::uint32_t>(plan.output_height);
 	auto const pixel_count = static_cast<std::size_t>(payload->width) * payload->height;
 	payload->primary.resize(pixel_count * 4);
+	std::vector<float> levels(plan.bin_count);
 
 	for (std::size_t x = 0; x < payload->width; ++x) {
 		if (!Continue(should_continue, tile.key.generation))
 			return { ContentUploadPayloadBuildStatus::Cancelled, {} };
+		std::copy_n(tile.spectrum_power.data() + x * plan.bin_count, plan.bin_count, levels.data());
+		CompressSpectrumPowerBins(levels.data(), levels.size());
 		for (std::size_t y = 0; y < payload->height; ++y) {
 			auto const& band = plan.bands[y];
 			float power = 0.f;
 			if (plan.interpolated) {
-				auto const lower = tile.spectrum_power[
-					x * tile.key.spectrum_bin_count + band.first];
-				auto const upper = tile.spectrum_power[
-					x * tile.key.spectrum_bin_count + band.last];
+				auto const lower = levels[band.first];
+				auto const upper = levels[band.last];
 				power = (1.f - band.fraction) * lower + band.fraction * upper;
 			}
 			else {
 				for (auto bin = band.first; bin <= band.last; ++bin)
-					power = std::max(power, tile.spectrum_power[
-						x * tile.key.spectrum_bin_count + bin]);
+					power = std::max(power, levels[bin]);
 			}
 			power = std::clamp(power, 0.f, kSpectrumPowerEncodingMaximum);
 			auto const encoded = static_cast<std::uint32_t>(std::lround(

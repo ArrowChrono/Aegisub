@@ -226,7 +226,7 @@ void AudioSpectrumRenderer::EnsurePerChannelCaches() {
 	per_channel_caches.reserve(channels);
 	for (int ch = 0; ch < channels; ++ch) {
 		per_channel_sources.push_back(CreateSingleChannelAudioDisplaySource(display_source.get(), ch));
-		auto cache = std::make_unique<AudioSpectrumAnalysisCache>(AudioSpectrumAnalysisCache::Output::LinearPower);
+		auto cache = std::make_unique<AudioSpectrumAnalysisCache>();
 		cache->SetSource(per_channel_sources.back().get());
 		cache->SetResolution(derivation_size, derivation_dist, pixel_ms);
 		per_channel_caches.push_back(std::move(cache));
@@ -349,10 +349,9 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 
 	auto const width = static_cast<size_t>(bmp.GetWidth());
 	auto const bin_count = size_t{1} << derivation_size;
-	power_columns.assign(width, nullptr);
-	power_blocks.clear();
+	level_columns.assign(width, nullptr);
+	display_levels.resize(width * bin_count);
 	if (per_channel) {
-		combined_power_scratch.resize(width * bin_count);
 		channel_power_inputs.resize(per_channel_caches.size());
 		channel_power_blocks.resize(per_channel_caches.size());
 	}
@@ -363,10 +362,11 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 		if (!index)
 			break;
 		if (index == previous) {
-			power_columns[column] = power_columns[column - 1];
+			level_columns[column] = level_columns[column - 1];
 			continue;
 		}
 		previous = index;
+		float *dst = display_levels.data() + column * bin_count;
 		if (per_channel) {
 			for (size_t ch = 0; ch < per_channel_caches.size(); ++ch) {
 				channel_power_blocks[ch] = per_channel_caches[ch]->Get(*index, build_if_missing);
@@ -374,28 +374,25 @@ bool AudioSpectrumRenderer::RenderColumns(wxBitmap &bmp, int start, AudioRenderi
 					return false;
 				channel_power_inputs[ch] = channel_power_blocks[ch].get();
 			}
-			float *dst = combined_power_scratch.data() + column * bin_count;
 			if (mono_mix_mode == AudioSpectrumMonoMixMode::PerBinMaxPower)
 				MergeSpectrumPowerBinsMax(channel_power_inputs, bin_count, dst);
 			else
 				MergeSpectrumPowerBinsAverage(channel_power_inputs, bin_count, dst);
-			CompressSpectrumPowerBins(dst, bin_count);
-			power_columns[column] = dst;
 		}
 		else {
 			auto block = cache.Get(*index, build_if_missing);
 			if (!block)
 				return false;
-			power_columns[column] = block.get();
-			power_blocks.push_back(std::move(block));
+			std::copy_n(block.get(), bin_count, dst);
 		}
+		CompressSpectrumPowerBins(dst, bin_count);
+		level_columns[column] = dst;
 	}
 
 	EnsureRenderScaleCache(bmp.GetHeight());
 	bool const interpolated = bmp.GetHeight() > (1 << derivation_size);
-	RenderSpectrumColumnsToBitmap(bmp, power_columns, render_band_a.data(), render_band_b.data(),
+	RenderSpectrumColumnsToBitmap(bmp, level_columns, render_band_a.data(), render_band_b.data(),
 		interpolated ? render_band_frac.data() : nullptr, interpolated, amplitude_scale, colors[style]);
-	power_blocks.clear();
 	channel_power_blocks.clear();
 	return true;
 }

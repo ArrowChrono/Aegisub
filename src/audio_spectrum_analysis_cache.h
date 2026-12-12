@@ -53,6 +53,7 @@ enum class SpectrumCacheFormat {
 
 class AudioSpectrumAnalysisCache {
 public:
+	/// Squared magnitudes of the unnormalized forward DFT, from DC up to but excluding Nyquist.
 	using BlockHandle = std::shared_ptr<float const[]>;
 	static constexpr size_t max_prefetch_blocks = 256;
 	struct VisibleRange {
@@ -60,8 +61,6 @@ public:
 		size_t last;
 		std::function<void(size_t, size_t)> ready;
 	};
-	// Per-channel blocks must stay linear until the channels have been combined.
-	enum class Output : std::uint8_t { Display, LinearPower };
 
 private:
 	using MutableBlock = std::shared_ptr<float[]>;
@@ -71,7 +70,6 @@ private:
 		std::list<size_t>::iterator position;
 	};
 
-	Output const output;
 	AudioDisplaySource *source = nullptr;
 	AudioMixPolicy mix_policy = AudioMixPolicy::MonoAverage;
 	SpectrumCacheFormat cache_format = SpectrumCacheFormat::Float32;
@@ -160,7 +158,7 @@ private:
 	void ClearLocked();
 
 public:
-	explicit AudioSpectrumAnalysisCache(Output output = Output::Display);
+	AudioSpectrumAnalysisCache();
 	~AudioSpectrumAnalysisCache();
 
 	void SetSource(AudioDisplaySource *new_source);

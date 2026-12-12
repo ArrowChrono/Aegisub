@@ -253,6 +253,10 @@ msgstr "每频段最强声道"
 msgid "Average channel energy per frequency bin"
 msgstr "每频段平均能量"
 
+#: ../src/audio_box.cpp:334
+msgid "Average linear power across all channels, including silent channels, before applying the display curve."
+msgstr "先对所有声道（含静音声道）的线性功率取平均，再应用显示曲线。"
+
 #: ../src/audio_box.cpp:320
 msgid "Mono mix method"
 msgstr "单声道混合方式"

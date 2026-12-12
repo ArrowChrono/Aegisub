@@ -9,10 +9,12 @@
 
 #include "fft.h"
 
+#include <libaegisub/audio/provider.h>
 #include <libaegisub/log.h>
 #include <libaegisub/scope_exit.h>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace {
@@ -37,9 +39,7 @@ void FillBlockWithBuiltinFft(
 
 }
 
-AudioSpectrumAnalysisCache::AudioSpectrumAnalysisCache(Output output)
-: output(output) {
-}
+AudioSpectrumAnalysisCache::AudioSpectrumAnalysisCache() = default;
 
 AudioSpectrumAnalysisCache::~AudioSpectrumAnalysisCache() {
 	StopScheduler();
@@ -262,8 +262,10 @@ AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(
 		for (size_t bin = 0; bin < bins; ++bin)
 			block[bin] = std::max(block[bin] * scale, peak_power[bin] * 0.5f);
 	}
-	if (output == Output::Display)
-		CompressSpectrumPowerBins(block.get(), bins);
+	if (!std::all_of(block.get(), block.get() + bins, [](float power) { return power >= 0.f && std::isfinite(power); })) {
+		rolling_window_valid = false;
+		throw agi::AudioDecodeError("Invalid spectrum power");
+	}
 	return block;
 }
 

@@ -120,16 +120,14 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 	// ---- Per-frame scratch buffers ----
 	// Reused across Render() calls to avoid per-frame allocations.
 
-	/// Pointers to FFT power data for each pixel column (mono/aggregated path)
-	std::vector<const float *> power_columns;
-	std::vector<std::shared_ptr<float const[]>> power_blocks;
+	/// Adjacent columns can share the same projected FFT frame.
+	std::vector<const float *> level_columns;
 
 	/// Pointers to per-channel FFT power data for the current pixel column
 	std::vector<const float *> channel_power_inputs;
 	std::vector<std::shared_ptr<float const[]>> channel_power_blocks;
 
-	/// Pre-allocated buffer for merged per-bin power data
-	std::vector<float> combined_power_scratch;
+	std::vector<float> display_levels;
 
 	/// @brief Reset in response to changing audio provider
 	///

@@ -1,5 +1,18 @@
 # Known audio issues
 
+## Spectrum compatibility
+
+Only the **Average channel energy per frequency bin** setting (mode 2) changes
+how channels are combined. It now averages linear power before applying the
+brightness curve. Silent channels count toward the average, so a tone confined
+to one channel can look brighter than in earlier versions. Time-domain downmix
+and strongest-channel mode keep their existing meaning. Existing preferences
+need no conversion.
+
+The CH menu shows the channels available to the display. A mono decoder or
+`s16 mono` input temporarily disables per-channel controls. Returning to a
+multichannel source with `float32` input restores the saved mix method.
+
 ## PortAudio: incomplete final callback and abrupt stream completion
 
 **Status:** Deferred; source-level finding only. No PortAudio runtime or device

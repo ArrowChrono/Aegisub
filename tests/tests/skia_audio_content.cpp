@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <thread>
 
 namespace audio = aegisub::skia::audio;
@@ -191,7 +192,9 @@ TEST(skia_audio_content, spectrum_upload_payload_preserves_power_with_24_bit_pre
 	audio::ContentGeneration const generation { 7, 9 };
 	auto tile = std::make_shared<audio::ContentTile>();
 	tile->key = { generation, audio::ContentKind::Spectrum, 0, 1, 8 };
-	tile->spectrum_power.assign(8, 4.f);
+	// Invert the legacy curve for an encoded level of exactly 4 (half range).
+	constexpr float magnitude = (10000.f - 1.f) / 9.f;
+	tile->spectrum_power.assign(8, 32.f * magnitude * magnitude);
 
 	audio::SpectrumBandPlanRequest request;
 	request.bin_count = 8;
@@ -207,6 +210,31 @@ TEST(skia_audio_content, spectrum_upload_payload_preserves_power_with_24_bit_pre
 	EXPECT_EQ(0x00, built.payload->primary[1]);
 	EXPECT_EQ(0x00, built.payload->primary[2]);
 	EXPECT_EQ(0xFF, built.payload->primary[3]);
+}
+
+TEST(skia_audio_content, upload_maps_strong_linear_bins_before_interpolation) {
+	auto tile = std::make_shared<audio::ContentTile>();
+	tile->key = { .generation = { .provider = 1, .analysis = 1 }, .kind = audio::ContentKind::Spectrum,
+		.tile_index = 0, .column_count = 1, .spectrum_bin_count = 8 };
+	tile->spectrum_power.resize(8);
+	tile->spectrum_power[0] = 32.f;
+	tile->spectrum_power[1] = 3872.f;
+	audio::SpectrumBandPlan const plan{
+		.revision = 1, .bin_count = 8, .output_height = 3, .interpolated = true,
+		.bands = { { .first = 0, .last = 0 }, { .first = 0, .last = 1, .fraction = 0.25f }, { .first = 1, .last = 1 } }
+	};
+	auto const result = audio::BuildSpectrumUploadPayload(*tile, plan);
+	ASSERT_NE(nullptr, result.payload);
+	auto const& bytes = result.payload->primary;
+	ASSERT_EQ(12u, bytes.size());
+	// For N=16 the two powers map to log10(10) and log10(100).
+	for (auto const& [row, expected] : { std::pair{ 0, 2.f }, { 1, 1.25f }, { 2, 1.f } }) {
+		auto const *pixel = bytes.data() + 4 * row;
+		auto const code = (pixel[0] << 16) | (pixel[1] << 8) | pixel[2];
+		EXPECT_NEAR(expected, code * (8.0 / 16777215), 5e-7);
+	}
+	tile->spectrum_power[1] = -1.f;
+	EXPECT_EQ(audio::ContentUploadPayloadBuildStatus::InvalidRequest, audio::BuildSpectrumUploadPayload(*tile, plan).status);
 }
 
 TEST(skia_audio_content, upload_payload_store_is_generation_safe_and_budgeted_by_variant) {
@@ -666,7 +694,7 @@ TEST(skia_audio_content, spectrum_overview_keeps_silence_and_a_short_peak_across
 		ASSERT_NE(nullptr, result.tile);
 		auto const& values = result.tile->spectrum_power;
 		EXPECT_TRUE(std::all_of(values.begin(), values.begin() + 512, [](float x) { return x == 0.f; }));
-		EXPECT_NEAR(std::log10(1.f + 9.f / 64.f), values[512 + 12], 1e-5f);
+		EXPECT_NEAR(0.5f, values[512 + 12], 1e-5f);
 		request.milliseconds_per_pixel = 100;
 		++request.key.generation.analysis;
 		auto zoomed = analyzer.BuildSpectrum(request);
@@ -705,6 +733,37 @@ TEST(skia_audio_content, spectrum_builder_rejects_transform_sizes_below_pffft_fl
 	EXPECT_EQ(nullptr, result.tile);
 }
 
+TEST(skia_audio_content, linear_fft_matches_direct_dft_including_dc_but_excluding_nyquist) {
+	constexpr int n = 64;
+	std::vector<float> samples(n);
+	for (int i = 0; i < n; ++i)
+		samples[i] = static_cast<float>(0.125 + (i % 2 ? 0.4 : -0.4) + 0.1 * std::sin(0.007 * i * i));
+	TestAudioSource source(samples, n, 1, 1000);
+	audio::ContentAnalyzer analyzer(source);
+	audio::SpectrumBuildRequest request;
+	request.key = { .generation = { .provider = 1, .analysis = 1 }, .kind = audio::ContentKind::Spectrum,
+		.tile_index = 1, .column_count = 1, .spectrum_bin_count = n / 2 };
+	request.milliseconds_per_pixel = n / 2;
+	request.derivation_size = 5;
+	request.derivation_distance = 5;
+	auto result = analyzer.BuildSpectrum(request);
+	ASSERT_NE(nullptr, result.tile);
+	ASSERT_EQ(n / 2, result.tile->spectrum_power.size());
+	for (int bin = 0; bin < n / 2; ++bin) {
+		double real = 0, imaginary = 0;
+		for (int j = 0; j < n; ++j) {
+			double const phase = 2 * std::numbers::pi * j * bin / n;
+			real += samples[j] * std::cos(phase);
+			imaginary -= samples[j] * std::sin(phase);
+		}
+		double const expected = real * real + imaginary * imaginary;
+		EXPECT_NEAR(expected, result.tile->spectrum_power[bin], 1e-6 + 5e-6 * expected) << bin;
+	}
+	auto const cached = analyzer.BuildSpectrum(request);
+	ASSERT_NE(nullptr, cached.tile);
+	EXPECT_EQ(result.tile->spectrum_power, cached.tile->spectrum_power);
+}
+
 TEST(skia_audio_content, spectrum_levels_match_channel_power_and_phase) {
 	audio::SpectrumBuildRequest request;
 	request.key = {
@@ -730,12 +789,14 @@ TEST(skia_audio_content, spectrum_levels_match_channel_power_and_phase) {
 			ASSERT_EQ(audio::ContentBuildStatus::Ready, result.status);
 			ASSERT_NE(nullptr, result.tile);
 			ASSERT_EQ(512u, result.tile->spectrum_power.size());
-			EXPECT_NEAR(expected, result.tile->spectrum_power[32], 1e-5f);
+			EXPECT_NEAR(expected, result.tile->spectrum_power[32], 1e-7f + expected * 2e-6f);
 			EXPECT_EQ(caches, analyzer.Metrics().spectrum_cache_count);
 		};
-		check(audio::SpectrumChannelMode::PerBinMaxPower, spectrum_test::full_level, signal.channels);
-		check(audio::SpectrumChannelMode::PerBinAveragePower, signal.average_level, signal.channels);
-		check(audio::SpectrumChannelMode::MixedMono, signal.mixed_level, 1);
+		constexpr float power = 655.36f; // (1024 * 0.05 / 2) squared
+		float const mix = (1.f + signal.right_gain) / signal.channels;
+		check(audio::SpectrumChannelMode::PerBinMaxPower, power, signal.channels);
+		check(audio::SpectrumChannelMode::PerBinAveragePower, power * (1 + signal.right_gain * signal.right_gain) / signal.channels, signal.channels);
+		check(audio::SpectrumChannelMode::MixedMono, power * mix * mix, 1);
 	}
 }
 
