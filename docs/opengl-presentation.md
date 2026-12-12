@@ -18,7 +18,15 @@ To compare the two paths, run `tests/gui-automation/skia-audio-uia.cs` with `AEG
 
 After shutdown, the driver validates each standalone Skia scroll run with audio tracing enabled. It requires an `audio_display.scroll` event matching `--scroll-delta` and a subsequent change in `viewport_first_column` between successfully presented frames of the selected view. Missing trace data, unmatched input and a stationary viewport produce separate errors. If no scroll events reached the canvas, check the pointer position. wx can redirect background wheel messages to the window under the pointer.
 
-On a 60 Hz AMD Radeon Windows host, a 24.158 ms spectrum paint spent 21.451 ms locking the texture and 0.276 ms in DXGI `Present`. The previous copy spanned 29.841 ms on the GPU timeline, which can include waiting for a writable back buffer. In a separate waveform frame, `wglDXUnlockObjectsNV` took 30.503 ms with little CPU activity. Checking the previous copy addresses the lock delay. The current frame can still wait when handing the texture back to D3D.
+On a 60 Hz AMD Radeon Windows host, a 24.158 ms spectrum paint spent 21.451 ms locking the texture and 0.276 ms in DXGI `Present`. The previous copy spanned 29.841 ms on the GPU timeline, which can include waiting for a writable back buffer. Checking the previous copy addresses this lock delay. The current frame can still wait in `wglDXUnlockObjectsNV` when handing the texture back to D3D.
+
+### Tracing a slow unlock
+
+Record the audio frame ID, UI thread ID and QPC timestamps around unlock and `Present`. Collect DxgKrnl, DXGI, DWM, context switches and ready-thread events in the same run. Match the GL submission by device, context and queue sequence. A preempted packet can have several DMA submissions. Calibrate GL timestamps against QPC on the rendering adapter and check the clock mapping before comparing these events. A DMA start records submission to hardware. The first GL timestamp can occur much later.
+
+In nine instrumented Radeon runs at 60 Hz, 17 of 5,352 active frames spent over 8 ms in unlock. In one 8.343 ms call, the shared texture's residency request waited 7.632 ms for the paging worker. In the longest call (15.276 ms), the driver queued GL work after 0.109 ms and the first DMA submission followed at 0.261 ms. The packet was preempted twice and the first GL timestamp arrived after 14.628 ms. Other processes had outstanding packets on the same graphics engine. These observations do not identify an application synchronization change that would prevent either wait. The earlier 30.503 and 39.072 ms unlocks had no simultaneous scheduler trace and did not recur in these runs.
+
+Check the return status and present count separately from display timing. All 5,352 calls returned `S_OK` with consecutive counts. PresentMon classified 71 as dropped, including 19 whose counts also appeared in DXGI refresh statistics. Treat display times as estimates. Verify the final requested column after input stops, including runs that defer the last paint.
 
 ## Repeatable validation
 
