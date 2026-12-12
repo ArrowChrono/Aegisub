@@ -111,9 +111,10 @@ AudioSpectrumRenderer::~AudioSpectrumRenderer() {
 }
 
 bool AudioSpectrumRenderer::UsesPerChannelMonoAggregation() const {
-	return input_format == AudioSpectrumInputFormat::Float32
-		&& (mono_mix_mode == AudioSpectrumMonoMixMode::PerBinMaxPower
-		|| mono_mix_mode == AudioSpectrumMonoMixMode::PerBinAveragePower);
+	if (!display_source)
+		return false;
+	auto const input = ResolveSpectrumInput(display_source->GetChannels(), input_format, mono_mix_mode);
+	return input.mix_mode != AudioSpectrumMonoMixMode::MonoAverage;
 }
 
 void AudioSpectrumRenderer::SetFrequencyReferencePosition(float position) {
@@ -215,15 +216,15 @@ void AudioSpectrumRenderer::EnsurePerChannelCaches() {
 	per_channel_caches.clear();
 	per_channel_sources.clear();
 
-	if (!UsesPerChannelMonoAggregation() || !display_source)
+	if (!UsesPerChannelMonoAggregation())
 		return;
 
-	const int channels = std::max(1, display_source->GetChannels());
+	const int channels = display_source->GetChannels();
 	per_channel_sources.reserve(channels);
 	per_channel_caches.reserve(channels);
 	for (int ch = 0; ch < channels; ++ch) {
 		per_channel_sources.push_back(CreateSingleChannelAudioDisplaySource(display_source.get(), ch));
-		auto cache = std::make_unique<AudioSpectrumAnalysisCache>();
+		auto cache = std::make_unique<AudioSpectrumAnalysisCache>(AudioSpectrumAnalysisCache::Output::LinearPower);
 		cache->SetSource(per_channel_sources.back().get());
 		cache->SetResolution(derivation_size, derivation_dist);
 		per_channel_caches.push_back(std::move(cache));
@@ -290,8 +291,7 @@ void AudioSpectrumRenderer::SetMonoMixMode(AudioSpectrumMonoMixMode mode) {
 	if (mono_mix_mode == mode)
 		return;
 	mono_mix_mode = mode;
-	EnsurePerChannelCaches();
-	AgeCache(0);
+	RecreateCache();
 }
 
 void AudioSpectrumRenderer::SetInputFormat(AudioSpectrumInputFormat path) {
@@ -351,6 +351,7 @@ void AudioSpectrumRenderer::Render(wxBitmap &bmp, int start, AudioRenderingStyle
 				MergeSpectrumPowerBinsMax(channel_power_inputs, bin_count, dst);
 			else
 				MergeSpectrumPowerBinsAverage(channel_power_inputs, bin_count, dst);
+			CompressSpectrumPowerBins(dst, bin_count);
 
 			combined_power_columns[column] = dst;
 			last_block_index = block_index;

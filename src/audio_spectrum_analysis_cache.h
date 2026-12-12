@@ -51,6 +51,8 @@ enum class SpectrumCacheFormat {
 class AudioSpectrumAnalysisCache {
 public:
 	using BlockHandle = std::shared_ptr<float const[]>;
+	// Per-channel blocks must stay linear until the channels have been combined.
+	enum class Output : std::uint8_t { Display, LinearPower };
 
 private:
 	using MutableBlock = std::shared_ptr<float[]>;
@@ -60,6 +62,7 @@ private:
 		std::list<size_t>::iterator position;
 	};
 
+	Output const output;
 	AudioDisplaySource *source = nullptr;
 	AudioMixPolicy mix_policy = AudioMixPolicy::MonoAverage;
 	SpectrumCacheFormat cache_format = SpectrumCacheFormat::Float32;
@@ -124,6 +127,7 @@ private:
 	void RecreateCache();
 	void StopScheduler();
 	void DestroyFftResources();
+	void TransformPower(float *block);
 	MutableBlock BuildBlock(size_t block_index);
 	void ProcessPrefetch(size_t first_block, size_t last_block, uint64_t generation);
 	bool IsCurrentPrefetchGeneration(uint64_t generation) const;
@@ -134,7 +138,7 @@ private:
 	void ClearLocked();
 
 public:
-	AudioSpectrumAnalysisCache();
+	explicit AudioSpectrumAnalysisCache(Output output = Output::Display);
 	~AudioSpectrumAnalysisCache();
 
 	void SetSource(AudioDisplaySource *new_source);

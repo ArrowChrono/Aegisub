@@ -153,8 +153,8 @@ struct ContentAnalyzer::Impl {
 
 	void EnsurePerChannelCaches(SpectrumBuildRequest const& request) {
 		if (request.channel_mode == SpectrumChannelMode::MixedMono || source.GetChannels() <= 1) {
-			per_channel_sources.clear();
 			per_channel_caches.clear();
+			per_channel_sources.clear();
 			return;
 		}
 
@@ -162,15 +162,15 @@ struct ContentAnalyzer::Impl {
 			|| spectrum_derivation_size != request.derivation_size
 			|| spectrum_derivation_distance != request.derivation_distance
 			|| per_channel_caches.size() != static_cast<std::size_t>(source.GetChannels())) {
-			per_channel_sources.clear();
 			per_channel_caches.clear();
+			per_channel_sources.clear();
 			spectrum_cache.reset();
 			spectrum_channel_mode = request.channel_mode;
 			spectrum_derivation_size = request.derivation_size;
 			spectrum_derivation_distance = request.derivation_distance;
 			for (int channel = 0; channel < source.GetChannels(); ++channel) {
 				per_channel_sources.push_back(CreateSingleChannelAudioDisplaySource(&source, channel));
-				auto cache = std::make_unique<AudioSpectrumAnalysisCache>();
+				auto cache = std::make_unique<AudioSpectrumAnalysisCache>(AudioSpectrumAnalysisCache::Output::LinearPower);
 				cache->SetSource(per_channel_sources.back().get());
 				cache->SetResolution(request.derivation_size, request.derivation_distance);
 				per_channel_caches.push_back(std::move(cache));
@@ -289,9 +289,7 @@ ContentBuildResult ContentAnalyzer::BuildSpectrum(
 		|| request.derivation_size >= std::numeric_limits<std::size_t>::digits
 		|| request.derivation_distance > request.derivation_size
 		|| request.key.spectrum_bin_count > kMaximumSpectrumBins
-		|| request.key.spectrum_bin_count != (static_cast<std::size_t>(1) << request.derivation_size)
-		|| (request.channel_mode != SpectrumChannelMode::MixedMono
-			&& source.GetChannels() <= 1)) {
+		|| request.key.spectrum_bin_count != (static_cast<std::size_t>(1) << request.derivation_size)) {
 		return {};
 	}
 	if (!Current(request.key.generation, is_current))
@@ -305,14 +303,12 @@ ContentBuildResult ContentAnalyzer::BuildSpectrum(
 	auto const bin_count = static_cast<std::size_t>(request.key.spectrum_bin_count);
 	impl->EnsurePerChannelCaches(request);
 	AudioSpectrumAnalysisCache *cache = nullptr;
-	if (request.channel_mode == SpectrumChannelMode::MixedMono || source.GetChannels() <= 1) {
+	if (impl->per_channel_caches.empty()) {
 		cache = &impl->SpectrumCache(request);
 		if (!cache->IsReady())
 			return {};
 	}
 	else {
-		if (impl->per_channel_caches.empty())
-			return {};
 		for (auto const& channel_cache : impl->per_channel_caches) {
 			if (!channel_cache || !channel_cache->IsReady())
 				return {};
@@ -355,6 +351,7 @@ ContentBuildResult ContentAnalyzer::BuildSpectrum(
 					MergeSpectrumPowerBinsMax(channel_power_inputs, bin_count, merged_power.data());
 				else
 					MergeSpectrumPowerBinsAverage(channel_power_inputs, bin_count, merged_power.data());
+				CompressSpectrumPowerBins(merged_power.data(), bin_count);
 			}
 			previous_block = block_index;
 		}

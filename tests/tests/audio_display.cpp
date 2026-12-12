@@ -657,6 +657,24 @@ TEST(lagi_audio_display, waveform_analysis_uses_requested_mix_policy) {
 	EXPECT_NEAR(0.5f, maxabs.peak_max, 1e-6f);
 }
 
+TEST(lagi_audio_display, spectrum_input_respects_provider_and_format) {
+	using Mode = AudioSpectrumMonoMixMode;
+	using Format = AudioSpectrumInputFormat;
+	for (auto preference : {Mode::MonoAverage, Mode::PerBinMaxPower, Mode::PerBinAveragePower}) {
+		SCOPED_TRACE(static_cast<int>(preference));
+		auto const downmixed = ResolveSpectrumInput(6, Format::Int16Mono, preference);
+		EXPECT_EQ(1, downmixed.channels);
+		EXPECT_EQ(Mode::MonoAverage, downmixed.mix_mode);
+		auto const mono = ResolveSpectrumInput(1, Format::Float32, preference);
+		EXPECT_EQ(1, mono.channels);
+		EXPECT_EQ(Mode::MonoAverage, mono.mix_mode);
+		auto const multi = ResolveSpectrumInput(6, Format::Float32, preference);
+		EXPECT_EQ(6, multi.channels);
+		EXPECT_EQ(preference, multi.mix_mode);
+	}
+	EXPECT_EQ(0, ResolveSpectrumInput(0, Format::Int16Mono, Mode::PerBinMaxPower).channels);
+}
+
 TEST(lagi_audio_display, spectrum_power_merge_max_uses_strongest_channel_per_bin) {
 	const float left[] = { 0.10f, 0.80f, 0.30f, 0.20f };
 	const float right[] = { 0.50f, 0.20f, 0.70f, 0.40f };

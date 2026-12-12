@@ -40,6 +40,7 @@
 #include <string>
 #include <vector>
 
+#include "audio_display_analysis.h"
 #include "audio_renderer.h"
 
 class AudioColorScheme;
@@ -50,26 +51,6 @@ class AudioSpectrumAnalysisCache;
 enum class AudioSpectrumComputationMode {
 	LegacyLinear = 0,  ///< Linear bin mapping (original behaviour)
 	FrequencyCurve = 1, ///< Frequency-aware curve mapping with configurable presets
-};
-
-/// How multi-channel audio is collapsed to a single power spectrum.
-enum class AudioSpectrumMonoMixMode {
-	MonoAverage = 0,        ///< Time-domain downmix (average all channels, single FFT)
-	PerBinMaxPower = 1,     ///< Per-bin strongest channel (one FFT per channel, take max per bin)
-	PerBinAveragePower = 2, ///< Per-bin average energy (one FFT per channel, average per bin)
-};
-
-/// Where the renderer gets its mono float audio from.
-///
-/// Int16Mono uses the provider's built-in mono downmix path (GetInt16MonoAudio)
-/// and decodes to float via SIMD. This is equivalent to the legacy behaviour.
-///
-/// Float32 fetches full per-channel float audio and mixes to mono in software.
-/// This preserves original float precision and enables per-channel operations
-/// such as PerBinMaxPower and PerBinAveragePower mono mix modes.
-enum class AudioSpectrumInputFormat {
-	Int16Mono = 0, ///< Provider s16 mono, decoded to float by the renderer
-	Float32 = 1,   ///< Float32 display source, software downmix
 };
 
 /// @class AudioSpectrumRenderer

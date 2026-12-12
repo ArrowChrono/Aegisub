@@ -228,9 +228,18 @@ msgstr "s16 单声道"
 msgid "float32"
 msgstr "float32"
 
-#: ../src/audio_box.cpp:310
+#: ../src/audio_box.cpp:317
 msgid "Input format"
 msgstr "输入格式"
+
+#: ../src/audio_box.cpp:321
+msgid "float32 mono"
+msgstr "float32 单声道"
+
+#: ../src/audio_box.cpp:322
+#, c-format
+msgid "float32, %d channels"
+msgstr "float32，%d 声道"
 
 #: ../src/audio_box.cpp:313 ../src/preferences.cpp:640
 msgid "Time-domain downmix"

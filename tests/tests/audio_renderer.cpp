@@ -1,11 +1,16 @@
 #include <main.h>
+#include <spectrum_test_signal.h>
 
+#include "../../src/audio_colorscheme.h"
 #include "../../src/audio_display_source.h"
 #include "../../src/audio_renderer.h"
+#include "../../src/audio_renderer_spectrum.h"
 #include "../../src/audio_waveform_summary_cache.h"
+#include "../../src/options.h"
 
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/log.h>
+#include <libaegisub/scope_exit.h>
 
 #include <algorithm>
 #include <array>
@@ -148,6 +153,46 @@ class AudioRendererFailureTest : public testing::Test {
 
 	std::vector<std::string> const& ErrorMessages() const { return log_capture->messages; }
 };
+}
+
+TEST(audio_renderer, spectrum_levels_follow_channels_across_provider_changes) {
+	wxInitializer wx;
+	ASSERT_TRUE(wx.IsOk());
+	std::string const gray = R"({"Hue Offset":0.0,"Hue Scale":0.0,"Saturation Offset":0.0,
+		"Saturation Scale":0.0,"Lightness Offset":0.0,"Lightness Scale":255.0})";
+	auto const defaults = R"({"Colour":{"Schemes":{"Gray":{"Normal":)" + gray
+		+ R"(,"Inactive":)" + gray + R"(,"Selection":)" + gray + R"(,"Primary":)" + gray + "}}}}";
+	agi::Options options("", {defaults.data(), defaults.size()}, agi::Options::FLUSH_SKIP);
+	auto *previous = config::opt;
+	auto restore_options = agi::make_scope_exit([&] { config::opt = previous; });
+	config::opt = &options;
+	AudioColorScheme const palette(12, "Gray", AudioStyle_Normal);
+	AudioSpectrumRenderer renderer("Gray");
+	renderer.SetInputFormat(AudioSpectrumInputFormat::Float32);
+	renderer.SetResolution(9, 9);
+	renderer.SetMillisecondsPerPixel(11.0); // Column 1 falls in the hop centered on sample 512.
+	renderer.SetAmplitudeScale(1.f);
+	using Mode = AudioSpectrumMonoMixMode;
+	for (auto mode : {Mode::MonoAverage, Mode::PerBinMaxPower, Mode::PerBinAveragePower}) {
+		SCOPED_TRACE(static_cast<int>(mode));
+		renderer.SetMonoMixMode(mode);
+		for (auto const& signal : spectrum_test::signals) {
+			SCOPED_TRACE(signal.name);
+			spectrum_test::ToneProvider provider(signal);
+			renderer.SetProvider(&provider);
+			wxBitmap bitmap(1, 512, 24);
+			renderer.Render(bitmap, 1, AudioStyle_Normal);
+			auto image = bitmap.ConvertToImage();
+			ASSERT_TRUE(image.IsOk());
+			float expected = spectrum_test::full_level;
+			if (mode == Mode::MonoAverage)
+				expected = signal.mixed_level;
+			else if (mode == Mode::PerBinAveragePower)
+				expected = signal.average_level;
+			EXPECT_EQ(palette.get(expected).Red(), image.GetRed(0, 511 - 32));
+			renderer.SetProvider(nullptr);
+		}
+	}
 }
 
 TEST_F(AudioRendererFailureTest, failed_block_is_blank_and_later_blocks_still_render) {

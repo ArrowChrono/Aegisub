@@ -1054,6 +1054,29 @@ TEST(skia_audio_content_worker, budget_change_during_visible_build_skips_stale_p
 	worker.SetProvider(nullptr);
 }
 
+TEST(skia_audio_content_worker, spectrum_preference_survives_mono_provider) {
+	GateAudioProvider stereo;
+	IncrementalAudioProvider mono;
+	mono.AdvanceDecodedTo(mono.GetNumSamples());
+	ContentWorker worker;
+	auto analysis = SpectrumAnalysis();
+	analysis.spectrum_channel_mode = SpectrumChannelMode::PerBinAveragePower;
+	worker.SetAnalysis(analysis);
+	auto const plan = SpectrumPlan();
+	agi::AudioProvider *providers[] = { &stereo, &mono, &stereo };
+	for (auto *provider : providers) {
+		SCOPED_TRACE(provider->GetChannels());
+		auto const generation = worker.SetProvider(provider);
+		auto const viewport = SpectrumViewport(generation, 0, 4);
+		auto const ready = worker.Metrics().builds_ready;
+		worker.Request(viewport, plan);
+		ASSERT_TRUE(WaitForBuilds(worker, ready + 1)) << worker.Metrics().builds_invalid;
+		ASSERT_NE(nullptr, worker.Find(FirstKey(viewport)));
+		EXPECT_EQ(provider->GetChannels(), worker.AnalysisMetrics().spectrum_cache_count);
+	}
+	EXPECT_EQ(0u, worker.Metrics().builds_invalid);
+}
+
 TEST(skia_audio_content_worker, cache_budget_update_preserves_generation_and_published_tiles) {
 	GateAudioProvider provider;
 	ReadyLatch ready;

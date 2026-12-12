@@ -4,6 +4,17 @@
 #include <cmath>
 #include <limits>
 
+AudioSpectrumInput ResolveSpectrumInput(int channels, AudioSpectrumInputFormat format, AudioSpectrumMonoMixMode preference) {
+	// The decoder may have already downmixed the source, even for float input.
+	if (format == AudioSpectrumInputFormat::Int16Mono && channels > 0) {
+		channels = 1;
+	}
+	return {
+		.channels = channels,
+		.mix_mode = channels > 1 ? preference : AudioSpectrumMonoMixMode::MonoAverage,
+	};
+}
+
 size_t GetAudioDisplayBlockCount(int64_t samples, int sample_rate, double pixel_ms, size_t block_width) {
 	if (samples <= 0 || sample_rate <= 0 || pixel_ms <= 0.0 || block_width == 0)
 		return 0;
@@ -145,6 +156,15 @@ AudioWaveformSummary AnalyzeWaveformInterleaved(const float *samples, int frames
 	summary.avg_min = static_cast<float>(avg_min_accum / frames);
 	summary.avg_max = static_cast<float>(avg_max_accum / frames);
 	return summary;
+}
+
+void CompressSpectrumPowerBins(float *bins, size_t bin_count) {
+	// Each block covers the lower half of a real FFT, excluding Nyquist.
+	const float scale = 9.f / std::sqrt(4.f * static_cast<float>(bin_count));
+	for (size_t i = 0; i < bin_count; ++i) {
+		const float magnitude = std::sqrt(bins[i]) * scale;
+		bins[i] = std::log10(1.f + magnitude);
+	}
 }
 
 void MergeSpectrumPowerBinsMax(const std::vector<const float *> &channels, size_t bin_count, float *dst) {

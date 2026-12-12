@@ -35,6 +35,7 @@
 
 #include "audio_controller.h"
 #include "audio_display.h"
+#include "audio_display_analysis.h"
 #include "audio_karaoke.h"
 #include "audio_timing.h"
 #include "options.h"
@@ -45,6 +46,8 @@
 #ifdef AEGISUB_WITH_SKIA_AUDIO_DISPLAY
 #include "skia/audio/skia_audio_display_slot.h"
 #endif
+
+#include <libaegisub/audio/provider.h>
 
 #include <cmath>
 #include <wx/button.h>
@@ -297,34 +300,46 @@ void AudioBox::OnSpectrumOptionsBtn(wxCommandEvent &) {
 		ID_CURVE_LOG,
 	};
 
-	const int current_mono_mode = mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Mono Mix Mode")->GetInt(), 2);
-	const int current_input_format = mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt(), 1);
+	auto const preference = static_cast<AudioSpectrumMonoMixMode>(
+		mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Mono Mix Mode")->GetInt(), 2));
+	auto const format = static_cast<AudioSpectrumInputFormat>(
+		mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt(), 1));
+	auto const *provider = context->GetCore().project->AudioProvider();
+	auto const input = ResolveSpectrumInput(provider ? provider->GetChannels() : 0, format, preference);
 	const int current_computation_mode = mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/Computation Mode")->GetInt(), 1);
 	const int current_freq_curve = mid<int>(0, OPT_GET("Audio/Renderer/Spectrum/FreqCurve")->GetInt(), 4);
 
 	wxMenu menu;
 
-	wxMenu *sample_menu = new wxMenu();
-	sample_menu->AppendRadioItem(ID_SAMPLE_DEV_S16, _("s16 mono"))->Check(current_input_format == 0);
-	sample_menu->AppendRadioItem(ID_SAMPLE_FLOAT32, _("float32"))->Check(current_input_format == 1);
-	menu.AppendSubMenu(sample_menu, _("Input format"));
+	auto *sample_menu = new wxMenu();
+	sample_menu->AppendRadioItem(ID_SAMPLE_DEV_S16, _("s16 mono"))->Check(format == AudioSpectrumInputFormat::Int16Mono);
+	sample_menu->AppendRadioItem(ID_SAMPLE_FLOAT32, _("float32"))->Check(format == AudioSpectrumInputFormat::Float32);
+	wxString input_label = _("Input format");
+	if (input.channels > 0) {
+		wxString description = _("s16 mono");
+		if (format == AudioSpectrumInputFormat::Float32) {
+			description = input.channels == 1 ? _("float32 mono")
+				: wxString::Format(_("float32, %d channels"), input.channels);
+		}
+		input_label += wxString::Format(wxS(" (%s)"), description);
+	}
+	menu.AppendSubMenu(sample_menu, input_label);
 
-	wxMenu *mono_menu = new wxMenu();
-	mono_menu->AppendRadioItem(ID_MONO_AVG, _("Time-domain downmix"))->Check(current_input_format == 0 || current_mono_mode == 0);
-	auto *mono_bin_max = mono_menu->AppendRadioItem(ID_MONO_BIN_MAX, _("Strongest channel per frequency bin"));
-	mono_bin_max->Check(current_input_format == 1 && current_mono_mode == 1);
-	mono_bin_max->Enable(current_input_format == 1);
-	auto *mono_bin_avg = mono_menu->AppendRadioItem(ID_MONO_BIN_AVG, _("Average channel energy per frequency bin"));
-	mono_bin_avg->Check(current_input_format == 1 && current_mono_mode == 2);
-	mono_bin_avg->Enable(current_input_format == 1);
-	menu.AppendSubMenu(mono_menu, _("Mono mix method"));
+	auto *mono_menu = new wxMenu();
+	mono_menu->AppendRadioItem(ID_MONO_AVG, _("Time-domain downmix"))
+		->Check(input.mix_mode == AudioSpectrumMonoMixMode::MonoAverage);
+	mono_menu->AppendRadioItem(ID_MONO_BIN_MAX, _("Strongest channel per frequency bin"))
+		->Check(input.mix_mode == AudioSpectrumMonoMixMode::PerBinMaxPower);
+	mono_menu->AppendRadioItem(ID_MONO_BIN_AVG, _("Average channel energy per frequency bin"))
+		->Check(input.mix_mode == AudioSpectrumMonoMixMode::PerBinAveragePower);
+	menu.AppendSubMenu(mono_menu, _("Mono mix method"))->Enable(input.channels > 1);
 
-	wxMenu *computation_menu = new wxMenu();
+	auto *computation_menu = new wxMenu();
 	computation_menu->AppendRadioItem(ID_COMP_LEGACY, _("Legacy linear"))->Check(current_computation_mode == 0);
 	computation_menu->AppendRadioItem(ID_COMP_CURVE, _("Frequency curve"))->Check(current_computation_mode == 1);
 	menu.AppendSubMenu(computation_menu, _("Spectrum computation mode"));
 
-	wxMenu *curve_menu = new wxMenu();
+	auto *curve_menu = new wxMenu();
 	curve_menu->AppendRadioItem(ID_CURVE_LINEAR, _("Linear"))->Check(current_freq_curve == 0);
 	curve_menu->AppendRadioItem(ID_CURVE_EXTENDED, _("Extended"))->Check(current_freq_curve == 1);
 	curve_menu->AppendRadioItem(ID_CURVE_MEDIUM, _("Medium"))->Check(current_freq_curve == 2);

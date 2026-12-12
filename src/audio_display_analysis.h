@@ -6,6 +6,25 @@
 #include <cstdint>
 #include <vector>
 
+/// The numeric values correspond to the stored spectrum preferences.
+enum class AudioSpectrumMonoMixMode : std::uint8_t {
+	MonoAverage = 0,        ///< Mix samples before the FFT
+	PerBinMaxPower = 1,     ///< Strongest channel at each frequency
+	PerBinAveragePower = 2, ///< Mean linear power at each frequency
+};
+
+enum class AudioSpectrumInputFormat : std::uint8_t {
+	Int16Mono = 0, ///< Provider downmix converted to float
+	Float32 = 1,   ///< All channels exposed by the provider
+};
+
+struct AudioSpectrumInput {
+	int channels;
+	AudioSpectrumMonoMixMode mix_mode;
+};
+
+AudioSpectrumInput ResolveSpectrumInput(int channels, AudioSpectrumInputFormat format, AudioSpectrumMonoMixMode preference);
+
 struct AudioWaveformSummary {
 	float peak_min = 0.f;
 	float peak_max = 0.f;
@@ -25,5 +44,8 @@ size_t GetAudioSpectrumReadyBlockCount(int64_t samples, int64_t decoded_samples,
 									   int64_t half_window, int64_t hop_samples);
 
 AudioWaveformSummary AnalyzeWaveformInterleaved(const float *samples, int frames, int channels, AudioMixPolicy policy);
+
+// Merge squared FFT magnitudes before applying the display curve.
+void CompressSpectrumPowerBins(float *bins, size_t bin_count);
 void MergeSpectrumPowerBinsMax(const std::vector<const float *> &channels, size_t bin_count, float *dst);
 void MergeSpectrumPowerBinsAverage(const std::vector<const float *> &channels, size_t bin_count, float *dst);

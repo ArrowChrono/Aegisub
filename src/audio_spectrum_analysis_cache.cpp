@@ -1,5 +1,6 @@
 #include "audio_spectrum_analysis_cache.h"
 
+#include "audio_display_analysis.h"
 #include "audio_latest_range_scheduler.h"
 
 #ifdef WITH_FFTW3
@@ -12,7 +13,6 @@
 #include <libaegisub/scope_exit.h>
 
 #include <algorithm>
-#include <cmath>
 #include <stdexcept>
 
 namespace {
@@ -33,16 +33,14 @@ void FillBlockWithBuiltinFft(
 	FFT fft;
 	fft.Transform(sample_count, fft_input, fft_real, fft_imag);
 
-	const float scale_factor = 9 / std::sqrt(2 * static_cast<float>(sample_count));
-	for (size_t i = 0; i < bin_count; ++i) {
-		float power = std::sqrt(fft_real[i] * fft_real[i] + fft_imag[i] * fft_imag[i]) * scale_factor;
-		block[i] = std::log10(power + 1.f);
-	}
+	for (size_t i = 0; i < bin_count; ++i)
+		block[i] = fft_real[i] * fft_real[i] + fft_imag[i] * fft_imag[i];
 }
 
 }
 
-AudioSpectrumAnalysisCache::AudioSpectrumAnalysisCache() {
+AudioSpectrumAnalysisCache::AudioSpectrumAnalysisCache(Output output)
+: output(output) {
 }
 
 AudioSpectrumAnalysisCache::~AudioSpectrumAnalysisCache() {
@@ -246,11 +244,18 @@ AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(
 	rolling_window_valid = true;
 	rolling_window_block_index = block_index;
 
+	TransformPower(block.get());
+	if (output == Output::Display)
+		CompressSpectrumPowerBins(block.get(), bin_count);
+	return block;
+}
+
+void AudioSpectrumAnalysisCache::TransformPower(float *block) {
+	const size_t bin_count = BinCount();
 #ifdef WITH_FFTW3
 	if (fftw3_transform) {
-		double scale_factor = 9 / std::sqrt(2 << (derivation_size + 1));
-		if (fftw3_transform->Execute(mono_scratch.data(), block.get(), bin_count, scale_factor))
-			return block;
+		if (fftw3_transform->ExecutePower(mono_scratch.data(), block, bin_count))
+			return;
 		fftw3_transform.reset();
 #ifdef WITH_PFFFT
 		if (!pffft_setup)
@@ -266,20 +271,18 @@ AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(
 		std::copy(mono_scratch.begin(), mono_scratch.end(), pffft_input);
 		pffft_transform_ordered(pffft_setup, pffft_input, pffft_output, pffft_work, PFFFT_FORWARD);
 
-		const float scale_factor = 9 / std::sqrt(2 * static_cast<float>(sample_count));
-		block[0] = std::log10(std::abs(pffft_output[0]) * scale_factor + 1.f);
+		// Ordered real output packs the Nyquist coefficient next to DC.
+		block[0] = pffft_output[0] * pffft_output[0];
 		for (size_t i = 1; i < bin_count; ++i) {
 			const float real = pffft_output[i * 2];
 			const float imag = pffft_output[i * 2 + 1];
-			const float power = std::sqrt(real * real + imag * imag) * scale_factor;
-			block[i] = std::log10(power + 1.f);
+			block[i] = real * real + imag * imag;
 		}
-		return block;
+		return;
 	}
 #endif
 
-	FillBlockWithBuiltinFft(fft_scratch, mono_scratch, block.get(), sample_count, bin_count);
-	return block;
+	FillBlockWithBuiltinFft(fft_scratch, mono_scratch, block, WindowSampleCount(), bin_count);
 }
 
 AudioSpectrumAnalysisCache::BlockHandle AudioSpectrumAnalysisCache::FindAndTouchLocked(size_t block_index) {

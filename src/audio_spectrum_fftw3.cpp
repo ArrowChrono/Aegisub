@@ -4,7 +4,6 @@
 
 #include <libaegisub/native_library.h>
 
-#include <cmath>
 #include <string>
 #include <utility>
 
@@ -96,7 +95,7 @@ bool Fftw3SpectrumTransform::IsReady() const noexcept {
 	return impl && impl->plan;
 }
 
-bool Fftw3SpectrumTransform::Execute(float const *samples, float *block, size_t bin_count, double scale_factor) {
+bool Fftw3SpectrumTransform::ExecutePower(float const *samples, float *block, size_t bin_count) {
 	if (!IsReady())
 		return false;
 
@@ -107,7 +106,7 @@ bool Fftw3SpectrumTransform::Execute(float const *samples, float *block, size_t 
 
 	auto *out = impl->output;
 	for (size_t i = 0; i < bin_count; ++i, ++out)
-		block[i] = std::log10(std::sqrt(static_cast<float>((*out)[0] * (*out)[0] + (*out)[1] * (*out)[1])) * static_cast<float>(scale_factor) + 1.f);
+		block[i] = static_cast<float>((*out)[0] * (*out)[0] + (*out)[1] * (*out)[1]);
 
 	return true;
 }

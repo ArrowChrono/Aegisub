@@ -564,7 +564,9 @@ if(GTEST_FOUND)
         # Exercise the production bitmap renderer without requiring a window
         # server for the console test suite on other platforms.
         target_sources(gtest-run PRIVATE
+            src/audio_colorscheme.cpp
             src/audio_renderer.cpp
+            src/audio_renderer_spectrum.cpp
             tests/tests/audio_renderer.cpp
         )
     endif()

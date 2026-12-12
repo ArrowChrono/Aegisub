@@ -44,8 +44,8 @@ struct WaveformColumn {
 	friend bool operator==(WaveformColumn const&, WaveformColumn const&) = default;
 };
 
-// Immutable worker output. Spectrum power uses column-major layout so one FFT
-// result remains contiguous: column * spectrum_bin_count + bin.
+// Immutable worker output. Spectrum bins have already been combined and
+// compressed for display. Each column occupies spectrum_bin_count values.
 struct ContentTile {
 	ContentTileKey key;
 	std::vector<WaveformColumn> waveform;

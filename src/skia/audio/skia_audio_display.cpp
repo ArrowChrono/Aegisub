@@ -8,9 +8,10 @@
 #include "../../project.h"
 #include "../../audio_controller.h"
 #include "../../audio_colorscheme.h"
+#include "../../audio_display_analysis.h"
 #include "../../audio_marker_drag_dead_zone.h"
 #include "../../audio_marker_pixel_aggregation.h"
-#include "../../audio_renderer_spectrum.h"
+#include "../../audio_rendering_style.h"
 #include "../../audio_scroll_position.h"
 #include "../../audio_timing.h"
 #include "../../include/aegisub/hotkey.h"
@@ -568,24 +569,18 @@ void SkiaAudioDisplay::ReconfigureAnalysis() {
 	ContentAnalysisConfig config;
 	if (OPT_GET("Audio/Spectrum")->GetBool()) {
 		config.kind = ContentKind::Spectrum;
-		auto const input_format = std::clamp<int>(
-			static_cast<int>(OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt()),
-			0,
-			1);
-		config.source_mode = input_format == 0
+		auto const input_format = static_cast<AudioSpectrumInputFormat>(
+			std::clamp<int64_t>(OPT_GET("Audio/Renderer/Spectrum/Input Format")->GetInt(), 0, 1));
+		auto const preference = static_cast<AudioSpectrumMonoMixMode>(
+			std::clamp<int64_t>(OPT_GET("Audio/Renderer/Spectrum/Mono Mix Mode")->GetInt(), 0, 2));
+		auto const input = ResolveSpectrumInput(impl->provider ? impl->provider->GetChannels() : 0, input_format, preference);
+		config.source_mode = input_format == AudioSpectrumInputFormat::Int16Mono
 			? ContentSourceMode::Int16Mono
 			: ContentSourceMode::FloatInterleaved;
 		auto const [derivation_size, derivation_distance] = SpectrumResolution();
 		config.spectrum_derivation_size = derivation_size;
 		config.spectrum_derivation_distance = derivation_distance;
-		config.spectrum_channel_mode = SpectrumChannelMode::MixedMono;
-		if (input_format == 1) {
-			auto const mono_mode = std::clamp<int>(
-				static_cast<int>(OPT_GET("Audio/Renderer/Spectrum/Mono Mix Mode")->GetInt()),
-				0,
-				2);
-			config.spectrum_channel_mode = static_cast<SpectrumChannelMode>(mono_mode);
-		}
+		config.spectrum_channel_mode = static_cast<SpectrumChannelMode>(input.mix_mode);
 	}
 	else {
 		config.kind = ContentKind::Waveform;

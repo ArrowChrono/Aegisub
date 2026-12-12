@@ -1,4 +1,5 @@
 #include <main.h>
+#include <spectrum_test_signal.h>
 
 #include "../../src/skia/audio/skia_audio_content.h"
 #include "../../src/skia/audio/skia_audio_content_analysis.h"
@@ -563,6 +564,40 @@ TEST(skia_audio_content, spectrum_builder_rejects_transform_sizes_below_pffft_fl
 	auto const result = analyzer.BuildSpectrum(request);
 	EXPECT_EQ(audio::ContentBuildStatus::InvalidRequest, result.status);
 	EXPECT_EQ(nullptr, result.tile);
+}
+
+TEST(skia_audio_content, spectrum_levels_match_channel_power_and_phase) {
+	audio::SpectrumBuildRequest request;
+	request.key = {
+		.generation = { .provider = 1, .analysis = 1 },
+		.kind = audio::ContentKind::Spectrum,
+		.tile_index = 1,
+		.column_count = 1,
+		.spectrum_bin_count = 512,
+	};
+	request.milliseconds_per_pixel = 11.0; // First complete window, centered on sample 512.
+	request.derivation_size = 9;
+	request.derivation_distance = 9;
+	for (auto const& signal : spectrum_test::signals) {
+		SCOPED_TRACE(signal.name);
+		spectrum_test::ToneProvider provider(signal);
+		auto source = CreateAudioDisplaySource(&provider);
+		audio::ContentAnalyzer analyzer(*source);
+		auto check = [&](audio::SpectrumChannelMode mode, float expected, std::size_t caches) {
+			SCOPED_TRACE(static_cast<int>(mode));
+			request.channel_mode = mode;
+			++request.key.generation.analysis;
+			auto const result = analyzer.BuildSpectrum(request);
+			ASSERT_EQ(audio::ContentBuildStatus::Ready, result.status);
+			ASSERT_NE(nullptr, result.tile);
+			ASSERT_EQ(512u, result.tile->spectrum_power.size());
+			EXPECT_NEAR(expected, result.tile->spectrum_power[32], 1e-5f);
+			EXPECT_EQ(caches, analyzer.Metrics().spectrum_cache_count);
+		};
+		check(audio::SpectrumChannelMode::PerBinMaxPower, spectrum_test::full_level, signal.channels);
+		check(audio::SpectrumChannelMode::PerBinAveragePower, signal.average_level, signal.channels);
+		check(audio::SpectrumChannelMode::MixedMono, signal.mixed_level, 1);
+	}
 }
 
 TEST(skia_audio_content, spectrum_builder_supports_per_channel_power_aggregation) {

@@ -28,7 +28,7 @@ public:
 	Fftw3SpectrumTransform& operator=(Fftw3SpectrumTransform&&) noexcept;
 
 	bool IsReady() const noexcept;
-	bool Execute(float const *samples, float *block, size_t bin_count, double scale_factor);
+	bool ExecutePower(float const *samples, float *block, size_t bin_count);
 };
 
 }
