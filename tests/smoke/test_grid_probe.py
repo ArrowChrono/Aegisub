@@ -1,7 +1,9 @@
 """Synthetic Windows monotonic timestamps for the grid/editor probe. No GUI required."""
 
 from importlib.util import module_from_spec, spec_from_file_location
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 
@@ -16,8 +18,8 @@ def phase(name, end, duration=1, **details):
                 payload=dict(phase=name, duration_ms=duration, **details))
 
 
-def grid(end):
-    return dict(name=probe.HOST, t_monotonic_ns=end * MS, frame=dict(backend='wx', host_ms=1))
+def grid(end, duration=1):
+    return dict(name=probe.HOST, t_monotonic_ns=end * MS, frame=dict(backend='wx', host_ms=duration))
 
 
 def paint(start, end, request=None, source='change', version=7, updates=1):
@@ -129,6 +131,46 @@ class EditorFrames(unittest.TestCase):
         self.assertEqual(0, metrics['spelling_indicator_calls'])
         self.assertEqual(3, metrics['lookup_calls'])
         self.assertEqual(0.5, metrics['paint_lookup_ms'])
+
+    def test_wait_split_requires_one_complete_grid_paint_after_last_handler(self):
+        def burst(*grids):
+            return pair(phase('subs_edit_box.change', 12), phase('subs_edit_box.change', 16),
+                        *grids, paint(23, 25, 15, updates=2), action='type-burst', inputs=2)
+
+        single = burst(grid(14), grid(20, 3))
+        multiple = burst(grid(18), grid(20))
+        crossing = burst(grid(17, 5))
+        self.assertEqual((3, 4), (single['metrics']['wait_grid_ms'], single['metrics']['wait_other_ms']))
+        self.assertEqual((2, 5), (multiple['metrics']['wait_grid_ms'], multiple['metrics']['wait_other_ms']))
+        self.assertEqual((0, 7), (crossing['metrics']['wait_grid_ms'], crossing['metrics']['wait_other_ms']))
+        for sample in (multiple, crossing, burst(), burst(grid(27))):
+            self.assertNotIn('wait_before_grid_ms', sample['metrics'])
+            self.assertNotIn('wait_after_grid_ms', sample['metrics'])
+        summary = probe.summarize_group([single, multiple, crossing])['metrics']
+        self.assertEqual({'n': 1, 'p50': 1, 'p95': 1}, summary['wait_before_grid_ms'])
+        self.assertEqual({'n': 1, 'p50': 3, 'p95': 3}, summary['wait_after_grid_ms'])
+
+    def test_skia_to_host_delay_requires_one_nested_renderer_event(self):
+        def event(name, end, message):
+            return dict(name=name, t_monotonic_ns=end * MS, payload=dict(message=message))
+
+        renderer = 'layout_hits=3 layout_misses=2 dirty_pixels=400 dirty_rectangles=1'
+        host = 'backend=skia total_ms=5'
+        events = [event(probe.SKIA, 12, renderer), event(probe.HOST, 20, host),
+                  event(probe.SKIA, 24, renderer), event(probe.HOST, 26, host),
+                  event(probe.HOST, 32, host),
+                  event(probe.SKIA, 36, renderer), event(probe.SKIA, 38, renderer), event(probe.HOST, 39, host),
+                  event(probe.SKIA, 40, renderer), event(probe.SKIA, 46, renderer), event(probe.HOST, 47, host)]
+        with TemporaryDirectory() as tmp:
+            session = Path(tmp) / 'profile/user/perf-sessions/run'
+            session.mkdir(parents=True)
+            (session / 'trace.ndjson').write_text('\n'.join(map(json.dumps, events)), encoding='utf-8')
+            hosts = [e for e in probe.read_trace(Path(tmp)) if e['name'] == probe.HOST]
+        samples = [probe.pair(dict(start_ns=10 * MS, action='full'), [e], [], 'skia') for e in hosts]
+        self.assertEqual([None, 2, None, None, 1], [s['metrics'].get('skia_to_host_ms') for s in samples])
+        self.assertEqual([None, 400, None, None, 400], [s['metrics'].get('skia_pixels') for s in samples])
+        self.assertEqual({'n': 2, 'p50': 1, 'p95': 2},
+                         probe.summarize_group(samples)['metrics']['skia_to_host_ms'])
 
     def test_missing_native_record_never_borrows_a_scope_from_new_traces(self):
         step = dict(action='char', start_ns=10 * MS, end_ns=30 * MS)

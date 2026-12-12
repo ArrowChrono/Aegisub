@@ -24,7 +24,8 @@ SYNC = {'down': 'grid_select.key.total', 'click': 'grid_select.mouse.total',
 EDITOR_ACTIONS = set(SYNC)
 STYLE = 'grid_select.editbox.stc.style.'
 EDITOR_METRICS = ('input_to_handler_ms', 'commit_ms', 'count_ms', 'sync_to_paint_ms', 'wait_grid_ms',
-                  'wait_other_ms', 'dirty_pixels', 'wrap_lines', 'lookup_calls', 'merged_updates')
+                  'wait_other_ms', 'wait_before_grid_ms', 'wait_after_grid_ms', 'dirty_pixels', 'wrap_lines',
+                  'lookup_calls', 'merged_updates')
 SKIA_TIMINGS = ('text_layout_ms', 'text_raster_ms', 'geometry_raster_ms', 'present_ms')
 
 
@@ -39,6 +40,10 @@ def fields(event):
     return dict(pair.split('=', 1) for pair in event['payload']['message'].split() if '=' in pair)
 
 
+def grid_start_ns(event):
+    return event['t_monotonic_ns'] - round(event['frame']['host_ms'] * 1e6)
+
+
 def read_trace(directory):
     paths = list((directory / 'profile/user/perf-sessions').glob('*/trace.ndjson'))
     if len(paths) != 1:
@@ -48,7 +53,7 @@ def read_trace(directory):
     # Renderer counters are cumulative. Include warm-up and reference paints in
     # the sequence, even though they are excluded from the measured windows.
     previous = None
-    skia = None
+    pending_skia = []
     for e in events:
         if e['name'] == SKIA:
             skia = fields(e)
@@ -56,7 +61,8 @@ def read_trace(directory):
             if previous and all(a >= b for a, b in zip(current, previous)):
                 skia['queries'] = sum(current) - sum(previous)
             previous = current
-        if e['name'] == HOST:
+            pending_skia.append((e['t_monotonic_ns'], skia))
+        elif e['name'] == HOST:
             data = fields(e)
             frame = {'backend': data['backend'], 'host_ms': float(data['total_ms'])}
             for name in ('active_row', 'line_height', 'y_pos', 'text_rows', 'projected_rows', 'pixels', 'wx_measures'):
@@ -64,16 +70,21 @@ def read_trace(directory):
                     frame[name] = int(data[name])
             if 'rects' in data:
                 frame['rects'] = data['rects']
-            if data['backend'] == 'skia' and skia is not None:
+            e['frame'] = frame
+            start = grid_start_ns(e)
+            nested = [(end, renderer) for end, renderer in pending_skia if end >= start]
+            pending_skia.clear()
+            if frame['backend'] == 'skia' and len(nested) == 1:
+                # Both log timestamps precede delivery. The host still has to finish its paint DC.
+                skia_end, skia = nested[0]
+                frame['skia_to_host_ms'] = (e['t_monotonic_ns'] - skia_end) / 1e6
                 frame.update(layout_queries=skia.get('queries'), skia_pixels=int(skia['dirty_pixels']),
                              skia_rectangles=int(skia['dirty_rectangles']))
                 for name in SKIA_TIMINGS:
                     if name in skia:
                         frame[name] = float(skia[name])
-            elif data['backend'] == 'wx':
+            elif frame['backend'] == 'wx':
                 frame['layout_queries'] = frame.get('wx_measures')
-            e['frame'] = frame
-            skia = None
     return events
 
 
@@ -145,7 +156,7 @@ def pair(step, events, reference, requested, timed=False):
     cutoff = sync[0]['t_monotonic_ns'] if sync else start
     grids = [e for e in events if e['name'] == HOST]
     if action in SYNC:
-        grids = [e for e in grids if sync and e['t_monotonic_ns'] - round(e['frame']['host_ms'] * 1e6) >= cutoff]
+        grids = [e for e in grids if sync and grid_start_ns(e) >= cutoff]
     editors = editor_frames(step, events, phases, sync, timed) if action in EDITOR_ACTIONS else []
     first = grids[0]['frame'] if grids else {}
     requested = requested.lower()
@@ -198,9 +209,14 @@ def pair(step, events, reference, requested, timed=False):
             last_sync = max(e['t_monotonic_ns'] for e in sync if e['t_monotonic_ns'] <= begin)
             metrics['sync_to_paint_ms'] = (begin - last_sync) / 1e6
             metrics['paint_queue_wait_ms'] = (begin - int(natural['requested_ns'])) / 1e6
-            metrics['wait_grid_ms'] = sum(e['frame']['host_ms'] for e in grids
-                                          if last_sync <= e['t_monotonic_ns'] <= begin)
+            wait_grids = [e for e in grids if last_sync <= grid_start_ns(e) and e['t_monotonic_ns'] <= begin]
+            metrics['wait_grid_ms'] = sum(e['frame']['host_ms'] for e in wait_grids)
             metrics['wait_other_ms'] = metrics['sync_to_paint_ms'] - metrics['wait_grid_ms']
+            # With multiple paints there may also be gaps between them.
+            if len(wait_grids) == 1:
+                grid = wait_grids[0]
+                metrics['wait_before_grid_ms'] = (grid_start_ns(grid) - last_sync) / 1e6
+                metrics['wait_after_grid_ms'] = (begin - grid['t_monotonic_ns']) / 1e6
             sample['during_wait'] = [dict(end_ns=e['t_monotonic_ns'], phase=e['payload']['phase'],
                                           duration_ms=e['payload']['duration_ms'])
                                      for e in events if e['name'] == 'video_ui_duration'
@@ -271,7 +287,7 @@ def summarize_group(rows):
                                                        if 'technology' in s.get('editor', {})))
         keys.extend(sorted({k for s in rows for k in s['metrics'] if k.startswith('paint_') or k in EDITOR_METRICS}))
     for name in ('message_roundtrip_ms', 'skia_pixels', 'skia_rectangles', 'wx_measures', 'stc_native_paint_ms',
-                 'text_bytes', 'style_write_calls', 'spelling_indicator_calls', *SKIA_TIMINGS):
+                 'text_bytes', 'style_write_calls', 'spelling_indicator_calls', 'skia_to_host_ms', *SKIA_TIMINGS):
         if any(name in s['metrics'] for s in rows):
             keys.append(name)
     summary['metrics'] = {name: distribution(s['metrics'].get(name) for s in rows) for name in keys}

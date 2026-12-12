@@ -31,7 +31,11 @@ Use `-VerifyGridSurface` separately from timing runs. The probe copies the exist
 
 The summary pairs events in non-overlapping input windows on the Windows monotonic clock. For navigation and typing it requires a synchronous handler in that window. The first grid and editor paints must start after the handler finishes. With native timing enabled, the editor request must also fall inside a handler for that action. `input_to_both_ms` takes the later of their completion times for each window. Percentiles use nearest rank over those individual values. A missing endpoint leaves the latency absent. A burst contributes a single observation. Inspect missing, extra, coalesced and fallback counts even when the probe succeeds. Add `--samples` to keep the matched frames and their work counters.
 
-E5 traces identify an STC text update by `update_id`. The first paint records its latest request time, how many updates it absorbed, and whether the request followed a committed change or `SetTextTo`. An unrelated caret paint has no request time. `sync_to_paint_ms` starts at the last completed handler before that paint. `paint_queue_wait_ms` starts at the request, which can be earlier during navigation. `wait_other_ms` subtracts completed grid host work from the former interval. It can include logging, Windows dispatch and uninstrumented UI work. `paint_outside_style_ms` subtracts only the enclosing `STYLENEEDED` duration from native paint time. The word split and aggregate lookup timings are inside analysis. Spelling writes are separate. Adding all the nested durations would double count work. The native return timestamp precedes log delivery. Legacy traces use the enclosing paint scope when native boundaries are unavailable, so they cannot establish request provenance or queue time.
+E5 traces identify an STC text update by `update_id`. The first paint records its latest request time, how many updates it absorbed, and whether the request followed a committed change or `SetTextTo`. An unrelated caret paint has no request time. `sync_to_paint_ms` starts at the last completed handler before that paint. `paint_queue_wait_ms` starts at the request, which can be earlier during navigation.
+
+`wait_grid_ms` sums the durations of grid paints contained in the interval from that last handler to STC paint entry. `wait_other_ms` is the remainder, including Windows dispatch, logging and other UI work. When there is exactly one such grid paint, `wait_before_grid_ms` and `wait_after_grid_ms` split the remainder at its boundaries. The start is estimated from the host log timestamp and duration. When exactly one Skia renderer record falls within the host paint, `skia_to_host_ms` measures the gap between the renderer and host log timestamps. This includes delivery of the renderer log and release of the paint DC. It is already part of `host_ms`.
+
+`paint_outside_style_ms` subtracts only the enclosing `STYLENEEDED` duration from native paint time. The word split and aggregate lookup timings are inside analysis. Spelling writes are separate. Adding all the nested durations would double count work. The native return timestamp precedes log delivery. Legacy traces use the enclosing paint scope when native boundaries are unavailable, so they cannot establish request provenance or queue time.
 
 ## Paired run on 2026-12-12
 
@@ -178,7 +182,7 @@ Keep analysis on the UI thread. Moving it to a worker would require isolated ICU
 
 ## E5 editor tail latency
 
-**Keep the diagnostics and discard the indicator experiment.** In the original problem case, Skia Ass typing with the small dictionary, the experiment reduced median spelling writes from 130 to one per key. Time to both controls at P95 rose from 12.72 to 15.04 ms. All four pairs were slower. Slow samples clustered again with a full dictionary, but their cause remains open.
+**Keep the diagnostics and the existing drawing behavior.** In the original problem case, Skia Ass typing with the small dictionary, reducing median spelling writes from 130 to one per key raised P95 from 12.72 to 15.04 ms in the pooled sample. All four pairs were slower. Trials targeting the scrollbar, bitmap size and repeated redraw requests also failed the acceptance criteria. The traces distinguish three delays that need separate measurements. They occur during the first use of GDI+ fonts, while waiting for the editor to paint, and inside the paint itself.
 
 ### Controls and repeatability
 
@@ -241,15 +245,177 @@ The next table breaks down the same samples by handler and styling work. Dispatc
 | en_US, middle | 0.222 | 0.534 | 0.190 | 0.281 | 0.553 | 0.096 |
 | en_US, slow | 0.925 | 1.480 | 0.612 | 0.765 | 0.695 | 0.128 |
 
+### Separating Windows waits from drawing
+
+Replaying the original Skia Ass Type traces with `--samples` splits the gaps on either side of the grid paint. On A with `en_US` the middle ten inputs spent a median 0.53 ms before the grid and 0.53 ms after it. For the slowest ten these rose to 3.18 and 3.14 ms. Inside the grid paint, the median `skia_to_host_ms` only rose from 0.10 to 0.12 ms. With `probe` the two outer gaps rose from 0.56 and 0.53 ms to 1.36 and 1.53 ms. With no ready dictionary they rose from 0.70 and 0.67 ms to 1.77 and 6.12 ms. The large gaps also occur without lookups.
+
+On the same host, sample the private test process's UI thread and align its Windows thread state, wait reason and context switch counter with the probe clock. Exclude the settling interval between inputs. In four runs of the unmodified `0D756107` build with `en_US`, the median interval between samples was 0.52 ms. These figures describe the sampled runs only.
+
+| Skia Ass Type | Both (ms) | Gaps outside grid (ms) | Native paint (ms) | Inputs with a resource wait in either gap |
+|---|---:|---:|---:|---:|
+| Middle ten | 11.52 | 1.48 | 7.07 | 0/10 |
+| Slowest ten | 19.58 | 5.29 | 10.22 | 10/10 |
+
+In four earlier runs without last-call queries, one of the middle ten and nine of the slowest ten inputs showed the same wait. In the second set, 56 of 240 inputs showed `WrResource` in the gaps. Last-call snapshots included `NtUserEndPaint` on 15 inputs and `NtGdiCreateCompatibleDC` on 14. Of 156 resource-wait samples, 12 call queries failed and three raced a state change. A snapshot can miss short waits, and a longer gap offers more chances to observe one. These counts give neither the total wait time nor the lock owner. Kernel ETW was unavailable with the current permissions. The UI thread was running in 155 of 175 samples inside the slowest ten native paints.
+
+One 47.77 ms input spent 27.37 ms between the Skia and host records. The UI thread was in `NtWaitForAlertByThreadId` in 30 samples spanning 24.83 ms with no change to its switch counter. The [Skia record](../src/subtitle_grid_renderer_slot.cpp) goes through [synchronous info log delivery](../libaegisub/common/log.cpp) before the paint DC is released. To check interference, use the same instrumented wxSTC and UI-thread message hooks for four pairs with `AEGISUB_PERF_TRACE=video,log` and `video`. Measure from the last change handler to STC paint entry, including the grid. `WrAlertByThreadId` appeared on 38/240 inputs with log tracing and 0/240 without it. Resource waits persisted on 39/240 without log tracing, including nine of the slowest ten inputs ranked by time to STC window procedure return. These controls implicate logging in some outliers. They cannot assign that entire 27.37 ms gap to logging.
+
+For each of the ten slowest inputs without log tracing, take the median at the same key position in the other three runs. The fixtures, text drawing calls, line counts, translucent rectangles, swatches and spelling drawing counts matched by position. The median time from handler completion to STC paint entry was 5.34 ms in the slow sample and 3.17 ms in these controls. From STC paint entry to return the medians were 8.00 and 6.42 ms. The UI thread was running in 131 of 138 samples during these ten paints.
+
+The message hooks recorded the same order on all 240 inputs. Of the slowest ten, five showed a resource wait between handler completion and dequeuing the grid paint, six between dequeuing the grid and scrollbar paints, four between the scrollbar and a native edit field, and one between that field and STC paint entry. An input can appear in several counts. These intervals include dispatch and intervening work. They cannot establish which control held a resource.
+
+A separate experiment clipped single-row grid invalidation to exclude the scrollbar. Scrollbar paints fell from 60 to zero, and 88 grid surface checks matched full repaint. Across 48 normal runs, Skia Ass Type P95 changed from 12.09 to 12.12 ms with `en_US` (2/4 wins) and from 10.48 to 11.07 ms with `probe` (1/4). The clipping change was discarded.
+
+### Inside wxSTC on Windows
+
+Use private copies of wxWidgets 3.3.1 for attribution. Accumulate counts and elapsed time per `ScintillaWX::DoPaint`, emitting the counters after the run. Four Skia Ass Type runs with `en_US` and the default GDI editor gave these nearest-rank medians over 240 inputs. Rows overlap where indicated.
+
+| Work per keystroke | Calls | Time (ms) |
+|---|---:|---:|
+| Scintilla wrapping | 1 | 0.087 |
+| wx text drawing | 280 | 2.361 |
+| ↳ `DrawAnyText` including `ExtTextOut` | 280 | 1.556 |
+| ↳ Bounding box update including `GetTextExtent` | 280 | 0.703 |
+| Spelling indicator drawing | 14 | 0.293 |
+| Color swatch drawing | 13 | 0.945 |
+| All translucent rectangles including swatches and brace highlights | 15 | 1.055 |
+| ↳ Constructing `wxGCDC` | 15 | 0.859 |
+| ↳ Setting colors and drawing the rectangle | 15 | 0.168 |
+
+Rank these 240 inputs by time to both controls and compare the slowest ten with the same key positions in the other three runs. The median per-key increase was 4.34 ms from handler completion to STC entry, including the grid, and 2.15 ms inside native paint. Within that paint, text drawing increased by 0.60 ms, translucent rectangles by 0.30 ms and wrapping by 0.29 ms. Each delta is the median of ten paired differences. The counts matched by key position. Ranking by native paint duration alone selects a different sample and raises the median text drawing delta to 1.15 ms.
+
+In four pairs with the original DLLs, disabling color swatches reduced Skia Ass Type P95 from 12.75 to 12.18 ms (3/4 wins). The 0.57 ms gain was within the 2.12 ms baseline range. This was a diagnostic control. The drawing candidates preserved both features.
+
+The grid backend changes how much work the editor does. Both wx grid and wxSTC use `wxBufferedPaintDC`. In `src/common/dcbufcmn.cpp`, `wxSharedDCBufferManager` reuses a sufficiently large bitmap across windows. For every translucent rectangle, `SurfaceImpl::AlphaRectangle` constructs a new `wxGCDC`. In `src/msw/graphics.cpp`, `wxGDIPlusRenderer::CreateContext(const wxMemoryDC&)` initializes every alpha byte of the selected 32-bit bitmap when it lacks an alpha channel, then resets the alpha flag. The next rectangle repeats the scan. The editor's dirty rectangle does not bound it.
+
+### First paint in a new process
+
+Two baseline Skia Ass warm-ups without a dictionary failed the window-size check before any measured input. The captured bounds were still 1250 × 875 when the probe expected 1500 × 1000. In the Type and Down traces, the initial `set_text` requests waited 46.19 and 46.11 ms, then spent 1,301.44 and 1,325.51 ms in native paint. Both recorded 22 wrapped lines and 90,450 dirty pixels. Separate warm-ups reached the requested size. Keep the two failed traces separate from the warmed pairs. They do not contain the inner timings below.
+
+In wxWidgets 3.3.1, `SurfaceImpl::AlphaRectangle` creates a `wxGCDC` to draw a rounded rectangle. Even though this operation only needs a pen and brush, `wxGCDCImpl::SetGraphicsContext` applies the default font. On Windows this reaches `wxGDIPlusFontData::Init` and the GDI+ font constructor that takes a family name.
+
+To distinguish the first family lookup from font creation, time `GdipCreateFontFamilyFromName` and `GdipCreateFont` separately in private copies of the Windows SDK inline wrappers used to build wxCore. Record the first call and the sum per STC paint. Before the first input, match `phase=first_paint_complete source=set_text` to the enclosed `ScintillaWX::DoPaint` by timestamp. In seven fresh Ass processes, native paint took 343.59–802.46 ms. The first family lookup alone took 337.48–794.78 ms and accounted for at least 96.68% of each paint. The runs covered both grids and all three dictionary states. The Short control made no such calls and painted in 2.21 ms. Across the following eight inputs per Ass process, **all** family lookups combined took at most 0.072 ms per input.
+
+A diagnostic switch skipped just the default font assignment inside `AlphaRectangle`. Both conditions used identical instrumented DLLs and a fresh process per launch. Fix the window at its initial 1250 × 875 size and run Skia Ass Type with `en_US` in AB, BA, BA, AB order. The first paint had 252 text runs, 14 translucent rectangles, 12 swatches and 12 spelling draws in every run. The table shows the duration of that initial editor paint in ms. The median of the four launches, averaging the middle two values, fell from 864.26 to 7.61 ms.
+
+| Pair | Normal | First family lookup inside normal paint | Skip rectangle font setup |
+|---|---:|---:|---:|
+| 1 | 922.40 | 915.27 | 8.13 |
+| 2 | 998.63 | 992.12 | 7.10 |
+| 3 | 806.12 | 799.51 | 6.52 |
+| 4 | 366.23 | 357.93 | 9.48 |
+
+All 36 grid and 32 post-key editor RGB comparisons matched. Two of four initial editor screenshots differed in a 1 × 24 px strip at the caret. The same two states occurred among the four normal launches. Two additional pairs captured the 1185 × 75 client area from the paint buffer before `DoPaint` returned. All four first frames matched exactly and none was abandoned. These capture runs are excluded from the timings.
+
+This isolates a first-use cost in the tested process. Skipping the assignment can defer that cost to a later user of GDI+ fonts. The measurements do not establish a gain for total startup or warmed typing. No modified dependency or font switch ships with the application.
+
+### Scintilla line buffering
+
+The first drawing experiment (`742BA750`) added `SetBufferedDraw(true)` to the Windows GDI editor in the E5 baseline (`0D756107`). Scintilla draws each visible line into a bitmap of the editor width and line height, then copies it into wxSTC's buffer. The grid keeps its existing buffering. Separate instrumented runs counted pixels visited in the GDI+ alpha initialization loop, text runs and indicators.
+
+| Ass Type, `en_US` | Backing bitmap per translucent rectangle | Median pixels initialized per input | Median time initializing alpha (ms) |
+|---|---|---:|---:|
+| wx grid | 1478 × 708 → 1435 × 24 | 15,696,360 → 516,600 | 3.574 → 0.131 |
+| Skia grid | 1435 × 75 → 1435 × 24 | 1,614,375 → 516,600 | 0.386 → 0.165 |
+
+Each cell compares one 60-key diagnostic run per build. Both drew a median 280 text runs and 15 translucent rectangles, including 13 swatches. The candidate added five copies per dense input, including the margin. The Short fixture had no translucent rectangles and gained two copies, making it an important regression control.
+
+A separate inactive desktop comparison captured the editor client pixels after each input. All 146 RGB comparisons matched across builds. They covered 12 wx Ass keystrokes, 36 wx Ass line changes including four scrolling steps, 38 Skia Ass keystrokes at width 1050 and 60 Skia Short keystrokes at width 900. Both narrower cases crossed a wrap boundary.
+
+**Discard line buffering.** With the original wxWidgets DLLs, 192 warmed runs produced 11,520 complete windows. All had the expected backend, dictionary readiness and STC technology. The editor finished last in every window. Four of the 36 groups passed the improvement screen. Two controls were slower in all four pairs, with a pooled loss beyond the baseline range. The table includes these six results and the three other dense typing cases with a working dictionary. The range is the largest minus the smallest baseline run P95.
+
+| Grid, text, action | Dictionary | Pooled P95 in ms | Wins | Baseline range in ms |
+|---|---|---:|---:|---:|
+| wx Ass Type | en_US | 18.82 → 14.04 | 4/4 | 0.18 |
+| wx Ass Type | probe | 21.91 → 17.08 | 4/4 | 17.03 |
+| wx Ass Down stationary | absent | 18.38 → 14.06 | 4/4 | 2.67 |
+| wx Ass Down stationary | probe | 20.39 → 17.51 | 4/4 | 1.83 |
+| wx Ass Down scrolling | probe | 32.82 → 28.26 | 4/4 | 4.29 |
+| Skia Ass Type | en_US | 12.34 → 12.42 | 3/4 | 3.53 |
+| Skia Ass Type | probe | 14.10 → 12.72 | 1/4 | 6.51 |
+| Skia Ass Type | absent | 10.15 → 12.51 | 0/4 | 1.40 |
+| Skia Short Down scrolling | en_US | 4.36 → 6.07 | 0/4 | 0.99 |
+
+### Isolating the wx grid bitmap
+
+The next candidate supplied a reusable bitmap to the Windows wx grid's `wxBufferedPaintDC`. It left Scintilla's buffering alone. With instrumented DLLs, wx Ass Type with `en_US` initialized a median 1,638,000 pixels per key in 0.354 ms, down from 15,696,360 in 3.574 ms. Text, indicator and copy counts stayed the same. Skia still initialized 1,614,375 pixels.
+
+**Discard the private bitmap.** The six-case screen (`0D756107` → `3E2A5434`, original DLLs) captured 2,880 complete inputs in 48 runs. No group cleared the improvement threshold. One short-text control crossed the regression threshold.
+
+| Grid, text, action | Dictionary | Pooled P50/P95 in ms | Wins | Baseline P95 range in ms |
+|---|---|---:|---:|---:|
+| wx Ass Type | en_US | 13.78/18.18 → 10.66/15.39 | 4/4 | 2.84 |
+| wx Ass Type | probe | 14.52/30.55 → 11.81/32.00 | 2/4 | 25.19 |
+| wx Short Type | en_US | 3.70/5.94 → 4.16/17.00 | 1/4 | 2.93 |
+| wx Ass Down stationary | en_US | 16.71/21.28 → 14.98/50.71 | 2/4 | 7.80 |
+| wx Ass Down scrolling | en_US | 25.93/35.46 → 24.71/39.79 | 2/4 | 9.32 |
+| Skia Ass Type | absent | 7.38/10.19 → 7.39/10.22 | 2/4 | 4.82 |
+| Skia Short Down stationary | en_US | 2.78/4.18 → 2.75/6.96 | 2/4 | 1.04 |
+| Skia Short Down scrolling | en_US | 3.65/5.48 → 3.51/5.44 | 2/4 | 3.26 |
+
+The third wx Short Type pair went from 7.70 to 31.64 ms at P95. On the candidate's slowest key (54.13 ms), 15.49 ms elapsed through the handler, 10.00 ms before grid paint and 18.30 ms after it. Grid and editor paint accounted for only 2.7 and 7.6 ms.
+
+Both backends passed all 19 `Pixels` actions on the candidate. In a separate comparison, five scenarios matched across builds in 126 editor and 126 grid captures. **The sixth scenario failed.** At width 900 with wx Short Type, all 60 grid captures matched a full repaint of unchanged content. The trace had no change handlers, the saved text lacked the typed prefix and the candidate exited with Windows heap corruption status `0xC0000374`. Equal partial and full paints alone cannot establish correct input. Windows retained the error report without a dump. Two CDB runs per build and one additional run without CDB per build did not reproduce that exception. In the two CDB pairs all 120 editor and 120 grid captures matched across builds, including the wrap transition. The latter candidate run failed on key 58 when the entire full-paint capture retained the unreadable-pixel sentinel during device-change notifications. The heap error and missing input remain unexplained.
+
+### Why indicator updates stall on navigation
+
+In the private bitmap trial, the 33rd and 34th keys of the last wx Ass Down run took 138.31 and 140.61 ms. The second spent 28.26 ms in spelling writes and 28.24 ms in color swatch writes. Both operations run inside [ApplyStyles](../src/subs_edit_ctrl_stc.cpp) before the line switch returns. A separate investigation on the E5 baseline isolated work common to both.
+
+In wxWidgets 3.3.1, Scintilla's `Editor::NotifyModified` calls `InvalidateRange` on indicator changes outside a paint. `Window::InvalidateRectangle` in `src/stc/PlatWX.cpp` calls `Refresh(false, &r)`. On Windows, `wxWindowMSW::Refresh` calls `RedrawWindow` with `RDW_INVALIDATE | RDW_ALLCHILDREN`. During typing, deferred styling runs inside Scintilla paint and skips this invalidation path.
+
+To measure this, time `SCI_INDICATORCLEARRANGE` and `SCI_INDICATORFILLRANGE` in a private wxSTC build. Record nested client-size queries, refresh times and rectangles in memory, then write the counters on shutdown. Match the UI-thread samples to each refresh by monotonic timestamp. For each dense Down key, the spelling and swatch rectangles were all the same 1435 × 75 client area. The counts below exclude unrelated invalidations.
+
+| Input | Keys | Spelling refreshes per key | Swatch refreshes per key |
+|---|---:|---:|---:|
+| wx and Skia Ass Down, en_US | 240 | 65 | 65 |
+| Skia Ass Down, probe | 60 | 129 | 65 |
+| Skia Ass Down, absent | 60 | 0 | 65 |
+| Skia Short Down, en_US | 60 | 4 | 0 |
+| Skia Ass Type, en_US | 60 | 0 | 0 |
+
+On key 6 of the second Skia Ass Down run with `en_US`, both controls took 43.58 ms. Of 13.49 ms spent writing spelling indicators, 13.17 ms was inside refreshes and 0.035 ms in client-size queries. All 25 samples taken inside those refreshes showed `WrResource` with the last call matching `NtUserRedrawWindow` on this Windows build. Swatches spent 2.62 of 2.85 ms inside refreshes, with four of five samples showing the same wait. This localizes a long delay to the redraw requests on a separate baseline run. It cannot identify the lock owner or reconstruct the earlier 140.61 ms input.
+
+### Coalescing identical invalidations
+
+The next single-change trial (`7AD840BA`) forwarded the first non-erasing rectangle immediately during Windows `SetTextTo` styling. It skipped repeated requests for that same rectangle until another message arrived or styling ended. A separate wxCore build counted actual `RedrawWindow` calls from `wxWindowMSW::Refresh` on the editor window. Match each call to its enclosing wxSTC refresh, then match that refresh to its indicator command and input. The table covers 60 inputs per case and build. Times include both spelling and swatch updates.
+
+| Input | Calls from indicators | All editor refresh calls | P95 of both indicator updates in ms |
+|---|---:|---:|---:|
+| Skia Ass Down, en_US | 130 → 0 | 134 → 4 | 0.513 → 0.114 |
+| wx Ass Down, probe | 194 → 0 | 198 → 4 | 0.623 → 0.144 |
+| Skia Short Down, en_US | 4 → 1 | 7 → 4 | 0.043 → 0.020 |
+| Skia Ass Type, en_US | 0 → 0 | 3 → 3 | 0.092 → 0.084 |
+
+On every dense line change the preceding syntax style write had already invalidated the same full editor rectangle. On Short it had issued no such invalidation, so the first spelling request was still necessary. The sequence of indicator commands, requested rectangles, text lengths, line wraps, visible lines and invalidated pixel counts matched on both builds.
+
+**Discard invalidation coalescing.** With the original DLLs, 48 warmed runs yielded 2,880 line changes. Each had one matching handler, grid frame and editor paint, with the requested backend, dictionary state and default editor technology. The editor finished last throughout. None of the 12 groups met the improvement criteria. Skia Short scrolling crossed the regression threshold. The table gives pooled P95 in ms, pair wins and the range of the four baseline P95s.
+
+| Down input | Dictionary | Stationary | Wins | Range | Scrolling | Wins | Range |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Skia Ass | en_US | 10.54 → 10.82 | 1/4 | 10.85 | 13.99 → 15.39 | 1/4 | 5.40 |
+| Skia Ass | probe | 8.97 → 8.25 | 4/4 | 1.27 | 11.99 → 11.84 | 2/4 | 1.03 |
+| Skia Ass | absent | 13.91 → 10.50 | 3/4 | 6.24 | 16.31 → 14.28 | 2/4 | 6.57 |
+| Skia Short | en_US | 4.97 → 10.42 | 1/4 | 9.05 | 6.10 → 10.14 | 1/4 | 1.42 |
+| wx Ass | en_US | 20.85 → 19.55 | 3/4 | 7.22 | 31.37 → 32.32 | 2/4 | 5.25 |
+| wx Ass | probe | 20.94 → 18.79 | 2/4 | 3.23 | 30.73 → 29.46 | 2/4 | 11.19 |
+
+For dense navigation with either working dictionary and either grid, combined spelling and swatch writes exceeded 1 ms on 27 of 960 baseline inputs and zero of 960 candidate inputs. To see why this reduction was insufficient, take the seven stationary Skia Ass inputs with `en_US` at or above each build's P95. Median writes fell from 4.01 to 0.05 ms. Median wait outside the grid rose from 1.59 to 3.69 ms and editor paint rose from 4.80 to 5.13 ms. These are independently ranked tails. They do not show that a wait moved from one phase to another.
+
 ### Verification and limits
 
-Run `python -B -m unittest discover -s tests/smoke -p test_grid_probe.py` for the 14 synthetic pairing checks. They cover stale requests, paints crossing handler boundaries, missing events, bursts and legacy traces. Replaying all 192 measurement traces produced identical per-window and grouped results.
+Run `python -B -m unittest discover -s tests/smoke -p test_grid_probe.py` for the 16 synthetic pairing checks. They cover stale requests, paints crossing handler boundaries, missing events, bursts, legacy traces, grid paints crossing the last handler and missing, stale or ambiguous renderer events.
 
-The final RelWithDebInfo build (`Aegisub.exe` SHA-256 prefix `0D756107`) passed `subs_edit_stc_smoke` and the isolated desktop checks for Type, Down, MultiEdit, menus, color and the plain editor. Of 3,145 tests run by `test-aegisub`, 3,108 passed and 37 skipped. Two skips depended on Windows and the Skia build. The others needed xy-VSFilter (17), LsmasNative (13), AviSynth (4) or libplacebo (1). The changed lines had no clang-format replacements or clang-tidy diagnostics.
+We replayed 682 distinct traces through the summarizer from `fb4687e7a` and the updated version with `--samples`. All previous sample and group fields matched across 38,041 windows. In 37,747 windows the two outer gaps were nonnegative and summed to `wait_other_ms`. In 21,038 windows a nested Skia record gave a delay within the host duration. Only 28 of these delays exceeded 1 ms, with a maximum of 73.81 ms in a discarded line-buffering run. The replay includes separate diagnostic and control runs, so these counts verify the parser and cannot estimate the frequency of stalls in ordinary use.
+
+The first E5 build (`0D756107`) and the restored RelWithDebInfo build (`BCB45295`) used the original wxWidgets DLLs. Both passed `subs_edit_stc_smoke` and the isolated desktop checks for Type, Down, MultiEdit, menus, color and the plain editor. For each build, `test-aegisub` ran 3,145 tests with 3,108 passes and 37 skips. Two skips depended on Windows and the Skia build. The others needed xy-VSFilter (17), LsmasNative (13), AviSynth (4) or libplacebo (1). The original E5 C++ changes had no changed-line clang-format replacements or clang-tidy diagnostics.
+
+After reverting the trials, 186 pairs of editor captures and 186 pairs of grid captures matched between the two builds. They covered both grids, narrow windows, wrapping and scrolling. Another 18 editor surface pairs matched across ordinary painting, dragging, shrinking, growing, scrolling and band invalidation with wx/GDI, Skia/GDI and wx/DirectWrite.
 
 The native smoke suite captures text, byte styles, indicator masks and swatch values on the first paint following a splice. It checks both ends of a line, replacement, clearing, combining marks, emoji, dictionary changes, deferred styling, Lua, double-click selection, nested freeze and wrapping. The logic suite also checks template mode and lookup counts.
 
-The first MultiEdit run timed out saving after undo. The trace recorded Windows sharing violation 32. An isolated file test reproduced the open handle when PowerShell stopped enumerating `File.ReadLines` after three rows. The probe now closes the reader before the next save. Three runs on A and a final check with Skia Ass and en_US verified the two selected rows and unchanged neighbor after the burst, one undo and redo. Three changes shared one editor paint in each burst.
+The first MultiEdit run timed out saving after undo. The trace recorded Windows sharing violation 32. An isolated file test reproduced the open handle when PowerShell stopped enumerating `File.ReadLines` after three rows. The probe now closes the reader before the next save. Three runs on A, a Skia Ass check on the first E5 build and two restored-build runs verified the two selected rows and unchanged neighbor after the burst, one undo and redo. Three changes shared one editor paint in each burst.
+
+Both restored MultiEdit runs drew 29 text rows for a two-row edit. [SetSelectedRows](../src/subs_edit_box.cpp) supplies a single row only for a selection of one. With multiple rows, [OnSubtitlesCommit](../src/base_grid.cpp) invalidates the text-dependent column rectangles. In the wx Ass run with `en_US`, the burst took 126.00 ms, including 108.20 ms in the grid host and 10.38 ms in the editor. The Skia run used `probe`. These are correctness observations with different dictionaries and do not support a backend comparison.
 
 The inactive desktop probe checked the spelling correction from `orbyt` to `orbit` with en_US and the synonym `trajectory` for `orbit` using a small test thesaurus. A combined popup script could not reliably move to the next word after closing a menu, so each menu was checked in a separate host. A swatch click opened Select Color, which was cancelled. The plain editor passed the resize paint policy and its grid matched a full repaint.
 
