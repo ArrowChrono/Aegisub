@@ -88,6 +88,13 @@ namespace agi {
 		/// own tokens and convert the body of drawings to DRAWING tokens
 		void SplitWords(std::string const& str, std::vector<DialogueToken> &tokens);
 
-		std::vector<DialogueToken> SyntaxHighlight(std::string const& text, std::vector<DialogueToken> const& tokens, SpellChecker *spellchecker);
+		/// Optional totals for a styling pass. No words leave the highlighter.
+		struct SpellCheckMetrics {
+			int calls = 0;
+			double duration_ms = 0;
+		};
+
+		std::vector<DialogueToken> SyntaxHighlight(std::string const& text, std::vector<DialogueToken> const& tokens,
+												   SpellChecker *spellchecker, SpellCheckMetrics *lookups = nullptr);
 	}
 }

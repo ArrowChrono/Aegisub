@@ -147,8 +147,14 @@ function Invoke-GridPixels {
     }
 }
 
+function Get-GridDialogueLines($path, $count) {
+    # Select-Object can abandon a lazy ReadLines enumerator with the file still
+    # open. Get-Content closes its reader before the next save replaces the ASS.
+    Get-Content -LiteralPath $path -Encoding utf8 | Where-Object { $_.StartsWith('Dialogue:') } | Select-Object -First $count
+}
+
 function Test-MultiEdit {
-    $inputLines = [IO.File]::ReadLines((Join-Path $outputPath 'input.ass')) | Where-Object { $_.StartsWith('Dialogue:') } | Select-Object -First 3
+    $inputLines = Get-GridDialogueLines (Join-Path $outputPath 'input.ass') 3
     $texts = @($inputLines | ForEach-Object { $_.Split(',', 10)[9] })
     Measure-GridAction 'ctrl-click' { $session.Click($grid, ($contentWidth / 2), (2.5 * $lineHeight), 8) } @{ expected_row = 1; expected_selection = 2 }
     $session.Click($editor, 3, 8, 0)
@@ -163,7 +169,7 @@ function Test-MultiEdit {
         }
         $session.MenuCommand('Save Subtitles')
         $session.WaitForPaint($grid, $editor, 50)
-        $lines = [IO.File]::ReadLines($fixturePath) | Where-Object { $_.StartsWith('Dialogue:') } | Select-Object -First 3
+        $lines = Get-GridDialogueLines $fixturePath 3
         foreach ($row in 0..2) {
             $expected = if ($row -eq 2 -or $action -eq 'undo') { $texts[$row] } else { 'abc' + $texts[1] }
             if ($lines[$row].Split(',', 10)[9] -cne $expected) { throw "Unexpected saved row $row after $action." }
@@ -288,10 +294,10 @@ function Invoke-GridScenario {
         # went through Scintilla/audio timing and reached the subtitle model.
         $session.MenuCommand('Save Subtitles')
         $session.WaitForPaint($grid, $editor, 50)
-        $first = [IO.File]::ReadLines($fixturePath) | Where-Object { $_.StartsWith('Dialogue:') } | Select-Object -First 1
+        $first = Get-GridDialogueLines $fixturePath 1
         $fields = $first.Split(',', 10)
         if ($Scenario -eq 'Type') {
-            $original = [IO.File]::ReadLines((Join-Path $outputPath 'input.ass')) | Where-Object { $_.StartsWith('Dialogue:') } | Select-Object -First 1
+            $original = Get-GridDialogueLines (Join-Path $outputPath 'input.ass') 1
             if ($fields[9] -cne ($typed + $original.Split(',', 10)[9])) { $result.verification_error = 'Typed characters did not reach the saved subtitle intact.' }
         }
         if ($Scenario -eq 'TimeDrag') {

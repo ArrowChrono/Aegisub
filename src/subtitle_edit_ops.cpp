@@ -342,7 +342,7 @@ DialogueAnalysis AnalyzeDialogue(std::string text, bool template_line) {
 void DialogueAnalysis::PrepareStyles(DialogueStyleOptions options) {
 	if (options.syntax) {
 		auto const& input = options.checker ? Words() : tokens;
-		styles = BuildStylePlan(text.size(), agi::ass::SyntaxHighlight(text, input, options.checker));
+		styles = BuildStylePlan(text.size(), agi::ass::SyntaxHighlight(text, input, options.checker, options.lookups));
 	}
 	else styles = {};
 	if (options.markers) markers = ScanCharacterMarkers(text);

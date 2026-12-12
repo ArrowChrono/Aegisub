@@ -84,6 +84,20 @@ TEST(lagi_syntax, counting_a_live_edit_defers_spelling_until_styling) {
 	EXPECT_EQ(2, checker.checks);
 }
 
+TEST(lagi_syntax, edit_analysis_reports_only_requested_dictionary_work) {
+	MockSpellChecker checker;
+	auto line = aegisub::subtitle_edit_ops::AnalyzeDialogue("incorrect correct incorrect");
+	SpellCheckMetrics lookups;
+	line.PrepareStyles({.syntax = false, .checker = &checker, .lookups = &lookups});
+	EXPECT_EQ(0, lookups.calls);
+	EXPECT_FALSE(line.words.has_value());
+	line.PrepareStyles({.checker = &checker, .lookups = &lookups});
+	EXPECT_EQ(checker.checks, lookups.calls);
+	EXPECT_EQ((std::vector<std::pair<int, int>>{{0, 9}, {18, 9}}), line.styles.spelling);
+	line.PrepareStyles({});
+	EXPECT_TRUE(line.styles.spelling.empty());
+}
+
 TEST(lagi_syntax, edit_analysis_counts_only_compatible_dialogue_tokens) {
 	using aegisub::subtitle_edit_ops::AnalyzeDialogue;
 	auto dialogue = AnalyzeDialogue(R"(a\hb!\Nxyz{\p1}m 1 2)");

@@ -1283,13 +1283,22 @@ void SubsEditBox::OnMouse(wxMouseEvent &event) {
 #ifdef WITH_WXSTC
 void SubsEditBox::OnChangeStc(wxStyledTextEvent &event) {
 	perf_trace::VideoUiDurationScope trace("subs_edit_box.change");
-	if (!row_borrows_ready || !line) return;
+	if (!row_borrows_ready || line == nullptr) {
+		trace.Cancel();
+		return;
+	}
 	auto const buffer = edit_ctrl_stc->GetTextRaw();
 	std::string const text(buffer.data(), buffer.length());
-	if (text == line->Text.get()) return;
+	if (text == line->Text.get()) {
+		trace.Cancel();
+		return;
+	}
 	if (event.GetModificationType() & wxSTC_STARTACTION)
 		command_session.ResetCommitId();
 	CommitText(text);
+#ifdef __WXMSW__
+	edit_ctrl_stc->TraceCommittedChange();
+#endif
 }
 #endif
 
@@ -1325,7 +1334,11 @@ void SubsEditBox::SetSelectedRows(T AssDialogueBase::*field, wxString const& val
 }
 
 void SubsEditBox::CommitText(std::string const& text) {
-	SetSelectedRows(&AssDialogue::Text, boost::flyweight<std::string>(text), _("modify text"), AssFile::COMMIT_DIAG_TEXT, true);
+	{
+		perf_trace::VideoUiDurationScope trace("subs_edit_box.change.commit");
+		SetSelectedRows(&AssDialogue::Text, boost::flyweight<std::string>(text), _("modify text"), AssFile::COMMIT_DIAG_TEXT, true);
+	}
+	perf_trace::VideoUiDurationScope trace("subs_edit_box.change.count");
 	UpdateCharacterCount(line->Text);
 }
 

@@ -22,6 +22,9 @@ STC = 'subtitle/editbox/stc_paint_timing'
 SYNC = {'down': 'grid_select.key.total', 'click': 'grid_select.mouse.total',
         'char': 'subs_edit_box.change', 'type-burst': 'subs_edit_box.change', 'rapid': 'grid_select.key.total'}
 EDITOR_ACTIONS = set(SYNC)
+STYLE = 'grid_select.editbox.stc.style.'
+EDITOR_METRICS = ('input_to_handler_ms', 'commit_ms', 'count_ms', 'sync_to_paint_ms', 'wait_grid_ms',
+                  'wait_other_ms', 'dirty_pixels', 'wrap_lines', 'lookup_calls', 'merged_updates')
 SKIA_TIMINGS = ('text_layout_ms', 'text_raster_ms', 'geometry_raster_ms', 'present_ms')
 
 
@@ -74,7 +77,61 @@ def read_trace(directory):
     return events
 
 
-def pair(step, events, reference, requested):
+def scope_start_ns(event):
+    return event['t_monotonic_ns'] - round(event['payload']['duration_ms'] * 1e6)
+
+
+def editor_frames(step, events, phases, sync, timed):
+    """Prefer WM_PAINT boundaries. The enclosing duration also includes logging."""
+    if not sync:
+        return []
+    cutoff = sync[0]['t_monotonic_ns']
+    scopes = phases.get('subs_edit_stc.paint', [])
+    records = [(e['t_monotonic_ns'], fields(e)) for e in events if e['name'] == STC]
+    if not timed and not any('start_ns' in data for _, data in records):
+        # Older traces lack request provenance. Keep their original endpoints.
+        frames = []
+        for scope in scopes:
+            end = scope['t_monotonic_ns']
+            begin = scope_start_ns(scope)
+            if begin < cutoff:
+                continue
+            data = next((d for t, d in records if begin <= t <= end), {})
+            if data.get('phase') == 'paint':
+                # Old typing traces wrote a placeholder zero without a request.
+                data.pop('paint_queue_wait_ms', None)
+            frames.append(dict(complete_ns=end, duration_ms=scope['payload']['duration_ms'], timing=data))
+            cutoff = end
+        return frames
+
+    source = 'change' if step['action'] in ('char', 'type-burst') else 'set_text'
+    frames = []
+    for _, data in records:
+        if 'start_ns' not in data or 'end_ns' not in data:
+            continue
+        begin, end = int(data['start_ns']), int(data['end_ns'])
+        if not cutoff <= begin <= end < step['end_ns']:
+            continue
+        if int(data['updates']):
+            if data['source'] != source or 'requested_ns' not in data:
+                continue
+            request = int(data['requested_ns'])
+            if not step['start_ns'] <= request <= begin:
+                continue
+            if not any(scope_start_ns(e) <= request <= e['t_monotonic_ns'] <= begin for e in sync):
+                continue
+        elif not frames or data['update_id'] != frames[-1]['timing']['update_id']:
+            # A caret repaint alone cannot supply a missing first paint.
+            continue
+        nested = {p[len(STYLE):]: [e['payload']['duration_ms'] for e in rows
+                                  if begin <= e['t_monotonic_ns'] <= end]
+                  for p, rows in phases.items() if p.startswith(STYLE)}
+        frames.append(dict(complete_ns=end, duration_ms=(end - begin) / 1e6, timing=data,
+                           style_ms={k: v for k, v in nested.items() if v}))
+    return frames
+
+
+def pair(step, events, reference, requested, timed=False):
     start = step['start_ns']
     action = step['action']
     inputs = step.get('inputs', 1)
@@ -82,12 +139,14 @@ def pair(step, events, reference, requested):
     for e in events:
         if e['name'] == 'video_ui_duration':
             phases[e['payload']['phase']].append(e)
-    sync = phases.get(SYNC.get(action), [])
+    sync = [e for e in phases.get(SYNC.get(action), []) if scope_start_ns(e) >= start]
     # Use the actual completion timestamps. A WM_PAINT unrelated to this key
     # (e.g. a blinking caret before the synchronous handler) is not its frame.
     cutoff = sync[0]['t_monotonic_ns'] if sync else start
-    grids = [e for e in events if e['name'] == HOST and e['t_monotonic_ns'] >= cutoff]
-    editors = [e for e in phases.get('subs_edit_stc.paint', []) if e['t_monotonic_ns'] >= cutoff]
+    grids = [e for e in events if e['name'] == HOST]
+    if action in SYNC:
+        grids = [e for e in grids if sync and e['t_monotonic_ns'] - round(e['frame']['host_ms'] * 1e6) >= cutoff]
+    editors = editor_frames(step, events, phases, sync, timed) if action in EDITOR_ACTIONS else []
     first = grids[0]['frame'] if grids else {}
     requested = requested.lower()
     group = action
@@ -109,23 +168,55 @@ def pair(step, events, reference, requested):
     if sync:
         metrics['sync_ms'] = sync[0]['payload']['duration_ms']
         metrics['input_to_sync_ms'] = (cutoff - start) / 1e6
+        metrics['input_to_handler_ms'] = metrics['input_to_sync_ms'] - metrics['sync_ms']
+        for name in ('commit', 'count'):
+            records = phases.get('subs_edit_box.change.' + name, [])
+            if name == 'count' and action in ('down', 'click', 'rapid'):
+                records = phases.get('grid_select.editbox.text.count', [])
+            if records:
+                metrics[name + '_ms'] = sum(e['payload']['duration_ms'] for e in records)
+        lookups = phases.get(STYLE + 'lookup', [])
+        if lookups:
+            metrics['lookup_calls'] = sum(e['payload']['detail_a'] for e in lookups)
     if action == 'time-drag':
         metrics['message_roundtrip_ms'] = (step['return_ns'] - start) / 1e6
     if grids:
         metrics['input_to_grid_ms'] = (grids[0]['t_monotonic_ns'] - start) / 1e6
-    if editors and action in EDITOR_ACTIONS:
-        end = editors[0]['t_monotonic_ns']
+    if editors:
+        first_editor = editors[0]
+        sample['editor_paints'] = editors
+        end = first_editor['complete_ns']
         metrics['input_to_editor_ms'] = (end - start) / 1e6
-        metrics['editor_paint_ms'] = editors[0]['payload']['duration_ms']
-        # stc_paint_timing is emitted inside subs_edit_stc.paint. It is the
-        # same paint, not a second frame. Older builds omit it for typing.
-        natural = next((fields(e) for e in events if e['name'] == STC and cutoff <= e['t_monotonic_ns'] <= end), None)
+        metrics['editor_paint_ms'] = first_editor['duration_ms']
+        natural = first_editor['timing']
         if natural:
             sample['editor'] = natural
             metrics['stc_native_paint_ms'] = float(natural['paint_ms'])
             metrics['text_bytes'] = int(natural['text_bytes'])
+        if 'start_ns' in natural:
+            begin = int(natural['start_ns'])
+            last_sync = max(e['t_monotonic_ns'] for e in sync if e['t_monotonic_ns'] <= begin)
+            metrics['sync_to_paint_ms'] = (begin - last_sync) / 1e6
+            metrics['paint_queue_wait_ms'] = (begin - int(natural['requested_ns'])) / 1e6
+            metrics['wait_grid_ms'] = sum(e['frame']['host_ms'] for e in grids
+                                          if last_sync <= e['t_monotonic_ns'] <= begin)
+            metrics['wait_other_ms'] = metrics['sync_to_paint_ms'] - metrics['wait_grid_ms']
+            sample['during_wait'] = [dict(end_ns=e['t_monotonic_ns'], phase=e['payload']['phase'],
+                                          duration_ms=e['payload']['duration_ms'])
+                                     for e in events if e['name'] == 'video_ui_duration'
+                                     and last_sync < e['t_monotonic_ns'] < begin]
+            metrics['merged_updates'] = sum(max(0, int(f['timing']['updates']) - 1) for f in editors)
+            for name in ('dirty_pixels', 'wrap_lines'):
+                if name in natural:
+                    metrics[name] = int(natural[name])
+            for name, durations in first_editor['style_ms'].items():
+                metrics['paint_' + name + '_ms'] = sum(durations)
+            # STYLENEEDED encloses analysis and writes. Subtract only its outer duration.
+            metrics['paint_outside_style_ms'] = metrics['editor_paint_ms'] - metrics.get('paint_needed_ms', 0)
         if grids:
-            metrics['input_to_both_ms'] = max(metrics['input_to_grid_ms'], metrics['input_to_editor_ms'])
+            grid_end = grids[0]['t_monotonic_ns']
+            sample['last_control'] = 'editor' if end > grid_end else 'grid' if grid_end > end else 'tie'
+            metrics['input_to_both_ms'] = (max(grid_end, end) - start) / 1e6
     if phases.get('grid_select.editbox'):
         metrics['editbox_ms'] = phases['grid_select.editbox'][0]['payload']['duration_ms']
     sample['phases'] = {p: [e['payload']['duration_ms'] for e in records] for p, records in phases.items()
@@ -174,6 +265,11 @@ def summarize_group(rows):
         keys += ['sync_ms', 'input_to_sync_ms']
     if action in EDITOR_ACTIONS:
         keys += ['input_to_editor_ms', 'input_to_both_ms', 'editor_paint_ms', 'editbox_ms']
+        summary['merged_updates'] = sum(s['metrics'].get('merged_updates', 0) for s in rows)
+        summary['last_control'] = dict(Counter(s['last_control'] for s in rows if 'last_control' in s))
+        summary['first_paint_technology'] = dict(Counter(s['editor']['technology'] for s in rows
+                                                       if 'technology' in s.get('editor', {})))
+        keys.extend(sorted({k for s in rows for k in s['metrics'] if k.startswith('paint_') or k in EDITOR_METRICS}))
     for name in ('message_roundtrip_ms', 'skia_pixels', 'skia_rectangles', 'wx_measures', 'stc_native_paint_ms',
                  'text_bytes', 'style_write_calls', 'spelling_indicator_calls', *SKIA_TIMINGS):
         if any(name in s['metrics'] for s in rows):
@@ -201,6 +297,7 @@ def summarize(directory, include_samples):
         raise ValueError(f'{directory}: missing or incomplete grid scenario; inspect result.json')
     events = read_trace(directory)
     times = [e['t_monotonic_ns'] for e in events]
+    timed = any('start_ns' in fields(e) for e in events if e['name'] == STC)
 
     def window(start, end):
         return events[bisect_left(times, start):bisect_left(times, end)]
@@ -215,7 +312,7 @@ def summarize(directory, include_samples):
         surface = step.get('surface')
         reference = window(surface['full_start_ns'], surface['full_end_ns']) if surface else []
         last = surface['full_end_ns'] if surface else end
-        sample = pair(step, window(start, end), reference, result['backend_requested'])
+        sample = pair(step, window(start, end), reference, result['backend_requested'], timed)
         groups[sample['group']].append(sample)
         samples.append(sample)
     if not any(e['name'] == HOST for e in events):

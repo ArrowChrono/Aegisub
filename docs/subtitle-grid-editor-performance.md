@@ -29,7 +29,9 @@ The probe launches a private GUI test host on an inactive desktop with a disposa
 
 Use `-VerifyGridSurface` separately from timing runs. The probe copies the existing window surface before requesting a full repaint. The summary checks the actual backend of both paints. Run `Resize` without a grid scenario to exercise the original resize probe, including `-PlainTextEditor`.
 
-The summary pairs events in non-overlapping action windows using the Windows monotonic clock. It excludes paints before the first matching synchronous handler completes. `input_to_both_ms` takes the later first paint within each input window, then computes nearest-rank percentiles. A missing paint has no latency sample. The JSON keeps missing, extra, coalesced and fallback counts, plus individual frames with `--samples`. A burst contributes a single latency observation. Inspect these counts even when the script succeeds. A legacy trace can lack work counters or editor timing fields.
+The summary pairs events in non-overlapping input windows on the Windows monotonic clock. For navigation and typing it requires a synchronous handler in that window. The first grid and editor paints must start after the handler finishes. With native timing enabled, the editor request must also fall inside a handler for that action. `input_to_both_ms` takes the later of their completion times for each window. Percentiles use nearest rank over those individual values. A missing endpoint leaves the latency absent. A burst contributes a single observation. Inspect missing, extra, coalesced and fallback counts even when the probe succeeds. Add `--samples` to keep the matched frames and their work counters.
+
+E5 traces identify an STC text update by `update_id`. The first paint records its latest request time, how many updates it absorbed, and whether the request followed a committed change or `SetTextTo`. An unrelated caret paint has no request time. `sync_to_paint_ms` starts at the last completed handler before that paint. `paint_queue_wait_ms` starts at the request, which can be earlier during navigation. `wait_other_ms` subtracts completed grid host work from the former interval. It can include logging, Windows dispatch and uninstrumented UI work. `paint_outside_style_ms` subtracts only the enclosing `STYLENEEDED` duration from native paint time. The word split and aggregate lookup timings are inside analysis. Spelling writes are separate. Adding all the nested durations would double count work. The native return timestamp precedes log delivery. Legacy traces use the enclosing paint scope when native boundaries are unavailable, so they cannot establish request provenance or queue time.
 
 ## Paired run on 2026-12-12
 
@@ -173,3 +175,82 @@ Keep analysis on the UI thread. Moving it to a worker would require isolated ICU
 - A separate desktop check switched identical `$alpha $alpha` text between a dialogue and a template comment. The template changed 1,299 editor pixels. Returning to dialogue left only a 1 × 24 px strip at the caret. Clicking the red swatch opened the color picker, which was then cancelled. Re-exposing two bands after scrolling matched a full grid repaint. Desktop resize checks also matched a full repaint with short and dense text and the plain text editor.
 - The Windows STC smoke test covered UTF-8 byte styles and caret positions, unrelated indicators, switching two working dictionaries and disabling spelling, late styling, word selection, Lua mode, nested freeze, wrapping and scrolling. It passed a UTF-8 payload through the paste handler and immediately switched lines after typing. It did not change the system clipboard. Physical IME composition, other platforms and interactive display flicker were not verified.
 - `test-aegisub` ran 3,141 tests in RelWithDebInfo with 3,118 passes and 23 configuration-dependent skips. A prior concurrent run exceeded the 8 ms wall-time budget in `perspective_apply_plan.costed_preview_stays_inside_mouse_move_budget` at 22.33 ms per solve. Three isolated repeats and the idle full run passed without changes to that test. The exact reason for the outlier is unknown. A separate build of `Aegisub` with all four Skia options disabled succeeded. That check covers compilation and linking only.
+
+## E5 editor tail latency
+
+**Keep the diagnostics and discard the indicator experiment.** In the original problem case, Skia Ass typing with the small dictionary, the experiment reduced median spelling writes from 130 to one per key. Time to both controls at P95 rose from 12.72 to 15.04 ms. All four pairs were slower. Slow samples clustered again with a full dictionary, but their cause remains open.
+
+### Controls and repeatability
+
+The starting revision was `fb9c50b9c`. The original executable was `CC7B6ACC`, the same revision with detailed tracing was A (`CEBE3723`), and B (`4C8A5F1D`) added only a Windows spelling indicator experiment to A. These are SHA-256 prefixes. Each executable ran from a separate directory with its matching DLLs. The host ran Windows 11 Pro build 26300, MSVC RelWithDebInfo, 120 DPI, default STC technology, the fonts above and a 1500 × 1000 window. The editor client was 1456 × 75 for Short and 1435 × 75 for Ass. The latter had a vertical scrollbar. The two 2,000-row fixtures had SHA-256 prefixes `1271D51E52` and `16537BF1F6` respectively.
+
+Use `-Dictionary absent` with no matching files, the four-line `probe.dic` above, and LibreOffice's `en_US` Hunspell dictionary (49,568 declared entries, `.dic` prefix `F0B1A234BD17`, `.aff` prefix `E746C882DD6F`). Verify the requested renderer against the actual host frames and check `first_paint_technology` and `first_paint_spell_ready`. No keystroke text or individual words are written by the STC timing code.
+
+To measure the cost of tracing, compare the original with A on Skia Ass Type and `probe`. Use the same enclosing `subs_edit_stc.paint` completion in both versions, including the cost of delivering the timing log. Four pairs in original/A, A/original, A/original, original/A order gave pooled P50/P95 of 10.71/15.63 and 10.90/15.42 ms over 240 inputs each. The 0.20 ms median increase includes all added instrumentation. A's four P95s at this endpoint ranged from 13.41 to 15.81 ms. The P95 difference was within that spread.
+
+With A's native endpoint, the same four runs had P95s of 13.06, 13.16, 14.51 and 15.27 ms. At fixed width all 240 paints covered 107,625 pixels and had 19 wrapped lines. The pooled P95 was 14.51 ms, with 130 indicator operations per input. A separate all-correct dictionary reduced the count to one clear per input, with P95 14.82 ms. To reproduce it, use a UTF-8 affix file like `probe.aff` and a 67-entry dictionary containing 字幕, 行, 字, 幕, 幕行, 字幕行, bold and the first 60 nonempty prefixes of the repeated `abcdefg` input sequence.
+
+At `-BaseWidth 1050` the dense editor crossed from 27 to 28 wraps on key 35 with both dictionaries. Each paint covered 43,340 pixels. That key took 11.01 ms with errors and 9.00 ms without errors, compared with run P95s of 10.21 and 8.09 ms. Short at width 900 crossed from one to two wraps on key 59 (6.64 ms, run P95 5.61 ms). A width change also changes the invalid area. These observations do not isolate the cost of wrapping.
+
+### Locating slow inputs
+
+In a preliminary pass through all 24 cases the editor finished last in all 1,440 windows. No editor paint was missing or repeated. Between handler completion and STC paint entry, the only recorded events were one grid host frame per window and its nested renderer frame on Skia. Other wait remains unattributed. The ten slowest Skia Ass Type inputs with `probe` spent 0.047–0.059 ms writing spelling indicators. The slowest took 15.68 ms, including 1.10 ms to complete the change, 1.86 ms in the grid host, 4.95 ms of other wait, 1.10 ms inside deferred styling and 6.67 ms elsewhere in the native paint. No redundant editor refresh was evident in that path. The trace cannot separate native line layout, glyph drawing and time spent descheduled inside the paint.
+
+Navigation showed a different pattern. The maximum spelling write took 17.39 ms on Skia scrolling Down and 17.14 ms on wx stationary Down with `probe`. The corresponding lookup totals were 0.099 and 0.059 ms. With `en_US` the maximum writes were 6.43 and 5.86 ms respectively. The largest lookup total in the preliminary pass was 0.242 ms. These results motivated testing indicator writes while leaving lookup policy unchanged. B walked the live Indicator 0 runs after Scintilla moved the ranges. It compared the current text and byte intervals with the prepared spelling plan, changed only differing spans and rebuilt on uncertain boundaries. Work counts include actual clear and fill calls.
+
+### Paired results
+
+After warm-up, run each combination of dictionary, text, action and backend serially in AB, BA, BA, AB order. Use the default 60 inputs and 20 ms initial settling interval. Compute nearest-rank P50/P95 within each run and again over each build's pooled input windows. For each group, compare the pooled P95 gain with the range of its four A P95s. Require fewer operations, a lower P95 in at least three pairs, a pooled gain larger than that range and no repeatable regression in the controls. This is a screening rule for a noisy desktop measurement.
+
+The 192 runs produced 11,520 non-overlapping windows. The requested backend, dictionary readiness, default STC technology and active rows matched throughout. Each window had one synchronous handler and one paint of each control, with no missing, extra, merged or fallback frames. The editor always finished last. Its first visible line stayed at zero even when the grid scrolled. Short had one visual line and 34,944 invalid pixels. Ass had 19 and 107,625 respectively.
+
+Cells show pooled **P50/P95 in ms for A → B**. Parentheses count pairs with a lower B P95 out of four. Each build contributed 240 typing, 128 stationary Down and 112 scrolling Down samples per row.
+
+| Grid and text | Dictionary | Type | Down, stationary | Down, scrolling |
+|---|---|---:|---:|---:|
+| Skia Ass | probe | 9.75/12.72 → 10.09/15.04 (0) | 7.73/10.34 → 7.50/9.32 (4) | 10.17/13.53 → 10.21/12.86 (2) |
+| Skia Ass | en_US | 8.83/15.56 → 9.36/12.51 (2) | 9.47/14.11 → 8.48/15.46 (2) | 12.66/16.77 → 11.34/13.64 (4) |
+| Skia Ass | absent | 9.47/15.08 → 10.08/15.04 (2) | 6.78/12.33 → 7.19/12.00 (2) | 10.41/15.42 → 9.48/15.20 (3) |
+| wx Ass | probe | 14.58/19.88 → 14.04/19.01 (1) | 17.05/22.94 → 18.11/25.95 (2) | 26.47/33.11 → 28.46/42.77 (0) |
+| wx Ass | en_US | 19.01/29.41 → 17.06/23.36 (3) | 21.07/32.09 → 22.93/36.12 (2) | 30.70/54.83 → 37.09/53.62 (1) |
+| wx Ass | absent | 16.44/22.91 → 16.85/29.83 (0) | 28.23/46.68 → 19.93/35.55 (4) | 32.80/44.51 → 31.11/51.71 (2) |
+| Skia Short | probe | 4.09/6.22 → 4.10/9.30 (0) | 3.45/7.18 → 3.40/12.85 (2) | 4.76/9.47 → 4.49/10.62 (2) |
+| Skia Short | en_US | 3.78/5.41 → 3.73/6.03 (2) | 2.90/7.73 → 2.66/4.29 (3) | 3.71/6.12 → 3.61/5.82 (3) |
+| Skia Short | absent | 3.53/5.42 → 3.57/5.23 (3) | 2.91/8.12 → 2.94/5.06 (3) | 3.49/6.30 → 3.71/5.55 (0) |
+| wx Short | probe | 4.56/8.03 → 4.99/9.32 (0) | 4.19/8.33 → 3.98/10.32 (1) | 6.04/11.95 → 6.19/20.99 (1) |
+| wx Short | en_US | 4.58/7.73 → 4.84/7.77 (3) | 3.41/7.87 → 3.53/5.76 (2) | 4.87/6.54 → 5.03/7.05 (2) |
+| wx Short | absent | 3.81/5.93 → 3.83/6.67 (1) | 3.33/5.52 → 3.35/5.40 (2) | 4.52/6.15 → 4.32/7.19 (1) |
+
+Skia Ass Type P95s for `probe` were 13.33 → 13.61, 12.68 → 12.72, 12.59 → 15.36 and 12.24 → 14.71 ms. The pooled increase of 2.32 ms exceeded A's 1.09 ms range. For `en_US` the pairs were 20.47 → 11.89, 11.01 → 15.66, 12.00 → 11.02 and 10.71 → 12.80 ms. The pooled gain of 3.05 ms was within A's 9.76 ms range. With `probe`, both short typing groups and wx Ass scrolling Down got slower in every pair. On dense Down, Scintilla's replacement had already removed most previous ranges. Median writes fell only from 129 to 126 with `probe` and from 65 to 63 with `en_US`. Even wx Ass Type with no dictionary varied substantially despite both builds issuing one clear. The measurements establish insufficient benefit and leave the cause of the slow frames unresolved.
+
+For Skia Ass Type on A, compare the ten slowest windows with the ten closest ranks around the median. With `probe` the slowest ten came from rounds 1–4 in counts of 4, 2, 3 and 1. With `en_US` the counts were 8, 0, 1 and 1. Seven of the eight first-round outliers occurred on keys 35–44. The following medians are separate distributions in ms. Spelling writes are included in styling.
+
+| Dictionary and sample | To both | To sync | Grid work | Other wait | Styling | Other paint | Spelling writes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| probe, middle | 9.76 | 0.93 | 1.53 | 1.16 | 0.79 | 4.97 | 0.042 |
+| probe, slow | 14.59 | 1.17 | 1.81 | 2.52 | 1.01 | 6.94 | 0.050 |
+| en_US, middle | 8.83 | 0.75 | 1.39 | 1.12 | 0.79 | 4.47 | 0.023 |
+| en_US, slow | 19.55 | 2.51 | 2.02 | 6.48 | 1.02 | 7.41 | 0.029 |
+
+The next table breaks down the same samples by handler and styling work. Dispatch covers the interval from sending the input to entering the change handler, including any native work before the callback. Commit and count are inside the handler. Splitting and lookups are inside deferred styling. The median number of lookups was 193 in each group.
+
+| Dictionary and sample | Dispatch (ms) | Handler (ms) | Commit (ms) | Count (ms) | Split (ms) | Lookups (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| probe, middle | 0.245 | 0.605 | 0.232 | 0.320 | 0.552 | 0.072 |
+| probe, slow | 0.388 | 0.702 | 0.295 | 0.387 | 0.748 | 0.082 |
+| en_US, middle | 0.222 | 0.534 | 0.190 | 0.281 | 0.553 | 0.096 |
+| en_US, slow | 0.925 | 1.480 | 0.612 | 0.765 | 0.695 | 0.128 |
+
+### Verification and limits
+
+Run `python -B -m unittest discover -s tests/smoke -p test_grid_probe.py` for the 14 synthetic pairing checks. They cover stale requests, paints crossing handler boundaries, missing events, bursts and legacy traces. Replaying all 192 measurement traces produced identical per-window and grouped results.
+
+The final RelWithDebInfo build (`Aegisub.exe` SHA-256 prefix `0D756107`) passed `subs_edit_stc_smoke` and the isolated desktop checks for Type, Down, MultiEdit, menus, color and the plain editor. Of 3,145 tests run by `test-aegisub`, 3,108 passed and 37 skipped. Two skips depended on Windows and the Skia build. The others needed xy-VSFilter (17), LsmasNative (13), AviSynth (4) or libplacebo (1). The changed lines had no clang-format replacements or clang-tidy diagnostics.
+
+The native smoke suite captures text, byte styles, indicator masks and swatch values on the first paint following a splice. It checks both ends of a line, replacement, clearing, combining marks, emoji, dictionary changes, deferred styling, Lua, double-click selection, nested freeze and wrapping. The logic suite also checks template mode and lookup counts.
+
+The first MultiEdit run timed out saving after undo. The trace recorded Windows sharing violation 32. An isolated file test reproduced the open handle when PowerShell stopped enumerating `File.ReadLines` after three rows. The probe now closes the reader before the next save. Three runs on A and a final check with Skia Ass and en_US verified the two selected rows and unchanged neighbor after the burst, one undo and redo. Three changes shared one editor paint in each burst.
+
+The inactive desktop probe checked the spelling correction from `orbyt` to `orbit` with en_US and the synonym `trajectory` for `orbit` using a small test thesaurus. A combined popup script could not reliably move to the next word after closing a menu, so each menu was checked in a separate host. A swatch click opened Select Color, which was cancelled. The plain editor passed the resize paint policy and its grid matched a full repaint.
+
+The Windows host reported a GE278URX and a PHL 245E1. The probes did not exercise either physical display with a real input method. Composition, confirmation, cancellation, candidate-window placement and visible flicker during rapid line changes still need observation on the visible desktop, with the active dictionary and display recorded. No other platform was tested.
