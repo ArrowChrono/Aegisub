@@ -18,7 +18,7 @@ using System.Windows.Automation;
 
 if (args.Length != 3)
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|widths");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|widths|timecodes");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[1]), isolation => new Scenario(args, isolation).Run()); }
@@ -51,6 +51,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             if (args[2] == "filters") { Filters(true); Filters(false); NonTextFilter(); }
             else if (args[2] == "documents") DocumentSwitch();
             else if (args[2] == "widths") ReplacementWidths();
+            else if (args[2] == "timecodes") TimecodeChanges();
             else if (args[2] == "atomic") Atomic();
             else if (args[2] == "zero") ZeroWidth();
             else if (args[2] == "grouped") Grouped();
@@ -174,6 +175,25 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             && reply.GetProperty("sequence").GetInt32() == sequence, kind + " completed in the owned host");
         return reply.Clone();
     }
+    void TimecodeChanges()
+    {
+        Start("timecodes");
+        var root = Path.GetDirectoryName(fixture)!;
+        foreach (int fps in new[] { 24, 25, 100 })
+            File.WriteAllText(Path.Combine(root, fps + ".txt"), $"# timecode format v1\nAssume {fps}\n");
+        var states = Probe("grid-timecodes").GetProperty("states");
+        int Width(int i, string name) => states[i].GetProperty("widths").GetProperty(name).GetInt32();
+        Require(states.GetArrayLength() == 6 && states[0].GetProperty("start").GetInt32() == 240
+            && states[1].GetProperty("start").GetInt32() == 250 && states[3].GetProperty("start").GetInt32() == 250
+            && states[4].GetProperty("start").GetInt32() == 1000, "Frame labels follow 24, 25 and 100 fps");
+        foreach (string id in new[] { "start", "end" })
+            Require(Width(0, id) == Width(1, id) && Width(1, id) == Width(3, id), id + " width stays constant at 25 fps");
+        Require(Width(4, "start") > Width(3, "start") || Width(4, "end") > Width(3, "end"), "Four-digit frames widen the layout");
+        string Surface(string name) => Hash(Path.Combine(root, name + ".bmp"));
+        foreach (var name in new[] { "initial", "same-width", "reset", "other-row", "wider" })
+            Require(Surface(name) == Surface(name + "-full"), name + " first paint matches the entire grid repaint");
+        Require(Surface("initial") != Surface("same-width"), "Changing only the frame rate visibly updates the grid");
+    }
     void ReplacementWidths()
     {
         const string wide = "WWWWWWWWWWWWWWWW";
@@ -263,6 +283,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             "Comment: 3,0:00:03.00,0:00:04.00,Other,comment,0031,0032,0033,fx,needle sentinel",
             "Dialogue: 4,0:00:04.00,0:00:05.00,Default,sentinel,0041,0042,0043,fx,unchanged sentinel"
         };
+        if (args[2] == "timecodes") events[0] = events[0].Replace("0:00:01.00,0:00:02.00", "0:00:10.00,0:00:11.00");
         if (args[2] == "widths")
         {
             events[0] = events[0].Replace(",fx,", ",fxA,");
@@ -274,12 +295,12 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         File.WriteAllText(fixture, header + "\n" + string.Join('\n', events) + "\n", new UTF8Encoding(true));
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", root, "--open", fixture }) start.ArgumentList.Add(arg);
-        if (args[2] is "documents" or "widths") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
+        if (args[2] is "documents" or "widths" or "timecodes") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
         app = isolation.Start(start, name);
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(root, "ready.json"), app, TimeSpan.FromSeconds(20));
         main = isolation.MainWindow(app, 10);
         editor = Children(main).Single(h => PrivateDesktop.ClassName(h) == "Edit" && Text(h) == (firstText ?? "{\\i1}needle café 😀 needle"));
-        if (args[2] == "documents") return;
+        if (args[2] is "documents" or "timecodes") return;
         Save("before"); Command("Replace");
         Wait(() => { dialog = Windows().SingleOrDefault(h => Text(h) == "Replace"); return dialog != 0; }, "Native Replace dialog");
         Dump("opened");

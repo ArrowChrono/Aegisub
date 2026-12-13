@@ -47,6 +47,8 @@
 #include <libaegisub/io.h>
 #include <libaegisub/scope_exit.h>
 #include <wx/dcclient.h>
+#include <wx/dcmemory.h>
+#include <wx/scrolbar.h>
 #include <wx/debug.h>
 #include <wx/eventfilter.h>
 #include <wx/filename.h>
@@ -734,6 +736,51 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		return result;
 	}
 
+	static void CaptureGrid(BaseGrid& grid, agi::fs::path const& path) {
+		grid.Update();
+		wxClientDC source(&grid);
+		auto size = grid.GetClientSize();
+		size.x -= grid.scrollBar->GetSize().x;
+		size.y = std::min(size.y, 5 * grid.lineHeight);
+		wxBitmap image(size, 24);
+		{
+			wxMemoryDC target(image);
+			if (!target.Blit(wxPoint(), size, &source, wxPoint())) throw std::runtime_error("cannot read grid surface");
+		}
+		if (!image.SaveFile(to_wx(agi::fs::PathToString(path)), wxBITMAP_TYPE_BMP)) throw std::runtime_error("cannot save grid surface");
+	}
+
+	static json::Array TimecodeChanges(agi::Context& context, agi::fs::path const& artifacts) {
+		auto core = context.GetCore();
+		auto& grid = *context.GetUI().subsGrid;
+		json::Array states;
+		auto change = [&](int fps, std::string const& name, bool edit_other = false) {
+			grid.Update();
+			core.project->LoadTimecodes(artifacts / (std::to_string(fps) + ".txt"));
+			if (states.empty()) context.GetUI().subsEditBox->ApplyTimeDisplayMode(SubtitleTimeDisplayMode::Frame);
+			if (edit_other) {
+				auto& other = *std::next(core.ass->Events.begin());
+				other.Actor = "B";
+				core.ass->Commit("other row", AssFile::COMMIT_DIAG_META, -1, &other);
+			}
+			CaptureGrid(grid, artifacts / (name + ".bmp"));
+			auto layout = GridLayout(context);
+			layout["start"] = core.videoController->FrameAtTime(core.ass->Events.front().Start, agi::vfr::START);
+			states.emplace_back(std::move(layout));
+			grid.Refresh(false);
+			CaptureGrid(grid, artifacts / (name + "-full.bmp"));
+		};
+		change(24, "initial");
+		change(25, "same-width");
+		change(24, "reset");
+		change(25, "other-row", true);
+		change(100, "wider");
+		core.project->CloseTimecodes();
+		if (grid.display_mode == SubtitleTimeDisplayMode::Frame) throw std::runtime_error("frame mode survived closing timecodes");
+		states.emplace_back(GridLayout(context));
+		return states;
+	}
+
 	static void ProbeAssertionChannel() {
 		wxFAIL_MSG(wxS("AEGISUB_WX_BOUNDARY_ASSERTION_PROBE"));
 	}
@@ -785,7 +832,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 				auto boolean = [&request](char const* name) { return static_cast<bool>(static_cast<json::Boolean const&>(request.at(name))); };
 				auto const token = static_cast<json::String const&>(request.at("token"));
 				auto const kind = static_cast<json::String const&>(request.at("kind"));
-				bool const visual = kind != "document-switch" && kind != "grid-layout" && kind != "grid-edit-other";
+				bool const visual = kind != "document-switch" && kind != "grid-timecodes" && kind != "grid-layout" && kind != "grid-edit-other";
 				auto *display = visual ? target() : nullptr;
 				auto const identity = visual ? display->GetHandle() : frame.GetHandle();
 				auto const x = integer("x"), y = integer("y");
@@ -798,6 +845,8 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					throw std::runtime_error("wx boundary dispatch requires the enabled startup assertion channel");
 				if (kind == "document-switch")
 					reply["events"] = DocumentSwitch(context, artifacts);
+				else if (kind == "grid-timecodes")
+					reply["states"] = TimecodeChanges(context, artifacts);
 				else if (kind == "grid-layout" || kind == "grid-edit-other") {
 					if (kind == "grid-edit-other") {
 						auto& ass = *context.GetCore().ass;

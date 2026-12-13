@@ -173,10 +173,16 @@ BaseGrid::BaseGrid(wxWindow* parent, agi::Context *context)
 			RefreshRowStates();
 		}),
 		core.project->AddVideoProviderListener(&BaseGrid::OnVideoProviderChanged, this),
-		core.project->AddTimecodesListener([this] {
-			if (display_mode == SubtitleTimeDisplayMode::Frame) {
-				frame_widths_dirty = true;
+		core.project->AddTimecodesListener([this](agi::vfr::Framerate const& fps) {
+			if (!row_borrows_ready || display_mode != SubtitleTimeDisplayMode::Frame) return;
+			if (!fps.IsLoaded()) {
+				SetDisplayMode(SubtitleTimeDisplayMode::Ass);
+				return;
 			}
+			// A new timebase changes every frame label, even at identical column widths.
+			++grid_revision;
+			SetColumnWidths();
+			Refresh(false);
 		}),
 		core.videoController->AddFramePresentedListener(&BaseGrid::OnCurrentFrameChanged, this),
 
