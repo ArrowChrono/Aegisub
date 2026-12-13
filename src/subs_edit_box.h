@@ -259,7 +259,7 @@ class SubsEditBox final : public wxPanel {
 	wxTextCtrl *secondary_editor;
 
 public:
-	void RetireSubtitleRowBorrows() noexcept;
+	void RetireSubtitleRowBorrows(bool keep_active_line = false) noexcept;
 
 	/// @brief Constructor
 	/// @param parent Parent window

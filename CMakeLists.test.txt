@@ -352,6 +352,7 @@ if(GTEST_FOUND)
         tests/tests/secondary_subtitle_reload_policy.cpp
         tests/tests/secondary_subtitle_strip_layout.cpp
         tests/tests/selection_anchor.cpp
+        tests/tests/selection_controller.cpp
         tests/tests/selection_navigation_history.cpp
         tests/tests/shift_times_input.cpp
         tests/tests/shift_times_history.cpp

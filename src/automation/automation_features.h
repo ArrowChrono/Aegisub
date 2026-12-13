@@ -20,10 +20,22 @@ struct LuaWorkspaceRunRequest;
 
 class AutomationSelection {
 	public:
+	class PreparedUpdate {
+		public:
+		virtual ~PreparedUpdate() = default;
+		virtual void Install() noexcept = 0;
+		virtual void Publish() = 0;
+	};
+
 	virtual ~AutomationSelection() = default;
 	virtual std::set<AssDialogue *> const& GetSelectedSet() const = 0;
 	virtual AssDialogue *GetActiveLine() const = 0;
-	virtual void SetSelectionAndActive(std::set<AssDialogue *> selection, AssDialogue *active) = 0;
+	[[nodiscard]] virtual bool RequiresDefaultRows() const noexcept { return false; }
+	virtual void RetireSubtitleRowBorrows(bool /*keep_active_line*/) noexcept {}
+	/// Install must bind the selection before commit observers can run or throw.
+	/// Publish only notifies listeners after the final successful checkpoint.
+	[[nodiscard]] virtual std::unique_ptr<PreparedUpdate> PrepareSelectionAndActive(
+		std::set<AssDialogue *> selection, AssDialogue *active, bool force_active_announce) = 0;
 };
 
 struct AutomationMacroContext {

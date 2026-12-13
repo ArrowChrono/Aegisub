@@ -416,8 +416,18 @@ void AudioBox::ScrollToActiveLine() {
 		audioDisplay->ScrollTimeRangeInView(controller->GetTimingController()->GetIdealVisibleTimeRange());
 }
 
-void AudioBox::RetireSubtitleRowBorrows() noexcept {
+void AudioBox::RetireSubtitleRowBorrows(bool keep_active_line) noexcept {
+	auto *karaoke = context->GetUI().karaoke;
+	if (keep_active_line && karaoke->IsEnabled()) {
+		return;
+	}
 	audioDisplay->RetireSubtitleRowBorrows();
-	context->GetCore().audioController->RetireSubtitleRowBorrows();
-	context->GetUI().karaoke->RetireSubtitleRowBorrows();
+	if (keep_active_line) {
+		if (auto *timing = controller->GetTimingController()) {
+			timing->RetireInactiveRowBorrows();
+		}
+		return;
+	}
+	controller->RetireSubtitleRowBorrows();
+	karaoke->RetireSubtitleRowBorrows();
 }

@@ -10,7 +10,9 @@
 #include "automation/lua_workspace_run.h"
 #include "command/command.h"
 #include "compat.h"
+#include "frame_main.h"
 #include "include/aegisub/context.h"
+#include "include/aegisub/context_ui.h"
 #include "selection_controller.h"
 #include "subs_controller.h"
 #include "utils.h"
@@ -71,13 +73,33 @@ class WxRuntimeServices final : public AutomationRuntimeServices {
 
 class WxSelection final : public AutomationSelection {
 	SelectionController *selection;
+	FrameMain *frame;
+
+	struct WxPreparedUpdate final : public PreparedUpdate {
+		SelectionController *selection;
+		SelectionController::PreparedSelection prepared;
+		WxPreparedUpdate(SelectionController *selection, SelectionController::PreparedSelection prepared)
+			: selection(selection), prepared(std::move(prepared)) {}
+		void Install() noexcept override { selection->InstallSelection(prepared); }
+		void Publish() override { selection->PublishSelection(prepared); }
+	};
 
 	public:
-	explicit WxSelection(SelectionController *selection) : selection(selection) {}
+	explicit WxSelection(SelectionController *selection, FrameMain *frame = nullptr)
+		: selection(selection), frame(frame) {}
 	[[nodiscard]] std::set<AssDialogue *> const& GetSelectedSet() const override { return selection->GetSelectedSet(); }
 	[[nodiscard]] AssDialogue *GetActiveLine() const override { return selection->GetActiveLine(); }
-	void SetSelectionAndActive(std::set<AssDialogue *> lines, AssDialogue *active) override {
-		selection->SetSelectionAndActive(std::move(lines), active);
+	[[nodiscard]] bool RequiresDefaultRows() const noexcept override { return true; }
+	void RetireSubtitleRowBorrows(bool keep_active_line) noexcept override {
+		if (frame)
+			frame->RetireSubtitleRowBorrows(keep_active_line);
+	}
+	[[nodiscard]] std::unique_ptr<PreparedUpdate> PrepareSelectionAndActive(
+		std::set<AssDialogue *> lines, AssDialogue *active, bool force_active_announce) override {
+		auto prepared = selection->PrepareSelectionAndActive(std::move(lines), active);
+		if (force_active_announce)
+			prepared.active_changed = true;
+		return std::make_unique<WxPreparedUpdate>(selection, std::move(prepared));
 	}
 };
 
@@ -124,7 +146,7 @@ class WxMacro final : public cmd::Command {
 		return macro.IsActive(MakeContext(context, selection, bound_host));
 	}
 	void operator()(agi::Context *context) override {
-		WxSelection selection(context->GetCore().selectionController.get());
+		WxSelection selection(context->GetCore().selectionController.get(), context->GetUI().frame);
 		macro.Run(MakeContext(context, selection, bound_host));
 	}
 };

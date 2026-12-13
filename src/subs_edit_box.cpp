@@ -461,12 +461,15 @@ SubsEditBox::~SubsEditBox() {
 	c->GetCore().textSelectionController->SetControl((wxTextCtrl*)nullptr);
 }
 
-void SubsEditBox::RetireSubtitleRowBorrows() noexcept {
+void SubsEditBox::RetireSubtitleRowBorrows(bool keep_active_line) noexcept {
+	active_style = nullptr;
+	initial_times.clear();
+	if (keep_active_line) {
+		return;
+	}
 	row_borrows_ready = false;
 	document_lists_dirty = true;
 	line = nullptr;
-	active_style = nullptr;
-	initial_times.clear();
 	command_session.ResetCommitId();
 	last_time_commit_type = -1;
 	undo_timer.Stop();
@@ -932,8 +935,10 @@ void SubsEditBox::OnCommit(int type, AssDialogue const* changed) {
 
 	if (type == AssFile::COMMIT_NEW)
 		return;
+	if (line != nullptr && (active_style == nullptr || (type & AssFile::COMMIT_STYLES) != 0)) {
+		active_style = core.ass->GetStyle(line->Style);
+	}
 	if (type & AssFile::COMMIT_STYLES) {
-		active_style = line ? core.ass->GetStyle(line->Style) : nullptr;
 		if (line) {
 			auto const style_index = style_box->FindString(to_wx(line->Style));
 			if (style_box->GetSelection() != style_index)

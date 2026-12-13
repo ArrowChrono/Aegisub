@@ -18,6 +18,7 @@
 #include "../../src/automation/engine/automation_script_instance.h"
 #include "../../src/automation/lua_workspace_run.h"
 #include "../../src/options.h"
+#include "../../src/selection_controller.h"
 #include "../../src/subtitle_format.h"
 
 #include <libaegisub/cajun/elements.h>
@@ -139,9 +140,21 @@ class Selection final : public AutomationSelection {
 	public:
 	[[nodiscard]] std::set<AssDialogue *> const& GetSelectedSet() const override { return selected; }
 	[[nodiscard]] AssDialogue *GetActiveLine() const override { return active; }
-	void SetSelectionAndActive(std::set<AssDialogue *> value, AssDialogue *line) override {
-		selected = std::move(value);
-		active = line;
+	[[nodiscard]] std::unique_ptr<PreparedUpdate> PrepareSelectionAndActive(
+		std::set<AssDialogue *> value, AssDialogue *line, bool) override {
+		struct Update final : PreparedUpdate {
+			Selection& owner;
+			std::set<AssDialogue *> selected;
+			AssDialogue *active;
+			Update(Selection& owner, std::set<AssDialogue *> selected, AssDialogue *active)
+				: owner(owner), selected(std::move(selected)), active(active) {}
+			void Install() noexcept override {
+				owner.selected.swap(selected);
+				owner.active = active;
+			}
+			void Publish() override {}
+		};
+		return std::make_unique<Update>(*this, std::move(value), line);
 	}
 	void Select(AssFile& ass, std::initializer_list<int> rows, int active_row) {
 		selected.clear();
@@ -621,6 +634,210 @@ json::Object ExerciseCollections(fs::path const& fixtures, fs::path const& artif
 	return evidence;
 }
 
+void ExerciseMacroSelection(fs::path const& fixtures, std::shared_ptr<RuntimeServices> const& services, Results& results) {
+	results.Begin("macro_selection_after_line_replacement");
+	struct ControllerSelection final : public AutomationSelection {
+		SelectionController controller;
+		AssDialogue *borrowed_line = nullptr;
+		bool borrows_ready = false;
+		int retire_count = 0;
+		agi::signal::Connection active_conn;
+
+		struct Prepared final : public PreparedUpdate {
+			SelectionController *controller;
+			SelectionController::PreparedSelection prepared;
+			Prepared(SelectionController *controller, SelectionController::PreparedSelection prepared)
+				: controller(controller), prepared(std::move(prepared)) {}
+			void Install() noexcept override { controller->InstallSelection(prepared); }
+			void Publish() override { controller->PublishSelection(prepared); }
+		};
+
+		explicit ControllerSelection(AssFile& ass)
+			: controller(&ass)
+			, active_conn(controller.AddActiveLineListener([this](AssDialogue *line) {
+				borrowed_line = line;
+				borrows_ready = line != nullptr;
+			})) {}
+		[[nodiscard]] std::set<AssDialogue *> const& GetSelectedSet() const override { return controller.GetSelectedSet(); }
+		[[nodiscard]] AssDialogue *GetActiveLine() const override { return controller.GetActiveLine(); }
+		void RetireSubtitleRowBorrows(bool keep_active_line) noexcept override {
+			++retire_count;
+			if (keep_active_line) {
+				return;
+			}
+			borrowed_line = nullptr;
+			borrows_ready = false;
+		}
+		[[nodiscard]] std::unique_ptr<PreparedUpdate> PrepareSelectionAndActive(
+			std::set<AssDialogue *> value, AssDialogue *line, bool force_active_announce) override {
+			auto prepared = controller.PrepareSelectionAndActive(std::move(value), line);
+			if (force_active_announce)
+				prepared.active_changed = true;
+			return std::make_unique<Prepared>(&controller, std::move(prepared));
+		}
+		void Select(AssFile& ass, std::initializer_list<int> rows, int active_row) {
+			std::set<AssDialogue *> selected;
+			for (int row : rows) selected.insert(&Line(ass, row));
+			controller.SetSelectionAndActive(std::move(selected), &Line(ass, active_row));
+		}
+	};
+
+	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
+	ass.Commit("Initialize selection", AssFile::COMMIT_NEW);
+	ControllerSelection selection(ass);
+	auto host = std::make_shared<Host>(ass);
+	AutomationMacroContext context{.ass = &ass, .selection = &selection, .host = host};
+	auto registry = std::make_shared<FeatureRegistry>();
+	auto script = AutomationEngineRegistry::CreateFromFile(fixtures / "selection.lua", services);
+	results.Check("selection_script_loaded", script && script->GetLoadedState());
+	script->SetAutomationHost(host);
+	script->SetFeatureRegistry(registry);
+	script->CommitPendingFeatures();
+
+	// Establish navigation history before replacing the active line and observe
+	// that the new selection is live at commit time while displaced lines survive signals.
+	selection.Select(ass, {0}, 0);
+	selection.Select(ass, {0, 1}, 1);
+	AssDialogue *previous_active = selection.GetActiveLine();
+	int const previous_active_id = previous_active->Id;
+	bool commit_observed_live_selection = false;
+	agi::signal::Connection commit_conn = ass.AddCommitListener([&](int, AssDialogue const *) {
+		commit_observed_live_selection =
+			selection.GetActiveLine() == &Line(ass, 1) &&
+			selection.GetActiveLine() != previous_active &&
+			selection.borrowed_line == nullptr && !selection.borrows_ready;
+	});
+	bool old_line_readable_during_selection_signal = false;
+	agi::signal::Connection signal_conn = selection.controller.AddSelectionListener([&] {
+		if (previous_active)
+			old_line_readable_during_selection_signal = previous_active->Id == previous_active_id;
+	});
+	auto outcome = registry->Find("Selection/Replace").Run(context);
+	commit_conn.Disconnect();
+	signal_conn.Disconnect();
+	results.Check("commit_observes_live_selection_with_retired_borrows", commit_observed_live_selection);
+	results.Check("replaced_line_stays_alive_during_selection_signal", old_line_readable_during_selection_signal);
+	results.Check("implicit_selection_uses_committed_lines", outcome == AutomationInvocationOutcome::Completed &&
+		Line(ass, 1).Text.get() == "replacement" && selection.GetActiveLine() == &Line(ass, 1) &&
+		selection.GetSelectedSet() == std::set{&Line(ass, 0), &Line(ass, 1)} &&
+		selection.borrowed_line == &Line(ass, 1) && selection.borrows_ready);
+	results.Check("navigation_history_not_polluted_by_line_replacement",
+		selection.controller.CanNavigateSelectionBack() && selection.controller.NavigateSelectionBack() &&
+		selection.GetActiveLine() == &Line(ass, 0));
+
+	// Verify selection-listener failure leaves retired UI borrows cleared and selection live.
+	selection.Select(ass, {0, 1}, 1);
+	AssDialogue *before_sel_fault = selection.GetActiveLine();
+	struct SelectionFault {};
+	agi::signal::Connection sel_fault = selection.controller.AddSelectionListener([] { throw SelectionFault{}; });
+	bool sel_fault_caught = false;
+	try {
+		(void)registry->Find("Selection/Replace").Run(context);
+	}
+	catch (SelectionFault const&) {
+		sel_fault_caught = true;
+	}
+	sel_fault.Disconnect();
+	results.Check("selection_fault_retires_borrows_and_keeps_live_selection",
+		sel_fault_caught && selection.GetActiveLine() == &Line(ass, 1) &&
+		selection.GetActiveLine() != before_sel_fault &&
+		selection.GetSelectedSet() == std::set{&Line(ass, 0), &Line(ass, 1)} &&
+		selection.borrowed_line == nullptr && !selection.borrows_ready);
+
+	// Verify commit-listener failure also leaves borrows retired and selection live.
+	selection.Select(ass, {0, 1}, 1);
+	AssDialogue *before_commit_fault = selection.GetActiveLine();
+	struct CommitFault {};
+	agi::signal::Connection commit_fault = ass.AddCommitListener([](int, AssDialogue const *) { throw CommitFault{}; });
+	bool commit_fault_caught = false;
+	try {
+		(void)registry->Find("Selection/Replace").Run(context);
+	}
+	catch (CommitFault const&) {
+		commit_fault_caught = true;
+	}
+	commit_fault.Disconnect();
+	results.Check("commit_fault_retires_borrows_and_keeps_live_selection",
+		commit_fault_caught && selection.GetActiveLine() == &Line(ass, 1) &&
+		selection.GetActiveLine() != before_commit_fault &&
+		selection.borrowed_line == nullptr && !selection.borrows_ready);
+
+	// Explicit selection table + active row (fast path without full scan).
+	selection.Select(ass, {0, 2}, 2);
+	outcome = registry->Find("Selection/ExplicitActive").Run(context);
+	results.Check("explicit_selection_table_selects_requested_active_line",
+		outcome == AutomationInvocationOutcome::Completed &&
+		Line(ass, 2).Text.get() == "explicit active replacement" &&
+		selection.GetActiveLine() == &Line(ass, 2) &&
+		selection.GetSelectedSet() == std::set{&Line(ass, 0), &Line(ass, 2)} &&
+		selection.borrowed_line == &Line(ass, 2) && selection.borrows_ready);
+
+	// Retire stale secondary rows without notifying active-line consumers.
+	selection.Select(ass, {0}, 0);
+	AssDialogue *unchanged_active = selection.GetActiveLine();
+	int const retires_before = selection.retire_count;
+	int active_events = 0;
+	agi::signal::Connection active_observer = selection.controller.AddActiveLineListener([&] { ++active_events; });
+	outcome = registry->Find("Selection/DeleteOther").Run(context);
+	active_observer.Disconnect();
+	results.Check("non_active_delete_does_not_seek", active_events == 0);
+	results.Check("deleting_non_active_line_rebinds_retired_borrows",
+		outcome == AutomationInvocationOutcome::Completed &&
+		ass.Events.size() == 2 && selection.retire_count > retires_before &&
+		selection.GetActiveLine() == unchanged_active &&
+		selection.borrowed_line == unchanged_active && selection.borrows_ready);
+
+	// Reload fresh 3-line fixture for shift / invalid-row / delete-to-empty checks.
+	ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
+	ass.Commit("Reset selection fixture", AssFile::COMMIT_NEW);
+	selection.Select(ass, {0, 2}, 2);
+	outcome = registry->Find("Selection/Shift").Run(context);
+	results.Check("empty_selection_follows_replaced_active_line", outcome == AutomationInvocationOutcome::Completed &&
+		ass.Events.size() == 2 && Line(ass, 1).Text.get() == "shifted replacement" &&
+		selection.GetActiveLine() == &Line(ass, 1) && selection.GetSelectedSet() == std::set{&Line(ass, 1)} &&
+		selection.borrowed_line == &Line(ass, 1) && selection.borrows_ready);
+
+	{
+		auto invalid_services = std::make_shared<RuntimeServices>();
+		auto invalid_registry = std::make_shared<FeatureRegistry>();
+		auto invalid_script = AutomationEngineRegistry::CreateFromFile(fixtures / "selection.lua", invalid_services);
+		invalid_script->SetAutomationHost(host);
+		invalid_script->SetFeatureRegistry(invalid_registry);
+		invalid_script->CommitPendingFeatures();
+		outcome = invalid_registry->Find("Selection/InvalidRow").Run(context);
+		results.Check("non_dialogue_selection_row_logs_error_and_keeps_live_active_line",
+			outcome == AutomationInvocationOutcome::Completed && !invalid_services->errors.empty() &&
+			Line(ass, 1).Text.get() == "invalid row replacement" &&
+			selection.GetActiveLine() == &Line(ass, 1) && selection.GetSelectedSet() == std::set{&Line(ass, 1)});
+	}
+
+	auto& remove = registry->Find("Selection/Delete");
+	outcome = remove.Run(context);
+	results.Check("deleted_active_line_selects_survivor", outcome == AutomationInvocationOutcome::Completed &&
+		ass.Events.size() == 1 && selection.GetActiveLine() == &Line(ass, 0) && selection.GetSelectedSet() == std::set{&Line(ass, 0)});
+	outcome = remove.Run(context);
+	results.Check("no_dialogue_clears_selection", outcome == AutomationInvocationOutcome::Completed &&
+		ass.Events.empty() && !selection.GetActiveLine() && selection.GetSelectedSet().empty());
+
+	// A host without selection listeners still needs a live selection when publication fails.
+	ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
+	ass.Commit("Initialize direct host", AssFile::COMMIT_NEW);
+	Selection direct;
+	direct.Select(ass, {0}, 0);
+	context.selection = &direct;
+	agi::signal::Connection direct_fault = ass.AddCommitListener([] { throw CommitFault{}; });
+	bool caught = false;
+	try {
+		(void)registry->Find("Selection/Replace").Run(context);
+	}
+	catch (CommitFault const&) {
+		caught = true;
+	}
+	results.Check("direct_host_commit_fault_replaced_target", caught && Line(ass, 0).Text.get() == "replacement");
+	results.Check("direct_host_commit_fault_preserves_selection",
+		direct.GetActiveLine() == &Line(ass, 0) && direct.GetSelectedSet() == std::set{&Line(ass, 0)});
+}
+
 json::Object ExerciseFreshHosts(fs::path const& fixtures, fs::path const& artifacts,
 								std::shared_ptr<RuntimeServices> const& services, Results& results) {
 	results.Begin("fresh_hosts_with_same_project_identity");
@@ -882,6 +1099,7 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	auto services = std::make_shared<RuntimeServices>();
 	auto registry = std::make_shared<FeatureRegistry>();
 	AutomationEngineRegistry::Register(std::make_unique<LuaAutomationEngine>());
+	ExerciseMacroSelection(fixtures, services, results);
 	AssFile ass = ReadAssFileForCore(fixtures / "session.ass", "utf-8");
 	ass.Commit("Initialize host", AssFile::COMMIT_NEW);
 	Selection selection;

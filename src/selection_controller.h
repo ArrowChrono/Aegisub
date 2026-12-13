@@ -39,6 +39,7 @@
 #include <vector>
 
 class AssDialogue;
+class AssFile;
 typedef std::set<AssDialogue *> Selection;
 
 namespace agi { struct Context; }
@@ -48,19 +49,23 @@ class SelectionController {
 	agi::signal::Signal<> AnnounceSelectedSetChanged;
 	agi::signal::Signal<> AnnounceSelectionAnchorChanged;
 
-	agi::Context *context;
+	agi::Context *context = nullptr;
+	AssFile *ass_file = nullptr;
 
 	Selection selection; ///< Currently selected lines
 	AssDialogue *active_line = nullptr; ///< The currently active line or 0 if none
+	int active_line_id = 0; ///< Cached AssDialogue::Id of active_line
 	aegisub::selection_anchor::Anchor selection_anchor;
 	aegisub::selection_navigation_history::History selection_history;
 	bool restoring_selection_history = false;
+
+	[[nodiscard]] AssFile& GetAss() const noexcept;
 
 	int GetActiveLineId() const;
 	bool IsLiveDialogueId(int line_id) const;
 	aegisub::selection_anchor::Anchor::ResolveRow GetLineRowResolver() const;
 	aegisub::selection_navigation_history::History::LineIdIsValid GetLiveLineValidator() const;
-	void RecordActiveLineChange(AssDialogue *old_line, AssDialogue *new_line);
+	void RecordActiveLineChange(int old_line_id, AssDialogue *new_line);
 	bool NavigateSelectionHistory(bool forward);
 
 public:
@@ -88,6 +93,7 @@ public:
 	void PublishSelection(PreparedSelection const& prepared);
 
 	SelectionController(agi::Context *context);
+	explicit SelectionController(AssFile *ass);
 
 	/// Resolve a live dialogue by AssDialogue::Id, or nullptr if it is gone.
 	AssDialogue *GetDialogueById(int line_id) const;

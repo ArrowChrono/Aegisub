@@ -50,6 +50,8 @@
 
 #include <wx/pen.h>
 
+#include <map>
+
 namespace {
 class TimeableLine;
 
@@ -168,8 +170,7 @@ struct marker_ptr_cmp
 /// @brief A single dialogue line which can be timed via AudioTimingControllerDialogue
 ///
 /// This class provides markers and styling ranges for a single dialogue line,
-/// both active and inactive. In addition, it can apply changes made via those
-/// markers to the tracked dialogue line.
+/// both active and inactive.
 class TimeableLine {
 	/// The current tracked dialogue line
 	AssDialogue *line = nullptr;
@@ -257,33 +258,23 @@ public:
 		}
 	}
 
-	/// Apply any changes made here to the tracked dialogue line
-	void Apply()
+	/// Untimed active lines inherit the previous markers until committed.
+	bool SetLine(AssDialogue *new_line, std::map<int, TimeRange> const& pending)
 	{
-		if (line)
-		{
-			line->Start = left_marker->GetPosition();
-			line->End = right_marker->GetPosition();
+		bool const inherit = line != nullptr && new_line->End <= 0;
+		line = new_line;
+		if (auto edit = pending.find(line->Id); edit != pending.end()) {
+			marker1.SetPosition(edit->second.begin());
+			marker2.SetPosition(edit->second.end());
 		}
-	}
-
-	/// Set the dialogue line which this is tracking and reset the markers to
-	/// the line's time range
-	/// @return Were the markers actually set to the line's time?
-	bool SetLine(AssDialogue *new_line)
-	{
-		if (!line || new_line->End > 0)
-		{
-			line = new_line;
-			marker1.SetPosition(new_line->Start);
-			marker2.SetPosition(new_line->End);
-			return true;
-		}
-		else
-		{
-			line = new_line;
+		else if (inherit) {
 			return false;
 		}
+		else {
+			marker1.SetPosition(line->Start);
+			marker2.SetPosition(line->End);
+		}
+		return true;
 	}
 };
 
@@ -330,9 +321,9 @@ class AudioTimingControllerDialogue final : public AudioTimingController {
 	/// Marker provider for seconds lines
 	SecondsMarkerProvider seconds_provider;
 
-	/// The set of lines which have been modified and need to have their
-	/// changes applied on commit
-	std::set<TimeableLine*> modified_lines;
+	// Selection changes rebuild the marker lists even when the edited rows survive.
+	// Keep pending times independent of the lifetime of those marker objects.
+	std::map<int, TimeRange> modified_lines;
 
 	/// Commit state for audio timing changes
 	aegisub::SubtitleCommandSession command_session;
@@ -400,6 +391,7 @@ class AudioTimingControllerDialogue final : public AudioTimingController {
 
 public:
 	void RetireSubtitleRowBorrows() noexcept override;
+	void RetireInactiveRowBorrows() noexcept override;
 
 	// AudioMarkerProvider interface
 	void GetMarkers(const TimeRange &range, AudioMarkerVector &out_markers) const override;
@@ -518,7 +510,7 @@ void AudioTimingControllerDialogue::Next(NextMode mode)
 		active_line.GetRightMarker()->SetPosition(new_end_ms + default_duration);
 		active_line.GetLeftMarker()->SetPosition(new_end_ms);
 		std::sort(markers.begin(), markers.end(), marker_ptr_cmp());
-		modified_lines.insert(&active_line);
+		modified_lines.insert_or_assign(active_line.GetLine()->Id, TimeRange(active_line));
 		UpdateSelection();
 	}
 
@@ -537,28 +529,43 @@ void AudioTimingControllerDialogue::DoCommit(bool user_triggered)
 	int const modified_line_count = static_cast<int>(modified_lines.size());
 	perf_trace::AudioUiDurationScope trace(
 		"audio_timing.commit", modified_line_count, user_triggered ? 1 : 0);
-	// Store back new times
-	if (modified_lines.size())
-	{
-		AssDialogue *amend = modified_lines.size() == 1 ? (*modified_lines.begin())->GetLine() : nullptr;
-		if (user_triggered)
-		{
-			command_session.Run(from_wx(_("timing")), AssFile::COMMIT_DIAG_TIME, -1, amend, [&] {
-				for (auto line : modified_lines)
-					line->Apply();
-			});
-			command_session.ResetCommitId(); // never coalesce with a manually triggered commit
-		}
-		else
-		{
-			command_session.Run(from_wx(_("timing")), AssFile::COMMIT_DIAG_TIME, command_session.GetCommitId(), amend, [&] {
-				for (auto line : modified_lines)
-					line->Apply();
-			});
-		}
-		modified_lines.clear();
+	if (modified_lines.empty()) {
+		return;
 	}
 
+	auto core = context->GetCore();
+	AssDialogue *amend = nullptr;
+	if (modified_lines.size() == 1) {
+		auto const id = modified_lines.begin()->first;
+		amend = active_line.GetLine();
+		if (amend->Id != id) {
+			amend = core.selectionController->GetDialogueById(id);
+		}
+		if (amend == nullptr) {
+			modified_lines.clear();
+			return;
+		}
+	}
+	auto apply = [](AssDialogue& line, TimeRange range) {
+		line.Start = range.begin();
+		line.End = range.end();
+	};
+	int const commit_id = user_triggered ? -1 : command_session.GetCommitId();
+	command_session.Run(from_wx(_("timing")), AssFile::COMMIT_DIAG_TIME, commit_id, amend, [&] {
+		if (amend != nullptr) {
+			apply(*amend, modified_lines.begin()->second);
+			return;
+		}
+		for (auto& line : core.ass->Events) {
+			if (auto edit = modified_lines.find(line.Id); edit != modified_lines.end()) {
+				apply(line, edit->second);
+			}
+		}
+	});
+	if (user_triggered) {
+		command_session.ResetCommitId(); // never coalesce with a manually triggered commit
+	}
+	modified_lines.clear();
 }
 
 void AudioTimingControllerDialogue::Revert()
@@ -571,13 +578,13 @@ void AudioTimingControllerDialogue::Revert()
 
 		if (AssDialogue *line = core.selectionController->GetActiveLine()) {
 			modified_lines.clear();
-			if (active_line.SetLine(line)) {
+			if (active_line.SetLine(line, modified_lines)) {
 				AnnounceUpdatedPrimaryRange();
 				if (inactive_line_mode->GetInt() == 0)
 					AnnounceUpdatedStyleRanges();
 			}
 			else {
-				modified_lines.insert(&active_line);
+				modified_lines.insert_or_assign(active_line.GetLine()->Id, TimeRange(active_line));
 			}
 		}
 		else
@@ -743,10 +750,13 @@ void AudioTimingControllerDialogue::SetMarkers(std::vector<AudioMarker*> const& 
 	{
 		auto marker = static_cast<DialogueTimingMarker*>(upd_marker);
 		marker->SetPosition(absolute ? ms : *marker + shift);
-		modified_lines.insert(marker->GetLine());
 	}
 
 	int snap = SnapMarkers(snap_range, upd_markers);
+	for (auto *marker : upd_markers) {
+		auto *line = static_cast<DialogueTimingMarker *>(marker)->GetLine();
+		modified_lines.insert_or_assign(line->GetLine()->Id, TimeRange(*line));
+	}
 	if (!absolute)
 		clicked_ms += snap;
 
@@ -809,7 +819,8 @@ void AudioTimingControllerDialogue::RegenerateInactiveLines()
 		break;
 	}
 	default:
-		if (was_empty)
+		// Retiring the marker cache also clears the display's rendering ranges.
+		if (was_empty && !markers.empty())
 		{
 			RegenerateMarkers();
 			return;
@@ -826,7 +837,7 @@ void AudioTimingControllerDialogue::AddInactiveLine(Selection const& sel, AssDia
 	if (sel.count(diag)) return;
 
 	inactive_lines.emplace_back(AudioStyle_Inactive, &style_inactive, &style_inactive);
-	inactive_lines.back().SetLine(diag);
+	inactive_lines.back().SetLine(diag, modified_lines);
 }
 
 void AudioTimingControllerDialogue::RegenerateSelectedLines()
@@ -841,7 +852,7 @@ void AudioTimingControllerDialogue::RegenerateSelectedLines()
 		if (line == active) continue;
 
 		selected_lines.emplace_back(AudioStyle_Selected, &style_inactive, &style_inactive);
-		selected_lines.back().SetLine(line);
+		selected_lines.back().SetLine(line, modified_lines);
 	}
 
 	if (!selected_lines.empty() || !was_empty)
@@ -999,11 +1010,15 @@ std::unique_ptr<AudioTimingController> CreateDialogueTimingController(agi::Conte
 	return agi::make_unique<AudioTimingControllerDialogue>(c);
 }
 
-void AudioTimingControllerDialogue::RetireSubtitleRowBorrows() noexcept {
-	subtitle_rows_ready = false;
-	modified_lines.clear();
+void AudioTimingControllerDialogue::RetireInactiveRowBorrows() noexcept {
 	markers.clear();
 	selected_lines.clear();
 	inactive_lines.clear();
+}
+
+void AudioTimingControllerDialogue::RetireSubtitleRowBorrows() noexcept {
+	subtitle_rows_ready = false;
+	RetireInactiveRowBorrows();
+	modified_lines.clear();
 	active_line.RetireSubtitleRowBorrow();
 }

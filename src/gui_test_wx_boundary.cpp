@@ -7,11 +7,13 @@
 #include "app_launch_plan.h"
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_karaoke.h"
 #include "audio_karaoke.h"
 #include "audio_box.h"
 #include "audio_display.h"
 #include "audio_controller.h"
 #include "audio_timing.h"
+#include "auto4_base.h"
 #include "base_grid.h"
 #include "command/command.h"
 #include "dialog_motion_track.h"
@@ -696,6 +698,323 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		return events;
 	}
 
+	static json::Array LuaMacroFault(agi::Context& context, agi::fs::path const& artifacts) {
+		auto core = context.GetCore();
+		auto ui = context.GetUI();
+		auto& selection = *core.selectionController;
+		auto check = [](bool valid, char const *message) {
+			if (!valid) throw std::runtime_error(message);
+		};
+		auto is_live_in_events = [&](AssDialogue const *line) {
+			return line && std::ranges::any_of(core.ass->Events, [line](auto const& row) { return &row == line; });
+		};
+		auto selection_is_live = [&] {
+			if (!is_live_in_events(selection.GetActiveLine()))
+				return false;
+			for (auto const *line : selection.GetSelectedSet()) {
+				if (!is_live_in_events(line))
+					return false;
+			}
+			return true;
+		};
+
+		check(core.ass->Events.size() >= 4, "lua macro fault probe needs at least four rows");
+		core.project->LoadVideo("?dummy:24.000000:240:640:480:0:0:0:");
+		core.project->LoadAudio("dummy-audio:silence?sr=44100&bd=16&ch=1&ln=441000");
+		ui.frame->SetDisplayMode(1, 1);
+		check(core.project->VideoProvider() != nullptr && core.project->AudioProvider() != nullptr &&
+			ui.audioBox != nullptr && ui.karaoke != nullptr && core.audioController->GetTimingController() != nullptr,
+			"lua macro fault probe requires audio and video controls");
+		auto const script_path = artifacts / "lua-macro-fault.lua";
+		{
+			auto out = agi::io::Save(script_path);
+			out.Get() <<
+				"script_name = 'Lua Macro Fault Probe'\n"
+				"aegisub.register_macro('Fault/ReplaceActive', 'Replace active line', function(subs, selected, active)\n"
+				"  local line = subs[active]\n"
+				"  line.text = 'fault replacement'\n"
+				"  subs[active] = line\n"
+				"  aegisub.set_undo_point('Fault replace active')\n"
+				"end)\n"
+				"aegisub.register_macro('Fault/DeleteOther', 'Delete non-active line', function(subs, selected, active)\n"
+				"  subs.delete(active + 1)\n"
+				"  aegisub.set_undo_point('Fault delete other')\n"
+				"end)\n"
+				"aegisub.register_macro('Fault/ReplaceOther', 'Replace unrelated rows', function(subs, selected, active)\n"
+				"  local line = subs[active + 1]\n"
+				"  line.text = 'unrelated replacement'\n"
+				"  subs[active + 1] = line\n"
+				"  aegisub.set_undo_point('Edit other dialogue')\n"
+				"  local style = subs[active - 1]\n"
+				"  style.fontsize = style.fontsize + 1\n"
+				"  subs[active - 1] = style\n"
+				"end)\n"
+				"aegisub.register_macro('Fault/ToInfo', 'Replace dialogue with info', function(subs, selected, active)\n"
+				"  subs[active] = {class='info', key='ReviewFlag', value='1'}\n"
+				"  return {}\n"
+				"end)\n"
+				"aegisub.register_macro('Fault/ToStyle', 'Replace dialogue with style', function(subs, selected, active)\n"
+				"  local style = subs[active - 1]\n"
+				"  style.name = 'Extra'\n"
+				"  subs[active] = style\n"
+				"  return {}\n"
+				"end)\n"
+				"aegisub.register_macro('Fault/Checkpoints', 'Delete then edit', function(subs, selected, active)\n"
+				"  subs.delete(active)\n"
+				"  aegisub.set_undo_point('Delete active')\n"
+				"  local line = subs[active]\n"
+				"  line.text = 'second checkpoint'\n"
+				"  subs[active] = line\n"
+				"  aegisub.set_undo_point('Edit survivor')\n"
+				"  return {#subs}, #subs\n"
+				"end)\n"
+				"aegisub.register_macro('Fault/Collect', 'Collect', function() collectgarbage() end)\n"
+				"aegisub.register_macro('Fault/DeleteAll', 'Delete all', function(subs, selected, active)\n"
+				"  subs.deleterange(active, #subs)\n"
+				"  return {}\n"
+				"end)\n";
+			out.Close();
+		}
+
+		bool recognised = false;
+		auto script = Automation4::ScriptFactory::CreateFromFile(script_path, false, &recognised);
+		check(recognised && script && script->GetLoadedState(), "failed to load lua macro fault probe script");
+		auto *raw_script = script.get();
+		core.local_scripts->Add(std::move(script));
+		auto remove_script = agi::make_scope_exit([&] { core.local_scripts->Remove(raw_script); });
+
+		auto find_macro = [&](char const *display_name) -> cmd::Command * {
+			for (auto *macro : raw_script->GetMacros()) {
+				if (from_wx(macro->StrDisplay(&context)) == display_name)
+					return macro;
+			}
+			return nullptr;
+		};
+		auto *replace_macro = find_macro("Fault/ReplaceActive");
+		auto *delete_other_macro = find_macro("Fault/DeleteOther");
+		auto *replace_other = find_macro("Fault/ReplaceOther");
+		auto *to_info = find_macro("Fault/ToInfo");
+		auto *to_style = find_macro("Fault/ToStyle");
+		check(replace_other != nullptr && to_info != nullptr && to_style != nullptr, "missing row replacement probe commands");
+		auto *checkpoints = find_macro("Fault/Checkpoints");
+		auto *collect = find_macro("Fault/Collect");
+		auto *delete_all = find_macro("Fault/DeleteAll");
+		check(replace_macro != nullptr && delete_other_macro != nullptr && checkpoints != nullptr &&
+			collect != nullptr && delete_all != nullptr, "missing lua macro fault probe commands");
+
+		struct ObserverFailure {};
+		json::Array events;
+
+		// 1. Selection listener throws after Lua replaces the active line.
+		auto *first = &core.ass->Events.front();
+		auto *second = &*std::next(core.ass->Events.begin());
+		selection.SetSelectionAndActive({first, second}, first);
+		check(ui.subsEditBox->line == first && ui.subsEditBox->row_borrows_ready, "edit box must borrow active line before selection fault");
+		AssDialogue *old_first = first;
+		int const old_first_id = first->Id;
+		{
+			agi::signal::Connection fault = selection.AddSelectionListener([] { throw ObserverFailure{}; });
+			bool caught = false;
+			try {
+				(*replace_macro)(&context);
+			}
+			catch (ObserverFailure const&) {
+				caught = true;
+			}
+			check(caught, "selection fault was not delivered during Lua macro");
+		}
+		check(selection_is_live(), "selection holds non-live pointer after Lua selection fault");
+		check(selection.GetActiveLine() != old_first && selection.GetActiveLine()->Id == old_first_id, "active line was not replaced");
+		check(selection.GetActiveLine()->Text.get() == "fault replacement", "active line text was not updated");
+		check(ui.subsEditBox->line == nullptr && !ui.subsEditBox->row_borrows_ready, "SubsEditBox retained dangling row after Lua selection fault");
+		check(ui.karaoke->active_line == nullptr && !ui.karaoke->subtitle_rows_ready, "AudioKaraoke retained dangling row after Lua selection fault");
+		check(ui.subsGrid->row_borrows_ready && ui.subsGrid->GetDialogue(0) == selection.GetActiveLine(), "BaseGrid did not rebind to live replacement rows");
+		GridLayout(context);
+		events.emplace_back("selection-fault-retired");
+
+		// Rebind UI borrowers with an ordinary selection transition and verify edit box sync.
+		auto *last = &core.ass->Events.back();
+		selection.SetSelectionAndActive({last}, last);
+		auto *rebound_first = &core.ass->Events.front();
+		selection.SetSelectionAndActive({rebound_first}, rebound_first);
+		check(ui.subsEditBox->line == rebound_first && ui.subsEditBox->row_borrows_ready, "SubsEditBox did not rebind after recovery");
+		events.emplace_back("selection-fault-recovered");
+
+		// A structural edit away from the active line must leave pending audio timing alone.
+		{
+			auto const auto_commit = OPT_GET("Audio/Auto/Commit")->GetBool();
+			OPT_SET("Audio/Auto/Commit")->SetBool(false);
+			auto const inactive_mode = OPT_GET("Audio/Inactive Lines Display Mode")->GetInt();
+			OPT_SET("Audio/Inactive Lines Display Mode")->SetInt(0);
+			auto const sync = OPT_GET("Video/Subtitle Sync")->GetBool();
+			OPT_SET("Video/Subtitle Sync")->SetBool(true);
+			auto restore = agi::make_scope_exit([&] {
+				OPT_SET("Audio/Auto/Commit")->SetBool(auto_commit);
+				OPT_SET("Video/Subtitle Sync")->SetBool(sync);
+				OPT_SET("Audio/Inactive Lines Display Mode")->SetInt(inactive_mode);
+			});
+			core.videoController->JumpToFrame(72);
+			check(core.videoController->GetFrameN() == 72 && core.videoController->FrameAtTime(rebound_first->Start) != 72,
+				"video seek probe not established");
+			auto *timing = core.audioController->GetTimingController();
+			int const original_start = rebound_first->Start;
+			timing->ModifyStart(5);
+			check(timing->GetActiveLineRange().begin() == original_start + 50 && rebound_first->Start == original_start, "pending timing not established");
+			int active_events = 0;
+			agi::signal::Connection active_conn = selection.AddActiveLineListener([&] { ++active_events; });
+			(*delete_other_macro)(&context);
+			check(active_events == 0, "non-active delete announced a spurious active-line change");
+			check(timing->GetActiveLineRange().begin() == original_start + 50, "non-active delete discarded pending timing");
+#ifdef AEGISUB_WITH_SKIA_AUDIO_DISPLAY
+			auto *audio = dynamic_cast<AudioDisplay *>(ui.audioBox->GetAudioDisplayWindow());
+#else
+			auto *audio = ui.audioBox->audioDisplay;
+#endif
+			check(audio != nullptr && !audio->style_ranges.empty(), "non-active delete left the waveform with no rendering ranges");
+			timing->Commit();
+			check(rebound_first->Start == original_start + 50, "preserved timing could not be committed");
+			check(core.videoController->GetFrameN() == 72, "non-active delete moved the video");
+
+			selection.SetSelectionAndActive({rebound_first, last}, rebound_first);
+			auto const drag = timing->OnLeftClick(original_start + 50, false, true, 0, 0);
+			int const last_start = last->Start;
+			timing->OnMarkerDrag(drag, original_start + 150, 0);
+			check(drag.size() == 4 && last->Start == last_start, "pending multi-line timing not established");
+			(*replace_other)(&context);
+			timing->Commit();
+			check(rebound_first->Start == original_start + 150 && last->Start == last_start + 100,
+				"unrelated replacement discarded pending timing on a selected line");
+			selection.SetSelectionAndActive({rebound_first}, rebound_first);
+
+			auto *karaoke = ui.karaoke;
+			karaoke->SetEnabled(true);
+			auto const original_text = rebound_first->Text.get();
+			auto const syllables = karaoke->kara->size();
+			karaoke->kara->AddSplit(0, 2);
+			auto const pending = karaoke->kara->GetText();
+			check(karaoke->kara->size() == syllables + 1 && pending != original_text, "pending karaoke split not established");
+			(*replace_other)(&context);
+			check(active_events == 0 && core.videoController->GetFrameN() == 72, "unrelated replacement moved the video");
+			check(karaoke->subtitle_rows_ready && karaoke->active_line == rebound_first &&
+				karaoke->kara->GetText() == pending && rebound_first->Text.get() == original_text,
+				"unrelated replacement discarded or committed a pending karaoke split");
+			karaoke->AcceptSplit();
+			check(rebound_first->Text.get() == pending, "preserved karaoke split could not be committed");
+			karaoke->SetEnabled(false);
+		}
+		check(selection.GetActiveLine() == rebound_first, "non-active delete changed active line");
+		check(ui.subsEditBox->line == rebound_first && ui.subsEditBox->row_borrows_ready, "SubsEditBox stayed retired after non-active delete");
+		check(ui.subsGrid->row_borrows_ready, "BaseGrid stayed retired after non-active delete");
+		GridLayout(context);
+		events.emplace_back("non-active-delete-rebound");
+
+		// 3. Commit listener throws during Lua active-line replacement.
+		AssDialogue *before_commit_fault = selection.GetActiveLine();
+		{
+			agi::signal::Connection fault = core.ass->AddCommitListener([](int, AssDialogue const *) { throw ObserverFailure{}; });
+			bool caught = false;
+			try {
+				(*replace_macro)(&context);
+			}
+			catch (ObserverFailure const&) {
+				caught = true;
+			}
+			check(caught, "commit fault was not delivered during Lua macro");
+		}
+		check(selection_is_live() && selection.GetActiveLine() != before_commit_fault, "selection not live after Lua commit fault");
+		check(ui.subsEditBox->line == nullptr && !ui.subsEditBox->row_borrows_ready, "SubsEditBox retained dangling row after Lua commit fault");
+		events.emplace_back("commit-fault-retired");
+
+		// Ordinary macro run after commit fault rebinds both grid and editor cleanly.
+		(*replace_macro)(&context);
+		check(selection_is_live(), "selection not live after post-fault macro");
+		check(ui.subsEditBox->line == selection.GetActiveLine() && ui.subsEditBox->row_borrows_ready, "SubsEditBox did not rebind on subsequent macro");
+		check(ui.subsGrid->row_borrows_ready && ui.subsGrid->GetDialogue(0) == selection.GetActiveLine(), "BaseGrid did not rebind on subsequent macro");
+		GridLayout(context);
+		events.emplace_back("commit-fault-recovered");
+
+		// Changing a row's class must invalidate both its old and new sections.
+		auto check_replacement = [&](auto *macro, int section) {
+			auto const count = core.ass->Events.size();
+			auto *next = &*std::next(core.ass->Events.begin());
+			int flags = 0;
+			agi::signal::Connection conn = core.ass->AddCommitListener([&](int type, AssDialogue const *) { flags = type; });
+			(*macro)(&context);
+			conn.Disconnect();
+			check((flags & AssFile::COMMIT_DIAG_ADDREM) && (flags & section), "cross-type replacement lost commit flags");
+			check(core.ass->Events.size() == count - 1 && selection.GetActiveLine() == next &&
+				selection.GetSelectedSet() == Selection{next}, "cross-type replacement lost the surviving selection");
+			auto const& folding = core.ass->Folding();
+			check(folding.DisplayRows().size() == count - 1 && ui.subsGrid->GetDisplayRows() == static_cast<int>(count - 1),
+				"cross-type replacement left stale display rows");
+			int row = 0;
+			for (auto& line : core.ass->Events) {
+				check(line.Row == row && folding.SourceToDisplay(row) == row && ui.subsGrid->GetDialogue(row) == &line,
+					"cross-type replacement left stale grid pointers");
+				++row;
+			}
+			ui.subsGrid->Refresh(false);
+			ui.subsGrid->Update();
+			GridLayout(context);
+			core.subsController->Undo();
+			check(core.ass->Events.size() == count && selection.GetActiveLine() == &core.ass->Events.front(), "replacement undo lost active row");
+		};
+		check_replacement(to_info, AssFile::COMMIT_SCRIPTINFO);
+		check_replacement(to_style, AssFile::COMMIT_STYLES);
+
+		// The first checkpoint must stand on its own when the second never runs.
+		auto const original_count = core.ass->Events.size();
+		auto const survivor_id = std::next(core.ass->Events.begin())->Id;
+		{
+			agi::signal::Connection fault = core.ass->AddCommitListener([] { throw ObserverFailure{}; });
+			bool caught = false;
+			try {
+				(*checkpoints)(&context);
+			}
+			catch (ObserverFailure const&) {
+				caught = true;
+			}
+			check(caught && selection_is_live(), "intermediate commit fault left a stale selection");
+		}
+		auto check_survivor = [&] {
+			check(core.ass->Events.size() == original_count - 1 && selection_is_live() &&
+				selection.GetActiveLine()->Id == survivor_id && selection.GetSelectedSet() == Selection{selection.GetActiveLine()},
+				"invalid intermediate selection or document");
+		};
+		check_survivor();
+		(*collect)(&context);
+		check_survivor();
+		core.subsController->Undo();
+		check(core.ass->Events.size() == original_count && selection.GetActiveLine() == &core.ass->Events.front(), "fault undo lost original active line");
+		(*checkpoints)(&context);
+		auto check_final = [&] {
+			check(selection_is_live() && selection.GetActiveLine() == &core.ass->Events.back() &&
+				core.ass->Events.front().Text.get() == "second checkpoint", "final selection did not follow macro result");
+		};
+		check_final();
+		core.subsController->Undo();
+		check_survivor();
+		core.subsController->Redo();
+		check_final();
+
+		auto *remaining = &core.ass->Events.front();
+		selection.SetSelectionAndActive({remaining}, remaining);
+		(*delete_all)(&context);
+		auto check_default = [&] {
+			check(core.ass->Events.size() == 1 && selection_is_live() && selection.GetSelectedSet() == Selection{&core.ass->Events.front()} &&
+				ui.subsEditBox->row_borrows_ready && ui.subsEditBox->line == selection.GetActiveLine() &&
+				ui.subsGrid->GetDisplayRows() == 1 && ui.subsGrid->GetDialogue(0) == selection.GetActiveLine(),
+				"deleting all rows left no editable default line");
+		};
+		check_default();
+		core.subsController->Undo();
+		check_survivor();
+		core.subsController->Redo();
+		check_default();
+		GridLayout(context);
+		return events;
+	}
+
 	static json::Object GridLayout(agi::Context& context) {
 		auto& grid = *context.GetUI().subsGrid;
 		auto reference = GetGridColumns();
@@ -889,7 +1208,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 				auto boolean = [&request](char const* name) { return static_cast<bool>(static_cast<json::Boolean const&>(request.at(name))); };
 				auto const token = static_cast<json::String const&>(request.at("token"));
 				auto const kind = static_cast<json::String const&>(request.at("kind"));
-				bool const visual = kind != "document-switch" && !kind.starts_with("grid-");
+				bool const visual = kind != "document-switch" && kind != "lua-macro-fault" && !kind.starts_with("grid-");
 				auto *display = visual ? target() : nullptr;
 				auto const identity = visual ? display->GetHandle() : frame.GetHandle();
 				auto const x = integer("x"), y = integer("y");
@@ -902,6 +1221,8 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					throw std::runtime_error("wx boundary dispatch requires the enabled startup assertion channel");
 				if (kind == "document-switch")
 					reply["events"] = DocumentSwitch(context, artifacts);
+				else if (kind == "lua-macro-fault")
+					reply["events"] = LuaMacroFault(context, artifacts);
 				else if (kind == "grid-fallback" || kind == "grid-measurement")
 					reply["fallback"] = GridFallback(context, artifacts, kind == "grid-measurement");
 #ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID

@@ -62,6 +62,8 @@ protected:
 
 public:
 	virtual void RetireSubtitleRowBorrows() noexcept = 0;
+	/// Release markers for other rows while retaining pending active-line edits.
+	virtual void RetireInactiveRowBorrows() noexcept {}
 	bool IsSubtitleRowBindingReady() const noexcept { return subtitle_rows_ready; }
 	/// @brief Get any warning message to show in the audio display
 	/// @return The warning message to show, may be empty if there is none

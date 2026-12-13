@@ -97,7 +97,7 @@ class AudioBox final : public wxSashWindow {
 #endif
 
 public:
-	void RetireSubtitleRowBorrows() noexcept;
+	void RetireSubtitleRowBorrows(bool keep_active_line = false) noexcept;
 	AudioBox(wxWindow *parent, agi::Context *context);
 
 #ifdef AEGISUB_WITH_SKIA_AUDIO_DISPLAY

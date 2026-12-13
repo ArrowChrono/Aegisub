@@ -126,7 +126,7 @@ class FrameMain : public wxFrame {
 public:
 	FrameMain();
 	~FrameMain();
-	void RetireSubtitleRowBorrows() noexcept;
+	void RetireSubtitleRowBorrows(bool keep_active_line = false) noexcept;
 
 #ifdef _WIN32
 	WXLRESULT MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) override;

@@ -89,3 +89,178 @@ TEST_F(lua_assfile, appending_copy_keeps_distinct_identity_after_indexed_update)
 	EXPECT_EQ("edited original", file.Events.front().Text.get());
 	EXPECT_EQ("edited original", file.Events.back().Text.get());
 }
+
+TEST_F(lua_assfile, processing_complete_transfers_deleted_entries_when_deferred) {
+	auto *original_first = &file.Events.front();
+	auto const original_first_id = original_first->Id;
+
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"(
+		local line = subs[1]
+		line.text = "replaced first"
+		subs[1] = line
+		subs.delete(2)
+	)")) << lua_tostring(state.get(), -1);
+	EXPECT_TRUE(subtitles->WillRetireRowBorrows("defer delete"));
+
+	std::vector<std::string> order;
+	int committed_first_row = -1;
+	agi::signal::Connection commit_conn = file.AddCommitListener([&](int, AssDialogue const *) {
+		order.emplace_back("commit");
+		committed_first_row = file.Events.front().Row;
+	});
+
+	std::vector<std::unique_ptr<AssEntry>> deferred;
+	subtitles->ProcessingComplete("defer delete", {
+		.retire_row_borrows = [&] { order.emplace_back("retire"); },
+		.install_selection = [&] {
+			order.emplace_back("install");
+			EXPECT_EQ(0, file.Events.front().Row);
+		},
+		.deferred_deletes = &deferred,
+	});
+	commit_conn.Disconnect();
+
+	EXPECT_EQ((std::vector<std::string>{"retire", "install", "commit"}), order);
+	EXPECT_EQ(0, committed_first_row);
+	ASSERT_EQ(2u, deferred.size());
+	bool found_original = false;
+	for (auto const& entry : deferred) {
+		if (entry.get() == original_first) {
+			found_original = true;
+			auto const *dialogue = static_cast<AssDialogue const *>(entry.get());
+			EXPECT_EQ(original_first_id, dialogue->Id);
+			EXPECT_EQ("line 0", dialogue->Text.get());
+		}
+	}
+	EXPECT_TRUE(found_original);
+	EXPECT_EQ(3u, file.Events.size());
+	EXPECT_EQ("replaced first", file.Events.front().Text.get());
+	EXPECT_EQ(original_first_id, file.Events.front().Id);
+
+	deferred.clear();
+}
+
+TEST_F(lua_assfile, processing_complete_releases_script_reference_and_keeps_deferred_deletes_on_commit_throw) {
+	auto *original_first = &file.Events.front();
+	auto const original_first_id = original_first->Id;
+
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"(
+		local line = subs[1]
+		line.text = "replaced before throw"
+		subs[1] = line
+	)")) << lua_tostring(state.get(), -1);
+
+	struct CommitFault {};
+	agi::signal::Connection fault_conn = file.AddCommitListener([](int, AssDialogue const *) {
+		throw CommitFault{};
+	});
+
+	std::vector<std::unique_ptr<AssEntry>> deferred;
+	bool retired = false;
+	bool installed = false;
+	EXPECT_THROW(
+		subtitles->ProcessingComplete("throw on commit", {
+			.retire_row_borrows = [&] { retired = true; },
+			.install_selection = [&] { installed = true; },
+			.deferred_deletes = &deferred,
+		}),
+		CommitFault);
+	fault_conn.Disconnect();
+
+	EXPECT_TRUE(retired);
+	EXPECT_TRUE(installed);
+	ASSERT_EQ(1u, deferred.size());
+	EXPECT_EQ(original_first, deferred.front().get());
+	EXPECT_EQ(original_first_id, static_cast<AssDialogue const *>(deferred.front().get())->Id);
+	EXPECT_NE(0, luaL_dostring(state.get(), "return subs[1]"));
+
+	deferred.clear();
+}
+
+TEST_F(lua_assfile, failed_first_checkpoint_keeps_later_deletions_in_the_document) {
+	auto *first = &file.Events.front();
+	auto *second = &*std::next(file.Events.begin());
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"(
+		local line = subs[1]
+		line.text = "first checkpoint"
+		subs[1] = line
+		aegisub.set_undo_point("replace")
+		subs.delete(2)
+		subs.append(line)
+		aegisub.set_undo_point("delete and append")
+	)")) << lua_tostring(state.get(), -1);
+
+	struct CommitFault {};
+	int installs = 0;
+	agi::signal::Connection fault = file.AddCommitListener([] { throw CommitFault{}; });
+	std::vector<std::unique_ptr<AssEntry>> deferred;
+	EXPECT_THROW(subtitles->ProcessingComplete("macro", {
+		.install_selection = [&] { ++installs; },
+		.deferred_deletes = &deferred,
+	}), CommitFault);
+	fault.Disconnect();
+	EXPECT_EQ(1, installs);
+	EXPECT_NE(0, luaL_dostring(state.get(), "return subs[1]"));
+	subtitles.reset();
+	state.reset(); // Dispose the Lua userdata before inspecting the surviving document.
+	ASSERT_EQ(4U, file.Events.size());
+	EXPECT_EQ("first checkpoint", file.Events.front().Text.get());
+	EXPECT_EQ(second, &*std::next(file.Events.begin()));
+	ASSERT_EQ(1U, deferred.size());
+	EXPECT_EQ(first, deferred.front().get());
+}
+
+TEST_F(lua_assfile, rejected_undo_point_does_not_publish_an_empty_snapshot) {
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"(
+		subs.delete(2)
+		assert(not pcall(aegisub.set_undo_point, {}))
+	)")) << lua_tostring(state.get(), -1);
+	ASSERT_EQ(0U, subtitles->DebugPendingCommitCount());
+	subtitles->ProcessingComplete("delete");
+	EXPECT_EQ(3U, file.Events.size());
+}
+
+TEST_F(lua_assfile, rejected_batch_insert_does_not_stage_unlinked_rows) {
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"(
+		local line = subs[1]
+		assert(not pcall(subs.insert, 2, line, {}))
+		assert(#subs == 4)
+		aegisub.set_undo_point("rejected insertion")
+		subs.insert(2, line)
+	)")) << lua_tostring(state.get(), -1);
+	int commits = 0;
+	agi::signal::Connection observer = file.AddCommitListener([&] { ++commits; });
+	subtitles->ProcessingComplete("valid insertion");
+	EXPECT_EQ(1, commits);
+	ASSERT_EQ(5U, file.Events.size());
+	EXPECT_EQ("line 0", std::next(file.Events.begin())->Text.get());
+}
+
+TEST_F(lua_assfile, editable_host_reuses_default_until_script_supplies_dialogue) {
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"(
+		local line = subs[1]
+		subs.deleterange(1, #subs)
+		aegisub.set_undo_point("delete all")
+		subs.append({class = "info", key = "Title", value = "empty"})
+		aegisub.set_undo_point("still empty")
+		subs.append(line)
+	)")) << lua_tostring(state.get(), -1);
+	std::vector<int> ids;
+	agi::signal::Connection observer = file.AddCommitListener([&] {
+		ASSERT_EQ(1U, file.Events.size());
+		ASSERT_EQ(1U, file.Styles.size());
+		ids.push_back(file.Events.front().Id);
+	});
+	subtitles->ProcessingComplete("restore", {.add_default_rows = true});
+	ASSERT_EQ(3U, ids.size());
+	EXPECT_EQ(ids[0], ids[1]);
+	EXPECT_NE(ids[1], ids[2]);
+	EXPECT_EQ("line 0", file.Events.front().Text.get());
+	EXPECT_EQ("empty", file.GetScriptInfo("Title"));
+}

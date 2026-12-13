@@ -48,11 +48,13 @@
 #include <libaegisub/log.h>
 #include <libaegisub/lua/utils.h>
 #include <libaegisub/make_unique.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/string_utils.h>
 
 #include <algorithm>
 #include <cassert>
 #include <memory>
+#include <utility>
 
 namespace {
 	using namespace agi::lua;
@@ -128,7 +130,7 @@ namespace {
 		return 0;
 	}
 
-	int modification_mask(AssEntry *e)
+	int modification_mask(AssEntry const *e)
 	{
 		if (!e) return AssFile::COMMIT_SCRIPTINFO;
 		switch (e->Group()) {
@@ -441,8 +443,8 @@ namespace Automation4 {
 			// Just in case an insane user inserted non-info lines into the
 			// script info section...
 			while (lines[i]) ++i;
-			lines_to_delete.emplace_back(agi::make_unique<AssInfo>(info));
-			lines[i++] = lines_to_delete.back().get();
+			info_entries.emplace_back(agi::make_unique<AssInfo>(info));
+			lines[i++] = info_entries.back().get();
 		}
 		script_info_copied = true;
 	}
@@ -452,31 +454,16 @@ namespace Automation4 {
 		if (!lines[idx] || lines[idx]->Group() == AssEntryGroup::INFO)
 			InitScriptInfoIfNeeded();
 		else
-			lines_to_delete.emplace_back(lines[idx]);
+			changes.removed.push_back(lines[idx]);
 	}
 
-	void LuaAssFile::AssignLine(size_t idx, std::unique_ptr<AssEntry> e)
+	AssEntry *LuaAssFile::StageLine(std::unique_ptr<AssEntry> entry)
 	{
-		auto group = e->Group();
-		if (group == AssEntryGroup::INFO)
+		if (entry->Group() == AssEntryGroup::INFO) {
 			InitScriptInfoIfNeeded();
-		lines[idx] = e.get();
-		if (group == AssEntryGroup::INFO)
-			lines_to_delete.emplace_back(std::move(e));
-		else
-			e.release();
-	}
-
-	void LuaAssFile::InsertLine(std::vector<AssEntry *> &vec, size_t idx, std::unique_ptr<AssEntry> e)
-	{
-		auto group = e->Group();
-		if (group == AssEntryGroup::INFO)
-			InitScriptInfoIfNeeded();
-		vec.insert(vec.begin() + idx, e.get());
-		if (group == AssEntryGroup::INFO)
-			lines_to_delete.emplace_back(std::move(e));
-		else
-			e.release();
+			return info_entries.emplace_back(std::move(entry)).get();
+		}
+		return changes.added.emplace_back(std::move(entry)).get();
 	}
 
 	void LuaAssFile::ObjectIndexWrite(lua_State *L)
@@ -519,9 +506,9 @@ namespace Automation4 {
 					static_cast<AssDialogue *>(e.get())->Id = static_cast<AssDialogue const *>(previous)->Id;
 				}
 				auto after_line = CaptureMutationLineSnapshot(*e);
-				modification_type |= modification_mask(e.get());
+				modification_type |= modification_mask(previous) | modification_mask(e.get());
 				QueueLineForDeletion(n - 1);
-				AssignLine(n - 1, std::move(e));
+				lines[n - 1] = StageLine(std::move(e));
 				if (mutation_journal)
 					mutation_journal->RecordReplace(n, std::move(before_line), std::move(after_line));
 			}
@@ -575,7 +562,7 @@ namespace Automation4 {
 		for (size_t i = 0; i < lines.size(); ++i) {
 			if (id_idx < ids.size() && ids[id_idx] == i) {
 				auto const* current = lines[i] ? lines[i] : static_cast<AssEntry const*>(&ass->Info[i]);
-				modification_type |= modification_mask(const_cast<AssEntry *>(current));
+				modification_type |= modification_mask(current);
 				removed_indices.push_back(static_cast<int>(i + 1));
 				removed_lines.push_back(CaptureMutationLineSnapshot(*current));
 				QueueLineForDeletion(i);
@@ -604,7 +591,7 @@ namespace Automation4 {
 		removed_lines.reserve(b - a);
 		for (size_t i = a; i < b; ++i) {
 			auto const* current = lines[i] ? lines[i] : static_cast<AssEntry const*>(&ass->Info[i]);
-			modification_type |= modification_mask(const_cast<AssEntry *>(current));
+			modification_type |= modification_mask(current);
 			removed_lines.push_back(CaptureMutationLineSnapshot(*current));
 			QueueLineForDeletion(i);
 		}
@@ -631,7 +618,7 @@ namespace Automation4 {
 			if (lines.empty()) {
 				appended_indices.push_back(1);
 				appended_lines.push_back(std::move(line_snapshot));
-				InsertLine(lines, 0, std::move(e));
+				lines.push_back(StageLine(std::move(e)));
 				continue;
 			}
 
@@ -642,7 +629,7 @@ namespace Automation4 {
 				if (cur_group == group) {
 					appended_indices.push_back(static_cast<int>(insert_at + 1));
 					appended_lines.push_back(std::move(line_snapshot));
-					InsertLine(lines, insert_at, std::move(e));
+					lines.insert(lines.begin() + insert_at, StageLine(std::move(e)));
 					break;
 				}
 			}
@@ -651,7 +638,7 @@ namespace Automation4 {
 			if (e) {
 				appended_indices.push_back(static_cast<int>(lines.size() + 1));
 				appended_lines.push_back(std::move(line_snapshot));
-				InsertLine(lines, lines.size(), std::move(e));
+				lines.push_back(StageLine(std::move(e)));
 			}
 		}
 
@@ -676,17 +663,24 @@ namespace Automation4 {
 		}
 
 		int n = lua_gettop(L);
-		std::vector<AssEntry *> new_entries;
+		// A script may catch a conversion error and continue. Keep the whole
+		// batch local until every argument can be inserted into the snapshot.
+		std::vector<std::unique_ptr<AssEntry>> entries;
 		std::vector<AutomationMutationLineSnapshot> inserted_lines;
-		new_entries.reserve(n - 1);
+		entries.reserve(n - 1);
 		inserted_lines.reserve(n - 1);
 		for (int i = 2; i <= n; i++) {
 			lua_pushvalue(L, i);
-			auto e = LuaToAssEntry(L, ass);
-			inserted_lines.push_back(CaptureMutationLineSnapshot(*e));
-			modification_type |= modification_mask(e.get());
-			InsertLine(new_entries, i - 2, std::move(e));
+			auto& entry = entries.emplace_back(LuaToAssEntry(L, ass));
+			inserted_lines.push_back(CaptureMutationLineSnapshot(*entry));
 			lua_pop(L, 1);
+		}
+
+		std::vector<AssEntry *> new_entries;
+		new_entries.reserve(entries.size());
+		for (auto& entry : entries) {
+			modification_type |= modification_mask(entry.get());
+			new_entries.push_back(StageLine(std::move(entry)));
 		}
 		lines.insert(lines.begin() + before - 1, new_entries.begin(), new_entries.end());
 		if (mutation_journal && !inserted_lines.empty()) {
@@ -770,15 +764,11 @@ namespace Automation4 {
 			error(L, "Attempt to set an undo point in a context where it makes no sense to do so.");
 
 		if (modification_type) {
-			pending_commits.emplace_back();
-			PendingCommit& back = pending_commits.back();
 			auto description = check_string(L, 1);
-
-			back.modification_type = modification_type;
-			back.mesage = description;
-			back.lines = lines;
+			auto& checkpoint = pending_commits.emplace_back(std::move(description), modification_type, lines, RowChanges{});
+			checkpoint.changes = std::exchange(changes, {});
 			if (mutation_journal)
-				mutation_journal->RecordUndoPoint(description, modification_type, static_cast<int>(lines.size()));
+				mutation_journal->RecordUndoPoint(checkpoint.message, modification_type, static_cast<int>(lines.size()));
 			modification_type = 0;
 		}
 	}
@@ -833,49 +823,146 @@ namespace Automation4 {
 		return true;
 	}
 
-	std::vector<AssEntry *> LuaAssFile::ProcessingComplete(std::string const& undo_description)
+	size_t LuaAssFile::PendingRemovalCount() const noexcept
 	{
-		auto apply_lines = [&](std::vector<AssEntry *> const& lines) {
-			if (script_info_copied)
-				ass->Info.clear();
-			ass->Styles.clear();
-			ass->Events.clear();
+		size_t count = changes.removed.size();
+		for (auto const& pc : pending_commits) {
+			count += pc.changes.removed.size();
+		}
+		return count;
+	}
 
-			for (auto line : lines) {
-				if (!line) continue;
-				switch (line->Group()) {
-					case AssEntryGroup::INFO:     ass->Info.push_back(*static_cast<AssInfo *>(line)); break;
-					case AssEntryGroup::STYLE:    ass->Styles.push_back(*static_cast<AssStyle *>(line)); break;
-					case AssEntryGroup::DIALOGUE: ass->Events.push_back(*static_cast<AssDialogue *>(line)); break;
-					default: break;
+	bool LuaAssFile::WillRetireRowBorrows(std::string const& undo_description) const noexcept
+	{
+		bool const commit_final = modification_type != 0 && can_set_undo && !undo_description.empty();
+		return (!pending_commits.empty() || commit_final) && PendingRemovalCount() != 0;
+	}
+
+	// The editable host needs these rows before selection and folding are prepared.
+	// Reuse a placeholder across empty checkpoints without changing Lua row numbers.
+	template<typename T>
+	int LuaAssFile::RowChanges::EnsureDefaultRow(std::vector<AssEntry *>& snapshot, T *&placeholder, AssEntryGroup group)
+	{
+		if (std::ranges::any_of(snapshot, [group](auto *line) { return line != nullptr && line->Group() == group; })) {
+			if (placeholder != nullptr) {
+				removed.push_back(std::exchange(placeholder, nullptr));
+			}
+			return 0;
+		}
+
+		int type = 0;
+		if (!placeholder) {
+			auto row = std::make_unique<T>();
+			placeholder = row.get();
+			added.push_back(std::move(row));
+			type = modification_mask(placeholder);
+		}
+		snapshot.push_back(placeholder);
+		return type;
+	}
+
+	void LuaAssFile::RowChanges::Install(AssFile& file, std::vector<AssEntry *> const& snapshot,
+										  std::vector<std::unique_ptr<AssEntry>>& displaced) noexcept
+	{
+		file.Styles.clear();
+		file.Events.clear();
+		int row = 0;
+		for (auto *line : snapshot) {
+			if (line == nullptr) {
+				continue;
+			}
+			if (line->Group() == AssEntryGroup::STYLE) {
+				file.Styles.push_back(*static_cast<AssStyle *>(line));
+			}
+			else if (line->Group() == AssEntryGroup::DIALOGUE) {
+				auto *dialogue = static_cast<AssDialogue *>(line);
+				dialogue->Row = row++;
+				file.Events.push_back(*dialogue);
+			}
+		}
+		// An entry added and then removed in one checkpoint goes straight to
+		// displaced. Only rows removed by this checkpoint can change owners.
+		assert(displaced.capacity() - displaced.size() >= removed.size());
+		for (auto& entry : added) {
+			entry.release();
+		}
+		for (auto *entry : removed) {
+			displaced.emplace_back(entry);
+		}
+	}
+
+	std::vector<AssEntry *> LuaAssFile::ProcessingComplete(
+		std::string const& undo_description,
+		ProcessingHooks hooks)
+	{
+		auto release_reference = agi::make_scope_exit([this] { ReleaseScriptReference(); });
+		std::vector<std::unique_ptr<AssEntry>> local_deletes;
+		auto& displaced = hooks.deferred_deletes != nullptr ? *hooks.deferred_deletes : local_deletes;
+		// A later checkpoint may displace the host's two synthetic rows.
+		displaced.reserve(displaced.size() + PendingRemovalCount() + (hooks.add_default_rows ? 2 * pending_commits.size() : 0));
+		AssDialogue *default_dialogue = nullptr;
+		AssStyle *default_style = nullptr;
+
+		auto apply = [&](std::vector<AssEntry *>& snapshot, RowChanges& edits, int type,
+						 std::string const& message, bool commit, bool final) {
+			int const script_line_count = static_cast<int>(snapshot.size());
+			if (hooks.add_default_rows && commit) {
+				type |= edits.EnsureDefaultRow(snapshot, default_style, AssEntryGroup::STYLE);
+				type |= edits.EnsureDefaultRow(snapshot, default_dialogue, AssEntryGroup::DIALOGUE);
+			}
+
+			std::vector<AssInfo> new_info;
+			if (type & AssFile::COMMIT_SCRIPTINFO) {
+				for (auto *line : snapshot) {
+					if (line != nullptr && line->Group() == AssEntryGroup::INFO) {
+						new_info.push_back(*static_cast<AssInfo *>(line));
+					}
 				}
 			}
+			if (hooks.prepare_selection) {
+				hooks.prepare_selection(snapshot, final);
+			}
+			if (hooks.retire_row_borrows && !edits.removed.empty()) {
+				hooks.retire_row_borrows();
+			}
+
+			// No allocation or publication until the document owns all linked
+			// rows and the selection belongs to this exact checkpoint.
+			if (type & AssFile::COMMIT_SCRIPTINFO) {
+				ass->Info.swap(new_info);
+			}
+			edits.Install(*ass, snapshot, displaced);
+			if (hooks.install_selection) {
+				hooks.install_selection();
+			}
+
+			if (commit) {
+				if (mutation_journal) {
+					mutation_journal->RecordCommit(message, type, script_line_count, true);
+				}
+				ass->Commit(message, type);
+			}
+			else if (mutation_journal) {
+				mutation_journal->RecordApply(type, script_line_count);
+			}
 		};
-		// Apply any pending commits
-		for (auto const& pc : pending_commits) {
-			apply_lines(pc.lines);
-			if (mutation_journal)
-				mutation_journal->RecordCommit(pc.mesage, pc.modification_type, static_cast<int>(pc.lines.size()), true);
-			ass->Commit(pc.mesage, pc.modification_type);
-		}
 
-		// Commit any changes after the last undo point was set
-		if (modification_type)
-			apply_lines(lines);
-		if (modification_type && can_set_undo && !undo_description.empty()) {
-			if (mutation_journal)
-				mutation_journal->RecordCommit(undo_description, modification_type, static_cast<int>(lines.size()), true);
-			ass->Commit(undo_description, modification_type);
+		for (auto& pc : pending_commits) {
+			bool const final = modification_type == 0 && &pc == &pending_commits.back();
+			apply(pc.lines, pc.changes, pc.modification_type, pc.message, true, final);
 		}
-		else if (modification_type && mutation_journal) {
-			mutation_journal->RecordApply(modification_type, static_cast<int>(lines.size()));
+		if (modification_type != 0) {
+			apply(lines, changes, modification_type, undo_description, can_set_undo && !undo_description.empty(), true);
 		}
-
-		lines_to_delete.clear();
-
-		auto ret = std::move(lines);
-		ReleaseScriptReference();
-		return ret;
+		else if (pending_commits.empty()) {
+			if (hooks.prepare_selection) {
+				hooks.prepare_selection(lines, true);
+			}
+			if (hooks.install_selection) {
+				hooks.install_selection();
+			}
+		}
+		return std::move(lines);
 	}
 
 	void LuaAssFile::Cancel()
@@ -883,9 +970,8 @@ namespace Automation4 {
 		if (mutation_journal)
 			mutation_journal->RecordCancel(
 				static_cast<int>(pending_commits.size()),
-				static_cast<int>(lines_to_delete.size()),
+				static_cast<int>(PendingRemovalCount() + info_entries.size()),
 				modification_type);
-		for (auto& line : lines_to_delete) line.release();
 		ReleaseScriptReference();
 	}
 

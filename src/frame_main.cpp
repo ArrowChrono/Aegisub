@@ -537,18 +537,21 @@ void FrameMain::EnableToolBar(agi::OptionValue const& opt) {
 	}
 }
 
-void FrameMain::RetireSubtitleRowBorrows() noexcept {
+void FrameMain::RetireSubtitleRowBorrows(bool keep_active_line) noexcept {
 	auto ui = context->GetUI();
 	if (ui.subsGrid)
 		ui.subsGrid->RetireSubtitleRowBorrows();
 	if (ui.subsEditBox)
-		ui.subsEditBox->RetireSubtitleRowBorrows();
+		ui.subsEditBox->RetireSubtitleRowBorrows(keep_active_line);
 	if (ui.videoDisplay)
 		ui.videoDisplay->RetireSubtitleRowBorrows();
 	if (ui.audioBox)
-		ui.audioBox->RetireSubtitleRowBorrows();
-	if (auto *styling = ui.dialog->Get<DialogStyling>())
-		styling->RetireSubtitleRowBorrows();
+		ui.audioBox->RetireSubtitleRowBorrows(keep_active_line);
+	if (!keep_active_line) {
+		if (auto *styling = ui.dialog->Get<DialogStyling>()) {
+			styling->RetireSubtitleRowBorrows();
+		}
+	}
 }
 
 void FrameMain::InitContents() {

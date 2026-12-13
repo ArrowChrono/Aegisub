@@ -19,23 +19,26 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "include/aegisub/context.h"
-#include "subs_controller.h"
 
 #include <algorithm>
 #include <type_traits>
 
 SelectionController::SelectionController(agi::Context *c) : context(c) { }
+SelectionController::SelectionController(AssFile *ass) : ass_file(ass) { }
+
+AssFile& SelectionController::GetAss() const noexcept {
+	return ass_file ? *ass_file : *context->GetCore().ass;
+}
 
 int SelectionController::GetActiveLineId() const {
-	return active_line ? active_line->Id : 0;
+	return active_line_id;
 }
 
 AssDialogue *SelectionController::GetDialogueById(int line_id) const {
 	if (line_id <= 0)
 		return nullptr;
 
-	auto core = context->GetCore();
-	for (auto& line : core.ass->Events) {
+	for (auto& line : GetAss().Events) {
 		if (line.Id == line_id)
 			return &line;
 	}
@@ -58,11 +61,11 @@ aegisub::selection_navigation_history::History::LineIdIsValid SelectionControlle
 	return [this](int line_id) { return IsLiveDialogueId(line_id); };
 }
 
-void SelectionController::RecordActiveLineChange(AssDialogue *old_line, AssDialogue *new_line) {
+void SelectionController::RecordActiveLineChange(int old_line_id, AssDialogue *new_line) {
 	if (restoring_selection_history)
 		return;
 
-	selection_history.RecordTransition(old_line ? old_line->Id : 0, new_line ? new_line->Id : 0);
+	selection_history.RecordTransition(old_line_id, new_line ? new_line->Id : 0);
 }
 
 bool SelectionController::NavigateSelectionHistory(bool forward) {
@@ -92,22 +95,28 @@ void SelectionController::SetSelectedSet(Selection new_selection) {
 }
 
 void SelectionController::SetActiveLine(AssDialogue *new_line) {
-	if (new_line != active_line) {
-		RecordActiveLineChange(active_line, new_line);
+	int const new_line_id = new_line ? new_line->Id : 0;
+	if (new_line != active_line || new_line_id != active_line_id) {
+		RecordActiveLineChange(active_line_id, new_line);
 		active_line = new_line;
-		if (active_line) {
-			auto core = context->GetCore();
-			core.ass->Properties.active_row = active_line->Row;
-		}
+		active_line_id = new_line_id;
+		if (active_line)
+			GetAss().Properties.active_row = active_line->Row;
 		AnnounceActiveLineChanged(new_line);
 	}
 }
 
 SelectionController::PreparedSelection SelectionController::PrepareSelectionAndActive(
 	Selection selected, AssDialogue *active) const {
-	PreparedSelection prepared{.selected = std::move(selected), .active = active, .navigation = selection_history, .active_changed = active != active_line};
+	int const new_line_id = active ? active->Id : 0;
+	PreparedSelection prepared{
+		.selected = std::move(selected),
+		.active = active,
+		.navigation = selection_history,
+		.active_changed = active != active_line || new_line_id != active_line_id,
+	};
 	if (prepared.active_changed && !restoring_selection_history)
-		prepared.navigation.RecordTransition(active_line ? active_line->Id : 0, active ? active->Id : 0);
+		prepared.navigation.RecordTransition(active_line_id, new_line_id);
 	return prepared;
 }
 
@@ -116,8 +125,9 @@ void SelectionController::InstallSelection(PreparedSelection& prepared) noexcept
 	selection.swap(prepared.selected);
 	selection_history = std::move(prepared.navigation);
 	active_line = prepared.active;
+	active_line_id = active_line ? active_line->Id : 0;
 	if (active_line)
-		context->GetCore().ass->Properties.active_row = active_line->Row;
+		GetAss().Properties.active_row = active_line->Row;
 }
 
 void SelectionController::PublishSelection(PreparedSelection const& prepared) {
@@ -127,15 +137,15 @@ void SelectionController::PublishSelection(PreparedSelection const& prepared) {
 }
 
 void SelectionController::SetSelectionAndActive(Selection new_selection, AssDialogue *new_line) {
-	bool active_line_changed = new_line != active_line;
+	int const new_line_id = new_line ? new_line->Id : 0;
+	bool active_line_changed = new_line != active_line || new_line_id != active_line_id;
 	if (active_line_changed)
-		RecordActiveLineChange(active_line, new_line);
+		RecordActiveLineChange(active_line_id, new_line);
 	selection = std::move(new_selection);
 	active_line = new_line;
-	if (active_line) {
-		auto core = context->GetCore();
-		core.ass->Properties.active_row = active_line->Row;
-	}
+	active_line_id = new_line_id;
+	if (active_line)
+		GetAss().Properties.active_row = active_line->Row;
 
 	AnnounceSelectedSetChanged();
 	if (active_line_changed)
@@ -224,9 +234,9 @@ bool SelectionController::NavigateSelectionForward() {
 
 void SelectionController::PrevLine() {
 	if (!active_line) return;
-	auto core = context->GetCore();
-	auto it = core.ass->iterator_to(*active_line);
-	if (it != core.ass->Events.begin()) {
+	auto& ass = GetAss();
+	auto it = ass.iterator_to(*active_line);
+	if (it != ass.Events.begin()) {
 		--it;
 		SetSelectionAndActive({&*it}, &*it);
 	}
@@ -234,8 +244,8 @@ void SelectionController::PrevLine() {
 
 void SelectionController::NextLine() {
 	if (!active_line) return;
-	auto core = context->GetCore();
-	auto it = core.ass->iterator_to(*active_line);
-	if (++it != core.ass->Events.end())
+	auto& ass = GetAss();
+	auto it = ass.iterator_to(*active_line);
+	if (++it != ass.Events.end())
 		SetSelectionAndActive({&*it}, &*it);
 }

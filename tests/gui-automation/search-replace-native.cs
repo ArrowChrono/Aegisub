@@ -19,7 +19,7 @@ using System.Windows.Automation;
 
 if (args.Length != 3)
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|widths|timecodes|fallback|raster");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|lua-macro-fault|widths|timecodes|fallback|raster");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[1]), isolation => new Scenario(args, isolation).Run()); }
@@ -51,6 +51,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         {
             if (args[2] == "filters") { Filters(true); Filters(false); NonTextFilter(); }
             else if (args[2] == "documents") DocumentSwitch();
+            else if (args[2] == "lua-macro-fault") LuaMacroFault();
             else if (args[2] == "widths") ReplacementWidths();
             else if (args[2] == "timecodes") TimecodeChanges();
             else if (args[2] == "fallback") GridFallback();
@@ -306,6 +307,13 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var expected = new[] { "open", "reload", "new", "empty" }.SelectMany(name => new[] { name, "commit", "selection", "active", "disposed" });
         Require(events.SequenceEqual(expected.Append("observer failure")), "Old rows survive selection and active-line notification in order");
     }
+    void LuaMacroFault()
+    {
+        Start("lua-macro-fault");
+        var events = Probe("lua-macro-fault").GetProperty("events").EnumerateArray().Select(e => e.GetString());
+        var expected = new[] { "selection-fault-retired", "selection-fault-recovered", "non-active-delete-rebound", "commit-fault-retired", "commit-fault-recovered" };
+        Require(events.SequenceEqual(expected), "Lua macro faults retire UI borrows and recover cleanly");
+    }
     void Start(string name, bool comment = false, string? lateText = null, string? firstText = null, string? secondText = null)
     {
         Stop(); phase = name; sequence = 0;
@@ -359,12 +367,12 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             start.Environment["AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"] = "1";
             start.Environment["AEGISUB_PERF_TRACE"] = "video,log";
         }
-        if (args[2] is "documents" or "widths" or "timecodes" or "fallback" or "raster") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
+        if (args[2] is "documents" or "lua-macro-fault" or "widths" or "timecodes" or "fallback" or "raster") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
         app = isolation.Start(start, name);
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(root, "ready.json"), app, TimeSpan.FromSeconds(20));
         main = isolation.MainWindow(app, 10);
         editor = Children(main).Single(h => PrivateDesktop.ClassName(h) == "Edit" && Text(h) == (firstText ?? "{\\i1}needle café 😀 needle"));
-        if (args[2] is "documents" or "timecodes" or "fallback" or "raster") return;
+        if (args[2] is "documents" or "lua-macro-fault" or "timecodes" or "fallback" or "raster") return;
         Save("before"); Command("Replace");
         Wait(() => { dialog = Windows().SingleOrDefault(h => Text(h) == "Replace"); return dialog != 0; }, "Native Replace dialog");
         Dump("opened");

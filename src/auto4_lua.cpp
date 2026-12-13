@@ -77,6 +77,7 @@ extern "C" {
 #include <exception>
 #include <map>
 #include <set>
+#include <utility>
 
 using namespace agi::lua;
 using namespace Automation4;
@@ -1654,6 +1655,50 @@ namespace {
 		return result;
 	}
 
+	struct MacroSelection {
+		std::set<AssDialogue *> selected;
+		AssDialogue *active = nullptr;
+	};
+
+	// Intermediate undo bookmarks follow surviving IDs. Row numbers returned
+	// by a macro are only meaningful in the final snapshot.
+	MacroSelection checkpoint_selection(std::vector<AssEntry *> const& snapshot, AutomationSelection const& previous) {
+		std::set<int> ids;
+		for (auto *line : previous.GetSelectedSet()) {
+			ids.insert(line->Id);
+		}
+
+		MacroSelection result;
+		auto *current = previous.GetActiveLine();
+		AssDialogue *first = nullptr;
+		AssDialogue *first_selected = nullptr;
+		for (auto *entry : snapshot) {
+			if (entry == nullptr || entry->Group() != AssEntryGroup::DIALOGUE) {
+				continue;
+			}
+			auto *line = static_cast<AssDialogue *>(entry);
+			if (first == nullptr) {
+				first = line;
+			}
+			if (current != nullptr && line->Id == current->Id) {
+				result.active = line;
+			}
+			if (ids.contains(line->Id)) {
+				result.selected.insert(line);
+				if (first_selected == nullptr) {
+					first_selected = line;
+				}
+			}
+		}
+		if (result.active == nullptr) {
+			result.active = first_selected != nullptr ? first_selected : first;
+		}
+		if (result.active != nullptr) {
+			result.selected.insert(result.active);
+		}
+		return result;
+	}
+
 	AutomationInvocationOutcome LuaCommand::Run(AutomationMacroContext const& context) {
 		if (context.is_current && !context.is_current())
 			return AutomationInvocationOutcome::Cancelled;
@@ -1674,8 +1719,12 @@ namespace {
 		int original_offset = context.ass->Info.size() + context.ass->Styles.size() + 1;
 		auto original_sel = selected_rows(context);
 		int original_active = 0;
-		if (auto active_line = context.selection->GetActiveLine())
-			original_active = active_line->Row + original_offset;
+		int original_active_id = 0;
+		auto *original_line = context.selection->GetActiveLine();
+		if (original_line != nullptr) {
+			original_active = original_line->Row + original_offset;
+			original_active_id = original_line->Id;
+		}
 		auto host = EnsureLuaScriptHost(L, context);
 		if (!workspace_request && host)
 			workspace_request = host->Ui().GetWorkspaceRunRequest(invocation);
@@ -1770,7 +1819,36 @@ namespace {
 			throw;
 		}
 
-		auto lines = subsobj->ProcessingComplete(Display());
+		bool commit_started = false;
+		auto cancel_uncommitted = agi::make_scope_exit([&] {
+			if (!commit_started) {
+				subsobj->Cancel();
+				clear_pending_edit_box_request(L);
+			}
+		});
+
+		auto const& final_lines = subsobj->Lines();
+		auto first_final_dialogue = [&]() -> AssDialogue * {
+			for (auto *entry : final_lines) {
+				if (entry && entry->Group() == AssEntryGroup::DIALOGUE)
+					return static_cast<AssDialogue *>(entry);
+			}
+			return nullptr;
+		};
+		auto resolve_live_active = [&]() -> AssDialogue * {
+			AssDialogue *current_active = context.selection->GetActiveLine();
+			AssDialogue *by_id = nullptr;
+			for (auto *entry : final_lines) {
+				if (!entry || entry->Group() != AssEntryGroup::DIALOGUE)
+					continue;
+				auto *line = static_cast<AssDialogue *>(entry);
+				if (line == current_active)
+					return line;
+				if (!by_id && original_active_id > 0 && line->Id == original_active_id)
+					by_id = line;
+			}
+			return by_id;
+		};
 
 		AssDialogue *active_line = nullptr;
 		int active_idx = original_active;
@@ -1778,8 +1856,8 @@ namespace {
 		// Check for a new active row
 		if (lua_isnumber(L, -1)) {
 			active_idx = lua_tointeger(L, -1);
-			if (active_idx < 1 || active_idx > (int)lines.size()) {
-				get_services(L).LogError(agi::format("Active row %d is out of bounds (must be 1-%u)", active_idx, lines.size()));
+			if (active_idx < 1 || std::cmp_greater(active_idx, final_lines.size())) {
+				get_services(L).LogError(agi::format("Active row %d is out of bounds (must be 1-%u)", active_idx, final_lines.size()));
 				active_idx = original_active;
 			}
 		}
@@ -1787,58 +1865,72 @@ namespace {
 		stackcheck.check_stack(2);
 		lua_pop(L, 1);
 
+		std::set<AssDialogue *> new_sel;
+		AssDialogue *new_active = nullptr;
+
 		// top of stack will be selected lines array, if any was returned
 		if (lua_istable(L, -1)) {
-			std::set<AssDialogue*> sel;
 			lua_for_each(L, [&] {
 				if (!lua_isnumber(L, -1))
 					return;
 				int cur = lua_tointeger(L, -1);
-				if (cur < 1 || cur > (int)lines.size()) {
-					get_services(L).LogError(agi::format("Selected row %d is out of bounds (must be 1-%u)", cur, lines.size()));
+				if (cur < 1 || std::cmp_greater(cur, final_lines.size())) {
+					get_services(L).LogError(agi::format("Selected row %d is out of bounds (must be 1-%u)", cur, final_lines.size()));
 					throw LuaForEachBreak();
 				}
 
-				if (typeid(*lines[cur - 1]) != typeid(AssDialogue)) {
+				if (!final_lines[cur - 1] || typeid(*final_lines[cur - 1]) != typeid(AssDialogue)) {
 					get_services(L).LogError(agi::format("Selected row %d is not a dialogue line", cur));
 					throw LuaForEachBreak();
 				}
 
-				auto diag = static_cast<AssDialogue*>(lines[cur - 1]);
-				sel.insert(diag);
+				auto *diag = static_cast<AssDialogue *>(final_lines[cur - 1]);
+				new_sel.insert(diag);
 				if (!active_line || active_idx == cur)
 					active_line = diag;
 			});
 
-			AssDialogue *new_active = context.selection->GetActiveLine();
-			if (active_line && (active_idx > 0 || !sel.count(new_active)))
+			if (active_line && active_idx > 0) {
 				new_active = active_line;
-			if (sel.empty())
-				sel.insert(new_active);
-			context.selection->SetSelectionAndActive(std::move(sel), new_active);
+			}
+			else {
+				new_active = resolve_live_active();
+				if (active_line && !new_sel.count(new_active))
+					new_active = active_line;
+			}
+			if (new_sel.empty()) {
+				if (!new_active)
+					new_active = first_final_dialogue();
+				if (new_active)
+					new_sel.insert(new_active);
+			}
 		}
 		else {
 			lua_pop(L, 1);
 
-			std::set<AssDialogue *> new_sel;
-			AssDialogue *new_active = nullptr;
-
 			int prev = original_offset;
-			auto it = context.ass->Events.begin();
+			auto it = final_lines.begin();
+			auto advance_to_dialogue = [&] {
+				while (it != final_lines.end() && (!*it || (*it)->Group() != AssEntryGroup::DIALOGUE))
+					++it;
+			};
+			advance_to_dialogue();
 			for (int row : original_sel) {
-				while (row > prev && it != context.ass->Events.end()) {
+				while (row > prev && it != final_lines.end()) {
 					++prev;
 					++it;
+					advance_to_dialogue();
 				}
-				if (it == context.ass->Events.end()) break;
-				new_sel.insert(&*it);
+				if (it == final_lines.end()) break;
+				auto *diag = static_cast<AssDialogue *>(*it);
+				new_sel.insert(diag);
 				if (row == original_active)
-					new_active = &*it;
+					new_active = diag;
 			}
 
 			if (new_sel.empty()) {
-				if (!context.ass->Events.empty()) {
-					new_active = &context.ass->Events.front();
+				if (auto *first = first_final_dialogue()) {
+					new_active = first;
 					new_sel.insert(new_active);
 				}
 				else
@@ -1846,8 +1938,31 @@ namespace {
 			}
 			else if (!new_sel.count(new_active))
 				new_active = *new_sel.begin();
-			context.selection->SetSelectionAndActive(std::move(new_sel), new_active);
 		}
+
+		std::vector<std::unique_ptr<AssEntry>> deleted_lines;
+		std::unique_ptr<AutomationSelection::PreparedUpdate> prepared_selection;
+		bool keep_active_line = false;
+		LuaAssFile::ProcessingHooks hooks;
+		hooks.add_default_rows = context.selection->RequiresDefaultRows();
+		hooks.prepare_selection = [&](std::vector<AssEntry *> const& snapshot, bool final) {
+			auto next = final && new_active != nullptr
+				? MacroSelection{.selected = std::move(new_sel), .active = new_active}
+				: checkpoint_selection(snapshot, *context.selection);
+			keep_active_line = next.active != nullptr && next.active == context.selection->GetActiveLine();
+			prepared_selection = context.selection->PrepareSelectionAndActive(
+				std::move(next.selected), next.active, final && next.active != original_line);
+		};
+		if (subsobj->WillRetireRowBorrows(Display())) {
+			hooks.retire_row_borrows = [&] { context.selection->RetireSubtitleRowBorrows(keep_active_line); };
+		}
+		hooks.install_selection = [&] { prepared_selection->Install(); };
+		hooks.deferred_deletes = &deleted_lines;
+
+		commit_started = true;
+		subsobj->ProcessingComplete(Display(), std::move(hooks));
+		prepared_selection->Publish();
+		deleted_lines.clear();
 
 		apply_pending_edit_box_request(L, host.get());
 		stackcheck.check_stack(0);

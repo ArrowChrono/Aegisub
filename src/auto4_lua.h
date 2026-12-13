@@ -34,11 +34,13 @@
 #include "automation/automation_invocation.h"
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 class AssEntry;
+enum class AssEntryGroup;
 class AssFile;
 struct lua_State;
 
@@ -46,13 +48,33 @@ namespace Automation4 {
 	class AutomationHost;
 	class AutomationMutationJournal;
 
+	struct LuaAssFileProcessingHooks {
+		bool add_default_rows = false;
+		std::function<void(std::vector<AssEntry *> const&, bool final)> prepare_selection;
+		std::function<void()> retire_row_borrows;
+		std::function<void()> install_selection;
+		std::vector<std::unique_ptr<AssEntry>> *deferred_deletes = nullptr;
+	};
+
 	/// @class LuaAssFile
 	/// @brief Object wrapping an AssFile object for modification through Lua
 	class LuaAssFile {
+		// Until a checkpoint is installed, the document owns its existing rows
+		// and Lua owns only the additions. Future removals are non-owning.
+		struct RowChanges {
+			std::vector<std::unique_ptr<AssEntry>> added;
+			std::vector<AssEntry *> removed;
+
+			template<typename T>
+			int EnsureDefaultRow(std::vector<AssEntry *>& snapshot, T *&placeholder, AssEntryGroup group);
+			void Install(AssFile& file, std::vector<AssEntry *> const& snapshot,
+						 std::vector<std::unique_ptr<AssEntry>>& displaced) noexcept;
+		};
 		struct PendingCommit {
-			std::string mesage;
+			std::string message;
 			int modification_type;
-			std::vector<AssEntry*> lines;
+			std::vector<AssEntry *> lines;
+			RowChanges changes;
 		};
 
 		/// Pointer to file being modified
@@ -84,8 +106,9 @@ namespace Automation4 {
 
 		/// Commits to apply once processing completes successfully
 		std::deque<PendingCommit> pending_commits;
-		/// Lines to delete once processing complete successfully
-		std::vector<std::unique_ptr<AssEntry>> lines_to_delete;
+		RowChanges changes;
+		/// Script Info is copied by value into each document snapshot.
+		std::vector<std::unique_ptr<AssEntry>> info_entries;
 		/// Host references are kept alive for the full LuaAssFile lifetime.
 		std::shared_ptr<AutomationHost> automation_host;
 		std::shared_ptr<AutomationMutationJournal> mutation_journal;
@@ -99,9 +122,8 @@ namespace Automation4 {
 		/// when the script completes, unless it's an AssInfo, since those are
 		/// owned by the container.
 		void QueueLineForDeletion(size_t idx);
-		/// Set the line at the index to the given value
-		void AssignLine(size_t idx, std::unique_ptr<AssEntry> e);
-		void InsertLine(std::vector<AssEntry *> &vec, size_t idx, std::unique_ptr<AssEntry> e);
+		[[nodiscard]] size_t PendingRemovalCount() const noexcept;
+		AssEntry *StageLine(std::unique_ptr<AssEntry> entry);
 		/// Mark the script-owned reference as completed without relying on self-delete.
 		void ReleaseScriptReference();
 		void RegisterMiscFunctions();
@@ -123,6 +145,8 @@ namespace Automation4 {
 
 		void LuaSetUndoPoint(lua_State *L);
 	public:
+		using ProcessingHooks = LuaAssFileProcessingHooks;
+
 		~LuaAssFile();
 		static std::shared_ptr<LuaAssFile> Create(lua_State *L, AssFile *ass, bool can_modify = false, bool can_set_undo = false);
 		static LuaAssFile *GetObjPointer(lua_State *L, int idx, bool allow_expired);
@@ -142,11 +166,19 @@ namespace Automation4 {
 		/// assumes a Lua representation of AssEntry on the top of the stack, and creates an AssEntry object of it
 		static std::unique_ptr<AssEntry> LuaToAssEntry(lua_State *L, AssFile *ass=nullptr);
 
+		[[nodiscard]] std::vector<AssEntry *> const& Lines() const noexcept { return lines; }
+		[[nodiscard]] bool WillRetireRowBorrows(std::string const& undo_description = {}) const noexcept;
+
 		/// @brief Signal that the script using this file is now done running
-		/// @param set_undo If there's any uncommitted changes to the file,
-		///                 they will be automatically committed with this
-		///                 description
-		std::vector<AssEntry *> ProcessingComplete(std::string const& undo_description = {});
+		/// @param undo_description If there's any uncommitted changes to the file,
+		///                         they will be automatically committed with this
+		///                         description
+		/// @param hooks Optional callbacks for retiring UI row borrows, installing
+		///              selection before each commit, and retaining displaced rows
+		///              until the selection observers have finished.
+		std::vector<AssEntry *> ProcessingComplete(
+			std::string const& undo_description = {},
+			ProcessingHooks hooks = {});
 
 		/// End processing without applying any changes made
 		void Cancel();
