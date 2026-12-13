@@ -198,3 +198,34 @@ recorded separately in the evidence index, with each actual source/configuration
 and report. Validation is Windows x64 RelWithDebInfo; other platforms and race
 sanitizers have not been run. A passing run does not establish that the complete
 cache implementation has no other races.
+
+## Waveform block readiness after prefetch (2026-12-13)
+
+`lagi_audio_display.waveform_summary_cache_get_if_ready_becomes_available_after_prefetch`
+used a 250 ms polling deadline introduced in `1598003f80b`. The standalone cache
+has no worker start deadline. `GetIfReady(0)` only looks up a published block.
+The 287 ms failure during concurrent compilation recorded no worker state, so
+its exact cause remains unknown.
+
+On Windows x64 RelWithDebInfo, freezing `AudioLatestRangeScheduler::Impl::WorkerLoop`
+in CDB before dequeue reproduced the null assertion. Before teardown the scheduler
+still held range `[0, 0]` at generation 1. The cache showed one request, zero
+builds, zero busy skips and zero stale drops. Resuming the worker while holding
+the assertion thread published the block at the same generation without a second
+request. This establishes that scheduling delay alone can cause the failure.
+
+The test now logs progress if the provider has not entered its read after 250 ms.
+It holds that read open to check that `GetIfReady(0)` returns empty, then releases
+it and waits for the ready callback before checking block 0 and the build counts.
+Replaying the delay passed. A timeout alone cannot prove a request was lost.
+The following observations distinguish the controlled cases for this cache.
+
+| Schedule or input | Observed progress |
+| --- | --- |
+| Worker frozen before dequeue through the final wait | One request, no hints, reads or builds. CDB confirmed the request was still queued. |
+| Worker frozen after the read and before publication | One hint, one read, no builds and no busy or stale skips. |
+| Two injected decode errors | The display source exhausted its retry. Two reads, one busy skip and no publication. |
+| In-flight request superseded by a new range | A stale drop and only the newer block published. |
+
+Local CDB scripts, logs and GoogleTest XML are in `build-dir/artifacts/prefetch-m49v/`
+under `before-delay`, `after-delay`, `after-stall` and `after-read-stall`.

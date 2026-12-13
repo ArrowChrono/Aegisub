@@ -375,6 +375,7 @@ struct BlockingSpectrumProvider final : agi::AudioProvider {
 	mutable std::condition_variable condition;
 	mutable bool entered = false;
 	mutable bool released = false;
+	std::atomic<int> hint_calls{0};
 	mutable std::atomic<int> fill_calls { 0 };
 
 	BlockingSpectrumProvider() {
@@ -385,6 +386,8 @@ struct BlockingSpectrumProvider final : agi::AudioProvider {
 		bytes_per_sample = sizeof(int16_t);
 		float_samples = false;
 	}
+
+	void HintVisibleRange(int64_t, int64_t) override { ++hint_calls; }
 
 	void FillBuffer(void *buf, int64_t start, int64_t count) const override {
 		++fill_calls;
@@ -791,24 +794,69 @@ TEST(lagi_audio_display, waveform_summary_cache_prefetch_records_metrics) {
 }
 
 TEST(lagi_audio_display, waveform_summary_cache_get_if_ready_becomes_available_after_prefetch) {
-	CountingStereoProvider provider;
+	ScopedTestDeadline deadline("waveform nonblocking prefetch");
+	BlockingSpectrumProvider provider;
 	auto source = CreateAudioDisplaySource(&provider);
+	std::promise<void> published;
+	auto ready = published.get_future();
 	AudioWaveformSummaryCache cache;
 	cache.SetSource(source.get());
 	cache.SetMillisecondsPerPixel(20.0);
 	cache.SetMixPolicy(AudioMixPolicy::MonoMaxAbs);
+	cache.SetReadyCallback([&] { published.set_value(); });
+	auto state = [&] {
+		auto const metrics = cache.GetMetricsSnapshot();
+		testing::Message message;
+		message << "prefetch_requests=" << metrics.prefetch_requests
+				<< " hints=" << provider.hint_calls.load() << " reads=" << provider.fill_calls.load()
+				<< " prefetch_builds=" << metrics.prefetch_builds << " busy_skips=" << metrics.prefetch_busy_skips
+				<< " stale_drops=" << metrics.stale_drops << " entries=" << metrics.cache_entries;
+		return message.GetString();
+	};
 
 	EXPECT_EQ(nullptr, cache.GetIfReady(0));
-	EXPECT_EQ(0, provider.fill_calls);
+	EXPECT_EQ(0, provider.fill_calls.load());
+
+	{
+		auto release = agi::make_scope_exit([&] { provider.Release(); });
+		cache.Prefetch(0, 0);
+		// A queued request can outlive the former polling deadline under load.
+		if (!provider.WaitUntilEntered(std::chrono::milliseconds(250))) {
+			std::fprintf(stderr, "Waveform prefetch still waiting for read after 250 ms, %s\n", state().c_str());
+			ASSERT_TRUE(provider.WaitUntilEntered()) << state();
+		}
+		EXPECT_EQ(nullptr, cache.GetIfReady(0));
+		EXPECT_EQ(std::future_status::timeout, ready.wait_for(std::chrono::seconds(0)));
+	}
+
+	ASSERT_EQ(std::future_status::ready, ready.wait_for(std::chrono::seconds(2))) << state();
+	ASSERT_NE(nullptr, cache.GetIfReady(0)) << state();
+	EXPECT_EQ(1, provider.fill_calls.load());
+	auto const metrics = cache.GetMetricsSnapshot();
+	EXPECT_EQ(1u, metrics.prefetch_requests);
+	EXPECT_EQ(1u, metrics.prefetch_builds);
+	EXPECT_EQ(0u, metrics.visible_builds);
+}
+
+TEST(lagi_audio_display, waveform_summary_cache_failed_prefetch_does_not_publish_partial_audio) {
+	RecoverableReadProvider provider(2);
+	auto source = CreateAudioDisplaySource(&provider);
+	AudioWaveformSummaryCache cache;
+	cache.SetSource(source.get());
+	cache.SetMillisecondsPerPixel(20.0);
 
 	cache.Prefetch(0, 0);
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-	AudioWaveformSummaryCache::BlockHandle block;
-	while (!(block = cache.GetIfReady(0)) && std::chrono::steady_clock::now() < deadline)
+	// The display source retries once. Both attempts must fail before the worker records the skip.
+	auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (cache.GetMetricsSnapshot().prefetch_busy_skips == 0 && std::chrono::steady_clock::now() < deadline)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-
-	ASSERT_NE(nullptr, block);
-	EXPECT_GT(provider.fill_calls, 0);
+	auto const metrics = cache.GetMetricsSnapshot();
+	EXPECT_EQ(1u, metrics.prefetch_requests);
+	EXPECT_EQ(1u, metrics.prefetch_busy_skips);
+	EXPECT_EQ(2, provider.fill_calls.load());
+	EXPECT_EQ(0u, metrics.stale_drops);
+	EXPECT_EQ(0u, metrics.prefetch_builds);
+	EXPECT_EQ(nullptr, cache.GetIfReady(0));
 }
 
 TEST(lagi_audio_display, waveform_summary_cache_get_if_ready_does_not_mutate_metrics) {
