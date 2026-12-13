@@ -568,9 +568,11 @@ void SubsStyledTextEditCtrl::TracePaintRequest(bool from_change) {
 	// Several committed edits can reach the same WM_PAINT. Its text is the
 	// newest version, but the probe still needs the number of merged updates.
 	++pending_paint_timing.update_id;
-	++pending_paint_timing.updates;
 	pending_paint_timing.from_change = from_change;
 	pending_paint_timing.requested_ns = PaintTimingNowNs();
+	if (pending_paint_timing.updates == 0)
+		pending_paint_timing.first_requested_ns = pending_paint_timing.requested_ns;
+	++pending_paint_timing.updates;
 }
 
 WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) {
@@ -583,6 +585,7 @@ WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam,
 
 	perf_trace::VideoUiDurationScope trace("subs_edit_stc.paint");
 	if (!perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
+		pending_paint_timing.updates = 0;
 		return wxStyledTextCtrl::MSWWindowProc(message, wParam, lParam);
 	}
 
@@ -612,6 +615,8 @@ WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam,
 		<< " source=" << (requested ? source : "none")
 		<< " start_ns=" << paint_started_ns << " end_ns=" << paint_finished_ns
 		<< (requested ? " requested_ns=" + std::to_string(timing.requested_ns) : "")
+		<< (requested ? " first_requested_ns=" + std::to_string(timing.first_requested_ns) : "")
+		<< (requested ? " first_paint_queue_wait_ms=" + std::to_string(PaintTimingDurationMs(timing.first_requested_ns, paint_started_ns)) : "")
 		<< (requested ? " paint_queue_wait_ms=" + std::to_string(PaintTimingDurationMs(timing.requested_ns, paint_started_ns)) : "")
 		<< (region_type != 0 ? " dirty_pixels=" + std::to_string(pixels) : "")
 		<< " wrap_lines=" << WrapCount(0)

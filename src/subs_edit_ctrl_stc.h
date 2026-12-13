@@ -56,6 +56,7 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 		std::uint64_t update_id = 0;
 		std::uint64_t updates = 0;
 		bool from_change = false;
+		std::int64_t first_requested_ns = 0;
 		std::int64_t requested_ns = 0;
 	};
 

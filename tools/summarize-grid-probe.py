@@ -28,7 +28,7 @@ SYNC['metadata'] = 'subs_edit_box.metadata.commit'
 STYLE = 'grid_select.editbox.stc.style.'
 EDITOR_METRICS = ('input_to_handler_ms', 'commit_ms', 'count_ms', 'sync_to_paint_ms', 'wait_grid_ms',
                   'wait_other_ms', 'wait_before_grid_ms', 'wait_after_grid_ms', 'dirty_pixels', 'wrap_lines',
-                  'lookup_calls', 'merged_updates')
+                  'lookup_calls', 'merged_updates', 'first_paint_queue_wait_ms')
 SKIA_TIMINGS = ('plan_ms', 'paint_ms', 'text_layout_ms', 'text_raster_ms', 'geometry_raster_ms',
                 'copy_ms', 'present_ms')
 PAINT_STAGES = ('format', 'cps', 'numeric', 'label', 'utf8', 'wide', 'truncate', 'wx_string', 'wx_measure',
@@ -300,7 +300,13 @@ def pair(step, events, reference, requested, timed=False):
             begin = int(natural['start_ns'])
             last_sync = max(e['t_monotonic_ns'] for e in sync if e['t_monotonic_ns'] <= begin)
             metrics['sync_to_paint_ms'] = (begin - last_sync) / 1e6
-            metrics['paint_queue_wait_ms'] = (begin - int(natural['requested_ns'])) / 1e6
+            request = int(natural['requested_ns'])
+            metrics['paint_queue_wait_ms'] = (begin - request) / 1e6
+            if 'first_requested_ns' in natural:
+                first_request = int(natural['first_requested_ns'])
+                if not 0 <= first_request <= request or (int(natural['updates']) == 1 and first_request != request):
+                    raise ValueError(f'{STC}: invalid first_requested_ns={first_request} for requested_ns={request}')
+                metrics['first_paint_queue_wait_ms'] = (begin - first_request) / 1e6
             wait_grids = [e for e in attempts if last_sync <= grid_start_ns(e) and event_time_ns(e) <= begin]
             metrics['wait_grid_ms'] = sum(e['frame']['host_ms'] for e in wait_grids)
             metrics['wait_other_ms'] = metrics['sync_to_paint_ms'] - metrics['wait_grid_ms']

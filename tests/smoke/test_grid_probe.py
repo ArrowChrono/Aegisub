@@ -22,11 +22,13 @@ def grid(end, duration=1):
     return dict(name=probe.HOST, t_monotonic_ns=end * MS, frame=dict(backend='wx', host_ms=duration))
 
 
-def paint(start, end, request=None, source='change', version=7, updates=1):
+def paint(start, end, request=None, source='change', version=7, updates=1, first_request=None):
     message = (f'update_id={version} source={source} updates={updates} start_ns={start * MS} end_ns={end * MS} '
                f'paint_ms={end - start} text_bytes=33 spell_ready=1 technology=default')
     if request is not None:
         message += f' requested_ns={request * MS}'
+    if first_request is not None:
+        message += f' first_requested_ns={first_request * MS}'
     return dict(name=probe.STC, t_monotonic_ns=end * MS + 1000, payload=dict(message=message))
 
 
@@ -333,6 +335,7 @@ class EditorFrames(unittest.TestCase):
                 self.assertEqual(0, sample['editor_frames'])
                 self.assertNotIn('input_to_both_ms', sample['metrics'])
                 self.assertNotIn('paint_queue_wait_ms', sample['metrics'])
+                self.assertNotIn('first_paint_queue_wait_ms', sample['metrics'])
 
     def test_request_before_handler_cannot_supply_its_first_paint(self):
         sample = pair(phase('subs_edit_box.change', 15, 2), grid(17), paint(18, 20, 11))
@@ -358,14 +361,47 @@ class EditorFrames(unittest.TestCase):
         self.assertEqual(2, summary['merged_updates'])
         self.assertEqual({'n': 1, 'p50': 12, 'p95': 12}, summary['metrics']['input_to_both_ms'])
         self.assertEqual(2, sample['metrics']['sync_to_paint_ms'])
+        self.assertEqual(3, sample['metrics']['paint_queue_wait_ms'])
+        self.assertNotIn('first_paint_queue_wait_ms', summary['metrics'])
+
+    def test_merged_changes_and_next_paint_keep_distinct_request_waits(self):
+        merged = pair(phase('subs_edit_box.change', 12), phase('subs_edit_box.change', 16),
+                      grid(18), paint(20, 22, 15, updates=2, first_request=11), action='type-burst', inputs=2)
+        step = dict(start_ns=40 * MS, end_ns=60 * MS, action='type-burst')
+        events = [phase('subs_edit_box.change', 42), grid(44), paint(45, 47, 41, version=8, first_request=41)]
+        single = probe.pair(step, events, [], 'wx')
+        self.assertEqual(5, merged['metrics']['paint_queue_wait_ms'])
+        self.assertEqual(9, merged['metrics'].get('first_paint_queue_wait_ms'))
+        self.assertEqual(4, single['metrics']['paint_queue_wait_ms'])
+        self.assertEqual(4, single['metrics']['first_paint_queue_wait_ms'])
+        summary = probe.summarize_group([merged, single])
+        self.assertEqual((3, 1), (summary['inputs'], summary['merged_updates']))
+        self.assertEqual({'n': 2, 'p50': 4, 'p95': 5}, summary['metrics']['paint_queue_wait_ms'])
+        self.assertEqual({'n': 2, 'p50': 4, 'p95': 9}, summary['metrics']['first_paint_queue_wait_ms'])
+
+    def test_first_request_does_not_replace_the_matching_last_request(self):
+        sample = pair(phase('subs_edit_box.change', 14, 2), grid(16),
+                      paint(18, 20, 13, updates=2, first_request=9))
+        self.assertEqual(1, sample['editor_frames'])
+        self.assertEqual(5, sample['metrics']['paint_queue_wait_ms'])
+        self.assertEqual(9, sample['metrics'].get('first_paint_queue_wait_ms'))
+
+    def test_invalid_first_request_is_rejected(self):
+        for case, first, updates in [('reversed', 13, 2), ('stale_single', 11, 1), ('negative', -1, 2)]:
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, 'first_requested_ns'):
+                pair(phase('subs_edit_box.change', 13), grid(15),
+                     paint(16, 18, 12, updates=updates, first_request=first))
 
     def test_navigation_and_later_repaint(self):
-        sample = pair(phase('grid_select.key.total', 14, 3), grid(17), paint(18, 20, 12, 'set_text'),
+        sample = pair(phase('grid_select.key.total', 14, 3), grid(17), paint(18, 20, 12, 'set_text', first_request=12),
                       phase('subs_edit_stc.paint', 20.2, 2.2), paint(24, 26, source='none', updates=0),
                       phase('subs_edit_stc.paint', 26.2, 2.2), action='down')
         self.assertEqual(2, sample['editor_frames'])
         self.assertEqual(10, sample['metrics']['input_to_both_ms'])
-        self.assertEqual(1, probe.summarize_group([sample])['editor']['extra'])
+        summary = probe.summarize_group([sample])
+        self.assertEqual(1, summary['editor']['extra'])
+        self.assertEqual(6, sample['metrics']['paint_queue_wait_ms'])
+        self.assertEqual({'n': 1, 'p50': 6, 'p95': 6}, summary['metrics'].get('first_paint_queue_wait_ms'))
 
     def test_late_handlers_and_grid_paints_do_not_cross_windows(self):
         late = pair(phase('subs_edit_box.change', 11, 3), grid(14), paint(16, 20, 10))
@@ -441,6 +477,7 @@ class EditorFrames(unittest.TestCase):
         sample = probe.pair(step, events, [], 'wx', timed=True)
         self.assertEqual(0, sample['editor_frames'])
         self.assertNotIn('input_to_editor_ms', sample['metrics'])
+        self.assertNotIn('first_paint_queue_wait_ms', sample['metrics'])
 
     def test_legacy_zero_without_request_is_not_a_queue_measurement(self):
         event = dict(name=probe.STC, t_monotonic_ns=19 * MS,
@@ -460,6 +497,7 @@ class EditorFrames(unittest.TestCase):
         sample = pair(phase('subs_edit_box.change', 12), grid(15), phase('subs_edit_stc.paint', 20, 3))
         self.assertEqual(10, sample['metrics']['input_to_both_ms'])
         self.assertNotIn('paint_queue_wait_ms', sample['metrics'])
+        self.assertNotIn('first_paint_queue_wait_ms', sample['metrics'])
 
 
 if __name__ == '__main__':

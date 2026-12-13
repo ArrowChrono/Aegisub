@@ -1,4 +1,5 @@
 #include "options.h"
+#include "perf_trace.h"
 #include "subs_edit_ctrl_stc.h"
 #include "command/command.h"
 
@@ -6,6 +7,7 @@
 #include <libaegisub/dispatch.h>
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/json.h>
 #include <libaegisub/log.h>
 #include <libaegisub/path.h>
 #include <libaegisub/scope_exit.h>
@@ -23,7 +25,9 @@
 #include <iostream>
 #include <iterator>
 #include <locale>
+#include <map>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -476,6 +480,75 @@ void UnfrozenNaturalPaint() {
 	Require(!control.IsFrozen(), "unfrozen synchronization left redraw frozen");
 }
 
+#ifdef __WXMSW__
+void CoalescedPaintRequests() {
+	Fixture fixture;
+	auto& control = *fixture.control;
+	auto const directory = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "stc-paint-%%%%%%%%");
+	auto shutdown = agi::make_scope_exit([] { perf_trace::Shutdown(); });
+	control.TraceCommittedChange(); // Tracing is off. The next exposure has no request.
+	perf_trace::InitializeAt(directory, "stc-smoke", "log");
+	auto paint = [&] {
+		control.Refresh(false);
+		fixture.DrainPaintWithoutRefresh();
+	};
+	paint();
+	control.SetTextTo("first");
+	paint();
+	control.TraceCommittedChange();
+	control.AppendText(wxS(" edit"));
+	control.TraceCommittedChange();
+	paint();
+	control.TraceCommittedChange();
+	paint();
+	paint();
+	perf_trace::Shutdown();
+	control.TraceCommittedChange();
+	paint();
+
+	using Fields = std::map<std::string, std::string>;
+	std::vector<Fields> requests;
+	bool exposure_before = false, exposure_after = false;
+	std::ifstream trace(directory / "trace.ndjson");
+	Require(trace.good(), "missing STC trace");
+	for (std::string line; std::getline(trace, line);) {
+		std::istringstream input(line);
+		auto const event = agi::json_util::parse(input);
+		json::Object const& record = event;
+		if (static_cast<json::String const&>(record.at("name")) != "subtitle/editbox/stc_paint_timing") continue;
+		json::Object const& payload = record.at("payload");
+		std::istringstream message(static_cast<json::String const&>(payload.at("message")));
+		Fields fields;
+		for (std::string token; message >> token;) {
+			auto const split = token.find('=');
+			fields.emplace(token.substr(0, split), token.substr(split + 1));
+		}
+		if (fields.at("source") == "none") {
+			Require(fields.at("updates") == "0" && !fields.contains("requested_ns") && !fields.contains("first_requested_ns"), "exposure reused an edit request");
+			exposure_before |= requests.empty();
+			exposure_after |= requests.size() == 3;
+		}
+		else requests.push_back(std::move(fields));
+	}
+	Require(exposure_before && exposure_after && requests.size() == 3, "expected three requested paints between unrequested exposures");
+	for (size_t i = 0; i < requests.size(); ++i) {
+		auto const& fields = requests[i];
+		Require(fields.at("source") == (i == 0 ? "set_text" : "change"), "wrong paint source");
+		Require(fields.at("updates") == (i == 1 ? "2" : "1"), "wrong merged request count");
+		Require(fields.contains("first_requested_ns"), "first paint request timestamp missing");
+		auto const first = std::stoll(fields.at("first_requested_ns"));
+		auto const last = std::stoll(fields.at("requested_ns"));
+		auto const first_wait = std::stod(fields.at("first_paint_queue_wait_ms"));
+		auto const last_wait = std::stod(fields.at("paint_queue_wait_ms"));
+		Require(i == 1 ? first_wait > last_wait : first_wait == last_wait, "queue waits disagree with coalescing");
+		Require((i == 1 ? first < last : first == last) && last <= std::stoll(fields.at("start_ns")), "first and last request timestamps are inconsistent");
+		if (i) Require(first >= std::stoll(requests[i - 1].at("end_ns")), "first request crossed paint boundaries");
+	}
+	trace.close();
+	std::filesystem::remove_all(directory);
+}
+#endif
+
 void WrapAndScrollbarThresholds() {
 	Fixture fixture;
 	auto& control = *fixture.control;
@@ -526,6 +599,9 @@ int main(int argc, char **argv) {
 								 std::pair{"EventAndUndoState", EventAndUndoState},
 								 std::pair{"OuterFreezeAndFinalPaint", OuterFreezeAndFinalPaint},
 								 std::pair{"UnfrozenNaturalPaint", UnfrozenNaturalPaint},
+#ifdef __WXMSW__
+								 std::pair{"CoalescedPaintRequests", CoalescedPaintRequests},
+#endif
 								 std::pair{"WrapAndScrollbarThresholds", WrapAndScrollbarThresholds}}) {
 			// The control's unscoped option listeners must not survive into another case.
 			Runtime runtime;
