@@ -22,7 +22,6 @@ class SubtitleGridRendererSlot final {
 	SubtitleGridRendererState state_;
 	std::unique_ptr<SkiaGridRenderer> skia_;
 	unsigned long long generation_ = 1;
-	bool fallback_refresh_queued_ = false;
 	bool raster_policy_refresh_pending_ = false;
 	bool raster_policy_refresh_queued_ = false;
 	bool monitor_initialized_ = false;
@@ -49,6 +48,7 @@ public:
 		double plan_ms);
 
 	std::unique_ptr<GridColumnPainter> CreateMeasurementPainter(wxFont const& font);
+	void FallbackToWx(std::string_view error);
 	void InvalidateSystemFonts() noexcept;
 	void InvalidateRasterPolicy() noexcept;
 };

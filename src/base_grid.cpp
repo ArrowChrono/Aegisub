@@ -66,6 +66,7 @@
 #include <algorithm>
 #include <chrono>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 
 #ifdef _WIN32
@@ -420,30 +421,6 @@ void BaseGrid::UpdateStyle() {
 	font.SetWeight(wxFONTWEIGHT_NORMAL);
 	width_helper.reset();
 
-	wxClientDC dc(this);
-	dc.SetFont(font);
-
-	// Set line height
-	lineHeight = dc.GetCharHeight() + 4;
-#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
-	if (CanUseSkiaRenderer()) {
-		try {
-			if (auto painter = renderer_slot->CreateMeasurementPainter(font)) {
-				int measured_width = 0;
-				int measured_height = 0;
-				painter->MeasureText(L"Ag", measured_width, measured_height);
-				if (measured_height > 0)
-					lineHeight = measured_height + 4;
-			}
-		}
-		catch (std::exception const& error) {
-			LOG_W("subtitle/grid/renderer")
-				<< "Skia line-height measurement failed; retaining wx metric: "
-				<< error.what();
-		}
-	}
-#endif
-
 	// Set row brushes
 	row_colors.Default.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Background")->GetColor()));
 	row_colors.Header.SetColour(to_wx(OPT_GET("Colour/Subtitle Grid/Header")->GetColor()));
@@ -455,8 +432,6 @@ void BaseGrid::UpdateStyle() {
 
 	if (!row_borrows_ready) return;
 	SetColumnWidths();
-
-	AdjustScrollbar();
 	Refresh(false);
 }
 
@@ -854,6 +829,10 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		}
 		if (handled) {
 			log_host_frame(renderer_slot->UsesSkia() ? "skia" : "failed");
+			// Rebuild now, after the failed DC closes. A partial exposure may
+			// arrive before a queued callback, and must already use wx metrics.
+			if (!renderer_slot->UsesSkia())
+				UpdateStyle();
 			return;
 		}
 	}
@@ -1497,6 +1476,18 @@ bool BaseGrid::SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *me
 #ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
 	if (CanUseSkiaRenderer()) {
 		painter = renderer_slot->CreateMeasurementPainter(font);
+		if (painter && (!width_helper || !measured_with_skia)) {
+			try {
+				int width = 0, height = 0;
+				painter->MeasureText(L"Ag", width, height);
+				if (height <= 0) throw std::runtime_error("invalid Skia grid line height");
+				lineHeight = height + 4;
+			}
+			catch (std::exception const& error) {
+				painter.reset();
+				renderer_slot->FallbackToWx(error.what());
+			}
+		}
 	}
 	// Creating a measurement painter can itself trigger the wx fallback.
 	if (renderer_slot && (width_renderer_generation != renderer_slot->Generation() || measured_with_skia != (painter != nullptr))) {
@@ -1509,7 +1500,11 @@ bool BaseGrid::SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *me
 		dc = std::make_unique<wxClientDC>(this);
 		painter = MakeWxDcGridColumnPainter(*dc);
 		painter->SetFont(font);
+		if (!width_helper)
+			lineHeight = dc->GetCharHeight() + 4;
 	}
+	if (!width_helper)
+		AdjustScrollbar();
 
 	for (auto const& column : columns) {
 		column->ResetScanCount();

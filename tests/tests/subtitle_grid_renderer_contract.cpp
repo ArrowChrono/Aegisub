@@ -41,6 +41,15 @@ TEST(subtitle_grid_renderer_contract, skia_failure_queues_one_whole_frame_wx_ref
 		state.MarkFailed("duplicate failure"));
 }
 
+TEST(subtitle_grid_renderer_contract, measurement_failure_before_first_frame_switches_only_once) {
+	grid::SubtitleGridRendererState state(true);
+	EXPECT_EQ(grid::SubtitleGridRendererFailureAction::QueueWxFullRefresh, state.MarkFailed("measurement failed"));
+	state.MarkPresented();
+	EXPECT_FALSE(state.Presented());
+	EXPECT_EQ(grid::SubtitleGridRendererBackend::Wx, state.Active());
+	EXPECT_EQ(grid::SubtitleGridRendererFailureAction::None, state.MarkFailed("second measurement"));
+}
+
 TEST(subtitle_grid_renderer_contract, paragraph_direction_uses_first_strong_character) {
 	using Direction = grid::SubtitleGridParagraphDirection;
 	EXPECT_EQ(Direction::LeftToRight,

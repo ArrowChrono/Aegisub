@@ -18,7 +18,7 @@ using System.Windows.Automation;
 
 if (args.Length != 3)
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|widths|timecodes");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|widths|timecodes|fallback");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[1]), isolation => new Scenario(args, isolation).Run()); }
@@ -52,6 +52,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             else if (args[2] == "documents") DocumentSwitch();
             else if (args[2] == "widths") ReplacementWidths();
             else if (args[2] == "timecodes") TimecodeChanges();
+            else if (args[2] == "fallback") GridFallback();
             else if (args[2] == "atomic") Atomic();
             else if (args[2] == "zero") ZeroWidth();
             else if (args[2] == "grouped") Grouped();
@@ -175,6 +176,26 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             && reply.GetProperty("sequence").GetInt32() == sequence, kind + " completed in the owned host");
         return reply.Clone();
     }
+    void GridFallback()
+    {
+        string[] Observe(string backend, bool measurement = false)
+        {
+            Start("fallback-" + backend);
+            var observed = Probe(measurement ? "grid-measurement" : "grid-fallback").GetProperty("fallback");
+            var first = observed.GetProperty("first");
+            Require(observed.GetProperty("initial").GetProperty("backend").GetString() == backend
+                && first.GetProperty("backend").GetString() == "wx", "Expected backend before and after translucent text");
+            string Geometry(JsonElement state) => $"{state.GetProperty("line_height")}/{state.GetProperty("scroll_range")}/{state.GetProperty("widths").GetRawText()}";
+            if (measurement) Require(Geometry(observed.GetProperty("measured")) == Geometry(first), "Measurement failure rebuilds geometry before any style change");
+            Require(Geometry(first) == Geometry(observed.GetProperty("shorter")), "Shortening one tied maximum keeps all boundaries");
+            var root = Path.GetDirectoryName(fixture)!;
+            return [Geometry(first), Hash(Path.Combine(root, "first-wx.bmp")), Hash(Path.Combine(root, "shorter.bmp"))];
+        }
+        var direct = Observe("wx");
+        Require(direct[1] != direct[2], "The actor edit changes the observed pixels");
+        Require(Observe("skia").SequenceEqual(direct), "First wx geometry and pixels match a direct wx start before and after the edit");
+        Require(Observe("skia", true).SequenceEqual(direct), "Failed measurement and duplicate failure match direct wx");
+    }
     void TimecodeChanges()
     {
         Start("timecodes");
@@ -295,12 +316,13 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         File.WriteAllText(fixture, header + "\n" + string.Join('\n', events) + "\n", new UTF8Encoding(true));
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", root, "--open", fixture }) start.ArgumentList.Add(arg);
-        if (args[2] is "documents" or "widths" or "timecodes") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
+        if (args[2] == "fallback") start.Environment["AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"] = name == "fallback-skia" ? "1" : "0";
+        if (args[2] is "documents" or "widths" or "timecodes" or "fallback") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
         app = isolation.Start(start, name);
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(root, "ready.json"), app, TimeSpan.FromSeconds(20));
         main = isolation.MainWindow(app, 10);
         editor = Children(main).Single(h => PrivateDesktop.ClassName(h) == "Edit" && Text(h) == (firstText ?? "{\\i1}needle café 😀 needle"));
-        if (args[2] is "documents" or "timecodes") return;
+        if (args[2] is "documents" or "timecodes" or "fallback") return;
         Save("before"); Command("Replace");
         Wait(() => { dialog = Windows().SingleOrDefault(h => Text(h) == "Replace"); return dialog != 0; }, "Native Replace dialog");
         Dump("opened");

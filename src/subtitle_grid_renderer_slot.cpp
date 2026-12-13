@@ -178,23 +178,15 @@ bool SubtitleGridRendererSlot::Paint(
 
 	if (error.empty())
 		error = "subtitle grid Skia frame was not presented";
-	auto const action = state_.MarkFailed(error);
-	if (action == SubtitleGridRendererFailureAction::QueueWxFullRefresh) {
-		++generation_;
-		LOG_W("subtitle/grid/renderer")
-			<< "Skia renderer failed; switching this grid to wx: " << error;
-		if (!fallback_refresh_queued_) {
-			fallback_refresh_queued_ = true;
-			wxWeakRef<wxWindow> weak_window(&window);
-			window.CallAfter([weak_window] {
-				if (weak_window)
-					weak_window->Refresh(false);
-			});
-		}
-	}
-	// The failed retained frame is deliberately not mixed with wx drawing.
-	// The queued paint owns the complete next frame using the wx backend.
+	FallbackToWx(error);
 	return true;
+}
+
+void SubtitleGridRendererSlot::FallbackToWx(std::string_view error) {
+	if (state_.MarkFailed(error) != SubtitleGridRendererFailureAction::QueueWxFullRefresh)
+		return;
+	++generation_;
+	LOG_W("subtitle/grid/renderer") << "Skia renderer failed; switching this grid to wx: " << error;
 }
 
 std::unique_ptr<GridColumnPainter> SubtitleGridRendererSlot::CreateMeasurementPainter(
@@ -202,17 +194,14 @@ std::unique_ptr<GridColumnPainter> SubtitleGridRendererSlot::CreateMeasurementPa
 	if (!UsesSkia())
 		return {};
 	std::string error;
-	auto painter = skia_->CreateMeasurementPainter(font, error);
-	if (painter)
-		return painter;
-
-	if (error.empty())
-		error = "subtitle grid Skia text measurement backend is unavailable";
-	if (state_.MarkFailed(error) == SubtitleGridRendererFailureAction::QueueWxFullRefresh) {
-		++generation_;
-		LOG_W("subtitle/grid/renderer")
-			<< "Skia measurement failed; switching this grid to wx: " << error;
+	try {
+		if (auto painter = skia_->CreateMeasurementPainter(font, error))
+			return painter;
 	}
+	catch (std::exception const& exception) {
+		error = exception.what();
+	}
+	FallbackToWx(error.empty() ? "Skia text measurement backend is unavailable" : error);
 	return {};
 }
 

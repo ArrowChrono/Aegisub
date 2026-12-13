@@ -732,6 +732,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		if (refresh != grid.text_refresh_rects) throw std::runtime_error("stale grid refresh positions");
 		result["widths"] = std::move(widths);
 		result["line_height"] = grid.lineHeight;
+		result["scroll_range"] = grid.scrollBar->GetRange();
 		result["revision"] = context.GetCore().subsController->GetDocumentRevision();
 		return result;
 	}
@@ -779,6 +780,43 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		if (grid.display_mode == SubtitleTimeDisplayMode::Frame) throw std::runtime_error("frame mode survived closing timecodes");
 		states.emplace_back(GridLayout(context));
 		return states;
+	}
+
+	static json::Object GridFallback(agi::Context& context, agi::fs::path const& artifacts, bool measurement) {
+		auto& grid = *context.GetUI().subsGrid;
+		auto& ass = *context.GetCore().ass;
+		if (ass.Events.size() < 2) throw std::runtime_error("fallback fixture needs two rows");
+		auto& first = ass.Events.front();
+		first.Actor = "WWWWWWWW";
+		std::next(ass.Events.begin())->Actor = first.Actor;
+		ass.Commit("tied actors", AssFile::COMMIT_DIAG_META);
+		grid.Update();
+		json::Object result;
+		result["initial"] = GridLayout(context);
+#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+		if (measurement) {
+			// Inject the factory failure at the slot boundary, then take the normal META path.
+			auto const generation = grid.renderer_slot->Generation();
+			grid.renderer_slot->FallbackToWx("measurement probe");
+			grid.renderer_slot->FallbackToWx("duplicate failure");
+			if (grid.renderer_slot->Generation() != generation + 1) throw std::runtime_error("expected one backend change");
+			ass.Commit("measurement probe", AssFile::COMMIT_DIAG_META, -1, &first);
+			result["measured"] = GridLayout(context);
+		}
+#else
+		if (measurement) throw std::runtime_error("requires Skia grid");
+#endif
+		OPT_SET("Colour/Subtitle Grid/Standard")->SetColor(agi::Color(20, 20, 20, 128));
+		grid.Update();
+		// Expose a small area before any queued full refresh can run.
+		grid.RefreshRect(wxRect(1, 1, 10, 10), false);
+		CaptureGrid(grid, artifacts / "first-wx.bmp");
+		result["first"] = GridLayout(context);
+		first.Actor = "i";
+		ass.Commit("shorten tie", AssFile::COMMIT_DIAG_META, -1, &first);
+		CaptureGrid(grid, artifacts / "shorter.bmp");
+		result["shorter"] = GridLayout(context);
+		return result;
 	}
 
 	static void ProbeAssertionChannel() {
@@ -832,7 +870,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 				auto boolean = [&request](char const* name) { return static_cast<bool>(static_cast<json::Boolean const&>(request.at(name))); };
 				auto const token = static_cast<json::String const&>(request.at("token"));
 				auto const kind = static_cast<json::String const&>(request.at("kind"));
-				bool const visual = kind != "document-switch" && kind != "grid-timecodes" && kind != "grid-layout" && kind != "grid-edit-other";
+				bool const visual = kind != "document-switch" && !kind.starts_with("grid-");
 				auto *display = visual ? target() : nullptr;
 				auto const identity = visual ? display->GetHandle() : frame.GetHandle();
 				auto const x = integer("x"), y = integer("y");
@@ -845,6 +883,8 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					throw std::runtime_error("wx boundary dispatch requires the enabled startup assertion channel");
 				if (kind == "document-switch")
 					reply["events"] = DocumentSwitch(context, artifacts);
+				else if (kind == "grid-fallback" || kind == "grid-measurement")
+					reply["fallback"] = GridFallback(context, artifacts, kind == "grid-measurement");
 				else if (kind == "grid-timecodes")
 					reply["states"] = TimecodeChanges(context, artifacts);
 				else if (kind == "grid-layout" || kind == "grid-edit-other") {
@@ -858,6 +898,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					reply["layout"] = GridLayout(context);
 				}
 				else {
+					if (!display) throw std::runtime_error("unknown grid request");
 					reply["before"] = State(context, *display);
 					GuiTestWxBoundary observer(context, *display, reply);
 					if (kind == "assertion-channel-probe")
