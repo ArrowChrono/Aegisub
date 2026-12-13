@@ -211,12 +211,16 @@ subs[i] = line
   Replace line i with new data.
 
 subs[i] = nil
+  Delete line i, shifting all following lines up by one. As with
+  subs.delete(i), an index greater than n raises an error without
+  changing any lines.
+
 subs.delete(i[, i2, ...])
-  Delete line i, pushing all following lines up an index. (Ie. by repeatedly
-  deleting line 1 this way, the file will eventually end up empty.)
-  The function syntax for this function can also take multiple line indexes,
-  in which case it deletes each of those lines. All indexes are relative to
-  the line numbering before the function is called.
+subs.delete({i, i2, ...})
+  Delete the lines specified by separate arguments or a table of indexes.
+  All indexes refer to line numbers before the call. Each line is deleted
+  only once, even if its index is repeated. The remaining lines keep their
+  original order.
 
 subs.deleterange(a, b)
   Deletes all lines from index a to index b, both inclusive. If b < a,

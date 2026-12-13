@@ -513,8 +513,8 @@ namespace Automation4 {
 					mutation_journal->RecordReplace(n, std::move(before_line), std::move(after_line));
 			}
 			else {
-				// delete
-				lua_remove(L, 1);
+				// Keep only the index from (subs, index, nil) for ObjectDelete.
+				lua_pop(L, 1);
 				lua_remove(L, 1);
 				ObjectDelete(L);
 			}
@@ -547,14 +547,15 @@ namespace Automation4 {
 		else {
 			ids.reserve(itemcount);
 			while (itemcount > 0) {
-				size_t n = check_uint(L, -1);
+				size_t n = check_uint(L, itemcount);
 				argcheck(L, n > 0 && n <= lines.size(), itemcount, "Out of range line index");
 				ids.push_back(n - 1);
 				--itemcount;
 			}
 		}
 
-		sort(ids.begin(), ids.end());
+		std::ranges::sort(ids);
+		ids.erase(std::ranges::unique(ids).begin(), ids.end());
 
 		std::vector<int> removed_indices;
 		std::vector<AutomationMutationLineSnapshot> removed_lines;

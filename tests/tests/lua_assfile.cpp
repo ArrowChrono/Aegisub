@@ -3,14 +3,51 @@
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
 #include "../../src/auto4_lua.h"
+#include "../../src/automation/automation_host.h"
+#include "../../src/automation/automation_lua_runtime.h"
+#include "../../src/automation/automation_mutation_journal.h"
 #include "../../src/subtitle_grid_folding.h"
 
 #include <lua.hpp>
 
+#include <iterator>
 #include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
+using namespace Automation4;
+
+class JournalHost final : public AutomationHost {
+	std::shared_ptr<AutomationMutationJournal> journal = std::make_shared<AutomationMutationJournal>();
+
+	public:
+	[[nodiscard]] std::shared_ptr<AutomationMutationJournal> GetMutationJournal() const override { return journal; }
+	[[nodiscard]] bool HasProjectContext() const override { return false; }
+	[[nodiscard]] void const *ProjectContextIdentity() const override { return nullptr; }
+	[[nodiscard]] AutomationProjectSnapshot CaptureProjectSnapshot() const override { return {}; }
+	[[nodiscard]] AutomationMediaState const& Media() const override { throw std::logic_error("Unexpected media access"); }
+	[[nodiscard]] AutomationUiProxy& Ui() override { throw std::logic_error("Unexpected UI access"); }
+	[[nodiscard]] AutomationUiProxy const& Ui() const override { throw std::logic_error("Unexpected UI access"); }
+	[[nodiscard]] std::optional<agi::fs::path> TryGetFileName() const override { return std::nullopt; }
+	[[nodiscard]] agi::fs::path DecodePath(std::string const&) const override { throw std::logic_error("Unexpected path lookup"); }
+	[[nodiscard]] std::optional<AutomationProjectPropertiesView> TryGetProjectProperties() const override { return std::nullopt; }
+
+	void ExpectDelete(std::vector<int> const& indices, std::vector<std::string> const& before) const {
+		auto const records = journal->GetRecords();
+		ASSERT_EQ(1U, records.size());
+		auto const& deletion = records.front();
+		EXPECT_EQ(AutomationMutationRecordKind::Delete, deletion.kind);
+		EXPECT_EQ(indices, deletion.indices);
+		ASSERT_EQ(before.size(), deletion.before_lines.size());
+		for (size_t i = 0; i < before.size(); ++i) {
+			EXPECT_EQ(before[i], deletion.before_lines[i].raw);
+		}
+	}
+};
+
 class lua_assfile : public ::testing::Test {
 	protected:
 	AssFile file;
@@ -33,6 +70,27 @@ class lua_assfile : public ::testing::Test {
 	void BeginScript() {
 		subtitles = Automation4::LuaAssFile::Create(state.get(), &file, true, true);
 		lua_setglobal(state.get(), "subs");
+	}
+
+	void CheckDelete(char const *script, std::vector<int> const& indices, std::vector<std::string> const& expected) {
+		std::vector<std::string> before;
+		before.reserve(indices.size());
+		for (int index : indices) {
+			before.push_back(std::next(file.Events.begin(), index - 1)->GetEntryData());
+		}
+
+		auto host = std::make_shared<JournalHost>();
+		LuaSetAutomationHost(state.get(), host);
+		BeginScript();
+		ASSERT_EQ(0, luaL_dostring(state.get(), script)) << lua_tostring(state.get(), -1);
+		host->ExpectDelete(indices, before);
+		subtitles->ProcessingComplete("delete");
+
+		std::vector<std::string> remaining;
+		for (auto const& line : file.Events) {
+			remaining.push_back(line.Text.get());
+		}
+		EXPECT_EQ(expected, remaining);
 	}
 };
 }
@@ -88,6 +146,44 @@ TEST_F(lua_assfile, appending_copy_keeps_distinct_identity_after_indexed_update)
 	EXPECT_NE(original_id, file.Events.back().Id);
 	EXPECT_EQ("edited original", file.Events.front().Text.get());
 	EXPECT_EQ("edited original", file.Events.back().Text.get());
+}
+
+TEST_F(lua_assfile, delete_removes_single_line) {
+	CheckDelete("subs.delete(2)", {2}, {"line 0", "line 2", "line 3"});
+}
+
+TEST_F(lua_assfile, nil_assignment_deletes_indexed_line) {
+	CheckDelete("subs[2] = nil", {2}, {"line 0", "line 2", "line 3"});
+}
+
+TEST_F(lua_assfile, nil_assignment_rejects_out_of_range_index) {
+	auto host = std::make_shared<JournalHost>();
+	LuaSetAutomationHost(state.get(), host);
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"(
+		local ok, err = pcall(function() subs[5] = nil end)
+		assert(not ok and err:find("Out of range line index", 1, true), err)
+		assert(#subs == 4)
+	)")) << lua_tostring(state.get(), -1);
+	EXPECT_FALSE(subtitles->DebugHasPendingModifications());
+	EXPECT_EQ(0U, host->GetMutationJournal()->RecordCount());
+}
+
+TEST_F(lua_assfile, delete_ignores_duplicate_arguments) {
+	CheckDelete("subs.delete(1, 1, 3)", {1, 3}, {"line 1", "line 3"});
+}
+
+TEST_F(lua_assfile, delete_ignores_duplicate_table_indices) {
+	CheckDelete("subs.delete({3, 1, 3, 1})", {1, 3}, {"line 1", "line 3"});
+}
+
+TEST_F(lua_assfile, delete_rejects_invalid_middle_argument_before_removing_lines) {
+	BeginScript();
+	ASSERT_EQ(0, luaL_dostring(state.get(), R"(
+		assert(not pcall(subs.delete, 1, 5, 3))
+		assert(#subs == 4)
+	)")) << lua_tostring(state.get(), -1);
+	EXPECT_FALSE(subtitles->DebugHasPendingModifications());
 }
 
 TEST_F(lua_assfile, processing_complete_transfers_deleted_entries_when_deferred) {
