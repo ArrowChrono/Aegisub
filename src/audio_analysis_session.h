@@ -68,7 +68,8 @@ class AudioAnalysisSession {
 	AudioAnalysisSession(agi::AudioProvider& provider, uint64_t epoch);
 	~AudioAnalysisSession();
 	[[nodiscard]] uint64_t Epoch() const;
-	uint64_t Submit(AudioAnalysisRequest request, Ready ready);
+	/// Start at the first missing bitmap. TryAcquire can still request earlier columns in the view.
+	uint64_t Submit(AudioAnalysisRequest view, Ready ready, int first_needed = 0);
 	void UpdateDecoded(uint64_t epoch, int64_t frames);
 	void SetBudget(size_t bytes);
 	/// A budget cut can make one bitmap in a coalesced ready range block further work.

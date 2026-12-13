@@ -113,7 +113,7 @@ private:
 	/// Return an invalid bitmap while analysis is pending. A ready bitmap can
 	/// be drawn even when it does not fit in the cache.
 	wxBitmap GetCachedBitmap(int i, int last, AudioRenderingStyle style);
-	void ClearBitmaps();
+	void ResetPaintState();
 
 public:
 	/// @brief Constructor
@@ -126,7 +126,7 @@ public:
 	/// @brief Set horizontal zoom
 	/// @param pixel_ms Milliseconds per pixel to render audio at
 	///
-	/// Changing the zoom level invalidates all cached bitmaps.
+	/// Completed bitmaps at different zoom levels share the same cache budget.
 	void SetMillisecondsPerPixel(double pixel_ms);
 
 	/// @brief Set rendering height
@@ -187,6 +187,7 @@ public:
 	void SetAudioProvider(agi::AudioProvider *provider);
 	void SetAnalysisSession(AudioAnalysisSession *session);
 	void SetAnalysisViewport(int first, int count);
+	[[nodiscard]] int FirstUncachedColumn(int first, int count, AudioRenderingStyle style) const;
 	bool ConsumePending(int first) { return pending_bitmaps.erase(first / cache_bitmap_width) != 0; }
 	bool PinFirstBitmap(int first);
 	void ReleaseFirstBitmap();

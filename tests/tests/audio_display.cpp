@@ -1852,6 +1852,27 @@ TEST(lagi_audio_display, session_streams_a_view_larger_than_the_budget_without_l
 	EXPECT_LE(metrics.peak_bytes, metrics.effective_budget);
 }
 
+TEST(lagi_audio_display, session_skips_cached_bitmaps_but_can_revisit_them_after_restyle) {
+	RecoverableReadProvider provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	session.SetBudget(1);
+	AudioAnalysisRequest view{.first = 32, .count = 64, .pixel_ms = 20, .spectrum = true};
+	auto const serial = session.Submit(view, events.Callback(), 64);
+	ASSERT_TRUE(events.Wait(32));
+	ASSERT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(64, 32).status);
+	EXPECT_EQ(32U, session.Snapshot().transforms);
+
+	// A new style needs the first bitmap after the original pass finished.
+	EXPECT_EQ(AudioAnalysisStatus::Pending, session.TryAcquire(32, 32).status);
+	ASSERT_TRUE(events.Wait(64));
+	ASSERT_EQ(32, session.PendingPresentation(serial, 32, 32));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(32, 32).status);
+	session.Presented(serial, 32);
+	ASSERT_TRUE(events.Wait(96));
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(64, 32).status);
+}
+
 TEST(lagi_audio_display, session_revisits_evicted_columns_after_a_mid_read_budget_cut) {
 	ScopedTestDeadline deadline("resuming an evicted bitmap after a budget cut");
 	SequencedBlockingMonoProvider provider;

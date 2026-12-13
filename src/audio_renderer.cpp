@@ -42,11 +42,12 @@
 
 #include <algorithm>
 #include <array>
+#include <compare>
 #include <iterator>
 #include <limits>
 #include <list>
+#include <map>
 #include <stdexcept>
-#include <unordered_map>
 #include <wx/bitmap.h>
 #include <wx/dc.h>
 
@@ -58,19 +59,25 @@ namespace {
 		var = new_value;
 		return true;
 	}
+
+	struct BitmapKey {
+		double pixel_ms;
+		int index;
+		auto operator<=>(BitmapKey const&) const = default;
+	};
 }
 
 // Only resident tiles need an index, independent of audio duration and zoom.
 class AudioRenderer::BitmapCache {
 	struct Tile {
-		int index;
+		BitmapKey key;
 		AudioRenderingStyle style;
 		wxBitmap bitmap;
 		size_t bytes;
 	};
 	using Tiles = std::list<Tile>;
 	struct Style {
-		std::unordered_map<int, Tiles::iterator> index;
+		std::map<BitmapKey, Tiles::iterator> index;
 		size_t bytes = 0;
 	};
 
@@ -84,7 +91,7 @@ class AudioRenderer::BitmapCache {
 
 	void Evict(Tiles::iterator tile) {
 		auto& style = styles[tile->style];
-		style.index.erase(tile->index);
+		style.index.erase(tile->key);
 		style.bytes -= tile->bytes;
 		bytes -= tile->bytes;
 		lru.erase(tile);
@@ -106,9 +113,13 @@ public:
 		}
 	}
 
-	wxBitmap Find(int i, AudioRenderingStyle style) {
+	[[nodiscard]] bool Contains(BitmapKey key, AudioRenderingStyle style) const {
+		return styles[style].index.contains(key);
+	}
+
+	wxBitmap Find(BitmapKey key, AudioRenderingStyle style) {
 		auto& index = styles[style].index;
-		auto it = index.find(i);
+		auto it = index.find(key);
 		if (it == index.end()) {
 			return {};
 		}
@@ -116,7 +127,7 @@ public:
 		return it->second->bitmap;
 	}
 
-	void Store(int i, int last, AudioRenderingStyle style, wxBitmap const& bitmap) {
+	void Store(BitmapKey key, int last, AudioRenderingStyle style, wxBitmap const& bitmap) {
 		auto const pixels = static_cast<size_t>(bitmap.GetWidth()) * bitmap.GetHeight();
 		auto const cost = sizeof(wxBitmap) + (pixels * ((bitmap.GetDepth() + 7) / 8));
 		if (cost > budget || cost > max_style_bytes) {
@@ -133,14 +144,15 @@ public:
 			}
 			// A scan wider than the cache must not evict the next hit before
 			// it is drawn. Draw this miss once without retaining it instead.
-			if (victim->style == style && victim->index > i && victim->index <= last) {
+			if (victim->style == style && victim->key.pixel_ms == key.pixel_ms &&
+				victim->key.index > key.index && victim->key.index <= last) {
 				return;
 			}
 			Evict(victim);
 		}
-		lru.push_front({.index = i, .style = style, .bitmap = bitmap, .bytes = cost});
+		lru.push_front({.key = key, .style = style, .bitmap = bitmap, .bytes = cost});
 		auto rollback = agi::make_scope_exit([this] { lru.pop_front(); });
-		if (!cache.index.emplace(i, lru.begin()).second) {
+		if (!cache.index.emplace(key, lru.begin()).second) {
 			throw std::logic_error("Duplicate audio bitmap");
 		}
 		rollback.release();
@@ -165,7 +177,7 @@ void AudioRenderer::SetMillisecondsPerPixel(const double new_pixel_ms)
 		if (renderer)
 			renderer->SetMillisecondsPerPixel(pixel_ms);
 
-		ClearBitmaps();
+		ResetPaintState();
 	}
 }
 
@@ -236,6 +248,14 @@ void AudioRenderer::SetAnalysisViewport(int first, int count) {
 	pending_bitmaps.erase(pending_bitmaps.upper_bound((first + count - 1) / cache_bitmap_width), pending_bitmaps.end());
 }
 
+int AudioRenderer::FirstUncachedColumn(int first, int count, AudioRenderingStyle style) const {
+	auto const end = first + count;
+	while (first < end && bitmaps->Contains({.pixel_ms = pixel_ms, .index = first / cache_bitmap_width}, style)) {
+		first += std::min(cache_bitmap_width - (first % cache_bitmap_width), end - first);
+	}
+	return first;
+}
+
 bool AudioRenderer::PinFirstBitmap(int first) {
 	auto block = analysis->TryAcquire(first, cache_bitmap_width, false);
 	if (block.status != AudioAnalysisStatus::Ready)
@@ -254,7 +274,8 @@ wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle sty
 	assert(provider);
 	assert(renderer);
 
-	if (auto bitmap = bitmaps->Find(i, style); bitmap.IsOk()) {
+	BitmapKey const key{.pixel_ms = pixel_ms, .index = i};
+	if (auto bitmap = bitmaps->Find(key, style); bitmap.IsOk()) {
 		++bitmap_cache_hits;
 		return bitmap;
 	}
@@ -284,7 +305,7 @@ wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle sty
 		return {};
 	}
 
-	bitmaps->Store(i, last, style, bmp);
+	bitmaps->Store(key, last, style, bmp);
 	needs_age = !analysis;
 	needs_prefetch = true;
 	return bmp;
@@ -383,8 +404,7 @@ bool AudioRenderer::GetCacheMetrics(AudioRendererCacheMetrics &metrics) const
 	return true;
 }
 
-void AudioRenderer::ClearBitmaps() {
-	bitmaps->Clear();
+void AudioRenderer::ResetPaintState() {
 	needs_age = false;
 	needs_prefetch = false;
 	pending_bitmaps.clear();
@@ -392,7 +412,8 @@ void AudioRenderer::ClearBitmaps() {
 }
 
 void AudioRenderer::Invalidate() {
-	ClearBitmaps();
+	bitmaps->Clear();
+	ResetPaintState();
 	bitmap_cache_hits = 0;
 	bitmap_cache_misses = 0;
 }

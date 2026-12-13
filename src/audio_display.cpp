@@ -894,6 +894,13 @@ void AudioDisplay::RequestAnalysis() {
 	request.count = static_cast<int>(std::min<int64_t>(pixel_audio_width, end - end % width) - request.first);
 	if (request.count <= 0) return;
 	audio_renderer->SetAnalysisViewport(request.first, request.count);
+	// A tile crossing a style boundary can need several bitmaps. Only skip
+	// analysis when one style covers the view and no first-frame pin is due.
+	int first_needed = request.first;
+	if (request.pixel_ms != ms_per_pixel && style_ranges.size() == 1 && !reveal && IsShownOnScreen()) {
+		auto const style = static_cast<AudioRenderingStyle>(style_ranges.front().second);
+		first_needed = audio_renderer->FirstUncachedColumn(request.first, request.count, style);
+	}
 	request.pixel_ms = ms_per_pixel;
 	request.zoom_factor = GetZoomLevelFactor(zoom_level);
 	// One posted event per outstanding batch. The worker never owns the window,
@@ -903,7 +910,8 @@ void AudioDisplay::RequestAnalysis() {
 		std::vector<std::pair<int, int>> ranges;
 	};
 	std::weak_ptr<AudioAnalysisSession::Ready> weak = analysis_ready;
-	analysis_serial = analysis->Submit(request, [weak, batch = std::make_shared<Completions>()](uint64_t serial, int first, int count) {
+	auto batch = std::make_shared<Completions>();
+	AudioAnalysisSession::Ready ready = [weak, batch](uint64_t serial, int first, int count) {
 		{
 			std::scoped_lock lock(batch->mutex);
 			auto& ranges = batch->ranges;
@@ -923,7 +931,8 @@ void AudioDisplay::RequestAnalysis() {
 			for (auto const& [begin, length] : ranges)
 				if (auto callback = weak.lock()) (*callback)(serial, begin, length);
 		});
-	});
+	};
+	analysis_serial = analysis->Submit(request, std::move(ready), first_needed);
 }
 
 void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {

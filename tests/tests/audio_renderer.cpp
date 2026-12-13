@@ -191,15 +191,60 @@ TEST_F(AudioRendererBitmapTest, styles_share_the_limit_and_shrinking_reclaims_id
 	EXPECT_EQ(1, Paint(0, 32));
 }
 
-TEST_F(AudioRendererBitmapTest, zoom_changes_invalidate_tiles_across_the_slider_range) {
-	// Slider levels -30, 0 and +50, followed by a further wheel zoom.
-	for (double pixel_ms : {2000.0, 20.0, 2000.0 / 1350, 1.0}) {
+TEST_F(AudioRendererBitmapTest, distinguishes_zoom_levels_across_the_slider_range) {
+	// Slider levels -30, 0 and +50, followed by further wheel zooms.
+	for (double pixel_ms : {2000.0, 20.0, 2000.0 / 1350, 2000.0 / 1375, 1.0}) {
 		renderer.SetMillisecondsPerPixel(pixel_ms);
 		EXPECT_EQ(2, Paint(4095, 32));
 		EXPECT_EQ(0, Paint(4095, 32));
 	}
 	EXPECT_EQ(1, Paint(8'999'968, 32));
 	EXPECT_EQ(0, Paint(8'999'968, 32));
+}
+
+TEST_F(AudioRendererBitmapTest, reuses_resident_tiles_on_zoom_return_by_style) {
+	LimitToTiles(6);
+	EXPECT_EQ(2, Paint(0, 64));
+	renderer.SetMillisecondsPerPixel(40);
+	EXPECT_EQ(2, Paint(0, 64));
+	EXPECT_EQ(1, Paint(0, 32, AudioStyle_Selected));
+	renderer.SetMillisecondsPerPixel(100);
+	EXPECT_EQ(1, Paint(0, 32));
+	renderer.SetMillisecondsPerPixel(40);
+	EXPECT_EQ(0, Paint(0, 64));
+	EXPECT_EQ(0, Paint(0, 32, AudioStyle_Selected));
+	renderer.SetMillisecondsPerPixel(20);
+	EXPECT_EQ(0, Paint(0, 64));
+}
+
+TEST_F(AudioRendererBitmapTest, other_zooms_share_the_budget_without_protecting_unrelated_columns) {
+	LimitToTiles(2);
+	EXPECT_EQ(2, Paint(32, 64));
+	renderer.SetMillisecondsPerPixel(40);
+	// Tile 1 at 20 ms is not a future hit in this scan of tiles 0 and 1.
+	EXPECT_EQ(2, Paint(0, 64));
+	EXPECT_EQ(0, Paint(0, 64));
+	renderer.SetMillisecondsPerPixel(20);
+	EXPECT_EQ(2, Paint(32, 64));
+	EXPECT_EQ(0, Paint(32, 64));
+}
+
+TEST_F(AudioRendererBitmapTest, source_and_display_changes_invalidate_inactive_zooms) {
+	auto replacement = agi::CreateDummyAudioProvider("dummy-audio:", nullptr);
+	ASSERT_TRUE(replacement);
+	renderer.SetMillisecondsPerPixel(40);
+	EXPECT_EQ(1, Paint(0, 32));
+	auto check = [&](auto change) {
+		renderer.SetMillisecondsPerPixel(20);
+		change();
+		renderer.SetMillisecondsPerPixel(40);
+		EXPECT_EQ(1, Paint(0, 32));
+		EXPECT_EQ(0, Paint(0, 32));
+	};
+	check([&] { renderer.SetAudioProvider(replacement.get()); });
+	check([&] { renderer.SetAmplitudeScale(2.0F); });
+	check([&] { renderer.SetHeight(240); });
+	check([&] { renderer.Invalidate(); });
 }
 
 class RendererLogCapture final : public agi::log::Emitter {

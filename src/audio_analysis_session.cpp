@@ -580,7 +580,7 @@ AudioAnalysisSession::AudioAnalysisSession(agi::AudioProvider& provider, uint64_
 AudioAnalysisSession::~AudioAnalysisSession() { Stop(); }
 uint64_t AudioAnalysisSession::Epoch() const { return impl->epoch; }
 
-uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready) {
+uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, int first_needed) {
 	auto& s = *impl;
 	std::scoped_lock lock(s.mutex);
 	if (s.stopped) throw std::logic_error("Audio source already stopped");
@@ -613,7 +613,9 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready) {
 	s.current = plan;
 	++s.batch;
 	s.awaiting_presentation = -1;
-	s.cursor = view.first;
+	// Keep the entire viewport addressable. If a cached bitmap is evicted or
+	// restyled before paint, TryAcquire rewinds this cursor on demand.
+	s.cursor = std::clamp(first_needed, view.first, view.first + view.count);
 	s.waiting_for = 0;
 	s.errors.clear();
 	++s.serial;
