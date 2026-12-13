@@ -424,6 +424,8 @@ def summarize_group(rows):
 
 def summarize(directory, include_samples):
     result = json.loads((directory / 'result.json').read_text(encoding='utf-8-sig'))
+    if (result.get('scenario') or '').lower() == 'metadata' and result['status'] != 'passed':
+        raise ValueError(f"{directory}: rejected metadata run: {result.get('error', result['status'])}")
     steps = json.loads((directory / 'steps.json').read_text(encoding='utf-8-sig'))
     if not result.get('scenario') or not steps or len(steps) != result['steps']:
         raise ValueError(f'{directory}: missing or incomplete grid scenario; inspect result.json')
@@ -446,6 +448,9 @@ def summarize(directory, include_samples):
         reference = window(surface['full_start_ns'], surface['full_end_ns']) if surface else []
         last = surface['full_end_ns'] if surface else end
         sample = pair(step, window(start, end), reference, result['backend_requested'], timed)
+        if sample['action'] == 'metadata' and (sample['inputs'] != 1 or sample['sync_events'] != 1):
+            raise ValueError(f"{directory}: metadata step {step['step']} has {sample['inputs']} inputs and "
+                             f"{sample['sync_events']} commits, expected one of each")
         groups[sample['group']].append(sample)
         samples.append(sample)
     if not any(e['name'] == HOST for e in events):

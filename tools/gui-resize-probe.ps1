@@ -220,6 +220,9 @@ public sealed class ResizeProbeDesktop : IDisposable {
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)] static extern int PostMessageW(IntPtr window, uint message, UIntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, UIntPtr wparam, IntPtr lparam, uint flags, uint timeout, out UIntPtr result);
 
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, UIntPtr capacity, System.Text.StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+
     readonly DesktopHandle desktop;
     readonly SafeWaitHandle processHandle;
     public Process Process { get; private set; }
@@ -492,23 +495,44 @@ public sealed class ResizeProbeDesktop : IDisposable {
         Mouse(window, 0x201, x, y, 1 | modifiers);
         Mouse(window, 0x202, x, y, modifiers);
     }
+    public string EditText(long edit) {
+        // GetWindowTextW cannot read the edit of a combo in another process.
+        var text = new System.Text.StringBuilder(64);
+        if (SendMessageTimeoutW(new IntPtr(edit), 0x000D, (UIntPtr)text.Capacity, text, 0x22, 1000, out var length) == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "WM_GETTEXT failed");
+        if (length.ToUInt64() >= (ulong)text.Capacity - 1) throw new InvalidOperationException("Truncated combo edit");
+        return text.ToString();
+    }
+    public string ComboKeyAndWait(long edit, uint key, long grid, long editor, int interval) {
+        string actual = null;
+        // wx translates the queued key later. Keep modifiers released through
+        // readback so a held Ctrl cannot turn the first A into Select All.
+        WithPrivateKeyboard(edit, keys => Array.Clear(keys, 0, keys.Length), () => {
+            Key(edit, key);
+            WaitForPaint(grid, editor, interval);
+            actual = EditText(edit);
+        });
+        return actual;
+    }
     public void AltClick(long grid, int x, int y) {
-        // WM_LBUTTONDOWN carries Ctrl and Shift, but wx reads Alt from its
-        // thread's keyboard state. Only join the private host's input queue.
+        // WM_LBUTTONDOWN carries Ctrl and Shift, but wx reads Alt from its thread's keyboard state.
+        WithPrivateKeyboard(grid, keys => keys[0x12] = keys[0xa4] = 0x80, () => Click(grid, x, y, 0));
+    }
+    void WithPrivateKeyboard(long window, Action<byte[]> prepare, Action input) {
         OnDesktop(() => {
-            uint target = GetWindowThreadProcessId(new IntPtr(grid), out var owner);
-            if (target == 0 || owner != Process.Id) throw new InvalidOperationException("Grid owner changed");
+            uint target = GetWindowThreadProcessId(new IntPtr(window), out var owner);
+            if (target == 0 || owner != Process.Id) throw new InvalidOperationException("Private window owner changed");
             uint current = GetCurrentThreadId();
             if (AttachThreadInput(current, target, 1) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Private input attach failed");
             try {
                 var state = new byte[256];
-                if (GetKeyboardState(state) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Read Alt state failed");
-                var alt = (byte[])state.Clone();
-                alt[0x12] = alt[0xa4] = 0x80;
-                if (SetKeyboardState(alt) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Set Alt failed");
-                try { Click(grid, x, y, 0); }
+                if (GetKeyboardState(state) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Read keyboard state failed");
+                var keys = (byte[])state.Clone();
+                prepare(keys);
+                if (SetKeyboardState(keys) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Set keyboard state failed");
+                try { input(); }
                 finally {
-                    if (SetKeyboardState(state) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Restore Alt failed");
+                    if (SetKeyboardState(state) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Restore keyboard state failed");
                 }
             } finally {
                 if (AttachThreadInput(current, target, 0) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Private input detach failed");

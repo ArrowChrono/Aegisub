@@ -28,6 +28,10 @@ The probe launches a private GUI test host on an inactive desktop with a disposa
 | `MultiEdit` | Use `-MultiEditSelection Adjacent`, `Separated`, `Folded` or `Scrolled`. Ctrl-select two lines and type three keys. Check the saved range through the following neighbor after editing, undo and redo. |
 | `Metadata` | Enable all columns and edit the actor, effect and comment controls. `-Steps` counts stable actor replacements. Eleven more edits exercise tied maxima, growth and other fields. `-VerifyGridSurface` adds undo, redo and a two-row edit. |
 
+For `Metadata`, the probe releases modifiers on the private input queue while wx translates each posted key. It reads the combo edit with `WM_GETTEXT` before dispatch and after the paint checks. `steps.json` records the field, virtual key, previous value, expected value and actual value. On the first mismatch the probe stops, records `first_divergence` in `result.json`, saves the disposable fixture and closes the host to flush the trace.
+
+Keep that directory for diagnosis and use a fresh directory for the next run. The summarizer rejects failed metadata runs and requires one input and one `subs_edit_box.metadata.commit` per metadata action, including the comment toggle. Undo and redo are separate actions.
+
 Use `-VerifyGridSurface` separately from timing runs. The probe copies the existing window surface before requesting a full repaint. The summary checks the actual backend of both paints. Run `Resize` without a grid scenario to exercise the original resize probe, including `-PlainTextEditor`.
 
 The summary pairs events in non-overlapping input windows on the Windows monotonic clock. For navigation and typing it requires a synchronous handler in that window. The first grid and editor paints must start after the handler finishes. With native timing enabled, the editor request must also fall inside a handler for that action. `input_to_both_ms` takes the later of their completion times for each window. Percentiles use nearest rank over those individual values. A missing endpoint leaves the latency absent. A burst contributes a single observation. Inspect missing, extra, coalesced and fallback counts even when the probe succeeds. Add `--samples` to keep the matched frames and their work counters.
@@ -734,7 +738,9 @@ With warm, distinct names, the initial full scan comparison showed the problem. 
 | Repeated, warm | 6 → 5 | 1.80/2.46 → 1.28/3.94 | 3.15/4.51 → 2.72/6.29 | 21.65/38.39 → 22.72/101.52 |
 | Repeated, cold | 6 → 6 | 1.16/1.37 → 1.20/1.56 | 2.22/2.47 → 2.17/2.80 | 19.43/24.34 → 17.79/21.34 |
 
-Both incremental builds visited one edited row plus 10,000 actor rows when the sole maximum shrank. Shortening a tie and ordinary edits projected one row each. The 18 ordinary warm, distinct edits per build took 0.25/0.31 → 0.25/0.38 ms for widths. Only warm, distinct rescans showed a consistent large benefit. The repeated-name tail includes a 101.52 ms input. A separate run failed saved-field validation and was retained before repeating that pair. The timing runs used the legacy host timestamps. Local evidence in `build-dir/artifacts/grid-81eaf4` includes the order, raw traces, `all-measurements.csv` and `percentiles.csv`.
+Both incremental builds visited one edited row plus 10,000 actor rows when the sole maximum shrank. Shortening a tie and ordinary edits projected one row each. The 18 ordinary warm, distinct edits per build took 0.25/0.31 → 0.25/0.38 ms for widths. Only warm, distinct rescans showed a consistent large benefit. The repeated-name tail includes a 101.52 ms input. The timing runs used the legacy host timestamps. Local evidence in `build-dir/artifacts/grid-81eaf4` includes the order, raw traces, `all-measurements.csv` and `percentiles.csv`.
+
+The paired timings exclude one run that failed saved-field validation. Both actor names stayed unchanged and the effect became empty. A controlled replay on the same executable showed that holding Ctrl on the private queue translated the first A into `WM_CHAR 0x01` (Select All) and left the actor unchanged. Releasing Ctrl produced `0x61` and one commit. The failed trace ended before the comment toggle and did not record modifier state, so the original trigger remains unconfirmed.
 
 ### Navigation controls
 

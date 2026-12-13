@@ -83,19 +83,28 @@ function Test-GridSurface($label) {
     return [ordered]@{ label = $label; different_pixels = $different; changed_pixels = $changed; unique_colors = $colors; full_start_ns = $start; full_end_ns = $end }
 }
 
-function Measure-GridAction($action, [scriptblock] $send, [hashtable] $details = @{}) {
+function Measure-GridAction($action, [scriptblock] $send, [hashtable] $details = @{}, [long] $comboEdit = 0) {
     if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw "Grid scenario timed out at $action." }
     $step = [ordered]@{ step = $stepResults.Count; action = $action; y_before = $session.Scroll($scrollbar).Position }
     foreach ($name in $details.Keys) { $step[$name] = $details[$name] }
     $session.BeginInput()
-    & $send
+    if ($comboEdit) {
+        $step.before = $session.EditText($comboEdit)
+        $step.actual = $session.ComboKeyAndWait($comboEdit, $step.key, $grid, $editor, $IntervalMs)
+    } else {
+        & $send
+    }
     $step.start_ns = $session.InputStart
     $step.return_ns = $session.InputEnd
     if (!$step.start_ns -or !$step.return_ns) { throw "No native input dispatched at $action." }
-    $session.WaitForPaint($grid, $editor, $IntervalMs)
+    if (!$comboEdit) { $session.WaitForPaint($grid, $editor, $IntervalMs) }
     $step.end_ns = [ResizeProbeDesktop]::ClockNs()
     $step.y_after = $session.Scroll($scrollbar).Position
     $stepResults.Add($step)
+    if ($comboEdit -and $step.actual -cne $step.expected) {
+        $result.first_divergence = $step
+        throw [IO.InvalidDataException]::new("Step $($step.step) $($step.change) on $($step.field) after VK $($step.key) expected '$($step.expected)', got '$($step.actual)' (was '$($step.before)').")
+    }
     if ($VerifyGridSurface) {
         $step.surface = Test-GridSurface ('{0:D3}-{1}' -f $step.step, $action)
     }
@@ -214,26 +223,29 @@ function Test-GridMetadata {
     $comment = (Get-ProbeControl @($controls | Where-Object Text -eq '&Comment') 'comment').Handle
     $exactButton = (Get-ProbeControl @($controls | Where-Object Text -eq 'E&xact') 'exact time').Handle
     $assButton = (Get-ProbeControl @($controls | Where-Object Text -eq 'A&SS') 'ASS time').Handle
-    function Set-ProbeField($handle, $key, $change) {
-        $session.SelectAll($handle)
-        Measure-GridAction 'metadata' { $session.Key($handle, $key) } @{ change = $change }
+    function Set-ProbeField($handle, $key, $change, [string] $expected, [switch] $append) {
+        if (!$append) { $session.SelectAll($handle) }
+        $field = if ($handle -eq $actor) { 'actor' } else { 'effect' }
+        Measure-GridAction 'metadata' -ComboEdit $handle -Details @{
+            change = $change; field = $field; key = $key; expected = $expected
+        }
     }
     function Select-ProbeRow($row) {
         $session.Click($grid, ($contentWidth / 2), (($row + 1.5) * $lineHeight), 0)
         $session.WaitForPaint($grid, $editor, $IntervalMs)
     }
-    Set-ProbeField $actor 65 'shrink-tie'
+    Set-ProbeField $actor 65 'shrink-tie' 'a'
     Select-ProbeRow 1
-    Set-ProbeField $actor 67 'shrink-last'
+    Set-ProbeField $actor 67 'shrink-last' 'c'
     foreach ($i in 1..7) {
-        Measure-GridAction 'metadata' { $session.Key($actor, 87) } @{ change = 'grow' }
+        Set-ProbeField $actor 87 'grow' ('c' + 'w' * $i) -Append
     }
     Select-ProbeRow 0
     foreach ($i in 1..$Steps) {
         $key = 65 + ($i % 2)
-        Set-ProbeField $actor $key 'stable'
+        Set-ProbeField $actor $key 'stable' ('ab'[$i % 2])
     }
-    Set-ProbeField $effect 88 'effect'
+    Set-ProbeField $effect 88 'effect' 'x'
     Measure-GridAction 'metadata' { $session.PressButton($comment) } @{ change = 'comment' }
     function Assert-SavedMetadata($stage, $actors, $isComment) {
         $session.MenuCommand('Save Subtitles')
@@ -244,7 +256,7 @@ function Test-GridMetadata {
             $kind = if ($row -eq 0 -and $isComment) { 'Comment' } else { 'Dialogue' }
             $fx = if ($row -eq 0) { 'x' } else { 'fx' }
             if (!$fields[0].StartsWith($kind) -or $fields[4] -cne $actors[$row] -or $fields[8] -cne $fx) {
-                throw "Unexpected saved metadata for row $row after $stage. Check fixture.ass."
+                throw [IO.InvalidDataException]::new("Saved row $row after $stage expected $kind, actor '$($actors[$row])', effect '$fx'. Got '$($fields[0])', actor '$($fields[4])', effect '$($fields[8])'.")
             }
         }
     }
@@ -258,7 +270,7 @@ function Test-GridMetadata {
         Assert-SavedMetadata 'redo' $actors $true
         $session.Click($grid, ($contentWidth / 2), (3.5 * $lineHeight), 8)
         $session.WaitForPaint($grid, $editor, $IntervalMs)
-        Set-ProbeField $actor 68 'multiple'
+        Set-ProbeField $actor 68 'multiple' 'd'
         Assert-SavedMetadata 'multiple' @('d', 'cwwwwwww', 'd') $true
     }
 }
@@ -330,7 +342,17 @@ function Invoke-GridScenario {
             }
         }
         'MultiEdit' { Test-MultiEdit }
-        'Metadata' { Test-GridMetadata }
+        'Metadata' {
+            try { Test-GridMetadata }
+            catch [IO.InvalidDataException] {
+                # Preserve the offending edit and let the host close normally to flush its trace.
+                $result.verification_error = $_.Exception.Message
+                if ($result.first_divergence) {
+                    $session.MenuCommand('Save Subtitles')
+                    $session.WaitForPaint($grid, $editor, 50)
+                }
+            }
+        }
         'Type' {
             $session.Click($editor, 3, 8, 0)
             $session.Key($editor, 0x24)
@@ -390,7 +412,7 @@ function Invoke-GridScenario {
             if ($fields[2] -ne [TimeSpan]::FromMilliseconds($x * 20).ToString('h\:mm\:ss\.ff')) { $result.verification_error = "Unexpected saved end time $($fields[2])." }
         }
     }
-    if ($VerifyGridSurface) {
+    if ($VerifyGridSurface -and !$result.first_divergence) {
         $result.different_pixels = ($stepResults.surface.different_pixels | Measure-Object -Sum).Sum
         if ($result.different_pixels) { $result.verification_error = 'Grid surface differs from full repaint. See steps.json and the corresponding BMP files.' }
     }

@@ -103,6 +103,41 @@ class GridFrames(unittest.TestCase):
                   for i, (name, message) in enumerate(messages, 10)]
         return [e for e in probe.read_trace(self.write_trace(events)) if e['name'] == probe.HOST]
 
+    def write_scenario(self, directory, step, **options):
+        result = dict(status='passed', steps=1, backend_requested='wx', checkout='test', executable='probe',
+                      executable_version='1', executable_sha256='test', trace_categories='log', dpi=96, window={},
+                      grid={}, dictionary_requested='absent', text_case='Short', fixture_sha256='test',
+                      row_count=3, interval_ms=20)
+        result.update(options)
+        (directory / 'result.json').write_text(json.dumps(result), encoding='utf-8')
+        (directory / 'steps.json').write_text(json.dumps([step]), encoding='utf-8')
+
+    def test_metadata_samples_require_a_passed_run_and_one_commit_per_key(self):
+        for case, status, inputs, commits, error in [
+            ('valid', 'passed', 1, 1, None),
+            ('failed field', 'failed', 1, 1, 'actor unchanged'),
+            ('extra input', 'passed', 2, 1, '2 inputs'),
+            ('missing commit', 'passed', 1, 0, '0 commits'),
+            ('duplicate commit', 'passed', 1, 2, '2 commits'),
+        ]:
+            with self.subTest(case=case):
+                width = dict(name='subtitle/grid/widths', t_monotonic_ns=12 * MS,
+                             payload=dict(message='path=local reason=none projected=1 measures=2 '
+                                                  'scans=actor:1 widths=actor:50 visible=1'))
+                host = dict(name=probe.HOST, t_monotonic_ns=18 * MS, payload=dict(message='backend=wx total_ms=1'))
+                spans = [phase('subs_edit_box.metadata.commit', 14 + i) for i in range(commits)]
+                directory = self.write_trace([width, *spans, host])
+                step = dict(step=0, action='metadata', start_ns=10 * MS, end_ns=20 * MS, inputs=inputs)
+                self.write_scenario(directory, step, scenario='Metadata', status=status, grid={'columns': ['actor']},
+                                    error='actor unchanged' if status == 'failed' else None)
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        probe.summarize(directory, include_samples=True)
+                else:
+                    run = probe.summarize(directory, include_samples=True)
+                    self.assertEqual([], run['validation_errors'])
+                    self.assertEqual(1, run['samples'][0]['metrics']['commit_ms'])
+
     def test_completion_owns_input_and_full_repaint_windows(self):
         def host(backend, start, end, logged):
             message = f'backend={backend} start_ns={start * MS} end_ns={end * MS} total_ms={end - start}'
@@ -115,14 +150,9 @@ class GridFrames(unittest.TestCase):
             host('skia', 18, 20, 24),   # Ends on the exclusive boundary, crosses reference start.
             host('wx', 21, 28, 32),     # Reference paint logged after its window.
             host('skia', 29, 30, 34)])
-        result = dict(scenario='Bands', status='passed', steps=1, backend_requested='wx', warmup_start_ns=9 * MS,
-                      checkout='test', executable='probe', executable_version='1', executable_sha256='test',
-                      trace_categories='log', dpi=96, window={}, grid={}, dictionary_requested='absent',
-                      text_case='Short', fixture_sha256='test', row_count=1, interval_ms=20)
         surface = dict(label='full', full_start_ns=20 * MS, full_end_ns=30 * MS, different_pixels=0)
         step = dict(step=1, action='full', start_ns=10 * MS, end_ns=20 * MS, surface=surface)
-        (directory / 'result.json').write_text(json.dumps(result), encoding='utf-8')
-        (directory / 'steps.json').write_text(json.dumps([step]), encoding='utf-8')
+        self.write_scenario(directory, step, scenario='Bands', warmup_start_ns=9 * MS, row_count=1)
         run = probe.summarize(directory, include_samples=True)
         self.assertEqual([], run['validation_errors'])
         self.assertEqual([(8 * MS, False)], [(f['complete_ns'], f['warmup']) for f in run['pre_input_frames']])
