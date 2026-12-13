@@ -1,0 +1,18 @@
+--- a/src/stc/PlatWX.cpp
++++ b/src/stc/PlatWX.cpp
+@@ -402,9 +402,15 @@
+                                  ColourDesired fill, int alphaFill,
+                                  ColourDesired outline, int alphaOutline,
+                                  int /*flags*/) {
+ #if wxUSE_GRAPHICS_CONTEXT
++#ifdef __WXMSW__
++    // This only draws a shape. Adopting the context avoids resolving the
++    // default GDI+ font family during the first indicator paint.
++    wxGCDC dc(wxGraphicsContext::Create(*static_cast<wxMemoryDC*>(hdc)));
++#else
+     wxGCDC dc(*(wxMemoryDC*)hdc);
++#endif
+     wxColour penColour(wxColourFromCDandAlpha(outline, alphaOutline));
+     wxColour brushColour(wxColourFromCDandAlpha(fill, alphaFill));
+     dc.SetPen(wxPen(penColour));
+     dc.SetBrush(wxBrush(brushColour));

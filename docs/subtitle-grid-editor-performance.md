@@ -312,38 +312,15 @@ All 36 grid and 32 post-key editor RGB comparisons matched. Two of four initial 
 
 ### A wxSTC-only first-paint experiment
 
-**Keep the stock dependency.** The following experimental patch avoids initializing a GDI+ font when drawing a translucent rectangle. This consistently shortened the first paint containing color swatches. The next operation that needs a GDI+ font can still incur the cost. Subsequent typing and navigation failed the E5 acceptance criteria.
+The [Windows wxWidgets overlay](../cmake/vcpkg-ports/README.md) now carries the [wxSTC rectangle patch](../cmake/vcpkg-ports/wxwidgets/msw-stc-skip-rectangle-font.patch) tested here. In the isolated builds below it consistently shortened the first paint containing color swatches. The next operation that needs a GDI+ font can still incur the cost. Subsequent typing and navigation failed the E5 acceptance criteria.
 
 #### Reproducing the candidate
 
-Use two private copies of the same wxWidgets 3.3.1 source. Save the diff with LF endings as `alpha.patch`. From the second copy only, run `git -c core.autocrlf=false apply --check alpha.patch` and then `git -c core.autocrlf=false apply alpha.patch`.
+To reproduce the original wxSTC-only comparison, use two private copies of wxWidgets 3.3.1. Apply just the linked rectangle patch to the second copy with `git -c core.autocrlf=false apply` after checking it with `--check`.
 
 In `src/common/dcgraph.cpp`, the constructor taking a graphics context adopts it and calls `DoInitContext` directly. Both paths use the same memory DC factory and transform setup. The adopted context skips the default font, pen and brush. `AlphaRectangle` immediately sets its own pen and brush and still uses `wxGCDC::DrawRoundedRectangle`, including its size adjustments. `wxGCDCImpl` deletes the adopted context on destruction. A null context leaves the DC invalid in either constructor. DirectWrite, gradient drawing and other platforms retain their original code paths.
 
-```diff
---- a/src/stc/PlatWX.cpp
-+++ b/src/stc/PlatWX.cpp
-@@ -402,9 +402,15 @@
-                                  ColourDesired fill, int alphaFill,
-                                  ColourDesired outline, int alphaOutline,
-                                  int /*flags*/) {
- #if wxUSE_GRAPHICS_CONTEXT
-+#ifdef __WXMSW__
-+    // This only draws a shape. Adopting the context avoids resolving the
-+    // default GDI+ font family during the first indicator paint.
-+    wxGCDC dc(wxGraphicsContext::Create(*static_cast<wxMemoryDC*>(hdc)));
-+#else
-     wxGCDC dc(*(wxMemoryDC*)hdc);
-+#endif
-     wxColour penColour(wxColourFromCDandAlpha(outline, alphaOutline));
-     wxColour brushColour(wxColourFromCDandAlpha(fill, alphaFill));
-     dc.SetPen(wxPen(penColour));
-     dc.SetBrush(wxBrush(brushColour));
-```
-
 For each side, recompile `PlatWX.cpp` with the same MSVC release settings (`/MD /O2 /Oi /Gy /DNDEBUG`) and relink wxSTC with the same remaining objects. Use separate application directories. With LF endings, the original and patched source hashes began with `E789CCD0` and `3DBD794C`. This comparison used rebuilt, uninstrumented wxSTC DLLs A (`A6E97C23`) and B (`1E2F6390`), the restored Aegisub executable (`BCB45295`) and stock wxCore (`D092CA40`). Verify the loaded DLL paths and hashes in each process. Both passed all ten native STC smoke checks.
-
-The [manifest](../vcpkg.json) requests wxWidgets, the [Windows release triplet](../cmake/x64-windows-release.cmake) links it dynamically, and [CMake](../CMakeLists.txt) finds its STC component. The [portable package](../build/package-win-portable.thirdparty.json) includes DLLs from the build output. A release would need an upstream fix or a versioned vcpkg port change and a rebuilt, tested package. The shared installation, normal build directory and packaging rules still use stock wxWidgets.
 
 #### First paint and readiness
 
@@ -525,51 +502,7 @@ Use a fresh isolated profile for **every** run. In the tested build, set `Tool/P
 
 Rebuild only `src/propgrid/advprops.cpp` and relink wxPropertyGrid in two private copies of wxWidgets 3.3.1. Both use the rectangle build of wxSTC (`1E2F6390`) and stock wxCore. A (`AD7403C4`) keeps the original preview. B (`FCAAD615`) adopts the graphics context and sets the black outline explicitly. The original `wxGCDCImpl::Init` supplied that pen. The stack in A returned to `OnCustomPaint+0x1d5`, just after the memory DC constructor call. The paint DC and metafile branches compiled but were not exercised. The window DC overload also normally sets the owning window. This experiment does not establish equivalent behavior for those branches.
 
-<details>
-<summary>Experimental Windows preview patch, with LF line endings</summary>
-
-```diff
---- a/src/propgrid/advprops.cpp
-+++ b/src/propgrid/advprops.cpp
-@@ -1378,14 +1378,26 @@
-             if ( wxPaintDC *paintdc = wxDynamicCast(&dc, wxPaintDC) )
-             {
-+#ifdef __WXMSW__
-+                gdc = new wxGCDC(wxGraphicsContext::Create(*paintdc));
-+#else
-                 gdc = new wxGCDC(*paintdc);
-+#endif
-             }
-             else if ( wxMemoryDC *memdc = wxDynamicCast(&dc, wxMemoryDC) )
-             {
-+#ifdef __WXMSW__
-+                gdc = new wxGCDC(wxGraphicsContext::Create(*memdc));
-+#else
-                 gdc = new wxGCDC(*memdc);
-+#endif
-             }
- #if wxUSE_METAFILE && defined(wxMETAFILE_IS_ENH)
-             else if ( wxMetafileDC *metadc = wxDynamicCast(&dc, wxMetafileDC) )
-             {
-+#ifdef __WXMSW__
-+                gdc = new wxGCDC(wxGraphicsContext::Create(*metadc));
-+#else
-                 gdc = new wxGCDC(*metadc);
-+#endif
-             }
- #endif
-@@ -1398,4 +1410,8 @@
-         if ( gdc )
-         {
-+#ifdef __WXMSW__
-+            // Keep the outline supplied by wxGCDCImpl::Init without resolving a font.
-+            gdc->SetPen(*wxBLACK_PEN);
-+#endif
-             gdc->SetBrush(col);
-             gdc->DrawRectangle(rect);
-```
-
-</details>
+The [property grid patch](../cmake/vcpkg-ports/wxwidgets/msw-propgrid-skip-preview-font.patch) is maintained separately so it can be retired independently of the editor change.
 
 Under CDB, both translucent cases went from one family lookup and one font creation to zero. `GdiplusStartup` still ran once in each. The opaque and default controls remained free of font calls. All 13 debugger captures matched for a given configuration. Comparing translucent and opaque settings changed only the 20 × 30 preview area. It retained a black border and 504 interior pixels, RGB (136, 152, 232) with alpha and (16, 48, 208) when opaque.
 
@@ -582,7 +515,24 @@ Without a debugger, open Options after the initial paints on Skia with `en_US`. 
 
 All 20 final dialog captures including warm-ups matched the translucent reference across the entire 856 × 853 client area. After closing Options, all runs saved the expected four inserted characters. These results cover a deliberately configured translucent preview. There is no evidence of this delay with the default cursor color.
 
-**Recommendation.** To preserve GDI layout, skip default font setup where wxSTC draws rectangles. Handle translucent property previews separately if needed. Together these changes avoided the monitored GDI+ font calls on both tested paths. DirectWrite alone covered the editor paths and left the preview unchanged. Any later GDI+ text consumer can still incur first use. Keep the stock DLLs and existing defaults pending broader compatibility, visible IME and flicker checks.
+Together the two changes avoided the monitored GDI+ font calls on both tested paths. DirectWrite alone covered the editor paths and left the preview unchanged. Any later GDI+ text consumer can still incur first use. The Windows overlay preserves the existing renderer defaults. These measurements do not cover visible IME composition or flicker.
+
+#### Windows overlay verification
+
+The [overlay](../cmake/vcpkg-ports/README.md) was tested against the baseline port with separate x64 vcpkg installations. Both built wxWidgets 3.3.1#1 with MSVC and the same dependencies and features. Only the patch files and portfile differed in the package inputs. Both sides ran the same RelWithDebInfo executable. The probe verified the loaded wxCore, wxSTC and wxPropertyGrid paths and hashes for each process.
+
+On Windows at 120 DPI with the Skia grid, GDI editor and `en_US` dictionary, each row below used one warm-up per side followed by four fresh-process pairs in AB, BA, BA, AB order. Both measurements improved in all four pairs. The Colors measurement includes the capture overhead described above. Opening on short text keeps the editor from paying the first font lookup before the dialog opens.
+
+| Median time in ms | Stock port | Both patches |
+|---|---:|---:|
+| First editor paint after loading dense Ass text | 362.72 | 7.83 |
+| Opening Colors with a translucent Play cursor after Short text | 534.86 | 169.90 |
+
+In separate debugger runs, the stock DLLs made 202 GDI+ font family lookups and matching font creations during dense editing with four keys. With Short text, they made one lookup and one font creation for the translucent preview and neither for the opaque control. The patched DLLs made none in these runs. GDI+ still started on the two translucent paths.
+
+Across both grids, 32 post-key editor captures, 32 grid captures and four complete Options dialogs matched their stock counterparts pixel for pixel. A separate native probe also matched full RGB output for memory, paint and enhanced metafile DCs. The metafile replay used alternating blue and white pixels for the translucent sample, so compare the entire swatch.
+
+An earlier debugger launch timed out on the private probe's two-second startup ping. Two stock Short runs, one under the debugger, showed no text updates after closing Options and failed the saved-text check. Their cause is unknown. The Short timings above use a separate complete batch that checked dialog destruction and editor focus. All four typed characters reached the saved file in every run used for the table.
 
 ### Scintilla line buffering
 

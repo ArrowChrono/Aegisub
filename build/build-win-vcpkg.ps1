@@ -103,6 +103,7 @@ function Configure-CMake([string]$CMakePath, [string]$GeneratorName) {
         "-DVCPKG_TARGET_TRIPLET=$Triplet",
         "-DVCPKG_HOST_TRIPLET=$effectiveHostTriplet",
         "-DVCPKG_OVERLAY_TRIPLETS=$PSScriptRoot/../cmake",
+        "-DVCPKG_OVERLAY_PORTS=$PSScriptRoot/../cmake/vcpkg-ports",
         "-DVCPKG_MANIFEST_FEATURES=skia",
         "-DVCPKG_INSTALL_OPTIONS=$VcpkgInstallOptions",
         '-DLUA_WITH_LUASOCKET=ON',

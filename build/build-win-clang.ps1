@@ -80,6 +80,7 @@ if ($Mode -in @('configure', 'all')) {
         "-DCMAKE_CXX_COMPILER=$env:AEGISUB_CLANG_CL",
         "-DCMAKE_TOOLCHAIN_FILE=$toolchain",
         "-DVCPKG_OVERLAY_TRIPLETS=$repoRoot/cmake",
+        "-DVCPKG_OVERLAY_PORTS=$repoRoot/cmake/vcpkg-ports",
         '-DVCPKG_TARGET_TRIPLET=x64-windows-clang-cl',
         '-DVCPKG_HOST_TRIPLET=x64-windows-clang-cl',
         '-DVCPKG_MANIFEST_FEATURES=skia', '-DVCPKG_APPLOCAL_DEPS=ON',
