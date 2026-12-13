@@ -18,7 +18,7 @@ using System.Windows.Automation;
 
 if (args.Length != 3)
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|widths");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[1]), isolation => new Scenario(args, isolation).Run()); }
@@ -50,6 +50,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         {
             if (args[2] == "filters") { Filters(true); Filters(false); NonTextFilter(); }
             else if (args[2] == "documents") DocumentSwitch();
+            else if (args[2] == "widths") ReplacementWidths();
             else if (args[2] == "atomic") Atomic();
             else if (args[2] == "zero") ZeroWidth();
             else if (args[2] == "grouped") Grouped();
@@ -173,6 +174,49 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             && reply.GetProperty("sequence").GetInt32() == sequence, kind + " completed in the owned host");
         return reply.Clone();
     }
+    void ReplacementWidths()
+    {
+        const string wide = "WWWWWWWWWWWWWWWW";
+        foreach (var field in new[] { "Actor", "Effect", "Style", "Text" })
+        foreach (var all in new[] { false, true })
+        {
+            Start(field + (all ? "-all" : "-next"), firstText: "unique");
+            Check(field, true);
+            JsonElement Layout(string kind = "grid-layout") => Probe(kind).GetProperty("layout");
+            int Width(JsonElement layout) => layout.GetProperty("widths").GetProperty(field.ToLowerInvariant()).GetInt32();
+            void Replace(string from, string to)
+            {
+                Query(from, to);
+                if (!all && field == "Text")
+                {
+                    Send(editor, 0xB1, 0, -1);
+                    Send(editor, 0x101, 0x41, unchecked((int)0xC0000001)); // Publish Ctrl+A selection to wxTextCtrl.
+                    Selected(0, from.Length);
+                }
+                Click(all ? "Replace all" : "Replace next");
+                if (all)
+                {
+                    nint results = 0;
+                    Wait(() => (results = Windows().SingleOrDefault(h => Text(h) == "Replace results")) != 0, "Replacement report");
+                    CloseResults(results);
+                }
+            }
+            var initial = Layout();
+            Query("no-such-value", "unused"); Click("Replace next");
+            Require(Layout().GetProperty("revision").GetInt64() == initial.GetProperty("revision").GetInt64(), "No match leaves history untouched");
+            Replace(field switch { "Actor" => "first", "Style" => "Default", "Effect" => "fxA", _ => "unique" }, wide);
+            var grown = Width(Layout());
+            Require(field == "Text" ? Text(editor) == wide : grown > Width(initial), "Replacement changes the intended field");
+            Require(Width(Layout("grid-edit-other")) == grown, "Another row's metadata edit preserves the maximum");
+            Replace(wide, "i");
+            var shrunk = Width(Layout());
+            Require(field == "Text" ? Text(editor) == "i" : shrunk < grown, "Shortening the sole maximum restores the other rows' width");
+            Command("Undo");
+            Require(Width(Layout()) == grown && (field != "Text" || Text(editor) == wide), "One undo restores the full replacement");
+            Command("Redo");
+            Require(Width(Layout()) == shrunk && (field != "Text" || Text(editor) == "i"), "Redo restores the short replacement");
+        }
+    }
     void DocumentSwitch()
     {
         Start("documents");
@@ -219,13 +263,18 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             "Comment: 3,0:00:03.00,0:00:04.00,Other,comment,0031,0032,0033,fx,needle sentinel",
             "Dialogue: 4,0:00:04.00,0:00:05.00,Default,sentinel,0041,0042,0043,fx,unchanged sentinel"
         };
+        if (args[2] == "widths")
+        {
+            events[0] = events[0].Replace(",fx,", ",fxA,");
+            events[3] = events[3].Replace(",Default,", ",Other,");
+        }
         if (firstText is not null) events[0] = events[0][..(events[0].LastIndexOf(',') + 1)] + firstText;
         if (secondText is not null) events[1] = events[1][..(events[1].LastIndexOf(',') + 1)] + secondText;
         if (lateText is not null) events[^1] = events[^1][..(events[^1].LastIndexOf(',') + 1)] + lateText;
         File.WriteAllText(fixture, header + "\n" + string.Join('\n', events) + "\n", new UTF8Encoding(true));
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", root, "--open", fixture }) start.ArgumentList.Add(arg);
-        if (args[2] == "documents") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
+        if (args[2] is "documents" or "widths") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
         app = isolation.Start(start, name);
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(root, "ready.json"), app, TimeSpan.FromSeconds(20));
         main = isolation.MainWindow(app, 10);

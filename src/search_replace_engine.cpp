@@ -45,6 +45,10 @@ auto get_dialogue_field(SearchReplaceSettings::Field field) -> decltype(&AssDial
 	throw agi::InternalError("Bad field for search");
 }
 
+AssFile::CommitType replacement_commit_type(SearchReplaceSettings::Field field) {
+	return field == SearchReplaceSettings::Field::TEXT ? AssFile::COMMIT_DIAG_TEXT : AssFile::COMMIT_DIAG_META;
+}
+
 template<typename Iterator, typename Container>
 Iterator circular_next(Iterator it, Container& c) {
 	++it;
@@ -117,7 +121,7 @@ bool SearchReplaceEngine::FindReplace(bool replace) {
 			if (end == bad_pos || (pos == replace_ms.start && end == replace_ms.end)) {
 				Replace(line, replace_ms);
 				pos = replace_ms.end;
-				core.ass->Commit(from_wx(_("replace")), AssFile::COMMIT_DIAG_TEXT);
+				core.ass->Commit(from_wx(_("replace")), replacement_commit_type(settings.field));
 			}
 			else {
 				// The current line matches, but it wasn't already selected,
@@ -228,7 +232,7 @@ bool SearchReplaceEngine::ReplaceAll() {
 	last_replacements = std::move(replacements);
 
 	if (!last_replacements.empty()) {
-		core.ass->Commit(from_wx(_("replace")), AssFile::COMMIT_DIAG_TEXT);
+		core.ass->Commit(from_wx(_("replace")), replacement_commit_type(settings.field));
 		// Hits go to the results panel; do not show a modal success box first.
 	}
 	else {

@@ -23,6 +23,11 @@
 #include "subs_edit_box.h"
 #include "compat.h"
 #include "frame_main.h"
+#include "grid_column.h"
+#include "grid_column_painter.h"
+#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+#include "subtitle_grid_renderer_slot.h"
+#endif
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "selection_controller.h"
@@ -41,6 +46,7 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/io.h>
 #include <libaegisub/scope_exit.h>
+#include <wx/dcclient.h>
 #include <wx/debug.h>
 #include <wx/eventfilter.h>
 #include <wx/filename.h>
@@ -687,6 +693,47 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		return events;
 	}
 
+	static json::Object GridLayout(agi::Context& context) {
+		auto& grid = *context.GetUI().subsGrid;
+		auto reference = GetGridColumns();
+		wxClientDC dc(&grid);
+		auto painter = MakeWxDcGridColumnPainter(dc);
+		json::Object result;
+		result["backend"] = "wx";
+#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+		if (grid.CanUseSkiaRenderer()) {
+			painter = grid.renderer_slot->CreateMeasurementPainter(grid.font);
+			if (!painter) throw std::runtime_error("cannot measure reference layout");
+			result["backend"] = "skia";
+		}
+#endif
+		painter->SetFont(grid.font);
+		WidthHelper helper;
+		helper.SetPainter(painter.get());
+		auto const rows = grid.ProjectRowsForWidths(grid.ProjectionColumnIdsForWidths());
+		int right = grid.FoldColumnWidth();
+		std::vector<wxRect> refresh;
+		json::Object widths;
+		for (size_t i = 0; i < reference.size(); ++i) {
+			auto& column = *reference[i];
+			column.SetVisible(grid.columns_visible.at(i));
+			column.SetDisplayMode(grid.display_mode);
+			column.UpdateWidth(&context, helper, rows);
+			auto const width = grid.columns.at(i)->Width();
+			if (width != column.Width())
+				throw std::runtime_error(std::string(column.ProjectionColumnId()) + " width " + std::to_string(width) + " differs from full scan " + std::to_string(column.Width()));
+			if (width > 0 && column.RefreshOnTextChange())
+				refresh.emplace_back(right, 0, width, grid.GetClientSize().y);
+			right += width;
+			widths[column.ProjectionColumnId()] = width;
+		}
+		if (refresh != grid.text_refresh_rects) throw std::runtime_error("stale grid refresh positions");
+		result["widths"] = std::move(widths);
+		result["line_height"] = grid.lineHeight;
+		result["revision"] = context.GetCore().subsController->GetDocumentRevision();
+		return result;
+	}
+
 	static void ProbeAssertionChannel() {
 		wxFAIL_MSG(wxS("AEGISUB_WX_BOUNDARY_ASSERTION_PROBE"));
 	}
@@ -738,7 +785,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 				auto boolean = [&request](char const* name) { return static_cast<bool>(static_cast<json::Boolean const&>(request.at(name))); };
 				auto const token = static_cast<json::String const&>(request.at("token"));
 				auto const kind = static_cast<json::String const&>(request.at("kind"));
-				bool const visual = kind != "document-switch";
+				bool const visual = kind != "document-switch" && kind != "grid-layout" && kind != "grid-edit-other";
 				auto *display = visual ? target() : nullptr;
 				auto const identity = visual ? display->GetHandle() : frame.GetHandle();
 				auto const x = integer("x"), y = integer("y");
@@ -751,6 +798,16 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					throw std::runtime_error("wx boundary dispatch requires the enabled startup assertion channel");
 				if (kind == "document-switch")
 					reply["events"] = DocumentSwitch(context, artifacts);
+				else if (kind == "grid-layout" || kind == "grid-edit-other") {
+					if (kind == "grid-edit-other") {
+						auto& ass = *context.GetCore().ass;
+						if (ass.Events.size() < 2) throw std::runtime_error("missing second row");
+						auto& other = *std::next(ass.Events.begin());
+						other.Actor = "B";
+						ass.Commit("other row", AssFile::COMMIT_DIAG_META, -1, &other);
+					}
+					reply["layout"] = GridLayout(context);
+				}
 				else {
 					reply["before"] = State(context, *display);
 					GuiTestWxBoundary observer(context, *display, reply);
