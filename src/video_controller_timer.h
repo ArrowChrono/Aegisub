@@ -17,7 +17,7 @@ public:
 	virtual void Start(int interval_ms) = 0;
 	virtual void Stop() = 0;
 	virtual bool IsRunning() const = 0;
-	virtual VideoPlaybackTimerSchedule GetRepeatingSchedule() const = 0;
+	[[nodiscard]] virtual VideoPlaybackTimerSchedule GetRepeatingSchedule() const = 0;
 };
 
 std::unique_ptr<VideoControllerTimer> CreateVideoControllerTimer(
