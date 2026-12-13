@@ -39,26 +39,32 @@ std::string ErrorString(int error) {
 	return str;
 }
 
-#define MS_VC_EXCEPTION 0x406d1388
+constexpr DWORD MS_VC_EXCEPTION = 0x406D1388;
 
+#pragma pack(push, 8)
 /// Parameters for setting the thread name
 struct THREADNAME_INFO {
 	DWORD dwType;     ///< must be 0x1000
 	LPCSTR szName;    ///< pointer to name (in same addr space)
 	DWORD dwThreadID; ///< thread ID (-1 caller thread)
-	DWORD dwFlags;    ///< reserved for future use, most be zero
+	DWORD dwFlags;    ///< reserved for future use, must be zero
 };
+#pragma pack(pop)
+
+static_assert(sizeof(THREADNAME_INFO) % sizeof(ULONG_PTR) == 0);
+static_assert(sizeof(THREADNAME_INFO) / sizeof(ULONG_PTR) <= EXCEPTION_MAXIMUM_PARAMETERS);
 
 void SetThreadName(LPCSTR szThreadName) {
-	THREADNAME_INFO info;
+	THREADNAME_INFO info{};
 	info.dwType = 0x1000;
 	info.szName = szThreadName;
-	info.dwThreadID = -1;
+	info.dwThreadID = static_cast<DWORD>(-1);
 	info.dwFlags = 0;
 	__try {
-		RaiseException(MS_VC_EXCEPTION, 0, sizeof(info) / sizeof(DWORD), (ULONG_PTR *)&info);
+		RaiseException(MS_VC_EXCEPTION, 0, static_cast<DWORD>(sizeof(info) / sizeof(ULONG_PTR)), reinterpret_cast<const ULONG_PTR *>(&info));
 	}
-	__except (EXCEPTION_CONTINUE_EXECUTION) {}
+	__except (GetExceptionCode() == MS_VC_EXCEPTION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+	}
 }
 
 void sleep_for(int ms) {

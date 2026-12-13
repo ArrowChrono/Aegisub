@@ -10,6 +10,18 @@
 #include <stdexcept>
 #include <thread>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <string_view>
+#endif
+
 namespace {
 class DispatchFixture : public TestWithCustomDispatch {
 protected:
@@ -150,3 +162,179 @@ TEST_F(DispatchFixture, is_main_thread_uses_registered_checker) {
 	ASSERT_TRUE(done_cv.wait_for(lock, std::chrono::seconds(2), [&] { return done; }));
 	EXPECT_FALSE(is_main);
 }
+
+#ifdef _WIN32
+namespace {
+constexpr DWORD kMsVcThreadNameException = 0x406D1388;
+
+#pragma pack(push, 8)
+struct ExpectedThreadNameInfo {
+	DWORD dwType;
+	LPCSTR szName;
+	DWORD dwThreadID;
+	DWORD dwFlags;
+};
+#pragma pack(pop)
+
+constexpr DWORD kExpectedThreadNameParamCount =
+	static_cast<DWORD>(sizeof(ExpectedThreadNameInfo) / sizeof(ULONG_PTR));
+
+struct CapturedDispatchThreadNameEvent {
+	DWORD thread_id = 0;
+	DWORD number_of_parameters = 0;
+	DWORD dw_type = 0;
+	DWORD dw_thread_id = 0;
+	DWORD dw_flags = 0;
+	char name[64]{};
+	std::atomic<bool> ready{false};
+};
+
+struct DispatchThreadNameCapture {
+	std::atomic<bool> active{false};
+	std::atomic<size_t> count{0};
+	CapturedDispatchThreadNameEvent *events = nullptr;
+	size_t capacity = 0;
+};
+
+DispatchThreadNameCapture g_dispatch_thread_name_capture;
+
+LONG CALLBACK CaptureDispatchThreadNameVeh(EXCEPTION_POINTERS *exception_info) {
+	if (exception_info == nullptr || exception_info->ExceptionRecord == nullptr)
+		return EXCEPTION_CONTINUE_SEARCH;
+
+	auto const& record = *exception_info->ExceptionRecord;
+	if (record.ExceptionCode != kMsVcThreadNameException)
+		return EXCEPTION_CONTINUE_SEARCH;
+
+	if (!g_dispatch_thread_name_capture.active.load(std::memory_order_acquire))
+		return EXCEPTION_CONTINUE_SEARCH;
+
+	auto const slot = g_dispatch_thread_name_capture.count.fetch_add(1, std::memory_order_relaxed);
+	if (slot < g_dispatch_thread_name_capture.capacity) {
+		auto& entry = g_dispatch_thread_name_capture.events[slot];
+		entry.thread_id = GetCurrentThreadId();
+		entry.number_of_parameters = record.NumberParameters;
+
+		ExpectedThreadNameInfo payload{};
+		auto const bytes_to_copy = std::min(
+			sizeof(payload),
+			static_cast<size_t>(record.NumberParameters) * sizeof(ULONG_PTR));
+		std::memcpy(&payload, record.ExceptionInformation, bytes_to_copy);
+		entry.dw_type = payload.dwType;
+		entry.dw_thread_id = payload.dwThreadID;
+		entry.dw_flags = payload.dwFlags;
+
+		size_t i = 0;
+		if (payload.szName != nullptr) {
+			for (; i + 1 < sizeof(entry.name) && payload.szName[i] != '\0'; ++i)
+				entry.name[i] = payload.szName[i];
+		}
+		entry.name[i] = '\0';
+		entry.ready.store(true, std::memory_order_release);
+	}
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+class ScopedDispatchThreadNameCapture {
+	std::unique_ptr<CapturedDispatchThreadNameEvent[]> storage;
+	size_t storage_capacity = 0;
+	PVOID handle = nullptr;
+	bool stopped = false;
+
+	public:
+	ScopedDispatchThreadNameCapture() {
+		agi::dispatch::Shutdown();
+		auto const hardware_threads = static_cast<size_t>(std::thread::hardware_concurrency());
+		storage_capacity = std::max<size_t>(64U, hardware_threads * 2U + 16U);
+		storage = std::make_unique<CapturedDispatchThreadNameEvent[]>(storage_capacity);
+		g_dispatch_thread_name_capture.events = storage.get();
+		g_dispatch_thread_name_capture.capacity = storage_capacity;
+		g_dispatch_thread_name_capture.count.store(0, std::memory_order_relaxed);
+		g_dispatch_thread_name_capture.active.store(true, std::memory_order_release);
+		handle = AddVectoredExceptionHandler(1, CaptureDispatchThreadNameVeh);
+	}
+
+	~ScopedDispatchThreadNameCapture() { Stop(); }
+
+	ScopedDispatchThreadNameCapture(ScopedDispatchThreadNameCapture const&) = delete;
+	ScopedDispatchThreadNameCapture& operator=(ScopedDispatchThreadNameCapture const&) = delete;
+
+	void Stop() {
+		if (stopped)
+			return;
+		stopped = true;
+		agi::dispatch::Shutdown();
+		g_dispatch_thread_name_capture.active.store(false, std::memory_order_release);
+		if (handle != nullptr) {
+			RemoveVectoredExceptionHandler(handle);
+			handle = nullptr;
+		}
+		g_dispatch_thread_name_capture.events = nullptr;
+		g_dispatch_thread_name_capture.capacity = 0;
+	}
+
+	[[nodiscard]] bool installed() const { return handle != nullptr; }
+	[[nodiscard]] size_t capacity() const { return storage_capacity; }
+	[[nodiscard]] CapturedDispatchThreadNameEvent const *events() const { return storage.get(); }
+};
+} // namespace
+
+TEST_F(DispatchFixture, worker_pool_and_serial_queue_set_thread_names) {
+	DWORD worker_tid = 0;
+	DWORD serial_tid = 0;
+
+	ScopedDispatchThreadNameCapture capture;
+	ASSERT_TRUE(capture.installed());
+
+	SetUp();
+
+	agi::dispatch::Background().Sync([&] {
+		worker_tid = GetCurrentThreadId();
+	});
+
+	auto queue = agi::dispatch::Create();
+	queue->Sync([&] {
+		serial_tid = GetCurrentThreadId();
+	});
+
+	capture.Stop();
+
+	ASSERT_NE(0U, worker_tid);
+	ASSERT_NE(0U, serial_tid);
+
+	auto const captured_count = g_dispatch_thread_name_capture.count.load(std::memory_order_acquire);
+	if (captured_count == 0U && IsDebuggerPresent() != FALSE)
+		GTEST_SKIP() << "Attached debugger consumed MS_VC_EXCEPTION before the vectored exception handler ran";
+
+	ASSERT_GT(captured_count, 0U);
+	ASSERT_LE(captured_count, capture.capacity());
+
+	size_t worker_name_count = 0;
+	bool saw_worker_on_worker_tid = false;
+	bool saw_serial_on_serial_tid = false;
+
+	auto const *events = capture.events();
+	for (size_t i = 0; i < captured_count; ++i) {
+		auto const& event = events[i];
+		ASSERT_TRUE(event.ready.load(std::memory_order_acquire));
+		EXPECT_EQ(kExpectedThreadNameParamCount, event.number_of_parameters);
+		EXPECT_EQ(0x1000U, event.dw_type);
+		EXPECT_EQ(static_cast<DWORD>(-1), event.dw_thread_id);
+		EXPECT_EQ(0U, event.dw_flags);
+
+		auto const name = std::string_view(event.name);
+		if (name == "Dispatch Worker") {
+			++worker_name_count;
+			if (event.thread_id == worker_tid)
+				saw_worker_on_worker_tid = true;
+		}
+		else if (name == "Dispatch Serial" && event.thread_id == serial_tid) {
+			saw_serial_on_serial_tid = true;
+		}
+	}
+
+	EXPECT_GE(worker_name_count, 1U);
+	EXPECT_TRUE(saw_worker_on_worker_tid);
+	EXPECT_TRUE(saw_serial_on_serial_tid);
+}
+#endif
