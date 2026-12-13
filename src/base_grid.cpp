@@ -586,14 +586,11 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		return;
 	}
 	auto const grid_paint_started = InputTimingClock::now();
-	auto click_timing = pending_click_paint_timing;
-	pending_click_paint_timing.pending = false;
-	auto const paint_started = click_timing.pending
-		? InputTimingClock::now()
-		: InputTimingClock::time_point{};
-	auto log_click_paint_timing = agi::make_scope_exit([click_timing, paint_started] {
+	auto log_click_paint_timing = [this, paint_started = grid_paint_started] {
+		auto const click_timing = pending_click_paint_timing;
 		if (!click_timing.pending)
 			return;
+		pending_click_paint_timing.pending = false;
 		auto const paint_finished = InputTimingClock::now();
 		auto const paint_queue_wait_ms =
 			DurationMs(click_timing.handler_finished, paint_started);
@@ -615,7 +612,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 			<< " paint_queue_wait_ms=" << paint_queue_wait_ms
 			<< " paint_ms=" << paint_ms
 			<< " click_to_paint_end_ms=" << click_to_paint_end_ms;
-	});
+	};
 
 	int w = 0;
 	int h = 0;
@@ -817,24 +814,32 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 
 #ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
 	if (CanUseSkiaRenderer()) {
-		bool handled = false;
+		using PaintResult = aegisub::grid::SubtitleGridRendererSlot::PaintResult;
+		PaintResult result;
 		{
 			// The retained raster target and presentation bridge already provide
 			// the frame buffer. Present directly so wx does not allocate and BitBlt
 			// a second full-window buffer after the dirty-region blits.
 			wxPaintDC dc(this);
-			handled = renderer_slot->Paint(
+			result = renderer_slot->Paint(
 				*this, dc, wxSize(w, h), GetUpdateRegion(), font, paint_grid,
 				DurationMs(grid_paint_started));
 		}
-		if (handled) {
-			log_host_frame(renderer_slot->UsesSkia() ? "skia" : "failed");
-			// Rebuild now, after the failed DC closes. A partial exposure may
-			// arrive before a queued callback, and must already use wx metrics.
-			if (!renderer_slot->UsesSkia())
+		switch (result) {
+			case PaintResult::Presented:
+				log_host_frame("skia");
+				log_click_paint_timing();
+				break;
+			case PaintResult::Deferred:
+				log_host_frame("deferred");
+				break;
+			case PaintResult::Failed:
+				log_host_frame("failed");
+				// A partial exposure before the queued redraw already needs wx metrics.
 				UpdateStyle();
-			return;
+				break;
 		}
+		return;
 	}
 #endif
 	PaintTrace::Timer buffer(PaintStage::WxBuffer);
@@ -849,6 +854,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 	}
 	submit->Stop();
 	log_host_frame("wx");
+	log_click_paint_timing();
 }
 
 void BaseGrid::OnDPIChanged(wxDPIChangedEvent &event) {

@@ -143,6 +143,56 @@ class GridFrames(unittest.TestCase):
         self.assertEqual((2, 1, 0), (summary['failed_attempts'], summary['grid']['missing'], summary['grid']['extra']))
         self.assertEqual({'wx': 1}, summary['actual_backends'])
 
+    def test_only_deferred_attempts_leave_the_grid_missing(self):
+        attempts = self.read_frames([(probe.HOST, 'backend=deferred total_ms=0.25'),
+                                     (probe.HOST, 'backend=deferred total_ms=0.5')])
+        sample = probe.pair(dict(start_ns=8 * MS, action='full', surface={}), attempts, attempts, 'skia')
+        self.assertEqual(('full', 0, 0), (sample['group'], sample['grid_frames'], sample['fallback_frames']))
+        self.assertEqual([], sample['frames'])
+        self.assertEqual([], sample['reference'])
+        self.assertFalse(sample['reference_backend_match'])
+        self.assertNotIn('input_to_grid_ms', sample['metrics'])
+        self.assertEqual([0.25, 0.5], [a['host_ms'] for a in sample['deferred_attempts']])
+        summary = probe.summarize_group([sample])
+        self.assertEqual({}, summary['actual_backends'])
+        self.assertEqual(1, summary['grid']['missing'])
+        self.assertEqual(0, summary['metrics']['host_ms']['n'])
+        self.assertEqual(2, summary['deferred_attempts'])
+        self.assertEqual({'n': 2, 'p50': 0.25, 'p95': 0.5}, summary['metrics']['deferred_attempt_ms'])
+
+    def test_first_presented_backend_controls_latency_and_full_reference(self):
+        deferred, skia, failed = self.read_frames([(probe.HOST, 'backend=deferred total_ms=0.25'),
+                                                   (probe.HOST, 'backend=skia total_ms=1'),
+                                                   (probe.HOST, 'backend=failed total_ms=0.5')])
+        step = dict(start_ns=8 * MS, action='full', surface={})
+        sample = probe.pair(step, [deferred, skia], [deferred, skia, failed], 'skia')
+        self.assertEqual(('full', 1, 0), (sample['group'], sample['grid_frames'], sample['fallback_frames']))
+        self.assertEqual(3, sample['metrics']['input_to_grid_ms'])
+        self.assertEqual('skia', sample['metrics']['backend'])
+        self.assertEqual([skia['frame']], sample['reference'])
+        self.assertTrue(sample['reference_backend_match'])
+        self.assertFalse(probe.pair(step, [skia], [deferred], 'skia')['reference_backend_match'])
+        # Older hosts can lack renderer details even when they presented.
+        self.assertEqual(1, probe.summarize_group([sample])['missing_renderer'])
+
+    def test_nonpresenting_attempts_count_towards_the_editor_wait(self):
+        attempts = self.read_frames([(probe.HOST, 'backend=failed total_ms=0.5'),
+                                     (probe.HOST, 'backend=deferred total_ms=0.25'),
+                                     (probe.HOST, 'backend=wx total_ms=0.5')])
+        step = dict(start_ns=8 * MS, end_ns=20 * MS, action='char')
+        events = [phase('subs_edit_box.change', 9), *attempts, paint(13, 15, 9)]
+        sample = probe.pair(step, events, [], 'skia')
+        self.assertEqual(('char/fallback-wx', 1, 1), (sample['group'], sample['grid_frames'], sample['fallback_frames']))
+        self.assertEqual(4, sample['metrics']['input_to_grid_ms'])
+        self.assertEqual(1.25, sample['metrics']['wait_grid_ms'])
+        self.assertEqual(2.75, sample['metrics']['wait_other_ms'])
+        self.assertNotIn('wait_before_grid_ms', sample['metrics'])
+        summary = probe.summarize_group([sample])
+        self.assertEqual((1, 1), (summary['failed_attempts'], summary['deferred_attempts']))
+        self.assertEqual(0.5, summary['metrics']['failed_attempt_ms']['p50'])
+        self.assertEqual(0.25, summary['metrics']['deferred_attempt_ms']['p50'])
+        self.assertEqual({'wx': 1}, summary['actual_backends'])
+
     def test_reset_missing_renderer_and_wx_fallback_do_not_inherit_counts(self):
         def renderer(hits, misses):
             return (probe.SKIA, f'dirty_pixels=20 dirty_rectangles=1 layout_hits={hits} layout_misses={misses}')

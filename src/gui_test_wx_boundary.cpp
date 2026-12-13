@@ -904,6 +904,18 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					reply["events"] = DocumentSwitch(context, artifacts);
 				else if (kind == "grid-fallback" || kind == "grid-measurement")
 					reply["fallback"] = GridFallback(context, artifacts, kind == "grid-measurement");
+#ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
+				else if (kind == "grid-raster") {
+					auto& grid = *context.GetUI().subsGrid;
+					if (!grid.CanUseSkiaRenderer()) throw std::runtime_error("raster policy probe requires Skia");
+					grid.Update();
+					grid.renderer_slot->InvalidateRasterPolicy();
+					grid.RefreshRect(wxRect(1, 1, 10, 10), false);
+					grid.Update();
+					grid.Refresh(false);
+					grid.Update();
+				}
+#endif
 				else if (kind == "grid-timecodes")
 					reply["states"] = TimecodeChanges(context, artifacts);
 				else if (kind == "grid-layout" || kind == "grid-edit-other") {

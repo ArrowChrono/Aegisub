@@ -17,6 +17,8 @@ import sys
 
 
 HOST = 'subtitle/grid/host_frame'
+PRESENTED = ('wx', 'skia')
+UNPRESENTED = ('failed', 'deferred')
 SKIA = 'subtitle/grid/skia_frame'
 STC = 'subtitle/editbox/stc_paint_timing'
 SYNC = {'down': 'grid_select.key.total', 'click': 'grid_select.mouse.total',
@@ -184,8 +186,8 @@ def pair(step, events, reference, requested, timed=False):
     attempts = [e for e in events if e['name'] == HOST]
     if action in SYNC:
         attempts = [e for e in attempts if sync and grid_start_ns(e) >= cutoff]
-    # A failed retained frame consumes UI time but only the queued wx repaint presents it.
-    grids = [e for e in attempts if e['frame']['backend'] != 'failed']
+    # A failed or deferred attempt can delay the editor without presenting a frame.
+    grids = [e for e in attempts if e['frame']['backend'] in PRESENTED]
     editors = editor_frames(step, events, phases, sync, timed) if action in EDITOR_ACTIONS else []
     first = grids[0]['frame'] if grids else {}
     requested = requested.lower()
@@ -202,9 +204,11 @@ def pair(step, events, reference, requested, timed=False):
                   editor_frames=len(editors), column_widths=len(phases.get('subtitle_grid.column_widths', [])),
                   fallback_frames=sum(e['frame']['backend'] != requested for e in grids))
     sample['frames'] = [dict(e['frame'], complete_ns=e['t_monotonic_ns']) for e in grids]
-    if len(grids) != len(attempts):
-        sample['failed_attempts'] = [dict(e['frame'], complete_ns=e['t_monotonic_ns'])
-                                     for e in attempts if e['frame']['backend'] == 'failed']
+    for outcome in UNPRESENTED:
+        records = [dict(e['frame'], complete_ns=e['t_monotonic_ns']) for e in attempts
+                   if e['frame']['backend'] == outcome]
+        if records:
+            sample[outcome + '_attempts'] = records
     sample['metrics'] = metrics = dict(first)
     if action == 'metadata':
         if len(sync) == 1:
@@ -308,7 +312,7 @@ def pair(step, events, reference, requested, timed=False):
         # Windows may clip the child scrollbar out of a full-width request.
         sample['actual_rects'] = first.get('rects')
     if 'surface' in step:
-        full = [e['frame'] for e in reference if e['name'] == HOST]
+        full = [e['frame'] for e in reference if e['name'] == HOST and e['frame']['backend'] in PRESENTED]
         sample['reference'] = full
         sample['reference_backend_match'] = bool(grids and full and grids[-1]['frame']['backend'] == full[-1]['backend'])
     if action.startswith('video-'):
@@ -327,9 +331,6 @@ def summarize_group(rows):
                                        for s in rows for f in s['frames']),
                'column_widths': sum(s['column_widths'] for s in rows),
                'wrong_row': sum(s.get('row_match') is False for s in rows)}
-    failed = sum(len(s.get('failed_attempts', ())) for s in rows)
-    if failed:
-        summary['failed_attempts'] = failed
     if 'expected_selection' in rows[0]:
         summary['wrong_selection'] = sum(not s['selection_match'] for s in rows)
     if action in SYNC:
@@ -361,6 +362,12 @@ def summarize_group(rows):
         if any(name in s['metrics'] for s in rows):
             keys.append(name)
     summary['metrics'] = {name: distribution(s['metrics'].get(name) for s in rows) for name in keys}
+    for outcome in UNPRESENTED:
+        key = outcome + '_attempts'
+        costs = [a['host_ms'] for s in rows for a in s.get(key, ())]
+        if costs:
+            summary[key] = len(costs)
+            summary['metrics'][outcome + '_attempt_ms'] = distribution(costs)
     phases = sorted({phase for s in rows for phase in s['phases']})
     if phases:
         summary['phases_ms'] = {p: distribution(t for s in rows for t in s['phases'].get(p, [])) for p in phases}

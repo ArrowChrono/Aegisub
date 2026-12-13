@@ -38,7 +38,8 @@ public:
 	bool SupportsContentScale(double content_scale) const noexcept;
 	unsigned long long Generation() const noexcept { return generation_; }
 
-	bool Paint(
+	enum class PaintResult { Presented, Deferred, Failed };
+	[[nodiscard]] PaintResult Paint(
 		wxWindow& window,
 		wxDC& target,
 		wxSize const& size,

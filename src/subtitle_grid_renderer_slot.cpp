@@ -40,8 +40,12 @@ bool ClearTypeRequested() noexcept {
 }
 
 bool CoversCompleteTarget(wxRegion const& region, wxSize const& size) {
-	return size.GetWidth() > 0 && size.GetHeight() > 0
-		&& region.Contains(wxRect(wxPoint(0, 0), size)) == wxInRegion;
+	if (size.GetWidth() <= 0 || size.GetHeight() <= 0)
+		return false;
+	// wxMSW's rectangle Contains uses RectInRegion, which accepts any overlap.
+	wxRegion uncovered(0, 0, size.GetWidth(), size.GetHeight());
+	uncovered.Subtract(region);
+	return uncovered.IsEmpty();
 }
 
 std::uintptr_t CurrentMonitorToken(wxWindow& window) noexcept {
@@ -83,7 +87,7 @@ bool SubtitleGridRendererSlot::SupportsContentScale(double content_scale) const 
 		content_scale, LogicalCoordinatesAreDevicePixels);
 }
 
-bool SubtitleGridRendererSlot::Paint(
+SubtitleGridRendererSlot::PaintResult SubtitleGridRendererSlot::Paint(
 	wxWindow& window,
 	wxDC& target,
 	wxSize const& size,
@@ -92,7 +96,7 @@ bool SubtitleGridRendererSlot::Paint(
 	std::function<void(GridColumnPainter&)> const& paint,
 	double plan_ms) {
 	if (!UsesSkia())
-		return false;
+		return PaintResult::Failed;
 
 	auto const current_monitor = CurrentMonitorToken(window);
 	if (!monitor_initialized_) {
@@ -118,7 +122,7 @@ bool SubtitleGridRendererSlot::Paint(
 			}
 			// Keep the retained frame under one raster policy until the queued
 			// complete repaint can adopt the new display/session parameters.
-			return true;
+			return PaintResult::Deferred;
 		}
 		monitor_token_ = current_monitor;
 		skia_->InvalidateRasterPolicy();
@@ -173,13 +177,13 @@ bool SubtitleGridRendererSlot::Paint(
 				<< " layout_bytes=" << trace.text_cache.layout_bytes
 				<< " text_antialias=" << (trace.text_cache.raster_policy_known ? antialias : "unknown");
 		}
-		return true;
+		return PaintResult::Presented;
 	}
 
 	if (error.empty())
 		error = "subtitle grid Skia frame was not presented";
 	FallbackToWx(error);
-	return true;
+	return PaintResult::Failed;
 }
 
 void SubtitleGridRendererSlot::FallbackToWx(std::string_view error) {

@@ -18,7 +18,7 @@ using System.Windows.Automation;
 
 if (args.Length != 3)
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|widths|timecodes|fallback");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|widths|timecodes|fallback|raster");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[1]), isolation => new Scenario(args, isolation).Run()); }
@@ -53,6 +53,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             else if (args[2] == "widths") ReplacementWidths();
             else if (args[2] == "timecodes") TimecodeChanges();
             else if (args[2] == "fallback") GridFallback();
+            else if (args[2] == "raster") RasterPolicy();
             else if (args[2] == "atomic") Atomic();
             else if (args[2] == "zero") ZeroWidth();
             else if (args[2] == "grouped") Grouped();
@@ -175,6 +176,32 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Require(reply.GetProperty("status").GetString() == "dispatched" && reply.GetProperty("token").GetString() == token
             && reply.GetProperty("sequence").GetInt32() == sequence, kind + " completed in the owned host");
         return reply.Clone();
+    }
+    void RasterPolicy()
+    {
+        Start("raster");
+        Probe("grid-raster");
+        Native.Post(main, 0x10, 0, 0);
+        Require(app!.WaitForExit(10000) && isolation.ExitCode(app) == 0, "Trace flushed at normal exit");
+        var trace = Directory.GetFiles(Path.GetDirectoryName(fixture)!, "trace.ndjson", SearchOption.AllDirectories).Single();
+        var frames = new List<Dictionary<string, string>>();
+        var presentedPixels = new List<int>();
+        foreach (var line in File.ReadLines(trace))
+        {
+            using var record = JsonDocument.Parse(line);
+            var entry = record.RootElement;
+            var name = entry.GetProperty("name").GetString();
+            if (name is not ("subtitle/grid/host_frame" or "subtitle/grid/skia_frame")) continue;
+            var message = entry.GetProperty("payload").GetProperty("message").GetString()!;
+            var fields = message.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+            if (name == "subtitle/grid/skia_frame") presentedPixels.Add(int.Parse(fields["dirty_pixels"]));
+            else frames.Add(fields);
+        }
+        Require(presentedPixels.Count > 0 && !presentedPixels.Contains(100), "Skia did not present the partial raster update");
+        var deferred = frames.FindIndex(f => f["backend"] == "deferred");
+        Require(deferred >= 0 && frames[deferred]["pixels"] == "100" && deferred + 1 < frames.Count
+            && frames[deferred + 1]["backend"] == "skia" && int.Parse(frames[deferred + 1]["pixels"]) > 100,
+            "Partial policy transition defers and the full repaint presents");
     }
     void GridFallback()
     {
@@ -317,12 +344,17 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", root, "--open", fixture }) start.ArgumentList.Add(arg);
         if (args[2] == "fallback") start.Environment["AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"] = name == "fallback-skia" ? "1" : "0";
-        if (args[2] is "documents" or "widths" or "timecodes" or "fallback") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
+        if (args[2] == "raster")
+        {
+            start.Environment["AEGISUB_ENABLE_SKIA_SUBTITLE_GRID"] = "1";
+            start.Environment["AEGISUB_PERF_TRACE"] = "video,log";
+        }
+        if (args[2] is "documents" or "widths" or "timecodes" or "fallback" or "raster") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
         app = isolation.Start(start, name);
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(root, "ready.json"), app, TimeSpan.FromSeconds(20));
         main = isolation.MainWindow(app, 10);
         editor = Children(main).Single(h => PrivateDesktop.ClassName(h) == "Edit" && Text(h) == (firstText ?? "{\\i1}needle café 😀 needle"));
-        if (args[2] is "documents" or "timecodes" or "fallback") return;
+        if (args[2] is "documents" or "timecodes" or "fallback" or "raster") return;
         Save("before"); Command("Replace");
         Wait(() => { dialog = Windows().SingleOrDefault(h => Text(h) == "Replace"); return dialog != 0; }, "Native Replace dialog");
         Dump("opened");
