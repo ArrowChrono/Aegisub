@@ -108,6 +108,7 @@ struct Entry {
 	Handle frame;
 	std::list<Key>::iterator position;
 	bool prefetched;
+	bool intermediate;
 	uint64_t batch = 0;
 };
 constexpr size_t index_cost = sizeof(std::pair<Key const, Entry>) + sizeof(Key) + 6 * sizeof(void *);
@@ -272,9 +273,11 @@ struct AudioAnalysisSession::Impl {
 	std::chrono::steady_clock::time_point queued_at;
 	std::shared_ptr<Storage> storage = std::make_shared<Storage>();
 	std::list<Key> lru;
+	std::list<Key> intermediates;
 	std::map<Key, Entry> entries;
 	size_t pending_entries = 0;
 	// All transforms and scratch are worker-confined. The session is the only cache owner.
+	int64_t read_end = 0;
 	std::unique_ptr<AudioDisplaySource> source;
 	std::vector<std::unique_ptr<AudioDisplaySource>> channels;
 	std::vector<std::unique_ptr<AudioSpectrumAnalysisCache>> fft;
@@ -314,24 +317,29 @@ struct AudioAnalysisSession::Impl {
 	[[nodiscard]] size_t IndexBytesLocked() const { return (entries.size() + pending_entries) * index_cost; }
 	[[nodiscard]] size_t UsedLocked() const { return storage->allocated.load() + IndexBytesLocked() + stats.scratch_bytes; }
 	void TrimLocked(size_t reserve) {
-		while (!lru.empty() && UsedLocked() + reserve > stats.effective_budget) {
-			// Under pressure the channel inputs are expendable once reduced, but
-			// evicting an earlier output column would publish an incomplete bitmap.
-			auto victim = lru.rbegin();
-			while (victim != lru.rend() && entries.at(*victim).batch == batch) ++victim;
-			if (victim == lru.rend()) break;
+		while (!entries.empty() && UsedLocked() + reserve > stats.effective_budget) {
+			// A wide column may consume hundreds of windows. Evict those before
+			// displacing completed columns, and keep the current bitmap intact.
+			auto& queue = intermediates.empty() ? lru : intermediates;
+			auto victim = queue.rbegin();
+			while (victim != queue.rend() && entries.at(*victim).batch == batch) ++victim;
+			if (victim == queue.rend()) break;
 			auto it = entries.find(*victim);
 			stats.resident_bytes -= it->second.frame->bytes;
 			stats.unused_prefetch += it->second.prefetched;
 			++stats.evictions;
-			lru.erase(it->second.position);
+			queue.erase(it->second.position);
 			entries.erase(it);
 		}
 	}
-	void TouchLocked(Entry& entry) {
+	void TouchLocked(Entry& entry, bool output = true) {
 		++stats.hits;
 		stats.consumed_prefetch += std::exchange(entry.prefetched, false);
-		lru.splice(lru.begin(), lru, entry.position);
+		// The same center may be a window at one zoom and a whole column at another.
+		auto& from = entry.intermediate ? intermediates : lru;
+		if (output) entry.intermediate = false;
+		auto& to = entry.intermediate ? intermediates : lru;
+		to.splice(to.begin(), from, entry.position);
 	}
 	[[nodiscard]] bool ObsoleteLocked(uint64_t id, Key const& key) const {
 		return id != serial && (!current || !current->Needs(key));
@@ -339,12 +347,17 @@ struct AudioAnalysisSession::Impl {
 	void Configure(Layout const& plan) {
 		auto const& v = plan.view;
 		bool const mixed = v.mix == AudioSpectrumMonoMixMode::MonoAverage;
-		if (!active || active->spectrum != v.spectrum || active->format != v.format || active->size != v.size || (active->mix == AudioSpectrumMonoMixMode::MonoAverage) != mixed) {
+		if (!active || active->spectrum != v.spectrum || active->format != v.format || active->size != v.size || active->continuous_spectrum != v.continuous_spectrum || (active->mix == AudioSpectrumMonoMixMode::MonoAverage) != mixed) {
 			active.reset();
 			fft.clear();
 			channels.clear();
 			waveform = {};
-			source = v.format == AudioSpectrumInputFormat::Float32 ? CreateAudioDisplaySource(&provider) : CreateInt16MonoAudioDisplaySource(&provider);
+			if (v.continuous_spectrum && !mixed)
+				source = CreateBatchedAudioDisplaySource(provider, read_end, size_t{2} << v.size);
+			else if (v.format == AudioSpectrumInputFormat::Float32)
+				source = CreateAudioDisplaySource(&provider);
+			else
+				source = CreateInt16MonoAudioDisplaySource(&provider);
 			if (v.spectrum) {
 				for (int i = 0; i < (mixed ? 1 : plan.channels); ++i) {
 					if (!mixed) channels.push_back(CreateSingleChannelAudioDisplaySource(source.get(), i));
@@ -363,7 +376,7 @@ struct AudioAnalysisSession::Impl {
 		if (id != serial) return {};
 		if (auto it = entries.find(key); it != entries.end()) {
 			if (!prefetch) {
-				TouchLocked(it->second);
+				TouchLocked(it->second, output && key.channel < 0);
 				if (output && key.channel < 0) it->second.batch = batch;
 			}
 			return it->second.frame;
@@ -473,9 +486,12 @@ struct AudioAnalysisSession::Impl {
 			return {};
 		}
 		if (!frame->waveform && !frame->power) throw agi::AudioDecodeError("Audio analysis returned no data");
-		lru.push_front(key);
-		auto rollback = agi::make_scope_exit([this] { lru.pop_front(); });
-		if (!entries.emplace(key, Entry{.frame = frame, .position = lru.begin(), .prefetched = prefetch, .batch = output && !prefetch && id == serial && key.channel < 0 ? batch : 0}).second)
+		bool const column = output && key.channel < 0;
+		bool const intermediate = plan.view.continuous_spectrum && !column;
+		auto& queue = intermediate ? intermediates : lru;
+		queue.push_front(key);
+		auto rollback = agi::make_scope_exit([&queue] { queue.pop_front(); });
+		if (!entries.emplace(key, Entry{.frame = frame, .position = queue.begin(), .prefetched = prefetch, .intermediate = intermediate, .batch = column && !prefetch && id == serial ? batch : 0}).second)
 			throw std::logic_error("Duplicate analysis frame");
 		rollback.release();
 		stats.resident_bytes += bytes;
@@ -519,6 +535,7 @@ struct AudioAnalysisSession::Impl {
 			std::exception_ptr failure;
 			try {
 				Configure(plan);
+				read_end = required;
 				for (int col = first; col < first + count; ++col) {
 					if (!Build(plan, plan.For(col), id, prefetch)) return;
 					if (!v.spectrum) break;
@@ -533,13 +550,16 @@ struct AudioAnalysisSession::Impl {
 				++stats.failures;
 				if (!prefetch) errors[first / width] = {.error = failure};
 			}
-			// A paint may have requested an earlier missing block while this read
-			// ran. The queued pass owns that cursor and will reuse our frames.
 			if (prefetch) {
 				if (cursor < end) return;
 				continue;
 			}
-			if (cursor != first) return;
+			if (cursor != first) {
+				// A paint queued an earlier missing bitmap during this read. Its
+				// pass must be able to evict our columns on a one-bitmap budget.
+				++batch;
+				return;
+			}
 			cursor = first + count;
 			bool const yield = stream_bitmaps && ready && !failure && cursor < end;
 			if (yield)
