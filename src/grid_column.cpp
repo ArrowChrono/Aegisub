@@ -53,6 +53,11 @@ int WidthHelper::operator()(boost::flyweight<std::string> const& str) {
 		it->second.age = age;
 		return it->second.width;
 	}
+	if (full_scan) {
+		auto const cached = full_scan->widths.find(str);
+		if (cached != full_scan->widths.end())
+			return cached->second.width;
+	}
 
 	int width = 0;
 	int height = 0;

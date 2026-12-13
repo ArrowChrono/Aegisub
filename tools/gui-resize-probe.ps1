@@ -11,7 +11,8 @@ fixed blocks of ten invalidations. Pixels
 and VideoPixels compare each grid surface against a forced full repaint.
 MultiEdit checks a two-row edit, undo and redo against saved ASS data. Use
 -MultiEditSelection for nonadjacent, folded or scrolled selections.
-Metadata edits actor, effect and comment controls. Steps counts the stable
+Metadata edits actor, effect and comment controls. Use -RowCount 10000 with
+-MetadataActors Repeated or Distinct to compare rescans. Steps counts the stable
 actor replacements in addition to fixed maximum-width transitions.
 Use -VerifyGridSurface for the same check on other inputs, including undo and
 redo after TimeDrag. Keep pixel checks separate from performance measurements.
@@ -52,6 +53,7 @@ param(
     [ValidateRange(650, 1800)] [int] $BaseHeight = 1000,
     [ValidateRange(0, 2)] [int] $HideOverrides = 1,
     [switch] $RepeatGridText,
+    [ValidateSet('Repeated', 'Distinct')] [string] $MetadataActors = 'Repeated',
     [ValidateRange(1, 100)] [int] $ClickGap = 12,
     [ValidateSet('Adjacent', 'Separated', 'Folded', 'Scrolled')] [string] $MultiEditSelection = 'Adjacent',
     [string] $Dictionary = 'en_US',

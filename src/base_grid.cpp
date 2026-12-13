@@ -1572,6 +1572,7 @@ bool BaseGrid::UpdateMetadataWidths(aegisub::presentation::SubtitleGridDiff cons
 	}
 	int projected = static_cast<int>(metadata.upserted_rows.size());
 	if (!rescan.empty()) {
+		helper.ReuseMeasurementsFrom(*width_helper);
 		auto const rows = ProjectRowsForWidths(std::move(ids));
 		projected += static_cast<int>(rows.rows.size());
 		for (auto *column : rescan) {

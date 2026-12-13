@@ -668,6 +668,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			events.emplace_back("disposed");
 			check(current() && selection.GetActiveLine()->Row == row && context.GetUI().subsEditBox->line == selection.GetActiveLine(), "incorrect replacement row");
 			check(!selection.CanNavigateSelectionBack() && !selection.CanNavigateSelectionForward() && !selection.GetSelectionAnchor(), "navigation crossed documents");
+			GridLayout(context);
 			int const id = selection.GetActiveLine()->Id;
 			selection.GetActiveLine()->Text = "bookmark probe";
 			core.ass->Commit("bookmark probe", AssFile::COMMIT_DIAG_TEXT);
@@ -737,6 +738,17 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		return result;
 	}
 
+	static void CheckActorRescan(agi::Context& context) {
+		auto& ass = *context.GetCore().ass;
+		auto& row = ass.Events.front();
+		auto const previous = row.Actor;
+		row.Actor = "WWWWWWWWWWWWWWWWWWWW";
+		ass.Commit("unique maximum", AssFile::COMMIT_DIAG_META, -1, &row);
+		row.Actor = previous;
+		ass.Commit("rescan maximum", AssFile::COMMIT_DIAG_META, -1, &row);
+		GridLayout(context);
+	}
+
 	static void CaptureGrid(BaseGrid& grid, agi::fs::path const& path) {
 		grid.Update();
 		wxClientDC source(&grid);
@@ -779,6 +791,12 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		core.project->CloseTimecodes();
 		if (grid.display_mode == SubtitleTimeDisplayMode::Frame) throw std::runtime_error("frame mode survived closing timecodes");
 		states.emplace_back(GridLayout(context));
+		OPT_SET("Subtitle/Grid/Font Size")->SetInt(grid.font.GetPointSize() + 5);
+		CheckActorRescan(context);
+		// Exercise the DPI event path without changing the desktop's scale.
+		wxDPIChangedEvent dpi(wxSize(96, 96), wxSize(144, 144));
+		grid.GetEventHandler()->ProcessEvent(dpi);
+		CheckActorRescan(context);
 		return states;
 	}
 
@@ -816,6 +834,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 		ass.Commit("shorten tie", AssFile::COMMIT_DIAG_META, -1, &first);
 		CaptureGrid(grid, artifacts / "shorter.bmp");
 		result["shorter"] = GridLayout(context);
+		CheckActorRescan(context);
 		return result;
 	}
 

@@ -35,6 +35,7 @@ class WidthHelper {
 	int age = 0;
 	int measurements = 0;
 	GridColumnPainter *painter = nullptr;
+	WidthHelper const *full_scan = nullptr;
 	std::unordered_map<boost::flyweight<std::string>, Entry> widths;
 #ifdef _WIN32
 	std::wstring scratch;  ///< reused UTF-16 buffer for the Windows measure path
@@ -45,6 +46,8 @@ class WidthHelper {
 		painter = p;
 		measurements = 0;
 	}
+	/// Borrow existing metrics for this rescan. New strings stay local to this edit.
+	void ReuseMeasurementsFrom(WidthHelper const& source) { full_scan = &source; }
 	[[nodiscard]] int Measurements() const { return measurements; }
 	void Age();
 

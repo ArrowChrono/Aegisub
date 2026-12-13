@@ -46,7 +46,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             $text = if ($TextCase -eq 'Ass') { "{\bord2\c&H44CCFF&}字幕行 $index {\b1}bold{\b0}\N" * 64 } else { "字幕行 $index 中文测试 with Latin and مرحبا" }
             $fields = ',0,0,0,'
             if ($Scenario -eq 'Metadata') {
-                $actor = if ($row -lt 2) { 'WWWWWWWW' } else { 'ii' }
+                $actor = if ($row -lt 2) { 'WWWWWWWW' } elseif ($MetadataActors -eq 'Distinct') { 'id{0:D5}' -f $row } else { 'ii' }
                 $fields = "$actor,0,0,0,fx"
             }
             $writer.WriteLine("${kind}: 0,$from,$to,Default,$fields,$prefix$text")
@@ -248,7 +248,8 @@ function Test-GridMetadata {
             }
         }
     }
-    $actors = @(([char]($key + 32)).ToString(), 'cwwwwwww', 'ii')
+    $third = if ($MetadataActors -eq 'Distinct') { 'id00002' } else { 'ii' }
+    $actors = @(([char]($key + 32)).ToString(), 'cwwwwwww', $third)
     Assert-SavedMetadata 'comment' $actors $true
     if ($VerifyGridSurface) {
         Measure-GridAction 'undo' { $session.MenuCommand('Undo') }
@@ -303,6 +304,7 @@ function Invoke-GridScenario {
         grid_font = $config.Subtitle.Grid['Font Face']; grid_pt = $config.Subtitle.Grid['Font Size'];
         editor_font = 'wxSYS_DEFAULT_GUI_FONT'; editor_pt = $config.Subtitle['Edit Box']['Font Size'] }
     if ($Scenario -eq 'Metadata') {
+        $result.grid.metadata_actors = $MetadataActors
         $result.grid.columns = @('line_number','layer','start','end','cps','style','actor','effect','margin_left','margin_right','margin_vertical','text')
     }
     $result.dictionary_requested = $Dictionary
