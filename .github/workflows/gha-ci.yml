@@ -80,6 +80,10 @@ jobs:
         path: vcpkg
         fetch-depth: 0
 
+    - name: check wxWidgets overlay against vcpkg baseline
+      shell: pwsh
+      run: python tests/smoke/wxwidgets_overlay.py "$env:PROJECT_VCPKG_ROOT"
+
     - name: setup dotnet
       uses: actions/setup-dotnet@v5
       with:

@@ -10,6 +10,21 @@
 
 namespace aegisub::grid {
 
+/// Track at most two distinct line IDs so a tied maximum can survive an edit.
+/// IDs stay with their lines when the document is sorted or folded.
+class ColumnMaximum {
+	int maximum = 0;
+	int first = 0;
+	int second = 0;
+
+	public:
+	[[nodiscard]] int Value() const { return maximum; }
+	/// False means the column needs a fresh scan before using Value().
+	bool Update(int line_id, int contribution);
+};
+
+int GridColumnWidth(int content, int header);
+
 struct GridLayoutInput {
 	int client_width = 0;
 	int client_height = 0;

@@ -218,6 +218,7 @@ struct DialogueStyleOptions {
 	bool markers = false;
 	bool swatches = false;
 	agi::SpellChecker *checker = nullptr; ///< Ready dictionary borrowed only for analysis.
+	agi::ass::SpellCheckMetrics *lookups = nullptr;
 };
 
 struct DialogueAnalysis {

@@ -38,6 +38,7 @@
 #include "include/aegisub/context_ui.h"
 #include "include/aegisub/spellchecker.h"
 #include "perf_trace.h"
+#include "perf_trace_log.h"
 #include "selection_controller.h"
 #include "automation/lua_source_tools.h"
 #include "stc_compat.h"
@@ -473,7 +474,10 @@ SubsStyledTextEditCtrl::SubsStyledTextEditCtrl(wxWindow* parent, wxSize wsize, l
 	Bind(wxEVT_STC_START_DRAG, &SubsStyledTextEditCtrl::OnStartDrag, this);
 	Bind(wxEVT_STC_DRAG_OVER, &SubsStyledTextEditCtrl::OnDragOver, this);
 	Bind(wxEVT_STC_DO_DROP, &SubsStyledTextEditCtrl::OnDoDrop, this);
-	Bind(wxEVT_STC_STYLENEEDED, [this](wxStyledTextEvent&) { StyleCurrentText(false); });
+	Bind(wxEVT_STC_STYLENEEDED, [this](wxStyledTextEvent&) {
+		perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.needed");
+		StyleCurrentText(false);
+	});
 	if (spellchecker)
 		spellchecker->AddDictionaryChangedListener([this] { StyleCurrentText(true); });
 
@@ -557,6 +561,18 @@ void SubsStyledTextEditCtrl::SetCodeMode(bool enabled) {
 }
 
 #ifdef __WXMSW__
+void SubsStyledTextEditCtrl::TracePaintRequest(bool from_change) {
+	if (!perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
+		return;
+	}
+	// Several committed edits can reach the same WM_PAINT. Its text is the
+	// newest version, but the probe still needs the number of merged updates.
+	++pending_paint_timing.update_id;
+	++pending_paint_timing.updates;
+	pending_paint_timing.from_change = from_change;
+	pending_paint_timing.requested_ns = PaintTimingNowNs();
+}
+
 WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) {
 	if (message == WM_SIZE) {
 		perf_trace::VideoUiDurationScope trace("subs_edit_stc.resize");
@@ -566,24 +582,44 @@ WXLRESULT SubsStyledTextEditCtrl::MSWWindowProc(WXUINT message, WXWPARAM wParam,
 		return wxStyledTextCtrl::MSWWindowProc(message, wParam, lParam);
 
 	perf_trace::VideoUiDurationScope trace("subs_edit_stc.paint");
-	auto const timing = pending_paint_timing;
-	pending_paint_timing.pending = false;
-	bool const log_paint = timing.pending || perf_trace::IsCategoryEnabled(perf_trace::Category::Log);
-	auto const paint_started_ns = log_paint ? PaintTimingNowNs() : 0;
-	auto const result = wxStyledTextCtrl::MSWWindowProc(message, wParam, lParam);
-	if (!log_paint)
-		return result;
+	if (!perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
+		return wxStyledTextCtrl::MSWWindowProc(message, wParam, lParam);
+	}
 
+	auto const paint_started_ns = PaintTimingNowNs();
+	auto const timing = pending_paint_timing;
+	pending_paint_timing.updates = 0;
+	// BeginPaint consumes the update region. Read it without requesting an erase
+	// or forcing layout. Query the wrap count only after Scintilla has painted.
+	wxRegion dirty(0, 0, 0, 0);
+	auto const region_type = ::GetUpdateRgn(static_cast<HWND>(GetHWND()), static_cast<HRGN>(dirty.GetHRGN()), FALSE);
+	auto const first_visible = GetFirstVisibleLine();
+	auto const result = wxStyledTextCtrl::MSWWindowProc(message, wParam, lParam);
 	auto const paint_finished_ns = PaintTimingNowNs();
+	std::int64_t pixels = 0;
+	if (region_type != 0) {
+		for (wxRegionIterator rect(dirty); rect; ++rect) {
+			pixels += static_cast<std::int64_t>(rect.GetWidth()) * rect.GetHeight();
+		}
+	}
 	auto const technology = GetTechnology();
-	LOG_I("subtitle/editbox/stc_paint_timing")
+	bool const requested = timing.updates != 0;
+	char const *const source = timing.from_change ? "change" : "set_text";
+	perf_trace::FrameLog("subtitle/editbox/stc_paint_timing").stream()
 		<< "update_id=" << timing.update_id
-		<< (timing.pending ? " phase=first_paint_complete" : " phase=paint")
+		<< " updates=" << timing.updates
+		<< (requested ? " phase=first_paint_complete" : " phase=paint")
+		<< " source=" << (requested ? source : "none")
+		<< " start_ns=" << paint_started_ns << " end_ns=" << paint_finished_ns
+		<< (requested ? " requested_ns=" + std::to_string(timing.requested_ns) : "")
+		<< (requested ? " paint_queue_wait_ms=" + std::to_string(PaintTimingDurationMs(timing.requested_ns, paint_started_ns)) : "")
+		<< (region_type != 0 ? " dirty_pixels=" + std::to_string(pixels) : "")
+		<< " wrap_lines=" << WrapCount(0)
+		<< " visible_before=" << first_visible << " visible_after=" << GetFirstVisibleLine()
 		<< " text_bytes=" << GetTextLength()
 		<< " spell_ready=" << (spellchecker && spellchecker->GetState() == agi::SpellChecker::State::Ready ? 1 : 0)
 		<< " technology=" << (technology == wxSTC_TECHNOLOGY_DIRECTWRITE ? "directwrite" : "default")
 		<< " technology_code=" << technology
-		<< " paint_queue_wait_ms=" << (timing.pending ? PaintTimingDurationMs(timing.requested_ns, paint_started_ns) : 0.0)
 		<< " paint_ms=" << PaintTimingDurationMs(paint_started_ns, paint_finished_ns);
 	return result;
 }
@@ -1183,12 +1219,22 @@ void SubsStyledTextEditCtrl::PrepareStyles(aegisub::subtitle_edit_ops::DialogueA
 	if (code_mode) return;
 	auto *checker = spellchecker && spellchecker->GetState() == agi::SpellChecker::State::Ready ? spellchecker.get() : nullptr;
 	perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.style.analysis", static_cast<int>(line.text.size()), checker ? 1 : 0);
+	bool const syntax = OPT_GET("Subtitle/Highlight/Syntax")->GetBool();
+	agi::ass::SpellCheckMetrics lookups;
+	if (trace.IsActive() && syntax && checker != nullptr && !line.words) {
+		perf_trace::VideoUiDurationScope split("grid_select.editbox.stc.style.split");
+		line.Words();
+	}
 	line.PrepareStyles({
-		.syntax = OPT_GET("Subtitle/Highlight/Syntax")->GetBool(),
+		.syntax = syntax,
 		.markers = aegisub::CharacterMarkersEnabled(ReadCharacterMarkerShowConfig(), ReadCharacterMarkerErrorConfig()),
 		.swatches = OPT_GET("Subtitle/Highlight/Color Swatches")->GetBool(),
 		.checker = checker,
+		.lookups = trace.IsActive() ? &lookups : nullptr,
 	});
+	if (lookups.calls != 0) {
+		perf_trace::ObserveVideoUiDuration("grid_select.editbox.stc.style.lookup", lookups.duration_ms, lookups.calls);
+	}
 }
 
 size_t SubsStyledTextEditCtrl::MaxLineLength(std::string const& text, int ignore_mask) {
@@ -1411,16 +1457,7 @@ void SubsStyledTextEditCtrl::SetTextTo(std::string const& text) {
 	}
 
 #ifdef __WXMSW__
-	if (perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
-		pending_paint_timing = {
-			.pending = true,
-			.update_id = ++next_paint_timing_id,
-			.requested_ns = PaintTimingNowNs(),
-		};
-	}
-	else {
-		pending_paint_timing.pending = false;
-	}
+	TracePaintRequest(false);
 #endif
 }
 

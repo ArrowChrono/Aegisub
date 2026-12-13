@@ -33,15 +33,19 @@ class WidthHelper {
 		int age;
 	};
 	int age = 0;
+	int measurements = 0;
 	GridColumnPainter *painter = nullptr;
 	std::unordered_map<boost::flyweight<std::string>, Entry> widths;
 #ifdef _WIN32
 	std::wstring scratch;  ///< reused UTF-16 buffer for the Windows measure path
 #endif
 
-public:
-	void SetPainter(GridColumnPainter *p) { this->painter = p; }
-	void Reset();
+	public:
+	void SetPainter(GridColumnPainter *p) {
+		painter = p;
+		measurements = 0;
+	}
+	[[nodiscard]] int Measurements() const { return measurements; }
 	void Age();
 
 	int operator()(boost::flyweight<std::string> const& str);
@@ -54,9 +58,11 @@ public:
 class GridColumn {
 protected:
 	int width = 0;
+	int scanned_rows = 0;
 	bool visible = true;
 
-	virtual int WidthFromRows(const agi::Context *c, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows) const = 0;
+	void SetContentWidth(int content, WidthHelper& helper);
+	virtual int WidthFromRows(const agi::Context *c, WidthHelper& helper, aegisub::presentation::SubtitleGridWindow const& rows) = 0;
 	virtual wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *c) const = 0;
 
 public:
@@ -73,9 +79,14 @@ public:
 	virtual void Paint(GridColumnPainter &painter, int x, int y, aegisub::presentation::SubtitleGridRow const& row, const agi::Context *c) const;
 
 	int Width() const { return width; }
+	[[nodiscard]] int ScannedRows() const { return scanned_rows; }
+	void ResetScanCount() { scanned_rows = 0; }
 	bool Visible() const { return visible; }
 
-	virtual void UpdateWidth(const agi::Context *c, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows);
+	void UpdateWidth(const agi::Context *c, WidthHelper& helper, aegisub::presentation::SubtitleGridWindow const& rows);
+	[[nodiscard]] virtual bool HasMetadataWidth() const { return false; }
+	/// Return false when the maximum must be recovered from all source rows.
+	virtual bool UpdateMetadataWidth(WidthHelper&, aegisub::presentation::SubtitleGridRow const&) { return true; }
 	virtual void SetDisplayMode(SubtitleTimeDisplayMode /* mode */) { }
 	virtual void SetByFrame(bool by_frame) { SetDisplayMode(by_frame ? SubtitleTimeDisplayMode::Frame : SubtitleTimeDisplayMode::Ass); }
 	void SetVisible(bool new_value) { visible = new_value; }

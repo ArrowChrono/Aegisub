@@ -78,7 +78,9 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <unordered_set>
+#include <vector>
 
 #include <wx/bmpbuttn.h>
 #include <wx/button.h>
@@ -1283,13 +1285,22 @@ void SubsEditBox::OnMouse(wxMouseEvent &event) {
 #ifdef WITH_WXSTC
 void SubsEditBox::OnChangeStc(wxStyledTextEvent &event) {
 	perf_trace::VideoUiDurationScope trace("subs_edit_box.change");
-	if (!row_borrows_ready || !line) return;
+	if (!row_borrows_ready || line == nullptr) {
+		trace.Cancel();
+		return;
+	}
 	auto const buffer = edit_ctrl_stc->GetTextRaw();
 	std::string const text(buffer.data(), buffer.length());
-	if (text == line->Text.get()) return;
+	if (text == line->Text.get()) {
+		trace.Cancel();
+		return;
+	}
 	if (event.GetModificationType() & wxSTC_STARTACTION)
 		command_session.ResetCommitId();
 	CommitText(text);
+#ifdef __WXMSW__
+	edit_ctrl_stc->TraceCommittedChange();
+#endif
 }
 #endif
 
@@ -1303,10 +1314,27 @@ template<class setter>
 void SubsEditBox::SetSelectedRows(setter set, wxString const& desc, int type, bool amend) {
 	if (!row_borrows_ready) return;
 	auto const& sel = c->GetCore().selectionController->GetSelectedSet();
+	std::optional<perf_trace::VideoUiDurationScope> metadata_commit;
+	if (type == AssFile::COMMIT_DIAG_META) {
+		metadata_commit.emplace("subs_edit_box.metadata.commit", static_cast<int>(sel.size()));
+	}
 	int const amend_id = amend && desc == last_commit_type ? command_session.GetCommitId() : -1;
-	command_session.Run(from_wx(desc), type, amend_id, sel.size() == 1 ? *sel.begin() : nullptr, [&] {
-		for_each(sel.begin(), sel.end(), set);
-	});
+	if (type == AssFile::COMMIT_DIAG_TEXT && sel.size() > 1) {
+		std::vector<AssDialogue const *> changed;
+		changed.reserve(sel.size());
+		for (auto *dialogue : sel) {
+			auto const previous = dialogue->Text;
+			set(dialogue);
+			if (previous != dialogue->Text)
+				changed.push_back(dialogue);
+		}
+		command_session.Commit(from_wx(desc), type, amend_id, nullptr, changed);
+	}
+	else {
+		command_session.Run(from_wx(desc), type, amend_id, sel.size() == 1 ? *sel.begin() : nullptr, [&] {
+			for_each(sel.begin(), sel.end(), set);
+		});
+	}
 	last_commit_type = desc;
 	last_time_commit_type = -1;
 	initial_times.clear();
@@ -1325,7 +1353,11 @@ void SubsEditBox::SetSelectedRows(T AssDialogueBase::*field, wxString const& val
 }
 
 void SubsEditBox::CommitText(std::string const& text) {
-	SetSelectedRows(&AssDialogue::Text, boost::flyweight<std::string>(text), _("modify text"), AssFile::COMMIT_DIAG_TEXT, true);
+	{
+		perf_trace::VideoUiDurationScope trace("subs_edit_box.change.commit");
+		SetSelectedRows(&AssDialogue::Text, boost::flyweight<std::string>(text), _("modify text"), AssFile::COMMIT_DIAG_TEXT, true);
+	}
+	perf_trace::VideoUiDurationScope trace("subs_edit_box.change.count");
 	UpdateCharacterCount(line->Text);
 }
 

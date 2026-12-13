@@ -36,7 +36,12 @@ SubtitleGridDiff BuildSubtitleGridDiffFromCommit(
 
 	if (commit_type & AssFile::COMMIT_DIAG_META) {
 		diff.kind = SubtitleGridDiffKind::RowsChanged;
-		diff.requires_full_refresh = true;
+		diff.requires_full_refresh = commit_type != AssFile::COMMIT_DIAG_META || single_line == nullptr;
+		// Hidden metadata columns need no width fields. An empty projection
+		// request would copy every field, including the entire subtitle text.
+		if (!diff.requires_full_refresh && !column_ids.empty()) {
+			diff.upserted_rows.push_back(ProjectSubtitleGridRow(*single_line, single_line->Row, single_line_state, column_ids));
+		}
 		return diff;
 	}
 

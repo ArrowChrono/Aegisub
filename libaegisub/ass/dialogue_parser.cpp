@@ -23,6 +23,7 @@
 #include <boost/locale/boundary/segment.hpp>
 #include <boost/locale/boundary/types.hpp>
 
+#include <chrono>
 #include <string_view>
 
 namespace {
@@ -110,9 +111,10 @@ public:
 	, spellchecker(spellchecker)
 	{ }
 
-	TokenVec Highlight(TokenVec const& tokens) {
+	TokenVec Highlight(TokenVec const& tokens, SpellCheckMetrics *lookups) {
 		if (tokens.empty()) return ranges;
 
+		bool const measure_lookups = lookups != nullptr && spellchecker != nullptr;
 		size_t pos = 0;
 
 		for (auto tok : tokens) {
@@ -138,12 +140,17 @@ public:
 					else
 						SetStyling(tok.length, ss::NORMAL);
 					break;
-				case dt::WORD:
-					if (spellchecker && !spellchecker->CheckWord(text.substr(pos, tok.length)))
-						SetStyling(tok.length, ss::SPELLING);
-					else
-						SetStyling(tok.length, ss::NORMAL);
+				case dt::WORD: {
+					using Clock = std::chrono::steady_clock;
+					auto const start = measure_lookups ? Clock::now() : Clock::time_point{};
+					bool const error = spellchecker != nullptr && !spellchecker->CheckWord(text.substr(pos, tok.length));
+					if (measure_lookups) {
+						++lookups->calls;
+						lookups->duration_ms += std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+					}
+					SetStyling(tok.length, error ? ss::SPELLING : ss::NORMAL);
 					break;
+				}
 			}
 
 			pos += tok.length;
@@ -203,8 +210,9 @@ public:
 namespace agi {
 namespace ass {
 
-std::vector<DialogueToken> SyntaxHighlight(std::string const& text, std::vector<DialogueToken> const& tokens, SpellChecker *spellchecker) {
-	return SyntaxHighlighter(text, spellchecker).Highlight(tokens);
+std::vector<DialogueToken> SyntaxHighlight(std::string const& text, std::vector<DialogueToken> const& tokens,
+										   SpellChecker *spellchecker, SpellCheckMetrics *lookups) {
+	return SyntaxHighlighter(text, spellchecker).Highlight(tokens, lookups);
 }
 
 void MarkDrawings(std::string const& str, std::vector<DialogueToken> &tokens) {

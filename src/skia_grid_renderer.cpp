@@ -1,6 +1,7 @@
 #include "skia_grid_renderer.h"
 
 #include "grid_column_painter.h"
+#include "grid_paint_trace.h"
 #include "skia_grid_text_backend.h"
 #ifdef _WIN32
 #include "skia_runtime/dwrite_runtime.h"
@@ -536,7 +537,9 @@ bool SkiaGridRenderer::Paint(
 		impl_->stats.last_frame = trace;
 		return false;
 	}
-	auto const text_before = impl_->text->Stats();
+	trace.text_before = impl_->text->Stats();
+	auto const& text_before = trace.text_before;
+	PaintTrace::Timer clipping(PaintStage::Clip);
 
 	GridRasterLayout layout{.width = impl_->width};
 #ifdef _WIN32
@@ -570,6 +573,7 @@ bool SkiaGridRenderer::Paint(
 			throw std::runtime_error(error.empty()
 				? "DirectWrite grid clip setup failed" : error);
 #endif
+		clipping.Stop();
 		SkiaGridColumnPainter painter(impl_->surface.get(), &clip, *impl_->text, layout);
 		painter.SetFont(font);
 		paint(painter);

@@ -13,6 +13,7 @@
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$penv{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/vcpkg-ports",
         "VCPKG_MANIFEST_FEATURES": "skia",
         "VCPKG_APPLOCAL_DEPS": "ON",
         "Z_VCPKG_PWSH_PATH": "$penv{LOCALAPPDATA}/Microsoft/WindowsApps/pwsh.exe",

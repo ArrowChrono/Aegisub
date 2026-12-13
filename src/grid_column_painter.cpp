@@ -1,6 +1,7 @@
 // Copyright (c) 2026, MIRIMIR
 
 #include "grid_column_painter.h"
+#include "grid_paint_trace.h"
 
 #include "compat.h"
 
@@ -13,6 +14,9 @@
 #include <wx/string.h>
 
 namespace {
+using aegisub::grid::PaintStage;
+using aegisub::grid::PaintTrace;
+using aegisub::grid::TimedPaint;
 
 /// wxDC-backed GridColumnPainter. Pure pass-through -- every call maps 1:1
 /// onto the wxDC operations BaseGrid::OnPaint used to issue directly. This is
@@ -36,7 +40,8 @@ public:
 		// wxString::FromUTF8 matches the historical non-Windows measure path;
 		// the flyweight hot path uses the std::wstring overload instead.
 		if (measurements) ++*measurements;
-		wxSize ext = dc.GetTextExtent(wxString::FromUTF8(utf8));
+		auto const value = TimedPaint(PaintStage::WxString, [&] { return wxString::FromUTF8(utf8); });
+		wxSize ext = TimedPaint(PaintStage::WxMeasure, [&] { return dc.GetTextExtent(value); });
 		out_width = ext.GetWidth();
 		out_height = ext.GetHeight();
 	}
@@ -45,17 +50,22 @@ public:
 		// wxString construction from wstring is a view on wchar_t platforms
 		// (no allocation), which matters for the WidthHelper flyweight path.
 		if (measurements) ++*measurements;
-		wxSize ext = dc.GetTextExtent(wxString(text));
+		auto const value = TimedPaint(PaintStage::WxString, [&] { return wxString(text); });
+		wxSize ext = TimedPaint(PaintStage::WxMeasure, [&] { return dc.GetTextExtent(value); });
 		out_width = ext.GetWidth();
 		out_height = ext.GetHeight();
 	}
 
 	void DrawText(std::string const& utf8, int x, int y) override {
-		dc.DrawText(wxString::FromUTF8(utf8), x, y);
+		auto const value = TimedPaint(PaintStage::WxString, [&] { return wxString::FromUTF8(utf8); });
+		PaintTrace::Timer timer(PaintStage::WxDraw);
+		dc.DrawText(value, x, y);
 	}
 
 	void DrawText(std::wstring const& text, int x, int y) override {
-		dc.DrawText(wxString(text), x, y);
+		auto const value = TimedPaint(PaintStage::WxString, [&] { return wxString(text); });
+		PaintTrace::Timer timer(PaintStage::WxDraw);
+		dc.DrawText(value, x, y);
 	}
 
 	void FillRectangle(int x, int y, int w, int h, agi::Color const& color) override {

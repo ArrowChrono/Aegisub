@@ -103,6 +103,10 @@ class Fixture final {
 	struct PaintedSnapshot {
 		std::string text;
 		std::vector<int> styles;
+		std::vector<int> indicators;
+		std::vector<int> swatches;
+
+		bool operator==(PaintedSnapshot const&) const = default;
 	};
 
 	SubsStyledTextEditCtrl *control = nullptr;
@@ -121,9 +125,13 @@ class Fixture final {
 		});
 		control->Bind(wxEVT_STC_PAINTED, [this](wxStyledTextEvent& event) {
 			++paints;
-			PaintedSnapshot snapshot{.text = Text(*control), .styles = {}};
-			for (int byte = 0; byte < control->GetTextLength(); ++byte)
+			PaintedSnapshot snapshot;
+			snapshot.text = Text(*control);
+			for (int byte = 0; byte < control->GetTextLength(); ++byte) {
 				snapshot.styles.push_back(control->GetStyleAt(byte));
+				snapshot.indicators.push_back(control->IndicatorAllOnFor(byte));
+				snapshot.swatches.push_back(control->IndicatorValueAt(10, byte));
+			}
 			painted_snapshots.push_back(std::move(snapshot));
 			event.Skip();
 		});
@@ -305,6 +313,47 @@ void DictionarySwitchRestylesCurrentText() {
 	check("colour", 0, 5);
 	check("", -1, -1);
 	Require(fixture.text_modifications == 0, "dictionary change edited text");
+
+	check("color", 6, 12);
+	fixture.DrainPaintWithoutRefresh();
+	// Compare the first natural paint after a splice with a full restyle of the same bytes.
+	auto splice = [&](int start, int length, std::string const& inserted) {
+		auto const expected = Text(control).replace(start, length, inserted);
+		fixture.painted_snapshots.clear();
+		control.SetTargetRange(start, start + length);
+		control.ReplaceTargetRaw(inserted.c_str(), static_cast<int>(inserted.size()));
+		fixture.DrainPaintWithoutRefresh();
+		Require(!fixture.painted_snapshots.empty(), "no natural paint after replacement");
+		auto const first = fixture.painted_snapshots.front();
+		Require(first.text == expected, "first paint has stale UTF-8 bytes");
+		Require(control.GetEndStyled() == control.GetTextLength(), "replacement left an unstyled suffix");
+		for (size_t pos = expected.find("colour"); pos != std::string::npos; pos = expected.find("colour", pos + 6)) {
+			for (size_t byte = pos; byte < pos + 6; ++byte) {
+				Require((first.indicators.at(byte) & 1) != 0, "first paint lost a spelling range");
+			}
+		}
+		if (expected.empty()) {
+			Require(first.styles.empty() && first.indicators.empty(), "empty paint retained styles");
+			return;
+		}
+		fixture.painted_snapshots.clear();
+		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(false);
+		for (int byte = 0; byte < control.GetTextLength(); ++byte) {
+			Require(control.IndicatorValueAt(0, byte) == 0, "disabled syntax retained a spelling range");
+		}
+		OPT_SET("Subtitle/Highlight/Syntax")->SetBool(true);
+		fixture.DrainPaintWithoutRefresh();
+		Require(!fixture.painted_snapshots.empty(), "no reference paint after full restyle");
+		Require(first == fixture.painted_snapshots.back(), "first paint differs from full styles or indicators");
+	};
+	std::string const prefix = "{\\c&H123456&}e\xcc\x81\xf0\x9f\x98\x80 ";
+	splice(0, 0, prefix);
+	splice(control.GetTextLength(), 0, " colour");
+	splice(static_cast<int>(prefix.size()), 5, "colour");
+	splice(0, static_cast<int>(prefix.size()), "");
+	splice(control.GetTextLength() - 7, 7, "");
+	splice(0, control.GetTextLength(), "");
+	OPT_SET("Tool/Spell Checker/Language")->SetString("");
 }
 #endif
 
@@ -333,13 +382,25 @@ void DeferredStylingAndWordSelection() {
 	Require(control.GetBoundsOfWordAtPosition(5) == std::pair{4, 3}, "initial word boundaries");
 	control.SetSelection(0, 3);
 	control.ReplaceSelection(wxS("longer"));
+	wxStyledTextEvent click(wxEVT_STC_DOUBLECLICK, control.GetId());
+	click.SetPosition(8);
+	control.ProcessWindowEvent(click);
+	Require(control.GetSelectionStart() == 7 && control.GetSelectionEnd() == 10, "double-click used pre-edit offsets");
 	Require(control.GetBoundsOfWordAtPosition(8) == std::pair{7, 3}, "word selection used pre-edit offsets");
-	control.SetTextTo("{\\b1}next");
+	std::string const next = R"({\b1}next)";
+	control.SetTextTo(next);
 	fixture.DrainPaintWithoutRefresh();
-	Require(Text(control) == "{\\b1}next", "late notification replaced the new line");
+	Require(Text(control) == next, "late notification replaced the new line");
 	Require(control.GetStyleAt(2) == agi::ass::SyntaxStyle::TAG, "late notification applied stale styles");
 	control.SetCodeMode(true);
 	Require(control.GetLexer() == wxSTC_LEX_LUA, "code mode lost the Lua lexer");
+	fixture.painted_snapshots.clear();
+	control.SetTextTo("local value = 1");
+	fixture.DrainPaintWithoutRefresh();
+	Require(!fixture.painted_snapshots.empty(), "no Lua paint after switching mode");
+	auto const& lua = fixture.painted_snapshots.front();
+	Require(lua.text == "local value = 1" && lua.styles.at(0) == wxSTC_LUA_WORD, "first paint lost Lua styling");
+	control.SetTextTo(next);
 	control.SetCodeMode(false);
 	Require(control.GetStyleAt(2) == agi::ass::SyntaxStyle::TAG, "same text did not regain ASS styling");
 	control.SetTextTo("{\\p1}m 1 2{\\p0}word");
@@ -424,8 +485,11 @@ void WrapAndScrollbarThresholds() {
 	std::string long_text;
 	for (int word = 0; word < 600; ++word)
 		long_text += "wrapped word ";
+	fixture.painted_snapshots.clear();
+	int const before = fixture.paints;
 	control.SetTextTo(long_text);
 	fixture.DrainPaintWithoutRefresh();
+	RequireNaturalPaints(fixture, before, {{.text = long_text, .style = agi::ass::SyntaxStyle::NORMAL}});
 	Require(Text(control) == long_text, "wrapping changed synchronized text");
 	Require(control.WrapCount(0) > control.LinesOnScreen(),
 			"long text did not cross the visible wrapped-line threshold");

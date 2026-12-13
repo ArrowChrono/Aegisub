@@ -29,6 +29,29 @@ TEST(subtitle_edit_ops, styles_cover_utf8_bytes_and_separate_spelling) {
 	EXPECT_THROW(BuildStylePlan(static_cast<size_t>(std::numeric_limits<int>::max()) + 1, {}), std::length_error);
 }
 
+TEST(subtitle_edit_ops, template_styles_follow_utf8_edits_and_mode_changes) {
+	namespace ss = agi::ass::SyntaxStyle;
+	std::string const prefix = "e\xcc\x81\xf0\x9f\x98\x80";
+	auto const suffix = "$a " + prefix;
+	for (auto const& text : {prefix + "$a", suffix, prefix + suffix, std::string("$a")}) {
+		auto line = aegisub::subtitle_edit_ops::AnalyzeDialogue(text, true);
+		line.PrepareStyles({});
+		auto const start = text.find('$');
+		std::vector<char> expected(text.size(), ss::NORMAL);
+		expected.at(start) = ss::KARAOKE_VARIABLE;
+		expected.at(start + 1) = ss::KARAOKE_VARIABLE;
+		auto styles = line.styles.bytes;
+		if (styles.empty()) {
+			styles.assign(text.size(), line.styles.uniform_style);
+		}
+		EXPECT_EQ(expected, styles);
+		auto plain = aegisub::subtitle_edit_ops::AnalyzeDialogue(text);
+		plain.PrepareStyles({});
+		EXPECT_EQ(ss::NORMAL, plain.styles.uniform_style);
+		EXPECT_TRUE(plain.styles.bytes.empty());
+	}
+}
+
 TEST(subtitle_edit_ops, character_position_ignores_complete_blocks_at_interior_carets) {
 	using aegisub::subtitle_edit_ops::CharacterPos;
 	for (int pos = 3; pos <= 13; ++pos) {

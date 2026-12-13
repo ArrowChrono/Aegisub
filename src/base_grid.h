@@ -45,6 +45,7 @@ namespace agi {
 	class OptionValue;
 }
 class AssDialogue;
+struct AssFileCommitDetails;
 class GridColumn;
 class WidthHelper;
 class wxScrollBar;
@@ -101,9 +102,12 @@ class BaseGrid final : public wxWindow {
 	int current_frame = -1;
 
 	std::unique_ptr<WidthHelper> width_helper;
+	bool frame_widths_dirty = false;
+	wxSize measured_grid_size = wxDefaultSize;
 #ifdef AEGISUB_WITH_SKIA_SUBTITLE_GRID
 	std::unique_ptr<aegisub::grid::SubtitleGridRendererSlot> renderer_slot;
 	std::uint64_t width_renderer_generation = 0;
+	bool measured_with_skia = false;
 	bool CanUseSkiaRenderer() const noexcept;
 #endif
 
@@ -135,6 +139,7 @@ class BaseGrid final : public wxWindow {
 		wxBrush LeftCol;
 	} row_colors;
 
+	std::uint64_t mapped_document_generation = 0;
 	std::vector<AssDialogue*> index_line_map;  ///< Row number -> dialogue line
 	std::vector<AssDialogue const*> projection_line_map; ///< Row number -> dialogue line for presentation projection
 	std::vector<int> display_line_ids;                   ///< Stable IDs in the previous display map, for scroll anchoring
@@ -154,7 +159,7 @@ class BaseGrid final : public wxWindow {
 	void OnScroll(wxScrollEvent &event);
 	void OnShowColMenu(wxCommandEvent &event);
 	void OnSize(wxSizeEvent &event);
-	void OnSubtitlesCommit(int type, const AssDialogue *single_line);
+	void OnSubtitlesCommit(AssFileCommitDetails commit);
 	void OnActiveLineChanged(AssDialogue *);
 	void OnCurrentFrameChanged(int frame_number);
 	void OnVideoProviderChanged();
@@ -169,11 +174,16 @@ class BaseGrid final : public wxWindow {
 	void FlushQueuedSubtitleGridRowRefreshes();
 	void RefreshAfterScroll(int old_y_pos);
 	void RefreshSubtitleGridRow(int row_index);
-	void SetColumnWidths();
+	/// Returns true if the layout needs a full repaint.
+	bool SetColumnWidths(aegisub::presentation::SubtitleGridDiff const *metadata = nullptr);
+	bool UpdateMetadataWidths(aegisub::presentation::SubtitleGridDiff const& metadata, WidthHelper& helper);
+	aegisub::presentation::SubtitleGridWindow ProjectRowsForWidths(std::vector<std::string> ids) const;
+	void UpdateTextRefreshRects();
+	void TraceColumnWidths(char const *path, char const *reason, int projected, int measures) const;
 
 	aegisub::presentation::SubtitleGridWindow QueryGridWindow(int first_row, int row_count, std::vector<std::string> column_ids = {}) const;
 	std::vector<std::string> ProjectionColumnIdsForPaint(std::vector<char> const& paint_columns) const;
-	std::vector<std::string> ProjectionColumnIdsForWidths() const;
+	std::vector<std::string> ProjectionColumnIdsForWidths(bool metadata_only = false) const;
 	aegisub::presentation::SubtitleGridRowSnapshot SnapshotRow(AssDialogue const& line) const;
 	aegisub::presentation::SubtitleGridRowState ResolveGridRowState(aegisub::presentation::SubtitleGridRowSnapshot const& row) const;
 

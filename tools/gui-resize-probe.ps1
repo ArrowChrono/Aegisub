@@ -5,9 +5,14 @@
 Run one Aegisub probe on an inactive Windows desktop, using an empty artifact directory.
 .DESCRIPTION
 Resize keeps the original resize scenarios. Down, Click, Type and TimeDrag run
-60 inputs by default. Bands uses six fixed blocks of ten invalidations. Pixels
+60 inputs by default. RepeatGridText keeps the dialogue text identical across
+rows while preserving distinct line numbers and timestamps. Bands uses six
+fixed blocks of ten invalidations. Pixels
 and VideoPixels compare each grid surface against a forced full repaint.
-MultiEdit checks a two-row edit, undo and redo against saved ASS data.
+MultiEdit checks a two-row edit, undo and redo against saved ASS data. Use
+-MultiEditSelection for nonadjacent, folded or scrolled selections.
+Metadata edits actor, effect and comment controls. Steps counts the stable
+actor replacements in addition to fixed maximum-width transitions.
 Use -VerifyGridSurface for the same check on other inputs, including undo and
 redo after TimeDrag. Keep pixel checks separate from performance measurements.
 .EXAMPLE
@@ -42,17 +47,20 @@ param(
     [switch] $AssertEditorPaintPolicy,
     [switch] $VerifyVideoRepaint,
     [switch] $AssertNoRedundantVideoRender,
-    [ValidateSet('Resize', 'Down', 'Click', 'Type', 'MultiEdit', 'TimeDrag', 'Bands', 'Pixels', 'VideoPixels')] [string] $Scenario = 'Resize',
+    [ValidateSet('Resize', 'Down', 'Click', 'Type', 'MultiEdit', 'Metadata', 'TimeDrag', 'Bands', 'Pixels', 'VideoPixels')] [string] $Scenario = 'Resize',
     [ValidateSet('wx', 'skia')] [string] $Backend = 'wx',
     [ValidateRange(650, 1800)] [int] $BaseHeight = 1000,
     [ValidateRange(0, 2)] [int] $HideOverrides = 1,
+    [switch] $RepeatGridText,
     [ValidateRange(1, 100)] [int] $ClickGap = 12,
+    [ValidateSet('Adjacent', 'Separated', 'Folded', 'Scrolled')] [string] $MultiEditSelection = 'Adjacent',
     [string] $Dictionary = 'en_US',
     [string] $BuildConfig
 )
 
 $ErrorActionPreference = 'Stop'
 $gridProbe = $Scenario -ne 'Resize'
+if ($RepeatGridText -and !$gridProbe) { throw 'RepeatGridText requires a grid scenario.' }
 if ($gridProbe) {
     . (Join-Path $PSScriptRoot 'gui-grid-scenarios.ps1')
     if ($WithoutTrace -or $PlainTextEditor -or $Mode -ne 'Empty' -or $DetachedVideo -or $ScrollGridPage -or $TextCase -eq 'Long') {
@@ -67,6 +75,7 @@ if ($gridProbe) {
     if (!$PSBoundParameters.ContainsKey('Steps')) { $Steps = 60 }
     if ($RowCount -lt 3) { throw 'Grid scenarios need at least three rows.' }
     if ($Scenario -eq 'Down' -and $RowCount -le $Steps) { throw 'Down requires more rows than steps.' }
+    $foldFixture = $Scenario -eq 'Pixels' -or ($Scenario -eq 'MultiEdit' -and $MultiEditSelection -eq 'Folded')
     if ($Scenario -eq 'TimeDrag') { $Mode = 'Waveform' }
     if ($Scenario -eq 'VideoPixels') { $Mode = 'Video' }
     if ($Scenario -in @('Pixels', 'VideoPixels')) { $VerifyGridSurface = $true }
@@ -371,14 +380,15 @@ public sealed class ResizeProbeDesktop : IDisposable {
             if (source != IntPtr.Zero) ReleaseDC(window, source);
         }
     }
-    public long GridWindow() {
-        var windows = Windows();
+    static WindowInfo FindGrid(WindowInfo[] windows) {
         var splitter = Array.Find(windows, window => window.Text == "splitter" && window.Visible);
         var editor = Array.Find(windows, window => window.Text == "SubsEditBox");
-        if (splitter == null || editor == null) throw new InvalidOperationException("Main splitter/editor unavailable");
+        if (splitter == null || editor == null) return null;
         var grids = Array.FindAll(windows, window => window.Parent == splitter.Handle && window.Handle != editor.Parent && window.Visible);
-        if (grids.Length != 1) throw new InvalidOperationException("Expected exactly one subtitle grid");
-        return grids[0].Handle;
+        return grids.Length == 1 ? grids[0] : null;
+    }
+    public long GridWindow() {
+        return FindGrid(Windows())?.Handle ?? throw new InvalidOperationException("Expected exactly one subtitle grid");
     }
     public int CaptureGrid(string path) { return CaptureWindow(path, new IntPtr(GridWindow())); }
     public Rect Client(long window) {
@@ -413,6 +423,33 @@ public sealed class ResizeProbeDesktop : IDisposable {
             InputEnd = ClockNs();
         } finally { DeleteObject(region); }
     }
+    // SetWindowPos is asynchronous. Startup can still be painting the original
+    // size, so use the scenario deadline even for the first UI round trip.
+    public WindowInfo[] WaitForGridStartup(int width, int height, Stopwatch watch, int timeoutSeconds) {
+        long deadline = timeoutSeconds * 1000L;
+        int quiet = 0;
+        while (true) {
+            if (Process.HasExited) throw new InvalidOperationException("Aegisub exited during grid startup");
+            if (GetWindowRect(MainWindow, out var bounds) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetWindowRect failed");
+            long remaining = deadline - watch.ElapsedMilliseconds;
+            if (remaining <= 0)
+                throw new TimeoutException($"Grid startup timed out after {watch.ElapsedMilliseconds} ms: expected {width}x{height}, actual {bounds.Right-bounds.Left}x{bounds.Bottom-bounds.Top}, quiet checks {quiet}/2");
+            if (bounds.Right - bounds.Left == width && bounds.Bottom - bounds.Top == height &&
+                SendMessageTimeoutW(MainWindow, 0, UIntPtr.Zero, IntPtr.Zero, 0x22, (uint)remaining, out _) != IntPtr.Zero) {
+                var windows = Windows();
+                var current = windows[0].Bounds;
+                var grid = FindGrid(windows);
+                var box = Array.Find(windows, w => w.Visible && w.Text == "SubsEditBox");
+                var editor = Array.Find(windows, w => w.Visible && w.Text == "stcwindow" && w.Parent == box?.Handle);
+                bool ready = current.Right - current.Left == width && current.Bottom - current.Top == height &&
+                    grid != null && editor != null && grid.PendingPaint.Right == 0 && editor.PendingPaint.Right == 0;
+                quiet = ready ? quiet + 1 : 0;
+                if (quiet == 2 && watch.ElapsedMilliseconds < deadline) return windows;
+            } else quiet = 0;
+            long delay = Math.Min(quiet == 0 ? 50 : 5, deadline - watch.ElapsedMilliseconds);
+            if (delay > 0) Thread.Sleep((int)delay);
+        }
+    }
     public void WaitForPaint(long grid, long editor, int interval) {
         var watch = Stopwatch.StartNew();
         int quiet = 0;
@@ -431,6 +468,8 @@ public sealed class ResizeProbeDesktop : IDisposable {
             throw new TimeoutException($"Window message 0x{message:x} failed ({Marshal.GetLastWin32Error()})");
         InputEnd = ClockNs();
     }
+    public void SelectAll(long edit) { Send(edit, 0x00B1, 0, -1); } // EM_SETSEL
+    public void PressButton(long button) { Send(button, 0x00F5, 0, 0); } // BM_CLICK
     public void Key(long window, uint key) {
         // wx translates queued key messages before dispatch. A sent WM_CHAR
         // would bypass that path and cannot test normal text entry.
@@ -609,6 +648,9 @@ if ($DetachedVideo) { $config.Video.Detached = @{ Enabled = $true } }
 $config.Subtitle.Grid.Skia.Enabled = $Backend -eq 'skia'
 if ($gridProbe) {
     $config.App.Language = 'en_US'
+    if ($Scenario -eq 'Metadata') {
+        $config.Subtitle.Grid.Column = @(1..12 | ForEach-Object { @{ bool = $true } })
+    }
     $config.Subtitle.Grid['Hide Overrides'] = $HideOverrides
     $config.Subtitle.Grid['Font Face'] = 'Tahoma'
     $config.Subtitle.Grid['Font Size'] = 8
@@ -640,7 +682,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 $fixturePath = Join-Path $outputPath 'fixture.ass'
 if ($gridProbe) {
     New-GridFixture $fixturePath $fixture
-    if ($Scenario -in @('Type', 'MultiEdit', 'TimeDrag', 'Pixels')) {
+    if ($Scenario -in @('Type', 'MultiEdit', 'Metadata', 'TimeDrag', 'Pixels')) {
         Copy-Item -LiteralPath $fixturePath -Destination (Join-Path $outputPath 'input.ass')
     }
 } else {

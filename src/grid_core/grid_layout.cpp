@@ -12,6 +12,30 @@
 
 namespace aegisub::grid {
 
+bool ColumnMaximum::Update(int line_id, int contribution) {
+	if (contribution > maximum) {
+		maximum = contribution;
+		first = second = line_id;
+	}
+	else if (maximum > 0 && contribution == maximum) {
+		if (first == second) {
+			second = line_id;
+		}
+	}
+	else if (maximum > 0 && (first == line_id || second == line_id)) {
+		if (first == second) {
+			return false;
+		}
+		int const remaining = first == line_id ? second : first;
+		first = second = remaining;
+	}
+	return true;
+}
+
+int GridColumnWidth(int content, int header) {
+	return content > 0 ? 10 + std::max(content, header) : 0;
+}
+
 GridLayout CalculateGridLayout(GridLayoutInput const& input) {
 	GridLayout layout;
 	layout.client_width = std::max(0, input.client_width);

@@ -18,6 +18,8 @@
 
 #include "compat.h"
 #include "grid_column_painter.h"
+#include "grid_core/grid_layout.h"
+#include "grid_paint_trace.h"
 #include "include/aegisub/context.h"
 #include "include/aegisub/context_ui.h"
 #include "options.h"
@@ -26,8 +28,13 @@
 #include "time_display_mode.h"
 #include "video_controller.h"
 
+#include <wx/intl.h>
 #include <wx/strconv.h>
 #include <wx/string.h>
+
+using aegisub::grid::PaintStage;
+using aegisub::grid::PaintTrace;
+using aegisub::grid::TimedPaint;
 
 void WidthHelper::Age() {
 	for (auto it = begin(widths), e = end(widths); it != e; ) {
@@ -37,11 +44,6 @@ void WidthHelper::Age() {
 			it = widths.erase(it);
 	}
 	++age;
-}
-
-void WidthHelper::Reset() {
-	widths.clear();
-	age = 0;
 }
 
 int WidthHelper::operator()(boost::flyweight<std::string> const& str) {
@@ -54,6 +56,7 @@ int WidthHelper::operator()(boost::flyweight<std::string> const& str) {
 
 	int width = 0;
 	int height = 0;
+	++measurements;
 #ifdef _WIN32
 	// Reuse the UTF-16 scratch buffer so we don't allocate a fresh wxString
 	// per measurement on the hot flyweight path. wxMBConvUTF8 matches the
@@ -77,18 +80,21 @@ int WidthHelper::operator()(std::string const& str) {
 
 int WidthHelper::operator()(wxString const& str) {
 	int width = 0, height = 0;
+	++measurements;
 	painter->MeasureText(std::wstring(str.wx_str()), width, height);
 	return width;
 }
 
 int WidthHelper::operator()(const char *str) {
 	int width = 0, height = 0;
+	++measurements;
 	painter->MeasureText(std::string(str), width, height);
 	return width;
 }
 
 int WidthHelper::operator()(const wchar_t *str) {
 	int width = 0, height = 0;
+	++measurements;
 	painter->MeasureText(std::wstring(str), width, height);
 	return width;
 }
@@ -99,19 +105,36 @@ void GridColumn::UpdateWidth(const agi::Context *c, WidthHelper &helper, aegisub
 		return;
 	}
 
-	width = WidthFromRows(c, helper, rows);
-	if (width)
-		width = 10 + std::max(width, helper(Header()));
+	if (ProjectionWidthColumnId() != nullptr) {
+		scanned_rows += static_cast<int>(rows.rows.size());
+	}
+	SetContentWidth(WidthFromRows(c, helper, rows), helper);
+}
+
+void GridColumn::SetContentWidth(int content, WidthHelper& helper) {
+	width = aegisub::grid::GridColumnWidth(content, content > 0 ? helper(Header()) : 0);
+}
+
+namespace {
+std::wstring Wide(wxString const& text) {
+	PaintTrace::Timer timer(PaintStage::Wide);
+	return std::wstring(text.wx_str());
+}
+
+wxString FromUtf8(std::string const& value) {
+	PaintTrace::Timer timer(PaintStage::Utf8);
+	return to_wx(value);
+}
 }
 
 void GridColumn::Paint(GridColumnPainter &painter, int x, int y, aegisub::presentation::SubtitleGridRow const& row, const agi::Context *c) const {
 	wxString str = Value(row, c);
 	if (Centered()) {
 		int w = 0, h = 0;
-		painter.MeasureText(std::wstring(str.wx_str()), w, h);
+		painter.MeasureText(Wide(str), w, h);
 		x += (width - 6 - w) / 2;
 	}
-	painter.DrawText(std::wstring(str.wx_str()), x + 4, y + 2);
+	painter.DrawText(Wide(str), x + 4, y + 2);
 }
 
 namespace {
@@ -133,46 +156,66 @@ int max_value(int aegisub::presentation::SubtitleGridRow::*field, aegisub::prese
 	return value;
 }
 
-int max_width(std::string aegisub::presentation::SubtitleGridRow::*field, aegisub::presentation::SubtitleGridWindow const& rows, WidthHelper &helper) {
-	int w = 0;
-	for (auto const& row : rows.rows) {
-		auto const& v = row.*field;
-		if (v.empty()) continue;
-		int width = helper(v);
-		if (width > w)
-			w = width;
+struct GridColumnMetadata : GridColumn {
+	aegisub::grid::ColumnMaximum maximum;
+
+	[[nodiscard]] bool HasMetadataWidth() const final { return true; }
+	virtual int Contribution(WidthHelper& helper, aegisub::presentation::SubtitleGridRow const& row) const = 0;
+	virtual int ContentWidth(WidthHelper&) const { return maximum.Value(); }
+
+	int WidthFromRows(const agi::Context *, WidthHelper& helper, aegisub::presentation::SubtitleGridWindow const& rows) final {
+		maximum = {};
+		for (auto const& row : rows.rows) {
+			maximum.Update(row.line_id, Contribution(helper, row));
+		}
+		return ContentWidth(helper);
 	}
-	return w;
-}
+
+	bool UpdateMetadataWidth(WidthHelper& helper, aegisub::presentation::SubtitleGridRow const& row) final {
+		++scanned_rows;
+		int const previous = maximum.Value();
+		if (!maximum.Update(row.line_id, Contribution(helper, row))) {
+			return false;
+		}
+		if (previous != maximum.Value()) {
+			SetContentWidth(ContentWidth(helper), helper);
+		}
+		return true;
+	}
+};
 
 struct GridColumnLineNumber final : GridColumn {
 	COLUMN_HEADER(_("#"))
 	COLUMN_DESCRIPTION(_("Line Number"))
 	COLUMN_PROJECTION_ID(aegisub::presentation::SubtitleGridColumnIdLineNumber)
+	[[nodiscard]] char const *ProjectionWidthColumnId() const override { return nullptr; }
 	bool Centered() const override { return true; }
 
 	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context * = nullptr) const override {
-		return to_wx(aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()));
+		return FromUtf8(TimedPaint(PaintStage::Numeric, [&] { return aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()); }));
 	}
 
-	int WidthFromRows(const agi::Context *, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows) const override {
+	int WidthFromRows(const agi::Context *, WidthHelper& helper, aegisub::presentation::SubtitleGridWindow const& rows) override {
 		return rows.total_rows <= 0 ? 0 : helper(std::to_wstring(rows.total_rows));
 	}
 };
 
-struct GridColumnLayer final : GridColumn {
+struct GridColumnLayer final : GridColumnMetadata {
 	COLUMN_HEADER(_("L"))
 	COLUMN_DESCRIPTION(_("Layer"))
 	COLUMN_PROJECTION_ID(aegisub::presentation::SubtitleGridColumnIdLayer)
 	bool Centered() const override { return true; }
 
 	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *) const override {
-		return to_wx(aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()));
+		return FromUtf8(TimedPaint(PaintStage::Numeric, [&] { return aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()); }));
 	}
 
-	int WidthFromRows(const agi::Context *, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows) const override {
-		int max_layer = max_value(&aegisub::presentation::SubtitleGridRow::layer, rows);
-		return max_layer == 0 ? 0 : helper(std::to_wstring(max_layer));
+	int Contribution(WidthHelper&, aegisub::presentation::SubtitleGridRow const& row) const override {
+		return std::max(0, row.layer);
+	}
+
+	int ContentWidth(WidthHelper& helper) const override {
+		return maximum.Value() > 0 ? helper(std::to_wstring(maximum.Value())) : 0;
 	}
 };
 
@@ -188,6 +231,13 @@ struct GridColumnTime : GridColumn {
 		options.timecodes = &c->GetCore().project->Timecodes();
 		return options;
 	}
+
+	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *c) const override {
+		auto const options = DisplayOptions(c);
+		return FromUtf8(TimedPaint(PaintStage::Numeric, [&] {
+			return aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId(), options);
+		}));
+	}
 };
 
 struct GridColumnStartTime final : GridColumnTime {
@@ -198,11 +248,7 @@ struct GridColumnStartTime final : GridColumnTime {
 		return display_mode == SubtitleTimeDisplayMode::Frame ? ProjectionColumnId() : nullptr;
 	}
 
-	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *c) const override {
-		return to_wx(aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId(), DisplayOptions(c)));
-	}
-
-	int WidthFromRows(const agi::Context *c, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows) const override {
+	int WidthFromRows(const agi::Context *c, WidthHelper& helper, aegisub::presentation::SubtitleGridWindow const& rows) override {
 		if (display_mode == SubtitleTimeDisplayMode::Ass)
 			return helper(wxS("0:00:00.00"));
 		if (display_mode == SubtitleTimeDisplayMode::Exact)
@@ -222,11 +268,7 @@ struct GridColumnEndTime final : GridColumnTime {
 		return display_mode == SubtitleTimeDisplayMode::Frame ? ProjectionColumnId() : nullptr;
 	}
 
-	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *c) const override {
-		return to_wx(aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId(), DisplayOptions(c)));
-	}
-
-	int WidthFromRows(const agi::Context *c, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows) const override {
+	int WidthFromRows(const agi::Context *c, WidthHelper& helper, aegisub::presentation::SubtitleGridWindow const& rows) override {
 		if (display_mode == SubtitleTimeDisplayMode::Ass)
 			return helper(wxS("0:00:00.00"));
 		if (display_mode == SubtitleTimeDisplayMode::Exact)
@@ -238,7 +280,7 @@ struct GridColumnEndTime final : GridColumnTime {
 	}
 };
 
-struct GridColumnStyle final : GridColumn {
+struct GridColumnStyle final : GridColumnMetadata {
 	COLUMN_HEADER(_("Style"))
 	COLUMN_DESCRIPTION(_("Style"))
 	COLUMN_PROJECTION_ID(aegisub::presentation::SubtitleGridColumnIdStyle)
@@ -246,15 +288,15 @@ struct GridColumnStyle final : GridColumn {
 	bool RefreshOnTextChange() const override { return true; }
 
 	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *) const override {
-		return to_wx(aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()));
+		return FromUtf8(TimedPaint(PaintStage::Label, [&] { return aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()); }));
 	}
 
-	int WidthFromRows(const agi::Context *, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows) const override {
-		return max_width(&aegisub::presentation::SubtitleGridRow::style, rows, helper);
+	int Contribution(WidthHelper& helper, aegisub::presentation::SubtitleGridRow const& row) const override {
+		return helper(row.style);
 	}
 };
 
-struct GridColumnEffect final : GridColumn {
+struct GridColumnEffect final : GridColumnMetadata {
 	COLUMN_HEADER(_("Effect"))
 	COLUMN_DESCRIPTION(_("Effect"))
 	COLUMN_PROJECTION_ID(aegisub::presentation::SubtitleGridColumnIdEffect)
@@ -262,15 +304,15 @@ struct GridColumnEffect final : GridColumn {
 	bool RefreshOnTextChange() const override { return true; }
 
 	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *) const override {
-		return to_wx(aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()));
+		return FromUtf8(TimedPaint(PaintStage::Label, [&] { return aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()); }));
 	}
 
-	int WidthFromRows(const agi::Context *, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows) const override {
-		return max_width(&aegisub::presentation::SubtitleGridRow::effect, rows, helper);
+	int Contribution(WidthHelper& helper, aegisub::presentation::SubtitleGridRow const& row) const override {
+		return helper(row.effect);
 	}
 };
 
-struct GridColumnActor final : GridColumn {
+struct GridColumnActor final : GridColumnMetadata {
 	COLUMN_HEADER(_("Actor"))
 	COLUMN_DESCRIPTION(_("Actor"))
 	COLUMN_PROJECTION_ID(aegisub::presentation::SubtitleGridColumnIdActor)
@@ -278,36 +320,27 @@ struct GridColumnActor final : GridColumn {
 	bool RefreshOnTextChange() const override { return true; }
 
 	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *) const override {
-		return to_wx(aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()));
+		return FromUtf8(TimedPaint(PaintStage::Label, [&] { return aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()); }));
 	}
 
-	int WidthFromRows(const agi::Context *, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows) const override {
-		return max_width(&aegisub::presentation::SubtitleGridRow::actor, rows, helper);
+	int Contribution(WidthHelper& helper, aegisub::presentation::SubtitleGridRow const& row) const override {
+		return helper(row.actor);
 	}
 };
 
-struct GridColumnMargin : GridColumn {
+struct GridColumnMargin : GridColumnMetadata {
 	int index;
 	GridColumnMargin(int index) : index(index) { }
 
 	bool Centered() const override { return true; }
 
 	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *) const override {
-		return to_wx(aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()));
+		return FromUtf8(TimedPaint(PaintStage::Numeric, [&] { return aegisub::presentation::FormatSubtitleGridCell(row, ProjectionColumnId()); }));
 	}
 
-	int WidthFromRows(const agi::Context *, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const& rows) const override {
-		// Format hides 0 (style default). Non-zero values — including negatives —
-		// must reserve width from the actual display string, not only positive max.
-		int w = 0;
-		for (auto const& row : rows.rows) {
-			if (row.margins[index] == 0)
-				continue;
-			int width = helper(std::to_wstring(row.margins[index]));
-			if (width > w)
-				w = width;
-		}
-		return w;
+	int Contribution(WidthHelper& helper, aegisub::presentation::SubtitleGridRow const& row) const override {
+		// Zero uses the style default. The minus sign on a negative margin is visible.
+		return row.margins[index] != 0 ? helper(std::to_wstring(row.margins[index])) : 0;
 	}
 };
 
@@ -366,34 +399,39 @@ public:
 		return options;
 	}
 
-	int WidthFromRows(const agi::Context *, WidthHelper &helper, aegisub::presentation::SubtitleGridWindow const&) const override {
+	int WidthFromRows(const agi::Context *, WidthHelper& helper, aegisub::presentation::SubtitleGridWindow const&) override {
 		return helper(show_decimal_cps->GetBool() ? wxS("100.0") : wxS("999"));
 	}
 
 	void Paint(GridColumnPainter &painter, int x, int y, aegisub::presentation::SubtitleGridRow const& row, const agi::Context *c) const override {
 		auto const options = DisplayOptions(c);
-		double cps = aegisub::presentation::CalculateSubtitleGridCps(row, options);
+		double cps = TimedPaint(PaintStage::Cps, [&] { return aegisub::presentation::CalculateSubtitleGridCps(row, options); });
+		if (cps < 0) {
+			PaintTrace::RejectCps();
+		}
 		PaintCps(painter, x, y, cps);
 	}
 
 	void PaintCps(GridColumnPainter &painter, int x, int y, double cps) const {
 		if (cps < 0 || cps > 100) return;
 
-		wxString str = to_wx(aegisub::presentation::FormatSubtitleGridCps(cps, show_decimal_cps->GetBool()));
+		wxString str = FromUtf8(TimedPaint(PaintStage::Numeric, [&] {
+			return aegisub::presentation::FormatSubtitleGridCps(cps, show_decimal_cps->GetBool());
+		}));
 		int ext_w = 0, ext_h = 0;
-		painter.MeasureText(std::wstring(str.wx_str()), ext_w, ext_h);
+		painter.MeasureText(Wide(str), ext_w, ext_h);
 		auto tc = painter.CurrentTextColor();
 
 		auto const colors = aegisub::presentation::ResolveSubtitleGridCpsColors(
 			cps, cps_warn->GetInt(), cps_error->GetInt(), bg_color->GetColor(),
 			painter.CurrentRowBackground(), tc);
 		if (colors.highlighted) {
-			painter.FillRectangle(x, y + 1, width, ext_h + 3, colors.background);
+			TimedPaint(PaintStage::Background, [&] { painter.FillRectangle(x, y + 1, width, ext_h + 3, colors.background); });
 			painter.SetTextColor(colors.text);
 		}
 
 		x += (width + 2 - ext_w) / 2;
-		painter.DrawText(std::wstring(str.wx_str()), x, y + 2);
+		painter.DrawText(Wide(str), x, y + 2);
 		painter.SetTextColor(tc);
 	}
 };
@@ -422,9 +460,13 @@ public:
 	char const *ProjectionWidthColumnId() const override { return nullptr; }
 
 	wxString Value(aegisub::presentation::SubtitleGridRow const& row, const agi::Context *) const override {
-		auto str = to_wx(aegisub::presentation::FormatSubtitleGridText(row.text, OverrideMode(), replace_char));
-		if (str.size() > 512)
+		auto str = FromUtf8(TimedPaint(PaintStage::Format, [&] {
+			return aegisub::presentation::FormatSubtitleGridText(row.text, OverrideMode(), replace_char);
+		}));
+		if (str.size() > 512) {
+			PaintTrace::Timer timer(PaintStage::Truncate);
 			str = str.Left(512) + wxS("...");
+		}
 		return str;
 	}
 
@@ -437,7 +479,7 @@ public:
 		return aegisub::presentation::SubtitleGridOverrideMode::Hide;
 	}
 
-	int WidthFromRows(const agi::Context *, WidthHelper &, aegisub::presentation::SubtitleGridWindow const&) const override {
+	int WidthFromRows(const agi::Context *, WidthHelper&, aegisub::presentation::SubtitleGridWindow const&) override {
 		return 5000;
 	}
 };

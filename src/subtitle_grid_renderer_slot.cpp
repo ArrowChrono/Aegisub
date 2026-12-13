@@ -3,6 +3,7 @@
 #include "grid_column_painter.h"
 #include "options.h"
 #include "perf_trace.h"
+#include "perf_trace_log.h"
 #include "skia_grid_renderer.h"
 #include "skia_runtime/skia_runtime_feature.h"
 
@@ -148,8 +149,13 @@ bool SubtitleGridRendererSlot::Paint(
 		state_.MarkPresented();
 		if (perf_trace::IsCategoryEnabled(perf_trace::Category::Log)) {
 			auto const trace = skia_->Stats().last_frame;
-			LOG_I("subtitle/grid/skia_frame")
+			auto const& before = trace.text_before;
+			auto const *antialias = trace.text_cache.clear_type_active ? "cleartype" : "grayscale";
+			perf_trace::FrameLog("subtitle/grid/skia_frame").stream()
 				<< "plan_ms=" << trace.plan_ms
+				<< " before_hits=" << before.layout_hits
+				<< " before_misses=" << before.layout_misses
+				<< " before_evictions=" << before.layout_evictions
 				<< " paint_ms=" << trace.paint_ms
 				<< " text_layout_ms=" << trace.text_layout_ms
 				<< " text_raster_ms=" << trace.text_raster_ms
@@ -165,9 +171,7 @@ bool SubtitleGridRendererSlot::Paint(
 				<< " layout_evictions=" << trace.text_cache.layout_evictions
 				<< " layout_entries=" << trace.text_cache.layout_entries
 				<< " layout_bytes=" << trace.text_cache.layout_bytes
-				<< " text_antialias=" << (trace.text_cache.raster_policy_known
-					? (trace.text_cache.clear_type_active ? "cleartype" : "grayscale")
-					: "unknown");
+				<< " text_antialias=" << (trace.text_cache.raster_policy_known ? antialias : "unknown");
 		}
 		return true;
 	}

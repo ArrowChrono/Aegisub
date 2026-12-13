@@ -13,6 +13,7 @@
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 #include "perf_trace.h"
+#include "perf_trace_log.h"
 
 #include "async_video_trace.h"
 #include "options.h"
@@ -42,6 +43,7 @@
 #include <mutex>
 #include <sstream>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -1098,6 +1100,22 @@ void TraceLogEmitter::log(agi::log::SinkMessage const& sm) {
 }
 
 } // namespace
+
+FrameLog::FrameLog(char const *section, std::source_location source)
+	: timestamp(NowNs()), section(section), source(source) {
+	message.imbue(std::locale::classic());
+}
+
+FrameLog::~FrameLog() {
+	agi::log::SinkMessage entry{};
+	entry.message = std::move(message).str();
+	entry.time = timestamp;
+	entry.section = section;
+	entry.func = source.function_name();
+	entry.severity = agi::log::Info;
+	entry.line = static_cast<int>(source.line());
+	TraceLogEntry(entry);
+}
 
 bool IsEnabled() {
 	return trace_active.load(std::memory_order_relaxed);

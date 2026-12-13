@@ -373,6 +373,37 @@ TEST(presentation_contract, builds_single_row_diff_for_timing_commit) {
 	EXPECT_TRUE(diff.upserted_rows[0].state.active);
 }
 
+TEST(presentation_contract, metadata_projects_only_a_known_single_row_and_requested_fields) {
+	AssDialogue line;
+	line.Row = 9;
+	line.Comment = true;
+	line.Actor = "WWW";
+	line.Margin = {-27, 0, 2};
+	line.Text = "not needed for width";
+	std::vector<std::string> const columns{SubtitleGridColumnIdActor, SubtitleGridColumnIdMarginLeft};
+	auto const diff = BuildSubtitleGridDiffFromCommit(AssFile::COMMIT_DIAG_META, 1, 2, &line, {}, columns);
+	EXPECT_EQ(SubtitleGridDiffKind::RowsChanged, diff.kind);
+	EXPECT_FALSE(diff.requires_full_refresh);
+	ASSERT_EQ(1U, diff.upserted_rows.size());
+	auto const& row = diff.upserted_rows.front();
+	EXPECT_EQ(line.Id, row.line_id);
+	EXPECT_EQ(9, row.row_index);
+	EXPECT_TRUE(row.comment);
+	EXPECT_EQ("WWW", row.actor);
+	EXPECT_EQ(-27, row.margins[0]);
+	EXPECT_TRUE(row.text.empty());
+	EXPECT_TRUE(row.style.empty());
+
+	auto const hidden = BuildSubtitleGridDiffFromCommit(AssFile::COMMIT_DIAG_META, 2, 3, &line);
+	EXPECT_FALSE(hidden.requires_full_refresh);
+	EXPECT_TRUE(hidden.upserted_rows.empty());
+	for (int additional : {AssFile::COMMIT_DIAG_TIME, AssFile::COMMIT_DIAG_TEXT, AssFile::COMMIT_ORDER, AssFile::COMMIT_DIAG_ADDREM}) {
+		auto const mixed = BuildSubtitleGridDiffFromCommit(AssFile::COMMIT_DIAG_META | additional, 2, 3, &line, {}, columns);
+		EXPECT_TRUE(mixed.requires_full_refresh);
+		EXPECT_TRUE(mixed.upserted_rows.empty());
+	}
+}
+
 TEST(presentation_contract, timing_and_metadata_diffs_preserve_existing_full_refresh_semantics) {
 	auto timing_diff = BuildSubtitleGridDiffFromCommit(
 		AssFile::COMMIT_DIAG_TIME,

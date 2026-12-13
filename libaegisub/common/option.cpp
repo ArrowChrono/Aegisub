@@ -314,9 +314,11 @@ void Options::Flush() const {
 				put_option(obj_out, ov->GetName(), ov->GetDouble());
 				break;
 
-			case OptionType::Color:
-				put_option(obj_out, ov->GetName(), ov->GetColor().GetRgbFormatted());
+			case OptionType::Color: {
+				auto const& color = ov->GetColor();
+				put_option(obj_out, ov->GetName(), color.a == 0 ? color.GetRgbFormatted() : color.GetAssStyleFormatted());
 				break;
+			}
 
 			case OptionType::Bool:
 				put_option(obj_out, ov->GetName(), ov->GetBool());

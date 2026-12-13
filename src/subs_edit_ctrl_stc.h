@@ -53,13 +53,14 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 
 #ifdef __WXMSW__
 	struct PendingPaintTiming {
-		bool pending = false;
 		std::uint64_t update_id = 0;
+		std::uint64_t updates = 0;
+		bool from_change = false;
 		std::int64_t requested_ns = 0;
 	};
 
 	PendingPaintTiming pending_paint_timing;
-	std::uint64_t next_paint_timing_id = 0;
+	void TracePaintRequest(bool from_change);
 
 	WXLRESULT MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) override;
 #endif
@@ -205,6 +206,9 @@ public:
 	~SubsStyledTextEditCtrl();
 
 	void SetTextTo(std::string const& text);
+#ifdef __WXMSW__
+	void TraceCommittedChange() { TracePaintRequest(true); }
+#endif
 	size_t MaxLineLength(std::string const& text, int ignore_mask);
 	void RefreshTemplateMode();
 	void SetCodeMode(bool enabled);

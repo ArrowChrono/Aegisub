@@ -71,6 +71,13 @@ failure; `--keep-profile` or an explicit `--profile-dir` retains it for local
 diagnostics. `startup.log`, `ready.json`, `result.json`, UI trees, screenshots,
 and driver logs belong under the artifacts directory.
 
+The Windows [subtitle grid probe](subtitle-grid-editor-performance.md#reproduce-a-comparison-on-windows)
+uses this host on an inactive desktop. It verifies the physical window size
+and settled paints before sending input. For per-stage grid timings, set
+`AEGISUB_TRACE_GRID_PAINT=1` before launching the host with the `log` category.
+The [G6 procedure](subtitle-grid-editor-performance.md#reproduction-and-evidence)
+separates first paints, warm-up and timed inputs.
+
 The Windows driver in `tests/gui-automation/skia-audio-uia.cs` is intentionally a separate
 black-box adapter. Its reusable protocol, UIA discovery, fatal-dialog, and PNG
 helpers live in `tests/gui-automation/driver`; the Skia entry retains only

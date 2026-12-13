@@ -1,0 +1,38 @@
+--- a/src/propgrid/advprops.cpp
++++ b/src/propgrid/advprops.cpp
+@@ -1378,14 +1378,26 @@
+             if ( wxPaintDC *paintdc = wxDynamicCast(&dc, wxPaintDC) )
+             {
++#ifdef __WXMSW__
++                gdc = new wxGCDC(wxGraphicsContext::Create(*paintdc));
++#else
+                 gdc = new wxGCDC(*paintdc);
++#endif
+             }
+             else if ( wxMemoryDC *memdc = wxDynamicCast(&dc, wxMemoryDC) )
+             {
++#ifdef __WXMSW__
++                gdc = new wxGCDC(wxGraphicsContext::Create(*memdc));
++#else
+                 gdc = new wxGCDC(*memdc);
++#endif
+             }
+ #if wxUSE_METAFILE && defined(wxMETAFILE_IS_ENH)
+             else if ( wxMetafileDC *metadc = wxDynamicCast(&dc, wxMetafileDC) )
+             {
++#ifdef __WXMSW__
++                gdc = new wxGCDC(wxGraphicsContext::Create(*metadc));
++#else
+                 gdc = new wxGCDC(*metadc);
++#endif
+             }
+ #endif
+@@ -1398,4 +1410,8 @@
+         if ( gdc )
+         {
++#ifdef __WXMSW__
++            // Keep the outline supplied by wxGCDCImpl::Init without resolving a font.
++            gdc->SetPen(*wxBLACK_PEN);
++#endif
+             gdc->SetBrush(col);
+             gdc->DrawRectangle(rect);
