@@ -7,6 +7,7 @@
 #:project driver/Aegisub.GuiAutomation.Driver.csproj
 
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -195,7 +196,16 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             var message = entry.GetProperty("payload").GetProperty("message").GetString()!;
             var fields = message.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
             if (name == "subtitle/grid/skia_frame") presentedPixels.Add(int.Parse(fields["dirty_pixels"]));
-            else frames.Add(fields);
+            else
+            {
+                var start = long.Parse(fields["start_ns"], CultureInfo.InvariantCulture);
+                var end = long.Parse(fields["end_ns"], CultureInfo.InvariantCulture);
+                var elapsed = decimal.Parse(fields["total_ms"], CultureInfo.InvariantCulture);
+                Require(start <= end && end <= entry.GetProperty("t_monotonic_ns").GetInt64()
+                    && elapsed * 1_000_000m == end - start,
+                    "Host duration matches the paint interval before log formatting");
+                frames.Add(fields);
+            }
         }
         Require(presentedPixels.Count > 0 && !presentedPixels.Contains(100), "Skia did not present the partial raster update");
         var deferred = frames.FindIndex(f => f["backend"] == "deferred");

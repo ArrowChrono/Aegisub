@@ -87,14 +87,97 @@ class MetadataFrames(unittest.TestCase):
 
 
 class GridFrames(unittest.TestCase):
+    def write_trace(self, events):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        directory = Path(tmp.name)
+        session = directory / 'profile/user/perf-sessions/run'
+        session.mkdir(parents=True)
+        (session / 'trace.ndjson').write_text('\n'.join(map(json.dumps, events)), encoding='utf-8')
+        return directory
+
     def read_frames(self, messages):
         events = [dict(name=name, t_monotonic_ns=i * MS, payload=dict(message=message))
                   for i, (name, message) in enumerate(messages, 10)]
-        with TemporaryDirectory() as tmp:
-            session = Path(tmp) / 'profile/user/perf-sessions/run'
-            session.mkdir(parents=True)
-            (session / 'trace.ndjson').write_text('\n'.join(map(json.dumps, events)), encoding='utf-8')
-            return [e for e in probe.read_trace(Path(tmp)) if e['name'] == probe.HOST]
+        return [e for e in probe.read_trace(self.write_trace(events)) if e['name'] == probe.HOST]
+
+    def test_completion_owns_input_and_full_repaint_windows(self):
+        def host(backend, start, end, logged):
+            message = f'backend={backend} start_ns={start * MS} end_ns={end * MS} total_ms={end - start}'
+            return dict(name=probe.HOST, t_monotonic_ns=logged * MS, payload=dict(message=message))
+
+        directory = self.write_trace([
+            host('wx', 6, 8, 11),       # Pre-input, logged after warm-up and dispatch.
+            host('skia', 9, 10, 12),    # Already painting at dispatch.
+            host('wx', 10, 16, 22),     # Input paint logged during the reference window.
+            host('skia', 18, 20, 24),   # Ends on the exclusive boundary, crosses reference start.
+            host('wx', 21, 28, 32),     # Reference paint logged after its window.
+            host('skia', 29, 30, 34)])
+        result = dict(scenario='Bands', status='passed', steps=1, backend_requested='wx', warmup_start_ns=9 * MS,
+                      checkout='test', executable='probe', executable_version='1', executable_sha256='test',
+                      trace_categories='log', dpi=96, window={}, grid={}, dictionary_requested='absent',
+                      text_case='Short', fixture_sha256='test', row_count=1, interval_ms=20)
+        surface = dict(label='full', full_start_ns=20 * MS, full_end_ns=30 * MS, different_pixels=0)
+        step = dict(step=1, action='full', start_ns=10 * MS, end_ns=20 * MS, surface=surface)
+        (directory / 'result.json').write_text(json.dumps(result), encoding='utf-8')
+        (directory / 'steps.json').write_text(json.dumps([step]), encoding='utf-8')
+        run = probe.summarize(directory, include_samples=True)
+        self.assertEqual([], run['validation_errors'])
+        self.assertEqual([(8 * MS, False)], [(f['complete_ns'], f['warmup']) for f in run['pre_input_frames']])
+        sample, = run['samples']
+        self.assertEqual([16 * MS], [f['complete_ns'] for f in sample['frames']])
+        self.assertEqual(6, sample['metrics']['input_to_grid_ms'])
+        self.assertEqual([7], [f['host_ms'] for f in sample['reference']])
+        self.assertTrue(sample['reference_backend_match'])
+
+    def test_exact_host_times_control_sync_and_editor_wait(self):
+        attempts = self.read_frames([
+            (probe.HOST, 'backend=wx start_ns=7000000 end_ns=8000000 total_ms=1'),
+            (probe.HOST, 'backend=wx start_ns=8250000 end_ns=9250000 total_ms=1')])
+        step = dict(start_ns=5 * MS, end_ns=20 * MS, action='char')
+        events = [phase('subs_edit_box.change', 8, 2), *attempts, paint(10, 11, 7)]
+        sample = probe.pair(step, events, [], 'wx')
+        self.assertEqual(1, sample['grid_frames'])
+        self.assertEqual('editor', sample['last_control'])
+        metrics = sample['metrics']
+        self.assertEqual((4.25, 6), (metrics['input_to_grid_ms'], metrics['input_to_both_ms']))
+        self.assertEqual((1, 1), (metrics['wait_grid_ms'], metrics['wait_other_ms']))
+        self.assertEqual((0.25, 0.75), (metrics['wait_before_grid_ms'], metrics['wait_after_grid_ms']))
+
+    def test_deferred_paint_at_sync_cutoff_uses_unrounded_wait_time(self):
+        deferred, = self.read_frames([
+            (probe.HOST, 'backend=deferred start_ns=7000000 end_ns=8456789 total_ms=1.45679')])
+        step = dict(start_ns=5 * MS, end_ns=20 * MS, action='char')
+        events = [phase('subs_edit_box.change', 7), deferred, paint(9, 10, 6)]
+        sample = probe.pair(step, events, [], 'skia')
+        self.assertEqual(8456789, sample['deferred_attempts'][0]['complete_ns'])
+        self.assertNotIn('input_to_both_ms', sample['metrics'])
+        self.assertEqual(1.456789, sample['metrics']['wait_grid_ms'])
+        self.assertEqual(0, sample['metrics']['wait_before_grid_ms'])
+        self.assertEqual(0.543211, sample['metrics']['wait_after_grid_ms'])
+
+    def test_invalid_legacy_durations_cannot_reverse_the_estimated_interval(self):
+        for case, duration in [('negative', '-1'), ('infinite', 'inf'), ('undefined', 'nan')]:
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, 'host_frame'):
+                self.read_frames([(probe.HOST, f'backend=wx total_ms={duration}')])
+
+    def test_skia_pairing_excludes_records_outside_the_actual_paint(self):
+        host, = self.read_frames([
+            (probe.SKIA, 'dirty_pixels=10 dirty_rectangles=1'),
+            (probe.SKIA, 'dirty_pixels=20 dirty_rectangles=1'),
+            (probe.SKIA, 'dirty_pixels=30 dirty_rectangles=1'),
+            (probe.HOST, 'backend=skia start_ns=11000000 end_ns=11500000 total_ms=0.5')])
+        self.assertEqual(20, host['frame'].get('skia_pixels'))
+        self.assertEqual(0.5, host['frame']['skia_to_host_ms'])
+
+    def test_partial_or_invalid_host_times_are_rejected(self):
+        for case, bounds in [('start_only', 'start_ns=9000000'), ('end_only', 'end_ns=10000000'),
+                             ('reversed', 'start_ns=9500000 end_ns=8500000'),
+                             ('after_log', 'start_ns=9500000 end_ns=10500000'),
+                             ('negative', 'start_ns=-1 end_ns=999999'),
+                             ('invalid', 'start_ns=unknown end_ns=9000000')]:
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, 'host_frame'):
+                self.read_frames([(probe.HOST, f'backend=deferred {bounds} total_ms=1')])
 
     def test_paint_deltas_exclude_width_queries_and_keep_first_cold_frame(self):
         host = (probe.HOST, 'backend=skia total_ms=2 format_ms=0.25 format_calls=3 layout_lookup_ms=0.1 layout_lookup_calls=5')

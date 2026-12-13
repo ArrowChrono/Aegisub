@@ -11,7 +11,7 @@ import argparse
 from bisect import bisect_left
 from collections import Counter, defaultdict
 import json
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
 import sys
 
@@ -50,7 +50,50 @@ def fields(event):
     return dict(pair.split('=', 1) for pair in event['payload']['message'].split() if '=' in pair)
 
 
+def parse_event(line):
+    event = json.loads(line)
+    if event['name'] != HOST:
+        return event
+
+    data = fields(event)
+    duration = float(data['total_ms'])
+    if not isfinite(duration) or duration < 0:
+        raise ValueError(f'{HOST}: invalid total_ms={duration}')
+    frame = {'backend': data['backend']}
+    if 'start_ns' in data or 'end_ns' in data:
+        try:
+            start, end = int(data['start_ns']), int(data['end_ns'])
+        except (KeyError, ValueError) as error:
+            raise ValueError(f'{HOST}: expected integer start_ns and end_ns together') from error
+        logged = event['t_monotonic_ns']
+        if not 0 <= start <= end <= logged:
+            raise ValueError(f'{HOST}: invalid timing order start_ns={start} end_ns={end} logged_ns={logged}')
+        # Use the same interval for latency and wait accounting, before total_ms rounding.
+        frame.update(start_ns=start, end_ns=end, host_ms=(end - start) / 1e6)
+    else:
+        frame['host_ms'] = duration
+    for name in ('active_row', 'line_height', 'y_pos', 'text_rows', 'projected_rows', 'pixels',
+                 'wx_measures', *PAINT_COUNTS):
+        if name in data:
+            frame[name] = int(data[name])
+    for name in PAINT_TIMINGS:
+        if name in data:
+            frame[name] = float(data[name])
+    if 'rects' in data:
+        frame['rects'] = data['rects']
+    event['frame'] = frame
+    return event
+
+
+def event_time_ns(event):
+    if event['name'] == HOST:
+        return event['frame'].get('end_ns', event['t_monotonic_ns'])
+    return event['t_monotonic_ns']
+
+
 def grid_start_ns(event):
+    if 'start_ns' in event['frame']:
+        return event['frame']['start_ns']
     return event['t_monotonic_ns'] - round(event['frame']['host_ms'] * 1e6)
 
 
@@ -59,7 +102,8 @@ def read_trace(directory):
     if len(paths) != 1:
         raise ValueError(f'{directory}: expected one performance trace, found {len(paths)}')
     with paths[0].open(encoding='utf-8-sig') as log:
-        events = sorted((json.loads(line) for line in log), key=lambda e: e['t_monotonic_ns'])
+        # Formatting the host log can take it past another event or window boundary.
+        events = sorted((parse_event(line) for line in log), key=event_time_ns)
     # Legacy traces only have cumulative counters. A missing or ambiguous
     # renderer breaks that chain. New traces bracket the paint itself so a
     # width pass between frames cannot contribute queries, even on first use.
@@ -80,24 +124,13 @@ def read_trace(directory):
             previous = current
             pending_skia.append((e['t_monotonic_ns'], skia, deltas))
         elif e['name'] == HOST:
-            data = fields(e)
-            frame = {'backend': data['backend'], 'host_ms': float(data['total_ms'])}
-            for name in ('active_row', 'line_height', 'y_pos', 'text_rows', 'projected_rows', 'pixels',
-                         'wx_measures', *PAINT_COUNTS):
-                if name in data:
-                    frame[name] = int(data[name])
-            for name in PAINT_TIMINGS:
-                if name in data:
-                    frame[name] = float(data[name])
-            if 'rects' in data:
-                frame['rects'] = data['rects']
-            e['frame'] = frame
-            start = grid_start_ns(e)
-            nested = [record for record in pending_skia if record[0] >= start]
+            frame = e['frame']
+            start, end = grid_start_ns(e), event_time_ns(e)
+            nested = [record for record in pending_skia if start <= record[0] <= end]
             pending_skia.clear()
             if frame['backend'] == 'skia' and len(nested) == 1:
                 skia_end, skia, deltas = nested[0]
-                frame['skia_to_host_ms'] = (e['t_monotonic_ns'] - skia_end) / 1e6
+                frame['skia_to_host_ms'] = (end - skia_end) / 1e6
                 frame.update(skia_pixels=int(skia['dirty_pixels']), skia_rectangles=int(skia['dirty_rectangles']))
                 frame.update(deltas)
                 frame['layout_queries'] = (frame['layout_hits'] + frame['layout_misses']
@@ -111,7 +144,7 @@ def read_trace(directory):
                 if frame['backend'] == 'wx':
                     frame['layout_queries'] = frame.get('wx_measures')
             # Never subtract inclusive paint_ms or the old geometry residual.
-            if any(k in data for k in PAINT_TIMINGS) and (frame['backend'] == 'wx' or 'skia_pixels' in frame):
+            if any(k in frame for k in PAINT_TIMINGS) and (frame['backend'] == 'wx' or 'skia_pixels' in frame):
                 leaves = (*PAINT_TIMINGS, 'text_layout_ms', 'text_raster_ms', 'copy_ms', 'present_ms')
                 frame['unattributed_ms'] = frame['host_ms'] - sum(frame[k] for k in leaves if k in frame)
     return events
@@ -203,9 +236,9 @@ def pair(step, events, reference, requested, timed=False):
     sample = dict(step, group=group, inputs=inputs, grid_frames=len(grids),
                   editor_frames=len(editors), column_widths=len(phases.get('subtitle_grid.column_widths', [])),
                   fallback_frames=sum(e['frame']['backend'] != requested for e in grids))
-    sample['frames'] = [dict(e['frame'], complete_ns=e['t_monotonic_ns']) for e in grids]
+    sample['frames'] = [dict(e['frame'], complete_ns=event_time_ns(e)) for e in grids]
     for outcome in UNPRESENTED:
-        records = [dict(e['frame'], complete_ns=e['t_monotonic_ns']) for e in attempts
+        records = [dict(e['frame'], complete_ns=event_time_ns(e)) for e in attempts
                    if e['frame']['backend'] == outcome]
         if records:
             sample[outcome + '_attempts'] = records
@@ -250,7 +283,8 @@ def pair(step, events, reference, requested, timed=False):
     if action == 'time-drag':
         metrics['message_roundtrip_ms'] = (step['return_ns'] - start) / 1e6
     if grids:
-        metrics['input_to_grid_ms'] = (grids[0]['t_monotonic_ns'] - start) / 1e6
+        grid_end = event_time_ns(grids[0])
+        metrics['input_to_grid_ms'] = (grid_end - start) / 1e6
     if editors:
         first_editor = editors[0]
         sample['editor_paints'] = editors
@@ -267,14 +301,14 @@ def pair(step, events, reference, requested, timed=False):
             last_sync = max(e['t_monotonic_ns'] for e in sync if e['t_monotonic_ns'] <= begin)
             metrics['sync_to_paint_ms'] = (begin - last_sync) / 1e6
             metrics['paint_queue_wait_ms'] = (begin - int(natural['requested_ns'])) / 1e6
-            wait_grids = [e for e in attempts if last_sync <= grid_start_ns(e) and e['t_monotonic_ns'] <= begin]
+            wait_grids = [e for e in attempts if last_sync <= grid_start_ns(e) and event_time_ns(e) <= begin]
             metrics['wait_grid_ms'] = sum(e['frame']['host_ms'] for e in wait_grids)
             metrics['wait_other_ms'] = metrics['sync_to_paint_ms'] - metrics['wait_grid_ms']
             # With multiple paints there may also be gaps between them.
             if len(wait_grids) == 1:
                 grid = wait_grids[0]
                 metrics['wait_before_grid_ms'] = (grid_start_ns(grid) - last_sync) / 1e6
-                metrics['wait_after_grid_ms'] = (begin - grid['t_monotonic_ns']) / 1e6
+                metrics['wait_after_grid_ms'] = (begin - event_time_ns(grid)) / 1e6
             sample['during_wait'] = [dict(end_ns=e['t_monotonic_ns'], phase=e['payload']['phase'],
                                           duration_ms=e['payload']['duration_ms'])
                                      for e in events if e['name'] == 'video_ui_duration'
@@ -288,7 +322,6 @@ def pair(step, events, reference, requested, timed=False):
             # STYLENEEDED encloses analysis and writes. Subtract only its outer duration.
             metrics['paint_outside_style_ms'] = metrics['editor_paint_ms'] - metrics.get('paint_needed_ms', 0)
         if grids:
-            grid_end = grids[0]['t_monotonic_ns']
             sample['last_control'] = 'editor' if end > grid_end else 'grid' if grid_end > end else 'tie'
             metrics['input_to_both_ms'] = (max(grid_end, end) - start) / 1e6
     if phases.get('grid_select.editbox'):
@@ -389,11 +422,12 @@ def summarize(directory, include_samples):
     if not result.get('scenario') or not steps or len(steps) != result['steps']:
         raise ValueError(f'{directory}: missing or incomplete grid scenario; inspect result.json')
     events = read_trace(directory)
-    times = [e['t_monotonic_ns'] for e in events]
+    times = [event_time_ns(e) for e in events]
     timed = any('start_ns' in fields(e) for e in events if e['name'] == STC)
 
     def window(start, end):
-        return events[bisect_left(times, start):bisect_left(times, end)]
+        return [e for e in events[bisect_left(times, start):bisect_left(times, end)]
+                if e['name'] != HOST or grid_start_ns(e) >= start]
 
     samples = []
     groups = defaultdict(list)
@@ -467,8 +501,8 @@ def summarize(directory, include_samples):
     if include_samples:
         run['samples'] = samples
         warmup = result.get('warmup_start_ns')
-        run['pre_input_frames'] = [dict(e['frame'], complete_ns=e['t_monotonic_ns'],
-                                        warmup=e['t_monotonic_ns'] >= warmup if warmup else None)
+        run['pre_input_frames'] = [dict(e['frame'], complete_ns=event_time_ns(e),
+                                        warmup=event_time_ns(e) >= warmup if warmup else None)
                                    for e in window(0, steps[0]['start_ns']) if e['name'] == HOST]
         run['width_passes'] = [dict(fields(e), complete_ns=e['t_monotonic_ns']) for e in events
                                if e['name'] == 'subtitle/grid/widths']

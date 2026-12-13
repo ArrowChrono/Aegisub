@@ -586,12 +586,11 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		return;
 	}
 	auto const grid_paint_started = InputTimingClock::now();
-	auto log_click_paint_timing = [this, paint_started = grid_paint_started] {
+	auto log_click_paint_timing = [this, paint_started = grid_paint_started](InputTimingClock::time_point paint_finished) {
 		auto const click_timing = pending_click_paint_timing;
 		if (!click_timing.pending)
 			return;
 		pending_click_paint_timing.pending = false;
-		auto const paint_finished = InputTimingClock::now();
 		auto const paint_queue_wait_ms =
 			DurationMs(click_timing.handler_finished, paint_started);
 		auto const paint_ms = DurationMs(paint_started, paint_finished);
@@ -791,10 +790,19 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 			OPT_GET("Colour/Subtitle Grid/Active Border")->GetColor());
 	}
 	};
-	auto log_host_frame = [&](char const *backend) {
-		if (!perf_trace::IsCategoryEnabled(perf_trace::Category::Log))
+	auto log_host_frame = [&](char const *backend, bool presented) {
+		bool const tracing = perf_trace::IsCategoryEnabled(perf_trace::Category::Log);
+		if (!tracing && !pending_click_paint_timing.pending)
 			return;
-		auto const elapsed = DurationMs(grid_paint_started);
+		// Submission includes DC destruction. Formatting rectangles and logging do not.
+		auto const finished = InputTimingClock::now();
+		if (presented)
+			log_click_paint_timing(finished);
+		if (!tracing)
+			return;
+		using std::chrono::nanoseconds;
+		auto const start_ns = std::chrono::duration_cast<nanoseconds>(grid_paint_started.time_since_epoch()).count();
+		auto const end_ns = std::chrono::duration_cast<nanoseconds>(finished.time_since_epoch()).count();
 		std::string rects;
 		int64_t pixels = 0;
 		for (auto const& update : updates) {
@@ -806,7 +814,8 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 			pixels += static_cast<int64_t>(rect.width) * rect.height;
 		}
 		perf_trace::FrameLog("subtitle/grid/host_frame").stream()
-			<< "backend=" << backend << " total_ms=" << elapsed
+			<< "backend=" << backend << " start_ns=" << start_ns << " end_ns=" << end_ns
+			<< " total_ms=" << std::fixed << (end_ns - start_ns) / 1e6 << std::defaultfloat
 			<< " y_pos=" << yPos << " active_row=" << active_row << " line_height=" << lineHeight
 			<< " projected_rows=" << projected_rows << " text_rows=" << text_rows
 			<< " wx_measures=" << wx_measures << " pixels=" << pixels << " rects=" << rects << details;
@@ -827,14 +836,13 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		}
 		switch (result) {
 			case PaintResult::Presented:
-				log_host_frame("skia");
-				log_click_paint_timing();
+				log_host_frame("skia", true);
 				break;
 			case PaintResult::Deferred:
-				log_host_frame("deferred");
+				log_host_frame("deferred", false);
 				break;
 			case PaintResult::Failed:
-				log_host_frame("failed");
+				log_host_frame("failed", false);
 				// A partial exposure before the queued redraw already needs wx metrics.
 				UpdateStyle();
 				break;
@@ -853,8 +861,7 @@ void BaseGrid::OnPaint(wxPaintEvent &) {
 		submit.emplace(PaintStage::WxSubmit);
 	}
 	submit->Stop();
-	log_host_frame("wx");
-	log_click_paint_timing();
+	log_host_frame("wx", true);
 }
 
 void BaseGrid::OnDPIChanged(wxDPIChangedEvent &event) {
