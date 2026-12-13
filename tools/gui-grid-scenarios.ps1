@@ -414,6 +414,8 @@ function Invoke-GridScenario {
     }
     if ($VerifyGridSurface -and !$result.first_divergence) {
         $result.different_pixels = ($stepResults.surface.different_pixels | Measure-Object -Sum).Sum
-        if ($result.different_pixels) { $result.verification_error = 'Grid surface differs from full repaint. See steps.json and the corresponding BMP files.' }
+        if ($result.different_pixels -and !$result.verification_error) {
+            $result.verification_error = 'Grid surface differs from full repaint. See steps.json and the corresponding BMP files.'
+        }
     }
 }

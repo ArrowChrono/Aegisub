@@ -324,7 +324,7 @@ public sealed class ResizeProbeDesktop : IDisposable {
         OnDesktop(() => colors = CaptureOnDesktop(path, window));
         return colors;
     }
-    void OnDesktop(Action action) {
+    void OnDesktop(Action action, int timeoutSeconds = 5) {
         Exception failure = null;
         var worker = new Thread(() => {
             try {
@@ -338,7 +338,8 @@ public sealed class ResizeProbeDesktop : IDisposable {
             } catch (Exception error) { failure = error; }
         }) { IsBackground = true };
         worker.Start();
-        if (!worker.Join(5000)) throw new TimeoutException("Private desktop operation exceeded five seconds");
+        if (!worker.Join(TimeSpan.FromSeconds(timeoutSeconds)))
+            throw new TimeoutException($"Private desktop operation exceeded {timeoutSeconds} seconds");
         if (failure != null) throw new InvalidOperationException(failure.Message, failure);
     }
     int CaptureOnDesktop(string path, IntPtr window) {
@@ -519,6 +520,9 @@ public sealed class ResizeProbeDesktop : IDisposable {
         WithPrivateKeyboard(grid, keys => keys[0x12] = keys[0xa4] = 0x80, () => Click(grid, x, y, 0));
     }
     void WithPrivateKeyboard(long window, Action<byte[]> prepare, Action input) {
+        // Leave time to restore and detach after two 5 s mouse sends or a
+        // 5 s paint wait with a final 2 s ping and a 1 s edit readback.
+        const int keyboardTimeoutSeconds = 12;
         OnDesktop(() => {
             uint target = GetWindowThreadProcessId(new IntPtr(window), out var owner);
             if (target == 0 || owner != Process.Id) throw new InvalidOperationException("Private window owner changed");
@@ -537,7 +541,7 @@ public sealed class ResizeProbeDesktop : IDisposable {
             } finally {
                 if (AttachThreadInput(current, target, 0) == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Private input detach failed");
             }
-        });
+        }, keyboardTimeoutSeconds);
     }
     public void MenuCommand(string command) {
         var bar = GetMenu(MainWindow);
