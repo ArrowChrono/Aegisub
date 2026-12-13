@@ -55,6 +55,7 @@
 /benchmarks
 /build-*
 /build/*.bat
+**/__pycache__/**
 /CMakeUserPresets.json
 
 .lvimrc
