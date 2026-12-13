@@ -326,7 +326,7 @@ sealed class AegisubSession : IDisposable
         Environment.GetEnvironmentVariable("AEGISUB_ENABLE_SKIA_AUDIO_DISPLAY"));
     private bool scenarioSucceeded;
     private bool cleanShutdown;
-    private string? scrollTraceKind;
+    private (string Kind, bool Skia)? scrollTrace;
     private double? dpiTransitionInitialScale;
     private double? dpiTransitionTargetScale;
     private int runtimeFallbackRequiredSkiaFrames;
@@ -614,11 +614,11 @@ sealed class AegisubSession : IDisposable
         if (!options.KeepOpen)
         {
             Close();
-            if (scrollTraceKind is not null)
+            if (scrollTrace is { } scroll)
             {
                 var profile = automationProfileDirectory
                     ?? throw new InvalidOperationException("Scroll profile directory was not initialized");
-                ValidateScrollTrace(Path.Combine(profile, "user", "perf-sessions"), scrollTraceKind, options.ScrollDelta);
+                ValidateScrollTrace(Path.Combine(profile, "user", "perf-sessions"), scroll.Kind, options.ScrollDelta, scroll.Skia);
             }
             if (cursorStateMatrixRan)
                 ValidateCursorStateMatrixTrace();
@@ -656,10 +656,14 @@ sealed class AegisubSession : IDisposable
         // Playback and the combined scenario can move the viewport independently of the wheel.
         if (!options.KeepOpen
             && options.Scenario is "audio-waveform-scroll" or "audio-spectrum-scroll"
-            && IsAudioTraceEnabled(Environment.GetEnvironmentVariable("AEGISUB_PERF_TRACE"))
-            && GetClassName(audioCanvas).Equals("wxGLCanvas", StringComparison.OrdinalIgnoreCase))
+            && IsAudioTraceEnabled(Environment.GetEnvironmentVariable("AEGISUB_PERF_TRACE")))
         {
-            scrollTraceKind = spectrum ? "spectrum" : "waveform";
+            var canvasClass = GetClassName(audioCanvas);
+            var skia = canvasClass.Equals("wxGLCanvas", StringComparison.OrdinalIgnoreCase);
+            if (!skia && !canvasClass.Equals("wxWindow", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Unexpected audio scroll canvas class '{canvasClass}'");
+            scrollTrace = (spectrum ? "spectrum" : "waveform", skia);
+
             // ForwardMouseWheelEvent consults the real pointer even for background messages.
             if (GetCursorPos(out var pointer))
                 Console.WriteLine($"uia.scroll.initial_pointer_target=0x{WindowFromPoint(pointer):X} canvas=0x{audioCanvas:X}");
@@ -682,7 +686,7 @@ sealed class AegisubSession : IDisposable
             }
         }
         Console.WriteLine($"uia.scroll.spectrum={spectrum} delta={options.ScrollDelta} interval_ms={options.ScrollIntervalMilliseconds}");
-        if (scrollTraceKind is not null)
+        if (scrollTrace is not null)
             Console.WriteLine($"uia.scroll.messages_sent={sent}");
     }
 
@@ -2246,7 +2250,7 @@ sealed class AegisubSession : IDisposable
             or "log" or "logs" or "ops" or "op" or "playback");
     }
 
-    private static void ValidateScrollTrace(string sessionRoot, string kind, int delta)
+    private static void ValidateScrollTrace(string sessionRoot, string kind, int delta, bool skia)
     {
         var traces = Directory.Exists(sessionRoot)
             ? Directory.EnumerateFiles(sessionRoot, "trace.ndjson", SearchOption.AllDirectories).ToArray()
@@ -2254,6 +2258,7 @@ sealed class AegisubSession : IDisposable
         if (traces.Length != 1)
             throw new InvalidDataException($"Audio scroll expected exactly one perf trace, found {traces.Length}");
 
+        var renderer = skia ? "skia" : "wx";
         var scrolls = 0;
         var matches = 0;
         var snapshots = 0;
@@ -2276,9 +2281,9 @@ sealed class AegisubSession : IDisposable
                     ++matches;
             }
             else if (name.ValueEquals("audio_display_snapshot")
-                && payload.GetProperty("renderer").ValueEquals("skia")
+                && payload.GetProperty("renderer").ValueEquals(renderer)
                 && payload.GetProperty("content_kind").ValueEquals(kind)
-                && payload.GetProperty("swapped").GetBoolean())
+                && (!skia || payload.GetProperty("swapped").GetBoolean()))
             {
                 ++snapshots;
                 // Ignore startup movement and allow a direction reversal to return to the original column.
@@ -2293,17 +2298,18 @@ sealed class AegisubSession : IDisposable
             }
         }
 
-        Console.WriteLine($"uia.scroll.events={scrolls} delta={delta} matches={matches} snapshots={snapshots} viewport_changes={changes}");
+        Console.WriteLine($"uia.scroll.events={scrolls} delta={delta} matches={matches} snapshots={snapshots} viewport_changes={changes} renderer={renderer} kind={kind}");
+        var view = $"{(skia ? "Skia" : "wx")} {kind}";
         if (snapshots == 0)
-            throw new InvalidDataException($"Audio scroll trace has no presented Skia {kind} snapshots");
+            throw new InvalidDataException($"Audio scroll trace has no presented {view} snapshots");
         if (scrolls == 0)
             throw new InvalidDataException($"Audio scroll trace has no audio_display.scroll events for the requested delta={delta}");
         if (matches == 0)
             throw new InvalidDataException($"None of the {scrolls} audio_display.scroll events matched delta={delta}");
         if (comparisons == 0)
-            throw new InvalidDataException($"Audio scroll trace has no comparable Skia {kind} snapshots across or after the scroll");
+            throw new InvalidDataException($"Audio scroll trace has no comparable {view} snapshots across or after the scroll");
         if (changes == 0)
-            throw new InvalidDataException($"The Skia {kind} viewport did not move after audio_display.scroll with delta={delta}");
+            throw new InvalidDataException($"The {view} viewport did not move after audio_display.scroll with delta={delta}");
         Console.WriteLine("uia.scroll.trace_validation=ok");
     }
 

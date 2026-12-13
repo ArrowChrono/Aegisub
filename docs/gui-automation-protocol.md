@@ -99,7 +99,25 @@ Audio performance runs may explicitly isolate `Audio/Provider`,
 `Audio/Cache/Type`, `Audio/Player`, and waveform/spectrum selection with the
 driver's `--audio-provider`, `--audio-cache-type`, `--audio-player`, and
 `--audio-view` options. `--cursor-time on|off` isolates the mouse time-label
-setting. The explicit `audio-cursor-state-matrix` scenario uses guarded
+setting.
+
+With audio tracing enabled (for example, `AEGISUB_PERF_TRACE=audio`), each
+standalone `audio-waveform-scroll` or `audio-spectrum-scroll` run validates the
+trace after shutdown. Use a long audio file and the matching `--audio-view`.
+The driver requires an `audio_display.scroll` event whose `detail_a` matches
+`--scroll-delta` and a change in `viewport_first_column` between consecutive
+`audio_display_snapshot` records for the targeted renderer and content mode.
+The second snapshot must follow a matching event. A reversal may return to
+the starting column. wx records paints directly, while Skia requires
+`swapped=true` on both frames. Initial bitmap fills alone cannot pass the check.
+
+The driver sends background wheel messages without `--allow-global-input`.
+wx can redirect them based on the system pointer position. If the viewport
+stays still, check `uia.scroll.initial_pointer_target` and `uia.scroll.events`.
+Only `uia.scroll.trace_validation=ok` confirms movement. The check does not
+run for `--keep-open`, `all`, playback, or scrollbar drags.
+
+The explicit `audio-cursor-state-matrix` scenario uses guarded
 foreground input to exercise native enter/leave behavior and requires
 `--allow-global-input`; its trace assertion checks mouse -> playback -> restored
 mouse -> leave -> re-enter -> resize ordering for both waveform and spectrum.
