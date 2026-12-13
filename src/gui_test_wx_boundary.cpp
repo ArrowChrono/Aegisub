@@ -28,6 +28,7 @@
 #include "selection_controller.h"
 #include "subs_controller.h"
 #include "subtitle_grid_folding.h"
+#include "transient_font_set.h"
 #include "video_controller.h"
 #include "video_display.h"
 #include "visual_guide_overlay.h"
@@ -37,7 +38,9 @@
 #include <libaegisub/cajun/reader.h>
 #include <libaegisub/cajun/writer.h>
 #include <libaegisub/dispatch.h>
+#include <libaegisub/fs.h>
 #include <libaegisub/io.h>
+#include <libaegisub/scope_exit.h>
 #include <wx/debug.h>
 #include <wx/eventfilter.h>
 #include <wx/filename.h>
@@ -588,6 +591,102 @@ class GuiTestWxBoundary final : public wxEventFilter {
 			dispatch("reenter", WM_MOUSEMOVE, true);
 	}
 
+	static json::Array DocumentSwitch(agi::Context& context, agi::fs::path const& artifacts) {
+		auto core = context.GetCore();
+		auto& selection = *core.selectionController;
+		auto& subs = *core.subsController;
+		auto const path = artifacts / "rebind.ass";
+		auto check = [](bool valid, char const *message) {
+			if (!valid) throw std::runtime_error(message);
+		};
+		auto multi = [&] {
+			check(core.ass->Events.size() >= 2, "document fixture needs two rows");
+			auto *first = &core.ass->Events.front();
+			auto *last = &core.ass->Events.back();
+			selection.SetSelectionAndActive({first}, first);
+			selection.SetSelectionAndActive({first, last}, last);
+			selection.ToggleSelectionAnchor();
+			check(selection.CanNavigateSelectionBack() && selection.GetSelectionAnchor(), "missing navigation setup");
+		};
+		auto current = [&] {
+			auto *line = selection.GetActiveLine();
+			return line && std::ranges::any_of(core.ass->Events, [line](auto& row) { return &row == line; })
+				&& selection.GetSelectedSet() == Selection{line};
+		};
+		multi();
+		auto const previous = selection.GetSelectedSet();
+		auto const generation = subs.GetDocumentGeneration();
+		auto const revision = subs.GetDocumentRevision();
+		auto unchanged = [&] {
+			return generation == subs.GetDocumentGeneration() && revision == subs.GetDocumentRevision()
+				&& selection.GetSelectedSet() == previous && selection.GetActiveLine() == &core.ass->Events.back()
+				&& selection.CanNavigateSelectionBack() && selection.GetSelectionAnchor();
+		};
+		{
+			context.lua_workspace_invocation_active = true;
+			auto restore = agi::make_scope_exit([&] { context.lua_workspace_invocation_active = false; });
+			check(!core.project->ReloadSubtitles(path, "UTF-8") && unchanged(), "cancel changed the document");
+		}
+		try {
+			subs.Load(artifacts / "missing.ass", "UTF-8");
+			throw std::runtime_error("missing file loaded");
+		}
+		catch (agi::fs::FileNotFound const&) {
+			check(unchanged(), "read failure changed the document");
+		}
+
+		json::Array events;
+		auto replace = [&](char const *name, auto action, int row) {
+			events.emplace_back(name);
+			// The swapped-out AssFile releases this last member reference after disposing its rows.
+			core.ass->SetTransientFonts(std::make_shared<TransientFontSet>());
+			std::weak_ptr<const TransientFontSet> owner = core.ass->GetTransientFonts();
+			{
+				agi::signal::Connection commit = core.ass->AddCommitDetailsListener([&] {
+					check(current(), "commit observed a foreign selection");
+					events.emplace_back("commit");
+				});
+				agi::signal::Connection selected = selection.AddSelectionListener([&] {
+					check(current() && !owner.expired(), "selection changed after old document disposal");
+					events.emplace_back("selection");
+				});
+				agi::signal::Connection active = selection.AddActiveLineListener([&] {
+					check(current() && !owner.expired(), "active line changed after old document disposal");
+					events.emplace_back("active");
+				});
+				action();
+			}
+			check(owner.expired(), "old document still retained");
+			events.emplace_back("disposed");
+			check(current() && selection.GetActiveLine()->Row == row && context.GetUI().subsEditBox->line == selection.GetActiveLine(), "incorrect replacement row");
+			check(!selection.CanNavigateSelectionBack() && !selection.CanNavigateSelectionForward() && !selection.GetSelectionAnchor(), "navigation crossed documents");
+			int const id = selection.GetActiveLine()->Id;
+			selection.GetActiveLine()->Text = "bookmark probe";
+			core.ass->Commit("bookmark probe", AssFile::COMMIT_DIAG_TEXT);
+			subs.Undo();
+			check(current() && selection.GetActiveLine()->Id == id && selection.GetActiveLine()->Text.get() != "bookmark probe", "undo restored foreign bookmark");
+		};
+		replace("open", [&] { subs.Load(path, "UTF-8"); }, 1);
+		multi();
+		replace("reload", [&] { check(core.project->ReloadSubtitles(path, "UTF-8"), "reload failed"); }, 1);
+		multi();
+		replace("new", [&] { core.project->CloseSubtitles(); }, 0);
+		replace("empty", [&] { subs.Load(artifacts / "empty.ass", "UTF-8"); }, 0);
+		check(core.ass->Events.size() == 1, "empty document must have one editable row");
+		struct ObserverFailure {};
+		agi::signal::Connection fault = selection.AddSelectionListener([] { throw ObserverFailure{}; });
+		try {
+			subs.Load(path, "UTF-8");
+			throw std::runtime_error("selection fault was not delivered");
+		}
+		catch (ObserverFailure const&) {
+			auto *editor = context.GetUI().subsEditBox->line;
+			check(current() && (!editor || editor == selection.GetActiveLine()), "dangling selection or editor after observer failure");
+			events.emplace_back("observer failure");
+		}
+		return events;
+	}
+
 	static void ProbeAssertionChannel() {
 		wxFAIL_MSG(wxS("AEGISUB_WX_BOUNDARY_ASSERTION_PROBE"));
 	}
@@ -639,17 +738,21 @@ class GuiTestWxBoundary final : public wxEventFilter {
 				auto boolean = [&request](char const* name) { return static_cast<bool>(static_cast<json::Boolean const&>(request.at(name))); };
 				auto const token = static_cast<json::String const&>(request.at("token"));
 				auto const kind = static_cast<json::String const&>(request.at("kind"));
-				auto* display = target();
+				bool const visual = kind != "document-switch";
+				auto *display = visual ? target() : nullptr;
+				auto const identity = visual ? display->GetHandle() : frame.GetHandle();
 				auto const x = integer("x"), y = integer("y");
-				if (integer("sequence") != current || token.empty() || integer("canvas_identity") != reinterpret_cast<int64_t>(display->GetHandle()) || x < -32768 || x > 32767 || y < -32768 || y > 32767)
+				if (integer("sequence") != current || token.empty() || integer("canvas_identity") != reinterpret_cast<int64_t>(identity) || x < -32768 || x > 32767 || y < -32768 || y > 32767)
 					throw std::runtime_error("wx boundary request identity or coordinates are invalid");
 				reply["token"] = token;
 				reply["kind"] = kind;
 				reply["canvas_identity"] = integer("canvas_identity");
-				reply["before"] = State(context, *display);
 				if (!startup_assertion_handler || CurrentAssertionHandler() != startup_assertion_handler)
 					throw std::runtime_error("wx boundary dispatch requires the enabled startup assertion channel");
-				{
+				if (kind == "document-switch")
+					reply["events"] = DocumentSwitch(context, artifacts);
+				else {
+					reply["before"] = State(context, *display);
 					GuiTestWxBoundary observer(context, *display, reply);
 					if (kind == "assertion-channel-probe")
 						ProbeAssertionChannel();
@@ -703,7 +806,7 @@ class GuiTestWxBoundary final : public wxEventFilter {
 					else
 						throw std::runtime_error("unknown wx boundary request kind");
 				}
-				reply["after"] = State(context, *display);
+				if (visual) reply["after"] = State(context, *display);
 				reply["status"] = "dispatched";
 			}
 			catch (agi::Exception const& error) { reply["error"] = error.GetMessage(); }

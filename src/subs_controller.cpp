@@ -56,6 +56,7 @@
 #include <atomic>
 #include <functional>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 
 namespace {
@@ -271,6 +272,38 @@ void SubsController::SetSelectionController(SelectionController *selection_contr
 	selection_connection = core.selectionController->AddSelectionListener(&SubsController::OnSelectionChanged, this);
 }
 
+void SubsController::InstallDocument(AssFile& candidate, agi::fs::path const& path) {
+	// Normalize empty files before capturing the initial undo bookmark.
+	if (candidate.Events.empty())
+		candidate.Events.push_back(*new AssDialogue);
+	int const type = candidate.PrepareCommit(AssFile::COMMIT_NEW);
+	int const row = std::clamp(candidate.Properties.active_row, 0, static_cast<int>(candidate.Events.size() - 1));
+	auto *active = &*std::next(candidate.Events.begin(), row);
+	SelectionController::PreparedSelection selection{.selected = {active}, .active = active, .active_changed = true};
+	auto core = context->GetCore();
+	if (auto *frame = context->GetUI().frame) {
+		frame->FinishLuaWorkspaceClose(true);
+		frame->RetireSubtitleRowBorrows();
+	}
+
+	// No callback between these installs. The caller owns the displaced rows
+	// through publication, even if a listener or subsequent file operation throws.
+	++document_generation;
+	core.ass->swap(candidate);
+	core.selectionController->InstallSelection(selection);
+	history.Clear();
+	autosaved_commit_id = history.CurrentRevision() + 1;
+	history.MarkSaved(autosaved_commit_id);
+	core.selectionController->ClearSelectionAnchor();
+	if (path.empty())
+		filename.clear();
+	else
+		SetFileName(path);
+	int commit_id = -1;
+	core.ass->PublishCommit({.message = "", .commit_id = &commit_id, .single_line = nullptr, .type = type, .changed_lines = {}});
+	core.selectionController->PublishSelection(selection);
+}
+
 ProjectProperties SubsController::Load(agi::fs::path const& filename, std::string charset, bool is_reload) {
 	if (context->lua_workspace_invocation_active)
 		throw agi::UserCancelException("Wait for the Lua Workspace invocation to finish before changing subtitles");
@@ -287,19 +320,8 @@ ProjectProperties SubsController::Load(agi::fs::path const& filename, std::strin
 
 	SubtitleFormat::GetReader(filename, charset)->ReadFile(&temp, filename, core.project->Timecodes(), charset, context->GetSingleChoiceInteractionSink(), core.backgroundRunnerFactory);
 
-	if (frame)
-		frame->FinishLuaWorkspaceClose(true);
-	++document_generation;
-	core.ass->swap(temp);
-	auto props = core.ass->Properties;
-
-	SetFileName(filename);
-
-	// Push the initial state of the file onto the undo stack
-	history.Clear();
-	autosaved_commit_id = history.CurrentRevision() + 1;
-	history.MarkSaved(autosaved_commit_id);
-	core.ass->Commit("", AssFile::COMMIT_NEW);
+	auto props = temp.Properties;
+	InstallDocument(temp, filename);
 
 	// Save backup of file
 	if (CanSave() && OPT_GET("App/Auto/Backup")->GetBool()) {
@@ -377,18 +399,9 @@ void SubsController::Close() {
 	if (frame && frame->NeedsLuaWorkspaceCloseDecision() && TryToClose() == wxCANCEL)
 		throw agi::UserCancelException("Subtitle change cancelled in Lua Workspace");
 	WaitForSaveEveryChangeWrites(true);
-	history.Clear();
-	autosaved_commit_id = history.CurrentRevision() + 1;
-	history.MarkSaved(autosaved_commit_id);
-	filename.clear();
 	AssFile blank;
-	auto core = context->GetCore();
-	if (frame)
-		frame->FinishLuaWorkspaceClose(true);
-	++document_generation;
-	blank.swap(*core.ass);
-	LoadDefaultAssFileWithAppOptions(*core.ass, true, OPT_GET("Subtitle Format/ASS/Default Style Catalog")->GetString());
-	core.ass->Commit("", AssFile::COMMIT_NEW);
+	LoadDefaultAssFileWithAppOptions(blank, true, OPT_GET("Subtitle Format/ASS/Default Style Catalog")->GetString());
+	InstallDocument(blank, {});
 	ClearFileWatch();
 	FileOpen(filename, false);
 }

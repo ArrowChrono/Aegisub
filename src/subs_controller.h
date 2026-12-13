@@ -149,6 +149,8 @@ class SubsController {
 	agi::fs::path filename;
 	std::uint64_t document_generation = 0;
 
+	void InstallDocument(AssFile& candidate, agi::fs::path const& path);
+
 	/// Set the filename, updating things like the MRU and last used path
 	void SetFileName(agi::fs::path const& file);
 

@@ -18,7 +18,7 @@ using System.Windows.Automation;
 
 if (args.Length != 3)
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[1]), isolation => new Scenario(args, isolation).Run()); }
@@ -49,6 +49,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         try
         {
             if (args[2] == "filters") { Filters(true); Filters(false); NonTextFilter(); }
+            else if (args[2] == "documents") DocumentSwitch();
             else if (args[2] == "atomic") Atomic();
             else if (args[2] == "zero") ZeroWidth();
             else if (args[2] == "grouped") Grouped();
@@ -156,9 +157,36 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         if (app is not null) { isolation.Stop(app); app.Dispose(); app = null; }
         main = dialog = editor = 0;
     }
+    int sequence;
+    JsonElement Probe(string kind)
+    {
+        var root = Path.GetDirectoryName(fixture)!;
+        var token = Guid.NewGuid().ToString("N");
+        var request = new { sequence = ++sequence, token, kind, canvas_identity = (long)main, x = 0, y = 0 };
+        File.WriteAllText(Path.Combine(root, "wx-boundary-request.json"), JsonSerializer.Serialize(request));
+        Native.Post(main, 0x0111, 0x7FF6, 0);
+        var receipt = Path.Combine(root, $"wx-boundary-{sequence}.json");
+        Wait(() => File.Exists(receipt), kind);
+        using var document = JsonDocument.Parse(File.ReadAllText(receipt));
+        var reply = document.RootElement;
+        Require(reply.GetProperty("status").GetString() == "dispatched" && reply.GetProperty("token").GetString() == token
+            && reply.GetProperty("sequence").GetInt32() == sequence, kind + " completed in the owned host");
+        return reply.Clone();
+    }
+    void DocumentSwitch()
+    {
+        Start("documents");
+        var lines = File.ReadAllLines(fixture);
+        File.WriteAllLines(Path.Combine(Path.GetDirectoryName(fixture)!, "rebind.ass"), lines[..^2].Select(line =>
+            line == "[V4+ Styles]" ? "[Aegisub Project Garbage]\nActive Line: 999\n[V4+ Styles]" : line));
+        File.WriteAllLines(Path.Combine(Path.GetDirectoryName(fixture)!, "empty.ass"), lines[..^4]);
+        var events = Probe("document-switch").GetProperty("events").EnumerateArray().Select(e => e.GetString());
+        var expected = new[] { "open", "reload", "new", "empty" }.SelectMany(name => new[] { name, "commit", "selection", "active", "disposed" });
+        Require(events.SequenceEqual(expected.Append("observer failure")), "Old rows survive selection and active-line notification in order");
+    }
     void Start(string name, bool comment = false, string? lateText = null, string? firstText = null, string? secondText = null)
     {
-        Stop(); phase = name;
+        Stop(); phase = name; sequence = 0;
         var root = Path.Combine(artifacts, "host-" + ++launch); var profile = Path.Combine(root, "profile");
         Directory.CreateDirectory(Path.Combine(profile, "user"));
         File.WriteAllText(Path.Combine(profile, "user", "config.json"), """
@@ -197,10 +225,12 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         File.WriteAllText(fixture, header + "\n" + string.Join('\n', events) + "\n", new UTF8Encoding(true));
         var start = new ProcessStartInfo(exe) { UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden };
         foreach (var arg in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", root, "--open", fixture }) start.ArgumentList.Add(arg);
+        if (args[2] == "documents") start.Environment["AEGISUB_GUI_TEST_WX_ASSERTIONS"] = "1";
         app = isolation.Start(start, name);
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(root, "ready.json"), app, TimeSpan.FromSeconds(20));
         main = isolation.MainWindow(app, 10);
         editor = Children(main).Single(h => PrivateDesktop.ClassName(h) == "Edit" && Text(h) == (firstText ?? "{\\i1}needle café 😀 needle"));
+        if (args[2] == "documents") return;
         Save("before"); Command("Replace");
         Wait(() => { dialog = Windows().SingleOrDefault(h => Text(h) == "Replace"); return dialog != 0; }, "Native Replace dialog");
         Dump("opened");

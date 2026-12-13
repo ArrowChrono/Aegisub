@@ -16,7 +16,6 @@
 
 #include "project.h"
 
-#include "ass_dialogue.h"
 #include "ass_file.h"
 #include "async_video_provider.h"
 #include "audio_controller.h"
@@ -36,7 +35,6 @@
 #endif
 #include "provider_selection_diagnostics.h"
 #include "project_session_ops.h"
-#include "selection_controller.h"
 #include "subs_controller.h"
 #include "transient_font_set.h"
 #include "ui_services.h"
@@ -520,16 +518,6 @@ bool Project::DoLoadSubtitles(agi::fs::path const& path, std::string encoding, P
 		return false;
 	}
 
-	Selection sel;
-	AssDialogue *active_line = nullptr;
-	if (!core.ass->Events.empty()) {
-		int row = mid<int>(0, properties.active_row, core.ass->Events.size() - 1);
-		active_line = &*std::next(core.ass->Events.begin(), row);
-		sel.insert(active_line);
-	}
-	core.selectionController->SetSelectionAndActive(std::move(sel), active_line);
-	core.selectionController->ClearSelectionHistory();
-	core.selectionController->ClearSelectionAnchor();
 	RestoreProjectUiState(context, BuildSubtitleUiStateSnapshot(properties));
 
 	if (video_provider)
@@ -561,10 +549,6 @@ void Project::CloseSubtitles() {
 	core.subsController->Close();
 	core.path->SetToken("?script", "");
 	LoadUnloadFiles(core.ass->Properties);
-	auto line = &*core.ass->Events.begin();
-	core.selectionController->SetSelectionAndActive({line}, line);
-	core.selectionController->ClearSelectionHistory();
-	core.selectionController->ClearSelectionAnchor();
 	if (video_provider)
 		RefreshSubtitlesProvider(!transient_font_environment_matches(previous_transient_fonts, core.ass->GetTransientFonts()));
 }
