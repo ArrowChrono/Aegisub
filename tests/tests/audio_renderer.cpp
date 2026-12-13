@@ -105,6 +105,103 @@ class SummaryBitmapProvider final : public AudioRendererBitmapProvider {
 	bool HasSummary(size_t block) { return !!summaries.GetIfReady(block); }
 };
 
+class AudioRendererBitmapTest : public testing::Test {
+	struct Tiles final : AudioRendererBitmapProvider {
+		int builds = 0;
+		void Render(wxBitmap& bitmap, int start, AudioRenderingStyle style) override {
+			++builds;
+			wxMemoryDC dc(bitmap);
+			dc.SetBackground(wxBrush(wxColour(1 + start / 32 % 251, 10 + style, 0)));
+			dc.Clear();
+		}
+		void RenderBlank(wxDC&, wxRect const&, AudioRenderingStyle) override {
+			ADD_FAILURE() << "Unexpected blank in fully decoded audio";
+		}
+	} tiles;
+	wxInitializer wx;
+	static constexpr int height = 480;
+	std::unique_ptr<agi::AudioProvider> source = agi::CreateDummyAudioProvider("dummy-audio:", nullptr);
+
+protected:
+	AudioRenderer renderer;
+
+	void SetUp() override {
+		ASSERT_TRUE(wx.IsOk());
+		ASSERT_TRUE(source);
+		renderer.SetAudioProvider(source.get());
+		renderer.SetRenderer(&tiles);
+		renderer.SetHeight(height);
+		renderer.SetMillisecondsPerPixel(20.0);
+		renderer.SetCacheMaxSize(48 * 1024 * 1024);
+	}
+
+	int Paint(int start, int width, AudioRenderingStyle style = AudioStyle_Normal) {
+		wxBitmap output(width, height, 24);
+		tiles.builds = 0;
+		{
+			wxMemoryDC dc(output);
+			renderer.Render(dc, wxPoint(0, 0), start, width, style);
+		}
+		auto const image = output.ConvertToImage();
+		for (int x = 0; x < width; ++x) {
+			if (image.GetRed(x, 0) != 1 + (start + x) / 32 % 251 || image.GetGreen(x, 0) != 10 + style) {
+				ADD_FAILURE() << "Incorrect bitmap at column " << start + x << " for style " << style;
+				break;
+			}
+		}
+		return tiles.builds;
+	}
+
+	void LimitToTiles(size_t count) {
+		wxBitmap tile(32, height);
+		// Allow room for bookkeeping, but not for another tile. Half goes to analysis.
+		auto const bytes = 32 * height * ((tile.GetDepth() + 7) / 8);
+		renderer.SetCacheMaxSize(2 * (count * bytes + 1024));
+	}
+};
+
+TEST_F(AudioRendererBitmapTest, reuses_wide_view_on_forward_and_reverse_scroll) {
+	EXPECT_EQ(120, Paint(0, 3840));
+	EXPECT_EQ(2, Paint(64, 3840));
+	EXPECT_EQ(0, Paint(0, 3840));
+	EXPECT_EQ(0, Paint(1, 3840));
+}
+
+TEST_F(AudioRendererBitmapTest, oversized_repaint_reuses_resident_tiles_before_eviction) {
+	LimitToTiles(2);
+	EXPECT_EQ(4, Paint(0, 128));
+	EXPECT_EQ(2, Paint(0, 128));
+	EXPECT_EQ(2, Paint(32, 128));
+	EXPECT_EQ(3, Paint(0, 128)); // The rightmost cached tile just left the viewport.
+}
+
+TEST_F(AudioRendererBitmapTest, styles_share_the_limit_and_shrinking_reclaims_idle_tiles) {
+	LimitToTiles(2);
+	EXPECT_EQ(1, Paint(0, 32));
+	EXPECT_EQ(1, Paint(0, 32, AudioStyle_Selected));
+	EXPECT_EQ(0, Paint(0, 32));
+	EXPECT_EQ(1, Paint(32, 32, AudioStyle_Primary));
+	EXPECT_EQ(0, Paint(0, 32));
+	EXPECT_EQ(1, Paint(0, 32, AudioStyle_Selected));
+	LimitToTiles(1);
+	EXPECT_EQ(0, Paint(0, 32, AudioStyle_Selected));
+	EXPECT_EQ(1, Paint(0, 32));
+	renderer.SetCacheMaxSize(0);
+	EXPECT_EQ(1, Paint(0, 32));
+	EXPECT_EQ(1, Paint(0, 32));
+}
+
+TEST_F(AudioRendererBitmapTest, zoom_changes_invalidate_tiles_across_the_slider_range) {
+	// Slider levels -30, 0 and +50, followed by a further wheel zoom.
+	for (double pixel_ms : {2000.0, 20.0, 2000.0 / 1350, 1.0}) {
+		renderer.SetMillisecondsPerPixel(pixel_ms);
+		EXPECT_EQ(2, Paint(4095, 32));
+		EXPECT_EQ(0, Paint(4095, 32));
+	}
+	EXPECT_EQ(1, Paint(8'999'968, 32));
+	EXPECT_EQ(0, Paint(8'999'968, 32));
+}
+
 class RendererLogCapture final : public agi::log::Emitter {
 	public:
 	std::vector<std::string> messages;

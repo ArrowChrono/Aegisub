@@ -38,10 +38,16 @@
 #include <libaegisub/audio/provider.h>
 #include <libaegisub/log.h>
 #include <libaegisub/make_unique.h>
+#include <libaegisub/scope_exit.h>
 
 #include <algorithm>
+#include <array>
+#include <iterator>
 #include <limits>
+#include <list>
 #include <stdexcept>
+#include <unordered_map>
+#include <wx/bitmap.h>
 #include <wx/dc.h>
 
 namespace {
@@ -54,35 +60,103 @@ namespace {
 	}
 }
 
-AudioRendererBitmapCacheBitmapFactory::AudioRendererBitmapCacheBitmapFactory(AudioRenderer *renderer)
-: renderer(renderer), block_size(0)
-{
-	assert(renderer);
-}
+// Only resident tiles need an index, independent of audio duration and zoom.
+class AudioRenderer::BitmapCache {
+	struct Tile {
+		int index;
+		AudioRenderingStyle style;
+		wxBitmap bitmap;
+		size_t bytes;
+	};
+	using Tiles = std::list<Tile>;
+	struct Style {
+		std::unordered_map<int, Tiles::iterator> index;
+		size_t bytes = 0;
+	};
 
-std::unique_ptr<wxBitmap> AudioRendererBitmapCacheBitmapFactory::ProduceBlock(int /* i */)
-{
-	std::unique_ptr<wxBitmap> ret = agi::make_unique<wxBitmap>(renderer->cache_bitmap_width, renderer->pixel_height);
-	block_size = sizeof(wxBitmap) + static_cast<size_t>(ret->GetWidth()) * ret->GetHeight() * ((ret->GetDepth() + 7) / 8);
-	return ret;
-}
+	// Bound native handles even on very short panels. This still allows
+	// four styles across an 8192-pixel view at 32 pixels per tile.
+	static constexpr size_t max_tiles = 1024;
+	Tiles lru;
+	std::array<Style, AudioStyle_MAX> styles;
+	size_t budget = 0;
+	size_t bytes = 0;
 
-size_t AudioRendererBitmapCacheBitmapFactory::GetBlockSize() const
-{
-	assert(block_size);
-	return block_size;
-}
+	void Evict(Tiles::iterator tile) {
+		auto& style = styles[tile->style];
+		style.index.erase(tile->index);
+		style.bytes -= tile->bytes;
+		bytes -= tile->bytes;
+		lru.erase(tile);
+	}
+
+public:
+	static constexpr size_t max_style_bytes = 16U << 20;
+
+	void SetBudget(size_t limit) {
+		budget = limit;
+		while (bytes > budget) {
+			Evict(std::prev(lru.end()));
+		}
+	}
+
+	void Clear() {
+		while (!lru.empty()) {
+			Evict(lru.begin());
+		}
+	}
+
+	wxBitmap Find(int i, AudioRenderingStyle style) {
+		auto& index = styles[style].index;
+		auto it = index.find(i);
+		if (it == index.end()) {
+			return {};
+		}
+		lru.splice(lru.begin(), lru, it->second);
+		return it->second->bitmap;
+	}
+
+	void Store(int i, int last, AudioRenderingStyle style, wxBitmap const& bitmap) {
+		auto const pixels = static_cast<size_t>(bitmap.GetWidth()) * bitmap.GetHeight();
+		auto const cost = sizeof(wxBitmap) + (pixels * ((bitmap.GetDepth() + 7) / 8));
+		if (cost > budget || cost > max_style_bytes) {
+			return;
+		}
+
+		auto& cache = styles[style];
+		while (bytes + cost > budget || cache.bytes + cost > max_style_bytes || lru.size() >= max_tiles) {
+			auto victim = std::prev(lru.end());
+			if (cache.bytes + cost > max_style_bytes) {
+				while (victim->style != style) {
+					--victim;
+				}
+			}
+			// A scan wider than the cache must not evict the next hit before
+			// it is drawn. Draw this miss once without retaining it instead.
+			if (victim->style == style && victim->index > i && victim->index <= last) {
+				return;
+			}
+			Evict(victim);
+		}
+		lru.push_front({.index = i, .style = style, .bitmap = bitmap, .bytes = cost});
+		auto rollback = agi::make_scope_exit([this] { lru.pop_front(); });
+		if (!cache.index.emplace(i, lru.begin()).second) {
+			throw std::logic_error("Duplicate audio bitmap");
+		}
+		rollback.release();
+		cache.bytes += cost;
+		bytes += cost;
+	}
+};
 
 AudioRenderer::AudioRenderer()
+: bitmaps(agi::make_unique<BitmapCache>())
 {
-	bitmaps.reserve(AudioStyle_MAX);
-	for (int i = 0; i < AudioStyle_MAX; ++i)
-		bitmaps.emplace_back(256, AudioRendererBitmapCacheBitmapFactory(this));
-
-	// Make sure there's *some* values for those fields, and in the caches
 	SetMillisecondsPerPixel(1);
 	SetHeight(1);
 }
+
+AudioRenderer::~AudioRenderer() = default;
 
 void AudioRenderer::SetMillisecondsPerPixel(const double new_pixel_ms)
 {
@@ -91,7 +165,7 @@ void AudioRenderer::SetMillisecondsPerPixel(const double new_pixel_ms)
 		if (renderer)
 			renderer->SetMillisecondsPerPixel(pixel_ms);
 
-		ResetBlockCount();
+		ClearBitmaps();
 	}
 }
 
@@ -135,19 +209,16 @@ void AudioRenderer::SetAudioProvider(agi::AudioProvider *const _provider) {
 
 		if (renderer)
 			renderer->SetProvider(provider, analysis != nullptr);
-
-		ResetBlockCount();
 	}
 }
 
 void AudioRenderer::SetCacheMaxSize(const size_t max_size)
 {
-	// Limit the bitmap cache sizes to 16 MB hard, to avoid the risk of exhausting
-	// system bitmap object resources and similar. Experimenting shows that 16 MB
-	// bitmap cache should be plenty even if working with a one hour audio clip.
-	cache_bitmap_maxsize = std::min<size_t>(max_size/8, 0x1000000);
-	// The renderer gets whatever is left.
-	cache_renderer_maxsize = max_size - 4*cache_bitmap_maxsize;
+	// Pool the four shares so a single visible style can use idle space
+	// without taking any memory from analysis or lifting the per-style cap.
+	auto const bitmap_budget = AudioStyle_MAX * std::min(max_size / 8, BitmapCache::max_style_bytes);
+	bitmaps->SetBudget(bitmap_budget);
+	cache_renderer_maxsize = max_size - bitmap_budget;
 	if (analysis)
 		analysis->SetBudget(cache_renderer_maxsize);
 }
@@ -179,67 +250,44 @@ void AudioRenderer::ReleaseFirstBitmap() {
 	pinned = {};
 }
 
-void AudioRenderer::ResetBlockCount()
-{
-	if (provider)
-	{
-		const size_t total_blocks = NumBlocks(provider->GetNumSamples());
-		for (auto& bmp : bitmaps) bmp.SetBlockCount(total_blocks);
-	}
-}
-
-size_t AudioRenderer::NumBlocks(const int64_t samples) const
-{
-	return GetAudioDisplayBlockCount(samples, provider->GetSampleRate(), pixel_ms, cache_bitmap_width);
-}
-
-wxBitmap const *AudioRenderer::GetCachedBitmap(const int i, const AudioRenderingStyle style)
-{
+wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle style) {
 	assert(provider);
 	assert(renderer);
 
+	if (auto bitmap = bitmaps->Find(i, style); bitmap.IsOk()) {
+		++bitmap_cache_hits;
+		return bitmap;
+	}
+
+	int const first = i * cache_bitmap_width;
 	AudioAnalysisBlock block;
-	if (analysis && !bitmaps[style].Contains(i)) {
-		int const first = i * cache_bitmap_width;
+	if (analysis) {
 		block = first == pinned_first ? pinned : analysis->TryAcquire(first, cache_bitmap_width);
 		if (block.error) std::rethrow_exception(block.error);
 		if (block.status != AudioAnalysisStatus::Ready) {
 			pending_bitmaps.insert(i);
-			return nullptr;
+			return {};
 		}
 		pending_bitmaps.erase(i);
 	}
-	bool created = false;
-	auto& bmp = bitmaps[style].Get(i, &created);
-	if (created)
-	{
-		++bitmap_cache_misses;
-		try {
-			if (!bmp.IsOk()) {
-				bitmaps[style].Discard(i);
-				return nullptr;
-			}
-			if (analysis)
-				renderer->RenderAnalysis(bmp, block, style);
-			else if (!renderer->TryRender(bmp, i * cache_bitmap_width, style)) {
-				bitmaps[style].Discard(i);
-				needs_prefetch = true;
-				return nullptr;
-			}
-		}
-		catch (...) {
-			// Keep other bitmaps and their pending preparation intact.
-			bitmaps[style].Discard(i);
-			throw;
-		}
-		needs_age = true;
-		needs_prefetch = true;
-	}
-	else
-		++bitmap_cache_hits;
 
-	assert(bmp.IsOk());
-	return &bmp;
+	++bitmap_cache_misses;
+	wxBitmap bmp(cache_bitmap_width, pixel_height);
+	if (!bmp.IsOk()) {
+		return {};
+	}
+	if (analysis) {
+		renderer->RenderAnalysis(bmp, block, style);
+	}
+	else if (!renderer->TryRender(bmp, first, style)) {
+		needs_prefetch = true;
+		return {};
+	}
+
+	bitmaps->Store(i, last, style, bmp);
+	needs_age = !analysis;
+	needs_prefetch = true;
+	return bmp;
 }
 
 int AudioRenderer::GetRenderReadyColumns(int64_t decoded_samples) const {
@@ -270,8 +318,8 @@ void AudioRenderer::Render(wxDC &dc, wxPoint origin, const int start, const int 
 		bitmap_origin.x -= start % cache_bitmap_width;
 		for (int i = firstbitmap; i <= lastbitmap; ++i) {
 			try {
-				if (auto const *bitmap = GetCachedBitmap(i, style))
-					dc.DrawBitmap(*bitmap, bitmap_origin);
+				if (auto bitmap = GetCachedBitmap(i, lastbitmap, style); bitmap.IsOk())
+					dc.DrawBitmap(bitmap, bitmap_origin);
 				else
 					renderer->RenderBlank(dc, wxRect(bitmap_origin, wxSize(cache_bitmap_width, pixel_height)), style);
 			}
@@ -291,13 +339,10 @@ void AudioRenderer::Render(wxDC &dc, wxPoint origin, const int start, const int 
 	if (render_length < length)
 		renderer->RenderBlank(dc, wxRect(origin.x + render_length, origin.y, length - render_length, pixel_height), style);
 
-	if (needs_age)
-	{
-		bitmaps[style].Age(cache_bitmap_maxsize);
-		if (!analysis) renderer->AgeCache(cache_renderer_maxsize);
+	if (needs_age) {
+		renderer->AgeCache(cache_renderer_maxsize);
 		needs_age = false;
 	}
-
 }
 
 void AudioRenderer::Prefetch(int start, int length)
@@ -338,13 +383,16 @@ bool AudioRenderer::GetCacheMetrics(AudioRendererCacheMetrics &metrics) const
 	return true;
 }
 
-void AudioRenderer::Invalidate()
-{
-	for (auto& bmp : bitmaps) bmp.Age(0);
+void AudioRenderer::ClearBitmaps() {
+	bitmaps->Clear();
 	needs_age = false;
 	needs_prefetch = false;
 	pending_bitmaps.clear();
 	ReleaseFirstBitmap();
+}
+
+void AudioRenderer::Invalidate() {
+	ClearBitmaps();
 	bitmap_cache_hits = 0;
 	bitmap_cache_misses = 0;
 }

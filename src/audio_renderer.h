@@ -32,46 +32,15 @@
 #include <cstdint>
 #include <memory>
 #include <set>
-#include <vector>
 
 #include <wx/gdicmn.h>
 
 #include "audio_analysis_session.h"
 #include "audio_rendering_style.h"
-#include "block_cache.h"
 
-class AudioRenderer;
 class AudioRendererBitmapProvider;
 class wxDC;
 namespace agi { class AudioProvider; }
-
-/// @class AudioRendererBitmapCacheBitmapFactory
-/// @brief Produces wxBitmap objects for DataBlockCache storage for the audio renderer
-struct AudioRendererBitmapCacheBitmapFactory {
-	typedef std::unique_ptr<wxBitmap> BlockType;
-
-	/// The audio renderer we're producing bitmaps for
-	AudioRenderer *renderer;
-
-	/// @brief Constructor
-	/// @param renderer The audio renderer to produce bitmaps for
-	AudioRendererBitmapCacheBitmapFactory(AudioRenderer *renderer);
-
-	/// @brief Create a new bitmap
-	/// @param i Unused
-	/// @return A fresh wxBitmap
-	///
-	/// Produces a wxBitmap with dimensions pulled from our master AudioRenderer.
-	std::unique_ptr<wxBitmap> ProduceBlock(int i);
-
-	size_t block_size;
-	/// @brief Calculate the size of bitmaps
-	/// @return The size of bitmaps created
-	size_t GetBlockSize() const;
-};
-
-/// The type of a bitmap cache
-typedef DataBlockCache<wxBitmap, 8, AudioRendererBitmapCacheBitmapFactory> AudioRendererBitmapCache;
 
 enum class AudioRendererContentKind {
 	Waveform,
@@ -106,8 +75,6 @@ struct AudioRendererCacheMetrics {
 ///
 /// To implement a new audio renderer, see AudioRendererBitmapProvider.
 class AudioRenderer {
-	friend struct AudioRendererBitmapCacheBitmapFactory;
-
 public:
 	static constexpr int cache_bitmap_width = 32;
 
@@ -119,13 +86,11 @@ private:
 	/// Vertical zoom level/amplitude scale
 	float amplitude_scale = 0.f;
 
-	/// Cached bitmaps for audio ranges
-	std::vector<AudioRendererBitmapCache> bitmaps;
-	/// The maximum allowed size of each bitmap cache, in bytes
-	size_t cache_bitmap_maxsize = 0;
+	class BitmapCache;
+	std::unique_ptr<BitmapCache> bitmaps;
 	/// The maximum allowed size of the renderer's cache, in bytes
 	size_t cache_renderer_maxsize = 0;
-	/// Do the caches need to be aged?
+	/// Does the bitmap provider need to trim its analysis cache?
 	bool needs_age = false;
 	/// Did the current paint encounter a bitmap miss?
 	bool needs_prefetch = false;
@@ -145,24 +110,10 @@ private:
 	/// Audio provider to use as source
 	agi::AudioProvider *provider = nullptr;
 
-	/// @brief Make sure bitmap index i is in cache
-	/// @param i     Index of bitmap to get into cache
-	/// @param style Rendering style required for bitmap
-	/// @return The requested bitmap, or nullptr while its analysis is pending
-	///
-	/// Will attempt retrieving the requested bitmap from the cache, creating it
-	/// if the cache doesn't have it.
-	wxBitmap const *GetCachedBitmap(int i, AudioRenderingStyle style);
-
-	/// @brief Update the block count in the bitmap caches
-	///
-	/// Should be called when the width of the virtual bitmap has changed, i.e.
-	/// when the samples-per-pixel resolution or the number of audio samples
-	/// has changed.
-	void ResetBlockCount();
-
-	/// Calculate the number of cache blocks needed for a given number of samples
-	size_t NumBlocks(int64_t samples) const;
+	/// Return an invalid bitmap while analysis is pending. A ready bitmap can
+	/// be drawn even when it does not fit in the cache.
+	wxBitmap GetCachedBitmap(int i, int last, AudioRenderingStyle style);
+	void ClearBitmaps();
 
 public:
 	/// @brief Constructor
@@ -170,6 +121,7 @@ public:
 	/// Initialises audio rendering to a do-nothing state. An audio provider
 	/// and bitmap provider must be set before the audio renderer is functional.
 	AudioRenderer();
+	~AudioRenderer();
 
 	/// @brief Set horizontal zoom
 	/// @param pixel_ms Milliseconds per pixel to render audio at
@@ -201,7 +153,7 @@ public:
 	/// added by the cache management. The allowed size might be distributed among
 	/// several separate objects.
 	///
-	/// Changing the max cache size does not trigger cache aging.
+	/// Reducing the budget trims cached bitmaps immediately.
 	void SetCacheMaxSize(size_t max_size);
 
 	/// @brief Change renderer
