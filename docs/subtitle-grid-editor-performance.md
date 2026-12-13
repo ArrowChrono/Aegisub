@@ -674,9 +674,9 @@ The Windows host reported a GE278URX and a PHL 245E1. The probes did not exercis
 
 ## G5 column widths and metadata edits
 
-[BaseGrid](../src/base_grid.cpp) now projects the visible metadata fields of a known single source row once. Each [metadata column](../src/grid_column.cpp) stores the maximum and up to two line IDs. The [maximum tracker](../src/grid_core/grid_layout.cpp) survives reordering and includes folded and off-screen rows. Losing the last known source triggers one scan of that column, even when a third, untracked tie exists. A short-lived measuring helper keeps intermediate keystrokes out of the full-scan cache. The grid repaints the edited row and any changed visible states if the final widths, folding gutter and viewport are unchanged. A layout change repaints the window.
+[BaseGrid](../src/base_grid.cpp) now projects the visible metadata fields of a known single source row once. Each [metadata column](../src/grid_column.cpp) stores the maximum and up to two line IDs. The [maximum tracker](../src/grid_core/grid_layout.cpp) survives reordering and includes folded and off-screen rows. Losing the last known source triggers one scan of that column, even when a third, untracked tie exists. During a rescan, the temporary helper reads measurements from the last full scan. New strings stay local to the edit, so intermediate keystrokes cannot grow the retained cache. The grid repaints the edited row and any changed visible states if the final widths, folding gutter and viewport are unchanged. A layout change repaints the window.
 
-Multi-row and mixed edits, map resets and invalid measurements keep the full path. A time edit in frame mode marks the start and end widths dirty. The next metadata edit checks both columns once, preserving idle coalescing during a drag. The projection count includes a single-row check even if measurement later falls back to a complete scan. The full scan visits each enabled metadata column, including one that currently occupies zero pixels.
+Multi-row and mixed edits, map resets and invalid measurements keep the full path. A time edit in frame mode marks the start and end widths dirty. The next metadata edit checks both columns once, preserving idle coalescing during a drag. A global timecode change immediately refreshes every visible frame label even when the columns keep their widths. A switch to wx rebuilds the row height and widths before the first wx paint. The projection count includes a single-row check even if measurement later falls back to a complete scan. The full scan visits each enabled metadata column, including one that currently occupies zero pixels.
 
 ### Reproduction and checks
 
@@ -718,6 +718,23 @@ After two warm-up launches per group, `final1` through `final3` ran E/A, A/E and
 | Skia 10,000 | Rescan | 2.04/2.11 → 1.01/1.02 | 2.89/3.00 → 1.80/1.85 | 8.92/9.26 → 7.67/7.89 |
 
 A projected the entire document for width, made 13 measurements and painted 35 rows (1,031,556 pixels). All 420 local E edits projected one row for width, made 3/4 measurements at P50/P95 and painted one row including its bottom edge (30,597 pixels). The first tied actor shrink stayed local. The last source required a single extra actor scan and six measurements. Growth that changed the geometry required four measurements and no scan. Both geometry-changing branches still painted 35 rows. Local width, commit and input-to-grid P95 improved in all three pairs in each group by more than the baseline range when pooled. The remaining commit cost grew with document size. See `final-Metadata.txt` for individual rounds and `replay.py` for the raw-event and ASS checks.
+
+### Rescanning the last maximum on 2026-12-13
+
+Use the Metadata command above with `-Steps 6` and `-MetadataActors Repeated` or `-MetadataActors Distinct`. Both fixtures begin with two equal maxima. The remaining 9,998 actors share a name or have distinct names. Run `-VerifyGridSurface` separately.
+
+The wx-only comparison used the same width timer in all builds. A private switch forced full scans by bypassing the incremental path. The cold runs cleared the string measurements before each metadata edit while preserving the maximum trackers. Each comparison ran three pairs in alternating order. The table below uses nearest-rank P50/P95 in milliseconds. Each last-maximum group has three samples per build, so P95 is the slowest sample.
+
+With warm, distinct names, the initial full scan comparison showed the problem. The full path needed 13 measurements and 10.02/11.82 ms. G5 measured 10,003 strings and took 48.80/52.07 ms. The next comparison paired G5 with read-only reuse of the full-scan measurements.
+
+| Actors and cache | Measurements, G5 → reuse | Width, G5 → reuse | Commit, G5 → reuse | Input to grid, G5 → reuse |
+|---|---|---|---|---|
+| Distinct, warm | 10,003 → 5 | 39.13/39.32 → 3.18/3.62 | 40.30/40.61 → 4.08/4.54 | 190.73/195.83 → 141.16/171.68 |
+| Distinct, cold | 10,003 → 10,003 | 43.76/57.27 → 48.48/49.29 | 45.89/59.49 → 50.82/51.40 | 346.15/358.38 → 342.81/353.41 |
+| Repeated, warm | 6 → 5 | 1.80/2.46 → 1.28/3.94 | 3.15/4.51 → 2.72/6.29 | 21.65/38.39 → 22.72/101.52 |
+| Repeated, cold | 6 → 6 | 1.16/1.37 → 1.20/1.56 | 2.22/2.47 → 2.17/2.80 | 19.43/24.34 → 17.79/21.34 |
+
+Both incremental builds visited one edited row plus 10,000 actor rows when the sole maximum shrank. Shortening a tie and ordinary edits projected one row each. The 18 ordinary warm, distinct edits per build took 0.25/0.31 → 0.25/0.38 ms for widths. Only warm, distinct rescans showed a consistent large benefit. The repeated-name tail includes a 101.52 ms input. A separate run failed saved-field validation and was retained before repeating that pair. The timing runs used the legacy host timestamps. Local evidence in `build-dir/artifacts/grid-81eaf4` includes the order, raw traces, `all-measurements.csv` and `percentiles.csv`.
 
 ### Navigation controls
 
