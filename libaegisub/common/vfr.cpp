@@ -27,11 +27,11 @@
 #include <boost/interprocess/streams/bufferstream.hpp>
 #include <boost/multiprecision/cpp_int.hpp>
 #include <cmath>
-#include <functional>
 #include <iterator>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace {
@@ -237,108 +237,157 @@ void Framerate::Save(fs::path const& filename, int length) const {
 		out << TimeAtFrame(written) << std::endl;
 }
 
-int Framerate::FrameAtTime(int ms, Time type) const {
-	// With X ms per frame, this should return 0 for:
-	// EXACT: [0, X - 1]
-	// START: [1 - X , 0]
-	// END:   [1, X]
+// All arithmetic, including offsets and the final midpoint, stays in the
+// selected signed domain until the public entry point handles its result.
+struct Framerate::Mapping {
+	// With either 1 ms offset, the product is at most 2^62 and the unit
+	// below 2^47. Subtract the nonnegative phase last, before division.
+	static constexpr int time_limit = 1 << 25;
+	static bool FitsRate(Framerate const& rate) {
+		return (rate.numerator | rate.denominator) < (int64_t{1} << 37);
+	}
 
-	// There are two properties we take advantage of here:
-	//  1. START and END's ranges are adjacent, meaning doing the calculations
-	//     for END and adding one gives us START
-	//  2. END is EXACT plus one ms, meaning we can subtract one ms to get EXACT
+	// Keep native inputs in registers across the lookup call and borrow wide values.
+	template <class Integer>
+	using Input = std::conditional_t<std::is_same_v<Integer, int64_t>, int64_t, Integer const&>;
 
-	// Combining these allows us to easily calculate START and END in terms of
-	// EXACT
+	// END is EXACT one millisecond earlier. START is the following frame.
+	template <class Integer>
+	static Integer Frame(Framerate const& rate, Input<Integer> time, Time type) {
+		// Past a single zero timestamp the tail's ceil division minus one
+		// reduces to a floor. Leave adjusted time zero in the table.
+		if (rate.timecodes.size() == 1 && time > 1 && time < time_limit && FitsRate(rate)) {
+			Integer const ms = time - (type != EXACT);
+			Integer const frame = (ms * rate.numerator + ((rate.numerator - 1) >> 1)) / (Integer(1000) * rate.denominator);
+			return frame + (type == START);
+		}
+		return Lookup<Integer>(rate, time, type);
+	}
 
-	if (type == START)
-		return FrameAtTime(ms - 1) + 1;
-	if (type == END)
-		return FrameAtTime(ms - 1);
+	template <class Integer>
+	static Integer Lookup(Framerate const& rate, Input<Integer> time, Time type);
 
+	template <class Integer>
+	static Integer Extrapolate(Framerate const& rate, Input<Integer> ms, Time type);
+
+	template <class Integer>
+	[[nodiscard]] static Integer TailTime(Framerate const& rate, Integer const& offset) {
+		return (offset * 1000 * rate.denominator + rate.last + (rate.numerator >> 1)) / rate.numerator;
+	}
+
+	template <class Integer>
+	[[nodiscard]] static Integer ExactTime(Framerate const& rate, Integer const& frame) {
+		auto const& times = rate.timecodes;
+		if (frame < 0) return frame * rate.denominator * 1000 / rate.numerator;
+		Integer const size(times.size());
+		if (frame < size) return times[static_cast<size_t>(frame)];
+		return TailTime<Integer>(rate, frame - size + 1);
+	}
+
+	template <class Integer>
+	[[nodiscard]] static Integer Timestamp(Framerate const& rate, Integer frame, Time type) {
+		if (type == EXACT) return ExactTime(rate, frame);
+		if (type == START) --frame;
+		Integer const left = ExactTime(rate, frame);
+		auto const right = ExactTime<Integer>(rate, frame + 1);
+		return left + (right - left + 1) / 2;
+	}
+
+	// Boost's conversion to a signed built-in type can saturate. Keep the low
+	// bits explicitly to match C++20 integer narrowing, including negative values.
+	static int Narrow(int256_t const& value) {
+		return static_cast<int>(static_cast<uint32_t>(value & UINT32_MAX));
+	}
+
+	static int64_t ShortTable(std::vector<int> const& times, int ms, Time type);
+	static int64_t WideFrame(Framerate const& rate, int ms, Time type);
+	static int WideTime(Framerate const& rate, int frame, Time type);
+};
+
+template <class Integer>
+Integer Framerate::Mapping::Lookup(Framerate const& rate, Input<Integer> time, Time type) {
+	Integer const ms = time - (type != EXACT);
+	auto const& times = rate.timecodes;
+	if (ms >= 0 && ms <= times.back()) {
+		// Frame zero qualifies. Keep the last qualifying timestamp in a
+		// window whose length does not depend on the comparison result.
+		int const target = static_cast<int>(ms);
+		auto const *first = times.data();
+		auto count = times.size();
+		if (count < 16) return ShortTable(times, target, type);
+		while (count > 32) {
+			auto const half = count / 2;
+			if (first[half] <= target) first += half;
+			count -= half;
+		}
+		// The first and last 16 entries cover the entire remaining window.
+		if (first[count - 16] <= target) first += count - 16;
+		if (first[8] <= target) first += 8;
+		if (first[4] <= target) first += 4;
+		if (first[2] <= target) first += 2;
+		if (first[1] <= target) ++first;
+		return Integer(first - times.data()) + (type == START);
+	}
+	if constexpr (std::is_same_v<Integer, int64_t>) {
+		if (time <= -time_limit || time >= time_limit || !FitsRate(rate)) return WideFrame(rate, static_cast<int>(time), type);
+	}
+	return Extrapolate<Integer>(rate, ms, type);
+}
+
+int64_t Framerate::Mapping::ShortTable(std::vector<int> const& times, int ms, Time type) {
+	return std::upper_bound(times.begin() + 1, times.end(), ms) - times.begin() - 1 + (type == START);
+}
+
+template <class Integer>
+Integer Framerate::Mapping::Extrapolate(Framerate const& rate, Input<Integer> ms, Time type) {
+	Integer frame;
 	if (ms < 0)
-		return int((ms * numerator / denominator - 999) / 1000);
+		frame = (ms * rate.numerator / rate.denominator - 999) / 1000;
+	else {
+		Integer const unit = Integer(1000) * rate.denominator;
+		frame = ((ms + 1) * rate.numerator - rate.numerator / 2 + (unit - 1) - rate.last) / unit + Integer(rate.timecodes.size()) - 2;
+	}
+	return frame + (type == START);
+}
 
-	if (ms > timecodes.back())
-		return ((ms + 1) * numerator - last - numerator / 2 + (1000 * denominator - 1)) / (1000 * denominator) + timecodes.size() - 2;
+// Keep multiprecision temporaries off the common path's stack.
+int64_t Framerate::Mapping::WideFrame(Framerate const& rate, int ms, Time type) {
+	return Narrow(Frame<int256_t>(rate, ms, type));
+}
 
-	return (int)distance(lower_bound(timecodes.rbegin(), timecodes.rend(), ms, std::greater<int>()), timecodes.rend()) - 1;
+int Framerate::Mapping::WideTime(Framerate const& rate, int frame, Time type) {
+	return Narrow(Timestamp<int256_t>(rate, frame, type));
+}
+
+int Framerate::FrameAtTime(int ms, Time type) const {
+	return static_cast<int>(Mapping::Frame<int64_t>(*this, ms, type));
 }
 
 int Framerate::TimeAtFrame(int frame, Time type) const {
-	// An unloaded framerate has no timecode table or rational rate.  Return
-	// the stable sentinel before the START/END helpers adjust the frame; doing
-	// so also avoids signed overflow for INT_MIN/INT_MAX inputs.
-	if (numerator == 0)
-		return 0;
-
-	if (type == START) {
-		int prev = TimeAtFrame(frame - 1);
-		int cur = TimeAtFrame(frame);
-		// + 1 as these need to round up for the case of two frames 1 ms apart
-		return prev + (cur - prev + 1) / 2;
+	if (!numerator) return 0;
+	// At most 2^22 adjacent frames times 1000 times a 30-bit denominator
+	// leaves room for rounding, phase and the difference between neighbors.
+	constexpr int limit = 1 << 22;
+	constexpr int64_t max_den = int64_t{1} << 30;
+	if (type == EXACT) {
+		if (static_cast<size_t>(frame) < timecodes.size()) return timecodes[frame];
+		// A single timestamp has zero phase. Even INT64_MAX / 2 fits
+		// beside the largest product (1000 * 2^52) in this branch.
+		if (timecodes.size() == 1 && static_cast<unsigned>(frame) < limit && denominator < max_den)
+			return static_cast<int>(Mapping::TailTime<int64_t>(*this, frame));
 	}
-
-	if (type == END) {
-		int cur = TimeAtFrame(frame);
-		int next = TimeAtFrame(frame + 1);
-		return cur + (next - cur + 1) / 2;
-	}
-
-	if (frame < 0)
-		return (int)(frame * denominator * 1000 / numerator);
-
-	if (frame >= (signed)timecodes.size()) {
-		int64_t frames_past_end = frame - (int)timecodes.size() + 1;
-		return int((frames_past_end * 1000 * denominator + last + numerator / 2) / numerator);
-	}
-
-	return timecodes[frame];
+	if (frame <= -limit || frame >= limit || denominator >= max_den || (last | numerator) >= (int64_t{1} << 60))
+		return Mapping::WideTime(*this, frame, type);
+	return static_cast<int>(Mapping::Timestamp<int64_t>(*this, frame, type));
 }
 
 int Framerate::CheckedFrameAtTime(int64_t ms, Time type) const {
-	auto exact = [this](int256_t const& time) -> int256_t {
-		if (time < 0)
-			return (time * numerator / denominator - 999) / 1000;
-		if (time > timecodes.back()) {
-			int256_t const unit = int256_t(1000) * denominator;
-			return ((time + 1) * numerator - last - numerator / 2 + (unit - 1)) / unit + timecodes.size() - 2;
-		}
-		auto const it = std::ranges::lower_bound(timecodes.rbegin(), timecodes.rend(), time.convert_to<int>(), std::greater<>());
-		return int256_t(std::distance(it, timecodes.rend())) - 1;
-	};
-	int256_t const time = ms;
-	if (type == START)
-		return checked_int(exact(time - 1) + 1);
-	if (type == END)
-		return checked_int(exact(time - 1));
-	return checked_int(exact(time));
+	return checked_int(Mapping::Frame<int256_t>(*this, ms, type));
 }
 
 int Framerate::CheckedTimeAtFrame(int64_t frame, Time type) const {
-	if (numerator == 0)
-		return 0;
-	auto exact = [this](int256_t const& frame) -> int256_t {
-		if (frame < 0)
-			return frame * denominator * 1000 / numerator;
-		if (frame >= timecodes.size()) {
-			int256_t const frames_past_end = frame - timecodes.size() + 1;
-			return (frames_past_end * 1000 * denominator + last + numerator / 2) / numerator;
-		}
-		return timecodes[frame.convert_to<size_t>()];
-	};
-	int256_t const current = frame;
-	if (type == START) {
-		int256_t const prev = exact(current - 1);
-		int256_t const cur = exact(current);
-		return checked_int(prev + (cur - prev + 1) / 2);
-	}
-	if (type == END) {
-		int256_t const cur = exact(current);
-		int256_t const next = exact(current + 1);
-		return checked_int(cur + (next - cur + 1) / 2);
-	}
-	return checked_int(exact(current));
+	if (!numerator) return 0;
+	return checked_int(Mapping::Timestamp<int256_t>(*this, frame, type));
 }
 
 void Framerate::SmpteAtFrame(int frame, int *h, int *m, int *s, int *f) const {

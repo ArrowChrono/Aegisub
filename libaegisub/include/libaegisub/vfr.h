@@ -64,6 +64,8 @@ struct FramerateState {
 /// @brief Class for managing everything related to converting frames to times
 ///        or vice versa
 class Framerate {
+	struct Mapping;
+
 	/// Denominator of the FPS
 	///
 	/// For v1 VFR, the assumed FPS is used, for v2 the average FPS
@@ -124,7 +126,8 @@ public:
 	[[nodiscard]] FramerateState GetState() const;
 	static Framerate FromState(FramerateState state);
 
-	/// Both frame lookup methods require a loaded rate.
+	/// Both frame lookup methods require a loaded rate. Ordinary lookups in
+	/// either direction narrow only the final result to int.
 	/// @brief Get the frame visible at a given time
 	/// @param ms Time in milliseconds
 	/// @param type Time mode

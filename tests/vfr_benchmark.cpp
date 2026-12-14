@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <iostream>
 #include <random>
@@ -79,6 +80,13 @@ void timing() {
 int main(int argc, char **argv) {
 	std::cout << "case,ns,checksum,s1,s2,s3,s4,s5,s6,s7,s8,s9\n"
 			  << std::flush;
+	if (argc == 2 && std::string_view(argv[1]) == "--wide") {
+		conversions("wide/25", Framerate(25.0), {INT_MIN, INT_MAX, 400000000},
+					{INT_MIN, INT_MAX, 53687091, -53687092}, 100000);
+		conversions("wide/rational", Framerate(INT64_MAX, INT64_MAX), {INT_MIN, INT_MAX, 1000},
+					{INT_MIN, INT_MAX, -1, 1}, 100000);
+		return 0;
+	}
 	stepped = argc == 2 && std::string_view(argv[1]) == "--step";
 	if (argc != 1 && !stepped) return 2;
 	std::mt19937 rng(0x51de);

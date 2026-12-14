@@ -194,6 +194,54 @@ TEST(lagi_vfr, checked_conversions_cover_full_int64_inputs_and_rational_rates) {
 	EXPECT_THROW(static_cast<void>(slow.CheckedTimeAtFrame(1)), std::overflow_error);
 }
 
+TEST(lagi_vfr, ordinary_conversions_narrow_only_the_final_result) {
+	Framerate const fps(25.);
+	EXPECT_EQ(53687091, fps.FrameAtTime(INT_MAX));
+	EXPECT_EQ(-53687092, fps.FrameAtTime(INT_MIN));
+	EXPECT_EQ(-53687091, fps.FrameAtTime(INT_MIN, START));
+	EXPECT_EQ(2147483640, fps.TimeAtFrame(53687091));
+	EXPECT_EQ(2147483620, fps.TimeAtFrame(53687091, START));
+	EXPECT_EQ(static_cast<int>(2147483660LL), fps.TimeAtFrame(53687091, END));
+	EXPECT_EQ(static_cast<int>(-2147483680LL), fps.TimeAtFrame(-53687092));
+	for (int frame : {4194303, 4194304, 9223371, 9223372, 9223373, 10000000}) {
+		EXPECT_EQ(40 * frame, fps.TimeAtFrame(frame));
+		EXPECT_EQ(-40 * frame, fps.TimeAtFrame(-frame));
+	}
+	for (int ms : {16777215, 16777216, 33554431, 33554432, 368934881, 368934882, 400000000}) {
+		EXPECT_EQ(ms / 40, fps.FrameAtTime(ms));
+		EXPECT_EQ(-(ms + 39) / 40, fps.FrameAtTime(-ms));
+	}
+	Framerate const fast(1000.);
+	EXPECT_EQ(INT_MIN, fast.FrameAtTime(INT_MIN, START));
+	EXPECT_EQ(INT_MIN, fast.TimeAtFrame(INT_MIN, START));
+	EXPECT_EQ(INT_MIN, fast.TimeAtFrame(INT_MAX, END));
+	Framerate const unit(INT64_MAX, INT64_MAX);
+	EXPECT_EQ(1, unit.FrameAtTime(1000));
+	EXPECT_EQ(-1, unit.FrameAtTime(-1000));
+	EXPECT_EQ(1500, unit.TimeAtFrame(1, END));
+	EXPECT_EQ(-1500, unit.TimeAtFrame(-1, START));
+	EXPECT_EQ(-1000, unit.TimeAtFrame(INT_MAX));
+	// The high bits of this timestamp exceed even int64_t. Keep its low 32 bits.
+	Framerate const slow(1, INT64_MAX);
+	EXPECT_EQ(1000, slow.TimeAtFrame(INT_MAX));
+	EXPECT_EQ(-1000, slow.TimeAtFrame(-INT_MAX));
+}
+
+TEST(lagi_vfr, wide_vfr_extrapolation_keeps_phase_and_neighbor_rounding) {
+	// A 32 fps tail at 62.5 ms. Its next two starts round to 94 and 125.
+	constexpr int64_t den = int64_t{1} << 33;
+	auto const rate = Framerate::FromState({.numerator = 32 * den, .denominator = den, .last = 2000 * den, .timecodes = {0, 31, 63}});
+	EXPECT_EQ(94, rate.TimeAtFrame(3));
+	EXPECT_EQ(79, rate.TimeAtFrame(3, START));
+	EXPECT_EQ(110, rate.TimeAtFrame(3, END));
+	EXPECT_EQ(2, rate.FrameAtTime(93));
+	EXPECT_EQ(3, rate.FrameAtTime(94));
+	EXPECT_EQ(3, rate.FrameAtTime(94, START));
+	EXPECT_EQ(2, rate.FrameAtTime(94, END));
+	EXPECT_EQ(312500000, rate.TimeAtFrame(10000000));
+	EXPECT_EQ(10000000, rate.FrameAtTime(312500000));
+}
+
 TEST(lagi_vfr, constructors_bad_timecodes) {
 	EXPECT_THROW(Framerate(std::initializer_list<int>{}), InvalidFramerate);
 	EXPECT_THROW(Framerate({0}), InvalidFramerate);
