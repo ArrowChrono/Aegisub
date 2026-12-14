@@ -139,8 +139,15 @@ No video, timecodes or keyframes are loaded. The keyframe checkbox must be
 disabled and unchecked, and all four keyframe numeric controls disabled. They
 are read but never enabled or injected. This scenario covers wx lead safety,
 zero clamping, original row mapping, collision handling and signed adjacency
-through the actual native dialog, **not** keyframe snapping or selection-only
-application. The latter is only toggled during Cancel.
+through the actual native dialog.
+
+A second launch uses a local Lua macro to move a 1004 ms point before a
+1000 ms dialogue, with a 1005 ms point in the next centisecond bucket. A
+100 ms lead-in moves the first point to 900 ms and leaves the long line at
+1000 ms. The fixture checks non-contiguous selection, a comment, an unchecked
+style, 63 more equal starts and an unselected control row. Exact saved events
+must agree for all rows and Select All with selection-only enabled. A single
+Undo restores the input after each pass and Redo restores the final result.
 
 Available keyframes are covered separately by the GacHTTP scenario at
 `tests/smoke/run-gacui-timing-processor-http-smoke.ps1` and fixture

@@ -356,26 +356,20 @@ std::vector<AssDialogue *> DialogTimingProcessor::SortDialogues(bool only_select
 			styles.insert(boost::flyweight<std::string>(from_wx(StyleList->GetString(i))));
 	}
 
+	auto core = c->GetCore();
 	std::vector<AssDialogue*> sorted;
-
-	auto valid_line = [&](const AssDialogue *d) { return !d->Comment && styles.count(d->Style); };
-	if (only_selection) {
-		auto core = c->GetCore();
-		for (auto* dialogue : core.selectionController->GetSelectedSet()) {
-			if (valid_line(dialogue))
-				sorted.push_back(dialogue);
-		}
+	if (only_selection && core.selectionController->GetSelectedSet().size() < core.ass->Events.size()) {
+		sorted = core.selectionController->GetSortedSelection();
 	}
 	else {
-		auto core = c->GetCore();
 		sorted.reserve(core.ass->Events.size());
-		for (auto& dialogue : core.ass->Events) {
-			if (valid_line(&dialogue))
-				sorted.push_back(&dialogue);
-		}
+		for (auto& dialogue : core.ass->Events)
+			sorted.push_back(&dialogue);
 	}
+	std::erase_if(sorted, [&](auto line) { return line->Comment || !styles.contains(line->Style); });
 
-	std::sort(sorted.begin(), sorted.end(), [](const AssDialogue *a, const AssDialogue *b) {
+	// Equal centisecond starts must keep document order for collision handling.
+	std::ranges::stable_sort(sorted, [](const AssDialogue *a, const AssDialogue *b) {
 		return a->Start < b->Start;
 	});
 	return sorted;
