@@ -19,18 +19,19 @@
 #include <libaegisub/ass/time.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <stdexcept>
+#include <utility>
 
 namespace {
-// Matches agi::Time::operator int()'s ASS centisecond rounding, but stays as a
-// local helper because karaoke values are relative durations rather than
-// absolute timestamps.
-int round_duration_to_centiseconds(int ms) {
-	ms = std::max(0, ms);
-	return ((ms + 5) / 10) * 10;
+int checked_time(int64_t value) {
+	if (!std::in_range<int>(value))
+		throw std::overflow_error("Export time is outside the supported range");
+	return static_cast<int>(value);
 }
 
-int round_time_to_centiseconds(int ms) {
-	return ms < 0 ? -round_duration_to_centiseconds(-ms) : round_duration_to_centiseconds(ms);
+int round_centiseconds(int64_t ms) {
+	return checked_time((ms + (ms < 0 ? -5 : 5)) / 10);
 }
 }
 
@@ -39,16 +40,15 @@ int TransformFrameBoundaryTimeForExport(
 	agi::vfr::Framerate const& destination,
 	int time_ms,
 	agi::vfr::Time boundary) {
-	int frame = source.FrameAtTime(time_ms, boundary);
-	return destination.TimeAtFrame(frame, boundary);
+	int frame = source.CheckedFrameAtTime(time_ms, boundary);
+	return destination.CheckedTimeAtFrame(frame, boundary);
 }
 
 int TransformFrameInstantTimeForExport(
 	agi::vfr::Framerate const& source,
 	agi::vfr::Framerate const& destination,
 	int time_ms) {
-	int frame = source.FrameAtTime(time_ms, agi::vfr::EXACT);
-	return destination.TimeAtFrame(frame, agi::vfr::EXACT);
+	return TransformFrameBoundaryTimeForExport(source, destination, time_ms, agi::vfr::EXACT);
 }
 
 AssFramerateTransform BuildAssFramerateTransform(
@@ -84,9 +84,9 @@ int TransformRelativeStartTagTimeForExport(
 	agi::vfr::Framerate const& destination,
 	AssFramerateTransform const& transform,
 	int relative_ms) {
-	int old_absolute_ms = transform.old_ass_start_ms + relative_ms;
+	int old_absolute_ms = checked_time(int64_t{transform.old_ass_start_ms} + relative_ms);
 	int new_absolute_ms = TransformFrameInstantTimeForExport(source, destination, old_absolute_ms);
-	int value = new_absolute_ms - transform.new_ass_start_ms;
+	int value = checked_time(int64_t{new_absolute_ms} - transform.new_ass_start_ms);
 	if (value == 0 && relative_ms != 0)
 		value = 1;
 	return value;
@@ -97,9 +97,9 @@ int TransformRelativeEndTagTimeForExport(
 	agi::vfr::Framerate const& destination,
 	AssFramerateTransform const& transform,
 	int relative_ms) {
-	int old_absolute_ms = transform.old_ass_end_ms - relative_ms;
+	int old_absolute_ms = checked_time(int64_t{transform.old_ass_end_ms} - relative_ms);
 	int new_absolute_ms = TransformFrameInstantTimeForExport(source, destination, old_absolute_ms);
-	return transform.new_ass_end_ms - new_absolute_ms;
+	return checked_time(int64_t{transform.new_ass_end_ms} - new_absolute_ms);
 }
 
 int TransformKaraokeDurationForExport(
@@ -110,11 +110,12 @@ int TransformKaraokeDurationForExport(
 	int& old_accumulated_cs,
 	int& new_accumulated_cs) {
 	if (duration_cs == 0) return 0;
-	int old_absolute_end_ms = transform.old_ass_start_ms + (old_accumulated_cs + duration_cs) * 10;
+	int old_boundary = checked_time(int64_t{old_accumulated_cs} + duration_cs);
+	int old_absolute_end_ms = checked_time(transform.old_ass_start_ms + old_boundary * 10LL);
 	int new_absolute_end_ms = TransformFrameInstantTimeForExport(source, destination, old_absolute_end_ms);
-	int new_boundary_cs = round_duration_to_centiseconds(new_absolute_end_ms - transform.new_ass_start_ms) / 10;
-	int value = std::max(0, new_boundary_cs - new_accumulated_cs);
-	old_accumulated_cs += duration_cs;
+	int new_boundary = std::max(0, round_centiseconds(int64_t{new_absolute_end_ms} - transform.new_ass_start_ms));
+	int value = checked_time(std::max<int64_t>(0, int64_t{new_boundary} - new_accumulated_cs));
+	old_accumulated_cs = old_boundary;
 	new_accumulated_cs += value;
 	return value;
 }
@@ -130,9 +131,9 @@ int TransformKaraokeStartForExport(
 		old_accumulated_cs = new_accumulated_cs = 0;
 		return 0;
 	}
-	int old_absolute_start_ms = transform.old_ass_start_ms + start_cs * 10;
+	int old_absolute_start_ms = checked_time(transform.old_ass_start_ms + start_cs * 10LL);
 	int new_absolute_start_ms = TransformFrameInstantTimeForExport(source, destination, old_absolute_start_ms);
-	int value = round_time_to_centiseconds(new_absolute_start_ms - transform.new_ass_start_ms) / 10;
+	int value = round_centiseconds(int64_t{new_absolute_start_ms} - transform.new_ass_start_ms);
 	old_accumulated_cs = start_cs;
 	new_accumulated_cs = value;
 	return value;

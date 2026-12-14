@@ -7,6 +7,9 @@
 
 #include <libaegisub/vfr.h>
 
+#include <limits>
+#include <stdexcept>
+
 TEST(export_framerate_transform, default_ass_anchors_use_legacy_rounding) {
 	auto const source = agi::vfr::Framerate(100.0);
 	auto const destination = agi::vfr::Framerate(50.0);
@@ -153,4 +156,30 @@ TEST(export_framerate_transform, explicit_times_and_nested_tags_still_map_to_fra
 	agi::vfr::Framerate rate(25.0);
 	TransformAssFileFramerateForExport(file, rate, rate);
 	EXPECT_EQ(R"({\move(1,2,3,4)\move(1,2,3,4,20,60)\t(60,0,\fs50)\t(\fade(0,1,2,20,60,100,140))}x)", line.Text.get());
+}
+
+TEST(export_framerate_transform, long_high_rate_exports_preserve_frame_identity) {
+	constexpr int time = 10800000;
+	for (double fps : {24., 25., 240., 300., 1000.}) {
+		agi::vfr::Framerate rate(fps);
+		EXPECT_EQ(time, TransformFrameInstantTimeForExport(rate, rate, time)) << fps;
+		auto const result = BuildAssFramerateTransform(rate, rate, time, time + 1000);
+		EXPECT_EQ(rate.CheckedFrameAtTime(time, agi::vfr::START), rate.CheckedFrameAtTime(result.new_start_ms, agi::vfr::START));
+		EXPECT_EQ(rate.CheckedFrameAtTime(time + 1000, agi::vfr::END), rate.CheckedFrameAtTime(result.new_end_ms, agi::vfr::END));
+	}
+}
+
+TEST(export_framerate_transform, unrepresentable_tag_times_fail_before_updating_karaoke_state) {
+	agi::vfr::Framerate rate(1000.0);
+	auto const times = BuildAssFramerateTransform(rate, rate, 1000, 3000);
+	constexpr int max = std::numeric_limits<int>::max();
+	constexpr int min = std::numeric_limits<int>::min();
+	EXPECT_THROW(TransformRelativeStartTagTimeForExport(rate, rate, times, max), std::overflow_error);
+	EXPECT_THROW(TransformRelativeEndTagTimeForExport(rate, rate, times, min), std::overflow_error);
+	int old_k = 1;
+	int new_k = 2;
+	EXPECT_THROW(TransformKaraokeDurationForExport(rate, rate, times, max, old_k, new_k), std::overflow_error);
+	EXPECT_THROW(TransformKaraokeStartForExport(rate, rate, times, min, old_k, new_k), std::overflow_error);
+	EXPECT_EQ(1, old_k);
+	EXPECT_EQ(2, new_k);
 }
