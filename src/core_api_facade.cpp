@@ -1096,6 +1096,10 @@ Status OpenSubtitles(Context& context,
 		context.ClearLastError();
 		return Status::Ok;
 	}
+	catch (agi::UserCancelException const& err) {
+		context.SetLastError(err.GetMessage());
+		return Status::Cancelled;
+	}
 	catch (agi::fs::FileNotFound const& err) {
 		context.SetLastError(err.GetMessage());
 		return Status::FileNotFound;
@@ -1137,6 +1141,10 @@ Status SaveSubtitles(Context& context,
 		session.Save(std::move(options));
 		context.ClearLastError();
 		return Status::Ok;
+	}
+	catch (agi::UserCancelException const& err) {
+		context.SetLastError(err.GetMessage());
+		return Status::Cancelled;
 	}
 	catch (UnknownSubtitleFormatError const& err) {
 		context.SetLastError(err.GetMessage());

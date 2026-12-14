@@ -105,7 +105,6 @@ void MicroDVDSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& file
 
 			// If it wasn't an fps line, ask the user for it
 			fps = AskForFPS(true, false, vfps, choice_sink);
-			if (!fps.IsLoaded()) return;
 		}
 
 		int f1 = 0;
@@ -129,7 +128,6 @@ void MicroDVDSubtitleFormat::ReadFile(AssFile *target, agi::fs::path const& file
 
 void MicroDVDSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filename, agi::vfr::Framerate const& vfps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const {
 	agi::vfr::Framerate fps = AskForFPS(true, false, vfps, choice_sink);
-	if (!fps.IsLoaded()) return;
 
 	AssFile copy(*src);
 	copy.Sort();

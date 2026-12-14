@@ -273,6 +273,31 @@ void CheckAudioOpen(aegisub::core_api::Context& context) {
 		throw std::runtime_error("dummy audio provider open report was not stable");
 }
 
+void CheckHeadlessSubtitleFps(aegisub::core_api::Context& context) {
+	using namespace aegisub::core_api;
+	ScopedFile source(MakeTempAssPath().replace_extension("sub"));
+	SubtitleOpenOptions options{.path = agi::fs::PathToString(source.get()), .encoding = "UTF-8"};
+	std::unique_ptr<SubtitleSession> session;
+	std::ofstream(source.get()) << "{10}{30}Hello\n";
+	RequireStatus(OpenSubtitles(context, options, session), Status::Cancelled, "MicroDVD without FPS");
+	if (session)
+		throw std::runtime_error("cancelled MicroDVD open published a session");
+	std::ofstream(source.get()) << "{1}{1}25\n{10}{30}Hello\n";
+	RequireStatus(OpenSubtitles(context, options, session), Status::Ok, "MicroDVD with FPS");
+	if (!session || session->RowCount() != 1)
+		throw std::runtime_error("MicroDVD with FPS did not load the subtitle");
+	session->SetRowText(0, "Changed");
+	for (auto extension : {"sub", "encore.txt", "transtation.txt"}) {
+		ScopedFile target(MakeTempAssPath().replace_extension(extension));
+		std::ofstream(target.get()) << "original";
+		RequireStatus(SaveSubtitles(context, *session, {.path = agi::fs::PathToString(target.get()), .encoding = "UTF-8"}),
+			Status::Cancelled, "save without FPS");
+		std::ifstream input(target.get(), std::ios::binary);
+		if (!session->State().dirty || std::string(std::istreambuf_iterator<char>(input), {}) != "original")
+			throw std::runtime_error("cancelled save changed dirty state or destination");
+	}
+}
+
 void CheckSubtitleOpen(aegisub::core_api::Context& context) {
 	ScopedFile ass_path(MakeTempAssPath());
 	WriteSmokeAss(ass_path.get());
@@ -794,6 +819,7 @@ int main() {
 		RequireCatalog(*context, aegisub::core_api::ProviderKind::Subtitles, "libass", "libass", false, "subtitle provider catalog");
 		CheckVideoOpen(*context);
 		CheckAudioOpen(*context);
+		CheckHeadlessSubtitleFps(*context);
 		CheckSubtitleOpen(*context);
 		CheckTextSubtitleOpenWithoutAppOptions(*context);
 

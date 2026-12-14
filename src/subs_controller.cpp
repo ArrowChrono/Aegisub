@@ -1052,7 +1052,13 @@ void SubsController::SaveOnChange(uint64_t save_generation) {
 	// proven synchronous path. Background-capable formats never call back to
 	// the UI, which makes queue draining during close safe.
 	if (!writer->SupportsBackgroundWriting()) {
-		Save(filename);
+		try {
+			Save(filename);
+		}
+		catch (agi::UserCancelException const&) {
+			// The edit is committed even when the user declines this automatic save.
+			return;
+		}
 		return;
 	}
 

@@ -823,6 +823,9 @@ void DialogStyleManager::OnCurrentImport() {
 		}
 		reader->ReadFile(&temp, filename, 0, charset, c->GetSingleChoiceInteractionSink(), core.backgroundRunnerFactory);
 	}
+	catch (agi::UserCancelException const&) {
+		return;
+	}
 	catch (agi::Exception const& err) {
 		c->ShowError(err.GetMessage());
 		return;

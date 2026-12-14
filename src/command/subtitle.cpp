@@ -398,6 +398,9 @@ static void save_subtitles(agi::Context *c, agi::fs::path filename) {
 	try {
 		core.subsController->Save(filename);
 	}
+	catch (agi::UserCancelException const&) {
+		return;
+	}
 	catch (const agi::Exception& err) {
 		c->ShowError(err.GetMessage());
 	}

@@ -49,7 +49,6 @@ std::vector<std::string> TranStationSubtitleFormat::GetWriteWildcards() const {
 
 void TranStationSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filename, agi::vfr::Framerate const& vfps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const {
 	auto fps = AskForFPS(false, true, vfps, choice_sink);
-	if (!fps.IsLoaded()) return;
 
 	// Convert to TranStation
 	AssFile copy(*src);

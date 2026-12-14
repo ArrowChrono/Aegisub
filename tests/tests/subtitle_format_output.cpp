@@ -58,4 +58,37 @@ TEST_F(SubtitleOutput, LockedStlDoesNotCommit) {
 }
 #endif
 
+class FpsChoice final : public agi::SingleChoiceInteractionSink {
+	public:
+	std::optional<int> choice;
+	std::optional<int> RequestSingleChoice(agi::SingleChoiceInteractionRequest const&) override { return choice; }
+};
+
+TEST_F(SubtitleOutput, FpsCancellationAndSelection) {
+	auto sink = std::make_shared<FpsChoice>();
+	Add(0, 1000, "Hello");
+	for (auto name : {"out.sub", "out.encore.txt", "out.transtation.txt"}) {
+		auto path = dir / name;
+		auto writer = SubtitleFormat::GetWriter(path);
+		for (auto choice : {std::optional<int>{}, std::optional<int>{-1}, std::optional<int>{999}}) {
+			sink->choice = choice;
+			EXPECT_THROW(writer->WriteFile(&file, path, {}, "UTF-8", sink), agi::UserCancelException);
+			EXPECT_FALSE(std::filesystem::exists(path));
+		}
+		sink->choice = 3;
+		writer->WriteFile(&file, path, {}, "UTF-8", sink);
+		EXPECT_NE(std::string::npos, Read(path).find("Hello"));
+	}
+	auto path = dir / "in.sub";
+	std::ofstream(path) << "{10}{30}Hello\n";
+	auto reader = SubtitleFormat::GetReader(path, "UTF-8");
+	sink->choice.reset();
+	AssFile imported;
+	EXPECT_THROW(reader->ReadFile(&imported, path, {}, "UTF-8", sink), agi::UserCancelException);
+	sink->choice = 3;
+	reader->ReadFile(&imported, path, {}, "UTF-8", sink);
+	ASSERT_EQ(1u, imported.Events.size());
+	EXPECT_EQ("Hello", imported.Events.front().Text.get());
+}
+
 } // namespace

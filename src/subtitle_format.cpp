@@ -95,15 +95,12 @@ bool SubtitleFormat::CanSave(const AssFile *subs) const {
 
 agi::vfr::Framerate SubtitleFormat::AskForFPS(bool allow_vfr, bool show_smpte, agi::vfr::Framerate const& fps, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) {
 	auto model = BuildSubtitleFpsChoiceModel(allow_vfr, show_smpte, fps);
-	if (!choice_sink)
-		return agi::vfr::Framerate();
-
-	auto choice = choice_sink->RequestSingleChoice(BuildSubtitleFpsChoiceRequest(model));
+	auto choice = choice_sink ? choice_sink->RequestSingleChoice(BuildSubtitleFpsChoiceRequest(model)) : std::nullopt;
 	// optional has_value alone is not enough: a list-based chooser can surface
 	// wxNOT_FOUND (-1). Treat out-of-range like cancel rather than throwing in
 	// ResolveSubtitleFpsChoiceSelection.
 	if (!choice || *choice < 0 || static_cast<size_t>(*choice) >= model.choices.size())
-		return agi::vfr::Framerate();
+		throw agi::UserCancelException("Frame rate selection cancelled");
 	return ResolveSubtitleFpsChoiceSelection(model, *choice, fps);
 }
 
