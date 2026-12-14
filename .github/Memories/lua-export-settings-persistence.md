@@ -19,6 +19,10 @@
   Lua Edit/Textbox/Dropdown serialization protects its trailing whitespace with
   existing `#XX` escapes, including `#20` for spaces. Do not change the global
   inline codec or double-encode the complete `name:value|...` payload.
+- Building the Export dialog loads settings for every configurable filter,
+  including unchecked filters. Loading must leave the project unchanged.
+  Missing keys and stored empty values both keep dialog defaults, but only
+  the latter belong in subsequent saves. Preserve unknown keys too.
 - This is Export-filter configuration, not automatic macro persistence. Parameter
   acceptance, Save enablement, history/dirty tracking and autosave scheduling are
   unchanged. Actual project-save snapshots keep the map; settings-only changes

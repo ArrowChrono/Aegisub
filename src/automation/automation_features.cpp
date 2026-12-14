@@ -9,10 +9,11 @@ std::string AutomationExportFilter::SettingsIdentifier() const {
 	return inline_string_encode(Name());
 }
 
-void AutomationExportFilter::LoadSettings(AssFile& file, AutomationDialog& dialog) const {
-	auto const& value = file.Properties.automation_settings[SettingsIdentifier()];
-	if (!value.empty())
-		dialog.Unserialise(value);
+void AutomationExportFilter::LoadSettings(AssFile const& file, AutomationDialog& dialog) const {
+	auto const& settings = file.Properties.automation_settings;
+	auto const it = settings.find(SettingsIdentifier());
+	if (it != settings.end() && !it->second.empty())
+		dialog.Unserialise(it->second);
 }
 
 void AutomationExportFilter::SaveSettings(AssFile& file, AutomationDialog& dialog) const {

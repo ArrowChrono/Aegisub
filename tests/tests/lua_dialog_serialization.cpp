@@ -179,6 +179,16 @@ TEST_F(lua_dialog_serialization, retains_numeric_precision_and_legacy_acceptance
 	EXPECT_EQ(std::numeric_limits<double>::infinity(), std::get<AutomationDialogFloatEdit>(dialog->controls[1].value).value);
 }
 
+TEST_F(lua_dialog_serialization, missing_filter_settings_leave_project_and_dialog_unchanged) {
+	SettingsOnlyExportFilter filter;
+	AssFile file;
+	auto dialog = Dialog();
+	dialog->controls = {{.name = "title", .value = AutomationDialogEdit{.value = "default"}}};
+	filter.LoadSettings(file, *dialog);
+	EXPECT_TRUE(file.Properties.automation_settings.empty());
+	EXPECT_EQ("default", StringValue(dialog->controls[0].value));
+}
+
 TEST_F(lua_dialog_serialization, empty_stored_filter_settings_keep_dialog_defaults) {
 	SettingsOnlyExportFilter filter;
 	ASSERT_EQ(" Leading#3A#7C#23", filter.SettingsIdentifier());
@@ -190,6 +200,7 @@ TEST_F(lua_dialog_serialization, empty_stored_filter_settings_keep_dialog_defaul
 		{.name = "integer", .value = AutomationDialogIntEdit{.value = 17}},
 	};
 	filter.LoadSettings(file, *dialog);
+	EXPECT_TRUE(file.Properties.automation_settings.at(" Leading#3A#7C#23").empty());
 	EXPECT_EQ("default  ", StringValue(dialog->controls[0].value));
 	EXPECT_EQ(17, std::get<AutomationDialogIntEdit>(dialog->controls[1].value).value);
 }
