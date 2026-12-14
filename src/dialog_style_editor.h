@@ -30,6 +30,7 @@
 #include "font_family_catalog.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -81,6 +82,7 @@ class DialogStyleEditor final : public wxDialog {
 
 	/// The style storage style is in, if applicable
 	AssStyleStorage *store;
+	std::function<bool()> commit_storage;
 	std::shared_ptr<agi::NotificationSink> notification_sink;
 	std::shared_ptr<agi::InteractionSink> interaction_sink;
 
@@ -142,7 +144,7 @@ class DialogStyleEditor final : public wxDialog {
 	void OnSetColor(ValueEvent<agi::Color>& evt);
 
 public:
-	DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Context *c, AssStyleStorage *store, std::string const& new_name, FontFamilySelectionModel const& font_model);
+	DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Context *c, AssStyleStorage *store, std::string const& new_name, FontFamilySelectionModel const& font_model, std::function<bool()> commit_storage = {});
 	~DialogStyleEditor();
 
 	std::string GetStyleName() const;

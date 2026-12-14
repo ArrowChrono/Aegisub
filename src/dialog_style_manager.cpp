@@ -294,7 +294,7 @@ bool confirm_copyable_action(wxWindow *parent, wxString const& title, wxString c
 }
 
 bool confirm_delete(int n, agi::Context *context, wxString const& title) {
-	return confirm_action(
+	return n > 0 && confirm_action(
 		context,
 		title,
 		fmt_plural(n, "Are you sure you want to delete this style?", "Are you sure you want to delete these %d styles?", n),
@@ -671,7 +671,7 @@ void DialogStyleManager::OnCopyToStorage() {
 		}
 	}
 
-	if (!CommitStorage(pending)) return;
+	if (copied.empty() || !CommitStorage(pending)) return;
 	for (auto const& style_name : copied)
 		StorageList->SetStringSelection(style_name, true);
 
@@ -699,6 +699,7 @@ void DialogStyleManager::OnCopyToCurrent() {
 		}
 	}
 
+	if (copied.empty()) return;
 	core.ass->Commit(from_wx(_("style copy")), AssFile::COMMIT_STYLES);
 
 	CurrentList->DeselectAll();
@@ -749,14 +750,18 @@ void DialogStyleManager::PasteToStorage() {
 }
 
 void DialogStyleManager::ShowStorageEditor(int index, std::string const& new_name) {
-	auto font_model = BuildFontFamilyCatalogUiModel();
 	if (!Store.CanSave()) return;
+	auto font_model = BuildFontFamilyCatalogUiModel();
 	auto pending = Store;
-	DialogStyleEditor editor(this, index < 0 ? nullptr : pending[index], c, &pending, new_name, font_model);
-	if (editor.ShowModal() && CommitStorage(pending)) {
-		StorageList->SetStringSelection(to_wx(editor.GetStyleName()));
+	// The editor keeps pointers into its working copy across successive Apply clicks.
+	DialogStyleEditor editor(this, index < 0 ? nullptr : pending[index], c, &pending, new_name, font_model, [&] {
+		auto snapshot = pending;
+		if (!CommitStorage(snapshot)) return false;
+		StorageList->SetSelection(new_name.empty() && index >= 0 ? index : static_cast<int>(Store.size() - 1));
 		UpdateButtons();
-	}
+		return true;
+	});
+	editor.ShowModal();
 }
 
 void DialogStyleManager::OnStorageNew() {
@@ -1010,12 +1015,12 @@ struct cmp_name {
 };
 
 template<class Cont>
-static void do_move(Cont& styls, int type, int& first, int& last, bool storage, agi::Context *context) {
+static bool do_move(Cont& styls, int type, int& first, int& last, bool storage, agi::Context *context) {
 	auto begin = styls.begin();
 
 	// Move up
 	if (type == 0) {
-		if (first == 0) return;
+		if (first == 0) return false;
 		rotate(begin + first - 1, begin + first, begin + last + 1);
 		first--;
 		last--;
@@ -1028,7 +1033,7 @@ static void do_move(Cont& styls, int type, int& first, int& last, bool storage, 
 	}
 	// Move down
 	else if (type == 2) {
-		if (last + 1 == (int)styls.size()) return;
+		if (static_cast<size_t>(last + 1) == styls.size()) return false;
 		rotate(begin + first, begin + last + 1, begin + last + 2);
 		first++;
 		last++;
@@ -1041,15 +1046,16 @@ static void do_move(Cont& styls, int type, int& first, int& last, bool storage, 
 	}
 	// Sort
 	else if (type == 4) {
-		// Get confirmation
+		if (std::is_sorted(styls.begin(), styls.end(), cmp_name())) return false;
 		if (storage && !confirm_action(context, _("Sort styles"), _("Are you sure? This cannot be undone!"), agi::InteractionIcon::Warning))
-			return;
+			return false;
 
 		sort(styls.begin(), styls.end(), cmp_name());
 
 		first = 0;
 		last = 0;
 	}
+	return true;
 }
 
 void DialogStyleManager::MoveStyles(bool storage, int type) {
@@ -1068,12 +1074,12 @@ void DialogStyleManager::MoveStyles(bool storage, int type) {
 
 	if (storage) {
 		auto pending = Store;
-		do_move(pending, type, first, last, true, c);
+		if (!do_move(pending, type, first, last, true, c)) return;
 		if (!CommitStorage(pending)) return;
 	}
 	else {
 		auto core = c->GetCore();
-		do_move(styleMap, type, first, last, false, c);
+		if (!do_move(styleMap, type, first, last, false, c)) return;
 
 		// Replace styles
 		size_t curn = 0;

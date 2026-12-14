@@ -235,11 +235,12 @@ public:
 	}
 };
 
-DialogStyleEditor::DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Context *c, AssStyleStorage *store, std::string const& new_name, FontFamilySelectionModel const& font_model)
+DialogStyleEditor::DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Context *c, AssStyleStorage *store, std::string const& new_name, FontFamilySelectionModel const& font_model, std::function<bool()> commit_storage)
 : wxDialog (parent, -1, _("Style Editor"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
 , c(c)
 , style(style)
 , store(store)
+, commit_storage(std::move(commit_storage))
 , font_catalog(font_model.catalog)
 , compact_vertical_font_list(font_model.UsesCompactVerticalToggle())
 , vertical_capable_family_ids(font_model.vertical_capable_family_ids.begin(),
@@ -649,7 +650,10 @@ void DialogStyleEditor::Apply(bool apply, bool close) {
 				c->GetCore().ass->Styles.push_back(*style);
 			is_new = false;
 		}
-		if (!store)
+		if (store) {
+			if (!commit_storage()) return;
+		}
+		else
 			c->GetCore().ass->Commit(from_wx(_("style change")), AssFile::COMMIT_STYLES | (did_rename ? AssFile::COMMIT_DIAG_FULL : 0));
 
 		// Update preview
