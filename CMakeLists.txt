@@ -1387,6 +1387,7 @@ add_executable(Aegisub WIN32
     src/text_selection_controller.cpp
     src/subs_controller_timer.cpp
     src/fontcollector_subcommand.cpp
+    src/font_collector/zip_archive_writer.cpp
     ${AEGISUB_SHARED_EXE_ENTRY_SOURCES}
     ${AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES}
 )

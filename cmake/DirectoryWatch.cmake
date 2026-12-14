@@ -40,6 +40,9 @@ add_custom_target(aegisub_watch_runtime
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_publish}/${_library}" "${_runtime_dir}/${_library}"
     DEPENDS "${_publish}/${_library}" VERBATIM)
 add_dependencies(Aegisub aegisub_watch_runtime)
+if(TARGET font-collector-state-test)
+    add_dependencies(font-collector-state-test aegisub_watch_runtime)
+endif()
 if(TARGET gtest-run)
     add_dependencies(gtest-run aegisub_watch_runtime)
 endif()
