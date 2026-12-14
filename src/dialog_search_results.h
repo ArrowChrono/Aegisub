@@ -86,8 +86,8 @@ class DialogSearchResults final : public wxDialog {
 	void MarkStale();
 	/// Undo/redo COMMIT_NEW keeps AssDialogue::Id values. Find reports re-match
 	/// every resolved report line against the rebuilt document; replace reports
-	/// restore their historical coordinates only when all original field text is
-	/// back. A missing line or failed match marks the report stale.
+	/// restore their coordinates only for a consistent original or replaced
+	/// snapshot. A missing line or failed match marks the report stale.
 	bool TryReconcileAfterDocumentRebuild();
 	/// Refresh the reported matches on an edited subtitle. A matcher failure marks the report stale.
 	bool RecomputeChangedLine(ResultRow& row, AssDialogue const& line);

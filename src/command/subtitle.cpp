@@ -36,7 +36,6 @@
 #include "../charset_detect.h"
 #include "../compat.h"
 #include "../dialog_search_replace.h"
-#include "../dialog_search_results.h"
 #include "../dialogs.h"
 #include "../frame_main.h"
 #include "../include/aegisub/context.h"
@@ -137,8 +136,7 @@ struct subtitle_find_next final : public Command {
 	void operator()(agi::Context *c) override {
 		auto core = c->GetCore();
 		core.videoController->Stop();
-		if (!core.search->FindNext())
-			DialogSearchReplace::Show(c, false);
+		DialogSearchReplace::Execute(c, &SearchReplaceEngine::FindNext);
 	}
 };
 
@@ -151,25 +149,7 @@ struct subtitle_find_all final : public Command {
 	void operator()(agi::Context *c) override {
 		auto core = c->GetCore();
 		core.videoController->Stop();
-		try {
-			if (!core.search->FindAll()) {
-				DialogSearchReplace::Show(c, false);
-				return;
-			}
-		}
-		catch (agi::Exception const& e) {
-			c->ShowError(e.GetMessage());
-			return;
-		}
-		catch (std::exception const& e) {
-			c->ShowError(e.what());
-			return;
-		}
-
-		if (!core.search->GetLastMatches().empty())
-			DialogSearchResults::Show(c, core.search->GetSettings(), core.search->GetLastMatches());
-		else
-			DialogSearchResults::Dismiss(c);
+		DialogSearchReplace::Execute(c, &SearchReplaceEngine::FindAll);
 	}
 };
 

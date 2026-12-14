@@ -544,7 +544,7 @@ std::string prepare_search_text(SearchReplaceSettings const& settings) {
 
 template<typename Accessor>
 matcher get_matcher(SearchReplaceSettings const& settings, Accessor&& a,
-                    std::optional<size_t> search_after_empty = std::nullopt) {
+                    std::optional<size_t> search_after_empty = std::nullopt, bool after_insertion = false) {
 	std::string search_text = prepare_search_text(settings);
 	std::string prepared_find = settings.match_case ? std::move(search_text)
 	                                                : boost::locale::normalize(search_text);
@@ -582,7 +582,7 @@ matcher get_matcher(SearchReplaceSettings const& settings, Accessor&& a,
 				auto mflags = from > 0
 					? (boost::match_not_bol | boost::match_not_bob | boost::match_prev_avail)
 					: boost::match_default;
-				if (search_after_empty)
+				if (search_after_empty || (after_insertion && search_at == start))
 					mflags |= boost::regex_constants::match_not_initial_null;
 				if (!boost::regex_search(search_begin, search_end, result, regex, mflags, base))
 					return bad_match;
@@ -862,6 +862,13 @@ MakeSubtitleMatcher(SearchReplaceSettings const& settings, size_t search_after_e
 	if (settings.skip_tags)
 		return get_matcher(settings, skip_tags_accessor(settings.field, normalize), search_after_empty);
 	return get_matcher(settings, noop_accessor(settings.field, normalize), search_after_empty);
+}
+
+std::function<MatchState(const AssDialogue *, size_t)>
+MakeSubtitleMatcherAfterInsertion(SearchReplaceSettings const& settings) {
+	if (settings.skip_tags)
+		return get_matcher(settings, skip_tags_accessor(settings.field, !settings.match_case), std::nullopt, true);
+	return get_matcher(settings, noop_accessor(settings.field, !settings.match_case), std::nullopt, true);
 }
 
 SubtitleMatchEnumerator

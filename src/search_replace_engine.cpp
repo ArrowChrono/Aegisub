@@ -118,10 +118,25 @@ bool SearchReplaceEngine::FindReplace(bool replace) {
 			if (settings.field == SearchReplaceSettings::Field::TEXT)
 				end = core.textSelectionController->GetSelectionEnd();
 
+			// A consuming alternative selected after an empty match must be replaceable.
+			if (end != bad_pos && end > pos && replace_ms.start == pos && replace_ms.end == pos) {
+				auto alternative = MakeSubtitleMatcher(settings, replace_ms.search_end)(line, pos);
+				if (alternative && alternative.start == pos && alternative.end == end)
+					replace_ms = std::move(alternative);
+			}
+
 			if (end == bad_pos || (pos == replace_ms.start && end == replace_ms.end)) {
+				bool const empty = replace_ms.start == replace_ms.end;
 				Replace(line, replace_ms);
 				pos = replace_ms.end;
-				core.ass->Commit(from_wx(_("replace")), replacement_commit_type(settings.field));
+				if (!empty || replace_ms.start != pos)
+					core.ass->Commit(from_wx(_("replace")), replacement_commit_type(settings.field));
+				if (empty) {
+					// Only the unchanged field can reuse its NFC/tagless search offset.
+					matches = replace_ms.start == pos ? MakeSubtitleMatcher(settings, replace_ms.search_end)
+					                                  : MakeSubtitleMatcherAfterInsertion(settings);
+					continuing_empty = true;
+				}
 			}
 			else {
 				// The current line matches, but it wasn't already selected,
@@ -162,7 +177,7 @@ bool SearchReplaceEngine::FindReplace(bool replace) {
 				core.textSelectionController->SetSelection(ms.start, ms.end);
 
 			last_empty_match.reset();
-			if (!replace && settings.use_regex && settings.field == SearchReplaceSettings::Field::TEXT && ms.start == ms.end)
+			if (settings.use_regex && settings.field == SearchReplaceSettings::Field::TEXT && ms.start == ms.end)
 				last_empty_match = EmptyMatch{.pos = ms.start, .search_pos = ms.search_end};
 
 			return true;

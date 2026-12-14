@@ -15,6 +15,7 @@
 #include "utils.h"
 
 #include <libaegisub/exception.h>
+#include <libaegisub/string_utils.h>
 
 #include <wx/button.h>
 #include <wx/dataview.h>
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 
 namespace {
@@ -432,14 +434,22 @@ bool DialogSearchResults::TryReconcileAfterDocumentRebuild() {
 				return false;
 		}
 
-		// Resolve every row before updating any of them. A replacement report
-		// also needs its pre-replacement field text back for the ranges to apply.
+		// Reuse historical ranges only if the entire report agrees on one snapshot.
+		bool original = is_replace_report;
+		bool replaced = is_replace_report;
 		std::vector<AssDialogue *> resolved;
 		resolved.reserve(rows.size());
 		for (auto const& row : rows) {
 			auto *line = core.selectionController->GetDialogueById(row.line_id);
-			if (!line || (is_replace_report && dialogue_field_text(*line, settings.field) != *row.original_line_text))
+			if (!line)
 				return false;
+			if (is_replace_report) {
+				auto const& text = dialogue_field_text(*line, settings.field);
+				original &= text == *row.original_line_text;
+				replaced &= text == *row.replaced_line;
+				if (!original && !replaced)
+					return false;
+			}
 			resolved.push_back(line);
 		}
 
@@ -457,7 +467,9 @@ bool DialogSearchResults::TryReconcileAfterDocumentRebuild() {
 				return false;
 		}
 
-		replacements_applied = false;
+		// Identical before/after text cannot establish an undo direction.
+		if (original != replaced)
+			replacements_applied = replaced;
 		stale = false;
 		copy_button->Enable(true);
 		PopulateList();
@@ -599,31 +611,26 @@ void DialogSearchResults::OnCopySelected(wxCommandEvent&) {
 	if (stale)
 		return;
 
-	std::string out;
-	int selected = 0;
+	std::vector<std::string_view> lines;
 	wxDataViewItemArray selections;
 	list->GetSelections(selections);
 	for (auto const& item : selections) {
 		auto const idx = static_cast<std::size_t>(model->GetRow(item));
 		if (idx >= rows.size())
 			continue;
-		++selected;
-		if (rows[idx].stale)
-			continue;
-		if (!out.empty())
-			out.push_back('\n');
-		out += *rows[idx].line_text;
+		if (!rows[idx].stale)
+			lines.emplace_back(*rows[idx].line_text);
 	}
 
-	if (out.empty()) {
+	if (lines.empty()) {
 		// No usable rows copied. Distinguish "every selected row was greyed"
 		// (worth signalling) from "nothing was selected" (the app-wide no-op
 		// convention for an empty selection).
-		if (selected > 0)
+		if (!selections.empty())
 			wxBell();
 		return;
 	}
-	SetClipboard(out);
+	SetClipboard(agi::util::strings::join(lines, "\n"));
 }
 
 void DialogSearchResults::CloseAndReturnFocus() {

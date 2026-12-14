@@ -19,7 +19,7 @@ using System.Windows.Automation;
 
 if (args.Length != 3)
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|zero|grouped|dense|documents|lua-macro-fault|widths|timecodes|fallback|raster");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/search-replace-native.cs -- EXE ARTIFACTS filters|atomic|errors|zero|grouped|dense|documents|lua-macro-fault|widths|timecodes|fallback|raster");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[1]), isolation => new Scenario(args, isolation).Run()); }
@@ -57,6 +57,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             else if (args[2] == "fallback") GridFallback();
             else if (args[2] == "raster") RasterPolicy();
             else if (args[2] == "atomic") Atomic();
+            else if (args[2] == "errors") QueryErrors();
             else if (args[2] == "zero") ZeroWidth();
             else if (args[2] == "grouped") Grouped();
             else if (args[2] == "dense") DenseFind();
@@ -325,7 +326,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var menu = JsonNode.Parse(File.ReadAllText("src/libresrc/default_menu.json"))!;
         menu["main"]!.AsArray().Add(new JsonObject { ["submenu"] = "search-test", ["text"] = "Search Test" });
         var commands = new JsonArray();
-        foreach (var (command, label) in new[] { ("edit/find_replace", "Replace"), ("subtitle/save", "Save"), ("subtitle/save/as", "Save As"), ("edit/undo", "Undo"), ("edit/redo", "Redo"), ("edit/line/duplicate", "Duplicate") })
+        foreach (var (command, label) in new[] { ("edit/find_replace", "Replace"), ("subtitle/save", "Save"), ("subtitle/save/as", "Save As"), ("edit/undo", "Undo"), ("edit/redo", "Redo"), ("edit/line/duplicate", "Duplicate"), ("subtitle/find/next", "Repeat search") })
             commands.Add(new JsonObject { ["command"] = command, ["text"] = label });
         menu["search-test"] = commands;
         File.WriteAllText(Path.Combine(profile, "user", "menu.json"), menu.ToJsonString());
@@ -525,6 +526,11 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         view = ObserveResults("undo"); HighlightCounts(view, [3, 2], [3, 2]); ResultLines(view, "1", "2"); ResultStatus(view.Window, "5 matches found.");
         ActivateResult(view, 1); Require(Text(editor) == second, "Undo restores the second result's original text"); Selected(10, 16);
         ActivateResult(view, 0); Require(Text(editor) == first, "Undo restores the first result's original text"); Selected(13, 14);
+        Command("Redo"); view = ObserveResults("redo");
+        HighlightCounts(view, [3, 2], [3, 2]); ResultStatus(view.Window, "5 matches were replaced.");
+        ActivateResult(view, 1); Require(Text(editor) == "次 café 界 界", "Redo restores replacement navigation"); Selected(10, 13);
+        Command("Undo"); view = ObserveResults("second-undo"); ResultStatus(view.Window, "5 matches found.");
+        ActivateResult(view, 0); Require(Text(editor) == first, "Second Undo restores original navigation"); Selected(13, 14);
         Send(editor, 0xB1, 0, -1); Native.ReplaceSelection(editor, "edited historical row");
         Wait(() => Text(main).StartsWith('*'), "Native editor change commits");
         var edited = Save("edited"); Require(edited[0].EndsWith("edited historical row") && edited[1] == before[1], "Manual edit changes only the active subtitle");
@@ -621,8 +627,43 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         long budget = Math.Max(1000, 8 * one.Order().ElementAt(1));
         Require(many.Order().ElementAt(1) <= budget, $"Dense repaint median fits {budget} ms (one match: {string.Join(",", one)} ms, {count} matches: {string.Join(",", many)} ms)");
     }
+    void QueryErrors()
+    {
+        Start("query-errors", firstText: "aa");
+        void ExpectSearchError()
+        {
+            nint error = 0;
+            Wait(() => (error = Windows().FirstOrDefault(h => h != main && h != dialog && (Text(h).Contains("Error") || Text(h) == "Exception in event handler"))) != 0, "Recoverable search error");
+            var messages = AutomationElement.FromHandle(error).FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>();
+            Require(Text(error) != "Exception in event handler" && !messages.Any(e => e.Current.Name.Contains("restart Aegisub")), "Invalid query stays within the search command");
+            Send(Control(error, "OK"), 0xF5);
+            Wait(() => !Windows().Contains(error), "Search error dismissed");
+        }
+        Query("(", "", true); Click("Find next"); ExpectSearchError();
+        Command("Repeat search"); ExpectSearchError();
+        Query(@"\U00110000", ""); Check("Use Unicode escapes", true);
+        Click("Find next"); ExpectSearchError();
+        Command("Repeat search"); ExpectSearchError();
+        Query("a", ""); Next(0, 1);
+        Require(!Text(main).StartsWith('*'), "Query errors leave the document clean");
+    }
     void ZeroWidth()
     {
+        Start("zero-insert", firstText: "aa", lateText: "sentinel"); Query("(?=a)", "X", true);
+        Next(0, 0); Click("Replace next"); Selected(2, 2);
+        Click("Replace next"); Require(Text(editor) == "XaXa", "Insert once before each original letter");
+        Command("Undo"); Require(Text(editor) == "Xaa", "Undo removes only the second insertion");
+        Command("Redo"); Require(Text(editor) == "XaXa", "Redo restores the second insertion");
+        Start("zero-noop", firstText: "aa"); Query("(?=a)", "", true);
+        Next(0, 0); Click("Replace next"); Selected(1, 1);
+        Require(!Text(main).StartsWith('*'), "Empty substitution advances without an edit");
+        Start("zero-alternative", firstText: "a", lateText: "sentinel"); Query("(?=a)|a", "X", true);
+        Next(0, 0); Click("Replace next"); Selected(1, 2);
+        Click("Replace next"); Require(Text(editor) == "XX", "Replace the consuming alternative at the insertion boundary");
+        Start("zero-tag-insert", firstText: "{\\i1}e\u0301é"); Query("(?=é)", "界", true); Check("Skip Override Tags", true); Check("Match case", false);
+        Next(5, 5); Click("Replace next"); Selected(11, 11);
+        Start("zero-end-insert", firstText: "a", secondText: "b"); Query("$", "X", true);
+        Next(1, 1); Click("Replace next"); Require(Text(editor) == "b", "End insertion advances to the next subtitle"); Selected(1, 1);
         Start("zero-basic", firstText: "aa"); Query("(?=a)", "", true);
         Next(0, 0); Next(1, 1);
         Start("zero-unicode-alternatives", firstText: "😀aéa"); Query("(?=😀|a)|😀|a|$", "", true); Check("Selected rows", true);

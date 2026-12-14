@@ -189,6 +189,39 @@ DialogSearchReplace::~DialogSearchReplace() {
 		search_replace_dialog = nullptr;
 }
 
+bool DialogSearchReplace::Execute(agi::Context *c, bool (SearchReplaceEngine::*func)()) {
+	auto core = c->GetCore();
+	try {
+		if (!((*core.search).*func)()) {
+			Show(c, false);
+			return false;
+		}
+	}
+	catch (agi::Exception const& e) {
+		c->ShowError(e.GetMessage());
+		return false;
+	}
+	catch (std::exception const& e) {
+		c->ShowError(e.what());
+		return false;
+	}
+
+	// Find All / Replace All store reports on the engine; open the panel here
+	// rather than from the engine so dialog lifetime stays in dialog code.
+	// Empty results must dismiss any previous panel so the UI cannot keep
+	// showing a report from an earlier query. Pass the active settings so the
+	// panel can re-match an edited row in place instead of greying the report.
+	if (!core.search->GetLastReplacements().empty()) {
+		DialogSearchResults::Show(c, core.search->GetSettings(), core.search->GetLastReplacements());
+	}
+	else if (!core.search->GetLastMatches().empty()) {
+		DialogSearchResults::Show(c, core.search->GetSettings(), core.search->GetLastMatches());
+	}
+	else if (func == &SearchReplaceEngine::FindAll || func == &SearchReplaceEngine::ReplaceAll)
+		DialogSearchResults::Dismiss(c);
+	return true;
+}
+
 void DialogSearchReplace::FindReplace(bool (SearchReplaceEngine::*func)()) {
 	TransferDataFromWindow();
 
@@ -202,34 +235,8 @@ void DialogSearchReplace::FindReplace(bool (SearchReplaceEngine::*func)()) {
 
 	auto core = c->GetCore();
 	core.search->Configure(*settings);
-	try {
-		((*core.search).*func)();
-	}
-	catch (agi::Exception const& e) {
-		c->ShowError(e.GetMessage());
+	if (!Execute(c, func))
 		return;
-	}
-	catch (std::exception const& e) {
-		c->ShowError(e.what());
-		return;
-	}
-
-	// Find All / Replace All store reports on the engine; open the panel here
-	// rather than from the engine so dialog lifetime stays in dialog code.
-	// Empty results must dismiss any previous panel so the UI cannot keep
-	// showing a report from an earlier query. Pass the active settings so the
-	// panel can re-match an edited row in place instead of greying the report.
-	bool results_shown = false;
-	if (!core.search->GetLastReplacements().empty()) {
-		DialogSearchResults::Show(c, core.search->GetSettings(), core.search->GetLastReplacements());
-		results_shown = true;
-	}
-	else if (!core.search->GetLastMatches().empty()) {
-		DialogSearchResults::Show(c, core.search->GetSettings(), core.search->GetLastMatches());
-		results_shown = true;
-	}
-	else if (func == &SearchReplaceEngine::FindAll || func == &SearchReplaceEngine::ReplaceAll)
-		DialogSearchResults::Dismiss(c);
 
 	config::mru->Add("Find", settings->find);
 	if (has_replace)
@@ -244,7 +251,7 @@ void DialogSearchReplace::FindReplace(bool (SearchReplaceEngine::*func)()) {
 	OPT_SET("Tool/Search Replace/Affect")->SetInt(static_cast<int>(settings->limit_to));
 
 	UpdateDropDowns();
-	if (!results_shown)
+	if (core.search->GetLastMatches().empty() && core.search->GetLastReplacements().empty())
 		find_edit->SetFocus();
 }
 

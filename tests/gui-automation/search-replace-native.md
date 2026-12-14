@@ -5,6 +5,7 @@ Run from the repository root with the built wx application:
 ```powershell
 dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-filters filters
 dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-atomic atomic
+dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-errors errors
 dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-zero zero
 dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-grouped grouped
 dotnet run --file tests/gui-automation/search-replace-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/search-dense dense
@@ -32,7 +33,13 @@ error, unchanged dirty state and live ASS data (observed with Save As rather
 than the disabled Save command), and preservation of the prior Redo entry.
 A corrected query must then replace all rows in one independent Undo/Redo step.
 
-The `zero` scenario checks repeated `(?=a)` in `aa`, same-position nonempty
+The `errors` scenario repeats invalid regex and Unicode escape searches via the
+same command used by F3. Both the dialog and the command must report a search
+error and allow a valid search to continue on an unchanged document.
+
+The `zero` scenario checks Replace Next insertions, empty substitutions,
+consuming alternatives, tagged normalized text and end-of-line insertion.
+It also checks repeated `(?=a)` in `aa`, same-position nonempty
 alternatives, supplementary Unicode, decomposed/composed accents, skipped ASS
 tags, end-of-line traversal, query/caret/Undo invalidation, and the existing
 singleton Selected Rows traversal relaxation. A first-hit scene has a real
@@ -45,7 +52,8 @@ ASS tags, CJK, an emoji, and accents. Its five replacements both lengthen and
 shorten UTF-8 text. It checks two rendered result rows with three/two separate
 orange and green highlights, the actual five-replacement status, complete saved
 lines, double-click navigation to the first replacement on each line, and
-original UTF-8 selection coordinates after Undo. A manual edit must disable
+original UTF-8 selection coordinates after Undo. Redo and a second Undo must
+restore the corresponding status and navigation ranges. A manual edit must disable
 only that historical result while the other line remains navigable. Find All
 shows the same two rows and five original highlights. Editing a reported line
 updates its highlights, the match count, and the first-match jump. Undo restores
@@ -84,8 +92,8 @@ is larger.
 
 ## Matcher continuation boundary
 
-The original `MakeSubtitleMatcher(settings)` interface and All enumeration are
-unchanged. The overload taking `search_after_empty` is for resuming a regex on
+After a zero-width insertion the matcher maps the new original-field cursor
+through the edited text before rejecting a repeated empty match. The overload taking `search_after_empty` is for resuming a regex on
 the **same, unchanged searchable field**, using the previous empty match's
 `MatchState::search_end` (NFC/tagless byte coordinates, not original-field
 coordinates). It rejects only an empty match at that initial position, retains

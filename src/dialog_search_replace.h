@@ -46,6 +46,7 @@ class DialogSearchReplace final : public wxDialog {
 	void FindReplace(bool (SearchReplaceEngine::*func)());
 
 public:
+	static bool Execute(agi::Context *c, bool (SearchReplaceEngine::*func)());
 	static void Show(agi::Context *context, bool with_replace);
 	/// Focus the existing visible Find/Replace dialog for `context`. Does not
 	/// create or re-open a dialog the user has already closed.
