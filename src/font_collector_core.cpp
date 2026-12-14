@@ -30,7 +30,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <cstdio>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -254,50 +253,11 @@ bool SameContents(CollectedFontSource const& a, CollectedFontSource const& b) {
 	return true;
 }
 
-// Publish complete bytes exclusively. Another collector can compare a winning
-// file immediately, even when both picked the same destination concurrently.
-std::error_code PublishFont(agi::fs::path const& temporary, agi::fs::path const& target) {
-#ifdef _WIN32
-	if (MoveFileExW(temporary.c_str(), target.c_str(), 0)) return {};
-	return {static_cast<int>(GetLastError()), std::system_category()};
-#elif defined(__linux__) && defined(RENAME_NOREPLACE)
-	if (renameat2(AT_FDCWD, temporary.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) == 0) return {};
-	return {errno, std::generic_category()};
-#elif defined(__APPLE__) && defined(RENAME_EXCL)
-	if (renamex_np(temporary.c_str(), target.c_str(), RENAME_EXCL) == 0) return {};
-	return {errno, std::generic_category()};
-#else
-	std::error_code error;
-	std::filesystem::create_hard_link(temporary, target, error);
-	return error;
-#endif
-}
-
-FileCollectionResult WriteNewFile(CollectedFontSource const& source, agi::fs::path target) {
+FileCollectionResult WriteNewFile(CollectedFontSource const& source, agi::fs::path const& target) {
 	FontBytes input(source);
-	auto temporary = target.parent_path() / agi::fs::UniquePath(".aegisub-font-%%%%%%%%%%%%%%%%.tmp");
-#ifdef _WIN32
-	std::error_code error;
-	target = agi::fs::detail::NativePath(target, error);
-	if (error) return FileCollectionResult::Failed;
-	temporary = agi::fs::detail::NativePath(temporary, error);
-	if (error) return FileCollectionResult::Failed;
-	auto *output = _wfopen(temporary.c_str(), L"wbx");
-#else
-	auto *output = std::fopen(temporary.c_str(), "wbx");
-#endif
-	if (!output) return FileCollectionResult::Failed;
-	auto cleanup = agi::make_scope_exit([&] {
-		if (output) std::fclose(output);
-		std::error_code ignored;
-		std::filesystem::remove(temporary, ignored);
-	});
-	for (auto bytes = input.Next(); !bytes.empty(); bytes = input.Next())
-		if (std::fwrite(bytes.data(), 1, bytes.size(), output) != bytes.size()) return FileCollectionResult::Failed;
-	if (std::fclose(std::exchange(output, nullptr)) != 0) return FileCollectionResult::Failed;
-	auto status = PublishFont(temporary, target);
-	if (status == std::errc::file_exists) return FileCollectionResult::AlreadyExists;
-	return status ? FileCollectionResult::Failed : FileCollectionResult::Copied;
+	auto result = agi::io::PublishNew(target, [&] { return input.Next(); });
+	if (result.already_exists) return FileCollectionResult::AlreadyExists;
+	return result.error ? FileCollectionResult::Failed : FileCollectionResult::Copied;
 }
 
 struct OccupiedName {

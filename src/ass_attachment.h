@@ -21,12 +21,13 @@
 #include <libaegisub/fs_fwd.h>
 
 #include <boost/flyweight.hpp>
+#include <memory>
 #include <vector>
 
 /// @class AssAttachment
 class AssAttachment final : public AssEntry {
 	/// ASS uuencoded entry data, including header.
-	std::string entry_data;
+	std::shared_ptr<const std::string> entry_data;
 
 	/// Name of the attached file, with SSA font mangling if it is a ttf
 	boost::flyweight<std::string> filename;
@@ -38,9 +39,6 @@ public:
 	/// Get the size of the attached file in bytes
 	size_t GetSize() const;
 
-	/// Add a line of data (without newline) read from a subtitle file
-	void AddData(std::string const& data) { entry_data += data + "\r\n"; }
-
 	/// Extract the contents of this attachment to a file
 	/// @param filename Path to save the attachment to
 	void Extract(agi::fs::path const& filename) const;
@@ -51,10 +49,12 @@ public:
 	/// @param raw If false, remove the SSA filename mangling
 	std::string GetFileName(bool raw=false) const;
 
-	std::string const& GetEntryData() const { return entry_data; }
+	/// Borrowed until the last copy of this entry is released.
+	std::string const& GetEntryData() const { return *entry_data; }
 	AssEntryGroup Group() const override;
 
-	AssAttachment(std::string const& header, AssEntryGroup group);
+	/// Complete encoded entry, including the CRLF after the header.
+	AssAttachment(std::string entry, AssEntryGroup group);
 	AssAttachment(agi::fs::path const& name, AssEntryGroup group);
 };
 

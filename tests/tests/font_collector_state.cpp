@@ -580,14 +580,16 @@ TEST(font_collector_state, original_names_preserve_distinct_bytes_in_folders_and
 	AddStyle(file, "Default", "Family", false, false, 1, 20.0);
 	AddLine(file, "Default", "A");
 	auto lister = std::make_unique<FixedLister>();
+	// The first difference follows a full streaming read.
+	std::string prefix(64 * 1024, 'x');
 	for (auto name : {"first", "second", "duplicate"}) {
 		auto path = temp.path / name / "test.ttf";
 		agi::fs::CreateDirectory(path.parent_path());
-		agi::io::OpenOutputFileStream(path) << (std::string_view(name) == "second" ? "BBB" : "AAA");
+		agi::io::OpenOutputFileStream(path) << prefix << (std::string_view(name) == "second" ? "BBB" : "AAA");
 		lister->result.paths.push_back(path);
 	}
 	FontCollectorSession session(FontCollectorMatcher::Platform, std::move(lister));
-	ArchiveEntries expected{{"test.ttf", "AAA"}, {"test-2.ttf", "BBB"}};
+	ArchiveEntries expected{{"test.ttf", prefix + "AAA"}, {"test-2.ttf", prefix + "BBB"}};
 	ArchiveEntries entries;
 	CollectFonts(session, &file, temp.path / "fonts.zip", FontCollectionMode::CopyToZip, {}, nullptr,
 		[&](auto const&) { return std::make_unique<RecordingArchive>(entries); });

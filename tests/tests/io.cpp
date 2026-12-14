@@ -28,9 +28,11 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -190,6 +192,41 @@ TEST(lagi_io, save_cancel_removes_temp_after_failed_stream_close) {
 	EXPECT_TRUE(list_matching(directory.path, "target_tmp_*.txt").empty());
 }
 
+TEST(lagi_io, publish_new_keeps_partial_data_private_and_cleans_up_on_failure) {
+	SaveTestDirectory temp;
+	auto target = temp.path / "font.ttf";
+	std::string chunk(65536, 'a');
+	int calls = 0;
+	auto interrupted = [&]() -> std::span<const char> {
+		if (++calls == 1) return chunk;
+		throw agi::fs::ReadDenied(target);
+	};
+	EXPECT_THROW((void)agi::io::PublishNew(target, interrupted), agi::fs::ReadDenied);
+	EXPECT_TRUE(std::filesystem::is_empty(temp.path));
+
+	for (bool race : {true, false}) {
+		calls = 0;
+		auto result = agi::io::PublishNew(target, [&]() -> std::span<const char> {
+			if (++calls == 1) return chunk;
+			if (calls == 2) {
+				auto reader = std::async(std::launch::async, [&] { return std::filesystem::exists(target); });
+				EXPECT_FALSE(reader.get());
+				if (race) agi::io::OpenOutputFileStream(target) << "winner";
+				return chunk;
+			}
+			return {};
+		});
+		EXPECT_EQ(race, result.already_exists);
+		if (race)
+			EXPECT_EQ(std::errc::file_exists, result.error);
+		else
+			EXPECT_FALSE(result.error) << result.error.message();
+		EXPECT_EQ(race ? "winner" : chunk + chunk, read_all(target));
+		ASSERT_TRUE(std::filesystem::remove(target));
+		EXPECT_TRUE(std::filesystem::is_empty(temp.path));
+	}
+}
+
 TEST(lagi_io, save_cancel_removes_closed_temp_after_rename_failure) {
 	SaveTestDirectory directory;
 	auto const target = directory.path / "target.txt";
@@ -230,6 +267,20 @@ struct LongWindowsTestDirectory {
 		return absolute_directory / (std::wstring(length - absolute_directory.native().size() - suffix.native().size() - 1, L'f') + suffix.native());
 	}
 };
+}
+
+TEST(lagi_io, publish_new_preserves_long_windows_paths_and_existing_bytes) {
+	LongWindowsTestDirectory directory;
+	for (size_t length : {259U, 260U, 300U}) {
+		SCOPED_TRACE(length);
+		auto target = directory.Target(length);
+		std::span<const char> bytes("first", 5);
+		auto result = agi::io::PublishNew(target, [&] { return std::exchange(bytes, {}); });
+		ASSERT_FALSE(result.error) << result.error.message();
+		auto collision = agi::io::PublishNew(directory.directory / target.filename(), [] { return std::span<const char>{}; });
+		EXPECT_TRUE(collision.already_exists);
+		EXPECT_EQ("first", read_all(std::filesystem::path(L"\\\\?\\" + target.native())));
+	}
 }
 
 TEST(lagi_io, save_close_publishes_long_windows_paths) {

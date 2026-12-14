@@ -14,7 +14,7 @@
 
 #pragma once
 
-#include "ass_attachment.h"
+#include "ass_entry.h"
 
 #include <memory>
 #include <optional>
@@ -30,7 +30,11 @@ class AssParser {
 	AssFile *target;
 	int version;
 	std::vector<std::string> compatibility_warnings;
-	std::optional<AssAttachment> attach;
+	struct PendingAttachment {
+		std::string entry;
+		AssEntryGroup group;
+	};
+	std::optional<PendingAttachment> attach;
 	void (AssParser::*state)(std::string const&);
 
 	void ParseAttachmentLine(std::string const& data);

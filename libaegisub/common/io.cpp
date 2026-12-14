@@ -23,10 +23,20 @@
 #include "libaegisub/fs_native.h"
 #include "libaegisub/log.h"
 #include "libaegisub/make_unique.h"
+#include "libaegisub/scope_exit.h"
 #include "libaegisub/util.h"
 
+#include <cerrno>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <utility>
+
+#ifdef _WIN32
+#include <windows.h>
+#elif defined(__linux__)
+#include <fcntl.h>
+#endif
 
 namespace agi {
 	namespace io {
@@ -57,6 +67,51 @@ std::unique_ptr<std::istream> Open(fs::path const& file, bool binary) {
 	}
 
 	return std::unique_ptr<std::istream>(stream.release());
+}
+
+PublishResult PublishNew(fs::path target, std::function<std::span<const char>()> const& next) {
+	auto temporary = target.parent_path() / fs::UniquePath(".aegisub-%%%%%%%%%%%%%%%%.tmp");
+#ifdef _WIN32
+	std::error_code error;
+	target = fs::detail::NativePath(target, error);
+	if (error) return {.error = error};
+	temporary = fs::detail::NativePath(temporary, error);
+	if (error) return {.error = error};
+	auto *output = _wfopen(temporary.c_str(), L"wbx");
+#else
+	auto *output = std::fopen(temporary.c_str(), "wbx");
+#endif
+	if (!output) return {.error = {errno, std::generic_category()}};
+	auto cleanup = agi::make_scope_exit([&] {
+		if (output) std::fclose(output);
+		std::error_code ec;
+		std::filesystem::remove(temporary, ec);
+		if (ec) LOG_W("agi/io/publish") << "Removing temporary file failed: " << ec.message();
+	});
+	for (auto bytes = next(); !bytes.empty(); bytes = next()) {
+		if (std::fwrite(bytes.data(), 1, bytes.size(), output) != bytes.size())
+			return {.error = {errno, std::generic_category()}};
+	}
+	if (std::fclose(std::exchange(output, nullptr)) != 0)
+		return {.error = {errno, std::generic_category()}};
+
+	// After a rename the temporary name is free for another writer to reuse.
+	std::error_code status;
+#ifdef _WIN32
+	if (!MoveFileExW(temporary.c_str(), target.c_str(), 0))
+		status = {static_cast<int>(GetLastError()), std::system_category()};
+#elif defined(__linux__) && defined(RENAME_NOREPLACE)
+	if (renameat2(AT_FDCWD, temporary.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) != 0)
+		status = {errno, std::generic_category()};
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+	if (renamex_np(temporary.c_str(), target.c_str(), RENAME_EXCL) != 0)
+		status = {errno, std::generic_category()};
+#else
+	std::filesystem::create_hard_link(temporary, target, status);
+	if (!status) return {}; // The original link still needs cleanup.
+#endif
+	if (!status) cleanup.release();
+	return {.error = status, .already_exists = status == std::errc::file_exists};
 }
 
 Save::Save(fs::path const& file, bool binary)
