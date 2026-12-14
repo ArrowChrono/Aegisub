@@ -89,5 +89,8 @@ void Install(Factory factory, Post post) {
 	current = std::make_unique<DirectoryWatchService>(std::move(factory), std::move(post));
 }
 void Shutdown() { current.reset(); }
-DirectoryWatchService *Current() { return current.get(); }
+Subscription Subscribe(Request request, Handler handler) {
+	if (!current) throw std::runtime_error("Directory watch service unavailable");
+	return current->Subscribe(std::move(request), std::move(handler));
+}
 }

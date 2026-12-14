@@ -1,7 +1,7 @@
 #include <main.h>
 
 #include "../../src/reload_external_changes_policy.h"
-#include "../../src/ui_timer.h"
+#include "../support/controlled_directory_watch.h"
 #include "../../src/watched_file.h"
 
 #include <libaegisub/fs.h>
@@ -15,8 +15,6 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace {
 
@@ -45,106 +43,19 @@ bool OptionDefaultsToTrue(std::string const& json) {
 	return json.compare(value, 4, "true") == 0;
 }
 
-class RecordingUiTimer final : public UiTimer {
-	std::function<void()> callback;
-
-public:
-	int start_once_delay_ms = -1;
-	int stop_count = 0;
-	bool running = false;
-
-	explicit RecordingUiTimer(std::function<void()> callback)
-	: callback(std::move(callback)) {
-	}
-
-	void StartOnce(int delay_ms) override {
-		start_once_delay_ms = delay_ms;
-		running = true;
-	}
-
-	void StartRepeating(int) override {
-	}
-
-	void Stop() override {
-		++stop_count;
-		running = false;
-	}
-
-	bool IsRunning() const override {
-		return running;
-	}
-
-	void Fire() {
-		running = false;
-		if (callback)
-			callback();
-	}
-};
-
-class RecordingUiTimerHost final : public UiTimerHost {
-public:
-	RecordingUiTimer *last_timer = nullptr;
-
-	std::unique_ptr<UiTimer> CreateTimer(std::function<void()> callback) override {
-		auto timer = std::make_unique<RecordingUiTimer>(std::move(callback));
-		last_timer = timer.get();
-		return timer;
-	}
-};
-
-class ScopedInstalledUiTimerHost {
-	std::shared_ptr<UiTimerHost> previous;
-
-public:
-	explicit ScopedInstalledUiTimerHost(std::shared_ptr<UiTimerHost> host)
-	: previous(GetUiTimerHost()) {
-		InstallUiTimerHost(std::move(host));
-	}
-
-	~ScopedInstalledUiTimerHost() {
-		InstallUiTimerHost(std::move(previous));
-	}
-};
-
-class FakeFileSystemWatcherBackend final : public FileSystemWatcherBackend {
-public:
-	agi::fs::path watched_directory;
-	FileSystemWatcherListener *listener = nullptr;
-	int watch_count = 0;
-	int reset_count = 0;
-
-	bool WatchDirectory(agi::fs::path const& directory, FileSystemWatcherListener* new_listener) override {
-		++watch_count;
-		watched_directory = directory;
-		listener = new_listener;
-		return true;
-	}
-
-	void Reset() override {
-		++reset_count;
-		watched_directory.clear();
-		listener = nullptr;
-	}
-
-	void Emit(FileSystemWatchEvent const& event) {
-		if (listener)
-			listener->OnFileSystemWatchEvent(event);
-	}
-};
-
 /// Applies PlanWatchArm to a real WatchedFile the same way SubsController does
 /// (create / bind / disarm-without-destroy). Decision logic comes only from
 /// PlanWatchArm (shared with production); this object only performs the side
 /// effects on WatchedFile.
 class FakeWatchSession {
 public:
+	ControlledDirectoryWatch service;
 	std::unique_ptr<WatchedFile> file_watch;
-	FakeFileSystemWatcherBackend *backend = nullptr;
 	bool has_baseline = false;
 	bool pending = false;
 	int changed_callbacks = 0;
 	/// When true, the next changed callback disarms via ApplyOption(false) on
-	/// the same stack (nested option-off during timer Fire).
+	/// the same stack (nested option-off during delivery).
 	bool disarm_inside_changed_callback = false;
 	agi::fs::path last_path;
 
@@ -165,9 +76,7 @@ public:
 			has_baseline = false;
 
 		if (plan.create_watcher) {
-			auto owned = std::make_unique<FakeFileSystemWatcherBackend>();
-			backend = owned.get();
-			file_watch = std::make_unique<WatchedFile>(std::move(owned));
+			file_watch = std::make_unique<WatchedFile>();
 			file_watch->SetChangedCallback([this](agi::fs::path const& changed_path) {
 				++changed_callbacks;
 				if (disarm_inside_changed_callback) {
@@ -258,72 +167,49 @@ TEST(reload_external_changes_policy, after_prompt_yes_always_reloads) {
 // --- WatchedFile integration: enable / disable / re-enable / no self-destroy ---
 
 TEST(reload_external_changes_policy, fake_session_enable_disable_keeps_watcher_object) {
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-
 	FakeWatchSession session;
 	auto const path = agi::fs::PathFromString("project/subs/external.ass");
 
 	session.ApplyOption(true, true, path);
 	ASSERT_NE(session.file_watch, nullptr);
-	ASSERT_NE(session.backend, nullptr);
-	EXPECT_EQ(1, session.backend->watch_count);
+	ASSERT_EQ(1U, session.service.active.size());
 	EXPECT_TRUE(session.has_baseline);
-	EXPECT_FALSE(session.file_watch->GetTargetPath().empty());
-
-	// Disable: disarm only — object and backend pointer remain valid.
-	auto *alive_backend = session.backend;
-	int const resets_before = alive_backend->reset_count;
+	EXPECT_EQ(path, session.file_watch->GetTargetPath());
+	auto *watch = session.file_watch.get();
+	session.service.receive({{.id = 1, .revision = 1, .dirty = true}});
 	session.ApplyOption(false, true, path);
-	ASSERT_NE(session.file_watch, nullptr);
-	EXPECT_EQ(alive_backend, session.backend);
-	EXPECT_GT(alive_backend->reset_count, resets_before);
+	ASSERT_EQ(watch, session.file_watch.get());
+	EXPECT_TRUE(session.service.active.empty());
 	EXPECT_TRUE(session.file_watch->GetTargetPath().empty());
-	EXPECT_FALSE(session.has_baseline) << "disabled detection must forget its disk baseline";
+	EXPECT_FALSE(session.has_baseline);
 
-	// Re-enable with existing object: bind again and record a fresh baseline.
 	session.ApplyOption(true, true, path);
-	EXPECT_EQ(alive_backend, session.backend);
-	EXPECT_FALSE(session.file_watch->GetTargetPath().empty());
-	EXPECT_GE(alive_backend->watch_count, 2);
+	session.service.Deliver();
+	EXPECT_EQ(0, session.changed_callbacks);
+	EXPECT_EQ(watch, session.file_watch.get());
+	EXPECT_EQ(path, session.file_watch->GetTargetPath());
+	EXPECT_EQ(1U, session.service.active.size());
 	EXPECT_TRUE(session.has_baseline);
 }
 
 TEST(reload_external_changes_policy, disarm_inside_changed_callback_is_safe) {
-	// Nested option-off must run on the changed-callback stack (timer Fire),
-	// not merely cancel a pending timer before Fire.
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-
 	FakeWatchSession session;
 	session.disarm_inside_changed_callback = true;
 	auto const path = agi::fs::PathFromString("project/subs/external.ass");
 	session.ApplyOption(true, true, path);
-	ASSERT_NE(session.backend, nullptr);
-	ASSERT_NE(timer_host->last_timer, nullptr);
-	auto *alive_backend = session.backend;
+	ASSERT_EQ(1U, session.service.active.size());
 	auto *alive_watch = session.file_watch.get();
-
-	FileSystemWatchEvent event;
-	event.kind = FileSystemWatchEventKind::Modified;
-	event.path = path;
-	session.backend->Emit(event);
-	ASSERT_TRUE(timer_host->last_timer->running);
-
-	// Fire runs changed_callback, which calls ApplyOption(false) nested.
-	timer_host->last_timer->Fire();
+	session.service.receive({{.id = 1, .revision = 1, .dirty = true}});
+	session.service.Deliver();
 
 	EXPECT_EQ(1, session.changed_callbacks);
 	EXPECT_EQ(alive_watch, session.file_watch.get()) << "watcher object must not be destroyed in-callback";
-	EXPECT_EQ(alive_backend, session.backend);
+	EXPECT_TRUE(session.service.active.empty());
 	EXPECT_TRUE(session.file_watch->GetTargetPath().empty());
 	EXPECT_FALSE(session.has_baseline);
 }
 
 TEST(reload_external_changes_policy, redundant_enable_notify_does_not_drop_baseline_flag) {
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-
 	FakeWatchSession session;
 	auto const path = agi::fs::PathFromString("project/subs/external.ass");
 	session.ApplyOption(true, true, path);

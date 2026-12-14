@@ -71,6 +71,7 @@ flowchart TD
 | **正式保留** | `libass` + `CSRI` | 主字幕渲染引擎与外部兼容字幕渲染插件接口均保留 |
 | **正式保留** | `LuaJIT` + DAP + LuaLS | 唯一内置自动化脚本引擎与外部调试/语言服务协议 |
 | **正式保留** | `Motion Track`、`SceneChange` (NativeAOT)、`Discord Rich Presence` | 保持清晰的模块边界与可选构建隔离，不侵入核心文档热路径 |
+| **正式保留** | [GUI 目录监听](.github/Memories/file-watcher-boundaries.md)（.NET 11 NativeAOT） | GUI 随包交付唯一的目录监听库，按需加载。C++ 保留订阅生命周期、主线程投递和业务策略。核心、无头命令及公开 SDK 无运行时依赖。选型和验证范围见[验收记录](docs/directory-watch-recovery.md) |
 | **正式保留** | `aegisub_core_c_api`、`aegisub_fontcollector` | 稳定对外 SDK 与 CLI 契约，变更须维持 ABI、返回码与 JSON schema 兼容 |
 | **保留至替代实现通过验收** | `Skia Audio Display`（`src/skia/audio/`）、`Skia Subtitle Grid`（`src/skia_grid_renderer*`） | 长期目标彻底移除 Skia，但**严禁无替代强删**；新实现必须完整通过下方四项 Skia 替换验收门禁后方可切换并移除旧代码 |
 | **独立评估兼容性与迁移** | `WITH_DRAWING_SKIA`（`libaegisub/ass/drawing_backend.cpp`） | 结合 Lua Drawing API 演进一并评估轻量几何实现替代，或经维护者明确批准后调整 API 范围 |
@@ -106,7 +107,7 @@ flowchart TD
 - **值优先与最小所有权层级**：生命周期与宿主一致时优先使用**值成员**；需动态或多态所有权时优先**独占所有权（`std::unique_ptr`）**；仅在确有多个独立生命周期的共同所有者时才使用 `std::shared_ptr`（禁止为逃避生命周期分析而泛用 `shared_ptr`）。
 - **显式区分拥有与借用**：裸指针（`T*`）、引用（`T&`）及视图（`std::string_view`、`std::span`）默认表达**非拥有借用**，接口或模块契约须明确谁负责销毁、谁保证被借用对象在访问期间存活。
 - **按资源归属区分异步与订阅退场**：异步任务、回调和事件订阅必须明确所有权、取消、解除及销毁顺序：
-  - **访问宿主或借用原生缓冲的操作**（如持有 overlapped 缓冲的 [Windows 文件监听](.github/Memories/file-watcher-boundaries.md)）必须在被借用资源销毁前撤销监听、取消并完成 drain/join；
+  - **访问宿主或借用原生缓冲的操作**（如借用跨语言回调接收端的[目录监听](.github/Memories/file-watcher-boundaries.md)）必须在被借用资源销毁前撤销监听、取消并完成 drain/join；
   - **拥有独立资源的后台任务**（如 [异步词典加载](.github/Memories/thesaurus-load-lifecycle.md)）允许晚于宿主结束，但必须先撤销发布门控与取消旧请求，确保失效结果无法发布、已销毁对象不可访问（避免在 UI 线程盲目阻塞 join 引发卡顿或死锁）。
 - **不为管理生命周期使用继承，继承严守 LSP**：生命周期由组合与 RAII 表达；多态继承必须满足里氏替换原则（LSP），子类型不得加强前置条件、削弱后置条件或破坏父类型不变量。
 - **全路径 RAII 与异常边界区分**：内存、锁、文件及成对系统/GPU/音频句柄统一由 RAII 管理，覆盖正常返回、提前返回与异常路径，不在多个 `return`/`catch` 中重复手写清理。在 C ABI、线程入口、`noexcept` 回调/析构或脚本/插件隔离边界捕获异常并转为错误码或诊断属于合法边界转换；严禁通过无诊断空 `catch`、吞错或无意义的假恢复掩盖真实错误。

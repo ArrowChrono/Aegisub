@@ -67,5 +67,5 @@ class DirectoryWatchService {
 
 void Install(Factory factory, Post post);
 void Shutdown();
-DirectoryWatchService *Current();
+Subscription Subscribe(Request request, Handler handler);
 }

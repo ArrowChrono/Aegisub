@@ -231,8 +231,7 @@ if(GTEST_FOUND)
         src/translation_service.cpp
         src/ui_services.cpp
         src/font_usage_inventory_watcher.cpp
-        src/watched_file_core.cpp
-        src/watched_file_wx.cpp
+        src/file_watch/native_driver.cpp
         src/project_session_ops.cpp
         src/subtitle_character_markers.cpp
         src/subtitle_edit_ops.cpp
@@ -457,9 +456,6 @@ if(GTEST_FOUND)
         ${_libaegisub_sources}
     )
     add_executable(gtest-run EXCLUDE_FROM_ALL ${AEGISUB_GTEST_SOURCES})
-    if(WIN32)
-        target_sources(gtest-run PRIVATE src/watched_file_win.cpp)
-    endif()
     if(WITH_HUNSPELL AND NOT APPLE)
         target_sources(gtest-run PRIVATE
             src/spellchecker.cpp

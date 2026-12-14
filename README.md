@@ -21,12 +21,19 @@ existing directory's configuration when rebuilding.
   of external headers and runtimes not supplied by vcpkg.
 - [CI workflow](.github/workflows/gha-ci.yml): toolchain setup, build, test and packaging commands.
 
+Building the GUI or `gtest-run` requires the .NET 11 SDK and the
+[NativeAOT prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
+for a single x64 or arm64 target. CMake publishes the [directory watch service](docs/directory-watch-recovery.md)
+next to the executable. Keep the native library with the application when deploying.
+The service needs no installed .NET runtime. Building the core and public SDK targets
+alone does not publish the service.
+
 ### Windows (MSVC)
 
 The checked-in presets use Visual Studio 2026, CMake 3.25+, PowerShell 7 and
 vcpkg. Install the C++ workload and Windows SDK, bootstrap vcpkg at the manifest
 baseline, and set `VCPKG_ROOT`. Use a developer shell with CMake available
-(Visual Studio includes it). Dependency preparation requires .NET SDK 10.
+(Visual Studio includes it). The dependency preparation script runs on SDK 10 or 11.
 
 ```powershell
 dotnet build/package-win-portable.cs -- --mode prepare-dependency --cache-dir .cache/package-win-portable

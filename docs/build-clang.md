@@ -5,6 +5,12 @@ MSVC, clang-cl and Linux clang; CMake cannot switch compiler or generator safely
 in an existing cache. The scripts do not delete build directories. They stop on
 configure, build or test failures.
 
+Install the .NET 11 SDK and put `dotnet` on PATH for GUI and Google Test builds.
+The first publish restores NativeAOT packs for the target architecture from NuGet.
+For offline builds, populate the build account's NuGet cache first. CMake stages
+`Aegisub.Runtime.dll` on Windows or `libAegisub.Runtime.so` on Linux beside the
+executable even with Plugin Bridge and SceneChange disabled.
+
 ## Windows: clang-cl, Ninja and vcpkg
 
 This is an MSVC-ABI build, not a MinGW build. It still needs MSVC headers,
@@ -29,7 +35,7 @@ cache. Do not share its installed directory with the MSVC triplet.
   dotnet build/package-win-portable.cs -- --mode prepare-dependency --cache-dir .cache/package-win-portable
   ```
 
-  This requires the .NET SDK specified by that packaging script. The vcpkg
+  This file-based script requires SDK 10 or later. The vcpkg
   manifest alone does not supply libass, FFMS2 or AviSynth+ headers. Prepared
   files belong under the repository's `include` and runtime staging directories;
   do not put machine-local paths into checked-in scripts.
@@ -273,9 +279,9 @@ target distro, and retain the actual configure/build logs and JUnit output.
 
 WSL 3's `wslc` CLI can build Dockerfile-format images and run containers natively;
 it does not require Docker Engine or Docker Desktop. Confirm that `wslc version`
-works before starting. `build/Dockerfile.linux-clang` supplies the distro
-dependency baseline without installing development packages into the normal
-WSL distro.
+works before starting. `build/Dockerfile.linux-clang` supplies the .NET 11 SDK and distro
+dependencies inside the image. The container needs NuGet access for the initial
+NativeAOT publish.
 The image sets `LANG` and `LC_ALL` to `C.UTF-8`: the existing Boost.Locale tests
 initialize the system locale and require UTF-8 Unicode case-folding. A bare
 rootfs with the `C`/ASCII locale is not an equivalent test environment.
@@ -304,7 +310,7 @@ in the container copy, including resource manifests. Shell files are also
 normalized, and `.gitattributes` keeps shell entry points LF on new checkouts. Builds and tests
 run as a non-root user, which matters for permission-related unit tests.
 `environment.txt` (including effective locale), `build.log`, the compiled `aegisub` with checksum/linkage
-information (if built), `clang-unit-tests.xml` (if tests ran) and `Testing`
+information and `libAegisub.Runtime.so` (if built), `clang-unit-tests.xml` (if tests ran) and `Testing`
 are exported to a fresh `run-XXXXXXXX` subdirectory in the host artifact directory,
 with `exit-code.txt` recording this run's final status. Old successful outputs
 are never mixed with a newer failed run. The runner preserves failure status

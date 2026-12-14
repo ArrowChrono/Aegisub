@@ -32,7 +32,7 @@ struct WatchArmPlan {
 	/// Apply/Reset can SetValue with an unchanged bool).
 	bool record_baseline_if_missing = false;
 	/// Stop live watching by clearing the target only. Do not destroy the
-	/// WatchedFile here: option changes can be nested inside a timer/modal
+	/// WatchedFile here: option changes can be nested inside a modal reload
 	/// callback that still owns frames on that object.
 	bool disarm_watcher = false;
 	/// Clear coalesced external-change pending flags.

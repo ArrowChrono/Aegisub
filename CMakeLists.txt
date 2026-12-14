@@ -18,7 +18,6 @@ if(WIN32)
 endif()
 
 option(AEGISUB_LUAJIT_SHARED "Build bundled LuaJIT as a shared library on Windows" OFF)
-option(WITH_DIRECTORY_WATCH "Build the experimental .NET 11 NativeAOT GUI directory watch service" OFF)
 option(WITH_PLUGIN_BRIDGE "Build the optional Plugin Bridge and Automation support" OFF)
 option(WITH_DISCORD_PRESENCE "Build Discord Rich Presence support" ON)
 if(AEGISUB_LUAJIT_SHARED AND NOT WIN32)
@@ -711,11 +710,6 @@ set(AEGISUB_GUI_RUNTIME_WX_HOST_SOURCES
     src/gui_wx_subtitle_format_host.cpp
 )
 
-if(WITH_DIRECTORY_WATCH)
-    list(APPEND AEGISUB_GUI_RUNTIME_WX_HOST_SOURCES src/file_watch/native_driver.cpp)
-    set_property(SOURCE src/gui_wx_runtime_entry_host.cpp APPEND PROPERTY COMPILE_DEFINITIONS WITH_DIRECTORY_WATCH)
-endif()
-
 set(AEGISUB_GUI_BOOTSTRAP_WX_HOST_SOURCES
     src/gui_wx_bootstrap_ui_host.cpp
 )
@@ -1346,7 +1340,7 @@ add_executable(Aegisub WIN32
     src/video_overlay_draw_context_opengl.cpp
     src/video_overlay_draw_context_legacy_gl.h
     src/video_box.cpp
-    src/watched_file_wx.cpp
+    src/file_watch/native_driver.cpp
     src/font_usage_inventory_watcher.cpp
     src/dialog_font_usage_inventory.cpp
     src/video_controller_timer.cpp
@@ -1370,7 +1364,6 @@ add_executable(Aegisub WIN32
     src/visual_tool_scale.cpp
     src/visual_tool_shear.cpp
     src/visual_tool_vector_clip.cpp
-    # src/watched_file.cpp  ← split into watched_file_core.cpp (core) and watched_file_wx.cpp (exe)
     # --- Files moved back from aegisub_core (wx-coupled public APIs) ---
     # Export subsystem (ass_export_filter is the coupling root)
     src/ass_export_filter.cpp
@@ -1398,9 +1391,6 @@ add_executable(Aegisub WIN32
     ${AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES}
 )
 add_dependencies(Aegisub aegisub_generated_resources)
-if(WIN32)
-    target_sources(Aegisub PRIVATE src/watched_file_win.cpp)
-endif()
 if(WITH_SKIA_AUDIO_DISPLAY)
     target_sources(Aegisub PRIVATE
         src/skia/skia_gl_contract.cpp
@@ -2163,9 +2153,7 @@ if(WITH_SMOKE)
     include("CMakeLists.smoke.txt")
 endif()
 
-if(WITH_DIRECTORY_WATCH)
-    include(cmake/DirectoryWatch.cmake)
-endif()
+include(cmake/DirectoryWatch.cmake)
 
 # Optional developer overlay (gitignored). Example:
 #   include("${CMAKE_SOURCE_DIR}/benchmarks/CMakeLists.txt")

@@ -183,31 +183,13 @@ SecondarySubtitleSession::SecondarySubtitleSession(agi::Context *context)
 		OPT_SUB("Video/Secondary Subtitles/Provider", &SecondarySubtitleSession::OnConfiguredProviderChanged, this),
 		OPT_SUB("Subtitle Format/SRT/Default Style Catalog", &SecondarySubtitleSession::OnSrtStyleCatalogChanged, this),
 		OPT_SUB("Subtitle/Provider", &SecondarySubtitleSession::OnGlobalProviderChanged, this));
-	auto make_watch = [this](bool style) {
-		auto watch = file_watch::Current() ? agi::make_unique<WatchedFile>()
-			: agi::make_unique<WatchedFile>(CreateWxFileSystemWatcherBackend());
-		watch->SetChangedCallback([this, style](agi::fs::path const& path) {
-			if (style) OnExternalStyleCatalogFileChanged(path);
-			else OnExternalSubtitleFileChanged(path);
-		});
-		watch->SetErrorCallback([this](std::string const& message) { OnExternalSubtitleWatchError(message); });
-		return watch;
-	};
-	external_subtitle_watch = make_watch(false);
-	if (!file_watch::Current()) {
-		external_subtitle_companion_watch = make_watch(false);
-#ifndef _WIN32
-		external_subtitle_alternate_companion_watch = make_watch(false);
-#endif
-		external_style_catalog_watch = make_watch(true);
-	}
+	external_subtitle_watch = agi::make_unique<WatchedFile>();
+	external_subtitle_watch->SetChangedCallback([this](agi::fs::path const&) { ReloadExternalSubtitlesAfterChange(); });
+	external_subtitle_watch->SetErrorCallback([this](std::string const& message) { OnExternalSubtitleWatchError(message); });
 	RestoreSourceFromProjectProperties();
 }
 
 SecondarySubtitleSession::~SecondarySubtitleSession() {
-	external_style_catalog_watch.reset();
-	external_subtitle_alternate_companion_watch.reset();
-	external_subtitle_companion_watch.reset();
 	external_subtitle_watch.reset();
 	ui_activation.Deactivate();
 	ReleaseProvider();
@@ -370,14 +352,6 @@ void SecondarySubtitleSession::UpdateExternalSubtitleWatch() {
 #ifndef _WIN32
 		alternate = GetVobSubCompanionPath(path, true);
 #endif
-	}
-	if (external_style_catalog_watch) {
-		external_style_catalog_watch->SetTargetPath(style);
-		external_subtitle_watch->SetTargetPath(path);
-		external_subtitle_companion_watch->SetTargetPath(companion);
-		if (external_subtitle_alternate_companion_watch)
-			external_subtitle_alternate_companion_watch->SetTargetPath(alternate);
-		return;
 	}
 	file_watch::Paths targets;
 	for (auto const& target : {path, companion, alternate, style})
@@ -1313,16 +1287,6 @@ void SecondarySubtitleSession::ActivateLoadedSource(size_t index) {
 		RebuildProvider(context->GetCore().project->VideoProvider());
 	else
 		ReleaseProvider();
-}
-
-void SecondarySubtitleSession::OnExternalSubtitleFileChanged(agi::fs::path const&) {
-	ReloadExternalSubtitlesAfterChange();
-}
-
-void SecondarySubtitleSession::OnExternalStyleCatalogFileChanged(agi::fs::path const&) {
-	if (source_mode != SecondarySubtitleSourceMode::ExternalFile || !external_subtitles_are_srt)
-		return;
-	ReloadExternalSubtitlesAfterChange();
 }
 
 void SecondarySubtitleSession::OnExternalSubtitleWatchError(std::string const& message) {

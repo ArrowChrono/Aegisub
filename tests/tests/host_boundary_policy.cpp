@@ -2488,7 +2488,6 @@ TEST(host_boundary_policy, explicit_wx_surface_inventory_stays_current) {
 		"src/gui_wx_subtitle_format_host.cpp",
 		"src/gui_wx_subtitle_format_host.h",
 		"src/video_frame_wx.h",
-		"src/watched_file_wx.cpp",
 		"src/wx_message_box_ui_services.h",
 		"src/wx_audio_controller_power_host.cpp",
 		"src/wx_single_choice_dialog.h",

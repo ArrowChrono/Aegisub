@@ -78,9 +78,6 @@ class SecondarySubtitleSession final {
 	std::unique_ptr<AssFile> external_subtitles;
 	std::shared_ptr<const SecondarySubtitlePacketStream> bitmap_subtitles;
 	std::unique_ptr<WatchedFile> external_subtitle_watch;
-	std::unique_ptr<WatchedFile> external_subtitle_companion_watch;
-	std::unique_ptr<WatchedFile> external_subtitle_alternate_companion_watch;
-	std::unique_ptr<WatchedFile> external_style_catalog_watch;
 	SecondarySubtitleSourceMode source_mode = SecondarySubtitleSourceMode::CurrentScript;
 	std::string external_subtitle_path;
 	std::string loaded_external_subtitle_path;
@@ -162,8 +159,6 @@ class SecondarySubtitleSession final {
 	void OnFrameReady(VideoRenderPacket packet, double time);
 	void OnVideoError(std::string const& message);
 	void OnSubtitlesError(std::string const& message);
-	void OnExternalSubtitleFileChanged(agi::fs::path const& path);
-	void OnExternalStyleCatalogFileChanged(agi::fs::path const& path);
 	void OnExternalSubtitleWatchError(std::string const& message);
 
 public:

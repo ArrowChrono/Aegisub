@@ -1,7 +1,5 @@
 #include "font_usage_inventory_watcher.h"
 
-#include "threaded_ui_timer.h"
-
 #include <libaegisub/fs.h>
 
 #include <algorithm>
@@ -38,61 +36,23 @@ bool SameOrBelow(agi::fs::path const& path, agi::fs::path const& root) {
 
 }
 
-struct FontUsageInventoryWatcher::Binding final : FileSystemWatcherListener {
-	FontUsageInventoryWatcher& owner;
-	std::string key;
-	std::unique_ptr<FileSystemWatcherBackend> backend;
-
-	Binding(FontUsageInventoryWatcher& owner, std::string key)
-		: owner(owner), key(std::move(key)), backend(owner.create_backend()) {}
-	~Binding() override { if (backend) backend->Reset(); }
-
-	void OnFileSystemWatchEvent(FileSystemWatchEvent const& event) override {
-		owner.OnFileSystemWatchEvent(event);
-	}
-	void OnFileSystemWatchWarning(std::string const& message) override {
-		if (owner.error) owner.error(message);
-	}
-	void OnFileSystemWatchError(std::string const& message) override {
-		owner.available = false;
-		owner.rebind.insert(key);
-		if (owner.error) owner.error(message);
-	}
-};
-
-FontUsageInventoryWatcher::FontUsageInventoryWatcher(std::function<void()> changed,
-													 std::function<void(std::string const&)> error)
-	: managed(file_watch::Current() != nullptr), create_backend(CreateWxFileSystemWatcherBackend),
-	  changed(std::move(changed)), error(std::move(error)) {
-	if (!managed) {
-		auto timers = CreateThreadedUiTimerHost();
-		debounce = timers->CreateTimer([this] { Flush(); });
-		deadline = timers->CreateTimer([this] { Flush(); });
-	}
-}
-
-FontUsageInventoryWatcher::FontUsageInventoryWatcher(std::function<void()> changed, std::function<void(std::string const&)> error,
-													 UiTimerHost& timers, BackendFactory create_backend)
-	: create_backend(std::move(create_backend)),
-	  debounce(timers.CreateTimer([this] { Flush(); })),
-	  deadline(timers.CreateTimer([this] { Flush(); })),
-	  changed(std::move(changed)), error(std::move(error)) {
-}
+FontUsageInventoryWatcher::FontUsageInventoryWatcher(std::function<void()> changed, std::function<void(std::string const&)> error)
+	: changed(std::move(changed)), error(std::move(error)) {}
 
 FontUsageInventoryWatcher::~FontUsageInventoryWatcher() { Stop(); }
 
-void FontUsageInventoryWatcher::SetSources(std::vector<agi::fs::path> const& inputs, bool recurse) {
+void FontUsageInventoryWatcher::SetSources(file_watch::Paths const& inputs, bool recurse) {
 	Stop();
 	recursive = recurse;
 	for (auto const& path : inputs) sources.push_back(Absolute(path));
-	Reconcile();
+	UpdateSubscription();
 }
 
-bool FontUsageInventoryWatcher::UpdateDirectories(std::vector<agi::fs::path> const& directories) {
-	if (managed && subscription && available && has_directory_plan && discovered_directories == directories) return false;
+bool FontUsageInventoryWatcher::UpdateDirectories(file_watch::Paths const& directories) {
+	if (subscription && available && has_directory_plan && discovered_directories == directories) return false;
 	discovered_directories = directories;
 	has_directory_plan = true;
-	return Reconcile();
+	return UpdateSubscription();
 }
 
 bool FontUsageInventoryWatcher::UpdateSubscription() {
@@ -116,7 +76,7 @@ bool FontUsageInventoryWatcher::UpdateSubscription() {
 	}
 	try {
 		if (subscription) return subscription.Update(std::move(request));
-		subscription = file_watch::Current()->Subscribe(std::move(request), [this](file_watch::Notice const& event) {
+		subscription = file_watch::Subscribe(std::move(request), [this](file_watch::Notice const& event) {
 			available = !event.unavailable;
 			if (!event.diagnostic.empty() && error) error(event.diagnostic);
 			if (event.dirty && changed) changed();
@@ -132,83 +92,10 @@ bool FontUsageInventoryWatcher::UpdateSubscription() {
 	}
 }
 
-bool FontUsageInventoryWatcher::Reconcile() {
-	if (managed) return UpdateSubscription();
-	std::map<std::string, agi::fs::path> desired;
-	auto add = [&](agi::fs::path const& path) {
-		if (!path.empty()) desired.try_emplace(Key(path), Absolute(path));
-	};
-	if (has_directory_plan)
-		for (auto const& directory : discovered_directories) add(directory);
-	else
-		for (auto const& source : sources) add(source.parent_path());
-	bool modified = false;
-	for (auto entry = subscriptions.begin(); entry != subscriptions.end();) {
-		if (!desired.contains(entry->first) || rebind.contains(entry->first)) {
-			entry = subscriptions.erase(entry);
-			modified = true;
-		}
-		else
-			++entry;
-	}
-	rebind.clear();
-	available = true;
-	for (auto const& [key, path] : desired) {
-		if (subscriptions.contains(key)) continue;
-		auto binding = std::make_unique<Binding>(*this, key);
-		if (binding->backend && binding->backend->WatchDirectory(path, binding.get())) {
-			subscriptions.emplace(key, std::move(binding));
-			modified = true;
-		}
-		else {
-			available = false;
-			if (error) error("Failed to watch directory: " + agi::fs::PathToString(path));
-		}
-	}
-	return modified;
-}
-
 void FontUsageInventoryWatcher::Stop() {
 	subscription.Cancel();
-	if (debounce) debounce->Stop();
-	if (deadline) deadline->Stop();
-	pending = false;
-	subscriptions.clear();
 	discovered_directories.clear();
 	sources.clear();
-	rebind.clear();
 	has_directory_plan = false;
 	available = true;
-}
-
-bool FontUsageInventoryWatcher::AffectsSources(agi::fs::path const& path) const {
-	if (path.empty()) return false;
-	for (auto const& source : sources) {
-		if (Key(path) == Key(source) || SameOrBelow(source, path)) return true;
-		if (recursive ? SameOrBelow(path, source) : Key(path.parent_path()) == Key(source)) return true;
-	}
-	return false;
-}
-
-void FontUsageInventoryWatcher::OnFileSystemWatchEvent(FileSystemWatchEvent const& event) {
-	if (!AffectsSources(event.path) && !AffectsSources(event.new_path)) return;
-	// Overflow loses notifications, but the directory binding remains live.
-	if (event.kind == FileSystemWatchEventKind::Created || event.kind == FileSystemWatchEventKind::Deleted ||
-		event.kind == FileSystemWatchEventKind::Renamed) {
-		if (!event.path.empty() && subscriptions.contains(Key(event.path))) rebind.insert(Key(event.path));
-		if (!event.new_path.empty() && subscriptions.contains(Key(event.new_path))) rebind.insert(Key(event.new_path));
-	}
-	if (!pending) {
-		pending = true;
-		deadline->StartOnce(1000);
-	}
-	debounce->StartOnce(150);
-}
-
-void FontUsageInventoryWatcher::Flush() {
-	if (!pending) return;
-	pending = false;
-	debounce->Stop();
-	deadline->Stop();
-	if (changed) changed();
 }

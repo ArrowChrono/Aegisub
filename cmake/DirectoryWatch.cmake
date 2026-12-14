@@ -1,10 +1,4 @@
-# Opt-in GUI candidate. Core, SDK and headless targets do not publish a runtime.
-find_program(WATCH_DOTNET dotnet REQUIRED)
-execute_process(COMMAND "${WATCH_DOTNET}" --version WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-    OUTPUT_VARIABLE _watch_sdk OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-if(NOT _watch_sdk MATCHES "^11[.]")
-    message(FATAL_ERROR "Directory watch requires the .NET 11 SDK, found ${_watch_sdk}")
-endif()
+# Only GUI and integration-test builds invoke the SDK selected by managed/global.json.
 if(WIN32)
     set(_os win)
 elseif(APPLE)
@@ -34,9 +28,9 @@ set(_publish "${CMAKE_CURRENT_BINARY_DIR}/watch/${_rid}/$<CONFIG>")
 set(_library "${CMAKE_SHARED_LIBRARY_PREFIX}Aegisub.Runtime${CMAKE_SHARED_LIBRARY_SUFFIX}")
 file(GLOB _watch_sources CONFIGURE_DEPENDS "${_project}/*.cs" "${_project}/*.csproj")
 add_custom_command(OUTPUT "${_publish}/${_library}"
-    COMMAND "${WATCH_DOTNET}" publish "${_project}" -r "${_rid}" -c "$<IF:$<CONFIG:Debug>,Debug,Release>"
+    COMMAND dotnet publish "${_project}" -r "${_rid}" -c "$<IF:$<CONFIG:Debug>,Debug,Release>"
         -o "${_publish}" --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/watch/obj/$<CONFIG>"
-    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" DEPENDS ${_watch_sources} VERBATIM)
+    WORKING_DIRECTORY "${_project}" DEPENDS ${_watch_sources} "${PROJECT_SOURCE_DIR}/managed/global.json" VERBATIM)
 set(_runtime_dir "${CMAKE_CURRENT_BINARY_DIR}")
 if(CMAKE_CONFIGURATION_TYPES)
     string(APPEND _runtime_dir "/$<CONFIG>")
@@ -48,10 +42,5 @@ add_custom_target(aegisub_watch_runtime
 add_dependencies(Aegisub aegisub_watch_runtime)
 if(TARGET gtest-run)
     add_dependencies(gtest-run aegisub_watch_runtime)
-    target_sources(gtest-run PRIVATE src/file_watch/native_driver.cpp)
-    if(WIN32)
-        target_sources(gtest-run PRIVATE tests/support/directory_watch_win.cpp)
-    endif()
-    target_compile_definitions(gtest-run PRIVATE WITH_DIRECTORY_WATCH)
 endif()
 install(FILES "${_publish}/${_library}" DESTINATION bin COMPONENT DirectoryWatch)

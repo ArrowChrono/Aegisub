@@ -1,20 +1,24 @@
 # Directory watch acceptance record
 
+The GUI uses the .NET 11 NativeAOT directory watch service on all platforms. The maintainer selected it after the Windows comparison and deferred further Linux and macOS verification. Only the Windows scenarios listed here have been checked since retirement.
+
 Baseline is 14c7f6343 (includes 977742011 and the f55w regression). Tests run in private temporary directories. An explicitly selected recursive inventory directory is a trusted tree. A subtitle path, the parent of a dropped file, and a common prefix of several sources give no permission to observe a tree. Never recursively watch a drive, share root or home directory. Directory links require separate coverage. No guarantee applies when every ancestor is inaccessible.
 
 ## Gates fixed before measuring the candidate
 
-These are proposed engineering ceilings for this experiment. Product acceptance still requires review. Compare fresh RelWithDebInfo x64 processes on the same host. Require no new move failures, no events from moved copies, one catch-up per burst, independent cancellation and no surviving subscriptions. Allow up to 10 MiB installed and 5 MiB compressed, 32 MiB incremental private bytes for the first subscription (including resident runtime), 100 ms cold subscribe, 500 ms quiet-path change or recovery and 1 s shutdown. At 100 distinct directories require fewer worker threads and handles than today's per-directory implementation, and no growth in live watchers after cancellation. Establish the same behavior on installed Windows, Linux and macOS builds before switching.
+The following ceilings were set before the comparison. Compare fresh RelWithDebInfo x64 processes on the same host. Require no new move failures, no events from moved copies, one catch-up per burst, independent cancellation and no surviving subscriptions. Allow up to 10 MiB installed and 5 MiB compressed, 32 MiB incremental private bytes for the first subscription (including resident runtime), 100 ms cold subscribe, 500 ms quiet-path change or recovery and 1 s shutdown. At 100 distinct directories require fewer worker threads and handles than the original per-directory implementation, and no growth in live watchers after cancellation. The original cross-platform acceptance scope was narrowed to Windows for the switch.
 
 ## Windows x64 baseline
 
-Run `directory_watch_probe.windows_baseline` in gtest-run. Without a watcher, creation, deletion, moving subs and replacing project succeeded. With the production Windows backend moving subs and deleting succeeded, moving project failed with Windows error 5. One subscription added 4 handles, 1 thread and 24 KiB private bytes (115 µs start, 185 µs stop). Both 100 subscriptions sharing a directory and 100 distinct directories added 400 handles and 100 threads, about 11.4 MiB private bytes. Stopping returned handles and threads to baseline in 8.6 ms. The original inventory implementation failed both new warning and isolated failure tests. The existing explicit rebind and healthy overflow cases passed.
+The historical `directory_watch_probe.windows_baseline` measured the original implementation. Without a watcher, creation, deletion, moving subs and replacing project succeeded. With the original Windows backend moving subs and deleting succeeded, moving project failed with Windows error 5. One subscription added 4 handles, 1 thread and 24 KiB private bytes (115 µs start, 185 µs stop). Both 100 subscriptions sharing a directory and 100 distinct directories added 400 handles and 100 threads, about 11.4 MiB private bytes. Stopping returned handles and threads to baseline in 8.6 ms. The original inventory implementation failed both new warning and isolated failure tests. The existing explicit rebind and healthy overflow cases passed.
 
 ## Reproduction
 
-Set `WITH_DIRECTORY_WATCH=ON` in a separate CMake build with SDK 11 and the NativeAOT prerequisites for the target architecture. Build Aegisub and test-aegisub. The default remains OFF. Run `dotnet run --project managed/Aegisub.Runtime.Tests -c Release` for the virtual clock, fault injection and temporary-directory tests. Use an unprivileged account on Linux to exercise denial and restoration of read access. On Windows run `directory_watch_native.*` and `directory_watch_cpp.*` in `gtest-run` for lifecycle and recovery. For cold measurements launch `directory_watch_probe.windows_baseline`, `directory_watch_probe.windows_cpp` and `directory_watch_probe.windows_candidate` in separate processes. The [C++ comparison](../tests/support/directory_watch_win.cpp) is linked only into the Windows candidate test runner. It uses the existing Boost.Asio headers and the same `Driver` contract. Neither GUI configuration selects it. The Windows tests use the published library next to the executable. Use the [private desktop driver](../tests/gui-automation/font-usage-inventory-native.md) with `--watch-recovery` for GUI verification.
+Install SDK 11 and the NativeAOT prerequisites for the target architecture. Build `Aegisub` and `test-aegisub`. The published library is staged beside each executable. Run `dotnet run --project managed/Aegisub.Runtime.Tests -c Release` for virtual time, fault injection and temporary-directory tests. Use an unprivileged account on Linux to exercise denial and restoration of read access. Run `gtest-run --gtest_filter=directory_watch*.*:watched_file.*:reload_external_changes_policy.*` for lifecycle and recovery. Use the [private desktop driver](../tests/gui-automation/font-usage-inventory-native.md) with `--watch-recovery` for GUI verification.
 
-## Candidate observations
+The former Windows backend, Boost.Asio IOCP comparison, and cold-process probes are available in commit `39db07f7f`. Results below refer to that comparison or to the earlier candidate builds indicated.
+
+## Pre-retirement observations
 
 Windows 11 x64, RelWithDebInfo with Plugin Bridge off, .NET SDK 11.0.101, Release NativeAOT. The portable ZIP contains a single 1,635,840-byte library (793,649 compressed) and no runtime PDB. Missing and mismatched versions failed the build-file packaging check. An OFF cache excluded the stale DLL. The installed component and test runner passed the four ABI and filesystem tests in an offline Windows Sandbox with app-local VC145 CRT files for the C++ runner. No .NET installation or provisioning was used. This checks the helper in a clean environment. An earlier portable CLI `--help` run exited successfully in a fresh offline sandbox. The private GUI host in a subsequent sandbox exited at startup with `0xC0000135`. The system dialog identified the missing `VCRUNTIME140_1.dll`. Both the default and candidate executables directly import the VC++ runtime. The portable package had those DLLs only under `LuaLS/bin`. GUI testing proceeded after copying those files beside the executable in the guest. This leaves clean GUI startup unresolved (task `q4vn`).
 
@@ -30,9 +34,9 @@ Single-run snapshots after the remount fix, relative to the preceding stop or in
 
 ## Windows C++ and NativeAOT comparison
 
-Three fresh processes per implementation ran the same x64 RelWithDebInfo test executable with Plugin Bridge off. The order rotated each round. The table gives medians. The first subscription includes lazy driver creation. Subsequent resource deltas are relative to the preceding cancellation. The shipping baseline measures a physical watcher per request and has no group recovery. Both candidates use the same service, temporary paths, group requests, dispatch and measurement code.
+Three fresh processes per implementation ran the same x64 RelWithDebInfo test executable with Plugin Bridge off. The order rotated each round. The table gives medians. The first subscription includes lazy driver creation. Subsequent resource deltas are relative to the preceding cancellation. The original baseline measures a physical watcher per request and has no group recovery. Both candidates use the same service, temporary paths, group requests, dispatch and measurement code.
 
-| Measurement | Shipping C++ | C++ with Asio and IOCP | .NET 11 NativeAOT |
+| Measurement | Original C++ | C++ with Asio and IOCP | .NET 11 NativeAOT |
 | --- | ---: | ---: | ---: |
 | First subscription | 0.244 ms | 1.028 ms | 3.874 ms |
 | First private memory increase | 108 KiB | 268 KiB | 1,868 KiB |
@@ -56,10 +60,10 @@ The shared recovery tests verified independent cancellation, nested delivery, ea
 | Open handles or subscriptions | Move subs | Move project |
 | --- | --- | --- |
 | No watch | Succeeded | Succeeded |
-| Shipping C++, C++ comparison or NativeAOT, local | Succeeded | Access denied (5) |
+| Original C++, C++ comparison or NativeAOT, local | Succeeded | Access denied (5) |
 | C++ comparison or NativeAOT, explicit recursive project | Succeeded | Succeeded |
 
-A separate sandbox probe opened a single directory with `CreateFileW` and read, write and delete sharing. It issued no notification requests. With only project open the move succeeded. With only subs open Windows refused to move project. Closing that handle immediately allowed the move. An extra parent watch cannot change the sharing consequences of the child handle. A refused move leaves the path unchanged and gives recovery no replacement to bind. This matches the shipping backend. The accepted boundary for ordinary subtitles is the containing directory. An explicit recursive scope must still permit moving the whole project.
+A separate sandbox probe opened a single directory with `CreateFileW` and read, write and delete sharing. It issued no notification requests. With only project open the move succeeded. With only subs open Windows refused to move project. Closing that handle immediately allowed the move. An extra parent watch cannot change the sharing consequences of the child handle. A refused move leaves the path unchanged and gives recovery no replacement to bind. This matches the original backend. The accepted boundary for ordinary subtitles is the containing directory. An explicit recursive scope must still permit moving the whole project.
 
 With an explicitly recursive inventory and a subtitle sharing that tree, replacing the project led to one inventory update and one subtitle callback. Local directory recovery took 153 ms in both rounds of the Windows suite after the remount fix. Writes to the moved copy and sibling noise did not trigger a reload.
 
@@ -98,7 +102,7 @@ For 100 distinct Linux subscriptions the process used 104 inotify watches and fo
 - The initial NativeAOT probe saw 13 diagnostics in about 4 ms while a group included a directory with mode 000. Each notice incorrectly reported that coverage was available. In [.NET 11 on Linux](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.IO.FileSystem.Watcher/src/System/IO/FileSystemWatcher.Linux.cs#L259), registration failure can reach the error handler before enabling events returns. The adapter now treats that as a failed open, so the service applies its finite retry schedule. The new test failed before the fix. With access denied, the fixed service reported partial coverage and delivered the healthy file change. Restoring access produced a catch-up and a later catalog write was delivered. The installed ABI probe also received separate writes to both `.sub` and `.SUB`.
 - A later full CTest run failed `directory_watch_native.inventory_and_subtitle_share_a_tree_then_shutdown` despite earlier passes. When the watched root reported its own move before its parent, the service delivered an immediate error followed by the debounced change. The virtual clock reproduced the premature notice. Linux and macOS use [DirectoryNotFoundException for a moved or deleted root](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.IO.FileSystem.Watcher/src/System/IO/FileSystemWatcher.cs). The adapter now routes that signal through directory entry recovery, retiring the old bindings and combining it with the parent's change. Other terminal I/O failures retain their diagnostic.
 
-## Verification scope
+## Verification before retirement
 
 - The default gtest-run passed 3,240 with 38 skips. The Plugin Bridge OFF candidate passed 3,212 with 38 skips. Skips include unavailable optional media providers and platform-specific cases. The core, fontcollector API, CLI help, fontcollector command and independently built installed CoreAPI consumer passed. The default build had no watch DLL. All 20 inventory CLI process cases passed. The installed SDK exports contain no watch or .NET dependency.
 - The packaged Windows GUI passed repeated private-desktop runs with real reload and overwrite prompts. Rejecting both kept the unsaved editor and the new disk contents independently. Accepting a later reload showed the later text. The inventory showed one use, then two after another replacement, and two on reopen. Initial driver attempts failed to read Task Dialog content or invoke its buttons via the original methods, then used a raw family name instead of the localized display name. The final checks use UI Automation text, verified native button handles and the existing CLI display-name lookup. This recovery mode leaves clipboard and session fonts untouched.
@@ -113,10 +117,27 @@ For 100 distinct Linux subscriptions the process used 104 inotify watches and fo
 - SMB share loss was skipped. The offline guest could create a temporary local share but could not access it using localhost, the loopback IP or its own machine name. External networking remained disabled.
 - Further macOS and Linux verification was deferred at the user's request. The Linux measurements above precede the Windows remount fix. Live FSEvents remains unverified. Controlled tests cover FSEvents loss flags and root failure.
 
+## Windows verification after retirement
+
+Windows x64, RelWithDebInfo, SDK 11.0.101. Both existing build directories published the service regardless of the former option in their caches. The managed tests passed with controlled time and the real Windows filesystem. The missing-service test initially caught the old inventory fallback. After removal, both consumers reported unavailability and all 96 focused C++ tests passed.
+
+| Check | Result |
+| --- | --- |
+| Full Google Test run with Plugin Bridge | 3,234 passed, 38 skipped |
+| Full Google Test run without Plugin Bridge | 3,201 passed, 38 skipped |
+| Core and fontcollector APIs, CLI help and fontcollector smoke tests | Passed, including a separate CLI copy without the watch library |
+| Inventory CLI | 20 process cases passed |
+| CoreAPI installation | No watch library or exported watch dependency. An independent C/C++ consumer built and ran against the installed SDK |
+| Native integration with Plugin Bridge off | Five tests passed twice locally and twice in a fresh offline Windows Sandbox with app-local VC++ runtime files, before adding any GUI test tools |
+
+The default CMake install matched the GUI and library in the build directory. The portable ZIP with Plugin Bridge off contained one `Aegisub.Runtime.dll` (1,635,840 bytes, 793,646 compressed) and no runtime PDB. The executable and DLL matched the build by SHA-256, and the DLL matched the installed component. The portable build rules rejected missing and wrong-version DLLs and accepted the matching DLL without a CMake cache. The file version alone does not distinguish different builds of the same version.
+
+The offline guest ran the packaged GUI with the VC++ runtime copied from `LuaLS/bin` beside the executable in the guest only. The recovery run passed all 22 checks, including preserving unsaved edits and the recovered file when declining reload and overwrite. The supported interaction run passed 393 checks, including eight root replacement cycles and four session font registrations and removals with none outstanding. Twelve records remained blocked and `full_acceptance` was false. The separate foreground observations above predate retirement. Clean ZIP startup still depends on the VC++ runtime (task `q4vn`). No additional Linux, macOS or SMB validation was performed.
+
 ## Maintenance and release decision
 
-Keep the shipping C++ default. The Windows comparison matches the measured recovery and scaling scenarios without an extra runtime. Its 428-line implementation and 8-line declaration include group policy, timers, retries, directory identity, overlapped I/O, notification parsing and lifetime management. Boost.Asio supplies the completion port and scheduling. A production C++ choice would still need other platforms, GUI integration checks and fault-injection coverage. Keep this implementation confined to the experiment.
+The maintainer chose NativeAOT as the sole GUI implementation. This removes the Windows and wx directory backends, their separate consumer-side timers and the experimental IOCP driver. The shared C++ subscription service still owns delivery and cancellation. The managed service owns physical watches, recovery and timing. Platform I/O stays in FileSystemWatcher.
 
-NativeAOT delegates platform I/O to the .NET library across platforms. Its group policy and event adapter occupy 310 and 104 lines. The private ABI and loader add 245 lines and the project and publishing rules add 70, excluding the comparison hook, packaging and CI. These counts describe responsibility boundaries. They cannot predict maintenance hours or the cost of a cross-platform C++ implementation. The 317-line Windows and 106-line wx backends still have live callers.
+Both candidates met the measured Windows recovery and scaling goals. The C++ comparison had lower cold-start overhead. NativeAOT cancelled large groups faster and avoids maintaining separate I/O implementations for other platforms. Its private ABI, resident library, SDK and per-architecture releases remain maintenance costs. The experiment did not establish a net reduction in maintenance hours.
 
-The current evidence establishes lower cold overhead for the Windows C++ comparison and faster bulk cancellation for NativeAOT. Neither has a unique advantage in directory sharing or recovery latency. The remaining cross-platform verification and per-RID distribution costs leave the case for a default switch open. Do not retire the shipping backends. Roll back by deploying the complete OFF build.
+Build and deploy the GUI and its runtime together. A missing or incompatible library reports an error to the subscriber. Rollback requires a complete earlier release.
