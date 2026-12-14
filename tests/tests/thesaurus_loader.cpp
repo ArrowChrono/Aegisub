@@ -22,7 +22,6 @@ class ThesaurusLoaderTest : public TestWithCustomDispatch {
 	agi::Path paths;
 	agi::Options *previous_options = config::opt;
 	agi::Path *previous_path = config::path;
-	agi::fs::path root;
 	bool dispatch_initialized = false;
 
 	void WriteDictionary(std::string const& language, std::string const& body) {
@@ -38,6 +37,7 @@ class ThesaurusLoaderTest : public TestWithCustomDispatch {
 	}
 
 	protected:
+	agi::fs::path root;
 	std::shared_ptr<MainPublications> publications = std::make_shared<MainPublications>();
 	std::unique_ptr<Thesaurus> thesaurus;
 
@@ -81,6 +81,31 @@ class ThesaurusLoaderTest : public TestWithCustomDispatch {
 		thesaurus = std::make_unique<Thesaurus>();
 	}
 };
+
+TEST_F(ThesaurusLoaderTest, lists_only_complete_pairs_and_prefers_the_user_dictionary) {
+	auto const user = root / "dictionaries";
+	auto const packaged = root / "data" / "dictionaries";
+	std::filesystem::copy_file(user / "th_en_US.idx", user / "th_split.idx");
+	std::filesystem::copy_file(user / "th_en_US.dat", packaged / "th_split.dat");
+	std::filesystem::copy_file(user / "th_en_US.dat", user / "th_reverse.dat");
+	std::filesystem::copy_file(user / "th_en_US.idx", packaged / "th_reverse.idx");
+	for (auto const *ext : {".idx", ".dat"}) {
+		auto const source = user / (std::string("th_en_GB") + ext);
+		std::filesystem::copy_file(source, packaged / (std::string("th_en_US") + ext));
+		std::filesystem::copy_file(source, packaged / (std::string("th_fallback") + ext));
+	}
+	std::filesystem::copy_file(user / "th_en_US.idx", user / "th_fallback.idx");
+
+	StartLoad("en_US");
+	EXPECT_EQ((std::vector<std::string>{"en_GB", "en_US", "fallback"}), thesaurus->GetLanguageList());
+	ASSERT_TRUE(publications->WaitFor(1));
+	publications->Run();
+	EXPECT_EQ(2U, thesaurus->Lookup("orbit").size());
+	OPT_SET("Tool/Thesaurus/Language")->SetString("fallback");
+	ASSERT_TRUE(publications->WaitFor(1));
+	publications->Run();
+	EXPECT_EQ((std::vector<Thesaurus::Entry>{{"(noun) orbit", {"trajectory"}}}), thesaurus->Lookup("orbit"));
+}
 
 TEST_F(ThesaurusLoaderTest, valid_load_publishes_grouped_entries) {
 	StartLoad("en_US");

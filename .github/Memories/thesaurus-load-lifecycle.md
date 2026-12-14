@@ -12,6 +12,9 @@
   owns its current dictionary and UI activation lifetime; workers borrow its weak lifetime. Language cancellation and
   object retirement protect different boundaries; keep both. Do not replace
   shared cancellation with consumer-side menu guards.
+- List a language only when one directory contains both its idx and dat.
+  Loading prefers a complete user pair and falls back to a complete packaged
+  pair. Never combine halves from different directories.
 - `Lookup` returning empty and `GetLanguageList` membership do not prove readiness.
   No loading-state API is implied by the cancellation repair. `OnPathChanged`
   still only invalidates the language-list cache; there is no path hot reload.

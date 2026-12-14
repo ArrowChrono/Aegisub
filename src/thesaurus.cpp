@@ -23,6 +23,8 @@
 
 #include "options.h"
 
+#include <algorithm>
+
 #include <libaegisub/dispatch.h>
 #include <libaegisub/format.h>
 #include <libaegisub/fs.h>
@@ -51,37 +53,29 @@ std::vector<Thesaurus::Entry> Thesaurus::Lookup(std::string word) {
 	return impl->Lookup(word);
 }
 
-static std::vector<std::string> langs(const char *ext) {
-	std::vector<std::string> paths;
-	auto data_path = config::path->Decode("?data/dictionaries/");
-	auto user_path = config::path->Decode(OPT_GET("Path/Dictionary")->GetString());
-
-	auto filter = std::string("th_*.") + ext;
-	agi::fs::DirectoryIterator(data_path, filter).GetAll(paths);
-	agi::fs::DirectoryIterator(user_path, filter).GetAll(paths);
-
-	// Drop extensions and the th_ prefix
-	for (auto& fn : paths) fn = fn.substr(3, fn.size() - filter.size() + 1);
-
-	std::sort(paths.begin(), paths.end());
-	paths.erase(unique(begin(paths), end(paths)), end(paths));
-
-	return paths;
-}
-
-std::vector<std::string> Thesaurus::GetLanguageList() const {
-	if (languages.empty()) {
-		auto idx_langs = langs("idx");
-		auto dat_langs = langs("dat");
-		std::set_intersection(idx_langs.begin(), idx_langs.end(), dat_langs.begin(), dat_langs.end(), back_inserter(languages));
-	}
-	return languages;
-}
-
 static bool check_path(agi::fs::path const& path, std::string const& language, agi::fs::path& idx, agi::fs::path& dat) {
 	idx = path/agi::format("th_%s.idx", language);
 	dat = path/agi::format("th_%s.dat", language);
 	return agi::fs::FileExists(idx) && agi::fs::FileExists(dat);
+}
+
+std::vector<std::string> Thesaurus::GetLanguageList() const {
+	if (languages.empty()) {
+		auto const preferred = config::path->Decode(OPT_GET("Path/Dictionary")->GetString() + "/");
+		for (auto const& dir : {preferred, config::path->Decode("?data/dictionaries/")}) {
+			for (auto const& file : agi::fs::DirectoryIterator(dir, "th_*.idx")) {
+				auto language = file.substr(3, file.size() - 7);
+				agi::fs::path idx;
+				agi::fs::path dat;
+				if (!language.empty() && check_path(dir, language, idx, dat)) {
+					languages.push_back(std::move(language));
+				}
+			}
+		}
+		std::ranges::sort(languages);
+		languages.erase(std::ranges::unique(languages).begin(), languages.end());
+	}
+	return languages;
 }
 
 void Thesaurus::OnLanguageChanged() {
