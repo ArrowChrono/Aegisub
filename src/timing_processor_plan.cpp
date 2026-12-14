@@ -85,6 +85,10 @@ std::vector<TimingProcessorLine> PrepareTimingProcessor(
 				cur.end = time;
 		}
 	}
+	for (auto const& line : pending) {
+		if (line.start.GetMillisecond() > line.end.GetMillisecond())
+			throw std::domain_error("Timing processor would produce a negative duration");
+	}
 	return pending;
 }
 }

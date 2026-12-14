@@ -327,6 +327,10 @@ void DialogTimingProcessor::OnApply(wxCommandEvent&) {
 	try {
 		Process();
 	}
+	catch (std::domain_error const&) {
+		wxMessageBox(_("The timing adjustment would produce a negative duration. No subtitles were changed."), _("Invalid timing"), wxOK | wxICON_ERROR, &d);
+		return;
+	}
 	catch (std::overflow_error const&) {
 		wxMessageBox(
 			_("Adding lead-in/out would produce a time outside the supported range. No subtitles were changed."),

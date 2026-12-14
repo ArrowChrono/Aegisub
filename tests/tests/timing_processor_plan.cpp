@@ -75,6 +75,22 @@ TEST(timing_processor_plan, keeps_raw_times_on_equal_vfr_frames_and_uses_midpoin
 	EXPECT_EQ((std::vector<std::pair<int, int>>{{65, 70}, {260, 260}}), Milliseconds(result));
 }
 
+TEST(timing_processor_plan, rejects_inverted_output_after_adjacency_or_keyframe_snapping) {
+	std::vector<TimingProcessorLine> const nested{{.start = 1000, .end = 5000}, {.start = 2000, .end = 2500}};
+	TimingProcessorParameters settings;
+	settings.adjacent_enabled = true;
+	settings.adjacent_overlap_ms = 3000;
+	settings.adjacent_bias_percent = 50;
+	EXPECT_THROW(static_cast<void>(aegisub::PrepareTimingProcessor(nested, settings, {}, {})), std::domain_error);
+
+	std::vector<TimingProcessorLine> const short_line{{.start = 1000, .end = 1179}};
+	std::vector<int> const keys{30};
+	settings = {};
+	settings.keyframes_enabled = true;
+	settings.key_start_before_ms = 500;
+	EXPECT_THROW(static_cast<void>(aegisub::PrepareTimingProcessor(short_line, settings, agi::vfr::Framerate(25.0), keys)), std::domain_error);
+}
+
 TEST(timing_processor_plan, late_overflow_does_not_mutate_input) {
 	std::vector<TimingProcessorLine> const input{{.start = 1000, .end = 2000}, {.start = 3000, .end = 4000}, {.start = 5000, .end = 6000}};
 	TimingProcessorParameters settings;
