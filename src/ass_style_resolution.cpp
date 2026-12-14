@@ -202,6 +202,57 @@ AssStyle const *ResolveResetStyle(AssFile const& file, std::string const& name) 
 	return resolve_reset_style_impl(file, name);
 }
 
+bool UpdateStyleReferences(AssFile& file, AssStyle const& source, std::string const *new_name) {
+	struct ResetEdit {
+		AssFile const& file;
+		AssStyle const& source;
+		std::string const *replacement;
+		bool matched = false;
+	};
+	auto edit_reset = [](std::string const& tag, AssOverrideParameter *param, void *data) {
+		if (tag != "\\r" || param->GetType() != VariableDataType::TEXT) return;
+		auto& edit = *static_cast<ResetEdit *>(data);
+		if (ResolveResetStyle(edit.file, param->Get<std::string>()) != &edit.source) return;
+		edit.matched = true;
+		if (edit.replacement) param->Set(*edit.replacement);
+	};
+
+	bool found = false;
+	auto const reset_name = new_name ? definition_key(*new_name) : std::string{};
+	for (auto& line : file.Events) {
+		if (ResolveEventStyle(file, line.Style.get()) == &source) {
+			if (!new_name) return true;
+			line.Style = *new_name;
+			found = true;
+		}
+
+		// Only serialize blocks with a matching reset. Other blocks may contain
+		// formatting or unknown tags which the parameter parser normalizes.
+		std::string rewritten;
+		size_t offset = 0;
+		size_t copied = 0;
+		for (auto const& block : line.ParseTags()) {
+			if (auto *tags = dynamic_cast<AssDialogueBlockOverride *>(block.get())) {
+				ResetEdit edit{.file = file, .source = source, .replacement = new_name ? &reset_name : nullptr};
+				tags->ProcessParameters(edit_reset, &edit);
+				if (edit.matched) {
+					if (!new_name) return true;
+					rewritten.append(line.Text.get(), copied, offset - copied);
+					rewritten += tags->GetText();
+					copied = offset + block->GetRawLength();
+				}
+			}
+			offset += block->GetRawLength();
+		}
+		if (copied) {
+			rewritten.append(line.Text.get(), copied);
+			line.Text = std::move(rewritten);
+			found = true;
+		}
+	}
+	return found;
+}
+
 StyleResolutionGraph BuildStyleResolutionGraph(AssFile& file) {
 	StyleResolutionGraph graph;
 	std::map<std::string, std::vector<int>> groups;

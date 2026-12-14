@@ -73,6 +73,9 @@ AssStyle const *ResolveEventStyle(AssFile const& file, std::string const& name);
 AssStyle *ResolveResetStyle(AssFile& file, std::string const& name);
 AssStyle const *ResolveResetStyle(AssFile const& file, std::string const& name);
 
+/// Resolve against the original definitions before renaming source. A null name only probes for uses.
+bool UpdateStyleReferences(AssFile& file, AssStyle const& source, std::string const *new_name);
+
 StyleResolutionGraph BuildStyleResolutionGraph(AssFile& file);
 StyleCleanPlan BuildStyleCleanPlan(StyleResolutionGraph const& graph);
 void ApplyStyleCleanPlan(StyleCleanPlan const& plan);

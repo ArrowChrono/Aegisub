@@ -34,9 +34,9 @@
 
 #include "dialog_style_editor.h"
 
-#include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_style.h"
+#include "ass_style_resolution.h"
 #include "ass_style_storage.h"
 #include "colour_button.h"
 #include "compat.h"
@@ -57,7 +57,6 @@
 #include "validators.h"
 #include "wx_style_editor_ui_host.h"
 
-#include <libaegisub/of_type_adaptor.h>
 #include <libaegisub/make_unique.h>
 
 #include <algorithm>
@@ -171,69 +170,6 @@ using TrimmedDoubleSpinCtrl = wxSpinCtrlDouble;
 static constexpr int    EmptyMargin = 0;  //AssStyle::DefaultMargin
 static constexpr double EmptyOutlineWidth = 0.; // AssStyle::DefaultOutlineWidth
 static constexpr double EmptyShadowWidth = 0.; // AssStyle::DefaultShadowWidth
-
-/// Style rename helper that walks a file searching for a style and optionally
-/// updating references to it
-class StyleRenamer {
-	agi::Context *c;
-	bool found_any = false;
-	bool do_replace = false;
-	std::string source_name;
-	std::string new_name;
-
-	/// Process a single override parameter to check if it's \r with this style name
-	static void ProcessTag(std::string const& tag, AssOverrideParameter* param, void *userData) {
-		StyleRenamer *self = static_cast<StyleRenamer*>(userData);
-		if (tag == "\\r" && param->GetType() == VariableDataType::TEXT && param->Get<std::string>() == self->source_name) {
-			if (self->do_replace)
-				param->Set(self->new_name);
-			else
-				self->found_any = true;
-		}
-	}
-
-	void Walk(bool replace) {
-		found_any = false;
-		do_replace = replace;
-		auto core = c->GetCore();
-
-		for (auto& diag : core.ass->Events) {
-			if (diag.Style == source_name) {
-				if (replace)
-					diag.Style = new_name;
-				else
-					found_any = true;
-			}
-
-			auto blocks = diag.ParseTags();
-			for (auto block : blocks | agi::of_type<AssDialogueBlockOverride>())
-				block->ProcessParameters(&StyleRenamer::ProcessTag, this);
-			if (replace)
-				diag.UpdateText(blocks);
-
-			if (found_any) return;
-		}
-	}
-
-public:
-	StyleRenamer(agi::Context *c, std::string source_name, std::string new_name)
-	: c(c)
-	, source_name(std::move(source_name))
-	, new_name(std::move(new_name))
-	{
-	}
-
-	/// Check if there are any uses of the original style name in the file
-	bool NeedsReplace() {
-		Walk(false);
-		return found_any;
-	}
-
-	/// Replace all uses of the original style name with the new one
-	void Replace() {
-		Walk(true);
-	}
-};
 
 DialogStyleEditor::DialogStyleEditor(wxWindow *parent, AssStyle *style, agi::Context *c, AssStyleStorage *store, std::string const& new_name, FontFamilySelectionModel const& font_model, std::function<bool()> commit_storage)
 : wxDialog (parent, -1, _("Style Editor"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
@@ -608,8 +544,8 @@ void DialogStyleEditor::Apply(bool apply, bool close) {
 		bool did_rename = false;
 		if (work->name != new_name) {
 			if (!store && !is_new) {
-				StyleRenamer renamer(c, work->name, new_name);
-				if (renamer.NeedsReplace()) {
+				auto& file = *c->GetCore().ass;
+				if (aegisub::ass_style_resolution::UpdateStyleReferences(file, *style, nullptr)) {
 					// See if user wants to update style name through script
 					auto answer = interaction_sink->Request({
 						from_wx(_("Update script?")),
@@ -621,8 +557,7 @@ void DialogStyleEditor::Apply(bool apply, bool close) {
 					if (answer == agi::InteractionResult::Cancel) return;
 
 					if (answer == agi::InteractionResult::Yes) {
-						did_rename = true;
-						renamer.Replace();
+						did_rename = aegisub::ass_style_resolution::UpdateStyleReferences(file, *style, &new_name);
 					}
 				}
 			}

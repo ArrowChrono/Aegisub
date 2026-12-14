@@ -74,6 +74,36 @@ TEST(ass_style_resolution, reset_lookup_is_strict_and_distinct_from_event_style_
 	EXPECT_FALSE(resets[2].resolved);
 }
 
+TEST(ass_style_resolution, rename_targets_the_definition_used_by_each_reference) {
+	AssFile file;
+	auto *shadowed = add_style(file, "Foo", "First");
+	auto *winner = add_style(file, "*Foo", "Last");
+	auto *line = add_line(file, "Foo", R"({\pos( 1, 2 )}{\rFoo}x{\r*Foo}y{\r}z)");
+	EXPECT_FALSE(style_resolution::UpdateStyleReferences(file, *shadowed, nullptr));
+	ASSERT_TRUE(style_resolution::UpdateStyleReferences(file, *winner, nullptr));
+	EXPECT_EQ("Foo", line->Style.get());
+	EXPECT_EQ(R"({\pos( 1, 2 )}{\rFoo}x{\r*Foo}y{\r}z)", line->Text.get());
+
+	std::string const name = "*New";
+	EXPECT_TRUE(style_resolution::UpdateStyleReferences(file, *winner, &name));
+	EXPECT_EQ(name, line->Style.get());
+	EXPECT_EQ(R"({\pos( 1, 2 )}{\rNew}x{\r*Foo}y{\r}z)", line->Text.get());
+}
+
+TEST(ass_style_resolution, rename_keeps_strict_reset_separate_from_event_default) {
+	AssFile file;
+	auto *event = add_style(file, "Default");
+	auto *reset = add_style(file, "default");
+	auto *line = add_line(file, "default", R"({\rdefault}x{\rDefault}y)");
+	std::string const name = "Other";
+	EXPECT_TRUE(style_resolution::UpdateStyleReferences(file, *reset, &name));
+	EXPECT_EQ("default", line->Style.get());
+	EXPECT_EQ(R"({\rOther}x{\rDefault}y)", line->Text.get());
+	EXPECT_TRUE(style_resolution::UpdateStyleReferences(file, *event, &name));
+	EXPECT_EQ(name, line->Style.get());
+	EXPECT_EQ(R"({\rOther}x{\rOther}y)", line->Text.get());
+}
+
 TEST(ass_style_resolution, clean_plan_renames_starred_winner_and_updates_events) {
 	AssFile file;
 	auto *style = add_style(file, "*Foo");

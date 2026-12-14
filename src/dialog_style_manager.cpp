@@ -887,33 +887,38 @@ void DialogStyleManager::OnCurrentImport() {
 		return;
 	}
 
-	// Get styles
-	auto styles = temp.GetStyles();
-	if (styles.empty()) {
+	// A renderer lookup by name may select a different definition or none at all.
+	std::vector<AssStyle const *> definitions;
+	wxArrayString names;
+	for (auto const& style : temp.Styles) {
+		definitions.push_back(&style);
+		names.Add(to_wx(style.name));
+	}
+	if (definitions.empty()) {
 		c->ShowError(from_wx(_("The selected file has no available styles.")), from_wx(_("Error Importing Styles")));
 		return;
 	}
 
 	// Get selection
 	wxArrayInt selections;
-	int res = GetSelectedChoices(this, selections, _("Choose styles to import:"), _("Import Styles"), to_wx(styles));
+	int res = GetSelectedChoices(this, selections, _("Choose styles to import:"), _("Import Styles"), names);
 	if (res == -1 || selections.empty()) return;
 	bool modified = false;
 
 	// Loop through selection
 	for (auto const& sel : selections) {
-		// Check if there is already a style with that name
-		if (AssStyle *existing = core.ass->GetStyle(styles[sel])) {
-			if (confirm_action(c, _("Style name collision"), fmt_tl("There is already a style with the name \"%s\" in the current script. Overwrite?", styles[sel]))) {
+		auto const& selected = *definitions.at(sel);
+		if (AssStyle *existing = core.ass->GetStyle(selected.name)) {
+			if (confirm_action(c, _("Style name collision"), fmt_tl("There is already a style with the name \"%s\" in the current script. Overwrite?", selected.name))) {
 				modified = true;
-				*existing = *temp.GetStyle(styles[sel]);
+				*existing = selected;
 			}
 			continue;
 		}
 
 		// Copy
 		modified = true;
-		core.ass->Styles.push_back(*new AssStyle(*temp.GetStyle(styles[sel])));
+		core.ass->Styles.push_back(*new AssStyle(selected));
 	}
 
 	// Update
