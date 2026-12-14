@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "subtitle-grid-sort-selection",
+  "hosts": ["gui-test"],
+  "load_global_scripts": false,
+  "steps": [
+    { "action": "command", "id": "am/reload/autoload" },
+    { "action": "command", "id": "automation/lua/subtitle-grid-sort-selection/Prepare" },
+    { "action": "assert", "target": "command", "id": "automation/lua/subtitle-grid-sort-selection/Before sort", "field": "validated", "equals": true },
+    { "action": "command", "id": "grid/sort/actor" },
+    { "action": "assert", "target": "command", "id": "automation/lua/subtitle-grid-sort-selection/After sort", "field": "validated", "equals": true },
+    { "action": "command", "id": "edit/undo" },
+    { "action": "assert", "target": "command", "id": "automation/lua/subtitle-grid-sort-selection/Before sort", "field": "validated", "equals": true },
+    { "action": "command", "id": "edit/redo" },
+    { "action": "assert", "target": "command", "id": "automation/lua/subtitle-grid-sort-selection/After sort", "field": "validated", "equals": true },
+    { "action": "command", "id": "edit/undo" },
+    { "action": "command", "id": "edit/undo" },
+    { "action": "assert", "target": "command", "id": "edit/undo", "field": "validated", "equals": false }
+  ]
+}

@@ -8,3 +8,7 @@
 - Keep PreparedRecord for preflight before Motion Track installation. Keep
   AssDialogueBase snapshots to preserve IDs across replacement. Copying an
   AssDialogue directly creates a new identity.
+- SelectionController owns the active dialogue. Its cached ID survives the
+  removal of a borrowed row. Reordering preserves identity but changes the
+  row saved in ASS project properties and exposed to automation. Refresh the
+  position before autosave without adding a selection or history event.

@@ -1063,10 +1063,16 @@ void SubsController::SaveOnChange(uint64_t save_generation) {
 }
 
 void SubsController::OnCommit(AssFileCommit c) {
+	auto core = context->GetCore();
+	// Reordering keeps the active object, so no selection change updates its saved row.
+	if ((c.type & AssFile::COMMIT_ORDER) && !(c.type & AssFile::COMMIT_DIAG_ADDREM)) {
+		if (auto const *active = core.selectionController->GetActiveLine()) {
+			core.ass->Properties.active_row = active->Row;
+		}
+	}
 	if (c.message.empty() && !history.Empty())
 		return;
 	auto const save_generation = BeginSaveEveryChangeRevision();
-	auto core = context->GetCore();
 	if (c.single_line && c.single_line->Group() == AssEntryGroup::DIALOGUE)
 		core.selectionController->RecordEditedLine(c.single_line);
 	history.Record(*core.ass, c, [this] { return CaptureHistoryBookmark(context); }, OPT_GET("Limits/Undo Levels")->GetInt());
