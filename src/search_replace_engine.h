@@ -36,32 +36,18 @@ class SearchReplaceEngine {
 	std::optional<EmptyMatch> last_empty_match;
 	std::vector<agi::signal::Connection> continuation_connections;
 
-	std::vector<aegisub::subtitle_match_report::MatchHit> last_matches;
-	std::vector<aegisub::subtitle_match_report::ReplacementHit> last_replacements;
-
-	bool FindReplace(bool replace);
+	void FindReplace(bool replace);
 	void Replace(AssDialogue *line, MatchState &ms);
 
 public:
-	bool FindNext() { return FindReplace(false); }
-	bool ReplaceNext() { return FindReplace(true); }
-	bool ReplaceAll();
-	bool FindAll();
+	void FindNext() { FindReplace(false); }
+	void ReplaceNext() { FindReplace(true); }
+	std::vector<aegisub::subtitle_match_report::ReplacementHit> ReplaceAll();
+	std::vector<aegisub::subtitle_match_report::MatchHit> FindAll();
 
 	void Configure(SearchReplaceSettings const& new_settings);
-
-	/// The settings that produced the current last_matches/last_replacements.
-	/// Prefer this copy over the live dialog settings: the report panel needs
-	/// the settings that were in effect when its hits were generated, so an
-	/// in-place recompute matches against the same query that listed them.
+	[[nodiscard]] bool IsConfigured() const { return initialized; }
 	SearchReplaceSettings const& GetSettings() const { return settings; }
-
-	std::vector<aegisub::subtitle_match_report::MatchHit> const& GetLastMatches() const {
-		return last_matches;
-	}
-	std::vector<aegisub::subtitle_match_report::ReplacementHit> const& GetLastReplacements() const {
-		return last_replacements;
-	}
 
 	SearchReplaceEngine(agi::Context *c);
 };

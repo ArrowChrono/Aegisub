@@ -85,6 +85,13 @@ struct SearchReplaceSettings {
 	/// Styles to search within. Empty means search all rows.
 	std::vector<std::string> match_styles;
 
+	// A find dialog may carry replacement history. Never expand it for a query.
+	[[nodiscard]] SearchReplaceSettings ForFind() const {
+		auto query = *this;
+		query.replace_with.clear();
+		return query;
+	}
+
 	bool operator==(SearchReplaceSettings const&) const = default;
 };
 

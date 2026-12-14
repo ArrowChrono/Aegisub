@@ -120,7 +120,7 @@ std::vector<MatchHit> FindAll(EntryList<AssDialogue> const& events,
                               std::vector<AssDialogue const *> const& selection) {
 	std::vector<MatchHit> hits;
 	// Build once and reuse: for a regex search this is the only compile.
-	MatchEnumerator enumerate = MakeSubtitleMatchEnumerator(settings);
+	MatchEnumerator enumerate = MakeSubtitleMatchEnumerator(settings.ForFind());
 
 	bool const selection_only = settings.limit_to == SearchReplaceSettings::Limit::SELECTED;
 	std::vector<AssDialogue const *> sorted_selection;

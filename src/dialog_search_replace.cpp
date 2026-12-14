@@ -39,8 +39,8 @@
 #include <libaegisub/make_unique.h>
 
 #include <algorithm>
-#include <functional>
 #include <unordered_set>
+#include <utility>
 
 #include <wx/button.h>
 #include <wx/checkbox.h>
@@ -162,13 +162,16 @@ DialogSearchReplace::DialogSearchReplace(agi::Context* c, bool replace)
 	find_edit->SetFocus();
 	find_edit->SelectAll();
 
-	find_edit->Bind(wxEVT_TEXT_ENTER, std::bind(&DialogSearchReplace::FindReplace, this, &SearchReplaceEngine::FindNext));
+	auto run = [this](Action action) {
+		return [this, action](wxCommandEvent&) { FindReplace(action); };
+	};
+	find_edit->Bind(wxEVT_TEXT_ENTER, run(Action::FindNext));
 	if (has_replace)
-	  replace_edit->Bind(wxEVT_TEXT_ENTER, std::bind(&DialogSearchReplace::FindReplace, this, &SearchReplaceEngine::ReplaceNext));
-	find_next->Bind(wxEVT_BUTTON, std::bind(&DialogSearchReplace::FindReplace, this, &SearchReplaceEngine::FindNext));
-	find_all->Bind(wxEVT_BUTTON, std::bind(&DialogSearchReplace::FindReplace, this, &SearchReplaceEngine::FindAll));
-	replace_next->Bind(wxEVT_BUTTON, std::bind(&DialogSearchReplace::FindReplace, this, &SearchReplaceEngine::ReplaceNext));
-	replace_all->Bind(wxEVT_BUTTON, std::bind(&DialogSearchReplace::FindReplace, this, &SearchReplaceEngine::ReplaceAll));
+		replace_edit->Bind(wxEVT_TEXT_ENTER, run(Action::ReplaceNext));
+	find_next->Bind(wxEVT_BUTTON, run(Action::FindNext));
+	find_all->Bind(wxEVT_BUTTON, run(Action::FindAll));
+	replace_next->Bind(wxEVT_BUTTON, run(Action::ReplaceNext));
+	replace_all->Bind(wxEVT_BUTTON, run(Action::ReplaceAll));
 
 	style_all_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
 		for (unsigned int i = 0; i < style_filter_box->GetCount(); ++i)
@@ -189,40 +192,41 @@ DialogSearchReplace::~DialogSearchReplace() {
 		search_replace_dialog = nullptr;
 }
 
-bool DialogSearchReplace::Execute(agi::Context *c, bool (SearchReplaceEngine::*func)()) {
-	auto core = c->GetCore();
-	try {
-		if (!((*core.search).*func)()) {
-			Show(c, false);
-			return false;
+DialogSearchReplace::Outcome DialogSearchReplace::Execute(agi::Context *c, Action action) {
+	auto& search = *c->GetCore().search;
+	if (!search.IsConfigured()) {
+		Show(c, false);
+		return Outcome::NotRun;
+	}
+
+	auto show_report = [&](auto&& hits) {
+		if (hits.empty()) {
+			DialogSearchResults::Dismiss(c);
+			c->ShowInfo(from_wx(_("No matches found.")));
+			return Outcome::Done;
 		}
+		DialogSearchResults::Show(c, search.GetSettings(), std::forward<decltype(hits)>(hits));
+		return Outcome::ReportShown;
+	};
+	try {
+		switch (action) {
+			case Action::FindNext: search.FindNext(); break;
+			case Action::ReplaceNext: search.ReplaceNext(); break;
+			case Action::FindAll: return show_report(search.FindAll());
+			case Action::ReplaceAll: return show_report(search.ReplaceAll());
+		}
+		return Outcome::Done;
 	}
 	catch (agi::Exception const& e) {
 		c->ShowError(e.GetMessage());
-		return false;
 	}
 	catch (std::exception const& e) {
 		c->ShowError(e.what());
-		return false;
 	}
-
-	// Find All / Replace All store reports on the engine; open the panel here
-	// rather than from the engine so dialog lifetime stays in dialog code.
-	// Empty results must dismiss any previous panel so the UI cannot keep
-	// showing a report from an earlier query. Pass the active settings so the
-	// panel can re-match an edited row in place instead of greying the report.
-	if (!core.search->GetLastReplacements().empty()) {
-		DialogSearchResults::Show(c, core.search->GetSettings(), core.search->GetLastReplacements());
-	}
-	else if (!core.search->GetLastMatches().empty()) {
-		DialogSearchResults::Show(c, core.search->GetSettings(), core.search->GetLastMatches());
-	}
-	else if (func == &SearchReplaceEngine::FindAll || func == &SearchReplaceEngine::ReplaceAll)
-		DialogSearchResults::Dismiss(c);
-	return true;
+	return Outcome::NotRun;
 }
 
-void DialogSearchReplace::FindReplace(bool (SearchReplaceEngine::*func)()) {
+void DialogSearchReplace::FindReplace(Action action) {
 	TransferDataFromWindow();
 
 	if (settings->find.empty())
@@ -235,7 +239,8 @@ void DialogSearchReplace::FindReplace(bool (SearchReplaceEngine::*func)()) {
 
 	auto core = c->GetCore();
 	core.search->Configure(*settings);
-	if (!Execute(c, func))
+	auto const outcome = Execute(c, action);
+	if (outcome == Outcome::NotRun)
 		return;
 
 	config::mru->Add("Find", settings->find);
@@ -251,7 +256,7 @@ void DialogSearchReplace::FindReplace(bool (SearchReplaceEngine::*func)()) {
 	OPT_SET("Tool/Search Replace/Affect")->SetInt(static_cast<int>(settings->limit_to));
 
 	UpdateDropDowns();
-	if (core.search->GetLastMatches().empty() && core.search->GetLastReplacements().empty())
+	if (outcome == Outcome::Done)
 		find_edit->SetFocus();
 }
 

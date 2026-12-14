@@ -326,7 +326,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         var menu = JsonNode.Parse(File.ReadAllText("src/libresrc/default_menu.json"))!;
         menu["main"]!.AsArray().Add(new JsonObject { ["submenu"] = "search-test", ["text"] = "Search Test" });
         var commands = new JsonArray();
-        foreach (var (command, label) in new[] { ("edit/find_replace", "Replace"), ("subtitle/save", "Save"), ("subtitle/save/as", "Save As"), ("edit/undo", "Undo"), ("edit/redo", "Redo"), ("edit/line/duplicate", "Duplicate"), ("subtitle/find/next", "Repeat search") })
+        foreach (var (command, label) in new[] { ("edit/find_replace", "Replace"), ("subtitle/save", "Save"), ("subtitle/save/as", "Save As"), ("edit/undo", "Undo"), ("edit/redo", "Redo"), ("edit/line/duplicate", "Duplicate"), ("subtitle/find/next", "Repeat search"), ("subtitle/find/all", "Repeat all") })
             commands.Add(new JsonObject { ["command"] = command, ["text"] = label });
         menu["search-test"] = commands;
         File.WriteAllText(Path.Combine(profile, "user", "menu.json"), menu.ToJsonString());
@@ -646,6 +646,18 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Command("Repeat search"); ExpectSearchError();
         Query("a", ""); Next(0, 1);
         Require(!Text(main).StartsWith('*'), "Query errors leave the document clean");
+        Start("repeat-report", firstText: "zx", secondText: new string('a', 100) + "!");
+        Query("zx|^(a+)+$", "", true); Next(0, 2);
+        Command("Repeat search"); ExpectSearchError(); Selected(0, 2);
+        Query("(zx)", "$1!", true); Click("Find all");
+        var report = ObserveResults("initial", false); ResultLines(report, "1"); CloseResults(report.Window);
+        Command("Repeat all"); report = ObserveResults("repeat", false); ResultLines(report, "1");
+        Query("not-in-fixture", ""); Click("Find all");
+        nint info = 0;
+        Wait(() => (info = Windows().FirstOrDefault(h => Text(h) == "Information")) != 0, "Empty search notification");
+        Send(Control(info, "OK"), 0xF5);
+        Wait(() => !Windows().Contains(info) && !Windows().Contains(report.Window), "Empty search closes the previous report");
+        Require(!Text(main).StartsWith('*'), "Repeated searches leave the document clean");
     }
     void ZeroWidth()
     {

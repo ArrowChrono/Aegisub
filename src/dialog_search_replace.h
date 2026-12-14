@@ -26,12 +26,16 @@
 
 namespace agi { struct Context; }
 class AssDialogue;
-class SearchReplaceEngine;
 struct SearchReplaceSettings;
 class wxComboBox;
 class wxCheckListBox;
 
 class DialogSearchReplace final : public wxDialog {
+public:
+	enum class Action : unsigned char { FindNext, ReplaceNext, FindAll, ReplaceAll };
+	enum class Outcome : unsigned char { NotRun, Done, ReportShown };
+
+private:
 	agi::Context *c;
 	std::unique_ptr<SearchReplaceSettings> settings;
 	bool has_replace;
@@ -43,10 +47,10 @@ class DialogSearchReplace final : public wxDialog {
 	void UpdateDropDowns();
 	void PopulateStyleFilter();
 	void OnCommit(int type, AssDialogue const* changed);
-	void FindReplace(bool (SearchReplaceEngine::*func)());
+	void FindReplace(Action action);
 
 public:
-	static bool Execute(agi::Context *c, bool (SearchReplaceEngine::*func)());
+	static Outcome Execute(agi::Context *c, Action action);
 	static void Show(agi::Context *context, bool with_replace);
 	/// Focus the existing visible Find/Replace dialog for `context`. Does not
 	/// create or re-open a dialog the user has already closed.

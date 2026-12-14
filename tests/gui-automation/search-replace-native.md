@@ -35,7 +35,9 @@ A corrected query must then replace all rows in one independent Undo/Redo step.
 
 The `errors` scenario repeats invalid regex and Unicode escape searches via the
 same command used by F3. Both the dialog and the command must report a search
-error and allow a valid search to continue on an unchanged document.
+error and allow a valid search to continue on an unchanged document. The
+scenario also checks a late regex complexity error, reopening a report via
+Find All after closing it, and dismissing that report on an empty result.
 
 The `zero` scenario checks Replace Next insertions, empty substitutions,
 consuming alternatives, tagged normalized text and end-of-line insertion.
@@ -93,7 +95,8 @@ is larger.
 ## Matcher continuation boundary
 
 After a zero-width insertion the matcher maps the new original-field cursor
-through the edited text before rejecting a repeated empty match. The overload taking `search_after_empty` is for resuming a regex on
+through the edited text before rejecting a repeated empty match. The overload
+taking `search_after_empty` is for resuming a regex on
 the **same, unchanged searchable field**, using the previous empty match's
 `MatchState::search_end` (NFC/tagless byte coordinates, not original-field
 coordinates). It rejects only an empty match at that initial position, retains

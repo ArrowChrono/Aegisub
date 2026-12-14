@@ -75,21 +75,15 @@ void SearchReplaceEngine::Replace(AssDialogue *diag, MatchState &ms) {
 	ms.end = ms.start + replacement.size();
 }
 
-bool SearchReplaceEngine::FindReplace(bool replace) {
-	if (!initialized)
-		return false;
-
-	// Find/Replace Next do not produce a report for the results panel.
-	last_matches.clear();
-	last_replacements.clear();
-
+void SearchReplaceEngine::FindReplace(bool replace) {
 	auto core = context->GetCore();
 	if (replace)
 		last_empty_match.reset();
+	auto const query = replace ? settings : settings.ForFind();
 	bool continuing_empty = last_empty_match.has_value();
 	auto matches = continuing_empty
-		? MakeSubtitleMatcher(settings, last_empty_match->search_pos)
-		: MakeSubtitleMatcher(settings);
+		? MakeSubtitleMatcher(query, last_empty_match->search_pos)
+		: MakeSubtitleMatcher(query);
 
 	AssDialogue *line = core.selectionController->GetActiveLine();
 	auto it = core.ass->iterator_to(*line);
@@ -131,7 +125,7 @@ bool SearchReplaceEngine::FindReplace(bool replace) {
 				// so the match hasn't been "found" and displayed to the user
 				// yet, so do that rather than replacing
 				core.textSelectionController->SetSelection(replace_ms.start, replace_ms.end);
-				return true;
+				return;
 			}
 		}
 	}
@@ -148,7 +142,7 @@ bool SearchReplaceEngine::FindReplace(bool replace) {
 
 	do {
 		if (continuing_empty && &*it != line) {
-			matches = MakeSubtitleMatcher(settings);
+			matches = MakeSubtitleMatcher(query);
 			continuing_empty = false;
 		}
 		if (selection_only && !sel.count(&*it)) continue;
@@ -168,7 +162,7 @@ bool SearchReplaceEngine::FindReplace(bool replace) {
 			if (settings.use_regex && settings.field == SearchReplaceSettings::Field::TEXT && ms.start == ms.end)
 				last_empty_match = EmptyMatch{.pos = ms.start, .search_pos = ms.search_end};
 
-			return true;
+			return;
 		}
 	} while (pos = 0, &*(it = circular_next(it, core.ass->Events)) != line);
 
@@ -176,16 +170,9 @@ bool SearchReplaceEngine::FindReplace(bool replace) {
 	// inserted text
 	if (replace_ms && settings.field == SearchReplaceSettings::Field::TEXT)
 		core.textSelectionController->SetSelection(replace_ms.start, replace_ms.end);
-
-	return true;
 }
 
-bool SearchReplaceEngine::FindAll() {
-	if (!initialized)
-		return false;
-
-	last_matches.clear();
-	last_replacements.clear();
+std::vector<aegisub::subtitle_match_report::MatchHit> SearchReplaceEngine::FindAll() {
 	last_empty_match.reset();
 
 	auto core = context->GetCore();
@@ -196,20 +183,10 @@ bool SearchReplaceEngine::FindAll() {
 		selection.assign(sel.begin(), sel.end());
 	}
 
-	last_matches = aegisub::subtitle_match_report::FindAll(core.ass->Events, settings, selection);
-
-	if (last_matches.empty())
-		context->ShowInfo(from_wx(_("No matches found.")));
-
-	return true;
+	return aegisub::subtitle_match_report::FindAll(core.ass->Events, settings, selection);
 }
 
-bool SearchReplaceEngine::ReplaceAll() {
-	if (!initialized)
-		return false;
-
-	last_matches.clear();
-	last_replacements.clear();
+std::vector<aegisub::subtitle_match_report::ReplacementHit> SearchReplaceEngine::ReplaceAll() {
 	last_empty_match.reset();
 
 	auto core = context->GetCore();
@@ -232,17 +209,9 @@ bool SearchReplaceEngine::ReplaceAll() {
 
 	for (auto const& [diag, value] : pending)
 		diag->*field = value;
-	last_replacements = std::move(replacements);
-
-	if (!last_replacements.empty()) {
+	if (!replacements.empty())
 		core.ass->Commit(from_wx(_("replace")), replacement_commit_type(settings.field));
-		// Hits go to the results panel; do not show a modal success box first.
-	}
-	else {
-		context->ShowInfo(from_wx(_("No matches found.")));
-	}
-
-	return true;
+	return replacements;
 }
 
 void SearchReplaceEngine::Configure(SearchReplaceSettings const& new_settings) {

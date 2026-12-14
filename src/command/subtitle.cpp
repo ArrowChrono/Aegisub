@@ -45,7 +45,6 @@
 #include "../options.h"
 #include "../project.h"
 #include "../project_session_ops.h"
-#include "../search_replace_engine.h"
 #include "../selection_controller.h"
 #include "../subs_controller.h"
 #include "../subtitle_editor_ops.h"
@@ -136,7 +135,7 @@ struct subtitle_find_next final : public Command {
 	void operator()(agi::Context *c) override {
 		auto core = c->GetCore();
 		core.videoController->Stop();
-		DialogSearchReplace::Execute(c, &SearchReplaceEngine::FindNext);
+		DialogSearchReplace::Execute(c, DialogSearchReplace::Action::FindNext);
 	}
 };
 
@@ -149,7 +148,7 @@ struct subtitle_find_all final : public Command {
 	void operator()(agi::Context *c) override {
 		auto core = c->GetCore();
 		core.videoController->Stop();
-		DialogSearchReplace::Execute(c, &SearchReplaceEngine::FindAll);
+		DialogSearchReplace::Execute(c, DialogSearchReplace::Action::FindAll);
 	}
 };
 

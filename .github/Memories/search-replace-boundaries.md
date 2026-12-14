@@ -12,8 +12,11 @@
   defeat an earlier valid match. Report query errors at the search UI
   boundary and disarm failed live recomputation without interrupting other
   document listeners.
-- Next traverses beyond a singleton selection. All operations restricted
-  to selected rows use the exact selection, including an empty selection.
+- Find Next and Replace Next traverse beyond a singleton selection. Find All
+  and Replace All respect the exact selection, including an empty selection.
+- Keep the query and continuation in the engine. Transfer reports to the
+  results panel per operation. Pure searches ignore the replacement history
+  so they never expand regex replacements.
 - Replace Next expands captures in match-only context. Replace All uses
   search context and prepares every affected field before publication.
   AssDialogueBase copies preserve identity through preparation and undo.

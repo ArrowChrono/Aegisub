@@ -75,11 +75,7 @@ class DialogSearchResults final : public wxDialog {
 
 	ResultRow& RowForMatch(aegisub::subtitle_match_report::MatchHit const& hit);
 	void InitCommon();
-	/// (Re)build the per-panel matcher from `settings`. For a Find report this
-	/// uses a copy with `replace_with` cleared so the enumerator's per-match
-	/// format expansion short-circuits (the panel never reads replacements on
-	/// the recompute path). No-op for replace reports. Catches construction
-	/// failures (bad regex) and leaves `enumerator` empty.
+	/// Rebuild the find-only matcher when a document rebuild permits recovery.
 	void RebuildEnumerator();
 	void PopulateList();
 	void UpdateStatusBar();
@@ -100,13 +96,13 @@ class DialogSearchResults final : public wxDialog {
 	void JumpToRow(std::size_t row_index);
 
 	DialogSearchResults(agi::Context *c, SearchReplaceSettings settings,
-	                    std::vector<aegisub::subtitle_match_report::MatchHit> const& matches);
+	                    std::vector<aegisub::subtitle_match_report::MatchHit>&& matches);
 	DialogSearchResults(agi::Context *c, SearchReplaceSettings settings,
 	                    std::vector<aegisub::subtitle_match_report::ReplacementHit> const& replacements);
 
 public:
 	static void Show(agi::Context *context, SearchReplaceSettings settings,
-	                 std::vector<aegisub::subtitle_match_report::MatchHit> const& matches);
+	                 std::vector<aegisub::subtitle_match_report::MatchHit>&& matches);
 	static void Show(agi::Context *context, SearchReplaceSettings settings,
 	                 std::vector<aegisub::subtitle_match_report::ReplacementHit> const& replacements);
 	/// Close any open results panel (e.g. after a search with zero hits).

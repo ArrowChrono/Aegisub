@@ -288,16 +288,8 @@ void DialogSearchResults::RebuildEnumerator() {
 	// need a matcher.
 	if (is_replace_report)
 		return;
-	// Build from a copy with replace_with cleared. The panel's recompute path
-	// only needs match offsets, never replacement text; clearing it makes
-	// set_regex_replacements short-circuit, avoiding two UTF-32 format
-	// expansions per match per keystroke. Find All's replace_with is whatever
-	// the MRU last held (even for a find-only dialog), so it is frequently
-	// non-empty even though the panel never reads it.
-	SearchReplaceSettings find_only = settings;
-	find_only.replace_with.clear();
 	try {
-		enumerator = MakeSubtitleMatchEnumerator(find_only);
+		enumerator = MakeSubtitleMatchEnumerator(settings.ForFind());
 	}
 	catch (...) {
 		// Bad regex should not reach here (Find All would have failed first),
@@ -328,16 +320,16 @@ DialogSearchResults::ResultRow& DialogSearchResults::RowForMatch(aegisub::subtit
 }
 
 DialogSearchResults::DialogSearchResults(agi::Context *context, SearchReplaceSettings settings,
-                                         std::vector<aegisub::subtitle_match_report::MatchHit> const& matches)
+                                         std::vector<aegisub::subtitle_match_report::MatchHit>&& matches)
 : wxDialog(context->GetUI().parent, -1, _("Search results"),
            wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
 , c(context)
 , settings(std::move(settings))
 {
-	for (auto const& hit : matches) {
+	for (auto& hit : matches) {
 		auto& row = RowForMatch(hit);
 		row.AppendMatch(hit);
-		row.find_hits.push_back(hit);
+		row.find_hits.push_back(std::move(hit));
 	}
 	InitCommon();
 }
@@ -630,11 +622,11 @@ void DialogSearchResults::CloseAndReturnFocus() {
 }
 
 void DialogSearchResults::Show(agi::Context *context, SearchReplaceSettings settings,
-                               std::vector<aegisub::subtitle_match_report::MatchHit> const& matches) {
+                               std::vector<aegisub::subtitle_match_report::MatchHit>&& matches) {
 	if (matches.empty())
 		return;
 	close_existing_results_dialog(context);
-	auto *dialog = new DialogSearchResults(context, std::move(settings), matches);
+	auto *dialog = new DialogSearchResults(context, std::move(settings), std::move(matches));
 	search_results_dialogs[context] = dialog;
 	dialog->wxDialog::Show();
 	dialog->Raise();
