@@ -292,8 +292,7 @@ void SubsController::InstallDocument(AssFile& candidate, agi::fs::path const& pa
 	core.ass->swap(candidate);
 	core.selectionController->InstallSelection(selection);
 	history.Clear();
-	autosaved_commit_id = history.CurrentRevision() + 1;
-	history.MarkSaved(autosaved_commit_id);
+	autosaved_commit_id = history.SavedRevision();
 	core.selectionController->ClearSelectionAnchor();
 	if (path.empty())
 		filename.clear();

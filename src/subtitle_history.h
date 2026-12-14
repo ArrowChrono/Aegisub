@@ -65,7 +65,8 @@ class SubtitleHistory {
 	SubtitleHistory(SubtitleHistory const&) = delete;
 	SubtitleHistory& operator=(SubtitleHistory const&) = delete;
 
-	// Preserve the monotonic revision allocator when opening another document.
+	// The next snapshot is the saved baseline of the new document. Undo may
+	// have moved the current revision behind the monotonic allocator.
 	void Clear();
 	// Hosts which allow empty loaded event lists can retain that baseline for
 	// Undo. The default keeps the existing wx normalization behavior.

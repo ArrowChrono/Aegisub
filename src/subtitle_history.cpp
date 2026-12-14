@@ -81,6 +81,7 @@ SubtitleHistory::~SubtitleHistory() = default;
 void SubtitleHistory::Clear() {
 	undo_stack.clear();
 	redo_stack.clear();
+	saved_commit_id = next_commit_id;
 }
 
 struct SubtitleHistory::PreparedRecord::State {

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "subtitle-history-new",
+  "hosts": ["gui-test"],
+  "load_global_scripts": false,
+  "steps": [
+    { "action": "command", "id": "subtitle/insert/after" },
+    { "action": "assert", "target": "command", "id": "subtitle/save", "field": "validated", "equals": true },
+    { "action": "command", "id": "edit/undo" },
+    { "action": "assert", "target": "command", "id": "subtitle/save", "field": "validated", "equals": false },
+    { "action": "assert", "target": "command", "id": "edit/redo", "field": "validated", "equals": true },
+    { "action": "command", "id": "subtitle/new" },
+    { "action": "assert", "target": "command", "id": "edit/redo", "field": "validated", "equals": false },
+    { "action": "assert", "target": "command", "id": "subtitle/save", "field": "validated", "equals": false }
+  ]
+}
