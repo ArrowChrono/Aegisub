@@ -5,6 +5,16 @@
 
 #include <libaegisub/fs.h>
 
+#ifdef _WIN32
+#include <libaegisub/scope_exit.h>
+#include <wx/app.h>
+#include <wx/init.h>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#endif
+
 #include <memory>
 #include <string>
 #include <utility>
@@ -204,7 +214,98 @@ TEST(watched_file, directory_invalidation_rescans_target_and_ignores_other_direc
 	timer->Fire();
 	ASSERT_EQ(1u, changed.size());
 	EXPECT_EQ(target, changed.front());
+	ASSERT_TRUE(watched_file.SetTargetPath(target));
+	EXPECT_EQ(1, backend_ptr->watch_count);
 }
+
+TEST(watched_file, directory_deletion_invalidates_binding_until_explicit_rebind) {
+	auto timer_host = std::make_shared<RecordingUiTimerHost>();
+	ScopedInstalledUiTimerHost timer_scope(timer_host);
+	auto backend = std::make_unique<FakeFileSystemWatcherBackend>();
+	auto *source = backend.get();
+	WatchedFile file(std::move(backend));
+	auto const target = agi::fs::PathFromString("project/subs/external.ass");
+	ASSERT_TRUE(file.SetTargetPath(target));
+	auto *timer = timer_host->created_timers.front();
+	std::vector<agi::fs::path> changed;
+	file.SetChangedCallback([&](auto const& path) { changed.push_back(path); });
+
+	source->Emit({.kind = FileSystemWatchEventKind::Deleted, .path = target.parent_path().parent_path()});
+	EXPECT_FALSE(timer->running);
+	EXPECT_EQ(target.parent_path(), file.GetWatchedDirectory());
+	source->Emit({.kind = FileSystemWatchEventKind::Deleted, .path = target.parent_path()});
+	EXPECT_TRUE(file.GetWatchedDirectory().empty());
+	EXPECT_EQ(target, file.GetTargetPath());
+	ASSERT_TRUE(timer->running);
+	timer->Fire();
+	EXPECT_EQ(std::vector<agi::fs::path>{target}, changed);
+	EXPECT_EQ(1, source->watch_count);
+	ASSERT_TRUE(file.SetTargetPath(target));
+	EXPECT_EQ(2, source->watch_count);
+	file.ClearTargetPath();
+	source->Emit({.kind = FileSystemWatchEventKind::Deleted, .path = target.parent_path()});
+	EXPECT_FALSE(timer->running);
+}
+
+TEST(watched_file, backend_error_allows_retrying_the_same_target) {
+	auto timer_host = std::make_shared<RecordingUiTimerHost>();
+	ScopedInstalledUiTimerHost timer_scope(timer_host);
+	auto backend = std::make_unique<FakeFileSystemWatcherBackend>();
+	auto *source = backend.get();
+	WatchedFile file(std::move(backend));
+	auto const target = agi::fs::PathFromString("project/subs/external.ass");
+	ASSERT_TRUE(file.SetTargetPath(target));
+	std::string error;
+	file.SetErrorCallback([&](auto const& message) { error = message; });
+	source->listener->OnFileSystemWatchWarning("temporary warning");
+	EXPECT_EQ("temporary warning", error);
+	ASSERT_TRUE(file.SetTargetPath(target));
+	EXPECT_EQ(1, source->watch_count);
+	source->listener->OnFileSystemWatchError("read failed");
+	EXPECT_EQ("read failed", error);
+	EXPECT_TRUE(file.GetWatchedDirectory().empty());
+	EXPECT_EQ(target, file.GetTargetPath());
+	source->watch_result = false;
+	EXPECT_FALSE(file.SetTargetPath(target));
+	source->watch_result = true;
+	ASSERT_TRUE(file.SetTargetPath(target));
+	EXPECT_EQ(3, source->watch_count);
+}
+
+#ifdef _WIN32
+TEST(watched_file, native_directory_recreation_receives_changes_after_explicit_rebind) {
+	auto const initialize = wxApp::GetInitializerFunction();
+	wxApp::SetInitializerFunction([]() -> wxAppConsole * { return new wxApp; });
+	auto restore = agi::make_scope_exit([&] { wxApp::SetInitializerFunction(initialize); });
+	wxInitializer wx;
+	ASSERT_TRUE(wx.IsOk());
+	auto const directory = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-watch-%%%%%%%%");
+	ASSERT_TRUE(std::filesystem::create_directory(directory));
+	auto cleanup = agi::make_scope_exit([&] { std::filesystem::remove_all(directory); });
+	auto timer_host = std::make_shared<RecordingUiTimerHost>();
+	ScopedInstalledUiTimerHost timer_scope(timer_host);
+	WatchedFile file(CreateWxFileSystemWatcherBackend());
+	auto const target = directory / "external.ass";
+	file.SetErrorCallback([](auto const& message) { ADD_FAILURE() << message; });
+	ASSERT_TRUE(file.SetTargetPath(target));
+	auto *timer = timer_host->created_timers.front();
+	auto wait_for_change = [&] {
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+		while (!timer->running && std::chrono::steady_clock::now() < deadline) {
+			wxTheApp->ProcessPendingEvents();
+			std::this_thread::yield();
+		}
+		return timer->running;
+	};
+	ASSERT_TRUE(std::filesystem::remove(directory));
+	ASSERT_TRUE(wait_for_change());
+	timer->Fire();
+	ASSERT_TRUE(std::filesystem::create_directory(directory));
+	ASSERT_TRUE(file.SetTargetPath(target));
+	ASSERT_TRUE(std::ofstream(target) << "subtitle");
+	EXPECT_TRUE(wait_for_change());
+}
+#endif
 
 TEST(watched_file, clearing_target_stops_timer_and_resets_backend) {
 	auto timer_host = std::make_shared<RecordingUiTimerHost>();

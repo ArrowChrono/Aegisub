@@ -135,12 +135,23 @@ bool WatchedFile::EventAffectsTarget(FileSystemWatchEvent const& event) const {
 }
 
 void WatchedFile::OnFileSystemWatchEvent(FileSystemWatchEvent const& event) {
-	if (!EventAffectsTarget(event) || !debounce_timer)
+	if (watched_directory.empty()) {
 		return;
+	}
+	if (event.kind == FileSystemWatchEventKind::Deleted && PathsEqual(watched_directory, event.path)) {
+		// Keep the target for the rescan and let the next explicit bind reopen the directory.
+		watched_directory.clear();
+	}
+	else if (!EventAffectsTarget(event)) {
+		return;
+	}
 
-	debounce_timer->StartOnce(kWatchedFileDebounceMs);
+	if (debounce_timer) {
+		debounce_timer->StartOnce(kWatchedFileDebounceMs);
+	}
 }
 
 void WatchedFile::OnFileSystemWatchError(std::string const& message) {
+	watched_directory.clear();
 	NotifyError(message);
 }

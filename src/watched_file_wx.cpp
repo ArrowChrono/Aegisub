@@ -37,7 +37,12 @@ class WxFileSystemWatcherBackend final : public FileSystemWatcherBackend {
 			auto message = from_wx(event.GetErrorDescription());
 			if (message.empty())
 				message = "File system watcher reported an error.";
-			listener->OnFileSystemWatchError(message);
+			if (event.GetChangeType() & wxFSW_EVENT_ERROR) {
+				listener->OnFileSystemWatchError(message);
+			}
+			else {
+				listener->OnFileSystemWatchWarning(message);
+			}
 			return;
 		}
 

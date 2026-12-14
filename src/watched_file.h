@@ -27,6 +27,7 @@ public:
 	virtual ~FileSystemWatcherListener() = default;
 	virtual void OnFileSystemWatchEvent(FileSystemWatchEvent const& event) = 0;
 	virtual void OnFileSystemWatchError(std::string const& message) = 0;
+	virtual void OnFileSystemWatchWarning(std::string const& message) { OnFileSystemWatchError(message); }
 };
 
 class FileSystemWatcherBackend {
@@ -52,6 +53,7 @@ class WatchedFile final : private FileSystemWatcherListener {
 
 	void OnFileSystemWatchEvent(FileSystemWatchEvent const& event) override;
 	void OnFileSystemWatchError(std::string const& message) override;
+	void OnFileSystemWatchWarning(std::string const& message) override { NotifyError(message); }
 
 public:
 	explicit WatchedFile(std::unique_ptr<FileSystemWatcherBackend> backend);
