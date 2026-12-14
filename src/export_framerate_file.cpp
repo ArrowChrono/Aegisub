@@ -36,121 +36,67 @@
 #include <libaegisub/of_type_adaptor.h>
 
 namespace {
-class FramerateTransformer {
-	AssDialogue *line = nullptr;
-	int newStart = 0;
-	int newEnd = 0;
-	int oldAssStart = 0;
-	int oldAssEnd = 0;
-	int newAssStart = 0;
-	int newAssEnd = 0;
-	int newK = 0;
-	int oldK = 0;
+struct LineTransformer {
+	agi::vfr::Framerate const& source;
+	agi::vfr::Framerate const& destination;
+	AssFramerateTransform times;
+	int old_k = 0;
+	int new_k = 0;
 
-	agi::vfr::Framerate const& Input;
-	agi::vfr::Framerate const& Output;
-	static void TransformTimeTags(std::string const& name, AssOverrideParameter *curParam, void *userdata);
-
-	public:
-	FramerateTransformer(agi::vfr::Framerate const& source, agi::vfr::Framerate const& destination)
-		: Input(destination), Output(source) {}
-	void TransformFrameRate(AssFile *subs);
+	void Transform(AssDialogueBlockOverride& block) {
+		for (auto& tag : block.Tags) {
+			// Only a pair of zero move times means the whole line. A zero
+			// transform end independently means the end of the line.
+			auto& params = tag.Params;
+			if (tag.Name == "\\move" && params.size() == 6 && params[4].Get<int>(1) == 0 && params[5].Get<int>(1) == 0)
+				continue;
+			bool const implicit_end = tag.Name == "\\t" && params.size() >= 2 && params[1].Get<int>(1) == 0;
+			for (auto& param : params) {
+				if (param.omitted || param.empty) continue;
+				if (param.GetType() == VariableDataType::BLOCK) {
+					Transform(*param.Get<AssDialogueBlockOverride*>());
+					continue;
+				}
+				switch (param.classification) {
+					case AssParameterClass::RELATIVE_TIME_START: {
+						int value = param.Get<int>();
+						if (!value && (tag.Name == "\\fad" || implicit_end))
+							break;
+						param.Set(TransformRelativeStartTagTimeForExport(source, destination, times, value));
+						break;
+					}
+					case AssParameterClass::RELATIVE_TIME_END:
+						if (int value = param.Get<int>())
+							param.Set(TransformRelativeEndTagTimeForExport(source, destination, times, value));
+						break;
+					case AssParameterClass::KARAOKE_START:
+						param.Set(TransformKaraokeStartForExport(source, destination, times, param.Get<int>(), old_k, new_k));
+						break;
+					case AssParameterClass::KARAOKE:
+						param.Set(TransformKaraokeDurationForExport(source, destination, times, param.Get<int>(), old_k, new_k));
+						break;
+					default: break;
+				}
+			}
+		}
+	}
 };
-
-void FramerateTransformer::TransformTimeTags(std::string const& name, AssOverrideParameter *curParam, void *curData) {
-	(void)name;
-	VariableDataType type = curParam->GetType();
-	if (type != VariableDataType::INT && type != VariableDataType::FLOAT)
-		return;
-
-	FramerateTransformer *instance = static_cast<FramerateTransformer *>(curData);
-	int parVal = curParam->Get<int>();
-	AssFramerateTransform const transform{
-		instance->newStart,
-		instance->newEnd,
-		instance->oldAssStart,
-		instance->oldAssEnd,
-		instance->newAssStart,
-		instance->newAssEnd};
-
-	switch (curParam->classification) {
-		case AssParameterClass::RELATIVE_TIME_START: {
-			int value = TransformRelativeStartTagTimeForExport(
-				instance->Output,
-				instance->Input,
-				transform,
-				parVal);
-
-			// An end time of 0 is actually the end time of the line, so ensure
-			// nonzero is never converted to 0
-			// Needed here rather than the end case because start/end here mean
-			// which end of the line the time is relative to, not whether it's
-			// the start or end time (compare \move and \fad)
-			if (value == 0 && parVal != 0)
-				value = 1;
-			curParam->Set(value);
-			break;
-		}
-		case AssParameterClass::RELATIVE_TIME_END:
-			curParam->Set(TransformRelativeEndTagTimeForExport(
-				instance->Output,
-				instance->Input,
-				transform,
-				parVal));
-			break;
-		case AssParameterClass::KARAOKE_START: {
-			curParam->Set(TransformKaraokeStartForExport(
-				instance->Output,
-				instance->Input,
-				transform,
-				parVal,
-				instance->oldK,
-				instance->newK));
-			break;
-		}
-		case AssParameterClass::KARAOKE: {
-			curParam->Set(TransformKaraokeDurationForExport(
-				instance->Output,
-				instance->Input,
-				transform,
-				parVal,
-				instance->oldK,
-				instance->newK));
-			break;
-		}
-		default:
-			return;
-	}
-}
-
-void FramerateTransformer::TransformFrameRate(AssFile *subs) {
-	if (!Input.IsLoaded() || !Output.IsLoaded())
-		return;
-	for (auto& curDialogue : subs->Events) {
-		line = &curDialogue;
-		newK = 0;
-		oldK = 0;
-		auto const transform = BuildAssFramerateTransform(Output, Input, curDialogue.Start, curDialogue.End);
-		newStart = transform.new_start_ms;
-		newEnd = transform.new_end_ms;
-		oldAssStart = transform.old_ass_start_ms;
-		oldAssEnd = transform.old_ass_end_ms;
-		newAssStart = transform.new_ass_start_ms;
-		newAssEnd = transform.new_ass_end_ms;
-
-		auto blocks = line->ParseTags();
-		for (auto block : blocks | agi::of_type<AssDialogueBlockOverride>())
-			block->ProcessParameters(TransformTimeTags, this);
-		curDialogue.Start = newStart;
-		curDialogue.End = newEnd;
-		curDialogue.UpdateText(blocks);
-	}
-}
-
 }
 
 void TransformAssFileFramerateForExport(AssFile& subs,
-										agi::vfr::Framerate const& source,
-										agi::vfr::Framerate const& destination) {
-	FramerateTransformer(source, destination).TransformFrameRate(&subs);
+                                       agi::vfr::Framerate const& source,
+                                       agi::vfr::Framerate const& destination) {
+	if (!source.IsLoaded() || !destination.IsLoaded()) return;
+	for (auto& line : subs.Events) {
+		LineTransformer transformer{
+			.source = source,
+			.destination = destination,
+			.times = BuildAssFramerateTransform(source, destination, line.Start, line.End)};
+		auto blocks = line.ParseTags();
+		for (auto block : blocks | agi::of_type<AssDialogueBlockOverride>())
+			transformer.Transform(*block);
+		line.Start = transformer.times.new_start_ms;
+		line.End = transformer.times.new_end_ms;
+		line.UpdateText(blocks);
+	}
 }

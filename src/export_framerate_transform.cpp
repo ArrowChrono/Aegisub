@@ -109,6 +109,7 @@ int TransformKaraokeDurationForExport(
 	int duration_cs,
 	int& old_accumulated_cs,
 	int& new_accumulated_cs) {
+	if (duration_cs == 0) return 0;
 	int old_absolute_end_ms = transform.old_ass_start_ms + (old_accumulated_cs + duration_cs) * 10;
 	int new_absolute_end_ms = TransformFrameInstantTimeForExport(source, destination, old_absolute_end_ms);
 	int new_boundary_cs = round_duration_to_centiseconds(new_absolute_end_ms - transform.new_ass_start_ms) / 10;
@@ -125,6 +126,10 @@ int TransformKaraokeStartForExport(
 	int start_cs,
 	int& old_accumulated_cs,
 	int& new_accumulated_cs) {
+	if (start_cs == 0) {
+		old_accumulated_cs = new_accumulated_cs = 0;
+		return 0;
+	}
 	int old_absolute_start_ms = transform.old_ass_start_ms + start_cs * 10;
 	int new_absolute_start_ms = TransformFrameInstantTimeForExport(source, destination, old_absolute_start_ms);
 	int value = round_time_to_centiseconds(new_absolute_start_ms - transform.new_ass_start_ms) / 10;
