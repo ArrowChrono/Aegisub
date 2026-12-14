@@ -26,18 +26,19 @@ styles, and all script-info entries must remain unchanged.
 
 Joining and redo must leave only the surviving first selected row selected and
 active. Undo restores every original line and all document metadata and times.
-The existing join contract updates selection before committing, so undo leaves
-the first selected row selected and active; it does **not** restore the former
-four-line selection or active row 7. The validator asserts that existing
-behavior explicitly, without changing it as part of this feature.
+Undo also restores all four selected rows and active row 7 for both join
+commands. The validator compares the restored selection with the same
+snapshot used before joining.
 
 The scenario also checks that the new command is disabled for a single-line
 selection, both before and after joining. It then reselects the same four input
 rows and exercises the existing `edit/line/join/concatenate` command. That
 command must still insert ordinary spaces, including the two consecutive
 spaces caused by the empty row, without replacing the pre-existing `\N`
-escapes. Final undo steps restore the clean initial document and verify that no
-earlier undo state remains.
+escapes. Recombination removes an active empty row and keeps the other
+selected row. Undo and redo must restore the corresponding document,
+selection and active row. Final undo steps restore the clean initial document
+and verify that no earlier undo state remains.
 
 ## Reproduce on Windows
 
@@ -61,25 +62,25 @@ $arguments = @(
   '--artifacts', $artifacts
 )
 $process = Start-Process -FilePath build-dir/RelWithDebInfo/Aegisub.exe -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$artifacts/process.stdout.log" -RedirectStandardError "$artifacts/process.stderr.log"
-if (-not $process.WaitForExit(200000)) {
+if (-not $process.WaitForExit(240000)) {
   if (-not $process.HasExited) {
     & taskkill.exe /PID $process.Id /T /F | Out-Null
   }
-  throw 'Join line breaks GUI regression exceeded its 200 second process limit'
+  throw 'Join line breaks GUI regression exceeded its 240 second process limit'
 }
 $process.WaitForExit()
 if ($process.ExitCode -ne 0) {
   throw "Join line breaks GUI regression exited with code $($process.ExitCode)"
 }
 $result = Get-Content -LiteralPath "$artifacts/result.json" -Raw | ConvertFrom-Json
-if (-not $result.passed -or $result.timed_out -or $result.host -ne 'gui-test' -or $result.steps.Count -ne 31) {
-  throw 'Join line breaks GUI regression did not pass all 31 steps'
+if (-not $result.passed -or $result.timed_out -or $result.host -ne 'gui-test' -or $result.steps.Count -ne 41) {
+  throw 'Join line breaks GUI regression did not pass all 41 steps'
 }
 Get-Content -LiteralPath "$artifacts/join-line-breaks-evidence.txt"
 ```
 
-The **31 steps** use a **5 second** per-step timeout and a **155 second** total
-scenario budget. The independent **200 second** process limit includes startup
+The **41 steps** use a **5 second** per-step timeout and a **205 second** total
+scenario budget. The independent **240 second** process limit includes startup
 and shutdown. A timeout is a failure; do not rerun indefinitely or accept a
 partial result as success. The unique profile prevents old result files from
 being mistaken for evidence from this run.
@@ -100,15 +101,3 @@ or screenshots. It verifies command behavior and real document/GUI selection
 state, not submenu placement, localized menu text, painted grid geometry, or
 visual rendering of the merged subtitle. No screenshot is offered as evidence
 of those untested properties.
-
-Execution status: the `Aegisub` target built successfully in `build-dir` with
-the `RelWithDebInfo` configuration. The actual `--gui-test run` execution
-passed **31/31 steps**, exited with code **0**, and reported
-`timed_out: false` with a scenario duration of **753.3771 ms**. Its artifacts
-are in `build-dir/join-line-breaks-validation/e2e-01/artifacts`; all six
-semantic evidence checkpoints were inspected. This result verifies the command
-scenario, not native menu clicks or screenshot-based visual acceptance. The
-full C++ `test-aegisub` target also completed in `RelWithDebInfo` with exit
-code **0**: **2739 passed**, **19 skipped**, and **0 failed** out of **2758**
-tests, including all **56** `subtitle_edit_ops` tests. Its XML report is
-`build-dir/join-line-breaks-validation/unit-tests.xml`.

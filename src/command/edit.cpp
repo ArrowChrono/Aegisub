@@ -82,6 +82,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string_view>
 
@@ -1564,19 +1565,41 @@ struct edit_line_duplicate_shift_back final : public validate_video_and_sel_none
 	}
 };
 
+void commit_combined_lines(agi::Context *c, std::span<AssDialogue *const> removed, std::string const& message) {
+	auto core = c->GetCore();
+	auto selected = core.selectionController->GetSelectedSet();
+	for (auto *line : removed) {
+		selected.erase(line);
+	}
+	auto *active = core.selectionController->GetActiveLine();
+	if (!selected.contains(active)) {
+		active = *selected.begin();
+	}
+	auto selection = core.selectionController->PrepareSelectionAndActive(std::move(selected), active);
+
+	// Observers can still borrow the displaced rows until both notifications finish.
+	std::vector<std::unique_ptr<AssDialogue>> retired;
+	retired.reserve(removed.size());
+	for (auto *line : removed) {
+		core.ass->Events.erase(core.ass->iterator_to(*line));
+		retired.emplace_back(line);
+	}
+
+	// Capture the new selection in history before notifying its bookmark listeners.
+	int const type = core.ass->PrepareCommit(AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL);
+	core.selectionController->InstallSelection(selection);
+	int commit_id = -1;
+	core.ass->PublishCommit({.message = message, .commit_id = &commit_id, .single_line = nullptr, .type = type, .changed_lines = {}});
+	core.selectionController->PublishSelection(selection);
+}
+
 static void combine_lines(agi::Context *c, aegisub::subtitle_edit_ops::JoinMode mode, std::string const& message) {
 	auto core = c->GetCore();
 	auto sel = core.selectionController->GetSortedSelection();
 	if (!aegisub::subtitle_edit_ops::JoinSelectionIntoFirst(sel, mode))
 		return;
 
-	AssDialogue *first = sel[0];
-	for (size_t i = 1; i < sel.size(); ++i)
-		delete sel[i];
-
-	core.selectionController->SetSelectionAndActive({first}, first);
-
-	core.ass->Commit(message, AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL);
+	commit_combined_lines(c, std::span(sel).subspan(1), message);
 }
 
 struct edit_line_join_as_karaoke final : public validate_sel_multiple {
@@ -1777,28 +1800,8 @@ struct edit_line_recombine final : public validate_sel_multiple {
 		auto const& sel_set = core.selectionController->GetSelectedSet();
 		if (sel_set.size() < 2) return;
 
-		auto active_line = core.selectionController->GetActiveLine();
-
-		std::vector<AssDialogue*> sel(sel_set.begin(), sel_set.end());
-		auto result = aegisub::subtitle_edit_ops::RecombineSelection(sel);
-		for (auto *line : result.lines_to_remove)
-			delete line;
-
-		// Remove now non-existent lines from the selection
-		Selection lines, new_sel;
-		for (auto& line : core.ass->Events)
-			lines.insert(&line);
-		std::set_intersection(lines.begin(), lines.end(), sel_set.begin(), sel_set.end(), inserter(new_sel, new_sel.begin()));
-
-		if (new_sel.empty())
-			new_sel.insert(*lines.begin());
-
-		// Restore selection
-		if (!new_sel.count(active_line))
-			active_line = *new_sel.begin();
-		core.selectionController->SetSelectionAndActive(std::move(new_sel), active_line);
-
-		core.ass->Commit(from_wx(_("combining")), AssFile::COMMIT_DIAG_ADDREM | AssFile::COMMIT_DIAG_FULL);
+		auto result = aegisub::subtitle_edit_ops::RecombineSelection({sel_set.begin(), sel_set.end()});
+		commit_combined_lines(c, result.lines_to_remove, from_wx(_("combining")));
 	}
 };
 

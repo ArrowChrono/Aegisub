@@ -12,3 +12,8 @@
   removal of a borrowed row. Reordering preserves identity but changes the
   row saved in ASS project properties and exposed to automation. Refresh the
   position before autosave without adding a selection or history event.
+- History bookmarks restore selection, active dialogue and editor caret.
+  Selection changes alone update the current bookmark without adding a
+  document transaction. For joins and recombination, install the surviving
+  selection before recording history and publish it afterwards. Retain the
+  removed objects through both document and selection notifications.

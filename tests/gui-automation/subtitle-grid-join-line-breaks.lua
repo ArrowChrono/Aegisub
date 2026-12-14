@@ -174,20 +174,36 @@ aegisub.register_macro("Select input", "Select four noncontiguous lines with the
 end)
 
 register_check("Single selection", original)
-register_check("Input selection", function(subtitles, selected, active)
+local function input_selection(subtitles, selected, active)
   if not equal(document(subtitles), prepared_document) then return false end
   local rows = dialogues(subtitles)
   return equal(selected, { rows[2].index, rows[4].index, rows[5].index, rows[7].index })
     and active == rows[7].index
-end)
+end
+register_check("Input selection", input_selection)
 register_check("Joined line breaks", function(subtitles, selected, active)
   return joined(subtitles, selected, active,
     "{\\i1}你好 Hello{\\i0}\\N已有换行\\N\\N{\\b1}Second 第二{\\b0}\\Ntail\\N{\\pos(320,240)}终点 End")
 end)
-register_check("Original after undo", original)
+register_check("Original after undo", input_selection)
 register_check("Joined spaces", function(subtitles, selected, active)
   return joined(subtitles, selected, active,
     "{\\i1}你好 Hello{\\i0}\\N已有换行  {\\b1}Second 第二{\\b0}\\Ntail {\\pos(320,240)}终点 End")
+end)
+aegisub.register_macro("Select recombine input", "Activate the empty row that recombination removes", function(subtitles)
+  local rows = dialogues(subtitles)
+  return { rows[4].index, rows[7].index }, rows[4].index
+end)
+register_check("Recombine input", function(subtitles, selected, active)
+  local rows = dialogues(subtitles)
+  return equal(document(subtitles), prepared_document)
+    and equal(selected, { rows[4].index, rows[7].index }) and active == rows[4].index
+end)
+register_check("Recombined", function(subtitles, selected, active)
+  local expected = copy(prepared_document)
+  table.remove(expected, dialogues(expected)[4].index)
+  local survivor = dialogues(expected)[6].index
+  return equal(document(subtitles), expected) and equal(selected, { survivor }) and active == survivor
 end)
 register_check("Initial document restored", function(subtitles)
   return equal(document(subtitles), initial_document)
