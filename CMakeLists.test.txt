@@ -369,6 +369,7 @@ if(GTEST_FOUND)
         tests/tests/subtitle_overlay_blend.cpp
         tests/tests/subtitle_fps_choice.cpp
         tests/tests/subtitle_format_microdvd.cpp
+        tests/tests/subtitle_format_output.cpp
         tests/tests/subtitle_format_ttxt.cpp
         tests/tests/subtitle_format_txt.cpp
         tests/tests/subtitle_grid_query_service.cpp

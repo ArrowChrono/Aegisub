@@ -33,6 +33,7 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/io.h>
 #include <libaegisub/line_wrap.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/string_utils.h>
 
 #include <cstdarg>
@@ -640,7 +641,10 @@ void Ebu3264SubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& f
 
 	// write file
 	agi::io::Save f(filename, true);
+	auto cancel = agi::make_scope_exit([&] { f.Cancel(); });
 	f.Get().write((const char *)&gsi, sizeof(gsi));
 	for (auto const& block : tti)
 		f.Get().write((const char *)&block, sizeof(block));
+	f.Close();
+	cancel.release();
 }
