@@ -14,3 +14,8 @@
 - Keep both FFMS2 and LsmasNative providers. FFMS2 audio and video share
   the same index files and budget. Touch and schedule cleanup after either
   provider obtains its index, including audio-only sessions.
+- Serialize cleanup on the shared queue. Ignore missing and non-regular
+  entries locally so a disappearing file or matching directory cannot
+  interrupt the scan or its completion callback. Keep at least one index
+  even over budget. Count a .lwi.dovi companion toward its .lwi index's
+  bytes and evict the pair as one entry.

@@ -265,6 +265,28 @@ TEST(lsmas_provider_common, dolby_vision_companion_shares_the_index_file_and_siz
 	EXPECT_TRUE(agi::fs::FileExists(root / "new.lwi.dovi"));
 }
 
+TEST(lsmas_provider_common, cache_cleanup_ignores_matching_directories) {
+	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-cache-%%%%%%%%");
+	agi::fs::CreateDirectory(root / "backup.lwi");
+	agi::fs::CreateDirectory(root / "old.lwi.dovi");
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code ec;
+		std::filesystem::remove_all(root, ec);
+	});
+	agi::fs::Touch(root / "old.lwi");
+	agi::fs::Touch(root / "new.lwi");
+	std::filesystem::last_write_time(root / "old.lwi", std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+
+	auto done = std::make_shared<std::promise<void>>();
+	auto result = done->get_future();
+	CleanCache(root, "*.lwi", 1, 1, 0, [done] { done->set_value(); }, ".dovi");
+	ASSERT_EQ(std::future_status::ready, result.wait_for(std::chrono::seconds(5)));
+	EXPECT_TRUE(std::filesystem::is_directory(root / "backup.lwi"));
+	EXPECT_TRUE(std::filesystem::is_directory(root / "old.lwi.dovi"));
+	EXPECT_FALSE(agi::fs::Exists(root / "old.lwi"));
+	EXPECT_TRUE(agi::fs::FileExists(root / "new.lwi"));
+}
+
 TEST(lsmas_provider_common, cache_cleanup_completes_when_its_directory_is_removed) {
 	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-cache-removal-%%%%%%%%");
 	agi::fs::CreateDirectory(root);

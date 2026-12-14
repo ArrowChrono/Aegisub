@@ -8,10 +8,21 @@
 #include <algorithm>
 #include <ctime>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <utility>
 #include <vector>
+
+namespace {
+bool IsCacheFile(agi::fs::path const& path) {
+	std::error_code ec;
+	auto const status = std::filesystem::symlink_status(path, ec);
+	if (ec && ec != std::errc::no_such_file_or_directory)
+		LOG_D("utils/clean_cache") << "cannot inspect " << agi::fs::PathToString(path) << ": " << ec.message();
+	return std::filesystem::is_regular_file(status);
+}
+}
 
 void CleanCache(
 	agi::fs::path const& directory,
@@ -61,6 +72,8 @@ void CleanCache(
 		for (auto const& file : agi::fs::DirectoryIterator(directory, file_type)) {
 			cache_item item;
 			item.path = directory / agi::fs::PathFromString(file);
+			if (!IsCacheFile(item.path))
+				continue;
 			try {
 				item.modified_time = agi::fs::ModifiedTime(item.path);
 				item.size = agi::fs::Size(item.path);
@@ -68,16 +81,22 @@ void CleanCache(
 			catch (agi::fs::FileNotFound const&) {
 				continue;
 			}
+			catch (agi::fs::NotAFile const&) {
+				continue;
+			}
 			if (!companion_extension.empty()) {
 				auto candidate = item.path;
 				candidate += companion_extension;
-				if (agi::fs::FileExists(candidate)) {
+				if (IsCacheFile(candidate)) {
 					try {
 						item.size += agi::fs::Size(candidate);
 						item.companion = std::move(candidate);
 					}
 					catch (agi::fs::FileNotFound const&) {
 						// The companion disappeared during the scan. The index still counts.
+					}
+					catch (agi::fs::NotAFile const&) {
+						// A directory replaced the companion during the scan.
 					}
 				}
 			}
@@ -101,19 +120,21 @@ void CleanCache(
 			return a.modified_time < b.modified_time;
 		});
 
-		int deleted = 0;
+		auto remaining = cachefiles.size();
 		for (auto const& i : cachefiles) {
-			if ((total_size <= max_size && cachefiles.size() - deleted <= max_files) || cachefiles.size() - deleted < 2)
+			if ((total_size <= max_size && remaining <= max_files) || remaining < 2)
 				break;
 			if (i.preserve_recent)
 				continue;
 
 			try {
-				if (!i.companion.empty()) {
-					agi::fs::Remove(i.companion);
+				// Remove also accepts empty directories. Recheck after sorting.
+				if (IsCacheFile(i.path)) {
+					if (!i.companion.empty() && IsCacheFile(i.companion))
+						agi::fs::Remove(i.companion);
+					if (agi::fs::Remove(i.path))
+						LOG_D("utils/clean_cache") << "deleted " << agi::fs::PathToString(i.path);
 				}
-				agi::fs::Remove(i.path);
-				LOG_D("utils/clean_cache") << "deleted " << agi::fs::PathToString(i.path);
 			}
 			catch (agi::Exception const& e) {
 				LOG_D("utils/clean_cache") << "failed to delete file " << agi::fs::PathToString(i.path) << ": " << e.GetMessage();
@@ -121,10 +142,10 @@ void CleanCache(
 			}
 
 			total_size -= i.size;
-			++deleted;
+			--remaining;
 		}
 
-		LOG_D("utils/clean_cache") << "deleted " << deleted << " files, exiting";
+		LOG_D("utils/clean_cache") << remaining << " cache entries remaining, exiting";
 		run_after_clean();
 	});
 }
