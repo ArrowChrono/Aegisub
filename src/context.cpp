@@ -98,7 +98,7 @@ Context::Context()
 , automationBackgroundScriptRunnerFactory(std::make_shared<Automation4::NullAutomationBackgroundScriptRunnerFactory>())
 , ui(make_unique<ContextUiState>())
 {
-	subsController->SetSelectionController(selectionController.get());
+	subsController->BindSelectionListeners();
 }
 
 Context::~Context() = default;

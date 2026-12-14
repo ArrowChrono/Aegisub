@@ -266,7 +266,7 @@ SubsController::~SubsController() {
 	autosave_queue->Sync([]{ });
 }
 
-void SubsController::SetSelectionController(SelectionController *selection_controller) {
+void SubsController::BindSelectionListeners() {
 	auto core = context->GetCore();
 	active_line_connection = core.selectionController->AddActiveLineListener(&SubsController::OnActiveLineChanged, this);
 	selection_connection = core.selectionController->AddSelectionListener(&SubsController::OnSelectionChanged, this);

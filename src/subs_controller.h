@@ -31,7 +31,6 @@
 #include <vector>
 
 class AssFile;
-class SelectionController;
 class SubtitleFormat;
 class WatchedFile;
 namespace agi {
@@ -212,11 +211,8 @@ public:
 	AutosaveInhibitor InhibitAutosave();
 	void ProcessPendingExternalChange();
 
-	/// Set the selection controller to use
-	///
-	/// Required due to that the selection controller is the subtitles grid, and
-	/// so is created long after the subtitles controller
-	void SetSelectionController(SelectionController *selection_controller);
+	/// Bind after Context has constructed its selection controller.
+	void BindSelectionListeners();
 
 	class PreparedMotionTrackHistory {
 		friend class SubsController;
