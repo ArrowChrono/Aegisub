@@ -398,23 +398,21 @@ bool DialogTimingProcessor::Process(aegisub::TimingProcessorPreferences const& p
 	}
 
 	std::vector<int> keyframes;
-	agi::vfr::Framerate timecodes;
+	auto core = c->GetCore();
 	if (parameters.keyframes_enabled) {
-		auto core = c->GetCore();
 		keyframes = core.project->Keyframes();
-		timecodes = core.project->Timecodes();
 		if (auto provider = core.project->VideoProvider()) {
 			int const last = provider->GetFrameCount() - 1;
 			keyframes.erase(std::ranges::lower_bound(keyframes, last), keyframes.end());
 			if (last >= 0) keyframes.push_back(last);
 		}
 	}
-	auto pending = aegisub::PrepareTimingProcessor(ordered_lines, parameters, timecodes, keyframes);
+	auto pending = aegisub::PrepareTimingProcessor(ordered_lines, parameters, core.project->Timecodes(), keyframes);
 	bool changed = false;
 	for (size_t i = 0; i < original.size(); ++i)
 		changed |= aegisub::subtitle_timing_ops::SetTimeRange(*original[i], pending[i].start, pending[i].end);
 	if (changed)
-		c->GetCore().ass->Commit(from_wx(_("timing processor")), AssFile::COMMIT_DIAG_TIME);
+		core.ass->Commit(from_wx(_("timing processor")), AssFile::COMMIT_DIAG_TIME);
 	return true;
 }
 }
