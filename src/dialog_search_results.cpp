@@ -14,7 +14,6 @@
 #include "text_selection_controller.h"
 #include "utils.h"
 
-#include <libaegisub/exception.h>
 #include <libaegisub/string_utils.h>
 
 #include <wx/button.h>
@@ -40,17 +39,6 @@ void close_existing_results_dialog(agi::Context *context) {
 	auto *dlg = it->second;
 	search_results_dialogs.erase(it);
 	dlg->Destroy();
-}
-
-std::string const& dialogue_field_text(AssDialogue const& line,
-                                       SearchReplaceSettings::Field field) {
-	switch (field) {
-		case SearchReplaceSettings::Field::TEXT: return line.Text.get();
-		case SearchReplaceSettings::Field::STYLE: return line.Style.get();
-		case SearchReplaceSettings::Field::ACTOR: return line.Actor.get();
-		case SearchReplaceSettings::Field::EFFECT: return line.Effect.get();
-	}
-	throw agi::InternalError("Bad field for search results");
 }
 
 enum class HighlightKind {
@@ -444,7 +432,7 @@ bool DialogSearchResults::TryReconcileAfterDocumentRebuild() {
 			if (!line)
 				return false;
 			if (is_replace_report) {
-				auto const& text = dialogue_field_text(*line, settings.field);
+				auto const& text = (line->*SubtitleSearchField(settings.field)).get();
 				original &= text == *row.original_line_text;
 				replaced &= text == *row.replaced_line;
 				if (!original && !replaced)
@@ -486,7 +474,7 @@ bool DialogSearchResults::RecomputeChangedLine(ResultRow& row, AssDialogue const
 		row.subtitle_row = line.Row;
 		row.start_time = line.Start.GetAssFormatted();
 		row.style = line.Style.get();
-		row.line_text = std::make_shared<std::string const>(dialogue_field_text(line, settings.field));
+		row.line_text = std::make_shared<std::string const>((line.*SubtitleSearchField(settings.field)).get());
 		row.stale = true;
 		if (!is_replace_report)
 			row.match_ranges.clear();

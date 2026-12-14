@@ -37,11 +37,7 @@
 #include <optional>
 #include <vector>
 
-namespace {
-static const size_t bad_pos = -1;
-static const MatchState bad_match{0, bad_pos};
-
-auto get_dialogue_field(SearchReplaceSettings::Field field) -> decltype(&AssDialogueBase::Text) {
+auto SubtitleSearchField(SearchReplaceSettings::Field field) -> decltype(&AssDialogueBase::Text) {
 	switch (field) {
 		case SearchReplaceSettings::Field::TEXT: return &AssDialogueBase::Text;
 		case SearchReplaceSettings::Field::STYLE: return &AssDialogueBase::Style;
@@ -50,6 +46,10 @@ auto get_dialogue_field(SearchReplaceSettings::Field field) -> decltype(&AssDial
 	}
 	throw agi::InternalError("Bad field for search");
 }
+
+namespace {
+static const size_t bad_pos = -1;
+static const MatchState bad_match{0, bad_pos};
 
 std::string const& get_field_text(const AssDialogue *diag, decltype(&AssDialogueBase::Text) field) {
 	return (diag->*field).get();
@@ -346,7 +346,7 @@ class noop_accessor {
 
 public:
 	noop_accessor(SearchReplaceSettings::Field f, bool normalize)
-	: field(get_dialogue_field(f)), do_normalize(normalize) { }
+	: field(SubtitleSearchField(f)), do_normalize(normalize) { }
 
 	void ensure_map(std::string const& raw) {
 		if (!do_normalize) {
@@ -415,7 +415,7 @@ class skip_tags_accessor {
 
 public:
 	skip_tags_accessor(SearchReplaceSettings::Field f, bool normalize)
-	: field(get_dialogue_field(f)), do_normalize(normalize) { }
+	: field(SubtitleSearchField(f)), do_normalize(normalize) { }
 
 	void ensure_map(std::string const& raw) {
 		if (!do_normalize) {
@@ -560,7 +560,7 @@ matcher get_matcher(SearchReplaceSettings const& settings, Accessor&& a,
 			// Search the full NFC/tagless surface with match_prev_avail so
 			// lookbehind still sees text before the original cursor (suffix
 			// strings would lose that context). Bound retries by field length.
-			const auto& raw = (diag->*get_dialogue_field(settings.field)).get();
+			const auto& raw = (diag->*SubtitleSearchField(settings.field)).get();
 			size_t search_at = start;
 			size_t const limit = raw.size() + 1;
 			while (search_at <= limit) {
@@ -617,7 +617,7 @@ matcher get_matcher(SearchReplaceSettings const& settings, Accessor&& a,
 #endif
 
 	return [=](const AssDialogue *diag, size_t start) mutable -> MatchState {
-		const auto& raw = (diag->*get_dialogue_field(settings.field)).get();
+		const auto& raw = (diag->*SubtitleSearchField(settings.field)).get();
 		size_t search_at = start;
 		size_t const limit = raw.size() + 1;
 		while (search_at <= limit) {

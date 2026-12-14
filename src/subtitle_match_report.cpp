@@ -6,26 +6,7 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 
-#include <libaegisub/exception.h>
-#include <libaegisub/string_utils.h>
-
 #include <algorithm>
-
-namespace {
-
-auto get_dialogue_field(SearchReplaceSettings::Field field) -> decltype(&AssDialogueBase::Text) {
-	switch (field) {
-		case SearchReplaceSettings::Field::TEXT: return &AssDialogueBase::Text;
-		case SearchReplaceSettings::Field::STYLE: return &AssDialogueBase::Style;
-		case SearchReplaceSettings::Field::ACTOR: return &AssDialogueBase::Actor;
-		case SearchReplaceSettings::Field::EFFECT: return &AssDialogueBase::Effect;
-	}
-	throw agi::InternalError("Bad field for search");
-}
-
-}
-
-
 
 namespace aegisub::subtitle_match_report {
 
@@ -43,18 +24,6 @@ bool LineIsEligible(AssDialogue const& line, SearchReplaceSettings const& settin
 	return false;
 }
 
-std::size_t AdvancePastEmptyMatch(std::string const& text, std::size_t pos) {
-	if (pos >= text.size())
-		return text.size() + 1;
-
-	// Skip the lead byte, then any UTF-8 continuation bytes, so that the next
-	// search never starts in the middle of a character.
-	std::size_t next = pos + 1;
-	while (next < text.size() && (static_cast<unsigned char>(text[next]) & 0xC0) == 0x80)
-		++next;
-	return next;
-}
-
 // NFC can reorder original byte ranges. Keep find and replacement reports in
 // source order, with an empty match before a consuming match at the same start.
 static std::vector<MatchState> CollectLineMatches(AssDialogue const& line,
@@ -68,7 +37,7 @@ static std::vector<MatchState> CollectLineMatches(AssDialogue const& line,
 
 void FindInLine(AssDialogue const& line, SearchReplaceSettings const& settings,
 	             MatchEnumerator& enumerate, std::vector<MatchHit>& out) {
-	auto const& text = (line.*get_dialogue_field(settings.field)).get();
+	auto const& text = (line.*SubtitleSearchField(settings.field)).get();
 	auto matches = CollectLineMatches(line, enumerate);
 	if (matches.empty())
 		return;
@@ -110,7 +79,7 @@ RecomputeResult RecomputeLineHits(AssDialogue const& line,
 	// the Context column renders *line_text, so keeping stale text on orphaned
 	// rows would show two versions of the same line side by side.
 	auto const line_text = std::make_shared<std::string const>(
-		(line.*get_dialogue_field(settings.field)).get());
+		(line.*SubtitleSearchField(settings.field)).get());
 	for (auto *hit : mine) {
 		hit->row = line.Row;
 		hit->start_time = line.Start.GetAssFormatted();
@@ -175,7 +144,7 @@ std::vector<MatchHit> FindAll(EntryList<AssDialogue> const& events,
 
 std::size_t ReplaceInLine(AssDialogue& line, SearchReplaceSettings const& settings,
 	                      MatchEnumerator& enumerate, std::vector<ReplacementHit>& out) {
-	auto field = get_dialogue_field(settings.field);
+	auto field = SubtitleSearchField(settings.field);
 	auto matches = CollectLineMatches(line, enumerate);
 	if (matches.empty())
 		return 0;
@@ -216,22 +185,6 @@ std::size_t ReplaceInLine(AssDialogue& line, SearchReplaceSettings const& settin
 	           std::make_move_iterator(pending.begin()),
 	           std::make_move_iterator(pending.end()));
 	return count;
-}
-
-std::string ReplacedLineText(ReplacementHit const& hit) {
-	std::string out;
-	if (!hit.line_text)
-		return out;
-	auto const& original = *hit.line_text;
-	// start/end are clamped defensively: callers (ReplaceInLine, tests) produce
-	// in-range coordinates, but a malformed hit must never read out of bounds.
-	auto const start = hit.start <= original.size() ? hit.start : original.size();
-	auto const end = hit.end <= original.size() ? hit.end : original.size();
-	out.reserve(start + hit.replacement.size() + (original.size() - end));
-	out.append(original, 0, start);
-	out.append(hit.replacement);
-	out.append(original, end, std::string::npos);
-	return out;
 }
 
 }

@@ -25,25 +25,13 @@
 #include "selection_controller.h"
 #include "text_selection_controller.h"
 
-#include <libaegisub/exception.h>
 #include <libaegisub/string_utils.h>
 
-#include <tuple>
 #include <utility>
 
 namespace {
 static const size_t bad_pos = -1;
 static const MatchState bad_match{0, bad_pos};
-
-auto get_dialogue_field(SearchReplaceSettings::Field field) -> decltype(&AssDialogueBase::Text) {
-	switch (field) {
-		case SearchReplaceSettings::Field::TEXT: return &AssDialogueBase::Text;
-		case SearchReplaceSettings::Field::STYLE: return &AssDialogueBase::Style;
-		case SearchReplaceSettings::Field::ACTOR: return &AssDialogueBase::Actor;
-		case SearchReplaceSettings::Field::EFFECT: return &AssDialogueBase::Effect;
-	}
-	throw agi::InternalError("Bad field for search");
-}
 
 AssFile::CommitType replacement_commit_type(SearchReplaceSettings::Field field) {
 	return field == SearchReplaceSettings::Field::TEXT ? AssFile::COMMIT_DIAG_TEXT : AssFile::COMMIT_DIAG_META;
@@ -76,7 +64,7 @@ SearchReplaceEngine::SearchReplaceEngine(agi::Context *c)
 }
 
 void SearchReplaceEngine::Replace(AssDialogue *diag, MatchState &ms) {
-	auto& diag_field = diag->*get_dialogue_field(settings.field);
+	auto& diag_field = diag->*SubtitleSearchField(settings.field);
 	auto text = diag_field.get();
 
 	std::string replacement = ExpandSubtitleMatchReplacement(
@@ -101,7 +89,7 @@ bool SearchReplaceEngine::FindReplace(bool replace) {
 	bool continuing_empty = last_empty_match.has_value();
 	auto matches = continuing_empty
 		? MakeSubtitleMatcher(settings, last_empty_match->search_pos)
-		: GetMatcher(settings);
+		: MakeSubtitleMatcher(settings);
 
 	AssDialogue *line = core.selectionController->GetActiveLine();
 	auto it = core.ass->iterator_to(*line);
@@ -160,7 +148,7 @@ bool SearchReplaceEngine::FindReplace(bool replace) {
 
 	do {
 		if (continuing_empty && &*it != line) {
-			matches = GetMatcher(settings);
+			matches = MakeSubtitleMatcher(settings);
 			continuing_empty = false;
 		}
 		if (selection_only && !sel.count(&*it)) continue;
@@ -229,7 +217,7 @@ bool SearchReplaceEngine::ReplaceAll() {
 
 	auto const& sel = core.selectionController->GetSelectedSet();
 	bool selection_only = settings.limit_to == SearchReplaceSettings::Limit::SELECTED;
-	auto field = get_dialogue_field(settings.field);
+	auto field = SubtitleSearchField(settings.field);
 	std::vector<std::pair<AssDialogue *, decltype(AssDialogueBase::Text)>> pending;
 	std::vector<aegisub::subtitle_match_report::ReplacementHit> replacements;
 
@@ -258,12 +246,7 @@ bool SearchReplaceEngine::ReplaceAll() {
 }
 
 void SearchReplaceEngine::Configure(SearchReplaceSettings const& new_settings) {
-	auto query = [](SearchReplaceSettings const& s) {
-		return std::tie(s.find, s.replace_with, s.field, s.limit_to, s.match_case,
-			s.use_regex, s.use_unicode_escapes, s.ignore_comments, s.skip_tags,
-			s.exact_match, s.match_styles);
-	};
-	if (!initialized || query(settings) != query(new_settings))
+	if (!initialized || settings != new_settings)
 		last_empty_match.reset();
 	settings = new_settings;
 	initialized = true;

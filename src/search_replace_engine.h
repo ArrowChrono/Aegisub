@@ -63,9 +63,5 @@ public:
 		return last_replacements;
 	}
 
-	static std::function<MatchState (const AssDialogue*, size_t)> GetMatcher(SearchReplaceSettings const& settings) {
-		return MakeSubtitleMatcher(settings);
-	}
-
 	SearchReplaceEngine(agi::Context *c);
 };

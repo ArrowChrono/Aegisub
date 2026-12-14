@@ -182,17 +182,17 @@ TEST(subtitle_match_report, zero_width_match_retries_nonempty_at_same_position) 
 	EXPECT_EQ("XX", replaced.Text.get());
 }
 
-// ----------------------------------------------------------------------------
-// AdvancePastEmptyMatch steps whole UTF-8 characters, not raw bytes.
-// ----------------------------------------------------------------------------
-TEST(subtitle_match_report, advance_past_empty_match_skips_utf8_character) {
-	// Two-byte "é" starting at index 3 of "caf\xC3\xA9"
-	std::size_t next = aegisub::subtitle_match_report::AdvancePastEmptyMatch(precomposed_e, 3);
-	EXPECT_EQ(5u, next);
-
-	// Past end returns size+1 so a caller loop can stop.
-	EXPECT_EQ(precomposed_e.size() + 1,
-	          aegisub::subtitle_match_report::AdvancePastEmptyMatch(precomposed_e, precomposed_e.size()));
+TEST(subtitle_match_report, empty_regex_visits_utf8_boundaries_and_line_end) {
+	auto s = base_settings("(?=.)|$");
+	s.use_regex = true;
+	auto matcher = MakeSubtitleMatchEnumerator(s);
+	auto line = make_line(precomposed_e);
+	std::vector<aegisub::subtitle_match_report::MatchHit> hits;
+	aegisub::subtitle_match_report::FindInLine(line, s, matcher, hits);
+	ASSERT_EQ(5u, hits.size());
+	EXPECT_EQ(3u, hits[3].start);
+	EXPECT_EQ(5u, hits[4].start);
+	EXPECT_EQ(5u, hits[4].end);
 }
 
 // ----------------------------------------------------------------------------
@@ -224,6 +224,10 @@ TEST(subtitle_match_report, replace_in_line_preserves_original_offsets_when_leng
 		EXPECT_EQ(3u, hits[1].new_start);
 		EXPECT_EQ(5u, hits[1].new_end);
 		EXPECT_EQ("XX-XX", line.Text.get());
+		for (auto const& hit : hits) {
+			ASSERT_TRUE(hit.replaced_line);
+			EXPECT_EQ("XX-XX", *hit.replaced_line);
+		}
 	}
 
 	// Shorter replacement: "aa" -> "b"
@@ -242,43 +246,14 @@ TEST(subtitle_match_report, replace_in_line_preserves_original_offsets_when_leng
 		EXPECT_EQ(3u, hits[1].start);
 		EXPECT_EQ(5u, hits[1].end);
 		EXPECT_EQ("bXb", line.Text.get());
+		for (auto const& hit : hits) {
+			ASSERT_TRUE(hit.replaced_line);
+			EXPECT_EQ("bXb", *hit.replaced_line);
+		}
 	}
 }
 
-// ----------------------------------------------------------------------------
-// ReplacedLineText: per-hit isolated view of the line after applying only this
-// hit's replacement (matches the Replacement column, not the combined result).
-// ----------------------------------------------------------------------------
-TEST(subtitle_match_report, replaced_line_text_splices_replacement_into_original) {
-	auto s = base_settings("a");
-	s.replace_with = "XX";
-	auto matcher = MakeSubtitleMatchEnumerator(s);
-	AssDialogue line = make_line("a-a");
-
-	std::vector<aegisub::subtitle_match_report::ReplacementHit> hits;
-	aegisub::subtitle_match_report::ReplaceInLine(line, s, matcher, hits);
-
-	ASSERT_EQ(2u, hits.size());
-	// Each hit reflects an isolated single replacement, not the combined "XX-XX".
-	EXPECT_EQ("XX-a", aegisub::subtitle_match_report::ReplacedLineText(hits[0]));
-	EXPECT_EQ("a-XX", aegisub::subtitle_match_report::ReplacedLineText(hits[1]));
-}
-
-TEST(subtitle_match_report, replaced_line_text_handles_shorter_replacement) {
-	auto s = base_settings("aa");
-	s.replace_with = "b";
-	auto matcher = MakeSubtitleMatchEnumerator(s);
-	AssDialogue line = make_line("aaXaa");
-
-	std::vector<aegisub::subtitle_match_report::ReplacementHit> hits;
-	aegisub::subtitle_match_report::ReplaceInLine(line, s, matcher, hits);
-
-	ASSERT_EQ(2u, hits.size());
-	EXPECT_EQ("bXaa", aegisub::subtitle_match_report::ReplacedLineText(hits[0]));
-	EXPECT_EQ("aaXb", aegisub::subtitle_match_report::ReplacedLineText(hits[1]));
-}
-
-TEST(subtitle_match_report, replaced_line_text_preserves_utf8_boundaries) {
+TEST(subtitle_match_report, replacement_report_preserves_utf8_boundaries) {
 	auto s = base_settings(decomposed_e);
 	s.match_case = false;
 	s.replace_with = "ZZ";
@@ -289,7 +264,10 @@ TEST(subtitle_match_report, replaced_line_text_preserves_utf8_boundaries) {
 	aegisub::subtitle_match_report::ReplaceInLine(line, s, matcher, hits);
 
 	ASSERT_EQ(1u, hits.size());
-	EXPECT_EQ("xxZZyy", aegisub::subtitle_match_report::ReplacedLineText(hits[0]));
+	ASSERT_TRUE(hits[0].replaced_line);
+	EXPECT_EQ("xxZZyy", *hits[0].replaced_line);
+	EXPECT_EQ(2u, hits[0].new_start);
+	EXPECT_EQ(4u, hits[0].new_end);
 }
 
 // ----------------------------------------------------------------------------

@@ -68,12 +68,6 @@ using MatchEnumerator = SubtitleMatchEnumerator;
 /// Exposed so callers that walk events themselves stay consistent with these.
 bool LineIsEligible(AssDialogue const& line, SearchReplaceSettings const& settings);
 
-/// Advance past a match that consumed nothing. Kept as a small UTF-8 cursor
-/// utility for callers which need to step one whole character.
-/// Steps one whole UTF-8 character to avoid landing mid-sequence. Returns a
-/// position past the end of `text` once the text is exhausted.
-std::size_t AdvancePastEmptyMatch(std::string const& text, std::size_t pos);
-
 /// Enumerate every match in `line` without modifying it. `enumerate` must have
 /// been built from `settings`.
 void FindInLine(AssDialogue const& line, SearchReplaceSettings const& settings,
@@ -123,11 +117,5 @@ std::vector<MatchHit> FindAll(EntryList<AssDialogue> const& events,
 /// replacements appended to `out`.
 std::size_t ReplaceInLine(AssDialogue& line, SearchReplaceSettings const& settings,
 	                      MatchEnumerator& enumerate, std::vector<ReplacementHit>& out);
-
-/// Full field text as it would read if only this hit's replacement were
-/// applied: `original[:start] + replacement + original[end:]`. Each hit stands
-/// on its own (matches the existing per-hit Replacement column) rather than
-/// reflecting the combined result of Replace All.
-std::string ReplacedLineText(ReplacementHit const& hit);
 
 }

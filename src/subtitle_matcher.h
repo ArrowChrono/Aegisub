@@ -24,12 +24,12 @@
 
 #pragma once
 
+#include "ass_dialogue.h"
+
 #include <functional>
 #include <boost/regex/icu.hpp>
 #include <string>
 #include <vector>
-
-class AssDialogue;
 
 /// Result of a single match attempt against a dialogue line.
 struct MatchState {
@@ -84,7 +84,11 @@ struct SearchReplaceSettings {
 
 	/// Styles to search within. Empty means search all rows.
 	std::vector<std::string> match_styles;
+
+	bool operator==(SearchReplaceSettings const&) const = default;
 };
+
+auto SubtitleSearchField(SearchReplaceSettings::Field field) -> decltype(&AssDialogueBase::Text);
 
 /// Build a matcher closure for the given settings. The closure maps a
 /// dialogue line and a starting byte offset to a MatchState.

@@ -25,7 +25,7 @@
 #include "include/aegisub/context_ui.h"
 #include "libresrc/libresrc.h"
 #include "options.h"
-#include "search_replace_engine.h"
+#include "subtitle_matcher.h"
 #include "selection_controller.h"
 #include "utils.h"
 
@@ -88,7 +88,7 @@ std::set<AssDialogue*> process(std::string const& match_text, bool match_case, M
 		mode == Mode::EXACT
 	};
 
-	auto predicate = SearchReplaceEngine::GetMatcher(settings);
+	auto predicate = MakeSubtitleMatcher(settings);
 
 	std::set<AssDialogue*> matches;
 	for (auto& diag : ass->Events) {
