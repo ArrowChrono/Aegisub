@@ -79,8 +79,8 @@ public:
 	/// @param c Project context
 	virtual wxWindow *GetConfigDialogWindow(wxWindow *parent, agi::Context *c) { return nullptr; }
 
-	/// Load settings to use from the configuration dialog
-	virtual void LoadSettings(agi::Context *c) { }
+	/// Validate dialog settings and stage project metadata on the working copy.
+	virtual void LoadSettings(agi::Context *c, AssFile& working_copy) { }
 
 	/// Allow filters to update the framerate context used by the final writer.
 	virtual void UpdateExportFramerate(agi::vfr::Framerate& fps) const { (void)fps; }

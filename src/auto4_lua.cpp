@@ -617,6 +617,7 @@ namespace {
 		std::string description;
 		int priority;
 		bool has_config;
+		bool config_failed = false;
 		std::shared_ptr<LuaDialog> config_dialog;
 
 		public:
@@ -627,6 +628,7 @@ namespace {
 		[[nodiscard]] std::string const& Description() const override { return description; }
 		[[nodiscard]] int Priority() const override { return priority; }
 		std::shared_ptr<AutomationDialog> GenerateConfigDialog(AutomationMacroContext const& context) override;
+		void ValidateConfig() const override;
 		void ProcessSubs(AssFile *subs, std::shared_ptr<AutomationHost> host, AutomationUiAnchor anchor) override;
 	};
 	class LuaScript final : public AutomationScriptInstance {
@@ -2048,7 +2050,13 @@ namespace {
 		return 0;
 	}
 
+	void LuaExportFilter::ValidateConfig() const {
+		if (config_failed)
+			throw agi::InvalidInputException(get_services(L).Translate("Could not load export filter settings.") + " " + Name());
+	}
+
 	void LuaExportFilter::ProcessSubs(AssFile *subs, std::shared_ptr<AutomationHost> host, AutomationUiAnchor anchor) {
+		ValidateConfig();
 		LuaStackcheck stackcheck(L);
 		auto invocation = MakeExportFilterRunInvocation(Name());
 		auto debug_session = PrepareLuaDebugSession(L, invocation);
@@ -2079,7 +2087,6 @@ namespace {
 			int results_produced = config_dialog->LuaReadBack(L);
 			assert(results_produced == 1);
 			(void) results_produced;	// avoid warning on release builds
-			// TODO, write back stored options here
 		} else {
 			// no config so put an empty table instead
 			lua_newtable(L);
@@ -2106,6 +2113,8 @@ namespace {
 	std::shared_ptr<AutomationDialog> LuaExportFilter::GenerateConfigDialog(AutomationMacroContext const& context) {
 		if (!has_config)
 			return nullptr;
+		config_dialog.reset();
+		config_failed = true;
 		auto invocation = MakeExportFilterConfigInvocation(Name());
 		auto host = EnsureLuaScriptHost(L, context);
 		auto debug_session = PrepareLuaDebugSession(L, invocation);
@@ -2115,6 +2124,10 @@ namespace {
 
 		LuaSetAutomationRuntimeState(L, host, invocation, {}, 0);
 
+		// LuaDialog reads argument 1. Do not leave a previous result below
+		// the next configuration, including when model construction fails.
+		int const stack_base = lua_gettop(L);
+		auto restore_stack = agi::make_scope_exit([&] { lua_settop(L, stack_base); });
 		GetFeatureFunction("config");
 
 		// prepare function call
@@ -2131,10 +2144,16 @@ namespace {
 
 		if (err) {
 			get_services(L).LogWarning("Runtime error in Lua config dialog function:\n" + get_string(L, -1));
-			lua_pop(L, 1); // remove error message
 			return {};
 		}
-		config_dialog = std::make_shared<LuaDialog>(L, false);
+		try {
+			config_dialog = std::make_shared<LuaDialog>(L, false);
+		}
+		catch (error_tag const&) {
+			get_services(L).LogWarning("Invalid Lua export configuration:\n" + get_string(L, -1));
+			return {};
+		}
+		config_failed = false;
 		return config_dialog;
 	}
 }

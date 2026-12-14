@@ -165,14 +165,16 @@ class WxExportFilter final : public ExportFilter {
 		WxSelection selection(context->GetCore().selectionController.get());
 		auto invocation_context = MakeContext(context, selection, bound_host);
 		automation_host = invocation_context.host;
+		dialog.reset();
 		dialog = filter.GenerateConfigDialog(invocation_context);
 		if (!dialog) return nullptr;
 		filter.LoadSettings(*invocation_context.ass, *dialog);
 		return CreateAutomationDialogWindow(*dialog, parent);
 	}
-	void LoadSettings(agi::Context *context) override {
+	void LoadSettings(agi::Context *context, AssFile& working_copy) override {
+		filter.ValidateConfig();
 		automation_host = ContextHost(context, bound_host);
-		if (dialog) filter.SaveSettings(*context->GetCore().ass, *dialog);
+		if (dialog) filter.SaveSettings(working_copy, *dialog);
 	}
 	void ProcessSubs(AssFile *subs, wxWindow *parent) override {
 		filter.ProcessSubs(subs, automation_host ? automation_host : bound_host, AutomationUiAnchor{parent});

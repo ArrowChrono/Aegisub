@@ -80,6 +80,7 @@ class AutomationExportFilter {
 	virtual std::string const& Description() const = 0;
 	virtual int Priority() const = 0;
 	virtual std::shared_ptr<AutomationDialog> GenerateConfigDialog(AutomationMacroContext const& context) = 0;
+	virtual void ValidateConfig() const {}
 	virtual void ProcessSubs(AssFile *subs, std::shared_ptr<AutomationHost> host, AutomationUiAnchor anchor = {}) = 0;
 	std::string SettingsIdentifier() const;
 	void LoadSettings(AssFile const& file, AutomationDialog& dialog) const;

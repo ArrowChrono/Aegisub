@@ -1226,6 +1226,29 @@ json::Object Run(fs::path const& artifacts, Results& results) {
 	results.Check("export_values_reach_lua_without_mutating_live_document", Line(exported, 0).Text.get() == "export:|%accepted:|%:1" && Line(exported, 0).Start.GetMillisecond() == 1125 && static_cast<int>(Line(exported, 0).Start) == 1130 && DialogueData(ass) == accepted && history.messages.size() == 3);
 	SaveAndCompare(exported, artifacts / "exported.ass", results);
 
+	results.Begin("export_configuration_failure_and_recovery");
+	auto failed_config = filter->GenerateConfigDialog(context);
+	results.Check("configuration_error_reported", !failed_config && services->warnings.size() == 1 &&
+		services->warnings.front().find("fixture-config-error") != std::string::npos);
+	services->warnings.clear();
+	AssFile rejected(ass);
+	bool blocked = false;
+	try {
+		filter->ProcessSubs(&rejected, host);
+	}
+	catch (agi::InvalidInputException const&) {
+		blocked = true;
+	}
+	results.Check("failed_config_cannot_reuse_previous_values", blocked && DialogueData(rejected) == accepted);
+	results.Check("invalid_model_rejected", !filter->GenerateConfigDialog(context) && services->warnings.size() == 1 &&
+		services->warnings.front().find("non-table") != std::string::npos);
+	services->warnings.clear();
+	dialog = filter->GenerateConfigDialog(context);
+	results.Check("fresh_config_after_failure", dialog && std::get<AutomationDialogEdit>(Control(*dialog, "prefix").value).value == "initial");
+	filter->LoadSettings(ass, *dialog);
+	filter->ProcessSubs(&rejected, host);
+	results.Check("filter_recovers_with_accepted_settings", DialogueData(rejected) == DialogueData(exported));
+
 	results.Begin("export_float_configuration_roundtrip");
 	auto float_script = AutomationEngineRegistry::CreateFromFile(fixtures / "float-config.lua", services);
 	results.Check("float_fixture_loaded", float_script && float_script->GetLoadedState());

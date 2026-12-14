@@ -26,10 +26,13 @@
   including unchecked filters. Loading must leave the project unchanged.
   Missing keys and stored empty values both keep dialog defaults, but only
   the latter belong in subsequent saves. Preserve unknown keys too.
-- This is Export-filter configuration, not automatic macro persistence. Parameter
-  acceptance, Save enablement, history/dirty tracking and autosave scheduling are
-  unchanged. Actual project-save snapshots keep the map; settings-only changes
-  do not gain a new guarantee that a save or autosave will run.
+- Accept filter order, encoding and selected Lua settings together after the
+  export writer succeeds. Cancellation, invalid input, failed configuration,
+  filter errors and writer failures leave the live project metadata unchanged.
+  A failed configuration cannot reuse an earlier dialog. A fresh headless run
+  without a configuration request still passes an empty table.
+- Actual project-save snapshots keep the map. Settings alone do not enable
+  Save, add history, mark the document dirty or schedule autosave.
 - Keep both test layers. `tests/tests/ass_project_garbage.cpp` checks literal
   ASS records independently of Lua. `tests/tests/lua_dialog_serialization.cpp`
   checks typed Lua values and fresh-file disk restoration. These tests do

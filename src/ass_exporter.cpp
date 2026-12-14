@@ -45,7 +45,6 @@
 #include <libaegisub/split.h>
 
 #include <algorithm>
-#include <utility>
 #include <wx/sizer.h>
 
 AssExporter::AssExporter(agi::Context *c) : c(c) {
@@ -108,12 +107,14 @@ void AssExporter::DrawSettings(wxWindow *parent, wxSizer *target_sizer) {
 }
 
 void AssExporter::Export(agi::fs::path const& filename, std::string const& charset, wxWindow *export_dialog) {
-	auto names = SelectedNames();
-	for (auto const& entry : entries)
-		if (entry.checked) entry.filter->LoadSettings(c);
-
+	auto *writer = SubtitleFormat::GetWriter(filename);
 	auto core = c->GetCore();
 	AssFile subs(*core.ass);
+	subs.Properties.export_filters = SelectedNames();
+	subs.Properties.export_encoding = charset;
+	for (auto const& entry : entries)
+		if (entry.checked) entry.filter->LoadSettings(c, subs);
+
 	auto export_fps = core.project->Timecodes();
 
 	for (auto const& entry : entries) {
@@ -123,8 +124,9 @@ void AssExporter::Export(agi::fs::path const& filename, std::string const& chars
 		filter->UpdateExportFramerate(export_fps);
 	}
 
-	const SubtitleFormat *writer = SubtitleFormat::GetWriter(filename);
-
 	writer->ExportFile(&subs, filename, export_fps, charset, c->GetSingleChoiceInteractionSink());
-	core.ass->Properties.export_filters = std::move(names);
+	auto& accepted = core.ass->Properties;
+	accepted.export_filters.swap(subs.Properties.export_filters);
+	accepted.export_encoding.swap(subs.Properties.export_encoding);
+	accepted.automation_settings.swap(subs.Properties.automation_settings);
 }

@@ -152,6 +152,7 @@ aegisub.register_macro("Neutral/Cancel progress", "Cancel staged edits", cancel_
 aegisub.register_macro("Neutral/Failure", "Fail staged edits", fail)
 aegisub.register_macro("Neutral/Workspace", "Run bound source", workspace)
 
+local config_count = 0
 aegisub.register_filter("Neutral export", "Host-neutral export values", 37, function(subs, values)
     assert(values.prefix == "export:|%" and values.offset == -125 and values.enabled == true)
     assert(values.notes == "export\nnotes" and values.factor == 1.5 and values.style == "Emphasis")
@@ -164,4 +165,11 @@ aegisub.register_filter("Neutral export", "Host-neutral export values", 37, func
             subs[i] = line
         end
     end
-end, function() return controls() end)
+end, function()
+    config_count = config_count + 1
+    if config_count == 3 then error("fixture-config-error") end
+    if config_count == 4 then return false end
+    local model = controls()
+    if config_count == 1 then model[2].text = "first dialog" end
+    return model
+end)

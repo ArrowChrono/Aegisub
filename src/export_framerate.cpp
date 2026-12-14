@@ -126,7 +126,7 @@ wxWindow *AssTransformFramerateFilter::GetConfigDialogWindow(wxWindow *parent, a
 	return base;
 }
 
-void AssTransformFramerateFilter::LoadSettings(agi::Context *c) {
+void AssTransformFramerateFilter::LoadSettings(agi::Context *c, AssFile&) {
 	auto read_rate = [](wxTextCtrl *control, wxString const& error) {
 		double fps = 0;
 		if (control->GetValue().ToDouble(&fps) && std::isfinite(fps) && fps > 0 && fps <= 1000) {
