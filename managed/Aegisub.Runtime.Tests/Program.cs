@@ -55,6 +55,22 @@ notices.Clear();
 old(new(Change.Modified, file));
 time.Advance(200);
 Check(notices.Count == 0);
+// IN_MOVE_SELF or FSEvents RootChanged may beat the parent's rename.
+// Both orderings must retire the old directory and issue just one catch-up.
+foreach (bool linux in new[] { true, false })
+{
+    var moved = source.Active[project];
+    var leaf = source.Active[subs];
+    var error = new DirectoryNotFoundException("watched root moved");
+    moved(new(FileSource.Classify(error, linux, !linux), project, Message: error.Message));
+    Check(source.Active[project] != moved && source.Active[subs] != leaf);
+    source.Active[root](new(Change.Entry, project));
+    time.Advance(149);
+    Check(notices.Count == 0);
+    time.Advance(1);
+    Check(notices is [{ Dirty: true, Unavailable: false, Diagnostic: "" }]);
+    notices.Clear();
+}
 var healthy = source.Active[subs];
 source.Denied.Add(other);
 service.Set(3, 1, new([], [subs, other], [], true));
@@ -170,6 +186,38 @@ try
     File.AppendAllText(target, "cancelled");
     Check(!events.TryTake(out _, 350));
     Console.WriteLine("Real filesystem recovery passed on " + Environment.OSVersion);
+
+    if (OperatingSystem.IsLinux())
+    {
+        var restricted = Directory.CreateDirectory(Path.Join(temp.FullName, "restricted"));
+        var catalog = Path.Join(restricted.FullName, "Default.sty");
+        var mode = restricted.UnixFileMode;
+        try
+        {
+            restricted.UnixFileMode = UnixFileMode.None;
+            // Root can still enumerate a mode-000 directory in a container.
+            bool canRead;
+            try { restricted.GetFiles(); canRead = true; }
+            catch (UnauthorizedAccessException) { canRead = false; }
+            if (canRead)
+                Console.WriteLine("Permission scenario skipped: the test user can read mode-000 directories");
+            else
+            {
+                real.Set(2, 1, new([target, catalog], [], [], false));
+                Check(events.TryTake(out var denied, 3000) && denied.Unavailable &&
+                    denied.Diagnostic.Contains(restricted.FullName));
+                File.AppendAllText(target, "healthy");
+                Check(events.TryTake(out var partial, 3000) && partial.Dirty && partial.Unavailable);
+                restricted.UnixFileMode = mode;
+                ExpectChange();
+                File.WriteAllText(catalog, "restored");
+                ExpectChange();
+                real.Cancel(2);
+                Console.WriteLine("Linux permission and partial recovery passed");
+            }
+        }
+        finally { restricted.UnixFileMode = mode; }
+    }
 }
 finally { temp.Delete(true); }
 
