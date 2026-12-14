@@ -156,50 +156,32 @@ void SubtitleFormat::RecombineOverlaps(AssFile &file) {
 		std::unique_ptr<AssDialogue> curdlg(&*next);
 		++next;
 
-		auto insert_line = [&](AssDialogue *newdlg) {
-			file.Events.insert(std::find_if(next, file.Events.end(), [&](AssDialogue const& pos) {
-				return pos.Start.GetMillisecond() >= newdlg->Start.GetMillisecond();
-			}), *newdlg);
+		auto insert_line = [&](std::unique_ptr<AssDialogue> line) {
+			auto pos = std::find_if(next, file.Events.end(), [&](AssDialogue const& other) {
+				return other.Start.GetMillisecond() >= line->Start.GetMillisecond();
+			});
+			file.Events.insert(pos, *line.release());
 		};
 
-		//Is there an A part before the overlap?
 		if (curdlg->Start.GetMillisecond() > prevdlg->Start.GetMillisecond()) {
-			// Produce new entry with correct values
-			auto newdlg = new AssDialogue(*prevdlg);
-			newdlg->Start = prevdlg->Start;
-			newdlg->End = curdlg->Start;
-			newdlg->Text = prevdlg->Text;
-			insert_line(newdlg);
+			auto prefix = std::make_unique<AssDialogue>(*prevdlg);
+			prefix->End = curdlg->Start;
+			insert_line(std::move(prefix));
 		}
 
-		// Overlapping A+B part
-		{
-			auto newdlg = new AssDialogue(*prevdlg);
-			newdlg->Start = curdlg->Start;
-			newdlg->End = (prevdlg->End.GetMillisecond() < curdlg->End.GetMillisecond()) ? prevdlg->End : curdlg->End;
-			// Put an ASS format hard linewrap between lines
-			newdlg->Text = curdlg->Text.get() + "\\N" + prevdlg->Text.get();
-			insert_line(newdlg);
-		}
+		bool const previous_ends_first = prevdlg->End.GetMillisecond() < curdlg->End.GetMillisecond();
+		auto const& first_to_end = previous_ends_first ? *prevdlg : *curdlg;
+		auto const& last_to_end = previous_ends_first ? *curdlg : *prevdlg;
+		auto overlap = std::make_unique<AssDialogue>(*prevdlg);
+		overlap->Start = curdlg->Start;
+		overlap->End = first_to_end.End;
+		overlap->Text = curdlg->Text.get() + "\\N" + prevdlg->Text.get();
+		insert_line(std::move(overlap));
 
-		// Is there an A part after the overlap?
-		if (prevdlg->End.GetMillisecond() > curdlg->End.GetMillisecond()) {
-			// Produce new entry with correct values
-			auto newdlg = new AssDialogue(*prevdlg);
-			newdlg->Start = curdlg->End;
-			newdlg->End = prevdlg->End;
-			newdlg->Text = prevdlg->Text;
-			insert_line(newdlg);
-		}
-
-		// Is there a B part after the overlap?
-		if (curdlg->End.GetMillisecond() > prevdlg->End.GetMillisecond()) {
-			// Produce new entry with correct values
-			auto newdlg = new AssDialogue(*prevdlg);
-			newdlg->Start = prevdlg->End;
-			newdlg->End = curdlg->End;
-			newdlg->Text = curdlg->Text;
-			insert_line(newdlg);
+		if (last_to_end.End.GetMillisecond() != first_to_end.End.GetMillisecond()) {
+			auto tail = std::make_unique<AssDialogue>(last_to_end);
+			tail->Start = first_to_end.End;
+			insert_line(std::move(tail));
 		}
 	}
 }
@@ -211,7 +193,7 @@ void SubtitleFormat::MergeIdentical(AssFile &file) {
 	auto cur = next++;
 
 	for (; next != file.Events.end(); cur = next++) {
-		if (cur->End.GetMillisecond() == next->Start.GetMillisecond() && cur->Text == next->Text) {
+		if (cur->End.GetMillisecond() == next->Start.GetMillisecond() && cur->Text == next->Text && cur->Style == next->Style) {
 			// Merge timing
 			next->Start = cur->Start;
 

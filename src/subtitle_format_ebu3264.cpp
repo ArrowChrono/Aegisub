@@ -31,6 +31,7 @@
 
 #include <libaegisub/charset_conv.h>
 #include <libaegisub/exception.h>
+#include <libaegisub/format.h>
 #include <libaegisub/io.h>
 #include <libaegisub/line_wrap.h>
 #include <libaegisub/scope_exit.h>
@@ -352,6 +353,11 @@ namespace
 	std::vector<EbuSubtitle> convert_subtitles(AssFile &copy, EbuExportSettings const& export_settings)
 	{
 		SubtitleFormat::StripComments(copy);
+		// A composed cue has one base style, but each source starts its own text formatting.
+		for (auto& line : copy.Events) {
+			auto const *style = copy.GetStyle(line.Style);
+			line.Text = agi::format(R"({\p0\i%d\u%d})", style && style->italic, style && style->underline) + line.Text.get();
+		}
 		SubtitleFormat::RecombineOverlaps(copy);
 		SubtitleFormat::MergeIdentical(copy);
 

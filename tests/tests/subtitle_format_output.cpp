@@ -2,6 +2,7 @@
 
 #include "../../src/ass_dialogue.h"
 #include "../../src/ass_file.h"
+#include "../../src/ass_style.h"
 #include "../../src/subtitle_format_ebu3264.h"
 #include "../../src/ui_services.h"
 
@@ -187,6 +188,49 @@ TEST_F(SubtitleOutput, SrtPreservesMillisecondGapsAndOverlaps) {
 	EXPECT_NE(std::string::npos, text.find("00:00:01,004 --> 00:00:03,000\nA"));
 	EXPECT_NE(std::string::npos, text.find("00:00:03,001 --> 00:00:03,004\nC"));
 	EXPECT_NE(std::string::npos, text.find("00:00:03,004 --> 00:00:03,008\nB\nC"));
+}
+
+TEST_F(SubtitleOutput, SrtClosesFormattingAtSourceBoundaries) {
+	Add(0, 2000, "A");
+	Add(1000, 3000, "{\\i1}B");
+	Add(1500, 1700, "{\\b1}C");
+	auto text = Srt();
+	EXPECT_NE(std::string::npos, text.find("<i>B</i>\nA"));
+	EXPECT_NE(std::string::npos, text.find("<b>C</b>\n<i>B</i>\nA"));
+	EXPECT_NE(std::string::npos, text.find("00:00:02,000 --> 00:00:03,000\n<i>B</i>"));
+}
+
+TEST_F(SubtitleOutput, UnsharedTailKeepsItsStyle) {
+	Add(0, 2000, "A").Style = "First";
+	Add(1000, 3000, "B").Style = "Second";
+	SubtitleFormat::RecombineOverlaps(file);
+	ASSERT_EQ(3u, file.Events.size());
+	EXPECT_EQ("Second", file.Events.back().Style.get());
+}
+
+TEST_F(SubtitleOutput, OverlapHonorsSourceStyles) {
+	file.LoadDefault(false);
+	auto style = std::make_unique<AssStyle>();
+	style->name = "Emphasis";
+	style->underline = true;
+	file.Styles.push_back(*style.release());
+	Add(0, 2000, "A");
+	Add(1000, 3000, "B").Style = "Emphasis";
+	EXPECT_NE(std::string::npos, Srt().find("<u>B</u>\nA"));
+	StlWriter writer;
+	auto path = dir / "styles.stl";
+	writer.WriteFile(&file, path, {}, {}, {});
+	auto data = Read(path);
+	ASSERT_EQ(1024 + 3 * 128, data.size());
+	// Underline on, B, row break, A with default formatting.
+	EXPECT_EQ("\x82"
+			  "B"
+			  "\x8a"
+			  "A",
+			  data.substr(1040 + 128, 4));
+	EXPECT_EQ("\x82"
+			  "B",
+			  data.substr(1040 + 256, 2));
 }
 
 } // namespace

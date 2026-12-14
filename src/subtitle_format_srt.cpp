@@ -38,6 +38,7 @@
 #include "ass_dialogue.h"
 #include "ass_file.h"
 #include "ass_file_app.h"
+#include "ass_style.h"
 #include "options.h"
 #include "text_file_reader.h"
 #include "text_file_writer.h"
@@ -47,6 +48,8 @@
 #include <libaegisub/string_utils.h>
 
 #include <boost/regex.hpp>
+
+#include <algorithm>
 
 DEFINE_EXCEPTION(SRTParseError, SubtitleFormatParseError);
 
@@ -431,6 +434,9 @@ void SRTSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filen
 	// Convert to SRT
 	AssFile copy(*src);
 	StripComments(copy);
+	// Close formatting on each source before composing overlapping cues.
+	for (auto& line : copy.Events)
+		line.Text = ConvertTags(line, copy.GetStyle(line.Style));
 	RecombineOverlaps(copy);
 	MergeIdentical(copy);
 #ifdef _WIN32
@@ -444,7 +450,7 @@ void SRTSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filen
 	for (auto const& current : copy.Events) {
 		file.WriteLineToFile(std::to_string(++i));
 		file.WriteLineToFile(WriteSRTTime(current.Start) + " --> " + WriteSRTTime(current.End));
-		file.WriteLineToFile(ConvertTags(&current));
+		file.WriteLineToFile(current.Text.get());
 		file.WriteLineToFile("");
 	}
 	file.Close();
@@ -474,49 +480,46 @@ bool SRTSubtitleFormat::CanSave(const AssFile *file) const {
 	return true;
 }
 
-std::string SRTSubtitleFormat::ConvertTags(const AssDialogue *diag) const {
-	struct tag_state { char tag; bool value; };
-	tag_state tag_states[] = {
-		{'b', false},
-		{'i', false},
-		{'s', false},
-		{'u', false}
+std::string SRTSubtitleFormat::ConvertTags(AssDialogue const& diag, AssStyle const *style) const {
+	struct TagState { char tag; bool enabled; };
+	TagState states[] = {
+		{.tag = 'b', .enabled = style && style->bold},
+		{.tag = 'i', .enabled = style && style->italic},
+		{.tag = 's', .enabled = style && style->strikeout},
+		{.tag = 'u', .enabled = style && style->underline}
 	};
 
-	std::string final;
-	for (auto& block : diag->ParseTags()) {
-		switch (block->GetType()) {
-		case AssBlockType::OVERRIDE:
+	std::string text;
+	std::string active;
+	auto apply = [&](std::string const& wanted) {
+		auto const common = std::ranges::mismatch(active, wanted).in1;
+		auto const keep = static_cast<size_t>(common - active.begin());
+		while (active.size() > keep) {
+			text += agi::format("</%c>", active.back());
+			active.pop_back();
+		}
+		for (size_t i = keep; i < wanted.size(); ++i) {
+			text += agi::format("<%c>", wanted[i]);
+			active += wanted[i];
+		}
+	};
+	for (auto const& block : diag.ParseTags()) {
+		if (block->GetType() == AssBlockType::OVERRIDE) {
 			for (auto const& tag : static_cast<AssDialogueBlockOverride&>(*block).Tags) {
-				if (!tag.IsValid() || tag.Name.size() != 2)
-					continue;
-				for (auto& state : tag_states) {
-					if (state.tag != tag.Name[1]) continue;
-
-					bool temp = tag.Params[0].Get(false);
-					if (temp && !state.value)
-						final += agi::format("<%c>", state.tag);
-					if (!temp && state.value)
-						final += agi::format("</%c>", state.tag);
-					state.value = temp;
-				}
+				if (!tag.IsValid() || tag.Name.size() != 2) continue;
+				for (auto& state : states)
+					if (state.tag == tag.Name[1])
+						state.enabled = tag.Params[0].Get(false);
 			}
-			break;
-		case AssBlockType::PLAIN:
-			final += block->GetText();
-			break;
-		case AssBlockType::DRAWING:
-		case AssBlockType::COMMENT:
-			break;
+		}
+		else if (block->GetType() == AssBlockType::PLAIN) {
+			std::string wanted;
+			for (auto state : states)
+				if (state.enabled) wanted += state.tag;
+			apply(wanted);
+			text += block->GetText();
 		}
 	}
-
-	// Ensure all tags are closed
-	// Otherwise unclosed overrides might affect lines they shouldn't, see bug #809 for example
-	for (auto state : tag_states) {
-		if (state.value)
-			final += agi::format("</%c>", state.tag);
-	}
-
-	return final;
+	apply({});
+	return text;
 }
