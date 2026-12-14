@@ -90,7 +90,6 @@ struct SubtitleHistory::PreparedRecord::State {
 	std::unique_ptr<AssDialogue> default_dialogue;
 	std::optional<SubtitleHistoryBookmark> previous_bookmark;
 	int *output_commit_id = nullptr;
-	int revision = 0;
 	int depth = 0;
 	bool replace_previous = false;
 };
@@ -107,7 +106,6 @@ std::unique_ptr<SubtitleHistory::PreparedRecord> SubtitleHistory::PrepareRecord(
 	auto prepared = std::make_unique<PreparedRecord>();
 	prepared->state->file = &file;
 	prepared->state->output_commit_id = commit.commit_id;
-	prepared->state->revision = next_commit_id;
 	prepared->state->depth = std::max(depth, 2);
 	if (previous_bookmark)
 		prepared->state->previous_bookmark = *previous_bookmark;
@@ -118,6 +116,7 @@ std::unique_ptr<SubtitleHistory::PreparedRecord> SubtitleHistory::PrepareRecord(
 								   (commit.type & AssFile::COMMIT_DIAG_FULL) != 0 && (commit.type & ~AssFile::COMMIT_DIAG_FULL) == 0;
 		if (dialogue_only) {
 			prepared->state->entries.push_back(undo_stack.back());
+			prepared->state->entries.back().commit_id = next_commit_id;
 			if (subtitle_history_detail::TryAmendDialogueSnapshot(prepared->state->entries.back().events, commit.changed_lines))
 				return prepared;
 			prepared->state->entries.clear();
@@ -151,8 +150,8 @@ void SubtitleHistory::InstallRecord(std::unique_ptr<PreparedRecord> prepared) {
 		undo_stack.pop_back();
 	redo_stack.clear();
 	undo_stack.splice(undo_stack.end(), prepared->state->entries);
-	commit_id = prepared->state->revision;
-	next_commit_id = prepared->state->revision + 1;
+	commit_id = undo_stack.back().commit_id;
+	next_commit_id = commit_id + 1;
 	while (undo_stack.size() > static_cast<std::size_t>(prepared->state->depth))
 		undo_stack.pop_front();
 	*prepared->state->output_commit_id = commit_id;

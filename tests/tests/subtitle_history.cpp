@@ -181,6 +181,17 @@ TEST_F(subtitle_history, save_barrier_prevents_merge_and_new_edit_invalidates_re
 	EXPECT_FALSE(history.IsModified());
 }
 
+TEST_F(subtitle_history, undo_to_amended_line_restores_saved_revision) {
+	auto const first = Edit("a");
+	auto const saved = Edit("ab", first);
+	history.MarkSaved(saved);
+	Edit("abc", saved);
+	ASSERT_TRUE(Undo());
+	EXPECT_EQ("ab", file.Events.front().Text.get());
+	EXPECT_EQ(saved, history.CurrentRevision());
+	EXPECT_FALSE(history.IsModified());
+}
+
 TEST_F(subtitle_history, exact_dialogue_amendments_coalesce_without_losing_other_rows) {
 	int revision = Edit("first part", -1, "type phrase");
 	int const captures_before_amend = bookmark_captures;
@@ -192,6 +203,7 @@ TEST_F(subtitle_history, exact_dialogue_amendments_coalesce_without_losing_other
 	EXPECT_EQ(2u, history.UndoDepth());
 	EXPECT_EQ("type phrase", history.UndoDescription());
 	EXPECT_EQ(revision, history.CurrentRevision());
+	history.MarkSaved(revision);
 
 	ASSERT_TRUE(Undo());
 	EXPECT_EQ("original first", file.Events.front().Text.get());
@@ -200,6 +212,8 @@ TEST_F(subtitle_history, exact_dialogue_amendments_coalesce_without_losing_other
 	ASSERT_TRUE(Redo());
 	EXPECT_EQ("complete first", file.Events.front().Text.get());
 	EXPECT_EQ("complete second", file.Events.back().Text.get());
+	EXPECT_EQ(revision, history.CurrentRevision());
+	EXPECT_FALSE(history.IsModified());
 	EXPECT_FALSE(history.CanRedo());
 }
 
