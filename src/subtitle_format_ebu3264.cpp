@@ -410,15 +410,6 @@ namespace
 			}
 		}
 
-		// produce an empty line if there are none
-		// (it still has to contain a space to not get ignored)
-		if (subs_list.empty())
-		{
-			subs_list.emplace_back();
-			subs_list.back().text_rows.emplace_back();
-			subs_list.back().text_rows.back().emplace_back(" ");
-		}
-
 		return subs_list;
 	}
 
@@ -434,6 +425,8 @@ namespace
 			bool underline = false, italic = false;
 			for (auto const& block : row)
 			{
+				if (block.text.empty())
+					continue;
 				if (enable_formatting)
 				{
 					// insert codes for changed formatting
@@ -480,11 +473,7 @@ namespace
 
 		std::vector<BlockTTI> tti;
 		tti.reserve(subs_list.size());
-		for (auto const& sub : subs_list)
-		{
-			std::string fullstring = convert_subtitle_line(sub, encoder.get(),
-				export_settings.display_standard == EbuExportSettings::DSC_Open);
-
+		auto append = [&](EbuSubtitle const& sub, std::string const& fullstring) {
 			// construct a base block that can be copied and filled
 			BlockTTI base;
 			base.sgn = sub.group_number;
@@ -532,8 +521,17 @@ namespace
 				if (bytes_remaining == block_size)
 					tti.push_back(base);
 			}
-		}
+		};
 
+		for (auto const& sub : subs_list) {
+			auto text = convert_subtitle_line(sub, encoder.get(),
+				export_settings.display_standard == EbuExportSettings::DSC_Open);
+			if (!text.empty())
+				append(sub, text);
+		}
+		// The header needs a first timecode even if no source produced text.
+		if (tti.empty())
+			append(EbuSubtitle{}, " ");
 		return tti;
 	}
 
@@ -637,7 +635,7 @@ void Ebu3264SubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& f
 	BlockTTI &block0 = tti.front();
 	fieldprintf(gsi.tcf, 8, "%02u%02u%02u%02u", (unsigned int)block0.tci.h, (unsigned int)block0.tci.m, (unsigned int)block0.tci.s, (unsigned int)block0.tci.f);
 	fieldprintf(gsi.tnb, 5, "%5u", (unsigned int)tti.size());
-	fieldprintf(gsi.tns, 5, "%5u", (unsigned int)subs_list.size());
+	fieldprintf(gsi.tns, 5, "%5u", static_cast<unsigned int>(tti.back().sn) + 1);
 
 	// write file
 	agi::io::Save f(filename, true);

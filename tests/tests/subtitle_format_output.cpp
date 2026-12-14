@@ -91,4 +91,55 @@ TEST_F(SubtitleOutput, FpsCancellationAndSelection) {
 	EXPECT_EQ("Hello", imported.Events.front().Text.get());
 }
 
+class StlWriter final : public Ebu3264SubtitleFormat {
+	public:
+	EbuExportSettings settings{"Subtitle Format/EBU STL"};
+	[[nodiscard]] std::optional<EbuExportSettings> GetExportSettings() const override { return settings; }
+};
+
+TEST_F(SubtitleOutput, StlCountsOnlyEncodableSubtitles) {
+	StlWriter writer;
+	auto path = dir / "out.stl";
+	Add(0, 1000, "{comment}");
+	Add(1000, 2000, "{\\an7}");
+	Add(2000, 3000, "{\\p1}m 0 0 l 1 1");
+	Add(3000, 4000, "Visible");
+	writer.WriteFile(&file, path, {}, {}, {});
+	auto data = Read(path);
+	ASSERT_EQ(1024 + 128, data.size());
+	EXPECT_EQ("    1    1", data.substr(238, 10));
+	EXPECT_EQ(0, data[1025]);
+	EXPECT_EQ("Visible", data.substr(1040, 7));
+}
+
+TEST_F(SubtitleOutput, StlEmptyOutputUsesOneBlankSubtitle) {
+	StlWriter writer;
+	auto path = dir / "blank.stl";
+	auto check = [&] {
+		writer.WriteFile(&file, path, {}, {}, {});
+		auto data = Read(path);
+		ASSERT_EQ(1024 + 128, data.size());
+		EXPECT_EQ("    1    1", data.substr(238, 10));
+		EXPECT_EQ(' ', data[1040]);
+	};
+	check();
+	Add(0, 1000, "hidden").Comment = true;
+	check();
+	Add(1000, 2000, "{\\i1}");
+	Add(2000, 3000, "{comment}");
+	check();
+}
+
+TEST_F(SubtitleOutput, StlCountsExtensionBlocksSeparately) {
+	StlWriter writer;
+	writer.settings.max_line_length = 150;
+	auto path = dir / "long.stl";
+	Add(0, 1000, std::string(120, 'x'));
+	writer.WriteFile(&file, path, {}, {}, {});
+	auto data = Read(path);
+	ASSERT_EQ(1024 + 2 * 128, data.size());
+	EXPECT_EQ("    2    1", data.substr(238, 10));
+	EXPECT_EQ(std::string(8, 'x'), data.substr(1040 + 128, 8));
+}
+
 } // namespace
