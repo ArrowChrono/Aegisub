@@ -22,11 +22,9 @@
 #include <libaegisub/io.h>
 #include <libaegisub/string_utils.h>
 
-#include <libaegisub/fs_native.h>
 #include <unicode/unistr.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -97,22 +95,9 @@ void AssAttachment::Extract(agi::fs::path const& filename) const {
 
 void AssAttachment::ExtractNew(agi::fs::path const& target) const {
 	auto decoded = Decode();
-	// A file can appear after planning. Never replace it without confirmation.
-#ifdef _WIN32
-	std::error_code ec;
-	auto path = agi::fs::detail::NativePath(target, ec);
-	if (ec) throw agi::fs::WriteDenied(target);
-	auto *out = _wfopen(path.c_str(), L"wbx");
-#else
-	auto const& path = target;
-	auto *out = std::fopen(path.c_str(), "wbx");
-#endif
-	if (!out) throw agi::fs::WriteDenied(target);
-	bool written = decoded.empty() || std::fwrite(decoded.data(), 1, decoded.size(), out) == decoded.size();
-	if (std::fclose(out) != 0 || !written) {
-		std::filesystem::remove(path);
+	std::span<const char> bytes(decoded);
+	if (agi::io::PublishNew(target, [&] { return std::exchange(bytes, {}); }).error)
 		throw agi::fs::WriteDenied(target);
-	}
 }
 
 std::string AssAttachment::GetFileName(bool raw) const {

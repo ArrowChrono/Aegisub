@@ -165,7 +165,22 @@ TEST_F(ass_attachment, confines_batch_names_and_never_replaces_another_winner) {
 	EXPECT_EQ("winner", Read(targets[0]));
 	EXPECT_EQ("existing", Read(old));
 	a.ExtractNew(targets[2]);
+	a.ExtractNew(targets[3]);
 	EXPECT_EQ(std::string(3, '\0'), Read(targets[2]));
+	EXPECT_EQ(Read(targets[2]), Read(targets[3]));
+	EXPECT_EQ(4, std::ranges::distance(std::filesystem::directory_iterator(root)));
+}
+
+TEST_F(ass_attachment, batch_publication_cleans_up_after_conflict_and_retries_empty_file) {
+	auto target = root / "empty.bmp";
+	AssAttachment empty(std::string("filename: empty.bmp\r\n"), AssEntryGroup::GRAPHIC);
+	std::filesystem::create_directory(target);
+	EXPECT_THROW(empty.ExtractNew(target), agi::fs::FileSystemError);
+	ASSERT_TRUE(std::filesystem::remove(target));
+	EXPECT_TRUE(std::filesystem::is_empty(root));
+	empty.ExtractNew(target);
+	EXPECT_TRUE(Read(target).empty());
+	EXPECT_EQ(1, std::ranges::distance(std::filesystem::directory_iterator(root)));
 }
 
 TEST_F(ass_attachment, stages_all_inputs_and_records_one_undoable_change) {

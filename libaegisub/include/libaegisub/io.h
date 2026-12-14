@@ -22,7 +22,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <span>
 
 namespace agi {
 	namespace io {
@@ -71,6 +73,17 @@ inline std::ofstream OpenOutputFileStream(fs::path const& file, std::ios::openmo
 }
 
 std::unique_ptr<std::istream> Open(fs::path const& file, bool binary = false);
+
+struct PublishResult {
+	std::error_code error;
+	/// Only a conflict at the final destination permits comparing the winner.
+	bool already_exists = false;
+};
+
+/// Publish a complete sibling temporary file without replacing a destination.
+/// Consume each chunk before requesting the next. An empty span ends the stream.
+/// Source exceptions propagate after cleanup. Unsupported filesystems fail closed.
+[[nodiscard]] PublishResult PublishNew(fs::path target, std::function<std::span<const char>()> const& next);
 
 class Save {
 	std::unique_ptr<std::ofstream> fp;
