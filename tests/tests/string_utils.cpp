@@ -22,26 +22,44 @@ void expect_same_match(sized_match const& actual, sized_match const& expected) {
 }
 }
 
-TEST(lagi_string_utils, utf8_icase_searcher_matches_direct_search) {
+TEST(lagi_string_utils, utf8_icase_matches_whole_folds_in_original_bytes) {
 	struct sample {
 		char const* haystack;
 		char const* needle;
+		sized_match expected;
+		bool equal;
 	};
 
 	std::array const samples = {
-		sample{"Alpha Beta Needle Omega", "needle"},
-		sample{"Alpha Beta Gamma Omega", "needle"},
-		sample{"Stra\xC3\x9F""e and more", "STRASSE"},
-		sample{"\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C", "\xE4\xB8\x96\xE7\x95\x8C"},
-		sample{"Cafe \xE4\xBD\xA0\xE5\xA5\xBD Stra\xC3\x9F""e", "strasse"},
-		sample{"", ""},
+		sample{.haystack = "", .needle = "", .expected = {.offset = 0, .length = 0}, .equal = true},
+		sample{.haystack = "abc", .needle = "", .expected = {.offset = 0, .length = 0}, .equal = false},
+		sample{.haystack = "", .needle = "a", .expected = {}, .equal = false},
+		sample{.haystack = "Alpha Beta Needle Omega", .needle = "needle", .expected = {.offset = 11, .length = 6}, .equal = false},
+		sample{.haystack = "Alpha Beta Gamma Omega", .needle = "needle", .expected = {}, .equal = false},
+		sample{.haystack = "\xC3\x84", .needle = "\xC3\xA4", .expected = {.offset = 0, .length = 2}, .equal = true},
+		sample{.haystack = "Stra\xC3\x9F""e", .needle = "STRASSE", .expected = {.offset = 0, .length = 7}, .equal = true},
+		sample{.haystack = "\xE1\xBA\x9E", .needle = "ss", .expected = {.offset = 0, .length = 3}, .equal = true},
+		sample{.haystack = "ss", .needle = "\xE1\xBA\x9E", .expected = {.offset = 0, .length = 2}, .equal = true},
+		sample{.haystack = "\xE1\xBA\x9E", .needle = "s", .expected = {}, .equal = false},
+		sample{.haystack = " \xE1\xBA\x9E s ", .needle = "s", .expected = {.offset = 5, .length = 1}, .equal = false},
+		sample{.haystack = "s\xE1\xBA\x9E", .needle = "ss", .expected = {.offset = 1, .length = 3}, .equal = false},
+		sample{.haystack = "\xEF\xAC\x86", .needle = "st", .expected = {.offset = 0, .length = 3}, .equal = true},
+		sample{.haystack = "s\xEF\xAC\x86", .needle = "ss", .expected = {}, .equal = false},
+		sample{.haystack = " \xD6\x87 a ", .needle = "A", .expected = {.offset = 4, .length = 1}, .equal = false},
+		sample{.haystack = " \xEF\xAC\x80 a ", .needle = "A", .expected = {.offset = 5, .length = 1}, .equal = false},
+		sample{.haystack = "\xE4\xBD\xA0\xE5\xA5\xBD\xE4\xB8\x96\xE7\x95\x8C", .needle = "\xE4\xB8\x96\xE7\x95\x8C", .expected = {.offset = 6, .length = 6}, .equal = false},
 	};
 
 	for (auto const& sample : samples) {
-		auto direct = utf8_find_icase(sample.haystack, sample.needle);
-		auto searcher = utf8_icase_searcher(sample.needle);
-		auto cached = utf8_find_icase(sample.haystack, searcher);
-		expect_same_match(cached, direct);
+		SCOPED_TRACE(sample.haystack);
+		SCOPED_TRACE(sample.needle);
+		expect_same_match(utf8_find_icase(sample.haystack, sample.needle), sample.expected);
+		utf8_icase_searcher searcher(sample.needle);
+		expect_same_match(searcher.find(sample.haystack), sample.expected);
+		auto copy = searcher;
+		searcher = utf8_icase_searcher("other");
+		expect_same_match(copy.find(sample.haystack), sample.expected);
+		EXPECT_EQ(sample.equal, agi::util::strings::utf8_iequals(sample.haystack, sample.needle));
 	}
 }
 

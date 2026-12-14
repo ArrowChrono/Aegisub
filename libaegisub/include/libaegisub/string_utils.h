@@ -7,15 +7,12 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
-
-#ifdef AEGISUB_USE_STRINGZILLA
-#include <stringzilla/stringzilla.h>
-#endif
 
 namespace agi { namespace util { namespace strings {
 
@@ -51,38 +48,8 @@ inline bool is_any_of(char value, view chars) {
 	return chars.find(value) != npos;
 }
 
-#ifdef AEGISUB_USE_STRINGZILLA
-inline char const* ascii_lower_lut() {
-	static char lut[256];
-	static const bool initialized = [] {
-		sz_lookup_init_lower(lut);
-		return true;
-	}();
-	(void)initialized;
-	return lut;
-}
-#endif
-
-inline std::size_t find(view haystack, char needle, std::size_t pos = 0) {
-	if (pos >= haystack.size()) return npos;
-#ifdef AEGISUB_USE_STRINGZILLA
-	auto result = sz_find_byte(haystack.data() + pos, haystack.size() - pos, &needle);
-	return result ? static_cast<std::size_t>(result - haystack.data()) : npos;
-#else
-	return haystack.find(needle, pos);
-#endif
-}
-
-inline std::size_t find(view haystack, view needle, std::size_t pos = 0) {
-	if (needle.empty()) return pos <= haystack.size() ? pos : npos;
-	if (pos >= haystack.size()) return npos;
-#ifdef AEGISUB_USE_STRINGZILLA
-	auto result = sz_find(haystack.data() + pos, haystack.size() - pos, needle.data(), needle.size());
-	return result ? static_cast<std::size_t>(result - haystack.data()) : npos;
-#else
-	return haystack.find(needle, pos);
-#endif
-}
+std::size_t find(view haystack, char needle, std::size_t pos = 0);
+std::size_t find(view haystack, view needle, std::size_t pos = 0);
 
 inline bool contains(view haystack, char needle) {
 	return find(haystack, needle) != npos;
@@ -93,22 +60,11 @@ inline bool contains(view haystack, view needle) {
 }
 
 inline bool starts_with(view haystack, view prefix) {
-	if (haystack.size() < prefix.size()) return false;
-#ifdef AEGISUB_USE_STRINGZILLA
-	return sz_equal(haystack.data(), prefix.data(), prefix.size()) == sz_true_k;
-#else
-	return std::equal(prefix.data(), prefix.data() + prefix.size(), haystack.data());
-#endif
+	return haystack.starts_with(prefix);
 }
 
 inline bool ends_with(view haystack, view suffix) {
-	if (haystack.size() < suffix.size()) return false;
-	auto start = haystack.data() + haystack.size() - suffix.size();
-#ifdef AEGISUB_USE_STRINGZILLA
-	return sz_equal(start, suffix.data(), suffix.size()) == sz_true_k;
-#else
-	return std::equal(suffix.data(), suffix.data() + suffix.size(), start);
-#endif
+	return haystack.ends_with(suffix);
 }
 
 inline bool iequals(view left, view right) {
@@ -141,14 +97,7 @@ inline std::size_t ascii_icase_find(view haystack, view needle) {
 	return npos;
 }
 
-inline void to_lower_inplace(std::string& value) {
-#ifdef AEGISUB_USE_STRINGZILLA
-	if (!value.empty())
-		sz_lookup(value.data(), value.size(), value.data(), ascii_lower_lut());
-#else
-	std::transform(value.begin(), value.end(), value.begin(), ascii_to_lower);
-#endif
-}
+void to_lower_inplace(std::string& value);
 
 inline std::string to_lower_copy(view value) {
 	std::string copy(value);
@@ -432,74 +381,31 @@ inline bool expand_unicode_codepoint_escapes(view value, std::string& out) {
 	return true;
 }
 
-struct utf8_icase_searcher {
-	std::string needle;
+/// Owns its query. Copies have independent search metadata.
+class utf8_icase_searcher {
+	struct impl;
+	std::unique_ptr<impl> state;
 
-#ifdef AEGISUB_USE_STRINGZILLA
-	bool case_invariant = false;
-	mutable sz_utf8_case_insensitive_needle_metadata_t metadata = {};
-#endif
+public:
+	utf8_icase_searcher();
+	explicit utf8_icase_searcher(view value);
+	utf8_icase_searcher(utf8_icase_searcher const&);
+	utf8_icase_searcher& operator=(utf8_icase_searcher const&);
+	utf8_icase_searcher(utf8_icase_searcher&&) noexcept;
+	utf8_icase_searcher& operator=(utf8_icase_searcher&&) noexcept;
+	~utf8_icase_searcher();
 
-	utf8_icase_searcher() = default;
-	explicit utf8_icase_searcher(view value) : needle(value) {
-#ifdef AEGISUB_USE_STRINGZILLA
-		if (needle.empty()) return;
-		case_invariant = sz_utf8_case_invariant(needle.data(), needle.size()) == sz_true_k;
-		if (case_invariant)
-			return;
-
-		sz_size_t ignored = 0;
-		(void)sz_utf8_case_insensitive_find("", 0, needle.data(), needle.size(), &metadata, &ignored);
-#endif
-	}
-
-	sized_match find(view haystack) const {
-		if (needle.empty()) return {0, 0};
-
-#ifdef AEGISUB_USE_STRINGZILLA
-		if (case_invariant) {
-			auto pos = agi::util::strings::find(haystack, view(needle));
-			return pos == npos ? sized_match{} : sized_match{pos, needle.size()};
-		}
-
-		sz_size_t match_length = 0;
-		auto ptr = sz_utf8_case_insensitive_find(haystack.data(), haystack.size(), needle.data(), needle.size(), &metadata, &match_length);
-		if (!ptr) return {};
-		return { static_cast<std::size_t>(ptr - haystack.data()), static_cast<std::size_t>(match_length) };
-#else
-		// No StringZilla: fall back to ASCII case-insensitive search. Only
-		// ASCII letters fold; non-ASCII bytes compare as-is, matching the
-		// behavior of the standalone utf8_find_icase(view, view) below.
-		auto pos = ascii_icase_find(haystack, view(needle));
-		return pos == npos ? sized_match{} : sized_match{pos, needle.size()};
-#endif
-	}
+	[[nodiscard]] sized_match find(view haystack) const;
 };
 
-inline bool utf8_iequals(view left, view right) {
-#ifdef AEGISUB_USE_STRINGZILLA
-	return sz_utf8_case_insensitive_order(left.data(), left.size(), right.data(), right.size()) == sz_equal_k;
-#else
-	return iequals(left, right);
-#endif
-}
+bool utf8_iequals(view left, view right);
 
 inline sized_match utf8_find_icase(view haystack, utf8_icase_searcher const& needle) {
 	return needle.find(haystack);
 }
 
-inline sized_match utf8_find_icase(view haystack, view needle) {
-#ifdef AEGISUB_USE_STRINGZILLA
-	sz_utf8_case_insensitive_needle_metadata_t metadata = {};
-	sz_size_t match_length = 0;
-	auto ptr = sz_utf8_case_insensitive_find(haystack.data(), haystack.size(), needle.data(), needle.size(), &metadata, &match_length);
-	if (!ptr) return {};
-	return { static_cast<std::size_t>(ptr - haystack.data()), static_cast<std::size_t>(match_length) };
-#else
-	auto pos = ascii_icase_find(haystack, needle);
-	return pos == npos ? sized_match{} : sized_match{pos, needle.size()};
-#endif
-}
+/// Match whole case folds and return the original UTF-8 byte offset and length.
+sized_match utf8_find_icase(view haystack, view needle);
 
 inline bool utf8_istarts_with(view haystack, view prefix) {
 	auto match = utf8_find_icase(haystack, prefix);

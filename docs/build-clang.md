@@ -173,12 +173,10 @@ ABI decision. PFFFT can be supplied separately; missing optional packages do not
 prove those features were built.
 
 For the default `AEGISUB_USE_STRINGZILLA=ON` feature/test profile, provide the
-StringZilla 4.6.0 headers matching the vcpkg baseline. A no-StringZilla build
-compiles, but currently fails `utf8_icase_searcher_can_be_reused`: the cached
-helper's ASCII-only fallback does not satisfy that test's Unicode contract.
-That configuration is not claimed to pass. The Linux script recognizes headers
-in `include/stringzilla`, or you can pass `STRINGZILLA_INCLUDE_DIRS` explicitly.
-Do not remove the failed test to validate a no-StringZilla build.
+StringZilla 4.6.0 headers matching the vcpkg baseline. The Linux script recognizes
+headers in `include/stringzilla`, or you can pass `STRINGZILLA_INCLUDE_DIRS`
+explicitly. With `AEGISUB_USE_STRINGZILLA=OFF`, libaegisub uses its Unicode
+case-folding fallback. Both configurations run the same search tests.
 
 For a checkout with Windows vcpkg dependencies already installed, copy the
 `stringzilla` include directory from the selected triplet into `include`.

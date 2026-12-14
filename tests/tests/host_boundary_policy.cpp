@@ -1468,6 +1468,19 @@ TEST(host_boundary_policy, display_renderer_implementations_stay_out_of_aegisub_
 	EXPECT_TRUE(FindLiteralHits(core_c_api_config_template, "find_dependency(OpenGL").empty());
 }
 
+TEST(host_boundary_policy, stringzilla_is_private_to_foundation) {
+	auto const root = ProjectRoot();
+	auto const header = root / "libaegisub/include/libaegisub/string_utils.h";
+	for (auto token : {"stringzilla/", "AEGISUB_USE_STRINGZILLA", "sz_"})
+		EXPECT_TRUE(FindLiteralHits(header, token).empty()) << token;
+	EXPECT_TRUE(FindLiteralHits(root / "CMakeLists.test.txt", "STRINGZILLA").empty());
+	for (auto target : {"Aegisub", "aegisub_core"}) {
+		auto const prefix = std::string(target) + " PRIVATE ";
+		EXPECT_TRUE(FindLiteralHits(root / "CMakeLists.txt", prefix + "AEGISUB_USE_STRINGZILLA").empty());
+		EXPECT_TRUE(FindLiteralHits(root / "CMakeLists.txt", prefix + "${STRINGZILLA_INCLUDE_DIRS}").empty());
+	}
+}
+
 TEST(host_boundary_policy, core_links_core_feature_target_not_gui_feature_facade) {
 	auto const root = ProjectRoot();
 	auto const cmake_lists = root / "CMakeLists.txt";

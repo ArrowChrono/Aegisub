@@ -612,11 +612,12 @@ matcher get_matcher(SearchReplaceSettings const& settings, Accessor&& a,
 	bool full_match_only = settings.exact_match;
 	bool match_case = settings.match_case;
 	std::string look_for = std::move(prepared_find);
-#ifdef AEGISUB_USE_STRINGZILLA
-	agi::util::strings::utf8_icase_searcher icase_searcher{agi::util::strings::view(look_for)};
-#endif
 
-	return [=](const AssDialogue *diag, size_t start) mutable -> MatchState {
+	agi::util::strings::utf8_icase_searcher icase_searcher;
+	if (!match_case)
+		icase_searcher = agi::util::strings::utf8_icase_searcher(look_for);
+
+	return [=, icase_searcher = std::move(icase_searcher)](const AssDialogue *diag, size_t start) mutable -> MatchState {
 		const auto& raw = (diag->*SubtitleSearchField(settings.field)).get();
 		size_t search_at = start;
 		size_t const limit = raw.size() + 1;
@@ -631,15 +632,9 @@ matcher get_matcher(SearchReplaceSettings const& settings, Accessor&& a,
 						ms = a.make_match_state(0, str.size());
 				}
 				else {
-#ifdef AEGISUB_USE_STRINGZILLA
 					const auto match = icase_searcher.find(str);
 					if (match && match.offset == 0 && match.length == str.size())
 						ms = a.make_match_state(0, str.size());
-#else
-					const auto pos = agi::util::ifind(std::string(str), look_for);
-					if (pos.first == 0 && pos.second == str.size())
-						ms = a.make_match_state(pos.first, pos.second);
-#endif
 				}
 			}
 			else if (match_case) {
@@ -648,15 +643,9 @@ matcher get_matcher(SearchReplaceSettings const& settings, Accessor&& a,
 					ms = a.make_match_state(pos, pos + look_for_view.size());
 			}
 			else {
-#ifdef AEGISUB_USE_STRINGZILLA
 				const auto match = icase_searcher.find(str);
 				if (match)
 					ms = a.make_match_state(match.offset, match.offset + match.length);
-#else
-				const auto pos = agi::util::ifind(std::string(str), look_for);
-				if (pos.first != bad_pos)
-					ms = a.make_match_state(pos.first, pos.second);
-#endif
 			}
 
 			if (!ms)
@@ -689,6 +678,7 @@ std::vector<MatchState> enumerate_with_accessor(AssDialogue const& line,
                                                 SearchReplaceSettings const& settings,
                                                 std::string const& prepared_find,
                                                 boost::u32regex const* regex,
+                                                agi::util::strings::utf8_icase_searcher const& icase_searcher,
                                                 Accessor& a) {
 	std::vector<MatchState> out;
 
@@ -732,9 +722,6 @@ std::vector<MatchState> enumerate_with_accessor(AssDialogue const& line,
 	// Literal path: walk the searchable surface left-to-right.
 	bool const full_match_only = settings.exact_match;
 	bool const match_case = settings.match_case;
-#ifdef AEGISUB_USE_STRINGZILLA
-	agi::util::strings::utf8_icase_searcher icase_searcher{agi::util::strings::view(prepared_find)};
-#endif
 	while (search_pos <= full.size()) {
 		// View from search_pos on the full surface (already NFC/tagless).
 		auto const str = agi::util::strings::subview(full, search_pos);
@@ -752,21 +739,12 @@ std::vector<MatchState> enumerate_with_accessor(AssDialogue const& line,
 				}
 			}
 			else {
-#ifdef AEGISUB_USE_STRINGZILLA
 				const auto match = icase_searcher.find(str);
 				if (match && match.offset == 0 && match.length == str.size()) {
 					rel_s = 0;
 					rel_e = str.size();
 					found = true;
 				}
-#else
-				const auto pos = agi::util::ifind(std::string(str), prepared_find);
-				if (pos.first == 0 && pos.second == str.size()) {
-					rel_s = pos.first;
-					rel_e = pos.second;
-					found = true;
-				}
-#endif
 			}
 		}
 		else if (match_case) {
@@ -778,21 +756,12 @@ std::vector<MatchState> enumerate_with_accessor(AssDialogue const& line,
 			}
 		}
 		else {
-#ifdef AEGISUB_USE_STRINGZILLA
 			const auto match = icase_searcher.find(str);
 			if (match) {
 				rel_s = match.offset;
 				rel_e = match.offset + match.length;
 				found = true;
 			}
-#else
-			const auto pos = agi::util::ifind(std::string(str), prepared_find);
-			if (pos.first != bad_pos) {
-				rel_s = pos.first;
-				rel_e = pos.second;
-				found = true;
-			}
-#endif
 		}
 
 		if (!found)
@@ -836,13 +805,16 @@ SubtitleMatchEnumerator get_match_enumerator(SearchReplaceSettings const& settin
 		auto regex = boost::make_u32regex(prepared_find, flags);
 		return [settings, prepared_find = std::move(prepared_find),
 		        regex = std::move(regex), a = std::move(a)](AssDialogue const& line) mutable {
-			return enumerate_with_accessor(line, settings, prepared_find, &regex, a);
+			return enumerate_with_accessor(line, settings, prepared_find, &regex, {}, a);
 		};
 	}
 
-	return [settings, prepared_find = std::move(prepared_find),
+	agi::util::strings::utf8_icase_searcher searcher;
+	if (!settings.match_case)
+		searcher = agi::util::strings::utf8_icase_searcher(prepared_find);
+	return [settings, prepared_find = std::move(prepared_find), searcher = std::move(searcher),
 	        a = std::move(a)](AssDialogue const& line) mutable {
-		return enumerate_with_accessor(line, settings, prepared_find, nullptr, a);
+		return enumerate_with_accessor(line, settings, prepared_find, nullptr, searcher, a);
 	};
 }
 

@@ -532,10 +532,6 @@ if(GTEST_FOUND)
         CMAKE_BUILD
         "AEGISUB_PROJECT_SOURCE_DIR=\"${PROJECT_SOURCE_DIR}\""
     )
-    if(STRINGZILLA_INCLUDE_DIRS)
-        target_include_directories(gtest-run PRIVATE ${STRINGZILLA_INCLUDE_DIRS})
-        target_compile_definitions(gtest-run PRIVATE AEGISUB_USE_STRINGZILLA=1)
-    endif()
     aegisub_enable_wx_utf8_guard(gtest-run)
     target_include_directories(gtest-run PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
     if(WITH_FFMS2)
