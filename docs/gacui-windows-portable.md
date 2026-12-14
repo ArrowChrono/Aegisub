@@ -28,9 +28,9 @@ Use a unique version for each candidate. The script produces a ZIP, a staged `pa
 | Location | Contents |
 | --- | --- |
 | Archive root | `AegisubGac.exe` with linked GacUI resources, the `portable.txt` marker, and app-local DLLs for VC++, Skia, LuaJIT, Boost.Locale, ICU, Hunspell, Matroska and uchardet. |
-| `runtimes/` | FFMS2 5.0 for FFmpegSource, LsmasNative 202608 and libass 0.17.5 for decoding and subtitle rendering. |
+| `runtimes/` | FFMS2 5.0 for FFmpegSource, LsmasNative 202611 (AkarinVS) and libass 0.17.5 for decoding and subtitle rendering. |
 | `locale/`, `automation/`, `dictionaries/` | Generated `po/LINGUAS` catalogs, shipped Lua includes, autoload scripts and demos, and the `en_US` dictionary. |
-| `licenses/` | Aegisub and vendored library notices, pinned GacUI terms and Apache text, notices available from the media and dictionary sources, and vcpkg copyright files. |
+| `licenses/` | Aegisub and vendored library notices, pinned GacUI terms and Apache text, media and dictionary notices, and vcpkg copyright files. `LsmasNative/` contains the AkarinVS build manifest and the licenses for LsmasNative and libdovi. |
 
 The packager uses the signed Microsoft DLLs from the matching Visual Studio `x64/Microsoft.VC*.CRT` directory. Refresh the package when the VC++ DLLs need servicing. Windows supplies the Universal CRT and system XAudio2 2.9. The app targets native x64 Windows 10 or 11 with Direct2D 1.1 and hardware support for `WGL_NV_DX_interop2`. External provider add-ons have their own deployment requirements. [Microsoft app-local deployment guidance](https://learn.microsoft.com/en-us/cpp/windows/deployment-in-visual-cpp) · [Payload manifest](../build/package-win-gacui.thirdparty.json)
 

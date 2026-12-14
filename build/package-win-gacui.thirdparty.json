@@ -147,8 +147,8 @@
     },
     {
       "sourceType": "archive",
-      "name": "lsmasnative",
-      "url": "https://github.com/MIRIMIRIM/LsmasSharp/releases/download/202608/lsmasnative-win64-hoe_202608.zip",
+      "name": "lsmasnative-akarinvs-202611",
+      "url": "https://github.com/MIRIMIRIM/LsmasSharp/releases/download/202611/lsmasnative-win64-akarinvs_202611.zip",
       "path": [
         {
           "source": "lsmasnative.dll",
@@ -159,16 +159,21 @@
           "source": "build-manifest.txt",
           "target": "licenses/LsmasNative/build-manifest.txt",
           "required": true
+        },
+        {
+          "source": "libdovi-LICENSE.txt",
+          "target": "licenses/LsmasNative/libdovi-LICENSE.txt",
+          "required": true
         }
       ]
     },
     {
       "sourceType": "archive",
-      "name": "lsmasnative-source-202608",
-      "url": "https://github.com/ArrowChrono/LsmasSharp/archive/4c85eb4c68e3a96c18c0936652d663a30724d145.zip",
+      "name": "lsmasnative-source-202611",
+      "url": "https://github.com/ArrowChrono/LsmasSharp/archive/8d3daaf90263825fae73f800619330be085221ce.zip",
       "path": [
         {
-          "source": "LsmasSharp-4c85eb4c68e3a96c18c0936652d663a30724d145/LICENSE",
+          "source": "LsmasSharp-8d3daaf90263825fae73f800619330be085221ce/LICENSE",
           "target": "licenses/LsmasNative/LICENSE",
           "required": true
         }
