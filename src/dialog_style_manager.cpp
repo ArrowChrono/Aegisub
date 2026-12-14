@@ -29,6 +29,7 @@
 
 #include "ass_dialogue.h"
 #include "ass_file.h"
+#include "ass_parse_error.h"
 #include "ass_style.h"
 #include "ass_style_resolution.h"
 #include "ass_style_storage.h"
@@ -243,23 +244,32 @@ std::string unique_name(Func name_checker, std::string const& source_name) {
 	return source_name;
 }
 
+struct PasteResult {
+	int added = 0;
+	int failed = 0;
+};
+
 template<class Func1, class Func2>
-int add_styles(Func1 name_checker, Func2 style_adder) {
+PasteResult add_styles(Func1 name_checker, Func2 style_adder) {
 	auto cb = GetClipboard();
-	int failed_to_parse = 0;
+	PasteResult result;
 	for (auto tok : agi::Split(cb, '\n')) {
 		auto text = agi::util::strings::trim_copy(agi::str(tok));
 		if (text.empty()) continue;
+		std::unique_ptr<AssStyle> style;
 		try {
-			AssStyle *s = new AssStyle(text);
-			s->name = unique_name(name_checker, s->name);
-			style_adder(s);
+			style = std::make_unique<AssStyle>(text);
 		}
-		catch (...) {
-			++failed_to_parse;
+		catch (SubtitleFormatParseError const&) {
+			++result.failed;
+			continue;
 		}
+		style->name = unique_name(name_checker, style->name);
+		style->UpdateData();
+		style_adder(std::move(style));
+		++result.added;
 	}
-	return failed_to_parse;
+	return result;
 }
 
 bool confirm_action(agi::Context *context, wxString const& title, wxString const& message, agi::InteractionIcon icon = agi::InteractionIcon::Question) {
@@ -726,26 +736,30 @@ void DialogStyleManager::CopyToClipboard(wxListBox *list, T const& v) {
 
 void DialogStyleManager::PasteToCurrent() {
 	auto core = c->GetCore();
-	auto failed_to_parse = add_styles(
+	auto result = add_styles(
 		[=](std::string const& str) { return core.ass->GetStyle(str); },
-		[=](AssStyle *s) { core.ass->Styles.push_back(*s); });
-	if (failed_to_parse)
+		[&](std::unique_ptr<AssStyle> style) {
+			core.ass->Styles.push_back(*style);
+			style.release();
+		});
+	if (result.failed)
 		c->ShowWarning(from_wx(_("Could not parse style")), from_wx(_("Could not parse style")));
 
+	if (!result.added) return;
 	core.ass->Commit(from_wx(_("style paste")), AssFile::COMMIT_STYLES);
 }
 
 void DialogStyleManager::PasteToStorage() {
 	if (!Store.CanSave()) return;
 	auto pending = Store;
-	auto failed_to_parse = add_styles(
+	auto result = add_styles(
 		[&](std::string const& str) { return pending.GetStyle(str); },
-		[&](AssStyle *s) { pending.push_back(std::unique_ptr<AssStyle>(s)); });
-	if (failed_to_parse)
+		[&](std::unique_ptr<AssStyle> style) { pending.push_back(std::move(style)); });
+	if (result.failed)
 		c->ShowWarning(from_wx(_("Could not parse style")), from_wx(_("Could not parse style")));
 
-	if (!CommitStorage(pending)) return;
-	StorageList->SetStringSelection(to_wx(Store.back()->name));
+	if (!result.added || !CommitStorage(pending)) return;
+	StorageList->SetSelection(static_cast<int>(Store.size() - 1));
 	UpdateButtons();
 }
 
