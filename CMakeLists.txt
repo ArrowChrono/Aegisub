@@ -496,16 +496,6 @@ option(WITH_CSRI "Enable CSRI support" ON)
 option(WITH_DRAWING_SKIA "Enable Skia-backed Lua drawing path operations" OFF)
 option(WITH_SKIA_AUDIO_DISPLAY "Build the opt-in full Skia audio display" OFF)
 option(WITH_SKIA_SUBTITLE_GRID "Build the opt-in Skia CPU subtitle grid renderer" OFF)
-option(WITH_SKIA_SOFTWARE_VIDEO "Build the Skia software video presenter (not implemented)" OFF)
-
-foreach(_aegisub_unimplemented_skia_feature IN ITEMS
-    WITH_SKIA_SOFTWARE_VIDEO)
-    if(${_aegisub_unimplemented_skia_feature})
-        message(FATAL_ERROR
-            "${_aegisub_unimplemented_skia_feature} is reserved for a later isolated phase and is not implemented in P0."
-        )
-    endif()
-endforeach()
 
 if(WITH_SKIA_AUDIO_DISPLAY OR WITH_SKIA_SUBTITLE_GRID OR WITH_DRAWING_SKIA)
     # unofficial-skia resolves a few Windows system import libraries while its
@@ -2204,7 +2194,6 @@ message(STATUS "\n"
     "  Drawing Skia:          ${WITH_DRAWING_SKIA}\n"
     "  Audio display Skia:    ${WITH_SKIA_AUDIO_DISPLAY}\n"
     "  Subtitle grid Skia:    ${WITH_SKIA_SUBTITLE_GRID}\n"
-    "  Software video Skia:   ${WITH_SKIA_SOFTWARE_VIDEO}\n"
     "\n"
     "Dynamic Loading\n"
     "  AviSynth:              ${HAVE_AVISYNTH}\n"

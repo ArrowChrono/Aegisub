@@ -70,7 +70,7 @@ flowchart TD
 | **独立评估兼容性与迁移** | `WITH_DRAWING_SKIA`（`libaegisub/ass/drawing_backend.cpp`） | 结合 Lua Drawing API 演进一并评估轻量几何实现替代，或经维护者明确批准后调整 API 范围 |
 | **验证后退役** | `DirectSound / DirectSound2`（`src/audio_player_dsound*.cpp`）及冗余历史音频后端 | 当前仍在编译与工厂注册表中；待验证 Windows 主线音频后端覆盖及旧配置回退行为无回归后移除 |
 | **维护者批准后实施退役** | `.NET CoreCLR Plugin Bridge`（`src/coreclr/`）、`AviSynth`（`*_avs.cpp`） | 架构方向拟移除，但当前 `CMakePresets.json` 仍启用；须经维护者专项批准后，连同 preset、CMake 开关与关联测试原子清理 |
-| **停止维护 / 直接清理** | Skia visual tools、`WITH_SKIA_SOFTWARE_VIDEO` | Skia visual tools 停止维护，确认残余无调用后删除；`WITH_SKIA_SOFTWARE_VIDEO` 已确认未实现，可直接清理占位开关 |
+| **停止维护 / 直接清理** | Skia visual tools | Skia visual tools 停止维护，确认残余无调用后删除 |
 
 ### Skia 替换的四项强制验收维度
 
