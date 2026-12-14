@@ -133,10 +133,12 @@ void DialogAttachments::AttachFiles(std::vector<agi::fs::path> const& paths, wxS
 	if (paths.empty())
 		return;
 
-	for (auto const& path : paths)
-		ass->InsertAttachment(path);
-
-	ass->Commit(from_wx(commit_msg), AssFile::COMMIT_ATTACHMENT);
+	try {
+		ass->InsertAttachments(paths, from_wx(commit_msg));
+	}
+	catch (agi::fs::FileSystemError const& error) {
+		context->ShowError(error.GetMessage(), from_wx(_("Could not attach files")));
+	}
 
 	UpdateList();
 }
@@ -234,11 +236,11 @@ void DialogAttachments::OnExtract(wxCommandEvent &) {
 }
 
 void DialogAttachments::OnDelete(wxCommandEvent &) {
-	size_t removed = 0;
+	std::vector<size_t> rows;
 	for (auto i = listView->GetFirstSelected(); i != -1; i = listView->GetNextSelected(i))
-		ass->Attachments.erase(ass->Attachments.begin() + i - removed++);
-
-	ass->Commit(from_wx(_("remove attachment")), AssFile::COMMIT_ATTACHMENT);
+		rows.push_back(i);
+	if (rows.empty()) return;
+	ass->RemoveAttachments(rows, from_wx(_("remove attachment")));
 
 	UpdateList();
 	extractButton->Enable(false);

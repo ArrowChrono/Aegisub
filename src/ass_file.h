@@ -115,6 +115,7 @@ class AssFile {
 	agi::signal::Signal<AssFileCommitDetails> AnnounceCommitDetails;
 	agi::signal::Signal<AssFileCommit> PushState;
 	std::unique_ptr<SubtitleGridFolding> folding;
+	void CommitAttachments(std::vector<AssAttachment> next, std::string const& message);
 public:
 	/// The lines in the file
 	std::vector<AssInfo> Info;
@@ -139,8 +140,9 @@ public:
 	/// @param defline Add a blank line to the file
 	void LoadDefault(bool defline = true);
 	void LoadDefault(AssFileLoadDefaultOptions const& options);
-	/// Attach a file to the ass file
-	void InsertAttachment(agi::fs::path const& filename);
+	void InsertAttachments(std::vector<agi::fs::path> const& paths, std::string const& message);
+	/// Rows are the strictly increasing selection indices from the attachment list.
+	void RemoveAttachments(std::vector<size_t> const& rows, std::string const& message);
 	void SetTransientFonts(std::shared_ptr<const TransientFontSet> fonts);
 	std::shared_ptr<const TransientFontSet> GetTransientFonts() const { return transient_fonts; }
 	/// Get the names of all of the styles available

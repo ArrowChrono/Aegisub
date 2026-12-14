@@ -158,14 +158,53 @@ SubtitleGridFolding& AssFile::Folding() {
 	return *folding;
 }
 
-void AssFile::InsertAttachment(agi::fs::path const& filename) {
-	AssEntryGroup group = AssEntryGroup::GRAPHIC;
+void AssFile::CommitAttachments(std::vector<AssAttachment> next, std::string const& message) {
+	int id = -1;
+	AssFileCommit commit{.message = message, .commit_id = &id, .single_line = nullptr, .type = COMMIT_ATTACHMENT, .changed_lines = {}};
+	Attachments.swap(next);
+	try {
+		PushState(commit);
+	}
+	catch (...) {
+		// History assigns the ID before save-on-change. Once installed, the
+		// snapshot must stay consistent with the document even if saving fails.
+		if (id == -1) Attachments.swap(next);
+		throw;
+	}
+	PublishCommit(commit, false);
+}
 
-	auto ext = agi::util::strings::to_lower_copy(agi::fs::PathToString(filename.extension()));
-	if (ext == ".ttf" || ext == ".ttc" || ext == ".pfb")
-		group = AssEntryGroup::FONT;
+void AssFile::InsertAttachments(std::vector<agi::fs::path> const& paths, std::string const& message) {
+	if (paths.empty()) return;
+	std::vector<AssAttachment> next;
+	next.reserve(Attachments.size() + paths.size());
+	next.insert(next.end(), Attachments.begin(), Attachments.end());
+	for (auto const& path : paths) {
+		auto ext = agi::util::strings::to_lower_copy(agi::fs::PathToString(path.extension()));
+		auto group = ext == ".ttf" || ext == ".ttc" || ext == ".pfb" ? AssEntryGroup::FONT : AssEntryGroup::GRAPHIC;
+		try {
+			next.emplace_back(path, group);
+		}
+		catch (agi::Exception const& error) {
+			throw agi::fs::FileSystemUnknownError(agi::fs::PathToString(path) + "\n" + error.GetMessage());
+		}
+	}
+	CommitAttachments(std::move(next), message);
+}
 
-	Attachments.emplace_back(filename, group);
+void AssFile::RemoveAttachments(std::vector<size_t> const& rows, std::string const& message) {
+	if (rows.empty()) return;
+	if (rows.back() >= Attachments.size() || std::ranges::adjacent_find(rows, std::greater_equal{}) != rows.end())
+		throw agi::InvalidInputException("Expected increasing attachment indices in range");
+
+	std::vector<AssAttachment> next;
+	next.reserve(Attachments.size() - rows.size());
+	auto selected = rows.begin();
+	for (size_t i = 0; i < Attachments.size(); ++i) {
+		if (selected != rows.end() && *selected == i) ++selected;
+		else next.push_back(Attachments[i]);
+	}
+	CommitAttachments(std::move(next), message);
 }
 
 void AssFile::SetTransientFonts(std::shared_ptr<const TransientFontSet> fonts) {

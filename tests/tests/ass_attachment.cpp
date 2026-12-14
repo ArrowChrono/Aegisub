@@ -3,6 +3,7 @@
 #include "../../src/ass_file.h"
 #include "../../src/ass_io_core.h"
 #include "../../src/ass_style.h"
+#include "../../src/subtitle_history.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/vfr.h>
@@ -134,4 +135,93 @@ TEST_F(ass_attachment, confines_batch_names_and_never_replaces_another_winner) {
 	EXPECT_EQ("existing", Read(old));
 	a.ExtractNew(targets[2]);
 	EXPECT_EQ(std::string(3, '\0'), Read(targets[2]));
+}
+
+TEST_F(ass_attachment, stages_all_inputs_and_records_one_undoable_change) {
+	AssFile file;
+	SubtitleHistory history;
+	auto undo = file.AddUndoManager([&](AssFileCommit commit) { history.Record(file, commit, {}, 10); });
+	file.Commit("", AssFile::COMMIT_NEW);
+	int commits = 0;
+	auto listener = file.AddCommitListener([&](int type, AssDialogue const *) {
+		if (type == AssFile::COMMIT_ATTACHMENT) ++commits;
+	});
+	std::vector<agi::fs::path> paths = {Write("one.ttf", "one"), Write("two.bmp", "two"), Write("three.ttf", "three")};
+	for (size_t i = 0; i < paths.size(); ++i) {
+		auto bad = paths;
+		bad[i] = root / "missing.ttf";
+		EXPECT_THROW(file.InsertAttachments(bad, "add"), agi::Exception);
+		EXPECT_TRUE(file.Attachments.empty());
+		EXPECT_EQ(0, commits);
+		EXPECT_EQ(1u, history.UndoDepth());
+	}
+	file.InsertAttachments(paths, "add");
+	ASSERT_EQ(3u, file.Attachments.size());
+	EXPECT_EQ(1, commits);
+	EXPECT_EQ(2u, history.UndoDepth());
+	file.RemoveAttachments({0, 2}, "remove");
+	ASSERT_EQ(1u, file.Attachments.size());
+	EXPECT_EQ("two.bmp", file.Attachments.front().GetFileName());
+	EXPECT_EQ(2, commits);
+	ASSERT_TRUE(history.Undo(file, [](auto const&) {}));
+	ASSERT_EQ(3u, file.Attachments.size());
+	ASSERT_TRUE(history.Undo(file, [](auto const&) {}));
+	EXPECT_TRUE(file.Attachments.empty());
+	ASSERT_TRUE(history.Redo(file, [](auto const&) {}));
+	ASSERT_EQ(3u, file.Attachments.size());
+	ASSERT_TRUE(history.Redo(file, [](auto const&) {}));
+	ASSERT_EQ(1u, file.Attachments.size());
+	EXPECT_EQ("two.bmp", file.Attachments.front().GetFileName());
+}
+
+TEST_F(ass_attachment, removes_selected_rows_stably_and_ignores_empty_edits) {
+	AssFile file;
+	int commits = 0;
+	auto listener = file.AddCommitListener([&](int, AssDialogue const *) { ++commits; });
+	file.InsertAttachments({}, "add");
+	file.RemoveAttachments({}, "remove");
+	EXPECT_EQ(0, commits);
+	for (auto name : {"a", "b", "c", "d", "e"}) file.Attachments.emplace_back(std::string("filename: ") + name, AssEntryGroup::GRAPHIC);
+	file.RemoveAttachments({1, 2}, "remove");
+	ASSERT_EQ(3u, file.Attachments.size());
+	EXPECT_EQ("a", file.Attachments[0].GetFileName());
+	EXPECT_EQ("d", file.Attachments[1].GetFileName());
+	EXPECT_EQ("e", file.Attachments[2].GetFileName());
+	file.RemoveAttachments({0, 1, 2}, "remove");
+	EXPECT_TRUE(file.Attachments.empty());
+	EXPECT_EQ(2, commits);
+}
+
+TEST_F(ass_attachment, rolls_back_failed_history_capture_but_keeps_published_edits) {
+	AssFile file;
+	auto paths = std::vector<agi::fs::path>{Write("a.ttf", "data")};
+	bool fail = true;
+	auto undo = file.AddUndoManager([&](AssFileCommit) {
+		if (fail) throw std::bad_alloc();
+	});
+	EXPECT_THROW(file.InsertAttachments(paths, "add"), std::bad_alloc);
+	EXPECT_TRUE(file.Attachments.empty());
+	fail = false;
+	file.InsertAttachments(paths, "add");
+	fail = true;
+	EXPECT_THROW(file.RemoveAttachments({0}, "remove"), std::bad_alloc);
+	ASSERT_EQ(1u, file.Attachments.size());
+	fail = false;
+	auto listener = file.AddCommitListener([](int, AssDialogue const *) { throw std::runtime_error("observer"); });
+	EXPECT_THROW(file.RemoveAttachments({0}, "remove"), std::runtime_error);
+	EXPECT_TRUE(file.Attachments.empty());
+}
+
+TEST_F(ass_attachment, retains_document_if_save_fails_after_recording_history) {
+	AssFile file;
+	SubtitleHistory history;
+	auto undo = file.AddUndoManager([&](AssFileCommit commit) {
+		history.Record(file, commit, {}, 10);
+		if (commit.type == AssFile::COMMIT_ATTACHMENT) throw std::runtime_error("save");
+	});
+	file.Commit("", AssFile::COMMIT_NEW);
+	EXPECT_THROW(file.InsertAttachments({Write("test.ttf", "data")}, "add"), std::runtime_error);
+	ASSERT_EQ(1u, file.Attachments.size());
+	ASSERT_TRUE(history.Undo(file, [](auto const&) {}));
+	EXPECT_TRUE(file.Attachments.empty());
 }
