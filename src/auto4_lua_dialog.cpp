@@ -284,6 +284,10 @@ std::string LuaDialog::Serialise() {
 		if (!result.empty()) result += "|";
 		result += inline_string_encode(control.name) + ":" + serialise_control_value(control.value);
 	}
+	// ASS trims leading property whitespace. One escape protects the entire name.
+	if (result.starts_with(' ')) {
+		result.replace(0, 1, "#20");
+	}
 	return result;
 }
 

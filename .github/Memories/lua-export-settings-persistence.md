@@ -16,6 +16,9 @@
   of its identity. Keep the encoded Name and serialized payload opaque here.
   Duplicate keys retain the last value read.
 - The ASS reader still trims lines and property-value leading whitespace.
+  Escape a space at the start of the serialized Lua payload as `#20` so
+  trimming stops before the first control name, including any further spaces.
+  Labels emit no fields. Later names already follow a `|` separator.
   Lua Edit/Textbox/Dropdown serialization protects its trailing whitespace with
   existing `#XX` escapes, including `#20` for spaces. Do not change the global
   inline codec or double-encode the complete `name:value|...` payload.
@@ -27,7 +30,7 @@
   acceptance, Save enablement, history/dirty tracking and autosave scheduling are
   unchanged. Actual project-save snapshots keep the map; settings-only changes
   do not gain a new guarantee that a save or autosave will run.
-- Independent literal reader/writer tests are in
-  `tests/tests/ass_project_garbage.cpp`; typed Lua values and fresh-file disk
-  restoration are in `tests/tests/lua_dialog_serialization.cpp`. These tests do
+- Keep both test layers. `tests/tests/ass_project_garbage.cpp` checks literal
+  ASS records independently of Lua. `tests/tests/lua_dialog_serialization.cpp`
+  checks typed Lua values and fresh-file disk restoration. These tests do
   not establish GUI Save/Save As or native recovery execution.

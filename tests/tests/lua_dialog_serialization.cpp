@@ -205,6 +205,42 @@ TEST_F(lua_dialog_serialization, empty_stored_filter_settings_keep_dialog_defaul
 	EXPECT_EQ(17, std::get<AutomationDialogIntEdit>(dialog->controls[1].value).value);
 }
 
+TEST_F(lua_dialog_serialization, preserves_distinct_control_names_at_start_of_ass_payload) {
+	SettingsOnlyExportFilter filter;
+	auto const path = agi::fs::UniquePath(
+		std::filesystem::temp_directory_path() / "aegisub-lua-names-%%%%%%%%.ass");
+	auto cleanup = agi::make_scope_exit([&] {
+		std::error_code error;
+		std::filesystem::remove(path, error);
+	});
+	AssFile original;
+	original.LoadDefault();
+	auto dialog = Dialog();
+	dialog->controls = {
+		{.value = AutomationDialogLabel{}},
+		{.name = "  title", .value = AutomationDialogEdit{.value = "two"}},
+		{.name = " title", .value = AutomationDialogEdit{.value = "one"}},
+		{.name = "title", .value = AutomationDialogEdit{.value = "none"}},
+	};
+	filter.SaveSettings(original, *dialog);
+	AssWriteOptions options;
+	options.write_project_garbage = true;
+	WriteAssFileForCore(&original, path, agi::vfr::Framerate(), "UTF-8", options);
+
+	AssFile reopened;
+	ReadAssFileForCore(&reopened, path, "UTF-8");
+	auto restored = Dialog();
+	restored->controls = {
+		{.name = "title", .value = AutomationDialogEdit{}},
+		{.name = " title", .value = AutomationDialogEdit{}},
+		{.name = "  title", .value = AutomationDialogEdit{}},
+	};
+	filter.LoadSettings(reopened, *restored);
+	EXPECT_EQ("none", StringValue(restored->controls[0].value));
+	EXPECT_EQ("one", StringValue(restored->controls[1].value));
+	EXPECT_EQ("two", StringValue(restored->controls[2].value));
+}
+
 TEST_P(lua_dialog_settings_disk, fresh_ass_file_restores_typed_settings_with_each_string_kind_last) {
 	auto const [type, write_ui_state] = GetParam();
 	SettingsOnlyExportFilter filter;
