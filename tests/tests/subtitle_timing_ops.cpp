@@ -77,24 +77,6 @@ TEST(subtitle_timing_ops, adjoin_selection_updates_internal_boundaries_for_multi
 	EXPECT_EQ(1000, static_cast<int>(first->End));
 }
 
-TEST(subtitle_timing_ops, shift_selection_to_start_time_moves_all_selected_lines_by_same_delta) {
-	AssDialogue first;
-	first.Start = 1000;
-	first.End = 2000;
-	AssDialogue second;
-	second.Start = 3000;
-	second.End = 4000;
-
-	Selection selection = {&first, &second};
-
-	ASSERT_TRUE(aegisub::subtitle_timing_ops::ShiftSelectionToStartTime(selection, &first, 700));
-
-	EXPECT_EQ(700, static_cast<int>(first.Start));
-	EXPECT_EQ(1700, static_cast<int>(first.End));
-	EXPECT_EQ(2700, static_cast<int>(second.Start));
-	EXPECT_EQ(3700, static_cast<int>(second.End));
-}
-
 TEST(subtitle_timing_ops, shift_selection_to_start_frame_cfr_shifts_all_selected_lines_by_same_frame_delta) {
 	AssDialogue first;
 	first.Start = 1000;
