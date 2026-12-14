@@ -11,10 +11,13 @@
 
 class UiTimerHost;
 
-class FontUsageInventoryWatcher final : private FileSystemWatcherListener {
+class FontUsageInventoryWatcher final {
+	struct Binding;
+	file_watch::Subscription subscription;
+	bool managed = false;
 	std::vector<agi::fs::path> sources;
 	std::vector<agi::fs::path> discovered_directories;
-	std::map<std::string, std::unique_ptr<FileSystemWatcherBackend>> subscriptions;
+	std::map<std::string, std::unique_ptr<Binding>> subscriptions;
 	using BackendFactory = std::function<std::unique_ptr<FileSystemWatcherBackend>()>;
 	BackendFactory create_backend;
 	std::unique_ptr<UiTimer> debounce;
@@ -24,15 +27,14 @@ class FontUsageInventoryWatcher final : private FileSystemWatcherListener {
 	bool recursive = false;
 	bool pending = false;
 	bool available = true;
-	bool backend_failed = false;
 	bool has_directory_plan = false;
 	std::set<std::string> rebind;
 
 	bool Reconcile();
+	bool UpdateSubscription();
 	void Flush();
 	bool AffectsSources(agi::fs::path const& path) const;
-	void OnFileSystemWatchEvent(FileSystemWatchEvent const& event) override;
-	void OnFileSystemWatchError(std::string const& message) override;
+	void OnFileSystemWatchEvent(FileSystemWatchEvent const& event);
 
 	public:
 	FontUsageInventoryWatcher(std::function<void()> changed, std::function<void(std::string const&)> error);

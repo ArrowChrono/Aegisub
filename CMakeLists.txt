@@ -18,6 +18,7 @@ if(WIN32)
 endif()
 
 option(AEGISUB_LUAJIT_SHARED "Build bundled LuaJIT as a shared library on Windows" OFF)
+option(WITH_DIRECTORY_WATCH "Build the experimental .NET 11 NativeAOT GUI directory watch service" OFF)
 option(WITH_PLUGIN_BRIDGE "Build the optional Plugin Bridge and Automation support" OFF)
 option(WITH_DISCORD_PRESENCE "Build Discord Rich Presence support" ON)
 if(AEGISUB_LUAJIT_SHARED AND NOT WIN32)
@@ -710,6 +711,11 @@ set(AEGISUB_GUI_RUNTIME_WX_HOST_SOURCES
     src/gui_wx_subtitle_format_host.cpp
 )
 
+if(WITH_DIRECTORY_WATCH)
+    list(APPEND AEGISUB_GUI_RUNTIME_WX_HOST_SOURCES src/file_watch/native_driver.cpp)
+    set_property(SOURCE src/gui_wx_runtime_entry_host.cpp APPEND PROPERTY COMPILE_DEFINITIONS WITH_DIRECTORY_WATCH)
+endif()
+
 set(AEGISUB_GUI_BOOTSTRAP_WX_HOST_SOURCES
     src/gui_wx_bootstrap_ui_host.cpp
 )
@@ -1057,6 +1063,7 @@ set(AEGISUB_CORE_SOURCES
     src/vector2d.cpp
     src/version.cpp
     src/watched_file_core.cpp
+    src/file_watch/directory_watch.cpp
     # Framework-agnostic subdirs
     src/grid_core/grid_layout.cpp
     src/presentation/subtitle_grid_display.cpp
@@ -2154,6 +2161,10 @@ if(WITH_TEST)
 endif()
 if(WITH_SMOKE)
     include("CMakeLists.smoke.txt")
+endif()
+
+if(WITH_DIRECTORY_WATCH)
+    include(cmake/DirectoryWatch.cmake)
 endif()
 
 # Optional developer overlay (gitignored). Example:

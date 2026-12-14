@@ -143,7 +143,6 @@ class SecondarySubtitleSession final {
 	void RestoreSourceFromProjectProperties();
 	void SyncExternalSubtitleProjectProperty();
 	void UpdateExternalSubtitleWatch();
-	void UpdateExternalStyleCatalogWatch();
 	AssFile *ResolveSubtitlesForProvider(AsyncVideoProvider *main_provider);
 	void RebuildProvider(AsyncVideoProvider *main_provider);
 	void RequestFrame(int frame_number);

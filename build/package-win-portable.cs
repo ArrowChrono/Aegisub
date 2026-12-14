@@ -150,6 +150,19 @@ sealed class PackageTool(
             throw new InvalidOperationException("--build-dir is required in package mode.");
 
         Log("mode", "package", "green");
+        var cache = new[] { buildRoot, Path.GetDirectoryName(buildRoot) }
+            .Where(dir => dir != null).Select(dir => Path.Combine(dir!, "CMakeCache.txt")).FirstOrDefault(File.Exists);
+        foreach (var rule in spec.Package.Where(item => item.SourceType == "build").SelectMany(item => item.Paths))
+        {
+            if (rule.CMakeOption is null) continue;
+            if (cache is null)
+                throw new InvalidOperationException($"CMake cache required to check {rule.CMakeOption}.");
+            rule.Enabled = File.ReadLines(cache).Contains($"{rule.CMakeOption}:BOOL=ON");
+            if (!rule.Enabled) continue;
+            var path = Join(buildRoot, rule.Source);
+            if (!File.Exists(path) || FileVersionInfo.GetVersionInfo(path).FileVersion != rule.FileVersion)
+                throw new InvalidOperationException($"Expected {rule.Source} version {rule.FileVersion} in {buildRoot}.");
+        }
         await PrepareExternalSourcesAsync(spec.Dependency.Concat(spec.Package));
 
         Directory.CreateDirectory(outputRoot);
@@ -271,7 +284,7 @@ sealed class PackageTool(
             var sourceRoot = ResolveSourceRoot(item);
             Log("copy", $"{item.SourceType}:{item.Name ?? "-"}", "blue");
 
-            foreach (var rule in item.Paths)
+            foreach (var rule in item.Paths.Where(rule => rule.Enabled))
                 CopyRule(item, sourceRoot, targetRoot, rule);
         }
     }
@@ -351,7 +364,12 @@ sealed class PackageTool(
                 Directory.CreateDirectory(targetDir);
 
                 foreach (var file in files)
+                {
+                    // Optional build products must never slip in through a stale wildcard match.
+                    if (item.Paths.Any(p => p.CMakeOption != null &&
+                        p.Source.Equals(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase))) continue;
                     CopyFile(file, Path.Combine(targetDir, Path.GetFileName(file)));
+                }
                 return;
             }
 
@@ -525,6 +543,15 @@ sealed class PathRule
 
     [JsonPropertyName("target")]
     public string Target { get; init; } = "";
+
+    [JsonPropertyName("cmakeOption")]
+    public string? CMakeOption { get; init; }
+
+    [JsonPropertyName("fileVersion")]
+    public string? FileVersion { get; init; }
+
+    [JsonIgnore]
+    public bool Enabled { get; set; } = true;
 
     [JsonPropertyName("required")]
     public bool Required { get; init; }

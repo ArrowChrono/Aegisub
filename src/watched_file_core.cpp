@@ -65,6 +65,8 @@ std::unique_ptr<FileSystemWatcherBackend> CreateNullFileSystemWatcherBackend() {
 	return std::make_unique<NullFileSystemWatcherBackend>();
 }
 
+WatchedFile::WatchedFile() = default;
+
 WatchedFile::WatchedFile(std::unique_ptr<FileSystemWatcherBackend> backend)
 : backend(std::move(backend))
 , debounce_timer(ResolveUiTimerHost()->CreateTimer([this] {
@@ -82,11 +84,40 @@ void WatchedFile::NotifyError(std::string const& message) {
 		error_callback(message);
 }
 
+bool WatchedFile::SetTargetPaths(file_watch::Paths paths) {
+	if (paths.empty()) {
+		ClearTargetPath();
+		return false;
+	}
+	target_path = paths.front();
+	auto *service = file_watch::Current();
+	if (!service) {
+		NotifyError("Directory watch service unavailable");
+		return false;
+	}
+	try {
+		file_watch::Request request{.files = std::move(paths)};
+		if (subscription) subscription.Update(std::move(request));
+		else subscription = service->Subscribe(std::move(request), [this](file_watch::Notice const& event) {
+			if (!event.diagnostic.empty()) NotifyError(event.diagnostic);
+			if (event.dirty && changed_callback) changed_callback(target_path);
+		});
+		return true;
+	}
+	catch (std::exception const& e) {
+		subscription.Cancel();
+		NotifyError(e.what());
+		return false;
+	}
+}
+
 bool WatchedFile::SetTargetPath(agi::fs::path const& path) {
 	if (path.empty()) {
 		ClearTargetPath();
 		return false;
 	}
+
+	if (!backend && !debounce_timer) return SetTargetPaths({path});
 
 	auto directory = path.parent_path();
 	if (directory.empty())
@@ -119,6 +150,7 @@ bool WatchedFile::SetTargetPath(agi::fs::path const& path) {
 }
 
 void WatchedFile::ClearTargetPath() {
+	subscription.Cancel();
 	target_path.clear();
 	watched_directory.clear();
 	if (debounce_timer)

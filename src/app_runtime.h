@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aegisublocale.h"
+#include "file_watch/directory_watch.h"
 #include "runtime_optional_facility_host.h"
 #include "runtime_process_host.h"
 #include "runtime_bootstrap_ui_host.h"
@@ -44,6 +45,7 @@ struct AppRuntimeInitOptions {
 	RuntimeLocalePolicy locale_policy = RuntimeLocalePolicy::UseConfiguredOrEnglish;
 	RuntimePathOverrides path_overrides;
 	AppRuntimeMainQueueHooks main_queue_hooks;
+	file_watch::Factory directory_watch;
 	RuntimeLocaleHost locale_host;
 	bool create_global_script_manager = false;
 	bool initialize_commands = true;

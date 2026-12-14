@@ -66,6 +66,13 @@
           "required": true
         },
         {
+          "source": "Aegisub.Runtime.dll",
+          "target": "Aegisub.Runtime.dll",
+          "cmakeOption": "WITH_DIRECTORY_WATCH",
+          "fileVersion": "1.0.0.0",
+          "required": true
+        },
+        {
           "source": "*.dll",
           "target": "*.dll"
         }

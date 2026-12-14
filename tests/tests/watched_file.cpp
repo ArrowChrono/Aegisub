@@ -159,6 +159,29 @@ TEST_F(InventoryWatchTest, healthy_overflow_requests_one_scan_without_rebinding)
 	EXPECT_EQ(2, scan_requests);
 }
 
+TEST_F(InventoryWatchTest, warning_preserves_both_bindings) {
+	auto *first = backend;
+	ASSERT_TRUE(watcher.UpdateDirectories({directory, directory.parent_path()}));
+	first->listener->OnFileSystemWatchWarning("watch warning");
+	EXPECT_EQ("watch warning", error);
+	EXPECT_TRUE(watcher.IsAvailable());
+	EXPECT_FALSE(watcher.UpdateDirectories({directory, directory.parent_path()}));
+	EXPECT_EQ(2, subscriptions);
+}
+
+TEST_F(InventoryWatchTest, terminal_failure_replaces_only_its_own_binding) {
+	auto *healthy = backend;
+	ASSERT_TRUE(watcher.UpdateDirectories({directory, directory.parent_path()}));
+	backend->listener->OnFileSystemWatchError("read failed");
+	EXPECT_FALSE(watcher.IsAvailable());
+	EXPECT_TRUE(watcher.UpdateDirectories({directory, directory.parent_path()}));
+	ASSERT_EQ(3, subscriptions);
+	EXPECT_TRUE(watcher.IsAvailable());
+	healthy->Emit({.kind = FileSystemWatchEventKind::Modified, .path = directory / "main.ass"});
+	timers.created_timers.front()->Fire();
+	EXPECT_EQ(1, scan_requests);
+}
+
 TEST_F(InventoryWatchTest, directory_loss_and_replacement_require_fresh_coverage) {
 	backend->Emit({.kind = FileSystemWatchEventKind::Deleted, .path = directory});
 	ASSERT_TRUE(watcher.UpdateDirectories({directory}));

@@ -727,7 +727,8 @@ void SubsController::ApplyReloadExternalChangesOption() {
 	}
 
 	if (plan.create_watcher) {
-		file_watch = agi::make_unique<WatchedFile>(CreateWxFileSystemWatcherBackend());
+		file_watch = file_watch::Current() ? agi::make_unique<WatchedFile>()
+			: agi::make_unique<WatchedFile>(CreateWxFileSystemWatcherBackend());
 		file_watch->SetChangedCallback([this](agi::fs::path const& path) {
 			OnWatchedFileChanged(path);
 		});

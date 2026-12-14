@@ -1,5 +1,7 @@
 #pragma once
 
+#include "file_watch/directory_watch.h"
+
 #include <libaegisub/fs_fwd.h>
 
 #include <functional>
@@ -41,6 +43,7 @@ std::unique_ptr<FileSystemWatcherBackend> CreateNullFileSystemWatcherBackend();
 std::unique_ptr<FileSystemWatcherBackend> CreateWxFileSystemWatcherBackend();
 
 class WatchedFile final : private FileSystemWatcherListener {
+	file_watch::Subscription subscription;
 	std::unique_ptr<FileSystemWatcherBackend> backend;
 	std::unique_ptr<UiTimer> debounce_timer;
 	agi::fs::path target_path;
@@ -56,7 +59,9 @@ class WatchedFile final : private FileSystemWatcherListener {
 	void OnFileSystemWatchWarning(std::string const& message) override { NotifyError(message); }
 
 public:
+	WatchedFile();
 	explicit WatchedFile(std::unique_ptr<FileSystemWatcherBackend> backend);
+	bool SetTargetPaths(file_watch::Paths paths);
 	~WatchedFile();
 
 	bool SetTargetPath(agi::fs::path const& path);
