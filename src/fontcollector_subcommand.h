@@ -28,6 +28,7 @@ struct Options {
 	std::vector<std::string> additional_fonts_recursive;
 	bool exclude_system_fonts = false;
 	std::string destination;
+	std::string archive;
 	bool copy_to_script_directory = false;
 	std::string normalization_target = "localized";
 	int low_frequency_threshold = 5;

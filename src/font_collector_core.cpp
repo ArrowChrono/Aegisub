@@ -459,21 +459,11 @@ FileCollectionResult CopyToEnglishNamedFolder(FontCopy const& font, agi::fs::pat
 	return CopyToFolder(font, destination, true, occupied, target);
 }
 
-void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
-                          FontCollectorDetails const *details,
-                          agi::fs::path const& destination,
-                          FontCollectionMode mode,
-                          FontCollectorEventSink const& font_event_sink,
-                          FontCollectionArchiveFactory const& archive_factory,
-                          bool use_english_filenames, DirectoryNames *folder_names = nullptr) {
-	if (mode == FontCollectionMode::CheckFontsOnly) return;
+void CopyResolvedFonts(std::vector<agi::fs::path> const& paths, FontCollectorDetails const *details,
+                       agi::fs::path const& directory, FontCollectorEventSink const& font_event_sink,
+                       bool use_english_filenames, DirectoryNames& occupied) {
 	auto files = FontsToCopy(paths, details, use_english_filenames);
-	bool const zipped = mode == FontCollectionMode::CopyToZip;
-	if (zipped && files.empty()) return;
-	if (!files.empty())
-		Emit(font_event_sink, zipped ? FontCollectorEventType::CollectionCopyingFontsToArchive
-		                             : FontCollectorEventType::CollectionCopyingFontsToFolder);
-	auto directory = zipped ? destination.parent_path() : destination;
+	if (!files.empty()) Emit(font_event_sink, FontCollectorEventType::CollectionCopyingFontsToFolder);
 	try {
 		if (!directory.empty()) agi::fs::CreateDirectory(directory);
 	}
@@ -487,20 +477,6 @@ void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
 	}
 
 	if (files.empty()) return;
-	std::unique_ptr<FontCollectionArchiveWriter> archive;
-	if (zipped) {
-		if (archive_factory)
-			archive = archive_factory(destination);
-
-		if (!archive || !archive->IsOk()) {
-			FontCollectorEvent event;
-			event.type = FontCollectorEventType::CollectionFailedOpen;
-			event.path = destination;
-			Emit(font_event_sink, std::move(event));
-			return;
-		}
-	}
-
 	bool all_ok = true;
 	auto report_result = [&](FileCollectionResult result, agi::fs::path const& path, std::string message = {}) {
 		FontCollectorEvent event;
@@ -521,17 +497,11 @@ void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
 		Emit(font_event_sink, std::move(event));
 	};
 
-	ArchiveNames archive_names;
-	DirectoryNames local_names;
-	auto& occupied = folder_names ? *folder_names : local_names;
-	auto collisions = archive ? ArchiveCollisions(files) : std::set<std::string>{};
 	for (auto const& font : files) {
 		agi::fs::path target;
 		try {
-			FileCollectionResult result;
-			if (archive) result = CopyToArchive(font, *archive, archive_names, collisions, target);
-			else if (use_english_filenames) result = CopyToEnglishNamedFolder(font, destination, target);
-			else result = CopyToFolder(font, destination, false, occupied, target);
+			auto result = use_english_filenames ? CopyToEnglishNamedFolder(font, directory, target)
+			                                    : CopyToFolder(font, directory, false, occupied, target);
 			report_result(result, target);
 		}
 		catch (agi::Exception const& e) {
@@ -539,14 +509,6 @@ void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
 		}
 	}
 
-	if (archive && all_ok) {
-		try {
-			if (!archive->Finish()) report_result(FileCollectionResult::Failed, destination);
-		}
-		catch (agi::fs::FileSystemError const& e) {
-			report_result(FileCollectionResult::Failed, destination, e.GetMessage());
-		}
-	}
 	if (all_ok)
 		Emit(font_event_sink, FontCollectorEventType::CollectionDoneAllCopied);
 	else
@@ -554,6 +516,94 @@ void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
 
 	Emit(font_event_sink, FontCollectorEventType::CollectionNewline);
 }
+}
+
+static agi::fs::path ArchivePath(agi::fs::path const& path) {
+#ifdef _WIN32
+	std::error_code error;
+	auto native = agi::fs::detail::NativePath(path, error);
+	if (error) throw agi::fs::ReadDenied(path);
+	return native;
+#else
+	return path;
+#endif
+}
+
+bool ArchiveAliasesFile(agi::fs::path const& destination, agi::fs::path const& source) {
+	if (source.empty() || destination.empty()) return false;
+	auto target = ArchivePath(destination);
+	if (!std::filesystem::exists(target)) return false;
+	auto input = ArchivePath(source);
+	return std::filesystem::exists(input) && std::filesystem::equivalent(target, input);
+}
+
+ArchiveResult PublishFontArchive(std::span<FontCollectionBatchSource const> sources,
+                                 std::span<std::vector<agi::fs::path> const> paths,
+                                 agi::fs::path const& destination, FontCollectionArchiveFactory const& factory,
+                                 bool english, std::string abort_reason) {
+	if (paths.size() != sources.size()) throw std::logic_error("font analysis result count mismatch");
+	std::vector<FontCopy> files;
+	std::vector<size_t> owners;
+	std::vector<FontCollectorEvent> pending;
+	size_t current = 0;
+	auto failed = [&](std::string message) {
+		FontCollectorEvent event;
+		event.type = FontCollectorEventType::CollectionFailedCopy;
+		event.path = destination;
+		event.message = message;
+		if (current < sources.size()) {
+			Emit(sources[current].font_event_sink, event);
+			Emit(sources[current].font_event_sink, FontCollectorEventType::CollectionDoneSomeNotCopied);
+		}
+		return ArchiveResult{.status = ArchiveStatus::Failed, .error = std::move(message)};
+	};
+	try {
+		if (ValidateFontCollectionDestination(FontCollectionMode::CopyToZip, destination) != FontCollectionDestinationError::None)
+			return {.status = ArchiveStatus::InvalidDestination, .error = "Invalid ZIP destination"};
+		for (size_t i = 0; i < sources.size(); ++i) {
+			for (auto const& source : paths[i])
+				if (ArchiveAliasesFile(destination, source))
+					return {.status = ArchiveStatus::InvalidDestination, .error = "ZIP destination is a source font"};
+		}
+		if (!abort_reason.empty()) return {.status = ArchiveStatus::Aborted, .error = std::move(abort_reason)};
+		for (size_t i = 0; i < sources.size(); ++i) {
+			for (auto& file : FontsToCopy(paths[i], sources[i].details, english)) {
+				files.push_back(std::move(file));
+				owners.push_back(i);
+			}
+		}
+		if (files.empty()) return {.status = ArchiveStatus::Empty, .error = {}};
+		if (!destination.parent_path().empty()) agi::fs::CreateDirectory(ArchivePath(destination.parent_path()));
+		auto writer = factory ? factory(destination) : nullptr;
+		if (!writer || !writer->IsOk()) return failed("Cannot open ZIP archive");
+		auto collisions = ArchiveCollisions(files);
+		ArchiveNames names;
+		pending.reserve(files.size());
+		for (size_t i = 0; i < files.size(); ++i) {
+			current = owners[i];
+			if (!i || current != owners[i - 1])
+				Emit(sources[current].font_event_sink, FontCollectorEventType::CollectionCopyingFontsToArchive);
+			auto& event = pending.emplace_back();
+			auto result = CopyToArchive(files[i], *writer, names, collisions, event.path);
+			if (result == FileCollectionResult::Failed) return failed("ZIP entry failed");
+			event.type = result == FileCollectionResult::Copied ? FontCollectorEventType::CollectionCopied
+			                                                   : FontCollectorEventType::CollectionAlreadyExists;
+		}
+		if (!writer->Finish()) return failed("ZIP publication failed");
+	}
+	catch (agi::Exception const& e) { return failed(e.GetMessage()); }
+	catch (std::exception const& e) { return failed(e.what()); }
+
+	// Only published entries count as successes, including in the GUI log.
+	for (size_t i = 0; i < pending.size(); ++i) {
+		auto const& sink = sources[owners[i]].font_event_sink;
+		Emit(sink, std::move(pending[i]));
+		if (i + 1 == pending.size() || owners[i + 1] != owners[i]) {
+			Emit(sink, FontCollectorEventType::CollectionDoneAllCopied);
+			Emit(sink, FontCollectorEventType::CollectionNewline);
+		}
+	}
+	return {.status = ArchiveStatus::Published, .error = {}};
 }
 
 FontCollectionDestinationError ValidateFontCollectionDestination(FontCollectionMode mode, agi::fs::path const& destination) {
@@ -587,7 +637,7 @@ std::vector<agi::fs::path> FontCollectorSession::GetFontPaths(AssFile const *sub
 	return collector.GetFontPaths(subs, details);
 }
 
-void FontCollectorSession::CollectBatch(std::span<FontCollectionBatchSource const> sources, FontCollectionMode mode) {
+std::vector<std::vector<agi::fs::path>> FontCollectorSession::CollectBatch(std::span<FontCollectionBatchSource const> sources, FontCollectionMode mode) {
 	if (mode == FontCollectionMode::CopyToZip)
 		throw std::invalid_argument("batch collection requires a directory or check mode");
 
@@ -603,14 +653,15 @@ void FontCollectorSession::CollectBatch(std::span<FontCollectionBatchSource cons
 
 	auto paths = collector.GetFontPaths(inputs);
 	if (paths.size() != sources.size()) throw std::logic_error("font analysis result count mismatch");
-	if (mode == FontCollectionMode::CheckFontsOnly) return;
+	if (mode == FontCollectionMode::CheckFontsOnly) return paths;
 
 	std::map<agi::fs::path, DirectoryNames> folder_names;
 	for (size_t i = 0; i < sources.size(); ++i) {
 		auto const& source = sources[i];
-		CollectResolvedFonts(paths[i], source.details, source.destination, mode, source.font_event_sink,
-		                     {}, false, &folder_names[source.destination]);
+		CopyResolvedFonts(paths[i], source.details, source.destination, source.font_event_sink,
+		                  false, folder_names[source.destination]);
 	}
+	return {};
 }
 
 void CollectFonts(AssFile const *subs,
@@ -637,7 +688,13 @@ void CollectFonts(FontCollectorSession& session,
 	if (!effective_details && mode != FontCollectionMode::CheckFontsOnly)
 		effective_details = &local_details;
 	auto paths = session.GetFontPaths(subs, font_event_sink, effective_details);
-	CollectResolvedFonts(
-		paths, effective_details, destination,
-		mode, font_event_sink, archive_factory, use_english_filenames);
+	if (mode == FontCollectionMode::CheckFontsOnly) return;
+	if (mode == FontCollectionMode::CopyToZip) {
+		FontCollectionBatchSource source{.subs = subs, .font_event_sink = font_event_sink, .details = effective_details};
+		auto result = PublishFontArchive({&source, 1}, {&paths, 1}, destination, archive_factory, use_english_filenames);
+		if (result.status == ArchiveStatus::InvalidDestination) throw std::invalid_argument(result.error);
+		return;
+	}
+	DirectoryNames names;
+	CopyResolvedFonts(paths, effective_details, destination, font_event_sink, use_english_filenames, names);
 }

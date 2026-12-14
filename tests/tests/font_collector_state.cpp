@@ -2,7 +2,7 @@
 #include "../../src/ass_file.h"
 #include "../../src/ass_style.h"
 #include "../../src/font_collector_core.h"
-#include "../../src/font_collector/wx_zip_archive_writer.h"
+#include "../../src/font_collector/zip_archive_writer.h"
 #include "../../src/font_file_lister.h"
 #include "../../src/font_matching_libass.h"
 
@@ -19,7 +19,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-#include <wx/log.h>
+#include <wx/wfstream.h>
+#include <wx/zipstrm.h>
 
 #undef CreateDirectory
 
@@ -179,6 +180,7 @@ class RecordingArchive final : public FontCollectionArchiveWriter {
 	ArchiveEntries& entries;
 	bool finish_ok;
 public:
+	std::function<void()> after_write;
 	explicit RecordingArchive(ArchiveEntries& entries, bool finish_ok = true) : entries(entries), finish_ok(finish_ok) {}
 	bool Finish() override { return finish_ok; }
 	[[nodiscard]] bool IsOk() const override { return true; }
@@ -186,7 +188,9 @@ public:
 		return entries.emplace(agi::fs::PathToString(name), ReadBytes(source)).second;
 	}
 	bool AddMemory(agi::fs::path const& name, std::span<char const> bytes) override {
-		return entries.emplace(agi::fs::PathToString(name), std::string(bytes.begin(), bytes.end())).second;
+		auto inserted = entries.emplace(agi::fs::PathToString(name), std::string(bytes.begin(), bytes.end())).second;
+		if (after_write) after_write();
+		return inserted;
 	}
 };
 
@@ -431,15 +435,16 @@ TEST(font_collector_state, archive_collisions_compare_the_bytes_already_written)
 		lister->result.source_names.push_back({.source = path, .family = "Family"});
 	FontCollectorSession session(FontCollectorMatcher::Platform, std::move(lister));
 	ArchiveEntries entries;
-	CollectFonts(session, &file, temp.path / "fonts.zip", FontCollectionMode::CopyToZip, [&](auto const& event) {
-		if (event.type == FontCollectorEventType::CollectionCopied && event.path == "Family.ttf")
-			agi::io::OpenOutputFileStream(first) << "new";
-	}, nullptr, [&](auto const&) { return std::make_unique<RecordingArchive>(entries); }, true);
+	CollectFonts(session, &file, temp.path / "fonts.zip", FontCollectionMode::CopyToZip, {}, nullptr, [&](auto const&) {
+		auto writer = std::make_unique<RecordingArchive>(entries);
+		writer->after_write = [&] { agi::io::OpenOutputFileStream(first) << "new"; };
+		return writer;
+	}, true);
+	EXPECT_EQ("new", ReadBytes(first));
 	EXPECT_EQ((ArchiveEntries{{"Family.ttf", "old"}, {"Family-2.ttf", "new"}}), entries);
 }
 
 TEST(font_collector_state, zip_only_replaces_existing_output_after_all_entries_succeed) {
-	wxLogNull silence_expected_open_error;
 	ExportDirectory temp;
 	AssFile file;
 	AddStyle(file, "Default", "Family", false, false, 1, 20.0);
@@ -453,7 +458,7 @@ TEST(font_collector_state, zip_only_replaces_existing_output_after_all_entries_s
 	agi::io::OpenOutputFileStream(archive) << "original";
 	lister->result.paths = {first, second};
 	FontCollectorSession session(FontCollectorMatcher::Platform, std::move(lister));
-	auto factory = [](auto const& path) { return std::make_unique<WxZipArchiveWriter>(path); };
+	auto factory = [](auto const& path) { return OpenFontArchive(path); };
 	CollectFonts(session, &file, archive, FontCollectionMode::CopyToZip, [&](auto const& event) {
 		if (event.type == FontCollectorEventType::CollectionCopyingFontsToArchive)
 			std::filesystem::remove(second);
@@ -473,14 +478,56 @@ TEST(font_collector_state, zip_only_replaces_existing_output_after_all_entries_s
 	EXPECT_EQ((ArchiveEntries{{"a.ttf", "AAA"}, {"b.ttf", "BBB"}}), entries);
 }
 
+TEST(font_collector_state, batch_zip_preserves_input_ownership_and_conflicting_bytes) {
+	ExportDirectory temp;
+	auto original = temp.path / "font.ttf";
+	auto conflict = temp.path / "other" / "font.ttf";
+	agi::fs::CreateDirectory(conflict.parent_path());
+	agi::io::OpenOutputFileStream(original) << "one";
+	agi::io::OpenOutputFileStream(conflict) << "two";
+	std::array<FontCollectionBatchSource, 3> inputs;
+	std::array<std::vector<agi::fs::path>, 3> paths{{{original}, {conflict}, {original}}};
+	std::vector<std::pair<size_t, FontCollectorEventType>> successes;
+	for (size_t i = 0; i < inputs.size(); ++i) {
+		inputs[i].font_event_sink = [&, i](auto const& event) {
+			if (event.type == FontCollectorEventType::CollectionCopied || event.type == FontCollectorEventType::CollectionAlreadyExists)
+				successes.emplace_back(i, event.type);
+		};
+	}
+	ArchiveEntries entries;
+	auto factory = [&](auto const&) { return std::make_unique<RecordingArchive>(entries); };
+	EXPECT_EQ(ArchiveStatus::InvalidDestination, PublishFontArchive(inputs, paths, conflict, factory).status);
+	EXPECT_TRUE(entries.empty());
+	EXPECT_EQ(ArchiveStatus::Published, PublishFontArchive(inputs, paths, temp.path / "fonts.zip", factory).status);
+	EXPECT_EQ((ArchiveEntries{{"font.ttf", "one"}, {"font-2.ttf", "two"}}), entries);
+	EXPECT_EQ((decltype(successes){{0, FontCollectorEventType::CollectionCopied}, {1, FontCollectorEventType::CollectionCopied},
+	                               {2, FontCollectorEventType::CollectionAlreadyExists}}), successes);
+}
+
+TEST(font_collector_state, cancellation_before_finish_preserves_old_archive) {
+	ExportDirectory temp;
+	auto archive = temp.path / "fonts.zip";
+	agi::io::OpenOutputFileStream(archive) << "original";
+	std::stop_source cancel;
+	{
+		auto writer = OpenFontArchive(archive, cancel.get_token());
+		ASSERT_TRUE(writer->AddMemory("font.ttf", std::string_view("partial")));
+		cancel.request_stop();
+		EXPECT_FALSE(writer->AddMemory("second.ttf", std::string_view("more")));
+		EXPECT_FALSE(writer->Finish());
+	}
+	EXPECT_EQ("original", ReadBytes(archive));
+	EXPECT_EQ(1, std::distance(std::filesystem::directory_iterator(temp.path), std::filesystem::directory_iterator{}));
+}
+
 TEST(font_collector_state, abandoned_zip_discards_staged_entries) {
 	ExportDirectory temp;
 	auto archive = temp.path / "fonts.zip";
 	agi::io::OpenOutputFileStream(archive) << "original";
 	{
-		WxZipArchiveWriter writer(archive);
-		ASSERT_TRUE(writer.IsOk());
-		ASSERT_TRUE(writer.AddMemory("font.ttf", std::string_view("partial")));
+		auto writer = OpenFontArchive(archive);
+		ASSERT_TRUE(writer->IsOk());
+		ASSERT_TRUE(writer->AddMemory("font.ttf", std::string_view("partial")));
 	}
 	EXPECT_EQ("original", ReadBytes(archive));
 	EXPECT_EQ(1, std::distance(std::filesystem::directory_iterator(temp.path), std::filesystem::directory_iterator{}));
@@ -495,10 +542,10 @@ TEST(font_collector_state, locked_zip_rejects_publication_and_discards_staging) 
 		auto lock = CreateFileW(archive.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
 		ASSERT_NE(INVALID_HANDLE_VALUE, lock);
 		auto close = agi::make_scope_exit([&] { CloseHandle(lock); });
-		WxZipArchiveWriter writer(archive);
-		ASSERT_TRUE(writer.IsOk());
-		ASSERT_TRUE(writer.AddMemory("font.ttf", std::string_view("replacement")));
-		EXPECT_THROW(writer.Finish(), agi::fs::FileSystemError);
+		auto writer = OpenFontArchive(archive);
+		ASSERT_TRUE(writer->IsOk());
+		ASSERT_TRUE(writer->AddMemory("font.ttf", std::string_view("replacement")));
+		EXPECT_THROW(writer->Finish(), agi::fs::FileSystemError);
 	}
 	EXPECT_EQ("original", ReadBytes(archive));
 	EXPECT_EQ(1, std::distance(std::filesystem::directory_iterator(temp.path), std::filesystem::directory_iterator{}));
@@ -524,6 +571,7 @@ TEST(font_collector_state, archive_finish_failure_prevents_success) {
 	EXPECT_EQ(0, std::ranges::count(events, FontCollectorEventType::CollectionDoneAllCopied));
 	EXPECT_EQ(1, std::ranges::count(events, FontCollectorEventType::CollectionDoneSomeNotCopied));
 	EXPECT_EQ(1, std::ranges::count(events, FontCollectorEventType::CollectionFailedCopy));
+	EXPECT_EQ(0, std::ranges::count(events, FontCollectorEventType::CollectionCopied));
 }
 
 TEST(font_collector_state, original_names_preserve_distinct_bytes_in_folders_and_archives) {

@@ -3,6 +3,8 @@
 #include <aegisub/fontcollector/fontcollector.h>
 
 #include "fontcollector_subcommand.h"
+#include "fontcollector_batch.h"
+#include "font_collector/zip_archive_writer.h"
 #include "fontcollector_cli_encoding.h"
 #include "font_usage_inventory.h"
 
@@ -769,11 +771,6 @@ std::string LocationText(std::string const& input, std::vector<int> const& lines
 	if (lines.size() == 1)
 		return input + ":" + std::to_string(lines.front());
 	return input + ":lines " + JoinInts(lines);
-}
-
-bool HasStrictFindings(AegisubFontCollectorSummary const& summary) {
-	return summary.missing_style_count || summary.missing_font_count ||
-	       summary.missing_glyph_font_count || summary.collection_failure_count;
 }
 
 std::string SummaryText(JsonFileReport const& report) {
@@ -1972,7 +1969,8 @@ int RunFontCollector(aegisub::fontcollector_subcommand::Options const& options) 
 	}
 
 	auto const *destination = options.destination.empty() ? nullptr : options.destination.c_str();
-	auto const mode = options.operation == aegisub::fontcollector_subcommand::Operation::Collect
+	bool const zipped = !options.archive.empty();
+	auto const mode = !zipped && options.operation == aegisub::fontcollector_subcommand::Operation::Collect
 		? (options.copy_to_script_directory
 			? AEGISUB_FONTCOLLECTOR_MODE_COPY_TO_SCRIPT_FOLDER
 			: AEGISUB_FONTCOLLECTOR_MODE_COPY_TO_FOLDER)
@@ -2063,12 +2061,17 @@ int RunFontCollector(aegisub::fontcollector_subcommand::Options const& options) 
 	}
 
 	std::array<char, 4096> batch_error = {};
-	int batch_result = aegisub_fontcollector_session_collect_batch(
+	FontArchiveRequest archive{
+		.destination = Utf8ToPath(options.archive),
+		.factory = [](auto const& path) { return OpenFontArchive(path); },
+		.strict = strict,
+		.result = {}};
+	int batch_result = CollectFontBatch(
 		session,
 		batch_items.empty() ? nullptr : batch_items.data(),
 		batch_items.size(),
 		batch_error.data(),
-		batch_error.size());
+		batch_error.size(), zipped ? &archive : nullptr);
 	if (batch_result != AEGISUB_FONTCOLLECTOR_OK) {
 		if (!options.json) {
 			std::cerr << "fontcollector failed";
@@ -2092,6 +2095,7 @@ int RunFontCollector(aegisub::fontcollector_subcommand::Options const& options) 
 	}
 
 	int exit_code = 0;
+	int input_error = 0;
 	for (size_t i = 0; i < json_reports.size(); ++i) {
 		auto& report = json_reports[i];
 		report.result = batch_items[i].result;
@@ -2099,13 +2103,38 @@ int RunFontCollector(aegisub::fontcollector_subcommand::Options const& options) 
 		report.exit_result = report.result;
 
 		if (report.result != AEGISUB_FONTCOLLECTOR_OK)
-			report.exit_result = report.result;
-		else if (strict && HasStrictFindings(report.summary))
+			input_error = std::max(input_error, report.result);
+		else if (strict && HasStrictFindings(report.summary) && !(zipped && report.summary.collection_failure_count))
 			report.exit_result = ValidationFailedExitCode;
 
 		exit_code = std::max(exit_code, report.exit_result);
 	}
 
+	std::vector<JsonDiagnostic> extra;
+	if (zipped) {
+		std::string type;
+		switch (archive.result.status) {
+			case ArchiveStatus::Published: type = "archive_published"; break;
+			case ArchiveStatus::Empty: type = "archive_empty"; break;
+			case ArchiveStatus::Aborted:
+				type = "archive_aborted";
+				if (input_error) exit_code = input_error;
+				break;
+			case ArchiveStatus::InvalidDestination:
+				type = "archive_failed";
+				exit_code = AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION;
+				break;
+			case ArchiveStatus::Failed:
+				type = "archive_failed";
+				exit_code = AEGISUB_FONTCOLLECTOR_COLLECT_FAILED;
+				break;
+		}
+		auto diagnostic = MakeDiagnostic(type, exit_code ? "error" : "info", {}, archive.result.error);
+		diagnostic.has_result = diagnostic.has_path = true;
+		diagnostic.result = exit_code;
+		diagnostic.path = options.archive;
+		extra.push_back(std::move(diagnostic));
+	}
 	if (list || options.details)
 		PopulateMatchedFontNames(json_reports);
 
@@ -2115,10 +2144,15 @@ int RunFontCollector(aegisub::fontcollector_subcommand::Options const& options) 
 				std::cout << "\n";
 			PrintStoredReport(json_reports[i], inputs.size() > 1, options.details);
 		}
+		for (auto const& diagnostic : extra) {
+			std::cout << diagnostic.type << ": " << diagnostic.path;
+			if (!diagnostic.message.empty()) std::cout << " - " << diagnostic.message;
+			std::cout << "\n";
+		}
 	}
 	else if (options.json)
 		WriteJsonReports(std::cout, std::move(json_reports), exit_code,
-		                 provider_name, matcher_name);
+		                 provider_name, matcher_name, std::move(extra));
 	else if (list)
 		PrintListReports(json_reports, options.details, options.quiet);
 

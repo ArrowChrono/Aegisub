@@ -24,6 +24,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 class AssFile;
@@ -66,6 +67,18 @@ using FontCollectionArchiveFactory =
 
 FontCollectionDestinationError ValidateFontCollectionDestination(FontCollectionMode mode, agi::fs::path const& destination);
 
+enum class ArchiveStatus { Aborted, Empty, Published, InvalidDestination, Failed };
+struct ArchiveResult {
+	ArchiveStatus status = ArchiveStatus::Aborted;
+	std::string error;
+};
+
+bool ArchiveAliasesFile(agi::fs::path const& destination, agi::fs::path const& source);
+ArchiveResult PublishFontArchive(std::span<FontCollectionBatchSource const> sources,
+                                 std::span<std::vector<agi::fs::path> const> paths,
+                                 agi::fs::path const& destination, FontCollectionArchiveFactory const& factory,
+                                 bool english = false, std::string abort_reason = {});
+
 class FontCollectorSession {
 	FontCollectorMatcher matcher;
 	FontCollectorEventSink init_event_sink;
@@ -84,7 +97,7 @@ public:
 	std::vector<agi::fs::path> GetFontPaths(AssFile const *subs,
 	                                        FontCollectorEventSink font_event_sink,
 	                                        FontCollectorDetails *details = nullptr);
-	void CollectBatch(std::span<FontCollectionBatchSource const> sources, FontCollectionMode mode);
+	std::vector<std::vector<agi::fs::path>> CollectBatch(std::span<FontCollectionBatchSource const> sources, FontCollectionMode mode);
 
 	FontCollectorMatcher GetMatcher() const { return matcher; }
 };

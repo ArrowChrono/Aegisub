@@ -15,7 +15,7 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include "font_collector_core.h"
-#include "font_collector/wx_zip_archive_writer.h"
+#include "font_collector/zip_archive_writer.h"
 
 #include "ass_file.h"
 #include "compat.h"
@@ -37,7 +37,6 @@
 #include <libaegisub/format_path.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/path.h>
-#include <libaegisub/make_unique.h>
 
 #include <exception>
 
@@ -246,7 +245,7 @@ void FontsCollectorThread(AssFile const& subs, agi::fs::path const& destination,
 		std::exception_ptr failure;
 		try {
 			CollectFonts(snapshot.get(), destination, oper, AppendFontEvent, nullptr, [](agi::fs::path const& archive) {
-				return agi::make_unique<WxZipArchiveWriter>(archive);
+				return OpenFontArchive(archive);
 			}, matcher, use_english_filenames);
 		}
 		catch (...) {
@@ -362,6 +361,11 @@ void DialogFontsCollector::OnStart(wxCommandEvent &) {
 	if (mode != FontCollectionMode::CheckFontsOnly) {
 		dest = path.Decode(mode == FontCollectionMode::CopyToScriptFolder ? "?script" : destination_text);
 		if (!dest.empty() && *dest.begin() == "?script") dest.clear();
+		auto const& controller = context->GetCore().subsController;
+		if (mode == FontCollectionMode::CopyToZip && controller->HasFile() && ArchiveAliasesFile(dest, controller->Filename())) {
+			wxMessageBox(_("Invalid path for .zip file."), _("Error"), wxOK | wxICON_ERROR | wxCENTER, this);
+			return;
+		}
 		switch (ValidateFontCollectionDestination(mode, dest)) {
 			case FontCollectionDestinationError::None:
 				break;

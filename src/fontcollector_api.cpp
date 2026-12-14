@@ -6,7 +6,7 @@
 #include "ass_style.h"
 #include "ass_io_core.h"
 #include "ass_dialogue.h"
-#include "font_collector_core.h"
+#include "fontcollector_batch.h"
 #include "font_family_catalog.h"
 #include "font_file_lister.h"
 #include "font_name_normalization.h"
@@ -647,6 +647,11 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 	size_t item_count,
 	char *error_buffer,
 	size_t error_buffer_size) {
+	return CollectFontBatch(session, items, item_count, error_buffer, error_buffer_size, nullptr);
+}
+
+int CollectFontBatch(AegisubFontCollectorSession *session, AegisubFontCollectorBatchItem *items,
+                     size_t item_count, char *error_buffer, size_t error_buffer_size, FontArchiveRequest *archive) {
 	WriteError(error_buffer, error_buffer_size, "");
 
 	if (!session) {
@@ -692,6 +697,8 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 
 		try {
 			auto input_path = agi::fs::PathFromString(request.input_path);
+			if (archive && ArchiveAliasesFile(archive->destination, input_path))
+				archive->result = {.status = ArchiveStatus::InvalidDestination, .error = "ZIP destination is an input subtitle"};
 			auto destination = request.destination_path && *request.destination_path
 				? agi::fs::PathFromString(request.destination_path)
 				: agi::fs::path();
@@ -746,7 +753,7 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 			auto& source = sources.emplace_back();
 			source.subs = loaded.subs.get();
 			source.destination = std::move(loaded.destination);
-			if (batch_mode != FontCollectionMode::CheckFontsOnly || loaded.item->usage_callback || loaded.item->summary)
+			if (archive || batch_mode != FontCollectionMode::CheckFontsOnly || loaded.item->usage_callback || loaded.item->summary)
 				source.details = &loaded.details;
 			source.font_event_sink = [&loaded](FontCollectorEvent const& event) {
 				if (event.type == FontCollectorEventType::CollectionFailedCreateDirectory) {
@@ -758,7 +765,17 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 			};
 		}
 
-		session->core.CollectBatch(sources, batch_mode);
+		auto paths = session->core.CollectBatch(sources, batch_mode);
+		if (archive && archive->result.status != ArchiveStatus::InvalidDestination) {
+			std::string abort_reason;
+			if (loaded_items.size() != item_count)
+				abort_reason = "Input failed";
+			else if (archive->strict && std::ranges::any_of(loaded_items, [](auto const& loaded) {
+				return HasStrictFindings(loaded.summary);
+			}))
+				abort_reason = "Strict validation failed";
+			archive->result = PublishFontArchive(sources, paths, archive->destination, archive->factory, false, std::move(abort_reason));
+		}
 
 		// Glyph line attribution is complete. Release the documents before callbacks copy usage data.
 		sources.clear();

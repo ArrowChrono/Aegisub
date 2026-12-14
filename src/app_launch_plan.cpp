@@ -617,6 +617,9 @@ void RegisterFontCollector(CLI::App& app, FontCollectorCliState& state) {
 	destination->add_option("--to", state.collect_options.destination, "Copy fonts to directory")
 		->option_text("DIR")
 		->check(NonEmptyValue());
+	destination->add_option("--zip", state.collect_options.archive, "Collect the entire batch into one ZIP archive")
+		->option_text("FILE")
+		->check(NonEmptyValue());
 	destination->add_flag("--to-script-dir", state.collect_options.copy_to_script_directory,
 		"Copy fonts next to each subtitle file");
 	destination->require_option(1, 1);

@@ -53,6 +53,7 @@ Aegisub.exe fontcollector check <file-or-dir> [more...] [--recursive] [--details
 Aegisub.exe fontcollector validate <file-or-dir> [more...] [--recursive] [--details] [--json]
 Aegisub.exe fontcollector normalize <file-or-dir> [more...] [--target localized|english] [--recursive] [--details] [--json]
 Aegisub.exe fontcollector collect <file-or-dir> [more...] --to <dir> [--recursive] [--details] [--json] [--strict]
+Aegisub.exe fontcollector collect <file-or-dir> [more...] --zip <file> [--recursive] [--details] [--json] [--strict]
 Aegisub.exe fontcollector collect <file-or-dir> [more...] --to-script-dir [--recursive] [--details] [--json] [--strict]
 ```
 
@@ -224,11 +225,41 @@ and other command schemas remain unchanged.
 
 ## ZIP publication
 
-ZIP export remains a GUI operation. The CLI and public SDK collect to directories. The collector owns entry names, content comparisons and snapshots of colliding sources. The wx writer stages the archive beside its destination. Only a successful finalization, flush and close permit replacement. Abandoning the writer discards the stage. An entry being copied does not establish that the archive was published.
+Use exactly one destination with `collect`. Choose `--zip FILE` for a single archive across all inputs, `--to DIR` for a shared directory or `--to-script-dir` for per-script directories.
 
-The December 2026 Windows x64 comparison used the same C++ collection path with a fixed font provider. Five interleaved warm trials with six TTFs gave median compressed collection times of 238 ms for wx, 226 ms for classic minizip and 122 ms for both .NET 11 NativeAOT variants. The BCL archive was 1.7% larger. Results depend on compression settings and workload. With 2,048 small memory entries, classic minizip took 46 ms versus 158 ms for wx.
+```powershell
+Aegisub.exe fontcollector collect subtitles/ --recursive --zip fonts.zip --strict --json
+```
 
-Keep wx as the only shipping writer. NativeAOT would add a private ABI and a resident per-platform library (2,438,144 bytes standalone or 992,256 extra bytes in the existing Windows watcher). The headless SDK cannot assume that watcher is installed. Classic minizip with static zlib remains a candidate if shared ZIP export is needed. The experiment used cached upstream sources. Adoption requires checking the packaged target, redistribution, installer impact and atomic publication on supported platforms. A batch export would also need one destination, cross-input deduplication and a final publication result separate from per-input events.
+The CLI keeps original filenames. The GUI also offers English names. Within the batch, equal names with identical content reuse one entry. Different content gets a numbered name. The host snapshots potentially colliding entries so later comparisons use the bytes actually written. An existing ZIP is replaced as a whole, with no merging of old entries. The destination cannot be a directory, an input subtitle or a resolved source font.
+
+Only GUI ZIP export and explicit CLI ZIP collection load the private ZIP service in the packaged `Aegisub.Runtime`. The public C SDK continues to support directory collection independently. The host creates a staging archive beside the target through the service and replaces the target only after finalization, flush and close. Cancellation before replacement discards staging. Forced process termination can leave a temporary file.
+
+Text and details report the final archive state. In schema 2 JSON, inspect the top-level `diagnostics[].type` and its `path`, `result` and `message`. Per-input analysis results remain available. Only publication releases successful copy and reuse events, so the combined success count can exceed the entry count.
+
+| Final state | Exit | Meaning |
+|---|---|---|
+| `archive_published` | 0 | All available fonts were published. Ordinary mode permits missing styles, fonts or glyphs. |
+| `archive_empty` | 0 | No fonts were available. The target is untouched. |
+| `archive_aborted` | 20 | Strict validation found a missing style, font or glyph. Reuse is successful. |
+| `archive_aborted` | Input error | An input or analysis failed. Its error takes precedence over strict findings. |
+| `archive_failed` | 3 | Invalid destination. |
+| `archive_failed` | 6 | Runtime loading, writing, finalization or replacement failed. |
+
+The command parser rejects malformed syntax with exit 64. Invalid collector options return 1 before collection begins.
+
+### Windows x64 measurements
+
+The December 2026 RelWithDebInfo run used a fixed provider and the production collection code. Each workload had one warm-up and five interleaved trials. Cold elapsed time includes process startup through first publication. Warm time measures the second collection in that process. CPU and peak private commit are medians for the warm run, with peak memory measured since process start. The wx column uses the earlier compressed baseline on the same fixtures.
+
+| Workload | Cold ms | Warm ms | wx warm ms | CPU ms | Peak private MiB | ZIP bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| Six TTF files | 151 | 127 | 238 | 109 | 4.1 | 3,540,481 |
+| Large TTC | 700 | 677 | 1,058 | 641 | 4.3 | 17,068,529 |
+| 2,048 memory entries | 69 | 43 | 158 | 31 | 10.4 | 229,226 |
+| Disk and memory | 190 | 52 | 94 | 47 | 5.9 | 1,371,364 |
+
+Loading the DLL and negotiating the ZIP API in a fresh process took a median 2.9 ms. The installed DLL grew by 993,792 bytes from the watcher-only comparison build to 2,629,120 bytes. The six-font archive grew by 1.7%. Independent extraction verified the benchmark outputs, 65,536 entries and a ZIP64 local header past 4 GiB. These measurements cover Windows x64 only. Linux, macOS and arm64 builds, packaging and behavior remain unverified for this change.
 
 ## Batch Resolution
 
