@@ -32,4 +32,6 @@
 
 Windows x64 上分别用 .NET 10.0.16 和 11.0.1 的标准库监听空目录。移走目录并在原路径重建后，分别在新旧目录写入不同文件。两秒内两个版本都只报告旧目录文件的创建和修改，监听仍显示启用。删除后立即同名重建时，两者都停用监听并报告 Win32 错误 5，不能据此区分删除和权限故障。11.0.1 的原目录普通写入对照能收到新文件通知。未触发内核溢出。上述实验仅针对 Windows 标准库。后续 Linux x64 候选库已在 Ubuntu 容器实测根替换、真实 inotify 溢出后的补查与再次写入、取消和 100 个目录的资源开销。Linux 在启动中同步报告的注册错误必须按打开失败处理，避免无限重绑。Linux 和 macOS 在运行中通过 `DirectoryNotFoundException` 报告根移动或删除，与父级目录项变化合并为一次补查。macOS 尚未实测。
 
+Windows 候选服务在盘符根首次绑定时记录当前设备映射。整卷卸载可能不产生任何可见事件。新的订阅或显式重试检测到映射变化时，按根目录替换处理该卷的所有订阅。没有可观察祖先时不保证重挂自动恢复。此检查不覆盖 UNC 会话或设备映射未变的重挂。
+
 **保留现有 C++ 发布默认值。** 共享目录、按组去抖和合并副字幕依赖在 C++ 方案中也能实现。迁移独有的收益是删除 `watched_file_win.cpp` 的异步读、取消和解析，以及 `watched_file_wx.cpp` 的适配，GUI 仍依赖 wx。现有 Windows 后端能用旧句柄识别删除，但没有父目录监听来识别所有移走情形。两种方案都需补齐这部分行为。首个服务还需维护版本化 UTF-8 ABI、批次复制、跨线程投递与取消排空、每个平台和架构的工具链、符号、打包、更新及真机测试。现有[加载器](../../libaegisub/common/native_library.cpp#L383) 默认卸载，复用 [SceneChange 的接口校验](../../src/scenechange_native_runtime.cpp#L23) 仍须单独管理[不可卸载的 NativeAOT 库](https://learn.microsoft.com/dotnet/core/deploying/native-aot/libraries)。当前无法证明总维护成本下降。仅在 `WITH_DIRECTORY_WATCH=ON` 候选构建中由 GUI 宿主按需加载 .NET 11 NativeAOT 服务。主副字幕按文件组、清单按来源集合共享订阅。候选内部重绑不重设编辑器基线，加载失败不静默切换。服务关闭先于主线程投递环境，库加载后始终驻留。详见[验收记录](../../docs/directory-watch-recovery.md)。

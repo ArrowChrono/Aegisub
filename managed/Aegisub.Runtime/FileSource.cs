@@ -1,7 +1,34 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
 namespace Aegisub.Runtime;
 
-internal sealed class FileSource : ISource
+internal sealed partial class FileSource : ISource
 {
+    [LibraryImport("kernel32.dll", EntryPoint = "QueryDosDeviceW", SetLastError = true,
+        StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint QueryDosDevice(string name, Span<char> target, int capacity);
+
+    public string? RootDevice(string root)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        if (root.StartsWith(@"\\?\", StringComparison.Ordinal)) root = root[4..];
+        if (root.Length != 3 || root[1] != ':') return null;
+        // The first target is the current mapping. A drive letter can survive
+        // a dismount even though its old directory handles no longer report IO.
+        var name = root[..2];
+        Span<char> buffer = stackalloc char[512];
+        while (QueryDosDevice(name, buffer, buffer.Length) == 0)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            if (error == 2) return null; // ERROR_FILE_NOT_FOUND, drive absent
+            if (error != 122 || buffer.Length >= 32768) // ERROR_INSUFFICIENT_BUFFER
+                throw new IOException(new Win32Exception(error).Message);
+            buffer = new char[buffer.Length * 2];
+        }
+        return buffer[..buffer.IndexOf('\0')].ToString();
+    }
+
     public FileAttributes? Attributes(string path)
     {
         try { return File.GetAttributes(path); }

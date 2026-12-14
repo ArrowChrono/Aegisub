@@ -138,6 +138,33 @@ service.Cancel(6);
 Check(source.Active.ContainsKey(subs) && source.Active[subs] != local);
 service.Cancel(5);
 Check(source.Active.Count == 0);
+
+// Detaching a volume can leave every watcher on the drive silent. A retry
+// from one consumer must also restore the other consumers on that drive.
+notices.Clear();
+service.Set(7, 1, group);
+service.Set(8, 1, new([Path.Join(other, "other.ass")], [], [], false));
+var stale = source.Active[subs];
+var sibling = source.Active[other];
+service.Set(7, 2, group);
+Check(source.Active[subs] == stale && source.Active[other] == sibling);
+source.Device = "remounted";
+service.Set(7, 3, group);
+time.Advance(150);
+Check(notices.Count == 2 && notices.Any(n => n is { Id: 7, Revision: 3, Dirty: true }) &&
+    notices.Any(n => n is { Id: 8, Dirty: true }));
+notices.Clear();
+stale(new(Change.Modified, file));
+sibling(new(Change.Modified, Path.Join(other, "other.ass")));
+time.Advance(150);
+Check(notices.Count == 0);
+source.Active[subs](new(Change.Modified, file));
+source.Active[other](new(Change.Modified, Path.Join(other, "other.ass")));
+time.Advance(150);
+Check(notices.Count == 2 && notices.All(n => n.Dirty && !n.Unavailable));
+service.Cancel(7);
+service.Cancel(8);
+Check(source.Active.Count == 0);
 Console.WriteLine("Controlled directory watch scenarios passed");
 
 // Run on the host filesystem, including in self-contained Linux test publishes.
@@ -227,6 +254,8 @@ sealed class FakeSource : ISource
     public readonly Dictionary<string, Action<Signal>> Active = [];
     public int Attempts;
     public int Probes;
+    public string Device = "original";
+    public string RootDevice(string root) => Device;
     public FileAttributes? Attributes(string path)
     {
         ++Probes;

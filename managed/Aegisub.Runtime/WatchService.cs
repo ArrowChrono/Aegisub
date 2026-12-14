@@ -7,6 +7,7 @@ internal record struct Notice(ulong Id, ulong Revision, bool Dirty, bool Unavail
 
 internal interface ISource
 {
+    string? RootDevice(string root);
     FileAttributes? Attributes(string path);
     IDisposable Open(string path, bool tree, Action<Signal> callback);
 }
@@ -27,8 +28,9 @@ internal sealed class WatchService : IDisposable
     long Now => clock.GetElapsedTime(0, clock.GetTimestamp()).Ticks;
     const long Never = long.MaxValue;
 
-    sealed class Binding(bool tree)
+    sealed class Binding(bool tree, string? device)
     {
+        public readonly string? Device = device;
         public readonly bool Tree = tree;
         public IDisposable? Lease;
     }
@@ -72,6 +74,21 @@ internal sealed class WatchService : IDisposable
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(closed, this);
+            // A detached volume has no observable parent. An explicit retry or
+            // another subscriber on the drive can be the first sign of a remount.
+            foreach (string root in request.Files.Concat(request.Directories).Concat(request.Trees)
+                .Select(path => Path.GetPathRoot(path)!).Distinct(Paths))
+            {
+                if (!live.TryGetValue(root, out var binding)) continue;
+                string? device;
+                try { device = source.RootDevice(root); }
+                catch (IOException error)
+                {
+                    OnSignal(root, binding, new(Change.Terminal, root, Message: error.Message));
+                    continue;
+                }
+                if (binding.Device != device) OnSignal(root, binding, new(Change.Entry, root));
+            }
             groups.TryGetValue(id, out var previous);
             var group = new Group(id, revision, request);
             if (previous != null && previous.Request.Files.SequenceEqual(request.Files, Paths) &&
@@ -148,9 +165,9 @@ internal sealed class WatchService : IDisposable
                     {
                         if (!failures.ContainsKey(path))
                         {
-                            var next = new Binding(tree);
                             try
                             {
+                                var next = new Binding(tree, Path.GetDirectoryName(path) == null ? source.RootDevice(path) : null);
                                 string directory = path;
                                 next.Lease = source.Open(path, tree, signal => OnSignal(directory, next, signal));
                                 live[path] = next;
