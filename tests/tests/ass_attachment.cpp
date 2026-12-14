@@ -21,7 +21,7 @@ class ass_attachment : public testing::Test {
 	void SetUp() override { std::filesystem::create_directory(root); }
 	void TearDown() override { std::filesystem::remove_all(root); }
 
-	agi::fs::path Write(std::string const& name, std::string const& data) const {
+	[[nodiscard]] agi::fs::path Write(std::string const& name, std::string const& data) const {
 		auto path = root / name;
 		std::ofstream stream(path, std::ios::binary);
 		stream << data;
@@ -75,10 +75,8 @@ TEST_F(ass_attachment, reports_original_byte_size_across_line_wraps_and_reload) 
 		auto loaded = ReadAssFileForCore(path, "UTF-8");
 		ASSERT_EQ(1u, loaded.Attachments.size());
 		EXPECT_EQ(n, loaded.Attachments.front().GetSize());
-		if (n) {
-			loaded.Attachments.front().Extract(root / "result");
-			EXPECT_EQ(bytes, Read(root / "result"));
-		}
+		loaded.Attachments.front().Extract(root / "result");
+		EXPECT_EQ(bytes, Read(root / "result"));
 	}
 }
 
@@ -88,4 +86,52 @@ TEST_F(ass_attachment, ignores_line_breaks_nulls_and_incomplete_single_values) {
 	EXPECT_EQ(3u, attachment.GetSize());
 	attachment.Extract(root / "result");
 	EXPECT_EQ(std::string(3, '\0'), Read(root / "result"));
+}
+
+TEST_F(ass_attachment, removes_only_generated_ttf_suffix) {
+	for (auto name : {"Family_Bold.ttf", "Family_1.ttf", "Family_Light.TTF"}) {
+		AssAttachment a(std::string("fontname: ") + name, AssEntryGroup::FONT);
+		EXPECT_EQ(name, a.GetFileName());
+	}
+	AssAttachment a(std::string("fontname: Family_Bold_0.TTF"), AssEntryGroup::FONT);
+	EXPECT_EQ("Family_Bold.TTF", a.GetFileName());
+	EXPECT_EQ("Family_Bold_0.TTF", a.GetFileName(true));
+}
+
+TEST_F(ass_attachment, reports_failed_replace_cleans_temporary_and_allows_retry) {
+	auto target = root / "busy.ttf";
+	std::filesystem::create_directory(target);
+	AssAttachment a(std::string("fontname: a.ttf"), AssEntryGroup::FONT);
+	a.AddData("!!!!");
+	EXPECT_THROW(a.Extract(target), agi::fs::FileSystemError);
+	EXPECT_EQ(1, std::ranges::distance(std::filesystem::directory_iterator(root)));
+	ASSERT_TRUE(std::filesystem::remove(target));
+	a.Extract(target);
+	EXPECT_EQ(std::string(3, '\0'), Read(target));
+	AssAttachment empty(std::string("filename: empty.bmp"), AssEntryGroup::GRAPHIC);
+	empty.Extract(target);
+	EXPECT_TRUE(Read(target).empty());
+}
+
+TEST_F(ass_attachment, confines_batch_names_and_never_replaces_another_winner) {
+	auto old = Write("Family.ttf", "existing");
+	std::vector<std::string> names = {"../Family.ttf", "C:\\fonts\\family.TTF", "雪.ttf", "雪.ttf", "..", "CON.txt", "a:stream"};
+	auto targets = PlanAttachmentExtraction(root, names);
+	ASSERT_EQ(names.size(), targets.size());
+	for (auto const& target : targets) EXPECT_EQ(root, target.parent_path());
+	EXPECT_EQ(root / "Family-2.ttf", targets[0]);
+	EXPECT_EQ(root / "family-3.TTF", targets[1]);
+	EXPECT_EQ("雪.ttf", agi::fs::PathToString(targets[2].filename()));
+	EXPECT_EQ("雪-2.ttf", agi::fs::PathToString(targets[3].filename()));
+	EXPECT_NE("..", targets[4].filename());
+	EXPECT_NE("CON.txt", targets[5].filename());
+	EXPECT_EQ(std::string::npos, agi::fs::PathToString(targets[6].filename()).find(':'));
+	AssAttachment a(std::string("fontname: Family.ttf"), AssEntryGroup::FONT);
+	a.AddData("!!!!");
+	ASSERT_EQ(targets[0], Write("Family-2.ttf", "winner"));
+	EXPECT_THROW(a.ExtractNew(targets[0]), agi::fs::FileSystemError);
+	EXPECT_EQ("winner", Read(targets[0]));
+	EXPECT_EQ("existing", Read(old));
+	a.ExtractNew(targets[2]);
+	EXPECT_EQ(std::string(3, '\0'), Read(targets[2]));
 }

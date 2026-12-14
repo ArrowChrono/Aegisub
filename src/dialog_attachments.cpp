@@ -38,6 +38,7 @@
 #include "ui_services.h"
 #include "utils.h"
 
+#include <libaegisub/fs.h>
 #include <libaegisub/path.h>
 
 #include <wx/button.h>
@@ -187,7 +188,7 @@ void DialogAttachments::OnExtract(wxCommandEvent &) {
 		target_path = context->RequestSaveFile({
 			from_wx(_("Select the path to save the file to:")),
 			"",
-			ass->Attachments[i].GetFileName(),
+			AttachmentLeafName(ass->Attachments[i].GetFileName()),
 			".ttf",
 			"Font Files (*.ttf)|*.ttf",
 			GetFontDestinationDialogPath()
@@ -196,14 +197,40 @@ void DialogAttachments::OnExtract(wxCommandEvent &) {
 	}
 	if (target_path.empty()) return;
 
-	SaveFontDestination(fullPath ? target_path.parent_path() : target_path);
+	std::vector<agi::fs::path> targets;
+	try {
+		if (fullPath) targets.push_back(target_path);
+		else {
+			std::vector<std::string> names;
+			for (auto row = i; row != -1; row = listView->GetNextSelected(row))
+				names.push_back(ass->Attachments[row].GetFileName());
+			targets = PlanAttachmentExtraction(target_path, names);
+		}
+	}
+	catch (std::filesystem::filesystem_error const& error) {
+		context->ShowError(error.what(), from_wx(_("Could not extract attachments")));
+		return;
+	}
 
-	// Loop through items in list
-	while (i != -1) {
-		auto& attach = ass->Attachments[i];
-		attach.Extract(fullPath ? target_path : target_path/attach.GetFileName());
+	std::string errors;
+	for (auto const& target : targets) {
+		auto const& attach = ass->Attachments[i];
+		try {
+			if (fullPath) attach.Extract(target);
+			else attach.ExtractNew(target);
+		}
+		catch (agi::Exception const& error) {
+			errors += agi::fs::PathToString(target) + "\n" + error.GetMessage() + "\n";
+		}
+		catch (std::filesystem::filesystem_error const& error) {
+			errors += agi::fs::PathToString(target) + "\n" + error.what() + "\n";
+		}
 		i = listView->GetNextSelected(i);
 	}
+	if (errors.empty())
+		SaveFontDestination(fullPath ? target_path.parent_path() : target_path);
+	else
+		context->ShowError(errors, from_wx(_("Could not extract attachments")));
 }
 
 void DialogAttachments::OnDelete(wxCommandEvent &) {

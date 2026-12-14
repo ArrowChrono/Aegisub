@@ -22,7 +22,12 @@
 #include <libaegisub/io.h>
 #include <libaegisub/string_utils.h>
 
+#include <libaegisub/fs_native.h>
+#include <unicode/unistr.h>
+
 #include <algorithm>
+#include <cstdio>
+#include <set>
 #include <string_view>
 
 // Out-of-line to anchor vtable
@@ -65,19 +70,88 @@ size_t AssAttachment::GetSize() const {
 	return symbols / 4 * 3 + symbols % 4 * 3 / 4;
 }
 
-void AssAttachment::Extract(agi::fs::path const& filename) const {
+std::vector<char> AssAttachment::Decode() const {
 	auto body = EncodedBody(entry_data);
-	auto decoded = agi::ass::UUDecode(body.data(), body.data() + body.size());
-	agi::io::Save(filename, true).Get().write(&decoded[0], decoded.size());
+	return agi::ass::UUDecode(body.data(), body.data() + body.size());
+}
+
+void AssAttachment::Extract(agi::fs::path const& filename) const {
+	auto decoded = Decode();
+	agi::io::Save output(filename, true);
+	try {
+		if (!decoded.empty())
+			output.Get().write(decoded.data(), decoded.size());
+		output.Close();
+	}
+	catch (...) {
+		output.Cancel();
+		throw;
+	}
+}
+
+void AssAttachment::ExtractNew(agi::fs::path const& target) const {
+	auto decoded = Decode();
+	// A file can appear after planning. Never replace it without confirmation.
+#ifdef _WIN32
+	std::error_code ec;
+	auto path = agi::fs::detail::NativePath(target, ec);
+	if (ec) throw agi::fs::WriteDenied(target);
+	auto *out = _wfopen(path.c_str(), L"wbx");
+#else
+	auto const& path = target;
+	auto *out = std::fopen(path.c_str(), "wbx");
+#endif
+	if (!out) throw agi::fs::WriteDenied(target);
+	bool written = decoded.empty() || std::fwrite(decoded.data(), 1, decoded.size(), out) == decoded.size();
+	if (std::fclose(out) != 0 || !written) {
+		std::filesystem::remove(path);
+		throw agi::fs::WriteDenied(target);
+	}
 }
 
 std::string AssAttachment::GetFileName(bool raw) const {
-	if (raw || !agi::util::strings::iends_with(filename.get(), ".ttf")) return filename;
+	auto name = filename.get();
+	if (!raw && agi::util::strings::iends_with(name, "_0.ttf"))
+		name.erase(name.size() - 6, 2);
+	return name;
+}
 
-	// Remove stuff after last underscore if it's a font
-	std::string::size_type last_under = filename.get().find_last_of('_');
-	if (last_under == std::string::npos)
-		return filename;
+std::string AttachmentLeafName(std::string name) {
+	// ASS files may contain paths from a different operating system.
+	name.erase(0, name.find_last_of("/\\") + 1);
+	for (char& c : name)
+		if (static_cast<unsigned char>(c) < 32 || std::string_view("<>:\"|?*").find(c) != std::string_view::npos) c = '_';
+	name.erase(name.find_last_not_of(" .") + 1);
+	if (name.empty()) return "attachment";
+	auto stem = agi::util::strings::to_lower_copy(name.substr(0, name.find('.')));
+	stem.erase(stem.find_last_not_of(' ') + 1);
+	if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || stem == "conin$" || stem == "conout$" ||
+		((stem.starts_with("com") || stem.starts_with("lpt")) && stem.size() == 4 && stem[3] >= '0' && stem[3] <= '9'))
+		name.insert(name.begin(), '_');
+	return name;
+}
 
-	return filename.get().substr(0, last_under) + ".ttf";
+std::vector<agi::fs::path> PlanAttachmentExtraction(agi::fs::path const& directory, std::vector<std::string> const& names) {
+	std::set<std::string> used;
+	auto reserve = [&](agi::fs::path const& name) {
+		std::string key;
+		icu::UnicodeString::fromUTF8(agi::fs::PathToString(name)).foldCase().toUTF8String(key);
+		return used.insert(key).second;
+	};
+	for (auto const& item : std::filesystem::directory_iterator(directory))
+		reserve(item.path().filename());
+
+	std::vector<agi::fs::path> targets;
+	targets.reserve(names.size());
+	for (auto const& name : names) {
+		auto base = agi::fs::PathFromString(AttachmentLeafName(name));
+		auto leaf = base;
+		for (size_t n = 2; !reserve(leaf); ++n) {
+			leaf = base.stem();
+			leaf += "-" + std::to_string(n);
+			leaf += base.extension();
+		}
+		targets.push_back(directory / leaf);
+	}
+	return targets;
 }
