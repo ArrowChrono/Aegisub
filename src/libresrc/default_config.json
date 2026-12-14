@@ -369,6 +369,7 @@
 			"Include" : "?user/automation/include/|?data/automation/include/"
 		},
 		"Dictionary" : "?user/dictionaries",
+		"Attachments" : "?script",
 		"Fonts Collector Destination" : "?script",
 		"Last" : {
 			"Audio" : "",

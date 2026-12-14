@@ -140,7 +140,7 @@ public:
 	/// @param defline Add a blank line to the file
 	void LoadDefault(bool defline = true);
 	void LoadDefault(AssFileLoadDefaultOptions const& options);
-	void InsertAttachments(std::vector<agi::fs::path> const& paths, std::string const& message);
+	void InsertAttachments(std::vector<agi::fs::path> const& paths, std::string const& message, AssEntryGroup group);
 	/// Rows are the strictly increasing selection indices from the attachment list.
 	void RemoveAttachments(std::vector<size_t> const& rows, std::string const& message);
 	void SetTransientFonts(std::shared_ptr<const TransientFontSet> fonts);

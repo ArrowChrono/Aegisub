@@ -57,16 +57,14 @@ struct DialogAttachments {
 	wxButton *extractButton;
 	wxButton *deleteButton;
 
-	void OnAttachFont(wxCommandEvent &event);
-	void OnAttachGraphics(wxCommandEvent &event);
 	void OnExtract(wxCommandEvent &event);
 	void OnDelete(wxCommandEvent &event);
 	void OnListClick(wxListEvent &event);
 
 	void UpdateList();
-	void AttachFiles(std::vector<agi::fs::path> const& paths, wxString const& commit_msg);
-	std::string GetFontDestinationDialogPath() const;
-	void SaveFontDestination(agi::fs::path const& destination);
+	void AttachFiles(AssEntryGroup group);
+	[[nodiscard]] std::string AttachmentDirectory() const;
+	void RememberDirectory(agi::fs::path const& directory);
 
 public:
 	DialogAttachments(agi::Context *c);
@@ -104,8 +102,8 @@ DialogAttachments::DialogAttachments(agi::Context *c)
 	d.SetSizerAndFit(mainSizer);
 	d.CenterOnParent();
 
-	attachFont->Bind(wxEVT_BUTTON, &DialogAttachments::OnAttachFont, this);
-	attachGraphics->Bind(wxEVT_BUTTON, &DialogAttachments::OnAttachGraphics, this);
+	attachFont->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { AttachFiles(AssEntryGroup::FONT); });
+	attachGraphics->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { AttachFiles(AssEntryGroup::GRAPHIC); });
 	extractButton->Bind(wxEVT_BUTTON, &DialogAttachments::OnExtract, this);
 	deleteButton->Bind(wxEVT_BUTTON, &DialogAttachments::OnDelete, this);
 
@@ -129,48 +127,39 @@ void DialogAttachments::UpdateList() {
 	}
 }
 
-void DialogAttachments::AttachFiles(std::vector<agi::fs::path> const& paths, wxString const& commit_msg) {
-	if (paths.empty())
-		return;
+std::string DialogAttachments::AttachmentDirectory() const {
+	return agi::fs::PathToString(path_helper.Decode(OPT_GET("Path/Attachments")->GetString()));
+}
+
+void DialogAttachments::RememberDirectory(agi::fs::path const& directory) {
+	if (!directory.empty())
+		OPT_SET("Path/Attachments")->SetString(path_helper.Encode(directory));
+}
+
+std::string AttachmentFilter(AssEntryGroup group, std::string const& pattern) {
+	auto label = group == AssEntryGroup::FONT ? _("Font Files") : _("Graphic Files");
+	auto all = from_wx(_("All Files")) + " (*.*)|*.*";
+	if (pattern.empty()) return all;
+	return from_wx(label) + " (" + pattern + ")|" + pattern + "|" + all;
+}
+
+void DialogAttachments::AttachFiles(AssEntryGroup group) {
+	bool font = group == AssEntryGroup::FONT;
+	auto paths = context->RequestOpenFiles({
+		.title = from_wx(_("Choose file to be attached")),
+		.wildcard = AttachmentFilter(group, font ? "*.ttf;*.ttc;*.otf;*.pfb" : "*.bmp;*.gif;*.jpg;*.ico;*.wmf"),
+		.default_path = AttachmentDirectory()
+	});
+	if (paths.empty()) return;
 
 	try {
-		ass->InsertAttachments(paths, from_wx(commit_msg));
+		ass->InsertAttachments(paths, from_wx(font ? _("attach font file") : _("attach graphics file")), group);
+		RememberDirectory(paths.front().parent_path());
 	}
 	catch (agi::fs::FileSystemError const& error) {
 		context->ShowError(error.GetMessage(), from_wx(_("Could not attach files")));
 	}
-
 	UpdateList();
-}
-
-std::string DialogAttachments::GetFontDestinationDialogPath() const {
-	return agi::fs::PathToString(path_helper.Decode(OPT_GET("Path/Fonts Collector Destination")->GetString()));
-}
-
-void DialogAttachments::SaveFontDestination(agi::fs::path const& destination) {
-	if (!destination.empty())
-		OPT_SET("Path/Fonts Collector Destination")->SetString(path_helper.Encode(destination));
-}
-
-void DialogAttachments::OnAttachFont(wxCommandEvent &) {
-	AttachFiles(context->RequestOpenFiles({
-		from_wx(_("Choose file to be attached")),
-		"",
-		"",
-		"",
-		"Font Files (*.ttf)|*.ttf",
-		GetFontDestinationDialogPath()
-	}), _("attach font file"));
-}
-
-void DialogAttachments::OnAttachGraphics(wxCommandEvent &) {
-	AttachFiles(context->RequestOpenFiles({
-		from_wx(_("Choose file to be attached")),
-		"",
-		"",
-		"",
-		"Graphic Files (*.bmp, *.gif, *.jpg, *.ico, *.wmf)|*.bmp;*.gif;*.jpg;*.ico;*.wmf"
-	}), _("attach graphics file"));
 }
 
 void DialogAttachments::OnExtract(wxCommandEvent &) {
@@ -178,24 +167,26 @@ void DialogAttachments::OnExtract(wxCommandEvent &) {
 	if (i == -1) return;
 
 	agi::fs::path target_path;
-	bool fullPath = false;
-
-	// Multiple or single?
-	if (listView->GetNextSelected(i) != -1)
-		target_path = context->RequestSelectDirectory({
-			from_wx(_("Select the path to save the files to:")),
-			GetFontDestinationDialogPath()
-		});
-	else {
+	bool const fullPath = listView->GetNextSelected(i) == -1;
+	if (fullPath) {
+		auto const& attachment = ass->Attachments[i];
+		auto name = AttachmentLeafName(attachment.GetFileName());
+		auto extension = agi::fs::PathToString(agi::fs::PathFromString(name).extension());
+		// Do not let a header supply additional wildcard patterns.
+		if (extension.find(';') != std::string::npos) extension.clear();
 		target_path = context->RequestSaveFile({
-			from_wx(_("Select the path to save the file to:")),
-			"",
-			AttachmentLeafName(ass->Attachments[i].GetFileName()),
-			".ttf",
-			"Font Files (*.ttf)|*.ttf",
-			GetFontDestinationDialogPath()
+			.title = from_wx(_("Select the path to save the file to:")),
+			.default_filename = name,
+			.default_extension = extension,
+			.wildcard = AttachmentFilter(attachment.Group(), extension.empty() ? "" : "*" + extension),
+			.default_path = AttachmentDirectory()
 		});
-		fullPath = true;
+	}
+	else {
+		target_path = context->RequestSelectDirectory({
+			.title = from_wx(_("Select the path to save the files to:")),
+			.default_path = AttachmentDirectory()
+		});
 	}
 	if (target_path.empty()) return;
 
@@ -230,7 +221,7 @@ void DialogAttachments::OnExtract(wxCommandEvent &) {
 		i = listView->GetNextSelected(i);
 	}
 	if (errors.empty())
-		SaveFontDestination(fullPath ? target_path.parent_path() : target_path);
+		RememberDirectory(fullPath ? target_path.parent_path() : target_path);
 	else
 		context->ShowError(errors, from_wx(_("Could not extract attachments")));
 }

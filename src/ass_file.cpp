@@ -174,14 +174,12 @@ void AssFile::CommitAttachments(std::vector<AssAttachment> next, std::string con
 	PublishCommit(commit, false);
 }
 
-void AssFile::InsertAttachments(std::vector<agi::fs::path> const& paths, std::string const& message) {
+void AssFile::InsertAttachments(std::vector<agi::fs::path> const& paths, std::string const& message, AssEntryGroup group) {
 	if (paths.empty()) return;
 	std::vector<AssAttachment> next;
 	next.reserve(Attachments.size() + paths.size());
 	next.insert(next.end(), Attachments.begin(), Attachments.end());
 	for (auto const& path : paths) {
-		auto ext = agi::util::strings::to_lower_copy(agi::fs::PathToString(path.extension()));
-		auto group = ext == ".ttf" || ext == ".ttc" || ext == ".pfb" ? AssEntryGroup::FONT : AssEntryGroup::GRAPHIC;
 		try {
 			next.emplace_back(path, group);
 		}

@@ -150,12 +150,12 @@ TEST_F(ass_attachment, stages_all_inputs_and_records_one_undoable_change) {
 	for (size_t i = 0; i < paths.size(); ++i) {
 		auto bad = paths;
 		bad[i] = root / "missing.ttf";
-		EXPECT_THROW(file.InsertAttachments(bad, "add"), agi::Exception);
+		EXPECT_THROW(file.InsertAttachments(bad, "add", AssEntryGroup::FONT), agi::Exception);
 		EXPECT_TRUE(file.Attachments.empty());
 		EXPECT_EQ(0, commits);
 		EXPECT_EQ(1u, history.UndoDepth());
 	}
-	file.InsertAttachments(paths, "add");
+	file.InsertAttachments(paths, "add", AssEntryGroup::FONT);
 	ASSERT_EQ(3u, file.Attachments.size());
 	EXPECT_EQ(1, commits);
 	EXPECT_EQ(2u, history.UndoDepth());
@@ -178,7 +178,7 @@ TEST_F(ass_attachment, removes_selected_rows_stably_and_ignores_empty_edits) {
 	AssFile file;
 	int commits = 0;
 	auto listener = file.AddCommitListener([&](int, AssDialogue const *) { ++commits; });
-	file.InsertAttachments({}, "add");
+	file.InsertAttachments({}, "add", AssEntryGroup::FONT);
 	file.RemoveAttachments({}, "remove");
 	EXPECT_EQ(0, commits);
 	for (auto name : {"a", "b", "c", "d", "e"}) file.Attachments.emplace_back(std::string("filename: ") + name, AssEntryGroup::GRAPHIC);
@@ -199,10 +199,10 @@ TEST_F(ass_attachment, rolls_back_failed_history_capture_but_keeps_published_edi
 	auto undo = file.AddUndoManager([&](AssFileCommit) {
 		if (fail) throw std::bad_alloc();
 	});
-	EXPECT_THROW(file.InsertAttachments(paths, "add"), std::bad_alloc);
+	EXPECT_THROW(file.InsertAttachments(paths, "add", AssEntryGroup::FONT), std::bad_alloc);
 	EXPECT_TRUE(file.Attachments.empty());
 	fail = false;
-	file.InsertAttachments(paths, "add");
+	file.InsertAttachments(paths, "add", AssEntryGroup::FONT);
 	fail = true;
 	EXPECT_THROW(file.RemoveAttachments({0}, "remove"), std::bad_alloc);
 	ASSERT_EQ(1u, file.Attachments.size());
@@ -220,8 +220,40 @@ TEST_F(ass_attachment, retains_document_if_save_fails_after_recording_history) {
 		if (commit.type == AssFile::COMMIT_ATTACHMENT) throw std::runtime_error("save");
 	});
 	file.Commit("", AssFile::COMMIT_NEW);
-	EXPECT_THROW(file.InsertAttachments({Write("test.ttf", "data")}, "add"), std::runtime_error);
+	EXPECT_THROW(file.InsertAttachments({Write("test.ttf", "data")}, "add", AssEntryGroup::FONT), std::runtime_error);
 	ASSERT_EQ(1u, file.Attachments.size());
 	ASSERT_TRUE(history.Undo(file, [](auto const&) {}));
 	EXPECT_TRUE(file.Attachments.empty());
+}
+
+TEST_F(ass_attachment, imports_opentype_with_fonts_and_keeps_the_original_name) {
+	AssFile file;
+	auto path = Write("Mixed_Name.OTF", "otf payload");
+	file.InsertAttachments({path}, "add", AssEntryGroup::FONT);
+	ASSERT_EQ(1u, file.Attachments.size());
+	EXPECT_EQ(AssEntryGroup::FONT, file.Attachments.front().Group());
+	EXPECT_EQ("Mixed_Name.OTF", file.Attachments.front().GetFileName());
+	EXPECT_TRUE(file.Attachments.front().GetEntryData().starts_with("fontname: Mixed_Name.OTF\r\n"));
+}
+
+TEST_F(ass_attachment, respects_explicit_group_and_preserves_parsed_headers) {
+	for (auto group : {AssEntryGroup::FONT, AssEntryGroup::GRAPHIC}) {
+		AssFile file;
+		std::vector<agi::fs::path> paths;
+		for (auto name : {"Mixed_Name.OTF", "a.TTF", "b.TtC", "c.PFB", "d.bmp", "unknown"}) paths.push_back(Write(name, "bytes"));
+		file.InsertAttachments(paths, "add", group);
+		auto path = root / "round.ass";
+		WriteAssFileForCore(&file, path, {}, "UTF-8", {});
+		auto loaded = ReadAssFileForCore(path, "UTF-8");
+		ASSERT_EQ(paths.size(), loaded.Attachments.size());
+		for (size_t i = 0; i < paths.size(); ++i) {
+			auto const& item = loaded.Attachments[i];
+			EXPECT_EQ(group, item.Group());
+			EXPECT_EQ(agi::fs::PathToString(paths[i].filename()), item.GetFileName());
+			EXPECT_EQ(file.Attachments[i].GetFileName(true), item.GetFileName(true));
+		}
+	}
+	auto parsed = ReadAssFileForCore(Write("legacy.ass", "[Graphics]\nfilename: Existing.OTF\n!!!!"), "UTF-8");
+	ASSERT_EQ(1u, parsed.Attachments.size());
+	EXPECT_EQ(AssEntryGroup::GRAPHIC, parsed.Attachments[0].Group());
 }
