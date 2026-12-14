@@ -52,11 +52,7 @@ void TranStationSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path cons
 
 	// Convert to TranStation
 	AssFile copy(*src);
-	StripComments(copy);
-	RecombineOverlaps(copy);
-	MergeIdentical(copy);
-	StripTags(copy);
-	ConvertNewlines(copy, "\r\n");
+	PreparePlainText(copy, "\r\n");
 
 	agi::SmpteFormatter ft(fps);
 	TextFileWriter file(filename, ResolveWriteEncoding(encoding));

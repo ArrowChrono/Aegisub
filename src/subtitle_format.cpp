@@ -110,9 +110,13 @@ std::string SubtitleFormat::ResolveWriteEncoding(std::string encoding) {
 	return encoding;
 }
 
-void SubtitleFormat::StripTags(AssFile &file) {
+void SubtitleFormat::PreparePlainText(AssFile& file, std::string const& newline) {
+	StripComments(file);
+	RecombineOverlaps(file);
+	MergeIdentical(file);
 	for (auto& current : file.Events)
 		current.StripTags();
+	ConvertNewlines(file, newline);
 }
 
 void SubtitleFormat::ConvertNewlines(AssFile &file, std::string const& newline, bool mergeLineBreaks) {

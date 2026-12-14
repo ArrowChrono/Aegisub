@@ -130,11 +130,7 @@ void MicroDVDSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& 
 	agi::vfr::Framerate fps = AskForFPS(true, false, vfps, choice_sink);
 
 	AssFile copy(*src);
-	StripComments(copy);
-	RecombineOverlaps(copy);
-	MergeIdentical(copy);
-	StripTags(copy);
-	ConvertNewlines(copy, "|");
+	PreparePlainText(copy, "|");
 
 	TextFileWriter file(filename, ResolveWriteEncoding(encoding));
 

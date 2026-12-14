@@ -52,8 +52,8 @@ class SubtitleFormat {
 	virtual std::vector<std::string> GetWriteWildcards() const { return {}; }
 
 public:
-	/// Strip override tags
-	static void StripTags(AssFile &file);
+	/// Prepare a disposable document for formats with plain-text cues.
+	static void PreparePlainText(AssFile& file, std::string const& newline);
 	/// Convert newlines to the specified character(s)
 	/// @param lineEnd newline character(s)
 	/// @param mergeLineBreaks Should multiple consecutive line breaks be merged into one?

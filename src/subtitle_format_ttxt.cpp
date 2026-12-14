@@ -263,11 +263,7 @@ void TTXTSubtitleFormat::WriteLine(pugi::xml_node root, const AssDialogue *prev,
 }
 
 void TTXTSubtitleFormat::ConvertToTTXT(AssFile &file) const {
-	StripComments(file);
-	RecombineOverlaps(file);
-	MergeIdentical(file);
-	StripTags(file);
-	ConvertNewlines(file, "\r\n");
+	PreparePlainText(file, "\r\n");
 
 	// Find last line
 	agi::Time lastTime;
