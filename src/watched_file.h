@@ -36,7 +36,6 @@ public:
 	virtual void Reset() = 0;
 };
 
-std::unique_ptr<FileSystemWatcherBackend> CreateDefaultFileSystemWatcherBackend();
 std::unique_ptr<FileSystemWatcherBackend> CreateNullFileSystemWatcherBackend();
 std::unique_ptr<FileSystemWatcherBackend> CreateWxFileSystemWatcherBackend();
 
@@ -55,7 +54,7 @@ class WatchedFile final : private FileSystemWatcherListener {
 	void OnFileSystemWatchError(std::string const& message) override;
 
 public:
-	explicit WatchedFile(std::unique_ptr<FileSystemWatcherBackend> backend = CreateDefaultFileSystemWatcherBackend());
+	explicit WatchedFile(std::unique_ptr<FileSystemWatcherBackend> backend);
 	~WatchedFile();
 
 	bool SetTargetPath(agi::fs::path const& path);

@@ -4,6 +4,7 @@
 
 - `FileSystemWatcherBackend`、事件契约及 `WatchedFile` 的目标过滤／去抖核心保持与 wx 无关。平台 I/O 和 GUI 投递放在公共 core 之外。
 - `src/watched_file_win.cpp` 当前是 Windows **GUI 宿主后端**，不是完全不依赖 wx 的 Win32 库。它使用原生目录 I/O，但仍依赖 `wxEvtHandler`、`wxThreadEvent` 和 wx 应用的待处理事件管理，将通知投递到 GUI 线程。“使用原生 I/O”不等于“完全 wx 解耦”。
+- `WatchedFile` 由调用方显式注入后端，方便无 wx 的核心测试使用可控后端。保留 `CreateNullFileSystemWatcherBackend()`，供非 Windows 且缺少 wxFSWatcher 的构建回退。
 - 现有 `CreateWxFileSystemWatcherBackend()` 工厂在 Windows 分派到该后端，非 Windows 保留 wx 实现。修改会影响现有主／副字幕监听及字体清单，不只影响新增窗体；不能把公共单元测试通过等同于所有调用者的 native E2E 已验证。
 
 ## 所有权与事件契约

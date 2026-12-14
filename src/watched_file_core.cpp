@@ -65,10 +65,6 @@ std::unique_ptr<FileSystemWatcherBackend> CreateNullFileSystemWatcherBackend() {
 	return std::make_unique<NullFileSystemWatcherBackend>();
 }
 
-std::unique_ptr<FileSystemWatcherBackend> CreateDefaultFileSystemWatcherBackend() {
-	return CreateNullFileSystemWatcherBackend();
-}
-
 WatchedFile::WatchedFile(std::unique_ptr<FileSystemWatcherBackend> backend)
 : backend(std::move(backend))
 , debounce_timer(ResolveUiTimerHost()->CreateTimer([this] {
