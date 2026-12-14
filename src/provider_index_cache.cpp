@@ -1,14 +1,13 @@
 #include "provider_index_cache.h"
 
-#include "cache_cleanup.h"
 #include "options.h"
 
 #include <libaegisub/crc32.h>
 #include <libaegisub/fs.h>
+#include <libaegisub/log.h>
 #include <libaegisub/path.h>
 
 #include <filesystem>
-#include <functional>
 #include <utility>
 
 namespace aegisub::provider_index_cache {
@@ -46,42 +45,41 @@ agi::fs::path DecodeCachePath(std::string const& path) {
 
 }
 
-agi::fs::path BuildFilename(agi::fs::path const& media_filename,
-                            std::string const& cache_directory_token,
-                            std::string const& extension,
+agi::fs::path BuildFilename(agi::fs::path const& media_filename, Description const& cache,
                             std::vector<std::string> const& parts) {
-	auto filename = cache_directory_token
-		+ std::to_string(agi::util::crc32(agi::fs::PathToString(media_filename)))
+	auto filename = std::to_string(agi::util::crc32(agi::fs::PathToString(media_filename)))
 		+ "_" + std::to_string(agi::fs::Size(media_filename))
 		+ "_" + std::to_string(agi::fs::ModifiedTime(media_filename));
 	for (auto const& part : parts)
 		filename += "_" + part;
-	filename += extension;
-
-	auto result = DecodeCachePath(filename);
-	agi::fs::CreateDirectory(result.parent_path());
-	return result;
+	return CacheDirectory(cache) / agi::fs::PathFromString(filename + cache.suffix);
 }
 
-agi::fs::path CacheDirectory(std::string const& cache_directory_token) {
-	auto directory = DecodeCachePath(cache_directory_token);
+agi::fs::path CacheDirectory(Description const& cache) {
+	auto directory = DecodeCachePath(cache.directory);
 	agi::fs::CreateDirectory(directory);
 	return directory;
 }
 
-void Clean(std::string const& cache_directory_token,
-           std::string const& file_pattern,
-           char const *size_option,
-           char const *files_option,
-           std::function<void()> after_clean,
-           std::string const& companion_extension) {
-	auto directory = CacheDirectory(cache_directory_token);
-	::CleanCache(directory,
-		file_pattern,
-		config::GetIntOptionOrDefault(size_option, kDefaultCacheSizeMb),
-		config::GetIntOptionOrDefault(files_option, kDefaultCacheFiles),
-		0,
-		std::move(after_clean), companion_extension);
+void Clean(Description const& cache, CacheCompletion complete) {
+	auto const mib = config::GetIntOptionOrDefault(cache.size_option, kDefaultCacheSizeMb);
+	auto const files = config::GetIntOptionOrDefault(cache.files_option, kDefaultCacheFiles);
+	CleanCache({.directory = DecodeCachePath(cache.directory), .suffix = cache.suffix,
+		.max_bytes = static_cast<uint64_t>(mib) << 20, .max_files = static_cast<uint64_t>(files),
+		.companion_suffix = cache.companion_suffix}, std::move(complete));
+}
+
+void TouchAndClean(Description const& cache, agi::fs::path const& index) {
+	try {
+		agi::fs::Touch(index);
+		Clean(cache);
+	}
+	catch (agi::Exception const& e) {
+		LOG_W("provider/cache") << "Index maintenance failed: " << e.GetMessage();
+	}
+	catch (std::exception const& e) {
+		LOG_W("provider/cache") << "Index maintenance failed: " << e.what();
+	}
 }
 
 }

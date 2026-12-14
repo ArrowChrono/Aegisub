@@ -19,6 +19,7 @@
 #ifdef WITH_FFMS2
 #include "../../src/audio_provider_factory.h"
 #include "../../src/ffmpegsource_common.h"
+#include "../../src/include/aegisub/video_provider.h"
 #include "../../src/options.h"
 #include "../../src/ui_services.h"
 #endif
@@ -62,6 +63,10 @@ bool WaitUntil(Predicate&& predicate, std::chrono::milliseconds timeout = std::c
 }
 
 #ifdef WITH_FFMS2
+// The async video tests supply a stub VideoProviderFactory in this executable.
+std::unique_ptr<VideoProvider> CreateFFmpegSourceVideoProvider(agi::fs::path const&, std::string const&,
+	agi::BackgroundRunner *, std::shared_ptr<agi::SingleChoiceInteractionSink>);
+
 TEST(lagi_audio, ffms_audio_alone_enforces_index_budget) {
 	if (!ffms::IsAvailable()) {
 		GTEST_SKIP() << ffms::GetLoadError();
@@ -92,7 +97,16 @@ TEST(lagi_audio, ffms_audio_alone_enforces_index_budget) {
 	ASSERT_TRUE(WaitUntil([&] { return !std::filesystem::exists(old); }));
 	auto const indexes = agi::fs::DirectoryIterator(cache, "*.ffindex");
 	ASSERT_NE(indexes, agi::fs::DirectoryIterator());
-	EXPECT_GT(agi::fs::Size(cache / agi::fs::PathFromString(*indexes)), 0U);
+	auto const audio_index = cache / agi::fs::PathFromString(*indexes);
+	ASSERT_GT(agi::fs::Size(audio_index), 0U);
+	std::filesystem::last_write_time(audio_index, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+	auto const movie = media.parent_path() / "aac-av-zero.mp4";
+	auto video = CreateFFmpegSourceVideoProvider(movie, "", runner.get(), nullptr);
+	ASSERT_EQ("FFmpegSource", video->GetDecoderName());
+	ASSERT_TRUE(WaitUntil([&] { return !std::filesystem::exists(audio_index); }));
+	auto const video_indexes = agi::fs::DirectoryIterator(cache, "*.ffindex");
+	ASSERT_NE(video_indexes, agi::fs::DirectoryIterator());
+	EXPECT_GT(agi::fs::Size(cache / agi::fs::PathFromString(*video_indexes)), 0U);
 }
 #endif
 

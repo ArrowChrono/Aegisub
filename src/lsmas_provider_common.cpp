@@ -35,6 +35,11 @@ std::string ErrorString::Message(std::string const& fallback) const {
 }
 
 namespace {
+aegisub::provider_index_cache::Description const index_cache{
+    .directory = "?local/lsmasnativecache/", .suffix = ".lwi",
+    .size_option = "Provider/LsmasNative/Cache/Size", .files_option = "Provider/LsmasNative/Cache/Files",
+    .companion_suffix = ".dovi"};
+
 int GetConfiguredLsmasNativeVideoThreads() {
     return config::GetIntOptionOrDefault("Provider/Video/LsmasNative/Decoding Threads", 0);
 }
@@ -267,14 +272,11 @@ int SelectTrack(agi::fs::path const& filename,
 }
 
 agi::fs::path GetIndexCacheFilename(agi::fs::path const& filename) {
-    return aegisub::provider_index_cache::BuildFilename(filename, "?local/lsmasnativecache/", ".lwi");
+    return aegisub::provider_index_cache::BuildFilename(filename, index_cache);
 }
 
-void CleanIndexCache() {
-    aegisub::provider_index_cache::Clean("?local/lsmasnativecache/",
-        "*.lwi",
-        "Provider/LsmasNative/Cache/Size",
-        "Provider/LsmasNative/Cache/Files", {}, ".dovi");
+void TouchAndCleanIndexCache(agi::fs::path const& index) {
+    aegisub::provider_index_cache::TouchAndClean(index_cache, index);
 }
 
 lsmas_video_open_options_t MakeVideoOpenOptions(int stream_index) {

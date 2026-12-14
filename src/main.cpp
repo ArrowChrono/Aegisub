@@ -349,7 +349,8 @@ bool AegisubApp::OnInit() {
 
 	StartupLog("Clean old autosave files");
 	auto const autosave_cleanup_started = std::chrono::steady_clock::now();
-	CleanCache(config::path->Decode(OPT_GET("Path/Auto/Save")->GetString()), "*.AUTOSAVE.ass", 100, 1000);
+	CleanCache({.directory = config::path->Decode(OPT_GET("Path/Auto/Save")->GetString()),
+		.suffix = ".AUTOSAVE.ass", .max_bytes = 100ULL << 20, .max_files = 1000});
 	perf_trace::ObserveWindowOpenPhase("main", "startup.post.autosave_cleanup.schedule", duration_ms(autosave_cleanup_started));
 
 	StartupLog("Initialization complete");

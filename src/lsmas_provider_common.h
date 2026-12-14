@@ -62,7 +62,7 @@ int SelectTrack(agi::fs::path const& filename,
 				int *type_ordinal = nullptr, int *type_count = nullptr);
 
 agi::fs::path GetIndexCacheFilename(agi::fs::path const& filename);
-void CleanIndexCache();
+void TouchAndCleanIndexCache(agi::fs::path const& index);
 
 lsmas_video_open_options_t MakeVideoOpenOptions(int stream_index);
 lsmas_audio_open_options_t MakeAudioOpenOptions(int stream_index, bool downmix);

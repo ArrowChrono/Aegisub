@@ -423,8 +423,7 @@ LsmasVideoProvider::LsmasVideoProvider(agi::fs::path const& filename, std::strin
             handle = nullptr;
         }
     });
-    agi::fs::Touch(cache_name);
-    lsmas_provider::CleanIndexCache();
+    lsmas_provider::TouchAndCleanIndexCache(cache_name);
 
     lsmas_audio_info_t audio_info = {};
     error.Reset();

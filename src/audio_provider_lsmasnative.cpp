@@ -119,8 +119,7 @@ LsmasAudioProvider::LsmasAudioProvider(agi::fs::path const& filename, agi::Backg
             handle = nullptr;
         }
     });
-    agi::fs::Touch(cache_name);
-    lsmas_provider::CleanIndexCache();
+    lsmas_provider::TouchAndCleanIndexCache(cache_name);
 
     lsmas_audio_info_t info = {};
     error.Reset();
