@@ -64,6 +64,8 @@ struct FramerateState {
 /// @brief Class for managing everything related to converting frames to times
 ///        or vice versa
 class Framerate {
+	struct Mapping;
+
 	/// Denominator of the FPS
 	///
 	/// For v1 VFR, the assumed FPS is used, for v2 the average FPS
@@ -124,6 +126,8 @@ public:
 	[[nodiscard]] FramerateState GetState() const;
 	static Framerate FromState(FramerateState state);
 
+	/// Both frame lookup methods require a loaded rate. Ordinary lookups in
+	/// either direction narrow only the final result to int.
 	/// @brief Get the frame visible at a given time
 	/// @param ms Time in milliseconds
 	/// @param type Time mode
@@ -141,15 +145,12 @@ public:
 	/// END give a time somewhere within the range that will result in the line
 	/// starting/ending on that frame
 	///
-	/// With v2 timecodes, frames outside the defined range are not an error
-	/// and are guaranteed to be monotonically increasing/decreasing values
-	/// which when passed to FrameAtTime will return the original frame; they
-	/// are not guaranteed to be sensible or useful for any other purpose
-	///
-	/// v1 timecodes and CFR do not have a defined range, and will give sensible
-	/// results for all frame numbers
+	/// Outside the table, the rate and final timestamp phase determine the
+	/// extrapolation. Both time lookups return zero for an unloaded rate.
 	int TimeAtFrame(int frame, Time type = EXACT) const;
 
+	/// Checked lookups throw std::overflow_error only if the final result
+	/// cannot be represented as an int. Intermediate results may be wider.
 	[[nodiscard]] int CheckedFrameAtTime(int64_t ms, Time type = EXACT) const;
 	[[nodiscard]] int CheckedTimeAtFrame(int64_t frame, Time type = EXACT) const;
 

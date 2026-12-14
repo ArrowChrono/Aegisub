@@ -436,7 +436,7 @@ struct video_frame_next_keyframe final : public validator_video_loaded {
 
 	void operator()(agi::Context *c) override {
 		auto core = c->GetCore();
-		auto const& kf = core.project->Keyframes();
+		auto const kf = core.project->Keyframes().Frames();
 		if (core.videoController->IsPlaying()) {
 			core.videoController->JumpToFrame(aegisub::video_navigation_ops::ComputeNextKeyframe(
 				kf,
@@ -513,10 +513,10 @@ struct video_frame_prev_keyframe final : public validator_video_loaded {
 		auto core = c->GetCore();
 		if (core.videoController->IsPlaying())
 			core.videoController->JumpToFrame(aegisub::video_navigation_ops::ComputePreviousKeyframe(
-				core.project->Keyframes(),
+				core.project->Keyframes().Frames(),
 				core.videoController->GetFrameN()));
 		else
-			core.videoController->NavigateToKeyframe(core.project->Keyframes(), -1);
+			core.videoController->NavigateToKeyframe(core.project->Keyframes().Frames(), -1);
 	}
 };
 

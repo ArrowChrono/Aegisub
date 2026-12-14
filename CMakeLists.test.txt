@@ -15,6 +15,10 @@ else()
     add_custom_target(test-automation)
 endif()
 
+add_executable(vfr-benchmark EXCLUDE_FROM_ALL tests/vfr_benchmark.cpp)
+target_compile_features(vfr-benchmark PRIVATE cxx_std_20)
+target_link_libraries(vfr-benchmark PRIVATE aegisub_core)
+
 add_executable(lua-workspace-source-e2e EXCLUDE_FROM_ALL
     tests/gui-automation/lua-workspace/source_roundtrip.cpp
 )

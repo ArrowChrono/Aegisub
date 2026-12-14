@@ -43,7 +43,6 @@ public:
 	int GetHeight() const override { return 2; }
 	double GetDAR() const override { return 1.0; }
 	agi::vfr::Framerate GetFPS() const override { return agi::vfr::Framerate(24.0); }
-	std::vector<int> GetKeyFrames() const override { return {}; }
 	std::string GetColorSpace() const override { return "BT.709"; }
 	std::string GetDecoderName() const override { return "HostCachingVideo"; }
 	bool WantsCaching() const override { return true; }

@@ -50,7 +50,9 @@
 #include <libaegisub/make_unique.h>
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 #include <wx/msgdlg.h>
 
 namespace {
@@ -139,18 +141,27 @@ struct time_shift final : public Command {
 	}
 };
 
+std::optional<std::pair<int, int>> snap_times(agi::Context *c, int first, int last) {
+	auto const& fps = c->GetCore().project->Timecodes();
+	try {
+		int const start = fps.CheckedTimeAtFrame(first, agi::vfr::START);
+		int const end = fps.CheckedTimeAtFrame(last, agi::vfr::END);
+		return std::pair{
+			ProjectAssTimeForStorage(start, AssStorageTimeBoundary::Start, &fps),
+			ProjectAssTimeForStorage(end, AssStorageTimeBoundary::End, &fps)};
+	}
+	catch (std::overflow_error const&) {
+		wxMessageBox(_("The timing adjustment would produce a time outside the supported range. No subtitles were changed."),
+					 _("Invalid timing"), wxOK | wxICON_ERROR, c->GetUI().parent);
+		return std::nullopt;
+	}
+}
+
 static void snap_subs_video(agi::Context *c, bool set_start) {
 	auto core = c->GetCore();
-	auto const& fps = core.project->Timecodes();
-	int start = ProjectAssTimeForStorage(
-		core.videoController->TimeAtFrame(core.videoController->GetFrameN(), agi::vfr::START),
-		AssStorageTimeBoundary::Start,
-		&fps);
-	int end = ProjectAssTimeForStorage(
-		core.videoController->TimeAtFrame(core.videoController->GetFrameN(), agi::vfr::END),
-		AssStorageTimeBoundary::End,
-		&fps);
-	if (!aegisub::subtitle_timing_ops::SnapSelectionToVideoRange(core.selectionController->GetSelectedSet(), start, end, set_start))
+	int const frame = core.videoController->GetFrameN();
+	auto const times = snap_times(c, frame, frame);
+	if (!times || !aegisub::subtitle_timing_ops::SnapSelectionToVideoRange(core.selectionController->GetSelectedSet(), times->first, times->second, set_start))
 		return;
 
 	core.ass->Commit(from_wx(_("timing")), AssFile::COMMIT_DIAG_TIME);
@@ -179,21 +190,13 @@ struct time_snap_scene final : public validate_video_loaded {
 		auto core = c->GetCore();
 		VideoController *con = core.videoController.get();
 		auto range = aegisub::subtitle_timing_ops::ComputeSceneSnapFrameRange(
-			core.project->Keyframes(),
+			core.project->Keyframes().Frames(),
 			con->GetFrameN(),
 			core.project->VideoProvider()->GetFrameCount());
 		if (!range) return;
 
-		auto const& fps = core.project->Timecodes();
-		int start_ms = ProjectAssTimeForStorage(
-			con->TimeAtFrame(range->start_frame, agi::vfr::START),
-			AssStorageTimeBoundary::Start,
-			&fps);
-		int end_ms = ProjectAssTimeForStorage(
-			con->TimeAtFrame(range->one_past_end_frame - 1, agi::vfr::END),
-			AssStorageTimeBoundary::End,
-			&fps);
-		if (!aegisub::subtitle_timing_ops::ApplyTimeRangeToSelection(core.selectionController->GetSelectedSet(), start_ms, end_ms))
+		auto const times = snap_times(c, range->start_frame, range->one_past_end_frame - 1);
+		if (!times || !aegisub::subtitle_timing_ops::ApplyTimeRangeToSelection(core.selectionController->GetSelectedSet(), times->first, times->second))
 			return;
 
 		core.ass->Commit(from_wx(_("snap to scene")), AssFile::COMMIT_DIAG_TIME);

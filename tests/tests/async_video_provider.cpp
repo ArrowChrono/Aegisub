@@ -149,7 +149,6 @@ public:
 	int GetHeight() const override { return frame_height; }
 	double GetDAR() const override { return 1.0; }
 	agi::vfr::Framerate GetFPS() const override { return agi::vfr::Framerate(24.0); }
-	std::vector<int> GetKeyFrames() const override { return {}; }
 	[[nodiscard]] std::optional<scenechange::KeyframeRequest> PrepareSceneChangeKeyframes() const override {
 		if (prepare_scenechange_keyframes)
 			return prepare_scenechange_keyframes();

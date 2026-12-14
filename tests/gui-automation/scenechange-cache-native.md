@@ -191,9 +191,13 @@ or progress dialog. The enabled main-window check uses a bounded stable interval
 so a brief file-dialog-to-indexing transition cannot dispatch a command into a
 disabled frame.
 
-Each ownership assertion exports the **entire current in-memory vector** through
-Save Keyframes and saves the current project through native ASS Save As. The
-saved `Keyframes File` reference is resolved relative to that saved ASS and
+For nonempty lists the driver exports the **entire current in-memory vector**
+through Save Keyframes. A lock or a directory occupying the cache path must
+preserve the published list and binding. A local Lua macro records the list for
+empty cache and manual files, an external file with out-of-video frames after
+Close Video, and Close Keyframes without a provider. Each check also saves the
+project through native ASS Save As. The saved `Keyframes File` reference
+is resolved relative to that saved ASS and
 compared with the expected owner, including an absent/empty reference for the
 provider default. Disk cache existence alone is not the ownership oracle.
 
@@ -216,6 +220,11 @@ provider default. Disk cache existence alone is not the ownership oracle.
   cache and preserve the other backend cache and manifest entry. Retain the actual
   manifest without requiring the deliberately removed entry to survive legitimate
   asynchronous pruning; restore the moved test-owned file afterward.
+
+With the large external indices still loaded, the profile opens slow v1 timecodes
+and snaps to a scene whose end exceeds the signed millisecond range. It checks
+that the range warning leaves the document clean and the saved ASS unchanged.
+Closing the video then exercises the retained timecodes and keyframe binding.
 
 Independent ownership failures are recorded before the final combined verdict,
 so a manual-file failure does not hide the linked-file or default/cache-owned

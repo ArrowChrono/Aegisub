@@ -27,9 +27,11 @@
 #include "project.h"
 #include "video_controller.h"
 
+#include <libaegisub/log.h>
 #include <libaegisub/make_unique.h>
 
 #include <algorithm>
+#include <stdexcept>
 
 class AudioMarkerKeyframe final : public AudioMarker {
 	Pen *style;
@@ -57,7 +59,7 @@ AudioMarkerProviderKeyframes::AudioMarkerProviderKeyframes(agi::Context *c, cons
 AudioMarkerProviderKeyframes::~AudioMarkerProviderKeyframes() { }
 
 void AudioMarkerProviderKeyframes::Update() {
-	auto const& keyframes = p->Keyframes();
+	auto const keyframes = p->Keyframes().Frames();
 	auto const& timecodes = p->Timecodes();
 
 	if (keyframes.empty() || !timecodes.IsLoaded() || !enabled_opt->GetBool()) {
@@ -68,10 +70,25 @@ void AudioMarkerProviderKeyframes::Update() {
 		return;
 	}
 
-	markers.clear();
-	markers.reserve(keyframes.size());
-	for (int frame : keyframes)
-		markers.emplace_back(style.get(), timecodes.TimeAtFrame(frame, agi::vfr::START));
+	std::vector<AudioMarkerKeyframe> next;
+	next.reserve(keyframes.size());
+	for (int frame : keyframes) {
+		int start;
+		try {
+			start = timecodes.CheckedTimeAtFrame(frame, agi::vfr::START);
+		}
+		catch (std::overflow_error const&) {
+			// Only frame zero can underflow. A slow assumed rate may still
+			// have representable positive starts in the override table.
+			if (frame == 0) continue;
+			// Once a positive start overflows, all following starts do too.
+			LOG_W("audio/keyframes") << "Skipping out-of-range keyframes from frame " << frame;
+			break;
+		}
+		// The midpoint before frame zero precedes the audio timeline.
+		next.emplace_back(style.get(), std::max(0, start));
+	}
+	markers.swap(next);
 	AnnounceMarkerMoved();
 }
 

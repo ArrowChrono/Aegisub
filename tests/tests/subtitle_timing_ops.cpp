@@ -5,6 +5,7 @@
 #include "../../src/selection_controller.h"
 #include "../../src/subtitle_timing_ops.h"
 
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -166,10 +167,13 @@ TEST(subtitle_timing_ops, compute_scene_snap_frame_range_handles_boundaries_and_
 }
 
 TEST(subtitle_timing_ops, scene_stops_at_the_video_boundary) {
-	auto range = aegisub::subtitle_timing_ops::ComputeSceneSnapFrameRange({0, 20, 60}, 20, 40);
+	int const keys[] = {0, 20, std::numeric_limits<int>::max()};
+	auto range = aegisub::subtitle_timing_ops::ComputeSceneSnapFrameRange(keys, 20, 40);
 	ASSERT_TRUE(range);
 	EXPECT_EQ(20, range->start_frame);
 	EXPECT_EQ(40, range->one_past_end_frame);
+	EXPECT_FALSE(aegisub::subtitle_timing_ops::ComputeSceneSnapFrameRange({}, 20, 40));
+	EXPECT_FALSE(aegisub::subtitle_timing_ops::ComputeSceneSnapFrameRange(keys, 40, 40));
 }
 
 TEST(subtitle_timing_ops, unchanged_ranges_do_not_request_a_commit) {

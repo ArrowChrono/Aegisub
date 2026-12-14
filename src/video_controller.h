@@ -42,7 +42,7 @@
 #include <memory>
 #include <set>
 #include <string>
-#include <vector>
+#include <span>
 
 #include "ui_dispatch.h"
 
@@ -286,7 +286,7 @@ public:
 	void NavigateToFrame(int frame);
 	/// Navigate to the previous or next keyframe while paused, accumulating repeat
 	/// input against the newest queued target.
-	void NavigateToKeyframe(std::vector<int> const& keyframes, int direction);
+	void NavigateToKeyframe(std::span<int const> keyframes, int direction);
 
 	/// Starting playing the video
 	void Play();

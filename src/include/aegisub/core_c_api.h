@@ -945,7 +945,9 @@ AEGISUB_CORE_API aegisub_core_status AEGISUB_CORE_CALL aegisub_core_video_frame_
 	uint8_t *buffer,
 	size_t buffer_size,
 	aegisub_core_video_frame_info *info);
-/* Batch keyframe reads are preferred for timeline consumers. */
+/* Zero-based frame numbers from the provider snapshot taken at video open.
+ * The list may be empty and is independent of project keyframe overrides.
+ * Batch reads are preferred for timeline consumers. */
 AEGISUB_CORE_API size_t AEGISUB_CORE_CALL aegisub_core_video_keyframe_count(aegisub_core_video_session const *session);
 /* Single keyframe read. Prefer keyframes_get for ranges. */
 AEGISUB_CORE_API aegisub_core_status AEGISUB_CORE_CALL aegisub_core_video_keyframe_get_at(

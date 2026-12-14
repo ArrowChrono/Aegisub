@@ -111,7 +111,7 @@ struct keyframe_save final : public Command {
 	CMD_TYPE(COMMAND_VALIDATE)
 
 	bool Validate(const agi::Context *c) override {
-		return !c->GetCore().project->Keyframes().empty();
+		return !c->GetCore().project->Keyframes().Frames().empty();
 	}
 
 	void operator()(agi::Context *c) override {

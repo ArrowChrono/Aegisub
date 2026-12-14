@@ -1,12 +1,12 @@
 #pragma once
 
 #include <libaegisub/fs_fwd.h>
+#include <libaegisub/keyframe.h>
 #include <libaegisub/vfr.h>
 
 #include <functional>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace agi { class NotificationSink; }
 
@@ -14,7 +14,7 @@ namespace aegisub::video_session_ops {
 
 struct OpenedVideoMetadata {
 	agi::vfr::Framerate timecodes;
-	std::vector<int> keyframes;
+	agi::keyframe::List keyframes;
 	std::string warning;
 	std::optional<double> display_aspect_ratio_override;
 	bool has_audio = false;
@@ -22,7 +22,7 @@ struct OpenedVideoMetadata {
 
 struct OpenedVideoSummary {
 	agi::vfr::Framerate timecodes;
-	std::vector<int> keyframes;
+	agi::keyframe::List keyframes;
 	std::string warning;
 	std::optional<double> display_aspect_ratio_override;
 	bool has_audio = false;
@@ -32,9 +32,9 @@ struct OpenedVideoSummary {
 using HasSubtitlesProbe = std::function<bool(agi::fs::path const&)>;
 using MruRemoveAction = std::function<void(char const*, agi::fs::path const&)>;
 
-OpenedVideoSummary BuildOpenedVideoSummary(OpenedVideoMetadata const& metadata,
-                                           agi::fs::path const& path,
-                                           HasSubtitlesProbe const& has_subtitles_probe = {});
+OpenedVideoSummary BuildOpenedVideoSummary(OpenedVideoMetadata metadata,
+										   agi::fs::path const& path,
+										   HasSubtitlesProbe const& has_subtitles_probe = {});
 
 bool HandleUnreadableVideoOpenPath(agi::fs::path const& path,
                                    std::string const& access_error,

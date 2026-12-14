@@ -71,8 +71,9 @@ public:
 		auto core = GetCore(context);
 		snapshot.has_audio = core.project->AudioProvider() != nullptr;
 		snapshot.has_timecodes = core.project->Timecodes().IsLoaded();
-		snapshot.has_keyframes = !core.project->Keyframes().empty();
-		snapshot.keyframes = core.project->Keyframes();
+		auto const frames = core.project->Keyframes().Frames();
+		snapshot.keyframes.assign(frames.begin(), frames.end());
+		snapshot.has_keyframes = !snapshot.keyframes.empty();
 
 		if (auto video_info = TryGetVideoInfo()) {
 			snapshot.has_video = true;
@@ -135,7 +136,8 @@ public:
 	{
 		if (!context)
 			return {};
-		return GetCore(context).project->Keyframes();
+		auto const frames = GetCore(context).project->Keyframes().Frames();
+		return {frames.begin(), frames.end()};
 	}
 
 	std::optional<AutomationAudioSelection> TryGetAudioSelection() const override

@@ -126,6 +126,7 @@ std::chrono::milliseconds VideoSlider::GetSeekMinInterval(int target_frame) cons
 		return interval;
 
 	interval = seek_min_interval_backward;
+	auto const keyframes = c->GetCore().project->Keyframes().Frames();
 	if (keyframes.empty())
 		return interval;
 
@@ -229,13 +230,11 @@ void VideoSlider::OnSeekTimer(wxTimerEvent &) {
 void VideoSlider::VideoOpened(AsyncVideoProvider *provider) {
 	if (provider) {
 		max = provider->GetFrameCount() - 1;
-		keyframes = c->GetCore().project->Keyframes();
 		Refresh(false);
 	}
 }
 
-void VideoSlider::KeyframesChanged(std::vector<int> const& newKeyframes) {
-	keyframes = newKeyframes;
+void VideoSlider::KeyframesChanged() {
 	Refresh(false);
 }
 
@@ -285,7 +284,8 @@ void VideoSlider::OnMouse(wxMouseEvent &event) {
 			return;
 
 		// Shift click to snap to keyframe
-		if (event.ShiftDown() && keyframes.size()) {
+		auto const keyframes = c->GetCore().project->Keyframes().Frames();
+		if (event.ShiftDown() && !keyframes.empty()) {
 			int clickedFrame = GetValueAtX(x);
 			auto pos = lower_bound(keyframes.begin(), keyframes.end(), clickedFrame);
 			if (pos == keyframes.end())
@@ -400,7 +400,7 @@ void VideoSlider::OnPaint(wxPaintEvent &) {
 	int curX;
 	if (OPT_GET("Video/Slider/Show Keyframes")->GetBool()) {
 		dc.SetPen(wxPen(shad));
-		for (int frame : keyframes) {
+		for (int frame : c->GetCore().project->Keyframes().Frames()) {
 			curX = GetXAtValue(frame);
 			dc.DrawLine(curX, keyframe_top, curX, groove_margin);
 		}

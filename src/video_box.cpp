@@ -250,7 +250,7 @@ void VideoBox::UpdateTimeBoxes() {
 
 	// Set the text box for the current frame time
 	VideoPosition->SetValue(to_wx(agi::Time(time).GetAssFormatted(true)));
-	if (std::binary_search(core.project->Keyframes().begin(), core.project->Keyframes().end(), frame)) {
+	if (std::ranges::binary_search(core.project->Keyframes().Frames(), frame)) {
 		// Set the background color to indicate this is a keyframe
 		VideoPosition->SetBackgroundColour(to_wx(OPT_GET("Colour/Subtitle Grid/Background/Selection")->GetColor()));
 		VideoPosition->SetForegroundColour(to_wx(OPT_GET("Colour/Subtitle Grid/Selection")->GetColor()));

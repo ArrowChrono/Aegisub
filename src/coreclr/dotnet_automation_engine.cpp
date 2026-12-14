@@ -1603,7 +1603,7 @@ public:
 		state.has_active_event = core.selectionController->GetActiveLine() != nullptr;
 		state.has_video = core.project->VideoProvider() != nullptr;
 		state.has_audio = core.project->AudioProvider() != nullptr;
-		state.has_keyframes = !core.project->Keyframes().empty();
+		state.has_keyframes = !core.project->Keyframes().Frames().empty();
 		return MatchesDotNetMacroQueryState(query_state, state);
 	}
 

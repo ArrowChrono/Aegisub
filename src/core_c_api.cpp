@@ -461,7 +461,7 @@ aegisub_core_video_info ToCVideoInfo(aegisub::core_api::VideoInfoSnapshot const&
 		BorrowString(info.real_color_space),
 		BorrowString(info.warning),
 		BorrowString(info.native_format_description),
-		info.keyframes.size(),
+		info.keyframes.Frames().size(),
 	};
 }
 
@@ -931,7 +931,7 @@ aegisub_core_status AEGISUB_CORE_CALL aegisub_core_video_frame_bgra_get(
 size_t AEGISUB_CORE_CALL aegisub_core_video_keyframe_count(aegisub_core_video_session const *session) {
 	if (!session || !session->impl)
 		return 0;
-	return session->impl->Info().keyframes.size();
+	return session->impl->Info().keyframes.Frames().size();
 }
 
 aegisub_core_status AEGISUB_CORE_CALL aegisub_core_video_keyframe_get_at(
@@ -940,7 +940,7 @@ aegisub_core_status AEGISUB_CORE_CALL aegisub_core_video_keyframe_get_at(
 	int32_t *keyframe) {
 	if (!session || !session->impl || !keyframe)
 		return AEGISUB_CORE_STATUS_INVALID_ARGUMENT;
-	auto const& keyframes = session->impl->Info().keyframes;
+	auto const keyframes = session->impl->Info().keyframes.Frames();
 	if (index >= keyframes.size())
 		return AEGISUB_CORE_STATUS_INVALID_ARGUMENT;
 	*keyframe = static_cast<int32_t>(keyframes[index]);
@@ -959,7 +959,7 @@ aegisub_core_status AEGISUB_CORE_CALL aegisub_core_video_keyframes_get(
 	if (!session || !session->impl || (!keyframes && keyframe_count != 0))
 		return AEGISUB_CORE_STATUS_INVALID_ARGUMENT;
 
-	auto const& source = session->impl->Info().keyframes;
+	auto const source = session->impl->Info().keyframes.Frames();
 	if (first_keyframe > source.size())
 		return AEGISUB_CORE_STATUS_INVALID_ARGUMENT;
 

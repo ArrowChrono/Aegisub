@@ -4,6 +4,8 @@
 #include "provider_catalog.h"
 #include "provider_selection_diagnostics.h"
 
+#include <libaegisub/keyframe.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -97,7 +99,7 @@ struct VideoInfoSnapshot {
 	std::string real_color_space;
 	std::string warning;
 	std::string native_format_description;
-	std::vector<int> keyframes;
+	agi::keyframe::List keyframes;
 };
 
 struct VideoFrameSnapshot {

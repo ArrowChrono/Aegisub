@@ -6,9 +6,11 @@ complete result only after preparation succeeds.
 
 ## Ownership
 
-- The host selects eligible lines, rejects negative durations and supplies its
-  existing order, including the order of equal-start lines. The calculation
-  does not sort, filter or retain dialogue pointers.
+- The wx host filters document events by selection, comment status and style,
+  then stably sorts by the centisecond start key. Ties follow current document
+  order, including row moves. The host rejects negative durations and writes
+  results back through the same ordered pointers. The calculation consumes
+  that order and uses raw milliseconds for adjacency.
 - The host snapshots timecodes and sorted keyframes, including its existing
   video-final-frame policy. The calculation does not load media or repair
   reference data.

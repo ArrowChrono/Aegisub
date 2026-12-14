@@ -376,7 +376,7 @@ public:
 	SourceFrameGeometry GetFrameGeometry() const { return source_provider->GetFrameGeometry(); }
 	double GetDAR() const                 { return source_provider->GetDAR(); }
 	agi::vfr::Framerate GetFPS() const    { return source_provider->GetFPS(); }
-	std::vector<int> GetKeyFrames() const { return source_provider->GetKeyFrames(); }
+	[[nodiscard]] agi::keyframe::List GetKeyFrames() const { return source_provider->GetKeyFrames(); }
 	std::string GetColorSpace() const     { return source_provider->GetColorSpace(); }
 	std::string GetRealColorSpace() const { return source_provider->GetRealColorSpace(); }
 	SourceFrameColorMetadata GetColorMetadata() const { return source_provider->GetColorMetadata(); }

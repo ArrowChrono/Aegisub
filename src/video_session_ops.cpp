@@ -7,6 +7,7 @@
 #include <libaegisub/exception.h>
 #include <libaegisub/fs.h>
 
+#include <optional>
 #include <utility>
 
 namespace aegisub::video_session_ops {
@@ -14,15 +15,14 @@ namespace aegisub::video_session_ops {
 OpenedVideoSummary BuildOpenedVideoSummary(AsyncVideoProvider const& provider,
                                            agi::fs::path const& path,
                                            HasSubtitlesProbe const& has_subtitles_probe) {
-	OpenedVideoMetadata metadata;
-	metadata.timecodes = provider.GetFPS();
-	metadata.keyframes = provider.GetKeyFrames();
-	metadata.warning = provider.GetWarning();
-	metadata.has_audio = provider.HasAudio();
-	auto dar = provider.GetDAR();
-	if (dar > 0.0)
-		metadata.display_aspect_ratio_override = dar;
-	return BuildOpenedVideoSummary(metadata, path, has_subtitles_probe);
+	auto const dar = provider.GetDAR();
+	return BuildOpenedVideoSummary(OpenedVideoMetadata{
+									   .timecodes = provider.GetFPS(),
+									   .keyframes = provider.GetKeyFrames(),
+									   .warning = provider.GetWarning(),
+									   .display_aspect_ratio_override = dar > 0.0 ? std::optional{dar} : std::nullopt,
+									   .has_audio = provider.HasAudio()},
+								   path, has_subtitles_probe);
 }
 
 std::unique_ptr<AsyncVideoProvider> CreateVideoProviderWithErrorHandling(agi::fs::path const& path,

@@ -100,6 +100,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             Require(actual.SequenceEqual(expected), "Complete saved ASS equals the literal oracle for clamped leads, positive gap, negative overlap, tied starts, untouched comment and all non-time fields");
             isolation.VerifyWindow(main, app!); ScreenCapture.SaveWindowPng(main, Path.Combine(artifacts, "saved-result.png"));
             NormalExit();
+            VerifyDocumentOrder();
             File.WriteAllText(Path.Combine(artifacts, "result.json"), JsonSerializer.Serialize(new { passed = true, checks }, Json));
             return 0;
         }
@@ -111,6 +112,57 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             Console.Error.WriteLine(error); return 1;
         }
         finally { if (app is not null) { isolation.Stop(app); app.Dispose(); } }
+    }
+
+    void VerifyDocumentOrder()
+    {
+        phase = "document-order";
+        var header = File.ReadAllLines(fixture).TakeWhile(line => !IsEvent(line)).ToList();
+        header.InsertRange(header.IndexOf("[V4+ Styles]"), ["[Aegisub Project Garbage]", "Automation Scripts: ~order.lua"]);
+        string Row(string name, string start = "1.00", string end = "1.00", string style = "Default", string kind = "Dialogue") =>
+            $"{kind}: 0,0:00:0{start},0:00:0{end},{style},{name},0,0,0,,{name}";
+        string[] middle = [Row("comment", "3.00", "3.00", kind: "Comment"), Row("excluded", "4.00", "4.00", "Third"),
+            Row("unselected", "5.00", "5.00"), .. Enumerable.Range(0, 63).Select(i => Row("tie" + i))];
+        string[] before = [Row("next", "1.01", "1.01"), Row("point"), .. middle, Row("long", end: "2.00")];
+        string[] after = [Row("next", "1.00", "1.01"), Row("point", "0.90"), .. middle, Row("long", end: "2.00")];
+        File.WriteAllLines(fixture, [.. header, before[0], before[^1], .. middle, before[1]], new UTF8Encoding(true));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(fixture)!, "order.lua"), """
+            aegisub.register_macro("Arrange timing rows", "", function(subs)
+                local first = #subs - 68
+                local point, long, nextrow = subs[#subs], subs[first+1], subs[first]
+                point.start_time, point.end_time = 1004, 1004
+                nextrow.start_time, nextrow.end_time = 1005, 1005
+                subs[first], subs[first+1], subs[#subs] = nextrow, point, long
+                aegisub.set_undo_point("Arrange timing rows")
+                return {first, first+1, #subs}
+            end)
+            """);
+        Start();
+        int undo = ObservedWindowsCommand.FindMenuCommand(main, app!.Id, "Edit", "Nothing to undo");
+        int redo = ObservedWindowsCommand.FindMenuCommand(main, app.Id, "Edit", "Nothing to redo");
+        Command("Automation", "Arrange timing rows");
+        Wait(() => Text(main).StartsWith('*') && Native.IsWindowEnabled(main), "Macro moved the point before the long row and selected three non-contiguous rows");
+        void AssertRows(string name, string[] expected) => Require(SaveAs(name).Where(IsEvent).SequenceEqual(expected),
+            name + " preserves document order and matches every time by row identity");
+        AssertRows("moved", before);
+        foreach (string mode in new[] { "sparse", "all", "selected-all" })
+        {
+            phase = mode;
+            if (mode == "selected-all") Command("Subtitle", "Select All");
+            Open(); Check(leadIn, true); Check(leadOut, false); Check(adjacent, false); Check(selection, mode != "all");
+            Native.SetText(edits[0], "100");
+            var styles = Children(dialog).Single(h => PrivateDesktop.ClassName(h) == "ListBox");
+            Require(Send(styles, 0x186, 2) == 2, "Select Third in the native style checklist");
+            Send(styles, 0x100, 0x20); // VK_SPACE toggles the selected style.
+            CloseDialog("OK");
+            if (mode == "all") after[4] = Row("unselected", "4.90", "5.00");
+            AssertRows(mode, after);
+            ObservedWindowsCommand.PostMenuCommand(main, app.Id, undo);
+            AssertRows(mode + "-undo", before);
+        }
+        ObservedWindowsCommand.PostMenuCommand(main, app.Id, redo);
+        AssertRows("selected-all-redo", after);
+        NormalExit();
     }
 
     void Require(bool condition, string description)

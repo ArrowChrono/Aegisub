@@ -43,7 +43,6 @@ class AsyncVideoProvider;
 /// @brief Slider for displaying and adjusting the video position
 class VideoSlider: public wxWindow {
 	agi::Context *c; ///< Associated project context
-	std::vector<int> keyframes; ///< Currently loaded keyframes
 	std::vector<agi::signal::Connection> connections;
 
 	bool is_dragging = false;
@@ -74,7 +73,7 @@ class VideoSlider: public wxWindow {
 	/// Video open event handler
 	void VideoOpened(AsyncVideoProvider *new_provider);
 	/// Keyframe open even handler
-	void KeyframesChanged(std::vector<int> const& newKeyframes);
+	void KeyframesChanged();
 	void UpdateScale();
 
 	void ScheduleSeek(int target_frame, bool force);

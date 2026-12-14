@@ -40,6 +40,7 @@
 
 #include <libaegisub/exception.h>
 #include <libaegisub/fs_fwd.h>
+#include <libaegisub/keyframe.h>
 #include <libaegisub/vfr.h>
 
 #include <memory>
@@ -92,7 +93,9 @@ public:
 	virtual int GetHeight() const=0;				///< Returns the video height in pixels
 	virtual double GetDAR() const=0;				///< Returns the video display aspect ratio
 	virtual agi::vfr::Framerate GetFPS() const=0;	///< Get frame rate
-	virtual std::vector<int> GetKeyFrames() const=0;///< Returns list of keyframes
+	/// Independent snapshot of the provider defaults, immutable after opening.
+	/// Empty when the provider supplies no keyframes.
+	[[nodiscard]] virtual agi::keyframe::List GetKeyFrames() const { return {}; }
 
 	/// Get the source colorspace of the video before it was converted to RGB
 	/// @return A string describing the source colorspace or "None" if it is

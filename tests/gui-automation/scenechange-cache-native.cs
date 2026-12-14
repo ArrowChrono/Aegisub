@@ -205,6 +205,19 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     {
         var root = Path.Combine(artifacts, "host"); var profile = Path.Combine(root, "profile");
         Directory.CreateDirectory(Path.Combine(profile, "user"));
+        if (args[3] == "ownership")
+        {
+            File.WriteAllText(Path.Combine(artifacts, "inspect-keys.lua"), """
+                local serial = 0
+                aegisub.register_macro("Inspect project keyframes", "", function(subs, selected)
+                    local line = subs[selected[1]]
+                    serial = serial + 1
+                    line.text = serial .. ",keys=" .. table.concat(aegisub.keyframes(), ",")
+                    subs[selected[1]] = line
+                    aegisub.set_undo_point("Inspect project keyframes")
+                end)
+                """);
+        }
         File.WriteAllText(Path.Combine(profile, "user", "config.json"), """
             {"Subtitle":{"Use STC":false},"Video":{"Provider":"LsmasNative","Open Audio":false},"Provider":{"SceneChange":{"Backend":"wwxd"}},"App":{"First Start":false,"Language":"en_US","Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":0,"Save":false,"Save on Every Change":false}}}
             """.Replace("\"Load Linked Files\":0", "\"Load Linked Files\":" + (args[3] == "ownership" ? 1 : 0)));
@@ -360,6 +373,40 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     {
         Command("Open Keyframes..."); FileDialog("Open keyframes file", path);
     }
+    void CheckLuaSnapshot(string label, int[] expected, string binding)
+    {
+        Menu("Automation", "Inspect project keyframes");
+        Wait(() => Text(main).StartsWith('*') && Native.IsWindowEnabled(main), "Lua wrote the current keyframe snapshot");
+        var lines = File.ReadAllLines(SaveAss(label));
+        Require(lines.Any(line => line.StartsWith("Dialogue:") && line.EndsWith(",keys=" + string.Join(',', expected))),
+            label + " exposes the project frame list to Lua");
+        var path = lines.SingleOrDefault(line => line.StartsWith("Keyframes File: "))?[16..] ?? "";
+        Require((path.Length == 0 ? "" : Path.GetFullPath(path, artifacts)).Equals(binding, StringComparison.OrdinalIgnoreCase),
+            label + " saves the expected ASS binding independently of list length");
+    }
+    void RejectOverflowingScene()
+    {
+        // The external list extends past the test video. The scene
+        // starts at zero, but its final midpoint exceeds the signed ms range.
+        var timecodes = Path.Combine(artifacts, "slow-timecodes.txt");
+        File.WriteAllText(timecodes, "# timecode format v1\nAssume 0.0005\n", new UTF8Encoding(false));
+        Command("Open Timecodes File..."); FileDialog("Open Timecodes File", timecodes);
+        var before = File.ReadAllLines(SaveAss("before-scene-snap"));
+        Require(before.Any(line => line.StartsWith("Timecodes File: ") && line.EndsWith("slow-timecodes.txt")),
+            "The slow timecodes are bound before snapping");
+        Menu("Timing", "Snap to Scene");
+        nint warning = 0;
+        Wait(() => (warning = Window("Invalid timing")) != 0 || Text(main).StartsWith('*'), "Scene snap completed");
+        Require(warning != 0, "An unrepresentable scene end is rejected before committing");
+        var elements = Elements(warning);
+        Require(elements.Any(e => e.Current.Name.Contains("outside the supported range")), "The warning explains the range failure");
+        Require(elements.Any(e => e.Current.AutomationId == "CommandButton_2"), "Observed the wxMSW only-OK button");
+        isolation.VerifyWindow(warning, app!);
+        Native.Send(warning, 0x466, 2); // TDM_CLICK_BUTTON, wxMSW only-OK uses IDCANCEL.
+        Wait(() => !Windows().Contains(warning) && Native.IsWindowEnabled(main), "Range warning dismissed");
+        Require(!Text(main).StartsWith('*'), "Rejected snap keeps the document clean");
+        Require(File.ReadAllLines(SaveAss("after-scene-snap")).SequenceEqual(before), "Rejected snap preserves the entire ASS");
+    }
     void Ownership()
     {
         var wwxd = cache;
@@ -382,7 +429,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
 
         var linked = Path.Combine(artifacts, "linked.kf.txt"); WriteKeyframes(linked, linkedFrames);
         var fixture = Path.Combine(artifacts, "linked-fixture.ass");
-        var lines = File.ReadAllLines(Path.Combine(artifacts, "manual-before.ass"));
+        var lines = File.ReadAllLines(Path.Combine(artifacts, "manual-before.ass")).ToList();
+        lines.Insert(lines.IndexOf("[Aegisub Project Garbage]") + 1, "Automation Scripts: ~inspect-keys.lua");
         File.WriteAllLines(fixture, lines.Select(line => line.StartsWith("Keyframes File: ", StringComparison.Ordinal) ? "Keyframes File: linked.kf.txt" : line), new UTF8Encoding(true));
         Menu("File", "Open Subtitles..."); FileDialog("Open subtitles file", fixture);
         Require(OwnershipState("linked-before", linkedFrames, linked), "Real ASS Open automatically loads its associated external keyframes");
@@ -414,6 +462,42 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         }
         finally { File.Move(removed, scxvid); }
         Require(manualPreserved && linkedPreserved && defaultRefreshed && sceneChanged && missDefault && unchanged && missPreserved, "Backend changes respect manual, linked, provider-default, and SceneChange keyframe ownership");
+
+        SwitchBackend("wwxd", "before-read-failure");
+        using (var locked = File.Open(scxvid, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            SwitchBackend("scxvid", "locked-scxvid");
+            Require(OwnershipState("read-failure", wwxdFrames, wwxd), "A transient cache read failure keeps the published list and binding");
+        }
+        Require(File.ReadAllBytes(scxvid).SequenceEqual(scxvidBytes), "A read failure does not discard the cache");
+        SwitchBackend("wwxd", "before-non-file");
+        File.Move(scxvid, removed);
+        try
+        {
+            Directory.CreateDirectory(scxvid);
+            SwitchBackend("scxvid", "non-file-scxvid");
+            Require(OwnershipState("non-file", wwxdFrames, wwxd), "A cache path that is not a file is not a cache miss");
+        }
+        finally
+        {
+            if (Directory.Exists(scxvid)) Directory.Delete(scxvid);
+            File.Move(removed, scxvid);
+        }
+        WriteKeyframes(wwxd, []);
+        SwitchBackend("wwxd", "empty-wwxd");
+        CheckLuaSnapshot("empty-cache", [], wwxd);
+        Command("Close Keyframes");
+        Require(OwnershipState("after-empty-cache", defaults, ""), "Closing an empty cache restores provider defaults");
+        var empty = Path.Combine(artifacts, "empty.kf.txt"); WriteKeyframes(empty, []); OpenKeyframes(empty);
+        SwitchBackend("scxvid", "empty-manual");
+        CheckLuaSnapshot("empty-file", [], empty);
+        int[] external = [0, 53687091, int.MaxValue];
+        WriteKeyframes(manual, external); OpenKeyframes(manual);
+        RejectOverflowingScene();
+        Command("Close Video");
+        CheckLuaSnapshot("closed-video", external, manual);
+        Command("Close Keyframes");
+        CheckLuaSnapshot("closed-both", [], "");
     }
     void StageSentinel()
     {
@@ -540,7 +624,7 @@ static class Native
     public static nint[] Children(nint parent) { List<nint> found = []; Callback callback = (h, _) => { found.Add(h); return true; }; EnumChildWindows(parent, callback, 0); GC.KeepAlive(callback); return found.ToArray(); }
     public static void PostKey(nint window, int key) { if (!PostMessage(window, 0x100, key, 1) || !PostMessage(window, 0x101, key, unchecked((int)0xC0000001))) throw new InvalidOperationException("Native local key failed"); }
     public static void ClickAt(nint window, int x, int y) { var point = (nint)(x | y << 16); if (!PostMessage(window, 0x201, 1, point) || !PostMessage(window, 0x202, 0, point)) throw new InvalidOperationException("Native local mouse click failed"); }
-    public static long Send(nint window, uint message) { if (SendMessage(window, message, 0, 0, 0x22, 1000, out var result) == 0) throw new TimeoutException("Native progress message"); return result.ToInt64(); }
+    public static long Send(nint window, uint message, nint argument = 0) { if (SendMessage(window, message, argument, 0, 0x22, 1000, out var result) == 0) throw new TimeoutException("Native window message"); return result.ToInt64(); }
     public static void Post(nint window, uint message) { if (!PostMessage(window, message, 0, 0)) throw new InvalidOperationException("Native button click failed"); }
     public static void SetText(nint window, string value) { if (SendText(window, 0xC, 0, value, 0x22, 1000, out _) == 0) throw new TimeoutException("Native file name entry"); }
 }

@@ -289,7 +289,7 @@ class LsmasVideoProvider final : public VideoProvider {
     int native_pix_fmt = -1;
     std::string native_format_name;
     std::string cache_filename_utf8;
-    std::vector<int> keyframes;
+	agi::keyframe::List keyframes;
     agi::vfr::Framerate timecodes;
     bool has_audio = false;
     SourceFrameOutputMode output_mode = SourceFrameOutputMode::Bgra8;
@@ -310,7 +310,7 @@ public:
     int GetHeight() const override { return GetSourceFrameDisplayOutputRect(geometry).height; }
     double GetDAR() const override { return GetSourceFrameDisplayAspectRatio(geometry); }
     agi::vfr::Framerate GetFPS() const override { return timecodes; }
-    std::vector<int> GetKeyFrames() const override { return keyframes; }
+	[[nodiscard]] agi::keyframe::List GetKeyFrames() const override { return keyframes; }
     std::string GetColorSpace() const override { return color.matrix.empty() ? "None" : color.matrix; }
     SourceFrameColorMetadata GetColorMetadata() const override { return color; }
     SourceFrameColorMetadata GetRealColorMetadata() const override { return color; }
@@ -352,8 +352,10 @@ std::vector<int> BuildKeyframes(lsmas_handle_t *handle) {
     int32_t got = api.video_get_source_keyframe_flags(handle, flags.data(), source_count, error.Out());
     if (got < 0)
         return {};
+	if (got > source_count)
+		throw VideoOpenError("Too many source keyframe flags");
 
-    std::vector<int> result;
+	std::vector<int> result;
     for (int32_t i = 0; i < got; ++i) {
         if (flags[static_cast<size_t>(i)])
             result.push_back(i);
@@ -456,8 +458,8 @@ LsmasVideoProvider::LsmasVideoProvider(agi::fs::path const& filename, std::strin
     else
         native_format_name = "ffmpeg:" + std::to_string(native_pix_fmt);
 
-    keyframes = BuildKeyframes(handle);
-    timecodes = BuildTimecodes(handle, info);
+	keyframes = agi::keyframe::List(BuildKeyframes(handle));
+	timecodes = BuildTimecodes(handle, info);
     close_handle_on_error.release();
 }
 
@@ -771,11 +773,11 @@ void LsmasVideoProvider::GenerateSceneChangeKeyframes(scenechange::KeyframeReque
     if (info.width <= 0 || info.height <= 0 || info.num_frames <= 0)
         throw VideoProviderError("LsmasNative returned invalid video dimensions for SceneChange.");
 
-	auto generated = ScanSceneChangeKeyframes(handle, info, request.GetApi(), ps);
+	agi::keyframe::List const generated(ScanSceneChangeKeyframes(handle, info, request.GetApi(), ps));
 	agi::keyframe::Save(output_path, generated);
-    LOG_I("provider/lsmasnative/scenechange")
-        << "Generated " << generated.size() << " SceneChange keyframes: "
-        << agi::fs::PathToString(output_path);
+	LOG_I("provider/lsmasnative/scenechange")
+		<< "Generated " << generated.Frames().size() << " SceneChange keyframes: "
+		<< agi::fs::PathToString(output_path);
 }
 #endif
 

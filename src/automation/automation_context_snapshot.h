@@ -35,6 +35,7 @@ namespace Automation4 {
 
 		bool has_timecodes = false;
 		bool has_keyframes = false;
+		/// Owned copy of the project list at capture, including any file override.
 		std::vector<int> keyframes;
 
 		bool has_audio_selection = false;

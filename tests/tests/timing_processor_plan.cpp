@@ -58,6 +58,20 @@ TEST(timing_processor_plan, consumes_equal_start_lines_in_the_supplied_order) {
 	EXPECT_EQ((std::vector<std::pair<int, int>>{{1000, 1501}, {1501, 1900}, {1900, 3000}}), Milliseconds(result));
 }
 
+TEST(timing_processor_plan, zero_duration_predecessor_limits_lead_in_only_in_supplied_order) {
+	TimingProcessorParameters settings;
+	settings.lead_in_enabled = true;
+	settings.lead_in_ms = 100;
+	TimingProcessorLine const point{.start = 1000, .end = 1000};
+	TimingProcessorLine const longer{.start = 1000, .end = 2000};
+	std::vector<TimingProcessorLine> lines{point, longer};
+	EXPECT_EQ((std::vector<std::pair<int, int>>{{900, 1000}, {1000, 2000}}),
+			  Milliseconds(aegisub::PrepareTimingProcessor(lines, settings, {}, {})));
+	lines = {longer, point};
+	EXPECT_EQ((std::vector<std::pair<int, int>>{{900, 2000}, {900, 1000}}),
+			  Milliseconds(aegisub::PrepareTimingProcessor(lines, settings, {}, {})));
+}
+
 TEST(timing_processor_plan, preserves_keyframe_ties_equal_frame_noop_and_end_minus_one) {
 	std::vector<TimingProcessorLine> const input{{.start = 1000, .end = 2000}, {.start = 1200, .end = 2400}, {.start = 1800, .end = 2440}, {.start = 3500, .end = 3900}};
 	std::vector<int> const keys{0, 30, 60, 99};
@@ -100,7 +114,7 @@ TEST(timing_processor_plan, rejects_inverted_output_after_adjacency_or_keyframe_
 
 TEST(timing_processor_plan, rejects_keyframes_outside_representable_time_without_video) {
 	std::vector<TimingProcessorLine> const input{{.start = 1000, .end = 2000}};
-	std::vector<int> const keys{60000000};
+	std::vector<int> const keys{std::numeric_limits<int>::max()};
 	TimingProcessorParameters settings;
 	settings.keyframes_enabled = true;
 	EXPECT_THROW(static_cast<void>(aegisub::PrepareTimingProcessor(input, settings, agi::vfr::Framerate(25.0), keys)), std::overflow_error);

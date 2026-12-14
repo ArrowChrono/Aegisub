@@ -24,6 +24,11 @@
 #include "libaegisub/scope_exit.h"
 #include "libaegisub/string_utils.h"
 
+#include <algorithm>
+#include <functional>
+#include <stdexcept>
+#include <utility>
+
 namespace {
 std::vector<int> agi_keyframes(std::istream &file) {
 	double fps;
@@ -36,7 +41,7 @@ std::vector<int> agi_keyframes(std::istream &file) {
 		auto text = agi::util::strings::trim_copy(line);
 		if (text.empty()) continue;
 		int frame;
-		if (!agi::util::strings::parse_integer(text, frame) || frame < 0 || (!frames.empty() && frame < frames.back()))
+		if (!agi::util::strings::parse_integer(text, frame))
 			throw agi::keyframe::Error("Expected nonnegative keyframes in ascending order");
 		if (frames.empty() || frame != frames.back())
 			frames.push_back(frame);
@@ -80,21 +85,24 @@ char x264(std::string const& line) {
 }
 
 namespace agi { namespace keyframe {
-void Save(agi::fs::path const& filename, std::vector<int> const& keyframes) {
+List::List(std::vector<int> values) : frames(std::move(values)) {
+	if ((!frames.empty() && frames.front() < 0) ||
+		std::ranges::adjacent_find(frames, std::greater_equal<>()) != frames.end())
+		throw std::invalid_argument("Expected nonnegative keyframes in strictly ascending order");
+}
+
+void Save(agi::fs::path const& filename, List const& keyframes) {
 	io::Save file(filename);
 	auto cancel = agi::make_scope_exit([&] { file.Cancel(); });
 	std::ostream& of = file.Get();
 	of << "# keyframe format v1" << std::endl;
 	of << "fps " << 0 << std::endl;
-	std::copy(keyframes.begin(), keyframes.end(), std::ostream_iterator<int>(of, "\n"));
+	std::ranges::copy(keyframes.Frames(), std::ostream_iterator<int>(of, "\n"));
 	file.Close();
 	cancel.release();
 }
 
-std::vector<int> Load(agi::fs::path const& filename) {
-	auto file = io::Open(filename);
-	std::istream &is(*file);
-
+static std::vector<int> parse(std::istream& is) {
 	std::string header;
 	getline(is, header);
 
@@ -108,4 +116,17 @@ std::vector<int> Load(agi::fs::path const& filename) {
 	throw Error("Unknown keyframe format");
 }
 
+List Load(agi::fs::path const& filename) {
+	auto file = io::Open(filename);
+	file->exceptions(std::ios::badbit);
+	try {
+		return List(parse(*file));
+	}
+	catch (std::invalid_argument const& error) {
+		throw Error(error.what());
+	}
+	catch (std::ios_base::failure const& error) {
+		throw io::IOError(error.what());
+	}
+}
 } }

@@ -83,7 +83,7 @@ bool SnapSelectionToVideoRange(std::set<AssDialogue *> const& selection, int sta
 	return changed;
 }
 
-std::optional<SceneSnapFrameRange> ComputeSceneSnapFrameRange(std::vector<int> const& keyframes, int current_frame, int frame_count) {
+std::optional<SceneSnapFrameRange> ComputeSceneSnapFrameRange(std::span<int const> keyframes, int current_frame, int frame_count) {
 	if (keyframes.empty() || current_frame < 0 || current_frame >= frame_count) return std::nullopt;
 
 	auto next = std::ranges::upper_bound(keyframes, current_frame);
