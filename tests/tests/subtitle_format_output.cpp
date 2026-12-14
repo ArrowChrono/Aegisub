@@ -176,4 +176,17 @@ TEST_F(SubtitleOutput, StlCentersMultilineCaptionsWithinTheDisplay) {
 	EXPECT_EQ(11, Read(path).at(1024 + 13));
 }
 
+TEST_F(SubtitleOutput, SrtPreservesMillisecondGapsAndOverlaps) {
+	Add(1004, 2000, "A");
+	Add(0, 1001, "A");
+	Add(2000, 3000, "A");
+	Add(3004, 4000, "B");
+	Add(3001, 3008, "C");
+	auto text = Srt();
+	EXPECT_NE(std::string::npos, text.find("00:00:00,000 --> 00:00:01,001\nA"));
+	EXPECT_NE(std::string::npos, text.find("00:00:01,004 --> 00:00:03,000\nA"));
+	EXPECT_NE(std::string::npos, text.find("00:00:03,001 --> 00:00:03,004\nC"));
+	EXPECT_NE(std::string::npos, text.find("00:00:03,004 --> 00:00:03,008\nB\nC"));
+}
+
 } // namespace

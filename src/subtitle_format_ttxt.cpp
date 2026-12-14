@@ -248,7 +248,7 @@ void TTXTSubtitleFormat::WriteHeader(pugi::xml_node root) const {
 
 void TTXTSubtitleFormat::WriteLine(pugi::xml_node root, const AssDialogue *prev, const AssDialogue *line) const {
 	// If it doesn't start at the end of previous, add blank
-	if (prev && prev->End != line->Start) {
+	if (prev && prev->End.GetMillisecond() != line->Start.GetMillisecond()) {
 		pugi::xml_node node = root.append_child("TextSample");
 		node.append_attribute("sampleTime").set_value(("0" + prev->End.GetAssFormatted(true)).c_str());
 		node.append_attribute("xml:space").set_value("preserve");
@@ -263,7 +263,6 @@ void TTXTSubtitleFormat::WriteLine(pugi::xml_node root, const AssDialogue *prev,
 }
 
 void TTXTSubtitleFormat::ConvertToTTXT(AssFile &file) const {
-	file.Sort();
 	StripComments(file);
 	RecombineOverlaps(file);
 	MergeIdentical(file);

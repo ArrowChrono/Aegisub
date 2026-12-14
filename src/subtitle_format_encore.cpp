@@ -55,7 +55,6 @@ void EncoreSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& fi
 
 	// Convert to encore
 	AssFile copy(*src);
-	copy.Sort();
 	StripComments(copy);
 	RecombineOverlaps(copy);
 	MergeIdentical(copy);

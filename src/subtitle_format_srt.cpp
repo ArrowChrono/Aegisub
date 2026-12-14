@@ -430,7 +430,6 @@ void SRTSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filen
 
 	// Convert to SRT
 	AssFile copy(*src);
-	copy.Sort();
 	StripComments(copy);
 	RecombineOverlaps(copy);
 	MergeIdentical(copy);

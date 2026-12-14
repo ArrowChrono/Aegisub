@@ -52,7 +52,6 @@ void TranStationSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path cons
 
 	// Convert to TranStation
 	AssFile copy(*src);
-	copy.Sort();
 	StripComments(copy);
 	RecombineOverlaps(copy);
 	MergeIdentical(copy);

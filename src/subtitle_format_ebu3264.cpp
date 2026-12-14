@@ -352,7 +352,6 @@ namespace
 	std::vector<EbuSubtitle> convert_subtitles(AssFile &copy, EbuExportSettings const& export_settings)
 	{
 		SubtitleFormat::StripComments(copy);
-		copy.Sort();
 		SubtitleFormat::RecombineOverlaps(copy);
 		SubtitleFormat::MergeIdentical(copy);
 
