@@ -142,7 +142,7 @@ AssParser::~AssParser() {
 
 void AssParser::Finish() {
 	if (attach) {
-		target->Attachments.push_back(std::move(*attach));
+		target->Attachments.emplace_back(std::move(attach->entry), attach->group);
 		attach.reset();
 	}
 }
@@ -164,7 +164,7 @@ void AssParser::ParseAttachmentLine(std::string const& data) {
 		AddLine(data);
 	}
 	else {
-		attach->AddData(data);
+		attach->entry.append(data).append("\r\n");
 
 		// Done building
 		if (data.size() < 80)
@@ -249,12 +249,12 @@ void AssParser::ParseStyleLine(std::string const& data) {
 
 void AssParser::ParseFontLine(std::string const& data) {
 	if (agi::util::strings::starts_with(data, "fontname: "))
-		attach.emplace(data, AssEntryGroup::FONT);
+		attach.emplace(data + "\r\n", AssEntryGroup::FONT);
 }
 
 void AssParser::ParseGraphicsLine(std::string const& data) {
 	if (agi::util::strings::starts_with(data, "filename: "))
-		attach.emplace(data, AssEntryGroup::GRAPHIC);
+		attach.emplace(data + "\r\n", AssEntryGroup::GRAPHIC);
 }
 
 void AssParser::ParseExtradataLine(std::string const &rawdata) {

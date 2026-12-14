@@ -3,6 +3,8 @@
 #include "../../src/ass_file.h"
 #include "../../src/ass_io_core.h"
 #include "../../src/ass_style.h"
+#include "../../src/subtitle_format_ass.h"
+#include "../../src/subtitle_format_ssa.h"
 #include "../../src/subtitle_history.h"
 
 #include <libaegisub/fs.h>
@@ -12,6 +14,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 
 namespace {
@@ -64,6 +67,37 @@ TEST_F(ass_attachment, preserves_attachment_order_across_full_rows_and_section_c
 	EXPECT_EQ(1u, file.Events.size());
 }
 
+TEST_F(ass_attachment, background_writers_keep_their_snapshot_after_live_removal) {
+	for (auto name : {"out.ass", "out.ssa"}) {
+		SCOPED_TRACE(name);
+		auto file = ReadAssFileForCore(Write("input.ass", "[Fonts]\nfontname: Mixed_0.TTF\n" + std::string(80, '!') +
+			"\nfontname: Empty.otf\n[Graphics]\nfilename: Pic.bmp\n!!!!"), "UTF-8");
+		ASSERT_EQ(3u, file.Attachments.size());
+		auto snapshot = std::make_unique<AssFile>(file);
+		EXPECT_EQ(&file.Attachments.front().GetEntryData(), &snapshot->Attachments.front().GetEntryData());
+		auto path = root / name;
+		auto save = std::async(std::launch::async, [path, copy = std::move(snapshot)] {
+			if (path.extension() == ".ssa")
+				SsaSubtitleFormat().WriteFile(copy.get(), path, {}, "UTF-8", {});
+			else
+				AssSubtitleFormat().WriteFile(copy.get(), path, {}, "UTF-8", {});
+		});
+		file.Attachments.clear();
+		save.get();
+		auto loaded = ReadAssFileForCore(path, "UTF-8");
+		ASSERT_EQ(3u, loaded.Attachments.size());
+		EXPECT_EQ(AssEntryGroup::FONT, loaded.Attachments[0].Group());
+		EXPECT_EQ("fontname: Mixed_0.TTF\r\n" + std::string(80, '!') + "\r\n", loaded.Attachments[0].GetEntryData());
+		EXPECT_EQ("fontname: Empty.otf\r\n", loaded.Attachments[1].GetEntryData());
+		EXPECT_EQ(AssEntryGroup::GRAPHIC, loaded.Attachments[2].Group());
+		EXPECT_EQ("filename: Pic.bmp\r\n!!!!\r\n", loaded.Attachments[2].GetEntryData());
+		for (size_t i = 0; i < 3; ++i) {
+			loaded.Attachments[i].Extract(root / "bytes");
+			EXPECT_EQ(std::string(i == 0 ? 60 : i == 1 ? 0 : 3, '\0'), Read(root / "bytes"));
+		}
+	}
+}
+
 TEST_F(ass_attachment, reports_original_byte_size_across_line_wraps_and_reload) {
 	for (size_t n : {0, 1, 2, 3, 59, 60, 61, 119, 120, 121}) {
 		SCOPED_TRACE(n);
@@ -82,8 +116,7 @@ TEST_F(ass_attachment, reports_original_byte_size_across_line_wraps_and_reload) 
 }
 
 TEST_F(ass_attachment, ignores_line_breaks_nulls_and_incomplete_single_values) {
-	AssAttachment attachment(std::string("filename: data"), AssEntryGroup::GRAPHIC);
-	attachment.AddData(std::string("!\0!\r!\n!!", 8));
+	AssAttachment attachment(std::string("filename: data\r\n") + std::string("!\0!\r!\n!!", 8) + "\r\n", AssEntryGroup::GRAPHIC);
 	EXPECT_EQ(3u, attachment.GetSize());
 	attachment.Extract(root / "result");
 	EXPECT_EQ(std::string(3, '\0'), Read(root / "result"));
@@ -91,10 +124,10 @@ TEST_F(ass_attachment, ignores_line_breaks_nulls_and_incomplete_single_values) {
 
 TEST_F(ass_attachment, removes_only_generated_ttf_suffix) {
 	for (auto name : {"Family_Bold.ttf", "Family_1.ttf", "Family_Light.TTF"}) {
-		AssAttachment a(std::string("fontname: ") + name, AssEntryGroup::FONT);
+		AssAttachment a(std::string("fontname: ") + name + "\r\n", AssEntryGroup::FONT);
 		EXPECT_EQ(name, a.GetFileName());
 	}
-	AssAttachment a(std::string("fontname: Family_Bold_0.TTF"), AssEntryGroup::FONT);
+	AssAttachment a(std::string("fontname: Family_Bold_0.TTF\r\n"), AssEntryGroup::FONT);
 	EXPECT_EQ("Family_Bold.TTF", a.GetFileName());
 	EXPECT_EQ("Family_Bold_0.TTF", a.GetFileName(true));
 }
@@ -102,14 +135,13 @@ TEST_F(ass_attachment, removes_only_generated_ttf_suffix) {
 TEST_F(ass_attachment, reports_failed_replace_cleans_temporary_and_allows_retry) {
 	auto target = root / "busy.ttf";
 	std::filesystem::create_directory(target);
-	AssAttachment a(std::string("fontname: a.ttf"), AssEntryGroup::FONT);
-	a.AddData("!!!!");
+	AssAttachment a(std::string("fontname: a.ttf\r\n!!!!\r\n"), AssEntryGroup::FONT);
 	EXPECT_THROW(a.Extract(target), agi::fs::FileSystemError);
 	EXPECT_EQ(1, std::ranges::distance(std::filesystem::directory_iterator(root)));
 	ASSERT_TRUE(std::filesystem::remove(target));
 	a.Extract(target);
 	EXPECT_EQ(std::string(3, '\0'), Read(target));
-	AssAttachment empty(std::string("filename: empty.bmp"), AssEntryGroup::GRAPHIC);
+	AssAttachment empty(std::string("filename: empty.bmp\r\n"), AssEntryGroup::GRAPHIC);
 	empty.Extract(target);
 	EXPECT_TRUE(Read(target).empty());
 }
@@ -127,8 +159,7 @@ TEST_F(ass_attachment, confines_batch_names_and_never_replaces_another_winner) {
 	EXPECT_NE("..", targets[4].filename());
 	EXPECT_NE("CON.txt", targets[5].filename());
 	EXPECT_EQ(std::string::npos, agi::fs::PathToString(targets[6].filename()).find(':'));
-	AssAttachment a(std::string("fontname: Family.ttf"), AssEntryGroup::FONT);
-	a.AddData("!!!!");
+	AssAttachment a(std::string("fontname: Family.ttf\r\n!!!!\r\n"), AssEntryGroup::FONT);
 	ASSERT_EQ(targets[0], Write("Family-2.ttf", "winner"));
 	EXPECT_THROW(a.ExtractNew(targets[0]), agi::fs::FileSystemError);
 	EXPECT_EQ("winner", Read(targets[0]));
@@ -181,7 +212,7 @@ TEST_F(ass_attachment, removes_selected_rows_stably_and_ignores_empty_edits) {
 	file.InsertAttachments({}, "add", AssEntryGroup::FONT);
 	file.RemoveAttachments({}, "remove");
 	EXPECT_EQ(0, commits);
-	for (auto name : {"a", "b", "c", "d", "e"}) file.Attachments.emplace_back(std::string("filename: ") + name, AssEntryGroup::GRAPHIC);
+	for (auto name : {"a", "b", "c", "d", "e"}) file.Attachments.emplace_back(std::string("filename: ") + name + "\r\n", AssEntryGroup::GRAPHIC);
 	file.RemoveAttachments({1, 2}, "remove");
 	ASSERT_EQ(3u, file.Attachments.size());
 	EXPECT_EQ("a", file.Attachments[0].GetFileName());
@@ -195,10 +226,16 @@ TEST_F(ass_attachment, removes_selected_rows_stably_and_ignores_empty_edits) {
 TEST_F(ass_attachment, rolls_back_failed_history_capture_but_keeps_published_edits) {
 	AssFile file;
 	auto paths = std::vector<agi::fs::path>{Write("a.ttf", "data")};
-	bool fail = true;
-	auto undo = file.AddUndoManager([&](AssFileCommit) {
-		if (fail) throw std::bad_alloc();
+	SubtitleHistory history;
+	bool fail = false;
+	auto undo = file.AddUndoManager([&](AssFileCommit commit) {
+		history.Record(file, commit, [&] {
+			if (fail) throw std::bad_alloc();
+			return SubtitleHistoryBookmark{};
+		}, 10);
 	});
+	file.Commit("", AssFile::COMMIT_NEW);
+	fail = true;
 	EXPECT_THROW(file.InsertAttachments(paths, "add", AssEntryGroup::FONT), std::bad_alloc);
 	EXPECT_TRUE(file.Attachments.empty());
 	fail = false;
@@ -207,9 +244,23 @@ TEST_F(ass_attachment, rolls_back_failed_history_capture_but_keeps_published_edi
 	EXPECT_THROW(file.RemoveAttachments({0}, "remove"), std::bad_alloc);
 	ASSERT_EQ(1u, file.Attachments.size());
 	fail = false;
-	auto listener = file.AddCommitListener([](int, AssDialogue const *) { throw std::runtime_error("observer"); });
+	agi::signal::Connection listener = file.AddCommitListener([](int, AssDialogue const *) { throw std::runtime_error("observer"); });
+	auto retained = file.Attachments.front();
 	EXPECT_THROW(file.RemoveAttachments({0}, "remove"), std::runtime_error);
 	EXPECT_TRUE(file.Attachments.empty());
+	listener.Disconnect();
+	ASSERT_TRUE(history.Undo(file, [](auto const&) {}));
+	ASSERT_EQ(1u, file.Attachments.size());
+	EXPECT_EQ(&retained.GetEntryData(), &file.Attachments.front().GetEntryData());
+	ASSERT_TRUE(history.Redo(file, [](auto const&) {}));
+	EXPECT_TRUE(file.Attachments.empty());
+	ASSERT_TRUE(history.Undo(file, [](auto const&) {}));
+	file.InsertAttachments({Write("other.ttf", "other")}, "branch", AssEntryGroup::FONT);
+	EXPECT_FALSE(history.Redo(file, [](auto const&) {}));
+	ASSERT_EQ(2u, file.Attachments.size());
+	EXPECT_EQ(&retained.GetEntryData(), &file.Attachments.front().GetEntryData());
+	retained.Extract(root / "original");
+	EXPECT_EQ("data", Read(root / "original"));
 }
 
 TEST_F(ass_attachment, retains_document_if_save_fails_after_recording_history) {

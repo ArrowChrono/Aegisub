@@ -29,30 +29,36 @@
 #include <cstdio>
 #include <set>
 #include <string_view>
+#include <utility>
 
 // Out-of-line to anchor vtable
 AssEntryGroup AssAttachment::Group() const { return group; }
 
-AssAttachment::AssAttachment(std::string const& header, AssEntryGroup group)
-: entry_data(header + "\r\n")
-, filename(header.substr(10))
+namespace {
+std::string EncodeAttachment(agi::fs::path const& name, AssEntryGroup group) {
+	auto filename = agi::fs::PathToString(name.filename());
+	// SSA stores the encoding in the TTF filename.
+	if (agi::util::strings::iends_with(filename, ".ttf"))
+		filename.insert(filename.size() - 4, "_0");
+
+	agi::read_file_mapping file(name);
+	auto buff = file.read();
+	auto entry = (group == AssEntryGroup::FONT ? "fontname: " : "filename: ") + filename + "\r\n";
+	entry += agi::ass::UUEncode(buff, buff + file.size());
+	return entry;
+}
+}
+
+AssAttachment::AssAttachment(std::string entry, AssEntryGroup group)
+: entry_data(std::make_shared<const std::string>(std::move(entry)))
+, filename(entry_data->substr(10, entry_data->find("\r\n") - 10))
 , group(group)
 {
 }
 
 AssAttachment::AssAttachment(agi::fs::path const& name, AssEntryGroup group)
-: filename(agi::fs::PathToString(name.filename()))
-, group(group)
+: AssAttachment(EncodeAttachment(name, group), group)
 {
-	// SSA stuffs some information about the font in the embedded filename, but
-	// nothing else uses it so just do the absolute minimum (0 is the encoding)
-	if (agi::util::strings::iends_with(filename.get(), ".ttf"))
-		filename = filename.get().substr(0, filename.get().size() - 4) + "_0" + filename.get().substr(filename.get().size() - 4);
-
-	agi::read_file_mapping file(name);
-	auto buff = file.read();
-	entry_data = (group == AssEntryGroup::FONT ? "fontname: " : "filename: ") + filename.get() + "\r\n";
-	entry_data += agi::ass::UUEncode(buff, buff + file.size());
 }
 
 namespace {
@@ -64,14 +70,14 @@ std::string_view EncodedBody(std::string_view entry) {
 size_t AssAttachment::GetSize() const {
 	// UUDecode ignores NUL and line breaks. Each partial group yields one
 	// fewer byte than its number of symbols, including a lone trailing symbol.
-	auto const symbols = std::ranges::count_if(EncodedBody(entry_data), [](char c) {
+	auto const symbols = std::ranges::count_if(EncodedBody(*entry_data), [](char c) {
 		return c && c != '\r' && c != '\n';
 	});
 	return symbols / 4 * 3 + symbols % 4 * 3 / 4;
 }
 
 std::vector<char> AssAttachment::Decode() const {
-	auto body = EncodedBody(entry_data);
+	auto body = EncodedBody(*entry_data);
 	return agi::ass::UUDecode(body.data(), body.data() + body.size());
 }
 

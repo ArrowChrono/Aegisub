@@ -39,8 +39,7 @@ class subtitle_history : public testing::Test {
 		file.Events.push_back(*new AssDialogue);
 		file.Events.front().Text = "original first";
 		file.Events.back().Text = "original second";
-		file.Attachments.emplace_back(std::string("fontname: original.ttf"), AssEntryGroup::FONT);
-		file.Attachments.back().AddData("!!!!");
+		file.Attachments.emplace_back(std::string("fontname: original.ttf\r\n!!!!\r\n"), AssEntryGroup::FONT);
 		auto extra_id = file.AddExtradata("history-test", "original value");
 		file.Events.front().ExtradataIds = std::vector<uint32_t>{extra_id};
 		bookmark.selected_line_ids = {file.Events.front().Id};

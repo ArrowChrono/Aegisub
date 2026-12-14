@@ -3,6 +3,7 @@
 #include "../../src/motion_track/apply_source.h"
 #include "../../src/perspective_ass_state.h"
 
+#include <ass_attachment.h>
 #include <ass_file.h>
 #include <ass_io_core.h>
 #include <ass_style.h>
@@ -944,6 +945,7 @@ INSTANTIATE_TEST_SUITE_P(models_and_modes, motion_track_geometry_atomic_serializ
 						 });
 
 TEST_F(motion_track_apply_source, exact_preparation_exception_preserves_original_source_and_allows_retry) {
+	file.Attachments.emplace_back(std::string("fontname: track.ttf\r\n!!!!\r\n"), AssEntryGroup::FONT);
 	auto const plan = Plan(ApplyMode::Exact);
 	ASSERT_TRUE(plan.has_mutations()) << plan.message;
 	ASSERT_EQ(2u, plan.lines.size());
@@ -958,10 +960,14 @@ TEST_F(motion_track_apply_source, exact_preparation_exception_preserves_original
 		++attempts;
 		EXPECT_NE(&file, &candidate);
 		EXPECT_EQ(41u, candidate.Events.size());
+		ASSERT_EQ(1u, candidate.Attachments.size());
+		EXPECT_EQ(&file.Attachments.front().GetEntryData(), &candidate.Attachments.front().GetEntryData());
+		candidate.Attachments.clear();
 		throw std::runtime_error("candidate preparation failed");
 	};
 
 	EXPECT_THROW(Apply(plan, input.timecodes, reject_preparation), std::runtime_error);
+	ASSERT_EQ(1u, file.Attachments.size());
 	EXPECT_EQ(1, attempts);
 	EXPECT_EQ(0, commits);
 	EXPECT_EQ(entries, Entries());
