@@ -1888,7 +1888,12 @@ TEST(lagi_audio, ram_cache_uses_whole_frames_for_multichannel_capacity) {
 			auto cache = agi::CreateRAMAudioProvider(agi::CreateConvertAudioProvider(std::move(source)));
 			ASSERT_EQ(channels, cache->GetChannels());
 			ASSERT_EQ(sample_bytes, cache->GetBytesPerSample());
-			ASSERT_TRUE(WaitUntil([&] { return cache->GetDecodedSamples() == cache->GetNumSamples(); }));
+			int64_t decoded = 0;
+			bool const complete = WaitUntil([&] {
+				decoded = cache->GetDecodedSamples();
+				return decoded == cache->GetNumSamples();
+			});
+			ASSERT_TRUE(complete) << "decoded=" << decoded << "/" << frames << " reads=" << raw->reads.load();
 			EXPECT_EQ(frames, cache->GetDecodedSamples());
 			EXPECT_EQ(frames / frames_per_block + (frames % frames_per_block != 0), raw->reads);
 			std::vector<unsigned char> tail(frame_bytes * 4, 0xCD);

@@ -448,11 +448,14 @@ struct SequencedBlockingMonoProvider final : agi::AudioProvider {
 		std::fill_n(static_cast<int16_t *>(buf), static_cast<size_t>(count), int16_t { 1234 });
 	}
 
-	bool WaitForCalls(
+	testing::AssertionResult WaitForCalls(
 		size_t count,
 		std::chrono::milliseconds timeout = std::chrono::seconds(2)) const {
 		std::unique_lock<std::mutex> lock(mutex);
-		return condition.wait_for(lock, timeout, [&] { return starts.size() >= count; });
+		if (condition.wait_for(lock, timeout, [&] { return starts.size() >= count; })) {
+			return testing::AssertionSuccess();
+		}
+		return testing::AssertionFailure() << "calls=" << starts.size() << "/" << count;
 	}
 
 	int64_t StartAt(size_t index) const {
@@ -2013,9 +2016,12 @@ TEST(lagi_audio_display, session_prefetch_orders_both_neighbors_after_visible_co
 		provider.ReleaseThrough(95);
 		session.Submit({.first = 32, .count = 32, .pixel_ms = 20, .spectrum = true,
 			.direction = direction, .prefetch = true}, visible.Callback());
-		bool const reached_last = provider.WaitForCalls(96);
+		auto const reached_last = provider.WaitForCalls(96);
+		auto const progress = session.Snapshot();
 		provider.ReleaseAll();
-		ASSERT_TRUE(reached_last) << direction;
+		ASSERT_TRUE(reached_last) << "direction=" << direction << " dispatches=" << progress.dispatches
+			<< " queued_us=" << progress.queued_us << " transforms=" << progress.transforms
+			<< " prefetch_requests=" << progress.prefetch_requests;
 		auto const starts = provider.ReadStarts();
 		ASSERT_EQ(96u, starts.size());
 		for (int i = 0; i < 96; ++i) {
