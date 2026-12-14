@@ -114,6 +114,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         isolation.VerifyWindow(main, app!);
         long enabledSince = 0;
         Wait(() => {
+            if (label == "Save Keyframes..." && Window("Generate keyframes?") != 0)
+                throw new InvalidOperationException("Unexpected regeneration prompt before keyframe export");
             if (!Native.IsWindowEnabled(main)) { enabledSince = 0; return false; }
             if (enabledSince == 0) enabledSince = Stopwatch.GetTimestamp();
             return Stopwatch.GetElapsedTime(enabledSince).TotalMilliseconds >= 100;
@@ -224,6 +226,16 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             Require(generated.SequenceEqual(Export("locked-manifest")), "Locked manifest keeps valid keyframes");
             Require(File.ReadAllText(manifest) == "[]", "Failed replacement preserves the original manifest");
             Require(!Directory.EnumerateFiles(Path.GetDirectoryName(manifest)!, "manifest_tmp_*.json").Any(), "Failed replacement discards the temporary manifest");
+        }
+        Command("Close Video"); Wait(() => Native.IsWindowEnabled(main), "Video closed before timestamp test");
+        var original = File.ReadAllBytes(cache);
+        using (var blocker = new FileStream(cache, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        {
+            OpenVideo();
+            Wait(() => Window("Generate keyframes?") != 0 || (Native.IsWindowEnabled(main) && Progress() == 0), "Reopen with read-only cache access", 30);
+            Require(Window("Generate keyframes?") == 0, "A failed timestamp update does not request regeneration");
+            Require(generated.SequenceEqual(Export("locked-cache")), "A failed timestamp update keeps loaded keyframes");
+            Require(File.Exists(cache) && File.ReadAllBytes(cache).SequenceEqual(original), "A failed timestamp update preserves the cache file");
         }
     }
     void GenerateAndReuse()

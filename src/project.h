@@ -75,6 +75,7 @@ class Project {
 	bool DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops::OpenedVideoSummary* summary = nullptr);
 	void DoLoadTimecodes(agi::fs::path const& path);
 	void DoLoadKeyframes(agi::fs::path const& path);
+	void PublishKeyframes(agi::fs::path const& path, std::vector<int> frames);
 #ifdef WITH_SCENECHANGE
 	bool TryLoadSceneChangeKeyframes(agi::fs::path const& video_path,
 									 bool prompt_if_missing, scenechange::KeyframeRequest const& request);

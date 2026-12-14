@@ -342,7 +342,26 @@ void RemoveSceneChangeKeyframeCacheFile(agi::fs::path const& path) {
 			agi::fs::Remove(path);
 		PruneSceneChangeKeyframeManifest();
 	}
-	catch (...) {
+	catch (agi::Exception const& err) {
+		LOG_W("project/scenechange") << "Failed to remove invalid cache " << agi::fs::PathToString(path) << ": " << err.GetMessage();
+	}
+	catch (std::exception const& err) {
+		LOG_W("project/scenechange") << "Failed to remove invalid cache " << agi::fs::PathToString(path) << ": " << err.what();
+	}
+}
+
+void MaintainSceneChangeCache(agi::fs::path const& cache_path, agi::fs::path const& video_path) {
+	try {
+		// Do not schedule eviction with a stale timestamp if touching the file fails.
+		agi::fs::Touch(cache_path);
+		RecordSceneChangeKeyframeCache(cache_path, video_path);
+		CleanSceneChangeKeyframeCache();
+	}
+	catch (agi::Exception const& err) {
+		LOG_W("project/scenechange") << "Cache maintenance failed for " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();
+	}
+	catch (std::exception const& err) {
+		LOG_W("project/scenechange") << "Cache maintenance failed for " << agi::fs::PathToString(cache_path) << ": " << err.what();
 	}
 }
 #endif
@@ -895,26 +914,26 @@ bool Project::TryLoadSceneChangeKeyframes(agi::fs::path const& video_path,
 
 	auto cache_path = GetSceneChangeKeyframeCacheFilename(video_path, request.GetCacheToken());
 	if (agi::fs::FileExists(cache_path)) {
+		std::optional<std::vector<int>> loaded;
 		try {
-			DoLoadKeyframes(cache_path);
-			agi::fs::Touch(cache_path);
-			RecordSceneChangeKeyframeCache(cache_path, video_path);
-			CleanSceneChangeKeyframeCache();
-			return true;
+			loaded = agi::keyframe::Load(cache_path);
+		}
+		catch (agi::keyframe::Error const& err) {
+			LOG_W("project/scenechange") << "Invalid keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();
+			RemoveSceneChangeKeyframeCacheFile(cache_path);
 		}
 		catch (agi::Exception const& err) {
-			LOG_W("project/scenechange")
-				<< "Ignoring invalid SceneChange keyframe cache "
-				<< agi::fs::PathToString(cache_path)
-				<< ": " << err.GetMessage();
-			RemoveSceneChangeKeyframeCacheFile(cache_path);
+			LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();
+			return false;
 		}
 		catch (std::exception const& err) {
-			LOG_W("project/scenechange")
-				<< "Ignoring invalid SceneChange keyframe cache "
-				<< agi::fs::PathToString(cache_path)
-				<< ": " << err.what();
-			RemoveSceneChangeKeyframeCacheFile(cache_path);
+			LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.what();
+			return false;
+		}
+		if (loaded) {
+			PublishKeyframes(cache_path, std::move(*loaded));
+			MaintainSceneChangeCache(cache_path, video_path);
+			return true;
 		}
 	}
 
@@ -943,9 +962,8 @@ bool Project::PromptAndGenerateSceneChangeKeyframes(scenechange::KeyframeRequest
 	try {
 		video_provider->GenerateSceneChangeKeyframes(request, cache_path,
 													 GetProgressRunner("Generating keyframes", "Scanning scene changes"));
-		RecordSceneChangeKeyframeCache(cache_path, video_file);
-		CleanSceneChangeKeyframeCache();
 		DoLoadKeyframes(cache_path);
+		MaintainSceneChangeCache(cache_path, video_file);
 		return true;
 	}
 	catch (agi::UserCancelException const&) {
@@ -1009,7 +1027,11 @@ bool Project::GenerateSceneChangeKeyframes() {
 }
 
 void Project::DoLoadKeyframes(agi::fs::path const& path) {
-	keyframes = agi::keyframe::Load(path);
+	PublishKeyframes(path, agi::keyframe::Load(path));
+}
+
+void Project::PublishKeyframes(agi::fs::path const& path, std::vector<int> frames) {
+	keyframes = std::move(frames);
 	SetPath(keyframes_file, "", "Keyframes", path);
 	AnnounceKeyframesModified(keyframes);
 }
