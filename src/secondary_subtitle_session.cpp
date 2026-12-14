@@ -593,8 +593,6 @@ bool SecondarySubtitleSession::LoadExternalSubtitlesFromPath(std::string const& 
 
 		auto charset = CharSetDetect::GetEncoding(path, context->GetSingleChoiceInteractionSink());
 		auto const *reader = SubtitleFormat::GetReader(path, charset);
-		if (!reader)
-			throw UnknownSubtitleFormatError("Subtitle format for extension not found");
 		bool const is_srt = reader->GetName() == "SubRip";
 
 		auto core = context->GetCore();

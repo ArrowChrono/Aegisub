@@ -130,9 +130,9 @@ public:
 	/// @param mode 0: load 1: save
 	static std::string GetWildcards(int mode);
 
-	/// Get a subtitle format that can read the given file or nullptr if none can
+	/// Get a subtitle format that can read the given file or throw UnknownSubtitleFormatError
 	static const SubtitleFormat *GetReader(agi::fs::path const& filename, std::string const& encoding);
-	/// Get a subtitle format that can write the given file or nullptr if none can
+	/// Get a subtitle format that can write the given file or throw UnknownSubtitleFormatError
 	static const SubtitleFormat *GetWriter(agi::fs::path const& filename);
 	/// Register an additional subtitle format supplied by the active host.
 	static void RegisterFormat(std::unique_ptr<SubtitleFormat> format);

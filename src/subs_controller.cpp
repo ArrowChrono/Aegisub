@@ -344,8 +344,6 @@ void SubsController::Save(agi::fs::path const& filename, std::string const& enco
 	// can finish staging, but cannot replace the target after this invalidation.
 	WaitForSaveEveryChangeWrites(true);
 	const SubtitleFormat *writer = SubtitleFormat::GetWriter(filename);
-	if (!writer)
-		throw agi::InvalidInputException("Unknown file type.");
 	if (!ConfirmOverwriteExternalChanges(filename))
 		return;
 
@@ -1041,7 +1039,7 @@ void SubsController::SaveOnChange(uint64_t save_generation) {
 	const SubtitleFormat *writer = nullptr;
 	try {
 		writer = SubtitleFormat::GetWriter(filename);
-		if (!writer || !writer->CanSave(core.ass.get()))
+		if (!writer->CanSave(core.ass.get()))
 			return;
 	}
 	catch (...) {

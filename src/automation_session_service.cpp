@@ -315,10 +315,6 @@ bool SaveSubtitleFile(
 		agi::fs::CreateDirectory(output_path.parent_path());
 
 	auto const *writer = SubtitleFormat::GetWriter(output_path);
-	if (!writer) {
-		error = "could not find subtitle writer for output path: " + ToGenericString(output_path);
-		return false;
-	}
 
 	try {
 		writer->ExportFile(&subs, output_path, fps, encoding, choice_sink);

@@ -92,8 +92,6 @@ void AssExporter::Export(agi::fs::path const& filename, std::string const& chars
 	}
 
 	const SubtitleFormat *writer = SubtitleFormat::GetWriter(filename);
-	if (!writer)
-		throw agi::InvalidInputException("Unknown file type.");
 
 	writer->ExportFile(&subs, filename, export_fps, charset, c->GetSingleChoiceInteractionSink());
 }

@@ -808,8 +808,6 @@ void SubtitleSession::Save(SubtitleSaveOptions options) const {
 	}
 
 	auto const* writer = SubtitleFormat::GetWriter(path);
-	if (!writer)
-		throw UnknownSubtitleFormatError("Unknown subtitle format for output path");
 
 	auto const* save_source = file.get();
 	std::unique_ptr<AssFile> save_copy;
@@ -1083,10 +1081,6 @@ Status OpenSubtitles(Context& context,
 	try {
 		auto path = agi::fs::PathFromString(options.path);
 		auto const* reader = SubtitleFormat::GetReader(path, options.encoding);
-		if (!reader) {
-			context.SetLastError("no subtitle reader supports this file");
-			return Status::NotSupported;
-		}
 
 		auto file = std::make_unique<AssFile>();
 		reader->ReadFile(file.get(), path, agi::vfr::Framerate(), options.encoding, {});

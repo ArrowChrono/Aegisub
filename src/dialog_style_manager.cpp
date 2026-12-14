@@ -817,10 +817,6 @@ void DialogStyleManager::OnCurrentImport() {
 	AssFile temp;
 	try {
 		auto reader = SubtitleFormat::GetReader(filename, charset);
-		if (!reader) {
-			c->ShowError("Unsupported subtitle format");
-			return;
-		}
 		reader->ReadFile(&temp, filename, 0, charset, c->GetSingleChoiceInteractionSink(), core.backgroundRunnerFactory);
 	}
 	catch (agi::UserCancelException const&) {
