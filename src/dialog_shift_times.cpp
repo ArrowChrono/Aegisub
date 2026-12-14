@@ -157,7 +157,6 @@ DialogShiftTimes::DialogShiftTimes(agi::Context *context)
 
 	// Set initial control states
 	OnTimecodesLoaded(context->GetCore().project->Timecodes());
-	OnSelectedSetChanged();
 	LoadHistory();
 
 	shift_time->SetTime(OPT_GET("Tool/Shift Times/Time")->GetInt());
@@ -165,6 +164,7 @@ DialogShiftTimes::DialogShiftTimes(agi::Context *context)
 	shift_by_frames->SetValue(!OPT_GET("Tool/Shift Times/ByTime")->GetBool() && shift_by_frames->IsEnabled());
 	time_fields->SetSelection(OPT_GET("Tool/Shift Times/Type")->GetInt());
 	selection_mode->SetSelection(OPT_GET("Tool/Shift Times/Affect")->GetInt());
+	OnSelectedSetChanged();
 	shift_backward->SetValue(OPT_GET("Tool/Shift Times/Direction")->GetBool());
 
 	if (shift_by_frames->GetValue())
@@ -277,6 +277,11 @@ void DialogShiftTimes::RestoreHistory(size_t entry) {
 	if (entry >= history.size()) return;
 
 	auto const& record = history[entry];
+	if ((!record.by_time && !shift_by_frames->IsEnabled()) || !selection_mode->IsItemEnabled(record.mode)) {
+		wxMessageBox(_("This shift requires timecodes or a row selection that is unavailable. No settings were changed."),
+			_("Shift history"), wxOK | wxICON_INFORMATION, this);
+		return;
+	}
 	if (record.by_time) {
 		shift_time->SetTime(record.amount);
 		shift_by_time->SetValue(true);
@@ -285,11 +290,9 @@ void DialogShiftTimes::RestoreHistory(size_t entry) {
 	}
 	else {
 		shift_frames->SetValue(to_wx(std::to_string(record.amount)));
-		if (shift_by_frames->IsEnabled()) {
-			shift_by_frames->SetValue(true);
-			shift_time->Enable(false);
-			shift_frames->Enable(true);
-		}
+		shift_by_frames->SetValue(true);
+		shift_time->Enable(false);
+		shift_frames->Enable(true);
 	}
 	shift_backward->SetValue(record.backward);
 	shift_forward->SetValue(!record.backward);
