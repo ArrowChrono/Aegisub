@@ -74,7 +74,6 @@ namespace ffms {
 /// @class FFmpegSourceProvider
 /// @brief Base class for FFMS2 source providers; contains common functions etc
 class FFmpegSourceProvider {
-	friend class FFmpegSourceCacheCleaner;
 	agi::BackgroundRunner *br;
 	std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink;
 

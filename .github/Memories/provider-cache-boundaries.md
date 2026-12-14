@@ -19,3 +19,5 @@
   interrupt the scan or its completion callback. Keep at least one index
   even over budget. Count a .lwi.dovi companion toward its .lwi index's
   bytes and evict the pair as one entry.
+- Keep BuildFilename's optional parts for the SceneChange backend token.
+  FallbackCachePath supports core callers without a configured path resolver.

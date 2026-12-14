@@ -60,10 +60,6 @@ int DefaultCacheOptionValue(char const *option_name) {
 
 }
 
-std::string StreamPart(char prefix, int stream_index) {
-	return std::string(1, prefix) + (stream_index < 0 ? std::string("none") : std::to_string(stream_index));
-}
-
 agi::fs::path BuildFilename(agi::fs::path const& media_filename,
                             std::string const& cache_directory_token,
                             std::string const& extension,
