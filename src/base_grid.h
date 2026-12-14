@@ -141,7 +141,6 @@ class BaseGrid final : public wxWindow {
 
 	std::uint64_t mapped_document_generation = 0;
 	std::vector<AssDialogue*> index_line_map;  ///< Row number -> dialogue line
-	std::vector<AssDialogue const*> projection_line_map; ///< Row number -> dialogue line for presentation projection
 	std::vector<int> display_line_ids;                   ///< Stable IDs in the previous display map, for scroll anchoring
 
 	/// Cached grid body context menu

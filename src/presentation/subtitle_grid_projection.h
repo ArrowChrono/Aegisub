@@ -3,6 +3,7 @@
 #include "presentation_contract.h"
 
 #include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -25,7 +26,7 @@ SubtitleGridRow ProjectSubtitleGridRow(
 	std::vector<std::string> const& column_ids);
 
 SubtitleGridWindow BuildSubtitleGridWindow(
-	std::vector<AssDialogue const*> const& rows,
+	std::span<AssDialogue const* const> rows,
 	VisibleSubtitleRowsRequest const& request,
 	Revision revision,
 	SubtitleGridRowStateResolver resolve_state = {});

@@ -226,7 +226,6 @@ BaseGrid::~BaseGrid() { }
 void BaseGrid::RetireSubtitleRowBorrows() noexcept {
 	row_borrows_ready = false;
 	index_line_map.clear();
-	projection_line_map.clear();
 	width_helper.reset();
 	display_line_ids.clear();
 	row_snapshot.clear();
@@ -439,17 +438,12 @@ void BaseGrid::UpdateStyle() {
 }
 
 void BaseGrid::UpdateMaps(bool remeasure_columns, bool preserve_anchor) {
-	auto const previous_rows = index_line_map.size();
 	index_line_map.clear();
-	projection_line_map.clear();
-	index_line_map.reserve(previous_rows);
-	projection_line_map.reserve(previous_rows);
 
 	auto core = context->GetCore();
 	mapped_document_generation = core.subsController->GetDocumentGeneration();
 	for (auto& curdiag : core.ass->Events) {
 		index_line_map.push_back(&curdiag);
-		projection_line_map.push_back(&curdiag);
 	}
 
 	UpdateDisplayMap(preserve_anchor);
@@ -1565,7 +1559,7 @@ aegisub::presentation::SubtitleGridWindow BaseGrid::ProjectRowsForWidths(std::ve
 	aegisub::presentation::VisibleSubtitleRowsRequest request;
 	request.row_count = GetRows();
 	request.column_ids = std::move(ids);
-	return aegisub::presentation::BuildSubtitleGridWindow(projection_line_map, request, grid_revision);
+	return aegisub::presentation::BuildSubtitleGridWindow(index_line_map, request, grid_revision);
 }
 
 bool BaseGrid::UpdateMetadataWidths(aegisub::presentation::SubtitleGridDiff const& metadata, WidthHelper& helper) {

@@ -21,3 +21,9 @@
   of document undo. Grid Shift selection uses a positional anchor. Rebind
   it to the active row after structural edits, preserving it across
   successive Shift gestures and ordinary metadata changes.
+- Grid projections have their own revision for layout, selection and frame
+  changes. Borrow the source row map for width projection. Keep display IDs
+  for scroll restoration through folds and reorderings, skip full width
+  measurement for pure sorts, and retire row borrows on document replacement.
+  Keep the deferred reveal guard for pre-commit selection notifications and
+  retain Skia Grid coverage until the DESIGN.md replacement gates are met.

@@ -114,7 +114,7 @@ SubtitleGridRow ProjectSubtitleGridRow(
 }
 
 SubtitleGridWindow BuildSubtitleGridWindow(
-	std::vector<AssDialogue const*> const& rows,
+	std::span<AssDialogue const* const> rows,
 	VisibleSubtitleRowsRequest const& request,
 	Revision revision,
 	SubtitleGridRowStateResolver resolve_state) {
