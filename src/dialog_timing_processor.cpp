@@ -317,7 +317,7 @@ void DialogTimingProcessor::OnApply(wxCommandEvent&) {
 	}
 	catch (std::overflow_error const&) {
 		wxMessageBox(
-			_("Adding lead-in/out would produce a time outside the supported range. No subtitles were changed."),
+			_("The timing adjustment would produce a time outside the supported range. No subtitles were changed."),
 			_("Invalid timing"), wxOK | wxICON_ERROR | wxCENTER, &d);
 		return;
 	}
@@ -411,8 +411,11 @@ bool DialogTimingProcessor::Process() {
 		auto core = c->GetCore();
 		keyframes = core.project->Keyframes();
 		timecodes = core.project->Timecodes();
-		if (auto provider = core.project->VideoProvider())
-			keyframes.push_back(provider->GetFrameCount() - 1);
+		if (auto provider = core.project->VideoProvider()) {
+			int const last = provider->GetFrameCount() - 1;
+			keyframes.erase(std::ranges::lower_bound(keyframes, last), keyframes.end());
+			if (last >= 0) keyframes.push_back(last);
+		}
 	}
 	auto pending = aegisub::PrepareTimingProcessor(ordered_lines, parameters, timecodes, keyframes);
 	for (size_t i = 0; i < original.size(); ++i) {

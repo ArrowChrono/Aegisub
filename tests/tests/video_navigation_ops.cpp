@@ -111,6 +111,7 @@ TEST(video_navigation_ops, next_keyframe_uses_last_frame_when_there_is_no_later_
 
 	EXPECT_EQ(20, aegisub::video_navigation_ops::ComputeNextKeyframe(keyframes, 10, 99));
 	EXPECT_EQ(99, aegisub::video_navigation_ops::ComputeNextKeyframe(keyframes, 30, 99));
+	EXPECT_EQ(25, aegisub::video_navigation_ops::ComputeNextKeyframe(keyframes, 20, 25));
 }
 
 TEST(video_navigation_ops, previous_keyframe_matches_existing_command_behavior) {

@@ -172,6 +172,13 @@ TEST(subtitle_timing_ops, compute_scene_snap_frame_range_handles_boundaries_and_
 	EXPECT_EQ(40, after_last->one_past_end_frame);
 }
 
+TEST(subtitle_timing_ops, scene_stops_at_the_video_boundary) {
+	auto range = aegisub::subtitle_timing_ops::ComputeSceneSnapFrameRange({0, 20, 60}, 20, 40);
+	ASSERT_TRUE(range);
+	EXPECT_EQ(20, range->start_frame);
+	EXPECT_EQ(40, range->one_past_end_frame);
+}
+
 TEST(subtitle_timing_ops, apply_time_range_to_selection_overwrites_all_selected_lines) {
 	AssDialogue first;
 	first.Start = 100;

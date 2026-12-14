@@ -91,6 +91,14 @@ TEST(timing_processor_plan, rejects_inverted_output_after_adjacency_or_keyframe_
 	EXPECT_THROW(static_cast<void>(aegisub::PrepareTimingProcessor(short_line, settings, agi::vfr::Framerate(25.0), keys)), std::domain_error);
 }
 
+TEST(timing_processor_plan, rejects_keyframes_outside_representable_time_without_video) {
+	std::vector<TimingProcessorLine> const input{{.start = 1000, .end = 2000}};
+	std::vector<int> const keys{60000000};
+	TimingProcessorParameters settings;
+	settings.keyframes_enabled = true;
+	EXPECT_THROW(static_cast<void>(aegisub::PrepareTimingProcessor(input, settings, agi::vfr::Framerate(25.0), keys)), std::overflow_error);
+}
+
 TEST(timing_processor_plan, late_overflow_does_not_mutate_input) {
 	std::vector<TimingProcessorLine> const input{{.start = 1000, .end = 2000}, {.start = 3000, .end = 4000}, {.start = 5000, .end = 6000}};
 	TimingProcessorParameters settings;

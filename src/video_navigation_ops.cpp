@@ -41,8 +41,8 @@ int ComputeRelativeFrameJump(int current_frame, int delta_frames) {
 }
 
 int ComputeNextKeyframe(std::vector<int> const& keyframes, int current_frame, int last_frame) {
-	auto pos = std::lower_bound(keyframes.begin(), keyframes.end(), current_frame + 1);
-	return pos == keyframes.end() ? last_frame : *pos;
+	auto pos = std::ranges::upper_bound(keyframes, current_frame);
+	return pos == keyframes.end() ? last_frame : std::min(*pos, last_frame);
 }
 
 int ComputePreviousKeyframe(std::vector<int> const& keyframes, int current_frame) {

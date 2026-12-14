@@ -71,18 +71,18 @@ std::vector<TimingProcessorLine> PrepareTimingProcessor(
 	}
 	if (parameters.keyframes_enabled) {
 		for (auto& cur : pending) {
-			int start_frame = timecodes.FrameAtTime(cur.start, agi::vfr::START);
-			int end_frame = timecodes.FrameAtTime(cur.end, agi::vfr::END);
+			int start_frame = timecodes.CheckedFrameAtTime(cur.start, agi::vfr::START);
+			int end_frame = timecodes.CheckedFrameAtTime(cur.end, agi::vfr::END);
 			int closest = get_closest_kf(keyframes, start_frame);
-			int time = timecodes.TimeAtFrame(closest, agi::vfr::START);
+			int64_t time = timecodes.CheckedTimeAtFrame(closest, agi::vfr::START);
 			if ((closest > start_frame && time - cur.start <= parameters.key_start_before_ms) ||
 				(closest < start_frame && cur.start - time <= parameters.key_start_after_ms))
-				cur.start = time;
+				cur.start = static_cast<int>(time);
 			closest = get_closest_kf(keyframes, end_frame) - 1;
-			time = timecodes.TimeAtFrame(closest, agi::vfr::END);
+			time = timecodes.CheckedTimeAtFrame(closest, agi::vfr::END);
 			if ((closest > end_frame && time - cur.end <= parameters.key_end_before_ms) ||
 				(closest < end_frame && cur.end - time <= parameters.key_end_after_ms))
-				cur.end = time;
+				cur.end = static_cast<int>(time);
 		}
 	}
 	for (auto const& line : pending) {

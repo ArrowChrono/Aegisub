@@ -79,30 +79,12 @@ bool SnapSelectionToVideoRange(std::set<AssDialogue *> const& selection, int sta
 }
 
 std::optional<SceneSnapFrameRange> ComputeSceneSnapFrameRange(std::vector<int> const& keyframes, int current_frame, int frame_count) {
-	if (keyframes.empty()) return std::nullopt;
+	if (keyframes.empty() || current_frame < 0 || current_frame >= frame_count) return std::nullopt;
 
-	SceneSnapFrameRange range;
-	if (current_frame < keyframes.front()) {
-		range.one_past_end_frame = keyframes.front();
-		return range;
-	}
-
-	if (current_frame >= keyframes.back()) {
-		range.start_frame = keyframes.back();
-		range.one_past_end_frame = frame_count;
-		return range;
-	}
-
-	auto kf = std::lower_bound(keyframes.begin(), keyframes.end(), current_frame);
-	if (*kf == current_frame) {
-		range.start_frame = *kf;
-		range.one_past_end_frame = *(kf + 1);
-	}
-	else {
-		range.start_frame = *(kf - 1);
-		range.one_past_end_frame = *kf;
-	}
-	return range;
+	auto next = std::ranges::upper_bound(keyframes, current_frame);
+	return SceneSnapFrameRange{
+		.start_frame = next == keyframes.begin() ? 0 : *(next - 1),
+		.one_past_end_frame = next == keyframes.end() ? frame_count : std::min(*next, frame_count)};
 }
 
 bool ApplyTimeRangeToSelection(std::set<AssDialogue *> const& selection, int start_ms, int end_ms) {
