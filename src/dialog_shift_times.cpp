@@ -74,7 +74,7 @@ class DialogShiftTimes final : public wxDialog {
 	wxRadioBox *time_fields;
 	wxListBox *history_box;
 
-	void SaveHistory(std::vector<std::pair<int, int>> shifted_blocks, int amount);
+	void SaveHistory(aegisub::ShiftHistoryEntry entry);
 	void LoadHistory();
 	void Process(wxCommandEvent&);
 
@@ -300,17 +300,10 @@ void DialogShiftTimes::RestoreHistory(size_t entry) {
 	time_fields->SetSelection(record.fields);
 }
 
-void DialogShiftTimes::SaveHistory(std::vector<std::pair<int, int>> shifted_blocks, int amount) {
+void DialogShiftTimes::SaveHistory(aegisub::ShiftHistoryEntry entry) {
 	if (!history_writable)
 		return;
-	auto core = context->GetCore();
-	history.insert(history.begin(), {.filename = agi::fs::PathToString(core.subsController->Filename().filename()),
-									 .amount = amount,
-									 .by_time = shift_by_time->GetValue(),
-									 .backward = shift_backward->GetValue(),
-									 .fields = time_fields->GetSelection(),
-									 .mode = selection_mode->GetSelection(),
-									 .selected_blocks = std::move(shifted_blocks)});
+	history.insert(history.begin(), std::move(entry));
 	if (history.size() > 50)
 		history.resize(50);
 	try {
@@ -371,7 +364,13 @@ void DialogShiftTimes::Process(wxCommandEvent&) {
 		shift = *parsed_shift;
 	}
 
-	int const amount = shift;
+	aegisub::ShiftHistoryEntry entry{
+		.filename = agi::fs::PathToString(core.subsController->Filename().filename()),
+		.amount = shift,
+		.by_time = by_time,
+		.backward = reverse,
+		.fields = type,
+		.mode = mode};
 	if (auto directed_shift = dialog_shift_times_detail::ApplyDirection(shift, reverse))
 		shift = *directed_shift;
 	else
@@ -402,7 +401,8 @@ void DialogShiftTimes::Process(wxCommandEvent&) {
 
 	core.ass->Commit(from_wx(_("shifting")), AssFile::COMMIT_DIAG_TIME);
 
-	SaveHistory(std::move(plan.selected_blocks), amount);
+	entry.selected_blocks = std::move(plan.selected_blocks);
+	SaveHistory(std::move(entry));
 	Close();
 }
 
