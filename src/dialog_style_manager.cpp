@@ -494,27 +494,24 @@ void DialogStyleManager::LoadCurrentStyles(int commit_type) {
 	bool reload_styles = commit_type & AssFile::COMMIT_STYLES || commit_type == AssFile::COMMIT_NEW;
 	bool refresh_resolution = reload_styles || (commit_type & (AssFile::COMMIT_DIAG_META | AssFile::COMMIT_DIAG_TEXT));
 
-	if (refresh_resolution)
+	if (refresh_resolution) {
 		style_resolution = aegisub::ass_style_resolution::BuildStyleResolutionGraph(*core.ass);
-
-	if (reload_styles) {
-		CurrentList->Clear();
-		styleMap.clear();
-		current_style_tooltips.clear();
-
-		size_t index = 0;
-		for (auto& style : core.ass->Styles) {
-			styleMap.push_back(&style);
-			current_style_tooltips.push_back(aegisub::ass_style_resolution::BuildStyleIssueTooltip(style_resolution, static_cast<int>(index)));
-			CurrentList->Append(CurrentStyleDisplayName(index));
-			++index;
+		if (reload_styles) {
+			CurrentList->Clear();
+			styleMap.clear();
+			styleMap.reserve(style_resolution.styles.size());
+			for (auto const& record : style_resolution.styles)
+				styleMap.push_back(record.style);
 		}
-	}
-	else if (refresh_resolution) {
+
 		current_style_tooltips.clear();
+		current_style_tooltips.reserve(styleMap.size());
 		for (size_t i = 0; i < styleMap.size(); ++i) {
 			current_style_tooltips.push_back(aegisub::ass_style_resolution::BuildStyleIssueTooltip(style_resolution, static_cast<int>(i)));
-			CurrentList->SetString(i, CurrentStyleDisplayName(i));
+			if (reload_styles)
+				CurrentList->Append(CurrentStyleDisplayName(i));
+			else
+				CurrentList->SetString(i, CurrentStyleDisplayName(i));
 		}
 	}
 

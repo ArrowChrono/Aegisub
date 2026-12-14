@@ -528,9 +528,6 @@ void DialogStyleEditor::Apply(bool apply, bool close) {
 		std::string new_name = from_wx(StyleName->GetValue());
 		std::replace(new_name.begin(), new_name.end(), ',', ';');
 
-		// Get list of existing styles
-		std::vector<std::string> styles = store ? store->GetNames() : c->GetCore().ass->GetStyles();
-
 		// Check if style name is unique
 		AssStyle *existing = store ? store->GetStyle(new_name) : c->GetCore().ass->GetStyle(new_name);
 		if (existing && existing != style) {
