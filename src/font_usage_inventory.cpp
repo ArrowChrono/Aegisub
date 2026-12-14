@@ -265,6 +265,7 @@ std::unique_ptr<AssFile> ReadFile(agi::fs::path const& path, std::string encodin
 		if (!file->Events.empty() && &file->Events.back() != previous)
 			file->Events.back().Row = line_number - 1;
 	}
+	parser.Finish();
 	return file;
 }
 

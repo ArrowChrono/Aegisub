@@ -284,6 +284,7 @@ void MatroskaWrapper::GetSubtitles(agi::fs::path const& filename, AssFile *targe
 	else
 		LoadDefaultAssFileWithAppOptions(*target, false, GetSubtitleFormatDefaultStyleCatalog("SRT"));
 
+	parser.Finish();
 	parser.AddLine("[Events]");
 
 	// Read timecode scale

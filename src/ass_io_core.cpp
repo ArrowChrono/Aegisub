@@ -188,6 +188,7 @@ void ReadAssFileForCore(AssFile *target, agi::fs::path const& filename, std::str
 	AssParser parser(target, version);
 	while (file.HasMoreLines())
 		parser.AddLine(file.ReadLineFromFile());
+	parser.Finish();
 }
 
 AssFile ReadAssFileForCore(agi::fs::path const& filename, std::string const& encoding) {

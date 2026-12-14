@@ -86,6 +86,7 @@ if(GTEST_FOUND)
     set(AEGISUB_GTEST_SOURCES
         tests/tests/access.cpp
         tests/tests/aegisublocale_compat.cpp
+        tests/tests/ass_attachment.cpp
         tests/tests/ass_drawing.cpp
         tests/tests/ass_file_app.cpp
         tests/tests/ass_dialogue.cpp

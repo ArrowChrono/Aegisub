@@ -14,11 +14,13 @@
 
 #pragma once
 
+#include "ass_attachment.h"
+
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
-class AssAttachment;
 class AssFile;
 
 class AssParser {
@@ -28,7 +30,7 @@ class AssParser {
 	AssFile *target;
 	int version;
 	std::vector<std::string> compatibility_warnings;
-	std::unique_ptr<AssAttachment> attach;
+	std::optional<AssAttachment> attach;
 	void (AssParser::*state)(std::string const&);
 
 	void ParseAttachmentLine(std::string const& data);
@@ -47,4 +49,6 @@ public:
 
 	std::vector<std::string> const& CompatibilityWarnings() const { return compatibility_warnings; }
 	void AddLine(std::string const& data);
+	/// Complete a pending full-width or empty attachment at the end of input.
+	void Finish();
 };

@@ -1182,6 +1182,7 @@ void load_text_track(agi::fs::path const& filename, MkvTrackInfo const& track, u
 		for (auto const& line : SplitMkvCodecPrivateLines(*decoded_codec_private))
 			parser.AddLine(line);
 	}
+	parser.Finish();
 	parser.AddLine("[Events]");
 
 	std::vector<std::pair<int, std::string>> lines;

@@ -140,6 +140,13 @@ AssParser::AssParser(AssFile *target, int version)
 AssParser::~AssParser() {
 }
 
+void AssParser::Finish() {
+	if (attach) {
+		target->Attachments.push_back(std::move(*attach));
+		attach.reset();
+	}
+}
+
 void AssParser::ParseAttachmentLine(std::string const& data) {
 	bool is_filename = agi::util::strings::starts_with(data, "fontname: ") || agi::util::strings::starts_with(data, "filename: ");
 
@@ -153,7 +160,7 @@ void AssParser::ParseAttachmentLine(std::string const& data) {
 
 	// Data is over, add attachment to the file
 	if (!valid_data || is_filename) {
-		target->Attachments.push_back(*attach.release());
+		Finish();
 		AddLine(data);
 	}
 	else {
@@ -161,7 +168,7 @@ void AssParser::ParseAttachmentLine(std::string const& data) {
 
 		// Done building
 		if (data.size() < 80)
-			target->Attachments.push_back(*attach.release());
+			Finish();
 	}
 }
 
@@ -242,12 +249,12 @@ void AssParser::ParseStyleLine(std::string const& data) {
 
 void AssParser::ParseFontLine(std::string const& data) {
 	if (agi::util::strings::starts_with(data, "fontname: "))
-		attach = agi::make_unique<AssAttachment>(data, AssEntryGroup::FONT);
+		attach.emplace(data, AssEntryGroup::FONT);
 }
 
 void AssParser::ParseGraphicsLine(std::string const& data) {
 	if (agi::util::strings::starts_with(data, "filename: "))
-		attach = agi::make_unique<AssAttachment>(data, AssEntryGroup::GRAPHIC);
+		attach.emplace(data, AssEntryGroup::GRAPHIC);
 }
 
 void AssParser::ParseExtradataLine(std::string const &rawdata) {
@@ -289,7 +296,7 @@ void AssParser::AddLine(std::string const& data) {
 	// Special-case for attachments since a line could theoretically be both a
 	// valid attachment data line and a valid section header, and if an
 	// attachment is in progress it needs to be treated as that
-	if (attach.get()) {
+	if (attach) {
 		ParseAttachmentLine(data);
 		return;
 	}
