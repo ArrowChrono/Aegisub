@@ -1,4 +1,5 @@
 ARG BASE_IMAGE=ubuntu:24.04
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS sdk
 FROM ${BASE_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -11,6 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libhunspell-dev libuchardet-dev libffms2-dev libfftw3-dev libplacebo-dev \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=sdk /usr/share/dotnet /usr/share/dotnet
+ENV DOTNET_ROOT=/usr/share/dotnet PATH="/usr/share/dotnet:${PATH}"
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 
 WORKDIR /work

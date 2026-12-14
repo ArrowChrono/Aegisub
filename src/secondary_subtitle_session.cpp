@@ -168,11 +168,7 @@ public:
 }
 
 SecondarySubtitleSession::SecondarySubtitleSession(agi::Context *context)
-: context(context)
-, external_subtitle_watch(agi::make_unique<WatchedFile>(CreateWxFileSystemWatcherBackend()))
-, external_subtitle_companion_watch(agi::make_unique<WatchedFile>(CreateWxFileSystemWatcherBackend()))
-, external_subtitle_alternate_companion_watch(agi::make_unique<WatchedFile>(CreateWxFileSystemWatcherBackend()))
-, external_style_catalog_watch(agi::make_unique<WatchedFile>(CreateWxFileSystemWatcherBackend())) {
+: context(context) {
 	auto core = context->GetCore();
 	auto ui = context->GetUI();
 	ui_activation.AddConnections(
@@ -187,37 +183,13 @@ SecondarySubtitleSession::SecondarySubtitleSession(agi::Context *context)
 		OPT_SUB("Video/Secondary Subtitles/Provider", &SecondarySubtitleSession::OnConfiguredProviderChanged, this),
 		OPT_SUB("Subtitle Format/SRT/Default Style Catalog", &SecondarySubtitleSession::OnSrtStyleCatalogChanged, this),
 		OPT_SUB("Subtitle/Provider", &SecondarySubtitleSession::OnGlobalProviderChanged, this));
-	external_subtitle_watch->SetChangedCallback([this](agi::fs::path const& path) {
-		OnExternalSubtitleFileChanged(path);
-	});
-	external_subtitle_watch->SetErrorCallback([this](std::string const& message) {
-		OnExternalSubtitleWatchError(message);
-	});
-	external_subtitle_companion_watch->SetChangedCallback([this](agi::fs::path const& path) {
-		OnExternalSubtitleFileChanged(path);
-	});
-	external_subtitle_companion_watch->SetErrorCallback([this](std::string const& message) {
-		OnExternalSubtitleWatchError(message);
-	});
-	external_subtitle_alternate_companion_watch->SetChangedCallback([this](agi::fs::path const& path) {
-		OnExternalSubtitleFileChanged(path);
-	});
-	external_subtitle_alternate_companion_watch->SetErrorCallback([this](std::string const& message) {
-		OnExternalSubtitleWatchError(message);
-	});
-	external_style_catalog_watch->SetChangedCallback([this](agi::fs::path const& path) {
-		OnExternalStyleCatalogFileChanged(path);
-	});
-	external_style_catalog_watch->SetErrorCallback([this](std::string const& message) {
-		OnExternalSubtitleWatchError(message);
-	});
+	external_subtitle_watch = agi::make_unique<WatchedFile>();
+	external_subtitle_watch->SetChangedCallback([this](agi::fs::path const&) { ReloadExternalSubtitlesAfterChange(); });
+	external_subtitle_watch->SetErrorCallback([this](std::string const& message) { OnExternalSubtitleWatchError(message); });
 	RestoreSourceFromProjectProperties();
 }
 
 SecondarySubtitleSession::~SecondarySubtitleSession() {
-	external_style_catalog_watch.reset();
-	external_subtitle_alternate_companion_watch.reset();
-	external_subtitle_companion_watch.reset();
 	external_subtitle_watch.reset();
 	ui_activation.Deactivate();
 	ReleaseProvider();
@@ -294,7 +266,7 @@ void SecondarySubtitleSession::OnGlobalProviderChanged(agi::OptionValue const&) 
 }
 
 void SecondarySubtitleSession::OnSrtStyleCatalogChanged(agi::OptionValue const&) {
-	UpdateExternalStyleCatalogWatch();
+	UpdateExternalSubtitleWatch();
 	if (source_mode == SecondarySubtitleSourceMode::ExternalFile && external_subtitles_are_srt)
 		ReloadExternalSubtitlesAfterChange();
 }
@@ -365,67 +337,26 @@ void SecondarySubtitleSession::RequestFrame(int frame_number) {
 }
 
 void SecondarySubtitleSession::UpdateExternalSubtitleWatch() {
-	UpdateExternalStyleCatalogWatch();
-	if (!external_subtitle_watch)
-		return;
+	bool const external = source_mode == SecondarySubtitleSourceMode::ExternalFile && !external_subtitle_path.empty();
+	auto const path = external ? agi::fs::PathFromString(external_subtitle_path) : agi::fs::path{};
+	auto style = ResolveSecondarySubtitleStyleCatalogWatchPath(
+		external, external_subtitles_are_srt, GetSubtitleFormatDefaultStyleCatalog("SRT"));
+	// The catalog directory is created only when the first catalog is saved.
+	if (!style.empty() && !agi::fs::DirectoryExists(style.parent_path())) style.clear();
 
-	if (source_mode != SecondarySubtitleSourceMode::ExternalFile || external_subtitle_path.empty()) {
-		external_subtitle_watch->ClearTargetPath();
-		if (external_subtitle_companion_watch)
-			external_subtitle_companion_watch->ClearTargetPath();
-		if (external_subtitle_alternate_companion_watch)
-			external_subtitle_alternate_companion_watch->ClearTargetPath();
-		return;
-	}
-
-	auto const path = agi::fs::PathFromString(external_subtitle_path);
-	external_subtitle_watch->SetTargetPath(path);
-	if (!external_subtitle_companion_watch)
-		return;
-	if (!IsVobSubIndexPath(path)) {
-		external_subtitle_companion_watch->ClearTargetPath();
-		if (external_subtitle_alternate_companion_watch)
-			external_subtitle_alternate_companion_watch->ClearTargetPath();
-		return;
-	}
-
-	// Watch candidates even when they do not exist yet so creating or replacing
-	// either conventional spelling reloads the pair on case-sensitive systems.
-	auto lower_case = GetVobSubCompanionPath(path);
-	external_subtitle_companion_watch->SetTargetPath(lower_case);
-#ifdef _WIN32
-	if (external_subtitle_alternate_companion_watch)
-		external_subtitle_alternate_companion_watch->ClearTargetPath();
-#else
-	if (external_subtitle_alternate_companion_watch) {
-		auto upper_case = GetVobSubCompanionPath(path, true);
-		external_subtitle_alternate_companion_watch->SetTargetPath(upper_case);
-	}
+	// Watch both conventional spellings on case-sensitive systems even before
+	// a companion exists, so replacing either side reloads the pair.
+	agi::fs::path companion, alternate;
+	if (external && IsVobSubIndexPath(path)) {
+		companion = GetVobSubCompanionPath(path);
+#ifndef _WIN32
+		alternate = GetVobSubCompanionPath(path, true);
 #endif
-}
-
-void SecondarySubtitleSession::UpdateExternalStyleCatalogWatch() {
-	if (!external_style_catalog_watch)
-		return;
-
-	auto const path = ResolveSecondarySubtitleStyleCatalogWatchPath(
-		source_mode == SecondarySubtitleSourceMode::ExternalFile,
-		external_subtitles_are_srt,
-		GetSubtitleFormatDefaultStyleCatalog("SRT"));
-	if (path.empty()) {
-		external_style_catalog_watch->ClearTargetPath();
-		return;
 	}
-
-	// The catalog directory is only created when a catalog is first saved from
-	// the style manager; until then there is nothing to watch and attempting it
-	// just reports an error.
-	if (!agi::fs::DirectoryExists(path.parent_path())) {
-		external_style_catalog_watch->ClearTargetPath();
-		return;
-	}
-
-	external_style_catalog_watch->SetTargetPath(path);
+	file_watch::Paths targets;
+	for (auto const& target : {path, companion, alternate, style})
+		if (!target.empty()) targets.push_back(target);
+	external_subtitle_watch->SetTargetPaths(std::move(targets));
 }
 
 AssFile *SecondarySubtitleSession::ResolveSubtitlesForProvider(AsyncVideoProvider *main_provider) {
@@ -538,7 +469,7 @@ bool SecondarySubtitleSession::LoadExternalSubtitlesFromPath(std::string const& 
 		external_subtitles_follow_video_timecodes = false;
 		external_subtitles_are_srt = false;
 		external_vobsub_track_index = vobsub_track_index;
-		UpdateExternalStyleCatalogWatch();
+		UpdateExternalSubtitleWatch();
 		return true;
 	};
 	try {
@@ -630,7 +561,7 @@ bool SecondarySubtitleSession::LoadExternalSubtitlesFromPath(std::string const& 
 			external_subtitle_fps_selection && external_subtitle_fps_selection->follow_video;
 		external_subtitles_are_srt = is_srt;
 		external_vobsub_track_index.reset();
-		UpdateExternalStyleCatalogWatch();
+		UpdateExternalSubtitleWatch();
 		return true;
 	}
 	catch (agi::UserCancelException const&) {
@@ -1354,16 +1285,6 @@ void SecondarySubtitleSession::ActivateLoadedSource(size_t index) {
 		RebuildProvider(context->GetCore().project->VideoProvider());
 	else
 		ReleaseProvider();
-}
-
-void SecondarySubtitleSession::OnExternalSubtitleFileChanged(agi::fs::path const&) {
-	ReloadExternalSubtitlesAfterChange();
-}
-
-void SecondarySubtitleSession::OnExternalStyleCatalogFileChanged(agi::fs::path const&) {
-	if (source_mode != SecondarySubtitleSourceMode::ExternalFile || !external_subtitles_are_srt)
-		return;
-	ReloadExternalSubtitlesAfterChange();
 }
 
 void SecondarySubtitleSession::OnExternalSubtitleWatchError(std::string const& message) {

@@ -66,6 +66,12 @@
           "required": true
         },
         {
+          "source": "Aegisub.Runtime.dll",
+          "target": "Aegisub.Runtime.dll",
+          "fileVersion": "1.0.0.0",
+          "required": true
+        },
+        {
           "source": "*.dll",
           "target": "*.dll"
         }

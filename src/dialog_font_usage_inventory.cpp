@@ -838,8 +838,11 @@ struct DialogFontUsageInventory::Impl {
 		}
 		if (!watcher.IsAvailable() || !watcher_error.empty()) {
 			if (!status.empty()) status += '\n';
-			status += _("Automatic updates are unavailable. Press F5 to retry.");
-			if (!watcher_error.empty()) status += wxS(" ") + watcher_error;
+			if (!watcher.IsAvailable()) {
+				status += _("Automatic updates are unavailable. Press F5 to retry.");
+				if (!watcher_error.empty()) status += wxS(" ");
+			}
+			status += watcher_error;
 		}
 		if (!input_notice.empty()) {
 			if (!status.empty()) status += '\n';

@@ -18,11 +18,12 @@ using Aegisub.GuiAutomation.Driver;
 
 var flags = args.Skip(2).ToArray();
 if (args.Length is < 2 or > 5 || flags.Distinct(StringComparer.Ordinal).Count() != flags.Length
-    || flags.Any(flag => flag is not ("--allow-session-font-changes" or "--probe-controls" or "--interaction-controls" or "--background-supported-inputs"))
+    || flags.Any(flag => flag is not ("--allow-session-font-changes" or "--probe-controls" or "--watch-recovery" or "--interaction-controls" or "--background-supported-inputs"))
+    || (flags.Contains("--watch-recovery", StringComparer.Ordinal) && flags.Length != 1)
     || (flags.Contains("--probe-controls", StringComparer.Ordinal) && flags.Length != 1)
     || (flags.Contains("--background-supported-inputs", StringComparer.Ordinal) && !flags.Contains("--interaction-controls", StringComparer.Ordinal)))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/font-usage-inventory-native.cs -- EXE ARTIFACTS [--probe-controls | --interaction-controls [--background-supported-inputs] [--allow-session-font-changes] | --allow-session-font-changes]");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/font-usage-inventory-native.cs -- EXE ARTIFACTS [--watch-recovery | --probe-controls | --interaction-controls [--background-supported-inputs] [--allow-session-font-changes] | --allow-session-font-changes]");
     return 2;
 }
 foreach (var path in args.Take(2))
@@ -85,6 +86,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         try
         {
             Prepare(); Start();
+            if (args.Contains("--watch-recovery", StringComparer.Ordinal)) return WatchRecovery();
             if (probeOnly)
             {
                 phase = "control_capability_probe"; Open(); Capture("probe-inventory");
@@ -152,6 +154,76 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             if (app is not null) { isolation.Stop(app); app.Dispose(); }
             if (registeredFonts.Count > 0) UnregisterFonts();
         }
+    }
+
+    int WatchRecovery()
+    {
+        phase = "directory_watch_recovery";
+        var editor = Native.Children(main).Single(h => Native.IsWindowVisible(h) && PrivateDesktop.ClassName(h) == "Edit"
+            && (Native.GetWindowLongPtr(h, -16).ToInt64() & 0x804) == 4 && Text(h) == "A");
+        Native.ReplaceText(editor, "unsaved");
+        Wait(() => Text(editor) == "unsaved" && Native.Caption(main) != mainCaption, "Unsaved edit was not visible");
+        var target = Path.Combine(runtime, "editor.ass");
+        var old = runtime + "-moved";
+        Directory.Move(runtime, old);
+        Directory.CreateDirectory(runtime);
+        var early = originalAss.Replace(",,A", ",,early", StringComparison.Ordinal);
+        File.WriteAllText(target, early);
+
+        void Answer(string expected, int buttonId)
+        {
+            nint prompt = 0;
+            Wait(() => (prompt = Windows().SingleOrDefault(w => Native.Caption(w) == "Subtitle file changed")) != 0,
+                "No prompt for " + expected);
+            // Task Dialog exposes the message through UIA, while its native
+            // child HWNDs expose only the localized Yes/No labels.
+            isolation.VerifyWindow(prompt, app!);
+            var dialog = AutomationElement.FromHandle(prompt);
+            var message = string.Join(" ", dialog
+                .FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>()
+                .Select(element => element.Current.Name));
+            Write("prompt-" + ++checkpoint + ".json", new { expected, message, buttonId });
+            Check(message.Contains(expected, StringComparison.Ordinal), "Prompt includes " + expected);
+            var button = dialog.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "CommandButton_" + buttonId))
+                ?? throw new InvalidOperationException("Missing Task Dialog button " + buttonId);
+            var handle = (nint)button.Current.NativeWindowHandle;
+            isolation.VerifyWindow(handle, app!);
+            Native.Post(handle, 0xF5); // BM_CLICK on the observed Task Dialog button.
+            Wait(() => !Native.IsWindow(prompt), "Prompt did not close");
+        }
+
+        Answer("Do you want to reload it?", 7);
+        Check(Text(editor) == "unsaved", "Rejecting reload preserves the editor");
+        var save = ObservedWindowsCommand.FindMenuCommand(main, app!.Id, "File", "Save Subtitles");
+        ObservedWindowsCommand.PostMenuCommand(main, app.Id, save);
+        Answer("Saving now will overwrite", 7);
+        Check(File.ReadAllText(target) == early, "Rejecting overwrite preserves recovered disk content");
+        File.WriteAllText(Path.Combine(old, "editor.ass"), originalAss);
+        WaitStable(() => Native.IsWindowEnabled(main), "Moved copy raised another prompt", 400);
+        File.WriteAllText(target, originalAss.Replace(",,A", ",,later", StringComparison.Ordinal));
+        Answer("Do you want to reload it?", 6);
+        Wait(() => Text(editor) == "later", "Reload did not apply the post-recovery edit");
+
+        Open();
+        Drop(runtime);
+        var display = JsonRow(1, [target]).GetProperty("display_name").GetString()!;
+        RequireFieldRows([(display, SummaryText(1, "Low usage"))]);
+        Directory.Move(runtime, runtime + "-second");
+        Directory.CreateDirectory(runtime);
+        File.Copy(Path.Combine(runtime + "-second", "editor.ass"), target);
+        File.WriteAllText(Path.Combine(runtime, "added.ass"), originalAss);
+        RequireFieldRows([(display, SummaryText(2, "Low usage"))]);
+        Native.Post(inventory, 0x10);
+        Wait(() => !Native.IsWindow(inventory), "Inventory did not close");
+        Open();
+        Drop(runtime);
+        RequireFieldRows([(display, SummaryText(2, "Low usage"))]);
+        Native.Post(main, 0x10);
+        Check(app.WaitForExit(10_000) && isolation.ExitCode(app) == 0, "Clean exit with both consumers active");
+        Write("watch-recovery.json", new { passed = true, fonts_registered = false, clipboard_accessed = false });
+        Result(true);
+        return 0;
     }
 
     int InteractionRoundTrip()

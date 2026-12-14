@@ -1,332 +1,89 @@
 #include <main.h>
-
+#include "../support/controlled_directory_watch.h"
+#include "../../src/font_usage_inventory_watcher.h"
 #include "../../src/watched_file.h"
-#include "../../src/ui_timer.h"
 
 #include <libaegisub/fs.h>
-
-#ifdef _WIN32
 #include <libaegisub/scope_exit.h>
-#include <wx/app.h>
-#include <wx/init.h>
-#include <chrono>
 #include <filesystem>
-#include <fstream>
-#include <thread>
-#endif
-
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace {
+namespace fs = std::filesystem;
 
-class RecordingUiTimer final : public UiTimer {
-	std::function<void()> callback;
+TEST(watched_file, missing_service_is_visible_to_both_consumers) {
+	std::string file_error;
+	WatchedFile file;
+	file.SetErrorCallback([&](auto const& message) { file_error = message; });
+	EXPECT_FALSE(file.SetTargetPath("external.ass"));
+	EXPECT_FALSE(file_error.empty());
 
-public:
-	int start_once_delay_ms = -1;
-	int stop_count = 0;
-	bool running = false;
-
-	explicit RecordingUiTimer(std::function<void()> callback)
-	: callback(std::move(callback)) {
-	}
-
-	void StartOnce(int delay_ms) override {
-		start_once_delay_ms = delay_ms;
-		running = true;
-	}
-
-	void StartRepeating(int) override {
-	}
-
-	void Stop() override {
-		++stop_count;
-		running = false;
-	}
-
-	bool IsRunning() const override {
-		return running;
-	}
-
-	void Fire() {
-		running = false;
-		if (callback)
-			callback();
-	}
-};
-
-class RecordingUiTimerHost final : public UiTimerHost {
-public:
-	std::vector<RecordingUiTimer*> created_timers;
-
-	std::unique_ptr<UiTimer> CreateTimer(std::function<void()> callback) override {
-		auto timer = std::make_unique<RecordingUiTimer>(std::move(callback));
-		created_timers.push_back(timer.get());
-		return timer;
-	}
-};
-
-class ScopedInstalledUiTimerHost {
-	std::shared_ptr<UiTimerHost> previous;
-
-public:
-	explicit ScopedInstalledUiTimerHost(std::shared_ptr<UiTimerHost> host)
-	: previous(GetUiTimerHost()) {
-		InstallUiTimerHost(std::move(host));
-	}
-
-	~ScopedInstalledUiTimerHost() {
-		InstallUiTimerHost(std::move(previous));
-	}
-};
-
-class FakeFileSystemWatcherBackend final : public FileSystemWatcherBackend {
-public:
-	agi::fs::path watched_directory;
-	FileSystemWatcherListener *listener = nullptr;
-	int watch_count = 0;
-	int reset_count = 0;
-	bool watch_result = true;
-
-	bool WatchDirectory(agi::fs::path const& directory, FileSystemWatcherListener* new_listener) override {
-		++watch_count;
-		watched_directory = directory;
-		listener = new_listener;
-		return watch_result;
-	}
-
-	void Reset() override {
-		++reset_count;
-		watched_directory.clear();
-		listener = nullptr;
-	}
-
-	void Emit(FileSystemWatchEvent const& event) {
-		if (listener)
-			listener->OnFileSystemWatchEvent(event);
-	}
-};
-
-TEST(watched_file, watches_parent_directory_of_target_path) {
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-
-	auto backend = std::make_unique<FakeFileSystemWatcherBackend>();
-	auto *backend_ptr = backend.get();
-	WatchedFile watched_file(std::move(backend));
-
-	auto const target_path = agi::fs::PathFromString("project/subs/external.ass");
-	EXPECT_TRUE(watched_file.SetTargetPath(target_path));
-	EXPECT_EQ("project/subs", agi::fs::PathToGenericString(backend_ptr->watched_directory));
-	EXPECT_EQ("project/subs", agi::fs::PathToGenericString(watched_file.GetWatchedDirectory()));
+	std::string inventory_error;
+	FontUsageInventoryWatcher inventory([] {}, [&](auto const& message) { inventory_error = message; });
+	inventory.SetSources({fs::absolute("external.ass")}, false);
+	EXPECT_FALSE(inventory.IsAvailable());
+	EXPECT_FALSE(inventory_error.empty());
 }
 
-TEST(watched_file, only_relevant_events_schedule_debounced_callback) {
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-
-	auto backend = std::make_unique<FakeFileSystemWatcherBackend>();
-	auto *backend_ptr = backend.get();
-	WatchedFile watched_file(std::move(backend));
-
-	int callback_count = 0;
-	agi::fs::path last_path;
-	watched_file.SetChangedCallback([&](agi::fs::path const& path) {
-		++callback_count;
-		last_path = path;
-	});
-
-	auto const target_path = agi::fs::PathFromString("project/subs/external.ass");
-	auto const other_path = agi::fs::PathFromString("project/subs/other.ass");
-	ASSERT_TRUE(watched_file.SetTargetPath(target_path));
-	ASSERT_EQ(1u, timer_host->created_timers.size());
-	auto *timer = timer_host->created_timers.front();
-
-	backend_ptr->Emit({ FileSystemWatchEventKind::Modified, other_path, other_path });
-	EXPECT_FALSE(timer->running);
-	EXPECT_EQ(0, callback_count);
-
-	backend_ptr->Emit({ FileSystemWatchEventKind::Modified, target_path, target_path });
-	EXPECT_TRUE(timer->running);
-	EXPECT_GT(timer->start_once_delay_ms, 0);
-
-	timer->Fire();
-	EXPECT_EQ(1, callback_count);
-	EXPECT_EQ(target_path, last_path);
-}
-
-TEST(watched_file, rename_events_match_both_old_and_new_target_paths) {
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-
-	auto backend = std::make_unique<FakeFileSystemWatcherBackend>();
-	auto *backend_ptr = backend.get();
-	WatchedFile watched_file(std::move(backend));
-
-	int callback_count = 0;
-	watched_file.SetChangedCallback([&](agi::fs::path const&) {
-		++callback_count;
-	});
-
-	auto const target_path = agi::fs::PathFromString("project/subs/external.ass");
-	auto const temp_path = agi::fs::PathFromString("project/subs/external.ass.tmp");
-	ASSERT_TRUE(watched_file.SetTargetPath(target_path));
-	auto *timer = timer_host->created_timers.front();
-
-	backend_ptr->Emit({ FileSystemWatchEventKind::Renamed, temp_path, target_path });
-	ASSERT_TRUE(timer->running);
-	timer->Fire();
-	EXPECT_EQ(1, callback_count);
-
-	backend_ptr->Emit({ FileSystemWatchEventKind::Renamed, target_path, temp_path });
-	ASSERT_TRUE(timer->running);
-	timer->Fire();
-	EXPECT_EQ(2, callback_count);
-}
-
-TEST(watched_file, directory_invalidation_rescans_target_and_ignores_other_directories) {
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-	auto backend = std::make_unique<FakeFileSystemWatcherBackend>();
-	auto *backend_ptr = backend.get();
-	WatchedFile watched_file(std::move(backend));
-	auto const target = agi::fs::PathFromString("project/subs/external.ass");
-	auto const directory = target.parent_path();
-	ASSERT_TRUE(watched_file.SetTargetPath(target));
-	auto *timer = timer_host->created_timers.front();
+TEST(watched_file, grouped_update_and_clear_reject_queued_changes) {
+	ControlledDirectoryWatch service;
+	WatchedFile file;
 	std::vector<agi::fs::path> changed;
-	watched_file.SetChangedCallback([&](agi::fs::path const& path) { changed.push_back(path); });
-
-	backend_ptr->Emit({.kind = FileSystemWatchEventKind::Invalidated, .path = agi::fs::PathFromString("project/other"), .new_path = {}});
-	EXPECT_FALSE(timer->running);
-	backend_ptr->Emit({.kind = FileSystemWatchEventKind::Modified, .path = directory, .new_path = {}});
-	EXPECT_FALSE(timer->running);
+	file.SetChangedCallback([&](auto const& target) { changed.push_back(target); });
+	ASSERT_TRUE(file.SetTargetPaths({"movie.idx", "movie.sub"}));
+	ASSERT_EQ(1U, service.active.size());
+	EXPECT_EQ((file_watch::Paths{fs::absolute("movie.idx"), fs::absolute("movie.sub")}), service.active.at(1).files);
+	service.receive({{.id = 1, .revision = 1, .dirty = true}});
+	ASSERT_TRUE(file.SetTargetPath("next.ass"));
+	service.Deliver();
 	EXPECT_TRUE(changed.empty());
-
-	backend_ptr->Emit({.kind = FileSystemWatchEventKind::Invalidated, .path = directory, .new_path = {}});
-	ASSERT_TRUE(timer->running);
-	EXPECT_GT(timer->start_once_delay_ms, 0);
-	EXPECT_TRUE(changed.empty());
-	backend_ptr->Emit({.kind = FileSystemWatchEventKind::Invalidated, .path = directory, .new_path = {}});
-	timer->Fire();
-	ASSERT_EQ(1u, changed.size());
-	EXPECT_EQ(target, changed.front());
-	ASSERT_TRUE(watched_file.SetTargetPath(target));
-	EXPECT_EQ(1, backend_ptr->watch_count);
-}
-
-TEST(watched_file, directory_deletion_invalidates_binding_until_explicit_rebind) {
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-	auto backend = std::make_unique<FakeFileSystemWatcherBackend>();
-	auto *source = backend.get();
-	WatchedFile file(std::move(backend));
-	auto const target = agi::fs::PathFromString("project/subs/external.ass");
-	ASSERT_TRUE(file.SetTargetPath(target));
-	auto *timer = timer_host->created_timers.front();
-	std::vector<agi::fs::path> changed;
-	file.SetChangedCallback([&](auto const& path) { changed.push_back(path); });
-
-	source->Emit({.kind = FileSystemWatchEventKind::Deleted, .path = target.parent_path().parent_path()});
-	EXPECT_FALSE(timer->running);
-	EXPECT_EQ(target.parent_path(), file.GetWatchedDirectory());
-	source->Emit({.kind = FileSystemWatchEventKind::Deleted, .path = target.parent_path()});
-	EXPECT_TRUE(file.GetWatchedDirectory().empty());
-	EXPECT_EQ(target, file.GetTargetPath());
-	ASSERT_TRUE(timer->running);
-	timer->Fire();
-	EXPECT_EQ(std::vector<agi::fs::path>{target}, changed);
-	EXPECT_EQ(1, source->watch_count);
-	ASSERT_TRUE(file.SetTargetPath(target));
-	EXPECT_EQ(2, source->watch_count);
+	service.receive({{.id = 1, .revision = 2, .dirty = true}});
+	service.Deliver();
+	EXPECT_EQ((file_watch::Paths{"next.ass"}), changed);
+	service.receive({{.id = 1, .revision = 2, .dirty = true}});
 	file.ClearTargetPath();
-	source->Emit({.kind = FileSystemWatchEventKind::Deleted, .path = target.parent_path()});
-	EXPECT_FALSE(timer->running);
+	service.Deliver();
+	EXPECT_TRUE(service.active.empty());
+	EXPECT_EQ(1U, changed.size());
 }
 
-TEST(watched_file, backend_error_allows_retrying_the_same_target) {
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-	auto backend = std::make_unique<FakeFileSystemWatcherBackend>();
-	auto *source = backend.get();
-	WatchedFile file(std::move(backend));
-	auto const target = agi::fs::PathFromString("project/subs/external.ass");
-	ASSERT_TRUE(file.SetTargetPath(target));
-	std::string error;
-	file.SetErrorCallback([&](auto const& message) { error = message; });
-	source->listener->OnFileSystemWatchWarning("temporary warning");
-	EXPECT_EQ("temporary warning", error);
-	ASSERT_TRUE(file.SetTargetPath(target));
-	EXPECT_EQ(1, source->watch_count);
-	source->listener->OnFileSystemWatchError("read failed");
-	EXPECT_EQ("read failed", error);
-	EXPECT_TRUE(file.GetWatchedDirectory().empty());
-	EXPECT_EQ(target, file.GetTargetPath());
-	source->watch_result = false;
-	EXPECT_FALSE(file.SetTargetPath(target));
-	source->watch_result = true;
-	ASSERT_TRUE(file.SetTargetPath(target));
-	EXPECT_EQ(3, source->watch_count);
-}
-
-#ifdef _WIN32
-TEST(watched_file, native_directory_recreation_receives_changes_after_explicit_rebind) {
-	auto const initialize = wxApp::GetInitializerFunction();
-	wxApp::SetInitializerFunction([]() -> wxAppConsole * { return new wxApp; });
-	auto restore = agi::make_scope_exit([&] { wxApp::SetInitializerFunction(initialize); });
-	wxInitializer wx;
-	ASSERT_TRUE(wx.IsOk());
-	auto const directory = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-watch-%%%%%%%%");
-	ASSERT_TRUE(std::filesystem::create_directory(directory));
-	auto cleanup = agi::make_scope_exit([&] { std::filesystem::remove_all(directory); });
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-	WatchedFile file(CreateWxFileSystemWatcherBackend());
-	auto const target = directory / "external.ass";
-	file.SetErrorCallback([](auto const& message) { ADD_FAILURE() << message; });
-	ASSERT_TRUE(file.SetTargetPath(target));
-	auto *timer = timer_host->created_timers.front();
-	auto wait_for_change = [&] {
-		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-		while (!timer->running && std::chrono::steady_clock::now() < deadline) {
-			wxTheApp->ProcessPendingEvents();
-			std::this_thread::yield();
-		}
-		return timer->running;
-	};
-	ASSERT_TRUE(std::filesystem::remove(directory));
-	ASSERT_TRUE(wait_for_change());
-	timer->Fire();
-	ASSERT_TRUE(std::filesystem::create_directory(directory));
-	ASSERT_TRUE(file.SetTargetPath(target));
-	ASSERT_TRUE(std::ofstream(target) << "subtitle");
-	EXPECT_TRUE(wait_for_change());
-}
-#endif
-
-TEST(watched_file, clearing_target_stops_timer_and_resets_backend) {
-	auto timer_host = std::make_shared<RecordingUiTimerHost>();
-	ScopedInstalledUiTimerHost timer_scope(timer_host);
-
-	auto backend = std::make_unique<FakeFileSystemWatcherBackend>();
-	auto *backend_ptr = backend.get();
-	WatchedFile watched_file(std::move(backend));
-
-	auto const target_path = agi::fs::PathFromString("project/subs/external.ass");
-	ASSERT_TRUE(watched_file.SetTargetPath(target_path));
-	auto *timer = timer_host->created_timers.front();
-
-	backend_ptr->Emit({ FileSystemWatchEventKind::Modified, target_path, target_path });
-	ASSERT_TRUE(timer->running);
-
-	watched_file.ClearTargetPath();
-	EXPECT_TRUE(watched_file.GetTargetPath().empty());
-	EXPECT_TRUE(watched_file.GetWatchedDirectory().empty());
-	EXPECT_FALSE(timer->running);
-	EXPECT_GE(timer->stop_count, 1);
-	EXPECT_GE(backend_ptr->reset_count, 1);
+TEST(watched_file, inventory_keeps_healthy_coverage_and_retries_failed_plan) {
+	ControlledDirectoryWatch service;
+	auto root = agi::fs::UniquePath(fs::temp_directory_path() / "inventory-watch-%%%%%%%%");
+	ASSERT_TRUE(fs::create_directory(root));
+	auto cleanup = agi::make_scope_exit([&] { fs::remove_all(root); });
+	int scans = 0;
+	std::string diagnostic;
+	FontUsageInventoryWatcher inventory([&] { ++scans; }, [&](auto const& message) { diagnostic = message; });
+	inventory.SetSources({root}, true);
+	ASSERT_EQ(1U, service.active.size());
+	EXPECT_TRUE(service.active.at(1).inventory);
+	EXPECT_EQ((file_watch::Paths{root}), service.active.at(1).directories);
+	file_watch::Paths directories{root.parent_path(), root, root / "sub"};
+	service.coverage_changed = true;
+	EXPECT_TRUE(inventory.UpdateDirectories(directories));
+	EXPECT_EQ((file_watch::Paths{root, root / "sub"}), service.active.at(1).directories);
+	service.receive({{.id = 1, .revision = 2, .diagnostic = "warning"}});
+	service.Deliver();
+	EXPECT_TRUE(inventory.IsAvailable());
+	EXPECT_EQ("warning", diagnostic);
+	EXPECT_EQ(0, scans);
+	service.receive({{.id = 1, .revision = 2, .dirty = true}});
+	service.Deliver();
+	EXPECT_EQ(1, scans);
+	EXPECT_FALSE(inventory.UpdateDirectories(directories));
+	EXPECT_EQ(2U, service.revisions.at(1));
+	service.receive({{.id = 1, .revision = 2, .unavailable = true, .diagnostic = "read failed"}});
+	service.Deliver();
+	EXPECT_FALSE(inventory.IsAvailable());
+	EXPECT_EQ("read failed", diagnostic);
+	service.coverage_changed = false;
+	EXPECT_FALSE(inventory.UpdateDirectories(directories));
+	EXPECT_EQ(3U, service.revisions.at(1));
+	service.receive({{.id = 1, .revision = 3, .dirty = true}});
+	service.Deliver();
+	EXPECT_TRUE(inventory.IsAvailable());
+	EXPECT_EQ(2, scans);
+	inventory.Stop();
+	EXPECT_TRUE(service.active.empty());
 }
 }

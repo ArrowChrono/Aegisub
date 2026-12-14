@@ -34,6 +34,7 @@ chown -R aegisub-build:aegisub-build /work/source
     fi
     clang --version
     cmake --version
+    dotnet --version
     locale
     dpkg-query -W
 } > "$artifact_dir/environment.txt"
@@ -49,6 +50,9 @@ if [[ -f build-dir-linux-clang/aegisub ]]; then
     cp build-dir-linux-clang/aegisub "$artifact_dir/"
     (cd "$artifact_dir" && sha256sum aegisub > aegisub.sha256)
     ldd build-dir-linux-clang/aegisub > "$artifact_dir/aegisub-ldd.txt"
+fi
+if [[ -f build-dir-linux-clang/libAegisub.Runtime.so ]]; then
+    cp build-dir-linux-clang/libAegisub.Runtime.so "$artifact_dir/"
 fi
 if [[ -f build-dir-linux-clang/clang-unit-tests.xml ]]; then
     cp build-dir-linux-clang/clang-unit-tests.xml "$artifact_dir/"

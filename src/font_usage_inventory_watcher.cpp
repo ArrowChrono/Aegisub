@@ -1,7 +1,5 @@
 #include "font_usage_inventory_watcher.h"
 
-#include "main_thread_timer.h"
-
 #include <libaegisub/fs.h>
 
 #include <algorithm>
@@ -38,112 +36,66 @@ bool SameOrBelow(agi::fs::path const& path, agi::fs::path const& root) {
 
 }
 
-FontUsageInventoryWatcher::FontUsageInventoryWatcher(std::function<void()> changed,
-													 std::function<void(std::string const&)> error)
-	: debounce(std::make_unique<MainThreadTimer>([this] { Flush(); })), deadline(std::make_unique<MainThreadTimer>([this] { Flush(); })), changed(std::move(changed)), error(std::move(error)) {
-}
+FontUsageInventoryWatcher::FontUsageInventoryWatcher(std::function<void()> changed, std::function<void(std::string const&)> error)
+	: changed(std::move(changed)), error(std::move(error)) {}
 
 FontUsageInventoryWatcher::~FontUsageInventoryWatcher() { Stop(); }
 
-void FontUsageInventoryWatcher::SetSources(std::vector<agi::fs::path> const& inputs, bool recurse) {
+void FontUsageInventoryWatcher::SetSources(file_watch::Paths const& inputs, bool recurse) {
 	Stop();
 	recursive = recurse;
 	for (auto const& path : inputs) sources.push_back(Absolute(path));
-	Reconcile();
+	UpdateSubscription();
 }
 
-bool FontUsageInventoryWatcher::UpdateDirectories(std::vector<agi::fs::path> const& directories) {
+bool FontUsageInventoryWatcher::UpdateDirectories(file_watch::Paths const& directories) {
+	if (subscription && available && has_directory_plan && discovered_directories == directories) return false;
 	discovered_directories = directories;
 	has_directory_plan = true;
-	return Reconcile();
+	return UpdateSubscription();
 }
 
-bool FontUsageInventoryWatcher::Reconcile() {
-	std::map<std::string, agi::fs::path> desired;
-	auto add = [&](agi::fs::path const& path) {
-		if (!path.empty()) desired.try_emplace(Key(path), Absolute(path));
-	};
-	if (has_directory_plan)
-		for (auto const& directory : discovered_directories) add(directory);
-	else
-		for (auto const& source : sources) add(source.parent_path());
-	bool modified = false;
-	if (backend_failed) {
-		for (auto const& [key, backend] : subscriptions) rebind.insert(key);
-		backend_failed = false;
-	}
-	for (auto entry = subscriptions.begin(); entry != subscriptions.end();) {
-		if (!desired.contains(entry->first) || rebind.contains(entry->first)) {
-			entry->second->Reset();
-			entry = subscriptions.erase(entry);
-			modified = true;
+bool FontUsageInventoryWatcher::UpdateSubscription() {
+	if (sources.empty()) return false;
+	file_watch::Request request{.inventory = true};
+	for (auto const& source : sources) {
+		std::error_code ec;
+		if (!std::filesystem::is_directory(source, ec)) {
+			request.files.push_back(source);
+			continue;
 		}
-		else
-			++entry;
+		request.directories.push_back(source);
+#ifdef _WIN32
+		if (recursive && source != source.root_path()) request.trees.push_back(source);
+#endif
+		// Scan owns enumeration and link exclusion. Its ancestor hints are
+		// already covered by the service and must not match unrelated siblings.
+		if (recursive)
+			for (auto const& path : discovered_directories)
+				if (SameOrBelow(path, source) && Key(path) != Key(source)) request.directories.push_back(path);
 	}
-	rebind.clear();
-	available = true;
-	for (auto const& [key, path] : desired) {
-		if (subscriptions.contains(key)) continue;
-		auto backend = CreateWxFileSystemWatcherBackend();
-		if (backend && backend->WatchDirectory(path, this)) {
-			subscriptions.emplace(key, std::move(backend));
-			modified = true;
-		}
-		else {
-			available = false;
-			if (error) error("Failed to watch directory: " + agi::fs::PathToString(path));
-		}
+	try {
+		if (subscription) return subscription.Update(std::move(request));
+		subscription = file_watch::Subscribe(std::move(request), [this](file_watch::Notice const& event) {
+			available = !event.unavailable;
+			if (!event.diagnostic.empty() && error) error(event.diagnostic);
+			if (event.dirty && changed) changed();
+		});
+		available = true;
+		return true;
 	}
-	return modified;
+	catch (std::exception const& e) {
+		subscription.Cancel();
+		available = false;
+		if (error) error(e.what());
+		return false;
+	}
 }
 
 void FontUsageInventoryWatcher::Stop() {
-	debounce->Stop();
-	deadline->Stop();
-	pending = false;
-	for (auto& [key, backend] : subscriptions) backend->Reset();
-	subscriptions.clear();
+	subscription.Cancel();
 	discovered_directories.clear();
 	sources.clear();
-	rebind.clear();
 	has_directory_plan = false;
 	available = true;
-	backend_failed = false;
-}
-
-bool FontUsageInventoryWatcher::AffectsSources(agi::fs::path const& path) const {
-	if (path.empty()) return false;
-	for (auto const& source : sources) {
-		if (Key(path) == Key(source) || SameOrBelow(source, path)) return true;
-		if (recursive ? SameOrBelow(path, source) : Key(path.parent_path()) == Key(source)) return true;
-	}
-	return false;
-}
-
-void FontUsageInventoryWatcher::OnFileSystemWatchEvent(FileSystemWatchEvent const& event) {
-	if (!AffectsSources(event.path) && !AffectsSources(event.new_path)) return;
-	if (event.kind != FileSystemWatchEventKind::Modified) {
-		if (!event.path.empty() && subscriptions.contains(Key(event.path))) rebind.insert(Key(event.path));
-		if (!event.new_path.empty() && subscriptions.contains(Key(event.new_path))) rebind.insert(Key(event.new_path));
-	}
-	if (!pending) {
-		pending = true;
-		deadline->StartOnce(1000);
-	}
-	debounce->StartOnce(150);
-}
-
-void FontUsageInventoryWatcher::Flush() {
-	if (!pending) return;
-	pending = false;
-	debounce->Stop();
-	deadline->Stop();
-	if (changed) changed();
-}
-
-void FontUsageInventoryWatcher::OnFileSystemWatchError(std::string const& message) {
-	available = false;
-	backend_failed = true;
-	if (error) error(message);
 }

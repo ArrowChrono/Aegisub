@@ -104,6 +104,7 @@ void CleanupRuntime() {
 	}
 
 	ShutdownRuntimeApplicationServices();
+	file_watch::Shutdown();
 	ResetUiTimerHost();
 	agi::dispatch::Shutdown();
 	CleanupRuntimeProcessState();
@@ -145,6 +146,8 @@ public:
 			auto const dispatch_init_ms = finish_phase();
 
 			current_shell_mode = options.shell_mode;
+			if (options.directory_watch && current_shell_mode == RuntimeShellMode::Gui)
+				file_watch::Install(options.directory_watch, options.main_queue_hooks.invoke_main);
 
 			InitializeRuntimePathsAndOptions(options);
 			auto const paths_and_options_ms = finish_phase();

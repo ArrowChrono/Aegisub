@@ -150,6 +150,13 @@ sealed class PackageTool(
             throw new InvalidOperationException("--build-dir is required in package mode.");
 
         Log("mode", "package", "green");
+        foreach (var rule in spec.Package.Where(item => item.SourceType == "build").SelectMany(item => item.Paths))
+        {
+            if (rule.FileVersion is null) continue;
+            var path = Join(buildRoot, rule.Source);
+            if (!File.Exists(path) || FileVersionInfo.GetVersionInfo(path).FileVersion != rule.FileVersion)
+                throw new InvalidOperationException($"Expected {rule.Source} version {rule.FileVersion} in {buildRoot}.");
+        }
         await PrepareExternalSourcesAsync(spec.Dependency.Concat(spec.Package));
 
         Directory.CreateDirectory(outputRoot);
@@ -351,7 +358,12 @@ sealed class PackageTool(
                 Directory.CreateDirectory(targetDir);
 
                 foreach (var file in files)
+                {
+                    // Versioned files have their own explicit copy rule.
+                    if (item.Paths.Any(p => p.FileVersion != null &&
+                        p.Source.Equals(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase))) continue;
                     CopyFile(file, Path.Combine(targetDir, Path.GetFileName(file)));
+                }
                 return;
             }
 
@@ -525,6 +537,9 @@ sealed class PathRule
 
     [JsonPropertyName("target")]
     public string Target { get; init; } = "";
+
+    [JsonPropertyName("fileVersion")]
+    public string? FileVersion { get; init; }
 
     [JsonPropertyName("required")]
     public bool Required { get; init; }

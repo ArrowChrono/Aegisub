@@ -87,7 +87,12 @@ jobs:
     - name: setup dotnet
       uses: actions/setup-dotnet@v5
       with:
-        dotnet-version: 10.0.x
+        dotnet-version: |
+          10.0.x
+          11.0.x
+
+    - name: test directory watch service
+      run: dotnet run --project managed/Aegisub.Runtime.Tests -c Release
 
     - name: prepare dependencies
       shell: pwsh
@@ -192,6 +197,7 @@ jobs:
       working-directory: portable
       run: |
         test -s Aegisub.exe
+        test -s Aegisub.Runtime.dll
         ls locale/*/LC_MESSAGES/aegisub.mo
         archive=../aegisub-win-x64-portable.7z
         7z a "$archive" .

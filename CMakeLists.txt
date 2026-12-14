@@ -1057,6 +1057,7 @@ set(AEGISUB_CORE_SOURCES
     src/vector2d.cpp
     src/version.cpp
     src/watched_file_core.cpp
+    src/file_watch/directory_watch.cpp
     # Framework-agnostic subdirs
     src/grid_core/grid_layout.cpp
     src/presentation/subtitle_grid_display.cpp
@@ -1339,7 +1340,7 @@ add_executable(Aegisub WIN32
     src/video_overlay_draw_context_opengl.cpp
     src/video_overlay_draw_context_legacy_gl.h
     src/video_box.cpp
-    src/watched_file_wx.cpp
+    src/file_watch/native_driver.cpp
     src/font_usage_inventory_watcher.cpp
     src/dialog_font_usage_inventory.cpp
     src/video_controller_timer.cpp
@@ -1363,7 +1364,6 @@ add_executable(Aegisub WIN32
     src/visual_tool_scale.cpp
     src/visual_tool_shear.cpp
     src/visual_tool_vector_clip.cpp
-    # src/watched_file.cpp  ← split into watched_file_core.cpp (core) and watched_file_wx.cpp (exe)
     # --- Files moved back from aegisub_core (wx-coupled public APIs) ---
     # Export subsystem (ass_export_filter is the coupling root)
     src/ass_export_filter.cpp
@@ -1391,9 +1391,6 @@ add_executable(Aegisub WIN32
     ${AEGISUB_SHARED_HEADLESS_ENTRY_BOOTSTRAP_SOURCES}
 )
 add_dependencies(Aegisub aegisub_generated_resources)
-if(WIN32)
-    target_sources(Aegisub PRIVATE src/watched_file_win.cpp)
-endif()
 if(WITH_SKIA_AUDIO_DISPLAY)
     target_sources(Aegisub PRIVATE
         src/skia/skia_gl_contract.cpp
@@ -2153,6 +2150,8 @@ endif()
 if(WITH_SMOKE)
     include("CMakeLists.smoke.txt")
 endif()
+
+include(cmake/DirectoryWatch.cmake)
 
 # Optional developer overlay (gitignored). Example:
 #   include("${CMAKE_SOURCE_DIR}/benchmarks/CMakeLists.txt")

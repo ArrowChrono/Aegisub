@@ -701,10 +701,7 @@ void SubsController::ApplyReloadExternalChangesOption() {
 		last_known_file_snapshot.has_value());
 
 	if (plan.disarm_watcher && file_watch) {
-		// Clear the target only. Never file_watch.reset() here: option changes
-		// can nest inside OnWatchedFileChanged via a modal event loop while the
-		// call stack still owns frames on WatchedFile's debounce timer.
-		// The idle watcher is released in ClearFileWatch / ~SubsController.
+		// The option can change inside a modal reload callback. Keep its owner alive.
 		file_watch->ClearTargetPath();
 	}
 	if (plan.clear_pending)
@@ -715,7 +712,7 @@ void SubsController::ApplyReloadExternalChangesOption() {
 	}
 
 	if (plan.create_watcher) {
-		file_watch = agi::make_unique<WatchedFile>(CreateWxFileSystemWatcherBackend());
+		file_watch = agi::make_unique<WatchedFile>();
 		file_watch->SetChangedCallback([this](agi::fs::path const& path) {
 			OnWatchedFileChanged(path);
 		});

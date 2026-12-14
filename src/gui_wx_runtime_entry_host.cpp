@@ -3,6 +3,7 @@
 #include "auto4_base.h"
 #include "compat.h"
 #include "dialogs.h"
+#include "file_watch/native_driver.h"
 #include "gui_wx_bootstrap_ui_host.h"
 #include "gui_wx_dispatch_event.h"
 #include "gui_wx_locale_host.h"
@@ -47,6 +48,7 @@ AppRuntimeInitOptions BuildGuiWxAppRuntimeInitOptions() {
 	auto gui_runtime_hosts = BuildGuiWxRuntimeEntryHostPack();
 	AppRuntimeInitOptions options;
 	options.shell_mode = RuntimeShellMode::Gui;
+	options.directory_watch = file_watch::OpenNative;
 	options.locale_policy = RuntimeLocalePolicy::PickIfNeeded;
 	options.main_queue_hooks = std::move(gui_runtime_hosts.main_queue_hooks);
 	options.ui_timer_host = std::move(gui_runtime_hosts.ui_timer_host);

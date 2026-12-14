@@ -109,8 +109,16 @@ The STC and Grid prototypes were never acceptance evidence for this final UI.
 Historical failures, including hover-run1's selected-text input failure and the
 old wrapped suffix, remain failures. The old normal SCI scenario is retired and
 returns failure with an explanatory message; it is not a runnable acceptance
-recommendation. Current runs require `--probe-controls` or
-`--interaction-controls`. The explicit `--background-supported-inputs` option is
+recommendation. Use `--probe-controls` for control discovery or
+`--interaction-controls` for the full interaction scenarios. The independent
+`--watch-recovery` mode runs against the directory watch candidate. It uses
+a private profile and the normal File menu. It edits the open subtitle,
+moves and recreates its directory, rejects reload and overwrite, accepts a
+later reload, then verifies inventory recovery and close/reopen using native
+field values. Use this flag alone in the isolated command below. It neither
+reads the clipboard nor registers fonts. Its result covers only that scenario.
+
+The explicit `--background-supported-inputs` option is
 valid only with `--interaction-controls`; it selects the bounded background-input
 sub-scope below, not complete GUI acceptance. Without that option the strict F5
 case and its failure path remain unchanged.
