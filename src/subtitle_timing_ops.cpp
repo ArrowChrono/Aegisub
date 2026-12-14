@@ -8,6 +8,14 @@
 
 namespace aegisub::subtitle_timing_ops {
 
+bool SetTimeRange(AssDialogue& line, agi::Time start, agi::Time end) {
+	if (line.Start.GetMillisecond() == start.GetMillisecond() && line.End.GetMillisecond() == end.GetMillisecond())
+		return false;
+	line.Start = start;
+	line.End = end;
+	return true;
+}
+
 bool IsAdjoinableSelection(std::vector<AssDialogue *> const& sorted_selection, size_t event_count) {
 	if (sorted_selection.empty()) return false;
 	if (sorted_selection.size() == 1 || sorted_selection.size() == event_count) return true;
@@ -34,13 +42,16 @@ bool AdjoinSelection(AssFile& file, std::vector<AssDialogue *> selection, bool s
 		}
 	}
 
+	bool changed = false;
 	for (size_t i = 1; i < selection.size(); ++i) {
+		auto& prev = *selection[i - 1];
+		auto& cur = *selection[i];
 		if (set_start)
-			selection[i]->Start = selection[i - 1]->End;
+			changed |= SetTimeRange(cur, prev.End, cur.End);
 		else
-			selection[i - 1]->End = selection[i]->Start;
+			changed |= SetTimeRange(prev, prev.Start, cur.Start);
 	}
-	return true;
+	return changed;
 }
 
 bool ShiftSelectionToStartFrame(std::set<AssDialogue *> const& selection, AssDialogue const* active_line, int target_frame, agi::vfr::Framerate const& fps) {
@@ -53,25 +64,23 @@ bool ShiftSelectionToStartFrame(std::set<AssDialogue *> const& selection, AssDia
 
 	int const delta = target_frame - fps.CheckedFrameAtTime(active_line->Start, agi::vfr::START);
 	auto const plan = PrepareShiftTimes(lines, {.amount = delta, .by_time = false}, fps);
+	bool changed = false;
 	auto line = selection.begin();
 	for (auto const& edit : plan.edits) {
-		(*line)->Start = edit.start;
-		(*line)->End = edit.end;
+		changed |= SetTimeRange(**line, edit.start, edit.end);
 		++line;
 	}
-	return true;
+	return changed;
 }
 
 bool SnapSelectionToVideoRange(std::set<AssDialogue *> const& selection, int start, int end, bool set_start) {
-	if (selection.empty()) return false;
-
+	bool changed = false;
 	for (auto line : selection) {
-		if (set_start || line->Start > start)
-			line->Start = start;
-		if (!set_start || line->End < end)
-			line->End = end;
+		auto new_start = set_start || line->Start > start ? agi::Time(start) : line->Start;
+		auto new_end = !set_start || line->End < end ? agi::Time(end) : line->End;
+		changed |= SetTimeRange(*line, new_start, new_end);
 	}
-	return true;
+	return changed;
 }
 
 std::optional<SceneSnapFrameRange> ComputeSceneSnapFrameRange(std::vector<int> const& keyframes, int current_frame, int frame_count) {
@@ -84,13 +93,10 @@ std::optional<SceneSnapFrameRange> ComputeSceneSnapFrameRange(std::vector<int> c
 }
 
 bool ApplyTimeRangeToSelection(std::set<AssDialogue *> const& selection, int start_ms, int end_ms) {
-	if (selection.empty()) return false;
-
-	for (auto line : selection) {
-		line->Start = start_ms;
-		line->End = end_ms;
-	}
-	return true;
+	bool changed = false;
+	for (auto line : selection)
+		changed |= SetTimeRange(*line, start_ms, end_ms);
+	return changed;
 }
 
 }

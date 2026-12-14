@@ -5,6 +5,7 @@
 #include <set>
 #include <vector>
 
+#include <libaegisub/ass/time.h>
 #include <libaegisub/vfr.h>
 
 class AssDialogue;
@@ -17,6 +18,7 @@ struct SceneSnapFrameRange {
 	int one_past_end_frame = 0;
 };
 
+bool SetTimeRange(AssDialogue& line, agi::Time start, agi::Time end);
 bool IsAdjoinableSelection(std::vector<AssDialogue *> const& sorted_selection, size_t event_count);
 bool AdjoinSelection(AssFile& file, std::vector<AssDialogue *> selection, bool set_start);
 bool ShiftSelectionToStartFrame(std::set<AssDialogue *> const& selection, AssDialogue const* active_line, int target_frame, agi::vfr::Framerate const& fps);

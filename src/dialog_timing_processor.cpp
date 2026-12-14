@@ -41,6 +41,7 @@
 #include "timing_processor_plan.h"
 #include "project.h"
 #include "selection_controller.h"
+#include "subtitle_timing_ops.h"
 #include "utils.h"
 
 #include <libaegisub/address_of_adaptor.h>
@@ -418,11 +419,11 @@ bool DialogTimingProcessor::Process() {
 		}
 	}
 	auto pending = aegisub::PrepareTimingProcessor(ordered_lines, parameters, timecodes, keyframes);
-	for (size_t i = 0; i < original.size(); ++i) {
-		original[i]->Start = pending[i].start;
-		original[i]->End = pending[i].end;
-	}
-	c->GetCore().ass->Commit(from_wx(_("timing processor")), AssFile::COMMIT_DIAG_TIME);
+	bool changed = false;
+	for (size_t i = 0; i < original.size(); ++i)
+		changed |= aegisub::subtitle_timing_ops::SetTimeRange(*original[i], pending[i].start, pending[i].end);
+	if (changed)
+		c->GetCore().ass->Commit(from_wx(_("timing processor")), AssFile::COMMIT_DIAG_TIME);
 	return true;
 }
 }

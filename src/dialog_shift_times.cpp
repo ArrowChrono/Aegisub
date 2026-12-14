@@ -30,6 +30,7 @@
 #include "shift_times_history.h"
 #include "shift_times_plan.h"
 #include "subs_controller.h"
+#include "subtitle_timing_ops.h"
 #include "timeedit_ctrl.h"
 
 #include <libaegisub/ass/time.h>
@@ -388,9 +389,12 @@ void DialogShiftTimes::Process(wxCommandEvent&) {
 		return;
 	}
 
-	for (auto const& change : plan.edits) {
-		lines[change.row]->Start = change.start;
-		lines[change.row]->End = change.end;
+	bool changed = false;
+	for (auto const& change : plan.edits)
+		changed |= aegisub::subtitle_timing_ops::SetTimeRange(*lines[change.row], change.start, change.end);
+	if (!changed) {
+		Close();
+		return;
 	}
 
 	core.ass->Commit(from_wx(_("shifting")), AssFile::COMMIT_DIAG_TIME);

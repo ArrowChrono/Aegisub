@@ -172,6 +172,41 @@ TEST(subtitle_timing_ops, scene_stops_at_the_video_boundary) {
 	EXPECT_EQ(40, range->one_past_end_frame);
 }
 
+TEST(subtitle_timing_ops, unchanged_ranges_do_not_request_a_commit) {
+	AssDialogue line;
+	line.Start = 101;
+	line.End = 200;
+	Selection selection{&line};
+	EXPECT_FALSE(aegisub::subtitle_timing_ops::ApplyTimeRangeToSelection(selection, 101, 200));
+	EXPECT_TRUE(aegisub::subtitle_timing_ops::ApplyTimeRangeToSelection(selection, 102, 200));
+	EXPECT_EQ(102, line.Start.GetMillisecond());
+	EXPECT_FALSE(aegisub::subtitle_timing_ops::SnapSelectionToVideoRange(selection, 102, 200, true));
+}
+
+TEST(subtitle_timing_ops, zero_frame_delta_commits_only_the_initial_midpoint_projection) {
+	AssDialogue line;
+	line.Start = 105;
+	line.End = 205;
+	agi::vfr::Framerate fps(25.0);
+	using aegisub::subtitle_timing_ops::ShiftSelectionToStartFrame;
+	EXPECT_TRUE(ShiftSelectionToStartFrame({&line}, &line, 3, fps));
+	EXPECT_EQ(100, line.Start.GetMillisecond());
+	EXPECT_EQ(220, line.End.GetMillisecond());
+	EXPECT_FALSE(ShiftSelectionToStartFrame({&line}, &line, 3, fps));
+}
+
+TEST(subtitle_timing_ops, adjoin_uses_previous_row_and_skips_missing_or_equal_boundaries) {
+	dialogue_list_fixture fixture;
+	auto first = fixture.AddLine(0, 0, 1001);
+	auto second = fixture.AddLine(1, 1002, 2000);
+	using aegisub::subtitle_timing_ops::AdjoinSelection;
+	EXPECT_FALSE(AdjoinSelection(fixture.file, {first}, true));
+	EXPECT_FALSE(AdjoinSelection(fixture.file, {second}, false));
+	EXPECT_TRUE(AdjoinSelection(fixture.file, {second}, true));
+	EXPECT_EQ(1001, second->Start.GetMillisecond());
+	EXPECT_FALSE(AdjoinSelection(fixture.file, {first, second}, false));
+}
+
 TEST(subtitle_timing_ops, apply_time_range_to_selection_overwrites_all_selected_lines) {
 	AssDialogue first;
 	first.Start = 100;
