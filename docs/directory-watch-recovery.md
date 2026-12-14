@@ -12,7 +12,7 @@ Run `directory_watch_probe.windows_baseline` in gtest-run. Without a watcher, cr
 
 ## Reproduction
 
-Set `WITH_DIRECTORY_WATCH=ON` in a separate CMake build with SDK 11 and the NativeAOT prerequisites for the target architecture. Build Aegisub and test-aegisub. The default remains OFF. Run `dotnet run --project managed/Aegisub.Runtime.Tests -c Release` for the virtual clock, fault injection and temporary-directory tests. Use an unprivileged account on Linux to exercise denial and restoration of read access. Run `directory_watch_native.*` and `directory_watch_probe.windows_candidate` separately in gtest-run for lifecycle and cold measurements. The Windows tests use the published library next to the executable. Use the [private desktop driver](../tests/gui-automation/font-usage-inventory-native.md) with `--watch-recovery` for GUI verification.
+Set `WITH_DIRECTORY_WATCH=ON` in a separate CMake build with SDK 11 and the NativeAOT prerequisites for the target architecture. Build Aegisub and test-aegisub. The default remains OFF. Run `dotnet run --project managed/Aegisub.Runtime.Tests -c Release` for the virtual clock, fault injection and temporary-directory tests. Use an unprivileged account on Linux to exercise denial and restoration of read access. On Windows run `directory_watch_native.*` and `directory_watch_cpp.*` in `gtest-run` for lifecycle and recovery. For cold measurements launch `directory_watch_probe.windows_baseline`, `directory_watch_probe.windows_cpp` and `directory_watch_probe.windows_candidate` in separate processes. The [C++ comparison](../tests/support/directory_watch_win.cpp) is linked only into the Windows candidate test runner. It uses the existing Boost.Asio headers and the same `Driver` contract. Neither GUI configuration selects it. The Windows tests use the published library next to the executable. Use the [private desktop driver](../tests/gui-automation/font-usage-inventory-native.md) with `--watch-recovery` for GUI verification.
 
 ## Candidate observations
 
@@ -28,29 +28,66 @@ Windows 11 x64, RelWithDebInfo with Plugin Bridge off, .NET SDK 11.0.101, Releas
 
 Single-run snapshots after the remount fix, relative to the preceding stop or initial sample. Private bytes grew from 10,260,480 to 11,812,864 at the first subscribe and measured 11,837,440 after the first stop. At the end 17,915,904 bytes, 224 handles and 26 threads remained against initial 168 handles and 20 threads. This includes resident runtime and pooled resources. Controlled cancellation returned the physical watcher count to zero. First implementation took 1.78 s to release 100 recursive subscriptions because every cancellation probed every remaining directory. The corrected implementation retains unchanged coverage and has a regression check for redundant probes.
 
+## Windows C++ and NativeAOT comparison
+
+Three fresh processes per implementation ran the same x64 RelWithDebInfo test executable with Plugin Bridge off. The order rotated each round. The table gives medians. The first subscription includes lazy driver creation. Subsequent resource deltas are relative to the preceding cancellation. The shipping baseline measures a physical watcher per request and has no group recovery. Both candidates use the same service, temporary paths, group requests, dispatch and measurement code.
+
+| Measurement | Shipping C++ | C++ with Asio and IOCP | .NET 11 NativeAOT |
+| --- | ---: | ---: | ---: |
+| First subscription | 0.244 ms | 1.028 ms | 3.874 ms |
+| First private memory increase | 108 KiB | 268 KiB | 1,868 KiB |
+| First additional handles / threads | 4 / 1 | 14 / 2 | 42 / 4 |
+| 100 shared, subscribe / cancel | 5.737 / 9.405 ms | 5.835 / 3.500 ms | 2.765 / 1.584 ms |
+| 100 shared, additional handles / threads | 400 / 100 | 9 / 0 | 9 / 0 |
+| 100 distinct, subscribe / cancel | 6.439 / 10.151 ms | 11.251 / 6.217 ms | 9.098 / 2.280 ms |
+| 100 distinct, additional handles / threads | 400 / 100 | 108 / 0 | 108 / 0 |
+| 100 distinct under a recursive project, subscribe / cancel | N/A | 10.158 / 3.274 ms | 5.893 / 1.287 ms |
+| Same recursive project, additional handles / threads | N/A | 8 / 0 | 8 / 0 |
+| Service shutdown after all cancellations | N/A | 0.233 ms | 0.017 ms |
+
+Cold subscription ranges were 0.239–0.307 ms, 0.986–1.091 ms and 3.527–3.890 ms respectively. The 100-directory registration ranges overlap. C++ cancellation took 4.989–6.589 ms compared with 2.124–2.534 ms for NativeAOT. The C++ driver uses one application worker and serializes synchronous subscription changes on it. The thread column counts the entire process, including framework threads. Both candidates returned the 108 additional handles on cancellation. Shutdown left median process deltas of 15 handles and 0 threads for C++ and 56 handles and 6 threads for NativeAOT. These snapshots include process-wide resources. NativeAOT stays loaded.
+
+Three consecutive service lifetimes in one test process left 183, 183 and 183 handles with C++ and 224, 225 and 226 with NativeAOT. To distinguish process growth from retained directory coverage, a standalone probe linked the same driver objects. Each of seven rounds subscribed and cancelled 100 shared and 100 distinct targets in both layouts. An exclusive directory open first detected an active watch. After shutdown and 500 ms, exclusive opens succeeded on the test root, project and all 100 children in every round for both drivers. Post-close handle counts stayed at 146 for C++ and 176 for NativeAOT. C++ private memory ranged from 2.04 to 2.36 MiB. NativeAOT grew from 9.36 MiB in round one to 19.89 MiB in round three, then varied between 19.91 and 21.10 MiB. The cause of the small handle increase in the test runner was not isolated. These bounded probes found no retained directory locks.
+
+The shared recovery tests verified independent cancellation, nested delivery, early writes, later writes, moved-copy filtering, project replacement and queued shutdown. In the full suite local recovery took 156 and 154 ms for C++, 156 and 155 ms for NativeAOT. An exclusive handle blocked one directory in a two-directory inventory. Each service diagnosed the blocked path, delivered a healthy sibling change, recovered after release without a rename, and reported a subsequent write. The candidate test run passed 3,217 tests and skipped 38. The OFF build excluded both candidate drivers and passed all nine selected watcher tests. The C++ comparison has no GUI deployment, non-Windows implementation or separate virtual-clock suite.
+
 ## Windows move boundaries
 
 | Open handles or subscriptions | Move subs | Move project |
 | --- | --- | --- |
 | No watch | Succeeded | Succeeded |
-| Shipping C++ or candidate local watch | Succeeded | Access denied (5) |
-| Candidate with explicit recursive project scope | Succeeded | Succeeded |
+| Shipping C++, C++ comparison or NativeAOT, local | Succeeded | Access denied (5) |
+| C++ comparison or NativeAOT, explicit recursive project | Succeeded | Succeeded |
 
-A separate sandbox probe opened a single directory with `CreateFileW` and read, write and delete sharing. It issued no notification requests. With only project open the move succeeded. With only subs open Windows refused to move project. Closing that handle immediately allowed the move. An extra parent watch cannot change the sharing consequences of the child handle. A refused move leaves the path unchanged and gives recovery no replacement to bind. The result is at parity with the shipping backend but fails the stricter comparison with the unwatched tree.
+A separate sandbox probe opened a single directory with `CreateFileW` and read, write and delete sharing. It issued no notification requests. With only project open the move succeeded. With only subs open Windows refused to move project. Closing that handle immediately allowed the move. An extra parent watch cannot change the sharing consequences of the child handle. A refused move leaves the path unchanged and gives recovery no replacement to bind. This matches the shipping backend. The accepted boundary for ordinary subtitles is the containing directory. An explicit recursive scope must still permit moving the whole project.
 
 With an explicitly recursive inventory and a subtitle sharing that tree, replacing the project led to one inventory update and one subtitle callback. Local directory recovery took 153 ms in both rounds of the Windows suite after the remount fix. Writes to the moved copy and sibling noise did not trigger a reload.
+
+## Where the .NET library stops
+
+The [adapter](../managed/Aegisub.Runtime/FileSource.cs) uses the .NET 11 `FileSystemWatcher` library. NativeAOT compiles that code into the helper. Hosting CoreCLR would change deployment and startup. The application still has to decide which logical paths to retain and when to request a disk check.
+
+- [Windows](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.IO.FileSystem.Watcher/src/System/IO/FileSystemWatcher.Windows.cs#L241) handles asynchronous completion, cancellation, buffer overflow and rename parsing. A watcher can stay enabled after its volume disappears without delivering any further events.
+- [Linux](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.IO.FileSystem.Watcher/src/System/IO/FileSystemWatcher.Linux.cs#L259) registers inotify watches and reports registration failures through `Error`. The adapter captures an error delivered during startup as a failed open. The same bounded retry policy applies to exceptions from any platform. The service never registers an inotify watch itself.
+- [Linux root moves](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.IO.FileSystem.Watcher/src/System/IO/FileSystemWatcher.Linux.cs#L661) and [macOS root changes](https://github.com/dotnet/runtime/blob/v11.0.1/src/libraries/System.IO.FileSystem.Watcher/src/System/IO/FileSystemWatcher.OSX.cs#L442) can reach the adapter through `Error`. A missing-root exception and a parent rename are both structural hints. The first can rebind coverage, and group debounce combines both into one catch-up. No ordering of the two streams is required.
 
 ## Windows volume loss
 
 An offline Windows Sandbox attached a private 96 MiB NTFS virtual disk, subscribed to a file, verified a write, detached the disk and confirmed that the path became inaccessible. Reattaching the same disk restored the path and drive letter. No ancestor was observable during the outage. Two runs lost subsequent writes even after retrying the same subscription. The second run also showed that cancelling and subscribing again worked and that the drive letter pointed at a different device.
 
+Two additional offline runs used the unmodified .NET 11.0.1 `FileSystemWatcher` on CoreCLR with dynamic compilation enabled, without the Aegisub service. Each received the initial write. After remount the watcher still reported `EnableRaisingEvents == true` and no error. An append and another append after setting the property to `true` each went unreported for 2.5 seconds. Setting it to `false` then `true` restored notification for a fresh append in both runs. Unconditionally restarting every watcher on ordinary subscription changes would rebuild healthy shared coverage and still require the application to schedule catch-up.
+
 On initial root binding the Windows adapter now captures the current drive mapping with [QueryDosDeviceW](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-querydosdevicew). A new or updated subscription checks that mapping before reusing coverage. A change takes the existing root replacement path for every subscriber on the affected drive. The controlled two-consumer test failed before the fix. It verifies stable mapping reuse, one catch-up per consumer, rejection of stale callbacks and later writes. Both runs with the corrected installed DLL received one catch-up on explicit retry and one later write. Reattaching the volume alone produced no notification. There is no polling, and the device check cannot detect a remount with an identical mapping or a lost UNC session.
+
+The IOCP comparison recovered on explicit retry in two further offline volume runs. The installed NativeAOT helper did so in one additional run. All three produced one catch-up, reported an independent later write and passed cancellation followed by resubscription. None recovered from the remount alone.
 
 ## Noise and kernel overflow
 
 A separate process used the private ABI directly. It wrote the target once, then created 500 unrelated files beside it and 500 under a sibling directory. Delivery took 166 ms locally and 167 ms under a scoped tree on Windows, and 152–153 ms locally on Linux. The write streams lasted 8.46 s, 7.87 s and 1.15–1.35 s respectively. Each run received one change during the stream and one for a later target write, with no extra callback during the 400 ms observation after cancellation.
 
 In the Windows sandbox a probe paused its own subscribed child and created 2,048 long-named unrelated files beside an unchanged target. A single unrelated control file generated no callback. After the burst the installed DLL delivered one catch-up 187 ms after resume and a later target write in 172 ms. A write after cancellation was ignored. This exercises real buffer pressure. The ABI reports a dirty group and does not expose the underlying Windows overflow code or a rebind count. The controlled tests distinguish overflow from terminal errors.
+
+A second Windows probe linked the optimized driver objects and repeated the 1,000 unrelated writes in separate processes. The first local and recursive deliveries took 155 and 158 ms for C++ and 165 and 152 ms for NativeAOT during streams lasting over 7.7 s. Continuous inventory writes for about 1.66 s produced a first delivery at 1,002 and 1,003 ms respectively, then one trailing delivery. Each case delivered a subsequent independent change and ignored writes after cancellation. In the offline paused-child test both implementations caught up in 188 ms after 2,048 unrelated files. The next write arrived in 203 ms for C++ and 188 ms for NativeAOT.
 
 In an offline Ubuntu container, the parent paused its own subscribed child, created 17,408 unrelated files in the watched directory against a 16,384-event inotify queue, wrote the target after saturation, then resumed the child. The runtime reported “Too many changes at once”. Each run produced one catch-up. It took 1.57 s after resuming under concurrent build load, 170 ms in the unprivileged repeat and 162 ms with the final installed runtime. The next quiet write took 151 ms in all three runs. This is a real kernel overflow, separate from the 500 ms quiet-path budget. The probe left the system limits unchanged.
 
@@ -78,4 +115,8 @@ For 100 distinct Linux subscriptions the process used 104 inotify watches and fo
 
 ## Maintenance and release decision
 
-Keep the C++ default. The current Windows and wx implementations total 423 lines and still have live callers. An equivalent C++ implementation would also need the group policy, shared ownership and parent recovery. Reusing the current Windows worker would still cost one thread and four handles per distinct physical directory. Removing that scaling cost would require an I/O completion or thread-pool implementation. This is a design estimate, not a measured C++ rewrite. NativeAOT replaces the platform event loops, but adds a 129-line managed ABI, native driver, SDK and per-RID publishing, error classification and a resident runtime. The Windows remount case adds a platform-specific device check. The measured thread reduction alone does not establish lower overall maintenance cost. A subtitle path alone supplies no trusted recursive project boundary. Do not retire the shipping backends, or treat the candidate as a supported second release path. Roll back by deploying the complete OFF build.
+Keep the shipping C++ default. The Windows comparison matches the measured recovery and scaling scenarios without an extra runtime. Its 428-line implementation and 8-line declaration include group policy, timers, retries, directory identity, overlapped I/O, notification parsing and lifetime management. Boost.Asio supplies the completion port and scheduling. A production C++ choice would still need other platforms, GUI integration checks and fault-injection coverage. Keep this implementation confined to the experiment.
+
+NativeAOT delegates platform I/O to the .NET library across platforms. Its group policy and event adapter occupy 310 and 104 lines. The private ABI and loader add 245 lines and the project and publishing rules add 70, excluding the comparison hook, packaging and CI. These counts describe responsibility boundaries. They cannot predict maintenance hours or the cost of a cross-platform C++ implementation. The 317-line Windows and 106-line wx backends still have live callers.
+
+The current evidence establishes lower cold overhead for the Windows C++ comparison and faster bulk cancellation for NativeAOT. Neither has a unique advantage in directory sharing or recovery latency. The remaining cross-platform verification and per-RID distribution costs leave the case for a default switch open. Do not retire the shipping backends. Roll back by deploying the complete OFF build.

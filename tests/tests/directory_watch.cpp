@@ -63,6 +63,9 @@ TEST(directory_watch, revisions_and_cancellation_filter_queued_batches) {
 
 #ifdef WITH_DIRECTORY_WATCH
 #include "../../src/file_watch/native_driver.h"
+#ifdef _WIN32
+#include "../support/directory_watch_win.h"
+#endif
 #include "../../src/file_watch/watch_api.h"
 #include "../../src/font_usage_inventory_watcher.h"
 #include <libaegisub/native_library.h>
@@ -120,12 +123,12 @@ TEST(directory_watch_native, negotiation_and_bad_input) {
 	EXPECT_EQ(1, api.set(handle, 1, 1, &input, 1, 0, &changed));
 }
 
-TEST(directory_watch_native, missing_move_recreate_and_cancel) {
+void CheckRecovery(Factory const& open) {
 	auto root = agi::fs::UniquePath(fs::temp_directory_path() / "watch-%%%%%%%%");
 	ASSERT_TRUE(fs::create_directory(root));
 	auto cleanup = agi::make_scope_exit([&] { fs::remove_all(root); });
 	MainQueue queue;
-	DirectoryWatchService service(OpenNative, queue.post);
+	DirectoryWatchService service(open, queue.post);
 	auto dir = root / "project" / "subs";
 	auto file = dir / agi::fs::PathFromString("字幕.ass");
 	Request request{.files = {file, dir / "side.sub"}};
@@ -170,14 +173,14 @@ TEST(directory_watch_native, missing_move_recreate_and_cancel) {
 	EXPECT_EQ(5, seen);
 }
 
-TEST(directory_watch_native, inventory_and_subtitle_share_a_tree_then_shutdown) {
+void CheckSharedTree(Factory const& open) {
 	auto root = agi::fs::UniquePath(fs::temp_directory_path() / "watch-%%%%%%%%");
 	auto project = root / "project";
 	auto dir = project / "subs";
 	ASSERT_TRUE(fs::create_directories(dir));
 	auto cleanup = agi::make_scope_exit([&] { fs::remove_all(root); });
 	MainQueue queue;
-	Install(OpenNative, queue.post);
+	Install(open, queue.post);
 	auto stop = agi::make_scope_exit([] { Shutdown(); });
 	int scans = 0, changes = 0;
 	{
@@ -205,6 +208,13 @@ TEST(directory_watch_native, inventory_and_subtitle_share_a_tree_then_shutdown) 
 	EXPECT_EQ(1, scans);
 	EXPECT_EQ(1, changes);
 }
+
+TEST(directory_watch_native, missing_move_recreate_and_cancel) { CheckRecovery(OpenNative); }
+TEST(directory_watch_native, inventory_and_subtitle_share_a_tree_then_shutdown) { CheckSharedTree(OpenNative); }
+#ifdef _WIN32
+TEST(directory_watch_cpp, missing_move_recreate_and_cancel) { CheckRecovery(OpenWindowsComparison); }
+TEST(directory_watch_cpp, inventory_and_subtitle_share_a_tree_then_shutdown) { CheckSharedTree(OpenWindowsComparison); }
+#endif
 }
 #endif
 
@@ -289,18 +299,63 @@ TEST(directory_watch_native, missing_export) {
 	ASSERT_NE(0U, GetModuleFileNameW(GetModuleHandleW(L"kernel32.dll"), path, MAX_PATH));
 	EXPECT_THROW(LoadWatchApi(agi::fs::PathToString(path)), std::runtime_error);
 }
-TEST(directory_watch_probe, windows_candidate) {
+void CheckPartialRecovery(Factory const& open) {
+	auto root = agi::fs::UniquePath(fs::temp_directory_path() / "watch-%%%%%%%%");
+	auto blocked = root / "blocked";
+	auto healthy = root / "healthy";
+	ASSERT_TRUE(fs::create_directories(blocked));
+	auto cleanup = agi::make_scope_exit([&] { fs::remove_all(root); });
+	ASSERT_TRUE(fs::create_directory(healthy));
 	MainQueue queue;
-	DirectoryWatchService service(OpenNative, queue.post);
+	DirectoryWatchService service(open, queue.post);
+	std::vector<Notice> events;
+	Subscription subscription;
+	{
+		// Deny FILE_LIST_DIRECTORY for one of two targets until the healthy
+		// sibling has delivered a change. Releasing the handle emits no rename.
+		auto lock = CreateFileW(blocked.c_str(), FILE_LIST_DIRECTORY, 0, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+		ASSERT_NE(INVALID_HANDLE_VALUE, lock);
+		auto close = agi::make_scope_exit([&] { CloseHandle(lock); });
+		subscription = service.Subscribe({.directories = {blocked, healthy}, .inventory = true}, [&](Notice const& e) { events.push_back(e); });
+		ASSERT_TRUE(queue.Run());
+		ASSERT_EQ(1U, events.size());
+		EXPECT_TRUE(events.back().unavailable);
+		EXPECT_NE(std::string::npos, events.back().diagnostic.find("blocked"));
+		ASSERT_TRUE(std::ofstream(healthy / "first.ass") << "first");
+		ASSERT_TRUE(queue.Run());
+		EXPECT_TRUE(events.back().dirty);
+		EXPECT_TRUE(events.back().unavailable);
+	}
+	ASSERT_TRUE(queue.Run());
+	ASSERT_EQ(3U, events.size());
+	EXPECT_TRUE(events.back().dirty);
+	EXPECT_FALSE(events.back().unavailable);
+	ASSERT_TRUE(std::ofstream(blocked / "later.ass") << "later");
+	ASSERT_TRUE(queue.Run());
+	EXPECT_EQ(4U, events.size());
+	EXPECT_TRUE(events.back().dirty);
+	EXPECT_FALSE(events.back().unavailable);
+}
+TEST(directory_watch_native, partial_registration_and_retry) { CheckPartialRecovery(OpenNative); }
+TEST(directory_watch_cpp, partial_registration_and_retry) { CheckPartialRecovery(OpenWindowsComparison); }
+
+void MeasureService(Factory const& open) {
+	MainQueue queue;
+	auto service = std::make_unique<DirectoryWatchService>(open, queue.post);
 	for (bool recursive : {false, true}) {
 		std::cout << "recursive=" << recursive << '\n';
 		MeasureLayout([&](auto const& path, auto const& project) {
 			Request request{.files = {path / "main.ass"}};
 			if (recursive) request.trees.push_back(project);
-			return service.Subscribe(std::move(request), [](auto const&) {});
+			return service->Subscribe(std::move(request), [](auto const&) {});
 		});
 	}
+	auto start = steady_clock::now();
+	service.reset();
+	Sample("shutdown", start);
 }
+TEST(directory_watch_probe, windows_candidate) { MeasureService(OpenNative); }
+TEST(directory_watch_probe, windows_cpp) { MeasureService(OpenWindowsComparison); }
 #endif
 
 TEST(directory_watch_probe, windows_baseline) {
