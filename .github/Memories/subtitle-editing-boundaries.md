@@ -17,3 +17,7 @@
   document transaction. For joins and recombination, install the surviving
   selection before recording history and publish it afterwards. Retain the
   removed objects through both document and selection notifications.
+- Selection navigation history and the pinned dialogue ID are independent
+  of document undo. Grid Shift selection uses a positional anchor. Rebind
+  it to the active row after structural edits, preserving it across
+  successive Shift gestures and ordinary metadata changes.

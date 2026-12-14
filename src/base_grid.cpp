@@ -339,8 +339,11 @@ void BaseGrid::OnSubtitlesCommit(AssFileCommitDetails commit) {
 		auto const *active = context->GetCore().selectionController->GetActiveLine();
 		for (auto const& line : context->GetCore().ass->Events) {
 			if (&line == active) {
-				if (reveal_active_after_commit || DisplayRow(line.Row) < 0) {
+				bool const reveal = reveal_active_after_commit || DisplayRow(line.Row) < 0;
+				if (reveal || (type & (AssFile::COMMIT_ORDER | AssFile::COMMIT_DIAG_ADDREM)) != 0) {
 					extendRow = active_row = line.Row;
+				}
+				if (reveal) {
 					MakeRowVisible(line.Row);
 				}
 				break;
