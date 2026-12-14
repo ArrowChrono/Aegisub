@@ -17,10 +17,12 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/vfr.h>
 
+#include <algorithm>
 #include <climits>
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <random>
 #include <stdexcept>
 
 #include <main.h>
@@ -84,6 +86,65 @@ TEST(lagi_vfr, checked_conversions_preserve_rounding_and_v1_phase) {
 	EXPECT_EQ(387, v1.CheckedTimeAtFrame(12, START));
 	EXPECT_EQ(427, v1.CheckedTimeAtFrame(12, END));
 	EXPECT_EQ(-20, v1.CheckedTimeAtFrame(0, START));
+}
+
+TEST(lagi_vfr, seeded_conversions_match_an_independent_frame_schedule) {
+	// Enumerate the frame starts first, then look up visibility intervals.
+	// The small domain keeps the independent schedule in range.
+	std::mt19937 rng(0x51de);
+	for (auto const& [num, den] : {std::pair{25, 1}, {60, 1}, {120, 1}, {24000, 1001}, {30000, 1001}}) {
+		Framerate const rate(num, den);
+		std::vector<int> schedule;
+		for (int64_t i = 0; i <= 5000; ++i)
+			schedule.push_back(static_cast<int>((i * den * 1000 + num / 2) / num));
+		for (int i = 0; i < 512; ++i) {
+			int const frame = 1 + static_cast<int>(rng() % 4999);
+			int const ms = 1 + static_cast<int>(rng() % (schedule.back() - 1));
+			for (auto mode : {EXACT, START, END}) {
+				SCOPED_TRACE(::testing::Message() << num << '/' << den << " mode " << mode << " frame " << frame << " ms " << ms);
+				auto const end = mode == EXACT ? std::ranges::upper_bound(schedule, ms) : std::ranges::lower_bound(schedule, ms);
+				int const visible = static_cast<int>(end - schedule.begin()) - (mode == START ? 0 : 1);
+				int const adjacent = frame + (mode == END) - (mode == START);
+				int const midpoint = (schedule[frame] + schedule[adjacent] + 1) / 2;
+				EXPECT_EQ(visible, rate.FrameAtTime(ms, mode));
+				EXPECT_EQ(visible, rate.CheckedFrameAtTime(ms, mode));
+				EXPECT_EQ(midpoint, rate.TimeAtFrame(frame, mode));
+				EXPECT_EQ(midpoint, rate.CheckedTimeAtFrame(frame, mode));
+			}
+		}
+	}
+}
+
+TEST(lagi_vfr, table_lookup_keeps_the_last_duplicate_across_window_sizes) {
+	std::vector<int> times{0, 0, 3};
+	for (int size = 3; size <= 65; ++size) {
+		Framerate const rate(times);
+		for (int ms = 0; ms <= times.back(); ++ms) {
+			int const visible = static_cast<int>(std::ranges::upper_bound(times, ms) - times.begin()) - 1;
+			EXPECT_EQ(visible, rate.FrameAtTime(ms));
+			EXPECT_EQ(visible, rate.CheckedFrameAtTime(ms + 1, END));
+			EXPECT_EQ(visible + 1, rate.FrameAtTime(ms + 1, START));
+		}
+		times.push_back(times.back() + size % 3);
+	}
+}
+
+TEST(lagi_vfr, signed_rounding_duplicate_lookup_and_final_midpoint) {
+	Framerate const ntsc(24000, 1001);
+	EXPECT_EQ(-41, ntsc.TimeAtFrame(-1));
+	EXPECT_EQ(-62, ntsc.TimeAtFrame(-1, START));
+	EXPECT_EQ(-20, ntsc.TimeAtFrame(-1, END));
+	EXPECT_EQ(-2, ntsc.FrameAtTime(-42));
+	EXPECT_EQ(-1, ntsc.FrameAtTime(-41));
+	Framerate const table({0, 40, 40, 91});
+	EXPECT_EQ(2, table.CheckedFrameAtTime(40));
+	EXPECT_EQ(1, table.CheckedFrameAtTime(40, START));
+	EXPECT_EQ(2, table.CheckedFrameAtTime(41, END));
+	// Adjacent starts at 2147483600 and 2147483700 straddle INT_MAX.
+	Framerate const slow(10.0);
+	EXPECT_THROW(static_cast<void>(slow.CheckedTimeAtFrame(21474837)), std::overflow_error);
+	EXPECT_EQ(2147483550, slow.CheckedTimeAtFrame(21474836, START));
+	EXPECT_THROW(static_cast<void>(slow.CheckedTimeAtFrame(21474836, END)), std::overflow_error);
 }
 
 TEST(lagi_vfr, checked_conversions_allow_large_intermediate_products) {
