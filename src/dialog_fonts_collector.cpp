@@ -16,6 +16,7 @@
 
 #include "font_collector_core.h"
 
+#include "ass_file.h"
 #include "compat.h"
 #include "dialog_manager.h"
 #include "format.h"
@@ -31,6 +32,7 @@
 #include "value_event.h"
 
 #include <libaegisub/dispatch.h>
+#include <exception>
 #include <libaegisub/format_path.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/path.h>
@@ -58,7 +60,6 @@
 namespace {
 class DialogFontsCollector final : public wxDialog {
 	agi::Context *context;
-	AssFile *subs;
 	agi::Path &path;
 	FontCollectionMode mode = FontCollectionMode::CheckFontsOnly;
 	FontCollectorMatcher matcher = FontCollectorMatcher::Platform;
@@ -262,22 +263,31 @@ public:
 	}
 };
 
-void FontsCollectorThread(AssFile *subs, agi::fs::path const& destination, FontCollectionMode oper,
+void FontsCollectorThread(AssFile const& subs, agi::fs::path const& destination, FontCollectionMode oper,
                           FontCollectorMatcher matcher, bool use_english_filenames, wxEvtHandler *collector,
                           agi::ui::WeakLifetime lifetime) {
-	agi::dispatch::BackgroundExecutor().Post([=]{
+	// The modeless editor can replace or edit the document during matching.
+	agi::dispatch::BackgroundExecutor().Post([=, snapshot = std::make_shared<AssFile const>(subs)] {
 		auto AppendFontEvent = [&](FontCollectorEvent const& event) {
 			agi::ui::MainAsyncIfAlive(lifetime, [collector, event] {
 				collector->AddPendingEvent(ValueEvent<color_str_pair>(EVT_ADD_TEXT, -1, FormatFontCollectorEvent(event)));
 			});
 		};
 
-		CollectFonts(subs, destination, oper, AppendFontEvent, nullptr, [](agi::fs::path const& archive) {
-			return agi::make_unique<WxZipArchiveWriter>(archive);
-		}, matcher, use_english_filenames);
+		std::exception_ptr failure;
+		try {
+			CollectFonts(snapshot.get(), destination, oper, AppendFontEvent, nullptr, [](agi::fs::path const& archive) {
+				return agi::make_unique<WxZipArchiveWriter>(archive);
+			}, matcher, use_english_filenames);
+		}
+		catch (...) {
+			failure = std::current_exception();
+		}
 
-		agi::ui::MainAsyncIfAlive(lifetime, [collector] {
-			collector->AddPendingEvent(wxThreadEvent(EVT_COLLECTION_DONE));
+		agi::ui::MainAsyncIfAlive(lifetime, [collector, failure] {
+			wxThreadEvent done(EVT_COLLECTION_DONE);
+			done.SetPayload(failure);
+			collector->AddPendingEvent(done);
 		});
 	});
 }
@@ -285,7 +295,6 @@ void FontsCollectorThread(AssFile *subs, agi::fs::path const& destination, FontC
 DialogFontsCollector::DialogFontsCollector(agi::Context *c)
 : wxDialog(c->GetUI().parent, -1, _("Fonts Collector"))
 , context(c)
-, subs(c->GetCore().ass.get())
 , path(*c->GetCore().path)
 {
 	auto core = c->GetCore();
@@ -405,15 +414,15 @@ void DialogFontsCollector::OnStart(wxCommandEvent &) {
 		OPT_SET("Path/Fonts Collector Destination")->SetString(stored_destination);
 	}
 
-	// Disable the UI while it runs as we don't support canceling
+	FontsCollectorThread(*context->GetCore().ass, dest, mode, matcher, english_filenames->GetValue(), GetEventHandler(), GetAsyncUiLifetime());
+
+	// Disable the UI only after snapshot creation and dispatch succeed.
 	EnableCloseButton(false);
 	start_btn->Enable(false);
 	close_btn->Enable(false);
 	collection_mode->Enable(false);
 	font_matcher->Enable(false);
 	UpdateControls();
-
-	FontsCollectorThread(subs, dest, mode, matcher, english_filenames->GetValue(), GetEventHandler(), GetAsyncUiLifetime());
 }
 
 void DialogFontsCollector::OnBrowse(wxCommandEvent &) {
@@ -506,7 +515,7 @@ void DialogFontsCollector::OnAddText(ValueEvent<color_str_pair> &event) {
 	goto_end_on_idle = true;
 }
 
-void DialogFontsCollector::OnCollectionComplete(wxThreadEvent &) {
+void DialogFontsCollector::OnCollectionComplete(wxThreadEvent &event) {
 	EnableCloseButton(true);
 	start_btn->Enable();
 	close_btn->Enable();
@@ -516,6 +525,8 @@ void DialogFontsCollector::OnCollectionComplete(wxThreadEvent &) {
 		collection_mode->Enable(2, false);
 
 	UpdateControls();
+	if (auto failure = event.GetPayload<std::exception_ptr>())
+		std::rethrow_exception(failure);
 }
 
 void DialogFontsCollector::OnIdle(wxIdleEvent&) {
