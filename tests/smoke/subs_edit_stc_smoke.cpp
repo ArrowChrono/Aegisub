@@ -1,6 +1,7 @@
 #include "options.h"
 #include "perf_trace.h"
 #include "subs_edit_ctrl_stc.h"
+#include "thesaurus.h"
 #include "command/command.h"
 
 #include <libaegisub/ass/dialogue_parser.h>
@@ -17,6 +18,7 @@
 #include <wx/app.h>
 #include <wx/frame.h>
 #include <wx/init.h>
+#include <wx/menu.h>
 #include <wx/utils.h>
 
 #include <chrono>
@@ -32,6 +34,20 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+// Build the real popup without entering a modal menu loop.
+struct SubsEditMenuSmoke {
+	static bool Ready(SubsStyledTextEditCtrl& control) {
+		return !control.thesaurus->Lookup("orbit").empty();
+	}
+
+	static void Populate(SubsStyledTextEditCtrl& control, wxMenu& menu) {
+		control.SetTextTo("orbit");
+		control.currentWordPos = control.GetBoundsOfWordAtPosition(1);
+		control.currentWord = "orbit";
+		control.AddThesaurusEntries(menu);
+	}
+};
 
 class SubsEditSmokeApp final : public wxApp {
 	public:
@@ -155,6 +171,59 @@ void RequireCaret(SubsStyledTextEditCtrl const& control, int expected) {
 	Require(control.GetCurrentPos() == expected, "caret byte offset is not the old character index");
 	Require(control.GetSelectionStart() == expected && control.GetSelectionEnd() == expected,
 			"changed text must collapse selection at the restored caret");
+}
+
+void LargeThesaurusMenuRoutesSuggestions() {
+	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-menu-%%%%%%%%");
+	std::filesystem::create_directory(root);
+	auto cleanup = agi::make_scope_exit([&] { std::filesystem::remove_all(root); });
+	config::path->SetToken("?user", root);
+	config::path->SetToken("?data", root);
+	OPT_SET("Path/Dictionary")->SetString("?user");
+	std::ofstream(root / "th_en_US.idx", std::ios::binary) << "UTF-8\n1\norbit|6\n";
+	{
+		std::ofstream data(root / "th_en_US.dat", std::ios::binary);
+		data << "UTF-8\norbit|2\n(noun)|orbit";
+		for (int i = 1; i <= 998; ++i) {
+			data << "|word" << i;
+		}
+		data << "\n(verb)|orbit|circle|revolve|rotate\n";
+	}
+	Fixture fixture;
+	auto& control = *fixture.control;
+	OPT_SET("Tool/Thesaurus/Language")->SetString("en_US");
+	auto wait_for_dictionary = [&] {
+		auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+		while (!SubsEditMenuSmoke::Ready(control)) {
+			Require(std::chrono::steady_clock::now() < deadline, "test thesaurus did not load");
+			wxTheApp->ProcessPendingEvents();
+			wxMilliSleep(1);
+		}
+	};
+	wait_for_dictionary();
+	wxMenu menu;
+	wxMenuInvokingWindowSetter invoking(menu, &control);
+	SubsEditMenuSmoke::Populate(control, menu);
+	auto *suggestions = menu.FindItemByPosition(0)->GetSubMenu();
+	Require(suggestions != nullptr && suggestions->GetMenuItemCount() == 2, "missing thesaurus groups");
+	auto *verbs = suggestions->FindItemByPosition(1)->GetSubMenu();
+	Require(verbs != nullptr && verbs->GetMenuItemCount() == 3, "truncated thesaurus suggestions");
+	size_t index = 0;
+	for (auto const *expected : {"circle", "revolve", "rotate"}) {
+		control.SetTextTo("orbit");
+		auto const id = verbs->FindItemByPosition(index++)->GetId();
+		Require(verbs->SendEvent(id), "unhandled suggestion " + std::string(expected));
+		Require(Text(control) == expected, "wrong replacement for " + std::string(expected));
+		Require(OPT_GET("Tool/Spell Checker/Language")->GetString().empty(), "suggestion changed spelling language");
+		Require(OPT_GET("Tool/Thesaurus/Language")->GetString() == "en_US", "suggestion changed language");
+	}
+	auto *languages = menu.FindItemByPosition(1)->GetSubMenu();
+	Require(languages != nullptr && languages->GetMenuItemCount() == 2, "missing language commands");
+	Require(languages->SendEvent(languages->FindItemByPosition(0)->GetId()), "disable was not handled");
+	Require(OPT_GET("Tool/Thesaurus/Language")->GetString().empty(), "disable did not clear language");
+	Require(languages->SendEvent(languages->FindItemByPosition(1)->GetId()), "language was not handled");
+	Require(OPT_GET("Tool/Thesaurus/Language")->GetString() == "en_US", "wrong language selected");
+	wait_for_dictionary();
 }
 
 void Utf8CaretAndNoopSelection() {
@@ -588,7 +657,8 @@ int main(int argc, char **argv) {
 	try {
 		Require(wxTheApp->CallOnInit(), "wxApp initialization failed");
 		std::locale::global(boost::locale::generator().generate(""));
-		for (auto const& test : {std::pair{"Utf8CaretAndNoopSelection", Utf8CaretAndNoopSelection},
+		for (auto const& test : {std::pair{"LargeThesaurusMenuRoutesSuggestions", LargeThesaurusMenuRoutesSuggestions},
+								 std::pair{"Utf8CaretAndNoopSelection", Utf8CaretAndNoopSelection},
 								 std::pair{"NumericAndStructuralStyles", NumericAndStructuralStyles},
 								 std::pair{"Utf8StylesAndIndependentIndicators", Utf8StylesAndIndependentIndicators},
 #ifdef WITH_HUNSPELL

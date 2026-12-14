@@ -18,6 +18,11 @@
 - `Lookup` returning empty and `GetLanguageList` membership do not prove readiness.
   No loading-state API is implied by the cancellation repair. `OnPathChanged`
   still only invalidates the language-list cache; there is no path hot reload.
+- The STC popup owns its dynamic suggestion and language bindings. Capture
+  the text or language code shown when the menu opens. Fixed ID ranges can
+  route a large group of suggestions to a language command, and a refreshed
+  list can change the meaning of an index. Keep the grouped wx menu event
+  regression in `tests/smoke/subs_edit_stc_smoke.cpp`.
 - `tests/tests/thesaurus_loader.cpp` exercises the real wrapper and UTF-8 idx/dat
   files. Its controlled main queue releases a successfully constructed pending
   result only after the language/owner transition. It covers normal grouped

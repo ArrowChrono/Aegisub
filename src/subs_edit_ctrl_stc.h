@@ -47,6 +47,7 @@ namespace agi {
 /// @class SubsStyledTextEditCtrl
 /// @brief A Scintilla control with spell checking and syntax highlighting
 class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
+	friend struct SubsEditMenuSmoke;
 #if wxUSE_DRAG_AND_DROP
 	class DropTarget;
 #endif
@@ -83,12 +84,6 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 	/// The beginning of the word right-clicked on, for spellchecker replacing
 	std::pair<int, int> currentWordPos;
 
-	/// Spellchecker suggestions for the last right-clicked word
-	std::vector<std::string> sugs;
-
-	/// Thesaurus suggestions for the last right-clicked word
-	std::vector<std::string> thesSugs;
-
 	/// Text of the currently shown calltip, to avoid flickering from
 	/// pointlessly reshowing the current tip
 	std::string calltip_text;
@@ -119,9 +114,8 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 
 	void OnContextMenu(wxContextMenuEvent &);
 	void OnDoubleClick(wxStyledTextEvent&);
-	void OnUseSuggestion(wxCommandEvent &event);
-	void OnSetDicLanguage(wxCommandEvent &event);
-	void OnSetThesLanguage(wxCommandEvent &event);
+	void AddSuggestion(wxMenu& popup, wxMenu& group, std::string const& suggestion);
+	void UseSuggestion(std::string suggestion);
 	void OnLoseFocus(wxFocusEvent &event);
 	void OnChar(wxKeyEvent &event);
 	void OnKeyDown(wxKeyEvent &event);
@@ -195,12 +189,6 @@ class SubsStyledTextEditCtrl final : public wxStyledTextCtrl {
 
 	/// Add the spell checker suggestions to a menu
 	void AddSpellCheckerEntries(wxMenu &menu);
-
-	/// Generate a languages submenu from a list of locales and a current language
-	/// @param base_id ID to use for the first menu item
-	/// @param curLang Currently selected language
-	/// @param lang Full list of languages
-	wxMenu *GetLanguagesMenu(int base_id, wxString const& curLang, wxArrayString const& langs);
 
 public:
 	SubsStyledTextEditCtrl(wxWindow* parent, wxSize size, long style, agi::Context *context);

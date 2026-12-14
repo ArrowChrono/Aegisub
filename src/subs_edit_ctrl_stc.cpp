@@ -82,10 +82,6 @@
 #undef ERROR // agi::ass::SyntaxStyle::ERROR
 #endif
 
-// Maximum number of languages (locales)
-// It should be above 100 (at least 242) and probably not more than 1000
-#define LANGS_MAX 1000
-
 namespace {
 	constexpr int BRACE_HIGHLIGHT_INDICATOR = 2;
 	constexpr int BRACE_BAD_INDICATOR = 3;
@@ -269,15 +265,7 @@ enum {
 	EDIT_MENU_PASTE,
 	EDIT_MENU_SELECT_ALL,
 	EDIT_MENU_ADD_TO_DICT,
-	EDIT_MENU_REMOVE_FROM_DICT,
-	EDIT_MENU_SUGGESTION,
-	EDIT_MENU_SUGGESTIONS,
-	EDIT_MENU_THESAURUS = (wxID_HIGHEST + 1) + 5000,
-	EDIT_MENU_THESAURUS_SUGS,
-	EDIT_MENU_DIC_LANGUAGE = (wxID_HIGHEST + 1) + 6000,
-	EDIT_MENU_DIC_LANGS,
-	EDIT_MENU_THES_LANGUAGE = EDIT_MENU_DIC_LANGUAGE + LANGS_MAX,
-	EDIT_MENU_THES_LANGS
+	EDIT_MENU_REMOVE_FROM_DICT
 };
 
 static bool GetAutoCloseCharacterKey(wxKeyEvent const& event, aegisub::subtitle_edit_ops::AutoCloseKey& key) {
@@ -659,11 +647,6 @@ void SubsStyledTextEditCtrl::Subscribe(std::string const& name) {
 
 BEGIN_EVENT_TABLE(SubsStyledTextEditCtrl,wxStyledTextCtrl)
 	EVT_KILL_FOCUS(SubsStyledTextEditCtrl::OnLoseFocus)
-
-	EVT_MENU_RANGE(EDIT_MENU_SUGGESTIONS,EDIT_MENU_THESAURUS-1,SubsStyledTextEditCtrl::OnUseSuggestion)
-	EVT_MENU_RANGE(EDIT_MENU_THESAURUS_SUGS,EDIT_MENU_DIC_LANGUAGE-1,SubsStyledTextEditCtrl::OnUseSuggestion)
-	EVT_MENU_RANGE(EDIT_MENU_DIC_LANGS,EDIT_MENU_THES_LANGUAGE-1,SubsStyledTextEditCtrl::OnSetDicLanguage)
-	EVT_MENU_RANGE(EDIT_MENU_THES_LANGS,EDIT_MENU_THES_LANGS+LANGS_MAX,SubsStyledTextEditCtrl::OnSetThesLanguage)
 END_EVENT_TABLE()
 
 void SubsStyledTextEditCtrl::OnLoseFocus(wxFocusEvent &event) {
@@ -1535,6 +1518,21 @@ void SubsStyledTextEditCtrl::PasteText(std::string data) {
 	UpdateStyle();
 }
 
+static void AddLanguagesMenu(wxMenu& popup, wxString const& title, std::string const& current,
+		std::vector<std::string> const& languages, auto select) {
+	auto *menu = new wxMenu;
+	popup.AppendSubMenu(menu, title);
+	auto append = [&](wxString const& label, std::string const& language) {
+		auto *item = menu->AppendRadioItem(wxID_ANY, label);
+		item->Check(language == current);
+		popup.Bind(wxEVT_MENU, [select, language](wxCommandEvent&) { select(language); }, item->GetId());
+	};
+	append(_("Disable"), {});
+	for (auto const& language : languages) {
+		append(LocalizedLanguageName(to_wx(language)), language);
+	}
+}
+
 void SubsStyledTextEditCtrl::OnContextMenu(wxContextMenuEvent &event) {
 	repeat_tag_name_bounds = {-1, 0};
 	wxPoint pos = event.GetPosition();
@@ -1555,10 +1553,9 @@ void SubsStyledTextEditCtrl::OnContextMenu(wxContextMenuEvent &event) {
 			AddSpellCheckerEntries(menu);
 
 		// Append language list
-		menu.Append(-1, _("Spell checker language"), GetLanguagesMenu(
-			EDIT_MENU_DIC_LANGS,
-			to_wx(OPT_GET("Tool/Spell Checker/Language")->GetString()),
-			to_wx(spellchecker->GetLanguageList())));
+		AddLanguagesMenu(menu, _("Spell checker language"),
+			OPT_GET("Tool/Spell Checker/Language")->GetString(), spellchecker->GetLanguageList(),
+			[](std::string const& language) { OPT_SET("Tool/Spell Checker/Language")->SetString(language); });
 		menu.AppendSeparator();
 	}
 
@@ -1623,30 +1620,37 @@ void SubsStyledTextEditCtrl::OnDoubleClick(wxStyledTextEvent &evt) {
 	}
 }
 
+void SubsStyledTextEditCtrl::AddSuggestion(wxMenu& popup, wxMenu& group, std::string const& suggestion) {
+	auto const id = group.Append(wxID_ANY, to_wx(suggestion))->GetId();
+	popup.Bind(wxEVT_MENU, [this, suggestion](wxCommandEvent&) { UseSuggestion(suggestion); }, id);
+}
+
 void SubsStyledTextEditCtrl::AddSpellCheckerEntries(wxMenu &menu) {
 	if (currentWord.empty()) return;
 
 	if (spellchecker->CanRemoveWord(currentWord))
 		menu.Append(EDIT_MENU_REMOVE_FROM_DICT, fmt_tl("Remove \"%s\" from dictionary", currentWord));
 
-	sugs = spellchecker->GetSuggestions(currentWord);
+	auto const sugs = spellchecker->GetSuggestions(currentWord);
 	if (spellchecker->CheckWord(currentWord)) {
 		if (sugs.empty())
-			menu.Append(EDIT_MENU_SUGGESTION,_("No spell checker suggestions"))->Enable(false);
+			menu.Append(wxID_ANY, _("No spell checker suggestions"))->Enable(false);
 		else {
 			auto subMenu = new wxMenu;
-			for (size_t i = 0; i < sugs.size(); ++i)
-				subMenu->Append(EDIT_MENU_SUGGESTIONS+i, to_wx(sugs[i]));
+			for (auto const& suggestion : sugs) {
+				AddSuggestion(menu, *subMenu, suggestion);
+			}
 
 			menu.Append(-1, fmt_tl("Spell checker suggestions for \"%s\"", currentWord), subMenu);
 		}
 	}
 	else {
 		if (sugs.empty())
-			menu.Append(EDIT_MENU_SUGGESTION,_("No correction suggestions"))->Enable(false);
+			menu.Append(wxID_ANY, _("No correction suggestions"))->Enable(false);
 
-		for (size_t i = 0; i < sugs.size(); ++i)
-			menu.Append(EDIT_MENU_SUGGESTIONS+i, to_wx(sugs[i]));
+		for (auto const& suggestion : sugs) {
+			AddSuggestion(menu, menu, suggestion);
+		}
 
 		// Append "add word"
 		menu.Append(EDIT_MENU_ADD_TO_DICT, fmt_tl("Add \"%s\" to dictionary", currentWord))->Enable(spellchecker->CanAddWord(currentWord));
@@ -1658,26 +1662,19 @@ void SubsStyledTextEditCtrl::AddThesaurusEntries(wxMenu &menu) {
 
 	auto results = thesaurus->Lookup(currentWord);
 
-	thesSugs.clear();
-
 	if (results.size()) {
 		auto thesMenu = new wxMenu;
 
-		int curThesEntry = 0;
 		for (auto const& result : results) {
 			// Single word, insert directly
 			if (result.second.empty()) {
-				thesMenu->Append(EDIT_MENU_THESAURUS_SUGS+curThesEntry, to_wx(result.first));
-				thesSugs.push_back(result.first);
-				++curThesEntry;
+				AddSuggestion(menu, *thesMenu, result.first);
 			}
 			// Multiple, create submenu
 			else {
 				auto subMenu = new wxMenu;
 				for (auto const& sug : result.second) {
-					subMenu->Append(EDIT_MENU_THESAURUS_SUGS+curThesEntry, to_wx(sug));
-					thesSugs.push_back(sug);
-					++curThesEntry;
+					AddSuggestion(menu, *subMenu, sug);
 				}
 
 				thesMenu->Append(-1, to_wx(result.first), subMenu);
@@ -1687,34 +1684,19 @@ void SubsStyledTextEditCtrl::AddThesaurusEntries(wxMenu &menu) {
 		menu.Append(-1, fmt_tl("Thesaurus suggestions for \"%s\"", currentWord), thesMenu);
 	}
 	else
-		menu.Append(EDIT_MENU_THESAURUS,_("No thesaurus suggestions"))->Enable(false);
+		menu.Append(wxID_ANY, _("No thesaurus suggestions"))->Enable(false);
 
 	// Append language list
-	menu.Append(-1,_("Thesaurus language"), GetLanguagesMenu(
-		EDIT_MENU_THES_LANGS,
-		to_wx(OPT_GET("Tool/Thesaurus/Language")->GetString()),
-		to_wx(thesaurus->GetLanguageList())));
+	AddLanguagesMenu(menu, _("Thesaurus language"),
+		OPT_GET("Tool/Thesaurus/Language")->GetString(), thesaurus->GetLanguageList(),
+		[this](std::string const& language) {
+			OPT_SET("Tool/Thesaurus/Language")->SetString(language);
+			UpdateStyle();
+		});
 	menu.AppendSeparator();
 }
 
-wxMenu *SubsStyledTextEditCtrl::GetLanguagesMenu(int base_id, wxString const& curLang, wxArrayString const& langs) {
-	auto languageMenu = new wxMenu;
-	languageMenu->AppendRadioItem(base_id, _("Disable"))->Check(curLang.empty());
-
-	for (size_t i = 0; i < langs.size(); ++i)
-		languageMenu->AppendRadioItem(base_id + i + 1, LocalizedLanguageName(langs[i]))->Check(langs[i] == curLang);
-
-	return languageMenu;
-}
-
-void SubsStyledTextEditCtrl::OnUseSuggestion(wxCommandEvent &event) {
-	std::string suggestion;
-	int sugIdx = event.GetId() - EDIT_MENU_THESAURUS_SUGS;
-	if (sugIdx >= 0)
-		suggestion = thesSugs[sugIdx];
-	else
-		suggestion = sugs[event.GetId() - EDIT_MENU_SUGGESTIONS];
-
+void SubsStyledTextEditCtrl::UseSuggestion(std::string suggestion) {
 	size_t pos;
 	while ((pos = suggestion.rfind('(')) != std::string::npos) {
 		// If there's only one suggestion for a word it'll be in the form "(noun) word",
@@ -1738,30 +1720,6 @@ void SubsStyledTextEditCtrl::OnUseSuggestion(wxCommandEvent &event) {
 
 	SetSelection(currentWordPos.first, currentWordPos.first + suggestion.size());
 	SetFocus();
-}
-
-void SubsStyledTextEditCtrl::OnSetDicLanguage(wxCommandEvent &event) {
-	std::vector<std::string> langs = spellchecker->GetLanguageList();
-
-	int index = event.GetId() - EDIT_MENU_DIC_LANGS - 1;
-	std::string lang;
-	if (index >= 0)
-		lang = langs[index];
-
-	OPT_SET("Tool/Spell Checker/Language")->SetString(lang);
-}
-
-void SubsStyledTextEditCtrl::OnSetThesLanguage(wxCommandEvent &event) {
-	if (!thesaurus) return;
-
-	std::vector<std::string> langs = thesaurus->GetLanguageList();
-
-	int index = event.GetId() - EDIT_MENU_THES_LANGS - 1;
-	std::string lang;
-	if (index >= 0) lang = langs[index];
-	OPT_SET("Tool/Thesaurus/Language")->SetString(lang);
-
-	UpdateStyle();
 }
 
 std::pair<int, int> SubsStyledTextEditCtrl::GetBoundsOfWordAtPosition(int pos) {
