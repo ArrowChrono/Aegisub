@@ -6,6 +6,8 @@ static void Check(bool ok, [CallerArgumentExpression(nameof(ok))] string? condit
     if (!ok) throw new InvalidOperationException(condition);
 }
 
+ZipTests.Run();
+
 Check(FileSource.Classify(new InternalBufferOverflowException(), false, false) == Change.Overflow);
 Check(FileSource.Classify(new InternalBufferOverflowException(), true, false) == Change.Terminal);
 Check(FileSource.Classify(new IOException("dropped", 4), false, true) == Change.Overflow);
