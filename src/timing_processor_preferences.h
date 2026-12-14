@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <libaegisub/option.h>
 #include <libaegisub/option_value.h>
 
@@ -19,6 +21,10 @@ struct TimingProcessorPreferences {
 	bool keyframes_enabled = false;
 	bool adjacent_enabled = false;
 	bool only_selection = false;
+
+	int AdjacentBiasPercent() const {
+		return static_cast<int>(std::lround(std::clamp(adjacent_bias, 0.0, 1.0) * 100));
+	}
 };
 
 [[nodiscard]] inline TimingProcessorPreferences LoadTimingProcessorPreferences(agi::Options& options) {
