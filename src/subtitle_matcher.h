@@ -125,12 +125,6 @@ using SubtitleMatchEnumerator = std::function<std::vector<MatchState>(AssDialogu
 SubtitleMatchEnumerator
 MakeSubtitleMatchEnumerator(SearchReplaceSettings const& settings);
 
-/// Enumerate every match on one line in searchable-surface order (NFC /
-/// tagless left-to-right), with Boost-style empty-match handling
-/// (retry same position with match_not_initial_null before advancing).
-std::vector<MatchState>
-EnumerateLineMatches(AssDialogue const& line, SearchReplaceSettings const& settings);
-
 /// Return the replacement expanded by the matcher for the requested scope.
 std::string ExpandSubtitleMatchReplacement(MatchState const& ms,
                                            SearchReplaceSettings const& settings,

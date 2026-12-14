@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <iterator>
 #include <optional>
+#include <variant>
 #include <vector>
 
 auto SubtitleSearchField(SearchReplaceSettings::Field field) -> decltype(&AssDialogueBase::Text) {
@@ -542,117 +543,92 @@ std::string prepare_search_text(SearchReplaceSettings const& settings) {
 	return expanded;
 }
 
-template<typename Accessor>
-matcher get_matcher(SearchReplaceSettings const& settings, Accessor&& a,
-                    std::optional<size_t> search_after_empty = std::nullopt, bool after_insertion = false) {
-	std::string search_text = prepare_search_text(settings);
-	std::string prepared_find = settings.match_case ? std::move(search_text)
-	                                                : boost::locale::normalize(search_text);
+using agi::util::strings::sized_match;
+using agi::util::strings::utf8_icase_searcher;
+using CompiledSearch = std::variant<std::string, utf8_icase_searcher, boost::u32regex>;
 
+CompiledSearch compile_search(SearchReplaceSettings const& settings) {
+	auto text = prepare_search_text(settings);
+	if (!settings.match_case)
+		text = boost::locale::normalize(text);
 	if (settings.use_regex) {
 		int flags = boost::u32regex::perl;
 		if (!settings.match_case)
 			flags |= boost::u32regex::icase;
+		return boost::make_u32regex(text, flags);
+	}
+	if (!settings.match_case)
+		return utf8_icase_searcher(text);
+	return text;
+}
 
-		auto regex = boost::make_u32regex(prepared_find, flags);
+sized_match literal_find(CompiledSearch const& query, std::string_view suffix, bool exact) {
+	if (auto const* literal = std::get_if<std::string>(&query)) {
+		if (exact && suffix != *literal)
+			return {};
+		auto const pos = exact ? 0 : agi::util::strings::find(suffix, *literal);
+		if (pos == agi::util::strings::npos)
+			return {};
+		return {.offset = pos, .length = literal->size()};
+	}
+	auto const hit = std::get<utf8_icase_searcher>(query).find(suffix);
+	if (exact && (hit.offset != 0 || hit.length != suffix.size()))
+		return {};
+	return hit;
+}
 
-		return [=](const AssDialogue *diag, size_t start) mutable -> MatchState {
-			// Search the full NFC/tagless surface with match_prev_avail so
-			// lookbehind still sees text before the original cursor (suffix
-			// strings would lose that context). Bound retries by field length.
-			const auto& raw = (diag->*SubtitleSearchField(settings.field)).get();
-			size_t search_at = start;
-			size_t const limit = raw.size() + 1;
-			while (search_at <= limit) {
+bool regex_search_from(std::string const& full, size_t from, boost::u32regex const& regex,
+                       bool reject_initial_empty, u32_match& result) {
+	// Retain the complete field as the base for lookbehind and mid-field anchors.
+	auto const begin = full.cbegin();
+	auto const end = full.cend();
+	u32_iterator const base(begin, begin, end);
+	u32_iterator const first(begin + static_cast<std::ptrdiff_t>(from), begin, end);
+	u32_iterator const last(end, begin, end);
+	auto flags = from > 0
+		? (boost::match_not_bol | boost::match_not_bob | boost::match_prev_avail)
+		: boost::match_default;
+	// A consuming alternative at the same position is still eligible.
+	if (reject_initial_empty)
+		flags |= boost::regex_constants::match_not_initial_null;
+	return boost::regex_search(first, last, result, regex, flags, base);
+}
+
+template<typename Accessor>
+matcher get_matcher(SearchReplaceSettings const& settings, Accessor a,
+                    std::optional<size_t> search_after_empty = std::nullopt, bool after_insertion = false) {
+	return [query = compile_search(settings), a = std::move(a), field = SubtitleSearchField(settings.field),
+	        exact = settings.exact_match, format = settings.use_regex ? settings.replace_with : std::string{}, search_after_empty, after_insertion]
+	       (AssDialogue const* diag, size_t start) mutable -> MatchState {
+		size_t search_at = start;
+		size_t const limit = get_field_text(diag, field).size() + 1;
+		while (search_at <= limit) {
+			MatchState ms;
+			if (auto const* regex = std::get_if<boost::u32regex>(&query)) {
 				a.prepare(diag);
 				auto const& full = a.full_haystack();
-				size_t const from = search_after_empty.value_or(a.orig_to_search(search_at));
-				if (from > full.size())
-					return bad_match;
-
-				auto const base_it = full.cbegin();
-				auto const start_it = base_it + static_cast<std::ptrdiff_t>(from);
-				auto const end_it = full.cend();
+				auto const from = search_after_empty ? *search_after_empty : a.orig_to_search(search_at);
+				bool const reject_empty = search_after_empty || (after_insertion && search_at == start);
 				u32_match result;
-				u32_iterator const base(base_it, base_it, end_it);
-				u32_iterator const search_begin(start_it, base_it, end_it);
-				u32_iterator const search_end(end_it, base_it, end_it);
-				// 6-arg form: `base_it` is the sequence start so lookbehind can
-				// read characters before `from`. Flags mark mid-field starts.
-				auto mflags = from > 0
-					? (boost::match_not_bol | boost::match_not_bob | boost::match_prev_avail)
-					: boost::match_default;
-				if (search_after_empty || (after_insertion && search_at == start))
-					mflags |= boost::regex_constants::match_not_initial_null;
-				if (!boost::regex_search(search_begin, search_end, result, regex, mflags, base))
+				if (from > full.size() || !regex_search_from(full, from, *regex, reject_empty, result))
 					return bad_match;
-
-				size_t const abs_s = static_cast<size_t>(result[0].first.base() - base_it);
-				size_t const abs_e = static_cast<size_t>(result[0].second.base() - base_it);
-				MatchState ms = a.make_match_state_abs(abs_s, abs_e);
-
+				ms = a.make_match_state_abs(result[0].first.base() - full.cbegin(),
+				                            result[0].second.base() - full.cbegin());
 				if (search_after_empty || ms.start >= start) {
-					set_regex_replacements(ms, result, regex, settings.replace_with);
+					set_regex_replacements(ms, result, *regex, format);
 					return ms;
 				}
-
-				// Stale hit (entirely before cursor in original space). Advance
-				// the original search cursor past it and try again.
-				if (ms.end > search_at)
-					search_at = ms.end;
-				else
-					++search_at;
-				if (ms.end == ms.start && search_at == ms.end)
-					++search_at;
-			}
-			return bad_match;
-		};
-	}
-
-	bool full_match_only = settings.exact_match;
-	bool match_case = settings.match_case;
-	std::string look_for = std::move(prepared_find);
-
-	agi::util::strings::utf8_icase_searcher icase_searcher;
-	if (!match_case)
-		icase_searcher = agi::util::strings::utf8_icase_searcher(look_for);
-
-	return [=, icase_searcher = std::move(icase_searcher)](const AssDialogue *diag, size_t start) mutable -> MatchState {
-		const auto& raw = (diag->*SubtitleSearchField(settings.field)).get();
-		size_t search_at = start;
-		size_t const limit = raw.size() + 1;
-		while (search_at <= limit) {
-			const auto str = a.get_view(diag, search_at);
-			const agi::util::strings::view look_for_view(look_for);
-			MatchState ms = bad_match;
-
-			if (full_match_only) {
-				if (match_case) {
-					if (str == look_for_view)
-						ms = a.make_match_state(0, str.size());
-				}
-				else {
-					const auto match = icase_searcher.find(str);
-					if (match && match.offset == 0 && match.length == str.size())
-						ms = a.make_match_state(0, str.size());
-				}
-			}
-			else if (match_case) {
-				const auto pos = agi::util::strings::find(str, look_for_view);
-				if (pos != agi::util::strings::npos)
-					ms = a.make_match_state(pos, pos + look_for_view.size());
 			}
 			else {
-				const auto match = icase_searcher.find(str);
-				if (match)
-					ms = a.make_match_state(match.offset, match.offset + match.length);
+				auto const hit = literal_find(query, a.get_view(diag, search_at), exact);
+				if (!hit)
+					return bad_match;
+				ms = a.make_match_state(hit.offset, hit.offset + hit.length);
+				if (ms.start >= start)
+					return ms;
 			}
 
-			if (!ms)
-				return bad_match;
-			if (ms.start >= start)
-				return ms;
-
+			// NFC reordering can map a hit behind the original-field cursor.
 			if (ms.end > search_at)
 				search_at = ms.end;
 			else
@@ -674,147 +650,47 @@ size_t advance_search_utf8(std::string const& text, size_t pos) {
 }
 
 template<typename Accessor>
-std::vector<MatchState> enumerate_with_accessor(AssDialogue const& line,
-                                                SearchReplaceSettings const& settings,
-                                                std::string const& prepared_find,
-                                                boost::u32regex const* regex,
-                                                agi::util::strings::utf8_icase_searcher const& icase_searcher,
-                                                Accessor& a) {
+std::vector<MatchState> enumerate_with_accessor(AssDialogue const& line, CompiledSearch const& query,
+                                                bool exact, std::string const& format, Accessor& a) {
 	std::vector<MatchState> out;
-
 	a.prepare(&line);
 	auto const& full = a.full_haystack();
 	size_t search_pos = 0;
 	bool previous_match_empty = false;
-
-	if (regex) {
-		while (search_pos <= full.size()) {
-			auto const base_it = full.cbegin();
-			auto const start_it = base_it + static_cast<std::ptrdiff_t>(search_pos);
-			auto const end_it = full.cend();
+	while (search_pos <= full.size()) {
+		if (auto const* regex = std::get_if<boost::u32regex>(&query)) {
 			u32_match result;
-			u32_iterator const base(base_it, base_it, end_it);
-			u32_iterator const search_begin(start_it, base_it, end_it);
-			u32_iterator const search_end(end_it, base_it, end_it);
-			auto mflags = search_pos > 0
-				? (boost::match_not_bol | boost::match_not_bob | boost::match_prev_avail)
-				: boost::match_default;
-			// Match Boost's regex_iterator: after an empty match, restart at that
-			// match's end and reject only another empty match at the same position.
-			// regex_search may then find a non-empty match there or a later match.
-			if (previous_match_empty)
-				mflags |= boost::regex_constants::match_not_initial_null;
-
-			if (!boost::regex_search(search_begin, search_end, result, *regex, mflags, base))
+			if (!regex_search_from(full, search_pos, *regex, previous_match_empty, result))
 				break;
-
-			size_t const abs_s = static_cast<size_t>(result[0].first.base() - base_it);
-			size_t const abs_e = static_cast<size_t>(result[0].second.base() - base_it);
-			MatchState ms = a.make_match_state_abs(abs_s, abs_e);
-			set_regex_replacements(ms, result, *regex, settings.replace_with);
-			search_pos = ms.search_end;
-			previous_match_empty = abs_e == abs_s;
+			auto const& hit = result[0];
+			auto ms = a.make_match_state_abs(hit.first.base() - full.cbegin(), hit.second.base() - full.cbegin());
+			set_regex_replacements(ms, result, *regex, format);
+			previous_match_empty = hit.first == hit.second;
 			out.push_back(std::move(ms));
 		}
-		return out;
-	}
-
-	// Literal path: walk the searchable surface left-to-right.
-	bool const full_match_only = settings.exact_match;
-	bool const match_case = settings.match_case;
-	while (search_pos <= full.size()) {
-		// View from search_pos on the full surface (already NFC/tagless).
-		auto const str = agi::util::strings::subview(full, search_pos);
-		const agi::util::strings::view look_for_view(prepared_find);
-		MatchState ms = bad_match;
-		size_t rel_s = 0, rel_e = 0;
-		bool found = false;
-
-		if (full_match_only) {
-			if (match_case) {
-				if (str == look_for_view) {
-					rel_s = 0;
-					rel_e = str.size();
-					found = true;
-				}
-			}
-			else {
-				const auto match = icase_searcher.find(str);
-				if (match && match.offset == 0 && match.length == str.size()) {
-					rel_s = 0;
-					rel_e = str.size();
-					found = true;
-				}
-			}
-		}
-		else if (match_case) {
-			const auto pos = agi::util::strings::find(str, look_for_view);
-			if (pos != agi::util::strings::npos) {
-				rel_s = pos;
-				rel_e = pos + look_for_view.size();
-				found = true;
-			}
-		}
 		else {
-			const auto match = icase_searcher.find(str);
-			if (match) {
-				rel_s = match.offset;
-				rel_e = match.offset + match.length;
-				found = true;
+			auto const hit = literal_find(query, agi::util::strings::subview(full, search_pos), exact);
+			if (!hit)
+				break;
+			if (previous_match_empty && hit.offset == 0 && hit.length == 0) {
+				search_pos = advance_search_utf8(full, search_pos);
+				previous_match_empty = false;
+				continue;
 			}
+			auto const start = search_pos + hit.offset;
+			out.push_back(a.make_match_state_abs(start, start + hit.length));
+			previous_match_empty = hit.length == 0;
 		}
-
-		if (!found)
-			break;
-
-		// not_initial_null for literals: skip zero-length (shouldn't happen)
-		if (previous_match_empty && rel_s == 0 && rel_e == 0) {
-			search_pos = advance_search_utf8(full, search_pos);
-			previous_match_empty = false;
-			continue;
-		}
-
-		ms = a.make_match_state_abs(search_pos + rel_s, search_pos + rel_e);
-		out.push_back(ms);
-
-		if (rel_e > rel_s) {
-			search_pos = ms.search_end;
-			previous_match_empty = false;
-		}
-		else if (!previous_match_empty) {
-			previous_match_empty = true;
-		}
-		else {
-			search_pos = advance_search_utf8(full, search_pos);
-			previous_match_empty = false;
-		}
+		search_pos = out.back().search_end;
 	}
 	return out;
 }
 
 template<typename Accessor>
 SubtitleMatchEnumerator get_match_enumerator(SearchReplaceSettings const& settings, Accessor a) {
-	std::string search_text = prepare_search_text(settings);
-	std::string prepared_find = settings.match_case ? std::move(search_text)
-	                                                : boost::locale::normalize(search_text);
-
-	if (settings.use_regex) {
-		int flags = boost::u32regex::perl;
-		if (!settings.match_case)
-			flags |= boost::u32regex::icase;
-		auto regex = boost::make_u32regex(prepared_find, flags);
-		return [settings, prepared_find = std::move(prepared_find),
-		        regex = std::move(regex), a = std::move(a)](AssDialogue const& line) mutable {
-			return enumerate_with_accessor(line, settings, prepared_find, &regex, {}, a);
-		};
-	}
-
-	agi::util::strings::utf8_icase_searcher searcher;
-	if (!settings.match_case)
-		searcher = agi::util::strings::utf8_icase_searcher(prepared_find);
-	return [settings, prepared_find = std::move(prepared_find), searcher = std::move(searcher),
-	        a = std::move(a)](AssDialogue const& line) mutable {
-		return enumerate_with_accessor(line, settings, prepared_find, nullptr, searcher, a);
+	return [query = compile_search(settings), a = std::move(a), exact = settings.exact_match,
+	        format = settings.use_regex ? settings.replace_with : std::string{}](AssDialogue const& line) mutable {
+		return enumerate_with_accessor(line, query, exact, format, a);
 	};
 }
 
@@ -849,11 +725,6 @@ MakeSubtitleMatchEnumerator(SearchReplaceSettings const& settings) {
 	if (settings.skip_tags)
 		return get_match_enumerator(settings, skip_tags_accessor(settings.field, normalize));
 	return get_match_enumerator(settings, noop_accessor(settings.field, normalize));
-}
-
-std::vector<MatchState>
-EnumerateLineMatches(AssDialogue const& line, SearchReplaceSettings const& settings) {
-	return MakeSubtitleMatchEnumerator(settings)(line);
 }
 
 std::string ExpandSubtitleMatchReplacement(MatchState const& ms,
