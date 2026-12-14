@@ -21,3 +21,6 @@
   bytes and evict the pair as one entry.
 - Keep BuildFilename's optional parts for the SceneChange backend token.
   FallbackCachePath supports core callers without a configured path resolver.
+- Keep the per-provider size and file count keys. Without configuration,
+  use 42 MiB and 20 files. A configured count of zero disables only the
+  count limit.

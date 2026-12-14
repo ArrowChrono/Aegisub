@@ -9,7 +9,6 @@
 
 #include <filesystem>
 #include <functional>
-#include <string_view>
 #include <utility>
 
 namespace aegisub::provider_index_cache {
@@ -43,19 +42,6 @@ agi::fs::path DecodeCachePath(std::string const& path) {
 		return FallbackCachePath(path);
 
 	return agi::fs::PathFromString(path);
-}
-
-int GetCacheOptionInt(char const *option_name, int default_value) {
-	return config::GetIntOptionOrDefault(option_name, default_value);
-}
-
-int DefaultCacheOptionValue(char const *option_name) {
-	std::string_view name(option_name ? option_name : "");
-	if (name.ends_with("/Files"))
-		return kDefaultCacheFiles;
-	if (name.ends_with("/Size"))
-		return kDefaultCacheSizeMb;
-	return 0;
 }
 
 }
@@ -92,8 +78,8 @@ void Clean(std::string const& cache_directory_token,
 	auto directory = CacheDirectory(cache_directory_token);
 	::CleanCache(directory,
 		file_pattern,
-		GetCacheOptionInt(size_option, DefaultCacheOptionValue(size_option)),
-		GetCacheOptionInt(files_option, DefaultCacheOptionValue(files_option)),
+		config::GetIntOptionOrDefault(size_option, kDefaultCacheSizeMb),
+		config::GetIntOptionOrDefault(files_option, kDefaultCacheFiles),
 		0,
 		std::move(after_clean), companion_extension);
 }

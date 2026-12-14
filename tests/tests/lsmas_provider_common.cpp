@@ -5,6 +5,7 @@
 #include "../../src/audio_display_source.h"
 #include "../../src/audio_provider_factory.h"
 #include "../../src/options.h"
+#include "../../src/provider_index_cache.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/path.h>
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <random>
 #include <thread>
@@ -237,6 +239,40 @@ TEST(lsmas_provider_common, audio_retry_recovers_on_last_attempt_after_no_progre
 	EXPECT_EQ(lsmas_provider::kAudioShortReadMaxAttempts, calls);
 	EXPECT_EQ(42, buffer[0]);
 	EXPECT_EQ(-42, buffer[1]);
+}
+
+TEST(lsmas_provider_common, index_cache_uses_default_limits_without_options) {
+	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-cache-defaults-%%%%%%%%");
+	agi::fs::CreateDirectory(root);
+	auto *previous_options = config::opt;
+	auto cleanup = agi::make_scope_exit([&] {
+		config::opt = previous_options;
+		std::error_code ec;
+		std::filesystem::remove_all(root, ec);
+	});
+	config::opt = nullptr;
+	auto clean = [&] {
+		auto done = std::make_shared<std::promise<void>>();
+		auto result = done->get_future();
+		aegisub::provider_index_cache::Clean(agi::fs::PathToString(root), "*.lwi",
+			"Provider/LsmasNative/Cache/Size", "Provider/LsmasNative/Cache/Files", [done] { done->set_value(); });
+		return result.wait_for(std::chrono::seconds(5));
+	};
+	for (int i = 0; i < 21; ++i)
+		agi::fs::Touch(root / (std::to_string(i) + ".lwi"));
+	auto const oldest = root / "0.lwi";
+	auto const large = root / "1.lwi";
+	auto const now = std::filesystem::file_time_type::clock::now();
+	std::filesystem::last_write_time(oldest, now - std::chrono::hours(2));
+	constexpr auto limit = 42 * 1024 * 1024;
+	std::filesystem::resize_file(large, limit);
+	ASSERT_EQ(std::future_status::ready, clean());
+	EXPECT_FALSE(agi::fs::Exists(oldest));
+	ASSERT_EQ(20, std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator()));
+	std::filesystem::resize_file(large, limit + 1);
+	std::filesystem::last_write_time(large, now - std::chrono::hours(1));
+	ASSERT_EQ(std::future_status::ready, clean());
+	EXPECT_FALSE(agi::fs::Exists(large));
 }
 
 TEST(lsmas_provider_common, dolby_vision_companion_shares_the_index_file_and_size_limits) {
