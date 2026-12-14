@@ -109,6 +109,8 @@ Except for `inventory`, directory inputs scan immediate `.ass` and `.ssa` childr
 
 Except for `inventory`, output defaults to concise human-readable text. It reports actionable issues with input file paths and source line numbers, then prints one summary line per input file. Use `--details` to include provider/cache/search events plus full ASS font usage and matched font details. Use `--json` for automation.
 
+For `collect`, both text formats count newly copied files and files already present separately. Identical content at the destination counts as success under `--strict`. A different file with the same name is preserved and the collector tries a numbered name. The C API and schema 2 JSON retain the combined success count in `copied_font_count`, including the JSON total. For a breakdown, count `collection_copied` and `collection_already_exists` in each file's `events[].type_name`.
+
 `list` is the legacy per-file font list, shaped after ACGrip's ListAssFonts output. Installed fonts are printed as `localized display name <ASS font name>` using the matched names reported by the native API; unresolved fonts are printed as their ASS font name and colored red when stdout is an interactive Windows console. Fonts with missing glyphs are colored blue. Missing glyph reports are written to stderr as `AssFontInfo 'Font,bold,italic' Dialogue #... is missing characters: ...`. `list --details` adds ASS weight/italic, install status, styles, source lines, matched family/full names, provider source, and matched font paths under each font.
 
 ### Aggregate font usage inventory

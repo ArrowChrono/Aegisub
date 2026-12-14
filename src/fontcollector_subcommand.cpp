@@ -328,6 +328,9 @@ struct JsonUsage {
 };
 
 struct JsonContext {
+	bool verbose = false;
+	uint64_t copied = 0;
+	uint64_t already_present = 0;
 	std::string provider;
 	std::string matcher;
 	std::vector<JsonEvent> events;
@@ -572,9 +575,34 @@ void CollectJsonEvent(AegisubFontCollectorEvent const *event, void *user_data) {
 		return;
 
 	auto& context = *static_cast<JsonContext *>(user_data);
+	if (event->type == AEGISUB_FONTCOLLECTOR_EVENT_COLLECTION_COPIED)
+		++context.copied;
+	else if (event->type == AEGISUB_FONTCOLLECTOR_EVENT_COLLECTION_ALREADY_EXISTS)
+		++context.already_present;
+
+	if (!context.verbose) {
+		// Keep diagnostics and the usage records that supply their line numbers.
+		switch (event->type) {
+			case AEGISUB_FONTCOLLECTOR_EVENT_FONT_CACHE_ERROR:
+			case AEGISUB_FONTCOLLECTOR_EVENT_STYLE_MISSING:
+			case AEGISUB_FONTCOLLECTOR_EVENT_FONT_MISSING:
+			case AEGISUB_FONTCOLLECTOR_EVENT_MISSING_GLYPHS:
+			case AEGISUB_FONTCOLLECTOR_EVENT_FAKE_BOLD:
+			case AEGISUB_FONTCOLLECTOR_EVENT_FAKE_ITALIC:
+			case AEGISUB_FONTCOLLECTOR_EVENT_COLLECTION_FAILED_CREATE_DIRECTORY:
+			case AEGISUB_FONTCOLLECTOR_EVENT_COLLECTION_FAILED_OPEN:
+			case AEGISUB_FONTCOLLECTOR_EVENT_COLLECTION_FAILED_COPY:
+			case AEGISUB_FONTCOLLECTOR_EVENT_COLLECTION_DONE_SOME_NOT_COPIED:
+				break;
+			case AEGISUB_FONTCOLLECTOR_EVENT_USAGE:
+				if (context.events.empty() || context.events.back().type == event->type) return;
+				break;
+			default: return;
+		}
+	}
 	auto& item = context.events.emplace_back();
 	item.type = event->type;
-	item.text = FormatEvent(*event);
+	if (context.verbose) item.text = FormatEvent(*event);
 	item.face = Safe(event->face);
 	item.message = Safe(event->message);
 	item.style = Safe(event->style);
@@ -748,7 +776,8 @@ bool HasStrictFindings(AegisubFontCollectorSummary const& summary) {
 	       summary.missing_glyph_font_count || summary.collection_failure_count;
 }
 
-std::string SummaryText(AegisubFontCollectorSummary const& summary) {
+std::string SummaryText(JsonFileReport const& report) {
+	auto const& summary = report.summary;
 	std::vector<std::string> parts;
 	parts.push_back(CountLabel(static_cast<uint64_t>(summary.font_usage_count), "font request", "font requests"));
 	parts.push_back(CountLabel(static_cast<uint64_t>(summary.found_font_count), "font found", "fonts found"));
@@ -762,8 +791,10 @@ std::string SummaryText(AegisubFontCollectorSummary const& summary) {
 		parts.push_back(CountLabel(static_cast<uint64_t>(summary.fake_bold_count), "fake bold", "fake bold"));
 	if (summary.fake_italic_count)
 		parts.push_back(CountLabel(static_cast<uint64_t>(summary.fake_italic_count), "fake italic", "fake italic"));
-	if (summary.copied_font_count)
-		parts.push_back(CountLabel(summary.copied_font_count, "font copied", "fonts copied"));
+	if (report.context.copied)
+		parts.push_back(CountLabel(report.context.copied, "font copied", "fonts copied"));
+	if (report.context.already_present)
+		parts.push_back(CountLabel(report.context.already_present, "font already present", "fonts already present"));
 	if (summary.collection_failure_count)
 		parts.push_back(CountLabel(summary.collection_failure_count, "copy failure", "copy failures"));
 	return JoinStrings(parts);
@@ -1114,7 +1145,7 @@ void PrintHumanSummary(JsonFileReport const& report) {
 	auto const *label = report.result != AEGISUB_FONTCOLLECTOR_OK
 		? "ERROR"
 		: HasStrictFindings(report.summary) ? "ISSUES" : "OK";
-	std::cout << label << ": " << report.input << " - " << SummaryText(report.summary) << "\n";
+	std::cout << label << ": " << report.input << " - " << SummaryText(report) << "\n";
 }
 
 void PrintStoredReport(JsonFileReport const& report, bool show_header, bool details) {
@@ -1952,6 +1983,7 @@ int RunFontCollector(aegisub::fontcollector_subcommand::Options const& options) 
 	std::array<char, 4096> session_error = {};
 	AegisubFontCollectorSession *session = nullptr;
 	JsonContext session_context;
+	session_context.verbose = options.json || options.details;
 	session_context.provider = provider_name;
 	session_context.matcher = matcher_name;
 	std::vector<char const *> additional_font_file_pointers;
@@ -2011,8 +2043,9 @@ int RunFontCollector(aegisub::fontcollector_subcommand::Options const& options) 
 		report.input = inputs[i];
 		report.context.provider = provider_name;
 		report.context.matcher = matcher_name;
+		report.context.verbose = session_context.verbose;
 		if (i == 0)
-			report.context.events = session_context.events;
+			report.context.events = std::move(session_context.events);
 
 		auto& request = requests[i];
 		request.input_path = inputs[i].c_str();
