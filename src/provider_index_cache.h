@@ -1,25 +1,24 @@
 #pragma once
 
-#include <libaegisub/fs_fwd.h>
+#include "cache_cleanup.h"
 
-#include <functional>
 #include <string>
 #include <vector>
 
 namespace aegisub::provider_index_cache {
 
-agi::fs::path BuildFilename(agi::fs::path const& media_filename,
-                            std::string const& cache_directory_token,
-                            std::string const& extension,
+struct Description {
+	std::string directory;
+	std::string suffix;
+	std::string size_option;
+	std::string files_option;
+	std::string companion_suffix;
+};
+
+agi::fs::path BuildFilename(agi::fs::path const& media_filename, Description const& cache,
                             std::vector<std::string> const& parts = {});
-
-agi::fs::path CacheDirectory(std::string const& cache_directory_token);
-
-void Clean(std::string const& cache_directory_token,
-           std::string const& file_pattern,
-           char const *size_option,
-           char const *files_option,
-           std::function<void()> after_clean = {},
-           std::string const& companion_extension = {});
+agi::fs::path CacheDirectory(Description const& cache);
+void Clean(Description const& cache, CacheCompletion complete = {});
+void TouchAndClean(Description const& cache, agi::fs::path const& index);
 
 }

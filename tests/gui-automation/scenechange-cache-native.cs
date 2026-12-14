@@ -96,7 +96,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     string Text(nint window) => isolation.ReadText(window, app!);
     nint[] Children(nint window) => Native.Children(window).Where(Native.IsWindowVisible).ToArray();
     nint[] Windows() => isolation.Windows(app!).Where(Native.IsWindowVisible).ToArray();
-    nint Window(string title) => Windows().SingleOrDefault(h => Text(h) == title);
+    // WM_GETTEXT on the busy editor can block while it is still opening a file.
+    nint Window(string title) => Windows().SingleOrDefault(h => h != main && PrivateDesktop.ClassName(h) == "#32770" && Text(h) == title);
     nint Progress() => Windows().SingleOrDefault(h => h != main && PrivateDesktop.ClassName(h) == "#32770"
         && Children(h).Any(c => PrivateDesktop.ClassName(c) == "msctls_progress32"));
     nint Control(nint parent, string label) => Children(parent).Single(h => Text(h).Replace("&", "") == label);
@@ -217,11 +218,30 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     void Maintenance()
     {
         Command("Close Video"); Wait(() => Native.IsWindowEnabled(main), "Video closed before manifest test");
+        var directory = Path.GetDirectoryName(manifest)!;
+        var retained = "existing.kf.txt";
+        Directory.CreateDirectory(Path.Combine(directory, retained));
+        var legacy = new { entries = new[] { new { keyframes = retained }, new { keyframes = "missing.kf.txt" } } };
+        File.WriteAllText(manifest, JsonSerializer.Serialize(legacy));
+        OpenVideo();
+        Wait(() => {
+            using var stream = new FileStream(manifest, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var document = JsonDocument.Parse(stream);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return false;
+            var names = document.RootElement.EnumerateArray().Select(e => e.GetProperty("keyframes").GetString()).ToArray();
+            return names.Length == 2 && names.Contains(retained) && names.Contains(Path.GetFileName(cache));
+        }, "Prune only confirmed missing legacy records without eviction");
+        Require(generated.SequenceEqual(Export("legacy-manifest")), "Legacy manifest maintenance keeps loaded keyframes");
+        Command("Close Video"); Wait(() => Native.IsWindowEnabled(main), "Video closed after legacy manifest test");
         File.WriteAllText(manifest, "[]");
         using (var blocker = new FileStream(manifest, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
+            var discarded = new TaskCompletionSource();
+            using var watcher = new FileSystemWatcher(directory, "manifest_tmp_*.json");
+            watcher.Deleted += (_, _) => discarded.TrySetResult();
+            watcher.EnableRaisingEvents = true;
             OpenVideo();
-            Wait(() => Window("Generate keyframes?") != 0 || (Native.IsWindowEnabled(main) && Progress() == 0), "Reopen with locked manifest", 30);
+            Wait(() => Window("Generate keyframes?") != 0 || (discarded.Task.IsCompleted && Native.IsWindowEnabled(main) && Progress() == 0), "Reopen and discard the failed manifest replacement", 30);
             Require(Window("Generate keyframes?") == 0, "Manifest failure does not request regeneration");
             Require(generated.SequenceEqual(Export("locked-manifest")), "Locked manifest keeps valid keyframes");
             Require(File.ReadAllText(manifest) == "[]", "Failed replacement preserves the original manifest");

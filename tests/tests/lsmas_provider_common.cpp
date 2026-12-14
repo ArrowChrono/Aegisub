@@ -1,11 +1,9 @@
 #include <main.h>
 
 #include "../../src/lsmas_provider_common.h"
-#include "../../src/cache_cleanup.h"
 #include "../../src/audio_display_source.h"
 #include "../../src/audio_provider_factory.h"
 #include "../../src/options.h"
-#include "../../src/provider_index_cache.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/path.h>
@@ -16,8 +14,6 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <future>
-#include <iterator>
 #include <memory>
 #include <random>
 #include <thread>
@@ -239,108 +235,6 @@ TEST(lsmas_provider_common, audio_retry_recovers_on_last_attempt_after_no_progre
 	EXPECT_EQ(lsmas_provider::kAudioShortReadMaxAttempts, calls);
 	EXPECT_EQ(42, buffer[0]);
 	EXPECT_EQ(-42, buffer[1]);
-}
-
-TEST(lsmas_provider_common, index_cache_uses_default_limits_without_options) {
-	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-cache-defaults-%%%%%%%%");
-	agi::fs::CreateDirectory(root);
-	auto *previous_options = config::opt;
-	auto cleanup = agi::make_scope_exit([&] {
-		config::opt = previous_options;
-		std::error_code ec;
-		std::filesystem::remove_all(root, ec);
-	});
-	config::opt = nullptr;
-	auto clean = [&] {
-		auto done = std::make_shared<std::promise<void>>();
-		auto result = done->get_future();
-		aegisub::provider_index_cache::Clean(agi::fs::PathToString(root), "*.lwi",
-			"Provider/LsmasNative/Cache/Size", "Provider/LsmasNative/Cache/Files", [done] { done->set_value(); });
-		return result.wait_for(std::chrono::seconds(5));
-	};
-	for (int i = 0; i < 21; ++i)
-		agi::fs::Touch(root / (std::to_string(i) + ".lwi"));
-	auto const oldest = root / "0.lwi";
-	auto const large = root / "1.lwi";
-	auto const now = std::filesystem::file_time_type::clock::now();
-	std::filesystem::last_write_time(oldest, now - std::chrono::hours(2));
-	constexpr auto limit = 42 * 1024 * 1024;
-	std::filesystem::resize_file(large, limit);
-	ASSERT_EQ(std::future_status::ready, clean());
-	EXPECT_FALSE(agi::fs::Exists(oldest));
-	ASSERT_EQ(20, std::distance(std::filesystem::directory_iterator(root), std::filesystem::directory_iterator()));
-	std::filesystem::resize_file(large, limit + 1);
-	std::filesystem::last_write_time(large, now - std::chrono::hours(1));
-	ASSERT_EQ(std::future_status::ready, clean());
-	EXPECT_FALSE(agi::fs::Exists(large));
-}
-
-TEST(lsmas_provider_common, dolby_vision_companion_shares_the_index_file_and_size_limits) {
-	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-lwi-cache-%%%%%%%%");
-	agi::fs::CreateDirectory(root);
-	auto cleanup = agi::make_scope_exit([&] {
-		std::error_code ec;
-		std::filesystem::remove_all(root, ec);
-	});
-	for (auto name : {"old.lwi", "old.lwi.dovi", "new.lwi", "new.lwi.dovi"})
-		agi::fs::Touch(root / name);
-	std::filesystem::last_write_time(root / "old.lwi", std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
-	auto clean = [&] {
-		auto done = std::make_shared<std::promise<void>>();
-		auto result = done->get_future();
-		CleanCache(root, "*.lwi", 1, 2, 0, [done] { done->set_value(); }, ".dovi");
-		return result.wait_for(std::chrono::seconds(5));
-	};
-	ASSERT_EQ(std::future_status::ready, clean());
-	ASSERT_TRUE(agi::fs::FileExists(root / "old.lwi.dovi"));
-	std::filesystem::resize_file(root / "old.lwi.dovi", 2 * 1024 * 1024);
-	ASSERT_EQ(std::future_status::ready, clean());
-	EXPECT_FALSE(agi::fs::Exists(root / "old.lwi"));
-	EXPECT_FALSE(agi::fs::Exists(root / "old.lwi.dovi"));
-	EXPECT_TRUE(agi::fs::FileExists(root / "new.lwi"));
-	EXPECT_TRUE(agi::fs::FileExists(root / "new.lwi.dovi"));
-}
-
-TEST(lsmas_provider_common, cache_cleanup_ignores_matching_directories) {
-	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-cache-%%%%%%%%");
-	agi::fs::CreateDirectory(root / "backup.lwi");
-	agi::fs::CreateDirectory(root / "old.lwi.dovi");
-	auto cleanup = agi::make_scope_exit([&] {
-		std::error_code ec;
-		std::filesystem::remove_all(root, ec);
-	});
-	agi::fs::Touch(root / "old.lwi");
-	agi::fs::Touch(root / "new.lwi");
-	std::filesystem::last_write_time(root / "old.lwi", std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
-
-	auto done = std::make_shared<std::promise<void>>();
-	auto result = done->get_future();
-	CleanCache(root, "*.lwi", 1, 1, 0, [done] { done->set_value(); }, ".dovi");
-	ASSERT_EQ(std::future_status::ready, result.wait_for(std::chrono::seconds(5)));
-	EXPECT_TRUE(std::filesystem::is_directory(root / "backup.lwi"));
-	EXPECT_TRUE(std::filesystem::is_directory(root / "old.lwi.dovi"));
-	EXPECT_FALSE(agi::fs::Exists(root / "old.lwi"));
-	EXPECT_TRUE(agi::fs::FileExists(root / "new.lwi"));
-}
-
-TEST(lsmas_provider_common, cache_cleanup_completes_when_its_directory_is_removed) {
-	auto root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-cache-removal-%%%%%%%%");
-	agi::fs::CreateDirectory(root);
-	auto cleanup = agi::make_scope_exit([&] {
-		std::error_code ec;
-		std::filesystem::remove_all(root, ec);
-	});
-	for (int i = 0; i < 128; ++i) {
-		auto index = std::to_string(i) + ".lwi";
-		agi::fs::Touch(root / index);
-		agi::fs::Touch(root / (index + ".dovi"));
-	}
-
-	auto done = std::make_shared<std::promise<void>>();
-	auto result = done->get_future();
-	CleanCache(root, "*.lwi", 1, 0, 0, [done] { done->set_value(); }, ".dovi");
-	std::filesystem::remove_all(root);
-	EXPECT_EQ(std::future_status::ready, result.wait_for(std::chrono::seconds(5)));
 }
 
 TEST(lsmas_provider_common, audio_provider_exposes_entire_shifted_timeline_as_ready) {

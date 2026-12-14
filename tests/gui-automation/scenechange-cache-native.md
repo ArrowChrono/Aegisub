@@ -49,10 +49,13 @@ release of the lock is a separate user operation, not a test retry.
 ## Cache maintenance
 
 Use the same command with a fresh artifact directory and mode `maintenance`.
-The driver locks a readable manifest that needs updating. Reopening must
-preserve the original manifest and active keyframes and discard the failed
-replacement's temporary file. The driver then allows reads and deletion of
-the keyframe cache while denying timestamp writes. Verify reopening preserves
+The driver first opens a legacy manifest without exceeding the quota. The
+current array must retain the active cache and an existing non-file path,
+while pruning a missing record. It then locks a readable manifest that needs
+updating. Reopening must preserve the original manifest and active keyframes.
+The driver observes deletion of the failed replacement's temporary file.
+It then allows reads and deletion of the keyframe cache while denying
+timestamp writes. Verify reopening preserves
 the cache bytes and the exported keyframes without prompting for regeneration.
 
 ## Shared setup and independent observations

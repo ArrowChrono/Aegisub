@@ -124,7 +124,9 @@ void ApplyPostOpenVideoPlan(agi::Context *context, aegisub::video_session_ops::P
 }
 
 #ifdef WITH_SCENECHANGE
-char const *kSceneChangeKeyframeCacheToken = "?local/scenechangekeyframes/";
+aegisub::provider_index_cache::Description const scene_cache{
+	.directory = "?local/scenechangekeyframes/", .suffix = ".kf.txt",
+	.size_option = "Provider/SceneChange/Cache/Size", .files_option = "Provider/SceneChange/Cache/Files"};
 char const *kSceneChangeKeyframeManifestName = "manifest.json";
 
 struct SceneChangeKeyframeCacheManifestEntry {
@@ -135,14 +137,7 @@ struct SceneChangeKeyframeCacheManifestEntry {
 
 agi::fs::path GetSceneChangeKeyframeCacheFilename(agi::fs::path const& filename,
 	std::string const& backend_cache_token) {
-	return aegisub::provider_index_cache::BuildFilename(filename,
-		kSceneChangeKeyframeCacheToken,
-		".kf.txt",
-		{ backend_cache_token });
-}
-
-agi::fs::path GetSceneChangeKeyframeCacheDirectory() {
-	return aegisub::provider_index_cache::CacheDirectory(kSceneChangeKeyframeCacheToken);
+	return aegisub::provider_index_cache::BuildFilename(filename, scene_cache, { backend_cache_token });
 }
 
 // True when path is a file produced under the SceneChange keyframe cache dir.
@@ -152,11 +147,11 @@ bool IsSceneChangeKeyframeCachePath(agi::fs::path const& path) {
 		return false;
 
 	auto const name = agi::fs::PathToString(path.filename());
-	if (!name.ends_with(".kf.txt"))
+	if (!name.ends_with(scene_cache.suffix))
 		return false;
 
 	try {
-		auto const cache_dir = agi::fs::Canonicalize(GetSceneChangeKeyframeCacheDirectory());
+		auto const cache_dir = agi::fs::Canonicalize(aegisub::provider_index_cache::CacheDirectory(scene_cache));
 		auto const file = agi::fs::Canonicalize(path);
 		return file.parent_path() == cache_dir;
 	}
@@ -166,10 +161,6 @@ bool IsSceneChangeKeyframeCachePath(agi::fs::path const& path) {
 		// would escape the Preferences option-changed callback.
 		return false;
 	}
-}
-
-agi::fs::path GetSceneChangeKeyframeManifestPath() {
-	return GetSceneChangeKeyframeCacheDirectory() / kSceneChangeKeyframeManifestName;
 }
 
 std::mutex& SceneChangeKeyframeManifestMutex() {
@@ -203,18 +194,18 @@ json::Array const& SceneChangeKeyframeManifestEntries(json::UnknownElement const
 	}
 }
 
-std::vector<SceneChangeKeyframeCacheManifestEntry> LoadSceneChangeKeyframeManifest() {
-	auto manifest_path = GetSceneChangeKeyframeManifestPath();
-	if (!agi::fs::FileExists(manifest_path))
-		return {};
+using ManifestEntries = std::vector<SceneChangeKeyframeCacheManifestEntry>;
 
+std::optional<ManifestEntries> LoadSceneChangeKeyframeManifest(agi::fs::path const& manifest_path) {
 	try {
+		if (!std::filesystem::exists(manifest_path))
+			return ManifestEntries{};
 		auto stream = agi::io::Open(manifest_path);
 		json::UnknownElement root;
 		json::Reader::Read(root, *stream);
 
 		json::Array const& entries_array = SceneChangeKeyframeManifestEntries(root);
-		std::vector<SceneChangeKeyframeCacheManifestEntry> entries;
+		ManifestEntries entries;
 		entries.reserve(entries_array.size());
 		for (auto const& item : entries_array) {
 			json::Object const& object = item;
@@ -249,9 +240,7 @@ std::vector<SceneChangeKeyframeCacheManifestEntry> LoadSceneChangeKeyframeManife
 	return {};
 }
 
-void SaveSceneChangeKeyframeManifest(std::vector<SceneChangeKeyframeCacheManifestEntry> const& entries) {
-	auto manifest_path = GetSceneChangeKeyframeManifestPath();
-
+void SaveSceneChangeKeyframeManifest(agi::fs::path const& manifest_path, ManifestEntries const& entries) {
 	try {
 		json::Array root;
 		root.reserve(entries.size());
@@ -284,27 +273,26 @@ void SaveSceneChangeKeyframeManifest(std::vector<SceneChangeKeyframeCacheManifes
 }
 
 template<typename Update>
-void UpdateSceneChangeKeyframeManifest(Update&& update) {
+void UpdateSceneChangeKeyframeManifest(agi::fs::path const& directory, Update&& update) {
 	std::lock_guard<std::mutex> lock(SceneChangeKeyframeManifestMutex());
-	auto entries = LoadSceneChangeKeyframeManifest();
-	if (update(entries))
-		SaveSceneChangeKeyframeManifest(entries);
+	auto const manifest = directory / kSceneChangeKeyframeManifestName;
+	auto entries = LoadSceneChangeKeyframeManifest(manifest);
+	if (entries && update(*entries))
+		SaveSceneChangeKeyframeManifest(manifest, *entries);
 }
 
-void PruneSceneChangeKeyframeManifest() {
-	auto directory = aegisub::provider_index_cache::CacheDirectory(kSceneChangeKeyframeCacheToken);
-	UpdateSceneChangeKeyframeManifest([&](auto& entries) {
-		if (entries.empty())
-			return false;
-
-		auto const old_size = entries.size();
-		entries.erase(
-			std::remove_if(entries.begin(), entries.end(), [&](auto const& entry) {
-				auto cache_filename = agi::fs::PathFromString(entry.keyframes_filename).filename();
-				return cache_filename.empty() || !agi::fs::FileExists(directory / cache_filename);
-			}),
-			entries.end());
-		return entries.size() != old_size;
+void PruneSceneChangeKeyframeManifest(agi::fs::path const& directory) {
+	UpdateSceneChangeKeyframeManifest(directory, [&](auto& entries) {
+		return std::erase_if(entries, [&](auto const& entry) {
+			auto const name = agi::fs::PathFromString(entry.keyframes_filename).filename();
+			std::error_code ec;
+			auto const status = std::filesystem::symlink_status(directory / name, ec);
+			if (ec && ec != std::errc::no_such_file_or_directory) {
+				LOG_W("project/scenechange") << "Cannot inspect " << entry.keyframes_filename << ": " << ec.message();
+				return false;
+			}
+			return status.type() == std::filesystem::file_type::not_found;
+		}) != 0;
 	});
 }
 
@@ -313,7 +301,7 @@ void RecordSceneChangeKeyframeCache(agi::fs::path const& cache_path, agi::fs::pa
 	auto const video_path_text = agi::fs::PathToGenericString(video_path);
 	auto const video_name = agi::fs::PathToString(video_path.filename());
 
-	UpdateSceneChangeKeyframeManifest([&](auto& entries) {
+	UpdateSceneChangeKeyframeManifest(cache_path.parent_path(), [&](auto& entries) {
 		auto existing = std::find_if(entries.begin(), entries.end(), [&](auto const& entry) {
 			return entry.keyframes_filename == keyframes_filename;
 		});
@@ -328,19 +316,12 @@ void RecordSceneChangeKeyframeCache(agi::fs::path const& cache_path, agi::fs::pa
 	});
 }
 
-void CleanSceneChangeKeyframeCache() {
-	aegisub::provider_index_cache::Clean(kSceneChangeKeyframeCacheToken,
-		"*.kf.txt",
-		"Provider/SceneChange/Cache/Size",
-		"Provider/SceneChange/Cache/Files",
-		[] { PruneSceneChangeKeyframeManifest(); });
-}
-
 void RemoveSceneChangeKeyframeCacheFile(agi::fs::path const& path) {
 	try {
-		if (!path.empty())
-			agi::fs::Remove(path);
-		PruneSceneChangeKeyframeManifest();
+		if (path.empty())
+			return;
+		agi::fs::Remove(path);
+		PruneSceneChangeKeyframeManifest(path.parent_path());
 	}
 	catch (agi::Exception const& err) {
 		LOG_W("project/scenechange") << "Failed to remove invalid cache " << agi::fs::PathToString(path) << ": " << err.GetMessage();
@@ -355,7 +336,9 @@ void MaintainSceneChangeCache(agi::fs::path const& cache_path, agi::fs::path con
 		// Do not schedule eviction with a stale timestamp if touching the file fails.
 		agi::fs::Touch(cache_path);
 		RecordSceneChangeKeyframeCache(cache_path, video_path);
-		CleanSceneChangeKeyframeCache();
+		aegisub::provider_index_cache::Clean(scene_cache, [directory = cache_path.parent_path()](CacheResult const&) {
+			PruneSceneChangeKeyframeManifest(directory);
+		});
 	}
 	catch (agi::Exception const& err) {
 		LOG_W("project/scenechange") << "Cache maintenance failed for " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();

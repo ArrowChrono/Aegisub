@@ -91,8 +91,9 @@ void InitializeRuntimeLoggingAndPerfTrace() {
 	auto path_log = config::path->Decode("?user/log/");
 	agi::fs::CreateDirectory(path_log);
 	agi::log::log->Subscribe(agi::make_unique<agi::log::JsonEmitter>(path_log));
-	CleanCache(path_log, "*.ndjson", 10, 100, 24 * 60 * 60);
-	CleanCache(path_log, "*.json", 10, 100, 24 * 60 * 60);
+	for (auto suffix : {".ndjson", ".json"})
+		CleanCache({.directory = path_log, .suffix = suffix, .max_bytes = 10ULL << 20,
+			.max_files = 100, .preserve_recent = std::chrono::hours(24)});
 }
 
 void CleanupRuntimeProcessState() {

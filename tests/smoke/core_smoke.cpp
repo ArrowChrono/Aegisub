@@ -443,21 +443,20 @@ int RunSmoke(std::filesystem::path const& artifact_directory) {
 			throw std::runtime_error("core video provider manager did not create Dummy video without global options");
 	}
 
+	aegisub::provider_index_cache::Description const smoke_cache{
+		.directory = "?local/core-smoke-cache/", .suffix = ".idx",
+		.size_option = "Provider/FFmpegSource/Cache/Size", .files_option = "Provider/FFmpegSource/Cache/Files"};
 	{
 		ScopedNullCoreSmokeRuntime null_runtime;
-		auto cache_path = aegisub::provider_index_cache::BuildFilename(ass_path.get(), "?local/core-smoke-cache/", ".idx");
+		auto cache_path = aegisub::provider_index_cache::BuildFilename(ass_path.get(), smoke_cache);
 		if (cache_path.empty() || !std::filesystem::exists(cache_path.parent_path()))
 			throw std::runtime_error("core provider index cache did not create a fallback cache directory without app runtime");
-		aegisub::provider_index_cache::Clean(
-			"?local/core-smoke-cache/",
-			"*.idx",
-			"Provider/FFmpegSource/Cache/Size",
-			"Provider/FFmpegSource/Cache/Files");
+		aegisub::provider_index_cache::Clean(smoke_cache);
 	}
 
 	{
 		ScopedUnresolvedCoreSmokeLocalPath unresolved_local_path;
-		auto cache_path = aegisub::provider_index_cache::BuildFilename(ass_path.get(), "?local/core-smoke-cache/", ".idx");
+		auto cache_path = aegisub::provider_index_cache::BuildFilename(ass_path.get(), smoke_cache);
 		auto cache_path_text = agi::fs::PathToString(cache_path);
 		if (cache_path_text.empty() || cache_path_text[0] == '?' || !std::filesystem::exists(cache_path.parent_path()))
 			throw std::runtime_error("core provider index cache did not fall back when the ?local token was unresolved");

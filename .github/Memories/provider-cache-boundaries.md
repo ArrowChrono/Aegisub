@@ -14,11 +14,15 @@
 - Keep both FFMS2 and LsmasNative providers. FFMS2 audio and video share
   the same index files and budget. Touch and schedule cleanup after either
   provider obtains its index, including audio-only sessions.
-- Serialize cleanup on the shared queue. Ignore missing and non-regular
-  entries locally so a disappearing file or matching directory cannot
-  interrupt the scan or its completion callback. Keep at least one index
-  even over budget. Count a .lwi.dovi companion toward its .lwi index's
-  bytes and evict the pair as one entry.
+- Resolve cache paths and quotas before submitting value snapshots to the
+  shared serial queue. Run completion once even without eviction or after
+  a recoverable failure. Prune the captured SceneChange directory under
+  the manifest mutex and drop only confirmed missing records.
+- Count regular primary files only. Keep at least one entry even over
+  budget. Count a .lwi.dovi companion toward its .lwi index's bytes and
+  remove it first. Credit only successful removals, including partial pairs.
+  Stop on incomplete scans or changed candidates and report an unknown
+  budget. Rechecking metadata does not lock files against concurrent use.
 - Keep BuildFilename's optional parts for the SceneChange backend token.
   FallbackCachePath supports core callers without a configured path resolver.
 - Keep the per-provider size and file count keys. Without configuration,

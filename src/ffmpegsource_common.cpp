@@ -428,19 +428,21 @@ FFMS_IndexErrorHandling FFmpegSourceProvider::GetErrorHandlingMode() {
 	return FFMS_IEH_STOP_TRACK; // questionable default?
 }
 
+namespace {
+aegisub::provider_index_cache::Description const ffms_cache{
+	.directory = "?local/ffms2cache/", .suffix = ".ffindex",
+	.size_option = "Provider/FFmpegSource/Cache/Size", .files_option = "Provider/FFmpegSource/Cache/Files"};
+}
+
 /// @brief	Generates an unique name for the ffms2 index file and prepares the cache folder if it doesn't exist
 /// @param filename	The name of the source file
 /// @return			Returns the generated filename.
 agi::fs::path FFmpegSourceProvider::GetCacheFilename(agi::fs::path const& filename) {
-	return aegisub::provider_index_cache::BuildFilename(filename, "?local/ffms2cache/", ".ffindex");
+	return aegisub::provider_index_cache::BuildFilename(filename, ffms_cache);
 }
 
 void FFmpegSourceProvider::TouchAndCleanIndexCache(agi::fs::path const& cache_name) {
-	agi::fs::Touch(cache_name);
-	aegisub::provider_index_cache::Clean("?local/ffms2cache/",
-		"*.ffindex",
-		"Provider/FFmpegSource/Cache/Size",
-		"Provider/FFmpegSource/Cache/Files");
+	aegisub::provider_index_cache::TouchAndClean(ffms_cache, cache_name);
 }
 
 #endif // WITH_FFMS2

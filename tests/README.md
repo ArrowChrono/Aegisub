@@ -90,8 +90,38 @@ processes on the indicated logical CPU before launching the filtered test.
 | Six workers on CPU 13 | 3.47 | 3.13 | Pass |
 | Idle again | 3.70 | 2.66 | Pass |
 
-Contention alone can exhaust the budget. The earlier 22.33 ms observation
-under concurrent builds lacked thread timing, so its exact cause is unknown.
+The earlier 22.33 ms observation under concurrent builds lacked thread timing,
+so its exact cause is unknown.
+
+### Concurrent build comparison (2026-12-14)
+
+Ten filtered runs used one unchanged Windows x64 RelWithDebInfo `gtest-run.exe`
+from `2c991ae3d` on a Ryzen 7 9700X. Runs 1–8 used the default affinity.
+A separate Ninja build compiled 72 `aegisub_core` objects with MSVC and
+`-j 24`. All four overlapping tests saw 24 `cl.exe` processes at both start
+and finish. Runs 9–10 pinned the test to logical CPU 2 and compiled the same
+four perspective sources (`apply_plan`, `ass_bounds`, `ass_state`, `tag_solver`)
+with four MSVC processes, changing only the compiler affinity.
+
+| Runs | Compiler load | Wall ms/solve | Thread CPU ms/solve | Result |
+| --- | --- | ---: | ---: | --- |
+| 1–2 | Idle before build | 2.68–2.85 | 2.50–2.66 | Both pass |
+| 3–6 | Ninja, default affinity | 4.58–4.98 | 4.53–4.69 | All pass |
+| 7–8 | Idle after build | 2.76–3.01 | 2.81–3.125 | Both pass |
+| 9 | Four compilers on CPU 13 | 3.42 | 2.81 | Pass |
+| 10 | Four compilers on CPU 2 | 10.45 | 2.34 | Fail |
+
+Sharing a logical CPU reproduced a wall-time failure without increased thread
+CPU time. The original 15.51 ms wall / 4.53 ms CPU failure is consistent with
+scheduling contention, but the timing pair alone cannot distinguish preemption
+from blocking. The unrestricted build also increased CPU time on identical code.
+
+Keep the 8 ms wall-time gate on an idle runner. For an overrun, retain the
+failed XML and compare the same binary before, during and after a separate
+build. If the slowdown persists at idle, compare the candidate and baseline
+on the same idle machine and profile the solver if CPU time also regresses.
+For a persistent wall-only gap, inspect scheduling and waits. A diagnostic
+rerun never replaces the original result.
 
 ## Perspective renderers
 
