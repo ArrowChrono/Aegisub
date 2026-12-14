@@ -233,4 +233,18 @@ TEST_F(SubtitleOutput, OverlapHonorsSourceStyles) {
 			  data.substr(1040 + 256, 2));
 }
 
+TEST_F(SubtitleOutput, CommentRequiresExplicitLossyExport) {
+	auto& line = Add(0, 1000, "hidden");
+	Add(1000, 2000, "visible");
+	for (auto name : {"out.srt", "out.sub", "out.ttxt", "out.stl"}) {
+		auto writer = SubtitleFormat::GetWriter(name);
+		line.Comment = false;
+		EXPECT_TRUE(writer->CanSave(&file));
+		line.Comment = true;
+		EXPECT_FALSE(writer->CanSave(&file));
+	}
+	auto text = Srt();
+	EXPECT_EQ(std::string::npos, text.find("hidden"));
+	EXPECT_NE(std::string::npos, text.find("visible"));
+}
 } // namespace

@@ -97,7 +97,7 @@ public:
 
 	/// @brief Check if the given subtitles can be losslessly written by this format
 	///
-	/// Default implementation rejects files with attachments, non-default
+	/// Default implementation rejects files with attachments, comments, non-default
 	/// styles, and any overrides
 	virtual bool CanSave(const AssFile *file) const;
 

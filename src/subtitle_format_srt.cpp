@@ -462,7 +462,7 @@ bool SRTSubtitleFormat::CanSave(const AssFile *file) const {
 
 	auto def = boost::flyweight<std::string>("Default");
 	for (auto const& line : file->Events) {
-		if (line.Style != def)
+		if (line.Comment || line.Style != def)
 			return false;
 
 		auto blocks = line.ParseTags();
