@@ -28,10 +28,20 @@ namespace {
 std::vector<int> agi_keyframes(std::istream &file) {
 	double fps;
 	std::string fps_str;
-	file >> fps_str;
-	file >> fps;
+	if (!(file >> fps_str >> fps) || fps_str != "fps")
+		throw agi::keyframe::Error("Invalid keyframe frame rate");
 
-	return std::vector<int>(agi::line_iterator<int>(file), agi::line_iterator<int>());
+	std::vector<int> frames;
+	for (auto const& line : agi::line_iterator<std::string>(file)) {
+		auto text = agi::util::strings::trim_copy(line);
+		if (text.empty()) continue;
+		int frame;
+		if (!agi::util::strings::parse_integer(text, frame) || frame < 0 || (!frames.empty() && frame < frames.back()))
+			throw agi::keyframe::Error("Expected nonnegative keyframes in ascending order");
+		if (frames.empty() || frame != frames.back())
+			frames.push_back(frame);
+	}
+	return frames;
 }
 
 std::vector<int> other_keyframes(std::istream &file, char (*func)(std::string const&)) {

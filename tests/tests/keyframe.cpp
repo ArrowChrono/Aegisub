@@ -39,6 +39,18 @@ TEST(lagi_keyframe, save) {
 	EXPECT_TRUE(kf == res);
 }
 
+TEST(lagi_keyframe, validates_frame_order_and_coalesces_duplicates) {
+	auto const path = "data/keyframe/out.txt";
+	Save(path, {0, 20, 20, 40});
+	EXPECT_EQ((std::vector<int>{0, 20, 40}), Load(path));
+	Save(path, {-1, 20});
+	EXPECT_THROW(Load(path), Error);
+	Save(path, {0, 40, 20});
+	EXPECT_THROW(Load(path), Error);
+	std::ofstream(path) << "# keyframe format v1\nfps 25\n0\n2147483648\n40\n";
+	EXPECT_THROW(Load(path), Error);
+}
+
 TEST(lagi_keyframe, bad_files) {
 	EXPECT_THROW(Load(""), agi::fs::FileSystemError);
 	EXPECT_THROW(Load("data/keyframe/empty.txt"), Error);
