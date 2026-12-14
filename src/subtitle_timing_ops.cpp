@@ -1,6 +1,7 @@
 #include "subtitle_timing_ops.h"
 
 #include "ass_dialogue.h"
+#include "shift_times_plan.h"
 
 #include <algorithm>
 
@@ -49,10 +50,18 @@ bool AdjoinSelection(std::vector<AssDialogue *> const& ordered_events, std::set<
 bool ShiftSelectionToStartFrame(std::set<AssDialogue *> const& selection, AssDialogue const* active_line, int target_frame, agi::vfr::Framerate const& fps) {
 	if (selection.empty() || !active_line) return false;
 
-	int shift_frames = target_frame - fps.FrameAtTime(active_line->Start, agi::vfr::START);
-	for (auto line : selection) {
-		line->Start = fps.TimeAtFrame(shift_frames + fps.FrameAtTime(line->Start, agi::vfr::START), agi::vfr::START);
-		line->End = fps.TimeAtFrame(shift_frames + fps.FrameAtTime(line->End, agi::vfr::END), agi::vfr::END);
+	std::vector<ShiftTimesLine> lines;
+	lines.reserve(selection.size());
+	for (auto line : selection)
+		lines.push_back({.start = line->Start, .end = line->End});
+
+	int const delta = target_frame - fps.CheckedFrameAtTime(active_line->Start, agi::vfr::START);
+	auto const plan = PrepareShiftTimes(lines, {.amount = delta, .by_time = false}, fps);
+	auto line = selection.begin();
+	for (auto const& edit : plan.edits) {
+		(*line)->Start = edit.start;
+		(*line)->End = edit.end;
+		++line;
 	}
 	return true;
 }

@@ -6,6 +6,7 @@
 #include "../../src/subtitle_timing_ops.h"
 
 #include <memory>
+#include <stdexcept>
 
 namespace {
 
@@ -75,6 +76,20 @@ TEST(subtitle_timing_ops, adjoin_selection_updates_internal_boundaries_for_multi
 	EXPECT_EQ(2300, static_cast<int>(second->End));
 	EXPECT_EQ(3000, static_cast<int>(third->End));
 	EXPECT_EQ(1000, static_cast<int>(first->End));
+}
+
+TEST(subtitle_timing_ops, frame_shift_rejects_overflow_before_publishing_any_endpoint) {
+	AssDialogue rows[2];
+	rows[0].Start = 0;
+	rows[0].End = 123;
+	rows[1].Start = 1000;
+	rows[1].End = 2147482637;
+	Selection selection{&rows[0], &rows[1]};
+	EXPECT_THROW(aegisub::subtitle_timing_ops::ShiftSelectionToStartFrame(selection, &rows[0], 30, agi::vfr::Framerate(25.0)), std::overflow_error);
+	EXPECT_EQ(0, rows[0].Start.GetMillisecond());
+	EXPECT_EQ(123, rows[0].End.GetMillisecond());
+	EXPECT_EQ(1000, rows[1].Start.GetMillisecond());
+	EXPECT_EQ(2147482637, rows[1].End.GetMillisecond());
 }
 
 TEST(subtitle_timing_ops, shift_selection_to_start_frame_cfr_shifts_all_selected_lines_by_same_frame_delta) {

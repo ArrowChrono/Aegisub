@@ -50,6 +50,8 @@
 #include <libaegisub/make_unique.h>
 
 #include <algorithm>
+#include <stdexcept>
+#include <wx/msgdlg.h>
 
 namespace {
 using cmd::Command;
@@ -116,8 +118,14 @@ struct time_frame_current final : public validate_video_loaded {
 		const auto active_line = core.selectionController->GetActiveLine();
 
 		int target_frame = std::max(0, core.videoController->GetFrameN());
-		if (!aegisub::subtitle_timing_ops::ShiftSelectionToStartFrame(core.selectionController->GetSelectedSet(), active_line, target_frame, core.project->Timecodes()))
+		try {
+			if (!aegisub::subtitle_timing_ops::ShiftSelectionToStartFrame(core.selectionController->GetSelectedSet(), active_line, target_frame, core.project->Timecodes()))
+				return;
+		}
+		catch (std::overflow_error const&) {
+			wxMessageBox(_("The shifted time is outside the supported range. No subtitles were changed."), _("Shift to Current Frame"), wxOK | wxICON_ERROR, c->GetUI().parent);
 			return;
+		}
 
 		core.ass->Commit(from_wx(_("shift to frame")), AssFile::COMMIT_DIAG_TIME);
 	}
