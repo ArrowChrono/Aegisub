@@ -97,10 +97,10 @@ struct DialogTimingProcessor {
 	void UpdateControls();
 
 	/// Process the file
-	bool Process();
+	bool Process(aegisub::TimingProcessorPreferences const& preferences);
 
 	/// Get a list of dialogue lines in the file sorted by start time
-	std::vector<AssDialogue*> SortDialogues();
+	std::vector<AssDialogue*> SortDialogues(bool only_selection);
 
 	DialogTimingProcessor(agi::Context *c);
 };
@@ -144,7 +144,8 @@ DialogTimingProcessor::DialogTimingProcessor(agi::Context *c)
 
 	d.SetIcon(GETICON(timing_processor_toolbutton_16));
 
-	auto const preferences = aegisub::LoadTimingProcessorPreferences(*config::opt);
+	auto const saved = aegisub::LoadTimingProcessorPreferences(*config::opt);
+	auto const& preferences = saved.parameters;
 	leadIn = preferences.lead_in_ms;
 	leadOut = preferences.lead_out_ms;
 	beforeStart = preferences.key_start_before_ms;
@@ -168,7 +169,7 @@ DialogTimingProcessor::DialogTimingProcessor(agi::Context *c)
 	// Options box
 	auto optionsSizer = new wxStaticBoxSizer(wxHORIZONTAL,&d,_("Options"));
 	onlySelection = new wxCheckBox(&d,-1,_("Affect &selection only"));
-	onlySelection->SetValue(preferences.only_selection);
+	onlySelection->SetValue(saved.only_selection);
 	optionsSizer->Add(onlySelection, 1, wxALL, 0);
 
 	// Lead-in/out box
@@ -198,7 +199,7 @@ DialogTimingProcessor::DialogTimingProcessor(agi::Context *c)
 	make_ctrl(&d, adjBoxes, _("Max overlap:"), &adjOverlap, adjsEnable,
 		_("Maximum overlap between the end and start time for two subtitles to be made continuous, in milliseconds"));
 
-	adjacentBias = new wxSlider(&d, -1, preferences.AdjacentBiasPercent(), 0, 100);
+	adjacentBias = new wxSlider(&d, -1, preferences.adjacent_bias_percent, 0, 100);
 	adjacentBias->SetToolTip(_("Sets how to set the adjoining of lines. If set totally to left, it will extend or shrink start time of the second line; if totally to right, it will extend or shrink the end time of the first line."));
 
 	auto adjSliderSizer = new wxBoxSizer(wxHORIZONTAL);
@@ -309,8 +310,26 @@ void DialogTimingProcessor::OnApply(wxCommandEvent&) {
 		return;
 	}
 
+	aegisub::TimingProcessorPreferences const preferences{
+		.parameters = {
+			.lead_in_ms = leadIn,
+			.lead_out_ms = leadOut,
+			.adjacent_gap_ms = adjGap,
+			.adjacent_overlap_ms = adjOverlap,
+			.adjacent_bias_percent = adjacentBias->GetValue(),
+			.key_start_before_ms = beforeStart,
+			.key_start_after_ms = afterStart,
+			.key_end_before_ms = beforeEnd,
+			.key_end_after_ms = afterEnd,
+			.lead_in_enabled = hasLeadIn->IsChecked(),
+			.lead_out_enabled = hasLeadOut->IsChecked(),
+			.adjacent_enabled = adjsEnable->IsChecked(),
+			.keyframes_enabled = keysEnable->IsChecked(),
+		},
+		.only_selection = onlySelection->IsChecked()};
+	bool const update_keyframes = keysEnable->IsEnabled();
 	try {
-		if (!Process()) return;
+		if (!Process(preferences)) return;
 	}
 	catch (std::domain_error const&) {
 		wxMessageBox(_("The timing adjustment would produce a negative duration. No subtitles were changed."), _("Invalid timing"), wxOK | wxICON_ERROR, &d);
@@ -326,26 +345,11 @@ void DialogTimingProcessor::OnApply(wxCommandEvent&) {
 		wxMessageBox(_("Timing settings are invalid or keyframe references are unavailable. No subtitles were changed."), _("Invalid timing"), wxOK | wxICON_ERROR, &d);
 		return;
 	}
-	aegisub::SaveTimingProcessorPreferences(*config::opt,
-											{.lead_in_ms = leadIn,
-											 .lead_out_ms = leadOut,
-											 .key_start_before_ms = beforeStart,
-											 .key_start_after_ms = afterStart,
-											 .key_end_before_ms = beforeEnd,
-											 .key_end_after_ms = afterEnd,
-											 .adjacent_gap_ms = adjGap,
-											 .adjacent_overlap_ms = adjOverlap,
-											 .adjacent_bias = adjacentBias->GetValue() / 100.0,
-											 .lead_in_enabled = hasLeadIn->IsChecked(),
-											 .lead_out_enabled = hasLeadOut->IsChecked(),
-											 .keyframes_enabled = keysEnable->IsChecked(),
-											 .adjacent_enabled = adjsEnable->IsChecked(),
-											 .only_selection = onlySelection->IsChecked()},
-											keysEnable->IsEnabled());
+	aegisub::SaveTimingProcessorPreferences(*config::opt, preferences, update_keyframes);
 	d.EndModal(0);
 }
 
-std::vector<AssDialogue *> DialogTimingProcessor::SortDialogues() {
+std::vector<AssDialogue *> DialogTimingProcessor::SortDialogues(bool only_selection) {
 	std::set<boost::flyweight<std::string>> styles;
 	for (size_t i = 0; i < StyleList->GetCount(); ++i) {
 		if (StyleList->IsChecked(i))
@@ -355,7 +359,7 @@ std::vector<AssDialogue *> DialogTimingProcessor::SortDialogues() {
 	std::vector<AssDialogue*> sorted;
 
 	auto valid_line = [&](const AssDialogue *d) { return !d->Comment && styles.count(d->Style); };
-	if (onlySelection->IsChecked()) {
+	if (only_selection) {
 		auto core = c->GetCore();
 		for (auto* dialogue : core.selectionController->GetSelectedSet()) {
 			if (valid_line(dialogue))
@@ -377,8 +381,9 @@ std::vector<AssDialogue *> DialogTimingProcessor::SortDialogues() {
 	return sorted;
 }
 
-bool DialogTimingProcessor::Process() {
-	std::vector<AssDialogue *> original = SortDialogues();
+bool DialogTimingProcessor::Process(aegisub::TimingProcessorPreferences const& preferences) {
+	auto const& parameters = preferences.parameters;
+	auto original = SortDialogues(preferences.only_selection);
 	if (original.empty()) return true;
 
 	std::vector<aegisub::TimingProcessorLine> ordered_lines;
@@ -392,20 +397,6 @@ bool DialogTimingProcessor::Process() {
 		ordered_lines.push_back({.start = line->Start, .end = line->End});
 	}
 
-	aegisub::TimingProcessorParameters parameters{
-		.lead_in_ms = leadIn,
-		.lead_out_ms = leadOut,
-		.adjacent_gap_ms = adjGap,
-		.adjacent_overlap_ms = adjOverlap,
-		.adjacent_bias_percent = adjacentBias->GetValue(),
-		.key_start_before_ms = beforeStart,
-		.key_start_after_ms = afterStart,
-		.key_end_before_ms = beforeEnd,
-		.key_end_after_ms = afterEnd,
-		.lead_in_enabled = hasLeadIn->IsChecked(),
-		.lead_out_enabled = hasLeadOut->IsChecked(),
-		.adjacent_enabled = adjsEnable->IsChecked(),
-		.keyframes_enabled = keysEnable->IsChecked()};
 	std::vector<int> keyframes;
 	agi::vfr::Framerate timecodes;
 	if (parameters.keyframes_enabled) {

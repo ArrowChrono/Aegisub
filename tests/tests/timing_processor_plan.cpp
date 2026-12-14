@@ -20,8 +20,7 @@ std::vector<std::pair<int, int>> Milliseconds(std::vector<TimingProcessorLine> c
 
 TEST(timing_processor_plan, every_bias_slider_position_survives_preferences_round_trip) {
 	for (int percent = 0; percent <= 100; ++percent) {
-		aegisub::TimingProcessorPreferences prefs{.adjacent_bias = percent / 100.0};
-		EXPECT_EQ(percent, prefs.AdjacentBiasPercent());
+		EXPECT_EQ(percent, aegisub::TimingBiasPercent(percent / 100.0));
 	}
 }
 
