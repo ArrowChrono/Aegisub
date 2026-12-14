@@ -21,19 +21,19 @@
 
 #include "text_file_writer.h"
 
-#include <libaegisub/io.h>
-#include <libaegisub/fs.h>
 #include <libaegisub/charset_conv.h>
-#include <libaegisub/log.h>
-#include <libaegisub/make_unique.h>
+
+// Delegation makes rollback active even if encoding or BOM setup throws.
+TextFileWriter::TextFileWriter(agi::fs::path const& filename)
+: file(filename, true) { }
 
 TextFileWriter::TextFileWriter(agi::fs::path const& filename, std::string encoding)
-: file(new agi::io::Save(filename, true))
+: TextFileWriter(filename)
 {
 	if (encoding.empty())
 		encoding = "UTF-8";
 	if (encoding != "utf-8" && encoding != "UTF-8") {
-		conv = agi::make_unique<agi::charset::IconvWrapper>("utf-8", encoding.c_str(), true);
+		conv = std::make_unique<agi::charset::IconvWrapper>("utf-8", encoding.c_str(), true);
 		newline = conv->Convert(newline);
 	}
 
@@ -47,33 +47,21 @@ TextFileWriter::TextFileWriter(agi::fs::path const& filename, std::string encodi
 }
 
 TextFileWriter::~TextFileWriter() {
-	if (close_attempted)
-		return;
-	close_attempted = true;
-
-	try {
-		file->Close();
-	}
-	catch (agi::fs::FileSystemError const& e) {
-		LOG_E("text_file_writer") << "Failed to close text output stream: " << e.GetMessage();
-	}
+	file.Cancel();
 }
 
 void TextFileWriter::Close() {
-	if (close_attempted)
-		return;
-	close_attempted = true;
-	file->Close();
+	file.Close();
 }
 
 void TextFileWriter::WriteLineToFile(std::string const& line, bool addLineBreak) {
 	if (conv) {
 		auto converted = conv->Convert(line);
-		file->Get().write(converted.data(), converted.size());
+		file.Get().write(converted.data(), converted.size());
 	}
 	else
-		file->Get().write(line.data(), line.size());
+		file.Get().write(line.data(), line.size());
 
 	if (addLineBreak)
-		file->Get().write(newline.data(), newline.size());
+		file.Get().write(newline.data(), newline.size());
 }

@@ -22,28 +22,29 @@
 #include <memory>
 #include <string>
 
-#include <libaegisub/fs_fwd.h>
+#include <libaegisub/io.h>
 
 namespace agi {
 	namespace charset { class IconvWrapper; }
-	namespace io { class Save; }
 }
 
 class TextFileWriter {
-	std::unique_ptr<agi::io::Save> file;
-	std::unique_ptr<agi::charset::IconvWrapper> conv;
-	bool close_attempted = false;
 #ifdef _WIN32
 	std::string newline = "\r\n";
 #else
 	std::string newline = "\n";
 #endif
+	std::unique_ptr<agi::charset::IconvWrapper> conv;
+	agi::io::Save file;
+
+	explicit TextFileWriter(agi::fs::path const& filename);
 
 public:
 	/// @param encoding Encoding to write; callers should resolve app defaults before constructing
 	TextFileWriter(agi::fs::path const& filename, std::string encoding);
 	~TextFileWriter();
 
+	/// Publish the completed file. Destruction discards uncommitted output.
 	void Close();
 	void WriteLineToFile(std::string const& line, bool addLineBreak=true);
 };
