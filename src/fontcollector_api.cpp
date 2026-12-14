@@ -760,8 +760,13 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 
 		session->core.CollectBatch(sources, batch_mode);
 
-		for (auto& loaded : loaded_items)
+		// Glyph line attribution is complete. Release the documents before callbacks copy usage data.
+		sources.clear();
+		for (auto& loaded : loaded_items) loaded.subs.reset();
+		for (auto& loaded : loaded_items) {
 			if (loaded.item->result == AEGISUB_FONTCOLLECTOR_OK) FinishBatchItem(loaded);
+			loaded.details = {};
+		}
 	}
 	catch (agi::Exception const& e) {
 		for (auto& loaded : loaded_items)

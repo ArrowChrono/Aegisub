@@ -224,7 +224,9 @@ and other command schemas remain unchanged.
 
 ## Batch Resolution
 
-Multi-file CLI runs use the native session batch API. The collector first analyzes every ASS file, merges font requests by `(facename, bold, italic)`, unions their codepoints, resolves each merged request once, and then maps the result back to each input file. This keeps provider/cache work low while preserving per-file diagnostics.
+Multi-file CLI runs use one native session batch. The collector groups requests by the provider's match key, which can include charset and height as well as family, weight and italic. It resolves the union of codepoints once per key, then checks each input's own codepoints and source lines for diagnostics. Splitting a run into separate batches repeats shared lookups.
+
+Memory use grows with the batch. The collector keeps the parsed documents through missing-glyph line lookup, then releases them before delivering usage callbacks. Concise text keeps diagnostic events and their line references. JSON retains the complete per-file results and builds a single output document.
 
 For `list`, `check`, `validate` and `collect`, text output is grouped by input file. Their JSON output is a schema-versioned object:
 
