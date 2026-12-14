@@ -8,6 +8,16 @@
 namespace aegisub::presentation {
 namespace {
 
+int PrepareWindow(SubtitleGridWindow& window, std::size_t total_rows,
+                  VisibleSubtitleRowsRequest const& request, Revision revision) {
+	window.revision = revision;
+	window.total_rows = static_cast<int>(total_rows);
+	window.first_row = std::clamp(request.first_row, 0, window.total_rows);
+	int const count = std::clamp(request.row_count, 0, window.total_rows - window.first_row);
+	window.rows.reserve(static_cast<std::size_t>(count));
+	return window.first_row + count;
+}
+
 struct RequestedGridColumns {
 	bool all = false;
 	bool layer = false;
@@ -119,13 +129,7 @@ SubtitleGridWindow BuildSubtitleGridWindow(
 	Revision revision,
 	SubtitleGridRowStateResolver resolve_state) {
 	SubtitleGridWindow window;
-	window.revision = revision;
-	window.total_rows = static_cast<int>(rows.size());
-	window.first_row = std::clamp(request.first_row, 0, window.total_rows);
-
-	int const requested_count = std::max(0, request.row_count);
-	int const last_row = std::min(window.total_rows, window.first_row + requested_count);
-	window.rows.reserve(static_cast<std::size_t>(std::max(0, last_row - window.first_row)));
+	int const last_row = PrepareWindow(window, rows.size(), request, revision);
 
 	RequestedGridColumns columns(request.column_ids);
 	for (int row_index = window.first_row; row_index < last_row; ++row_index) {
@@ -146,14 +150,10 @@ SubtitleGridWindow BuildFoldedSubtitleGridWindow(
 	Revision revision,
 	SubtitleGridRowStateResolver const& resolve_state) {
 	SubtitleGridWindow window;
-	window.revision = revision;
-	window.total_rows = static_cast<int>(rows.size());
-	window.first_row = std::clamp(request.first_row, 0, window.total_rows);
-	int const count = std::clamp(request.row_count, 0, window.total_rows - window.first_row);
-	window.rows.reserve(static_cast<std::size_t>(count));
+	int const last_row = PrepareWindow(window, rows.size(), request, revision);
 
 	RequestedGridColumns columns(request.column_ids);
-	for (int display_row = window.first_row; display_row < window.first_row + count; ++display_row) {
+	for (int display_row = window.first_row; display_row < last_row; ++display_row) {
 		auto const& row = rows[static_cast<std::size_t>(display_row)];
 		auto state = resolve_state ? resolve_state(*row.dialogue) : SubtitleGridRowState{};
 		window.rows.push_back(ProjectSubtitleGridRow(*row.dialogue, row.source_row, state, columns));

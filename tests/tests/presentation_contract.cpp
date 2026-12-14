@@ -7,6 +7,7 @@
 #include "../../src/presentation/subtitle_grid_diff.h"
 #include "../../src/presentation/subtitle_grid_projection.h"
 
+#include <limits>
 #include <vector>
 
 using namespace aegisub::presentation;
@@ -196,6 +197,28 @@ TEST(presentation_contract, builds_paged_subtitle_grid_window_with_revision) {
 	EXPECT_EQ(3, window.rows[1].line_id);
 	EXPECT_EQ("third", window.rows[1].text);
 	EXPECT_FALSE(window.rows[1].state.selected);
+}
+
+TEST(presentation_contract, window_clamps_count_to_remaining_source_rows) {
+	AssDialogue first, second;
+	std::vector<AssDialogue const*> rows{&first, &second};
+	VisibleSubtitleRowsRequest request;
+	request.first_row = 1;
+	request.row_count = std::numeric_limits<int>::max();
+	auto window = BuildSubtitleGridWindow(rows, request, 1);
+	ASSERT_EQ(1u, window.rows.size());
+	EXPECT_EQ(second.Id, window.rows.front().line_id);
+	EXPECT_EQ(1, window.rows.front().row_index);
+
+	request.first_row = 3;
+	window = BuildSubtitleGridWindow(rows, request, 2);
+	EXPECT_EQ(2, window.first_row);
+	EXPECT_TRUE(window.rows.empty());
+	request.first_row = -1;
+	request.row_count = -1;
+	window = BuildSubtitleGridWindow(rows, request, 3);
+	EXPECT_EQ(0, window.first_row);
+	EXPECT_TRUE(window.rows.empty());
 }
 
 TEST(presentation_contract, window_skips_null_rows_without_losing_source_row_index) {
