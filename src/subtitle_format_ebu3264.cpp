@@ -143,7 +143,7 @@ namespace
 			if (ass_alignment < 1 || ass_alignment > 9)
 				ass_alignment = 2;
 
-			vertical_position = static_cast<VerticalPosition>(ass_alignment / 3);
+			vertical_position = static_cast<VerticalPosition>((ass_alignment - 1) / 3);
 			justification_code = static_cast<JustificationCode>((ass_alignment - 1) % 3 + 1);
 		}
 
@@ -490,8 +490,12 @@ namespace
 				// vertical position
 				if (sub.vertical_position == EbuSubtitle::PositionTop)
 					base.vp = min_row;
-				else if (sub.vertical_position == EbuSubtitle::PositionMiddle)
-					base.vp = std::min<uint8_t>(min_row, max_row / 2 - (max_row / 5 * sub.text_rows.size()));
+				else if (sub.vertical_position == EbuSubtitle::PositionMiddle) {
+					// VP is the first occupied row. Center the whole caption within the display.
+					int const height = max_row - min_row;
+					int const rows = static_cast<int>(std::min<size_t>(sub.text_rows.size(), height));
+					base.vp = static_cast<uint8_t>(min_row + (height - rows + 1) / 2);
+				}
 				else //if (sub.vertical_position == EbuSubtitle::PositionBottom)
 					base.vp = max_row - 1;
 

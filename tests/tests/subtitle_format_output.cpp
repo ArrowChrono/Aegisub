@@ -142,4 +142,38 @@ TEST_F(SubtitleOutput, StlCountsExtensionBlocksSeparately) {
 	EXPECT_EQ(std::string(8, 'x'), data.substr(1040 + 128, 8));
 }
 
+TEST_F(SubtitleOutput, StlAlignmentRows) {
+	StlWriter writer;
+	writer.settings.translate_alignments = true;
+	auto path = dir / "rows.stl";
+	for (int i = 1; i <= 9; ++i)
+		Add(i * 1000, (i + 1) * 1000, "{\\an" + std::to_string(i) + "}X");
+	for (auto standard : {EbuExportSettings::DSC_Open, EbuExportSettings::DSC_Level1}) {
+		writer.settings.display_standard = standard;
+		writer.WriteFile(&file, path, {}, {}, {});
+		auto data = Read(path);
+		ASSERT_EQ(1024 + 9 * 128, data.size());
+		int top = standard == EbuExportSettings::DSC_Open ? 0 : 1;
+		int bottom = standard == EbuExportSettings::DSC_Open ? 99 : 23;
+		for (int col = 0; col < 3; ++col) {
+			auto vp = [&](int row) { return data[1024 + 128 * (row * 3 + col) + 13]; };
+			EXPECT_EQ(bottom, vp(0));
+			EXPECT_GT(vp(1), top);
+			EXPECT_LT(vp(1), bottom);
+			EXPECT_EQ(top, vp(2));
+		}
+	}
+}
+
+TEST_F(SubtitleOutput, StlCentersMultilineCaptionsWithinTheDisplay) {
+	StlWriter writer;
+	auto path = dir / "multiline.stl";
+	Add(0, 1000, R"({\an5}one\Ntwo\Nthree)");
+	writer.WriteFile(&file, path, {}, {}, {});
+	EXPECT_EQ(49, Read(path).at(1024 + 13));
+	writer.settings.display_standard = EbuExportSettings::DSC_Level1;
+	writer.WriteFile(&file, path, {}, {}, {});
+	EXPECT_EQ(11, Read(path).at(1024 + 13));
+}
+
 } // namespace
