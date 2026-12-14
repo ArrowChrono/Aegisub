@@ -61,7 +61,7 @@ flowchart TD
 
 - **优先复用现有跨平台实现**。文件枚举、路径处理、原子保存和 Provider 缓存维护等已有成熟抽象的能力，沿用 C++20、`agi::fs`、`agi::Path` 和 `agi::io`。仅为改用 C# 或复用已有运行时，不增加跨语言边界。
 - **按可消除的维护工作评估 NativeAOT**。对目录监听等需要分别维护平台后端的非实时辅助能力，先确认 .NET 标准库能覆盖所需的平台行为，列出验收后可删除的后端、重复规则或依赖，再与新增的 ABI、资源生命周期、跨平台验证和发布成本比较。只有整体维护成本下降时才引入。
-- **按实际消费者划分依赖**。宿主按需装配辅助服务，明确资源所有权和关闭顺序。不得通过宿主服务给无头核心、CLI 或公开 SDK 引入隐式运行时依赖。
+- **按实际消费者划分依赖**。宿主按需装配辅助服务，明确资源所有权和关闭顺序。不得通过宿主服务给无头核心、CLI 或公开 SDK 引入隐式运行时依赖。仅 GUI 字体打包与显式 `fontcollector collect --zip` 按需使用同包 `Aegisub.Runtime` 的独立 ZIP 入口。C++ 负责去重、取消与原子发布，托管端顺序写条目。以此移除 wx ZIP 写入器，避免另引入 minizip。宿主维护私有版本协商、句柄生命周期、各 RID 的发布与回归，不可用时明确失败。
 
 ## 3. 子系统生命周期与退役门禁
 
@@ -71,7 +71,7 @@ flowchart TD
 | **正式保留** | `libass` + `CSRI` | 主字幕渲染引擎与外部兼容字幕渲染插件接口均保留 |
 | **正式保留** | `LuaJIT` + DAP + LuaLS | 唯一内置自动化脚本引擎与外部调试/语言服务协议 |
 | **正式保留** | `Motion Track`、`SceneChange` (NativeAOT)、`Discord Rich Presence` | 保持清晰的模块边界与可选构建隔离，不侵入核心文档热路径 |
-| **正式保留** | [GUI 目录监听](.github/Memories/file-watcher-boundaries.md)（.NET 11 NativeAOT） | GUI 随包交付唯一的目录监听库，按需加载。C++ 保留订阅生命周期、主线程投递和业务策略。核心、无头命令及公开 SDK 无运行时依赖。选型和验证范围见[验收记录](docs/directory-watch-recovery.md) |
+| **正式保留** | [GUI 目录监听](.github/Memories/file-watcher-boundaries.md)（.NET 11 NativeAOT） | GUI 随包交付唯一的目录监听库，按需加载。C++ 保留订阅生命周期、主线程投递和业务策略。核心、无头命令及公开 SDK 不启动目录监听。选型和验证范围见[验收记录](docs/directory-watch-recovery.md) |
 | **正式保留** | `aegisub_core_c_api`、`aegisub_fontcollector` | 稳定对外 SDK 与 CLI 契约，变更须维持 ABI、返回码与 JSON schema 兼容 |
 | **保留至替代实现通过验收** | `Skia Audio Display`（`src/skia/audio/`）、`Skia Subtitle Grid`（`src/skia_grid_renderer*`） | 长期目标彻底移除 Skia，但**严禁无替代强删**；新实现必须完整通过下方四项 Skia 替换验收门禁后方可切换并移除旧代码 |
 | **独立评估兼容性与迁移** | `WITH_DRAWING_SKIA`（`libaegisub/ass/drawing_backend.cpp`） | 结合 Lua Drawing API 演进一并评估轻量几何实现替代，或经维护者明确批准后调整 API 范围 |

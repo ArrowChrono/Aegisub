@@ -3,7 +3,7 @@
 ## 依赖边界
 
 - GUI 宿主只装配 [.NET 11 NativeAOT 服务](../../managed/Aegisub.Runtime/WatchService.cs)。[驱动](../../src/file_watch/native_driver.cpp)在首次订阅时加载随程序发布的库，校验私有 ABI。库一旦加载就保持驻留，包括协商失败时。加载、注册或装配失败须向调用者报告，禁止静默回退。
-- [C++ 订阅](../../src/file_watch/directory_watch.h)和 [WatchedFile](../../src/watched_file_core.cpp) 不依赖 wx。主字幕、副字幕文件组和[清单来源集合](../../src/font_usage_inventory_watcher.cpp)各自持有可移动、不可复制的订阅。跨窗口共享物理监听。核心、CLI 和公开 SDK 不加载该库。Plugin Bridge 与监听无关。
+- [C++ 订阅](../../src/file_watch/directory_watch.h)和 [WatchedFile](../../src/watched_file_core.cpp) 不依赖 wx。主字幕、副字幕文件组和[清单来源集合](../../src/font_usage_inventory_watcher.cpp)各自持有可移动、不可复制的订阅。跨窗口共享物理监听。核心和公开 SDK 不加载该库。CLI 仅在显式 `collect --zip` 时按需加载同库的 ZIP 服务，不启动监听。Plugin Bridge 与监听无关。
 - [平台适配](../../managed/Aegisub.Runtime/FileSource.cs)使用 FileSystemWatcher。托管服务负责路径匹配、物理绑定、分组去抖、有限重试和补查。C++ 保留编辑器基线、提示、Provider 刷新及清单扫描策略。详见[选型与验收记录](../../docs/directory-watch-recovery.md)。
 
 ## 所有权与事件契约

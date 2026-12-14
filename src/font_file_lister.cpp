@@ -702,6 +702,7 @@ FontCollector::FileAnalysis FontCollector::AnalyzeFile(FontCollectorBatchSource 
 	}
 
 	EmitMissingStyles(analysis);
+	analysis.missing_style_lines.clear();
 	for (auto& style : analysis.used_styles)
 		FinalizeUsageCodepoints(style.second);
 	if (analysis.details)
@@ -793,6 +794,7 @@ std::vector<std::vector<agi::fs::path>> FontCollector::GetFontPaths(std::vector<
 			resolved.emplace(key, ResolveMergedUsage(usage.representative, usage.codepoints));
 	}
 
+	merged_matches.clear();
 	std::vector<std::vector<agi::fs::path>> paths_by_file;
 	paths_by_file.reserve(analyses.size());
 	for (auto& analysis : analyses) {
@@ -837,7 +839,8 @@ std::vector<std::vector<agi::fs::path>> FontCollector::GetFontPaths(std::vector<
 			Emit(analysis.event_sink, std::move(event));
 		}
 
-		paths_by_file.push_back(analysis.results);
+		paths_by_file.push_back(std::move(analysis.results));
+		analysis.used_styles.clear();
 	}
 
 	return paths_by_file;

@@ -463,6 +463,14 @@ TEST(app_launch_plan, parses_fontcollector_collect_destination) {
 	EXPECT_TRUE(options.strict);
 }
 
+TEST(app_launch_plan, zip_is_an_exclusive_collect_destination) {
+	auto plan = ParseAppLaunchPlan({"Aegisub", "fontcollector", "collect", "a.ass", "--zip", "fonts.zip"});
+	ASSERT_TRUE(plan.ParseSucceeded()) << plan.error;
+	EXPECT_FALSE(ParseAppLaunchPlan({"Aegisub", "fontcollector", "check", "a.ass", "--zip", "a.zip"}).ParseSucceeded());
+	EXPECT_FALSE(ParseAppLaunchPlan({"Aegisub", "fontcollector", "collect", "a.ass", "--zip", "a.zip", "--to", "dir"}).ParseSucceeded());
+	EXPECT_FALSE(ParseAppLaunchPlan({"Aegisub", "fontcollector", "collect", "a.ass", "--zip", "a.zip", "--to-script-dir"}).ParseSucceeded());
+}
+
 TEST(app_launch_plan, fontcollector_collect_rejects_two_destinations) {
 	auto plan = ParseAppLaunchPlan({
 		"Aegisub", "fontcollector", "collect", "input.ass", "--to", "fonts",

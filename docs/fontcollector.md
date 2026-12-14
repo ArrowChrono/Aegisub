@@ -53,6 +53,7 @@ Aegisub.exe fontcollector check <file-or-dir> [more...] [--recursive] [--details
 Aegisub.exe fontcollector validate <file-or-dir> [more...] [--recursive] [--details] [--json]
 Aegisub.exe fontcollector normalize <file-or-dir> [more...] [--target localized|english] [--recursive] [--details] [--json]
 Aegisub.exe fontcollector collect <file-or-dir> [more...] --to <dir> [--recursive] [--details] [--json] [--strict]
+Aegisub.exe fontcollector collect <file-or-dir> [more...] --zip <file> [--recursive] [--details] [--json] [--strict]
 Aegisub.exe fontcollector collect <file-or-dir> [more...] --to-script-dir [--recursive] [--details] [--json] [--strict]
 ```
 
@@ -108,6 +109,8 @@ Except for `inventory`, directory inputs scan immediate `.ass` and `.ssa` childr
 `normalize` is read-only. It scans style font names and non-empty explicit `\fn` tags, then reports safe canonical-name changes and unsafe findings without writing the input file. `--target` defaults to `localized`; use `--target english` for verified English Win32 family names. Full, PostScript, and typographic names remain informational and are never treated as safe ASS family aliases.
 
 Except for `inventory`, output defaults to concise human-readable text. It reports actionable issues with input file paths and source line numbers, then prints one summary line per input file. Use `--details` to include provider/cache/search events plus full ASS font usage and matched font details. Use `--json` for automation.
+
+For `collect`, both text formats count newly copied files and files already present separately. Identical content at the destination counts as success under `--strict`. A different file with the same name is preserved and the collector tries a numbered name. The C API and schema 2 JSON retain the combined success count in `copied_font_count`, including the JSON total. For a breakdown, count `collection_copied` and `collection_already_exists` in each file's `events[].type_name`.
 
 `list` is the legacy per-file font list, shaped after ACGrip's ListAssFonts output. Installed fonts are printed as `localized display name <ASS font name>` using the matched names reported by the native API; unresolved fonts are printed as their ASS font name and colored red when stdout is an interactive Windows console. Fonts with missing glyphs are colored blue. Missing glyph reports are written to stderr as `AssFontInfo 'Font,bold,italic' Dialogue #... is missing characters: ...`. `list --details` adds ASS weight/italic, install status, styles, source lines, matched family/full names, provider source, and matched font paths under each font.
 
@@ -220,9 +223,49 @@ CLI11 syntax errors retain normal CLI error handling and occur before JSON
 execution, so they do not promise an inventory document. Existing `list --json`
 and other command schemas remain unchanged.
 
+## ZIP publication
+
+Use exactly one destination with `collect`. Choose `--zip FILE` for a single archive across all inputs, `--to DIR` for a shared directory or `--to-script-dir` for per-script directories.
+
+```powershell
+Aegisub.exe fontcollector collect subtitles/ --recursive --zip fonts.zip --strict --json
+```
+
+The CLI keeps original filenames. The GUI also offers English names. Within the batch, equal names with identical content reuse one entry. Different content gets a numbered name. The host snapshots potentially colliding entries so later comparisons use the bytes actually written. An existing ZIP is replaced as a whole, with no merging of old entries. The destination cannot be a directory, an input subtitle or a resolved source font.
+
+Only GUI ZIP export and explicit CLI ZIP collection load the private ZIP service in the packaged `Aegisub.Runtime`. The public C SDK continues to support directory collection independently. The host creates a staging archive beside the target through the service and replaces the target only after finalization, flush and close. Cancellation before replacement discards staging. Forced process termination can leave a temporary file.
+
+Text and details report the final archive state. In schema 2 JSON, inspect the top-level `diagnostics[].type` and its `path`, `result` and `message`. Per-input analysis results remain available. Only publication releases successful copy and reuse events, so the combined success count can exceed the entry count.
+
+| Final state | Exit | Meaning |
+|---|---|---|
+| `archive_published` | 0 | All available fonts were published. Ordinary mode permits missing styles, fonts or glyphs. |
+| `archive_empty` | 0 | No fonts were available. The target is untouched. |
+| `archive_aborted` | 20 | Strict validation found a missing style, font or glyph. Reuse is successful. |
+| `archive_aborted` | Input error | An input or analysis failed. Its error takes precedence over strict findings. |
+| `archive_failed` | 3 | Invalid destination. |
+| `archive_failed` | 6 | Runtime loading, writing, finalization or replacement failed. |
+
+The command parser rejects malformed syntax with exit 64. Invalid collector options return 1 before collection begins.
+
+### Windows x64 measurements
+
+The December 2026 RelWithDebInfo run used a fixed provider and the production collection code. Each workload had one warm-up and five interleaved trials. Cold elapsed time includes process startup through first publication. Warm time measures the second collection in that process. CPU and peak private commit are medians for the warm run, with peak memory measured since process start. The wx column uses the earlier compressed baseline on the same fixtures.
+
+| Workload | Cold ms | Warm ms | wx warm ms | CPU ms | Peak private MiB | ZIP bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| Six TTF files | 151 | 127 | 238 | 109 | 4.1 | 3,540,481 |
+| Large TTC | 700 | 677 | 1,058 | 641 | 4.3 | 17,068,529 |
+| 2,048 memory entries | 69 | 43 | 158 | 31 | 10.4 | 229,226 |
+| Disk and memory | 190 | 52 | 94 | 47 | 5.9 | 1,371,364 |
+
+Loading the DLL and negotiating the ZIP API in a fresh process took a median 2.9 ms. The installed DLL grew by 993,792 bytes from the watcher-only comparison build to 2,629,120 bytes. The six-font archive grew by 1.7%. Independent extraction verified the benchmark outputs, 65,536 entries and a ZIP64 local header past 4 GiB. These measurements cover Windows x64 only. Linux, macOS and arm64 builds, packaging and behavior remain unverified for this change.
+
 ## Batch Resolution
 
-Multi-file CLI runs use the native session batch API. The collector first analyzes every ASS file, merges font requests by `(facename, bold, italic)`, unions their codepoints, resolves each merged request once, and then maps the result back to each input file. This keeps provider/cache work low while preserving per-file diagnostics.
+Multi-file CLI runs use one native session batch. The collector groups requests by the provider's match key, which can include charset and height as well as family, weight and italic. It resolves the union of codepoints once per key, then checks each input's own codepoints and source lines for diagnostics. Splitting a run into separate batches repeats shared lookups.
+
+Memory use grows with the batch. The collector keeps the parsed documents through missing-glyph line lookup, then releases them before delivering usage callbacks. Concise text keeps diagnostic events and their line references. JSON retains the complete per-file results and builds a single output document.
 
 For `list`, `check`, `validate` and `collect`, text output is grouped by input file. Their JSON output is a schema-versioned object:
 

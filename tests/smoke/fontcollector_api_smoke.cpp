@@ -5,6 +5,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <system_error>
 
@@ -177,6 +178,10 @@ int main() {
 	    collect_item.result != AEGISUB_FONTCOLLECTOR_OK)
 		return 11;
 
+	struct Counts {
+		int copied = 0;
+		int present = 0;
+	} counts;
 	auto collect_to = [&](std::filesystem::path const& input, std::filesystem::path const& destination) {
 		auto source = encode(input);
 		auto target = encode(destination);
@@ -185,6 +190,14 @@ int main() {
 		item.request.encoding = "UTF-8";
 		item.request.input_path = source.c_str();
 		item.request.destination_path = target.c_str();
+		counts = {};
+		item.summary = &collect_summary;
+		item.event_user_data = &counts;
+		item.event_callback = [](AegisubFontCollectorEvent const *event, void *data) {
+			auto& result = *static_cast<Counts *>(data);
+			if (event->type == AEGISUB_FONTCOLLECTOR_EVENT_COLLECTION_COPIED) ++result.copied;
+			if (event->type == AEGISUB_FONTCOLLECTOR_EVENT_COLLECTION_ALREADY_EXISTS) ++result.present;
+		};
 		auto status = aegisub_fontcollector_session_collect_batch(session, &item, 1, error.data(), error.size());
 		return status == AEGISUB_FONTCOLLECTOR_OK ? item.result : -1;
 	};
@@ -195,6 +208,26 @@ int main() {
 	if (collect_to(input_path, input_path) != AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION ||
 	    collect_to(input_path, input_path / "subfolder") != AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION)
 		return 13;
+	if (collect_summary.copied_font_count || counts.copied || counts.present)
+		return 14;
+#ifdef _WIN32
+	if (collect_to(input_path, output) || counts.copied != 1 || counts.present || collect_summary.copied_font_count != 1)
+		return 15;
+	auto const font = output / "arial.ttf";
+	auto const original = fixture_root / "original.ttf";
+	std::filesystem::copy_file(font, original);
+	if (collect_to(input_path, output) || counts.copied || counts.present != 1 || collect_summary.copied_font_count != 1)
+		return 16;
+	std::ofstream(font, std::ios::binary) << "reserved";
+	if (collect_to(input_path, output) || counts.copied != 1 || counts.present || collect_summary.copied_font_count != 1)
+		return 17;
+	auto bytes = [](std::filesystem::path const& path) {
+		std::ifstream stream(path, std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(stream), {});
+	};
+	if (bytes(font) != "reserved" || bytes(original).empty() || bytes(original) != bytes(output / "arial-2.ttf"))
+		return 18;
+#endif
 
 	return 0;
 }
