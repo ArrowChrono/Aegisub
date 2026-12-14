@@ -144,12 +144,13 @@ class DialogStyleManager final : public wxDialog {
 	void ShowCurrentEditor(AssStyle *style, std::string const& new_name = "");
 
 	/// Open the style editor for the given style in the storage
-	/// @param style Style to edit, or nullptr for new
+	/// @param index Storage row to edit, or -1 for new
 	/// @param new_name Default new name for copies
-	void ShowStorageEditor(AssStyle *style, std::string const& new_name = "");
+	void ShowStorageEditor(int index, std::string const& new_name = "");
 
-	/// Save the storage and update the view after a change
-	void UpdateStorage();
+	void RefreshStorage();
+	bool CommitStorage(AssStyleStorage& pending);
+	void CreateCatalog(std::string const& name, bool with_default);
 
 	void OnChangeCatalog();
 	void OnCatalogNew();
@@ -525,9 +526,20 @@ void DialogStyleManager::OnActiveLineChanged(AssDialogue *new_line) {
 	}
 }
 
-void DialogStyleManager::UpdateStorage() {
-	Store.Save();
+bool DialogStyleManager::CommitStorage(AssStyleStorage& pending) {
+	try {
+		pending.Save();
+	}
+	catch (agi::Exception const& err) {
+		c->ShowError(err.GetMessage(), from_wx(_("Could not save style storage")));
+		return false;
+	}
+	Store = std::move(pending);
+	RefreshStorage();
+	return true;
+}
 
+void DialogStyleManager::RefreshStorage() {
 	StorageList->Clear();
 	StorageList->Append(to_wx(Store.GetNames()));
 
@@ -537,9 +549,34 @@ void DialogStyleManager::UpdateStorage() {
 void DialogStyleManager::OnChangeCatalog() {
 	auto core = c->GetCore();
 	std::string catalog(from_wx(CatalogList->GetStringSelection()));
-	core.ass->Properties.style_storage = catalog;
-	Store.LoadCatalog(catalog);
-	UpdateStorage();
+	try {
+		Store.LoadCatalog(catalog);
+		core.ass->Properties.style_storage = catalog;
+	}
+	catch (agi::Exception const& err) {
+		Store = AssStyleStorage{};
+		c->ShowError(err.GetMessage(), from_wx(_("Could not load style storage")));
+	}
+	RefreshStorage();
+	if (Store.IsPartial())
+		c->ShowWarning(from_wx(_("Some lines could not be loaded. This storage is read-only to protect the original file.")), from_wx(_("Style storage")));
+}
+
+void DialogStyleManager::CreateCatalog(std::string const& name, bool with_default) {
+	AssStyleStorage pending;
+	try {
+		pending.LoadCatalog(name);
+	}
+	catch (agi::Exception const& err) {
+		c->ShowError(err.GetMessage());
+		return;
+	}
+	if (with_default) pending.push_back(std::make_unique<AssStyle>());
+	if (!CommitStorage(pending)) return;
+	CatalogList->Append(to_wx(name));
+	CatalogList->SetStringSelection(to_wx(name));
+	c->GetCore().ass->Properties.style_storage = name;
+	UpdateButtons();
 }
 
 void DialogStyleManager::LoadCatalog() {
@@ -552,10 +589,8 @@ void DialogStyleManager::LoadCatalog() {
 
 	// Create a default storage if there are none
 	if (CatalogList->IsListEmpty()) {
-		Store.LoadCatalog("Default");
-		Store.push_back(agi::make_unique<AssStyle>());
-		Store.Save();
-		CatalogList->Append(wxS("Default"));
+		CreateCatalog("Default", true);
+		return;
 	}
 
 	// Set to default if available
@@ -598,10 +633,7 @@ void DialogStyleManager::OnCatalogNew() {
 			from_wx(_("Invalid characters")));
 	}
 
-	// Add to list of storages
-	CatalogList->Append(name);
-	CatalogList->SetStringSelection(name);
-	OnChangeCatalog();
+	CreateCatalog(from_wx(name), false);
 }
 
 void DialogStyleManager::OnCatalogDelete() {
@@ -610,7 +642,7 @@ void DialogStyleManager::OnCatalogDelete() {
 	wxString name = CatalogList->GetStringSelection();
 	wxString message = fmt_tl("Are you sure you want to delete the storage \"%s\" from the catalog?", name);
 	if (confirm_action(c, _("Confirm delete"), message, agi::InteractionIcon::Warning)) {
-		agi::fs::Remove(config::path->Decode("?user/catalog/" + from_wx(name) + ".sty"));
+		agi::fs::Remove(AssStyleStorage::GetCatalogPath(from_wx(name)));
 		CatalogList->Delete(CatalogList->GetSelection());
 		CatalogList->SetSelection(0);
 		OnChangeCatalog();
@@ -618,6 +650,7 @@ void DialogStyleManager::OnCatalogDelete() {
 }
 
 void DialogStyleManager::OnCopyToStorage() {
+	auto pending = Store;
 	wxArrayInt selections;
 	int n = CurrentList->GetSelections(selections);
 	wxArrayString copied;
@@ -626,19 +659,19 @@ void DialogStyleManager::OnCopyToStorage() {
 		AssStyle *current = styleMap.at(selections[i]);
 		wxString styleName = to_wx(current->name);
 
-		if (AssStyle *style = Store.GetStyle(current->name)) {
+		if (AssStyle *style = pending.GetStyle(current->name)) {
 			if (confirm_action(c, _("Style name collision"), fmt_tl("There is already a style with the name \"%s\" in the current storage. Overwrite?", styleName))) {
 				*style = *current;
 				copied.push_back(styleName);
 			}
 		}
 		else {
-			Store.push_back(agi::make_unique<AssStyle>(*current));
+			pending.push_back(agi::make_unique<AssStyle>(*current));
 			copied.push_back(styleName);
 		}
 	}
 
-	UpdateStorage();
+	if (!CommitStorage(pending)) return;
 	for (auto const& style_name : copied)
 		StorageList->SetStringSelection(style_name, true);
 
@@ -702,42 +735,45 @@ void DialogStyleManager::PasteToCurrent() {
 }
 
 void DialogStyleManager::PasteToStorage() {
+	if (!Store.CanSave()) return;
+	auto pending = Store;
 	auto failed_to_parse = add_styles(
-		[=](std::string const& str) { return Store.GetStyle(str); },
-		[=](AssStyle *s) { Store.push_back(std::unique_ptr<AssStyle>(s)); });
+		[&](std::string const& str) { return pending.GetStyle(str); },
+		[&](AssStyle *s) { pending.push_back(std::unique_ptr<AssStyle>(s)); });
 	if (failed_to_parse)
 		c->ShowWarning(from_wx(_("Could not parse style")), from_wx(_("Could not parse style")));
 
-	UpdateStorage();
+	if (!CommitStorage(pending)) return;
 	StorageList->SetStringSelection(to_wx(Store.back()->name));
 	UpdateButtons();
 }
 
-void DialogStyleManager::ShowStorageEditor(AssStyle *style, std::string const& new_name) {
+void DialogStyleManager::ShowStorageEditor(int index, std::string const& new_name) {
 	auto font_model = BuildFontFamilyCatalogUiModel();
-	DialogStyleEditor editor(this, style, c, &Store, new_name, font_model);
-	if (editor.ShowModal()) {
-		UpdateStorage();
+	if (!Store.CanSave()) return;
+	auto pending = Store;
+	DialogStyleEditor editor(this, index < 0 ? nullptr : pending[index], c, &pending, new_name, font_model);
+	if (editor.ShowModal() && CommitStorage(pending)) {
 		StorageList->SetStringSelection(to_wx(editor.GetStyleName()));
 		UpdateButtons();
 	}
 }
 
 void DialogStyleManager::OnStorageNew() {
-	ShowStorageEditor(nullptr);
+	ShowStorageEditor(-1);
 }
 
 void DialogStyleManager::OnStorageEdit() {
 	int sel = get_single_sel(StorageList);
 	if (sel == -1) return;
-	ShowStorageEditor(Store[sel]);
+	ShowStorageEditor(sel);
 }
 
 void DialogStyleManager::OnStorageCopy() {
 	int sel = get_single_sel(StorageList);
 	if (sel == -1) return;
 
-	ShowStorageEditor(Store[sel], unique_name(
+	ShowStorageEditor(sel, unique_name(
 		[=](std::string const& str) { return Store.GetStyle(str); }, Store[sel]->name));
 }
 
@@ -745,10 +781,11 @@ void DialogStyleManager::OnStorageDelete() {
 	wxArrayInt selections;
 	int n = StorageList->GetSelections(selections);
 
-	if (confirm_delete(n, c, _("Confirm delete from storage"))) {
+	if (Store.CanSave() && confirm_delete(n, c, _("Confirm delete from storage"))) {
+		auto pending = Store;
 		for (int i = 0; i < n; i++)
-			Store.Delete(selections[i] - i);
-		UpdateStorage();
+			pending.Delete(selections[i] - i);
+		CommitStorage(pending);
 	}
 }
 
@@ -899,9 +936,11 @@ void DialogStyleManager::UpdateButtons() {
 	wxArrayInt sels;
 	int n = StorageList->GetSelections(sels);
 
-	StorageEdit->Enable(n == 1);
-	StorageCopy->Enable(n == 1);
-	StorageDelete->Enable(n > 0);
+	bool const writable = Store.CanSave();
+	StorageNew->Enable(writable);
+	StorageEdit->Enable(writable && n == 1);
+	StorageCopy->Enable(writable && n == 1);
+	StorageDelete->Enable(writable && n > 0);
 	MoveToLocal->Enable(n > 0);
 
 	int firstStor = -1;
@@ -921,11 +960,11 @@ void DialogStyleManager::UpdateButtons() {
 	}
 
 	int itemsStor = StorageList->GetCount();
-	StorageMoveUp->Enable(contStor && firstStor > 0);
-	StorageMoveTop->Enable(contStor && firstStor > 0);
-	StorageMoveDown->Enable(contStor && lastStor != -1 && lastStor < itemsStor-1);
-	StorageMoveBottom->Enable(contStor && lastStor != -1 && lastStor < itemsStor-1);
-	StorageSort->Enable(itemsStor > 1);
+	StorageMoveUp->Enable(writable && contStor && firstStor > 0);
+	StorageMoveTop->Enable(writable && contStor && firstStor > 0);
+	StorageMoveDown->Enable(writable && contStor && lastStor != -1 && lastStor < itemsStor-1);
+	StorageMoveBottom->Enable(writable && contStor && lastStor != -1 && lastStor < itemsStor-1);
+	StorageSort->Enable(writable && itemsStor > 1);
 
 	// Get current selection
 	n = CurrentList->GetSelections(sels);
@@ -933,7 +972,7 @@ void DialogStyleManager::UpdateButtons() {
 	CurrentEdit->Enable(n == 1);
 	CurrentCopy->Enable(n == 1);
 	CurrentDelete->Enable(n > 0);
-	MoveToStorage->Enable(n > 0);
+	MoveToStorage->Enable(writable && n > 0);
 
 	int firstCurr = -1;
 	int lastCurr = -1;
@@ -1028,8 +1067,9 @@ void DialogStyleManager::MoveStyles(bool storage, int type) {
 	}
 
 	if (storage) {
-		do_move(Store, type, first, last, true, c);
-		UpdateStorage();
+		auto pending = Store;
+		do_move(pending, type, first, last, true, c);
+		if (!CommitStorage(pending)) return;
 	}
 	else {
 		auto core = c->GetCore();

@@ -35,6 +35,7 @@
 #include "ass_style_storage.h"
 
 #include "ass_file.h"
+#include "ass_parse_error.h"
 #include "ass_style.h"
 #include "options.h"
 
@@ -49,35 +50,55 @@ AssStyleStorage::~AssStyleStorage() { }
 void AssStyleStorage::clear() { style.clear(); }
 void AssStyleStorage::push_back(std::unique_ptr<AssStyle> new_style) { style.emplace_back(std::move(new_style)); }
 
+AssStyleStorage::AssStyleStorage(AssStyleStorage const& other)
+: file(other.file), partial(other.partial) {
+	style.reserve(other.size());
+	for (auto const& item : other)
+		push_back(std::make_unique<AssStyle>(*item));
+}
+
 void AssStyleStorage::Save() const {
-	if (file.empty()) return;
+	if (!CanSave()) throw agi::fs::WriteDenied(file);
 
 	agi::fs::CreateDirectory(file.parent_path());
-
 	agi::io::Save out(file);
-	out.Get() << "\xEF\xBB\xBF";
-
-	for (auto const& cur : style)
-		out.Get() << cur->GetEntryData() << std::endl;
+	try {
+		out.Get() << "\xEF\xBB\xBF";
+		for (auto const& cur : style)
+			out.Get() << cur->GetEntryData() << '\n';
+		out.Close();
+	}
+	catch (...) {
+		out.Cancel();
+		throw;
+	}
 }
 
 void AssStyleStorage::Load(agi::fs::path const& filename) {
-	file = filename;
-	clear();
-
+	AssStyleStorage loaded;
+	loaded.file = filename;
 	try {
-		auto in = agi::io::Open(file);
-		for (auto const& line : agi::line_iterator<std::string>(*in)) {
+		auto in = agi::io::Open(filename);
+		for (auto line : agi::line_iterator<std::string>(*in)) {
+			if (line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
+			if (line.empty()) continue;
+			if (!line.starts_with("Style:")) {
+				loaded.partial = true;
+				continue;
+			}
 			try {
-				style.emplace_back(agi::make_unique<AssStyle>(line));
-			} catch(...) {
-				/* just ignore invalid lines for now */
+				loaded.push_back(std::make_unique<AssStyle>(line));
+			}
+			catch (SubtitleFormatParseError const&) {
+				loaded.partial = true;
 			}
 		}
+		if (in->bad() || !in->eof()) throw agi::fs::ReadDenied(filename);
 	}
-	catch (agi::fs::FileNotAccessible const&) {
-		// Just treat a missing file as an empty file
+	catch (agi::fs::FileNotFound const&) {
+		// New catalogs start empty.
 	}
+	*this = std::move(loaded);
 }
 
 void AssStyleStorage::LoadCatalog(std::string const& catalogname) {

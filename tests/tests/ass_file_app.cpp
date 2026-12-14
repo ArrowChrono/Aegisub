@@ -12,6 +12,7 @@
 #include <libaegisub/path.h>
 
 #include <filesystem>
+#include <fstream>
 
 namespace {
 class ScopedCatalogRoot {
@@ -51,6 +52,37 @@ void SaveCatalogStyle(
 	storage.push_back(std::move(style));
 	storage.Save();
 }
+}
+
+TEST(ass_file_app, partial_catalog_can_be_read_but_not_overwritten) {
+	ScopedCatalogRoot catalog_root;
+	auto path = catalog_root.root / "Partial.sty";
+	auto contents = AssStyle().GetEntryData() + "\n; comment\nStyle: broken\n";
+	std::ofstream(path, std::ios::binary) << contents;
+	AssStyleStorage storage;
+	storage.Load(path);
+	ASSERT_EQ(1u, storage.size());
+	storage.clear();
+	EXPECT_THROW(storage.Save(), agi::fs::WriteDenied);
+	std::ifstream input(path, std::ios::binary);
+	EXPECT_EQ(contents, std::string(std::istreambuf_iterator<char>(input), {}));
+}
+
+TEST(ass_file_app, failed_catalog_publish_reports_error_and_removes_staging_file) {
+	ScopedCatalogRoot catalog_root;
+	auto path = catalog_root.root / "Blocked.sty";
+	AssStyleStorage storage;
+	storage.Load(path);
+	storage.push_back(agi::make_unique<AssStyle>());
+	std::filesystem::create_directory(path);
+	EXPECT_THROW(storage.Save(), agi::fs::FileSystemError);
+	EXPECT_TRUE(std::filesystem::is_directory(path));
+	for (auto const& entry : std::filesystem::directory_iterator(catalog_root.root))
+		EXPECT_EQ(path, entry.path());
+	std::filesystem::remove(path);
+	storage.Save();
+	storage.Load(path);
+	EXPECT_EQ(1u, storage.size());
 }
 
 TEST(ass_file_app, default_style_catalog_is_reloaded_from_disk) {

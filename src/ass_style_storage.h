@@ -44,10 +44,18 @@ class AssStyle;
 
 class AssStyleStorage {
 	agi::fs::path file;
+	bool partial = false;
 	std::vector<std::unique_ptr<AssStyle>> style;
 
 public:
+	AssStyleStorage() = default;
+	AssStyleStorage(AssStyleStorage const& other);
+	AssStyleStorage(AssStyleStorage&&) noexcept = default;
+	AssStyleStorage& operator=(AssStyleStorage&&) noexcept = default;
 	~AssStyleStorage();
+
+	[[nodiscard]] bool CanSave() const { return !file.empty() && !partial; }
+	[[nodiscard]] bool IsPartial() const { return partial; }
 
 	typedef std::vector<std::unique_ptr<AssStyle>>::iterator iterator;
 	typedef std::vector<std::unique_ptr<AssStyle>>::const_iterator const_iterator;
