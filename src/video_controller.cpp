@@ -515,7 +515,7 @@ void VideoController::NavigateToFrame(int target_frame) {
 	HandleInspectionStepTarget(target, true, false, target - GetInspectionStepAnchorFrame());
 }
 
-void VideoController::NavigateToKeyframe(std::vector<int> const& keyframes, int direction) {
+void VideoController::NavigateToKeyframe(std::span<int const> keyframes, int direction) {
 	if (!provider || IsPlaying())
 		return;
 

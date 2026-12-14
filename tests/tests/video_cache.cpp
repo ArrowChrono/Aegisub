@@ -77,7 +77,6 @@ public:
 	int GetHeight() const override { return 2; }
 	double GetDAR() const override { return 1.0; }
 	agi::vfr::Framerate GetFPS() const override { return agi::vfr::Framerate(24.0); }
-	std::vector<int> GetKeyFrames() const override { return {}; }
 	std::string GetColorSpace() const override { return color_space; }
 	SourceFrameGeometry GetFrameGeometry() const override { return geometry; }
 	std::string GetDecoderName() const override { return "counting"; }

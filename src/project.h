@@ -16,6 +16,7 @@
 
 #include <libaegisub/fs_fwd.h>
 #include <libaegisub/signal.h>
+#include <libaegisub/keyframe.h>
 #include <libaegisub/vfr.h>
 
 #include "audio_analysis_session.h"
@@ -44,7 +45,7 @@ class Project {
 	std::shared_ptr<aegisub::motion_track::VideoProviderLeaseState> video_lease
 	    = aegisub::motion_track::VideoProviderLeaseState::Create();
 	agi::vfr::Framerate timecodes;
-	std::vector<int> keyframes;
+	agi::keyframe::List keyframes;
 
 	agi::fs::path audio_file;
 	agi::fs::path video_file;
@@ -54,7 +55,7 @@ class Project {
 	agi::signal::Signal<agi::AudioProvider *> AnnounceAudioProviderModified;
 	agi::signal::Signal<AsyncVideoProvider *> AnnounceVideoProviderModified;
 	agi::signal::Signal<agi::vfr::Framerate const&> AnnounceTimecodesModified;
-	agi::signal::Signal<std::vector<int> const&> AnnounceKeyframesModified;
+	agi::signal::Signal<> AnnounceKeyframesModified;
 	std::vector<agi::signal::Connection> option_connections;
 
 	bool video_has_subtitles = false;
@@ -75,10 +76,15 @@ class Project {
 	bool DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops::OpenedVideoSummary* summary = nullptr);
 	void DoLoadTimecodes(agi::fs::path const& path);
 	void DoLoadKeyframes(agi::fs::path const& path);
-	void PublishKeyframes(agi::fs::path const& path, std::vector<int> frames);
+	void PublishKeyframes(agi::fs::path const& path, agi::keyframe::List frames);
 #ifdef WITH_SCENECHANGE
-	bool TryLoadSceneChangeKeyframes(agi::fs::path const& video_path,
-									 bool prompt_if_missing, scenechange::KeyframeRequest const& request);
+	enum class CacheLoad {
+		Missing,
+		Published,
+		Failed
+	};
+	CacheLoad TryLoadSceneChangeKeyframes(agi::fs::path const& video_path,
+										  bool prompt_if_missing, scenechange::KeyframeRequest const& request);
 	bool PromptAndGenerateSceneChangeKeyframes(scenechange::KeyframeRequest const& request,
 											   agi::fs::path const& cache_path, bool cache_exists);
 	// SceneChange backend only affects keyframe generation/cache paths; do not
@@ -141,7 +147,9 @@ public:
 	void CloseKeyframes();
 	bool CanCloseKeyframes() const { return !keyframes_file.empty(); }
 	agi::fs::path const& KeyframesName() const { return keyframes_file; }
-	std::vector<int> const& Keyframes() const { return keyframes; }
+	/// Borrow only until the next keyframe change. An empty list may still
+	/// have a file binding. Closing video retains both the list and binding.
+	[[nodiscard]] agi::keyframe::List const& Keyframes() const { return keyframes; }
 	bool CanGenerateSceneChangeKeyframes() const;
 	bool GenerateSceneChangeKeyframes();
 

@@ -199,7 +199,7 @@ public:
 	int GetHeight() const override                 { return master->GetHeight(); }
 	double GetDAR() const override                 { return master->GetDAR(); }
 	agi::vfr::Framerate GetFPS() const override    { return master->GetFPS(); }
-	std::vector<int> GetKeyFrames() const override { return master->GetKeyFrames(); }
+	[[nodiscard]] agi::keyframe::List GetKeyFrames() const override { return master->GetKeyFrames(); }
 	std::string GetWarning() const override        { return master->GetWarning(); }
 	std::string GetDecoderName() const override    { return master->GetDecoderName(); }
 	std::string GetColorSpace() const override     { return master->GetColorSpace(); }

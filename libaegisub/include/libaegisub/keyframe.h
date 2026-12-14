@@ -12,23 +12,32 @@
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+#pragma once
+
 #include <libaegisub/exception.h>
 #include <libaegisub/fs_fwd.h>
 
+#include <span>
 #include <vector>
 
-namespace agi {
-	namespace keyframe {
-		/// @brief Load a keyframe file
-		/// @param filename File to load
-		/// @return List of frame numbers which are keyframes
-		std::vector<int> Load(agi::fs::path const& filename);
+namespace agi::keyframe {
+/// An empty list or strictly increasing, nonnegative frame indices.
+/// The current video's length does not constrain an external file.
+class List {
+	std::vector<int> frames;
 
-		/// @brief Save keyframes to a file
-		/// @param filename File to save to
-		/// @param keyframes List of keyframes to save
-		void Save(agi::fs::path const& filename, std::vector<int> const& keyframes);
+public:
+	List() = default;
+	/// Throws std::invalid_argument for invalid generated data.
+	explicit List(std::vector<int> values);
+	/// Borrow until the list is replaced, moved from or destroyed.
+	[[nodiscard]] std::span<int const> Frames() const& noexcept { return frames; }
+	[[nodiscard]] std::span<int const> Frames() const&& = delete;
+};
 
-		DEFINE_EXCEPTION(Error, Exception);
-	}
+/// Load a keyframe file. Format errors and I/O failures are distinct.
+List Load(agi::fs::path const& filename);
+void Save(agi::fs::path const& filename, List const& keyframes);
+
+DEFINE_EXCEPTION(Error, Exception);
 }

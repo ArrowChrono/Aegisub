@@ -72,7 +72,7 @@ std::vector<int> ParseExpected(std::string const& text) {
 	return expected;
 }
 
-void PrintKeyframes(std::vector<int> const& keyframes) {
+void PrintKeyframes(std::span<int const> keyframes) {
 	std::cout << "keyframes=";
 	for (size_t index = 0; index < keyframes.size(); ++index) {
 		if (index)
@@ -140,7 +140,8 @@ void RunPreparedSwitch(VideoProvider& provider, agi::fs::path const& output_pref
 		if (events.size() != event_count + 1 || events.back() != "Scanning scene changes with backend: " + expected_backend)
 			throw std::runtime_error("real SceneChange scanner did not use the prepared backend");
 
-		auto keyframes = agi::keyframe::Load(output_path);
+		auto list = agi::keyframe::Load(output_path);
+		auto const keyframes = list.Frames();
 		if (keyframes.empty() || keyframes.front() < 0 || keyframes.back() >= provider.GetFrameCount() || !std::ranges::is_sorted(keyframes) || std::ranges::adjacent_find(keyframes) != keyframes.end())
 			throw std::runtime_error("prepared SceneChange output is not a nonempty ordered frame list");
 
@@ -150,7 +151,7 @@ void RunPreparedSwitch(VideoProvider& provider, agi::fs::path const& output_pref
 		std::cout << "scanner-event=" << events.back() << '\n';
 		std::cout << "frames=" << provider.GetFrameCount() << '\n';
 		PrintKeyframes(keyframes);
-		return keyframes;
+		return list;
 	};
 
 	auto const prepared_scxvid = prepare("scxvid");
@@ -161,10 +162,12 @@ void RunPreparedSwitch(VideoProvider& provider, agi::fs::path const& output_pref
 
 	auto const prepared_wwxd = prepare("wwxd");
 	preference->SetString("scxvid");
-	if (run(prepared_wwxd, "wwxd", "wwxd-provider", "wwxd-prepared") != wwxd_keyframes)
+	auto const prepared_wwxd_frames = run(prepared_wwxd, "wwxd", "wwxd-provider", "wwxd-prepared");
+	if (!std::ranges::equal(prepared_wwxd_frames.Frames(), wwxd_keyframes.Frames()))
 		throw std::runtime_error("prepared WWXD scan differs from a fresh WWXD scan");
 	auto const fresh_scxvid = prepare("scxvid");
-	if (run(fresh_scxvid, "scxvid", "scxvid", "scxvid-fresh") != scxvid_keyframes)
+	auto const fresh_scxvid_frames = run(fresh_scxvid, "scxvid", "scxvid", "scxvid-fresh");
+	if (!std::ranges::equal(fresh_scxvid_frames.Frames(), scxvid_keyframes.Frames()))
 		throw std::runtime_error("fresh scxvid scan differs from a prepared scxvid scan");
 	std::cout << "prepared-switch=passed\n";
 }
@@ -243,10 +246,11 @@ int main(int argc, char **argv) {
 			throw std::runtime_error("SceneChange scan was canceled unexpectedly");
 		progress.Validate(provider->GetFrameCount());
 
-		auto keyframes = agi::keyframe::Load(output_path);
+		auto list = agi::keyframe::Load(output_path);
+		auto const keyframes = list.Frames();
 		if (!std::is_sorted(keyframes.begin(), keyframes.end()))
 			throw std::runtime_error("generated keyframes are not sorted");
-		if (argc >= 4 && keyframes != ParseExpected(argv[3]))
+		if (argc >= 4 && !std::ranges::equal(keyframes, ParseExpected(argv[3])))
 			throw std::runtime_error("generated keyframes do not match the expected list");
 		auto const odd = scenechange::SelectBackendForDimensions(
 			65, 49, scenechange::kAllInputPixelFormats);

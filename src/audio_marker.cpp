@@ -59,7 +59,7 @@ AudioMarkerProviderKeyframes::AudioMarkerProviderKeyframes(agi::Context *c, cons
 AudioMarkerProviderKeyframes::~AudioMarkerProviderKeyframes() { }
 
 void AudioMarkerProviderKeyframes::Update() {
-	auto const& keyframes = p->Keyframes();
+	auto const keyframes = p->Keyframes().Frames();
 	auto const& timecodes = p->Timecodes();
 
 	if (keyframes.empty() || !timecodes.IsLoaded() || !enabled_opt->GetBool()) {

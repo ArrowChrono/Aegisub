@@ -790,7 +790,7 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 	}
 
 	timecodes = opened_video.timecodes;
-	keyframes = opened_video.keyframes;
+	keyframes = summary != nullptr ? opened_video.keyframes : std::move(opened_video.keyframes);
 	video_provider->SetSubtitlesTimecodes(timecodes);
 #ifdef WITH_SCENECHANGE
 	std::optional<scenechange::KeyframeRequest> scenechange_request;
@@ -798,7 +798,7 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 		scenechange_request = video_provider->PrepareSceneChangeKeyframes();
 	can_generate_scene_change_keyframes = scenechange_request.has_value();
 	bool scenechange_keyframes_loaded = scenechange_request &&
-										TryLoadSceneChangeKeyframes(path, true, *scenechange_request);
+										TryLoadSceneChangeKeyframes(path, true, *scenechange_request) == CacheLoad::Published;
 #else
 	bool scenechange_keyframes_loaded = false;
 #endif
@@ -808,10 +808,10 @@ bool Project::DoLoadVideo(agi::fs::path const& path, aegisub::video_session_ops:
 		ShowWarning(warning, "Warning");
 
 	if (summary)
-		*summary = opened_video;
+		*summary = std::move(opened_video);
 
 	if (!scenechange_keyframes_loaded)
-		AnnounceKeyframesModified(keyframes);
+		AnnounceKeyframesModified();
 	AnnounceTimecodesModified(timecodes);
 	auto const duration_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - load_started).count();
 	perf_trace::TraceVideoOpen(path, video_provider->GetWidth(), video_provider->GetHeight(), video_provider->GetFrameCount(), video_provider->HasAudio(), video_provider->GetDecoderName(), duration_ms);
@@ -889,41 +889,46 @@ void Project::CloseTimecodes() {
 }
 
 #ifdef WITH_SCENECHANGE
-bool Project::TryLoadSceneChangeKeyframes(agi::fs::path const& video_path,
-										  bool prompt_if_missing,
-										  scenechange::KeyframeRequest const& request) {
+Project::CacheLoad Project::TryLoadSceneChangeKeyframes(agi::fs::path const& video_path,
+														bool prompt_if_missing,
+														scenechange::KeyframeRequest const& request) {
 	if (!video_provider || video_provider->GetDecoderName() != "LsmasNative")
-		return false;
+		return CacheLoad::Missing;
 
 	auto cache_path = GetSceneChangeKeyframeCacheFilename(video_path, request.GetCacheToken());
-	if (agi::fs::FileExists(cache_path)) {
-		std::optional<std::vector<int>> loaded;
-		try {
-			loaded = agi::keyframe::Load(cache_path);
-		}
-		catch (agi::keyframe::Error const& err) {
-			LOG_W("project/scenechange") << "Invalid keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();
-			RemoveSceneChangeKeyframeCacheFile(cache_path);
-		}
-		catch (agi::Exception const& err) {
-			LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();
-			return false;
-		}
-		catch (std::exception const& err) {
-			LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.what();
-			return false;
-		}
-		if (loaded) {
-			PublishKeyframes(cache_path, std::move(*loaded));
-			MaintainSceneChangeCache(cache_path, video_path);
-			return true;
-		}
+	std::optional<agi::keyframe::List> loaded;
+	try {
+		// FileExists also returns false for inaccessible and non-regular paths.
+		// Only a genuine miss should restore the provider's list on reload.
+		agi::fs::Size(cache_path);
+		loaded = agi::keyframe::Load(cache_path);
+	}
+	catch (agi::fs::FileNotFound const&) {
+		if (!prompt_if_missing) return CacheLoad::Missing;
+	}
+	catch (agi::keyframe::Error const& err) {
+		LOG_W("project/scenechange") << "Invalid keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();
+		RemoveSceneChangeKeyframeCacheFile(cache_path);
+		if (!prompt_if_missing) return CacheLoad::Failed;
+	}
+	catch (agi::Exception const& err) {
+		LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.GetMessage();
+		return CacheLoad::Failed;
+	}
+	catch (std::exception const& err) {
+		LOG_W("project/scenechange") << "Cannot read keyframe cache " << agi::fs::PathToString(cache_path) << ": " << err.what();
+		return CacheLoad::Failed;
+	}
+	if (loaded) {
+		PublishKeyframes(cache_path, std::move(*loaded));
+		MaintainSceneChangeCache(cache_path, video_path);
+		return CacheLoad::Published;
 	}
 
-	if (!prompt_if_missing || !CanGenerateSceneChangeKeyframes())
-		return false;
-
-	return PromptAndGenerateSceneChangeKeyframes(request, cache_path, false);
+	if (prompt_if_missing && CanGenerateSceneChangeKeyframes() &&
+		PromptAndGenerateSceneChangeKeyframes(request, cache_path, false))
+		return CacheLoad::Published;
+	return CacheLoad::Missing;
 }
 
 bool Project::PromptAndGenerateSceneChangeKeyframes(scenechange::KeyframeRequest const& request,
@@ -979,7 +984,7 @@ void Project::ReloadSceneChangeKeyframes() {
 
 	// Preference Apply must not prompt or start a full-file scan. Only adopt an
 	// existing backend-specific cache; generation stays on the menu command.
-	if (request && TryLoadSceneChangeKeyframes(video_file, false, *request))
+	if (request && TryLoadSceneChangeKeyframes(video_file, false, *request) != CacheLoad::Missing)
 		return;
 
 	// Drop only SceneChange-sourced keyframes that no longer match the selected
@@ -1013,10 +1018,10 @@ void Project::DoLoadKeyframes(agi::fs::path const& path) {
 	PublishKeyframes(path, agi::keyframe::Load(path));
 }
 
-void Project::PublishKeyframes(agi::fs::path const& path, std::vector<int> frames) {
+void Project::PublishKeyframes(agi::fs::path const& path, agi::keyframe::List frames) {
 	keyframes = std::move(frames);
 	SetPath(keyframes_file, "", "Keyframes", path);
-	AnnounceKeyframesModified(keyframes);
+	AnnounceKeyframesModified();
 }
 
 void Project::LoadKeyframes(agi::fs::path path) {
@@ -1027,6 +1032,10 @@ void Project::LoadKeyframes(agi::fs::path path) {
 		ShowError(e.GetMessage());
 		config::mru->Remove("Keyframes", path);
 	}
+	catch (agi::io::IOError const& e) {
+		ShowError(e.GetMessage());
+		config::mru->Remove("Keyframes", path);
+	}
 	catch (agi::keyframe::Error const& e) {
 		ShowError(agi::format("Failed to parse keyframes file: %s", e.GetMessage()));
 		config::mru->Remove("Keyframes", path);
@@ -1034,9 +1043,9 @@ void Project::LoadKeyframes(agi::fs::path path) {
 }
 
 void Project::CloseKeyframes() {
-	keyframes = video_provider ? video_provider->GetKeyFrames() : std::vector<int>{};
+	keyframes = video_provider ? video_provider->GetKeyFrames() : agi::keyframe::List{};
 	SetPath(keyframes_file, "", "", "");
-	AnnounceKeyframesModified(keyframes);
+	AnnounceKeyframesModified();
 }
 
 void Project::LoadList(std::vector<agi::fs::path> const& files) {

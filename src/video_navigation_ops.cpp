@@ -40,12 +40,12 @@ int ComputeRelativeFrameJump(int current_frame, int delta_frames) {
 	return current_frame + delta_frames;
 }
 
-int ComputeNextKeyframe(std::vector<int> const& keyframes, int current_frame, int last_frame) {
+int ComputeNextKeyframe(std::span<int const> keyframes, int current_frame, int last_frame) {
 	auto pos = std::ranges::upper_bound(keyframes, current_frame);
 	return pos == keyframes.end() ? last_frame : std::min(*pos, last_frame);
 }
 
-int ComputePreviousKeyframe(std::vector<int> const& keyframes, int current_frame) {
+int ComputePreviousKeyframe(std::span<int const> keyframes, int current_frame) {
 	if (keyframes.empty())
 		return 0;
 
@@ -54,5 +54,4 @@ int ComputePreviousKeyframe(std::vector<int> const& keyframes, int current_frame
 		--pos;
 	return *pos;
 }
-
 }

@@ -4,15 +4,17 @@
 
 #include <libaegisub/fs.h>
 
+#include <utility>
+
 namespace aegisub::video_session_ops {
 
-OpenedVideoSummary BuildOpenedVideoSummary(OpenedVideoMetadata const& metadata,
-                                           agi::fs::path const& path,
-                                           HasSubtitlesProbe const& has_subtitles_probe) {
+OpenedVideoSummary BuildOpenedVideoSummary(OpenedVideoMetadata metadata,
+										   agi::fs::path const& path,
+										   HasSubtitlesProbe const& has_subtitles_probe) {
 	OpenedVideoSummary summary;
 	summary.timecodes = metadata.timecodes;
-	summary.keyframes = metadata.keyframes;
-	summary.warning = metadata.warning;
+	summary.keyframes = std::move(metadata.keyframes);
+	summary.warning = std::move(metadata.warning);
 	summary.has_audio = metadata.has_audio;
 	summary.display_aspect_ratio_override = metadata.display_aspect_ratio_override;
 

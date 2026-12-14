@@ -179,7 +179,7 @@ struct time_snap_scene final : public validate_video_loaded {
 		auto core = c->GetCore();
 		VideoController *con = core.videoController.get();
 		auto range = aegisub::subtitle_timing_ops::ComputeSceneSnapFrameRange(
-			core.project->Keyframes(),
+			core.project->Keyframes().Frames(),
 			con->GetFrameN(),
 			core.project->VideoProvider()->GetFrameCount());
 		if (!range) return;

@@ -40,6 +40,7 @@
 #include <libaegisub/log.h>
 #include <libaegisub/path.h>
 #include <libaegisub/make_unique.h>
+#include <libaegisub/scope_exit.h>
 
 #include <mutex>
 
@@ -65,7 +66,7 @@ class AvisynthVideoProvider: public VideoProvider {
 	AviSynthWrapper avs;
 	std::string decoder_name;
 	agi::vfr::Framerate fps;
-	std::vector<int> keyframes;
+	agi::keyframe::List keyframes;
 	std::string warning;
 	std::string colorspace;
 	std::string real_colorspace;
@@ -93,7 +94,7 @@ public:
 	int GetWidth() const override                  { return vi.width; }
 	int GetHeight() const override                 { return vi.height; }
 	double GetDAR() const override                 { return 0; }
-	std::vector<int> GetKeyFrames() const override { return keyframes; }
+	[[nodiscard]] agi::keyframe::List GetKeyFrames() const override { return keyframes; }
 	std::string GetWarning() const override        { return warning; }
 	std::string GetDecoderName() const override    { return decoder_name; }
 	std::string GetColorSpace() const override     { return colorspace; }
@@ -107,13 +108,10 @@ AvisynthVideoProvider::AvisynthVideoProvider(agi::fs::path const& filename, std:
 	std::lock_guard<std::mutex> lock(avs.GetMutex());
 
 #ifdef _WIN32
-	if (agi::fs::HasExtension(filename, "avi")) {
-		// Try to read the keyframes before actually opening the file as trying
-		// to open the file while it's already open can cause problems with
-		// badly written VFW decoders
+	auto read_avi_keyframes = [&] {
 		AVIFileInit();
-
-		PAVIFILE pfile;
+		auto exit_avi = agi::make_scope_exit([] { AVIFileExit(); });
+		PAVIFILE pfile = nullptr;
 		long hr = AVIFileOpen(&pfile, filename.c_str(), OF_SHARE_DENY_WRITE, 0);
 		if (hr) {
 			warning = "Unable to open AVI file for reading keyframes:\n";
@@ -137,11 +135,13 @@ AvisynthVideoProvider::AvisynthVideoProvider(agi::fs::path const& filename, std:
 					warning += "Unknown error.";
 					break;
 			}
-			goto file_exit;
+			return;
 		}
 
-		PAVISTREAM ppavi;
-		if (hr = AVIFileGetStream(pfile, &ppavi, streamtypeVIDEO, 0)) {
+		auto release_file = agi::make_scope_exit([&] { AVIFileRelease(pfile); });
+		PAVISTREAM ppavi = nullptr;
+		hr = AVIFileGetStream(pfile, &ppavi, streamtypeVIDEO, 0);
+		if (hr) {
 			warning = "Unable to open AVI video stream for reading keyframes:\n";
 			switch (hr) {
 				case AVIERR_NODATA:
@@ -154,32 +154,29 @@ AvisynthVideoProvider::AvisynthVideoProvider(agi::fs::path const& filename, std:
 					warning += "Unknown error.";
 					break;
 			}
-			goto file_release;
+			return;
 		}
 
+		auto release_stream = agi::make_scope_exit([&] { AVIStreamRelease(ppavi); });
 		AVISTREAMINFO avis;
 		if (FAILED(AVIStreamInfo(ppavi,&avis,sizeof(avis)))) {
 			warning = "Unable to read keyframes from AVI file:\nCould not get stream information.";
-			goto stream_release;
+			return;
 		}
 
+		std::vector<int> frames;
 		for (size_t i = 0; i < avis.dwLength; i++) {
 			if (AVIStreamIsKeyFrame(ppavi, i))
-				keyframes.push_back(i);
+				frames.push_back(static_cast<int>(i));
 		}
 
 		// If every frame is a keyframe then just discard the keyframe data as it's useless
-		if (keyframes.size() == (size_t)avis.dwLength)
-			keyframes.clear();
-
-		// Clean up
-stream_release:
-		AVIStreamRelease(ppavi);
-file_release:
-		AVIFileRelease(pfile);
-file_exit:
-		AVIFileExit();
-	}
+		if (frames.size() != avis.dwLength)
+			keyframes = agi::keyframe::List(std::move(frames));
+	};
+	// Some VFW decoders cannot open the file while the AVI stream is held.
+	if (agi::fs::HasExtension(filename, "avi"))
+		read_avi_keyframes();
 #endif
 
 	try {

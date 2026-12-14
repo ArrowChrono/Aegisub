@@ -42,7 +42,7 @@ ProjectSessionSnapshot QueryProjectSessionImpl(CoreSession const& core) {
 		snapshot.timecodes_file_loaded = !snapshot.timecodes_path.empty();
 		snapshot.timecodes_loaded = core.project->Timecodes().IsLoaded();
 		snapshot.keyframes_file_loaded = !snapshot.keyframes_path.empty();
-		snapshot.keyframe_count = core.project->Keyframes().size();
+		snapshot.keyframe_count = core.project->Keyframes().Frames().size();
 		snapshot.keyframes_loaded = snapshot.keyframe_count != 0;
 	}
 

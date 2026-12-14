@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <optional>
 #include <set>
+#include <span>
 #include <vector>
 
 #include <libaegisub/ass/time.h>
@@ -23,7 +24,7 @@ bool IsAdjoinableSelection(std::vector<AssDialogue *> const& sorted_selection, s
 bool AdjoinSelection(AssFile& file, std::vector<AssDialogue *> selection, bool set_start);
 bool ShiftSelectionToStartFrame(std::set<AssDialogue *> const& selection, AssDialogue const* active_line, int target_frame, agi::vfr::Framerate const& fps);
 bool SnapSelectionToVideoRange(std::set<AssDialogue *> const& selection, int start, int end, bool set_start);
-std::optional<SceneSnapFrameRange> ComputeSceneSnapFrameRange(std::vector<int> const& keyframes, int current_frame, int frame_count);
+std::optional<SceneSnapFrameRange> ComputeSceneSnapFrameRange(std::span<int const> keyframes, int current_frame, int frame_count);
 bool ApplyTimeRangeToSelection(std::set<AssDialogue *> const& selection, int start_ms, int end_ms);
 
 }

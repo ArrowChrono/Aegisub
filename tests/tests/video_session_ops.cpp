@@ -7,6 +7,7 @@
 #include "../../src/video_frame.h"
 #include "../../src/video_session_ops.h"
 
+#include <algorithm>
 #include <libaegisub/fs.h>
 #include <libaegisub/make_unique.h>
 
@@ -26,7 +27,7 @@ class FakeVideoProvider final : public VideoProvider {
 public:
 	double dar = 1.0;
 	agi::vfr::Framerate fps = agi::vfr::Framerate(24.0);
-	std::vector<int> keyframes = {};
+	agi::keyframe::List keyframes;
 	std::string warning;
 	bool has_audio = false;
 
@@ -37,7 +38,7 @@ public:
 	int GetHeight() const override { return 480; }
 	double GetDAR() const override { return dar; }
 	agi::vfr::Framerate GetFPS() const override { return fps; }
-	std::vector<int> GetKeyFrames() const override { return keyframes; }
+	[[nodiscard]] agi::keyframe::List GetKeyFrames() const override { return keyframes; }
 	std::string GetColorSpace() const override { return "BT.709"; }
 	std::string GetDecoderName() const override { return "FakeVideoProvider"; }
 	std::string GetWarning() const override { return warning; }
@@ -57,7 +58,7 @@ TEST(video_session_ops, build_opened_video_summary_collects_provider_metadata) {
 	auto provider = agi::make_unique<FakeVideoProvider>();
 	provider->dar = 1.85;
 	provider->fps = agi::vfr::Framerate(24000, 1001);
-	provider->keyframes = {5, 10, 20};
+	provider->keyframes = agi::keyframe::List({5, 10, 20});
 	provider->warning = "seek warning";
 	provider->has_audio = true;
 
@@ -77,7 +78,7 @@ TEST(video_session_ops, build_opened_video_summary_collects_provider_metadata) {
 	ASSERT_TRUE(summary.display_aspect_ratio_override.has_value());
 	EXPECT_DOUBLE_EQ(1.85, *summary.display_aspect_ratio_override);
 	EXPECT_DOUBLE_EQ(24000.0 / 1001.0, summary.timecodes.FPS());
-	EXPECT_EQ((std::vector<int>{5, 10, 20}), summary.keyframes);
+	EXPECT_TRUE(std::ranges::equal(std::vector{5, 10, 20}, summary.keyframes.Frames()));
 	EXPECT_EQ("seek warning", summary.warning);
 	EXPECT_TRUE(summary.has_audio);
 	EXPECT_TRUE(summary.has_subtitles);
@@ -88,7 +89,7 @@ TEST(video_session_ops, build_opened_video_summary_from_metadata_is_async_free) 
 	aegisub::video_session_ops::OpenedVideoMetadata metadata;
 	metadata.display_aspect_ratio_override = 2.35;
 	metadata.timecodes = agi::vfr::Framerate(25.0);
-	metadata.keyframes = {1, 25};
+	metadata.keyframes = agi::keyframe::List({1, 25});
 	metadata.warning = "metadata warning";
 	metadata.has_audio = true;
 
@@ -104,7 +105,8 @@ TEST(video_session_ops, build_opened_video_summary_from_metadata_is_async_free) 
 	ASSERT_TRUE(summary.display_aspect_ratio_override.has_value());
 	EXPECT_DOUBLE_EQ(2.35, *summary.display_aspect_ratio_override);
 	EXPECT_DOUBLE_EQ(25.0, summary.timecodes.FPS());
-	EXPECT_EQ((std::vector<int>{1, 25}), summary.keyframes);
+	metadata.keyframes = {};
+	EXPECT_TRUE(std::ranges::equal(std::vector{1, 25}, summary.keyframes.Frames()));
 	EXPECT_EQ("metadata warning", summary.warning);
 	EXPECT_TRUE(summary.has_audio);
 	EXPECT_FALSE(summary.has_subtitles);
@@ -129,6 +131,7 @@ TEST(video_session_ops, build_opened_video_summary_skips_subtitle_probe_for_non_
 		});
 
 	EXPECT_FALSE(summary.display_aspect_ratio_override.has_value());
+	EXPECT_TRUE(summary.keyframes.Frames().empty());
 	EXPECT_FALSE(summary.has_subtitles);
 	EXPECT_EQ(0, subtitle_probe_count);
 }

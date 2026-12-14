@@ -19,8 +19,10 @@
 #include <libaegisub/fs.h>
 #include <libaegisub/keyframe.h>
 
+#include <algorithm>
 #include <fstream>
-#include <iterator>
+#include <limits>
+#include <stdexcept>
 
 #include <main.h>
 #include <util.h>
@@ -29,26 +31,36 @@ using namespace agi::keyframe;
 using namespace util;
 
 TEST(lagi_keyframe, save) {
-	std::vector<int> kf = { 0, 5, 70, 180, 300 };
-
-	ASSERT_NO_THROW(Save("data/keyframe/out.txt", kf));
-
-	std::vector<int> res;
-	ASSERT_NO_THROW(res = Load("data/keyframe/out.txt"));
-
-	EXPECT_TRUE(kf == res);
+	char const *const path = "data/keyframe/out.txt";
+	List const kf({0, 5, 70, 180, 300, std::numeric_limits<int>::max()});
+	Save(path, kf);
+	auto const result = Load(path);
+	EXPECT_TRUE(std::ranges::equal(kf.Frames(), result.Frames()));
+	Save(path, {});
+	auto const empty = Load(path);
+	EXPECT_TRUE(empty.Frames().empty());
 }
 
 TEST(lagi_keyframe, validates_frame_order_and_coalesces_duplicates) {
-	auto const path = "data/keyframe/out.txt";
-	Save(path, {0, 20, 20, 40});
-	EXPECT_EQ((std::vector<int>{0, 20, 40}), Load(path));
-	Save(path, {-1, 20});
-	EXPECT_THROW(Load(path), Error);
-	Save(path, {0, 40, 20});
-	EXPECT_THROW(Load(path), Error);
-	std::ofstream(path) << "# keyframe format v1\nfps 25\n0\n2147483648\n40\n";
-	EXPECT_THROW(Load(path), Error);
+	char const *const path = "data/keyframe/out.txt";
+	std::ofstream(path) << "# keyframe format v1\nfps 0\n0\n20\n20\n40\n";
+	auto const merged = Load(path);
+	EXPECT_TRUE(std::ranges::equal(merged.Frames(), std::vector{0, 20, 40}));
+	for (char const *body : {"fps 25\n-1\n20", "fps 25\n0\n40\n20", "fps 25\n0\n2147483648\n40", "rate 25\n0", "fps"}) {
+		std::ofstream(path) << "# keyframe format v1\n"
+							<< body << '\n';
+		EXPECT_THROW(Load(path), Error) << body;
+	}
+}
+
+TEST(lagi_keyframe, rejects_invalid_generated_frames_before_replacing_file) {
+	char const *const path = "data/keyframe/out.txt";
+	Save(path, List({7, 11}));
+	EXPECT_THROW(Save(path, List({-1, 0})), std::invalid_argument);
+	EXPECT_THROW(Save(path, List({2, 1})), std::invalid_argument);
+	EXPECT_THROW(Save(path, List({0, 2, 2})), std::invalid_argument);
+	auto const retained = Load(path);
+	EXPECT_TRUE(std::ranges::equal(retained.Frames(), std::vector{7, 11}));
 }
 
 TEST(lagi_keyframe, bad_files) {
@@ -126,28 +138,28 @@ TEST(lagi_keyframe, xvid) {
 		34082, 34102, 34112, 34122, 34142, 34158, 34170, 34187, 34211
 	};
 
-	std::vector<int> res;
+	List res;
 	ASSERT_NO_THROW(res = Load("data/keyframe/xvid.txt"));
 
-	EXPECT_TRUE(expected == res);
+	EXPECT_TRUE(std::ranges::equal(expected, res.Frames()));
 }
 
 TEST(lagi_keyframe, x264) {
 	std::vector<int> expected(41);
 	for (size_t i = 0; i < 41; ++i) expected[i] = i * 250;
 
-	std::vector<int> res;
+	List res;
 	ASSERT_NO_THROW(res = Load("data/keyframe/x264.log"));
 
-	EXPECT_TRUE(expected == res);
+	EXPECT_TRUE(std::ranges::equal(expected, res.Frames()));
 }
 
 TEST(lagi_keyframe, aegi) {
 	std::vector<int> expected(135);
 	for (size_t i = 0; i < 135; ++i) expected[i] = i * 250;
 
-	std::vector<int> res;
+	List res;
 	ASSERT_NO_THROW(res = Load("data/keyframe/aegi.txt"));
 
-	EXPECT_TRUE(expected == res);
+	EXPECT_TRUE(std::ranges::equal(expected, res.Frames()));
 }

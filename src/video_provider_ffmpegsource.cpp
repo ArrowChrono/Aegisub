@@ -110,7 +110,7 @@ class FFmpegSourceVideoProvider final : public VideoProvider, FFmpegSourceProvid
 	int Flip = 0;                   ///< Flip metadata from FFMS2 when runtime/header support it
 	SourceFrameOutputMode OutputMode = SourceFrameOutputMode::Bgra8;
 	bool NativeOutputSupported = false;
-	std::vector<int> KeyFramesList; ///< list of keyframes
+	agi::keyframe::List KeyFramesList;
 	agi::vfr::Framerate Timecodes;  ///< vfr object
 	std::string ColorSpace;         ///< Colorspace name
 	std::string RealColorSpace;     ///< Colorspace name
@@ -157,7 +157,7 @@ public:
 	std::string GetNativeFormatDescription() const override;
 	std::vector<SourceFrameOutputMode> GetAvailableSourceModes() const override;
 	bool SetOutputMode(SourceFrameOutputMode mode) override { return ConfigureOutputMode(mode); }
-	std::vector<int> GetKeyFrames() const override { return KeyFramesList; };
+	[[nodiscard]] agi::keyframe::List GetKeyFrames() const override { return KeyFramesList; }
 	std::string GetDecoderName() const override    { return "FFmpegSource"; }
 	bool WantsCaching() const override             { return true; }
 	bool HasAudio() const override                 { return has_audio; }
@@ -399,6 +399,7 @@ void FFmpegSourceVideoProvider::LoadVideo(agi::fs::path const& filename, std::st
 		throw VideoOpenError("failed to get track time base");
 
 	// build list of keyframes and timecodes
+	std::vector<int> keyframes;
 	std::vector<int> TimecodesVector;
 	for (int CurFrameNum = 0; CurFrameNum < VideoInfo->NumFrames; CurFrameNum++) {
 		const FFMS_FrameInfo *CurFrameData = ffms::GetFrameInfo(FrameData, CurFrameNum);
@@ -407,12 +408,13 @@ void FFmpegSourceVideoProvider::LoadVideo(agi::fs::path const& filename, std::st
 
 		// keyframe?
 		if (CurFrameData->KeyFrame)
-			KeyFramesList.push_back(CurFrameNum);
+			keyframes.push_back(CurFrameNum);
 
 		// calculate timestamp and add to timecodes vector
 		int Timestamp = (int)((CurFrameData->PTS * TimeBase->Num) / TimeBase->Den);
 		TimecodesVector.push_back(Timestamp);
 	}
+	KeyFramesList = agi::keyframe::List(std::move(keyframes));
 	if (TimecodesVector.size() < 2)
 		Timecodes = 25.0;
 	else

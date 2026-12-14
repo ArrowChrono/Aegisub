@@ -222,7 +222,7 @@ DialogTimingProcessor::DialogTimingProcessor(agi::Context *c)
 	KeyframesFlexSizer->Add(keysEnable, 0, wxRIGHT | wxEXPAND, 10);
 
 	// Keyframes are only available if timecodes are loaded
-	bool keysAvailable = !core.project->Keyframes().empty() && core.project->Timecodes().IsLoaded();
+	bool keysAvailable = !core.project->Keyframes().Frames().empty() && core.project->Timecodes().IsLoaded();
 	if (!keysAvailable) {
 		keysEnable->SetValue(false);
 		keysEnable->Enable(false);
@@ -394,7 +394,8 @@ bool DialogTimingProcessor::Process(aegisub::TimingProcessorPreferences const& p
 	std::vector<int> keyframes;
 	auto core = c->GetCore();
 	if (parameters.keyframes_enabled) {
-		keyframes = core.project->Keyframes();
+		auto const frames = core.project->Keyframes().Frames();
+		keyframes.assign(frames.begin(), frames.end());
 		if (auto provider = core.project->VideoProvider()) {
 			int const last = provider->GetFrameCount() - 1;
 			keyframes.erase(std::ranges::lower_bound(keyframes, last), keyframes.end());
