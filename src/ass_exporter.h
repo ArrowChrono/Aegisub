@@ -34,8 +34,8 @@
 
 #include <libaegisub/fs_fwd.h>
 
-#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 class AssExportFilter;
@@ -44,40 +44,21 @@ class wxSizer;
 class wxWindow;
 
 class AssExporter {
-	/// Sizers for configuration panels
-	std::map<std::string, wxSizer*> Sizers;
-
-	/// Filters which will be applied to the subtitles
-	std::vector<AssExportFilter*> filters;
-
-	/// Input context
 	agi::Context *c;
 
+	/// Unavailable filters retain their slots among the selected names.
+	std::vector<std::pair<size_t, std::string>> unavailable;
+	std::string SelectedNames() const;
+
 public:
-	AssExporter(agi::Context *c);
+	struct Entry {
+		AssExportFilter *filter;
+		bool checked = false;
+		wxSizer *settings = nullptr;
+	};
+	std::vector<Entry> entries;
 
-	/// Get the names of all registered export filters
-	std::vector<std::string> GetAllFilterNames() const;
-
-	/// Add the named filter to the list of filters to be run
-	/// @throws std::string if filter is not found
-	void AddFilter(std::string const& name);
-
-	/// Apply selected export filters and save with the given charset
-	/// @param file Target filename
-	/// @param charset Target charset
-	/// @param parent_window Parent window the filters should use when opening dialogs
-	void Export(agi::fs::path const& file, std::string const& charset, wxWindow *parent_window= nullptr);
-
-	/// Add configuration panels for all registered filters to the target sizer
-	/// @param parent Parent window for controls
-	/// @param target_sizer Sizer to add configuration panels to
+	explicit AssExporter(agi::Context *c);
 	void DrawSettings(wxWindow *parent, wxSizer *target_sizer);
-
-	/// Get the sizer created by DrawSettings for a specific filter
-	wxSizer *GetSettingsSizer(std::string const& name);
-
-	/// Get the description of the named export filter
-	/// @throws std::string if filter is not found
-	std::string const& GetDescription(std::string const& name) const;
+	void Export(agi::fs::path const& file, std::string const& charset, wxWindow *parent_window);
 };

@@ -42,14 +42,55 @@
 #include "project.h"
 #include "subtitle_format.h"
 
-#include <memory>
+#include <libaegisub/split.h>
+
+#include <algorithm>
 #include <utility>
 #include <wx/sizer.h>
 
-AssExporter::AssExporter(agi::Context *c) : c(c) { }
+AssExporter::AssExporter(agi::Context *c) : c(c) {
+	for (auto& filter : *AssExportFilterChain::GetFilterList())
+		entries.push_back({.filter = &filter});
+
+	// Keep the first occurrence of each installed filter. The unselected
+	// suffix stays in registry priority order.
+	auto next = entries.begin();
+	for (auto token : agi::Split(c->GetCore().ass->Properties.export_filters, '|')) {
+		if (token.empty()) continue;
+		auto it = std::ranges::find_if(entries, [&](Entry const& entry) { return entry.filter->GetName() == token; });
+		if (it == entries.end())
+			unavailable.emplace_back(next - entries.begin(), agi::str(token));
+		else if (!it->checked) {
+			it->checked = true;
+			std::rotate(next, it, it + 1);
+			++next;
+		}
+	}
+}
+
+std::string AssExporter::SelectedNames() const {
+	std::string names;
+	auto append = [&](std::string const& name) {
+		if (!names.empty()) names += '|';
+		names += name;
+	};
+	auto missing = unavailable.begin();
+	size_t selected = 0;
+	for (auto const& entry : entries) {
+		if (!entry.checked) continue;
+		while (missing != unavailable.end() && missing->first == selected)
+			append((missing++)->second);
+		append(entry.filter->GetName());
+		++selected;
+	}
+	for (; missing != unavailable.end(); ++missing)
+		append(missing->second);
+	return names;
+}
 
 void AssExporter::DrawSettings(wxWindow *parent, wxSizer *target_sizer) {
-	for (auto& filter : *AssExportFilterChain::GetFilterList()) {
+	for (auto& entry : entries) {
+		auto& filter = *entry.filter;
 		// Make sure to construct static box sizer first, so it won't overlap
 		// the controls on wxMac.
 		auto box = new wxStaticBoxSizer(wxVERTICAL, parent, to_wx(filter.GetName()));
@@ -58,7 +99,7 @@ void AssExporter::DrawSettings(wxWindow *parent, wxSizer *target_sizer) {
 			box->Add(window, 0, wxEXPAND, 0);
 			target_sizer->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 5);
 			target_sizer->Show(box, false);
-			Sizers[filter.GetName()] = box;
+			entry.settings = box;
 		}
 		else {
 			delete box;
@@ -66,30 +107,18 @@ void AssExporter::DrawSettings(wxWindow *parent, wxSizer *target_sizer) {
 	}
 }
 
-void AssExporter::AddFilter(std::string const& name) {
-	auto filter = AssExportFilterChain::GetFilter(name);
-	if (!filter) throw agi::InternalError("Filter not found: " + name);
-
-	filters.push_back(filter);
-}
-
-std::vector<std::string> AssExporter::GetAllFilterNames() const {
-	std::vector<std::string> names;
-	for (auto& filter : *AssExportFilterChain::GetFilterList())
-		names.emplace_back(filter.GetName());
-	return names;
-}
-
 void AssExporter::Export(agi::fs::path const& filename, std::string const& charset, wxWindow *export_dialog) {
-	auto selected = std::exchange(filters, {});
-	for (auto *filter : selected)
-		filter->LoadSettings(c);
+	auto names = SelectedNames();
+	for (auto const& entry : entries)
+		if (entry.checked) entry.filter->LoadSettings(c);
 
 	auto core = c->GetCore();
 	AssFile subs(*core.ass);
 	auto export_fps = core.project->Timecodes();
 
-	for (auto *filter : selected) {
+	for (auto const& entry : entries) {
+		if (!entry.checked) continue;
+		auto *filter = entry.filter;
 		filter->ProcessSubs(&subs, export_dialog);
 		filter->UpdateExportFramerate(export_fps);
 	}
@@ -97,16 +126,5 @@ void AssExporter::Export(agi::fs::path const& filename, std::string const& chars
 	const SubtitleFormat *writer = SubtitleFormat::GetWriter(filename);
 
 	writer->ExportFile(&subs, filename, export_fps, charset, c->GetSingleChoiceInteractionSink());
-}
-
-wxSizer *AssExporter::GetSettingsSizer(std::string const& name) {
-	auto pos = Sizers.find(name);
-	return pos == Sizers.end() ? nullptr : pos->second;
-}
-
-std::string const& AssExporter::GetDescription(std::string const& name) const {
-	auto filter = AssExportFilterChain::GetFilter(name);
-	if (filter)
-		return filter->GetDescription();
-	throw agi::InternalError("Filter not found: " + name);
+	core.ass->Properties.export_filters = std::move(names);
 }

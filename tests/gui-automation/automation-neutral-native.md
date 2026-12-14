@@ -30,7 +30,7 @@ do not rebuild or replace the executable while it is running.
 The checked-in fixture contains four complete ASS events: three dialogue
 events and a comment, with Unicode, commas, override tags, different layers,
 times, actors, margins, and effects. The Lua script registers seven real
-macros and an export filter through the application runtime. Expected accepted
+macros and two export filters through the application runtime. Expected accepted
 and exported event files are explicit fixtures, independent of the driver.
 
 | Case | Required evidence |
@@ -41,7 +41,7 @@ and exported event files are explicit fixtures, independent of the driver.
 | `ProgressCancelRollsBack` | Lua stages the same changes and reports title, task, and progress while polling a bounded cancellation loop. The driver waits for the actual task text and clicks its Cancel button once. The complete event, selection, dirty-state, and undo comparisons repeat. |
 | `RuntimeFailureRollsBack` | Lua stages changes and raises a distinct error. The actual progress log must contain that error before the driver closes it. The complete rollback comparisons repeat. |
 | `UndoAndSave` | Exactly one ordinary Undo consumes the accepted macro entry. Save restores every original event field; validation/help/toggle revert. Another real Lua invocation inspects the restored data and presents its success acknowledgement. |
-| `ExportConfigurationAndExecution` | The real Export dialog edits the fixture filter's delimiter-rich UTF-8 prefix, integer, and boolean. First export matches all expected event fields and preserves the comment. Saving the live document proves copy isolation and unchanged undo history. Reopening Export reconstructs the dialog from serialized accepted settings; the controls and a second identical export prove readback. Final save remains identical to the original live events, then the host exits normally with code zero. |
+| `ExportConfigurationAndExecution` | The real Export dialog edits the fixture filter's delimiter-rich UTF-8 prefix, integer, and boolean. The saved order overrides registration priority and skips an unavailable filter. The first export matches all expected event fields and preserves the comment. Saving the live document proves copy isolation and unchanged undo history. Reopening Export reconstructs the dialog from serialized accepted settings; the controls and a second identical export prove readback. Final save remains identical to the original live events, then the host exits normally with code zero. |
 
 `result.json` has these seven stable names, explicit case outcomes, and the
 individual checks. A zero driver exit requires every expected case to contain

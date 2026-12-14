@@ -148,3 +148,15 @@ aegisub.register_filter("Native Neutral Export", "Native export configuration an
             {class = "checkbox", name = "enabled", label = "Apply native export", value = false, x = 1, y = 2}
         }
     end)
+
+-- Higher priority deliberately conflicts with the saved execution order.
+aegisub.register_filter("Native Finalize", "Verify project filter order", 2100,
+    function(subs)
+        for _, index in ipairs(events(subs)) do
+            local line = subs[index]
+            if not line.comment then
+                line.text = "final:" .. line.text
+                subs[index] = line
+            end
+        end
+    end)

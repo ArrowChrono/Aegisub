@@ -28,6 +28,7 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include "ass_exporter.h"
+#include "ass_export_filter.h"
 #include "ass_file.h"
 #include "compat.h"
 #include "include/aegisub/context.h"
@@ -39,9 +40,8 @@
 #include "utils.h"
 
 #include <libaegisub/charset_conv.h>
-#include <libaegisub/split.h>
 
-#include <algorithm>
+#include <utility>
 #include <filesystem>
 #include <wx/button.h>
 #include <wx/dialog.h>
@@ -80,23 +80,24 @@ class DialogExport {
 
 public:
 	DialogExport(agi::Context *c);
-	~DialogExport();
+	void Move(int direction);
 	void ShowModal() { d.ShowModal(); }
 };
 
-// Swap the items at idx and idx + 1
-void swap(wxCheckListBox *list, int idx, int sel_dir) {
-	if (idx < 0 || idx + 1 == (int)list->GetCount()) return;
+void DialogExport::Move(int direction) {
+	int const from = filter_list->GetSelection();
+	int const to = from + direction;
+	if (from == wxNOT_FOUND || to < 0 || std::cmp_greater_equal(to, exporter.entries.size())) return;
 
-	list->Freeze();
-	wxString tempname = list->GetString(idx);
-	bool tempval = list->IsChecked(idx);
-	list->SetString(idx, list->GetString(idx + 1));
-	list->Check(idx, list->IsChecked(idx + 1));
-	list->SetString(idx + 1, tempname);
-	list->Check(idx + 1, tempval);
-	list->SetSelection(idx + sel_dir);
-	list->Thaw();
+	std::swap(exporter.entries[from], exporter.entries[to]);
+	filter_list->Freeze();
+	for (int index : {from, to}) {
+		auto const& entry = exporter.entries[index];
+		filter_list->SetString(index, to_wx(entry.filter->GetName()));
+		filter_list->Check(index, entry.checked);
+	}
+	filter_list->SetSelection(to);
+	filter_list->Thaw();
 }
 
 DialogExport::DialogExport(agi::Context *c)
@@ -109,26 +110,25 @@ DialogExport::DialogExport(agi::Context *c)
 	d.SetIcon(GETICON(export_menu_16));
 	d.SetExtraStyle(wxWS_EX_VALIDATE_RECURSIVELY);
 
-	std::vector<std::string> filters = exporter.GetAllFilterNames();
-	filter_list = new wxCheckListBox(&d, -1, wxDefaultPosition, d.FromDIP(wxSize(200, 100)), to_wx(filters));
-	filter_list->Bind(wxEVT_CHECKLISTBOX, [=](wxCommandEvent&) { RefreshOptions(); });
-	filter_list->Bind(wxEVT_LISTBOX, &DialogExport::OnChange, this);
-
-	// Get selected filters
-	std::string const& selected = core.ass->Properties.export_filters;
-	for (auto token : agi::Split(selected, '|')) {
-		auto it = find(begin(filters), end(filters), token);
-		if (it != end(filters))
-			filter_list->Check(distance(begin(filters), it));
+	filter_list = new wxCheckListBox(&d, -1, wxDefaultPosition, d.FromDIP(wxSize(200, 100)));
+	for (auto const& entry : exporter.entries) {
+		int index = filter_list->Append(to_wx(entry.filter->GetName()));
+		filter_list->Check(index, entry.checked);
 	}
+	filter_list->Bind(wxEVT_CHECKLISTBOX, [this](wxCommandEvent& event) {
+		int index = event.GetInt();
+		exporter.entries[index].checked = filter_list->IsChecked(index);
+		RefreshOptions();
+	});
+	filter_list->Bind(wxEVT_LISTBOX, &DialogExport::OnChange, this);
 
 	wxButton *btn_up = new wxButton(&d, -1, _("Move &Up"), wxDefaultPosition, d.FromDIP(wxSize(90, -1)));
 	wxButton *btn_down = new wxButton(&d, -1, _("Move &Down"), wxDefaultPosition, d.FromDIP(wxSize(90, -1)));
 	wxButton *btn_all = new wxButton(&d, -1, _("Select &All"), wxDefaultPosition, d.FromDIP(wxSize(80, -1)));
 	wxButton *btn_none = new wxButton(&d, -1, _("Select &None"), wxDefaultPosition, d.FromDIP(wxSize(80, -1)));
 
-	btn_up->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) { swap(filter_list, filter_list->GetSelection() - 1, 0); });
-	btn_down->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) { swap(filter_list, filter_list->GetSelection(), 1); });
+	btn_up->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) { Move(-1); });
+	btn_down->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) { Move(1); });
 	btn_all->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) { SetAll(true); });
 	btn_none->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) { SetAll(false); });
 
@@ -174,18 +174,6 @@ DialogExport::DialogExport(agi::Context *c)
 	d.CenterOnParent();
 }
 
-DialogExport::~DialogExport() {
-	auto core = c->GetCore();
-	core.ass->Properties.export_filters.clear();
-	for (size_t i = 0; i < filter_list->GetCount(); ++i) {
-		if (filter_list->IsChecked(i)) {
-			if (!core.ass->Properties.export_filters.empty())
-				core.ass->Properties.export_filters += "|";
-			core.ass->Properties.export_filters += from_wx(filter_list->GetString(i));
-		}
-	}
-}
-
 void DialogExport::OnProcess(wxCommandEvent &) {
 	if (!d.TransferDataFromWindow()) return;
 
@@ -197,11 +185,6 @@ void DialogExport::OnProcess(wxCommandEvent &) {
 		SubtitleFormat::GetWildcards(1)
 	});
 	if (filename.empty()) return;
-
-	for (size_t i = 0; i < filter_list->GetCount(); ++i) {
-		if (filter_list->IsChecked(i))
-			exporter.AddFilter(from_wx(filter_list->GetString(i)));
-	}
 
 	try {
 		wxBusyCursor busy;
@@ -227,24 +210,25 @@ void DialogExport::OnProcess(wxCommandEvent &) {
 }
 
 void DialogExport::OnChange(wxCommandEvent &) {
-	wxString sel = filter_list->GetStringSelection();
-	if (!sel.empty())
-		filter_description->SetValue(to_wx(exporter.GetDescription(from_wx(sel))));
+	int index = filter_list->GetSelection();
+	if (index != wxNOT_FOUND)
+		filter_description->SetValue(to_wx(exporter.entries[index].filter->GetDescription()));
 }
 
 void DialogExport::SetAll(bool new_value) {
 	filter_list->Freeze();
-	for (size_t i = 0; i < filter_list->GetCount(); ++i)
+	for (size_t i = 0; i < exporter.entries.size(); ++i) {
+		exporter.entries[i].checked = new_value;
 		filter_list->Check(i, new_value);
+	}
 	filter_list->Thaw();
-
 	RefreshOptions();
 }
 
 void DialogExport::RefreshOptions() {
-	for (size_t i = 0; i < filter_list->GetCount(); ++i) {
-		if (wxSizer *sizer = exporter.GetSettingsSizer(from_wx(filter_list->GetString(i))))
-			opt_sizer->Show(sizer, filter_list->IsChecked(i), true);
+	for (auto const& entry : exporter.entries) {
+		if (entry.settings)
+			opt_sizer->Show(entry.settings, entry.checked, true);
 	}
 	d.Layout();
 	d.GetSizer()->Fit(&d);

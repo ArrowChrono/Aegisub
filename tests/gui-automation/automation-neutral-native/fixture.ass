@@ -6,7 +6,7 @@ PlayResY: 480
 
 [Aegisub Project Garbage]
 Automation Scripts: ~runtime.lua
-Export Filters: Native Neutral Export
+Export Filters: Native Neutral Export|Unavailable|Native Finalize
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
