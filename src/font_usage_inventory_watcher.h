@@ -9,14 +9,16 @@
 #include <string>
 #include <vector>
 
-class MainThreadTimer;
+class UiTimerHost;
 
 class FontUsageInventoryWatcher final : private FileSystemWatcherListener {
 	std::vector<agi::fs::path> sources;
 	std::vector<agi::fs::path> discovered_directories;
 	std::map<std::string, std::unique_ptr<FileSystemWatcherBackend>> subscriptions;
-	std::unique_ptr<MainThreadTimer> debounce;
-	std::unique_ptr<MainThreadTimer> deadline;
+	using BackendFactory = std::function<std::unique_ptr<FileSystemWatcherBackend>()>;
+	BackendFactory create_backend;
+	std::unique_ptr<UiTimer> debounce;
+	std::unique_ptr<UiTimer> deadline;
 	std::function<void()> changed;
 	std::function<void(std::string const&)> error;
 	bool recursive = false;
@@ -34,6 +36,8 @@ class FontUsageInventoryWatcher final : private FileSystemWatcherListener {
 
 	public:
 	FontUsageInventoryWatcher(std::function<void()> changed, std::function<void(std::string const&)> error);
+	FontUsageInventoryWatcher(std::function<void()> changed, std::function<void(std::string const&)> error,
+							  UiTimerHost& timers, BackendFactory create_backend);
 	~FontUsageInventoryWatcher();
 	void SetSources(std::vector<agi::fs::path> const& inputs, bool recursive);
 	bool UpdateDirectories(std::vector<agi::fs::path> const& directories);

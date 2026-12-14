@@ -230,6 +230,7 @@ if(GTEST_FOUND)
         src/utils.cpp
         src/translation_service.cpp
         src/ui_services.cpp
+        src/font_usage_inventory_watcher.cpp
         src/watched_file_core.cpp
         src/watched_file_wx.cpp
         src/project_session_ops.cpp

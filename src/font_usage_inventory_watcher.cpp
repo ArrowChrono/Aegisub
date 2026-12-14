@@ -1,6 +1,6 @@
 #include "font_usage_inventory_watcher.h"
 
-#include "main_thread_timer.h"
+#include "threaded_ui_timer.h"
 
 #include <libaegisub/fs.h>
 
@@ -40,7 +40,15 @@ bool SameOrBelow(agi::fs::path const& path, agi::fs::path const& root) {
 
 FontUsageInventoryWatcher::FontUsageInventoryWatcher(std::function<void()> changed,
 													 std::function<void(std::string const&)> error)
-	: debounce(std::make_unique<MainThreadTimer>([this] { Flush(); })), deadline(std::make_unique<MainThreadTimer>([this] { Flush(); })), changed(std::move(changed)), error(std::move(error)) {
+	: FontUsageInventoryWatcher(std::move(changed), std::move(error), *CreateThreadedUiTimerHost(), CreateWxFileSystemWatcherBackend) {
+}
+
+FontUsageInventoryWatcher::FontUsageInventoryWatcher(std::function<void()> changed, std::function<void(std::string const&)> error,
+													 UiTimerHost& timers, BackendFactory create_backend)
+	: create_backend(std::move(create_backend)),
+	  debounce(timers.CreateTimer([this] { Flush(); })),
+	  deadline(timers.CreateTimer([this] { Flush(); })),
+	  changed(std::move(changed)), error(std::move(error)) {
 }
 
 FontUsageInventoryWatcher::~FontUsageInventoryWatcher() { Stop(); }
@@ -85,7 +93,7 @@ bool FontUsageInventoryWatcher::Reconcile() {
 	available = true;
 	for (auto const& [key, path] : desired) {
 		if (subscriptions.contains(key)) continue;
-		auto backend = CreateWxFileSystemWatcherBackend();
+		auto backend = create_backend();
 		if (backend && backend->WatchDirectory(path, this)) {
 			subscriptions.emplace(key, std::move(backend));
 			modified = true;
@@ -123,7 +131,9 @@ bool FontUsageInventoryWatcher::AffectsSources(agi::fs::path const& path) const 
 
 void FontUsageInventoryWatcher::OnFileSystemWatchEvent(FileSystemWatchEvent const& event) {
 	if (!AffectsSources(event.path) && !AffectsSources(event.new_path)) return;
-	if (event.kind != FileSystemWatchEventKind::Modified) {
+	// Overflow loses notifications, but the directory binding remains live.
+	if (event.kind == FileSystemWatchEventKind::Created || event.kind == FileSystemWatchEventKind::Deleted ||
+		event.kind == FileSystemWatchEventKind::Renamed) {
 		if (!event.path.empty() && subscriptions.contains(Key(event.path))) rebind.insert(Key(event.path));
 		if (!event.new_path.empty() && subscriptions.contains(Key(event.new_path))) rebind.insert(Key(event.new_path));
 	}
