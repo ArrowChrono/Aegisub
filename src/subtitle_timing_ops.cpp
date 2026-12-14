@@ -1,6 +1,7 @@
 #include "subtitle_timing_ops.h"
 
 #include "ass_dialogue.h"
+#include "ass_file.h"
 #include "shift_times_plan.h"
 
 #include <algorithm>
@@ -18,32 +19,27 @@ bool IsAdjoinableSelection(std::vector<AssDialogue *> const& sorted_selection, s
 	return true;
 }
 
-bool AdjoinSelection(std::vector<AssDialogue *> const& ordered_events, std::set<AssDialogue *> const& selection, bool set_start) {
-	if (selection.empty()) return false;
-
-	AssDialogue *prev = nullptr;
-	size_t seen = 0;
-	bool prev_sel = false;
-	for (auto *diag : ordered_events) {
-		bool cur_sel = !!selection.count(diag);
-		if (prev) {
-			// One row selections act as if the previous or next line was selected.
-			if (set_start && cur_sel && (selection.size() == 1 || prev_sel))
-				diag->Start = prev->End;
-			else if (!set_start && prev_sel && (cur_sel || selection.size() == 1))
-				prev->End = diag->Start;
+bool AdjoinSelection(AssFile& file, std::vector<AssDialogue *> selection, bool set_start) {
+	if (!IsAdjoinableSelection(selection, file.Events.size())) return false;
+	if (selection.size() == 1) {
+		auto it = file.iterator_to(*selection.front());
+		if (it == file.Events.end()) return false;
+		if (set_start) {
+			if (it == file.Events.begin()) return false;
+			selection.insert(selection.begin(), &*--it);
 		}
-
-		if (seen == selection.size())
-			break;
-
-		if (cur_sel)
-			++seen;
-
-		prev = diag;
-		prev_sel = cur_sel;
+		else {
+			if (++it == file.Events.end()) return false;
+			selection.push_back(&*it);
+		}
 	}
 
+	for (size_t i = 1; i < selection.size(); ++i) {
+		if (set_start)
+			selection[i]->Start = selection[i - 1]->End;
+		else
+			selection[i - 1]->End = selection[i]->Start;
+	}
 	return true;
 }
 

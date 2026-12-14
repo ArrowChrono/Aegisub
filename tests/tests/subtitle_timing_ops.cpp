@@ -5,22 +5,19 @@
 #include "../../src/selection_controller.h"
 #include "../../src/subtitle_timing_ops.h"
 
-#include <memory>
 #include <stdexcept>
 
 namespace {
 
 struct dialogue_list_fixture {
-	std::vector<std::unique_ptr<AssDialogue>> storage;
-	std::vector<AssDialogue *> ordered_events;
+	AssFile file;
 
 	AssDialogue *AddLine(int row, int start, int end) {
-		storage.push_back(std::make_unique<AssDialogue>());
-		auto *line = storage.back().get();
+		auto *line = new AssDialogue;
+		file.Events.push_back(*line);
 		line->Row = row;
 		line->Start = start;
 		line->End = end;
-		ordered_events.push_back(line);
 		return line;
 	}
 };
@@ -54,9 +51,7 @@ TEST(subtitle_timing_ops, adjoin_selection_updates_single_line_end_from_next_lin
 	auto *second = fixture.AddLine(1, 1200, 2000);
 	auto *third = fixture.AddLine(2, 2500, 3000);
 
-	Selection selection = {second};
-
-	ASSERT_TRUE(aegisub::subtitle_timing_ops::AdjoinSelection(fixture.ordered_events, selection, false));
+	ASSERT_TRUE(aegisub::subtitle_timing_ops::AdjoinSelection(fixture.file, {second}, false));
 
 	EXPECT_EQ(2500, static_cast<int>(second->End));
 	EXPECT_EQ(1000, static_cast<int>(first->End));
@@ -69,9 +64,7 @@ TEST(subtitle_timing_ops, adjoin_selection_updates_internal_boundaries_for_multi
 	auto *second = fixture.AddLine(1, 1200, 2000);
 	auto *third = fixture.AddLine(2, 2300, 3000);
 
-	Selection selection = {second, third};
-
-	ASSERT_TRUE(aegisub::subtitle_timing_ops::AdjoinSelection(fixture.ordered_events, selection, false));
+	ASSERT_TRUE(aegisub::subtitle_timing_ops::AdjoinSelection(fixture.file, {second, third}, false));
 
 	EXPECT_EQ(2300, static_cast<int>(second->End));
 	EXPECT_EQ(3000, static_cast<int>(third->End));

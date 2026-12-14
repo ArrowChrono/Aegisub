@@ -75,11 +75,7 @@ struct validate_adjoinable : public Command {
 
 void adjoin_lines(agi::Context *c, bool set_start) {
 	auto core = c->GetCore();
-	std::vector<AssDialogue *> ordered_events;
-	ordered_events.reserve(core.ass->Events.size());
-	for (auto& diag : core.ass->Events)
-		ordered_events.push_back(&diag);
-	if (!aegisub::subtitle_timing_ops::AdjoinSelection(ordered_events, core.selectionController->GetSelectedSet(), set_start))
+	if (!aegisub::subtitle_timing_ops::AdjoinSelection(*core.ass, core.selectionController->GetSortedSelection(), set_start))
 		return;
 	core.ass->Commit(from_wx(_("adjoin")), AssFile::COMMIT_DIAG_TIME);
 }
