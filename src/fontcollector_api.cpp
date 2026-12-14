@@ -365,17 +365,12 @@ bool ToCoreMatcher(AegisubFontCollectorMatcher matcher, FontCollectorMatcher& ou
 	return false;
 }
 
-int DestinationError(FontCollectionDestinationResult result, char *error_buffer, size_t error_buffer_size) {
-	if (result.invalid_destination) {
-		WriteError(error_buffer, error_buffer_size, "destination path is an existing file");
-		return AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION;
-	}
-
-	switch (result.error) {
+int DestinationError(FontCollectionDestinationError result, char *error_buffer, size_t error_buffer_size) {
+	switch (result) {
 		case FontCollectionDestinationError::None:
 			return AEGISUB_FONTCOLLECTOR_OK;
-		case FontCollectionDestinationError::CouldNotCreateDestinationFolder:
-			WriteError(error_buffer, error_buffer_size, "could not create destination folder");
+		case FontCollectionDestinationError::InvalidFolder:
+			WriteError(error_buffer, error_buffer_size, "destination path is an existing file");
 			return AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION;
 		case FontCollectionDestinationError::InvalidArchivePath:
 			WriteError(error_buffer, error_buffer_size, "zip archive destination is not valid");
@@ -713,7 +708,7 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 				continue;
 			}
 
-			auto destination_result = PrepareFontCollectionDestination(mode, destination);
+			auto destination_result = ValidateFontCollectionDestination(mode, destination);
 			if (auto destination_error = DestinationError(destination_result, item.error_buffer, item.error_buffer_size)) {
 				ResetSummary(item.summary);
 				item.result = destination_error;
@@ -755,6 +750,10 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 		source.destination = loaded_ptr->destination;
 		source.details = (loaded_ptr->item->usage_callback || loaded_ptr->item->summary) ? &loaded_ptr->details : nullptr;
 		source.font_event_sink = [loaded_ptr](FontCollectorEvent const& event) {
+			if (event.type == FontCollectorEventType::CollectionFailedCreateDirectory) {
+				SetBatchItemResult(*loaded_ptr->item, AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION, "could not create destination folder");
+				return;
+			}
 			AccumulateSummary(loaded_ptr->summary, event);
 			EmitCEvent(event, loaded_ptr->item->event_callback, loaded_ptr->item->event_user_data);
 		};
@@ -769,7 +768,7 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 			{});
 
 		for (auto& loaded : loaded_items)
-			FinishBatchItem(loaded);
+			if (loaded.item->result == AEGISUB_FONTCOLLECTOR_OK) FinishBatchItem(loaded);
 	}
 	catch (agi::Exception const& e) {
 		for (auto& loaded : loaded_items)

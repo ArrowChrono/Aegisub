@@ -468,15 +468,14 @@ void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
                           bool use_english_filenames, DirectoryNames *folder_names = nullptr) {
 	if (mode == FontCollectionMode::CheckFontsOnly) return;
 	auto files = FontsToCopy(paths, details, use_english_filenames);
-	if (files.empty())
-		return;
-
 	bool const zipped = mode == FontCollectionMode::CopyToZip;
-	Emit(font_event_sink, zipped ? FontCollectorEventType::CollectionCopyingFontsToArchive
-	                             : FontCollectorEventType::CollectionCopyingFontsToFolder);
+	if (zipped && files.empty()) return;
+	if (!files.empty())
+		Emit(font_event_sink, zipped ? FontCollectorEventType::CollectionCopyingFontsToArchive
+		                             : FontCollectorEventType::CollectionCopyingFontsToFolder);
 	auto directory = zipped ? destination.parent_path() : destination;
 	try {
-		agi::fs::CreateDirectory(directory);
+		if (!directory.empty()) agi::fs::CreateDirectory(directory);
 	}
 	catch (agi::fs::FileSystemError const& e) {
 		FontCollectorEvent event;
@@ -487,6 +486,7 @@ void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
 		return;
 	}
 
+	if (files.empty()) return;
 	std::unique_ptr<FontCollectionArchiveWriter> archive;
 	if (zipped) {
 		if (archive_factory)
@@ -556,29 +556,12 @@ void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
 }
 }
 
-FontCollectionDestinationResult PrepareFontCollectionDestination(FontCollectionMode mode, agi::fs::path const& destination) {
-	FontCollectionDestinationResult result;
-
-	if (mode == FontCollectionMode::CheckFontsOnly)
-		return result;
-
-	if (mode == FontCollectionMode::CopyToZip) {
-		if (agi::fs::DirectoryExists(destination) || destination.filename().empty())
-			result.error = FontCollectionDestinationError::InvalidArchivePath;
-		return result;
-	}
-
-	if (agi::fs::FileExists(destination))
-		result.invalid_destination = true;
-
-	try {
-		agi::fs::CreateDirectory(destination);
-	}
-	catch (agi::Exception const&) {
-		result.error = FontCollectionDestinationError::CouldNotCreateDestinationFolder;
-	}
-
-	return result;
+FontCollectionDestinationError ValidateFontCollectionDestination(FontCollectionMode mode, agi::fs::path const& destination) {
+	using Error = FontCollectionDestinationError;
+	if (mode == FontCollectionMode::CheckFontsOnly) return Error::None;
+	if (mode == FontCollectionMode::CopyToZip)
+		return destination.filename().empty() || agi::fs::DirectoryExists(destination) ? Error::InvalidArchivePath : Error::None;
+	return destination.empty() || agi::fs::FileExists(destination) ? Error::InvalidFolder : Error::None;
 }
 
 FontCollectorSession::FontCollectorSession(FontCollectorEventSink font_event_sink,

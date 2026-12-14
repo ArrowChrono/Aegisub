@@ -27,17 +27,19 @@
 #include "libresrc/libresrc.h"
 #include "options.h"
 #include "stc_compat.h"
+#include "subs_controller.h"
 #include "ui_dispatch.h"
 #include "ui_services.h"
 #include "utils.h"
 #include "value_event.h"
 
 #include <libaegisub/dispatch.h>
-#include <exception>
 #include <libaegisub/format_path.h>
 #include <libaegisub/fs.h>
 #include <libaegisub/path.h>
 #include <libaegisub/make_unique.h>
+
+#include <exception>
 
 #include <unicode/uchar.h>
 #include <unicode/utf8.h>
@@ -87,6 +89,8 @@ class DialogFontsCollector final : public wxDialog {
 	void OnIdle(wxIdleEvent&);
 
 	void UpdateControls();
+	void UpdateScriptFolder();
+	void NormalizeDestination(bool switching_mode);
 
 public:
 	DialogFontsCollector(agi::Context *c);
@@ -281,8 +285,9 @@ DialogFontsCollector::DialogFontsCollector(agi::Context *c)
 	font_matcher = new wxRadioBox(this, -1, _("Font matcher"), wxDefaultPosition, wxDefaultSize, countof(matchers), matchers, 1);
 	font_matcher->SetSelection(static_cast<int>(matcher));
 
-	if (core.path->Decode("?script") == "?script")
-		collection_mode->Enable(2, false);
+	ui_activation.AddConnections(
+		core.subsController->AddFileOpenListener([this](agi::fs::path const&, bool) { UpdateScriptFolder(); }),
+		core.subsController->AddFileSaveListener([this] { UpdateScriptFolder(); }));
 
 	wxStaticBoxSizer *destination_box = new wxStaticBoxSizer(wxVERTICAL, this, _("Destination"));
 
@@ -327,8 +332,8 @@ DialogFontsCollector::DialogFontsCollector(agi::Context *c)
 	SetSizerAndFit(main_sizer);
 	CenterOnParent();
 
-	// Update the browse button and label
-	UpdateControls();
+	UpdateScriptFolder();
+	NormalizeDestination(true);
 
 	start_btn->Bind(wxEVT_BUTTON, &DialogFontsCollector::OnStart, this);
 	dest_browse_button->Bind(wxEVT_BUTTON, &DialogFontsCollector::OnBrowse, this);
@@ -351,20 +356,17 @@ void DialogFontsCollector::OnStart(wxCommandEvent &) {
 	collection_log->ClearAll();
 	collection_log->SetReadOnly(true);
 
+	NormalizeDestination(false);
 	auto const destination_text = from_wx(dest_ctrl->GetValue());
 	agi::fs::path dest;
 	if (mode != FontCollectionMode::CheckFontsOnly) {
-		dest = path.Decode(mode == FontCollectionMode::CopyToScriptFolder ? "?script/" : destination_text);
-
-		auto destination_result = PrepareFontCollectionDestination(mode, dest);
-		if (destination_result.invalid_destination)
-			wxMessageBox(_("Invalid destination."), _("Error"), wxOK | wxICON_ERROR | wxCENTER, this);
-
-		switch (destination_result.error) {
+		dest = path.Decode(mode == FontCollectionMode::CopyToScriptFolder ? "?script" : destination_text);
+		if (!dest.empty() && *dest.begin() == "?script") dest.clear();
+		switch (ValidateFontCollectionDestination(mode, dest)) {
 			case FontCollectionDestinationError::None:
 				break;
-			case FontCollectionDestinationError::CouldNotCreateDestinationFolder:
-				wxMessageBox(_("Could not create destination folder."), _("Error"), wxOK | wxICON_ERROR | wxCENTER, this);
+			case FontCollectionDestinationError::InvalidFolder:
+				wxMessageBox(_("Invalid destination."), _("Error"), wxOK | wxICON_ERROR | wxCENTER, this);
 				return;
 			case FontCollectionDestinationError::InvalidArchivePath:
 				wxMessageBox(_("Invalid path for .zip file."), _("Error"), wxOK | wxICON_ERROR | wxCENTER, this);
@@ -417,13 +419,34 @@ void DialogFontsCollector::OnBrowse(wxCommandEvent &) {
 void DialogFontsCollector::OnRadio(wxCommandEvent &evt) {
 	OPT_SET("Tool/Fonts Collector/Action")->SetInt(evt.GetInt());
 	mode = static_cast<FontCollectionMode>(evt.GetInt());
+	NormalizeDestination(true);
+	UpdateControls();
+}
+
+void DialogFontsCollector::NormalizeDestination(bool switching_mode) {
+	if (mode != FontCollectionMode::CopyToZip && !(switching_mode && mode == FontCollectionMode::CopyToFolder)) return;
+	auto text = from_wx(dest_ctrl->GetValue());
+	if (text.empty()) return;
+	auto dest = path.Decode(text);
+	bool archive = agi::fs::HasExtension(dest, "zip") && !agi::fs::DirectoryExists(dest);
+	if (archive == (mode == FontCollectionMode::CopyToZip)) return;
+	auto displayed = agi::fs::PathFromString(text);
+	dest_ctrl->SetValue(to_wx(agi::fs::PathToString(archive ? displayed.parent_path() : displayed / "fonts.zip")));
+}
+
+void DialogFontsCollector::UpdateScriptFolder() {
+	bool available = path.Decode("?script") != "?script";
+	if (!available && mode == FontCollectionMode::CopyToScriptFolder) {
+		mode = FontCollectionMode::CheckFontsOnly;
+		collection_mode->SetSelection(static_cast<int>(mode));
+	}
+	collection_mode->Enable(static_cast<unsigned>(FontCollectionMode::CopyToScriptFolder), available && start_btn->IsEnabled());
 	UpdateControls();
 }
 
 void DialogFontsCollector::UpdateControls() {
 	bool const idle = start_btn->IsEnabled();
 	english_filenames->Enable(idle && mode != FontCollectionMode::CheckFontsOnly);
-	wxString dst = dest_ctrl->GetValue();
 
 	if (mode == FontCollectionMode::CheckFontsOnly || mode == FontCollectionMode::CopyToScriptFolder) {
 		dest_ctrl->Enable(false);
@@ -436,23 +459,9 @@ void DialogFontsCollector::UpdateControls() {
 		dest_browse_button->Enable(idle);
 		dest_label->Enable(idle);
 
-		if (mode == FontCollectionMode::CopyToFolder) {
-			dest_label->SetLabel(_("Choose the folder where the fonts will be collected to. It will be created if it doesn't exist."));
-
-			// Remove filename from browse box
-			if (dst.Right(4) == wxS(".zip"))
-				dest_ctrl->SetValue(to_wx(agi::fs::PathToString(agi::fs::PathFromString(from_wx(dst)).parent_path())));
-		}
-		else {
-			dest_label->SetLabel(_("Enter the name of the destination zip file to collect the fonts to. If a folder is entered, a default name will be used."));
-
-			// Add filename to browse box
-			if (!dst.EndsWith(wxS(".zip"))) {
-				auto dest = agi::fs::PathFromString(from_wx(dst));
-				dest /= "fonts.zip";
-				dest_ctrl->SetValue(to_wx(agi::fs::PathToString(dest)));
-			}
-		}
+		dest_label->SetLabel(mode == FontCollectionMode::CopyToFolder
+			? _("Choose the folder where the fonts will be collected to. It will be created if it doesn't exist.")
+			: _("Enter the name of the destination zip file to collect the fonts to. If a folder is entered, a default name will be used."));
 	}
 
 #ifdef __APPLE__
@@ -486,10 +495,7 @@ void DialogFontsCollector::OnCollectionComplete(wxThreadEvent &event) {
 	close_btn->Enable();
 	collection_mode->Enable();
 	font_matcher->Enable();
-	if (path.Decode("?script") == "?script")
-		collection_mode->Enable(2, false);
-
-	UpdateControls();
+	UpdateScriptFolder();
 	if (auto failure = event.GetPayload<std::exception_ptr>())
 		std::rethrow_exception(failure);
 }

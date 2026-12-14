@@ -128,8 +128,11 @@ int main() {
 			          "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
 			          "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,API smoke\n";
 	}
-	auto const encoded_path_value = input_path.generic_u8string();
-	std::string encoded_path(encoded_path_value.begin(), encoded_path_value.end());
+	auto encode = [](std::filesystem::path const& path) {
+		auto bytes = path.generic_u8string();
+		return std::string(bytes.begin(), bytes.end());
+	};
+	auto encoded_path = encode(input_path);
 
 	session_options = {};
 	session_options.struct_size = sizeof(session_options);
@@ -173,6 +176,25 @@ int main() {
 	if (result != AEGISUB_FONTCOLLECTOR_OK ||
 	    collect_item.result != AEGISUB_FONTCOLLECTOR_OK)
 		return 11;
+
+	auto collect_to = [&](std::filesystem::path const& input, std::filesystem::path const& destination) {
+		auto source = encode(input);
+		auto target = encode(destination);
+		AegisubFontCollectorBatchItem item = {};
+		item.request.mode = AEGISUB_FONTCOLLECTOR_MODE_COPY_TO_FOLDER;
+		item.request.encoding = "UTF-8";
+		item.request.input_path = source.c_str();
+		item.request.destination_path = target.c_str();
+		auto status = aegisub_fontcollector_session_collect_batch(session, &item, 1, error.data(), error.size());
+		return status == AEGISUB_FONTCOLLECTOR_OK ? item.result : -1;
+	};
+	auto output = fixture_root / "not-created";
+	if (collect_to(fixture_root / "absent.ass", output) != AEGISUB_FONTCOLLECTOR_COLLECT_FAILED ||
+	    std::filesystem::exists(output))
+		return 12;
+	if (collect_to(input_path, input_path) != AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION ||
+	    collect_to(input_path, input_path / "subfolder") != AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION)
+		return 13;
 
 	return 0;
 }

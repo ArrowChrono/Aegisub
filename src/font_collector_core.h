@@ -37,15 +37,10 @@ enum class FontCollectionMode {
 	CopyToZip = 3
 };
 
-enum class FontCollectionDestinationError {
+enum class FontCollectionDestinationError : unsigned char {
 	None,
-	CouldNotCreateDestinationFolder,
+	InvalidFolder,
 	InvalidArchivePath
-};
-
-struct FontCollectionDestinationResult {
-	bool invalid_destination = false;
-	FontCollectionDestinationError error = FontCollectionDestinationError::None;
 };
 
 struct FontCollectionBatchSource {
@@ -69,7 +64,7 @@ public:
 using FontCollectionArchiveFactory =
 	std::function<std::unique_ptr<FontCollectionArchiveWriter>(agi::fs::path const& destination)>;
 
-FontCollectionDestinationResult PrepareFontCollectionDestination(FontCollectionMode mode, agi::fs::path const& destination);
+FontCollectionDestinationError ValidateFontCollectionDestination(FontCollectionMode mode, agi::fs::path const& destination);
 
 class FontCollectorSession {
 	FontCollectorMatcher matcher;
