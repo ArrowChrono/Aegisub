@@ -14,9 +14,9 @@ using System.Text.Json;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
-if (args.Length != 4 || args[3] is not ("cancel" or "publication" or "publication-cancel" or "ownership"))
+if (args.Length != 4 || args[3] is not ("cancel" or "publication" or "publication-cancel" or "ownership" or "maintenance"))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/scenechange-cache-native.cs -- EXE VIDEO ARTIFACTS cancel|publication|publication-cancel|ownership");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/scenechange-cache-native.cs -- EXE VIDEO ARTIFACTS cancel|publication|publication-cancel|ownership|maintenance");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[2]), isolation => new Scenario(args, isolation).Run()); }
@@ -55,7 +55,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         try
         {
             Start(); GenerateAndReuse();
-            if (args[3] == "ownership") Ownership();
+            if (args[3] == "maintenance") Maintenance();
+            else if (args[3] == "ownership") Ownership();
             else { StageSentinel(); if (args[3] == "cancel") Cancel(); else Publication(args[3] == "publication-cancel"); }
             Write("result.json", new { passed = true, checks }); return 0;
         }
@@ -210,6 +211,20 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(root, "ready.json"), app, TimeSpan.FromSeconds(20));
         main = isolation.MainWindow(app, 10);
         manifest = Path.Combine(profile, "local", "scenechangekeyframes", "manifest.json");
+    }
+    void Maintenance()
+    {
+        Command("Close Video"); Wait(() => Native.IsWindowEnabled(main), "Video closed before manifest test");
+        File.WriteAllText(manifest, "[]");
+        using (var blocker = new FileStream(manifest, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            OpenVideo();
+            Wait(() => Window("Generate keyframes?") != 0 || (Native.IsWindowEnabled(main) && Progress() == 0), "Reopen with locked manifest", 30);
+            Require(Window("Generate keyframes?") == 0, "Manifest failure does not request regeneration");
+            Require(generated.SequenceEqual(Export("locked-manifest")), "Locked manifest keeps valid keyframes");
+            Require(File.ReadAllText(manifest) == "[]", "Failed replacement preserves the original manifest");
+            Require(!Directory.EnumerateFiles(Path.GetDirectoryName(manifest)!, "manifest_tmp_*.json").Any(), "Failed replacement discards the temporary manifest");
+        }
     }
     void GenerateAndReuse()
     {

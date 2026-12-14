@@ -46,6 +46,13 @@ user action or an assertion. Coordinate shared builds and native GUI runs with
 other sessions. A deliberately requested new generation after cancellation or
 release of the lock is a separate user operation, not a test retry.
 
+## Cache maintenance
+
+Use the same command with a fresh artifact directory and mode `maintenance`.
+The driver locks a readable manifest that needs updating. Reopening must
+preserve the original manifest and active keyframes and discard the failed
+replacement's temporary file.
+
 ## Shared setup and independent observations
 
 All modes use a fresh isolated profile initially configured with `Video/Provider=LsmasNative`,

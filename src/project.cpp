@@ -57,6 +57,7 @@
 #include <libaegisub/log.h>
 #include <libaegisub/make_unique.h>
 #include <libaegisub/path.h>
+#include <libaegisub/scope_exit.h>
 #include <libaegisub/string_utils.h>
 
 #include <algorithm>
@@ -262,7 +263,11 @@ void SaveSceneChangeKeyframeManifest(std::vector<SceneChangeKeyframeCacheManifes
 			root.push_back(std::move(object));
 		}
 
-		agi::JsonWriter::Write(root, agi::io::Save(manifest_path).Get());
+		agi::io::Save output(manifest_path);
+		auto cancel = agi::make_scope_exit([&] { output.Cancel(); });
+		agi::JsonWriter::Write(root, output.Get());
+		output.Close();
+		cancel.release();
 	}
 	catch (agi::Exception const& err) {
 		LOG_W("project/scenechange")
