@@ -3,6 +3,7 @@
 #include "secondary_subtitle_packet_io.h"
 
 #include <libaegisub/fs.h>
+#include <libaegisub/string_utils.h>
 
 #include <algorithm>
 #include <cctype>
@@ -575,6 +576,22 @@ std::string ExtractSpu(std::string_view sub_data, uint64_t filepos, int track_in
 
 bool IsVobSubIndexPath(agi::fs::path const& path) {
 	return agi::fs::HasExtension(path, "idx");
+}
+
+bool IsVobSubPair(agi::fs::path const& index, agi::fs::path const& companion) {
+	if (!IsVobSubIndexPath(index) || !agi::fs::HasExtension(companion, "sub"))
+		return false;
+
+	auto stem = [](agi::fs::path path) {
+		path.replace_extension();
+		return path.lexically_normal();
+	};
+#ifdef _WIN32
+	return agi::util::strings::utf8_iequals(agi::fs::PathToGenericString(stem(index)),
+	                                       agi::fs::PathToGenericString(stem(companion)));
+#else
+	return stem(index) == stem(companion);
+#endif
 }
 
 agi::fs::path GetVobSubCompanionPath(agi::fs::path const& index_path, bool uppercase_extension) {

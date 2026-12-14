@@ -1,5 +1,12 @@
 # Subtitle search and replacement boundaries
 
+- Foundation owns Unicode folding and optional StringZilla acceleration.
+  Core owns subtitle matching, report construction and replacement calculation.
+  The GUI and tests link these implementations. The GUI handles navigation,
+  error presentation and document commits.
+- Core pairs VobSub IDX/SUB by normalized extensionless paths, folding case
+  on Windows only. This is a lexical drop heuristic. The GUI chooses the
+  first logical subtitle, counts companions and opens the selected file.
 - Keep the empty-match cursor in searchable coordinates on an unchanged
   field. The document, active line, row selection, editor selection and
   query listeners invalidate continuation. After insertion, remap the

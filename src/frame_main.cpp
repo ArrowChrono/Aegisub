@@ -82,7 +82,6 @@
 #include <libaegisub/log.h>
 #include <libaegisub/make_unique.h>
 #include <libaegisub/scope_exit.h>
-#include <libaegisub/string_utils.h>
 
 #include <algorithm>
 #include <chrono>
@@ -341,24 +340,11 @@ FrameMain::FrameMain()
 				return;
 			}
 
-			auto same_stem = [](agi::fs::path left, agi::fs::path right) {
-				left.replace_extension();
-				right.replace_extension();
-#ifdef _WIN32
-				return agi::util::strings::utf8_iequals(
-					agi::fs::PathToGenericString(left.lexically_normal()),
-					agi::fs::PathToGenericString(right.lexically_normal()));
-#else
-				return left.lexically_normal() == right.lexically_normal();
-#endif
-			};
-
 			auto selected_subtitle = subtitle_files.begin();
 			if (agi::fs::HasExtension(*selected_subtitle, "sub")) {
 				auto paired_index = std::find_if(
 					subtitle_files.begin(), subtitle_files.end(), [&](agi::fs::path const& candidate) {
-						return IsVobSubIndexPath(candidate)
-							&& same_stem(candidate, *selected_subtitle);
+						return IsVobSubPair(candidate, *selected_subtitle);
 					});
 				if (paired_index != subtitle_files.end())
 					selected_subtitle = paired_index;
@@ -368,8 +354,7 @@ FrameMain::FrameMain()
 			if (IsVobSubIndexPath(*selected_subtitle)) {
 				logical_subtitle_count -= static_cast<size_t>(std::count_if(
 					subtitle_files.begin(), subtitle_files.end(), [&](agi::fs::path const& candidate) {
-						return agi::fs::HasExtension(candidate, "sub")
-							&& same_stem(candidate, *selected_subtitle);
+						return IsVobSubPair(*selected_subtitle, candidate);
 					}));
 			}
 

@@ -839,6 +839,8 @@ set(AEGISUB_CORE_SOURCES
     src/ass_file.cpp
     src/project_save_references.cpp
     src/subtitle_history.cpp
+    src/subtitle_match_report.cpp
+    src/subtitle_matcher.cpp
     src/ass_file_app.cpp
     # ass_info_service.cpp stays with the executable while SubtitleFormat
     # registry and media-inspect services are still host-coupled.
@@ -1182,7 +1184,7 @@ target_include_directories(aegisub_core PRIVATE
     $<BUILD_INTERFACE:${ass_INCLUDE_DIR}>
     "$<BUILD_INTERFACE:${Ragbag_INCLUDE_DIR}>"
 )
-target_link_libraries(aegisub_core PRIVATE aegisub_core_features "Boost::headers" "Boost::container" "Boost::locale" ${AEGISUB_REGEX_TARGET})
+target_link_libraries(aegisub_core PRIVATE aegisub_core_features "Boost::headers" "Boost::container" "Boost::locale" ${AEGISUB_REGEX_TARGET} "ICU::uc")
 target_link_libraries(aegisub_core PRIVATE pugixml::pugixml)
 aegisub_enable_highway(aegisub_core)
 target_link_libraries(aegisub_core PRIVATE "ZLIB::ZLIB")
@@ -1228,8 +1230,6 @@ add_executable(Aegisub WIN32
     src/wx_translation_service.cpp
     src/context.cpp
     src/search_replace_engine.cpp
-    src/subtitle_match_report.cpp
-    src/subtitle_matcher.cpp
     src/subs_controller.cpp
     src/command/app.cpp
     src/command/audio.cpp

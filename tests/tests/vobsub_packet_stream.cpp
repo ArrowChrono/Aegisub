@@ -2,6 +2,8 @@
 
 #include "../../src/vobsub_packet_stream.h"
 
+#include <libaegisub/fs.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -75,6 +77,24 @@ std::string MakeSingleTrackIndex(std::string_view filepos = "000000000") {
 	idx.push_back('\n');
 	return idx;
 }
+}
+
+TEST(vobsub_packet_stream, pairs_only_matching_index_and_companion_paths) {
+	EXPECT_TRUE(IsVobSubPair("dir/movie.IDX", "dir/movie.SUB"));
+	EXPECT_TRUE(IsVobSubPair("dir/./movie.idx", "dir/tmp/../movie.sub"));
+	EXPECT_FALSE(IsVobSubPair("a/movie.idx", "b/movie.sub"));
+	EXPECT_FALSE(IsVobSubPair("movie.idx", "movie.en.sub"));
+	EXPECT_FALSE(IsVobSubPair("movie.idx", "movie.srt"));
+	EXPECT_FALSE(IsVobSubPair("movie.ass", "movie.sub"));
+	EXPECT_FALSE(IsVobSubPair("movie.sub", "movie.idx"));
+#ifdef _WIN32
+	constexpr bool ignore_case = true;
+#else
+	constexpr bool ignore_case = false;
+#endif
+	EXPECT_EQ(ignore_case, IsVobSubPair("DIR/Movie.idx", "dir/movie.sub"));
+	EXPECT_EQ(ignore_case, IsVobSubPair(agi::fs::PathFromString("\xC3\x84.idx"),
+	                                   agi::fs::PathFromString("\xC3\xA4.sub")));
 }
 
 TEST(vobsub_packet_stream, parses_tracks_default_codec_private_and_cumulative_delay) {

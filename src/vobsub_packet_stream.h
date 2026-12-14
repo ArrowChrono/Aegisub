@@ -37,6 +37,8 @@ struct VobSubIndexInfo {
 };
 
 bool IsVobSubIndexPath(agi::fs::path const& path);
+/// Lexical pairing for subtitle drops, independent of file existence.
+bool IsVobSubPair(agi::fs::path const& index, agi::fs::path const& companion);
 agi::fs::path GetVobSubCompanionPath(agi::fs::path const& index_path, bool uppercase_extension = false);
 
 VobSubIndexInfo ParseVobSubIndex(std::string_view data);
