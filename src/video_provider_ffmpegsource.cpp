@@ -310,11 +310,7 @@ void FFmpegSourceVideoProvider::LoadVideo(agi::fs::path const& filename, std::st
 		ffms::CancelIndexing(Indexer);
 	}
 
-	// update access time of index file so it won't get cleaned away
-	agi::fs::Touch(CacheName);
-
-	// we have now read the index and may proceed with cleaning the index cache
-	CleanCache();
+	TouchAndCleanIndexCache(CacheName);
 
 	// track number still not set?
 	if (TrackNumber < 0) {

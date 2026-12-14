@@ -174,8 +174,7 @@ void FFmpegSourceAudioProvider::LoadAudio(agi::fs::path const& filename) {
 		cancel_indexer.release();
 	}
 
-	// update access time of index file so it won't get cleaned away
-	agi::fs::Touch(CacheName);
+	TouchAndCleanIndexCache(CacheName);
 
 	AudioSource = ffms::CreateAudioSource(filename_utf8.c_str(), TrackNumber, Index, timeline ? FFMS_DELAY_NO_SHIFT : FFMS_DELAY_FIRST_VIDEO_TRACK, &ErrInfo);
 	if (!AudioSource)

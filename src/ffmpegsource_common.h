@@ -95,7 +95,7 @@ public:
 		std::string display_name;
 	};
 
-	void CleanCache();
+	static void TouchAndCleanIndexCache(agi::fs::path const& cache_name);
 
 	FFMS_Index *DoIndexing(FFMS_Indexer *Indexer, agi::fs::path const& Cachename,
 		                   TrackSelection Track,

@@ -11,3 +11,6 @@
   Publish successfully read frames before best-effort maintenance. A failed
   timestamp update must not cause deletion or prompt for regeneration.
   Changing the backend must leave manually loaded keyframes alone.
+- Keep both FFMS2 and LsmasNative providers. FFMS2 audio and video share
+  the same index files and budget. Touch and schedule cleanup after either
+  provider obtains its index, including audio-only sessions.

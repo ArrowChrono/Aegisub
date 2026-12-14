@@ -16,6 +16,12 @@
 
 #include <main.h>
 
+#ifdef WITH_FFMS2
+#include "../../src/audio_provider_factory.h"
+#include "../../src/ffmpegsource_common.h"
+#include "../../src/options.h"
+#include "../../src/ui_services.h"
+#endif
 #include "../../src/audio_spectrum_analysis_cache.h"
 #include "../../src/audio_waveform_summary_cache.h"
 #include "../../src/provider_catalog.h"
@@ -54,6 +60,41 @@ bool WaitUntil(Predicate&& predicate, std::chrono::milliseconds timeout = std::c
 	}
 	return predicate();
 }
+
+#ifdef WITH_FFMS2
+TEST(lagi_audio, ffms_audio_alone_enforces_index_budget) {
+	if (!ffms::IsAvailable()) {
+		GTEST_SKIP() << ffms::GetLoadError();
+	}
+	auto const root = agi::fs::UniquePath(std::filesystem::temp_directory_path() / "aegisub-ffms-%%%%%%%%");
+	auto const cache = root / "ffms2cache";
+	std::filesystem::create_directories(cache);
+	agi::Path paths;
+	paths.SetToken("?local", root);
+	agi::Options options{"", R"({"Provider":{"FFmpegSource":{"Cache":{"Size":42,"Files":1}}}})", agi::Options::FLUSH_SKIP};
+	auto *old_path = config::path;
+	auto *old_options = config::opt;
+	auto restore = agi::make_scope_exit([&] {
+		config::path = old_path;
+		config::opt = old_options;
+		std::error_code ec;
+		std::filesystem::remove_all(root, ec);
+	});
+	config::path = &paths;
+	config::opt = &options;
+	auto const old = cache / "old.ffindex";
+	agi::fs::Touch(old);
+	std::filesystem::last_write_time(old, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+	auto const media = std::filesystem::path(AEGISUB_PROJECT_SOURCE_DIR) / "tests/fixtures/audio/synthetic-tone.mp3";
+	auto runner = agi::InlineBackgroundRunnerFactory().Create("", "");
+	auto provider = GetAudioProviderWithPreferred(media, "FFmpegSource", runner.get(), nullptr);
+	ASSERT_EQ("FFmpegSource", provider->GetMemoryStats().provider_name);
+	ASSERT_TRUE(WaitUntil([&] { return !std::filesystem::exists(old); }));
+	auto const indexes = agi::fs::DirectoryIterator(cache, "*.ffindex");
+	ASSERT_NE(indexes, agi::fs::DirectoryIterator());
+	EXPECT_GT(agi::fs::Size(cache / agi::fs::PathFromString(*indexes)), 0U);
+}
+#endif
 
 TEST(lagi_audio, dummy_blank) {
 	auto provider = agi::CreateDummyAudioProvider("dummy-audio:", nullptr);

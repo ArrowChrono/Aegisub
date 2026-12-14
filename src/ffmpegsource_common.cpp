@@ -435,7 +435,8 @@ agi::fs::path FFmpegSourceProvider::GetCacheFilename(agi::fs::path const& filena
 	return aegisub::provider_index_cache::BuildFilename(filename, "?local/ffms2cache/", ".ffindex");
 }
 
-void FFmpegSourceProvider::CleanCache() {
+void FFmpegSourceProvider::TouchAndCleanIndexCache(agi::fs::path const& cache_name) {
+	agi::fs::Touch(cache_name);
 	aegisub::provider_index_cache::Clean("?local/ffms2cache/",
 		"*.ffindex",
 		"Provider/FFmpegSource/Cache/Size",
