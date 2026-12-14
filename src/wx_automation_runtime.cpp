@@ -170,7 +170,7 @@ class WxExportFilter final : public ExportFilter {
 		filter.LoadSettings(*invocation_context.ass, *dialog);
 		return CreateAutomationDialogWindow(*dialog, parent);
 	}
-	void LoadSettings(bool, agi::Context *context) override {
+	void LoadSettings(agi::Context *context) override {
 		automation_host = ContextHost(context, bound_host);
 		if (dialog) filter.SaveSettings(*context->GetCore().ass, *dialog);
 	}

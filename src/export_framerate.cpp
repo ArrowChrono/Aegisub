@@ -37,7 +37,8 @@
 #include "include/aegisub/context_ui.h"
 #include "project.h"
 
-#include <utility>
+#include <cmath>
+#include <optional>
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/panel.h>
@@ -54,11 +55,14 @@ AssTransformFramerateFilter::AssTransformFramerateFilter()
 }
 
 void AssTransformFramerateFilter::ProcessSubs(AssFile *subs, wxWindow *) {
-	TransformAssFileFramerateForExport(*subs, Output, Input);
+	TransformAssFileFramerateForExport(*subs, source, destination);
 }
 
 wxWindow *AssTransformFramerateFilter::GetConfigDialogWindow(wxWindow *parent, agi::Context *c) {
-	LoadSettings(true, c);
+	auto core = c->GetCore();
+	auto provider = core.project->VideoProvider();
+	auto const& timecodes = core.project->Timecodes();
+	auto const& input = provider ? provider->GetFPS() : timecodes;
 
 	wxWindow *base = new wxPanel(parent, -1);
 
@@ -66,8 +70,8 @@ wxWindow *AssTransformFramerateFilter::GetConfigDialogWindow(wxWindow *parent, a
 	auto InputSizer = new wxBoxSizer(wxHORIZONTAL);
 	wxString initialInput;
 	auto FromVideo = new wxButton(base,-1,_("From &video"));
-	if (Input.IsLoaded()) {
-		initialInput = fmt_wx("%2.3f", Input.FPS());
+	if (input.IsLoaded()) {
+		initialInput = fmt_wx("%2.3f", input.FPS());
 		FromVideo->Bind(wxEVT_BUTTON, [=](wxCommandEvent&) {
 			InputFramerate->SetValue(fmt_wx("%g", c->GetCore().project->Timecodes().FPS()));
 		});
@@ -87,13 +91,13 @@ wxWindow *AssTransformFramerateFilter::GetConfigDialogWindow(wxWindow *parent, a
 	auto OutputSizer = new wxBoxSizer(wxVERTICAL);
 
 	// Output top line
-	RadioOutputVFR = new wxRadioButton(base,-1,_("V&ariable"),wxDefaultPosition,wxDefaultSize,wxRB_GROUP);
+	auto *RadioOutputVFR = new wxRadioButton(base,-1,_("V&ariable"),wxDefaultPosition,wxDefaultSize,wxRB_GROUP);
 	OutputSizerTop->Add(RadioOutputVFR, wxEXPAND);
 
 	// Output bottom line
 	RadioOutputCFR = new wxRadioButton(base,-1,_("&Constant: "));
 	wxString initialOutput = initialInput;
-	if (!Output.IsVFR()) {
+	if (!timecodes.IsVFR()) {
 		RadioOutputVFR->Enable(false);
 		RadioOutputCFR->SetValue(true);
 	}
@@ -122,26 +126,27 @@ wxWindow *AssTransformFramerateFilter::GetConfigDialogWindow(wxWindow *parent, a
 	return base;
 }
 
-void AssTransformFramerateFilter::LoadSettings(bool is_default, agi::Context *c) {
-	this->c = c;
-
-	if (is_default) {
-		auto core = c->GetCore();
-		auto provider = core.project->VideoProvider();
-		Output = core.project->Timecodes();
-		Input = provider ? provider->GetFPS() : Output;
-	}
-	else {
-		double temp;
-		InputFramerate->GetValue().ToDouble(&temp);
-		Input = temp;
-		if (RadioOutputCFR->GetValue()) {
-			OutputFramerate->GetValue().ToDouble(&temp);
-			Output = temp;
+void AssTransformFramerateFilter::LoadSettings(agi::Context *c) {
+	auto read_rate = [](wxTextCtrl *control, wxString const& error) {
+		double fps = 0;
+		if (control->GetValue().ToDouble(&fps) && std::isfinite(fps) && fps > 0 && fps <= 1000) {
+			agi::vfr::Framerate rate(fps);
+			if (rate.IsLoaded()) return rate;
 		}
-		else Output = c->GetCore().project->Timecodes();
+		control->SetFocus();
+		control->SelectAll();
+		throw agi::InvalidInputException(from_wx(error));
+	};
 
-		if (Reverse->IsChecked())
-			std::swap(Input, Output);
-	}
+	// Hardsubbing maps output video frames back to input video timestamps.
+	auto input = read_rate(InputFramerate, _("Invalid input framerate."));
+	std::optional<agi::vfr::Framerate> constant;
+	if (RadioOutputCFR->GetValue())
+		constant = read_rate(OutputFramerate, _("Invalid output framerate."));
+	auto const& output = constant ? *constant : c->GetCore().project->Timecodes();
+	if (!output.IsLoaded())
+		throw agi::InvalidInputException(from_wx(_("Variable timecodes are unavailable.")));
+	bool const reverse = Reverse->IsChecked();
+	source = reverse ? input : output;
+	destination = reverse ? output : input;
 }

@@ -208,6 +208,10 @@ void DialogExport::OnProcess(wxCommandEvent &) {
 		c->GetCore().ass->Properties.export_encoding = from_wx(charset_list->GetStringSelection());
 		exporter.Export(filename, from_wx(charset_list->GetStringSelection()), &d);
 	}
+	catch (agi::InvalidInputException const& err) {
+		c->ShowError(err.GetMessage(), from_wx(_("Error exporting subtitles")));
+		return;
+	}
 	catch (agi::UserCancelException const&) { }
 	catch (agi::Exception const& err) {
 		c->ShowError(err.GetMessage(), "Error exporting subtitles");

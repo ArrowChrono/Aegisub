@@ -43,12 +43,12 @@
 #include "subtitle_format.h"
 
 #include <memory>
+#include <utility>
 #include <wx/sizer.h>
 
 AssExporter::AssExporter(agi::Context *c) : c(c) { }
 
 void AssExporter::DrawSettings(wxWindow *parent, wxSizer *target_sizer) {
-	is_default = false;
 	for (auto& filter : *AssExportFilterChain::GetFilterList()) {
 		// Make sure to construct static box sizer first, so it won't overlap
 		// the controls on wxMac.
@@ -81,12 +81,15 @@ std::vector<std::string> AssExporter::GetAllFilterNames() const {
 }
 
 void AssExporter::Export(agi::fs::path const& filename, std::string const& charset, wxWindow *export_dialog) {
+	auto selected = std::exchange(filters, {});
+	for (auto *filter : selected)
+		filter->LoadSettings(c);
+
 	auto core = c->GetCore();
 	AssFile subs(*core.ass);
 	auto export_fps = core.project->Timecodes();
 
-	for (auto filter : filters) {
-		filter->LoadSettings(is_default, c);
+	for (auto *filter : selected) {
 		filter->ProcessSubs(&subs, export_dialog);
 		filter->UpdateExportFramerate(export_fps);
 	}

@@ -38,16 +38,13 @@ class wxTextCtrl;
 /// @class AssTransformFramerateFilter
 /// @brief Transform subtitle times, including those in override tags, from an input framerate to an output framerate
 class AssTransformFramerateFilter final : public AssExportFilter {
-	agi::Context *c = nullptr;
-	// Yes, these are backwards. It sort of makes sense if you think about what it's doing.
-	agi::vfr::Framerate Input;  ///< Destination frame rate
-	agi::vfr::Framerate Output; ///< Source frame rate
+	agi::vfr::Framerate source;
+	agi::vfr::Framerate destination;
 
 	wxTextCtrl *InputFramerate; ///< Input frame rate text box
 	wxTextCtrl *OutputFramerate; ///< Output frame rate text box
 
 	wxRadioButton *RadioOutputCFR; ///< CFR radio control
-	wxRadioButton *RadioOutputVFR; ///< VFR radio control
 
 	wxCheckBox *Reverse; ///< Switch input and output
 
@@ -55,6 +52,6 @@ public:
 	AssTransformFramerateFilter();
 	void ProcessSubs(AssFile *subs, wxWindow *) override;
 	wxWindow *GetConfigDialogWindow(wxWindow *parent, agi::Context *c) override;
-	void LoadSettings(bool is_default, agi::Context *c) override;
-	void UpdateExportFramerate(agi::vfr::Framerate& fps) const override { fps = Input; }
+	void LoadSettings(agi::Context *c) override;
+	void UpdateExportFramerate(agi::vfr::Framerate& fps) const override { fps = destination; }
 };

@@ -44,8 +44,6 @@ class wxSizer;
 class wxWindow;
 
 class AssExporter {
-	typedef std::vector<AssExportFilter*>::const_iterator filter_iterator;
-
 	/// Sizers for configuration panels
 	std::map<std::string, wxSizer*> Sizers;
 
@@ -54,10 +52,6 @@ class AssExporter {
 
 	/// Input context
 	agi::Context *c;
-
-	/// Have the config windows been created, or should filters simply use
-	/// their default settings
-	bool is_default = true;
 
 public:
 	AssExporter(agi::Context *c);
