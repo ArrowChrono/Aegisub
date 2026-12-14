@@ -222,6 +222,14 @@ CLI11 syntax errors retain normal CLI error handling and occur before JSON
 execution, so they do not promise an inventory document. Existing `list --json`
 and other command schemas remain unchanged.
 
+## ZIP publication
+
+ZIP export remains a GUI operation. The CLI and public SDK collect to directories. The collector owns entry names, content comparisons and snapshots of colliding sources. The wx writer stages the archive beside its destination. Only a successful finalization, flush and close permit replacement. Abandoning the writer discards the stage. An entry being copied does not establish that the archive was published.
+
+The December 2026 Windows x64 comparison used the same C++ collection path with a fixed font provider. Five interleaved warm trials with six TTFs gave median compressed collection times of 238 ms for wx, 226 ms for classic minizip and 122 ms for both .NET 11 NativeAOT variants. The BCL archive was 1.7% larger. Results depend on compression settings and workload. With 2,048 small memory entries, classic minizip took 46 ms versus 158 ms for wx.
+
+Keep wx as the only shipping writer. NativeAOT would add a private ABI and a resident per-platform library (2,438,144 bytes standalone or 992,256 extra bytes in the existing Windows watcher). The headless SDK cannot assume that watcher is installed. Classic minizip with static zlib remains a candidate if shared ZIP export is needed. The experiment used cached upstream sources. Adoption requires checking the packaged target, redistribution, installer impact and atomic publication on supported platforms. A batch export would also need one destination, cross-input deduplication and a final publication result separate from per-input events.
+
 ## Batch Resolution
 
 Multi-file CLI runs use one native session batch. The collector groups requests by the provider's match key, which can include charset and height as well as family, weight and italic. It resolves the union of codepoints once per key, then checks each input's own codepoints and source lines for diagnostics. Splitting a run into separate batches repeats shared lookups.

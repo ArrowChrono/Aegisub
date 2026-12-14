@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <wx/log.h>
@@ -471,6 +472,38 @@ TEST(font_collector_state, zip_only_replaces_existing_output_after_all_entries_s
 	}
 	EXPECT_EQ((ArchiveEntries{{"a.ttf", "AAA"}, {"b.ttf", "BBB"}}), entries);
 }
+
+TEST(font_collector_state, abandoned_zip_discards_staged_entries) {
+	ExportDirectory temp;
+	auto archive = temp.path / "fonts.zip";
+	agi::io::OpenOutputFileStream(archive) << "original";
+	{
+		WxZipArchiveWriter writer(archive);
+		ASSERT_TRUE(writer.IsOk());
+		ASSERT_TRUE(writer.AddMemory("font.ttf", std::string_view("partial")));
+	}
+	EXPECT_EQ("original", ReadBytes(archive));
+	EXPECT_EQ(1, std::distance(std::filesystem::directory_iterator(temp.path), std::filesystem::directory_iterator{}));
+}
+
+#ifdef _WIN32
+TEST(font_collector_state, locked_zip_rejects_publication_and_discards_staging) {
+	ExportDirectory temp;
+	auto archive = temp.path / "fonts.zip";
+	agi::io::OpenOutputFileStream(archive) << "original";
+	{
+		auto lock = CreateFileW(archive.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+		ASSERT_NE(INVALID_HANDLE_VALUE, lock);
+		auto close = agi::make_scope_exit([&] { CloseHandle(lock); });
+		WxZipArchiveWriter writer(archive);
+		ASSERT_TRUE(writer.IsOk());
+		ASSERT_TRUE(writer.AddMemory("font.ttf", std::string_view("replacement")));
+		EXPECT_THROW(writer.Finish(), agi::fs::FileSystemError);
+	}
+	EXPECT_EQ("original", ReadBytes(archive));
+	EXPECT_EQ(1, std::distance(std::filesystem::directory_iterator(temp.path), std::filesystem::directory_iterator{}));
+}
+#endif
 
 TEST(font_collector_state, archive_finish_failure_prevents_success) {
 	ExportDirectory temp;
