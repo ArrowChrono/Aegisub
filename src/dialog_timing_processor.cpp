@@ -96,7 +96,7 @@ struct DialogTimingProcessor {
 	void UpdateControls();
 
 	/// Process the file
-	void Process();
+	bool Process();
 
 	/// Get a list of dialogue lines in the file sorted by start time
 	std::vector<AssDialogue*> SortDialogues();
@@ -307,6 +307,24 @@ void DialogTimingProcessor::OnApply(wxCommandEvent&) {
 		wxMessageBox(_("Timing values must be nonnegative integers. No subtitles were changed."), _("Invalid timing"), wxOK | wxICON_ERROR, &d);
 		return;
 	}
+
+	try {
+		if (!Process()) return;
+	}
+	catch (std::domain_error const&) {
+		wxMessageBox(_("The timing adjustment would produce a negative duration. No subtitles were changed."), _("Invalid timing"), wxOK | wxICON_ERROR, &d);
+		return;
+	}
+	catch (std::overflow_error const&) {
+		wxMessageBox(
+			_("Adding lead-in/out would produce a time outside the supported range. No subtitles were changed."),
+			_("Invalid timing"), wxOK | wxICON_ERROR | wxCENTER, &d);
+		return;
+	}
+	catch (std::invalid_argument const&) {
+		wxMessageBox(_("Timing settings are invalid or keyframe references are unavailable. No subtitles were changed."), _("Invalid timing"), wxOK | wxICON_ERROR, &d);
+		return;
+	}
 	aegisub::SaveTimingProcessorPreferences(*config::opt,
 											{.lead_in_ms = leadIn,
 											 .lead_out_ms = leadOut,
@@ -323,24 +341,6 @@ void DialogTimingProcessor::OnApply(wxCommandEvent&) {
 											 .adjacent_enabled = adjsEnable->IsChecked(),
 											 .only_selection = onlySelection->IsChecked()},
 											keysEnable->IsEnabled());
-
-	try {
-		Process();
-	}
-	catch (std::domain_error const&) {
-		wxMessageBox(_("The timing adjustment would produce a negative duration. No subtitles were changed."), _("Invalid timing"), wxOK | wxICON_ERROR, &d);
-		return;
-	}
-	catch (std::overflow_error const&) {
-		wxMessageBox(
-			_("Adding lead-in/out would produce a time outside the supported range. No subtitles were changed."),
-			_("Invalid timing"), wxOK | wxICON_ERROR | wxCENTER, &d);
-		return;
-	}
-	catch (std::invalid_argument const&) {
-		wxMessageBox(_("Timing settings are invalid or keyframe references are unavailable. No subtitles were changed."), _("Invalid timing"), wxOK | wxICON_ERROR, &d);
-		return;
-	}
 	d.EndModal(0);
 }
 
@@ -370,33 +370,26 @@ std::vector<AssDialogue *> DialogTimingProcessor::SortDialogues() {
 		}
 	}
 
-	// Check if rows are valid
-	for (auto diag : sorted) {
-		if (diag->Start > diag->End) {
-			wxMessageBox(
-				fmt_tl("One of the lines in the file (%i) has negative duration. Aborting.", diag->Row),
-				_("Invalid script"),
-				wxOK | wxICON_ERROR | wxCENTER);
-			sorted.clear();
-			break;
-		}
-	}
-
 	std::sort(sorted.begin(), sorted.end(), [](const AssDialogue *a, const AssDialogue *b) {
 		return a->Start < b->Start;
 	});
 	return sorted;
 }
 
-void DialogTimingProcessor::Process() {
+bool DialogTimingProcessor::Process() {
 	std::vector<AssDialogue *> original = SortDialogues();
-	if (original.empty())
-		return;
+	if (original.empty()) return true;
 
 	std::vector<aegisub::TimingProcessorLine> ordered_lines;
 	ordered_lines.reserve(original.size());
-	for (auto line : original)
+	for (auto line : original) {
+		if (line->Start.GetMillisecond() > line->End.GetMillisecond()) {
+			wxMessageBox(fmt_tl("One of the lines in the file (%i) has negative duration. Aborting.", line->Row),
+				_("Invalid script"), wxOK | wxICON_ERROR | wxCENTER, &d);
+			return false;
+		}
 		ordered_lines.push_back({.start = line->Start, .end = line->End});
+	}
 
 	aegisub::TimingProcessorParameters parameters{
 		.lead_in_ms = leadIn,
@@ -427,6 +420,7 @@ void DialogTimingProcessor::Process() {
 		original[i]->End = pending[i].end;
 	}
 	c->GetCore().ass->Commit(from_wx(_("timing processor")), AssFile::COMMIT_DIAG_TIME);
+	return true;
 }
 }
 
