@@ -530,7 +530,6 @@ void EmitCUsage(FontCollectorAssFontUsage const& usage,
 
 struct BatchLoadedItem {
 	AegisubFontCollectorBatchItem *item = nullptr;
-	FontCollectionMode mode = FontCollectionMode::CheckFontsOnly;
 	agi::fs::path destination;
 	std::unique_ptr<AssFile> subs;
 	FontCollectorDetails details;
@@ -721,8 +720,7 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 
 			BatchLoadedItem loaded;
 			loaded.item = &item;
-			loaded.mode = mode;
-			loaded.destination = destination;
+			loaded.destination = std::move(destination);
 			loaded.subs = std::make_unique<AssFile>(ReadAssFileForCore(input_path, encoding));
 			AssignSourceLineNumbers(*loaded.subs, input_path, encoding);
 			loaded_items.push_back(std::move(loaded));
@@ -741,31 +739,26 @@ extern "C" int aegisub_fontcollector_session_collect_batch(
 	if (loaded_items.empty())
 		return AEGISUB_FONTCOLLECTOR_OK;
 
-	std::vector<FontCollectionBatchSource> sources;
-	sources.reserve(loaded_items.size());
-	for (auto& loaded : loaded_items) {
-		auto *loaded_ptr = &loaded;
-		FontCollectionBatchSource source;
-		source.subs = loaded_ptr->subs.get();
-		source.destination = loaded_ptr->destination;
-		source.details = (loaded_ptr->item->usage_callback || loaded_ptr->item->summary) ? &loaded_ptr->details : nullptr;
-		source.font_event_sink = [loaded_ptr](FontCollectorEvent const& event) {
-			if (event.type == FontCollectorEventType::CollectionFailedCreateDirectory) {
-				SetBatchItemResult(*loaded_ptr->item, AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION, "could not create destination folder");
-				return;
-			}
-			AccumulateSummary(loaded_ptr->summary, event);
-			EmitCEvent(event, loaded_ptr->item->event_callback, loaded_ptr->item->event_user_data);
-		};
-		sources.push_back(std::move(source));
-	}
-
 	try {
-		CollectFonts(
-			session->core,
-			sources,
-			batch_mode,
-			{});
+		std::vector<FontCollectionBatchSource> sources;
+		sources.reserve(loaded_items.size());
+		for (auto& loaded : loaded_items) {
+			auto& source = sources.emplace_back();
+			source.subs = loaded.subs.get();
+			source.destination = std::move(loaded.destination);
+			if (batch_mode != FontCollectionMode::CheckFontsOnly || loaded.item->usage_callback || loaded.item->summary)
+				source.details = &loaded.details;
+			source.font_event_sink = [&loaded](FontCollectorEvent const& event) {
+				if (event.type == FontCollectorEventType::CollectionFailedCreateDirectory) {
+					SetBatchItemResult(*loaded.item, AEGISUB_FONTCOLLECTOR_INVALID_DESTINATION, "could not create destination folder");
+					return;
+				}
+				AccumulateSummary(loaded.summary, event);
+				EmitCEvent(event, loaded.item->event_callback, loaded.item->event_user_data);
+			};
+		}
+
+		session->core.CollectBatch(sources, batch_mode);
 
 		for (auto& loaded : loaded_items)
 			if (loaded.item->result == AEGISUB_FONTCOLLECTOR_OK) FinishBatchItem(loaded);

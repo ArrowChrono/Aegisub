@@ -84,7 +84,7 @@ public:
 	std::vector<agi::fs::path> GetFontPaths(AssFile const *subs,
 	                                        FontCollectorEventSink font_event_sink,
 	                                        FontCollectorDetails *details = nullptr);
-	std::vector<std::vector<agi::fs::path>> GetFontPaths(std::vector<FontCollectionBatchSource> const& sources);
+	void CollectBatch(std::span<FontCollectionBatchSource const> sources, FontCollectionMode mode);
 
 	FontCollectorMatcher GetMatcher() const { return matcher; }
 };
@@ -106,8 +106,3 @@ void CollectFonts(FontCollectorSession& session,
                   FontCollectorDetails *details = nullptr,
                   FontCollectionArchiveFactory const& archive_factory = {},
                   bool use_english_filenames = false);
-
-void CollectFonts(FontCollectorSession& session,
-                  std::vector<FontCollectionBatchSource> const& sources,
-                  FontCollectionMode mode,
-                  FontCollectionArchiveFactory archive_factory = {});

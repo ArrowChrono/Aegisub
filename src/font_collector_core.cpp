@@ -587,20 +587,30 @@ std::vector<agi::fs::path> FontCollectorSession::GetFontPaths(AssFile const *sub
 	return collector.GetFontPaths(subs, details);
 }
 
-std::vector<std::vector<agi::fs::path>> FontCollectorSession::GetFontPaths(std::vector<FontCollectionBatchSource> const& sources) {
-	FontCollector collector(init_event_sink, *lister);
+void FontCollectorSession::CollectBatch(std::span<FontCollectionBatchSource const> sources, FontCollectionMode mode) {
+	if (mode == FontCollectionMode::CopyToZip)
+		throw std::invalid_argument("batch collection requires a directory or check mode");
 
-	std::vector<FontCollectorBatchSource> collector_sources;
-	collector_sources.reserve(sources.size());
+	FontCollector collector(init_event_sink, *lister);
+	std::vector<FontCollectorBatchSource> inputs;
+	inputs.reserve(sources.size());
 	for (auto const& source : sources) {
-		FontCollectorBatchSource collector_source;
-		collector_source.file = source.subs;
-		collector_source.event_sink = source.font_event_sink;
-		collector_source.details = source.details;
-		collector_sources.push_back(std::move(collector_source));
+		// Copying needs the matched in-memory fonts even without a usage callback.
+		if (!source.details && mode != FontCollectionMode::CheckFontsOnly)
+			throw std::invalid_argument("font collection requires match details");
+		inputs.push_back({.file = source.subs, .event_sink = source.font_event_sink, .details = source.details});
 	}
 
-	return collector.GetFontPaths(collector_sources);
+	auto paths = collector.GetFontPaths(inputs);
+	if (paths.size() != sources.size()) throw std::logic_error("font analysis result count mismatch");
+	if (mode == FontCollectionMode::CheckFontsOnly) return;
+
+	std::map<agi::fs::path, DirectoryNames> folder_names;
+	for (size_t i = 0; i < sources.size(); ++i) {
+		auto const& source = sources[i];
+		CollectResolvedFonts(paths[i], source.details, source.destination, mode, source.font_event_sink,
+		                     {}, false, &folder_names[source.destination]);
+	}
 }
 
 void CollectFonts(AssFile const *subs,
@@ -630,28 +640,4 @@ void CollectFonts(FontCollectorSession& session,
 	CollectResolvedFonts(
 		paths, effective_details, destination,
 		mode, font_event_sink, archive_factory, use_english_filenames);
-}
-
-void CollectFonts(FontCollectorSession& session,
-                  std::vector<FontCollectionBatchSource> const& sources,
-                  FontCollectionMode mode,
-                  FontCollectionArchiveFactory archive_factory) {
-	auto effective_sources = sources;
-	std::vector<FontCollectorDetails> local_details(sources.size());
-	if (mode != FontCollectionMode::CheckFontsOnly) {
-		for (size_t i = 0; i < effective_sources.size(); ++i)
-			if (!effective_sources[i].details)
-				effective_sources[i].details = &local_details[i];
-	}
-	auto paths_by_source = session.GetFontPaths(effective_sources);
-	std::map<agi::fs::path, DirectoryNames> folder_names;
-	for (size_t i = 0; i < effective_sources.size() && i < paths_by_source.size(); ++i)
-		CollectResolvedFonts(
-			paths_by_source[i],
-			effective_sources[i].details,
-			effective_sources[i].destination,
-			mode,
-			effective_sources[i].font_event_sink,
-			archive_factory,
-			false, mode == FontCollectionMode::CopyToZip ? nullptr : &folder_names[effective_sources[i].destination]);
 }
