@@ -809,15 +809,7 @@ void SubtitleSession::Save(SubtitleSaveOptions options) const {
 
 	auto const* writer = SubtitleFormat::GetWriter(path);
 
-	auto const* save_source = file.get();
-	std::unique_ptr<AssFile> save_copy;
-	if (!file->Extradata.empty()) {
-		save_copy = std::make_unique<AssFile>(*file);
-		save_copy->CleanExtradata();
-		save_source = save_copy.get();
-	}
-
-	writer->WriteFile(save_source, path, agi::vfr::Framerate(), encoding, std::make_shared<agi::NullSingleChoiceInteractionSink>());
+	writer->WriteFileWithCleanExtradata(*file, path, agi::vfr::Framerate(), encoding, std::make_shared<agi::NullSingleChoiceInteractionSink>());
 	dirty = false;
 }
 

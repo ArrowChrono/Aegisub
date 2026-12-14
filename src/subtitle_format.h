@@ -111,6 +111,9 @@ public:
 	/// @param encoding Encoding to use. May be ignored by the reader.
 	virtual void ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory = {}) const { }
 
+	/// Synchronous save from a live document. Only a private copy may lose unused extradata.
+	void WriteFileWithCleanExtradata(AssFile const& src, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const;
+
 	/// Save a subtitle file
 	/// @param src Data to write
 	/// @param filename File to write to

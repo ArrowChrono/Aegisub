@@ -80,6 +80,15 @@ bool SubtitleFormat::CanWriteFile(agi::fs::path const& filename) const {
 		[&](std::string const& ext) { return agi::fs::HasExtension(filename, ext); });
 }
 
+void SubtitleFormat::WriteFileWithCleanExtradata(AssFile const& src, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const {
+	std::unique_ptr<AssFile> copy;
+	if (!src.Extradata.empty()) {
+		copy = std::make_unique<AssFile>(src);
+		copy->CleanExtradata();
+	}
+	WriteFile(copy ? copy.get() : &src, filename, fps, encoding, std::move(choice_sink));
+}
+
 bool SubtitleFormat::CanSave(const AssFile *subs) const {
 	if (!subs->Attachments.empty())
 		return false;

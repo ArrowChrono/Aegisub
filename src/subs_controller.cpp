@@ -361,15 +361,7 @@ void SubsController::Save(agi::fs::path const& filename, std::string const& enco
 		core.path->SetToken("?script", filename.parent_path());
 		UpdateProperties();
 
-		const AssFile *save_source = core.ass.get();
-		std::unique_ptr<AssFile> save_copy;
-		if (!core.ass->Extradata.empty()) {
-			save_copy.reset(new AssFile(*core.ass));
-			save_copy->CleanExtradata();
-			save_source = save_copy.get();
-		}
-
-		writer->WriteFile(save_source, filename, core.project->Timecodes(), encoding, context->GetSingleChoiceInteractionSink());
+		writer->WriteFileWithCleanExtradata(*core.ass, filename, core.project->Timecodes(), encoding, context->GetSingleChoiceInteractionSink());
 		FileSave();
 
 		SetFileName(filename);
@@ -522,8 +514,7 @@ void SubsController::QueueSaveEveryChange(
 	UpdateProperties();
 
 	auto snapshot = std::make_shared<AssFile>(*core.ass);
-	if (!snapshot->Extradata.empty())
-		snapshot->CleanExtradata();
+	snapshot->CleanExtradata();
 
 	auto const snapshot_id = history.CurrentRevision();
 	auto const target = filename;

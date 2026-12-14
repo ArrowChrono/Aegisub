@@ -4,6 +4,7 @@
 #include "../../src/ass_parse_error.h"
 #include "../../src/ass_parser.h"
 #include "../../src/ass_style.h"
+#include "../../src/subtitle_format.h"
 
 #include <libaegisub/fs.h>
 #include <libaegisub/scope_exit.h>
@@ -89,19 +90,13 @@ TEST_P(ass_project_garbage_snapshot, save_round_trips_project_properties) {
 		original.AddExtradata("unused", "orphaned");
 	}
 
-	AssFile snapshot(original);
-	snapshot.CleanExtradata();
 	auto const path = agi::fs::UniquePath(
 		std::filesystem::temp_directory_path() / "aegisub-project-garbage-%%%%%%%%.ass");
 	auto cleanup = agi::make_scope_exit([&] {
 		std::error_code error;
 		std::filesystem::remove(path, error);
 	});
-	AssWriteOptions options;
-	options.write_project_garbage = true;
-	options.write_ui_state = true;
-	options.write_extradata = true;
-	WriteAssFileForCore(&snapshot, path, agi::vfr::Framerate(), "UTF-8", options);
+	SubtitleFormat::GetWriter(path)->WriteFileWithCleanExtradata(original, path, {}, "UTF-8", {});
 
 	AssFile saved;
 	ReadAssFileForCore(&saved, path, "UTF-8");
