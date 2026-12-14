@@ -38,6 +38,7 @@
 #include <libaegisub/string_utils.h>
 
 #include <cstdarg>
+#include <utility>
 
 namespace
 {
@@ -474,15 +475,17 @@ namespace
 			max_row = 24;
 		}
 
-		uint16_t subtitle_number = 0;
-
 		std::vector<BlockTTI> tti;
 		tti.reserve(subs_list.size());
 		auto append = [&](EbuSubtitle const& sub, std::string const& fullstring) {
+			int const number = tti.empty() ? 0 : tti.back().sn + 1;
+			if (!std::in_range<uint16_t>(number))
+				throw Ebu3264SubtitleFormat::ConversionFailed(_("Too many subtitles for one EBU STL file."));
+
 			// construct a base block that can be copied and filled
 			BlockTTI base;
 			base.sgn = sub.group_number;
-			base.sn = subtitle_number++;
+			base.sn = static_cast<uint16_t>(number);
 			base.ebn = 255;
 			base.cf = sub.comment_flag;
 			memset(base.tf, EBU_FORMAT_UNUSED_SPACE, sizeof(base.tf));
@@ -639,6 +642,9 @@ void Ebu3264SubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& f
 
 	std::vector<EbuSubtitle> subs_list = convert_subtitles(copy, *export_settings);
 	std::vector<BlockTTI> tti = create_blocks(subs_list, *export_settings);
+	// The GSI block count is a five-digit decimal field.
+	if (tti.size() > 99999)
+		throw ConversionFailed(_("Too many text blocks for one EBU STL file."));
 	BlockGSI gsi = create_header(copy, *export_settings);
 
 	BlockTTI &block0 = tti.front();
