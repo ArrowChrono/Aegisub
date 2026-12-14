@@ -22,6 +22,7 @@ struct SubtitleHistoryBookmark {
 };
 
 namespace subtitle_history_detail {
+extern thread_local bool fail_bookmark_copy_for_testing;
 bool TryAmendDialogueSnapshot(std::vector<AssDialogueBase>& snapshot,
 							  std::span<AssDialogue const *const> changed_lines);
 }
@@ -74,7 +75,8 @@ class SubtitleHistory {
 				CaptureBookmark const& capture_bookmark, int depth,
 				EmptyDialoguePolicy empty_dialogues = EmptyDialoguePolicy::AddDefault,
 				EmptyStylePolicy empty_styles = EmptyStylePolicy::AddDefault);
-	// Empty COMMIT_NEW notifications precede bookmark restoration. Replaced
+	// Preparation failures leave the document and history unchanged. Observers
+	// see the restored revision on empty COMMIT_NEW before bookmark restoration. Replaced
 	// dialogue/style objects survive both the notification and restore callback.
 	bool Undo(AssFile& file, RestoreBookmark const& restore_bookmark);
 	bool Redo(AssFile& file, RestoreBookmark const& restore_bookmark);

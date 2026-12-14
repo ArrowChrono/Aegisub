@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -132,6 +133,8 @@ TEST_F(subtitle_history, retains_old_objects_through_commit_observers_and_bookma
 	std::vector<std::string> order;
 	auto observer = agi::signal::Connection(file.AddCommitListener([&](int type, AssDialogue const *) {
 		EXPECT_EQ(AssFile::COMMIT_NEW, type);
+		EXPECT_EQ(history.SavedRevision(), history.CurrentRevision());
+		EXPECT_TRUE(history.CanRedo());
 		EXPECT_EQ("old row still referenced", old_line->Text.get());
 		EXPECT_EQ("Original Font", old_style->font);
 		EXPECT_NE(old_line, &file.Events.front());
@@ -150,6 +153,55 @@ TEST_F(subtitle_history, retains_old_objects_through_commit_observers_and_bookma
 	EXPECT_EQ(1u, history.UndoDepth());
 	EXPECT_TRUE(history.CanRedo());
 }
+
+class history_preparation_failure : public subtitle_history, public testing::WithParamInterface<bool> {};
+
+TEST_P(history_preparation_failure, preserves_document_history_and_selection) {
+	int const first = file.Events.front().Id;
+	int const second = file.Events.back().Id;
+	bookmark = {.selected_line_ids = {second}, .active_line_id = second, .insertion_point = 6, .selection_start = 2, .selection_end = 6};
+	int const saved = Edit("middle", -1, "middle edit");
+	history.MarkSaved(saved);
+	bookmark = {.selected_line_ids = {first, second}, .active_line_id = first};
+	int const latest = Edit("latest", -1, "latest edit");
+	ASSERT_TRUE(Undo());
+
+	auto const *line = &file.Events.front();
+	auto const *style = &file.Styles.front();
+	int commits = 0;
+	auto observer = agi::signal::Connection(file.AddCommitListener([&](int, AssDialogue const *) { ++commits; }));
+	{
+		subtitle_history_detail::fail_bookmark_copy_for_testing = true;
+		auto reset = agi::make_scope_exit([] { subtitle_history_detail::fail_bookmark_copy_for_testing = false; });
+		EXPECT_THROW(GetParam() ? Undo() : Redo(), std::bad_alloc);
+		EXPECT_EQ(0, commits);
+		EXPECT_EQ(line, &file.Events.front());
+		EXPECT_EQ(style, &file.Styles.front());
+		EXPECT_EQ("middle", file.Events.front().Text.get());
+		EXPECT_EQ(saved, history.CurrentRevision());
+		EXPECT_EQ(saved, history.SavedRevision());
+		EXPECT_FALSE(history.IsModified());
+		EXPECT_EQ(2u, history.UndoDepth());
+		EXPECT_EQ("middle edit", history.UndoDescription());
+		EXPECT_EQ("latest edit", history.RedoDescription());
+		EXPECT_EQ((std::vector<int>{second}), bookmark.selected_line_ids);
+		EXPECT_EQ(second, bookmark.active_line_id);
+		EXPECT_EQ(6, bookmark.insertion_point);
+		EXPECT_EQ(2, bookmark.selection_start);
+		EXPECT_EQ(6, bookmark.selection_end);
+	}
+	ASSERT_TRUE(Undo());
+	EXPECT_EQ("original first", file.Events.front().Text.get());
+	ASSERT_TRUE(Redo());
+	EXPECT_EQ(second, bookmark.active_line_id);
+	ASSERT_TRUE(Redo());
+	EXPECT_EQ(latest, history.CurrentRevision());
+	EXPECT_EQ("latest", file.Events.front().Text.get());
+	EXPECT_EQ((std::vector<int>{first, second}), bookmark.selected_line_ids);
+}
+
+INSTANTIATE_TEST_SUITE_P(undo_redo, history_preparation_failure, testing::Bool(),
+	[](testing::TestParamInfo<bool> const& info) { return info.param ? "Undo" : "Redo"; });
 
 TEST_F(subtitle_history, save_barrier_prevents_merge_and_new_edit_invalidates_redo) {
 	int const first_edit = Edit("saved edit");

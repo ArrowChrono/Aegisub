@@ -8,10 +8,13 @@
 
 #include <algorithm>
 #include <iterator>
+#include <new>
 #include <optional>
 #include <utility>
 
 namespace subtitle_history_detail {
+
+thread_local bool fail_bookmark_copy_for_testing = false;
 
 bool TryAmendDialogueSnapshot(std::vector<AssDialogueBase>& snapshot,
 							  std::span<AssDialogue const *const> changed_lines) {
@@ -48,7 +51,7 @@ struct SubtitleHistory::Entry {
 		  styles(file.Styles.begin(), file.Styles.end()), events(file.Events.begin(), file.Events.end()),
 		  attachments(file.Attachments), extradata(file.Extradata), bookmark(std::move(bookmark)) {}
 
-	void Apply(AssFile& file, RestoreBookmark const& restore_bookmark) const {
+	void Apply(AssFile& file, RestoreBookmark const& restore_bookmark, auto move_history) const {
 		// Construct before replacing live state. AssDialogueBase preserves IDs,
 		// unlike AssDialogue's copy constructor, which creates a new identity.
 		AssFile replacement;
@@ -60,6 +63,8 @@ struct SubtitleHistory::Entry {
 		replacement.Attachments = attachments;
 		replacement.Extradata = extradata;
 		// Selection notifications can update this entry during restoration.
+		if (subtitle_history_detail::fail_bookmark_copy_for_testing)
+			throw std::bad_alloc();
 		auto restored_bookmark = bookmark;
 
 		// Do not replace project/media properties, transient fonts, the monotonic
@@ -69,6 +74,7 @@ struct SubtitleHistory::Entry {
 		replacement.Events.swap(file.Events);
 		replacement.Attachments.swap(file.Attachments);
 		replacement.Extradata.swap(file.Extradata);
+		move_history(commit_id);
 		file.Commit("", AssFile::COMMIT_NEW);
 		restore_bookmark(restored_bookmark);
 		// replacement owns the old rows until all commit and UI observers finish.
@@ -167,18 +173,22 @@ void SubtitleHistory::Record(AssFile& file, AssFileCommit const& commit,
 bool SubtitleHistory::Undo(AssFile& file, RestoreBookmark const& restore_bookmark) {
 	if (!CanUndo())
 		return false;
-	redo_stack.splice(redo_stack.end(), undo_stack, std::prev(undo_stack.end()));
-	commit_id = undo_stack.back().commit_id;
-	undo_stack.back().Apply(file, restore_bookmark);
+	auto current = std::prev(undo_stack.end());
+	std::prev(current)->Apply(file, restore_bookmark, [&](int revision) noexcept {
+		redo_stack.splice(redo_stack.end(), undo_stack, current);
+		commit_id = revision;
+	});
 	return true;
 }
 
 bool SubtitleHistory::Redo(AssFile& file, RestoreBookmark const& restore_bookmark) {
 	if (!CanRedo())
 		return false;
-	undo_stack.splice(undo_stack.end(), redo_stack, std::prev(redo_stack.end()));
-	commit_id = undo_stack.back().commit_id;
-	undo_stack.back().Apply(file, restore_bookmark);
+	auto next = std::prev(redo_stack.end());
+	next->Apply(file, restore_bookmark, [&](int revision) noexcept {
+		undo_stack.splice(undo_stack.end(), redo_stack, next);
+		commit_id = revision;
+	});
 	return true;
 }
 
