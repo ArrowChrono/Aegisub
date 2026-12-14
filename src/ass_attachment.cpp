@@ -22,6 +22,9 @@
 #include <libaegisub/io.h>
 #include <libaegisub/string_utils.h>
 
+#include <algorithm>
+#include <string_view>
+
 // Out-of-line to anchor vtable
 AssEntryGroup AssAttachment::Group() const { return group; }
 
@@ -47,14 +50,24 @@ AssAttachment::AssAttachment(agi::fs::path const& name, AssEntryGroup group)
 	entry_data += agi::ass::UUEncode(buff, buff + file.size());
 }
 
+namespace {
+std::string_view EncodedBody(std::string_view entry) {
+	return entry.substr(entry.find('\n') + 1);
+}
+}
+
 size_t AssAttachment::GetSize() const {
-	auto header_end = entry_data.find('\n');
-	return entry_data.size() - header_end - 1;
+	// UUDecode ignores NUL and line breaks. Each partial group yields one
+	// fewer byte than its number of symbols, including a lone trailing symbol.
+	auto const symbols = std::ranges::count_if(EncodedBody(entry_data), [](char c) {
+		return c && c != '\r' && c != '\n';
+	});
+	return symbols / 4 * 3 + symbols % 4 * 3 / 4;
 }
 
 void AssAttachment::Extract(agi::fs::path const& filename) const {
-	auto header_end = entry_data.find('\n');
-	auto decoded = agi::ass::UUDecode(entry_data.c_str() + header_end + 1, &entry_data.back() + 1);
+	auto body = EncodedBody(entry_data);
+	auto decoded = agi::ass::UUDecode(body.data(), body.data() + body.size());
 	agi::io::Save(filename, true).Get().write(&decoded[0], decoded.size());
 }
 

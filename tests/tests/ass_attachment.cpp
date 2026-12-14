@@ -62,3 +62,30 @@ TEST_F(ass_attachment, preserves_attachment_order_across_full_rows_and_section_c
 	EXPECT_EQ(AssEntryGroup::GRAPHIC, file.Attachments[2].Group());
 	EXPECT_EQ(1u, file.Events.size());
 }
+
+TEST_F(ass_attachment, reports_original_byte_size_across_line_wraps_and_reload) {
+	for (size_t n : {0, 1, 2, 3, 59, 60, 61, 119, 120, 121}) {
+		SCOPED_TRACE(n);
+		std::string bytes(n, '\x93');
+		AssFile file;
+		file.Attachments.emplace_back(Write("source.bmp", bytes), AssEntryGroup::GRAPHIC);
+		EXPECT_EQ(n, file.Attachments.front().GetSize());
+		auto path = root / "round.ass";
+		WriteAssFileForCore(&file, path, {}, "UTF-8", {});
+		auto loaded = ReadAssFileForCore(path, "UTF-8");
+		ASSERT_EQ(1u, loaded.Attachments.size());
+		EXPECT_EQ(n, loaded.Attachments.front().GetSize());
+		if (n) {
+			loaded.Attachments.front().Extract(root / "result");
+			EXPECT_EQ(bytes, Read(root / "result"));
+		}
+	}
+}
+
+TEST_F(ass_attachment, ignores_line_breaks_nulls_and_incomplete_single_values) {
+	AssAttachment attachment(std::string("filename: data"), AssEntryGroup::GRAPHIC);
+	attachment.AddData(std::string("!\0!\r!\n!!", 8));
+	EXPECT_EQ(3u, attachment.GetSize());
+	attachment.Extract(root / "result");
+	EXPECT_EQ(std::string(3, '\0'), Read(root / "result"));
+}
