@@ -59,6 +59,8 @@ class FontCollectionArchiveWriter {
 public:
 	virtual ~FontCollectionArchiveWriter() = default;
 
+	/// Publish only on successful completion. Destruction discards unfinished output.
+	virtual bool Finish() = 0;
 	virtual bool IsOk() const = 0;
 	virtual bool AddFile(agi::fs::path const& source, agi::fs::path const& name) = 0;
 	virtual bool AddMemory(agi::fs::path const& name, std::span<char const> data) = 0;

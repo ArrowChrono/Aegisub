@@ -348,16 +348,16 @@ FontDataRef Snapshot(agi::fs::path const& path) {
 	return data;
 }
 
-FileCollectionResult CopyToArchive(FontCopy const& font, FontCollectionArchiveWriter& archive, bool english,
+FileCollectionResult CopyToArchive(FontCopy const& font, FontCollectionArchiveWriter& archive,
                                    ArchiveNames& occupied, std::set<std::string> const& collisions, agi::fs::path& name) {
 	auto base = font.Name();
 	auto disk = std::get_if<agi::fs::path>(&font.source);
 	for (size_t suffix = 1; ; ++suffix) {
 		name = NumberedName(base, suffix);
-		auto key = NameKey(name, english);
+		auto key = NameKey(name, true);
 		auto it = occupied.find(key);
-		if (it != occupied.end() && (english || !disk)) {
-			if (english && SameContents(font.source, it->second.source)) {
+		if (it != occupied.end()) {
+			if (SameContents(font.source, it->second.source)) {
 				name = it->second.name;
 				return FileCollectionResult::AlreadyExists;
 			}
@@ -388,7 +388,6 @@ bool SameAsExistingFile(CollectedFontSource const& source, agi::fs::path const& 
 FileCollectionResult CopyToFolder(FontCopy const& font, agi::fs::path const& destination, bool english,
                                   DirectoryNames& occupied, agi::fs::path& target) {
 	auto base = font.Name();
-	bool const legacy_disk = !english && std::holds_alternative<agi::fs::path>(font.source);
 	for (size_t suffix = 1; ;) {
 		auto name = NumberedName(base, suffix);
 		target = destination / name;
@@ -399,11 +398,7 @@ FileCollectionResult CopyToFolder(FontCopy const& font, agi::fs::path const& des
 		if (first != last) {
 			for (auto it = first; it != last; ++it) {
 				auto const& prior = it->second;
-				if (!agi::fs::FileExists(prior)) {
-					if (legacy_disk) return FileCollectionResult::Failed;
-					continue;
-				}
-				if (legacy_disk || SameAsExistingFile(font.source, prior)) {
+				if (agi::fs::FileExists(prior) && SameAsExistingFile(font.source, prior)) {
 					target = prior;
 					return FileCollectionResult::AlreadyExists;
 				}
@@ -507,8 +502,9 @@ void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
 	}
 
 	bool all_ok = true;
-	auto report_result = [&](FileCollectionResult result, agi::fs::path const& path) {
+	auto report_result = [&](FileCollectionResult result, agi::fs::path const& path, std::string message = {}) {
 		FontCollectorEvent event;
+		event.message = std::move(message);
 		event.path = path;
 		switch (result) {
 			case FileCollectionResult::Copied:
@@ -528,21 +524,29 @@ void CollectResolvedFonts(std::vector<agi::fs::path> const& paths,
 	ArchiveNames archive_names;
 	DirectoryNames local_names;
 	auto& occupied = folder_names ? *folder_names : local_names;
-	auto collisions = archive && use_english_filenames ? ArchiveCollisions(files) : std::set<std::string>{};
+	auto collisions = archive ? ArchiveCollisions(files) : std::set<std::string>{};
 	for (auto const& font : files) {
 		agi::fs::path target;
 		try {
 			FileCollectionResult result;
-			if (archive) result = CopyToArchive(font, *archive, use_english_filenames, archive_names, collisions, target);
+			if (archive) result = CopyToArchive(font, *archive, archive_names, collisions, target);
 			else if (use_english_filenames) result = CopyToEnglishNamedFolder(font, destination, target);
 			else result = CopyToFolder(font, destination, false, occupied, target);
 			report_result(result, target);
 		}
-		catch (agi::Exception const&) {
-			report_result(FileCollectionResult::Failed, target);
+		catch (agi::Exception const& e) {
+			report_result(FileCollectionResult::Failed, target, e.GetMessage());
 		}
 	}
 
+	if (archive && all_ok) {
+		try {
+			if (!archive->Finish()) report_result(FileCollectionResult::Failed, destination);
+		}
+		catch (agi::fs::FileSystemError const& e) {
+			report_result(FileCollectionResult::Failed, destination, e.GetMessage());
+		}
+	}
 	if (all_ok)
 		Emit(font_event_sink, FontCollectorEventType::CollectionDoneAllCopied);
 	else

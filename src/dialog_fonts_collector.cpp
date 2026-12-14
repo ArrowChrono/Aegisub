@@ -15,6 +15,7 @@
 // Aegisub Project http://www.aegisub.org/
 
 #include "font_collector_core.h"
+#include "font_collector/wx_zip_archive_writer.h"
 
 #include "ass_file.h"
 #include "compat.h"
@@ -54,8 +55,6 @@
 #include <wx/stattext.h>
 #include <wx/stc/stc.h>
 #include <wx/textctrl.h>
-#include <wx/wfstream.h>
-#include <wx/zipstrm.h>
 
 namespace {
 class DialogFontsCollector final : public wxDialog {
@@ -215,6 +214,8 @@ color_str_pair FormatFontCollectorEvent(FontCollectorEvent const& event) {
 		case FontCollectorEventType::CollectionAlreadyExists:
 			return {3, fmt_tl("* %s already exists on destination.\n", event.path.filename())};
 		case FontCollectorEventType::CollectionFailedCopy:
+			if (!event.message.empty())
+				return {2, fmt_tl("* Failed to copy %s: %s.\n", event.path, to_wx(event.message))};
 			return {2, fmt_tl("* Failed to copy %s.\n", event.path)};
 		case FontCollectorEventType::CollectionDoneAllCopied:
 			return {1, _("Done. All fonts copied.")};
@@ -226,42 +227,6 @@ color_str_pair FormatFontCollectorEvent(FontCollectorEvent const& event) {
 
 	return {0, wxString{}};
 }
-
-class WxZipArchiveWriter final : public FontCollectionArchiveWriter {
-	std::unique_ptr<wxFFileOutputStream> out;
-	std::unique_ptr<wxZipOutputStream> zip;
-
-public:
-	WxZipArchiveWriter(agi::fs::path const& destination)
-	: out(agi::make_unique<wxFFileOutputStream>(destination.wstring()))
-	{
-		if (out->IsOk())
-			zip = agi::make_unique<wxZipOutputStream>(*out);
-	}
-
-	bool IsOk() const override {
-		return out && out->IsOk() && zip && zip->IsOk();
-	}
-
-	bool AddFile(agi::fs::path const& source, agi::fs::path const& name) override {
-		wxFFileInputStream in(source.wstring());
-		if (!in.IsOk())
-			return false;
-
-		if (!zip->PutNextEntry(name.wstring()))
-			return false;
-
-		zip->Write(in);
-		return zip->IsOk() && in.GetLastError() != wxSTREAM_READ_ERROR;
-	}
-
-	bool AddMemory(agi::fs::path const& name, std::span<char const> data) override {
-		if (!zip->PutNextEntry(name.wstring()))
-			return false;
-		zip->Write(data.data(), data.size());
-		return zip->IsOk();
-	}
-};
 
 void FontsCollectorThread(AssFile const& subs, agi::fs::path const& destination, FontCollectionMode oper,
                           FontCollectorMatcher matcher, bool use_english_filenames, wxEvtHandler *collector,
