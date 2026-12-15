@@ -44,6 +44,7 @@
 #include "project.h"
 #include "utils.h"
 #include "video_controller.h"
+#include "video_navigation_ops.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -274,47 +275,22 @@ void VideoSlider::OnMouse(wxMouseEvent &event) {
 	if (event.ButtonDown())
 		SetFocus();
 
-	if (event.LeftIsDown()) {
-		int x = event.GetX();
+	bool const finishing_seek = event.LeftUp() && (pending_seek_frame != -1 || has_preview_seek_session);
+	if (event.LeftIsDown() || finishing_seek) {
+		int const x = event.GetX();
 
-		// If the slider didn't already have focus, don't seek if the user
-		// clicked very close to the current location as they were probably
-		// just trying to focus the slider
-		if (!had_focus && abs(x - GetXAtValue(val)) < ScaleVideoUi(this, 4))
+		// A click close to the cursor may just be giving the slider focus.
+		if (!finishing_seek && !had_focus && abs(x - GetXAtValue(val)) < ScaleVideoUi(this, 4))
 			return;
 
-		// Shift click to snap to keyframe
-		auto const keyframes = c->GetCore().project->Keyframes().Frames();
-		if (event.ShiftDown() && !keyframes.empty()) {
-			int clickedFrame = GetValueAtX(x);
-			auto pos = lower_bound(keyframes.begin(), keyframes.end(), clickedFrame);
-			if (pos == keyframes.end())
-				--pos;
-			else if (pos + 1 != keyframes.end() && clickedFrame - *pos > (*pos + 1) - clickedFrame)
-				++pos;
+		int target = GetValueAtX(x);
+		if (event.ShiftDown())
+			target = aegisub::video_navigation_ops::ComputeNearestKeyframe(c->GetCore().project->Keyframes().Frames(), target);
 
-			if (*pos == val) return;
-			SetValue(*pos);
-		}
-		// Normal click
-		else {
-			int go = GetValueAtX(x);
-			if (go == val) return;
-			SetValue(go);
-		}
-
-		ScheduleSeek(val, event.LeftDown());
-	}
-	else if (event.LeftUp()) {
-		if (pending_seek_frame != -1) {
-			int go = GetValueAtX(event.GetX());
-			if (go != val)
-				SetValue(go);
-			ScheduleSeek(val, true);
-		}
-		else if (has_preview_seek_session) {
-			ScheduleSeek(val, true);
-		}
+		// Even an unchanged preview needs an exact seek on release.
+		if (!finishing_seek && target == val) return;
+		SetValue(target);
+		ScheduleSeek(val, event.LeftDown() || finishing_seek);
 	}
 	else if (event.GetWheelRotation() != 0 && ForwardMouseWheelEvent(this, event)) {
 		// If mouse is over the slider, use wheel to step by frames or keyframes (when Shift is held)

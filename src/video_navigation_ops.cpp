@@ -1,6 +1,7 @@
 #include "video_navigation_ops.h"
 
 #include <algorithm>
+#include <cstdint>
 
 namespace aegisub::video_navigation_ops {
 
@@ -38,6 +39,21 @@ JumpTarget PlanPreviousBoundaryJump(int current_frame, int active_start_frame, i
 
 int ComputeRelativeFrameJump(int current_frame, int delta_frames) {
 	return current_frame + delta_frames;
+}
+
+int ComputeNearestKeyframe(std::span<int const> keyframes, int frame) {
+	if (keyframes.empty())
+		return frame;
+
+	auto const next = std::ranges::lower_bound(keyframes, frame);
+	if (next == keyframes.begin())
+		return keyframes.front();
+	if (next == keyframes.end())
+		return keyframes.back();
+
+	int const previous = *(next - 1);
+	auto const target = static_cast<int64_t>(frame);
+	return target - previous <= *next - target ? previous : *next;
 }
 
 int ComputeNextKeyframe(std::span<int const> keyframes, int current_frame, int last_frame) {

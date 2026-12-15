@@ -108,6 +108,27 @@ TEST(video_navigation_ops, relative_frame_jump_applies_signed_delta) {
 	EXPECT_EQ(85, aegisub::video_navigation_ops::ComputeRelativeFrameJump(100, -15));
 }
 
+TEST(video_navigation_ops, nearest_keyframe_prefers_earlier_on_ties) {
+	using aegisub::video_navigation_ops::ComputeNearestKeyframe;
+	int const frames[] = {0, 100, 140, 200};
+	EXPECT_EQ(100, ComputeNearestKeyframe(frames, 101));
+	EXPECT_EQ(100, ComputeNearestKeyframe(frames, 120));
+	EXPECT_EQ(140, ComputeNearestKeyframe(frames, 121));
+	EXPECT_EQ(100, ComputeNearestKeyframe(frames, 100));
+	EXPECT_EQ(140, ComputeNearestKeyframe(frames, 140));
+}
+
+TEST(video_navigation_ops, nearest_keyframe_uses_real_endpoints_or_unsnapped_frame) {
+	using aegisub::video_navigation_ops::ComputeNearestKeyframe;
+	int const frames[] = {100, 140};
+	EXPECT_EQ(100, ComputeNearestKeyframe(frames, 80));
+	EXPECT_EQ(140, ComputeNearestKeyframe(frames, 160));
+	int const single[] = {100};
+	EXPECT_EQ(100, ComputeNearestKeyframe(single, 80));
+	EXPECT_EQ(100, ComputeNearestKeyframe(single, 120));
+	EXPECT_EQ(101, ComputeNearestKeyframe({}, 101));
+}
+
 TEST(video_navigation_ops, next_keyframe_uses_last_frame_when_there_is_no_later_keyframe) {
 	std::vector<int> keyframes = {10, 20, 30};
 

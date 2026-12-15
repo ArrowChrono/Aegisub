@@ -24,6 +24,7 @@ JumpTarget PlanLineBoundaryJump(std::optional<int> line_time_ms, agi::vfr::Time 
 JumpTarget PlanNextBoundaryJump(int current_frame, int active_start_frame, int active_end_frame, std::optional<int> next_line_start_ms);
 JumpTarget PlanPreviousBoundaryJump(int current_frame, int active_start_frame, int active_end_frame, std::optional<int> previous_line_end_ms);
 int ComputeRelativeFrameJump(int current_frame, int delta_frames);
+int ComputeNearestKeyframe(std::span<int const> keyframes, int frame);
 int ComputeNextKeyframe(std::span<int const> keyframes, int current_frame, int last_frame);
 int ComputePreviousKeyframe(std::span<int const> keyframes, int current_frame);
 }
