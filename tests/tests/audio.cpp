@@ -1221,13 +1221,18 @@ TEST(lagi_audio, hd_cache_zero_fills_undecoded_tail) {
 }
 
 TEST(lagi_audio, hd_cache_destructor_stops_background_decode_promptly) {
-	auto start = std::chrono::steady_clock::now();
-	{
-		auto provider = agi::CreateHDAudioProvider(agi::make_unique<SlowStopAudioProvider>(30), agi::Path().Decode("?temp"));
-		agi::util::sleep_for(5);
-	}
-	auto elapsed = std::chrono::steady_clock::now() - start;
-	EXPECT_LT(elapsed, std::chrono::milliseconds(500));
+	using Clock = std::chrono::steady_clock;
+	auto const start = Clock::now();
+	auto provider = agi::CreateHDAudioProvider(agi::make_unique<SlowStopAudioProvider>(30), agi::Path().Decode("?temp"));
+	auto const ready = Clock::now();
+	agi::util::sleep_for(5);
+	auto const stopping = Clock::now();
+	provider.reset();
+	auto const stopped = Clock::now();
+	auto const elapsed = stopped - start;
+	EXPECT_LT(elapsed, std::chrono::milliseconds(500))
+		<< "setup: " << (ready - start) << ", sleep: " << (stopping - ready)
+		<< ", destruction: " << (stopped - stopping);
 }
 
 TEST(lagi_audio, convert_8bit) {
