@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -36,6 +37,7 @@
 #include <io.h>
 #include <windows.h>
 #include <tlhelp32.h>
+#undef GetMessage
 #endif
 
 namespace {
@@ -146,38 +148,58 @@ struct Observer {
 		: server(server), deadline(deadline), artifacts(artifacts), events(artifacts / "events.ndjson", std::ios::binary) {
 		Require(static_cast<bool>(events), "Cannot create language event artifact");
 	}
-	~Observer() { Snapshot("final"); }
-
-	void Snapshot(std::string_view name) noexcept {
+	~Observer() {
+		if (std::uncaught_exceptions() == 0) {
+			return;
+		}
+		// Preserve diagnostics without replacing the original test failure.
 		try {
-			auto const cache = artifacts / "cache";
-			if (!fs::is_directory(cache))
-				return;
-			for (auto const& entry : fs::directory_iterator(cache)) {
-				if (!entry.is_directory() || !entry.path().filename().string().starts_with("session-"))
-					continue;
-				auto const evidence = artifacts / "server-evidence" / std::string(name) / entry.path().filename();
-				fs::create_directories(evidence);
-				for (auto const& relative : {"config.json", "library/host.lua", "stderr.log"}) {
-					auto const source = entry.path() / relative;
-					if (fs::is_regular_file(source))
-						fs::copy_file(source, evidence / fs::path(relative).filename(), fs::copy_options::overwrite_existing);
-				}
-				if (fs::is_directory(entry.path() / "log")) {
-					fs::create_directories(evidence / "log");
-					for (auto const& log : fs::directory_iterator(entry.path() / "log"))
-						if (log.is_regular_file() && log.path().extension() == ".log")
-							fs::copy_file(log.path(), evidence / "log" / log.path().filename(), fs::copy_options::overwrite_existing);
-				}
-			}
+			Snapshot("final");
 		}
 		catch (std::exception const& error) {
-			try {
-				WriteFile(artifacts / "server-evidence-error.txt", error.what());
+			std::cerr << "Failed to save server evidence: " << error.what() << '\n';
+		}
+	}
+
+	void Snapshot(std::string_view name, bool require_workspace_log = false) const {
+		bool copied_workspace_log = false;
+		try {
+			auto const cache = artifacts / "cache";
+			if (!require_workspace_log && !fs::is_directory(cache)) {
+				return;
 			}
-			catch (...) {
+			for (auto const& entry : fs::directory_iterator(cache)) {
+				if (!entry.is_directory() || !entry.path().filename().string().starts_with("session-")) {
+					continue;
+				}
+				auto const evidence = artifacts / "server-evidence" / std::string(name) / entry.path().filename();
+				for (auto const& relative : {"config.json", "library/host.lua", "stderr.log"}) {
+					auto const source = entry.path() / relative;
+					if (fs::is_regular_file(source)) {
+						agi::fs::Copy(source, evidence / source.filename());
+					}
+				}
+				auto const logs = entry.path() / "log";
+				if (!fs::is_directory(logs)) {
+					continue;
+				}
+				for (auto const& log : fs::directory_iterator(logs)) {
+					if (!log.is_regular_file() || log.path().extension() != ".log") {
+						continue;
+					}
+					auto const filename = log.path().filename();
+					agi::fs::Copy(log.path(), evidence / "log" / filename);
+					// LuaLS also writes service.log before opening the workspace.
+					if (agi::fs::PathToString(filename).starts_with("file_")) {
+						copied_workspace_log = true;
+					}
+				}
 			}
 		}
+		catch (agi::Exception const& error) {
+			throw std::runtime_error("Failed to copy server evidence: " + error.GetMessage());
+		}
+		Require(!require_workspace_log || copied_workspace_log, "Missing recovered LuaLS workspace log in " + agi::fs::PathToString(artifacts));
 	}
 
 	void Pump() {
@@ -435,6 +457,7 @@ int main(int argc, char **argv) {
 			current_step = name;
 			task();
 			steps.emplace_back(std::move(name), "passed");
+			current_step.clear();
 			WriteFile(artifacts / "manifest.json", Manifest(steps));
 		};
 		LuaLanguageConfiguration configuration{.directory = server_path, .cache_directory = artifacts / "cache"};
@@ -971,6 +994,7 @@ return unicode_prefix, completion_probe, selected_probe, called
 			},
 									   3s, "presentation fixture close");
 			WaitOwnedChildExit(fs::absolute(release / "bin/lua-language-server.exe"), deadline);
+			presentation_observer.Snapshot("final");
 		});
 		auto timeout_case = [&](std::string_view mode) {
 			auto const directory = artifacts / std::string(mode);
@@ -1078,12 +1102,14 @@ return unicode_prefix, completion_probe, selected_probe, called
 			},
 								  5s, std::string(mode) + " recovered real LuaLS close");
 			WaitOwnedChildExit(fs::absolute(server_path / "bin/lua-language-server.exe"), deadline);
+			timeout_observer.Snapshot("final", /*require_workspace_log=*/true);
 			WriteFile(directory / "elapsed-ms.txt", std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
 		};
 		step("startup-timeout", [&] { timeout_case("startup-silence"); });
 		step("request-timeout", [&] { timeout_case("request-silence"); });
 #endif
 		observer.Pump();
+		observer.Snapshot("final");
 		WriteFile(artifacts / "manifest.json", Manifest(steps));
 		return 0;
 	}
