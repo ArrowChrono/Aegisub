@@ -172,8 +172,10 @@ temp_file_mapping::temp_file_mapping(fs::path const& filename, uint64_t size)
 #ifdef _WIN32
 	LARGE_INTEGER li;
 	li.QuadPart = size;
-	SetFilePointerEx(handle, li, nullptr, FILE_BEGIN);
-	SetEndOfFile(handle);
+	if (!SetFilePointerEx(handle, li, nullptr, FILE_BEGIN) || !SetEndOfFile(handle)) {
+		auto const error = GetLastError();
+		throw fs::FileSystemUnknownError("Could not resize temporary file. " + util::ErrorString(error));
+	}
 #else
 	auto const filename_text = fs::PathToString(filename);
 	unlink(filename_text.c_str());

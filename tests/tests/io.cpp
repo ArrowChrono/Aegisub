@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -458,6 +459,40 @@ TEST(lagi_io, read_file_mapping_reads_long_windows_paths) {
 			EXPECT_EQ(contents, read_all(native_target));
 		}
 	}
+}
+
+TEST(lagi_io, temp_file_mapping_reports_failed_seek_and_removes_file) {
+	auto const target = agi::fs::UniquePath("data/mapping-%%%%%%%%.tmp");
+	try {
+		agi::temp_file_mapping mapping(target, std::numeric_limits<uint64_t>::max());
+		ADD_FAILURE() << "A negative file position must fail during construction";
+	}
+	catch (agi::fs::FileSystemUnknownError const& error) {
+		EXPECT_NE(std::string::npos, error.GetMessage().find(agi::util::ErrorString(ERROR_NEGATIVE_SEEK)));
+	}
+	EXPECT_FALSE(std::filesystem::exists(target));
+}
+
+TEST(lagi_io, temp_file_mapping_reports_failed_resize_and_removes_file) {
+	auto const target = agi::fs::UniquePath("data/mapping-%%%%%%%%.tmp");
+	{
+		// A live section prevents truncation even though the seek to zero succeeds.
+		HANDLE const handle = CreateFileW(target.c_str(), GENERIC_READ | GENERIC_WRITE,
+			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+		ASSERT_NE(INVALID_HANDLE_VALUE, handle) << GetLastError();
+		auto close = agi::make_scope_exit([&] { CloseHandle(handle); });
+		HANDLE const section = CreateFileMappingW(handle, nullptr, PAGE_READWRITE, 0, 4096, nullptr);
+		ASSERT_NE(nullptr, section) << GetLastError();
+		auto unmap = agi::make_scope_exit([&] { CloseHandle(section); });
+		try {
+			agi::temp_file_mapping mapping(target, 0);
+			ADD_FAILURE() << "Truncating a mapped file must fail during construction";
+		}
+		catch (agi::fs::FileSystemUnknownError const& error) {
+			EXPECT_NE(std::string::npos, error.GetMessage().find(agi::util::ErrorString(ERROR_USER_MAPPED_FILE)));
+		}
+	}
+	EXPECT_FALSE(std::filesystem::exists(target));
 }
 
 TEST(lagi_io, temp_file_mapping_writes_and_removes_long_windows_paths) {
