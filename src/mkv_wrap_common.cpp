@@ -244,22 +244,22 @@ std::optional<MkvTextSubtitleLine> ParseMkvTextSubtitlePacket(MkvTextSubtitleCod
 	switch (codec) {
 	case MkvTextSubtitleCodec::Ass:
 	case MkvTextSubtitleCodec::Ssa: {
-		auto const first = std::find(packet.begin(), packet.end(), ',');
-		if (first == packet.end())
+		auto const first = packet.find(',');
+		if (first == std::string_view::npos)
 			return std::nullopt;
 
-		auto const second = std::find(first + 1, packet.end(), ',');
-		if (second == packet.end())
+		auto const second = packet.find(',', first + 1);
+		if (second == std::string_view::npos || second + 1 == packet.size())
 			return std::nullopt;
 
 		int read_order = 0;
 		int layer_or_marked = 0;
-		if (!parse_int(std::string_view(packet.data(), static_cast<size_t>(first - packet.begin())), read_order))
+		if (!parse_int(packet.substr(0, first), read_order))
 			return std::nullopt;
-		if (!parse_int(std::string_view(&*std::next(first), static_cast<size_t>(second - first - 1)), layer_or_marked))
+		if (!parse_int(packet.substr(first + 1, second - first - 1), layer_or_marked))
 			return std::nullopt;
 
-		auto const payload = std::string_view(&*std::next(second), static_cast<size_t>(packet.end() - std::next(second)));
+		auto const payload = packet.substr(second + 1);
 		return MkvTextSubtitleLine{
 			read_order,
 			agi::format("Dialogue: %d,%s,%s,%s",

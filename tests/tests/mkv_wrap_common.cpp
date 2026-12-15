@@ -139,6 +139,15 @@ TEST(mkv_wrap_common, parse_ass_packet_preserves_exact_millisecond_boundaries) {
 	EXPECT_EQ(2509, parsed.End.GetMillisecond());
 }
 
+TEST(mkv_wrap_common, parse_ass_and_ssa_require_payload_but_allow_empty_text) {
+	for (auto codec : {MkvTextSubtitleCodec::Ass, MkvTextSubtitleCodec::Ssa}) {
+		EXPECT_FALSE(ParseMkvTextSubtitlePacket(codec, "1,0,", 0, 1000, 0));
+		auto const line = ParseMkvTextSubtitlePacket(codec, "1,0,Default,,0,0,0,,", 0, 1000, 0);
+		ASSERT_TRUE(line);
+		EXPECT_EQ("Dialogue: 0,0:00:00.000,0:00:01.000,Default,,0,0,0,,", line->line);
+	}
+}
+
 TEST(mkv_wrap_common, parse_ass_packet_rejects_bad_numeric_fields) {
 	EXPECT_FALSE(ParseMkvTextSubtitlePacket(MkvTextSubtitleCodec::Ass, "bad,3,Default,,0,0,0,,Hello", 0, 1000, 0).has_value());
 	EXPECT_FALSE(ParseMkvTextSubtitlePacket(MkvTextSubtitleCodec::Ass, "1,bad,Default,,0,0,0,,Hello", 0, 1000, 0).has_value());
