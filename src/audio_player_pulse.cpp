@@ -42,45 +42,39 @@
 #include <libaegisub/log.h>
 #include <libaegisub/make_unique.h>
 
+#include <libaegisub/scope_exit.h>
+
 #include <cstdio>
 #include <pulse/pulseaudio.h>
-#include <wx/thread.h>
+#include <atomic>
 
 namespace {
 class PulseAudioPlayer final : public AudioPlayer {
-	float volume = 1.f;
-	bool is_playing = false;
-
-	volatile unsigned long start_frame = 0;
-	volatile unsigned long cur_frame = 0;
-	volatile unsigned long end_frame = 0;
-
-	unsigned long bpf = 0; // bytes per frame
-
-	wxSemaphore context_notify{0, 1};
-	wxSemaphore stream_notify{0, 1};
-	wxSemaphore stream_success{0, 1};
-	volatile int stream_success_val;
-
+	std::atomic<float> volume{1.f};
+	std::atomic<bool> is_playing{false};
+	std::atomic<int64_t> end_frame{0};
+	int64_t start_frame = 0;
+	int64_t cur_frame = 0;
+	unsigned long bpf = 0;
+	bool stream_success = false;
 	pa_threaded_mainloop *mainloop = nullptr; // pulseaudio mainloop handle
 	pa_context *context = nullptr; // connection context
-	volatile pa_context_state_t cstate;
 
 	pa_stream *stream = nullptr;
-	volatile pa_stream_state_t sstate;
 
-	volatile pa_usec_t play_start_time; // timestamp when playback was started
+	pa_usec_t play_start_time; // timestamp when playback was started
 
-	int paerror = 0;
+	void Close();
+	bool WaitForOperation(pa_operation *operation);
 
 	/// Called by PA to notify about other context-related stuff
-	static void pa_context_notify(pa_context *c, PulseAudioPlayer *thread);
+	static void pa_context_notify(pa_context *, void *data);
 	/// Called by PA when a stream operation completes
-	static void pa_stream_success(pa_stream *p, int success, PulseAudioPlayer *thread);
+	static void pa_stream_success(pa_stream *, int success, void *data);
 	/// Called by PA to request more data written to stream
-	static void pa_stream_write(pa_stream *p, size_t length, PulseAudioPlayer *thread);
+	static void pa_stream_write(pa_stream *p, size_t length, void *data);
 	/// Called by PA to notify about other stream-related stuff
-	static void pa_stream_notify(pa_stream *p, PulseAudioPlayer *thread);
+	static void pa_stream_notify(pa_stream *, void *data);
 
 public:
 	PulseAudioPlayer(agi::AudioProvider *provider);
@@ -103,33 +97,23 @@ PulseAudioPlayer::PulseAudioPlayer(agi::AudioProvider *provider) : AudioPlayer(p
 	if (!mainloop)
 		throw AudioPlayerOpenError("Failed to initialise PulseAudio threaded mainloop object");
 
-	pa_threaded_mainloop_start(mainloop);
-
-	// Create context
-	context = pa_context_new(pa_threaded_mainloop_get_api(mainloop), "Aegisub");
-	if (!context) {
+	if (pa_threaded_mainloop_start(mainloop) < 0) {
 		pa_threaded_mainloop_free(mainloop);
-		throw AudioPlayerOpenError("Failed to create PulseAudio context");
+		throw AudioPlayerOpenError("Failed to start PulseAudio mainloop");
 	}
-	pa_context_set_state_callback(context, (pa_context_notify_cb_t)pa_context_notify, this);
-
-	// Connect the context
-	pa_context_connect(context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr);
-
-	// Wait for connection
-	while (true) {
-		context_notify.Wait();
-		if (cstate == PA_CONTEXT_READY) {
-			break;
-		} else if (cstate == PA_CONTEXT_FAILED) {
-			// eww
-			paerror = pa_context_errno(context);
-			pa_context_unref(context);
-			pa_threaded_mainloop_stop(mainloop);
-			pa_threaded_mainloop_free(mainloop);
-			throw AudioPlayerOpenError(std::string("PulseAudio reported error: ") + pa_strerror(paerror));
-		}
-		// otherwise loop once more
+	auto cleanup = agi::make_scope_exit([this] { Close(); });
+	pa_threaded_mainloop_lock(mainloop);
+	auto unlock = agi::make_scope_exit([this] { pa_threaded_mainloop_unlock(mainloop); });
+	context = pa_context_new(pa_threaded_mainloop_get_api(mainloop), "Aegisub");
+	if (!context)
+		throw AudioPlayerOpenError("Failed to create PulseAudio context");
+	pa_context_set_state_callback(context, pa_context_notify, this);
+	if (pa_context_connect(context, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0)
+		throw AudioPlayerOpenError(pa_strerror(pa_context_errno(context)));
+	while (pa_context_get_state(context) != PA_CONTEXT_READY) {
+		if (!PA_CONTEXT_IS_GOOD(pa_context_get_state(context)))
+			throw AudioPlayerOpenError(pa_strerror(pa_context_errno(context)));
+		pa_threaded_mainloop_wait(mainloop);
 	}
 
 	// Set up stream
@@ -142,160 +126,127 @@ PulseAudioPlayer::PulseAudioPlayer(agi::AudioProvider *provider) : AudioPlayer(p
 	pa_channel_map_init_auto(&map, ss.channels, PA_CHANNEL_MAP_DEFAULT);
 
 	stream = pa_stream_new(context, "Sound", &ss, &map);
-	if (!stream) {
-		// argh!
-		pa_context_disconnect(context);
-		pa_context_unref(context);
-		pa_threaded_mainloop_stop(mainloop);
-		pa_threaded_mainloop_free(mainloop);
+	if (!stream)
 		throw AudioPlayerOpenError("PulseAudio could not create stream");
+	pa_stream_set_state_callback(stream, pa_stream_notify, this);
+	pa_stream_set_write_callback(stream, pa_stream_write, this);
+	auto flags = static_cast<pa_stream_flags_t>(PA_STREAM_INTERPOLATE_TIMING | PA_STREAM_NOT_MONOTONOUS | PA_STREAM_AUTO_TIMING_UPDATE);
+	if (pa_stream_connect_playback(stream, nullptr, nullptr, flags, nullptr, nullptr) < 0)
+		throw AudioPlayerOpenError(pa_strerror(pa_context_errno(context)));
+	while (pa_stream_get_state(stream) != PA_STREAM_READY) {
+		if (!PA_STREAM_IS_GOOD(pa_stream_get_state(stream)) || !PA_CONTEXT_IS_GOOD(pa_context_get_state(context)))
+			throw AudioPlayerOpenError(pa_strerror(pa_context_errno(context)));
+		pa_threaded_mainloop_wait(mainloop);
 	}
-	pa_stream_set_state_callback(stream, (pa_stream_notify_cb_t)pa_stream_notify, this);
-	pa_stream_set_write_callback(stream, (pa_stream_request_cb_t)pa_stream_write, this);
-
-	// Connect stream
-	paerror = pa_stream_connect_playback(stream, nullptr, nullptr, (pa_stream_flags_t)(PA_STREAM_INTERPOLATE_TIMING|PA_STREAM_NOT_MONOTONOUS|PA_STREAM_AUTO_TIMING_UPDATE), nullptr, nullptr);
-	if (paerror) {
-		LOG_E("audio/player/pulse") << "Stream connection failed: " << pa_strerror(paerror) << "(" << paerror << ")";
-		throw AudioPlayerOpenError(std::string("PulseAudio reported error: ") + pa_strerror(paerror));
-	}
-	while (true) {
-		stream_notify.Wait();
-		if (sstate == PA_STREAM_READY) {
-			break;
-		} else if (sstate == PA_STREAM_FAILED) {
-			paerror = pa_context_errno(context);
-			LOG_E("audio/player/pulse") << "Stream connection failed: " << pa_strerror(paerror) << "(" << paerror << ")";
-			throw AudioPlayerOpenError("PulseAudio player: Something went wrong connecting the stream");
-		}
-	}
+	cleanup.release();
 }
 
-PulseAudioPlayer::~PulseAudioPlayer()
-{
-	if (is_playing) Stop();
+PulseAudioPlayer::~PulseAudioPlayer() {
+	Close();
+}
 
-	// Hope for the best and just do things as quickly as possible
-	pa_stream_disconnect(stream);
-	pa_stream_unref(stream);
-	pa_context_disconnect(context);
-	pa_context_unref(context);
+void PulseAudioPlayer::Close() {
+	// Join the callback thread before releasing any object it can reach.
 	pa_threaded_mainloop_stop(mainloop);
+	if (stream) {
+		pa_stream_set_write_callback(stream, nullptr, nullptr);
+		pa_stream_set_state_callback(stream, nullptr, nullptr);
+		pa_stream_disconnect(stream);
+		pa_stream_unref(stream);
+	}
+	if (context) {
+		pa_context_set_state_callback(context, nullptr, nullptr);
+		pa_context_disconnect(context);
+		pa_context_unref(context);
+	}
 	pa_threaded_mainloop_free(mainloop);
 }
 
-void PulseAudioPlayer::Play(int64_t start,int64_t count)
-{
-	if (is_playing) {
-		// If we're already playing, do a quick "reset"
-		is_playing = false;
-
-		pa_threaded_mainloop_lock(mainloop);
-		pa_operation *op = pa_stream_flush(stream, (pa_stream_success_cb_t)pa_stream_success, this);
-		pa_threaded_mainloop_unlock(mainloop);
-		stream_success.Wait();
-		pa_operation_unref(op);
-		if (!stream_success_val) {
-			paerror = pa_context_errno(context);
-			LOG_E("audio/player/pulse") << "Error flushing stream: " << pa_strerror(paerror) << "(" << paerror << ")";
+// Called with the mainloop locked. A disconnect cancels pending operations
+// without necessarily invoking their success callbacks.
+bool PulseAudioPlayer::WaitForOperation(pa_operation *operation) {
+	if (!operation) return false;
+	auto release = agi::make_scope_exit([&] { pa_operation_unref(operation); });
+	stream_success = false;
+	while (pa_operation_get_state(operation) == PA_OPERATION_RUNNING) {
+		if (!PA_STREAM_IS_GOOD(pa_stream_get_state(stream)) || !PA_CONTEXT_IS_GOOD(pa_context_get_state(context))) {
+			pa_operation_cancel(operation);
+			return false;
 		}
+		pa_threaded_mainloop_wait(mainloop);
 	}
+	return stream_success;
+}
 
-	start_frame = start;
-	cur_frame = start;
+void PulseAudioPlayer::Play(int64_t start, int64_t count) {
+	Stop();
+	pa_threaded_mainloop_lock(mainloop);
+	auto unlock = agi::make_scope_exit([this] { pa_threaded_mainloop_unlock(mainloop); });
+	start_frame = cur_frame = start;
 	end_frame = start + count;
-
-	is_playing = true;
-
 	play_start_time = 0;
-	pa_threaded_mainloop_lock(mainloop);
-	paerror = pa_stream_get_time(stream, (pa_usec_t*) &play_start_time);
-	pa_threaded_mainloop_unlock(mainloop);
-	if (paerror)
-		LOG_E("audio/player/pulse") << "Error getting stream time: " << pa_strerror(paerror) << "(" << paerror << ")";
-
-	PulseAudioPlayer::pa_stream_write(stream, pa_stream_writable_size(stream), this);
-
-	pa_threaded_mainloop_lock(mainloop);
-	pa_operation *op = pa_stream_trigger(stream, (pa_stream_success_cb_t)pa_stream_success, this);
-	pa_threaded_mainloop_unlock(mainloop);
-	stream_success.Wait();
-	pa_operation_unref(op);
-	if (!stream_success_val) {
-		paerror = pa_context_errno(context);
-		LOG_E("audio/player/pulse") << "Error triggering stream: " << pa_strerror(paerror) << "(" << paerror << ")";
+	pa_stream_get_time(stream, &play_start_time);
+	auto writable = pa_stream_writable_size(stream);
+	if (writable == static_cast<size_t>(-1)) {
+		LOG_E("audio/player/pulse") << pa_strerror(pa_context_errno(context));
+		return;
+	}
+	is_playing = true;
+	if (writable) pa_stream_write(stream, writable, this);
+	if (!WaitForOperation(pa_stream_trigger(stream, pa_stream_success, this))) {
+		is_playing = false;
+		LOG_E("audio/player/pulse") << "Error triggering stream: " << pa_strerror(pa_context_errno(context));
 	}
 }
 
-void PulseAudioPlayer::Stop()
-{
-	if (!is_playing) return;
-
-	is_playing = false;
-
-	start_frame = 0;
-	cur_frame = 0;
+void PulseAudioPlayer::Stop() {
+	pa_threaded_mainloop_lock(mainloop);
+	auto unlock = agi::make_scope_exit([this] { pa_threaded_mainloop_unlock(mainloop); });
+	if (!is_playing.exchange(false)) return;
+	start_frame = cur_frame = 0;
 	end_frame = 0;
-
-	// Flush the stream of data
-	pa_threaded_mainloop_lock(mainloop);
-	pa_operation *op = pa_stream_flush(stream, (pa_stream_success_cb_t)pa_stream_success, this);
-	pa_threaded_mainloop_unlock(mainloop);
-	stream_success.Wait();
-	pa_operation_unref(op);
-	if (!stream_success_val) {
-		paerror = pa_context_errno(context);
-		LOG_E("audio/player/pulse") << "Error flushing stream: " << pa_strerror(paerror) << "(" << paerror << ")";
-	}
+	if (!WaitForOperation(pa_stream_flush(stream, pa_stream_success, this)))
+		LOG_E("audio/player/pulse") << "Error flushing stream: " << pa_strerror(pa_context_errno(context));
 }
 
-void PulseAudioPlayer::SetEndPosition(int64_t pos)
-{
+void PulseAudioPlayer::SetEndPosition(int64_t pos) {
 	end_frame = pos;
 }
 
-int64_t PulseAudioPlayer::GetCurrentPosition()
-{
+int64_t PulseAudioPlayer::GetCurrentPosition() {
+	pa_threaded_mainloop_lock(mainloop);
+	auto unlock = agi::make_scope_exit([this] { pa_threaded_mainloop_unlock(mainloop); });
 	if (!is_playing) return 0;
-
-	// FIXME: this should be based on not duration played but actual sample being heard
-	// (during vidoeo playback, cur_frame might get changed to resync)
-
-	// Calculation duration we have played, in microseconds
-	pa_usec_t play_cur_time;
-	pa_stream_get_time(stream, &play_cur_time);
-	pa_usec_t playtime = play_cur_time - play_start_time;
-
-	return start_frame + playtime * provider->GetSampleRate() / (1000*1000);
+	pa_usec_t now;
+	if (pa_stream_get_time(stream, &now) < 0 || now < play_start_time) return start_frame;
+	return start_frame + (now - play_start_time) * provider->GetSampleRate() / 1000000;
 }
 
 /// @brief Called by PA to notify about other context-related stuff
-void PulseAudioPlayer::pa_context_notify(pa_context *c, PulseAudioPlayer *thread)
-{
-	thread->cstate = pa_context_get_state(thread->context);
-	thread->context_notify.Post();
+void PulseAudioPlayer::pa_context_notify(pa_context *, void *data) {
+	pa_threaded_mainloop_signal(static_cast<PulseAudioPlayer *>(data)->mainloop, 0);
 }
 
 /// @brief Called by PA when an operation completes
-void PulseAudioPlayer::pa_stream_success(pa_stream *p, int success, PulseAudioPlayer *thread)
-{
-	thread->stream_success_val = success;
-	thread->stream_success.Post();
+void PulseAudioPlayer::pa_stream_success(pa_stream *, int success, void *data) {
+	auto *thread = static_cast<PulseAudioPlayer *>(data);
+	thread->stream_success = success != 0;
+	pa_threaded_mainloop_signal(thread->mainloop, 0);
 }
 
 /// @brief Called by PA to request more data (and other things?)
-void PulseAudioPlayer::pa_stream_write(pa_stream *p, size_t length, PulseAudioPlayer *thread)
-{
+void PulseAudioPlayer::pa_stream_write(pa_stream *p, size_t length, void *data) {
+	auto *thread = static_cast<PulseAudioPlayer *>(data);
+	auto const end = thread->end_frame.load();
 	if (!thread->is_playing) return;
 
-	if (thread->cur_frame >= thread->end_frame + thread->provider->GetSampleRate()) {
+	if (thread->cur_frame >= end + thread->provider->GetSampleRate()) {
 		// More than a second past end of stream
 		thread->is_playing = false;
-		pa_operation *op = pa_stream_drain(p, nullptr, nullptr);
-		pa_operation_unref(op);
+		if (auto *op = pa_stream_drain(p, nullptr, nullptr)) pa_operation_unref(op);
 		return;
 
-	} else if (thread->cur_frame >= thread->end_frame) {
+	} else if (thread->cur_frame >= end) {
 		// Past end of stream, but not a full second, add some silence
 		void *buf = calloc(length, 1);
 		::pa_stream_write(p, buf, length, free, 0, PA_SEEK_RELATIVE);
@@ -305,7 +256,7 @@ void PulseAudioPlayer::pa_stream_write(pa_stream *p, size_t length, PulseAudioPl
 
 	unsigned long bpf = thread->bpf;
 	unsigned long frames = length / thread->bpf;
-	unsigned long maxframes = thread->end_frame - thread->cur_frame;
+	auto maxframes = static_cast<size_t>(end - thread->cur_frame);
 	if (frames > maxframes) frames = maxframes;
 	void *buf = malloc(frames * bpf);
 	thread->provider->GetInt16MonoAudioWithVolume(reinterpret_cast<int16_t*>(buf), thread->cur_frame, frames, thread->volume);
@@ -314,10 +265,8 @@ void PulseAudioPlayer::pa_stream_write(pa_stream *p, size_t length, PulseAudioPl
 }
 
 /// @brief Called by PA to notify about other stuff
-void PulseAudioPlayer::pa_stream_notify(pa_stream *p, PulseAudioPlayer *thread)
-{
-	thread->sstate = pa_stream_get_state(thread->stream);
-	thread->stream_notify.Post();
+void PulseAudioPlayer::pa_stream_notify(pa_stream *, void *data) {
+	pa_threaded_mainloop_signal(static_cast<PulseAudioPlayer *>(data)->mainloop, 0);
 }
 }
 

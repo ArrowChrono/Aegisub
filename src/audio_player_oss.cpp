@@ -42,6 +42,8 @@
 #include <libaegisub/log.h>
 #include <libaegisub/make_unique.h>
 
+#include <libaegisub/scope_exit.h>
+
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <sys/param.h>
@@ -49,7 +51,7 @@
 
 #ifdef HAVE_SOUNDCARD_H
 #   include <soundcard.h>
-#elif defined(HAVE_SYS_SOUNDCARD_H)
+#else
 #   include <sys/soundcard.h>
 #endif
 
@@ -155,6 +157,8 @@ void OSSPlayer::OpenStream()
         throw AudioPlayerOpenError("OSS player: opening device failed");
     }
 
+    auto close_on_failure = agi::make_scope_exit([this] { ::close(dspdev); });
+
     // Use a reasonable buffer policy for low latency (OSS4)
 #ifdef SNDCTL_DSP_POLICY
     int policy = 3;
@@ -189,6 +193,7 @@ void OSSPlayer::OpenStream()
     if (ioctl(dspdev, SNDCTL_DSP_SPEED, &rate) < 0) {
         throw AudioPlayerOpenError("OSS player: setting samplerate failed");
     }
+    close_on_failure.release();
 }
 
 void OSSPlayer::Play(int64_t start, int64_t count)

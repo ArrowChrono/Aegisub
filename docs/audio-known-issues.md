@@ -21,12 +21,90 @@ example, a 1024-sample window covers about 21 ms at 48 kHz, leaving gaps at
 Skia overview can combine multiple windows per column, so switching backends
 can change which sounds are visible.
 
+## Output backend validation
+
+Windows keeps XAudio2 and its redistributable. The miniaudio candidate is opt-in
+while the device gates remain open. For a Windows comparison build, use a fresh
+build directory and the release preset with `-DWITH_MINIAUDIO=ON` and
+`"-DVCPKG_MANIFEST_FEATURES=skia;miniaudio"`. The manifest baseline selects
+miniaudio 0.11.25 (Unlicense or MIT-0). For a prepared toolchain, set
+`MINIAUDIO_INCLUDE_DIR` to the directory containing that version's `miniaudio.h`.
+The implementation is compiled into the GUI and device smoke only. Linux needs
+a working audio service or PCM device at runtime. The null backend is disabled.
+
+Enable `WITH_SMOKE` and `BUILD_TESTING`, build `miniaudio-playback-smoke` and run
+`ctest --test-dir <build> -C RelWithDebInfo --no-tests=error -V -R '^miniaudio_playback_smoke$'`.
+The test plays low-level stereo markers. It checks source progress, a partial
+last buffer, endpoint changes, underrun and stop. The cursor estimates device
+consumption from negotiated buffering. Confirm actual sound and sync separately
+by loopback before retiring a backend.
+
+Use a copy of the profile for comparisons. When both DirectSound players are
+absent, their names migrate to XAudio2 if available, otherwise to miniaudio.
+Other removed player names migrate only when miniaudio is available. Existing
+choices and unknown strings survive. A temporary open failure leaves the saved
+choice intact. XAudio2 still reads both DirectSound buffer settings. A unique
+PortAudio name can seed an unset miniaudio device. Missing or ambiguous devices
+use the system default and leave a diagnostic in the log. Select the desired
+output in audio preferences. For rollback, restore the matching binaries and
+profile copy together.
+
+On Windows build 26300, a five-round factory comparison used 48,013 stereo
+frames at 48 kHz. All five players requested the final frame. Before deferred
+shutdown, Stop calls after 1.15 s took 11.1–16.9 ms for miniaudio and less
+than 1 ms for the others.
+The original adapters used different buffering and channel policies. This
+comparison cannot establish equivalent latency or audible tails. The portable
+candidate passed GUI recovery checks with both miniaudio and a migrated
+DirectSound-old profile. Keep both DirectSound implementations pending matched
+hardware tests, hotplug, resume and GUI sync. Native Linux and macOS still need
+independent tests, including CoreAudio allocation and shutdown failures.
+
+Stop freezes the cursor and stops submitting source frames. The worker discards
+reads from superseded ranges and handles device start and stop. A blocked read
+can still delay the next range or destruction. After natural completion the
+worker keeps the endpoint running for one second. On WASAPI, an interrupted
+range with outstanding frames gets only a 2 ms replay window because streaming
+silence for longer extended the measured tail. Frames already queued to the
+endpoint can remain audible after Stop returns.
+
+Five paired runs on the same Windows endpoint at 48 kHz used the same 10 ms
+period request and three periods. Median Stop time during playback fell from
+14.284 to 0.011 ms. After completion it fell from 17.650 to 0.010 ms. Median
+Stop plus immediate Play fell from 20.031 to 0.011 ms. The last signal in
+process loopback was 52.0 ms after the stop request before the change and
+54.6 ms after it with deferred shutdown. The ranges overlapped. Streaming
+silence for a full second on interruption had increased the median to 71.8 ms.
+
+Windows process loopback initially missed the first 48 kHz marker and showed
+integer gain wrapping at 8x. One silent period still missed opening markers
+with prefetch, so WASAPI now primes two periods on cold starts without
+charging the source clock. The output boundary converts PCM to float
+before miniaudio applies gain and clipping. In five rounds at 44.1 and 48 kHz,
+process loopback detected both markers at unity, half and 8x gain. Mute stayed
+below the detection threshold. This measures the process mix, not physical
+speaker latency.
+
+On WSL2 Ubuntu 24.04, the WSLg PulseAudio RDP sink played five rounds through
+miniaudio at 44.1 and 48 kHz. Median Stop times were 0.036 and 0.032 ms
+respectively. The legacy PulseAudio player also opened the sink.
+PortAudio reported no output devices in all five attempts, so a paired Linux
+performance comparison remains unavailable. Pointing only the smoke process at
+an unreachable PulseAudio socket resulted in an open error. Five unsuccessful
+legacy PulseAudio connections and five OSS setup failures on a non-audio file
+each left the harness at five open descriptors.
+
+The retained PulseAudio adapter now stops the mainloop before releasing
+callbacks on failed construction and shutdown. OSS closes its descriptor on
+setup failure. OpenAL allocates the decode buffer before opening a device.
+
 ## PortAudio: incomplete final callback and abrupt stream completion
 
-**Status:** Deferred; source-level finding only. No PortAudio runtime or device
-reproduction has been performed. Do not change the backend until an appropriate
-test environment is available. The configuration inspected on 2026-09-22 has
-`WITH_PORTAUDIO=OFF` in `build-dir/CMakeCache.txt`.
+**Deferred.** The Windows reference adapter failed to compile with the project's
+strict wx string conversions at `list.push_back("Default")`. A separate harness
+using wx defaults exercised the unmodified adapter. It did not inspect final
+callback padding. Construction failures after `Pa_Initialize` can also bypass
+`Pa_Terminate`. Both findings remain open while the adapter is retained.
 
 ### Conditions and source evidence
 

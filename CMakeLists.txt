@@ -1824,49 +1824,49 @@ if(WITH_UPDATE_CHECKER)
     target_sources(Aegisub PRIVATE src/dialog_version_check.cpp)
 endif()
 
-if(WIN32)
-    if(WITH_XAUDIO2)
-        set(DEFAULT_PLAYER_AUDIO "XAudio2" CACHE STRING "Default audio player")
-    elseif(WITH_DIRECTSOUND)
-        set(DEFAULT_PLAYER_AUDIO "DirectSound" CACHE STRING "Default audio player")
-    else()
-        message(SEND_ERROR
-            "No supported audio player interface was enabled.\n"
-            "If you want audio support in Aegisub you need to enable one of these audio players:\n"
-            " - XAudio2\n"
-            " - DirectSound\n"
-            "\n"
-        )
-        set(DEFAULT_PLAYER_AUDIO "NONE" CACHE STRING "Default audio player")
+option(WITH_MINIAUDIO "Enable miniaudio output for device validation" OFF)
+if(WITH_MINIAUDIO)
+    find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
+    function(aegisub_add_miniaudio target)
+        target_sources(${target} PRIVATE src/audio_player_miniaudio.cpp)
+        target_include_directories(${target} SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
+        target_compile_definitions(${target} PRIVATE WITH_MINIAUDIO)
+        target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
+    endfunction()
+    aegisub_add_miniaudio(Aegisub)
+endif()
+
+# Keep the platform priority and resolve stale cache entries locally.
+set(audio_players)
+foreach(backend IN ITEMS XAudio2 DirectSound PulseAudio ALSA CoreAudio OpenAL PortAudio OSS miniaudio)
+    string(TOUPPER "${backend}" flag)
+    if(backend STREQUAL "PulseAudio")
+        set(flag LIBPULSE)
     endif()
+    if(WITH_${flag})
+        list(APPEND audio_players "${backend}")
+        if(backend STREQUAL "DirectSound")
+            list(APPEND audio_players DirectSound-old)
+        endif()
+    endif()
+endforeach()
+if(NOT audio_players)
+    message(FATAL_ERROR "Enable at least one audio output backend")
+endif()
+list(GET audio_players 0 first_player)
+set(DEFAULT_PLAYER_AUDIO "${first_player}" CACHE STRING "Default audio player")
+if(NOT DEFAULT_PLAYER_AUDIO IN_LIST audio_players)
+    if(DEFAULT_PLAYER_AUDIO MATCHES "^DirectSound(-old)?$" AND WITH_XAUDIO2)
+        set(DEFAULT_PLAYER_AUDIO XAudio2)
+    elseif(WITH_MINIAUDIO AND DEFAULT_PLAYER_AUDIO MATCHES "^(DirectSound(-old)?|PulseAudio|ALSA|CoreAudio|OpenAL|PortAudio|OSS)$")
+        set(DEFAULT_PLAYER_AUDIO miniaudio)
+    else()
+        set(DEFAULT_PLAYER_AUDIO "${first_player}")
+    endif()
+endif()
+if(WIN32)
     configure_file("src/libresrc/default_config_win.json.in" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config_platform.json" @ONLY)
 else()
-    if(WITH_LIBPULSE)
-        set(DEFAULT_PLAYER_AUDIO "PulseAudio" CACHE STRING "Default audio player")
-    elseif(WITH_ALSA)
-        set(DEFAULT_PLAYER_AUDIO "ALSA" CACHE STRING "Default audio player")
-    elseif(WITH_COREAUDIO)
-        set(DEFAULT_PLAYER_AUDIO "CoreAudio" CACHE STRING "Default audio player")
-    elseif(WITH_OPENAL)
-        set(DEFAULT_PLAYER_AUDIO "OpenAL" CACHE STRING "Default audio player")
-    elseif(WITH_PORTAUDIO)
-        set(DEFAULT_PLAYER_AUDIO "PortAudio" CACHE STRING "Default audio player")
-    elseif(WITH_OSS)
-        set(DEFAULT_PLAYER_AUDIO "OSS" CACHE STRING "Default audio player")
-    else()
-        message(SEND_ERROR
-            "No supported audio player interface was enabled.\n"
-            "If you want audio support in Aegisub you need to install one of these libraries:\n"
-            " - PulseAudio\n"
-            "   * http://pulseaudio.org/\n"
-            " - ALSA (Linux only)\n"
-            "   * http://www.alsa-project.org/\n"
-            " - PortAudio (version 19 only)\n"
-            "   * http://www.portaudio.com/\n"
-            "\n"
-        )
-        set(DEFAULT_PLAYER_AUDIO "NONE" CACHE STRING "Default audio player")
-    endif()
     configure_file("src/libresrc/default_config_platform.json.in" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config_platform.json" @ONLY)
 endif()
 configure_file("src/libresrc/default_config.json" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config.json" COPYONLY)
@@ -2129,6 +2129,7 @@ message(STATUS "\n"
     "  DirectSound-old:       ${WITH_DIRECTSOUND}\n"
     "  OpenAL:                ${WITH_OPENAL}\n"
     "  OSS:                   ${WITH_OSS}\n"
+    "  miniaudio:             ${WITH_MINIAUDIO}\n"
     "  PortAudio:             ${WITH_PORTAUDIO}\n"
     "  PulseAudio:            ${WITH_LIBPULSE}\n"
     "  XAudio2:               ${WITH_XAUDIO2}\n"

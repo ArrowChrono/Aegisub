@@ -34,7 +34,10 @@
 
 #include "include/aegisub/audio_player.h"
 
-#include "audio_controller.h"
+#include "audio_player_selection.h"
+#ifdef WITH_MINIAUDIO
+#include "audio_player_miniaudio.h"
+#endif
 #include "factory_manager.h"
 #include "options.h"
 
@@ -97,6 +100,9 @@ namespace {
 #ifdef WITH_OSS
 		{"OSS", CreateOSSPlayer, false},
 #endif
+#ifdef WITH_MINIAUDIO
+		{"miniaudio", CreateMiniaudioPlayer, false},
+#endif
 	};
 }
 
@@ -105,20 +111,7 @@ std::vector<std::string> AudioPlayerFactory::GetClasses() {
 }
 
 std::unique_ptr<AudioPlayer> AudioPlayerFactory::GetAudioPlayer(agi::AudioProvider *provider, AudioPlayerHost const& host) {
-	if (std::begin(factories) == std::end(factories))
-		throw AudioPlayerOpenError("No audio players are available.");
-
-	auto preferred = OPT_GET("Audio/Player")->GetString();
-	auto sorted = GetSorted(factories, preferred);
-
-	std::string error;
-	for (auto factory : sorted) {
-		try {
-			return factory->create(provider, host);
-		}
-		catch (AudioPlayerOpenError const& err) {
-			error += std::string(factory->name) + " factory: " + err.GetMessage() + "\n";
-		}
-	}
-	throw AudioPlayerOpenError(error);
+	return audio_selection::Open(GetClasses(), OPT_GET("Audio/Player")->GetString(), [&](std::string const& name) {
+		return std::ranges::find(factories, name, &factory::name)->create(provider, host);
+	});
 }

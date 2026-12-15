@@ -58,6 +58,7 @@ struct AppRuntimeInitOptions {
 	RuntimeProcessHost process_host;
 	RuntimeOptionalFacilityHost optional_facility_host;
 	RuntimeBootstrapUiHost bootstrap_ui_host;
+	std::function<void()> migrate_audio_options;
 };
 
 RuntimeShellMode GetRuntimeShellMode();

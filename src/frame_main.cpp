@@ -990,20 +990,17 @@ void FrameMain::OnFontChangeDebounce(wxTimerEvent &) {
 }
 
 void FrameMain::OnAudioOutputRecoveryDebounce(wxTimerEvent &) {
-	LOG_I("audio/player/xaudio2/recovery") << "Running queued XAudio2 recovery after " << pending_audio_output_recovery_reason;
+	LOG_I("audio/player/recovery") << "Running queued audio output recovery after " << pending_audio_output_recovery_reason;
 	context->GetCore().audioController->RecoverAudioPlayerAfterDeviceChange();
 	pending_audio_output_recovery_reason.clear();
 }
 
 void FrameMain::QueueAudioOutputRecovery(std::string reason) {
-	if (OPT_GET("Audio/Player")->GetString() != "XAudio2")
-		return;
-
 	if (AudioOutputRecoveryDebounce.IsRunning()) {
-		LOG_D("audio/player/xaudio2/recovery") << "Coalescing XAudio2 recovery request; latest trigger: " << reason;
+		LOG_D("audio/player/recovery") << "Coalescing audio output recovery request; latest trigger: " << reason;
 	}
 	else {
-		LOG_I("audio/player/xaudio2/recovery") << "Queueing XAudio2 recovery after " << reason;
+		LOG_I("audio/player/recovery") << "Queueing audio output recovery after " << reason;
 	}
 	pending_audio_output_recovery_reason = std::move(reason);
 	AudioOutputRecoveryDebounce.SetOwner(this, ID_APP_TIMER_AUDIO_OUTPUT_RECOVERY);
@@ -1020,7 +1017,7 @@ void FrameMain::RegisterSessionNotifications() {
 
 	session_notifications_registered = !!WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
 	if (!session_notifications_registered)
-		LOG_W("audio/player/xaudio2/recovery") << "Failed to register session-change notifications for XAudio2 recovery.";
+		LOG_W("audio/player/recovery") << "Failed to register session-change notifications for audio output recovery.";
 }
 
 void FrameMain::UnregisterSessionNotifications() {

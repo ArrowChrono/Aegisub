@@ -105,7 +105,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 WaitForStopped("An explicit stop remains stopped after a queued device notification expires");
                 var stop = ReadTrace().Last(entry => entry.Name == "audio_ui_duration" && entry.Payload.GetProperty("phase").GetString() == "audio_controller.stop");
                 Require(stop.TimestampNs < RecoveryRunEntries()[recoveryRunsBefore].TimestampNs, "The completed Stop command predates recovery evaluation");
-                Require(!RecoveryMessages().Any(message => message.Contains("Rebuilding XAudio2 audio player", StringComparison.Ordinal)),
+                Require(!RecoveryMessages().Any(message => message.Contains("Rebuilding audio player", StringComparison.Ordinal)),
                     "An idle player is not rebuilt when a queued generic device notification expires");
                 Record("Stopped", new { explicit_stop_remains_idle = true, rebuild_count = RebuildMessages().Count });
             });
@@ -313,13 +313,13 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     }
 
     List<TraceEntry> RecoveryRunEntries() => ReadTrace()
-        .Where(entry => entry.Name == "audio/player/xaudio2/recovery"
+        .Where(entry => entry.Name == "audio/player/recovery"
             && entry.Payload.TryGetProperty("message", out var message)
-            && message.GetString()?.Contains("Running queued XAudio2 recovery", StringComparison.Ordinal) == true)
+            && message.GetString()?.Contains("Running queued audio output recovery", StringComparison.Ordinal) == true)
         .ToList();
 
     List<string> RecoveryMessages() => ReadTrace()
-        .Where(entry => entry.Name == "audio/player/xaudio2/recovery" && entry.Payload.TryGetProperty("message", out _))
+        .Where(entry => entry.Name == "audio/player/recovery" && entry.Payload.TryGetProperty("message", out _))
         .Select(entry => entry.Payload.GetProperty("message").GetString() ?? "")
         .ToList();
 
@@ -329,7 +329,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         .ToList();
 
     List<string> RebuildMessages() => RecoveryMessages()
-        .Where(message => message.Contains("Rebuilding XAudio2 audio player", StringComparison.Ordinal))
+        .Where(message => message.Contains("Rebuilding audio player", StringComparison.Ordinal))
         .ToList();
 
     string WaitForTracePath()

@@ -30,6 +30,9 @@
 #include "audio_controller.h"
 
 #include "audio_controller_timer.h"
+#ifdef WITH_MINIAUDIO
+#include "audio_player_miniaudio.h"
+#endif
 #include "audio_timing.h"
 #include "include/aegisub/audio_player.h"
 #include "include/aegisub/context.h"
@@ -51,6 +54,12 @@ AudioController::AudioController(agi::Context *context)
 , provider_connection(context->GetCore().project->AddAudioProviderListener(&AudioController::OnAudioProvider, this))
 , player_connection(OPT_SUB("Audio/Player", &AudioController::OnAudioPlayerChanged, this))
 {
+#ifdef WITH_MINIAUDIO
+	device_connection = OPT_SUB("Player/Audio/miniaudio/Device", [this] {
+		if (IsMiniaudioPlayer(player.get()) || OPT_GET("Audio/Player")->GetString() == "miniaudio")
+			OnAudioPlayerChanged();
+	});
+#endif
 #ifdef wxHAS_POWER_EVENTS
 	Bind(wxEVT_POWER_SUSPENDED, &AudioController::OnComputerSuspending, this);
 	Bind(wxEVT_POWER_RESUME, &AudioController::OnComputerResuming, this);
@@ -115,6 +124,11 @@ void AudioController::OnAudioPlayerChanged()
 	{
 		if (core.audioPlayerFactoryService)
 			player = core.audioPlayerFactoryService->CreateAudioPlayer(provider);
+	}
+	catch (agi::Exception const& err) {
+		LOG_W("audio/controller") << "Audio output failed: " << err.GetMessage();
+		core.project->CloseAudio();
+		return;
 	}
 	catch (...)
 	{
@@ -244,15 +258,15 @@ bool AudioController::IsPlaying()
 
 void AudioController::RecoverAudioPlayerAfterDeviceChange() {
 	if (!provider) {
-		LOG_D("audio/player/xaudio2/recovery") << "Ignoring queued XAudio2 recovery because no audio provider is loaded.";
+		LOG_D("audio/player/recovery") << "Ignoring queued audio output recovery because no audio provider is loaded.";
 		return;
 	}
 	if (!player || !player->NeedsDeviceRecovery()) {
-		LOG_D("audio/player/xaudio2/recovery") << "Ignoring queued XAudio2 recovery because the output has no critical error.";
+		LOG_D("audio/player/recovery") << "Ignoring queued audio output recovery because the output has no critical error.";
 		return;
 	}
 
-	LOG_I("audio/player/xaudio2/recovery") << "Rebuilding XAudio2 audio player after a critical output error.";
+	LOG_I("audio/player/recovery") << "Rebuilding audio player after a critical output error.";
 	OnAudioPlayerChanged();
 }
 

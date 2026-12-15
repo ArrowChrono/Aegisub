@@ -42,6 +42,9 @@
 #include "video_provider_manager.h"
 #include "wx_preferences_ui_host.h"
 
+#ifdef WITH_MINIAUDIO
+#include "audio_player_miniaudio.h"
+#endif
 #ifdef WITH_PORTAUDIO
 #include "audio_player_portaudio.h"
 #endif
@@ -1108,6 +1111,15 @@ void BuildAdvancedAudioPage(OptionPage *p) {
 	binder->AddBool(_("Downmix to 16bit mono audio"), "Provider/Audio/LsmasNative/Downmix");
 #endif
 
+#ifdef WITH_MINIAUDIO
+	binder->AddCategory(wxS("miniaudio"));
+	auto devices = MiniaudioDevices();
+	devices.insert(devices.begin(), {from_wx(_("System default")), "default"});
+	auto const& selected = OPT_GET("Player/Audio/miniaudio/Device")->GetString();
+	if (!selected.empty() && std::none_of(devices.begin(), devices.end(), [&](auto const& entry) { return entry.second == selected; }))
+		devices.emplace_back(from_wx(_("Device unavailable (using system default)")), selected);
+	binder->AddChoice(_("Output device"), devices, "Player/Audio/miniaudio/Device");
+#endif
 #ifdef WITH_PORTAUDIO
 	binder->AddCategory(wxS("Portaudio"));
 	binder->AddChoice(_("Portaudio device"), PortAudioPlayer::GetOutputDevices(), "Player/Audio/PortAudio/Device Name");

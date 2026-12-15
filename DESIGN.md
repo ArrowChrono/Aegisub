@@ -94,12 +94,13 @@ flowchart TD
   - Windows 一等公民，Core 维持标准 C++20 可移植；
   - 同进程 Core/UI 解耦，UI 宿主可替换；
   - 保持 Portable ZIP 绿色分发；
+  - Windows 默认使用 XAudio2，保留 `XAUDIO2_REDIST=ON` 和现有随包交付；
   - 保留帧精确媒体解码管线（绝不以 WinRT `MediaPlayer` / Media Foundation 取代帧精确解码，也不在核心文档与高频循环中使用 WinRT ABI 对象或 `hstring` 转换）。
 - **待实验验证的技术候选**（仅代表探索方向，未立项实测前不得视为既定改写任务）：
   - `D3D11VA` 硬解与 `libplacebo` D3D11 后端零拷贝直连（替代 OpenGL + `WGL_NV_DX_interop2`）；
   - `DirectComposition` 独立交换链合成呈现；
   - `Direct2D 1.1 + DirectWrite (dwrite_3.h)` 共享 D3D11 设备替代 Skia Grid / Audio；
-  - Windows 音频输出在 `WASAPI`（低延迟事件驱动）与系统内置 `XAudio2_9`（去 `xaudio2redist`）间的定型，以及非 Windows 音频向 `miniaudio` 等单薄封装的收敛；
+  - 验证 `miniaudio` 作为 Windows 备用与其他平台统一输出的候选。各平台须分别通过设备、回退、时序和打包验收再切换，WSLg 不代替原生 Linux 硬件验收。参见[设备验证与配置迁移](docs/audio-known-issues.md#output-backend-validation)；
   - 利用 Windows 10 内置系统 `icu.dll` 与 UTF-8 manifest 缩减随包编码/本地化依赖；
   - 薄层 `C++/WinRT` 与现代 COM 服务集成（显示器 HDR/色域感知、系统主题/高对比度、离线图形字幕 OCR、系统拼写检查、SMTC）。
 

@@ -41,6 +41,10 @@
     "xaudio2redist"
   ],
   "features": {
+    "miniaudio": {
+      "description": "Enable the miniaudio output candidate.",
+      "dependencies": ["miniaudio"]
+    },
     "bench": {
       "description": "Install Google Benchmark for opt-in local microbenchmarks.",
       "dependencies": [

@@ -90,6 +90,7 @@ class AudioController final : public wxEvtHandler {
 	agi::AudioProvider *provider = nullptr;
 	agi::signal::Connection provider_connection;
 	agi::signal::Connection player_connection;
+	agi::signal::Connection device_connection;
 
 	void OnAudioProvider(agi::AudioProvider *new_provider);
 

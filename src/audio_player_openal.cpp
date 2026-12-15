@@ -127,11 +127,9 @@ OpenALPlayer::OpenALPlayer(agi::AudioProvider *provider)
 , samplerate(provider->GetSampleRate())
 , bpf(/*provider->GetChannels() * provider->GetBytesPerSample()*/sizeof(int16_t))
 {
+	decode_buffer.resize(samplerate * bpf / num_buffers / 2); // buffers for half a second of audio
 	device = alcOpenDevice(nullptr);
 	if (!device) throw AudioPlayerOpenError("Failed opening default OpenAL device");
-
-	// Determine buffer length
-	decode_buffer.resize(samplerate * bpf / num_buffers / 2); // buffers for half a second of audio
 }
 
 OpenALPlayer::~OpenALPlayer()

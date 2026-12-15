@@ -167,6 +167,8 @@ public:
 					"Error",
 					agi::format("Configuration file is invalid. Error reported:\n%s", err.GetMessage()));
 			}
+			if (options.migrate_audio_options)
+				options.migrate_audio_options();
 			perf_trace::ObserveWindowOpenPhase("main", "startup.runtime.config_user", finish_phase());
 			locale.SetHost(options.locale_host);
 			InitializeCommandsAndLocale(options, locale);

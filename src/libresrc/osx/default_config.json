@@ -347,6 +347,9 @@
 			"OSS" : {
 				"Device" : "/dev/dsp"
 			},
+			"miniaudio" : {
+				"Device" : ""
+			},
 			"PortAudio" : {
 				"Device Name" : "Default"
 			}
