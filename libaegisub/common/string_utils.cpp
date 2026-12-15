@@ -100,9 +100,12 @@ std::size_t find(view haystack, view needle, std::size_t pos) {
 
 void to_lower_inplace(std::string& value) {
 #ifdef AEGISUB_USE_STRINGZILLA
-	static auto const lower = [] {
+	// StringZilla's Latin-1 lowercase table would also change UTF-8 lead bytes.
+	static constexpr auto lower = [] {
 		std::array<char, 256> table{};
-		sz_lookup_init_lower(table.data());
+		for (size_t i = 0; i < table.size(); ++i) {
+			table[i] = static_cast<char>(i >= 'A' && i <= 'Z' ? i + ('a' - 'A') : i);
+		}
 		return table;
 	}();
 	if (!value.empty())

@@ -91,9 +91,11 @@ TEST(lagi_karaoke_matcher, dest_match_is_in_characters) {
 }
 
 TEST(lagi_karaoke_matcher, decomposed_characters_are_handled_atomically) {
-	// YODO
-	EXPECT_EQ((karaoke_match_result{1, 2}),
-	          auto_match_karaoke({"∫∫", "de"}, "∫∫a"));
+	const std::string decomposed_e = "e\xCC\x81"; // e + U+0301
+	EXPECT_EQ((karaoke_match_result{1, 1}),
+	          auto_match_karaoke({decomposed_e, "de"}, decomposed_e + "a"));
+	EXPECT_EQ((karaoke_match_result{1, 1}),
+	          auto_match_karaoke({decomposed_e}, decomposed_e));
 }
 
 TEST(lagi_karaoke_matcher, single_hiragana_is_matched) {

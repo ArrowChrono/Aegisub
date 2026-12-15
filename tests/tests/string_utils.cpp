@@ -22,6 +22,10 @@ void expect_same_match(sized_match const& actual, sized_match const& expected) {
 }
 }
 
+TEST(lagi_string_utils, lowercase_preserves_utf8_while_folding_ascii) {
+	EXPECT_EQ("e\xCC\x81-\xC3\xA9-z", agi::util::strings::to_lower_copy("E\xCC\x81-\xC3\xA9-Z"));
+}
+
 TEST(lagi_string_utils, utf8_icase_matches_whole_folds_in_original_bytes) {
 	struct sample {
 		char const* haystack;
