@@ -17,19 +17,12 @@
 
 #include "async_video_trace.h"
 #include "perf_trace.h"
-#include "threaded_ui_timer.h"
 #include "ui_timer.h"
 
 #include <chrono>
 #include <utility>
 
 namespace {
-
-std::shared_ptr<UiTimerHost> ResolveUiTimerHost() {
-	if (auto host = GetUiTimerHost())
-		return host;
-	return CreateThreadedUiTimerHost();
-}
 
 class DispatchVideoControllerTimer final : public VideoControllerTimer {
 	std::unique_ptr<UiTimer> playback_timer;

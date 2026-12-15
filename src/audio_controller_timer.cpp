@@ -15,18 +15,11 @@
 
 #include "audio_controller_timer.h"
 
-#include "threaded_ui_timer.h"
 #include "ui_timer.h"
 
 #include <utility>
 
 namespace {
-
-std::shared_ptr<UiTimerHost> ResolveUiTimerHost() {
-	if (auto host = GetUiTimerHost())
-		return host;
-	return CreateThreadedUiTimerHost();
-}
 
 class DispatchAudioControllerTimer final : public AudioControllerTimer {
 	std::unique_ptr<UiTimer> playback_timer;

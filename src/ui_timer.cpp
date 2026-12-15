@@ -1,5 +1,7 @@
 #include "ui_timer.h"
 
+#include "threaded_ui_timer.h"
+
 #include <mutex>
 
 namespace {
@@ -24,6 +26,12 @@ void InstallUiTimerHost(std::shared_ptr<UiTimerHost> host) {
 std::shared_ptr<UiTimerHost> GetUiTimerHost() {
 	std::lock_guard<std::mutex> lock(UiTimerHostMutex());
 	return InstalledUiTimerHost();
+}
+
+std::shared_ptr<UiTimerHost> ResolveUiTimerHost() {
+	if (auto host = GetUiTimerHost())
+		return host;
+	return CreateThreadedUiTimerHost();
 }
 
 void ResetUiTimerHost() {

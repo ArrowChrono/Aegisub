@@ -22,4 +22,6 @@ public:
 
 void InstallUiTimerHost(std::shared_ptr<UiTimerHost> host);
 std::shared_ptr<UiTimerHost> GetUiTimerHost();
+// Use a threaded fallback without installing it in the global slot.
+std::shared_ptr<UiTimerHost> ResolveUiTimerHost();
 void ResetUiTimerHost();

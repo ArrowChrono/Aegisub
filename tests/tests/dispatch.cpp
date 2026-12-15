@@ -1,6 +1,11 @@
 #include <main.h>
 
+#include "../../src/audio_controller_timer.h"
+#include "../../src/ui_timer.h"
+#include "../../src/video_controller_timer.h"
+
 #include <libaegisub/dispatch.h>
+#include <libaegisub/scope_exit.h>
 
 #include <atomic>
 #include <chrono>
@@ -164,6 +169,33 @@ TEST_F(DispatchFixture, run_main_jobs_for_tests_drains_pending_queue) {
 	EXPECT_EQ(2u, agi::dispatch::RunMainJobsForTests());
 	EXPECT_EQ((std::vector<int>{1, 2}), *values);
 	EXPECT_EQ(0u, agi::dispatch::RunMainJobsForTests());
+}
+
+TEST_F(DispatchFixture, controller_timers_without_a_host_cancel_queued_ticks_on_stop) {
+	auto previous = GetUiTimerHost();
+	auto restore = agi::make_scope_exit([&] { InstallUiTimerHost(previous); });
+	ResetUiTimerHost();
+
+	auto check_timer = [&](auto create_timer) {
+		int ticks = 0;
+		auto timer = create_timer([&] { ++ticks; });
+		timer->Start(10);
+		EXPECT_FALSE(GetUiTimerHost());
+		ASSERT_TRUE(WaitForMainTasks(1));
+		PumpMainTasks();
+		ASSERT_GT(ticks, 0);
+
+		ASSERT_TRUE(WaitForMainTasks(1));
+		timer->Stop();
+		auto const delivered = ticks;
+		PumpMainTasks();
+		EXPECT_EQ(delivered, ticks);
+		EXPECT_FALSE(GetUiTimerHost());
+	};
+
+	check_timer(CreateAudioControllerTimer);
+	PumpMainTasks(); // Drain any posts racing with audio timer shutdown.
+	check_timer(CreateVideoControllerTimer);
 }
 
 TEST_F(DispatchFixture, is_main_thread_uses_registered_checker) {
