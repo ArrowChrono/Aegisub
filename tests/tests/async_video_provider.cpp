@@ -3719,7 +3719,7 @@ TEST(async_video_provider, current_frame_context_does_not_render_without_content
 	EXPECT_EQ((std::vector<int>{ 2 }), state->requested_frames);
 }
 
-TEST(async_video_provider, cached_seek_context_replaces_cancelled_preview_requests) {
+TEST(async_video_provider, cached_seek_replaces_in_flight_and_pending_preview_requests) {
 	auto state = std::make_shared<VideoProviderState>();
 	EventRecorder recorder;
 	AsyncVideoProvider provider(
@@ -3727,27 +3727,33 @@ TEST(async_video_provider, cached_seek_context_replaces_cancelled_preview_reques
 		agi::make_unique<FakeSubtitlesProvider>(), recorder);
 	auto subtitles = MakeSubtitleFile("before");
 	provider.LoadSubtitles(&subtitles);
+	auto cached = provider.GetRenderPacket(3, 3000);
 	ScopedVideoProviderBlock block(state);
 	provider.RequestFrame(7, 7000);
 	ASSERT_TRUE(block.WaitUntilBlocked());
-	provider.RequestFrame(8, 8000);
+	// Only cache adoption should supersede the in-flight preview.
+	provider.RequestFrame(8, 8000, false);
 
-	// The controller displays a cached packet for frame 3 immediately.
-	provider.CancelPendingFrameRequests();
-	provider.SetCurrentFrameContext(3, 3000);
+	EXPECT_FALSE(provider.IsCurrent(cached, 3));
+	EXPECT_FALSE(provider.TryAdoptCachedFrame(cached, 4, 3000));
+	EXPECT_FALSE(provider.TryAdoptCachedFrame(cached, 3, 3001));
+	ASSERT_TRUE(provider.TryAdoptCachedFrame(cached, 3, 3000));
+	EXPECT_TRUE(provider.IsCurrent(cached, 3));
 	block.Release();
 	provider.CollectMemoryStats();
 	EXPECT_TRUE(recorder.Snapshot().empty());
 
 	subtitles.Events.front().Text = "after";
 	provider.UpdateSubtitles(&subtitles, &subtitles.Events.front());
-	ASSERT_TRUE(recorder.WaitForCount(1));
+	provider.CollectMemoryStats();
 	auto const frames = recorder.Snapshot();
 	ASSERT_EQ(1u, frames.size());
 	EXPECT_EQ(3, frames.front().frame_number);
 	EXPECT_EQ(3000, frames.front().time);
+	EXPECT_FALSE(provider.TryAdoptCachedFrame(cached, 3, 3000));
+	EXPECT_TRUE(provider.IsCurrent(frames.front().delivery_version));
 	std::scoped_lock lock(state->mutex);
-	EXPECT_EQ((std::vector<int>{7, 3}), state->requested_frames);
+	EXPECT_EQ((std::vector<int>{3, 7, 3}), state->requested_frames);
 }
 
 TEST(async_video_provider, request_frame_overrides_pending_current_frame_context) {
