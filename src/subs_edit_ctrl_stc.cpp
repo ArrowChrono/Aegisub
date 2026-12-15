@@ -1378,12 +1378,13 @@ void SubsStyledTextEditCtrl::SetTextTo(std::string const& text) {
 
 		{
 			perf_trace::VideoUiDurationScope trace("grid_select.editbox.stc.selection_restore", text_bytes);
-			auto pos = agi::IndexOfCharacter(text, old_pos);
-			// Range replacement moves the native selection even when the controller's
-			// cached selection already equals the position we want to restore.
-			SetSelection(pos, pos);
-			if (context)
+			auto const pos = agi::IndexOfCharacter(text, old_pos);
+			if (context != nullptr) {
 				context->GetCore().textSelectionController->SetSelection(pos, pos);
+			}
+			else {
+				SetSelection(pos, pos);
+			}
 		}
 	}
 	{

@@ -150,7 +150,7 @@ class Fixture final {
 };
 
 void RequireCaret(SubsStyledTextEditCtrl const& control, int expected) {
-	Require(control.GetCurrentPos() == expected, "caret byte offset is not the old character index");
+	Require(control.GetCurrentPos() == expected, "unexpected caret byte offset");
 	Require(control.GetSelectionStart() == expected && control.GetSelectionEnd() == expected,
 			"changed text must collapse selection at the restored caret");
 }
@@ -192,6 +192,34 @@ void Utf8CaretAndNoopSelection() {
 	Require(Text(control).empty(), "deleting all text did not empty the control");
 	RequireCaret(control, 0);
 	Require(fixture.text_modifications == 0, "SetTextTo emitted a text-edit notification");
+}
+
+void RepeatedSelectionAfterReload() {
+	Fixture fixture;
+	auto& control = *fixture.control;
+	control.SetTextTo("uvwxyz");
+	TextSelectionController selection;
+	selection.SetControl(&control);
+	selection.SetInsertionPoint(4);
+	selection.SetSelection(4, 4);
+
+	// The standalone editor restores the character index without updating the
+	// controller until STC_UPDATEUI. Both byte offsets are character boundaries.
+	control.SetTextTo("\xE4\xB8\xADvwxyz");
+	RequireCaret(control, 6);
+	Require(selection.GetSelectionStart() == 4 && selection.GetSelectionEnd() == 4,
+			"the deferred selection changed before STC_UPDATEUI");
+
+	int notifications = 0;
+	agi::signal::Connection listener = selection.AddSelectionListener([&] {
+		++notifications;
+		RequireCaret(control, 4);
+	});
+	selection.SetSelection(4, 4);
+	Require(notifications == 1, "repeated selection must notify once after restoring the native caret");
+	wxStyledTextEvent update(wxEVT_STC_UPDATEUI);
+	control.GetEventHandler()->ProcessEvent(update);
+	Require(notifications == 1, "unchanged STC_UPDATEUI repeated the selection notification");
 }
 
 struct StyledChunk {
@@ -553,6 +581,7 @@ int main(int argc, char **argv) {
 		Require(wxTheApp->CallOnInit(), "wxApp initialization failed");
 		std::locale::global(boost::locale::generator().generate(""));
 		for (auto const& test : {std::pair{"Utf8CaretAndNoopSelection", Utf8CaretAndNoopSelection},
+								 std::pair{"RepeatedSelectionAfterReload", RepeatedSelectionAfterReload},
 								 std::pair{"FirstPaintAfterSplice", FirstPaintAfterSplice},
 								 std::pair{"NumericAndStructuralStyles", NumericAndStructuralStyles},
 								 std::pair{"Utf8StylesAndIndependentIndicators", Utf8StylesAndIndependentIndicators},
