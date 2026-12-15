@@ -665,11 +665,18 @@ void AudioDisplay::ScrollPixelToLeft(int pixel_position)
 	const bool defer = analysis && request.spectrum && request.pixel_ms == ms_per_pixel &&
 		scroll_target != scroll_left && !reveal && IsShownOnScreen() &&
 		provider->GetDecodedSamples() == provider->GetNumSamples();
+	// A thumb drag can cross a whole viewport between two events. Finish
+	// one frame and retain only the latest destination so that input faster
+	// than analysis cannot continuously cancel every visible update.
+	if (defer && staged_left != scroll_left) {
+		trace.SetDetails(std::abs(delta), 0);
+		return;
+	}
 	RequestAnalysis();
 	// Keep the old timeline, markers and hit testing together until the new
 	// spectrum is drawable. A coalesced, already completed view won't notify again.
 	bool scrolled = false;
-	if (!defer || last_missing_bitmap < 0 || (serial == analysis_serial && previous == scroll_left))
+	if (!defer || last_missing_bitmap < 0 || serial == analysis_serial)
 		scrolled = PresentScroll();
 	trace.SetDetails(std::abs(delta), scrolled ? 1 : 0);
 }
@@ -678,7 +685,7 @@ bool AudioDisplay::PresentScroll()
 {
 	const int client_width = GetClientSize().GetWidth();
 	const int old_scroll_left = scroll_left;
-	scroll_left = scroll_target;
+	scroll_left = staged_left;
 	scrollbar->SetPosition(scroll_left);
 	timeline->SetPosition(scroll_left);
 
@@ -896,6 +903,7 @@ void ForEachAudioStyle(std::vector<std::pair<int, int>> const& ranges, double pi
 }
 
 void AudioDisplay::RequestAnalysis() {
+	staged_left = scroll_target;
 	last_missing_bitmap = -1;
 	if (!analysis || !analysis_ready || !provider || ms_per_pixel <= 0) return;
 	int const visible = GetClientSize().GetWidth();
@@ -957,11 +965,11 @@ void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
 	if (serial != analysis_serial || !analysis) return;
 	auto const pending = analysis->PendingPresentation(serial, first, count);
 	auto const end = first + count;
-	if (scroll_target != scroll_left) {
+	if (staged_left != scroll_left) {
 		constexpr int width = AudioRenderer::cache_bitmap_width;
 		bool ready = true;
-		ForEachAudioStyle(style_ranges, ms_per_pixel, std::max(first, scroll_target),
-			std::min(end, scroll_target + GetClientSize().GetWidth()), [&](int begin, int last, AudioRenderingStyle style) {
+		ForEachAudioStyle(style_ranges, ms_per_pixel, std::max(first, staged_left),
+			std::min(end, staged_left + GetClientSize().GetWidth()), [&](int begin, int last, AudioRenderingStyle style) {
 				for (int i = begin / width; ready && i <= (last - 1) / width; ++i)
 					ready = audio_renderer->PrepareBitmap(i, style);
 			});
@@ -970,9 +978,11 @@ void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
 			PresentScroll();
 			if (track_cursor_pos >= 0) UpdateTrackCursorFromCurrentMouse();
 		}
-		if (pending) {
-			if (!ready) Update();
-			if (analysis && serial == analysis_serial) analysis->Presented(serial, *pending);
+		bool const advance = staged_left == scroll_left && scroll_target != scroll_left;
+		if (advance || (pending && !ready)) Update();
+		if (analysis && serial == analysis_serial) {
+			if (pending) analysis->Presented(serial, *pending);
+			if (advance) ScrollPixelToLeft(scroll_target);
 		}
 		return;
 	}
@@ -1855,6 +1865,7 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 	load_timer.Stop();
 	audio_load_progress = 0.0;
 	analysis_ready.reset();
+	staged_left = scroll_left;
 	scroll_target = scroll_left;
 	if (analysis) analysis->Detach();
 	this->provider = provider;
@@ -2008,11 +2019,11 @@ void AudioDisplay::OnScrollTimer(wxTimerEvent &event)
 	// view with a 5% margin
 	if (rel_x < 0)
 	{
-		ScrollBy(rel_x - width / 20);
+		ScrollPixelToLeft(scroll_left + rel_x - width / 20);
 	}
 	else if (rel_x >= width)
 	{
-		ScrollBy(rel_x - width + width / 20);
+		ScrollPixelToLeft(scroll_left + rel_x - width + width / 20);
 	}
 }
 

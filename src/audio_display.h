@@ -123,6 +123,8 @@ class AudioDisplay: public wxWindow {
 
 	/// Leftmost pixel in the virtual audio image being displayed
 	int scroll_left = 0;
+	/// Left edge being prepared by the current analysis request.
+	int staged_left = 0;
 	/// Wheel and drag deltas accumulate here while the current frame stays interactive.
 	int scroll_target = 0;
 
