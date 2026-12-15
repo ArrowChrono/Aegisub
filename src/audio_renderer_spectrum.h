@@ -62,6 +62,24 @@ enum class AudioSpectrumComputationMode {
 /// Renders frequency-power spectrum graphs of PCM audio data using a derivation function
 /// such as the fast fourier transform.
 class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
+public:
+	/// Immutable settings for worker-side RGB generation. No wx resources or provider borrows.
+	class Rasterizer {
+		std::shared_ptr<std::vector<AudioColorScheme> const> colors;
+		size_t bins;
+		float amplitude_scale;
+		std::vector<int> render_band_a, render_band_b;
+		std::vector<float> render_band_frac;
+
+	public:
+		Rasterizer(AudioSpectrumRenderer const& renderer, int height);
+		[[nodiscard]] int Height() const { return static_cast<int>(render_band_a.size()); }
+		[[nodiscard]] std::vector<unsigned char> Render(AudioAnalysisBlock const& block, AudioRenderingStyle style) const;
+		[[nodiscard]] std::vector<unsigned char> Render(std::span<float const *const> columns, AudioRenderingStyle style) const;
+	};
+	[[nodiscard]] std::shared_ptr<Rasterizer const> GetRasterizer(int height);
+
+private:
 	/// Display source providing float audio (mono for Int16Mono, per-channel for Float32)
 	std::unique_ptr<AudioDisplaySource> display_source;
 
@@ -79,7 +97,7 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 	size_t last_pending = 0;
 
 	/// Colour tables used for rendering
-	std::vector<AudioColorScheme> colors;
+	std::shared_ptr<std::vector<AudioColorScheme> const> colors;
 
 	/// Binary logarithm of number of samples to use in deriving frequency-power data
 	size_t derivation_size = 0;
@@ -103,20 +121,8 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 	/// Preset index for the frequency curve mapping (0=Linear .. 4=Logarithmic)
 	int frequency_curve_preset = 2;
 
-	// ---- Render scale cache ----
-	// The band mapping arrays (render_band_a/b/frac) are expensive to compute;
-	// they are cached and only recomputed when a relevant parameter changes.
-
-	std::vector<int> render_band_a;       ///< Lower bin index per screen row
-	std::vector<int> render_band_b;       ///< Upper bin index per screen row
-	std::vector<float> render_band_frac;  ///< Interpolation fraction per screen row (only when interpolated)
-
-	int render_scale_cache_height = 0;
-	size_t render_scale_cache_derivation_size = 0;
-	bool render_scale_cache_interpolated = false;
-	int render_scale_cache_sample_rate = 0;
-	int render_scale_cache_mode = -1;
-	float render_scale_cache_reference_position = 0.0f;
+	std::shared_ptr<Rasterizer const> rasterizer;
+	void OnSetAmplitudeScale() override { rasterizer.reset(); }
 
 	// ---- Per-frame scratch buffers ----
 	// Reused across Render() calls to avoid per-frame allocations.
@@ -129,7 +135,6 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 	std::vector<std::shared_ptr<float const[]>> channel_power_blocks;
 
 	std::vector<float> display_power;
-	std::vector<float> levels;
 
 	/// @brief Reset in response to changing audio provider
 	///
@@ -141,7 +146,6 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 
 	/// Recreate the display source from the current provider and input format
 	void RecreateDisplaySource();
-	void PaintPower(wxBitmap& bmp, AudioRenderingStyle style, std::span<float const *const> columns);
 
 	/// Recreate the primary and per-channel FFT caches
 	void RecreateCache();
@@ -152,9 +156,6 @@ class AudioSpectrumRenderer final : public AudioRendererBitmapProvider {
 
 	/// Whether the current configuration uses per-channel per-bin aggregation
 	bool UsesPerChannelMonoAggregation() const;
-
-	/// Recompute the render scale band mapping cache for the given image height
-	void EnsureRenderScaleCache(int imgheight);
 
 	/// Set the frequency reference position (clamped to [0.001, 0.999])
 	void SetFrequencyReferencePosition(float position);

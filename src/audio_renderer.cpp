@@ -50,6 +50,8 @@
 #include <stdexcept>
 #include <wx/bitmap.h>
 #include <wx/dc.h>
+#include <wx/dcmemory.h>
+#include <wx/image.h>
 
 namespace {
 	template<typename T>
@@ -224,13 +226,16 @@ void AudioRenderer::SetAudioProvider(agi::AudioProvider *const _provider) {
 	}
 }
 
-void AudioRenderer::SetCacheMaxSize(const size_t max_size)
+void AudioRenderer::SetCacheMaxSize(const size_t max_size, size_t upload_budget)
 {
 	// Pool the four shares so a single visible style can use idle space
 	// without taking any memory from analysis or lifting the per-style cap.
 	auto const bitmap_budget = AudioStyle_MAX * std::min(max_size / 8, BitmapCache::max_style_bytes);
+	if (upload_budget > max_size - bitmap_budget) {
+		throw std::invalid_argument("Audio upload budget exceeds the analysis share");
+	}
 	bitmaps->SetBudget(bitmap_budget);
-	cache_renderer_maxsize = max_size - bitmap_budget;
+	cache_renderer_maxsize = max_size - bitmap_budget - upload_budget;
 	if (analysis)
 		analysis->SetBudget(cache_renderer_maxsize);
 }
@@ -252,8 +257,19 @@ bool AudioRenderer::TouchBitmap(int index, AudioRenderingStyle style) {
 	return bitmaps->Find({.pixel_ms = pixel_ms, .index = index}, style).IsOk();
 }
 
-bool AudioRenderer::PrepareBitmap(int index, AudioRenderingStyle style) {
-	return GetCachedBitmap(index, index, style, true).IsOk() &&
+void AudioRenderer::DrawPixels(wxBitmap& bitmap, std::span<unsigned char> pixels) {
+	auto const size = bitmap.GetSize();
+	if (pixels.size() != static_cast<size_t>(size.x) * size.y * 3) {
+		throw std::logic_error("Incorrect audio bitmap dimensions");
+	}
+	wxImage image(size.x, size.y, pixels.data(), true);
+	wxBitmap tile(image);
+	wxMemoryDC target(bitmap);
+	target.DrawBitmap(tile, 0, 0);
+}
+
+bool AudioRenderer::PrepareBitmap(int index, AudioRenderingStyle style, std::span<unsigned char> pixels) {
+	return GetCachedBitmap(index, index, style, true, pixels).IsOk() &&
 		bitmaps->Contains({.pixel_ms = pixel_ms, .index = index}, style);
 }
 
@@ -271,7 +287,7 @@ void AudioRenderer::ReleaseFirstBitmap() {
 	pinned = {};
 }
 
-wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle style, bool preparing) {
+wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle style, bool preparing, std::span<unsigned char> pixels) {
 	assert(provider);
 	assert(renderer);
 
@@ -283,7 +299,7 @@ wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle sty
 
 	int const first = i * cache_bitmap_width;
 	AudioAnalysisBlock block;
-	if (analysis) {
+	if (analysis != nullptr && pixels.empty()) {
 		block = first == pinned_first ? pinned : analysis->TryAcquire(first, cache_bitmap_width, !preparing);
 		// Leave failures and missing-block bookkeeping to the actual paint.
 		if (preparing && block.status != AudioAnalysisStatus::Ready) return {};
@@ -301,7 +317,10 @@ wxBitmap AudioRenderer::GetCachedBitmap(int i, int last, AudioRenderingStyle sty
 	if (!bmp.IsOk()) {
 		return {};
 	}
-	if (analysis) {
+	if (!pixels.empty()) {
+		DrawPixels(bmp, pixels);
+	}
+	else if (analysis != nullptr) {
 		renderer->RenderAnalysis(bmp, block, style);
 	}
 	else if (!renderer->TryRender(bmp, first, style)) {

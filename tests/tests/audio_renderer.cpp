@@ -434,6 +434,34 @@ TEST_F(SpectrumRendererTest, ready_spectrum_matches_fractional_zoom_and_all_styl
 	EXPECT_THROW(shared.RenderAnalysis(oversized, columns, AudioStyle_Normal), std::logic_error);
 }
 
+TEST_F(SpectrumRendererTest, background_pixels_keep_the_original_spectrum_settings_after_renderer_replacement) {
+	spectrum_test::ToneProvider source(spectrum_test::signals[0]);
+	std::binary_semaphore ready{0};
+	AudioAnalysisSession session(source, 1);
+	session.Submit({.count = 32, .pixel_ms = 1.25, .spectrum = true}, [&](auto, int, int) { ready.release(); });
+	ASSERT_TRUE(ready.try_acquire_for(std::chrono::seconds(2)));
+	auto const block = session.TryAcquire(0, 32);
+	ASSERT_EQ(AudioAnalysisStatus::Ready, block.status);
+	for (int height : {117, 551}) {
+		auto spectrum = std::make_unique<AudioSpectrumRenderer>("Gray");
+		spectrum->SetResolution(9, 6);
+		spectrum->SetProvider(&source, true);
+		spectrum->SetComputationMode(AudioSpectrumComputationMode::FrequencyCurve);
+		spectrum->SetAmplitudeScale(0.75F);
+		wxBitmap bitmap(32, height, 24);
+		spectrum->RenderAnalysis(bitmap, block, AudioStyle_Selected);
+		auto const expected = bitmap.ConvertToImage();
+		auto snapshot = spectrum->GetRasterizer(height);
+		spectrum->SetAmplitudeScale(0.25F);
+		EXPECT_NE(snapshot, spectrum->GetRasterizer(height));
+		spectrum.reset();
+		auto pixels = std::async(std::launch::async, [snapshot, &block] {
+			return snapshot->Render(block, AudioStyle_Selected);
+		}).get();
+		EXPECT_TRUE(std::equal(pixels.begin(), pixels.end(), expected.GetData(), expected.GetData() + (32 * height * 3)));
+	}
+}
+
 TEST_F(SpectrumRendererTest, waveform_paints_exact_ready_samples_without_rereading_after_restyle) {
 	PartiallyFailingAudioProvider source;
 	source.fail_middle = false;

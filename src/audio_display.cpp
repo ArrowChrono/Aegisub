@@ -55,6 +55,9 @@
 #include <libaegisub/make_unique.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <deque>
 #include <limits>
 #include <mutex>
 #include <utility>
@@ -630,13 +633,26 @@ AudioDisplay::AudioDisplay(wxWindow *parent, AudioController *controller, agi::C
 	Bind(wxEVT_KEY_DOWN, &AudioDisplay::OnKeyDown, this);
 	scroll_timer.Bind(wxEVT_TIMER, &AudioDisplay::OnScrollTimer, this);
 	load_timer.Bind(wxEVT_TIMER, &AudioDisplay::OnLoadTimer, this);
+	// Prefer idle time between input events. The timer also makes progress
+	// when the window receives no idle events during a sustained drag.
+	analysis_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { DrainAnalysis(); });
+	Bind(wxEVT_IDLE, [this](wxIdleEvent& event) {
+		event.Skip();
+		if (!analysis_timer.IsRunning()) {
+			return;
+		}
+		analysis_timer.Stop();
+		DrainAnalysis();
+		if (analysis_timer.IsRunning()) {
+			event.RequestMore();
+		}
+	});
 	middle_seek_timer.Bind(wxEVT_TIMER, &AudioDisplay::OnMiddleSeekTimer, this);
 }
 
 AudioDisplay::~AudioDisplay()
 {
-	analysis_ready.reset();
-	if (analysis) analysis->Detach();
+	DetachAnalysis();
 	CancelMiddleSeekPreview();
 }
 
@@ -864,6 +880,7 @@ void AudioDisplay::ReloadRenderingSettings()
 	}
 
 	audio_renderer->SetRenderer(audio_renderer_provider.get());
+	UpdateAnalysisBudget();
 	scrollbar->SetColourScheme(colour_scheme_name);
 	timeline->SetColourScheme(colour_scheme_name);
 	RequestAnalysis();
@@ -880,9 +897,95 @@ void AudioDisplay::ReloadSpectrumRenderingSettings()
 	ReloadRenderingSettings();
 }
 
+struct AudioDisplay::AnalysisQueue {
+	struct Tile {
+		int first, count;
+		std::shared_ptr<AudioSpectrumRenderer::Rasterizer const> rasterizer;
+		std::array<std::vector<unsigned char>, AudioStyle_MAX> pixels;
+		size_t bytes = 0;
+	};
+	std::mutex mutex;
+	std::deque<Tile> tiles;
+	uint64_t serial = 0;
+	size_t bytes = 0, limit = 0;
+	bool posted = false;
+	std::shared_ptr<AudioSpectrumRenderer::Rasterizer const> rasterizer;
+	std::vector<unsigned> styles;
+	int origin = 0;
+	size_t windows = 0;
+
+	// Keep the FFT and UI busy in parallel. When uploads fall behind, spend
+	// spare worker time on RGB. Multi-window columns have less time to spare.
+	bool Push(AudioAnalysisSession& session, uint64_t id, int first, int count) {
+		constexpr int width = AudioAnalysisBlock::width;
+		std::unique_lock lock(mutex);
+		if (id != serial) {
+			return false;
+		}
+		Tile tile{.first = first, .count = count};
+		auto const mask = rasterizer && tiles.size() >= windows ? styles[(first - origin) / width] : 0U;
+		auto const cost = mask == 0 ? 0 : static_cast<size_t>(rasterizer->Height()) * width * 3 * std::popcount(mask);
+		if (cost != 0 && bytes + cost <= limit) {
+			// Pin under the same lock as Submit. The next view may use
+			// a different FFT size at the same column.
+			auto const block = session.TryAcquire(first, count, false);
+			if (block.status == AudioAnalysisStatus::Ready) {
+				tile.rasterizer = rasterizer;
+				lock.unlock();
+				for (unsigned style = 0; style < AudioStyle_MAX; ++style) {
+					if ((mask & (1U << style)) != 0) {
+						tile.pixels[style] = tile.rasterizer->Render(block, static_cast<AudioRenderingStyle>(style));
+					}
+				}
+				lock.lock();
+				if (id != serial) {
+					return false;
+				}
+				if (bytes + cost <= limit) {
+					tile.bytes = cost;
+					bytes += cost;
+				}
+				else {
+					tile.pixels = {};
+				}
+			}
+		}
+		tiles.push_back(std::move(tile));
+		return !std::exchange(posted, true);
+	}
+};
+
+void AudioDisplay::DetachAnalysis() {
+	analysis_timer.Stop();
+	analysis_ready.reset();
+	if (auto queue = std::move(analysis_queue)) {
+		// A replacement display can submit a different FFT size to this
+		// same session while our final worker notification is still running.
+		std::scoped_lock lock(queue->mutex);
+		queue->serial = 0;
+		analysis->Detach();
+	}
+}
+
 void AudioDisplay::UpdateAnalysisBudget() {
 	auto const mib = std::max<int64_t>(0, OPT_GET("Audio/Renderer/Spectrum/Memory Max")->GetInt());
-	audio_renderer->SetCacheMaxSize(static_cast<size_t>(mib) * 1024 * 1024);
+	auto const bytes = static_cast<size_t>(mib) * 1024 * 1024;
+	size_t reserve = 0;
+	if (analysis_queue) {
+		std::scoped_lock lock(analysis_queue->mutex);
+		if (request.spectrum) {
+			reserve = std::min<size_t>(bytes / 32, 1U << 20);
+		}
+		analysis_queue->limit = reserve;
+		if (analysis_queue->bytes > reserve) {
+			for (auto& tile : analysis_queue->tiles) {
+				tile.pixels = {};
+				tile.bytes = 0;
+			}
+			analysis_queue->bytes = 0;
+		}
+	}
+	audio_renderer->SetCacheMaxSize(bytes, reserve);
 }
 
 namespace {
@@ -919,50 +1022,106 @@ void AudioDisplay::RequestAnalysis() {
 	if (request.count <= 0) return;
 	audio_renderer->SetAnalysisViewport(request.first, request.count);
 	std::vector<bool> cached;
+	std::shared_ptr<AudioSpectrumRenderer::Rasterizer const> rasterizer;
+	std::vector<unsigned> styles;
+	auto const tiles = (request.count + width - 1) / width;
+	if (request.spectrum && audio_height > 0 && !style_ranges.empty() && !reveal) {
+		auto& spectrum = static_cast<AudioSpectrumRenderer&>(*audio_renderer_provider);
+		rasterizer = spectrum.GetRasterizer(audio_height);
+		styles.resize(tiles);
+	}
 	if (!style_ranges.empty() && !reveal && IsShownOnScreen()) {
-		cached.assign((request.count + width - 1) / width, true);
+		cached.assign(tiles, true);
+	}
+	if (!cached.empty() || rasterizer) {
 		ForEachAudioStyle(style_ranges, ms_per_pixel, scroll_target, std::min(pixel_audio_width, scroll_target + visible),
 			[&](int first, int last, AudioRenderingStyle style) {
 				for (int i = first / width; i <= (last - 1) / width; ++i) {
-					if (!audio_renderer->TouchBitmap(i, style)) {
-						cached[i - request.first / width] = false;
+					auto const offset = i - (request.first / width);
+					if (!cached.empty()) {
+						if (audio_renderer->TouchBitmap(i, style)) {
+							continue;
+						}
+						cached[offset] = false;
 						last_missing_bitmap = i;
+					}
+					if (rasterizer) {
+						styles[offset] |= 1U << style;
 					}
 				}
 			});
 	}
 	request.pixel_ms = ms_per_pixel;
 	request.zoom_factor = GetZoomLevelFactor(zoom_level);
-	// One posted event per outstanding batch. The worker never owns the window,
-	// and a new request cannot append its completions to a previous serial.
-	struct Completions {
-		std::mutex mutex;
-		std::vector<std::pair<int, int>> ranges;
-	};
-	std::weak_ptr<AudioAnalysisSession::Ready> weak = analysis_ready;
-	auto batch = std::make_shared<Completions>();
-	AudioAnalysisSession::Ready ready = [weak, batch](uint64_t serial, int first, int count) {
-		{
-			std::scoped_lock lock(batch->mutex);
-			auto& ranges = batch->ranges;
-			bool const post = ranges.empty();
-			if (!post && ranges.back().first + ranges.back().second == first)
-				ranges.back().second += count;
-			else
-				ranges.emplace_back(first, count);
-			if (!post) return;
+	// The session joins this worker before releasing the source. Only the
+	// UI thread locks the weak window callback or touches native bitmaps.
+	auto queue = analysis_queue;
+	std::weak_ptr<std::function<void()>> weak = analysis_ready;
+	AudioAnalysisSession::Ready ready = [queue, weak, session = analysis](uint64_t serial, int first, int count) {
+		if (queue->Push(*session, serial, first, count)) {
+			wxTheApp->CallAfter([weak] {
+				if (auto callback = weak.lock()) {
+					(*callback)();
+				}
+			});
 		}
-		wxTheApp->CallAfter([weak, batch, serial] {
-			decltype(batch->ranges) ranges;
-			{
-				std::scoped_lock lock(batch->mutex);
-				ranges.swap(batch->ranges);
-			}
-			for (auto const& [begin, length] : ranges)
-				if (auto callback = weak.lock()) (*callback)(serial, begin, length);
-		});
 	};
+	std::scoped_lock lock(queue->mutex);
+	queue->rasterizer = std::move(rasterizer);
+	queue->styles = std::move(styles);
+	queue->origin = request.first;
+	queue->windows = request.spectrum ? static_cast<size_t>(request.SpectrumWindowsPerColumn(provider->GetSampleRate())) : 0;
 	analysis_serial = analysis->Submit(request, std::move(ready), std::move(cached));
+	if (queue->serial != analysis_serial) {
+		queue->serial = analysis_serial;
+		queue->tiles.clear();
+		queue->bytes = 0;
+	}
+}
+
+void AudioDisplay::DrainAnalysis() {
+	auto queue = analysis_queue;
+	if (!queue) {
+		return;
+	}
+	auto const deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
+	for (;;) {
+		std::unique_lock lock(queue->mutex);
+		if (queue->tiles.empty()) {
+			queue->posted = false;
+			return;
+		}
+		auto tile = std::move(queue->tiles.front());
+		queue->tiles.pop_front();
+		queue->bytes -= tile.bytes;
+		auto const serial = queue->serial;
+		lock.unlock();
+		if (tile.rasterizer && request.spectrum && request.pixel_ms == ms_per_pixel && audio_height > 0 &&
+			tile.rasterizer == static_cast<AudioSpectrumRenderer&>(*audio_renderer_provider).GetRasterizer(audio_height)) {
+			for (int style = 0; style < AudioStyle_MAX; ++style) {
+				if (!tile.pixels[style].empty()) {
+					static_cast<void>(audio_renderer->PrepareBitmap(tile.first / AudioAnalysisBlock::width,
+						static_cast<AudioRenderingStyle>(style), tile.pixels[style]));
+				}
+			}
+		}
+		OnAnalysisReady(serial, tile.first, tile.count);
+		if (queue != analysis_queue) {
+			return;
+		}
+		if (std::chrono::steady_clock::now() >= deadline) {
+			// CallAfter can run again in the same dispatch. Yield to mouse
+			// events before resuming a backlog of bitmap uploads.
+			std::scoped_lock guard(queue->mutex);
+			if (queue->tiles.empty()) {
+				queue->posted = false;
+			}
+			else if (!analysis_timer.StartOnce(1)) {
+				CallAfter(&AudioDisplay::DrainAnalysis);
+			}
+			return;
+		}
+	}
 }
 
 void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
@@ -983,10 +1142,9 @@ void AudioDisplay::OnAnalysisReady(uint64_t serial, int first, int count) {
 			if (track_cursor_pos >= 0) UpdateTrackCursorFromCurrentMouse();
 		}
 		bool const advance = staged_left == scroll_left && scroll_target != scroll_left;
-		// Overlap expensive multi-window analysis with painting. For a single
-		// window the next batch can complete during Update(), keeping wx in
-		// the same event dispatch and delaying the next mouse movement.
-		if (advance && ready && !pending && request.SpectrumWindowsPerColumn(provider->GetSampleRate()) > 1) {
+		// Start the next analysis while the complete frame is painted.
+		// DrainAnalysis yields before processing the accumulated uploads.
+		if (advance && ready && !pending) {
 			ScrollPixelToLeft(scroll_target);
 			Update();
 			return;
@@ -1876,10 +2034,9 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 {
 	load_timer.Stop();
 	audio_load_progress = 0.0;
-	analysis_ready.reset();
+	DetachAnalysis();
 	staged_left = scroll_left;
 	scroll_target = scroll_left;
-	if (analysis) analysis->Detach();
 	this->provider = provider;
 	analysis = provider ? context->GetCore().project->AudioAnalysis() : nullptr;
 	if (!provider) audio_renderer->SetAudioProvider(nullptr);
@@ -1888,13 +2045,11 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 		ReloadRenderingSettings();
 
 	audio_renderer->SetAudioProvider(provider);
-	UpdateAnalysisBudget();
-
 	if (analysis) {
-		analysis_ready = std::make_shared<AudioAnalysisSession::Ready>([this](auto serial, int first, int count) {
-			OnAnalysisReady(serial, first, count);
-		});
+		analysis_queue = std::make_shared<AnalysisQueue>();
+		analysis_ready = std::make_shared<std::function<void()>>([this] { DrainAnalysis(); });
 	}
+	UpdateAnalysisBudget();
 	timeline->ChangeAudio(GetDuration());
 
 	ms_per_pixel = 0;

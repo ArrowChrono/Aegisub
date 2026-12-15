@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <memory>
 #include <set>
+#include <span>
 
 #include <wx/gdicmn.h>
 
@@ -112,7 +113,7 @@ private:
 
 	/// Return an invalid bitmap while analysis is pending. A ready bitmap can
 	/// be drawn even when it does not fit in the cache.
-	wxBitmap GetCachedBitmap(int i, int last, AudioRenderingStyle style, bool preparing = false);
+	wxBitmap GetCachedBitmap(int i, int last, AudioRenderingStyle style, bool preparing = false, std::span<unsigned char> pixels = {});
 	void ResetPaintState();
 
 public:
@@ -148,13 +149,14 @@ public:
 
 	/// @brief Set the maximum allowed cache size
 	/// @param max_size Size in bytes that may be used for caching
+	/// @param upload_budget Part of the analysis share reserved for pending RGB tiles
 	///
 	/// The given max size is not a hard limit and does generally not include overhead
 	/// added by the cache management. The allowed size might be distributed among
 	/// several separate objects.
 	///
 	/// Reducing the budget trims cached bitmaps immediately.
-	void SetCacheMaxSize(size_t max_size);
+	void SetCacheMaxSize(size_t max_size, size_t upload_budget = 0);
 
 	/// @brief Change renderer
 	/// @param renderer New renderer to use
@@ -190,7 +192,8 @@ public:
 	/// Promote a tile before skipping its analysis so new tiles evict older views first.
 	[[nodiscard]] bool TouchBitmap(int index, AudioRenderingStyle style);
 	/// Populate an already analyzed tile before moving the visible timeline.
-	[[nodiscard]] bool PrepareBitmap(int index, AudioRenderingStyle style);
+	[[nodiscard]] bool PrepareBitmap(int index, AudioRenderingStyle style, std::span<unsigned char> pixels = {});
+	static void DrawPixels(wxBitmap& bitmap, std::span<unsigned char> pixels);
 	[[nodiscard]] bool HasPendingBitmaps() const { return !pending_bitmaps.empty(); }
 	bool ConsumePending(int first) { return pending_bitmaps.erase(first / cache_bitmap_width) != 0; }
 	bool PinFirstBitmap(int first);

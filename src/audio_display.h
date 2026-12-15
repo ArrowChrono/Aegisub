@@ -75,7 +75,12 @@ class AudioDisplay: public wxWindow {
 	AudioAnalysisSession *analysis = nullptr;
 	AudioAnalysisRequest request;
 	uint64_t analysis_serial = 0;
-	std::shared_ptr<AudioAnalysisSession::Ready> analysis_ready;
+	struct AnalysisQueue;
+	std::shared_ptr<AnalysisQueue> analysis_queue;
+	std::shared_ptr<std::function<void()>> analysis_ready;
+	wxTimer analysis_timer;
+	void DetachAnalysis();
+	void DrainAnalysis();
 	std::function<void()> reveal;
 	void RequestAnalysis();
 	bool PresentScroll();
