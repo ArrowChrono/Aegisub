@@ -19,7 +19,23 @@ startup readiness after twenty seconds, and normal exit after ten seconds.
 Missing/ambiguous controls, unexpected complete-file differences, a watchdog,
 forced termination or nonzero normal exit are failures, not skips.
 
-## Fixture and independent oracle
+## Styled editor color swatch
+
+Run the separate `stc-color` scenario with a build that enables `WITH_WXSTC`.
+
+~~~powershell
+dotnet run --file tests/gui-automation/override-position-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/override-position-stc-color stc-color
+~~~
+
+This mode opens the second dialogue alone and enables clickable color swatches.
+It locates the digits by observing the selection during a drag, then clicks the
+same swatch twice. Both previews must update the subtitle before the picker
+closes. The first preview is cancelled and the second is accepted.
+After each dialog closes, the GUI host reports the document text and the range
+read from the styled editor. The complete ASS argument must be selected at
+`[9,18)` in both cases. One Undo must restore the original text and selection.
+
+## Native editor fixture and independent oracle
 
 Three dialogue rows and one interleaved untouched comment have Unicode/emoji,
 distinct actors/layers/times/margins/effects, different leading override blocks

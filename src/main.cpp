@@ -60,6 +60,7 @@
 #include "subs_controller.h"
 #include "subtitle_format_ass.h"
 #include "project_save_references.h"
+#include "subs_edit_box.h"
 #include "selection_controller.h"
 #include "subtitle_grid_folding.h"
 #include "video_controller.h"
@@ -421,6 +422,12 @@ void AegisubApp::StartGuiTest() {
 			state["redo_description"] = core.subsController->GetRedoDescription();
 			state["active_id"] = static_cast<int64_t>(active ? active->Id : -1);
 			state["video_frame"] = static_cast<int64_t>(core.videoController->GetFrameN());
+			if (auto const *edit_box = frame->context->GetUI().subsEditBox) {
+				if (auto const range = edit_box->GetEditControlCaret()) {
+					state["editor_selection_start"] = range->first;
+					state["editor_selection_end"] = range->second;
+				}
+			}
 			json::Array selected_ids, rows, groups;
 			for (auto const *line : selected)
 				selected_ids.emplace_back(static_cast<int64_t>(line->Id));

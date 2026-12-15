@@ -772,6 +772,22 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+if(WIN32)
+    add_executable(text-selection-smoke EXCLUDE_FROM_ALL
+        tests/smoke/text_selection_smoke.cpp
+        src/text_selection_controller.cpp
+    )
+    target_compile_features(text-selection-smoke PRIVATE cxx_std_20)
+    target_include_directories(text-selection-smoke PRIVATE src libaegisub/include)
+    target_link_libraries(text-selection-smoke PRIVATE ${wxWidgets_LIBRARIES} ICU::uc)
+    aegisub_enable_wx_utf8_guard(text-selection-smoke)
+    if(BUILD_TESTING)
+        add_test(NAME text_selection_smoke COMMAND text-selection-smoke)
+        set_tests_properties(text_selection_smoke PROPERTIES
+            LABELS "smoke;subtitle;gui" RUN_SERIAL TRUE TIMEOUT 30)
+    endif()
+endif()
+
 if(WIN32 AND WITH_WXSTC)
     add_executable(subs-edit-stc-smoke EXCLUDE_FROM_ALL
         tests/smoke/subs_edit_stc_smoke.cpp

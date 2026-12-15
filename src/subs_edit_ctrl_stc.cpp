@@ -2051,51 +2051,23 @@ void SubsStyledTextEditCtrl::OnIndicatorRelease(wxStyledTextEvent& event) {
 	int const arg_start = clicked->byte_start;
 	int const arg_length = clicked->byte_length;
 	int const arg_slot = clicked->slot;
-	// Select the whole clicked parameter, not just a caret inside it. The colour
-	// commands resolve the override block from the selection start, which is the
-	// parameter start either way, and the selected range is the value the picker
-	// is about to rewrite — the same unit a double click on the value selects.
-	// It also gives the picker's cancel path (which restores the selection as it
-	// was on entry) the range back instead of a bare caret.
-	// CallAfter keeps the picker out of Scintilla's mouse-button handling.
+	// The command reads the override block at the selection start and restores
+	// this range on cancel. Run it after Scintilla finishes handling the click.
 	CallAfter([this, command, arg_start, arg_length, arg_slot] {
 		if (!context)
 			return;
-		// TextSelectionController::SetSelection skips the control entirely when
-		// its own cached range already equals the requested one, and its cache
-		// only resyncs from the control on STC_UPDATEUI, which Scintilla defers.
-		// The picker's cancel path restores the range this handler set on entry,
-		// which primes that cache to exactly what the re-selection below asks
-		// for, so going through the controller alone would be swallowed and the
-		// control would keep whatever selection it really had. Write the control
-		// first, then let the controller record it and announce the change.
-		auto select = [this](int start, int end) {
-			SetSelection(start, end);
-			// SetSelection already moves the insertion point; calling
-			// SetInsertionPoint too would just announce the change twice.
-			context->GetCore().textSelectionController->SetSelection(start, end);
-		};
-		select(arg_start, arg_start + arg_length);
+		auto& selection = *context->GetCore().textSelectionController;
+		selection.SetSelection(arg_start, arg_start + arg_length);
 		cmd::call(command, context);
 
-		// Every COMMIT_DIAG_TEXT goes through SetTextTo, which collapses the
-		// selection to the insertion point, so the range above is gone by the
-		// time the picker returns and the rewritten value would sit unselected.
-		// Cancelling instead restores the entry range, but through the same
-		// controller whose cache the restore just primed, so the control can be
-		// left behind either way. Re-select from the spans the commit rebuilt,
-		// matching the span of the same slot that still spans where we clicked:
-		// an in-place value replacement keeps the parameter roughly put, but it
-		// can shift a byte or two — re-serializing the block drops a blank the
-		// old text had between the tag name and its value — so this cannot
-		// require an exact start. Leave the caret alone if nothing matches
-		// rather than guess.
+		// A preview can collapse the selection and trim whitespace before the
+		// value. Match the rebuilt span by slot and overlap with the old start.
 		for (auto const& span : analysis.colors) {
 			if (span.is_alpha || span.nested || span.slot != arg_slot)
 				continue;
 			if (arg_start < span.byte_start || arg_start > span.byte_start + span.byte_length)
 				continue;
-			select(span.byte_start, span.byte_start + span.byte_length);
+			selection.SetSelection(span.byte_start, span.byte_start + span.byte_length);
 			return;
 		}
 	});
