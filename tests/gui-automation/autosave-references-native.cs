@@ -88,7 +88,23 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             AssertReferenceTargets(backup);
             Require(Events(File.ReadAllLines(backup)).SequenceEqual(editedEvents), "One Redo restores exactly the original macro edit");
             Require(File.ReadAllText(fixture) == sourceText, "Undo and Redo autosaves leave the original source untouched");
-            DismissDirtyByOpeningEmpty();
+            if (args.Length == 3)
+            {
+                var copy = Path.Combine(backupDir, "manual-copy.ass");
+                AssertFailedSaveAs();
+                var retry = Path.Combine(scriptDir, "retry.ass");
+                SaveAs(retry);
+                AssertReferenceTargets(retry);
+                SaveAs(copy);
+                AssertReferenceTargets(copy);
+                Require(Events(File.ReadAllLines(copy)).SequenceEqual(editedEvents), "Manual recovery copy preserves the edited events");
+                OpenFile(emptyFixture, true);
+                OpenFile(copy, false); ReadLinkedDialog("manual-linked", linked);
+                Wait(() => Native.IsWindowEnabled(main) && Text(main).Contains("manual-copy.ass", StringComparison.Ordinal), "Manual copy reopened");
+                AssertMacros("manual-macros", Macro, "Autosave Base", "Autosave Absolute");
+                OpenFile(emptyFixture, true);
+            }
+            else DismissDirtyByOpeningEmpty();
 
             phase = CaseNames[2];
             OpenFile(backup, false); ReadLinkedDialog("recovered-linked", linked);
@@ -101,8 +117,11 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             {
                 var roundtrip = Path.Combine(scriptDir, "recovered-save.ass"); SaveAs(roundtrip);
                 Require(Events(File.ReadAllLines(roundtrip)).SequenceEqual(Edited(editedEvents)), "Recovered macro executed and Save As persists its second edit without changing other events");
-                AssertScriptTargets(roundtrip, false);
-                Require(string.Equals(Resolve(scriptDir, Properties(roundtrip)["Secondary Subtitles File"]), linked["Secondary Subtitles File"], StringComparison.OrdinalIgnoreCase), "Recovered secondary subtitle source persists through Save As");
+                AssertReferenceTargets(roundtrip);
+                OpenFile(emptyFixture, true);
+                OpenFile(roundtrip, false); ReadLinkedDialog("roundtrip-linked", linked);
+                Wait(() => Native.IsWindowEnabled(main) && Text(main).Contains("recovered-save.ass", StringComparison.Ordinal), "Returned copy reopened");
+                AssertMacros("roundtrip-macros", Macro, "Autosave Base", "Autosave Absolute");
             }
             else
             {
@@ -122,7 +141,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             var dummyInfo = Properties(dummyBackup);
             Require(dummyInfo["Audio File"] == DummyAudio, "Autosave preserves the complete dummy audio URI exactly");
             Require(dummyInfo["Video File"] == DummyVideo, "Autosave preserves the complete dummy video URI exactly");
-            AssertScriptTargets(dummyBackup, true);
+            AssertScriptTargets(dummyBackup);
             Require(Events(File.ReadAllLines(dummyBackup)).SequenceEqual(editedEvents), "Dummy autosave preserves the edited subtitle events");
             DismissDirtyByOpeningEmpty();
             var closeNeedsDiscard = Text(main).StartsWith('*');
@@ -209,16 +228,16 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     {
         nint warning = 0;
         Wait(() => { warning = Windows().SingleOrDefault(h => Text(h) == "Unsaved changes"); return warning != 0; }, "Observed dirty document prompts before being discarded");
-        DeclineInteraction(warning);
+        ClickDialogButton(warning, "7");
         Wait(() => !Windows().Contains(warning), "Unsaved changes prompt closed after explicit discard");
     }
-    void DeclineInteraction(nint dialog)
+    void ClickDialogButton(nint dialog, string id)
     {
         isolation.VerifyWindow(dialog, app!);
-        var button = AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "CommandButton_7"))
-            ?? throw new InvalidOperationException("Observed native interaction has no No button");
-        if (button.Current.ProcessId != app!.Id || !button.Current.IsEnabled) throw new InvalidOperationException("No button does not belong to the enabled host interaction");
-        Action("interaction-no", Text(dialog));
+        var button = AutomationElement.FromHandle(dialog).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "CommandButton_" + id))
+            ?? throw new InvalidOperationException("Missing native dialog button " + id);
+        if (button.Current.ProcessId != app!.Id || !button.Current.IsEnabled) throw new InvalidOperationException("Button does not belong to the enabled host interaction");
+        Action("interaction-" + id, Text(dialog));
         var handle = (nint)button.Current.NativeWindowHandle;
         isolation.VerifyWindow(handle, app);
         Native.Post(handle, 0xF5, 0, 0);
@@ -252,7 +271,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             var dummy = target.StartsWith("?dummy", StringComparison.Ordinal) || target.StartsWith("dummy-audio:", StringComparison.Ordinal);
             Require(dummy ? path == target : string.Equals(Path.GetFullPath(path), target, StringComparison.OrdinalIgnoreCase), "Native " + entry.Key + " resolves to the original source");
         }
-        DeclineInteraction(dialog); Wait(() => !Windows().Contains(dialog), "Linked-file confirmation dismissed without decoding media");
+        ClickDialogButton(dialog, "7"); Wait(() => !Windows().Contains(dialog), "Linked-file confirmation dismissed without decoding media");
     }
     string WaitForBackup(string name, string[] expectedEvents, DateTime? writtenAfter = null)
     {
@@ -281,25 +300,21 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     {
         var properties = Properties(path);
         foreach (var pair in linked)
-            Require(properties.TryGetValue(pair.Key, out var value) && string.Equals(Resolve(Path.GetDirectoryName(path)!, value), pair.Value, StringComparison.OrdinalIgnoreCase), "Autosave " + pair.Key + " resolves to the original source");
-        AssertScriptTargets(path, true);
+            Require(properties.TryGetValue(pair.Key, out var value) && string.Equals(Resolve(Path.GetDirectoryName(path)!, value), pair.Value, StringComparison.OrdinalIgnoreCase), Path.GetFileName(path) + " " + pair.Key + " resolves to the original source");
+        AssertScriptTargets(path);
     }
-    void AssertScriptTargets(string path, bool preservePrefixes)
+    void AssertScriptTargets(string path)
     {
         var references = Properties(path)["Automation Scripts"].Split('|');
         var expected = new[] { Path.Combine(scriptDir, "local.lua"), Path.Combine(baseDir, "base.lua"), Path.Combine(externalDir, "absolute.lua") };
-        Require(references.Length == expected.Length, "Autosave retains all three scripts in the original order");
+        Require(references.Length == expected.Length, "Saved ASS retains all three scripts in the original order");
         for (int index = 0; index < references.Length; index++)
         {
             var reference = references[index];
             var directory = reference[0] switch { '~' => Path.GetDirectoryName(path)!, '$' => baseDir, '/' => "", _ => throw new InvalidOperationException("Unknown reference prefix") };
             Require(string.Equals(Resolve(directory, reference[1..]), expected[index], StringComparison.OrdinalIgnoreCase), "Script reference resolves to original source at position " + (index + 1));
         }
-        if (preservePrefixes)
-        {
-            var original = sourceReferences.Split('|');
-            Require(references[1] == original[1], "Autosave preserves the base script reference string exactly");
-        }
+        Require(references[1] == sourceReferences.Split('|')[1], "Saved ASS preserves the base script reference string exactly");
     }
     static string[] Edited(string[] events) => events.Select((line, index) => index == 0 ? line + Marker : line).ToArray();
     void Prepare()
@@ -451,12 +466,43 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Wait(() => !Windows().Contains(picker), "Native open file picker closed");
         if (complete) Wait(() => Native.IsWindowEnabled(main) && Text(main).Contains(Path.GetFileName(path), StringComparison.Ordinal), "Native file open completed");
     }
-    void SaveAs(string path)
+    void AssertFailedSaveAs()
+    {
+        var path = Path.Combine(backupDir, "locked.ass");
+        File.WriteAllText(path, "original");
+        using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var title = Text(main);
+        var picker = BeginSaveAs(path);
+        nint confirm = 0;
+        Wait(() => { confirm = Windows().SingleOrDefault(h => h != picker && PrivateDesktop.ClassName(h) == "#32770" && Native.IsWindowEnabled(h)); return confirm != 0; }, "Overwrite confirmation for locked fixture");
+        var prompt = AutomationElement.FromHandle(confirm).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "ContentText"));
+        Require(prompt?.Current.Name.Contains(Path.GetFileName(path), StringComparison.Ordinal) == true, "Overwrite prompt names the locked fixture");
+        ClickDialogButton(confirm, "6");
+        nint error = 0;
+        Wait(() => {
+            // The writer retries a locked rename on the UI thread. Only query the new dialog.
+            var windows = Windows();
+            if (windows.Contains(picker) || windows.Contains(confirm)) return false;
+            error = windows.SingleOrDefault(h => PrivateDesktop.ClassName(h) == "#32770" && Text(h) == "Error");
+            return error != 0;
+        }, "Writer reported failed replacement after Save As closed");
+        Capture(error, "locked-save-error");
+        ClickDialogButton(error, "2");
+        Wait(() => Native.IsWindowEnabled(main) && !Windows().Contains(error), "Save error dismissed");
+        Require(Text(main) == title && title.StartsWith('*'), "Failed Save As retains the dirty source document");
+        Require(File.ReadAllText(path) == "original" && File.ReadAllText(fixture) == sourceText, "Failed Save As leaves both files intact");
+    }
+    nint BeginSaveAs(string path)
     {
         Command("File", "Save Subtitles as..."); nint picker = 0;
         Wait(() => { picker = Windows().SingleOrDefault(h => PrivateDesktop.ClassName(h) == "#32770" && Text(h).Contains("Save", StringComparison.Ordinal)); return picker != 0; }, "Native Save As opened");
         FillFileDialog(picker, path);
-        Wait(() => File.Exists(path) && !Windows().Contains(picker), "Native Save As wrote output");
+        return picker;
+    }
+    void SaveAs(string path)
+    {
+        var picker = BeginSaveAs(path);
+        Wait(() => File.Exists(path) && !Windows().Contains(picker) && Text(main).Contains(Path.GetFileName(path), StringComparison.Ordinal), "Native Save As wrote output and switched documents");
         Require(!Text(main).StartsWith('*'), "Native Save As clears document dirty state");
     }
     void Capture(nint window, string label)

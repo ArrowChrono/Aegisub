@@ -36,7 +36,7 @@ void RelocateProjectReferences(ProjectProperties& properties,
 			return;
 		}
 		auto const absolute = std::filesystem::absolute(source_paths.MakeAbsolute(path, "?script"));
-		reference = agi::fs::PathToGenericString(source_paths.MakeRelative(absolute, destination));
+		reference = agi::fs::PathToGenericString(source_paths.MakeRelative(absolute.lexically_normal(), destination));
 	};
 
 	relocate(properties.audio_file);
@@ -53,7 +53,7 @@ void RelocateProjectReferences(ProjectProperties& properties,
 		}
 		auto const location = Automation4::ResolveLocalScriptReference(reference, source_paths.MakeAbsolute(".", "?script"), "");
 		auto const absolute = std::filesystem::absolute(location->filename);
-		auto const relative = source_paths.MakeRelative(absolute, destination);
+		auto const relative = source_paths.MakeRelative(absolute.lexically_normal(), destination);
 		reference.location = relative.is_absolute() ? '/' : '~';
 		reference.filename = agi::fs::PathToGenericString(relative);
 		relocated = true;

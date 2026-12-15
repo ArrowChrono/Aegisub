@@ -372,7 +372,9 @@ void SubsController::Save(agi::fs::path const& filename, std::string const& enco
 	try {
 		history.MarkSaved(revision);
 
-		aegisub::RelocateScriptMedia(core.ass->Properties, old_filename.parent_path(), filename.parent_path());
+		if (old_filename.parent_path() != filename.parent_path()) {
+			aegisub::RelocateProjectReferences(core.ass->Properties, *core.path, filename.parent_path());
+		}
 		// Set the destination before listeners update paths relative to the script.
 		this->filename = filename;
 		core.path->SetToken("?script", filename.parent_path());

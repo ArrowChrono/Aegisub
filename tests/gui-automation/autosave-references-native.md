@@ -54,22 +54,20 @@ all original strict cross-directory manual Save As assertions:
 dotnet run --file tests/gui-automation/autosave-references-native.cs -- build-dir/RelWithDebInfo/Aegisub.exe build-dir/artifacts/autosave-cross-directory-probe --cross-directory-save-as
 ```
 
-This probe executes the same recovery flow, then saves to the source documents
-directory and requires script and secondary paths to resolve there. It currently
-fails genuinely: manual wx Save As retains recovery-directory-relative Lua and
-secondary strings, so those strings point elsewhere from the new destination.
-`LocalScriptManager::SaveLoadedList` is registered for script collection changes;
-the ordinary Save As path does not refresh that script list. Secondary path
-refresh depends on a `SecondarySubtitleSession` UI instance and its property-update
-listener; the exact runtime reason that its value remained unchanged in this
-probe has not been established. The observed wrong secondary string is evidence,
-not a claim that UI activation disconnected that listener. This separate
-manual-save problem is outside the scoped AutoSave fix. The probe is not marked
-expected-failure, does not suppress its failing assertion, and returns nonzero.
-The original observed failure remains in the `autosave-references-native-final-07`
-artifact directory. Normal Save As also rebuilds media properties from actual
-loaded state, so the probe's manual-save assertions cover events, scripts, and
-secondary subtitles rather than media that were intentionally declined.
+After Redo, the probe attempts to overwrite a locked fixture in the recovery
+directory. It requires a writer error, an unchanged dirty source title, and
+unchanged source and destination contents. It retries in the source directory
+to check the original references after rollback, then saves a fresh copy in the
+recovery directory and checks the edited events and every reference target.
+Opening this copy through the native picker must show the original linked paths
+and all three Automation macros.
+
+For the reverse direction, the probe opens the timer autosave, executes its
+local macro, and saves back to a new ASS in the source directory. It checks
+both edits, all five linked targets (including secondary subtitles), script
+order and targets, and the exact base script reference. It reopens the file
+and checks the linked paths and macros again. The default case instead waits
+for the recovered document's next timer autosave.
 
 The driver enforces a 180-second watchdog; the helper supervises it with a
 210-second limit. Individual GUI and autosave waits are ten seconds, startup is
