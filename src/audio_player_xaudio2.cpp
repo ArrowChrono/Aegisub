@@ -994,8 +994,8 @@ void XAudio2Player::SetVolume(double vol) {
 }
 }
 
-std::unique_ptr<AudioPlayer> CreateXAudio2Player(agi::AudioProvider* provider, AudioPlayerHost const&) {
+std::unique_ptr<AudioPlayer> CreateXAudio2Player(agi::AudioProvider* provider) {
 	return agi::make_unique<XAudio2Player>(provider);
 }
 
-#endif // WITH_DIRECTSOUND
+#endif // WITH_XAUDIO2

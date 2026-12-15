@@ -106,9 +106,7 @@ void ShowAboutDialog(wxWindow *parent) {
 #ifdef WITH_HUNSPELL
 	aboutString += wxS("    Hunspell - Copyright (c) Kevin Hendricks;\n");
 #endif
-#ifdef WITH_PORTAUDIO
-	aboutString += wxS("    PortAudio - Copyright (c) Ross Bencina, Phil Burk;\n");
-#endif
+	aboutString += wxS("    miniaudio - David Reid;\n");
 #ifdef WITH_FFMS2
 	aboutString += wxS(
 		"    FFmpeg - Copyright (c) Fabrice Bellard;\n"

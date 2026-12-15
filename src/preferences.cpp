@@ -42,12 +42,7 @@
 #include "video_provider_manager.h"
 #include "wx_preferences_ui_host.h"
 
-#ifdef WITH_MINIAUDIO
 #include "audio_player_miniaudio.h"
-#endif
-#ifdef WITH_PORTAUDIO
-#include "audio_player_portaudio.h"
-#endif
 
 #include <libaegisub/hotkey.h>
 #include <libaegisub/fs_fwd.h>
@@ -1111,7 +1106,6 @@ void BuildAdvancedAudioPage(OptionPage *p) {
 	binder->AddBool(_("Downmix to 16bit mono audio"), "Provider/Audio/LsmasNative/Downmix");
 #endif
 
-#ifdef WITH_MINIAUDIO
 	binder->AddCategory(wxS("miniaudio"));
 	auto devices = MiniaudioDevices();
 	devices.insert(devices.begin(), {from_wx(_("System default")), "default"});
@@ -1119,25 +1113,9 @@ void BuildAdvancedAudioPage(OptionPage *p) {
 	if (!selected.empty() && std::none_of(devices.begin(), devices.end(), [&](auto const& entry) { return entry.second == selected; }))
 		devices.emplace_back(from_wx(_("Device unavailable (using system default)")), selected);
 	binder->AddChoice(_("Output device"), devices, "Player/Audio/miniaudio/Device");
-#endif
-#ifdef WITH_PORTAUDIO
-	binder->AddCategory(wxS("Portaudio"));
-	binder->AddChoice(_("Portaudio device"), PortAudioPlayer::GetOutputDevices(), "Player/Audio/PortAudio/Device Name");
-#endif
 
-#ifdef WITH_OSS
-	binder->AddCategory(wxS("OSS"));
-	binder->AddDirectory(_("OSS Device"), "Player/Audio/OSS/Device");
-#endif
-
-#if defined(WITH_DIRECTSOUND) && defined(WITH_XAUDIO2)
-	binder->AddCategory(wxS("DirectSound / XAudio2"));
-#elif defined(WITH_DIRECTSOUND)
-	binder->AddCategory(wxS("DirectSound"));
-#elif defined(WITH_XAUDIO2)
+#ifdef WITH_XAUDIO2
 	binder->AddCategory(wxS("XAudio2"));
-#endif
-#if defined(WITH_DIRECTSOUND) || defined(WITH_XAUDIO2)
 	binder->AddInt(_("Buffer latency"), "Player/Audio/DirectSound/Buffer Latency", 1, 1000);
 	binder->AddInt(_("Buffer length"), "Player/Audio/DirectSound/Buffer Length", 1, 100);
 #endif

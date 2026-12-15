@@ -1,5 +1,6 @@
 #pragma once
 #include "include/aegisub/audio_player.h"
+#include "factory_manager.h"
 #include <algorithm>
 #include <utility>
 
@@ -27,18 +28,16 @@ inline std::string ImportDevice(std::string const& current, std::string const& l
 	return match;
 }
 
-template <class Create>
-auto Open(std::vector<std::string> names, std::string const& preferred, Create create) {
-	if (names.empty()) throw AudioPlayerOpenError("No audio players are available.");
-	auto it = std::ranges::find(names, preferred);
-	if (it != names.end()) std::rotate(names.begin(), it, it + 1);
+template <class Factories, class Create>
+auto Open(Factories const& factories, std::string const& preferred, Create create) {
+	if (std::empty(factories)) throw AudioPlayerOpenError("No audio players are available.");
 	std::string error;
-	for (auto const& name : names) {
+	for (auto const *factory : GetSorted(factories, preferred)) {
 		try {
-			return create(name);
+			return create(*factory);
 		}
 		catch (AudioPlayerOpenError const& err) {
-			error += name + " factory: " + err.GetMessage() + "\n";
+			error += std::string(factory->name) + " factory: " + err.GetMessage() + "\n";
 		}
 	}
 	throw AudioPlayerOpenError(error);

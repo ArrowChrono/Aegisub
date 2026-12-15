@@ -169,7 +169,7 @@ sudo apt-get install clang g++ cmake ninja-build git pkg-config gettext python3 
     libass-dev libboost-container-dev libboost-locale-dev libboost-regex-dev \
     libicu-dev zlib1g-dev libfontconfig1-dev \
     libwxgtk3.2-dev libgl1-mesa-dev libhwy-dev libcli11-dev libpugixml-dev \
-    libebml-dev libmatroska-dev libgtest-dev libasound2-dev \
+    libebml-dev libmatroska-dev libgtest-dev \
     libhunspell-dev libuchardet-dev libffms2-dev libfftw3-dev libplacebo-dev
 ```
 
@@ -180,6 +180,11 @@ Boost Spirit is header-only and does not need a `Boost::spirit` CMake component.
 Keep the default libstdc++ toolchain; selecting libc++ is a separate dependency
 ABI decision. PFFFT can be supplied separately; missing optional packages do not
 prove those features were built.
+
+For GUI playback, place [miniaudio 0.11.25](https://github.com/mackron/miniaudio/releases/tag/0.11.25)'s
+single header at `include/miniaudio.h` or pass `-DMINIAUDIO_INCLUDE_DIR=<directory>`.
+The Windows vcpkg manifest supplies the same header. Linux playback uses the
+system PulseAudio or ALSA runtime libraries.
 
 For the default `AEGISUB_USE_STRINGZILLA=ON` feature/test profile, provide the
 StringZilla 4.6.0 headers matching the vcpkg baseline. The Linux script recognizes
@@ -302,8 +307,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Linux clang build/tests failed' }
 The container runner clones Git history into its Linux filesystem, overlays
 tracked working-tree files, and includes the new Linux build scripts. Other
 untracked/ignored source inputs are not copied except the required RagBag public
-ABI header at `include/ragbag/subtitle_plugin_api.h` and a prepared
-`include/stringzilla` header directory if present. Source is mounted read-only;
+ABI header at `include/ragbag/subtitle_plugin_api.h`, `include/miniaudio.h`
+and a prepared `include/stringzilla` header directory if present. Source is mounted read-only;
 existing Windows products and private `CMakeLists.user.txt` are not imported.
 Tracked files stored as LF in Git have Windows CRLF converted back to LF only
 in the container copy, including resource manifests. Shell files are also

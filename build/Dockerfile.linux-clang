@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libass-dev libboost-container-dev libboost-locale-dev libboost-regex-dev \
     libicu-dev zlib1g-dev libfontconfig1-dev \
     libwxgtk3.2-dev libgl1-mesa-dev libhwy-dev libcli11-dev libpugixml-dev \
-    libebml-dev libmatroska-dev libgtest-dev libasound2-dev \
+    libebml-dev libmatroska-dev libgtest-dev \
     libhunspell-dev libuchardet-dev libffms2-dev libfftw3-dev libplacebo-dev \
     && rm -rf /var/lib/apt/lists/*
 

@@ -42,9 +42,7 @@
 #include "ass_file.h"
 #include "app_runtime.h"
 #include "audio_player_selection.h"
-#ifdef WITH_MINIAUDIO
 #include "audio_player_miniaudio.h"
-#endif
 #include "automation_command_executor.h"
 #include "automation_scenario.h"
 #include "automation_scenario_runner.h"
@@ -255,9 +253,7 @@ bool AegisubApp::OnInit() {
 		auto migrated = audio_selection::Migrate(player->GetString(), AudioPlayerFactory::GetClasses());
 		if (migrated != player->GetString())
 			player->SetString(migrated);
-#ifdef WITH_MINIAUDIO
 		ImportMiniaudioDevice();
-#endif
 	};
 	if (automation_profile) {
 		runtime_options.path_overrides = automation_profile->PathOverrides();

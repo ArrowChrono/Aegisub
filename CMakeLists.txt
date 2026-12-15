@@ -924,8 +924,7 @@ set(AEGISUB_CORE_SOURCES
     src/audio_display_source.cpp
     src/audio_latest_range_scheduler.cpp
     src/audio_mix_policy.cpp
-    # audio_player.cpp's factory table requires the WITH_* audio-backend defines
-    # (ALSA/DirectSound/XAudio2/...) which are exe-only; stays in the exe.
+    # Keep the playback factory and its device dependencies in the GUI executable.
     src/audio_spectrum_analysis_cache.cpp
     src/audio_spectrum_fftw3.cpp
     src/audio_waveform_summary_cache.cpp
@@ -1636,26 +1635,11 @@ target_link_libraries(Aegisub LINK_PRIVATE ${wxWidgets_LIBRARIES})
 # for clarity since several GUI sources use zlib directly.
 target_link_libraries(Aegisub PRIVATE "ZLIB::ZLIB")
 
-find_package(ALSA)
-option(WITH_ALSA "Enable ALSA support" ${ALSA_FOUND})
-if(WITH_ALSA)
-    find_package(ALSA REQUIRED)
-    target_compile_definitions(Aegisub PRIVATE "WITH_ALSA")
-    target_link_libraries(Aegisub PRIVATE "ALSA::ALSA")
-    target_sources(Aegisub PRIVATE src/audio_player_alsa.cpp)
-endif()
-
 # CSRI option is defined in the shared discovery block; the provider source is
 # compiled into aegisub_core so it is not also added to the executable.
 
 if(WIN32)
     target_link_libraries(Aegisub PRIVATE Wtsapi32)
-    option(WITH_DIRECTSOUND "Enable DirectSound support" ON)
-    if(WITH_DIRECTSOUND)
-        target_compile_definitions(Aegisub PRIVATE "WITH_DIRECTSOUND")
-        target_link_libraries(Aegisub LINK_PRIVATE dsound)
-        target_sources(Aegisub PRIVATE src/audio_player_dsound.cpp src/audio_player_dsound2.cpp)
-    endif()
     option(WITH_XAUDIO2 "Enable XAudio2 support" ON)
     if(WITH_XAUDIO2)
         target_compile_definitions(Aegisub PRIVATE "WITH_XAUDIO2")
@@ -1669,19 +1653,7 @@ if(WIN32)
         endif()
     endif()
 else()
-    set(WITH_DIRECTSOUND OFF)
     set(WITH_XAUDIO2 OFF)
-endif()
-
-if(APPLE)
-    option(WITH_COREAUDIO "Enable CoreAudio support" ON)
-    if(WITH_COREAUDIO)
-        target_compile_definitions(Aegisub PRIVATE "WITH_COREAUDIO")
-        target_link_libraries(Aegisub PRIVATE "-framework AudioToolbox")
-        target_sources(Aegisub PRIVATE src/audio_player_coreaudio.cpp)
-    endif()
-else()
-    set(WITH_COREAUDIO OFF)
 endif()
 
 set(HAVE_FFMS2 OFF)
@@ -1764,45 +1736,6 @@ if(WITH_HUNSPELL)
     target_sources(Aegisub PRIVATE src/spellchecker_hunspell.cpp)
 endif()
 
-find_package(PulseAudio)
-option(WITH_LIBPULSE "Enable PulseAudio support" ${PULSEAUDIO_FOUND})
-if(WITH_LIBPULSE)
-    find_package(PulseAudio REQUIRED)
-    target_compile_definitions(Aegisub PRIVATE "WITH_LIBPULSE")
-    target_include_directories(Aegisub PRIVATE ${PULSEAUDIO_INCLUDE_DIR})
-    target_link_libraries(Aegisub LINK_PRIVATE ${PULSEAUDIO_LIBRARY})
-    target_sources(Aegisub PRIVATE src/audio_player_pulse.cpp)
-endif()
-
-find_package(OpenAL)
-option(WITH_OPENAL "Enable OpenAL support" ${OPENAL_FOUND})
-if(WITH_OPENAL)
-    find_package(OpenAL REQUIRED)
-    target_compile_definitions(Aegisub PRIVATE "WITH_OPENAL")
-    target_include_directories(Aegisub PRIVATE ${OPENAL_INCLUDE_DIR})
-    target_link_libraries(Aegisub LINK_PRIVATE ${OPENAL_LIBRARY})
-    target_sources(Aegisub PRIVATE src/audio_player_openal.cpp)
-endif()
-
-find_package(OSS)
-option(WITH_OSS "Enable OSS support" ${OSS_FOUND})
-if(WITH_OSS)
-    find_package(OSS REQUIRED)
-    target_compile_definitions(Aegisub PRIVATE "WITH_OSS")
-    target_include_directories(Aegisub PRIVATE ${OSS_INCLUDE_DIRS})
-    target_sources(Aegisub PRIVATE src/audio_player_oss.cpp)
-endif()
-
-find_package(PortAudio)
-option(WITH_PORTAUDIO "Enable PortAudio support" ${PortAudio_FOUND})
-if(WITH_PORTAUDIO)
-    find_package(PortAudio REQUIRED)
-    target_compile_definitions(Aegisub PRIVATE "WITH_PORTAUDIO")
-    target_include_directories(Aegisub PRIVATE ${PortAudio_INCLUDE_DIRS})
-    target_link_libraries(Aegisub LINK_PRIVATE ${PortAudio_LIBRARIES})
-    target_sources(Aegisub PRIVATE src/audio_player_portaudio.cpp)
-endif()
-
 option(WITH_STARTUPLOG "Enable startup log")
 if(WITH_STARTUPLOG)
     target_compile_definitions(Aegisub PRIVATE "WITH_STARTUPLOG")
@@ -1824,45 +1757,25 @@ if(WITH_UPDATE_CHECKER)
     target_sources(Aegisub PRIVATE src/dialog_version_check.cpp)
 endif()
 
-option(WITH_MINIAUDIO "Enable miniaudio output for device validation" OFF)
-if(WITH_MINIAUDIO)
-    find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
-    function(aegisub_add_miniaudio target)
-        target_sources(${target} PRIVATE src/audio_player_miniaudio.cpp)
-        target_include_directories(${target} SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
-        target_compile_definitions(${target} PRIVATE WITH_MINIAUDIO)
-        target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
-    endfunction()
-    aegisub_add_miniaudio(Aegisub)
-endif()
+find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h HINTS "${CMAKE_CURRENT_SOURCE_DIR}/include" REQUIRED)
+function(aegisub_add_miniaudio target)
+    target_sources(${target} PRIVATE src/audio_player_miniaudio.cpp)
+    target_include_directories(${target} SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
+    target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
+endfunction()
+aegisub_add_miniaudio(Aegisub)
 
-# Keep the platform priority and resolve stale cache entries locally.
-set(audio_players)
-foreach(backend IN ITEMS XAudio2 DirectSound PulseAudio ALSA CoreAudio OpenAL PortAudio OSS miniaudio)
-    string(TOUPPER "${backend}" flag)
-    if(backend STREQUAL "PulseAudio")
-        set(flag LIBPULSE)
-    endif()
-    if(WITH_${flag})
-        list(APPEND audio_players "${backend}")
-        if(backend STREQUAL "DirectSound")
-            list(APPEND audio_players DirectSound-old)
-        endif()
-    endif()
-endforeach()
-if(NOT audio_players)
-    message(FATAL_ERROR "Enable at least one audio output backend")
-endif()
-list(GET audio_players 0 first_player)
-set(DEFAULT_PLAYER_AUDIO "${first_player}" CACHE STRING "Default audio player")
-if(NOT DEFAULT_PLAYER_AUDIO IN_LIST audio_players)
-    if(DEFAULT_PLAYER_AUDIO MATCHES "^DirectSound(-old)?$" AND WITH_XAUDIO2)
-        set(DEFAULT_PLAYER_AUDIO XAudio2)
-    elseif(WITH_MINIAUDIO AND DEFAULT_PLAYER_AUDIO MATCHES "^(DirectSound(-old)?|PulseAudio|ALSA|CoreAudio|OpenAL|PortAudio|OSS)$")
+# Resolve obsolete cache values without overwriting user configuration.
+if(WITH_XAUDIO2)
+    set(DEFAULT_PLAYER_AUDIO XAudio2 CACHE STRING "Default audio player")
+    if(DEFAULT_PLAYER_AUDIO MATCHES "^(miniaudio|PulseAudio|ALSA|CoreAudio|OpenAL|PortAudio|OSS)$")
         set(DEFAULT_PLAYER_AUDIO miniaudio)
     else()
-        set(DEFAULT_PLAYER_AUDIO "${first_player}")
+        set(DEFAULT_PLAYER_AUDIO XAudio2)
     endif()
+else()
+    set(DEFAULT_PLAYER_AUDIO miniaudio CACHE STRING "Default audio player")
+    set(DEFAULT_PLAYER_AUDIO miniaudio)
 endif()
 if(WIN32)
     configure_file("src/libresrc/default_config_win.json.in" "${CMAKE_CURRENT_BINARY_DIR}/src/libresrc/default_config_platform.json" @ONLY)
@@ -2123,15 +2036,7 @@ message(STATUS "\n"
     "  Audio Player:          ${DEFAULT_PLAYER_AUDIO}\n"
     "\n"
     "Audio Players\n"
-    "  ALSA:                  ${WITH_ALSA}\n"
-    "  CoreAudio:             ${WITH_COREAUDIO}\n"
-    "  DirectSound:           ${WITH_DIRECTSOUND}\n"
-    "  DirectSound-old:       ${WITH_DIRECTSOUND}\n"
-    "  OpenAL:                ${WITH_OPENAL}\n"
-    "  OSS:                   ${WITH_OSS}\n"
-    "  miniaudio:             ${WITH_MINIAUDIO}\n"
-    "  PortAudio:             ${WITH_PORTAUDIO}\n"
-    "  PulseAudio:            ${WITH_LIBPULSE}\n"
+    "  miniaudio:             ON\n"
     "  XAudio2:               ${WITH_XAUDIO2}\n"
     "\n"
     "Misc Packages\n"

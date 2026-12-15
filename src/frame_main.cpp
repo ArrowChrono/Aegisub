@@ -253,7 +253,7 @@ FrameMain::FrameMain()
 				ui.videoDisplay->SetZoom(*state.video_zoom);
 		},
 		GetAsyncUiLifetime());
-	core.audioPlayerFactoryService = agi::MakeFrameMainAudioPlayerFactoryService(this, GetAsyncUiLifetime());
+	core.audioPlayerFactoryService = agi::MakeFrameMainAudioPlayerFactoryService(GetAsyncUiLifetime());
 	core.automationBackgroundScriptRunnerFactory = agi::MakeFrameMainAutomationBackgroundScriptRunnerFactory(this, GetAsyncUiLifetime());
 	observe_phase("startup.frame.context.install_ui_services");
 

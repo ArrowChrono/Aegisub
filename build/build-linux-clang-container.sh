@@ -15,6 +15,9 @@ git -c safe.directory=/source ls-files -z | tar --exclude='.git' --null -T - -cf
 cp build/build-linux-clang.sh build/build-linux-clang-container.sh /work/source/build/
 mkdir -p /work/source/include/ragbag
 cp include/ragbag/subtitle_plugin_api.h /work/source/include/ragbag/
+if [[ -f include/miniaudio.h ]]; then
+    cp include/miniaudio.h /work/source/include/
+fi
 if [[ -d include/stringzilla ]]; then
     cp -r include/stringzilla /work/source/include/
 fi

@@ -27,31 +27,36 @@ TEST(audio_selection, imports_only_unique_device_names_without_overwriting_a_cho
 }
 
 TEST(audio_selection, tries_each_once_and_only_recovers_open_errors) {
+	struct Factory {
+		std::string name;
+		bool hidden = false;
+	};
+	Factory const factories[] = {{.name = "XAudio2"}, {.name = "miniaudio"}};
 	for (auto preferred : {"", "unknown", "XAudio2", "miniaudio"}) {
 		std::vector<std::string> tried;
-		auto selected = Open(windows, preferred, [&](auto const& name) {
-			tried.push_back(name);
+		auto selected = Open(factories, preferred, [&](Factory const& player) {
+			tried.push_back(player.name);
 			if (tried.size() == 1) throw AudioPlayerOpenError("busy");
-			return name;
+			return player.name;
 		});
 		ASSERT_EQ(2u, tried.size());
 		EXPECT_EQ(std::string(preferred) == "miniaudio" ? "miniaudio" : "XAudio2", tried.front());
 		EXPECT_NE(tried.front(), selected);
 	}
 	int calls = 0;
-	EXPECT_THROW(Open(windows, "", [&](auto const&) -> int {
+	EXPECT_THROW(Open(factories, "", [&](auto const&) -> int {
 					 ++calls;
 					 throw std::logic_error("bug");
 				 }),
 				 std::logic_error);
 	EXPECT_EQ(1, calls);
 	try {
-		Open(windows, "", [](auto const& name) -> int { throw AudioPlayerOpenError(name + " failed"); });
+		Open(factories, "", [](Factory const& player) -> int { throw AudioPlayerOpenError(player.name + " failed"); });
 		FAIL();
 	}
 	catch (AudioPlayerOpenError const& e) {
 		for (auto const& name : windows) EXPECT_NE(std::string::npos, e.GetMessage().find(name + " failed"));
 	}
-	EXPECT_THROW(Open(std::vector<std::string>{"miniaudio"}, "", [](auto const&) -> int { throw AudioPlayerOpenError("offline"); }), AudioPlayerOpenError);
+	EXPECT_THROW(Open(std::vector<Factory>{{.name = "miniaudio"}}, "", [](auto const&) -> int { throw AudioPlayerOpenError("offline"); }), AudioPlayerOpenError);
 }
 }

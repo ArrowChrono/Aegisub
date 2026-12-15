@@ -21,7 +21,7 @@
 #include <stdexcept>
 #include <thread>
 
-std::unique_ptr<AudioPlayer> CreateXAudio2Player(agi::AudioProvider *, AudioPlayerHost const&);
+std::unique_ptr<AudioPlayer> CreateXAudio2Player(agi::AudioProvider *);
 
 namespace {
 using namespace std::chrono_literals;
@@ -133,7 +133,7 @@ class SilentProvider final : public agi::AudioProvider {
 
 void CheckEndpointChanges() {
 	SilentProvider provider;
-	auto player = CreateXAudio2Player(&provider, {});
+	auto player = CreateXAudio2Player(&provider);
 	auto release = agi::make_scope_exit([&] { provider.ReleaseRead(); });
 	Require(!player->NeedsDeviceRecovery(), "idle healthy output requested recovery");
 	player->Play(0, rate * 2);
@@ -197,7 +197,7 @@ void CheckEndpointChanges() {
 
 void CheckBlockedWorkerClock() {
 	SilentProvider provider;
-	auto player = CreateXAudio2Player(&provider, {});
+	auto player = CreateXAudio2Player(&provider);
 	auto release = agi::make_scope_exit([&] { provider.ReleaseRead(); });
 	player->Play(0, rate * 2);
 	provider.BlockNextRead();
@@ -223,7 +223,7 @@ void CheckBlockedWorkerClock() {
 
 void CheckSeekAfterPendingStop() {
 	SilentProvider provider;
-	auto player = CreateXAudio2Player(&provider, {});
+	auto player = CreateXAudio2Player(&provider);
 	auto release = agi::make_scope_exit([&] { provider.ReleaseRead(); });
 	player->Play(rate, rate * 5);
 	for (auto const start : {rate * 3, rate / 2, 0}) {

@@ -334,7 +334,7 @@ class Player final : public AudioPlayer {
 };
 }
 
-std::unique_ptr<AudioPlayer> CreateMiniaudioPlayer(agi::AudioProvider *source, AudioPlayerHost const&) { return std::make_unique<Player>(source); }
+std::unique_ptr<AudioPlayer> CreateMiniaudioPlayer(agi::AudioProvider *source) { return std::make_unique<Player>(source); }
 bool IsMiniaudioPlayer(AudioPlayer const *player) { return dynamic_cast<Player const *>(player) != nullptr; }
 
 std::vector<std::pair<std::string, std::string>> MiniaudioDevices() {

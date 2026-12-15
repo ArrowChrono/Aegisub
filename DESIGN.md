@@ -75,7 +75,7 @@ flowchart TD
 | **正式保留** | `aegisub_core_c_api`、`aegisub_fontcollector` | 稳定对外 SDK 与 CLI 契约，变更须维持 ABI、返回码与 JSON schema 兼容 |
 | **保留至替代实现通过验收** | `Skia Audio Display`（`src/skia/audio/`）、`Skia Subtitle Grid`（`src/skia_grid_renderer*`） | 长期目标彻底移除 Skia，但**严禁无替代强删**；新实现必须完整通过下方四项 Skia 替换验收门禁后方可切换并移除旧代码 |
 | **独立评估兼容性与迁移** | `WITH_DRAWING_SKIA`（`libaegisub/ass/drawing_backend.cpp`） | 结合 Lua Drawing API 演进一并评估轻量几何实现替代，或经维护者明确批准后调整 API 范围 |
-| **验证后退役** | `DirectSound / DirectSound2`（`src/audio_player_dsound*.cpp`）及冗余历史音频后端 | 当前仍在编译与工厂注册表中；待验证 Windows 主线音频后端覆盖及旧配置回退行为无回归后移除 |
+| **已从源码移除** | 两个 DirectSound 播放器以及独立的 ALSA、PulseAudio、CoreAudio、OpenAL、PortAudio、OSS 播放器 | 按维护者决定退役，保留旧配置迁移。原生 Linux、macOS 和物理设备仍需补验。[设备验证与配置迁移](docs/audio-known-issues.md#output-backend-validation) |
 | **已从源码移除** | CoreCLR Plugin Bridge 及共用宿主的原生插件 | 专项批准包括随包 DependencyControl、Lua 服务与隐式字段回退。旧事务不重放、不清理。[升级与恢复说明](docs/plugin-bridge-retirement.md) |
 | **已从源码移除** | AviSynth 音视频 Provider | 拒绝执行 `.avs`，保留 ASS 中的脚本引用、旧偏好回退和 SDK 注册契约。普通媒体继续使用 FFMS2 与 LsmasNative。[升级与验收记录](docs/avisynth-retirement.md) |
 | **停止维护 / 直接清理** | Skia visual tools | Skia visual tools 停止维护，确认残余无调用后删除 |
@@ -94,13 +94,12 @@ flowchart TD
   - Windows 一等公民，Core 维持标准 C++20 可移植；
   - 同进程 Core/UI 解耦，UI 宿主可替换；
   - 保持 Portable ZIP 绿色分发；
-  - Windows 默认使用 XAudio2，保留 `XAUDIO2_REDIST=ON` 和现有随包交付；
+  - Windows 默认使用 XAudio2，保留 `XAUDIO2_REDIST=ON` 和现有随包交付，备用输出为 miniaudio。其他平台统一使用 miniaudio；
   - 保留帧精确媒体解码管线（绝不以 WinRT `MediaPlayer` / Media Foundation 取代帧精确解码，也不在核心文档与高频循环中使用 WinRT ABI 对象或 `hstring` 转换）。
 - **待实验验证的技术候选**（仅代表探索方向，未立项实测前不得视为既定改写任务）：
   - `D3D11VA` 硬解与 `libplacebo` D3D11 后端零拷贝直连（替代 OpenGL + `WGL_NV_DX_interop2`）；
   - `DirectComposition` 独立交换链合成呈现；
   - `Direct2D 1.1 + DirectWrite (dwrite_3.h)` 共享 D3D11 设备替代 Skia Grid / Audio；
-  - 验证 `miniaudio` 作为 Windows 备用与其他平台统一输出的候选。各平台须分别通过设备、回退、时序和打包验收再切换，WSLg 不代替原生 Linux 硬件验收。参见[设备验证与配置迁移](docs/audio-known-issues.md#output-backend-validation)；
   - 利用 Windows 10 内置系统 `icu.dll` 与 UTF-8 manifest 缩减随包编码/本地化依赖；
   - 薄层 `C++/WinRT` 与现代 COM 服务集成（显示器 HDR/色域感知、系统主题/高对比度、离线图形字幕 OCR、系统拼写检查、SMTC）。
 

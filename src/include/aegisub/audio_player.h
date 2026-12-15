@@ -63,13 +63,9 @@ public:
 	virtual void SetEndPosition(int64_t pos)=0;
 };
 
-struct AudioPlayerHost {
-	void *native_parent_handle = nullptr;
-};
-
 struct AudioPlayerFactory {
 	static std::vector<std::string> GetClasses();
-	static std::unique_ptr<AudioPlayer> GetAudioPlayer(agi::AudioProvider *provider, AudioPlayerHost const& host = {});
+	static std::unique_ptr<AudioPlayer> GetAudioPlayer(agi::AudioProvider *provider);
 };
 
 DEFINE_EXCEPTION(AudioPlayerOpenError, agi::Exception);

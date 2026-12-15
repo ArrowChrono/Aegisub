@@ -70,7 +70,7 @@ class FormatProbe final : public agi::AudioProvider {
 void CheckFormats() {
 	FormatProbe invalid(5, 2, false);
 	try {
-		CreateMiniaudioPlayer(&invalid, {});
+		CreateMiniaudioPlayer(&invalid);
 		throw std::runtime_error("invalid PCM format opened");
 	}
 	catch (AudioPlayerOpenError const& error) {
@@ -78,7 +78,7 @@ void CheckFormats() {
 	}
 	for (int bytes : {1, 2, 3, 4}) {
 		FormatProbe source(bytes, bytes == 4 ? 6 : 1, bytes == 4);
-		auto player = CreateMiniaudioPlayer(&source, {});
+		auto player = CreateMiniaudioPlayer(&source);
 		Require(IsMiniaudioPlayer(player.get()), "active device preference owner not recognized");
 		player->SetVolume(8.0);
 		player->Play(12, 1601);
@@ -89,7 +89,7 @@ void CheckFormats() {
 
 void Exercise(int rate) {
 	Markers provider(rate);
-	auto p = CreateMiniaudioPlayer(&provider, {});
+	auto p = CreateMiniaudioPlayer(&provider);
 	p->SetVolume(0.5);
 	auto start = Clock::now();
 	p->Play(0, rate + 13);

@@ -30,9 +30,7 @@
 #include "audio_controller.h"
 
 #include "audio_controller_timer.h"
-#ifdef WITH_MINIAUDIO
 #include "audio_player_miniaudio.h"
-#endif
 #include "audio_timing.h"
 #include "include/aegisub/audio_player.h"
 #include "include/aegisub/context.h"
@@ -54,12 +52,10 @@ AudioController::AudioController(agi::Context *context)
 , provider_connection(context->GetCore().project->AddAudioProviderListener(&AudioController::OnAudioProvider, this))
 , player_connection(OPT_SUB("Audio/Player", &AudioController::OnAudioPlayerChanged, this))
 {
-#ifdef WITH_MINIAUDIO
 	device_connection = OPT_SUB("Player/Audio/miniaudio/Device", [this] {
 		if (IsMiniaudioPlayer(player.get()) || OPT_GET("Audio/Player")->GetString() == "miniaudio")
 			OnAudioPlayerChanged();
 	});
-#endif
 #ifdef wxHAS_POWER_EVENTS
 	Bind(wxEVT_POWER_SUSPENDED, &AudioController::OnComputerSuspending, this);
 	Bind(wxEVT_POWER_RESUME, &AudioController::OnComputerResuming, this);

@@ -23,10 +23,8 @@ can change which sounds are visible.
 
 ## Output backend validation
 
-Windows keeps XAudio2 and its redistributable. The miniaudio candidate is opt-in
-while the device gates remain open. For a Windows comparison build, use a fresh
-build directory and the release preset with `-DWITH_MINIAUDIO=ON` and
-`"-DVCPKG_MANIFEST_FEATURES=skia;miniaudio"`. The manifest baseline selects
+Windows defaults to XAudio2 with its redistributable and falls back to
+miniaudio. Other platforms use miniaudio. The manifest baseline selects
 miniaudio 0.11.25 (Unlicense or MIT-0). For a prepared toolchain, set
 `MINIAUDIO_INCLUDE_DIR` to the directory containing that version's `miniaudio.h`.
 The implementation is compiled into the GUI and device smoke only. Linux needs
@@ -37,11 +35,11 @@ Enable `WITH_SMOKE` and `BUILD_TESTING`, build `miniaudio-playback-smoke` and ru
 The test plays low-level stereo markers. It checks source progress, a partial
 last buffer, endpoint changes, underrun and stop. The cursor estimates device
 consumption from negotiated buffering. Confirm actual sound and sync separately
-by loopback before retiring a backend.
+by loopback on each target device.
 
-Use a copy of the profile for comparisons. When both DirectSound players are
-absent, their names migrate to XAudio2 if available, otherwise to miniaudio.
-Other removed player names migrate only when miniaudio is available. Existing
+Use a copy of the profile for comparisons. Both DirectSound names migrate to
+XAudio2 when available and to miniaudio otherwise. ALSA, PulseAudio, CoreAudio,
+OpenAL, PortAudio and OSS preferences migrate to miniaudio. Existing
 choices and unknown strings survive. A temporary open failure leaves the saved
 choice intact. XAudio2 still reads both DirectSound buffer settings. A unique
 PortAudio name can seed an unset miniaudio device. Missing or ambiguous devices
@@ -56,9 +54,9 @@ than 1 ms for the others.
 The original adapters used different buffering and channel policies. This
 comparison cannot establish equivalent latency or audible tails. The portable
 candidate passed GUI recovery checks with both miniaudio and a migrated
-DirectSound-old profile. Keep both DirectSound implementations pending matched
-hardware tests, hotplug, resume and GUI sync. Native Linux and macOS still need
-independent tests, including CoreAudio allocation and shutdown failures.
+DirectSound-old profile. Physical hotplug, default-device changes, resume and
+GUI sync still need hardware checks. Native Linux and macOS require separate
+validation, including device switching and shutdown.
 
 Stop freezes the cursor and stops submitting source frames. The worker discards
 reads from superseded ranges and handles device start and stop. A blocked read
@@ -94,72 +92,11 @@ an unreachable PulseAudio socket resulted in an open error. Five unsuccessful
 legacy PulseAudio connections and five OSS setup failures on a non-audio file
 each left the harness at five open descriptors.
 
-The retained PulseAudio adapter now stops the mainloop before releasing
-callbacks on failed construction and shutdown. OSS closes its descriptor on
-setup failure. OpenAL allocates the decode buffer before opening a device.
-
-## PortAudio: incomplete final callback and abrupt stream completion
-
-**Deferred.** The Windows reference adapter failed to compile with the project's
-strict wx string conversions at `list.push_back("Default")`. A separate harness
-using wx defaults exercised the unmodified adapter. It did not inspect final
-callback padding. Construction failures after `Pa_Initialize` can also bypass
-`Pa_Terminate`. Both findings remain open while the adapter is retained.
-
-### Conditions and source evidence
-
-The affected code is `PortAudioPlayer::paCallback` in
-`src/audio_player_portaudio.cpp`, currently lines 220-235. A playback selection
-or the audio's final range can end partway through a callback:
-
-```text
-0 < end - current < framesPerBuffer
-```
-
-The callback writes only `lenAvailable` mono S16 samples, advances `current`,
-and returns continue. It does not initialize the remainder of `outputBuffer`.
-On the following callback, no samples remain and it returns `paAbort` rather
-than requesting normal completion and draining queued output.
-
-The unwritten tail could expose previous or otherwise unspecified buffer
-contents. Aborting rather than draining could also cut off queued final audio.
-These are consequences identified from the control flow, not observed playback
-glitches or a measured device capture. This backend is disabled in the inspected
-Windows build and does not explain the shared Opus timeline regression.
-
-### Record and history
-
-The original investigation was recorded in the ignored build artifact
-`build-dir/artifacts/opus-timing/audio-chain-audit.md`, under "Static finding:
-PortAudio leaves the final output block partly unwritten". This document is the
-durable deferred-issue record; the build artifact need not exist in a checkout.
-
-The current callback lineage traces to commit
-`1b9f38747b3956f76ec3f9988df3f632ddda4de0` (2009-06-10), which replaced the
-PortAudio player with the PortAudio2 implementation. Its partial-fill/continue
-and subsequent `paAbort` behavior predates the recent provider, cache, and Opus
-changes. The historical commit mentions issue #876 about the backend replacement;
-that reference has not been verified as a ticket for this particular EOF defect.
-
-### Reproduction and acceptance when a test host is available
-
-1. Use a supported PortAudio-enabled build with a working output device. Record
-   the PortAudio version, host API, callback sizes, sample rate, and output latency.
-2. Play known nonzero PCM ending before, exactly at, and just after a callback
-   boundary, including a selection shorter than one callback. Bound each process
-   run to 30 seconds and treat a timeout as failure.
-3. Use callback instrumentation with a nonzero sentinel in the output buffer to
-   distinguish valid PCM from unwritten samples; also capture actual output to
-   determine whether queued final samples are lost. Do not infer an audible
-   failure solely from the static finding.
-4. Acceptance for a future fix: every submitted output sample is initialized;
-   samples beyond the requested range are silence; valid final samples are
-   drained without truncation; playback reaches the stopped state; and replay
-   starts without stale tail audio. Keep user-requested immediate stop separate
-   from natural range completion.
-
-No production fix, backend configuration change, or runtime validation is part
-of this deferred record.
+Retiring the standalone adapters removes the old PulseAudio and OSS failure
+cleanup paths, OpenAL and CoreAudio allocation paths, and PortAudio's incomplete
+final callback and initialization cleanup. The system APIs used internally by
+miniaudio, including PulseAudio, ALSA and CoreAudio, remain runtime options.
+The application no longer passes a native window handle to the player factory.
 
 ## Legacy cache preemption test synchronization (2026-10-20)
 

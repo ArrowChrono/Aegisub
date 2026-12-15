@@ -1,17 +1,15 @@
 # Smoke / process tests. Included when WITH_SMOKE=ON.
 
-if(WITH_MINIAUDIO)
-    add_executable(miniaudio-playback-smoke EXCLUDE_FROM_ALL
-        tests/smoke/miniaudio_playback_smoke.cpp tests/support/src_config_stubs.cpp)
-    target_compile_features(miniaudio-playback-smoke PRIVATE cxx_std_20)
-    target_compile_definitions(miniaudio-playback-smoke PRIVATE CMAKE_BUILD)
-    target_link_libraries(miniaudio-playback-smoke PRIVATE aegisub_core libaegisub luajit ${wxWidgets_LIBRARIES})
-    aegisub_enable_wx_utf8_guard(miniaudio-playback-smoke)
-    aegisub_add_miniaudio(miniaudio-playback-smoke)
-    if(BUILD_TESTING)
-        add_test(NAME miniaudio_playback_smoke COMMAND miniaudio-playback-smoke)
-        set_tests_properties(miniaudio_playback_smoke PROPERTIES LABELS "smoke;audio;device" RUN_SERIAL TRUE TIMEOUT 20)
-    endif()
+add_executable(miniaudio-playback-smoke EXCLUDE_FROM_ALL
+    tests/smoke/miniaudio_playback_smoke.cpp tests/support/src_config_stubs.cpp)
+target_compile_features(miniaudio-playback-smoke PRIVATE cxx_std_20)
+target_compile_definitions(miniaudio-playback-smoke PRIVATE CMAKE_BUILD)
+target_link_libraries(miniaudio-playback-smoke PRIVATE aegisub_core libaegisub luajit ${wxWidgets_LIBRARIES})
+aegisub_enable_wx_utf8_guard(miniaudio-playback-smoke)
+aegisub_add_miniaudio(miniaudio-playback-smoke)
+if(BUILD_TESTING)
+    add_test(NAME miniaudio_playback_smoke COMMAND miniaudio-playback-smoke)
+    set_tests_properties(miniaudio_playback_smoke PROPERTIES LABELS "smoke;audio;device" RUN_SERIAL TRUE TIMEOUT 20)
 endif()
 
 if(WIN32 AND WITH_XAUDIO2)

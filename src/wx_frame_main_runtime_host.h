@@ -105,22 +105,18 @@ public:
 };
 
 class WxFrameMainAudioPlayerFactoryService final : public AudioPlayerFactoryService {
-	wxWindow *parent = nullptr;
 	ui::WeakLifetime lifetime;
 
 public:
-	WxFrameMainAudioPlayerFactoryService(wxWindow *parent, ui::WeakLifetime lifetime)
-	: parent(parent)
-	, lifetime(std::move(lifetime)) {
+	explicit WxFrameMainAudioPlayerFactoryService(ui::WeakLifetime lifetime)
+	: lifetime(std::move(lifetime)) {
 	}
 
 	std::unique_ptr<AudioPlayer> CreateAudioPlayer(AudioProvider *provider) override {
-		return ui::MainInvoke([parent = parent, lifetime = lifetime, provider] {
+		return ui::MainInvoke([lifetime = lifetime, provider] {
 			if (!lifetime.lock())
 				return std::unique_ptr<AudioPlayer>();
-			AudioPlayerHost host;
-			host.native_parent_handle = parent ? reinterpret_cast<void *>(parent->GetHandle()) : nullptr;
-			return AudioPlayerFactory::GetAudioPlayer(provider, host);
+			return AudioPlayerFactory::GetAudioPlayer(provider);
 		});
 	}
 };
@@ -164,8 +160,8 @@ inline std::shared_ptr<ProjectUiStateSink> MakeFrameMainProjectUiStateSink(
 	return std::make_shared<WxFrameMainProjectUiStateSink>(std::move(restore), std::move(lifetime));
 }
 
-inline std::shared_ptr<AudioPlayerFactoryService> MakeFrameMainAudioPlayerFactoryService(wxWindow *parent, ui::WeakLifetime lifetime) {
-	return std::make_shared<WxFrameMainAudioPlayerFactoryService>(parent, std::move(lifetime));
+inline std::shared_ptr<AudioPlayerFactoryService> MakeFrameMainAudioPlayerFactoryService(ui::WeakLifetime lifetime) {
+	return std::make_shared<WxFrameMainAudioPlayerFactoryService>(std::move(lifetime));
 }
 
 inline std::shared_ptr<Automation4::AutomationBackgroundScriptRunnerFactory> MakeFrameMainAutomationBackgroundScriptRunnerFactory(

@@ -370,15 +370,9 @@
 
 	"Player" : {
 		"Audio" : {
-			"ALSA" : {
-				"Device" : "default"
-			},
 			"DirectSound" : {
 				"Buffer Latency" : 100,
 				"Buffer Length" : 5
-			},
-			"OSS" : {
-				"Device" : "/dev/dsp"
 			},
 			"miniaudio" : {
 				"Device" : ""
