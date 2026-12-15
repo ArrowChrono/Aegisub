@@ -397,7 +397,11 @@ TEST_F(SpectrumRendererTest, ready_spectrum_matches_fractional_zoom_and_all_styl
 	auto const columns = session.TryAcquire(0, 32);
 	ASSERT_TRUE(columns.power[17]);
 	ASSERT_FALSE(columns.power[18]);
-	AudioSpectrumRenderer previous("Ember"), shared("Ember");
+	// Keep styles distinguishable even with the fixture's grayscale palette.
+	OPT_SET("Colour/Schemes/Gray/Inactive/Lightness Offset")->SetDouble(16.0);
+	OPT_SET("Colour/Schemes/Gray/Selection/Lightness Offset")->SetDouble(32.0);
+	OPT_SET("Colour/Schemes/Gray/Primary/Lightness Offset")->SetDouble(48.0);
+	AudioSpectrumRenderer previous("Gray"), shared("Gray");
 	for (auto *renderer : {&previous, &shared}) {
 		renderer->SetInputFormat(AudioSpectrumInputFormat::Float32);
 		renderer->SetMonoMixMode(AudioSpectrumMonoMixMode::PerBinAveragePower);
@@ -801,13 +805,13 @@ TEST_F(SpectrumRendererTest, dbfs_restyles_resident_channel_power_with_q0_and_q1
 		auto const block = session.TryAcquire(0, 2);
 		ASSERT_EQ(AudioAnalysisStatus::Ready, block.status);
 		auto const before = session.Snapshot();
-		AudioSpectrumRenderer renderer("Ember");
+		AudioSpectrumRenderer renderer("Gray");
 		renderer.SetResolution(9, 6);
 		renderer.SetProvider(&source, true);
 		renderer.SetAmplitudeScale(1.f);
 		wxBitmap bitmap(32, 512, 24);
 		renderer.RenderAnalysis(bitmap, block, AudioStyle_Normal);
-		AudioColorScheme const palette(12, "Ember", AudioStyle_Normal);
+		AudioColorScheme const palette(12, "Gray", AudioStyle_Normal);
 		for (float gain : {-24.f, 0.f, 12.f, 36.f}) {
 			renderer.SetDecibelScale(AudioSpectrumDbfs{.range_db = 65, .gain_db = gain});
 			renderer.RenderAnalysis(bitmap, block, AudioStyle_Normal);

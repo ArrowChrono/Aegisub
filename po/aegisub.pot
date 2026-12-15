@@ -8839,19 +8839,15 @@ msgstr ""
 msgid "Character marker error"
 msgstr ""
 
-#: ../src/preferences.cpp:959
+#: ../src/preferences.cpp:957
 msgid "Audio Color Schemes"
 msgstr ""
 
-#: ../src/preferences.cpp:966
-msgid "Ember"
-msgstr ""
-
-#: ../src/preferences.cpp:967
+#: ../src/preferences.cpp:959
 msgid "Spectrum"
 msgstr ""
 
-#: ../src/preferences.cpp:968
+#: ../src/preferences.cpp:960
 msgid "Waveform"
 msgstr ""
 

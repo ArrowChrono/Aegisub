@@ -1433,9 +1433,9 @@ sealed class AegisubSession : IDisposable
                 continue;
 
             var editorHwnd = new nint(editor.Current.NativeWindowHandle);
-            SendKeyToWindow(editorHwnd, VirtualKeyDown);
+            SendKeyToWindow(editorHwnd, spectrum ? VirtualKeyUp : VirtualKeyDown);
             return spectrum
-                ? new ColourSchemeSelection("Icy Blue", "Ember")
+                ? new ColourSchemeSelection("Icy Blue", "Green")
                 : new ColourSchemeSelection("Green", "Icy Blue");
         }
 
@@ -2696,7 +2696,7 @@ sealed class AegisubSession : IDisposable
         using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(automationProfileDirectory, "user", "config.json")));
         var saved = config.RootElement.GetProperty("Colour").GetProperty("Audio Display");
         var selected = saved.GetProperty(spectrum ? "Spectrum" : "Waveform").GetString();
-        if (selected != (spectrum ? "Ember" : "Icy Blue"))
+        if (selected != (spectrum ? "Green" : "Icy Blue"))
             throw new InvalidDataException($"Unexpected stored audio colour scheme {selected}");
         Console.WriteLine($"uia.focus_colour.saved={selected}");
 
@@ -3429,6 +3429,7 @@ sealed class AegisubSession : IDisposable
     private const uint InputKeyboard = 1;
     private const uint MonitorDefaultToNearest = 2;
     private const ushort VirtualKeyHome = 0x24;
+    private const ushort VirtualKeyUp = 0x26;
     private const ushort VirtualKeyDown = 0x28;
 
     [Flags]

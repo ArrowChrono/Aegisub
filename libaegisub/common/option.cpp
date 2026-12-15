@@ -134,6 +134,11 @@ class ConfigVisitor final : public json::ConstVisitor {
 	}
 
 	void Visit(const json::String& string) {
+		// The retired spectrum palette has no HSL entries. Leave the active
+		// default in place when an installer or user profile still selects it.
+		if (!defaults.empty() && name == "Colour/Audio Display/Spectrum" && string == "Ember") {
+			return;
+		}
 		size_t size = string.size();
 		if ((size == 4 && string[0] == '#') ||
 			(size == 7 && string[0] == '#') ||

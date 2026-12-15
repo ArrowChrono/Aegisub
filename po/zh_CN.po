@@ -9177,19 +9177,15 @@ msgstr "字符标记"
 msgid "Character marker error"
 msgstr "字符标记错误"
 
-#: ../src/preferences.cpp:959
+#: ../src/preferences.cpp:957
 msgid "Audio Color Schemes"
 msgstr "音频配色方案"
 
-#: ../src/preferences.cpp:966
-msgid "Ember"
-msgstr "余烬"
-
-#: ../src/preferences.cpp:967
+#: ../src/preferences.cpp:959
 msgid "Spectrum"
 msgstr "频谱"
 
-#: ../src/preferences.cpp:968
+#: ../src/preferences.cpp:960
 msgid "Waveform"
 msgstr "波形"
 

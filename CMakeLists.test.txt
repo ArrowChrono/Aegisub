@@ -570,7 +570,6 @@ if(GTEST_FOUND)
             src/audio_renderer.cpp
             src/audio_renderer_spectrum.cpp
             src/audio_renderer_waveform.cpp
-            tests/tests/audio_colorscheme.cpp
             tests/tests/audio_renderer.cpp
         )
     endif()

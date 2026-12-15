@@ -172,6 +172,21 @@ TEST_F(lagi_option, flush_roundtrip) {
 	}
 }
 
+TEST_F(lagi_option, retired_spectrum_palette_falls_back_without_changing_waveform) {
+	const char path[] = "data/options/old-spectrum.json";
+	const char defaults[] = R"({"Colour":{"Audio Display":{"Spectrum":"Icy Blue","Waveform":"Green"}}})";
+	{
+		std::ofstream out(path);
+		ASSERT_TRUE(out);
+		out << R"({"Colour":{"Audio Display":{"Spectrum":"Ember","Waveform":"Icy Blue"}}})";
+	}
+	agi::Options options(path, defaults, agi::Options::FLUSH_SKIP);
+	options.ConfigUser();
+	EXPECT_EQ("Icy Blue", options.Get("Colour/Audio Display/Spectrum")->GetString());
+	EXPECT_EQ("Icy Blue", options.Get("Colour/Audio Display/Waveform")->GetString());
+	agi::fs::Remove(path);
+}
+
 TEST_F(lagi_option, scalar_colors_preserve_alpha_and_opaque_rgb_on_disk) {
 	const char path[] = "data/options/color-round-trip.json";
 	const char defaults[] = R"({"Color":"#000"})";

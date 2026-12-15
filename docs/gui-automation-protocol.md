@@ -150,8 +150,8 @@ exercise native child-window focus and a running Preferences transaction. They
 move focus Audio Display -> subtitle edit -> Audio Display -> subtitle edit,
 open the real Preferences dialog through UIA, select the deterministic
 scheme through the visible wxPropertyGrid owner-drawn choice, and invoke Apply.
-The saved setting must be Icy Blue for waveform or Ember for spectrum, even
-when the displayed label is translated. Headless mode cannot reproduce native focus events, the modal
+The saved setting must be Icy Blue for waveform or Green for spectrum.
+Headless mode cannot reproduce native focus events, the modal
 dialog, pending option values, or the Apply-time option subscriptions. The
 trace gate requires every focus transition to advance `chrome_revision`, the
 Apply operation to advance `presentation_revision`, and analysis generation,

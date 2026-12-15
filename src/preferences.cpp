@@ -20,7 +20,6 @@
 
 #include "ass_style.h"
 #include "ass_style_storage.h"
-#include "audio_colorscheme.h"
 #include "audio_playback_section.h"
 #include "audio_provider_factory.h"
 #include "audio_renderer_waveform.h"
@@ -957,15 +956,9 @@ void BuildInterfaceColoursPage(OptionPage *p) {
 #endif
 
 	binder->AddCategory(_("Audio Color Schemes"));
-	auto const& schemes = OPT_GET("Audio/Colour Schemes")->GetListString();
-	std::vector<std::pair<std::string, std::string>> spectrum_schemes;
-	spectrum_schemes.reserve(schemes.size() + 1);
-	for (auto const& scheme : schemes) {
-		spectrum_schemes.emplace_back(scheme, scheme);
-	}
-	spectrum_schemes.emplace_back(from_wx(_("Ember")), AudioColorScheme::EmberName);
-	binder->AddChoice(_("Spectrum"), spectrum_schemes, "Colour/Audio Display/Spectrum");
-	binder->AddChoice(_("Waveform"), to_wx(schemes), "Colour/Audio Display/Waveform");
+	wxArrayString schemes = to_wx(OPT_GET("Audio/Colour Schemes")->GetListString());
+	binder->AddChoice(_("Spectrum"), schemes, "Colour/Audio Display/Spectrum");
+	binder->AddChoice(_("Waveform"), schemes, "Colour/Audio Display/Waveform");
 
 	binder->AddCategory(_("Subtitle Grid"));
 	binder->AddColour(_("Standard foreground"), "Colour/Subtitle Grid/Standard");

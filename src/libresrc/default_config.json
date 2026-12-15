@@ -246,18 +246,6 @@
 					"Dark" : "rgb(8, 4, 13)",
 					"Selection" : "rgb(82, 107, 213)"
 				}
-			},
-			"Ember" : {
-				"UI" : {
-					"Light" : "rgb(211, 190, 158)",
-					"Dark" : "rgb(13, 11, 20)",
-					"Selection" : "rgb(131, 94, 56)"
-				},
-				"UI Focused" : {
-					"Light" : "rgb(255, 238, 193)",
-					"Dark" : "rgb(13, 11, 20)",
-					"Selection" : "rgb(151, 111, 68)"
-				}
 			}
 		},
 		"Style Editor" : {
