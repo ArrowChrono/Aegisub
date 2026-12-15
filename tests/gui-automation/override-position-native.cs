@@ -15,9 +15,9 @@ using System.Text.Json.Nodes;
 using System.Windows.Automation;
 using Aegisub.GuiAutomation.Driver;
 
-if (args.Length != 2)
+if (args.Length != 2 && !(args.Length == 3 && args[2] == "stc-color"))
 {
-    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/override-position-native.cs -- EXE ARTIFACTS");
+    Console.Error.WriteLine("Usage: dotnet run --file tests/gui-automation/override-position-native.cs -- EXE ARTIFACTS [stc-color]");
     return 2;
 }
 try { return PrivateDesktop.Run(args, Path.GetFullPath(args[1]), isolation => new Scenario(args, isolation).Run()); }
@@ -55,6 +55,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         @"Comment: 9,0:00:20.10,0:00:20.50,Third,untouched-comment,91,92,93,sentinel,{\b1\1a&H77&}untouched café 😀",
         @"Dialogue: 3,0:00:30.00,0:00:32.78,Third,pick-third,31,32,33,fx-three,{\shad2\alpha&H40&}中🙂{\fs41}uv café"
     ];
+    readonly bool styled = args.Length == 3;
     readonly string artifacts = Path.GetFullPath(args[1]);
     readonly List<object> checks = [];
     Process? app;
@@ -78,6 +79,10 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             if (previousDpi == 0) throw new Win32Exception(Marshal.GetLastPInvokeError(), "Scenario PerMonitorV2 DPI context unavailable");
             Require(Native.AreDpiAwarenessContextsEqual(Native.GetThreadDpiAwarenessContext(), -4), "Scenario thread uses PerMonitorV2 DPI context");
             Prepare(); Start();
+            if (styled)
+            {
+                CheckStyledColor(); NormalExit(); Result(true); return 0;
+            }
             phase = "selection"; SelectLines("pick-");
             baseline = SaveAs("baseline");
             Require(baseline.Where(IsEvent).SequenceEqual(Seed), "Baseline equals all four independent literal events including untouched comment");
@@ -172,6 +177,75 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Require(actual == (start, end), $"Actual native UTF16 range [{actual.Start},{actual.End}] equals [{start},{end}]");
         File.WriteAllText(Path.Combine(artifacts, phase + "-editor.json"), JsonSerializer.Serialize(new { text = ActiveText(), actual.Start, actual.End }, Json));
     }
+    void CheckStyledColor()
+    {
+        phase = "stc-swatch";
+        int sequence = 0;
+        JsonElement ReadDocument()
+        {
+            var path = Path.Combine(artifacts, "launch", $"viewport-{++sequence}.json");
+            isolation.VerifyWindow(main, app!);
+            Native.Post(main, 0x0111, 0x7FFE);
+            Wait(() => File.Exists(path), "Styled editor state published");
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return document.RootElement.GetProperty("document").Clone();
+        }
+        static string Subtitle(JsonElement state) => state.GetProperty("rows")[0].GetProperty("text").GetString()!;
+        (string Text, int Start, int End) ReadEditor()
+        {
+            var state = ReadDocument();
+            return (Subtitle(state), state.GetProperty("editor_selection_start").GetInt32(), state.GetProperty("editor_selection_end").GetInt32());
+        }
+
+        var original = EventText(Seed[1]);
+        Require(ReadEditor().Text == original, "Host loaded the styled color fixture");
+        var edit = Children(main).Single(h => PrivateDesktop.ClassName(h) == "wxWindow" && Native.Caption(h) == "stcwindow");
+        isolation.VerifyWindow(edit, app!);
+        // Drag from the end to locate the middle of the six digits in the actual font and DPI.
+        // A nonempty selection keeps this probe from opening the picker on release.
+        var bounds = Native.Bounds(edit);
+        int left = 0, right = bounds.Right - bounds.Left - 12;
+        int Point(int x) => (6 << 16) | x;
+        var end = Point(right);
+        int swatch = 0;
+        Native.Post(edit, 0x201, 1, end);
+        try
+        {
+            while (left <= right)
+            {
+                int x = (left + right) / 2;
+                Native.Post(edit, 0x200, 1, Point(x));
+                var range = ReadEditor();
+                if (range.Start < 13) left = x + 1;
+                else if (range.Start > 15) right = x - 1;
+                else { swatch = Point(x); break; }
+            }
+        }
+        finally { Native.Post(edit, 0x202, 0, end); }
+        Require(swatch != 0, "Located the primary color digits in the styled editor");
+
+        const string changed = @"{\bord3\c&H563412&}é界XY😀 tail";
+        foreach (var accept in new[] { false, true })
+        {
+            phase = accept ? "stc-reopen-accept" : "stc-preview-cancel";
+            Native.Post(edit, 0x201, 1, end);
+            Native.Post(edit, 0x202, 0, end);
+            Native.Post(edit, 0x201, 1, swatch);
+            Native.Post(edit, 0x202, 0, swatch);
+            dialog = Window("Select Color");
+            var ass = ColorInput("ASS:");
+            Require(Text(ass) == "&H010203&", "Swatch opens the picker on the original color");
+            Native.ReplaceText(ColorInput("HTML:"), "#123456");
+            Wait(() => Text(ass) == "&H563412&", "Picker shows the replacement color");
+            Require(Subtitle(ReadDocument()) == changed, "Live preview updates the subtitle before the picker closes");
+            CloseDialog(accept ? "OK" : "Cancel");
+            var actual = ReadEditor();
+            Require(actual == (accept ? changed : original, 9, 18), $"Whole color argument selected after closing the picker, observed {actual}");
+        }
+        History("Undo set color");
+        Require(ReadEditor() == (original, 9, 18), "Undo restores the original swatch and its full selection");
+    }
+
     void OpenColor()
     {
         Click(Control(main, "Primary Color")); dialog = Window("Select Color");
@@ -347,8 +421,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 Thread.Sleep(50);
             }
             Require(Native.Highlighted(edit, item.Position), "Actual popup highlights the exact observed history item");
+            // Enter activates the command and destroys the popup on keydown.
             Native.Post(popup, 0x100, 0x0D, 1);
-            Native.Post(popup, 0x101, 0x0D, unchecked((int)0xC0000001));
             Wait(() => !Windows().Any(IsPopup), "Actual history popup command completed");
         }
         finally
@@ -447,9 +521,16 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
     void Prepare()
     {
         profile = Path.Combine(artifacts, "profile"); Directory.CreateDirectory(Path.Combine(profile, "user"));
-        File.WriteAllText(Path.Combine(profile, "user", "config.json"), """
+        var config = JsonNode.Parse("""
             {"Subtitle":{"Use STC":false},"App":{"First Start":false,"Language":"en_US","Auto":{"Backup":false,"Check For Updates":false,"Load Linked Files":1,"Save":false,"Save on Every Change":false}}}
-            """);
+            """)!;
+        if (styled)
+        {
+            config["Subtitle"] = JsonNode.Parse("""{"Use STC":true,"Highlight":{"Color Swatches":true,"Color Swatches Click to Edit":true}}""");
+            config["Tool"] = JsonNode.Parse("""{"Spell Checker":{"Language":""}}""");
+            AutomationTestProfile.WriteMenusWithoutClipboardValidation(profile, artifacts);
+        }
+        File.WriteAllText(Path.Combine(profile, "user", "config.json"), config.ToJsonString());
         fixture = Path.Combine(artifacts, "fixture.ass");
         var header = """
             [Script Info]
@@ -468,7 +549,8 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
             [Events]
             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             """;
-        File.WriteAllText(fixture, header + "\n" + string.Join('\n', Seed) + "\n", new UTF8Encoding(true));
+        var events = styled ? Seed[1] : string.Join('\n', Seed);
+        File.WriteAllText(fixture, header + "\n" + events + "\n", new UTF8Encoding(true));
     }
     void Start()
     {
@@ -477,7 +559,17 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         foreach (var argument in new[] { "--gui-test", "host", "--profile-dir", profile, "--artifacts", host, "--open", fixture }) start.ArgumentList.Add(argument);
         app = isolation.Start(start, "override-position");
         AutomationProtocol.WaitForReadyArtifact(Path.Combine(host, "ready.json"), app, TimeSpan.FromSeconds(20));
-        main = isolation.MainWindow(app, 10);
+        if (!styled)
+        {
+            main = isolation.MainWindow(app, 10);
+            return;
+        }
+        // WM_GETTEXT can time out during startup. Identify the STC fixture by
+        // cached captions and use posted document queries for the editor state.
+        Wait(() => {
+            main = Windows().SingleOrDefault(h => TopCaption(h).StartsWith("fixture.ass - Aegisub", StringComparison.Ordinal));
+            return main != 0;
+        }, "Styled fixture window appeared");
     }
 }
 
