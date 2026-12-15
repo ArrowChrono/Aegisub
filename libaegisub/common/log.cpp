@@ -125,8 +125,17 @@ void LogSink::Log(SinkMessage const& sm) {
 
 void LogSink::Subscribe(std::unique_ptr<Emitter> em) {
 	LOG_D("agi/log/emitter/subscribe") << "Subscribe: " << this;
-	auto tmp = em.release();
-	queue->Sync([=] { emitters.emplace_back(tmp); });
+	queue->Sync([&] { emitters.emplace_back(std::move(em)); });
+}
+
+std::vector<SinkMessage> LogSink::SubscribeWithSnapshot(std::unique_ptr<Emitter> em) {
+	LOG_D("agi/log/emitter/subscribe") << "Subscribe: " << this;
+	std::vector<SinkMessage> history;
+	queue->Sync([&] {
+		history = Snapshot();
+		emitters.emplace_back(std::move(em));
+	});
+	return history;
 }
 
 void LogSink::Unsubscribe(Emitter *em) {
@@ -138,13 +147,17 @@ void LogSink::Unsubscribe(Emitter *em) {
 	LOG_D("agi/log/emitter/unsubscribe") << "Un-Subscribe: " << this;
 }
 
-decltype(LogSink::messages) LogSink::GetMessages() const {
-	decltype(messages) ret;
-	queue->Sync([&] {
-		ret.reserve(messages.size());
-		ret.insert(ret.end(), messages.begin() + next_idx, messages.end());
-		ret.insert(ret.end(), messages.begin(), messages.begin() + next_idx);
-	});
+std::vector<SinkMessage> LogSink::Snapshot() const {
+	std::vector<SinkMessage> ret;
+	ret.reserve(messages.size());
+	ret.insert(ret.end(), messages.begin() + next_idx, messages.end());
+	ret.insert(ret.end(), messages.begin(), messages.begin() + next_idx);
+	return ret;
+}
+
+std::vector<SinkMessage> LogSink::GetMessages() const {
+	std::vector<SinkMessage> ret;
+	queue->Sync([&] { ret = Snapshot(); });
 	return ret;
 }
 

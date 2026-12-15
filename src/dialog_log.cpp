@@ -136,7 +136,7 @@ LogEntry make_entry(agi::log::SinkMessage const& sm) {
 	return { sm.severity, sm.time, formatted, formatted.Lower() };
 }
 
-LogEntry make_entry(ParsedLogRecord const& record) {
+agi::log::SinkMessage as_sink_message(ParsedLogRecord const& record) {
 	agi::log::SinkMessage sm;
 	sm.time = record.time;
 	sm.severity = record.severity;
@@ -147,7 +147,7 @@ LogEntry make_entry(ParsedLogRecord const& record) {
 	sm.func = record.func.c_str();
 	sm.line = record.line;
 	sm.message = record.message;
-	return make_entry(sm);
+	return sm;
 }
 
 std::string make_message_key(agi::log::SinkMessage const& sm) {
@@ -166,24 +166,6 @@ std::string make_message_key(agi::log::SinkMessage const& sm) {
 		+ std::to_string(sm.line)
 		+ "|"
 		+ sm.message;
-}
-
-std::string make_message_key(ParsedLogRecord const& record) {
-	return std::to_string(record.time)
-		+ "|"
-		+ std::to_string(static_cast<int>(record.severity))
-		+ "|"
-		+ record.section
-		+ "|"
-#ifdef LOG_WITH_FILE
-		+ record.file
-		+ "|"
-#endif
-		+ record.func
-		+ "|"
-		+ std::to_string(record.line)
-		+ "|"
-		+ record.message;
 }
 
 bool parse_log_object(json::Object const& obj, ParsedLogRecord& record) {
@@ -429,7 +411,6 @@ class LogWindow : public wxDialog {
 
 	void AddMessage(agi::log::SinkMessage const& sm);
 	bool AddMessageIfNew(agi::log::SinkMessage const& sm);
-	bool AddMessageIfNew(ParsedLogRecord const& record);
 	void AppendVisibleEntry(LogEntry const& entry);
 	SearchMode GetSearchMode() const;
 	wxString GetSearchText() const;
@@ -445,7 +426,6 @@ class LogWindow : public wxDialog {
 
 public:
 	LogWindow(agi::Context *c);
-	~LogWindow();
 	agi::ui::WeakLifetime GetAsyncUiLifetime() const { return ui_activation.GetLifetime(); }
 };
 
@@ -511,20 +491,22 @@ LogWindow::LogWindow(agi::Context *c)
 			AdvanceMatch(1);
 	});
 
-	for (auto const& sm : load_log_file_history())
-		AddMessageIfNew(sm);
-	for (auto const& sm : agi::log::log->GetMessages())
+	for (auto const& record : load_log_file_history())
+		AddMessageIfNew(as_sink_message(record));
+
+	auto emitter = std::make_unique<EmitLog>([this](agi::log::SinkMessage const& sm) {
+		AddMessage(sm);
+	}, GetAsyncUiLifetime());
+	ui_activation.OnDeactivate([this] {
+		if (emit_log)
+			agi::log::log->Unsubscribe(emit_log);
+	});
+	auto* subscribed = emitter.get();
+	auto history = agi::log::log->SubscribeWithSnapshot(std::move(emitter));
+	emit_log = subscribed;
+	for (auto const& sm : history)
 		AddMessageIfNew(sm);
 	RefreshView();
-
-	agi::log::log->Subscribe(std::unique_ptr<agi::log::Emitter>(emit_log = new EmitLog([this](agi::log::SinkMessage const& sm) {
-		AddMessage(sm);
-	}, GetAsyncUiLifetime())));
-}
-
-LogWindow::~LogWindow() {
-	ui_activation.Deactivate();
-	agi::log::log->Unsubscribe(emit_log);
 }
 
 bool LogWindow::AddMessageIfNew(agi::log::SinkMessage const& sm) {
@@ -533,15 +515,6 @@ bool LogWindow::AddMessageIfNew(agi::log::SinkMessage const& sm) {
 		return false;
 
 	log_entries.push_back(make_entry(sm));
-	return true;
-}
-
-bool LogWindow::AddMessageIfNew(ParsedLogRecord const& record) {
-	auto [_, inserted] = seen_message_keys.insert(make_message_key(record));
-	if (!inserted)
-		return false;
-
-	log_entries.push_back(make_entry(record));
 	return true;
 }
 

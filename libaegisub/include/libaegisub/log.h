@@ -82,9 +82,10 @@ class LogSink {
 	std::vector<SinkMessage> messages;
 	size_t next_idx = 0;
 	std::unique_ptr<dispatch::Queue> queue;
-
-	/// List of pointers to emitters
 	std::vector<std::unique_ptr<Emitter>> emitters;
+
+	/// Called only on the sink queue.
+	[[nodiscard]] std::vector<SinkMessage> Snapshot() const;
 
 public:
 	LogSink();
@@ -97,12 +98,14 @@ public:
 	/// @param em Emitter to add
 	void Subscribe(std::unique_ptr<Emitter> em);
 
+	/// Return the retained messages preceding the first live delivery, in queue order.
+	std::vector<SinkMessage> SubscribeWithSnapshot(std::unique_ptr<Emitter> em);
+
 	/// @brief Unsubscribe and delete an emitter
 	/// @param em Emitter to delete
 	void Unsubscribe(Emitter *em);
 
-	/// @brief @get the complete (current) log.
-	/// @return Const pointer to internal sink.
+	/// Return retained messages in queue order.
 	std::vector<SinkMessage> GetMessages() const;
 };
 
