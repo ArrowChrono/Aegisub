@@ -308,12 +308,7 @@ std::unique_ptr<AudioProvider> OpenAudioProviderWithPreferred(fs::path const& fi
 	}
 
 	source_needs_cache = provider->NeedsCache();
-
-	// Give it a converter if needed
-	if (provider->GetBytesPerSample() != 2 || provider->GetSampleRate() < 32000 || provider->GetChannels() != 1)
-		provider = CreateConvertAudioProvider(std::move(provider));
-
-	return provider;
+	return CreateConvertAudioProvider(std::move(provider));
 }
 
 std::unique_ptr<agi::AudioProvider> GetAudioProviderWithPreferred(fs::path const& filename,

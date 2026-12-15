@@ -19,8 +19,6 @@
 #include <libaegisub/log.h>
 #include <libaegisub/make_unique.h>
 
-#include <limits>
-
 using namespace agi;
 
 /// Anything -> mono 16 bit signed machine-endian audio converter
@@ -77,24 +75,25 @@ public:
 
 namespace agi {
 std::unique_ptr<AudioProvider> CreateConvertAudioProvider(std::unique_ptr<AudioProvider> provider) {
-	// Ensure 16-bit audio with proper endianness
+	// Preserve the source format unless playback requires sample doubling.
+	constexpr int min_sample_rate = 32000;
+	if (provider->GetSampleRate() >= min_sample_rate) {
+		return provider;
+	}
+
 	if (provider->AreSamplesFloat())
 		LOG_D("audio_provider") << "Converting float to S16";
 	else if (provider->GetBytesPerSample() != 2)
 		LOG_D("audio_provider") << "Converting " << provider->GetBytesPerSample() << " bytes per sample to S16";
 
-	// We currently only support mono audio
 	if (provider->GetChannels() != 1)
 		LOG_D("audio_provider") << "Downmixing to mono from " << provider->GetChannels() << " channels";
 
-	// Some players don't like low sample rate audio
-	if (provider->GetSampleRate() < 32000) {
-		provider = agi::make_unique<ConvertAudioProvider>(std::move(provider));
-		while (provider->GetSampleRate() < 32000) {
-			LOG_D("audio_provider") << "Doubling sample rate";
-			provider = agi::make_unique<SampleDoublingAudioProvider>(std::move(provider));
-		}
-	}
+	provider = agi::make_unique<ConvertAudioProvider>(std::move(provider));
+	do {
+		LOG_D("audio_provider") << "Doubling sample rate";
+		provider = agi::make_unique<SampleDoublingAudioProvider>(std::move(provider));
+	} while (provider->GetSampleRate() < min_sample_rate);
 
 	return provider;
 }
