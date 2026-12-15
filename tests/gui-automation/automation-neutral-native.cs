@@ -151,7 +151,6 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
                 checks,
                 limitations = new[] {
                     "Workspace active-session and replacement guards require the separate neutral runtime E2E; this driver does not equate modal disabling with those guards.",
-                    "Export settings are checked through same-document dialog reconstruction and re-export; ASS reopen persistence is not claimed.",
                     "Dropdown and color controls retain their nontrivial defaults; native color-picker interaction is not exercised."
                 }
             });
@@ -365,6 +364,7 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Click(dialog, "Export...");
         var picker = FileDialog("Export subtitles file"); FillFileDialog(picker, path);
         Wait(() => File.Exists(path) && !Windows().Contains(dialog) && Native.IsWindowEnabled(main), "Lua export completes and writes output");
+        Require(!File.ReadLines(path).Any(line => line == "[Aegisub Project Garbage]" || line.StartsWith("Automation Settings ", StringComparison.Ordinal)), "ASS export omits project metadata");
         AssertEvents(path, exported, "Export transforms exactly the three dialogue events and preserves the comment");
     }
     void CheckSecondProject()
@@ -408,7 +408,13 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         SetChecked(dialog, "Apply native export", true);
         Capture(dialog, "export-accepted-controls");
         ExportTo(dialog, "export-first.ass");
-        AssertEvents(SaveAs("after-export.ass"), baseline, "Export operates on a copy and preserves the live document");
+        Require(!Text(main).StartsWith('*'), "Accepting settings leaves the live document clean");
+        var saved = SaveAs("after-export.ass");
+        AssertEvents(saved, baseline, "Export operates on a copy and preserves the live document");
+        var records = File.ReadAllLines(saved);
+        Require(records.Contains("Export Filters: Native Neutral Export|Unavailable|Native Finalize")
+            && records.Contains("Automation Settings Native Neutral Export: prefix:EXPORT#3A#7C#2C#23 caf#C3#A9#20|increment:3|enabled:1"),
+            "Ordinary save keeps the unavailable name in order and encodes the accepted settings once");
         var after = UndoItem();
         Require(after.Label == undo.Label && after.Enabled == undo.Enabled, "Export does not create subtitle undo history");
         CheckSecondProject();
@@ -422,6 +428,13 @@ sealed class Scenario(string[] args, PrivateDesktop isolation)
         Capture(dialog, "export-restored-controls");
         ExportTo(dialog, "export-second.ass");
         AssertEvents(SaveAs("final.ass"), baseline, "Repeated export preserves the complete live subtitle document");
+
+        // Unload the owner before reopening so neither the Lua state nor its dialog can supply the values.
+        OpenProject(Path.Combine(documents, "second.ass"));
+        Require(!Menu("Automation").Any(item => item.Label == "Native Neutral Validate"), "Opening a script-free project removes the previous registration");
+        OpenProject(saved);
+        Require(Menu("Automation").Count(item => item.Label == "Native Neutral Validate") == 1, "Reopening publishes one fresh script");
+        ExportTo(OpenExport("after-export.ass"), "export-reopened.ass");
     }
     void Capture(nint window, string label)
     {

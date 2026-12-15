@@ -76,11 +76,30 @@ add/remove/reload, feature publication, and reference save/reopen behavior.
 Dropdown and color controls retain nontrivial initial values here; their Lua
 readback is checked, but the native color picker is not manipulated.
 
-Export serialization is verified within the same live document by destroying
-and reconstructing the real Export dialog. This scenario does not claim
-settings persist through an ASS save/reopen: the current ASS writer does not
-serialize `ProjectProperties::automation_settings`. The final saved ASS and
-the restored control observations make that boundary visible.
+Ordinary Save As persists the selected names and Lua configuration. The driver
+opens a script-free document to unload the owner, then reopens the saved
+project and exports again. All three exports must omit project metadata.
+
+### Legacy name compatibility
+
+`Export Filters: Same (1)|Unavailable` selects the installed display name
+and retains the missing token. `Automation Settings Same (1): value:stored`
+addresses the same current name. Neither record identifies the original
+script. The following cases use filters that prepend their tag and value.
+
+| Registration order and input | Observed result |
+| --- | --- |
+| Two `Same` filters A then B, or B then A | `Same (1)` receives `stored` in B or A respectively, even across separate scripts. |
+| A named `Same`, L named `Same (1)`, B named `Same` | Selecting `Same (1)` then `Same (2)` produces `B[default]L[stored]`. |
+| Lua `Fix Styles` alongside the built-in | `Fix Styles (1)` runs Lua in English. In Simplified Chinese the built-in has a different name and this selection is missing. |
+| `One` and `Two` joined by a literal pipe in a single Lua name | The selection splits into two tokens. The encoded settings key `One#7CTwo` survives, but the callback does not run. |
+| Unknown token, ` Leading`, then `Empty` with an empty payload | The leading space after the separator belongs to the name. The empty payload uses defaults. A successful selected export records those defaults. |
+
+Keep the legacy representation for older readers. Even a collision warning
+cannot recover the original owner after a script disappears. Fixed built-in
+IDs would need a rule for translated names shared with Lua. Script-declared
+IDs would need a Lua contract and a downgrade policy. Do not infer either
+from paths or translations, or migrate settings on open or cancellation.
 
 The small native declarations follow the existing driver's `DllImport`
 convention without adding an AOT requirement. HWND/HMENU values are borrowed
