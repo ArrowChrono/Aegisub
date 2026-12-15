@@ -419,7 +419,7 @@ struct subtitle_save final : public Command {
 
 	void operator()(agi::Context *c) override {
 		auto core = c->GetCore();
-		save_subtitles(c, core.subsController->CanSave() ? core.subsController->Filename() : "");
+		save_subtitles(c, core.subsController->CanSaveInPlace() ? core.subsController->Filename() : "");
 	}
 
 	bool Validate(const agi::Context *c) override {

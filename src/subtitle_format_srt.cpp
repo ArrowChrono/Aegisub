@@ -456,27 +456,14 @@ void SRTSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filen
 	file.Close();
 }
 
-bool SRTSubtitleFormat::CanSave(const AssFile *file) const {
-	if (!file->Attachments.empty())
-		return false;
-
-	auto def = boost::flyweight<std::string>("Default");
-	for (auto const& line : file->Events) {
-		if (line.Comment || line.Style != def)
-			return false;
-
-		auto blocks = line.ParseTags();
-		for (auto ovr : blocks | agi::of_type<AssDialogueBlockOverride>()) {
-			// Verify that all overrides used are supported
-			for (auto const& tag : ovr->Tags) {
-				if (tag.Name.size() != 2)
-					return false;
-				if (!strchr("bisu", tag.Name[1]))
-					return false;
-			}
+bool SRTSubtitleFormat::CanSaveText(AssDialogue const& line) const {
+	auto blocks = line.ParseTags();
+	for (auto ovr : blocks | agi::of_type<AssDialogueBlockOverride>()) {
+		for (auto const& tag : ovr->Tags) {
+			if (tag.Name.size() != 2 || !strchr("bisu", tag.Name[1]))
+				return false;
 		}
 	}
-
 	return true;
 }
 

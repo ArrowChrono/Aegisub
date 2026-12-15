@@ -38,6 +38,7 @@
 #include <string>
 #include <vector>
 
+class AssDialogue;
 class AssFile;
 namespace agi { namespace vfr { class Framerate; } }
 namespace agi { class SingleChoiceInteractionSink; }
@@ -45,6 +46,8 @@ namespace agi { class BackgroundRunnerFactory; }
 
 class SubtitleFormat {
 	std::string name;
+
+	[[nodiscard]] virtual bool CanSaveText(AssDialogue const& line) const;
 
 	/// Get this format's wildcards for a load dialog
 	virtual std::vector<std::string> GetReadWildcards() const { return {}; }
@@ -95,11 +98,12 @@ public:
 	/// format's wildcard list
 	virtual bool CanWriteFile(agi::fs::path const& filename) const;
 
-	/// @brief Check if the given subtitles can be losslessly written by this format
-	///
-	/// Default implementation rejects files with attachments, comments, non-default
-	/// styles, and any overrides
-	virtual bool CanSave(const AssFile *file) const;
+	/// Whether this format can ever replace an opened subtitle file.
+	[[nodiscard]] virtual bool SupportsInPlaceSave() const { return true; }
+
+	/// Whether ordinary and automatic saves may overwrite the bound file.
+	/// Timing quantization and merging adjacent cues do not disqualify a file.
+	[[nodiscard]] virtual bool CanSaveInPlace(const AssFile *file) const;
 
 	/// Whether WriteFile can run on a worker without requesting UI interaction.
 	/// Host-provided formats must opt in explicitly.

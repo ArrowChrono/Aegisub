@@ -64,6 +64,16 @@ namespace {
 	constexpr uint64_t kFileWatchFnvOffset = 1469598103934665603ULL;
 	constexpr uint64_t kFileWatchFnvPrime = 1099511628211ULL;
 
+	const SubtitleFormat *in_place_writer(agi::fs::path const& path) {
+		try {
+			auto writer = SubtitleFormat::GetWriter(path);
+			return writer->SupportsInPlaceSave() ? writer : nullptr;
+		}
+		catch (UnknownSubtitleFormatError const&) {
+			return nullptr;
+		}
+	}
+
 	void autosave_timer_changed(SubsControllerTimer *timer) {
 		if (!timer)
 			return;
@@ -343,8 +353,8 @@ ProjectProperties SubsController::Load(agi::fs::path const& filename, std::strin
 	auto props = temp.Properties;
 	InstallDocument(temp, filename);
 
-	// Save backup of file
-	if (CanSave() && OPT_GET("App/Auto/Backup")->GetBool()) {
+	// A byte copy is safe even when rewriting the parsed events would lose data.
+	if (OPT_GET("App/Auto/Backup")->GetBool() && in_place_writer(filename)) {
 		auto path = subtitle_recovery::Directory(core.path->Decode(OPT_GET("Path/Auto/Backup")->GetString()), filename);
 		agi::fs::CreateDirectory(path);
 		agi::fs::Copy(filename, path / subtitle_recovery::OriginalName(filename));
@@ -969,14 +979,9 @@ void SubsController::ReloadFileFromDisk(bool load_linked_files) {
 	context->ShowStatus(from_wx(_("Subtitles reloaded from disk.")));
 }
 
-bool SubsController::CanSave() const {
-	try {
-		auto core = context->GetCore();
-		return SubtitleFormat::GetWriter(filename)->CanSave(core.ass.get());
-	}
-	catch (...) {
-		return false;
-	}
+bool SubsController::CanSaveInPlace() const {
+	auto const *writer = in_place_writer(filename);
+	return writer && writer->CanSaveInPlace(context->GetCore().ass.get());
 }
 
 void SubsController::SetFileName(agi::fs::path const& path) {
@@ -1033,15 +1038,9 @@ void SubsController::SaveOnChange(uint64_t save_generation) {
 	if (history.UndoDepth() <= 1 || !OPT_GET("App/Auto/Save on Every Change")->GetBool() || filename.empty())
 		return;
 
-	const SubtitleFormat *writer = nullptr;
-	try {
-		writer = SubtitleFormat::GetWriter(filename);
-		if (!writer->CanSave(core.ass.get()))
-			return;
-	}
-	catch (...) {
+	auto const *writer = in_place_writer(filename);
+	if (!writer || !writer->CanSaveInPlace(core.ass.get()))
 		return;
-	}
 
 	// Formats which may request a frame-rate or other UI choice retain the
 	// proven synchronous path. Background-capable formats never call back to

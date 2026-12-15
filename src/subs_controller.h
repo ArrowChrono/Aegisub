@@ -264,7 +264,7 @@ public:
 	int TryToClose(bool allow_cancel = true);
 
 	/// Can the file be saved in its current format?
-	bool CanSave() const;
+	[[nodiscard]] bool CanSaveInPlace() const;
 
 	/// The file is about to be saved
 	/// This signal is intended for adding metadata which is awkward or

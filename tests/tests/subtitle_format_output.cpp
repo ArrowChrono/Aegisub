@@ -365,15 +365,60 @@ TEST_F(SubtitleOutput, AssExportOmitsOnlyStructuredReferences) {
 	EXPECT_EQ(1u, line.ExtradataIds.get().size());
 }
 
+TEST_F(SubtitleOutput, InPlaceSaveProtectsEventFields) {
+	auto& line = Add(0, 1000, "caption");
+	for (auto name : {"out.srt", "out.sub", "out.ttxt", "out.stl", "out.encore.txt", "out.transtation.txt", "out.ssa"}) {
+		SCOPED_TRACE(name);
+		auto writer = SubtitleFormat::GetWriter(name);
+		bool ssa = std::string_view(name) == "out.ssa";
+		EXPECT_TRUE(writer->CanSaveInPlace(&file));
+		line.Actor = "Actor";
+		EXPECT_EQ(ssa, writer->CanSaveInPlace(&file));
+		line.Actor = "";
+		line.Effect = "effect";
+		EXPECT_EQ(ssa, writer->CanSaveInPlace(&file));
+		line.Effect = "";
+		line.Margin[2] = 10;
+		EXPECT_EQ(ssa, writer->CanSaveInPlace(&file));
+		line.Margin[2] = 0;
+		line.Text = "";
+		EXPECT_EQ(ssa, writer->CanSaveInPlace(&file));
+		line.Text = "caption";
+		line.Layer = 1;
+		EXPECT_FALSE(writer->CanSaveInPlace(&file));
+		line.Layer = 0;
+		line.ExtradataIds = std::vector<uint32_t>{file.AddExtradata("lua", "value")};
+		EXPECT_FALSE(writer->CanSaveInPlace(&file));
+		EXPECT_TRUE(SubtitleFormat::GetWriter("out.ass")->CanSaveInPlace(&file));
+		line.ExtradataIds = std::vector<uint32_t>{};
+	}
+}
+
+TEST_F(SubtitleOutput, TimingAndWriterCapabilitiesAreIndependent) {
+	Add(0, 1001, "same");
+	Add(1000, 2000, "same");
+	Add(2000, 3003, "same");
+	for (auto name : {"out.ass", "out.ssa", "out.srt", "out.sub", "out.ttxt", "out.stl", "out.encore.txt", "out.transtation.txt"}) {
+		SCOPED_TRACE(name);
+		auto writer = SubtitleFormat::GetWriter(name);
+		EXPECT_TRUE(writer->CanSaveInPlace(&file));
+		auto ext = std::filesystem::path(name).extension();
+		EXPECT_EQ(ext == ".ass" || ext == ".ssa" || ext == ".srt", writer->SupportsBackgroundWriting());
+	}
+	EXPECT_FALSE(SubtitleFormat::GetWriter("out.txt")->CanSaveInPlace(&file));
+	for (auto name : {"in.mkv", "in.mka", "in.mks"})
+		EXPECT_THROW(SubtitleFormat::GetWriter(name), UnknownSubtitleFormatError);
+}
+
 TEST_F(SubtitleOutput, CommentRequiresExplicitLossyExport) {
 	auto& line = Add(0, 1000, "hidden");
 	Add(1000, 2000, "visible");
 	for (auto name : {"out.srt", "out.sub", "out.ttxt", "out.stl"}) {
 		auto writer = SubtitleFormat::GetWriter(name);
 		line.Comment = false;
-		EXPECT_TRUE(writer->CanSave(&file));
+		EXPECT_TRUE(writer->CanSaveInPlace(&file));
 		line.Comment = true;
-		EXPECT_FALSE(writer->CanSave(&file));
+		EXPECT_FALSE(writer->CanSaveInPlace(&file));
 	}
 	auto text = Srt();
 	EXPECT_EQ(std::string::npos, text.find("hidden"));

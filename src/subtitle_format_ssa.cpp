@@ -43,6 +43,15 @@ std::string strip_newlines(std::string str) {
 }
 }
 
+bool SsaSubtitleFormat::CanSaveInPlace(const AssFile *file) const {
+	// SSA stores Marked instead of Layer and has no extradata section.
+	for (auto const& line : file->Events) {
+		if (line.Layer != 0 || !line.ExtradataIds.get().empty())
+			return false;
+	}
+	return true;
+}
+
 void SsaSubtitleFormat::WriteFile(const AssFile *src, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& encoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink) const {
 	(void)choice_sink;
 	TextFileWriter file(filename, ResolveWriteEncoding(encoding));

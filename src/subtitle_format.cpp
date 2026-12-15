@@ -89,13 +89,20 @@ void SubtitleFormat::WriteFileWithCleanExtradata(AssFile const& src, agi::fs::pa
 	WriteFile(copy ? copy.get() : &src, filename, fps, encoding, std::move(choice_sink));
 }
 
-bool SubtitleFormat::CanSave(const AssFile *subs) const {
-	if (!subs->Attachments.empty())
+bool SubtitleFormat::CanSaveText(AssDialogue const& line) const {
+	return line.GetStrippedText() == line.Text;
+}
+
+bool SubtitleFormat::CanSaveInPlace(const AssFile *subs) const {
+	if (!SupportsInPlaceSave() || !subs->Attachments.empty())
 		return false;
 
 	auto def = boost::flyweight<std::string>("Default");
 	for (auto const& line : subs->Events) {
-		if (line.Comment || line.Style != def || line.GetStrippedText() != line.Text)
+		if (line.Comment || line.Style != def || line.Text.get().empty() || line.Layer != 0
+			|| !line.Actor.get().empty() || !line.Effect.get().empty()
+			|| std::ranges::any_of(line.Margin, [](int margin) { return margin != 0; })
+			|| !line.ExtradataIds.get().empty() || !CanSaveText(line))
 			return false;
 	}
 

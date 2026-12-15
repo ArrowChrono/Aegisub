@@ -24,7 +24,7 @@ public:
 	std::vector<std::string> GetWriteWildcards() const override { return {"ass"}; }
 
 	// Naturally the ASS subtitle format can save all ASS files
-	bool CanSave(const AssFile*) const override { return true; }
+	[[nodiscard]] bool CanSaveInPlace(const AssFile*) const override { return true; }
 	bool SupportsBackgroundWriting() const override { return true; }
 
 	void ReadFile(AssFile *target, agi::fs::path const& filename, agi::vfr::Framerate const& fps, std::string const& forceEncoding, std::shared_ptr<agi::SingleChoiceInteractionSink> choice_sink, std::shared_ptr<agi::BackgroundRunnerFactory> background_runner_factory) const override;
