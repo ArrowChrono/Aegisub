@@ -18,6 +18,15 @@ class AudioProvider;
 
 struct AudioWaveformSummaryBlock;
 
+[[nodiscard]] constexpr int SpectrumThreadLimit(int64_t setting, unsigned processors) {
+	if (setting == 0) {
+		if (processors >= 8) return 3;
+		if (processors >= 4) return 2;
+		return 1;
+	}
+	return setting == 2 || setting == 3 ? static_cast<int>(setting) : 1;
+}
+
 struct AudioAnalysisRequest {
 	int first = 0;
 	int count = 0;
@@ -30,6 +39,7 @@ struct AudioAnalysisRequest {
 	int zoom_factor = 0;
 	int direction = 1;
 	bool prefetch = false;
+	int spectrum_threads = 1; ///< Includes the analysis worker.
 	/// Upper bound for a full column, before clipping to the end of the source.
 	[[nodiscard]] double SpectrumWindowsPerColumn(int sample_rate) const;
 	bool operator==(AudioAnalysisRequest const&) const = default;
@@ -39,6 +49,7 @@ struct AudioAnalysisMetrics {
 	uint64_t transforms = 0, reads = 0, frames_read = 0, hits = 0, evictions = 0, failures = 0, cancellations = 0;
 	uint64_t prefetched = 0, consumed_prefetch = 0, unused_prefetch = 0, waiting = 0, coalesced = 0;
 	uint64_t prefetch_transforms = 0, prefetch_requests = 0, queued_us = 0, dispatches = 0;
+	uint64_t helper_groups = 0, parallel_transforms = 0;
 	bool prefetch_enabled = false;
 	size_t entries = 0, resident_bytes = 0, index_bytes = 0, borrowed_bytes = 0, inflight_bytes = 0, scratch_bytes = 0;
 	size_t budget = 64u << 20, effective_budget = 64u << 20, peak_bytes = 0;

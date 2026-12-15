@@ -60,6 +60,7 @@
 #include <deque>
 #include <limits>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 #include <chrono>
@@ -852,11 +853,36 @@ void AudioDisplay::SetAmplitudeScale(float scale)
 	Refresh();
 }
 
+namespace {
+unsigned AvailableProcessors() {
+#ifdef _WIN32
+	DWORD_PTR process = 0, system = 0;
+	if (GetProcessAffinityMask(GetCurrentProcess(), &process, &system))
+		return std::popcount(process);
+	return 0;
+#else
+	return std::thread::hardware_concurrency();
+#endif
+}
+
+int SpectrumThreads() {
+	auto const setting = OPT_GET("Audio/Renderer/Spectrum/Threads")->GetInt();
+	return SpectrumThreadLimit(setting, setting == 0 ? AvailableProcessors() : 0);
+}
+}
+
+void AudioDisplay::UpdateSpectrumThreads() {
+	if (!request.spectrum) return;
+	request.spectrum_threads = SpectrumThreads();
+	RequestAnalysis();
+}
+
 void AudioDisplay::ReloadRenderingSettings()
 {
 	std::string colour_scheme_name;
 
 	request.spectrum = OPT_GET("Audio/Spectrum")->GetBool();
+	request.spectrum_threads = request.spectrum ? SpectrumThreads() : 1;
 	if (request.spectrum)
 	{
 		colour_scheme_name = OPT_GET("Colour/Audio Display/Spectrum")->GetString();
@@ -2058,6 +2084,8 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 	audio_renderer->SetAnalysisSession(analysis);
 	if (!audio_renderer_provider)
 		ReloadRenderingSettings();
+	else if (provider && request.spectrum)
+		request.spectrum_threads = SpectrumThreads();
 
 	audio_renderer->SetAudioProvider(provider);
 	if (analysis) {
@@ -2085,6 +2113,7 @@ void AudioDisplay::OnAudioOpen(agi::AudioProvider *provider)
 				OPT_SUB("Colour/Audio Display/Spectrum", &AudioDisplay::ReloadRenderingSettings, this),
 				OPT_SUB("Colour/Audio Display/Waveform", &AudioDisplay::ReloadRenderingSettings, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Memory Max", &AudioDisplay::UpdateAnalysisBudget, this),
+				OPT_SUB("Audio/Renderer/Spectrum/Threads", &AudioDisplay::UpdateSpectrumThreads, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Quality", &AudioDisplay::ReloadSpectrumRenderingSettings, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Input Format", &AudioDisplay::ReloadSpectrumRenderingSettings, this),
 				OPT_SUB("Audio/Renderer/Spectrum/Computation Mode", &AudioDisplay::ReloadSpectrumRenderingSettings, this),

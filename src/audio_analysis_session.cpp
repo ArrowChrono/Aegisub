@@ -17,8 +17,10 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <semaphore>
 #include <span>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 AudioSourceSession::AudioSourceSession(Changed changed) : changed(std::move(changed)) {}
@@ -170,6 +172,88 @@ void MergeChannels(AudioSpectrumMonoMixMode mix, std::vector<float const *> cons
 	}
 }
 
+void AccumulatePower(std::span<float> peak, float const *power) {
+	for (size_t bin = 0; bin < peak.size(); ++bin)
+		peak[bin] = std::max(peak[bin], power[bin]);
+}
+
+#ifdef WITH_PFFFT
+// Each group borrows a disjoint slice of the tile and the immutable FFT setup.
+// Only the analysis worker stages samples or publishes finished columns.
+struct SpectrumGroup {
+	PFFFT_Setup *setup;
+	AudioSpectrumMonoMixMode mix;
+	size_t bins, channels, windows;
+	std::span<std::shared_ptr<float[]>> columns;
+	float *samples, *output;
+	uint64_t completed = 0;
+
+	[[nodiscard]] std::span<float> Input(size_t column, size_t window, size_t channel) const {
+		auto offset = ((column * windows + window) * channels + channel) * 2 * bins;
+		return {samples + offset, 2 * bins};
+	}
+
+	void Compute() {
+		auto *work = output + 2 * bins;
+		auto *power = work + 2 * bins;
+		std::span<float> merged{power + channels * bins, bins};
+		std::vector<float const *> inputs;
+		if (channels > 1) {
+			inputs.resize(channels);
+			for (size_t ch = 0; ch < channels; ++ch) inputs[ch] = power + ch * bins;
+		}
+		for (size_t x = 0; x < columns.size(); ++x) {
+			for (size_t w = 0; w < windows; ++w) {
+				for (size_t ch = 0; ch < channels; ++ch) {
+					std::span<float> result{power + ch * bins, bins};
+					AudioSpectrumAnalysisCache::ComputePffft(setup, Input(x, w, ch).data(), output, work, result);
+					++completed;
+					if (!AudioSpectrumAnalysisCache::ValidPower(result))
+						throw agi::AudioDecodeError("Invalid spectrum power");
+				}
+				if (channels > 1) MergeChannels(mix, inputs, merged);
+				AccumulatePower({columns[x].get(), bins}, channels > 1 ? merged.data() : power);
+			}
+		}
+	}
+};
+
+// One outstanding group per helper. The start/done handoff protects both
+// the borrowed group and the exception, including during cancellation.
+class SpectrumHelper {
+	std::binary_semaphore start{0}, done{0};
+	SpectrumGroup *group = nullptr;
+	std::exception_ptr error;
+	std::jthread thread{[this] {
+		for (;;) {
+			start.acquire();
+			if (!group) return;
+			try {
+				group->Compute();
+			}
+			catch (...) {
+				error = std::current_exception();
+			}
+			done.release();
+		}
+	}};
+
+	public:
+	~SpectrumHelper() {
+		group = nullptr;
+		start.release();
+	}
+	void Start(SpectrumGroup& next) {
+		group = &next;
+		start.release();
+	}
+	std::exception_ptr Wait() {
+		done.acquire();
+		return std::exchange(error, nullptr);
+	}
+};
+#endif
+
 struct Layout {
 	AudioAnalysisRequest view;
 	int rate;
@@ -311,6 +395,8 @@ struct AudioAnalysisSession::Impl {
 	std::list<Key> intermediates;
 	std::map<Key, Entry> entries;
 	size_t pending_entries = 0;
+	size_t parallel_bytes = 0;
+	uint64_t budget_revision = 0;
 	// All transforms and scratch are worker-confined. The session is the only cache owner.
 	int64_t read_end = 0;
 	std::unique_ptr<AudioDisplaySource> source;
@@ -318,6 +404,9 @@ struct AudioAnalysisSession::Impl {
 	std::vector<std::unique_ptr<AudioSpectrumAnalysisCache>> fft;
 	AudioWaveformBlockReader waveform;
 	std::optional<AudioAnalysisRequest> active;
+#ifdef WITH_PFFFT
+	std::array<std::unique_ptr<SpectrumHelper>, 2> helpers;
+#endif
 	std::unique_ptr<AudioLatestRangeScheduler> worker;
 
 	Impl(agi::AudioProvider& provider, uint64_t epoch) : provider(provider), epoch(epoch), decoded(provider.GetDecodedSamples()) {}
@@ -359,7 +448,7 @@ struct AudioAnalysisSession::Impl {
 		stream_bitmaps = viewport > stats.effective_budget - stats.scratch_bytes;
 	}
 	[[nodiscard]] size_t IndexBytesLocked() const { return (entries.size() + pending_entries) * index_cost; }
-	[[nodiscard]] size_t UsedLocked() const { return storage->allocated.load() + IndexBytesLocked() + stats.scratch_bytes; }
+	[[nodiscard]] size_t UsedLocked() const { return storage->allocated.load() + IndexBytesLocked() + stats.scratch_bytes + parallel_bytes; }
 	void TrimLocked(size_t reserve) {
 		while (!entries.empty() && UsedLocked() + reserve > stats.effective_budget) {
 			// A wide column may consume hundreds of windows. Evict those before
@@ -461,9 +550,7 @@ struct AudioAnalysisSession::Impl {
 				}
 				power = window.data();
 			}
-			for (size_t bin = 0; bin < bins; ++bin) {
-				peak[bin] = std::max(peak[bin], power[bin]);
-			}
+			AccumulatePower({peak.get(), bins}, power);
 		}
 		return peak;
 	}
@@ -595,8 +682,176 @@ struct AudioAnalysisSession::Impl {
 		return frame;
 	}
 
+#ifdef WITH_PFFFT
+	struct Staging {
+		uint64_t serial, revision;
+		uint64_t loaded = 0, reads = 0;
+	};
+
+	bool StageGroup(Layout const& plan, int first, SpectrumGroup& group, Staging& progress) {
+		auto cancelled = [&] {
+			std::scoped_lock guard(mutex);
+			return serial != progress.serial || budget_revision != progress.revision;
+		};
+		for (size_t x = 0; x < group.columns.size(); ++x) {
+			if (cancelled()) return false;
+			group.columns[x] = std::make_shared<float[]>(group.bins);
+			auto const segments = plan.Segments(first + static_cast<int>(x));
+			for (size_t w = 0; w < group.windows; ++w) {
+				auto const center = segments.Center(w);
+				for (size_t ch = 0; ch < group.channels; ++ch) {
+					progress.loaded += fft[ch]->StageFrame(center, group.Input(x, w, ch));
+					++progress.reads;
+				}
+			}
+		}
+		return !cancelled();
+	}
+
+	bool ParallelTile(Layout const& plan, uint64_t id, int first) {
+		auto const& view = plan.view;
+		auto const threads = view.spectrum_threads;
+		auto const channels = fft.size();
+		if (plan.cache_intermediates || view.count < 512 || channels == 0 || channels > 8) return false;
+		auto const count = view.SpectrumWindowsPerColumn(plan.rate);
+		if (count < 2 || count > 16) return false;
+		for (auto const& transform : fft)
+			if (transform->PffftSetup() == nullptr) return false;
+
+		// Submit limits bins to 2048 and threads to three. With the bounds
+		// above even the largest staging product fits a 32-bit size_t.
+		auto const bins = size_t{1} << view.size;
+		auto const windows = static_cast<size_t>(count);
+		auto const samples = 2 * bins * channels * windows;
+		auto const workspace = (5 + channels) * bins;
+		auto const floats = width * samples + threads * workspace;
+		std::array<SpectrumGroup, 3> groups{};
+		std::array<std::shared_ptr<float[]>, width> power;
+		std::array<std::shared_ptr<Frame>, width> frames;
+		std::array<Key, width> keys;
+		auto const extra = floats * sizeof(float) + threads * channels * sizeof(float const *) + sizeof(groups) + sizeof(power) + sizeof(frames) + sizeof(keys);
+		if (extra > (2u << 20)) return false;
+		for (int x = 0; x < width; ++x) {
+			if (plan.Segments(first + x).Count() != count) return false;
+			keys[x] = plan.For(first + x);
+		}
+
+		std::unique_lock lock(mutex);
+		if (serial != id) return true;
+		auto const bytes = plan.PayloadBytes();
+		auto const slot = bytes + index_cost;
+		auto const budget = stats.budget;
+		auto const revision = budget_revision;
+		if (decoded < plan.samples || stream_bitmaps || extra > budget / 8 || stats.scratch_bytes > budget - extra || static_cast<size_t>(view.count) > (budget - extra - stats.scratch_bytes) / slot) return false;
+		for (auto const& key : keys)
+			if (entries.contains(key)) return false;
+		auto const reserve = width * slot + extra;
+		TrimLocked(reserve);
+		if (UsedLocked() > budget - reserve) return false;
+
+		// Reserve the whole tile before exposing any work. Serial fallback
+		// must never wait for space held by this same worker.
+		parallel_bytes = extra;
+		pending_entries += width;
+		stats.inflight_bytes += width * bytes;
+		auto release = agi::make_scope_exit([&] {
+			if (!lock.owns_lock()) lock.lock();
+			frames = {};
+			power = {};
+			pending_entries -= width;
+			stats.inflight_bytes -= width * bytes;
+			parallel_bytes = 0;
+		});
+		for (auto& frame : frames) frame = std::make_shared<Frame>(storage, bytes);
+		stats.peak_bytes = std::max(stats.peak_bytes, UsedLocked());
+		lock.unlock();
+
+		std::unique_ptr<float, decltype(&pffft_aligned_free)> buffer(
+			static_cast<float *>(pffft_aligned_malloc(floats * sizeof(float))), pffft_aligned_free);
+		if (!buffer) throw std::bad_alloc();
+		for (int i = 0; i < threads - 1; ++i)
+			if (!helpers[i]) helpers[i] = std::make_unique<SpectrumHelper>();
+
+		int dispatched = 0;
+		Staging progress{.serial = id, .revision = revision};
+		std::exception_ptr failure;
+		try {
+			int begin = 0;
+			for (int i = 0; i < threads; ++i) {
+				int const end = (width * (i + 1) + threads - 1) / threads;
+				auto& group = groups[i];
+				group = {
+					.setup = fft.front()->PffftSetup(),
+					.mix = view.mix,
+					.bins = bins,
+					.channels = channels,
+					.windows = windows,
+					.columns = std::span{power}.subspan(begin, end - begin),
+					.samples = buffer.get() + (begin * samples),
+					.output = buffer.get() + (width * samples) + (i * workspace),
+				};
+				if (!StageGroup(plan, first + begin, group, progress)) break;
+				if (i == threads - 1) {
+					group.Compute();
+				}
+				else {
+					helpers[i]->Start(group);
+					++dispatched;
+				}
+				begin = end;
+			}
+		}
+		catch (...) {
+			failure = std::current_exception();
+		}
+		for (int i = 0; i < dispatched; ++i) {
+			auto error = helpers[i]->Wait();
+			if (!failure) failure = error;
+		}
+		lock.lock();
+		stats.reads += progress.reads;
+		stats.frames_read += progress.loaded;
+		stats.helper_groups += dispatched;
+		for (auto const& group : groups) {
+			stats.transforms += group.completed;
+			stats.parallel_transforms += group.completed;
+		}
+		if (failure) {
+			// A helper can detect invalid power after later windows have been
+			// staged. Drop their rolling state before the next read.
+			active.reset();
+			std::rethrow_exception(failure);
+		}
+		if (serial != id) {
+			++stats.cancellations;
+			return true;
+		}
+		if (revision != budget_revision || UsedLocked() > stats.effective_budget) return false;
+		for (int x = 0; x < width; ++x) {
+			frames[x]->power = std::move(power[x]);
+			lru.push_front(keys[x]);
+			auto rollback = agi::make_scope_exit([&] { lru.pop_front(); });
+			if (!entries.emplace(keys[x], Entry{.frame = frames[x], .position = lru.begin(), .prefetched = false, .intermediate = false, .batch = batch}).second)
+				throw std::logic_error("Duplicate analysis column");
+			rollback.release();
+			stats.resident_bytes += bytes;
+		}
+		return true;
+	}
+#endif
+
 	void Run(uint64_t id) {
 		std::unique_lock lock(mutex);
+#ifdef WITH_PFFFT
+		if (id != serial) return;
+		int const threads = current ? current->view.spectrum_threads : 1;
+		for (int i = threads - 1; i < 2; ++i) {
+			if (!helpers[i]) continue;
+			lock.unlock();
+			helpers[i].reset();
+			lock.lock();
+		}
+#endif
 		if (!current || serial != id || awaiting_presentation >= 0) return;
 		stats.queued_us += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - queued_at).count();
 		++stats.dispatches;
@@ -644,7 +899,11 @@ struct AudioAnalysisSession::Impl {
 					}
 				}
 				read_end = required;
-				for (int col = first; col < first + count; ++col) {
+				bool handled = false;
+#ifdef WITH_PFFFT
+				if (threads > 1 && !prefetch && count == width) handled = ParallelTile(plan, id, first);
+#endif
+				for (int col = first; !handled && col < first + count; ++col) {
 					if (!Build(plan, plan.For(col), id, prefetch, scratch)) {
 						return;
 					}
@@ -701,6 +960,7 @@ uint64_t AudioAnalysisSession::Submit(AudioAnalysisRequest view, Ready ready, st
 		throw std::invalid_argument("Invalid audio bitmap coverage");
 	if (view.zoom_factor && view.pixel_ms != 2000.0 / view.zoom_factor)
 		throw std::invalid_argument("Inconsistent audio column width and zoom factor");
+	if (!view.spectrum || view.spectrum_threads < 1 || view.spectrum_threads > 3) view.spectrum_threads = 1;
 	if (!view.spectrum) view.format = AudioSpectrumInputFormat::Int16Mono;
 	auto const input = ResolveSpectrumInput(s.provider.GetChannels(), view.format, view.mix);
 	if (input.channels <= 0) throw std::invalid_argument("Invalid audio channel count");
@@ -763,6 +1023,7 @@ void AudioAnalysisSession::UpdateDecoded(uint64_t epoch, int64_t frames) {
 
 void AudioAnalysisSession::SetBudget(size_t bytes) {
 	std::scoped_lock lock(impl->mutex);
+	if (impl->stats.budget != bytes) ++impl->budget_revision;
 	impl->stats.budget = bytes;
 	impl->BudgetLocked();
 	impl->TrimLocked(0);
@@ -791,6 +1052,9 @@ void AudioAnalysisSession::Detach() {
 	++impl->batch;
 	impl->awaiting_presentation = -1;
 	impl->current.reset();
+#ifdef WITH_PFFFT
+	if (impl->worker) impl->ScheduleLocked();
+#endif
 	impl->ready = {};
 	impl->errors.clear();
 	impl->storage->Wake();
@@ -805,12 +1069,18 @@ void AudioAnalysisSession::Stop() {
 		retired = std::move(impl->worker);
 	}
 	// A provider may be inside its final bounded read. Join without holding the index lock.
-	retired.reset();
+	if (retired) {
+		retired.reset();
+#ifdef WITH_PFFFT
+		impl->helpers = {};
+#endif
+	}
 }
 
 AudioAnalysisMetrics AudioAnalysisSession::Snapshot() const {
 	std::scoped_lock lock(impl->mutex);
 	auto metrics = impl->stats;
+	metrics.scratch_bytes += impl->parallel_bytes;
 	metrics.entries = impl->entries.size();
 	metrics.index_bytes = impl->IndexBytesLocked();
 	auto const owned = metrics.resident_bytes + metrics.inflight_bytes;

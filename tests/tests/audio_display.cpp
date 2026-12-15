@@ -26,11 +26,14 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <future>
 #include <limits>
 #include <mutex>
+#include <semaphore>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <wx/pen.h>
@@ -1699,6 +1702,240 @@ struct AnalysisEvents {
 		return ready.wait_for(lock, std::chrono::seconds(4), [&] { return columns >= count; });
 	}
 };
+}
+
+TEST(lagi_audio_display, spectrum_thread_limit) {
+	for (auto [processors, expected] : {std::pair{0U, 1}, {1U, 1}, {3U, 1}, {4U, 2}, {7U, 2}, {8U, 3}, {16U, 3}}) {
+		EXPECT_EQ(expected, SpectrumThreadLimit(0, processors));
+		for (int fixed : {1, 2, 3})
+			EXPECT_EQ(fixed, SpectrumThreadLimit(fixed, processors));
+		EXPECT_EQ(1, SpectrumThreadLimit(-1, processors));
+		EXPECT_EQ(1, SpectrumThreadLimit(4, processors));
+	}
+}
+
+namespace {
+struct SpectrumJumpProvider final : agi::AudioProvider {
+	mutable std::vector<std::pair<int64_t, int64_t>> reads;
+	mutable std::thread::id reader;
+	std::function<void(int64_t)> on_read;
+	int samples_per_column;
+
+	SpectrumJumpProvider(int inputs, int ms, bool partial = false) : samples_per_column(96 * ms) {
+		channels = inputs;
+		sample_rate = 96000;
+		num_samples = samples_per_column * 1024 + 89;
+		decoded_samples = num_samples - (partial ? 1 : 0);
+		bytes_per_sample = sizeof(int16_t);
+		float_samples = false;
+	}
+	void FillBuffer(void *buf, int64_t start, int64_t count) const override {
+		if (reader == std::thread::id{}) reader = std::this_thread::get_id();
+		EXPECT_EQ(reader, std::this_thread::get_id());
+		reads.emplace_back(start, count);
+		if (on_read) on_read(start);
+		auto *out = static_cast<int16_t *>(buf);
+		for (int64_t i = start; i < start + count; ++i) {
+			int const offset = static_cast<int>(i % samples_per_column);
+			*out++ = offset == 88 || offset == samples_per_column / 2 ? 24000 : 0;
+			if (channels == 2) *out++ = offset == samples_per_column - 1 ? -31000 : 0;
+		}
+	}
+	bool UsesPffft(unsigned size) {
+#ifdef WITH_PFFFT
+		auto source = CreateAudioDisplaySource(this);
+		AudioSpectrumAnalysisCache cache;
+		cache.SetSource(source.get());
+		cache.SetResolution(size, 0);
+		return cache.PffftSetup() != nullptr;
+#else
+		return false;
+#endif
+	}
+};
+}
+
+TEST(lagi_audio_display, spectrum_jump_matches_serial_power_and_reads) {
+	using Mix = AudioSpectrumMonoMixMode;
+	for (auto [ms, size] : {std::pair{5, 7u}, {20, 9u}, {40, 10u}, {100, 9u}}) {
+		for (auto mix : {Mix::MonoAverage, Mix::PerBinMaxPower, Mix::PerBinAveragePower}) {
+			std::vector<float> baseline;
+			std::vector<std::pair<int64_t, int64_t>> reads;
+			for (int setting : {1, 0, 2, 3}) {
+				SCOPED_TRACE(testing::Message() << ms << " ms, mix " << static_cast<int>(mix) << ", setting " << setting);
+				SpectrumJumpProvider provider(ms == 100 && mix == Mix::MonoAverage ? 1 : 2, ms);
+				AnalysisEvents events;
+				AudioAnalysisSession session(provider, 1);
+				auto const threads = SpectrumThreadLimit(setting, 8);
+				AudioAnalysisRequest view{.count = 32, .pixel_ms = static_cast<double>(ms), .spectrum = true, .size = size, .format = AudioSpectrumInputFormat::Float32, .mix = mix, .spectrum_threads = threads};
+				session.Submit(view, events.Callback());
+				ASSERT_TRUE(events.Wait(32));
+				EXPECT_EQ(0u, session.Snapshot().helper_groups);
+				view.first = 512;
+				view.count = 513;
+				session.Submit(view, events.Callback());
+				ASSERT_TRUE(events.Wait(545));
+				auto const stats = session.Snapshot();
+				EXPECT_EQ(0u, stats.inflight_bytes);
+				EXPECT_LE(stats.peak_bytes, stats.effective_budget);
+				// Ten stereo windows exceed the 2 MiB staging limit.
+				bool const eligible = provider.UsesPffft(size) && (ms != 100 || mix == Mix::MonoAverage);
+				EXPECT_EQ(eligible ? 16 * (threads - 1) : 0, stats.helper_groups);
+				EXPECT_NE(std::this_thread::get_id(), provider.reader);
+				if (setting == 1)
+					reads = provider.reads;
+				else
+					EXPECT_EQ(reads, provider.reads);
+				auto const bins = size_t{1} << size;
+				for (int x = 0; x < view.count; x += 32) {
+					auto const count = std::min(32, view.count - x);
+					auto tile = session.TryAcquire(view.first + x, count);
+					ASSERT_EQ(AudioAnalysisStatus::Ready, tile.status);
+					for (int i = 0; i < count; ++i) {
+						auto *p = tile.power[i].get();
+						ASSERT_GT(p[0], 0.f);
+						if (setting == 1)
+							baseline.insert(baseline.end(), p, p + bins);
+						else
+							ASSERT_EQ(0, std::memcmp(baseline.data() + (x + i) * bins, p, bins * sizeof(float)));
+					}
+				}
+				view.spectrum_threads = threads == 1 ? 3 : 1;
+				session.Submit(view, events.Callback());
+				ASSERT_TRUE(events.Wait(1058));
+				EXPECT_EQ(stats.transforms, session.Snapshot().transforms);
+			}
+		}
+	}
+}
+
+TEST(lagi_audio_display, spectrum_jump_drains_on_cancel_failure_and_budget_cut) {
+	enum Action : std::uint8_t { Early,
+				  Switch,
+				  Detach,
+				  Fail,
+				  Cut,
+				  Partial };
+	for (auto action : {Early, Switch, Detach, Fail, Cut, Partial}) {
+		SCOPED_TRACE(action);
+		SpectrumJumpProvider provider(1, 20, action == Partial);
+		AnalysisEvents events;
+		AudioAnalysisSession session(provider, 1);
+		AudioAnalysisRequest view{.count = 32, .pixel_ms = 20, .spectrum = true, .spectrum_threads = 3};
+		session.Submit(view, events.Callback());
+		ASSERT_TRUE(events.Wait(32));
+		view.first = 512;
+		view.count = 512;
+		// A read inside column 16 follows the first 11-column handoff.
+		bool triggered = false;
+		provider.on_read = [&](int64_t start) {
+			if (start < (action == Early ? 512 : 528) * provider.samples_per_column) return;
+			if (action == Fail && start < 543 * provider.samples_per_column)
+				throw agi::AudioDecodeError("failed staged read");
+			if (std::exchange(triggered, true)) return;
+			if (action == Cut) session.SetBudget(2u << 20);
+			if (action == Detach) session.Detach();
+			if (action == Switch || action == Early || action == Detach) {
+				auto replacement = view;
+				replacement.spectrum_threads = 1;
+				replacement.first = 64;
+				replacement.count = 32;
+				session.Submit(replacement, events.Callback());
+			}
+		};
+		auto const id = session.Submit(view, events.Callback());
+		bool const replaced = action == Switch || action == Early || action == Detach;
+		ASSERT_TRUE(events.Wait(replaced ? 64 : 544));
+		auto const stats = session.Snapshot();
+		EXPECT_EQ(0u, stats.inflight_bytes);
+		if (provider.UsesPffft(9) && action != Early && action != Partial) {
+			EXPECT_GT(stats.helper_groups, 0u);
+			EXPECT_GT(stats.parallel_transforms, 0u);
+		}
+		else
+			EXPECT_EQ(0u, stats.helper_groups);
+		if (action == Fail) {
+			EXPECT_EQ(AudioAnalysisStatus::Failed, session.TryAcquire(512, 32).status);
+			EXPECT_EQ(1u, stats.failures);
+		}
+		else
+			EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(replaced ? 64 : 512, 32).status);
+		session.Stop();
+		EXPECT_EQ(replaced ? 64 : 544, events.columns);
+		EXPECT_EQ(replaced, events.serial != id);
+	}
+}
+
+TEST(lagi_audio_display, spectrum_jump_propagates_invalid_power_from_first_group) {
+	struct InvalidPower final : agi::AudioProvider {
+		InvalidPower() {
+			channels = 1;
+			sample_rate = 96000;
+			num_samples = 1024 * 1920;
+			decoded_samples = num_samples;
+			bytes_per_sample = sizeof(float);
+			float_samples = true;
+		}
+		void FillBuffer(void *buf, int64_t start, int64_t count) const override {
+			auto *out = static_cast<float *>(buf);
+			std::fill_n(out, count, 0.5f);
+			constexpr int bad = 514 * 1920;
+			if (start <= bad && bad < start + count) out[bad - start] = std::numeric_limits<float>::quiet_NaN();
+		}
+	} provider;
+	AnalysisEvents events;
+	AudioAnalysisSession session(provider, 1);
+	AudioAnalysisRequest view{.count = 32, .pixel_ms = 20, .spectrum = true, .format = AudioSpectrumInputFormat::Float32, .spectrum_threads = 3};
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(32));
+	view.first = 512;
+	view.count = 512;
+	session.Submit(view, events.Callback());
+	ASSERT_TRUE(events.Wait(544));
+	auto const failed = session.TryAcquire(512, 32);
+	ASSERT_EQ(AudioAnalysisStatus::Failed, failed.status);
+	ASSERT_TRUE(failed.error);
+	EXPECT_THROW(std::rethrow_exception(failed.error), agi::AudioDecodeError);
+	EXPECT_EQ(AudioAnalysisStatus::Ready, session.TryAcquire(544, 32).status);
+	auto const stats = session.Snapshot();
+	EXPECT_EQ(1u, stats.failures);
+	EXPECT_EQ(0u, stats.inflight_bytes);
+	if (stats.helper_groups) EXPECT_LT(stats.parallel_transforms, 512u * 2);
+}
+
+TEST(lagi_audio_display, spectrum_jump_retires_source_after_staging) {
+	ScopedTestDeadline deadline("joining spectrum helpers during source replacement");
+	for (bool replace : {false, true}) {
+		AnalysisEvents events;
+		std::binary_semaphore entered{0}, resume{0};
+		AudioSourceSession owner([](auto *, auto const&) {});
+		auto provider = std::make_unique<SpectrumJumpProvider>(1, 20);
+		bool blocked = false;
+		provider->on_read = [&](int64_t start) {
+			if (start >= 528 * 1920 && !std::exchange(blocked, true)) {
+				entered.release();
+				resume.acquire();
+			}
+		};
+		ASSERT_TRUE(owner.Open(std::move(provider), "first.wav"));
+		auto *session = owner.Analysis();
+		AudioAnalysisRequest view{.count = 32, .pixel_ms = 20, .spectrum = true, .spectrum_threads = 3};
+		session->Submit(view, events.Callback());
+		ASSERT_TRUE(events.Wait(32));
+		view.first = 512;
+		view.count = 512;
+		session->Submit(view, events.Callback());
+		bool const staged = entered.try_acquire_for(std::chrono::seconds(4));
+		session->Detach();
+		resume.release();
+		ASSERT_TRUE(staged);
+		if (replace) {
+			ASSERT_TRUE(owner.Open(std::make_unique<PatternMonoProvider>(), "second.wav"));
+			EXPECT_EQ(0u, owner.Analysis()->Snapshot().transforms);
+		}
+		owner.Close();
+		EXPECT_EQ(32, events.columns);
+	}
 }
 
 TEST(lagi_audio_display, session_wakes_at_exact_decode_edge_without_another_paint) {

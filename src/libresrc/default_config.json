@@ -97,7 +97,8 @@
 				"Memory Max" : 128,
 				"Mono Mix Mode" : 0,
 				"Input Format" : 0,
-				"Quality" : 1
+				"Quality" : 1,
+				"Threads" : 1
 			}
 		},
 		"Snap" : {

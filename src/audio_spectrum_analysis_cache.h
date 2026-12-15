@@ -164,6 +164,7 @@ private:
 	std::pair<size_t, size_t> FrameRange(size_t block_index) const;
 	size_t LoadWindow(size_t block_index);
 	void ValidatePower(std::span<float const> power);
+	void CheckCenter(size_t center) const;
 	MutableBlock BuildBlock(size_t block_index, uint64_t generation = 0);
 	void ProcessPrefetch(size_t first_block, size_t last_block, uint64_t generation);
 	bool IsCurrentPrefetchGeneration(uint64_t generation) const;
@@ -188,8 +189,16 @@ public:
 	void Age(size_t max_size);
 	bool IsReady() const;
 	BlockHandle Get(size_t block_index, bool build_if_missing = true);
+	static bool ValidPower(std::span<float const> power);
 	/// Worker-only transform at an absolute center. The session owns admission and eviction.
 	[[nodiscard]] size_t ComputeFrame(size_t center, std::span<float> power);
+#ifdef WITH_PFFFT
+	/// The setup may be shared read-only until the next source/resolution change.
+	[[nodiscard]] PFFFT_Setup *PffftSetup() const { return pffft_setup; }
+	[[nodiscard]] size_t StageFrame(size_t center, std::span<float> input);
+	/// Caller supplies independent aligned arrays of twice power.size() floats.
+	static void ComputePffft(PFFFT_Setup *setup, float const *input, float *output, float *work, std::span<float> power);
+#endif
 	BlockHandle GetIfReady(size_t block_index);
 	bool AreBlocksReady(size_t first_block, size_t last_block);
 	void Prefetch(size_t first_block, size_t last_block, std::optional<VisibleRange> visible = {});

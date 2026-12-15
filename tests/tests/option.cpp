@@ -48,6 +48,27 @@ protected:
 	}
 };
 
+TEST_F(lagi_option, spectrum_threads_upgrade_and_round_trip) {
+	constexpr auto key = "Audio/Renderer/Spectrum/Threads";
+	for (auto file : {"default_config.json", "osx/default_config.json"}) {
+		std::ifstream defaults(std::string(AEGISUB_PROJECT_SOURCE_DIR) + "/src/libresrc/" + file);
+		ASSERT_TRUE(defaults);
+		std::string json{std::istreambuf_iterator<char>(defaults), std::istreambuf_iterator<char>()};
+		agi::fs::Copy(conf_ok, "data/options/tmp");
+		{
+			agi::Options options("data/options/tmp", {json.data(), json.size()});
+			options.ConfigUser();
+			EXPECT_EQ(1, options.Get(key)->GetInt());
+			options.Get(key)->SetInt(0);
+		}
+		agi::Options reopened("data/options/tmp", {json.data(), json.size()}, agi::Options::FLUSH_SKIP);
+		reopened.ConfigUser();
+		EXPECT_EQ(0, reopened.Get(key)->GetInt());
+		reopened.Get(key)->Reset();
+		EXPECT_EQ(1, reopened.Get(key)->GetInt());
+	}
+}
+
 TEST_F(lagi_option, construct_from_file) {
 	EXPECT_NO_THROW(agi::Options(conf_ok, default_opt, agi::Options::FLUSH_SKIP));
 }

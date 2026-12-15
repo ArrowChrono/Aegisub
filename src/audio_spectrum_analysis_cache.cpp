@@ -282,16 +282,46 @@ AudioSpectrumAnalysisCache::MutableBlock AudioSpectrumAnalysisCache::BuildBlock(
 	return block;
 }
 
+bool AudioSpectrumAnalysisCache::ValidPower(std::span<float const> power) {
+	return std::ranges::all_of(power, [](float value) { return value >= 0.F && std::isfinite(value); });
+}
+
 void AudioSpectrumAnalysisCache::ValidatePower(std::span<float const> power) {
-	if (!std::ranges::all_of(power, [](float value) { return value >= 0.F && std::isfinite(value); })) {
+	if (!ValidPower(power)) {
 		rolling_window_valid = false;
 		throw agi::AudioDecodeError("Invalid spectrum power");
 	}
 }
 
-size_t AudioSpectrumAnalysisCache::ComputeFrame(size_t center, std::span<float> power) {
+void AudioSpectrumAnalysisCache::CheckCenter(size_t center) const {
 	if (derivation_dist || IsOverview() || center >= block_count)
 		throw std::out_of_range("Invalid absolute FFT center");
+}
+
+#ifdef WITH_PFFFT
+size_t AudioSpectrumAnalysisCache::StageFrame(size_t center, std::span<float> input) {
+	CheckCenter(center);
+	if (input.size() != WindowSampleCount()) throw std::logic_error("Invalid FFT input buffer");
+	auto const loaded = LoadWindow(center);
+	std::ranges::copy(mono_scratch, input.begin());
+	return loaded;
+}
+
+void AudioSpectrumAnalysisCache::ComputePffft(PFFFT_Setup *setup, float const *input, float *output, float *work, std::span<float> power) {
+	pffft_transform_ordered(setup, input, output, work, PFFFT_FORWARD);
+
+	// Ordered real output packs the Nyquist coefficient next to DC.
+	power[0] = output[0] * output[0];
+	for (size_t i = 1; i < power.size(); ++i) {
+		const float real = output[i * 2];
+		const float imag = output[i * 2 + 1];
+		power[i] = real * real + imag * imag;
+	}
+}
+#endif
+
+size_t AudioSpectrumAnalysisCache::ComputeFrame(size_t center, std::span<float> power) {
+	CheckCenter(center);
 	if (power.size() != BinCount()) {
 		throw std::logic_error("Invalid spectrum power buffer");
 	}
@@ -359,15 +389,7 @@ void AudioSpectrumAnalysisCache::TransformPower(float *block) {
 #ifdef WITH_PFFFT
 	if (pffft_setup) {
 		std::copy(mono_scratch.begin(), mono_scratch.end(), pffft_input);
-		pffft_transform_ordered(pffft_setup, pffft_input, pffft_output, pffft_work, PFFFT_FORWARD);
-
-		// Ordered real output packs the Nyquist coefficient next to DC.
-		block[0] = pffft_output[0] * pffft_output[0];
-		for (size_t i = 1; i < bin_count; ++i) {
-			const float real = pffft_output[i * 2];
-			const float imag = pffft_output[i * 2 + 1];
-			block[i] = real * real + imag * imag;
-		}
+		ComputePffft(pffft_setup, pffft_input, pffft_output, pffft_work, {block, bin_count});
 		return;
 	}
 #endif

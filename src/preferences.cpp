@@ -637,6 +637,13 @@ void BuildAudioPage(OptionPage *p) {
 	wxArrayString sq_choice(4, sq_arr);
 	binder->AddChoice(_("Spectrum Quality"), sq_choice, "Audio/Renderer/Spectrum/Quality");
 
+	const wxString threads[] = {_("Automatic"), L"1", L"2", L"3"};
+	wxArrayString thread_choices(4, threads);
+	constexpr auto thread_key = "Audio/Renderer/Spectrum/Threads";
+	auto *thread_choice = binder->AddChoice(_("Spectrum analysis threads (wx)"), thread_choices, thread_key);
+	auto const configured = OPT_GET(thread_key)->GetInt();
+	if (configured < 0 || configured > 3) thread_choice->SetValue(1L);
+
 	const wxString sif_arr[2] = {_("Provider s16 mono"), _("Float32 per-channel")};
 	wxArrayString sif_choice(2, sif_arr);
 	binder->AddChoice(_("Spectrum Input Format"), sif_choice, "Audio/Renderer/Spectrum/Input Format");
